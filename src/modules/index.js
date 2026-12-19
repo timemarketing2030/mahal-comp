@@ -27,7 +27,7 @@ export const MODULES = [
     roles: ['viewer', 'writer', 'approver', 'manager'],
   },
   {
-    id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'legacy',
+    id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'legacy', sso: 'studio',
     roles: ['viewer', 'member', 'approver', 'manager'],
   },
   {
