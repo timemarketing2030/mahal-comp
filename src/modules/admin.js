@@ -212,7 +212,7 @@ async function log({ store }) {
     .filter(e => (!f.by || e.by === f.by) && (!f.type || e.type === f.type) && (!f.brand || e.brandId === f.brand))
     .map(e => h('tr', {},
       h('td', { class: 'small' }, e.at ? new Date(e.at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '…'),
-      h('td', {}, e.byName || nameOf(e.by)),
+      h('td', {}, members.find(m => m.email === e.by)?.name || e.byName || e.by),
       h('td', { class: 'small' }, LOG_TYPES[e.type] || e.type),
       h('td', {}, e.text || '', e.device ? h('small', { class: 'muted' }, ' · ', e.device) : null),
       h('td', { class: 'small muted' }, brandName(e.brandId)))));
