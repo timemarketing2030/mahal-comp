@@ -1,7 +1,7 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
 import { store } from './core/store.js';
-import { h, applyTheme, empty } from './core/ui.js';
+import { h, applyTheme, empty, brandMark } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById } from './modules/index.js';
 import { APP_NAME } from './core/config.js';
@@ -13,6 +13,9 @@ store.onAuth(async user => {
   if (!user) return renderLogin();
   const member = await store.member(user.email);
   if (!member) return renderNoAccess(user);
+  // دخول واحد في السجل لكل جلسة متصفح
+  const k = 'mahal_logged_' + user.email;
+  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '' }); }
   const brands = brandsFor(member, await store.brands());
   ctx = { user, member, brands };
   route();
@@ -26,6 +29,19 @@ function parseHash() {
 
 async function route() {
   const { brandId, moduleId } = parseHash();
+  // «الكل»: نظرة على كل البراندات مع بعض (لأي حد عنده أكتر من براند)
+  if (brandId === 'all' && ctx.brands.length > 1) {
+    ctx.brand = null; applyTheme(null);
+    const all = [ALL_VIEW, ...modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace')];
+    const mod = all.find(m => m.id === moduleId) || all[0];
+    const main = h('div', { class: 'loading' }, 'بيحمّل…');
+    renderShell(null, all, main, mod);
+    try {
+      const m = await mod.load();
+      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, refresh: route }));
+    } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
+    return;
+  }
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
@@ -48,7 +64,7 @@ async function route() {
 function firstRun() {
   const add = async (brand, btn) => {
     btn.disabled = true; btn.textContent = 'بيضيف…';
-    await store.saveBrand(brand);
+    await store.saveBrand(brand, 'أضاف البراند ' + brand.name);
     ctx.brands = brandsFor(ctx.member, await store.brands());
     location.hash = `#/${brand.id}/admin`;
     route();
@@ -56,14 +72,14 @@ function firstRun() {
   const templates = h('div', { class: 'grid' });
   import('./demo/seed.js').then(({ SEED }) => {
     for (const b of SEED.brands) {
-      const btn = h('button', { class: 'primary', onclick: () => add({ ...b, channels: b.channels.map(c => ({ ...c, status: 'off' })) }, btn) }, `${b.identity.logo} أضف ${b.name}`);
+      const btn = h('button', { class: 'primary', onclick: () => add({ ...b, channels: b.channels.map(c => ({ ...c, status: 'pending' })) }, btn) }, `${b.identity.logo} أضف ${b.name}`);
       templates.append(btn);
     }
     const blank = h('button', {
       onclick: () => {
         const name = prompt('اسم البراند؟'); if (!name) return;
-        const id = prompt('معرّف إنجليزي قصير (هيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-        if (!id) return;
+        const id = (prompt('معرّف إنجليزي قصير (حروف إنجليزي صغيرة وأرقام و-، بيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) || '').trim().toLowerCase();
+        if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(id)) return alert('المعرّف لازم يكون حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.');
         add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} }, blank);
       },
     }, '+ براند جديد فاضي');
@@ -73,13 +89,19 @@ function firstRun() {
     h('p', {}, 'المنصة لسه فاضية. ضيف أول براند. كل براند منفصل ببياناته وإعداداته، وتضيف الباقي بعدين من الإدارة.'), templates);
 }
 
+const opened = new Set();
 async function renderModule(mod, brand) {
   const role = roleIn(ctx.member, brand.id, mod.id);
+  const key = brand.id + '/' + mod.id;
+  if (!opened.has(key)) { opened.add(key); store.log('open', 'فتح ' + mod.name, { brandId: brand.id, module: mod.id }); }
   if (mod.status === 'legacy') {
+    // النظام القديم بتاع البراند ده بس (اللينك محفوظ في إعدادات البراند)، مفيش لينك مشترك بين البراندات.
+    const url = brand.modules?.[mod.id]?.legacyUrl;
+    if (!url) return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, 'القسم ده لسه مش متاح للبراند ده.'), h('span', { class: 'pill' }, 'قريبًا'));
     return h('div', { class: 'legacy' },
       h('div', { class: 'legacy-bar' }, `${mod.name}: النظام الحالي شغال هنا لحد ما ينتقل للمنصة.`,
-        h('a', { href: mod.legacy.url, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
-      h('iframe', { src: mod.legacy.url, title: mod.name, allow: 'clipboard-write; notifications' }));
+        h('a', { href: url, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
+      h('iframe', { src: url, title: mod.name, allow: 'clipboard-write; notifications' }));
   }
   if (mod.status === 'planned') {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
@@ -88,16 +110,20 @@ async function renderModule(mod, brand) {
   return m.render({ store, brand, member: ctx.member, user: ctx.user, role, brands: ctx.brands, refresh: route });
 }
 
+const ALL_VIEW = { id: 'home', name: 'كل البراندات', icon: '🗂️', scope: 'all', status: 'live', load: () => import('./modules/overview.js') };
+
 function renderShell(brand, mods, main, active) {
+  const here = brand?.id || 'all';
   const brandSel = ctx.brands.length > 1
-    ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.id || 'home'}`) },
-      ctx.brands.map(b => h('option', { value: b.id, selected: b.id === brand?.id }, `${b.identity?.logo || ''} ${b.name}`)))
-    : h('div', { class: 'brand-name' }, brand ? `${brand.identity?.logo || ''} ${brand.name}` : '');
+    ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' ? active.id : 'home'}`) },
+      h('option', { value: 'all', selected: here === 'all' }, '🗂️ كل البراندات'),
+      ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, `${brandMark(b)} ${b.name}`)))
+    : h('div', { class: 'brand-name' }, brand ? `${brandMark(brand)} ${brand.name}` : '');
 
   const nav = h('nav', { class: 'side' },
     h('div', { class: 'logo' }, APP_NAME),
     brandSel,
-    mods.map(m => h('a', { href: `#/${brand.id}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
+    mods.map(m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
       h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
       m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
       m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'))),

@@ -4,7 +4,7 @@
 // scope     brand: جوه كل براند · workspace: على مستوى الشركة (زي الإدارة)
 // roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
-// status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار · planned: جاي
+// status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
 
 export const MODULES = [
@@ -24,27 +24,22 @@ export const MODULES = [
   {
     id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'legacy',
     roles: ['viewer', 'writer', 'approver', 'manager'],
-    legacy: { url: 'https://timemarketing2030.github.io/ajdad-products/' },
   },
   {
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'legacy',
     roles: ['viewer', 'member', 'approver', 'manager'],
-    legacy: { url: 'https://timemarketing2030.github.io/ajdad-content/' },
   },
   {
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'legacy',
     roles: ['viewer', 'agent', 'manager'],
-    legacy: { url: 'https://timemarketing2030.github.io/ajdad-sales/' },
   },
   {
     id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'legacy',
     roles: ['viewer', 'fulfillment', 'manager'],
-    legacy: { url: 'https://timemarketing2030.github.io/ajdad-orders/' },
   },
   {
     id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'legacy',
     roles: ['viewer', 'media_buyer', 'manager'],
-    legacy: { url: 'https://timemarketing2030.github.io/ajdad-dashboard/' },
   },
   {
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',

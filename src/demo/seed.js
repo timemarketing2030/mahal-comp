@@ -7,7 +7,7 @@ export const SEED = {
   brands: [
     {
       id: 'ajdad', name: 'أرض الأجداد', tagline: 'عطور وعود وبخور',
-      identity: { primary: '#7a4b1e', accent: '#c9a227', logo: '🪵' },
+      identity: { primary: '#7a4b1e', accent: '#c9a227', logo: '🏺' },
       currency: 'SAR',
       channels: [
         { type: 'salla', label: 'ajdad2030.com', status: 'on' },
@@ -16,8 +16,12 @@ export const SEED = {
         { type: 'ads_sheet', label: 'شيت الصرف اليومي', status: 'on' },
       ],
       modules: {
-        orders: { enabled: true }, products: { enabled: true }, content: { enabled: true },
-        sales: { enabled: true }, fulfillment: { enabled: true }, ads: { enabled: true },
+        orders: { enabled: true },
+        products: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-products/' },
+        content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
+        sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
+        fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
+        ads: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-dashboard/' },
         accounting: { enabled: true }, seo: { enabled: true },
       },
       extensions: ['ajdad.pricing', 'ajdad.whitening'],

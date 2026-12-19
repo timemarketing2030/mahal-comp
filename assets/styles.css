@@ -67,3 +67,12 @@ table.roles select { padding:4px 6px; }
   .menu-btn { display:block; } main { padding:0 14px 30px; }
   .kpis { grid-template-columns:1fr 1fr; }
 }
+.link.danger { color:#b91c1c; }
+.brand-list li.on { background:var(--bg); border-radius:8px; padding-inline:8px; }
+.brand-list li { align-items:center; }
+.list input, .list select { font:inherit; padding:3px 6px; border:1px solid var(--line); border-radius:6px; }
+.brand-card h3 { display:flex; align-items:center; gap:8px; }
+.mark { display:inline-grid; place-items:center; width:32px; height:32px; border-radius:8px; color:#fff; font-size:18px; }
+a.btn { display:inline-block; padding:7px 14px; border-radius:8px; text-decoration:none; } a.btn.primary { background:var(--brand); color:#fff; }
+a.chip { text-decoration:none; color:inherit; }
+.logo-pick { display:flex; flex-wrap:wrap; gap:4px; max-width:360px; } .logo-pick button { font-size:20px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; padding:2px 6px; } .logo-pick button.on { border-color:var(--brand); box-shadow:0 0 0 2px var(--brand) inset; }

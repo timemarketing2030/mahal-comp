@@ -7,6 +7,7 @@ import { brandHas } from '../connectors/index.js';
 
 export function brandsFor(member, brands) {
   if (!member) return [];
+  brands = brands.filter(b => !b.archived);
   if (member.isOwner || member.isAdmin) return brands;
   return brands.filter(b => member.brands?.[b.id]);
 }

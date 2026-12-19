@@ -18,4 +18,4 @@ export const WORKSPACE_ID = 'mahal';
 export const FIRESTORE_DB = 'mahal';
 
 export const APP_NAME = 'Mahal Comp';
-export const APP_VERSION = '0.2.1';
+export const APP_VERSION = '0.3.0';

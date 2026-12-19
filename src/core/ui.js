@@ -32,3 +32,8 @@ export function applyTheme(brand) {
   s.setProperty('--brand', brand?.identity?.primary || '#2b2f36');
   s.setProperty('--accent', brand?.identity?.accent || '#c9a227');
 }
+
+// رمز البراند: الإيموجي اللي اختاره، ولو مفيش يبقى أول حرف من اسمه.
+export const brandMark = b => b?.identity?.logo || (b?.name || '?').trim().charAt(0);
+// رموز بتظهر على كل الأجهزة (ويندوز وأندرويد وآيفون القديم)
+export const LOGO_CHOICES = ['🏺','🌙','⭐','🌿','🌹','🌸','🍃','🔥','💎','👑','🕌','🐪','🌴','☕','🍯','🧴','💐','🎁','🛍️','📦','🏷️','🦅','🐎','🌾','🍂','🌺','✨','💫','🌟','⚜️','🔱','🎯'];

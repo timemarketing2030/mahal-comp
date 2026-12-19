@@ -1,85 +1,163 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
-import { h, card, applyTheme } from '../core/ui.js';
-import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS } from '../connectors/index.js';
+import { h, card, applyTheme, brandMark, LOGO_CHOICES } from '../core/ui.js';
+import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS } from './index.js';
 
+// الحالة بتفضل لحد ما الصفحة تتقفل: التبويب المفتوح والبراند اللي بيتعدّل.
+const ui = { tab: 'brands', open: null };
+
 export async function render(ctx) {
-  const tabs = { brands: 'البراندات', team: 'الفريق', connectors: 'الموصّلات المتاحة' };
-  let current = 'brands';
+  const tabs = { brands: 'البراندات', team: 'الفريق', log: 'سجل النشاط', connectors: 'الموصّلات المتاحة' };
+  if (!ui.open) ui.open = ctx.brand?.id || null;
   const body = h('div');
   const bar = h('div', { class: 'tabs' });
   const draw = async () => {
     bar.replaceChildren(...Object.entries(tabs).map(([k, l]) =>
-      h('button', { class: k === current ? 'on' : '', onclick: () => { current = k; draw(); } }, l)));
-    body.replaceChildren(await ({ brands, team, connectors })[current](ctx, draw));
+      h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
+    body.replaceChildren(await ({ brands, team, log, connectors })[ui.tab](ctx, draw));
   };
   await draw();
   return h('div', {}, bar, body);
 }
 
 const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always);
+export const CHANNEL_STATUS = { pending: 'مستنية ربط', live: 'متوصلة', off: 'موقوفة' };
+const statusOf = ch => (ch.status === 'on' ? 'live' : CHANNEL_STATUS[ch.status] ? ch.status : 'pending');
 
+// كل براند منفصل: القايمة فيها البراندات، وبتفتح براند واحد بس تعدّله.
 async function brands({ store, refresh }, redraw) {
   const list = await store.brands();
-  const wrap = h('div', { class: 'grid' });
-  for (const b of list) wrap.append(brandCard(b, store, refresh));
-  wrap.append(card('براند جديد', h('button', {
-    class: 'primary', onclick: async () => {
-      const name = prompt('اسم البراند؟'); if (!name) return;
-      const id = prompt('معرّف إنجليزي قصير (هيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
-      if (!id) return;
-      await store.saveBrand({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} });
-      await redraw(); refresh();
-    },
-  }, '+ إضافة براند')));
-  // قوالب جاهزة لبراندات معروفة: كل واحد يتضاف لوحده، واللي اتضاف مايظهرش تاني.
+  const active = list.filter(b => !b.archived), archived = list.filter(b => b.archived);
   const { SEED } = await import('../demo/seed.js');
   const left = SEED.brands.filter(t => !list.some(b => b.id === t.id));
-  if (left.length) wrap.append(card('من قالب جاهز', h('div', { class: 'grid' }, left.map(t => h('button', {
-    onclick: async () => {
-      await store.saveBrand({ ...t, channels: t.channels.map(c => ({ ...c, status: 'off' })) });
-      await redraw(); refresh();
-    },
-  }, `${t.identity.logo} أضف ${t.name}`)))));
-  return wrap;
+
+  const addBlank = async () => {
+    const name = (prompt('اسم البراند؟') || '').trim(); if (!name) return;
+    let id = (prompt('معرّف إنجليزي قصير (حروف إنجليزي صغيرة وأرقام و-، بيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) || '').trim().toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(id)) return alert('المعرّف لازم يكون حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.');
+    if (list.some(b => b.id === id)) return alert('فيه براند بالمعرّف ده بالفعل. اختار معرّف تاني.');
+    await store.saveBrand({ id, name, tagline: '', identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, extensions: [] }, `أضاف البراند ${name}`);
+    ui.open = id; await redraw(); refresh();
+  };
+  const addTemplate = async t => {
+    await store.saveBrand({ ...t, channels: t.channels.map(c => ({ ...c, status: 'pending' })) }, `أضاف البراند ${t.name} من قالب جاهز`);
+    ui.open = t.id; await redraw(); refresh();
+  };
+
+  const rows = h('ul', { class: 'list brand-list' }, active.map(b => h('li', { class: b.id === ui.open ? 'on' : '' },
+    h('span', {}, h('b', {}, brandMark(b), ' ', b.name), ' ',
+      h('small', { class: 'muted' }, `${(b.channels || []).length} قناة · ${Object.values(b.modules || {}).filter(m => m.enabled).length} قسم`)),
+    h('button', { class: 'link', onclick: () => { ui.open = ui.open === b.id ? null : b.id; redraw(); } }, b.id === ui.open ? 'قفل' : 'إعدادات'))));
+
+  const opened = active.find(b => b.id === ui.open);
+  return h('div', {},
+    card('البراندات', rows,
+      h('div', { class: 'chips', style: 'margin-top:12px' },
+        h('button', { class: 'primary', onclick: addBlank }, '+ براند جديد فاضي'),
+        left.map(t => h('button', { onclick: () => addTemplate(t) }, `${t.identity.logo} أضف ${t.name} (قالب جاهز)`))),
+      archived.length ? h('p', { class: 'muted small' }, 'مؤرشف: ', archived.map(b => h('button', {
+        class: 'link', onclick: async () => { delete b.archived; await store.saveBrand({ ...b, archived: false }, `رجّع البراند ${b.name} من الأرشيف`); await redraw(); refresh(); },
+      }, `${b.name} (استرجاع)`))) : null),
+    opened ? brandEditor(opened, store, refresh, redraw) : null);
 }
 
-function brandCard(b, store, refresh) {
-  const save = async () => { await store.saveBrand(b); refresh(); };
-  const identity = h('div', { class: 'row' },
-    field('الاسم', h('input', { value: b.name, onchange: e => { b.name = e.target.value; save(); } })),
-    field('الرمز', h('input', { value: b.identity?.logo || '', size: 3, onchange: e => { b.identity.logo = e.target.value; save(); } })),
-    field('اللون الأساسي', h('input', { type: 'color', value: b.identity?.primary, oninput: e => applyTheme({ identity: { ...b.identity, primary: e.target.value } }), onchange: e => { b.identity.primary = e.target.value; save(); } })),
-    field('العملة', h('input', { value: b.currency || 'SAR', size: 4, onchange: e => { b.currency = e.target.value; save(); } })));
+function brandEditor(b, store, refresh, redraw) {
+  b.identity ||= {}; b.channels ||= []; b.modules ||= {};
+  // حفظ هادي للتفاصيل، وحفظ مع تحديث القايمة للي بيغيّر شكل المنصة (الاسم، الرمز، الأقسام).
+  const save = async (full, what) => { await store.saveBrand(b, what && `${b.name}: ${what}`); if (full) { await redraw(); refresh(); } };
 
-  const channels = h('div', { class: 'chips' },
-    (b.channels || []).map((ch, i) => {
-      const c = CONNECTORS[ch.type];
-      return h('span', { class: 'chip' + (ch.status === 'off' ? ' off' : ''), title: (ch.capabilities || c?.capabilities || []).map(x => CAPABILITY_LABELS[x] || x).join('، ') },
-        c?.icon, ' ', c?.name || ch.type, ch.label ? h('small', {}, ' ', ch.label) : null,
-        h('button', { class: 'x', title: 'شيل', onclick: () => { b.channels.splice(i, 1); save(); } }, '×'));
-    }),
+  const identity = h('div', { class: 'row' },
+    field('الاسم', h('input', { value: b.name, onchange: e => { b.name = e.target.value.trim() || b.name; save(true, 'غيّر الاسم'); } })),
+    field('وصف قصير', h('input', { value: b.tagline || '', placeholder: 'مثلاً: عطور وعود وبخور', onchange: e => { b.tagline = e.target.value; save(false, 'غيّر الوصف'); } })),
+
+    field('اللون الأساسي', h('input', { type: 'color', value: b.identity.primary || '#2b2f36', oninput: e => applyTheme({ identity: { ...b.identity, primary: e.target.value } }), onchange: e => { b.identity.primary = e.target.value; save(true, 'غيّر اللون الأساسي'); } })),
+    field('لون التمييز', h('input', { type: 'color', value: b.identity.accent || '#c9a227', oninput: e => applyTheme({ identity: { ...b.identity, accent: e.target.value } }), onchange: e => { b.identity.accent = e.target.value; save(true, 'غيّر لون التمييز'); } })),
+    field('العملة', h('select', { onchange: e => { b.currency = e.target.value; save(false, 'غيّر العملة لـ ' + b.currency); } },
+      ['SAR', 'AED', 'KWD', 'QAR', 'BHD', 'OMR', 'EGP', 'USD'].map(c => h('option', { value: c, selected: (b.currency || 'SAR') === c }, c)))),
+    field('المعرّف', h('input', { value: b.id, disabled: true, size: 8, title: 'المعرّف ثابت لأنه مربوط بالبيانات واللينكات' })));
+
+  const pick = h('div', { class: 'logo-pick' },
+    LOGO_CHOICES.map(x => h('button', { type: 'button', class: b.identity.logo === x ? 'on' : '', onclick: () => { b.identity.logo = x; save(true, 'غيّر الرمز'); } }, x)),
+    h('input', { value: b.identity.logo || '', size: 3, title: 'أو اكتب/الصق أي رمز', placeholder: brandMark(b), onchange: e => { b.identity.logo = e.target.value.trim(); save(true, 'غيّر الرمز'); } }));
+
+  const channelRow = (ch, i) => {
+    const c = CONNECTORS[ch.type];
+    const caps = (ch.capabilities || c?.capabilities || []).map(x => CAPABILITY_LABELS[x] || x).join('، ');
+    return h('li', {},
+      h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
+        h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 18, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } }),
+        h('br'), h('small', { class: 'muted' }, caps)),
+      h('span', {},
+        h('select', { onchange: e => { ch.status = e.target.value; save(true, `${c?.name || ch.type} بقت ${CHANNEL_STATUS[ch.status]}`); } },
+          Object.entries(CHANNEL_STATUS).map(([k, l]) => h('option', { value: k, selected: statusOf(ch) === k }, l))),
+        h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×')));
+  };
+  const channels = h('div', {},
+    b.channels.length ? h('ul', { class: 'list' }, b.channels.map(channelRow)) : h('p', { class: 'muted small' }, 'البراند ده لسه مش على أي منصة.'),
     h('select', {
-      onchange: e => { if (!e.target.value) return; (b.channels ||= []).push({ type: e.target.value, status: 'pending' }); save(); },
-    }, h('option', { value: '' }, '+ ربط قناة'),
+      onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
+    }, h('option', { value: '' }, '+ إضافة منصة / قناة'),
       Object.entries(CONNECTOR_KINDS).map(([k, l]) => h('optgroup', { label: l },
         Object.entries(CONNECTORS).filter(([, c]) => c.kind === k).map(([id, c]) => h('option', { value: id }, c.name))))));
 
-  const mods = h('div', { class: 'checks' }, brandModules.map(m => h('label', {},
-    h('input', { type: 'checkbox', checked: !!b.modules?.[m.id]?.enabled, onchange: e => { (b.modules ||= {})[m.id] = { ...(b.modules[m.id] || {}), enabled: e.target.checked }; save(); } }),
-    ' ', m.icon, ' ', m.name)));
+  const mods = h('div', { class: 'checks' }, brandModules.map(m => {
+    const cfg = b.modules[m.id] || {};
+    const noLegacy = m.status === 'legacy' && !cfg.legacyUrl;
+    const missing = (m.requires || []).filter(cap => !brandHas(b, cap));
+    const note = noLegacy ? 'النظام الحالي خاص بأرض الأجداد، هيتاح للبراند ده لما القسم ينتقل للمنصة'
+      : missing.length ? 'محتاج قناة فيها: ' + missing.map(x => CAPABILITY_LABELS[x] || x).join('، ')
+      : m.status === 'planned' ? 'قريبًا' : '';
+    return h('label', { title: note },
+      h('input', { type: 'checkbox', disabled: noLegacy, checked: !!cfg.enabled && !noLegacy, onchange: e => { b.modules[m.id] = { ...cfg, enabled: e.target.checked }; save(true, `${e.target.checked ? 'فعّل' : 'قفل'} قسم ${m.name}`); } }),
+      ' ', m.icon, ' ', m.name, note ? h('small', { class: 'muted' }, ' · ', note) : null);
+  }));
 
-  return card(`${b.identity?.logo || ''} ${b.name}`,
-    identity,
-    h('h4', {}, 'القنوات والموصّلات'), channels,
-    h('p', { class: 'muted small' }, 'القناة الجديدة بتبقى «مستنية ربط» لحد ما مفاتيحها تتحط على السيرفر.'),
+  return card(`${brandMark(b)} إعدادات ${b.name}`,
+    h('h4', {}, 'الهوية'), identity,
+    h('h4', {}, 'الرمز'), pick, h('p', { class: 'muted small' }, 'لو مفيش رمز، بيظهر أول حرف من اسم البراند.'),
+    h('h4', {}, 'المنصات والقنوات'), channels,
+    h('p', { class: 'muted small' }, 'القناة «مستنية ربط» لحد ما مفاتيحها تتحط على السيرفر. «موقوفة» = مش بتتحسب في البراند.'),
     h('h4', {}, 'الأقسام المفعّلة'), mods,
-    b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة: ', b.extensions.join('، ')) : null);
+    b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
+    h('p', { style: 'margin-top:16px' }, h('button', {
+      class: 'link danger', onclick: async () => {
+        if (!confirm(`أرشفة ${b.name}؟ هيختفي من القايمة للكل، وبياناته محفوظة وتقدر ترجّعه.`)) return;
+        b.archived = true; await store.saveBrand(b, `أرشف البراند ${b.name}`); ui.open = null; await redraw(); refresh();
+      },
+    }, 'أرشفة البراند')));
 }
 
-async function team({ store }, redraw) {
-  const [members, brandList] = await Promise.all([store.members(), store.brands()]);
+async function team({ store, user }, redraw) {
+  const [members, allBrands] = await Promise.all([store.members(), store.brands()]);
+  const brandList = allBrands.filter(b => !b.archived);
   const rows = [];
+  // اقتراح تلقائي: براند لسه مالوش فريق (أو ناقصه ناس) ← اقترح الناس اللي شغالة في براند تاني بنفس أدوارهم.
+  const staff = members.filter(m => !m.isOwner && !m.isAdmin);
+  for (const B of brandList.filter(x => !x.archived)) {
+    const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled).map(mod => mod.id);
+    if (!enabled.length) continue;
+    const cands = staff.filter(m => !m.brands?.[B.id]).map(m => {
+      const from = Object.entries(m.brands || {}).find(([id]) => id !== B.id);
+      if (!from) return null;
+      const roles = Object.fromEntries(Object.entries(from[1].modules || {}).filter(([mod]) => enabled.includes(mod)));
+      return Object.keys(roles).length ? { m, roles, fromName: brandList.find(x => x.id === from[0])?.name || from[0] } : null;
+    }).filter(Boolean);
+    if (!cands.length) continue;
+    const picks = new Set(cands.map(c => c.m.email));
+    rows.push(card(`💡 اقتراح لفريق ${brandMark(B)} ${B.name}`,
+      h('p', { class: 'muted small' }, 'الناس دي شغالة في براند تاني. علّم على اللي عايزه يشتغل هنا بنفس أدواره (في الأقسام المفعّلة للبراند ده بس)، وتقدر تعدّل بعدها.'),
+      h('ul', { class: 'list' }, cands.map(c => h('li', {},
+        h('label', {}, h('input', { type: 'checkbox', checked: true, onchange: e => e.target.checked ? picks.add(c.m.email) : picks.delete(c.m.email) }), ' ', h('b', {}, c.m.name || c.m.email)),
+        h('small', { class: 'muted' }, Object.entries(c.roles).map(([mod, r]) => `${brandModules.find(x => x.id === mod)?.name}: ${ROLE_LABELS[r] || r}`).join('، '), ` (زي ${c.fromName})`)))),
+      h('button', { class: 'primary', onclick: async e => {
+        e.target.disabled = true;
+        for (const c of cands.filter(c => picks.has(c.m.email))) {
+          c.m.brands = { ...(c.m.brands || {}), [B.id]: { modules: { ...c.roles } } };
+          await store.saveMember(c.m, `ضاف ${c.m.name || c.m.email} لفريق ${B.name} بنفس أدواره في ${c.fromName}`);
+        }
+        redraw();
+      } }, 'ضيفهم')));
+  }
   for (const m of members) {
     const head = h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), h('small', { class: 'muted' }, ' ', m.email),
       m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير النظام') : null);
@@ -95,16 +173,59 @@ async function team({ store }, redraw) {
               await store.saveMember(m);
             },
           }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, selected: m.brands?.[b.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r))))))))));
-    rows.push(card(null, head, grid));
+    const self = m.email === user.email;
+    const actions = m.isOwner ? null : h('div', { class: 'chips', style: 'margin-top:10px' },
+      h('label', { class: 'small', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
+        type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
+          if (e.target.checked && !confirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`)) { e.target.checked = false; return; }
+          m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); redraw();
+        },
+      }), ' مدير نظام كامل'),
+      self ? null : h('button', { class: 'link danger', onclick: async () => {
+        if (!confirm(`تشيل ${m.name || m.email} من الفريق؟ مش هيقدر يدخل المنصة تاني.`)) return;
+        await store.deleteMember(m.email); redraw();
+      } }, 'شيل من الفريق'));
+    rows.push(card(null, head, grid, actions));
   }
   rows.push(card('عضو جديد', h('button', {
     class: 'primary', onclick: async () => {
       const email = prompt('إيميل جوجل بتاعه؟'); if (!email) return;
       const name = prompt('اسمه؟') || '';
-      await store.saveMember({ email: email.trim().toLowerCase(), name, brands: {} }); redraw();
+      const e = email.trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return alert('الإيميل مش صح.');
+      if (members.some(x => x.email === e)) return alert('العضو ده موجود بالفعل.');
+      await store.saveMember({ email: e, name, brands: {} }, `ضاف ${name || e} للفريق`); redraw();
     },
   }, '+ إضافة عضو')));
   return h('div', {}, rows);
+}
+
+// سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.
+const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق' };
+async function log({ store }) {
+  const [events, brandList, members] = await Promise.all([store.events({ limit: 500 }), store.brands(), store.members()]);
+  const nameOf = e => members.find(m => m.email === e)?.name || e;
+  const brandName = id => brandList.find(b => b.id === id)?.name || id || '';
+  const f = { by: '', type: '', brand: '' };
+  const tbody = h('tbody');
+  const draw = () => tbody.replaceChildren(...events
+    .filter(e => (!f.by || e.by === f.by) && (!f.type || e.type === f.type) && (!f.brand || e.brandId === f.brand))
+    .map(e => h('tr', {},
+      h('td', { class: 'small' }, e.at ? new Date(e.at).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '…'),
+      h('td', {}, e.byName || nameOf(e.by)),
+      h('td', { class: 'small' }, LOG_TYPES[e.type] || e.type),
+      h('td', {}, e.text || '', e.device ? h('small', { class: 'muted' }, ' · ', e.device) : null),
+      h('td', { class: 'small muted' }, brandName(e.brandId)))));
+  const sel = (key, label, opts) => h('select', { onchange: ev => { f[key] = ev.target.value; draw(); } },
+    h('option', { value: '' }, label), opts.map(([v, l]) => h('option', { value: v }, l)));
+  draw();
+  return card('سجل النشاط',
+    h('div', { class: 'chips' },
+      sel('by', 'كل الناس', [...new Set(events.map(e => e.by))].map(e => [e, nameOf(e)])),
+      sel('type', 'كل الحركات', Object.entries(LOG_TYPES)),
+      sel('brand', 'كل البراندات', brandList.map(b => [b.id, b.name]))),
+    h('p', { class: 'muted small' }, `آخر ${events.length} حركة. بيشوفه المالك ومدير النظام بس.`),
+    h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الوقت', 'مين', 'النوع', 'عمل إيه', 'البراند'].map(x => h('th', {}, x)))), tbody)));
 }
 
 async function connectors() {

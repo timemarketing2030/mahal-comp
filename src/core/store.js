@@ -7,7 +7,7 @@ const FB = 'https://www.gstatic.com/firebasejs/12.9.0';
 
 // ─────────────── الوضع التجريبي ───────────────
 function demoStore() {
-  const KEY = 'mahal_demo_v1';
+  const KEY = 'mahal_demo_v2';
   const load = () => JSON.parse(localStorage.getItem(KEY) || 'null') || structuredClone(SEED);
   let db = load();
   const save = () => localStorage.setItem(KEY, JSON.stringify(db));
@@ -29,15 +29,18 @@ function demoStore() {
 
     async workspace() { return db.workspace; },
     async brands() { return db.brands; },
-    async saveBrand(b) { const i = db.brands.findIndex(x => x.id === b.id); i < 0 ? db.brands.push(b) : (db.brands[i] = b); save(); },
+    async saveBrand(b, what) { const i = db.brands.findIndex(x => x.id === b.id); i < 0 ? db.brands.push(b) : (db.brands[i] = b); save(); this.log('brand', what || 'عدّل إعدادات البراند', { brandId: b.id }); },
     async member(email) { return db.members.find(m => m.email === email) || null; },
     async members() { return db.members; },
-    async saveMember(m) { const i = db.members.findIndex(x => x.email === m.email); i < 0 ? db.members.push(m) : (db.members[i] = m); save(); },
+    async saveMember(m, what) { const i = db.members.findIndex(x => x.email === m.email); i < 0 ? db.members.push(m) : (db.members[i] = m); save(); this.log('team', what || 'عدّل صلاحيات ' + (m.name || m.email), { target: m.email }); },
+    async deleteMember(email) { db.members = db.members.filter(m => m.email !== email); save(); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); },
+    async events({ limit = 300 } = {}) { return (db.events || []).slice(-limit).reverse(); },
     async orders(brandId, { limit = 100 } = {}) {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async emit(event) { (db.events ||= []).push({ ...event, at: new Date().toISOString() }); save(); },
+    async log(type, text, extra = {}) { if (user) await this.emit({ type, text, by: user.email, byName: user.name || '', ...extra }); },
   };
 }
 
@@ -48,7 +51,7 @@ async function firebaseStore() {
   ]);
   const app = initializeApp(FIREBASE);
   const auth = authM.getAuth(app);
-  const db = fs.getFirestore(app, FIRESTORE_DB);
+  const db = fs.initializeFirestore(app, { ignoreUndefinedProperties: true }, FIRESTORE_DB);
   const ws = (...p) => [`workspaces/${WORKSPACE_ID}`, ...p].join('/');
   const all = async (path, ...q) => (await fs.getDocs(q.length ? fs.query(fs.collection(db, path), ...q) : fs.collection(db, path)))
     .docs.map(d => ({ id: d.id, ...d.data() }));
@@ -63,15 +66,25 @@ async function firebaseStore() {
 
     async workspace() { const s = await fs.getDoc(fs.doc(db, ws())); return s.exists() ? { id: s.id, ...s.data() } : { id: WORKSPACE_ID }; },
     async brands() { return all(ws('brands')); },
-    async saveBrand(b) { const { id, ...rest } = b; await fs.setDoc(fs.doc(db, ws('brands', id)), rest, { merge: true }); },
+    // الحفظ بيكتب المستند كله (مش merge) عشان أي حاجة اتشالت تتشال فعلًا.
+    async saveBrand(b, what) { const { id, ...rest } = b; await fs.setDoc(fs.doc(db, ws('brands', id)), rest); this.log('brand', what || 'عدّل إعدادات البراند', { brandId: id }); },
     async member(email) { const s = await fs.getDoc(fs.doc(db, ws('members', email))); return s.exists() ? { email, ...s.data() } : null; },
     async members() { return (await all(ws('members'))).map(m => ({ email: m.id, ...m })); },
-    async saveMember(m) { const { email, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest, { merge: true }); },
+    async saveMember(m, what) { const { email, id, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); },
+    async deleteMember(email) { await fs.deleteDoc(fs.doc(db, ws('members', email))); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); },
+    async events({ limit = 300 } = {}) {
+      return (await all(ws('events'), fs.orderBy('at', 'desc'), fs.limit(limit))).map(e => ({ ...e, at: e.at?.toDate?.().toISOString() || '' }));
+    },
     async orders(brandId, { limit = 100 } = {}) {
       return all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit));
     },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async emit(event) { await fs.addDoc(fs.collection(db, ws('events')), { ...event, at: fs.serverTimestamp() }); },
+    // سجل النشاط: مين عمل إيه وإمتى. المدير بس اللي يقرأه (firestore.rules).
+    async log(type, text, extra = {}) {
+      const u = auth.currentUser; if (!u) return;
+      try { await this.emit({ type, text, by: u.email.toLowerCase(), byName: u.displayName || '', ...extra }); } catch (e) { console.warn('log', e); }
+    },
   };
 }
 
