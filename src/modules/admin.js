@@ -32,6 +32,15 @@ async function brands({ store, refresh }, redraw) {
       await redraw(); refresh();
     },
   }, '+ إضافة براند')));
+  // قوالب جاهزة لبراندات معروفة: كل واحد يتضاف لوحده، واللي اتضاف مايظهرش تاني.
+  const { SEED } = await import('../demo/seed.js');
+  const left = SEED.brands.filter(t => !list.some(b => b.id === t.id));
+  if (left.length) wrap.append(card('من قالب جاهز', h('div', { class: 'grid' }, left.map(t => h('button', {
+    onclick: async () => {
+      await store.saveBrand({ ...t, channels: t.channels.map(c => ({ ...c, status: 'off' })) });
+      await redraw(); refresh();
+    },
+  }, `${t.identity.logo} أضف ${t.name}`)))));
   return wrap;
 }
 

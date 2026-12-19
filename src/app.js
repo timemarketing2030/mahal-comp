@@ -44,21 +44,33 @@ async function route() {
   }
 }
 
-// أول تشغيل: المنصة فاضية، المدير يبدأ بالبراندات الأولى بضغطة.
+// أول تشغيل: المنصة فاضية. كل براند يتضاف لوحده، من قالب جاهز أو براند جديد فاضي.
 function firstRun() {
-  const btn = h('button', {
-    class: 'primary', onclick: async () => {
-      btn.disabled = true; btn.textContent = 'بيجهّز…';
-      const { SEED } = await import('./demo/seed.js');
-      for (const b of SEED.brands) {
-        await store.saveBrand({ ...b, channels: b.channels.map(c => ({ ...c, status: 'off' })) });
-      }
-      ctx.brands = brandsFor(ctx.member, await store.brands());
-      route();
-    },
-  }, 'ابدأ بأرض الأجداد وبروق');
+  const add = async (brand, btn) => {
+    btn.disabled = true; btn.textContent = 'بيضيف…';
+    await store.saveBrand(brand);
+    ctx.brands = brandsFor(ctx.member, await store.brands());
+    location.hash = `#/${brand.id}/admin`;
+    route();
+  };
+  const templates = h('div', { class: 'grid' });
+  import('./demo/seed.js').then(({ SEED }) => {
+    for (const b of SEED.brands) {
+      const btn = h('button', { class: 'primary', onclick: () => add({ ...b, channels: b.channels.map(c => ({ ...c, status: 'off' })) }, btn) }, `${b.identity.logo} أضف ${b.name}`);
+      templates.append(btn);
+    }
+    const blank = h('button', {
+      onclick: () => {
+        const name = prompt('اسم البراند؟'); if (!name) return;
+        const id = prompt('معرّف إنجليزي قصير (هيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
+        if (!id) return;
+        add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} }, blank);
+      },
+    }, '+ براند جديد فاضي');
+    templates.append(blank);
+  });
   return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🏁'), h('h2', {}, 'أهلًا في ' + APP_NAME),
-    h('p', {}, 'المنصة لسه فاضية. ابدأ بالبراندين، وبعدها تعدّل أي حاجة أو تضيف براند جديد من الإدارة.'), btn);
+    h('p', {}, 'المنصة لسه فاضية. ضيف أول براند. كل براند منفصل ببياناته وإعداداته، وتضيف الباقي بعدين من الإدارة.'), templates);
 }
 
 async function renderModule(mod, brand) {
