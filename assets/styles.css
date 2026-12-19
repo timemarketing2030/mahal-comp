@@ -81,3 +81,4 @@ a.chip { text-decoration:none; color:inherit; }
 .connect-box { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:8px; }
 .connect-box input { min-width:220px; }
 .err { color:#b91c1c; }
+.masked { -webkit-text-security:disc; }

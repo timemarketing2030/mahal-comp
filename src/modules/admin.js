@@ -102,7 +102,7 @@ function brandEditor(b, store, refresh, redraw) {
       panel.replaceChildren(h('div', { class: 'connect-box' },
         h('p', { class: 'muted small', dir: 'auto' }, spec.help.replace('{brand}', b.id)),
         h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
-          type: f.secret ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off', dir: 'ltr',
+          type: 'text', class: f.secret ? 'masked' : '', name: 'mc_' + f.id + '_' + Math.random().toString(36).slice(2), placeholder: f.placeholder || '', autocomplete: 'one-time-code', 'data-lpignore': 'true', 'data-1p-ignore': 'true', spellcheck: 'false', dir: 'ltr',
           oninput: e => { vals[f.id] = e.target.value.trim(); },
         })))),
         h('div', { class: 'chips' }, go, h('button', { class: 'link', onclick: () => panel.replaceChildren() }, 'إلغاء')),
