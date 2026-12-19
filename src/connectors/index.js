@@ -107,7 +107,7 @@ export const CONNECT_FIELDS = {
     ],
   },
   salla: {
-    help: 'التوكن بييجي من تطبيق سلة متثبت على المتجر (بوابة شركاء سلة ← تطبيقك ← Access token).',
+    help: 'الأسهل: في بوابة شركاء سلة اعمل تطبيق خاص، وفي إعداداته خلّي Webhook URL هو: https://europe-west1-ajdad-products.cloudfunctions.net/hooks/salla/{brand} واختار Easy Mode، وبعدين ثبّته على متجرك. سلة هتبعت التوكن للسيرفر لوحدها والحالة هتبقى «متوصلة». أو حط التوكن هنا لو معاك.',
     fields: [{ id: 'accessToken', label: 'Access token', placeholder: 'ory_at_...', secret: true }],
   },
 };

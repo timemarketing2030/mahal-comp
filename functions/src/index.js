@@ -30,9 +30,18 @@ function sig(body, key, given, enc) {
 }
 
 export const hooks = onRequest({ region: 'europe-west1' }, async (req, res) => {
-  const [, , connector, brandId] = req.path.split('/'); // /hooks/<connector>/<brandId>
+  // بيشتغل من لينك الدالة (/salla/ajdad) أو من الاستضافة (/hooks/salla/ajdad)
+  const parts = req.path.split('/').filter(Boolean);
+  if (parts[0] === 'hooks') parts.shift();
+  const [connector, brandId] = parts;
   const n = NORMALIZERS[connector];
   if (!n || !brandId) return res.status(404).send('unknown');
+  // سلة (Easy Mode): لما التطبيق يتثبت على المتجر، سلة بتبعت التوكن هنا لوحدها، فمحدش بيكتب مفاتيح.
+  if (connector === 'salla' && req.body?.event === 'app.store.authorize') {
+    try { await sallaAuthorize(brandId, req.body); res.send('ok'); }
+    catch (e) { console.error(e); res.status(400).send('rejected'); }
+    return;
+  }
   const s = await secret(brandId, connector);
   if (!n.verify(req, s)) return res.status(401).send('bad signature');
 
@@ -119,3 +128,25 @@ export const syncNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, a
   if (!m?.isAdmin && m?.brands?.[brandId]?.modules?.orders !== 'manager') throw new HttpsError('permission-denied', 'السحب لمدير النظام أو مدير الطلبات.');
   return syncChannel(db, WS, brandId, index);
 });
+
+async function sallaAuthorize(brandId, body) {
+  const token = body.data?.access_token;
+  if (!token) throw new Error('no token');
+  // نتأكد إن التوكن حقيقي وبنعرف المتجر منه
+  const r = await TESTERS.salla({ accessToken: token });
+  const ref = db.doc(`${WS}/brands/${brandId}`);
+  const brand = (await ref.get()).data();
+  const index = (brand?.channels || []).findIndex(c => c.type === 'salla');
+  if (index < 0) throw new Error('brand has no salla channel');
+  const ch = brand.channels[index];
+  // بعد أول ربط المتجر بيتقفل: توكن من متجر تاني مايتقبلش
+  if (ch.info?.storeId && String(ch.info.storeId) !== String(r.info.storeId)) throw new Error('different store');
+  const key = `${brandId}_salla${index ? '_' + index : ''}`;
+  await db.doc(`${WS}/secrets/${key}`).set({ accessToken: token, refreshToken: body.data.refresh_token || null,
+    expires: body.data.expires || null, merchant: body.merchant || null, connector: 'salla', brandId, by: 'salla', at: new Date() });
+  brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || r.info.account, info: r.info,
+    lastCheck: new Date().toISOString(), lastError: null, connectedBy: 'salla-app' };
+  await ref.update({ channels: brand.channels });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: سلة اتربطت من تثبيت التطبيق (${r.info.account})`, brandId, by: 'salla', at: new Date() });
+  await syncChannel(db, WS, brandId, index);
+}
