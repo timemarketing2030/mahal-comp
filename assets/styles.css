@@ -82,3 +82,8 @@ a.chip { text-decoration:none; color:inherit; }
 .connect-box input { min-width:220px; }
 .err { color:#b91c1c; }
 .masked { -webkit-text-security:disc; }
+.ads-entry .day-nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+.ads-grid input { width:90px; padding:6px; border:1px solid var(--line); border-radius:8px; text-align:center; }
+.ads-grid th { white-space:nowrap; }
+.ads-entry textarea { width:100%; margin:8px 0; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; }
+label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }

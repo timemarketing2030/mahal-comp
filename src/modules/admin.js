@@ -160,7 +160,10 @@ function brandEditor(b, store, refresh, redraw) {
   }));
   // إعدادات الأقسام المفعّلة (زي مصدر بيانات الإعلانات)
   const modConfig = brandModules.filter(m => m.config && b.modules[m.id]?.enabled).map(m => h('div', { class: 'row' },
-    m.config.map(f => field(`${m.icon} ${f.label}`, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
+    m.config.map(f => f.type === 'bool'
+      ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!b.modules[m.id][f.id],
+          onchange: e => { b.modules[m.id][f.id] = e.target.checked; save(true, `${e.target.checked ? 'شغّل' : 'وقّف'} ${f.label}`); } }), ` ${m.icon} ${f.label}`)
+      : field(`${m.icon} ${f.label}`, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
       onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } })))));
 
   return card(`${brandMark(b)} إعدادات ${b.name}`,

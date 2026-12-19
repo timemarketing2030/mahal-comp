@@ -41,7 +41,8 @@ export const MODULES = [
   {
     id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
-    config: [{ id: 'dataUrl', label: 'مصدر بيانات الإعلانات (لينك سكريبت جوجل /exec)' }],
+    config: [{ id: 'dataUrl', label: 'مصدر بيانات الإعلانات (لينك سكريبت جوجل /exec)' },
+      { id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' }],
   },
   {
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',

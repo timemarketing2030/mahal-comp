@@ -25,3 +25,14 @@ export async function sallaGet(url, token) {
   let body; try { body = await res.json(); } catch { body = null; }
   return { status: res.status, body };
 }
+
+// أي أمر تاني للوسيط (زي باك أب الإعلانات في الشيت)
+export async function relayCall(payload) {
+  const r = await relayConfig();
+  if (!r?.url) throw new Error('الوسيط مش متسجّل');
+  const res = await fetch(r.url, { method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(60000),
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, key: r.key }) });
+  const out = await res.json().catch(() => null);
+  if (!out) throw new Error('الوسيط ماردّش صح (' + res.status + ')');
+  return out.body;
+}

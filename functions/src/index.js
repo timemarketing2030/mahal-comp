@@ -10,6 +10,7 @@ import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared } from './sync.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import { relayCall } from './salla-http.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -161,3 +162,63 @@ async function sallaAuthorize(brandId, body) {
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: سلة اتربطت من تثبيت التطبيق (${r.info.account})`, brandId, by: 'salla', at: new Date() });
   await syncChannel(db, WS, brandId, index);
 }
+
+// ─────────── الإعلانات: تسجيل صرف اليوم ───────────
+// المنصة هي الأساس (brands/<b>/m/ads/daily/<YYYY-MM-DD>)، وملف الشهر على الشيت نسخة احتياطية بتتكتب مع كل حفظ
+// (عشان الداشبورد اللي بيقرا من الشيت يفضل شغال). الأيام اللي فات عليها أكتر من يومين تعديلها محتاج سبب.
+const ADS_PLATS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
+const ADS_F = ['spend', 'impr', 'clicks', 'conv', 'value', 'conf'];
+const ADS_LOCK_DAYS = 2;
+async function adsRole(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.ads;
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على الإعلانات.');
+  return { email, name: m?.name || email, role };
+}
+const riyadhToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
+const daysAgo = d => Math.round((Date.parse(riyadhToday()) - Date.parse(d)) / 864e5);
+
+export const getAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const { brandId, date } = req.data || {};
+  await adsRole(req.auth, brandId);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new HttpsError('invalid-argument', 'التاريخ غلط.');
+  const snap = await db.doc(`${WS}/brands/${brandId}/m/ads/daily/${date}`).get();
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  let sheet = null;
+  if (brand?.modules?.ads?.sheetBackup) { try { sheet = await relayCall({ action: 'adsDayGet', date }); } catch (e) { sheet = { ok: false, error: e.message }; } }
+  return { saved: snap.exists ? snap.data() : null, sheet, locked: daysAgo(date) > ADS_LOCK_DAYS };
+});
+
+export const saveAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 90 }, async req => {
+  const { brandId, date, plat = {}, notes = '', reason = '' } = req.data || {};
+  const who = await adsRole(req.auth, brandId);
+  if (who.role === 'viewer') throw new HttpsError('permission-denied', 'التسجيل لمسؤول الإعلانات أو المدير.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || daysAgo(date) < 0) throw new HttpsError('invalid-argument', 'التاريخ غلط.');
+  const clean = {};
+  for (const p of ADS_PLATS) {
+    if (!plat[p]) continue;
+    const o = {}; let any = false;
+    for (const f of ADS_F) { const v = plat[p][f]; o[f] = v === '' || v == null ? null : Number(v); if (o[f] != null) { any = true; if (!isFinite(o[f]) || o[f] < 0) throw new HttpsError('invalid-argument', 'فيه رقم غلط.'); } }
+    if (any) clean[p] = o;
+  }
+  const ref = db.doc(`${WS}/brands/${brandId}/m/ads/daily/${date}`);
+  const old = (await ref.get()).data();
+  const locked = daysAgo(date) > ADS_LOCK_DAYS;
+  if (locked && old && !String(reason).trim()) throw new HttpsError('failed-precondition', 'اليوم ده قديم: اكتب سبب التعديل.');
+  const history = (old?.history || []).slice(-30);
+  if (old) history.push({ at: new Date().toISOString(), by: who.email, reason: String(reason).slice(0, 300) || null, before: { plat: old.plat || {}, notes: old.notes || '' } });
+  const doc = { date, plat: clean, notes: String(notes).slice(0, 1000), by: who.email, byName: who.name, at: new Date().toISOString(), history };
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  let backup = null;
+  if (brand?.modules?.ads?.sheetBackup) {
+    // بنكتب كل المنصات (حتى الفاضية) عشان لو حد مسح رقم يتمسح من الشيت كمان
+    const full = Object.fromEntries(ADS_PLATS.map(p => [p, clean[p] || Object.fromEntries(ADS_F.map(f => [f, null]))]));
+    try { backup = await relayCall({ action: 'adsDaySet', date, plat: full, notes: doc.notes }); } catch (e) { backup = { ok: false, error: e.message }; }
+  }
+  doc.backup = backup ? { ok: !!backup.ok, error: backup.error || null, row: backup.row || null, at: new Date().toISOString() } : null;
+  await ref.set(doc);
+  await db.collection(`${WS}/events`).add({ type: 'ads', text: `${brand?.name || brandId}: سجّل صرف إعلانات ${date}${old ? ' (تعديل' + (reason ? ': ' + String(reason).slice(0, 80) : '') + ')' : ''}`, brandId, by: who.email, byName: who.name, at: new Date() });
+  return { ok: true, backup: doc.backup };
+});

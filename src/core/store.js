@@ -44,6 +44,8 @@ function demoStore() {
     async emit(event) { (db.events ||= []).push({ ...event, at: new Date().toISOString() }); save(); },
     // في التجريبي الربط بيتمثّل بس: أي بيانات كاملة = نجاح
     async call(name, data) {
+      if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3 }; }
+      if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
       const b = db.brands.find(x => x.id === data.brandId); const ch = b?.channels?.[data.index];
       if (!ch) throw new Error('القناة مش موجودة.');
       if (name === 'connectChannel') {
