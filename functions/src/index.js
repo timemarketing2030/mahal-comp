@@ -16,6 +16,7 @@ dns.setDefaultResultOrder('ipv4first');
 
 initializeApp();
 const db = getFirestore('mahal'); // قاعدة Firestore المنفصلة للمنصة
+db.settings({ ignoreUndefinedProperties: true }); // حقول ناقصة من المنصات ماتوقفش الكتابة
 const WS = 'workspaces/mahal';
 
 // الأسرار (مفاتيح كل براند) في workspaces/mahal/secrets/<brandId>_<connector> — القواعد مانعة أي قراءة من المتصفح
