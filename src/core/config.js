@@ -2,10 +2,20 @@
 // FIREBASE = null → وضع تجريبي: بيانات تجريبية في المتصفح، وتختار تدخل بأي شخص.
 // لما مشروع Firebase يتعمل: حط هنا firebaseConfig من Project settings ← Your apps ← Web app.
 // (القيم دي مش سرية، أي تطبيق ويب بيكشفها. الحماية في firestore.rules.)
-export const FIREBASE = null;
+export const FIREBASE = {
+  apiKey: 'AIzaSyC3GrtUG4kWfGi8IwcCzaE1HJ_FxAmH76Q',
+  authDomain: 'ajdad-products.firebaseapp.com',
+  projectId: 'ajdad-products',
+  storageBucket: 'ajdad-products.firebasestorage.app',
+  messagingSenderId: '476262795068',
+  appId: '1:476262795068:web:ddd257ff05ce16db3cc039',
+};
 
 // الشركة. كل البيانات تحت workspaces/<WORKSPACE_ID>. مساحة تانية = عميل تاني مستقبلاً.
 export const WORKSPACE_ID = 'mahal';
 
+// اسم قاعدة Firestore جوه المشروع ('(default)' للقاعدة الأساسية). قاعدة منفصلة = بيانات وقواعد معزولة.
+export const FIRESTORE_DB = 'mahal';
+
 export const APP_NAME = 'Mahal Comp';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';

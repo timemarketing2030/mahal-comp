@@ -1,6 +1,6 @@
 // طبقة البيانات: نفس الدوال في الوضع التجريبي وفي Firebase.
 // الأقسام بتكلم store بس، وماتعرفش البيانات جاية منين.
-import { FIREBASE, WORKSPACE_ID } from './config.js';
+import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB } from './config.js';
 import { SEED } from '../demo/seed.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/12.9.0';
@@ -48,7 +48,7 @@ async function firebaseStore() {
   ]);
   const app = initializeApp(FIREBASE);
   const auth = authM.getAuth(app);
-  const db = fs.getFirestore(app);
+  const db = fs.getFirestore(app, FIRESTORE_DB);
   const ws = (...p) => [`workspaces/${WORKSPACE_ID}`, ...p].join('/');
   const all = async (path, ...q) => (await fs.getDocs(q.length ? fs.query(fs.collection(db, path), ...q) : fs.collection(db, path)))
     .docs.map(d => ({ id: d.id, ...d.data() }));
@@ -75,4 +75,6 @@ async function firebaseStore() {
   };
 }
 
-export const store = FIREBASE ? await firebaseStore() : demoStore();
+// ?demo في اللينك يفتح الوضع التجريبي حتى لو Firebase متوصل (للتجربة والعرض).
+const DEMO = new URLSearchParams(location.search).has('demo');
+export const store = FIREBASE && !DEMO ? await firebaseStore() : demoStore();

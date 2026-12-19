@@ -27,7 +27,7 @@ function parseHash() {
 async function route() {
   const { brandId, moduleId } = parseHash();
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
-  if (!brand) return renderShell(null, [], empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
+  if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
   applyTheme(brand);
   const mods = modulesFor(ctx.member, brand);
@@ -42,6 +42,23 @@ async function route() {
     console.error(e);
     main.replaceWith(empty('حصلت مشكلة في فتح القسم: ' + e.message));
   }
+}
+
+// أول تشغيل: المنصة فاضية، المدير يبدأ بالبراندات الأولى بضغطة.
+function firstRun() {
+  const btn = h('button', {
+    class: 'primary', onclick: async () => {
+      btn.disabled = true; btn.textContent = 'بيجهّز…';
+      const { SEED } = await import('./demo/seed.js');
+      for (const b of SEED.brands) {
+        await store.saveBrand({ ...b, channels: b.channels.map(c => ({ ...c, status: 'off' })) });
+      }
+      ctx.brands = brandsFor(ctx.member, await store.brands());
+      route();
+    },
+  }, 'ابدأ بأرض الأجداد وبروق');
+  return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🏁'), h('h2', {}, 'أهلًا في ' + APP_NAME),
+    h('p', {}, 'المنصة لسه فاضية. ابدأ بالبراندين، وبعدها تعدّل أي حاجة أو تضيف براند جديد من الإدارة.'), btn);
 }
 
 async function renderModule(mod, brand) {

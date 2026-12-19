@@ -9,7 +9,7 @@ import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 
 initializeApp();
-const db = getFirestore();
+const db = getFirestore('mahal'); // قاعدة Firestore المنفصلة للمنصة
 const WS = 'workspaces/mahal';
 
 // الأسرار (مفاتيح كل براند) في workspaces/mahal/secrets/<brandId>_<connector> — القواعد مانعة أي قراءة من المتصفح
