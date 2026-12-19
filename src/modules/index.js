@@ -6,6 +6,7 @@
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
+// config    إعدادات القسم لكل براند (بتظهر في إعدادات البراند لما القسم يتفعّل)
 
 export const MODULES = [
   {
@@ -38,8 +39,9 @@ export const MODULES = [
     roles: ['viewer', 'fulfillment', 'manager'],
   },
   {
-    id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'legacy',
-    roles: ['viewer', 'media_buyer', 'manager'],
+    id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
+    roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
+    config: [{ id: 'dataUrl', label: 'مصدر بيانات الإعلانات (لينك سكريبت جوجل /exec)' }],
   },
   {
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',

@@ -154,13 +154,17 @@ function brandEditor(b, store, refresh, redraw) {
       h('input', { type: 'checkbox', disabled: noLegacy, checked: !!cfg.enabled && !noLegacy, onchange: e => { b.modules[m.id] = { ...cfg, enabled: e.target.checked }; save(true, `${e.target.checked ? 'فعّل' : 'قفل'} قسم ${m.name}`); } }),
       ' ', m.icon, ' ', m.name, note ? h('small', { class: 'muted' }, ' · ', note) : null);
   }));
+  // إعدادات الأقسام المفعّلة (زي مصدر بيانات الإعلانات)
+  const modConfig = brandModules.filter(m => m.config && b.modules[m.id]?.enabled).map(m => h('div', { class: 'row' },
+    m.config.map(f => field(`${m.icon} ${f.label}`, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
+      onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } })))));
 
   return card(`${brandMark(b)} إعدادات ${b.name}`,
     h('h4', {}, 'الهوية'), identity,
     h('h4', {}, 'الرمز'), pick, h('p', { class: 'muted small' }, 'لو مفيش رمز، بيظهر أول حرف من اسم البراند.'),
     h('h4', {}, 'المنصات والقنوات'), channels,
     h('p', { class: 'muted small' }, 'اضغط «ربط» وحط بيانات الـ API، والسيرفر بيجرّبها: لو نجحت الحالة بتبقى «متوصلة» لوحدها. «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),
-    h('h4', {}, 'الأقسام المفعّلة'), mods,
+    h('h4', {}, 'الأقسام المفعّلة'), mods, ...modConfig,
     b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
     h('p', { style: 'margin-top:16px' }, h('button', {
       class: 'link danger', onclick: async () => {

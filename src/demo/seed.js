@@ -21,7 +21,7 @@ export const SEED = {
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
         fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
-        ads: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-dashboard/' },
+        ads: { enabled: true, dataUrl: 'https://script.google.com/macros/s/AKfycbxIzKBDRqOccmGXvioilFoTTBNqFJxDvU0S6RaToQtH9yMShzADnJzXSNLJx3fECV7xwA/exec' },
         accounting: { enabled: true }, seo: { enabled: true },
       },
       extensions: ['ajdad.pricing', 'ajdad.whitening'],
