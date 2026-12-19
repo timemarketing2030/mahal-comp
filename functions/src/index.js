@@ -11,6 +11,7 @@ import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared } from './sync.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall } from './salla-http.js';
+import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -278,4 +279,52 @@ export const syncShares = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   }
   await db.collection(`${WS}/events`).add({ type: 'team', text: 'اتحدثت مشاركة فولدرات الدرايف حسب أدوار الفريق', by: email, at: new Date() });
   return out;
+});
+
+// ===== تجهيز الطلبات =====
+async function fulfillmentRole(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.fulfillment;
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على تجهيز الطلبات.');
+  return { email, name: m?.name || email, role, isAdmin: !!(m?.isAdmin || m?.isOwner) };
+}
+
+export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const { brandId, action, args = [] } = req.data || {};
+  const who = await fulfillmentRole(req.auth, brandId);
+  if (!allowed(who.role, action)) throw new HttpsError('permission-denied', 'الحركة دي لمدير التجهيز بس.');
+  const cfg = await boardConfig(db, WS, brandId);
+  if (!cfg?.url) throw new HttpsError('failed-precondition', 'لوحة التجهيز مش مربوطة بالبراند ده لسه.');
+  let out;
+  try { out = await boardCall(cfg, who, action, args); } catch (e) { throw new HttpsError('unavailable', e.message); }
+  if (action === 'getData' && who.role === 'manager') { try { await saveSnapshot(db, WS, brandId, out); } catch (e) { console.warn('snapshot', e.message); } }
+  if (action !== 'getData' && action !== 'getFile') {
+    const what = { sendCommand: `بعت أمر للتجهيز: ${args[0]}${args[1] ? ' — ' + args[1] : ''}`, cancelCommand: `لغى أمر تجهيز ${args[0]}`, markBundleSent: `علّم التجميعة ${args[0]} ${args[1] ? 'اتبعتت' : 'رجعت مفتوحة'}` }[action];
+    await db.collection(`${WS}/events`).add({ type: 'fulfillment', text: what, brandId, by: who.email, at: new Date() });
+  }
+  return out;
+});
+
+// ربط لوحة قديمة ببراند (مدير النظام): بيحفظ لينك /exec ويعمل المفتاح
+export const fulfillmentConnect = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
+  await requireAdmin(req.auth);
+  const { brandId, url } = req.data || {};
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url || '')) throw new HttpsError('invalid-argument', 'لينك اللوحة لازم يكون لينك سكريبت جوجل /exec.');
+  await db.doc(`${WS}/secrets/_fulfillment_${brandId}`).set({ url }, { merge: true });
+  const cfg = await boardConfig(db, WS, brandId, true);
+  try { const d = await boardCall(cfg, { role: 'manager', name: 'المنصة' }, 'getData'); const n = await saveSnapshot(db, WS, brandId, d); return { ok: true, saved: n }; }
+  catch (e) { return { ok: false, error: e.message }; }
+});
+
+// نسخة Firebase بتتحدث كل 10 دقايق لكل براند مربوط
+export const fulfillmentSync = onSchedule({ region: 'europe-west1', schedule: 'every 10 minutes', timeoutSeconds: 300, memory: '512MiB' }, async () => {
+  const secrets = await db.collection(`${WS}/secrets`).get();
+  for (const d of secrets.docs) {
+    if (!d.id.startsWith('_fulfillment_')) continue;
+    const brandId = d.id.slice('_fulfillment_'.length);
+    try { const data = await boardCall(d.data(), { role: 'manager', name: 'المنصة' }, 'getData'); await saveSnapshot(db, WS, brandId, data); }
+    catch (e) { console.warn('fulfillmentSync', brandId, e.message); }
+  }
 });

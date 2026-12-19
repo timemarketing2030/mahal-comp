@@ -35,8 +35,8 @@ export const MODULES = [
     roles: ['viewer', 'agent', 'manager'],
   },
   {
-    id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'legacy',
-    roles: ['viewer', 'fulfillment', 'manager'],
+    id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'live',
+    roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./fulfillment.js'),
   },
   {
     id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
