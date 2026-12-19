@@ -9,7 +9,11 @@ import { getFirestore } from 'firebase-admin/firestore';
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
 export const SHARED_DOCS = { salla: 'secrets/salla' };
-const pickToken = d => d && (d.accessToken || d.access_token || d.token || d.data?.access_token || d.value);
+const pickToken = d => {
+  if (!d) return null;
+  if (typeof d.json === 'string') { try { d = { ...d, ...JSON.parse(d.json) }; } catch {} } // لوحة الطلبات بتحفظه نص JSON
+  return d.accessToken || d.access_token || d.token || d.data?.access_token || d.data?.accessToken || d.value || null;
+};
 export async function resolveSecret(s) {
   if (!s?.sharedDoc) return s;
   const d = (await getFirestore().doc(s.sharedDoc).get()).data();
