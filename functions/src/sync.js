@@ -52,18 +52,25 @@ const FETCHERS = {
       if (page >= (+headers.get('x-wp-totalpages') || 1)) return;
     }
   },
-  // سلة: القايمة مختصرة، فبنجيب تفاصيل كل طلب
-  async *salla(s, since) {
+  // سلة: القايمة مختصرة فبنجيب تفاصيل كل طلب (6 مع بعض). بنمشي بشبابيك يومين من الأقدم للأحدث،
+  // وبعد كل شباك بنحفظ نقطة الوصول، فلو الوقت خلص اللفة الجاية تكمّل من مكانها.
+  async *salla(s, since, deadline) {
     const sget = async url => { const r = await sallaGet(url, s.accessToken); if (r.status !== 200) throw new Error(`HTTP ${r.status}`); return { body: r.body }; };
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      const q = new URLSearchParams({ per_page: '50', page: String(page), from_date: since.toISOString().slice(0, 10) });
-      const { body } = await sget(`https://api.salla.dev/admin/v2/orders?${q}`);
-      const list = body.data || [];
-      if (!list.length) return;
-      const full = [];
-      for (const o of list) full.push((await sget(`https://api.salla.dev/admin/v2/orders/${o.id}`)).body.data);
-      yield full;
-      if (page >= (body.pagination?.totalPages || 1)) return;
+    const day = d => d.toISOString().slice(0, 10);
+    for (let from = new Date(since); from < new Date(); from = new Date(from.getTime() + 2 * DAY)) {
+      const to = new Date(Math.min(from.getTime() + 2 * DAY - 1, Date.now()));
+      for (let page = 1; page <= 40; page++) {
+        if (Date.now() > deadline) return;
+        const q = new URLSearchParams({ per_page: '50', page: String(page), from_date: day(from), to_date: day(to) });
+        const { body } = await sget(`https://api.salla.dev/admin/v2/orders?${q}`);
+        const list = body.data || [];
+        const full = [];
+        for (let i = 0; i < list.length; i += 6)
+          full.push(...await Promise.all(list.slice(i, i + 6).map(async o => (await sget(`https://api.salla.dev/admin/v2/orders/${o.id}`)).body.data)));
+        const lastPage = !list.length || page >= (body.pagination?.totalPages || 1);
+        yield { orders: full, checkpoint: lastPage ? to.toISOString() : null };
+        if (lastPage) break;
+      }
     }
   },
 };
@@ -71,7 +78,8 @@ const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder }
 
 export const canSync = type => !!FETCHERS[type];
 
-export async function syncChannel(db, WS, brandId, index) {
+export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
+  const deadline = Date.now() + budgetMs;
   const ref = db.doc(`${WS}/brands/${brandId}`);
   const brand = (await ref.get()).data();
   const ch = brand?.channels?.[index];
@@ -79,21 +87,29 @@ export async function syncChannel(db, WS, brandId, index) {
   let secret = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
   if (!secret) return { skipped: true };
 
-  const since = ch.syncedUntil ? new Date(new Date(ch.syncedUntil).getTime() - 60e3) : new Date(Date.now() - 90 * DAY);
+  // سلة بتفلتر بتاريخ الإنشاء، فبنرجع يوم ورا عشان نلقط تغيّر حالة الطلبات الجديدة
+  const back = ch.type === 'salla' ? DAY : 60e3;
+  const since = ch.syncedUntil ? new Date(new Date(ch.syncedUntil).getTime() - back) : new Date(Date.now() - 90 * DAY);
   let count = 0, last = ch.syncedUntil || null, error = null;
+  const saveProgress = async () => {
+    const f = (await ref.get()).data(); const c = f.channels[index];
+    if (c && c.type === ch.type) { f.channels[index] = { ...c, syncedUntil: last, syncing: true }; await ref.update({ channels: f.channels }); }
+  };
   try {
     secret = await resolveSecret(secret);
-    for await (const page of FETCHERS[ch.type](secret, since)) {
+    for await (const chunk of FETCHERS[ch.type](secret, since, deadline)) {
+      const page = Array.isArray(chunk) ? chunk : chunk.orders;
       const batch = db.batch();
       for (const raw of page) {
         const o = await NORMALIZE[ch.type](raw, { brandId, metaMap: ch.metaMap || {} });
         o.syncedAt = new Date().toISOString();
         batch.set(db.doc(`${WS}/brands/${brandId}/orders/${o.id}`), o, { merge: true });
         for (const t of transactionsFor(o)) batch.set(db.doc(`${WS}/brands/${brandId}/transactions/${t.id}`), t, { merge: true });
-        if (o.updatedAt && (!last || o.updatedAt > last)) last = o.updatedAt;
+        if (Array.isArray(chunk) && o.updatedAt && (!last || o.updatedAt > last)) last = o.updatedAt;
         count++;
       }
       await batch.commit();
+      if (chunk.checkpoint) { last = chunk.checkpoint; await saveProgress(); }
     }
   } catch (e) { error = 'السحب وقف: ' + e.message; }
 
@@ -101,7 +117,8 @@ export async function syncChannel(db, WS, brandId, index) {
   const fresh = (await ref.get()).data();
   const c = fresh.channels[index];
   if (c && c.type === ch.type) {
-    fresh.channels[index] = { ...c, syncedUntil: last, lastSync: new Date().toISOString(), lastSyncCount: count, syncError: error,
+    const { syncing, ...cc } = c;
+    fresh.channels[index] = { ...cc, syncedUntil: last, lastSync: new Date().toISOString(), lastSyncCount: count, syncError: error,
       syncedTotal: (c.syncedTotal || 0) + count };
     await ref.update({ channels: fresh.channels });
   }
@@ -115,7 +132,7 @@ export async function syncAll(db, WS) {
     const d = b.data();
     if (d.archived) continue;
     for (const [i, ch] of (d.channels || []).entries()) {
-      if (ch.status === 'live' && FETCHERS[ch.type]) out.push({ brandId: b.id, type: ch.type, ...(await syncChannel(db, WS, b.id, i)) });
+      if (ch.status === 'live' && FETCHERS[ch.type]) out.push({ brandId: b.id, type: ch.type, ...(await syncChannel(db, WS, b.id, i, 200e3)) });
     }
   }
   return out;

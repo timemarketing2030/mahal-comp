@@ -104,7 +104,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${ch.type} (${result.info.account})`, brandId, by: email, at: new Date() });
   // أول سحب على طول (آخر 90 يوم)
-  const sync = canSync(ch.type) ? await syncChannel(db, WS, brandId, index) : null;
+  const sync = canSync(ch.type) ? await syncChannel(db, WS, brandId, index, 60e3) : null;
   return { ok: true, info: result.info, sync };
 });
 
