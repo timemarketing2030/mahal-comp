@@ -1,0 +1,97 @@
+// كتالوج الموصّلات: كل خدمة برة المنصة بنتكلم معاها.
+// الموصّل بيتكتب مرة واحدة، وأي براند يفعّله من ملفه.
+// التنفيذ الفعلي (السحب والتنبيهات والأفعال) على السيرفر في functions/src/connectors.
+//
+// kind:          sales | ads | payment | shipping | messaging | publishing
+// capabilities:  الخصائص اللي الموصّل ممكن يديها. البراند بياخد منها اللي متاح فعلاً
+//                في حسابه (discovered على السيرفر وقت الربط ومتخزنة في brand.channels[].capabilities).
+// auth:          نوع الربط اللي بيطلبه من البراند.
+
+export const CONNECTORS = {
+  // ─── منصات البيع ───
+  salla: {
+    kind: 'sales', name: 'سلة', icon: '🟢', auth: 'oauth',
+    capabilities: ['orders', 'products', 'inventory', 'customers', 'abandoned_carts',
+      'shipping_labels', 'invoices', 'order_status_update', 'webhooks'],
+  },
+  woocommerce: {
+    kind: 'sales', name: 'ووكومرس', icon: '🟣', auth: 'api_key',
+    // ووكومرس كل متجر بإضافاته، فالقدرات بتتكشف من system_status لكل متجر
+    capabilities: ['orders', 'products', 'inventory', 'customers', 'refunds',
+      'order_status_update', 'webhooks', 'order_attribution', 'custom_meta'],
+    discover: true,
+  },
+  amazon: {
+    kind: 'sales', name: 'أمازون', icon: '🟠', auth: 'oauth',
+    capabilities: ['orders', 'products', 'inventory', 'invoices', 'fees', 'fba'],
+  },
+  noon: {
+    kind: 'sales', name: 'نون', icon: '🟡', auth: 'api_key',
+    capabilities: ['orders', 'products', 'inventory', 'fees'],
+  },
+  trendyol: {
+    kind: 'sales', name: 'ترينديول', icon: '🔶', auth: 'api_key',
+    capabilities: ['orders', 'products', 'inventory', 'fees', 'shipping_labels'],
+  },
+  zid: {
+    kind: 'sales', name: 'زد', icon: '🔷', auth: 'oauth',
+    capabilities: ['orders', 'products', 'inventory', 'customers', 'webhooks'],
+  },
+  shopify: {
+    kind: 'sales', name: 'شوبيفاي', icon: '🛍️', auth: 'oauth',
+    capabilities: ['orders', 'products', 'inventory', 'customers', 'webhooks'],
+  },
+  tiktok_shop: {
+    kind: 'sales', name: 'تيك توك شوب', icon: '🎵', auth: 'oauth',
+    capabilities: ['orders', 'products', 'fees'],
+  },
+
+  // ─── الإعلانات ───
+  meta_ads: { kind: 'ads', name: 'ميتا', icon: '📘', auth: 'oauth', capabilities: ['spend', 'campaigns', 'conversions'] },
+  google_ads: { kind: 'ads', name: 'جوجل', icon: '🔍', auth: 'oauth', capabilities: ['spend', 'campaigns', 'conversions'] },
+  tiktok_ads: { kind: 'ads', name: 'تيك توك', icon: '🎬', auth: 'oauth', capabilities: ['spend', 'campaigns'] },
+  snap_ads: { kind: 'ads', name: 'سناب', icon: '👻', auth: 'oauth', capabilities: ['spend', 'campaigns'] },
+  ads_sheet: { kind: 'ads', name: 'شيت صرف يدوي', icon: '📄', auth: 'url', capabilities: ['spend'] },
+
+  // ─── الدفع ───
+  moyasar: { kind: 'payment', name: 'ميسر', icon: '💳', auth: 'api_key', capabilities: ['payments', 'fees', 'refunds', 'settlements'] },
+  tabby: { kind: 'payment', name: 'تابي', icon: '🟩', auth: 'api_key', capabilities: ['payments', 'fees', 'settlements'] },
+  tamara: { kind: 'payment', name: 'تمارا', icon: '🟪', auth: 'api_key', capabilities: ['payments', 'fees', 'settlements'] },
+
+  // ─── الشحن ───
+  oto: { kind: 'shipping', name: 'OTO', icon: '🚚', auth: 'api_key', capabilities: ['rates', 'labels', 'tracking', 'costs'] },
+  fastlo: { kind: 'shipping', name: 'Fastlo', icon: '📦', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
+  aramex: { kind: 'shipping', name: 'أرامكس', icon: '🚛', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
+  smsa: { kind: 'shipping', name: 'سمسا', icon: '🚐', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
+
+  // ─── التواصل والنشر ───
+  whatsapp: { kind: 'messaging', name: 'واتساب', icon: '💬', auth: 'api_key', capabilities: ['send', 'receive', 'otp'] },
+  telegram: { kind: 'messaging', name: 'تليجرام', icon: '✈️', auth: 'api_key', capabilities: ['send'] },
+  oneup: { kind: 'publishing', name: 'OneUp', icon: '🗓️', auth: 'api_key', capabilities: ['schedule', 'analytics'] },
+};
+
+export const CONNECTOR_KINDS = {
+  sales: 'منصات البيع',
+  ads: 'الإعلانات',
+  payment: 'الدفع',
+  shipping: 'الشحن',
+  messaging: 'التواصل',
+  publishing: 'النشر',
+};
+
+export const CAPABILITY_LABELS = {
+  orders: 'الطلبات', products: 'المنتجات', inventory: 'المخزون', customers: 'العملاء',
+  abandoned_carts: 'السلات المتروكة', shipping_labels: 'البوليصات', invoices: 'الفواتير',
+  order_status_update: 'تحديث حالة الطلب', webhooks: 'تنبيهات فورية', refunds: 'المرتجعات',
+  order_attribution: 'مصدر الطلب', custom_meta: 'حقول خاصة', fees: 'العمولات', fba: 'شحن أمازون',
+  spend: 'الصرف', campaigns: 'الحملات', conversions: 'التحويلات', payments: 'المدفوعات',
+  settlements: 'التسويات', rates: 'أسعار الشحن', labels: 'البوليصات', tracking: 'التتبع',
+  costs: 'تكلفة الشحن', send: 'إرسال', receive: 'استقبال', otp: 'كود تحقق',
+  schedule: 'جدولة', analytics: 'تحليلات',
+};
+
+// البراند بيستفيد من خاصية لو أي موصّل متفعّل عنده بيديها
+export function brandHas(brand, capability) {
+  return (brand.channels || []).some(ch =>
+    ch.status !== 'off' && (ch.capabilities || CONNECTORS[ch.type]?.capabilities || []).includes(capability));
+}

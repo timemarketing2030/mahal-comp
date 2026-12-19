@@ -1,0 +1,46 @@
+rules_version = '2';
+// قواعد Mahal Comp. العضو = workspaces/{ws}/members/{email}
+// { isOwner, isAdmin, brands: { <brandId>: { modules: { <moduleId>: <role> } } } }
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /workspaces/{ws} {
+      function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+      function email() { return request.auth.token.email.lower(); }
+      function mePath() { return /databases/$(database)/documents/workspaces/$(ws)/members/$(email()); }
+      function member() { return signedIn() && exists(mePath()); }
+      function me() { return get(mePath()).data; }
+      function boss() { return member() && (me().get('isOwner', false) == true || me().get('isAdmin', false) == true); }
+      function admin() { return member() && me().get('isAdmin', false) == true; }
+      function inBrand(b) { return boss() || (member() && me().get('brands', {}).get(b, null) != null); }
+      function role(b, m) { return me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
+      function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
+
+      allow read: if member();
+      allow write: if admin();
+
+      match /members/{e} {
+        allow read: if member() && (e == email() || boss());
+        allow write: if admin();
+      }
+      match /brands/{b} {
+        allow read: if inBrand(b);
+        allow write: if admin();
+        // بيانات الأقسام: الطلبات والمعاملات بيكتبها السيرفر بس
+        match /orders/{id}       { allow read: if canSee(b, 'orders') || canSee(b, 'accounting'); allow write: if false; }
+        match /orders_raw/{id}   { allow read: if admin(); allow write: if false; }
+        match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
+        match /expenses/{id}     { allow read, write: if canSee(b, 'accounting'); }
+        // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
+        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId); }
+      }
+      match /tasks/{id} {
+        allow read: if member() && (resource.data.assignee == email() || boss() || canSee(resource.data.brandId, resource.data.module));
+        allow update: if member() && resource.data.assignee == email()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'doneAt']);
+      }
+      match /events/{id} { allow read: if boss(); allow create: if member() && request.resource.data.by == email(); }
+      // مفاتيح المنصات: السيرفر بس
+      match /secrets/{id} { allow read, write: if false; }
+    }
+  }
+}

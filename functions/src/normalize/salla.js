@@ -1,0 +1,35 @@
+// سلة ← الطلب الموحّد.
+// شكل الطلب من Salla Admin API v2 (orders/{id}) وتنبيه order.created / order.updated.
+import { num, hashPhone } from './order.js';
+
+const STATUS = {
+  payment_pending: 'pending_payment', under_review: 'new', in_progress: 'preparing',
+  completed: 'shipped', delivering: 'shipped', delivered: 'delivered', shipped: 'shipped',
+  canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded',
+};
+
+const amount = v => num(typeof v === 'object' && v ? v.amount : v);
+
+export async function normalizeSallaOrder(o, { brandId }) {
+  const slug = o.status?.slug || o.status?.customized?.slug || o.status;
+  const ship = o.shipments?.[0] || o.shipping || {};
+  return {
+    id: `salla_${o.id}`, brandId, channel: 'salla', externalId: String(o.id), number: String(o.reference_id || o.id),
+    status: STATUS[slug] || 'on_hold', rawStatus: slug || null,
+    createdAt: o.date?.date ? new Date(o.date.date.replace(' ', 'T') + '+03:00').toISOString() : o.created_at || null,
+    updatedAt: o.updated_at || null,
+    currency: o.amounts?.total?.currency || o.currency || 'SAR',
+    subtotal: amount(o.amounts?.sub_total), discount: amount(o.amounts?.discounts?.[0]?.discount ?? o.amounts?.discount),
+    shippingCharged: amount(o.amounts?.shipping_cost), tax: amount(o.amounts?.tax?.amount), total: amount(o.amounts?.total ?? o.total),
+    refunded: 0,
+    items: (o.items || []).map(i => ({ sku: i.sku || null, name: i.name, qty: i.quantity, price: amount(i.amounts?.price_without_tax ?? i.price), total: amount(i.amounts?.total ?? i.total), productRef: String(i.product_id || i.id) })),
+    customer: {
+      name: [o.customer?.first_name, o.customer?.last_name].filter(Boolean).join(' ') || o.customer?.name || null,
+      phoneHash: await hashPhone(`${o.customer?.mobile_code || ''}${o.customer?.mobile || ''}`),
+      city: o.customer?.city || ship.city || null, country: o.customer?.country || null,
+      externalId: o.customer?.id ? String(o.customer.id) : null,
+    },
+    payment: o.payment_method ? { provider: 'salla', method: o.payment_method, ref: null, status: null } : undefined,
+    shipping: ship.courier_name || ship.tracking_number ? { provider: ship.courier_name || ship.company || null, tracking: ship.tracking_number || null, trackingUrl: ship.tracking_link || null, labelUrl: ship.label?.url || null, status: ship.status || null } : undefined,
+  };
+}

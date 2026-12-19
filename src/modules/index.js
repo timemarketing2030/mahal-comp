@@ -1,0 +1,71 @@
+// سجل الأقسام. قسم جديد = فولدر في src/modules + سطر هنا. مفيش حاجة تانية تتعدّل.
+//
+// id        المعرّف (بيظهر في اللينك: #/<brand>/<id>)
+// scope     brand: جوه كل براند · workspace: على مستوى الشركة (زي الإدارة)
+// roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
+// requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
+// status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار · planned: جاي
+// load      بيجيب كود القسم وقت ما يتفتح بس
+
+export const MODULES = [
+  {
+    id: 'home', name: 'الرئيسية', icon: '🏠', scope: 'brand', status: 'live', always: true,
+    roles: ['viewer'], load: () => import('./home.js'),
+  },
+  {
+    id: 'orders', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
+    requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
+  },
+  {
+    id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'planned',
+    roles: ['viewer', 'accountant', 'manager'],
+    summary: 'صافي الربح لكل براند وشهر: الإيراد من كل المنصات، تكلفة البضاعة، الإعلانات، الشحن والعمولات، والمصروفات.',
+  },
+  {
+    id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'legacy',
+    roles: ['viewer', 'writer', 'approver', 'manager'],
+    legacy: { url: 'https://timemarketing2030.github.io/ajdad-products/' },
+  },
+  {
+    id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'legacy',
+    roles: ['viewer', 'member', 'approver', 'manager'],
+    legacy: { url: 'https://timemarketing2030.github.io/ajdad-content/' },
+  },
+  {
+    id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'legacy',
+    roles: ['viewer', 'agent', 'manager'],
+    legacy: { url: 'https://timemarketing2030.github.io/ajdad-sales/' },
+  },
+  {
+    id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'legacy',
+    roles: ['viewer', 'fulfillment', 'manager'],
+    legacy: { url: 'https://timemarketing2030.github.io/ajdad-orders/' },
+  },
+  {
+    id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'legacy',
+    roles: ['viewer', 'media_buyer', 'manager'],
+    legacy: { url: 'https://timemarketing2030.github.io/ajdad-dashboard/' },
+  },
+  {
+    id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',
+    roles: ['viewer', 'seo', 'manager'],
+    summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
+  },
+  {
+    id: 'suppliers', name: 'الموردين والمشتريات', icon: '🤝', scope: 'brand', status: 'planned',
+    roles: ['viewer', 'buyer', 'manager'],
+    summary: 'الموردين، طلبات الشراء، الزيارات الميدانية، وحد إعادة الطلب.',
+  },
+  {
+    id: 'admin', name: 'الإدارة', icon: '⚙️', scope: 'workspace', status: 'live', adminOnly: true,
+    roles: ['admin'], load: () => import('./admin.js'),
+  },
+];
+
+export const ROLE_LABELS = {
+  viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
+  writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز / خدمة عملاء',
+  media_buyer: 'ميديا باير', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
+};
+
+export const moduleById = id => MODULES.find(m => m.id === id);

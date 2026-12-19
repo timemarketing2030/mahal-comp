@@ -1,0 +1,9 @@
+{
+  "name": "mahal-comp-functions",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22" },
+  "main": "src/index.js",
+  "scripts": { "test": "node --test test/*.test.js" },
+  "dependencies": { "firebase-admin": "^13.0.0", "firebase-functions": "^6.0.0" }
+}

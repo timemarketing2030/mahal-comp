@@ -1,0 +1,72 @@
+// بيانات تجريبية للوضع التجريبي بس. مفيهاش أي بيانات عملاء حقيقية.
+const day = n => new Date(Date.now() - n * 864e5).toISOString();
+
+export const SEED = {
+  workspace: { id: 'mahal', name: 'Mahal Comp' },
+
+  brands: [
+    {
+      id: 'ajdad', name: 'أرض الأجداد', tagline: 'عطور وعود وبخور',
+      identity: { primary: '#7a4b1e', accent: '#c9a227', logo: '🪵' },
+      currency: 'SAR',
+      channels: [
+        { type: 'salla', label: 'ajdad2030.com', status: 'on' },
+        { type: 'amazon', label: 'أمازون السعودية', status: 'on' },
+        { type: 'google_ads', label: 'حساب جوجل', status: 'on' },
+        { type: 'ads_sheet', label: 'شيت الصرف اليومي', status: 'on' },
+      ],
+      modules: {
+        orders: { enabled: true }, products: { enabled: true }, content: { enabled: true },
+        sales: { enabled: true }, fulfillment: { enabled: true }, ads: { enabled: true },
+        accounting: { enabled: true }, seo: { enabled: true },
+      },
+      extensions: ['ajdad.pricing', 'ajdad.whitening'],
+    },
+    {
+      id: 'broaq', name: 'بروق', tagline: 'العطور والعود والبخور',
+      identity: { primary: '#1f3b4d', accent: '#d4a64a', logo: '🌙' },
+      currency: 'SAR',
+      channels: [
+        {
+          type: 'woocommerce', label: 'broaq.com', status: 'on',
+          // القدرات اللي اتكشفت من المتجر نفسه وقت الربط
+          capabilities: ['orders', 'products', 'inventory', 'customers', 'refunds',
+            'order_status_update', 'webhooks', 'order_attribution', 'custom_meta'],
+        },
+        { type: 'tiktok_shop', label: 'تيك توك شوب', status: 'on' },
+        { type: 'moyasar', label: 'ميسر', status: 'on' },
+        { type: 'tabby', label: 'تابي', status: 'on' },
+        { type: 'oto', label: 'OTO', status: 'on' },
+        { type: 'fastlo', label: 'Fastlo', status: 'on' },
+      ],
+      modules: { orders: { enabled: true }, accounting: { enabled: true }, suppliers: { enabled: true } },
+      extensions: [],
+    },
+  ],
+
+  members: [
+    { email: 'owner@demo', name: 'أبو فهد', isOwner: true },
+    { email: 'admin@demo', name: 'إسلام', isAdmin: true },
+    { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer' } } } },
+    { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
+    { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
+  ],
+
+  // طلبات موحّدة: نفس الشكل مهما كانت المنصة (شوف functions/src/normalize)
+  orders: [
+    { id: 'salla_1001', brandId: 'ajdad', channel: 'salla', number: '1001', status: 'new', total: 840, currency: 'SAR', items: 2, customer: { name: 'عميل تجريبي 1', city: 'الرياض' }, createdAt: day(0), payment: { provider: 'salla', method: 'mada' } },
+    { id: 'salla_1000', brandId: 'ajdad', channel: 'salla', number: '1000', status: 'preparing', total: 315, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 2', city: 'جدة' }, createdAt: day(1) },
+    { id: 'amazon_402', brandId: 'ajdad', channel: 'amazon', number: '402-77', status: 'shipped', total: 260, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 3', city: 'الدمام' }, createdAt: day(2) },
+    { id: 'woocommerce_2766', brandId: 'broaq', channel: 'woocommerce', number: '2766', status: 'completed', total: 107, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 4', city: 'الرياض' }, createdAt: day(3),
+      payment: { provider: 'moyasar', method: 'apple_pay' }, shipping: { provider: 'fastlo', tracking: 'DEMO123' }, attribution: { source: 'instagram', medium: 'social' } },
+    { id: 'woocommerce_4171', brandId: 'broaq', channel: 'woocommerce', number: '4171', status: 'refunded', total: 72, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 5', city: 'مكة' }, createdAt: day(5),
+      payment: { provider: 'moyasar', method: 'card' } },
+  ],
+
+  tasks: [
+    { id: 't1', brandId: 'ajdad', module: 'fulfillment', assignee: 'packer@demo', title: 'جهّز طلب 1001', due: day(0) },
+    { id: 't2', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'كلّمي 4 سلات متروكة', due: day(0) },
+    { id: 't3', brandId: 'ajdad', module: 'ads', assignee: 'abdullah@demo', title: 'سجّل صرف إمبارح', due: day(0) },
+    { id: 't4', brandId: 'broaq', module: 'orders', assignee: 'packer@demo', title: 'راجع مرتجع 4171', due: day(1) },
+  ],
+};

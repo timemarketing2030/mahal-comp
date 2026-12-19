@@ -1,0 +1,15 @@
+{
+  "_note": "مثال: metaMap لمتجر بروق على ووكومرس. بيتحط في brands/broaq → channels[type=woocommerce].metaMap. اتجرّب على طلبات حقيقية 2026-12-19.",
+  "shipping.provider": "fastlo",
+  "shipping.tracking": "_broaq_fastlo_tracknumber",
+  "shipping.trackingUrl": "_broaq_fastlo_tracking_url",
+  "shipping.status": "_broaq_fastlo_status_name",
+  "delivery.city": "_broaq_shipping_city_ar",
+  "delivery.district": "_broaq_delivery_district",
+  "delivery.lat": "_broaq_delivery_lat",
+  "delivery.lng": "_broaq_delivery_lng",
+  "verification.phoneVerified": "_broaq_phone_verified",
+  "attribution.landing": "_broaq_landing_url",
+  "ext.broaq.rewards": "_broaq_rewards_awarded",
+  "ext.broaq.whatsappOptin": "_broaq_whatsapp_optin"
+}
