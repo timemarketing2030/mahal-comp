@@ -47,6 +47,12 @@ export async function normalizeWooOrder(o, { brandId, metaMap = {} }) {
       country: o.shipping?.country || o.billing?.country || null,
       externalId: o.customer_id ? String(o.customer_id) : null,
     },
+    checks: {
+      fraud: false, international: !!(o.shipping?.country && o.shipping.country !== 'SA'),
+      bankTransfer: o.payment_method === 'bacs', cod: o.payment_method === 'cod',
+      pickup: /local_pickup|pickup/.test(o.shipping_lines?.[0]?.method_id || ''), gift: false, courier: null,
+      addressIncomplete: !o.shipping?.address_1 && !o.billing?.address_1, paymentMethod: o.payment_method || null,
+    },
     payment: provider ? { provider, method, ref: o.transaction_id || pick('payment.ref') || null, status: o.date_paid ? 'paid' : 'unpaid' } : undefined,
     shipping: {
       method: o.shipping_lines?.[0]?.method_id || null,

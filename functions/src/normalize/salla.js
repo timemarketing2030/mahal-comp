@@ -29,7 +29,29 @@ export async function normalizeSallaOrder(o, { brandId }) {
       city: o.customer?.city || ship.city || null, country: o.customer?.country || null,
       externalId: o.customer?.id ? String(o.customer.id) : null,
     },
+    checks: sallaChecks(o, ship),
+    attribution: o.source_details ? { source: o.source_details.utm_source || o.source_details.type || null, medium: o.source_details.utm_medium || null,
+      campaign: o.source_details.utm_campaign || null, device: o.source_details.device || null } : undefined,
     payment: o.payment_method ? { provider: 'salla', method: o.payment_method, ref: null, status: null } : undefined,
     shipping: ship.courier_name || ship.tracking_number ? { provider: ship.courier_name || ship.company || null, tracking: ship.tracking_number || null, trackingUrl: ship.tracking_link || null, labelUrl: ship.label?.url || null, status: ship.status || null } : undefined,
+  };
+}
+
+// علامات الفرز للتجهيز (نفس قواعد لوحة الطلبات القديمة). مابنخزنش العنوان نفسه، بس النتيجة.
+const OK_COURIERS = /سحاب|لوجستيك|سمسا|smsa|sahab|logistic/i;
+function sallaChecks(o, ship) {
+  const pm = String(o.payment_method || '');
+  const courier = o.shipping?.company?.name || o.shipping?.company || ship.courier_name || null;
+  const to = ship.ship_to || o.shipping?.address || {};
+  return {
+    fraud: !!(o.features?.has_suspicious_alert || o.fraud_reasons?.length),
+    international: !!(o.features?.is_international || (to.country_code && to.country_code !== 'SA')),
+    bankTransfer: pm === 'bank',
+    cod: pm === 'cod',
+    pickup: !!(o.features?.pickable || o.shipping?.type === 'pickup' || o.delivery_method === 'pickup' || o.order_branches?.length),
+    gift: !!(o.receiver || o.urls?.gift_confirmation || o.is_gift),
+    courier: courier && !OK_COURIERS.test(String(courier)) ? String(courier) : null,
+    addressIncomplete: !!o.address_incomplete,
+    paymentMethod: pm || null,
   };
 }
