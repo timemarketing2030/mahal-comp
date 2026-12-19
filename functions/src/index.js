@@ -79,16 +79,16 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
   if (!test) throw new HttpsError('unimplemented', 'الربط بالـ API للمنصة دي لسه بيتبني.');
 
   // «استخدم المفتاح المحفوظ»: نقرا مفتاح المنصة اللي نظام قديم في نفس المشروع بيحفظه ويجدده
-  let input = fields || {}, sharedDoc = null;
+  let input = fields || {}, sharedDoc = null, sharedKeys = null;
   if (input.shared) {
     const sh = await readShared(ch.type);
     if (!sh?.token) throw new HttpsError('failed-precondition', sh?.keys ? `المفتاح المحفوظ مش لاقيه (الحقول: ${sh.keys.join(', ')}).` : 'مفيش مفتاح محفوظ للمنصة دي.');
-    input = { accessToken: sh.token }; sharedDoc = sh.path;
+    input = { accessToken: sh.token }; sharedDoc = sh.path; sharedKeys = sh.keys.join(', ');
   }
   let result;
   try { result = await test(input); }
   catch (e) {
-    const msg = e.userMessage || 'حصل خطأ وقت التجربة.';
+    const msg = (e.userMessage || 'حصل خطأ وقت التجربة.') + (input !== fields && sharedKeys ? ` [المفتاح المحفوظ فيه: ${sharedKeys}]` : '');
     brand.channels[index] = { ...ch, status: ch.status === 'live' ? 'live' : 'error', lastCheck: new Date().toISOString(), lastError: msg };
     await ref.update({ channels: brand.channels });
     throw new HttpsError('failed-precondition', msg);

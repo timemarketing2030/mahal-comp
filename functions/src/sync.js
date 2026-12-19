@@ -25,7 +25,9 @@ export async function readShared(type) {
   const path = SHARED_DOCS[type];
   if (!path) return null;
   const d = (await getFirestore().doc(path).get()).data();
-  return { path, token: pickToken(d), keys: d ? Object.keys(d) : null };
+  let inner = null;
+  if (typeof d?.json === 'string') { try { const j = JSON.parse(d.json); inner = Object.keys(j).concat(j.data && typeof j.data === 'object' ? Object.keys(j.data).map(k => 'data.' + k) : []); } catch {} }
+  return { path, token: pickToken(d), keys: d ? Object.keys(d).concat(inner || []) : null };
 }
 
 const DAY = 864e5;

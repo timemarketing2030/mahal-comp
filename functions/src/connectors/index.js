@@ -43,7 +43,7 @@ export const TESTERS = {
     if (!accessToken) fail('محتاج الـ Access token.');
     const H = { Authorization: `Bearer ${accessToken.trim()}`, Accept: 'application/json' };
     const s = await getJson('https://api.salla.dev/admin/v2/store/info', { headers: H });
-    if (s.status === 401) fail('سلة رفضت التوكن (غلط أو انتهى).');
+    if (s.status === 401) fail('سلة رفضت التوكن (غلط أو انتهى).' + (s.body?.error?.message ? ' — ' + String(s.body.error.message).slice(0, 120) : ''));
     if (s.status !== 200) fail(`سلة ردت بخطأ (${s.status}).`);
     const o = await getJson('https://api.salla.dev/admin/v2/orders?per_page=1', { headers: H });
     return {
