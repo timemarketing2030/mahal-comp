@@ -10,6 +10,9 @@ import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared } from './sync.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
+import dns from 'node:dns';
+// سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
+dns.setDefaultResultOrder('ipv4first');
 
 initializeApp();
 const db = getFirestore('mahal'); // قاعدة Firestore المنفصلة للمنصة
