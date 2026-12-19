@@ -45,6 +45,7 @@ function demoStore() {
     // في التجريبي الربط بيتمثّل بس: أي بيانات كاملة = نجاح
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3 }; }
+      if (name === 'provisionBrand') { const d = 'https://drive.google.com/'; const st = { folder: { url: d }, products: { url: d }, content: { url: d }, backup: { url: d }, sheet: { url: d } }; const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.storage = st; save(); } return st; }
       if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
       const b = db.brands.find(x => x.id === data.brandId); const ch = b?.channels?.[data.index];
       if (!ch) throw new Error('القناة مش موجودة.');

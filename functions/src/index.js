@@ -222,3 +222,22 @@ export const saveAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 90 },
   await db.collection(`${WS}/events`).add({ type: 'ads', text: `${brand?.name || brandId}: سجّل صرف إعلانات ${date}${old ? ' (تعديل' + (reason ? ': ' + String(reason).slice(0, 80) : '') + ')' : ''}`, brandId, by: who.email, byName: who.name, at: new Date() });
   return { ok: true, backup: doc.backup };
 });
+
+// ─────────── تجهيز مساحة البراند على الدرايف ───────────
+// كل براند: فولدر لوحده جوه «Mahal Comp» فيه صور المنتجات، المحتوى، باك أب (وشيت الباك أب).
+// البيانات نفسها على Firebase، والدرايف للملفات والباك أب بس.
+export const provisionBrand = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
+  const email = await requireAdmin(req.auth);
+  const { brandId } = req.data || {};
+  const ref = db.doc(`${WS}/brands/${brandId}`);
+  const brand = (await ref.get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  let r;
+  try { r = await relayCall({ action: 'provisionBrand', brandId, name: brand.name }); }
+  catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
+  if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أعمل الفولدرات.');
+  const storage = { folder: r.folder, products: r.products, content: r.content, backup: r.backup, sheet: r.sheet, at: new Date().toISOString() };
+  await ref.update({ storage });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: اتعمل فولدر الدرايف وشيت الباك أب`, brandId, by: email, at: new Date() });
+  return storage;
+});

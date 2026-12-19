@@ -38,10 +38,12 @@ async function brands({ store, refresh }, redraw) {
     if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(id)) return alert('المعرّف لازم يكون حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.');
     if (list.some(b => b.id === id)) return alert('فيه براند بالمعرّف ده بالفعل. اختار معرّف تاني.');
     await store.saveBrand({ id, name, tagline: '', identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, extensions: [] }, `أضاف البراند ${name}`);
+    store.call('provisionBrand', { brandId: id }).catch(() => {}); // فولدر الدرايف وشيت الباك أب، في الخلفية
     ui.open = id; await redraw(); refresh();
   };
   const addTemplate = async t => {
     await store.saveBrand({ ...t, channels: t.channels.map(c => ({ ...c, status: 'pending' })) }, `أضاف البراند ${t.name} من قالب جاهز`);
+    store.call('provisionBrand', { brandId: t.id }).catch(() => {});
     ui.open = t.id; await redraw(); refresh();
   };
 
@@ -169,6 +171,7 @@ function brandEditor(b, store, refresh, redraw) {
   return card(`${brandMark(b)} إعدادات ${b.name}`,
     h('h4', {}, 'الهوية'), identity,
     h('h4', {}, 'الرمز'), pick, h('p', { class: 'muted small' }, 'لو مفيش رمز، بيظهر أول حرف من اسم البراند.'),
+    h('h4', {}, 'الملفات والباك أب'), storageBox(b, redraw, store),
     h('h4', {}, 'المنصات والقنوات'), channels,
     h('p', { class: 'muted small' }, 'اضغط «ربط» وحط بيانات الـ API، والسيرفر بيجرّبها: لو نجحت الحالة بتبقى «متوصلة» لوحدها. «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),
     h('h4', {}, 'الأقسام المفعّلة'), mods, ...modConfig,
@@ -290,3 +293,20 @@ async function connectors() {
 }
 
 const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
+
+// فولدر البراند على الدرايف: الملفات (صور، فيديوهات) والباك أب بس. البيانات نفسها على Firebase.
+function storageBox(b, redraw, store) {
+  const st = b.storage;
+  const msg = h('span', { class: 'small' });
+  const btn = h('button', { onclick: async () => {
+    btn.disabled = true; msg.textContent = ' بيجهّز…';
+    try { b.storage = await store.call('provisionBrand', { brandId: b.id }); await redraw(); }
+    catch (e) { msg.textContent = ' ⚠️ ' + e.message; btn.disabled = false; }
+  } }, st ? 'راجع الفولدرات' : '📁 جهّز فولدر الدرايف وشيت الباك أب');
+  const link = (x, t) => x?.url ? h('a', { href: x.url, target: '_blank', rel: 'noopener', class: 'btn' }, t) : null;
+  return h('div', {},
+    st ? h('div', { class: 'chips' }, link(st.folder, '📁 فولدر البراند'), link(st.products, '🖼️ صور المنتجات'), link(st.content, '🎬 المحتوى'), link(st.sheet, '🗂️ شيت الباك أب'))
+      : h('p', { class: 'muted small' }, 'لسه مفيش فولدر للبراند ده على الدرايف.'),
+    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس.'),
+    h('div', {}, btn, msg));
+}
