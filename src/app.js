@@ -90,6 +90,19 @@ function firstRun() {
 }
 
 const opened = new Set();
+
+// دخول واحد للأنظمة القديمة اللي بتفتح جوه إطار: النظام بيطلب مفتاح، والسيرفر بيدّيه لنفس الشخص بإيميله.
+const SSO_ORIGIN = 'https://timemarketing2030.github.io';
+addEventListener('message', async e => {
+  const d = e.data;
+  if (e.origin !== SSO_ORIGIN || !d || d.type !== 'mahal-sso' || !e.source) return;
+  const frame = [...document.querySelectorAll('iframe[data-sso]')].find(f => f.contentWindow === e.source);
+  if (!frame || frame.dataset.sso !== d.app) return;
+  try {
+    const { token } = await store.call('ssoToken', { app: d.app });
+    e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.email || '' }, SSO_ORIGIN);
+  } catch (err) { console.warn('sso', err); }
+});
 async function renderModule(mod, brand) {
   const role = roleIn(ctx.member, brand.id, mod.id);
   const key = brand.id + '/' + mod.id;
@@ -101,7 +114,7 @@ async function renderModule(mod, brand) {
     return h('div', { class: 'legacy' },
       h('div', { class: 'legacy-bar' }, `${mod.name}: النظام الحالي شغال هنا لحد ما ينتقل للمنصة.`,
         h('a', { href: url, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
-      h('iframe', { src: url, title: mod.name, allow: 'clipboard-write; notifications' }));
+      h('iframe', { src: url, title: mod.name, allow: 'clipboard-write; notifications', ...(mod.sso ? { 'data-sso': mod.sso } : {}) }));
   }
   if (mod.status === 'planned') {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));

@@ -31,7 +31,7 @@ export const MODULES = [
     roles: ['viewer', 'member', 'approver', 'manager'],
   },
   {
-    id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'legacy',
+    id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'legacy', sso: 'sales',
     roles: ['viewer', 'agent', 'manager'],
   },
   {

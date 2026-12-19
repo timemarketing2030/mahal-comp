@@ -11,6 +11,7 @@ import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared } from './sync.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall } from './salla-http.js';
+import { SSO_APPS, mintFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -327,4 +328,18 @@ export const fulfillmentSync = onSchedule({ region: 'europe-west1', schedule: 'e
     try { const data = await boardCall(d.data(), { role: 'manager', name: 'المنصة' }, 'getData'); await saveSnapshot(db, WS, brandId, data); }
     catch (e) { console.warn('fulfillmentSync', brandId, e.message); }
   }
+});
+
+// ===== دخول واحد للأنظمة اللي على مشاريع Firebase تانية =====
+export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const app = req.data?.app;
+  const cfg = SSO_APPS[app];
+  if (!cfg) throw new HttpsError('invalid-argument', 'نظام مش معروف.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const ok = m && (m.isAdmin || m.isOwner || Object.values(m.brands || {}).some(b => b?.modules?.[cfg.module]));
+  if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على القسم ده.');
+  try { return { token: await mintFor(app, email, m.name) }; }
+  catch (e) { console.error('sso', app, e); throw new HttpsError('internal', 'مقدرتش أدخّلك النظام: ' + (e.message || e)); }
 });
