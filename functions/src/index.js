@@ -1,12 +1,13 @@
 // السيرفر (Cloud Functions). بيتنشر لما مشروع Firebase على Blaze يبقى جاهز.
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
-import { onRequest } from 'firebase-functions/v2/https';
+import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
+import { TESTERS } from './connectors/index.js';
 
 initializeApp();
 const db = getFirestore('mahal'); // قاعدة Firestore المنفصلة للمنصة
@@ -43,4 +44,57 @@ export const hooks = onRequest({ region: 'europe-west1' }, async (req, res) => {
   batch.set(db.collection(`${WS}/events`).doc(), { type: 'order.upserted', brandId, connector, orderId: order.id, status: order.status, at: new Date() });
   await batch.commit();
   res.send('ok');
+});
+
+// ─────────── ربط منصة لبراند ───────────
+// المتصفح بيبعت المفاتيح مرة واحدة هنا. السيرفر بيجرّبها، يحفظها في secrets (محدش يقراها من المتصفح)،
+// ويكتب في البراند الحالة ونتيجة التجربة بس.
+async function requireAdmin(auth) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  if (!m?.isAdmin) throw new HttpsError('permission-denied', 'الربط لمدير النظام بس.');
+  return email;
+}
+
+export const connectChannel = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const { brandId, index, fields } = req.data || {};
+  const ref = db.doc(`${WS}/brands/${brandId}`);
+  const brand = (await ref.get()).data();
+  const ch = brand?.channels?.[index];
+  if (!ch) throw new HttpsError('not-found', 'القناة مش موجودة.');
+  const test = TESTERS[ch.type];
+  if (!test) throw new HttpsError('unimplemented', 'الربط بالـ API للمنصة دي لسه بيتبني.');
+
+  let result;
+  try { result = await test(fields || {}); }
+  catch (e) {
+    const msg = e.userMessage || 'حصل خطأ وقت التجربة.';
+    brand.channels[index] = { ...ch, status: ch.status === 'live' ? 'live' : 'error', lastCheck: new Date().toISOString(), lastError: msg };
+    await ref.update({ channels: brand.channels });
+    throw new HttpsError('failed-precondition', msg);
+  }
+  const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`;
+  await db.doc(`${WS}/secrets/${key}`).set({ ...result.secret, connector: ch.type, brandId, by: email, at: new Date() });
+  brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || result.info.account,
+    info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
+  await ref.update({ channels: brand.channels });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${ch.type} (${result.info.account})`, brandId, by: email, at: new Date() });
+  return { ok: true, info: result.info };
+});
+
+export const disconnectChannel = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const { brandId, index } = req.data || {};
+  const ref = db.doc(`${WS}/brands/${brandId}`);
+  const brand = (await ref.get()).data();
+  const ch = brand?.channels?.[index];
+  if (!ch) throw new HttpsError('not-found', 'القناة مش موجودة.');
+  if (ch.secretKey) await db.doc(`${WS}/secrets/${ch.secretKey}`).delete();
+  const { secretKey, info, connectedBy, ...rest } = ch;
+  brand.channels[index] = { ...rest, status: 'pending', lastCheck: new Date().toISOString(), lastError: null };
+  await ref.update({ channels: brand.channels });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: فصل ${ch.type}`, brandId, by: email, at: new Date() });
+  return { ok: true };
 });

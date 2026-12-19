@@ -40,14 +40,24 @@ function demoStore() {
     },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async emit(event) { (db.events ||= []).push({ ...event, at: new Date().toISOString() }); save(); },
+    // في التجريبي الربط بيتمثّل بس: أي بيانات كاملة = نجاح
+    async call(name, data) {
+      const b = db.brands.find(x => x.id === data.brandId); const ch = b?.channels?.[data.index];
+      if (!ch) throw new Error('القناة مش موجودة.');
+      if (name === 'connectChannel') {
+        if (Object.values(data.fields || {}).some(v => !v)) throw new Error('كمّل كل البيانات.');
+        Object.assign(ch, { status: 'live', info: { account: data.fields.url || 'تجريبي', orders: 5 }, lastCheck: new Date().toISOString(), lastError: null });
+      } else if (name === 'disconnectChannel') { ch.status = 'pending'; delete ch.info; }
+      save(); return { ok: true, info: ch.info };
+    },
     async log(type, text, extra = {}) { if (user) await this.emit({ type, text, by: user.email, byName: user.name || '', ...extra }); },
   };
 }
 
 // ─────────────── Firebase ───────────────
 async function firebaseStore() {
-  const [{ initializeApp }, authM, fs] = await Promise.all([
-    import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`),
+  const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
+    import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
   ]);
   const app = initializeApp(FIREBASE);
   const auth = authM.getAuth(app);
@@ -80,6 +90,11 @@ async function firebaseStore() {
     },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async emit(event) { await fs.addDoc(fs.collection(db, ws('events')), { ...event, at: fs.serverTimestamp() }); },
+    // دوال السيرفر (الربط بالمنصات وغيره)
+    async call(name, data) {
+      try { return (await fnM.httpsCallable(fnM.getFunctions(app, 'europe-west1'), name)(data)).data; }
+      catch (e) { throw new Error(e.message?.replace(/^.*?: /, '') || 'حصل خطأ في السيرفر.'); }
+    },
     // سجل النشاط: مين عمل إيه وإمتى. المدير بس اللي يقرأه (firestore.rules).
     async log(type, text, extra = {}) {
       const u = auth.currentUser; if (!u) return;

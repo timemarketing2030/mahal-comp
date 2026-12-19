@@ -1,6 +1,6 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
 import { h, card, applyTheme, brandMark, LOGO_CHOICES } from '../core/ui.js';
-import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, brandHas } from '../connectors/index.js';
+import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS } from './index.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: التبويب المفتوح والبراند اللي بيتعدّل.
@@ -21,7 +21,8 @@ export async function render(ctx) {
 }
 
 const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always);
-export const CHANNEL_STATUS = { pending: 'مستنية ربط', live: 'متوصلة', off: 'موقوفة' };
+export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
+const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
 const statusOf = ch => (ch.status === 'on' ? 'live' : CHANNEL_STATUS[ch.status] ? ch.status : 'pending');
 
 // كل براند منفصل: القايمة فيها البراندات، وبتفتح براند واحد بس تعدّله.
@@ -82,15 +83,49 @@ function brandEditor(b, store, refresh, redraw) {
 
   const channelRow = (ch, i) => {
     const c = CONNECTORS[ch.type];
+    const spec = CONNECT_FIELDS[ch.type];
+    const st = statusOf(ch);
     const caps = (ch.capabilities || c?.capabilities || []).map(x => CAPABILITY_LABELS[x] || x).join('، ');
-    return h('li', {},
-      h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
-        h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 18, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } }),
-        h('br'), h('small', { class: 'muted' }, caps)),
-      h('span', {},
-        h('select', { onchange: e => { ch.status = e.target.value; save(true, `${c?.name || ch.type} بقت ${CHANNEL_STATUS[ch.status]}`); } },
-          Object.entries(CHANNEL_STATUS).map(([k, l]) => h('option', { value: k, selected: statusOf(ch) === k }, l))),
-        h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×')));
+    const panel = h('div');
+    const openForm = () => {
+      const vals = {};
+      const msg = h('p', { class: 'small' });
+      const go = h('button', { class: 'primary', onclick: async () => {
+        go.disabled = true; go.textContent = 'بيجرّب الربط…'; msg.textContent = ''; msg.className = 'small';
+        try {
+          const r = await store.call('connectChannel', { brandId: b.id, index: i, fields: vals });
+          Object.assign(ch, { status: 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
+          await redraw(); refresh();
+        } catch (e) { msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط'; }
+      } }, 'جرّب واربط');
+      panel.replaceChildren(h('div', { class: 'connect-box' },
+        h('p', { class: 'muted small' }, spec.help),
+        h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
+          type: f.secret ? 'password' : 'text', placeholder: f.placeholder || '', autocomplete: 'off', dir: 'ltr',
+          oninput: e => { vals[f.id] = e.target.value.trim(); },
+        })))),
+        h('div', { class: 'chips' }, go, h('button', { class: 'link', onclick: () => panel.replaceChildren() }, 'إلغاء')),
+        msg,
+        h('p', { class: 'muted small' }, '🔒 المفاتيح بتتبعت للسيرفر مرة واحدة وبتتحفظ هناك بس. محدش يقدر يشوفها تاني من المنصة، ولا حتى انت.')));
+    };
+    const info = ch.info ? [ch.info.account, ch.info.orders != null ? `${ch.info.orders} طلب` : null, ch.info.version ? `نسخة ${ch.info.version}` : null].filter(Boolean).join(' · ') : '';
+    return h('li', { class: 'channel' },
+      h('div', { class: 'channel-head' },
+        h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
+          h('span', { class: 'pill ' + STATUS_PILL[st] }, CHANNEL_STATUS[st]), ' ',
+          h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } })),
+        h('span', { class: 'chips' },
+          spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
+            h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
+          st === 'live' ? h('button', { class: 'link', onclick: async () => {
+            if (!confirm(`تفصل ${c?.name}؟ المفاتيح هتتمسح من السيرفر.`)) return;
+            try { await store.call('disconnectChannel', { brandId: b.id, index: i }); ch.status = 'pending'; delete ch.info; await redraw(); refresh(); } catch (e) { alert(e.message); }
+          } }, 'فصل') : null,
+          h('button', { class: 'link', title: 'إيقاف مؤقت: القناة ماتتحسبش في البراند', onclick: () => { ch.status = st === 'off' ? (ch.info ? 'live' : 'pending') : 'off'; save(true, `${c?.name || ch.type}: ${ch.status === 'off' ? 'إيقاف' : 'تشغيل'}`); } }, st === 'off' ? 'تشغيل' : 'إيقاف'),
+          h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
+      h('small', { class: 'muted' }, info || caps),
+      ch.lastError ? h('small', { class: 'err' }, ' ⚠️ ', ch.lastError) : null,
+      panel);
   };
   const channels = h('div', {},
     b.channels.length ? h('ul', { class: 'list' }, b.channels.map(channelRow)) : h('p', { class: 'muted small' }, 'البراند ده لسه مش على أي منصة.'),
@@ -116,7 +151,7 @@ function brandEditor(b, store, refresh, redraw) {
     h('h4', {}, 'الهوية'), identity,
     h('h4', {}, 'الرمز'), pick, h('p', { class: 'muted small' }, 'لو مفيش رمز، بيظهر أول حرف من اسم البراند.'),
     h('h4', {}, 'المنصات والقنوات'), channels,
-    h('p', { class: 'muted small' }, 'القناة «مستنية ربط» لحد ما مفاتيحها تتحط على السيرفر. «موقوفة» = مش بتتحسب في البراند.'),
+    h('p', { class: 'muted small' }, 'اضغط «ربط» وحط بيانات الـ API، والسيرفر بيجرّبها: لو نجحت الحالة بتبقى «متوصلة» لوحدها. «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),
     h('h4', {}, 'الأقسام المفعّلة'), mods,
     b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
     h('p', { style: 'margin-top:16px' }, h('button', {

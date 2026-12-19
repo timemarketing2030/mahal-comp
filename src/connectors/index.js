@@ -95,3 +95,19 @@ export function brandHas(brand, capability) {
   return (brand.channels || []).some(ch =>
     ch.status !== 'off' && (ch.capabilities || CONNECTORS[ch.type]?.capabilities || []).includes(capability));
 }
+
+// بيانات الربط بالـ API لكل منصة (اللي الربط بتاعها جاهز على السيرفر). المفاتيح بتتبعت للسيرفر مرة واحدة وبتتحفظ هناك بس.
+export const CONNECT_FIELDS = {
+  woocommerce: {
+    help: 'من لوحة ووردبريس: WooCommerce ← Settings ← Advanced ← REST API ← Add key. اختار مستخدم أدمن وصلاحية Read/Write.',
+    fields: [
+      { id: 'url', label: 'لينك المتجر', placeholder: 'https://broaq.com' },
+      { id: 'consumerKey', label: 'Consumer key', placeholder: 'ck_...' },
+      { id: 'consumerSecret', label: 'Consumer secret', placeholder: 'cs_...', secret: true },
+    ],
+  },
+  salla: {
+    help: 'التوكن بييجي من تطبيق سلة متثبت على المتجر (بوابة شركاء سلة ← تطبيقك ← Access token).',
+    fields: [{ id: 'accessToken', label: 'Access token', placeholder: 'ory_at_...', secret: true }],
+  },
+};
