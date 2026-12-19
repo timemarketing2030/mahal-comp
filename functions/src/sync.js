@@ -5,6 +5,7 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { getFirestore } from 'firebase-admin/firestore';
+import { sallaGet } from './salla-http.js';
 
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
@@ -53,14 +54,14 @@ const FETCHERS = {
   },
   // سلة: القايمة مختصرة، فبنجيب تفاصيل كل طلب
   async *salla(s, since) {
-    const H = { Authorization: `Bearer ${s.accessToken}`, Accept: 'application/json' };
+    const sget = async url => { const r = await sallaGet(url, s.accessToken); if (r.status !== 200) throw new Error(`HTTP ${r.status}`); return { body: r.body }; };
     for (let page = 1; page <= MAX_PAGES; page++) {
       const q = new URLSearchParams({ per_page: '50', page: String(page), from_date: since.toISOString().slice(0, 10) });
-      const { body } = await get(`https://api.salla.dev/admin/v2/orders?${q}`, H);
+      const { body } = await sget(`https://api.salla.dev/admin/v2/orders?${q}`);
       const list = body.data || [];
       if (!list.length) return;
       const full = [];
-      for (const o of list) full.push((await get(`https://api.salla.dev/admin/v2/orders/${o.id}`, H)).body.data);
+      for (const o of list) full.push((await sget(`https://api.salla.dev/admin/v2/orders/${o.id}`)).body.data);
       yield full;
       if (page >= (body.pagination?.totalPages || 1)) return;
     }

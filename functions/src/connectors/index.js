@@ -1,6 +1,8 @@
 // اختبار الربط لكل منصة: بياخد المفاتيح، يكلّم الـ API فعلًا، ويرجّع اللي لقاه.
 // لو المفاتيح غلط بيرمي خطأ برسالة عربي واضحة. المفاتيح نفسها مابترجعش للمتصفح أبدًا.
 
+import { sallaGet } from '../salla-http.js';
+
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
 
 async function getJson(url, opts = {}) {
@@ -41,11 +43,12 @@ export const TESTERS = {
   // سلة: Access token من تطبيق سلة متثبت على المتجر (بوابة شركاء سلة)
   async salla({ accessToken }) {
     if (!accessToken) fail('محتاج الـ Access token.');
-    const H = { Authorization: `Bearer ${accessToken.trim()}`, Accept: 'application/json' };
-    const s = await getJson('https://api.salla.dev/admin/v2/store/info', { headers: H });
+    let s;
+    try { s = await sallaGet('https://api.salla.dev/admin/v2/store/info', accessToken.trim()); }
+    catch (e) { fail('مقدرتش أوصل لسلة: ' + e.message); }
     if (s.status === 401) fail('سلة رفضت التوكن (غلط أو انتهى).' + (s.body?.error?.message ? ' — ' + String(s.body.error.message).slice(0, 120) : ''));
     if (s.status !== 200) fail(`سلة ردت بخطأ (${s.status}).`);
-    const o = await getJson('https://api.salla.dev/admin/v2/orders?per_page=1', { headers: H });
+    const o = await sallaGet('https://api.salla.dev/admin/v2/orders?per_page=1', accessToken.trim());
     return {
       secret: { accessToken: accessToken.trim() },
       info: {
