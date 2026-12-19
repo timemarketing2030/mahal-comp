@@ -100,6 +100,10 @@ function brandEditor(b, store, refresh, redraw) {
         } catch (e) { msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط'; }
       } }, 'جرّب واربط');
       panel.replaceChildren(h('div', { class: 'connect-box' },
+        spec.shared ? h('div', { class: 'shared-key' },
+          h('button', { class: 'primary', onclick: () => { for (const k in vals) delete vals[k]; vals.shared = true; go.click(); } }, '🔑 ' + spec.shared.label),
+          h('p', { class: 'muted small' }, spec.shared.note),
+          h('p', { class: 'muted small' }, 'أو بطريقة تانية:')) : null,
         h('p', { class: 'muted small', dir: 'auto' }, spec.help.replace('{brand}', b.id)),
         h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
           type: 'text', class: f.secret ? 'masked' : '', name: 'mc_' + f.id + '_' + Math.random().toString(36).slice(2), placeholder: f.placeholder || '', autocomplete: 'one-time-code', 'data-lpignore': 'true', 'data-1p-ignore': 'true', spellcheck: 'false', dir: 'ltr',

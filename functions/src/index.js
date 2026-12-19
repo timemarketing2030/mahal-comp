@@ -8,7 +8,7 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
-import { syncChannel, syncAll, canSync } from './sync.js';
+import { syncChannel, syncAll, canSync, readShared } from './sync.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 initializeApp();
@@ -78,8 +78,15 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
   const test = TESTERS[ch.type];
   if (!test) throw new HttpsError('unimplemented', 'الربط بالـ API للمنصة دي لسه بيتبني.');
 
+  // «استخدم المفتاح المحفوظ»: نقرا مفتاح المنصة اللي نظام قديم في نفس المشروع بيحفظه ويجدده
+  let input = fields || {}, sharedDoc = null;
+  if (input.shared) {
+    const sh = await readShared(ch.type);
+    if (!sh?.token) throw new HttpsError('failed-precondition', sh?.keys ? `المفتاح المحفوظ مش لاقيه (الحقول: ${sh.keys.join(', ')}).` : 'مفيش مفتاح محفوظ للمنصة دي.');
+    input = { accessToken: sh.token }; sharedDoc = sh.path;
+  }
   let result;
-  try { result = await test(fields || {}); }
+  try { result = await test(input); }
   catch (e) {
     const msg = e.userMessage || 'حصل خطأ وقت التجربة.';
     brand.channels[index] = { ...ch, status: ch.status === 'live' ? 'live' : 'error', lastCheck: new Date().toISOString(), lastError: msg };
@@ -87,7 +94,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     throw new HttpsError('failed-precondition', msg);
   }
   const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`;
-  await db.doc(`${WS}/secrets/${key}`).set({ ...result.secret, connector: ch.type, brandId, by: email, at: new Date() });
+  await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), connector: ch.type, brandId, by: email, at: new Date() });
   brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || result.info.account,
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });

@@ -109,5 +109,6 @@ export const CONNECT_FIELDS = {
   salla: {
     help: 'الأسهل: في بوابة شركاء سلة اعمل تطبيق خاص، وفي إعداداته خلّي Webhook URL هو: https://europe-west1-ajdad-products.cloudfunctions.net/hooks/salla/{brand} واختار Easy Mode، وبعدين ثبّته على متجرك. سلة هتبعت التوكن للسيرفر لوحدها والحالة هتبقى «متوصلة». أو حط التوكن هنا لو معاك.',
     fields: [{ id: 'accessToken', label: 'Access token', placeholder: 'ory_at_...', secret: true }],
+    shared: { label: 'استخدم مفتاح «لوحة طلبات أرض الأجداد»', note: 'لو المتجر متثبّت عليه تطبيق لوحة الطلبات، السيرفر بياخد نفس مفتاحه المحفوظ (وبيتجدد لوحده) من غير ما نغيّر حاجة في سلة.' },
   },
 };

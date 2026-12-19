@@ -4,6 +4,25 @@
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
+import { getFirestore } from 'firebase-admin/firestore';
+
+// مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
+// في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
+export const SHARED_DOCS = { salla: 'secrets/salla' };
+const pickToken = d => d && (d.accessToken || d.access_token || d.token || d.data?.access_token || d.value);
+export async function resolveSecret(s) {
+  if (!s?.sharedDoc) return s;
+  const d = (await getFirestore().doc(s.sharedDoc).get()).data();
+  const token = pickToken(d);
+  if (!token) throw new Error('المفتاح المشترك مش موجود (' + s.sharedDoc + ')' + (d ? ' — الحقول: ' + Object.keys(d).join(',') : ''));
+  return { ...s, accessToken: token };
+}
+export async function readShared(type) {
+  const path = SHARED_DOCS[type];
+  if (!path) return null;
+  const d = (await getFirestore().doc(path).get()).data();
+  return { path, token: pickToken(d), keys: d ? Object.keys(d) : null };
+}
 
 const DAY = 864e5;
 const MAX_PAGES = 10;
@@ -50,12 +69,13 @@ export async function syncChannel(db, WS, brandId, index) {
   const brand = (await ref.get()).data();
   const ch = brand?.channels?.[index];
   if (!ch || ch.status !== 'live' || !ch.secretKey || !FETCHERS[ch.type]) return { skipped: true };
-  const secret = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
+  let secret = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
   if (!secret) return { skipped: true };
 
   const since = ch.syncedUntil ? new Date(new Date(ch.syncedUntil).getTime() - 60e3) : new Date(Date.now() - 90 * DAY);
   let count = 0, last = ch.syncedUntil || null, error = null;
   try {
+    secret = await resolveSecret(secret);
     for await (const page of FETCHERS[ch.type](secret, since)) {
       const batch = db.batch();
       for (const raw of page) {
