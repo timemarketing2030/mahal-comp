@@ -1,0 +1,95 @@
+// سحب الطلبات من المنصات المربوطة للطلب الموحّد.
+// كل قناة متوصلة بتتسحب كل ربع ساعة: الطلبات اللي اتعملت أو اتعدّلت من آخر سحب.
+// أول مرة بيسحب آخر 90 يوم. كل سحب ليه حد أقصى عشان مايطوّلش، والباقي يكمّل في اللفة الجاية.
+import { normalizeWooOrder } from './normalize/woocommerce.js';
+import { normalizeSallaOrder } from './normalize/salla.js';
+import { transactionsFor } from './normalize/order.js';
+
+const DAY = 864e5;
+const MAX_PAGES = 10;
+
+const get = async (url, headers) => {
+  const r = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return { body: await r.json(), headers: r.headers };
+};
+
+const FETCHERS = {
+  // ووكومرس: modified_after بيجيب الجديد والمتعدّل مع بعض
+  async *woocommerce(s, since) {
+    const H = { Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64') };
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const q = new URLSearchParams({ per_page: '100', page: String(page), orderby: 'modified', order: 'asc', modified_after: since.toISOString().slice(0, 19), dates_are_gmt: 'true' });
+      const { body, headers } = await get(`${s.url}/wp-json/wc/v3/orders?${q}`, H);
+      if (!body.length) return;
+      yield body;
+      if (page >= (+headers.get('x-wp-totalpages') || 1)) return;
+    }
+  },
+  // سلة: القايمة مختصرة، فبنجيب تفاصيل كل طلب
+  async *salla(s, since) {
+    const H = { Authorization: `Bearer ${s.accessToken}`, Accept: 'application/json' };
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const q = new URLSearchParams({ per_page: '50', page: String(page), from_date: since.toISOString().slice(0, 10) });
+      const { body } = await get(`https://api.salla.dev/admin/v2/orders?${q}`, H);
+      const list = body.data || [];
+      if (!list.length) return;
+      const full = [];
+      for (const o of list) full.push((await get(`https://api.salla.dev/admin/v2/orders/${o.id}`, H)).body.data);
+      yield full;
+      if (page >= (body.pagination?.totalPages || 1)) return;
+    }
+  },
+};
+const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder };
+
+export const canSync = type => !!FETCHERS[type];
+
+export async function syncChannel(db, WS, brandId, index) {
+  const ref = db.doc(`${WS}/brands/${brandId}`);
+  const brand = (await ref.get()).data();
+  const ch = brand?.channels?.[index];
+  if (!ch || ch.status !== 'live' || !ch.secretKey || !FETCHERS[ch.type]) return { skipped: true };
+  const secret = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
+  if (!secret) return { skipped: true };
+
+  const since = ch.syncedUntil ? new Date(new Date(ch.syncedUntil).getTime() - 60e3) : new Date(Date.now() - 90 * DAY);
+  let count = 0, last = ch.syncedUntil || null, error = null;
+  try {
+    for await (const page of FETCHERS[ch.type](secret, since)) {
+      const batch = db.batch();
+      for (const raw of page) {
+        const o = await NORMALIZE[ch.type](raw, { brandId, metaMap: ch.metaMap || {} });
+        o.syncedAt = new Date().toISOString();
+        batch.set(db.doc(`${WS}/brands/${brandId}/orders/${o.id}`), o, { merge: true });
+        for (const t of transactionsFor(o)) batch.set(db.doc(`${WS}/brands/${brandId}/transactions/${t.id}`), t, { merge: true });
+        if (o.updatedAt && (!last || o.updatedAt > last)) last = o.updatedAt;
+        count++;
+      }
+      await batch.commit();
+    }
+  } catch (e) { error = 'السحب وقف: ' + e.message; }
+
+  // نقرا البراند تاني قبل الكتابة عشان مانمسحش تعديل حصل في النص
+  const fresh = (await ref.get()).data();
+  const c = fresh.channels[index];
+  if (c && c.type === ch.type) {
+    fresh.channels[index] = { ...c, syncedUntil: last, lastSync: new Date().toISOString(), lastSyncCount: count, syncError: error,
+      syncedTotal: (c.syncedTotal || 0) + count };
+    await ref.update({ channels: fresh.channels });
+  }
+  return { count, error };
+}
+
+export async function syncAll(db, WS) {
+  const brands = await db.collection(`${WS}/brands`).get();
+  const out = [];
+  for (const b of brands.docs) {
+    const d = b.data();
+    if (d.archived) continue;
+    for (const [i, ch] of (d.channels || []).entries()) {
+      if (ch.status === 'live' && FETCHERS[ch.type]) out.push({ brandId: b.id, type: ch.type, ...(await syncChannel(db, WS, b.id, i)) });
+    }
+  }
+  return out;
+}

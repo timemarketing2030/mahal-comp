@@ -8,6 +8,8 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
+import { syncChannel, syncAll, canSync } from './sync.js';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 
 initializeApp();
 const db = getFirestore('mahal'); // قاعدة Firestore المنفصلة للمنصة
@@ -57,7 +59,7 @@ async function requireAdmin(auth) {
   return email;
 }
 
-export const connectChannel = onCall({ region: 'europe-west1' }, async req => {
+export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
   const email = await requireAdmin(req.auth);
   const { brandId, index, fields } = req.data || {};
   const ref = db.doc(`${WS}/brands/${brandId}`);
@@ -81,7 +83,9 @@ export const connectChannel = onCall({ region: 'europe-west1' }, async req => {
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${ch.type} (${result.info.account})`, brandId, by: email, at: new Date() });
-  return { ok: true, info: result.info };
+  // أول سحب على طول (آخر 90 يوم)
+  const sync = canSync(ch.type) ? await syncChannel(db, WS, brandId, index) : null;
+  return { ok: true, info: result.info, sync };
 });
 
 export const disconnectChannel = onCall({ region: 'europe-west1' }, async req => {
@@ -97,4 +101,21 @@ export const disconnectChannel = onCall({ region: 'europe-west1' }, async req =>
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: فصل ${ch.type}`, brandId, by: email, at: new Date() });
   return { ok: true };
+});
+
+// ─────────── سحب الطلبات ───────────
+// كل ربع ساعة لكل القنوات المتوصلة
+export const syncOrders = onSchedule({ region: 'europe-west1', schedule: 'every 15 minutes', timeoutSeconds: 540 }, async () => {
+  const r = await syncAll(db, WS);
+  console.log(JSON.stringify(r));
+});
+
+// «اسحب دلوقتي» من المنصة: لمدير النظام أو مدير قسم الطلبات في البراند
+export const syncNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const { brandId, index } = req.data || {};
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  if (!m?.isAdmin && m?.brands?.[brandId]?.modules?.orders !== 'manager') throw new HttpsError('permission-denied', 'السحب لمدير النظام أو مدير الطلبات.');
+  return syncChannel(db, WS, brandId, index);
 });

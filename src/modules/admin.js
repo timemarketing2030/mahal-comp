@@ -95,6 +95,7 @@ function brandEditor(b, store, refresh, redraw) {
         try {
           const r = await store.call('connectChannel', { brandId: b.id, index: i, fields: vals });
           Object.assign(ch, { status: 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
+          if (r.sync && !r.sync.error) alert(`اتربطت ✅ واتسحب ${r.sync.count} طلب.`);
           await redraw(); refresh();
         } catch (e) { msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط'; }
       } }, 'جرّب واربط');
@@ -117,6 +118,11 @@ function brandEditor(b, store, refresh, redraw) {
         h('span', { class: 'chips' },
           spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
             h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
+          st === 'live' && ['woocommerce', 'salla'].includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
+            e.target.disabled = true; e.target.textContent = 'بيسحب…';
+            try { const r = await store.call('syncNow', { brandId: b.id, index: i }); alert(r.error ? r.error : `اتسحب ${r.count} طلب جديد أو متعدّل.`); await redraw(); }
+            catch (err) { alert(err.message); e.target.disabled = false; e.target.textContent = 'اسحب دلوقتي'; }
+          } }, 'اسحب دلوقتي') : null,
           st === 'live' ? h('button', { class: 'link', onclick: async () => {
             if (!confirm(`تفصل ${c?.name}؟ المفاتيح هتتمسح من السيرفر.`)) return;
             try { await store.call('disconnectChannel', { brandId: b.id, index: i }); ch.status = 'pending'; delete ch.info; await redraw(); refresh(); } catch (e) { alert(e.message); }
@@ -124,6 +130,8 @@ function brandEditor(b, store, refresh, redraw) {
           h('button', { class: 'link', title: 'إيقاف مؤقت: القناة ماتتحسبش في البراند', onclick: () => { ch.status = st === 'off' ? (ch.info ? 'live' : 'pending') : 'off'; save(true, `${c?.name || ch.type}: ${ch.status === 'off' ? 'إيقاف' : 'تشغيل'}`); } }, st === 'off' ? 'تشغيل' : 'إيقاف'),
           h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       h('small', { class: 'muted' }, info || caps),
+      ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} طلب)`) : null,
+      ch.syncError ? h('small', { class: 'err' }, ' ⚠️ ', ch.syncError) : null,
       ch.lastError ? h('small', { class: 'err' }, ' ⚠️ ', ch.lastError) : null,
       panel);
   };

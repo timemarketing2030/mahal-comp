@@ -48,6 +48,7 @@ function demoStore() {
         if (Object.values(data.fields || {}).some(v => !v)) throw new Error('كمّل كل البيانات.');
         Object.assign(ch, { status: 'live', info: { account: data.fields.url || 'تجريبي', orders: 5 }, lastCheck: new Date().toISOString(), lastError: null });
       } else if (name === 'disconnectChannel') { ch.status = 'pending'; delete ch.info; }
+      else if (name === 'syncNow') { ch.lastSync = new Date().toISOString(); ch.lastSyncCount = 0; save(); return { count: 0, error: null }; }
       save(); return { ok: true, info: ch.info };
     },
     async log(type, text, extra = {}) { if (user) await this.emit({ type, text, by: user.email, byName: user.name || '', ...extra }); },
