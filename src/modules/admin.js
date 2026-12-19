@@ -308,5 +308,10 @@ function storageBox(b, redraw, store) {
     st ? h('div', { class: 'chips' }, link(st.folder, '📁 فولدر البراند'), link(st.products, '🖼️ صور المنتجات'), link(st.content, '🎬 المحتوى'), link(st.sheet, '🗂️ شيت الباك أب'))
       : h('p', { class: 'muted small' }, 'لسه مفيش فولدر للبراند ده على الدرايف.'),
     h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس.'),
+    st ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.autoShare === true, onchange: async e => {
+      const on = e.target.checked; msg.textContent = ' بيحدّث المشاركة…';
+      try { await store.call('syncShares', { brandId: b.id, enable: on }); st.autoShare = on; msg.textContent = on ? ' ✓ الفولدرات اتشاركت مع الفريق حسب أدوارهم' : ' ✓ وقفت المشاركة التلقائية'; }
+      catch (x) { msg.textContent = ' ⚠️ ' + x.message; e.target.checked = !on; }
+    } }), ' شارك الفولدرات تلقائيًا مع إيميلات الفريق حسب أدوارهم (المنتجات ← صور المنتجات، المحتوى ← المحتوى، الباك أب ← المديرين بس)') : null,
     h('div', {}, btn, msg));
 }
