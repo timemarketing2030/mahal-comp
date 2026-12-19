@@ -45,6 +45,7 @@ function demoStore() {
     // في التجريبي الربط بيتمثّل بس: أي بيانات كاملة = نجاح
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3 }; }
+      if (name === 'syncShares') return {};
       if (name === 'provisionBrand') { const d = 'https://drive.google.com/'; const st = { folder: { url: d }, products: { url: d }, content: { url: d }, backup: { url: d }, sheet: { url: d } }; const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.storage = st; save(); } return st; }
       if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
       const b = db.brands.find(x => x.id === data.brandId); const ch = b?.channels?.[data.index];
@@ -86,8 +87,8 @@ async function firebaseStore() {
     async saveBrand(b, what) { const { id, ...rest } = b; await fs.setDoc(fs.doc(db, ws('brands', id)), rest); this.log('brand', what || 'عدّل إعدادات البراند', { brandId: id }); },
     async member(email) { const s = await fs.getDoc(fs.doc(db, ws('members', email))); return s.exists() ? { email, ...s.data() } : null; },
     async members() { return (await all(ws('members'))).map(m => ({ email: m.id, ...m })); },
-    async saveMember(m, what) { const { email, id, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); },
-    async deleteMember(email) { await fs.deleteDoc(fs.doc(db, ws('members', email))); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); },
+    async saveMember(m, what) { const { email, id, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); this.call('syncShares', {}).catch(() => {}); },
+    async deleteMember(email) { await fs.deleteDoc(fs.doc(db, ws('members', email))); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); this.call('syncShares', {}).catch(() => {}); },
     async events({ limit = 300 } = {}) {
       return (await all(ws('events'), fs.orderBy('at', 'desc'), fs.limit(limit))).map(e => ({ ...e, at: e.at?.toDate?.().toISOString() || '' }));
     },

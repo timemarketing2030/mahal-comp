@@ -239,5 +239,42 @@ export const provisionBrand = onCall({ region: 'europe-west1', timeoutSeconds: 1
   const storage = { folder: r.folder, products: r.products, content: r.content, backup: r.backup, sheet: r.sheet, at: new Date().toISOString() };
   await ref.update({ storage });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: اتعمل فولدر الدرايف وشيت الباك أب`, brandId, by: email, at: new Date() });
+  try { await syncBrandShares(brandId, storage); } catch (e) { console.warn('shares', e.message); }
   return storage;
+});
+
+// مشاركة فولدرات البراند لإيميلات الفريق حسب أدوارهم (محدش بيدخل بحساب المالك).
+// صور المنتجات ← قسم المنتجات، المحتوى ← استوديو المحتوى، الباك أب ← المالك ومدير النظام قراءة بس.
+const SHARE_MAP = { products: 'products', content: 'content' };
+async function syncBrandShares(brandId, storage) {
+  if (!storage?.products?.id) return null;
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id.toLowerCase(), ...d.data() }));
+  const folders = {};
+  for (const [key, mod] of Object.entries(SHARE_MAP)) {
+    const editors = [], viewers = [];
+    for (const m of members) {
+      if (m.isOwner || m.isAdmin) { editors.push(m.email); continue; }
+      const role = m.brands?.[brandId]?.modules?.[mod];
+      if (!role) continue;
+      (role === 'viewer' ? viewers : editors).push(m.email);
+    }
+    folders[key] = { id: storage[key].id, editors, viewers };
+  }
+  folders.backup = { id: storage.backup.id, editors: [], viewers: members.filter(m => m.isOwner || m.isAdmin).map(m => m.email) };
+  const r = await relayCall({ action: 'syncShares', folders });
+  if (!r?.ok) throw new Error(r?.error || 'sync failed');
+  await db.doc(`${WS}/brands/${brandId}`).update({ 'storage.sharedAt': new Date().toISOString() });
+  return r;
+}
+
+export const syncShares = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
+  const email = await requireAdmin(req.auth);
+  const only = req.data?.brandId;
+  const brands = (await db.collection(`${WS}/brands`).get()).docs.filter(d => d.data().storage && (!only || d.id === only));
+  const out = {};
+  for (const d of brands) {
+    try { out[d.id] = await syncBrandShares(d.id, d.data().storage); } catch (e) { out[d.id] = { ok: false, error: e.message }; }
+  }
+  await db.collection(`${WS}/events`).add({ type: 'team', text: 'اتحدثت مشاركة فولدرات الدرايف حسب أدوار الفريق', by: email, at: new Date() });
+  return out;
 });
