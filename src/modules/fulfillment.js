@@ -151,13 +151,16 @@ export async function render(ctx) {
   }
 
   function pendingCmds() {
-    const open = (data.cmds || []).filter(c => !DONE_CMD.test(String(c['الحالة'] || ''))).slice(-6).reverse();
+    // أوامر آخر يومين بس (الأقدم غالبًا اتنسى)، في قسم بيتفتح بدوسة
+    const open = (data.cmds || []).filter(c => !DONE_CMD.test(String(c['الحالة'] || '')) && Date.now() - new Date(c['الوقت'] || 0) < 2 * 864e5).slice(-6).reverse();
     if (!open.length) return null;
-    return h('div', { class: 'card' }, h('strong', {}, 'أوامر شغالة'),
+    return h('details', { class: 'card ff-sec ff-cmds', ...(openSec.has('cmds') ? { open: true } : {}), ontoggle: e => e.currentTarget.open ? openSec.add('cmds') : openSec.delete('cmds') },
+      h('summary', {}, h('span', {}, '⚙️ أوامر شغالة'), h('span', { class: 'ff-count' }, open.length)),
       open.map(c => h('div', { class: 'ff-row' },
-        h('div', { style: 'flex:1' }, h('div', {}, `${c['الأمر']}${c['التفاصيل'] ? ' — ' + c['التفاصيل'] : ''}`), h('div', { class: 'muted small' }, `${c['الحالة'] || 'مستني'} · ${c['المستخدم'] || ''} · ${ago(c['الوقت'])}`), c['الرد'] ? h('div', { class: 'small' }, c['الرد']) : null),
+        h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'ff-clamp' }, `${c['الأمر']}${c['التفاصيل'] ? ' — ' + c['التفاصيل'] : ''}`), h('div', { class: 'muted small' }, `${c['الحالة'] || 'مستني'} · ${c['المستخدم'] || ''} · ${ago(c['الوقت'])}`), c['الرد'] ? h('div', { class: 'small ff-clamp' }, c['الرد']) : null),
         isMgr ? h('button', { class: 'btn ghost small', onclick: () => confirmRun('تلغي الأمر ده؟', () => call('cancelCommand', c['المعرف'])) }, 'إلغاء') : null)));
   }
+
 
   function bundles() {
     const open = (data.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || ''))).slice(-4).reverse();
@@ -191,7 +194,7 @@ export async function render(ctx) {
           o['المبلغ'] ? h('span', { class: 'chip' }, o['المبلغ'] + ' ر.س') : null,
           o['رقم البوليصة'] ? h('span', { class: 'chip' }, '🧾 ' + o['رقم البوليصة']) : null),
         o['المنتج'] ? h('div', { class: 'small' }, `${o['المنتج']}${o['الكمية'] ? ' × ' + o['الكمية'] : ''}`) : null,
-        o['ملاحظات'] ? h('div', { class: 'small muted' }, '📝 ' + o['ملاحظات']) : null,
+        o['ملاحظات'] ? h('div', { class: 'small muted ff-clamp', onclick: e => e.currentTarget.classList.toggle('ff-clamp') }, '📝 ' + o['ملاحظات']) : null,
         (L => L?.skip ? (/حالته|بوليصة|واتصدر/.test(L.msg) ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, L.amazon ? `✅ ${L.msg} — اللوحة لسه ماتحدثتش` : `✅ اتصدر على سلة (${L.statusName || 'فيه بوليصة'}) — اللوحة لسه ماتحدثتش`)
           : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + L.msg)) : null)(live[String(o['رقم الطلب'])]),
         isMgr && stage === 'بانتظار الإصدار' && !live[String(o['رقم الطلب'])]?.skip ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
@@ -200,9 +203,9 @@ export async function render(ctx) {
 
   function draw() {
     if (full) return;
-    root.replaceChildren(
+    root.replaceChildren(...[
       actions(), statusBox(), pendingCmds(), bundles(), orders(),
-      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح النسخة الكاملة من اللوحة ↗')));
+      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح النسخة الكاملة من اللوحة ↗'))].filter(Boolean));
   }
 
   async function showFull() {

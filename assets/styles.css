@@ -131,3 +131,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
   .ff-actions .btn.primary.big { grid-column:1 / -1; }
   .ff-files { display:flex; flex-wrap:wrap; gap:6px; }
 }
+
+.ff-clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; cursor:pointer; }
+.ff-cmds { padding:4px 14px; } .ff-cmds > summary { border:0; }
+.ff-tabs { scrollbar-width:none; } .ff-tabs::-webkit-scrollbar { display:none; }
