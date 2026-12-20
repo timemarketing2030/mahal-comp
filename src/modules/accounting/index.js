@@ -46,11 +46,11 @@ export async function render(ctx) {
   const bar = h('div', { class: 'tabs' });
   const body = h('div', {});
   const draw = async () => {
-    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ['costs', '🏷️ تكلفة المنتجات'], ['fees', '💳 الدفع والشحن']];
+    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ['costs', '🏷️ تكلفة المنتجات'], ['fees', '💳 الدفع والشحن'], ['ads', '📣 حملات الإعلانات']];
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
-      body.replaceChildren(ui.tab === 'fees' ? await feesTab(ctx, canEdit, draw) : ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
+      body.replaceChildren(ui.tab === 'ads' ? await adsTab(ctx, canEdit, draw) : ui.tab === 'fees' ? await feesTab(ctx, canEdit, draw) : ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
   await draw();
@@ -90,6 +90,8 @@ async function profitTab({ store, brand }, accBrands, redraw) {
     const missing = b.days.reduce((s, d) => s + d.missingItems, 0);
     if (missing) warns.push(`${all ? b.name + ': ' : ''}${missing} قطعة اتباعت من غير تكلفة معروفة، فالربح أعلى من الحقيقي. كمّلها من «تكلفة المنتجات».`);
     if (b.excludeList?.length) info.push(`${all ? b.name + ': ' : ''}منتجات مستبعدة (${b.excludeList.join('، ')}): ${b.excluded || 0} طلب متشالين من الحسابات.`);
+    if (b.adCampaigns?.length) info.push(`${all ? b.name + ': ' : ''}الإعلانات من ${b.adCampaigns.length} حملة متختارة في «حملات الإعلانات».`);
+    if (b.adCurrencies?.length) warns.push(`${all ? b.name + ': ' : ''}فيه حساب إعلاني بعملة ${b.adCurrencies.join('، ')} واتحسب من غير تحويل.`);
     if (b.noItems) warns.push(`${all ? b.name + ': ' : ''}${b.noItems} طلب جاي من غير منتجات، فتكلفتهم مش محسوبة.`);
     if (!b.totals.ads && b.totals.orders) warns.push(`${all ? b.name + ': ' : ''}مفيش صرف إعلانات متسجّل للفترة دي (لا في المنصة ولا في ملف الشهر).`);
     if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
@@ -352,4 +354,53 @@ async function feesTab({ store, brand }, canEdit, redraw) {
     h('h4', {}, '🚚 تكلفة الشحن علينا'), shipTable, add,
     canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => save(false) }, 'احفظ')) : null,
     h('p', { class: 'muted small' }, 'اشتراك المنصة والرواتب والإيجار: من «المصاريف» كمصروف شهري بيتكرر.'));
+}
+
+// ─────────── الحملات اللي تتحسب على البراند ───────────
+// الحساب الإعلاني الواحد ممكن يخدم أكتر من براند أو جزء من براند (زي متجر وتصنيع)، فهنا بنختار من كل حساب
+// الحملات اللي تتحسب هنا: بالاسم (كلمة في اسم الحملة) أو بالاختيار من القايمة. بيتحفظ في modules.ads.sources.
+async function adsTab({ store, brand }, canEdit, redraw) {
+  const sources = structuredClone(brand.modules?.ads?.sources || []);
+  let accounts = [];
+  try { accounts = (await store.call('adCampaigns', { brandId: brand.id })).accounts || []; } catch (e) { return h('p', { class: 'err' }, '⚠️ ' + e.message); }
+  const keyOf = x => `${x.platform}_${x.accountId}`;
+  const accName = k => { const a = accounts.find(a => a.key === k); return a ? `${a.platform} · ${a.name}${a.currency ? ' (' + a.currency + ')' : ''}` : k; };
+  const box = h('div', {});
+  const save = async () => {
+    try { const r = await store.call('saveAdSources', { brandId: brand.id, sources }); brand.modules = { ...brand.modules, ads: { ...(brand.modules?.ads || {}), sources } }; toast(`✅ اتحفظ (${r.count} حساب)`); }
+    catch (e) { toast('⚠️ ' + e.message); }
+  };
+  const card = (src, i) => {
+    const list = h('div', { class: 'muted small' }, 'بيحمّل الحملات…');
+    store.call('adCampaigns', { brandId: brand.id, account: keyOf(src) }).then(({ campaigns = [] }) => {
+      if (!campaigns.length) return list.replaceChildren('لسه مفيش حملات متسحبة من الحساب ده آخر 60 يوم.');
+      src.include ||= [];
+      list.replaceChildren(h('table', { class: 'acc-break' }, h('tr', {}, h('th', {}, 'تتحسب؟'), h('th', {}, 'الحملة'), h('th', {}, 'صرف 60 يوم')),
+        campaigns.map(c => h('tr', {},
+          h('td', {}, h('input', { type: 'checkbox', disabled: !canEdit, checked: src.include.includes(c.campaignId),
+            onchange: e => { src.include = e.target.checked ? [...new Set([...src.include, c.campaignId])] : src.include.filter(x => x !== c.campaignId); } })),
+          h('td', {}, c.name || c.campaignId), h('td', { class: 'num' }, money(c.spend, accounts.find(a => a.key === keyOf(src))?.currency || brand.currency || 'SAR'))))));
+    }).catch(e => list.replaceChildren('⚠️ ' + e.message));
+    return h('div', { class: 'acc-warn', style: 'background:#fff;border-color:var(--line);color:inherit' },
+      h('div', { class: 'row' }, h('b', {}, accName(keyOf(src))),
+        canEdit ? h('button', { class: 'link', onclick: () => { sources.splice(i, 1); draw(); } }, 'شيل') : null),
+      h('div', { class: 'row' },
+        h('label', {}, 'الجزء من البراند (اختياري): ', h('input', { value: src.segment || '', placeholder: 'مثلاً: المتجر أو التصنيع', disabled: !canEdit, oninput: e => { src.segment = e.target.value.trim() || null; } })),
+        h('label', {}, 'كلمة في اسم الحملة: ', h('input', { value: src.match || '', placeholder: 'مثلاً: تصنيع، مصنع', disabled: !canEdit, oninput: e => { src.match = e.target.value.trim() || null; } }))),
+      h('p', { class: 'muted small' }, 'الحملة بتتحسب هنا لو اسمها فيه كلمة من اللي فوق أو متعلّم عليها تحت. لو مفيش كلمة ولا علامة، كل حملات الحساب بتتحسب.'),
+      list);
+  };
+  const draw = () => {
+    const free = accounts.filter(a => !sources.some(x => keyOf(x) === a.key));
+    const pick = h('select', {}, h('option', { value: '' }, '+ ضيف حساب إعلاني'), free.map(a => h('option', { value: a.key }, accName(a.key))));
+    pick.onchange = () => { const a = accounts.find(a => a.key === pick.value); if (!a) return; sources.push({ platform: a.platform, accountId: a.accountId, include: [], match: null, segment: null }); draw(); };
+    box.replaceChildren(...[
+      h('p', { class: 'muted' }, 'لو حساب إعلاني بيخدم أكتر من براند أو أكتر من جزء (زي المتجر والتصنيع)، اختار هنا الحملات اللي صرفها يتحسب على البراند ده. المنصة اللي ليها حساب هنا بتتحسب من الحملات بدل الصرف اللي بيتكتب بإيدك.'),
+      accounts.length ? null : h('p', { class: 'acc-warn' }, 'لسه مفيش حسابات إعلانية متسحبة بالـ API. أول ما ربط ميتا أو سناب أو تيك توك أو جوجل يشتغل، حساباتها وحملاتها هتظهر هنا. لحد كده الإعلانات بتتحسب من الصرف اليومي في قسم الإعلانات.'),
+      ...sources.map(card),
+      canEdit && free.length ? h('div', { class: 'row' }, pick) : null,
+      canEdit && (sources.length || brand.modules?.ads?.sources?.length) ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: save }, 'احفظ')) : null].filter(Boolean));
+  };
+  draw();
+  return box;
 }

@@ -242,3 +242,50 @@ export function productsCosts(docs, { skuField = 'sku', costField = 'cost', name
   }
   return out;
 }
+
+// ─────────── صرف الإعلانات من الحسابات الإعلانية (على مستوى الحملة) ───────────
+// الحساب الواحد ممكن يخدم أكتر من براند أو جزء من براند، فالبراند بيحدد في modules.ads.sources الحملات اللي تتحسب عليه:
+// [{ platform, accountId, segment?, include?: [campaignId], match?: 'كلمات مفصولة بفاصلة', exclude?: [campaignId] }]
+// الحملة بتتحسب لو مش مستبعدة، ومختارة بالكود أو اسمها فيه كلمة من match. لو مفيش include ولا match يبقى الحساب كله.
+const words = v => (Array.isArray(v) ? v : String(v || '').split(/[,،\n]/)).map(nameKey).filter(Boolean);
+export function campaignCounts(c, src) {
+  const id = String(c.campaignId ?? '');
+  if ((src.exclude || []).map(String).includes(id)) return false;
+  const inc = (src.include || []).map(String), m = words(src.match);
+  if (!inc.length && !m.length) return true;
+  return inc.includes(id) || (m.length > 0 && m.some(w => nameKey(c.name).includes(w)));
+}
+// الريال والدولار مربوطين (3.75)، أي عملة تانية بتتحسب زي ما هي وبيطلع تحذير
+const PEG = { USD: { SAR: 3.75 }, SAR: { USD: 1 / 3.75 } };
+export const convert = (amount, from, to) => !from || !to || from === to ? +amount || 0 : PEG[from]?.[to] ? (+amount || 0) * PEG[from][to] : +amount || 0;
+// days: { '<platform>_<accountId>': { '<date>': { campaigns:[…], currency } } } ← يرجّع { date: { platform: spend } } + الحملات اللي اتحسبت
+export function adsFromAccounts(sources = [], days = {}, accounts = {}, currency = 'SAR', segment = null) {
+  const out = {}, used = {}, warn = new Set();
+  for (const src of sources) {
+    if (segment && src.segment !== segment) continue;
+    const key = `${src.platform}_${src.accountId}`;
+    for (const [date, d] of Object.entries(days[key] || {})) {
+      const cur = d.currency || accounts[key]?.currency || currency;
+      if (cur !== currency && !PEG[cur]?.[currency]) warn.add(cur);
+      for (const c of d.campaigns || []) {
+        if (!campaignCounts(c, src)) continue;
+        const v = convert(c.spend, c.currency || cur, currency);
+        ((out[date] ||= {})[src.platform] = (out[date][src.platform] || 0) + v);
+        const u = (used[`${key}:${c.campaignId}`] ||= { platform: src.platform, accountId: src.accountId, campaignId: c.campaignId, name: c.name, spend: 0 });
+        u.spend += v;
+      }
+    }
+  }
+  return { byDay: out, campaigns: Object.values(used).sort((a, b) => b.spend - a.spend), currencies: [...warn] };
+}
+// المنصة اللي ليها حساب متربط بتاخد رقم الحملات بدل الإدخال اليدوي في اليوم ده؛ والباقي يفضل زي ما هو
+export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = []) {
+  const out = { ...adsDays };
+  const plats = new Set(platformsWithApi);
+  for (const date of new Set([...Object.keys(adsDays), ...Object.keys(byDay)])) {
+    const plat = { ...(adsDays[date]?.plat || {}) };
+    for (const p of plats) if (byDay[date]?.[p] != null || plat[p]) plat[p] = { ...(plat[p] || {}), spend: byDay[date]?.[p] || 0, fromApi: true };
+    out[date] = { ...(adsDays[date] || {}), plat };
+  }
+  return out;
+}

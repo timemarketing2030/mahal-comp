@@ -178,3 +178,23 @@ test('الإعداد مكتوب بين علامات تنصيص ويرجع الق
   assert.equal(s.totals.orders, 1);
   assert.deepEqual(s.excludeList, ['امازون']);
 });
+
+import { campaignCounts, adsFromAccounts, mergeAds } from '../src/accounting.js';
+test('اختيار الحملات: بالكود وبكلمة في الاسم والاستبعاد', () => {
+  const c = (campaignId, name) => ({ campaignId, name });
+  assert.equal(campaignCounts(c('1', 'متجر - عود'), {}), true);
+  assert.equal(campaignCounts(c('1', 'متجر - عود'), { match: 'تصنيع' }), false);
+  assert.equal(campaignCounts(c('2', 'حملة التصنيع B2B'), { match: 'تصنيع، مصنع' }), true);
+  assert.equal(campaignCounts(c('3', 'أي حاجة'), { include: ['3'] }), true);
+  assert.equal(campaignCounts(c('3', 'التصنيع'), { match: 'تصنيع', exclude: ['3'] }), false);
+});
+test('صرف الحملات بيتقسم على البراند والأجزاء وبيتحول من الدولار', () => {
+  const days = { snap_9: { '2026-12-01': { currency: 'USD', campaigns: [{ campaignId: 'a', name: 'متجر', spend: 10 }, { campaignId: 'b', name: 'تصنيع', spend: 4 }] } } };
+  const store = adsFromAccounts([{ platform: 'snap', accountId: '9', match: 'متجر', segment: 'store' }], days, {}, 'SAR');
+  assert.equal(store.byDay['2026-12-01'].snap, 37.5);
+  const mfg = adsFromAccounts([{ platform: 'snap', accountId: '9', match: 'تصنيع', segment: 'mfg' }, { platform: 'snap', accountId: '9', segment: 'store' }], days, {}, 'SAR', 'mfg');
+  assert.equal(mfg.byDay['2026-12-01'].snap, 15);
+  const merged = mergeAds({ '2026-12-01': { plat: { snap: { spend: 99 }, meta: { spend: 5 } } } }, store.byDay, ['snap']);
+  assert.equal(merged['2026-12-01'].plat.snap.spend, 37.5);
+  assert.equal(merged['2026-12-01'].plat.meta.spend, 5);
+});

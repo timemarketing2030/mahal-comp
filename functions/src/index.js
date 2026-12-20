@@ -16,7 +16,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { issueOnSalla } from './salla-issue.js';
+import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients } from './notify.js';
 import { passkeyHandlers } from './passkey.js';
@@ -422,6 +422,14 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.
     await boardCall(cfg, who, 'sendCommand', ['ملاحظة لـ Claude', 'اتصدرت من المنصة مباشرة على سلة (من غير متصفح): ' + done.join('، ') + (bankConfirmed?.length ? ` — منهم تحويلات اتأكدت من ${who.email}: ${bankConfirmed.join('، ')}` : '') + '. ماتصدرهاش تاني؛ اسحب البوليصات والفواتير وحطها في تجميعة وحدّث المراحل.']).catch(() => {});
   }
+  if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
+    const low = lowBalanceRefs(out);
+    if (low.length) {
+      const admins = (await db.collection(`${WS}/members`).get()).docs.filter(d => d.data().isAdmin).map(d => d.id);
+      const why = (out.plan.find(p => low.includes(String(p.ref)))?.msg || '').slice(0, 200);
+      await notifyUsers(admins, { type: 'order', title: '💳 رصيد محفظة الشحن في سلة مش كفاية', body: `الإصدار اترفض لـ ${low.length} طلب (${low.slice(0, 10).join('، ')}). اشحن المحفظة من لوحة سلة وبعدين أصدر تاني.${why ? '\nرد سلة: ' + why : ''}`, link: `#/${brandId}/fulfillment`, brandId }, { email: who.email, name: 'إصدار سلة' }).catch(e => console.warn('lowBalance notify', e.message));
+    }
+  }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });
@@ -434,6 +442,16 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const admin = !!(m?.isAdmin || m?.isOwner), mods = m?.brands?.[brandId]?.modules || {};
+  if (action === 'probe') { // تشخيص لمدير النظام بس: قراءة GET لمسارات سلة محددة (مثلًا: هل فيه رصيد محفظة الشحن؟)
+    if (!m?.isAdmin) throw new HttpsError('permission-denied', 'لمدير النظام بس.');
+    const PROBE = ['store/info', 'settings?entity=store', 'settings?entity=orders', 'transactions?per_page=1', 'wallet', 'store/wallet', 'merchant/wallet', 'shipping/wallet', 'shipments/wallet', 'payments/balance', 'settlements', 'apps/subscriptions'];
+    const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
+    if (!sec?.accessToken) throw new HttpsError('failed-precondition', 'سلة مش متوصلة');
+    const r = await sallaRelay();
+    const out = [];
+    for (const p of PROBE) { try { const x = await sallaCall(r, sec.accessToken, 'get', p); out.push({ path: p, status: x.status, body: JSON.stringify(x.body ?? '').slice(0, 600) }); } catch (e) { out.push({ path: p, error: String(e.message || e).slice(0, 200) }); } }
+    return { scope: sec.scope || null, results: out };
+  }
   const need = TOOL_NEEDS[action]; if (!need) throw new HttpsError('invalid-argument', 'أمر مش معروف');
   const ok = admin || need.some(n => { const [mod, role] = n.split(':'); return mods[mod] && mods[mod] !== 'viewer' && (!role || mods[mod] === role); });
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على الحركة دي.');
@@ -608,13 +626,51 @@ async function brandSummary(brandId, from, to, light = false) {
   if (!light) await backfillSallaItems(brand, brandId, orderList, from, to);
   const adsDays = Object.fromEntries(ads.docs.map(d => [d.id, d.data()]));
   if (!light) await adsFromSheet(brand, brandId, adsDays, from, to);
+  const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => d.data()),
-    adsDays, expenses: expenses.docs.map(d => d.data()),
+    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: expenses.docs.map(d => d.data()),
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
   });
-  return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s };
+  return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
+    adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };
 }
+
+// الحسابات الإعلانية المشتركة: workspaces/mahal/adAccounts/<platform>_<accountId>/days/<date> {campaigns:[…], currency}
+// البراند بيختار حملاته في modules.ads.sources (شوف acc.campaignCounts). لو مفيش sources بيفضل على m/ads/daily.
+async function adsFromAccountDays(brand, from, to) {
+  const sources = (brand.modules?.ads?.sources || []).filter(x => x?.platform && x?.accountId);
+  if (!sources.length) return null;
+  const keys = [...new Set(sources.map(x => `${x.platform}_${x.accountId}`))];
+  const days = {}, accounts = {};
+  await Promise.all(keys.map(async k => {
+    const A = db.doc(`${WS}/adAccounts/${k}`);
+    const [a, ds] = await Promise.all([A.get(), A.collection('days').where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get()]);
+    accounts[k] = a.data() || {};
+    days[k] = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
+  }));
+  // المنصة بتتحسب من الحملات بس لو حسابها اتسحب فعلًا، وإلا يفضل الإدخال اليدوي
+  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(x => x.platform))];
+  return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms };
+}
+
+// الحملات اللي ظهرت في حساب إعلاني آخر 60 يوم (لشاشة اختيار الحملات)، والحسابات المتاحة
+export const adCampaigns = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const { brandId, account } = req.data || {};
+  await accRole(req.auth, brandId);
+  const list = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }));
+  if (!account) return { accounts: list.map(a => ({ key: a.key, platform: a.platform, accountId: a.accountId, name: a.name || a.accountId, currency: a.currency || null, lastSync: a.lastSync || null })) };
+  if (!list.some(a => a.key === account)) throw new HttpsError('not-found', 'الحساب ده مش متسحب.');
+  const from = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  const ds = await db.collection(`${WS}/adAccounts/${account}/days`).where(FieldPath.documentId(), '>=', from).get();
+  const m = new Map();
+  for (const d of ds.docs) for (const c of d.data().campaigns || []) {
+    const x = m.get(String(c.campaignId)) || { campaignId: String(c.campaignId), name: c.name || '', spend: 0, last: '' };
+    x.spend += +c.spend || 0; if (d.id > x.last) { x.last = d.id; x.name = c.name || x.name; }
+    m.set(x.campaignId, x);
+  }
+  return { campaigns: [...m.values()].sort((a, b) => b.spend - a.spend) };
+});
 
 
 // طلبات سلة القديمة اتسحبت من غير منتجات (تفاصيل الطلب في سلة مافيهاش items). بنكمّلها من قايمة الطلبات
@@ -867,4 +923,22 @@ export const productImageUpload = onCall({ region: 'europe-west1', timeoutSecond
     await db.collection(`${WS}/events`).add({ type: 'products', text: `رفع صورة لمنتج ${id}`, brandId, by: who.email, byName: who.name, at: new Date() });
     return r;
   } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+});
+
+// حفظ اختيار الحملات للبراند (المحاسب أو المدير، من غير ما يحتاج صلاحية تعديل البراند كله)
+export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  const { brandId, sources } = req.data || {};
+  const who = await accRole(req.auth, brandId);
+  if (!ACC_EDIT.includes(who.role)) throw new HttpsError('permission-denied', 'اختيار الحملات للمحاسب أو المدير.');
+  if (!Array.isArray(sources) || sources.length > 30) throw new HttpsError('invalid-argument', 'القايمة غلط.');
+  const str = (v, n = 120) => String(v ?? '').trim().slice(0, n);
+  const clean = sources.map(x => ({
+    platform: str(x.platform, 30), accountId: str(x.accountId, 60), segment: str(x.segment, 40) || null,
+    match: str(x.match, 300) || null,
+    include: (Array.isArray(x.include) ? x.include : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
+    exclude: (Array.isArray(x.exclude) ? x.exclude : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
+  })).filter(x => x.platform && x.accountId);
+  await db.doc(`${WS}/brands/${brandId}`).update({ 'modules.ads.sources': clean });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `حدّد حملات الإعلانات اللي تتحسب على البراند (${clean.length} حساب)`, brandId, by: who.email, at: new Date() });
+  return { ok: true, count: clean.length };
 });
