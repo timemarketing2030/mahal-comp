@@ -480,7 +480,7 @@ async function perms({ store }, redraw) {
 async function boards({ store, user }) {
   const [members, allBrands, sessions] = await Promise.all([store.members(), store.brands(), recentSessions(store, 7)]);
   const brandList = allBrands.filter(b => !b.archived);
-  const others = members.filter(m => m.email !== user.email && !m.isOwner);
+  const others = members.filter(m => m.email !== user.email);
   const { byPersonDay } = await import('./sessions-view.js');
   const days = byPersonDay(sessions);
   const openAs = m => {
@@ -494,7 +494,7 @@ async function boards({ store, user }) {
       const act = d.reduce((t, r) => t + r.activeSec, 0);
       const on = sessions.some(s => s.email === m.email && isOnline(s));
       return h('div', { class: 'card adm-board' },
-        h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
+        h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
         h('p', { class: 'small' }, rolesLine(m, brandList)),
         h('p', {}, mood(d, on)),
         h('p', { class: 'muted small' }, d.length ? `اشتغل ${d.length} يوم من آخر 7 · ${dur(act)} شغل فعلي` : 'مفيش دخول في آخر 7 أيام'),

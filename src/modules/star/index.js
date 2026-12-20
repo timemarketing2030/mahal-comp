@@ -18,8 +18,9 @@ export async function render(ctx) {
   const canEdit = !!(member.isAdmin || (!member.isOwner && role === 'manager'));
   const canReward = !!(member.isAdmin || member.isOwner); // المكافأة: مدير النظام والمالك
   const isBoss = !!(member.isAdmin || member.isOwner || role === 'manager');
-  // مدير النظام (مش المالك) مابيشوفش القواعد والأوزان: بيشوف ملخص بسيط لكل واحد بس
-  const friendly = !!(member.isAdmin && !member.isOwner);
+  // المالك (صاحب الشغل) مابيشوفش القواعد والأوزان وأرقام الشهر: بيشوف ملخص بسيط لكل واحد بس.
+  // مدير النظام هو اللي بيظبط القواعد.
+  const friendly = !!(member.isOwner && !member.isAdmin);
   ui.ym ||= ymOf();
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
