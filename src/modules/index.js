@@ -51,6 +51,11 @@ export const MODULES = [
     config: [{ id: 'noAccounting', type: 'bool', label: 'ماتنزّلش تكلفة التعاونات المدفوعة في الحسابات (الافتراضي إنها بتنزل كمصروف تسويق)' }],
   },
   {
+    // سلاسل الحلقات (شخصية ثابتة ومواعيد نشر): تاب جوه استوديو المحتوى، بياناته brands/<b>/m/series/…
+    id: 'series', name: 'السلاسل', icon: '🎞️', scope: 'brand', status: 'live', parent: 'content',
+    roles: ['viewer', 'writer', 'manager'], load: () => import('./series/index.js'),
+  },
+  {
     // شاشات المتابعة جوه المنصة من داتا تطبيق المبيعات، وشغل الموظف لسه من التطبيق (تاب جوه القسم، legacyUrl لكل براند)
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
