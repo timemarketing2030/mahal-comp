@@ -7,6 +7,7 @@ import { canIssue } from '../core/rules.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
+const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتكتب «لوجستيك ← سحاب» في نفس الخانة
 
 export async function render(ctx) {
   const { brand, store, role, member } = ctx;
@@ -39,7 +40,7 @@ export async function render(ctx) {
     const conv = go.filter(p => p.convert).length;
     const lines = [
       go.length ? `هيتصدر ${go.length} طلب على سلة:` : 'مفيش طلبات جاهزة للإصدار دلوقتي.',
-      ...go.map(p => `• ${p.ref} — ${p.customer || ''} — ${p.convert ? 'يتحول ' + (p.convertTo || 'سحاب') + ' (من ' + p.courier + ')' : p.courier || 'شركة سلة'}`),
+      ...go.map(p => `• ${p.ref} — ${p.customer || ''} — ${p.convert ? 'يتحول ' + (p.convertTo || 'سحاب') + ' (من ' + co(p.courier) + ')' : p.courier || 'شركة سلة'}`),
       skip.length ? `\nمش هيتصدر (${skip.length}):` : '',
       ...skip.map(p => `• ${p.ref} — ${p.msg || 'مش جاهز'}`),
     ].filter(Boolean).join('\n');
@@ -151,7 +152,7 @@ export async function render(ctx) {
     return h('div', { class: 'ff-order' },
       h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || '')),
       h('div', { class: 'ff-o-meta small' },
-        p.courier ? h('span', { class: 'chip' }, '🚚 ' + p.courier + (p.convert ? ' ← ' + (p.convertTo || 'سحاب') : '')) : null,
+        p.courier ? h('span', { class: 'chip' }, '🚚 ' + co(p.courier) + (p.convert ? ' ← ' + (p.convertTo || 'سحاب') : '')) : null,
         p.pay ? h('span', { class: 'chip' }, '💳 ' + p.pay) : null,
         p.total ? h('span', { class: 'chip' }, p.total + ' ر.س') : null,
         p.statusName ? h('span', { class: 'chip' }, p.statusName) : null,
