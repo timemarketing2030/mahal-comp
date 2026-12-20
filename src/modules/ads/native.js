@@ -97,7 +97,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
     const SRCN = { google: '🔍 جوجل', snap: '👻 سناب', tiktok: '🎬 تيك توك', meta: '📘 ميتا', direct: '↪️ مباشر', ai: '🤖 ذكاء اصطناعي', other: 'تاني' };
     const at = r.attribution;
     const srcs = at?.sources?.length ? h('p', { class: 'muted small' }, 'المبيعات حسب المصدر (من بيانات الطلب في المتجر): ', at.sources.map(x => `${SRCN[x.source] || x.source} ${m(x.revenue)} (${x.orders})`).join(' · '),
-      at.tagged ? ` — ${at.matched} من ${at.tagged} طلب عليهم اسم حملة اتربطوا بحملة.` : '') : null;
+      at.tagged ? ` — ${at.matched} من ${at.tagged} طلب عليهم اسم حملة اتربطوا بحملة.` : '', at.from && at.from > r.from ? ` (الطلبات من ${at.from}، أول يوم فيه داتا صرف متسحبة)` : '') : null;
     // اسم الحملة في رابط الإعلان (UTM) ساعات بيختلف عن اسمها في المنصة: اربطهم مرة واحدة وتتحسب على طول
     const unm = at?.unmatched?.length && r.campaigns.length ? h('details', { class: 'utm-map' },
       h('summary', {}, `🔗 أسامي حملات في طلبات المتجر مش مربوطة (${at.unmatched.length}) — اربطها بالحملة عشان عائدها يتحسب`),

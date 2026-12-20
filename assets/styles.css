@@ -248,5 +248,10 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .ai-empty .chips { flex-wrap:wrap; }
 .task-own { display:flex; justify-content:space-between; gap:10px; align-items:flex-start; }
 .ai-input textarea { font:inherit; }
+/* السلاسل */
+.ser textarea, .ser .inf-f input:not([type=checkbox]), .ser .card > fieldset input:not([type=checkbox]) { width:100%; box-sizing:border-box; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+.ser .card textarea { margin-top:4px; }
+.ser .chip { white-space:nowrap; }
+.ser .list li input { width:auto; margin-inline-end:6px; }
 .ai-engine { font-size:.72em; opacity:.6; margin-top:6px; }
 .ai-heavy { cursor:pointer; }

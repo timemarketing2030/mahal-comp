@@ -1034,8 +1034,10 @@ async function adsReport(brandId, from, to) {
   const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
-  const attr = attribute(ads.campaigns, orders, from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
-  return { currency, from, to, picked, attribution: attr, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
+  // الطلبات بتتحسب للحملات من أول يوم فيه داتا صرف متسحبة بس، عشان العائد مايطلعش أكبر من الحقيقة
+  const firstAd = Object.values(days).flatMap(d => Object.keys(d)).sort()[0] || from;
+  const attr = attribute(ads.campaigns, orders, firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
+  return { currency, from, to, picked, attribution: { ...attr, from: firstAd > from ? firstAd : from }, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
     campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5) };
 }
