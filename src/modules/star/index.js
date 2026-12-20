@@ -34,7 +34,7 @@ export async function render(ctx) {
     if (!store.sessions) return null;
     try {
       const from = ym + '-01T00:00:00Z', to = nextYm(ym) + '-01T00:00:00Z';
-      return attendanceFromSessions(rules, await store.sessions({ from, to }), ym);
+      return attendanceFromSessions(rules, await store.sessions({ since: from, from, to }), ym);
     } catch { return null; }
   }
   async function compute(ym) {
