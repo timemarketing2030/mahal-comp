@@ -12,12 +12,12 @@ const KEEP = /دولي|international/i;
 // الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
 const ISSUABLE = new Set(['under_review', 'in_progress']);
 
-async function relay() {
+export async function relay() {
   const r = (await getFirestore('mahal').doc('workspaces/mahal/secrets/_salla_relay').get()).data();
   if (!r?.url) throw new Error('الوسيط مش متسجّل');
   return r;
 }
-async function salla(r, token, method, path, payload) {
+export async function salla(r, token, method, path, payload) {
   const res = await fetch(r.url, { method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(60000), headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key: r.key, url: API + path, token, method, payload }) });
   const out = await res.json().catch(() => null);

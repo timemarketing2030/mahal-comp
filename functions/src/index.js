@@ -14,6 +14,7 @@ import { relayCall } from './salla-http.js';
 import { SSO_APPS, mintFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { issueOnSalla } from './salla-issue.js';
+import { sallaTool } from './salla-tools.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -365,4 +366,22 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
+});
+
+// ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
+const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales:manager', 'sales:agent'] };
+export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
+  const { brandId, action, args = {} } = req.data || {};
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const admin = !!(m?.isAdmin || m?.isOwner), mods = m?.brands?.[brandId]?.modules || {};
+  const need = TOOL_NEEDS[action]; if (!need) throw new HttpsError('invalid-argument', 'أمر مش معروف');
+  const ok = admin || need.some(n => { const [mod, role] = n.split(':'); return mods[mod] && mods[mod] !== 'viewer' && (!role || mods[mod] === role); });
+  if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على الحركة دي.');
+  try {
+    const out = await sallaTool(db, WS, brandId, action, args);
+    if (['setStatus', 'coupon'].includes(action)) await db.collection(`${WS}/events`).add({ type: 'salla_' + action, brandId, by: email, at: new Date(), text: action === 'setStatus' ? `غيّر حالة ${(args.refs || []).join('، ')} في سلة` : `عمل كوبون ${out.code}` });
+    return out;
+  } catch (e) { throw new HttpsError('failed-precondition', e.message); }
 });
