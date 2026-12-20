@@ -60,7 +60,7 @@ export const fromChannel = {
       brandRef: p.brand?.id ? String(p.brand.id) : null,
       // الخيارات (مقاسات/أحجام): كود كل خيار تحت المنتج الأب
       variants: (p.skus || []).map(x => ({ id: String(x.id), sku: x.sku || null })),
-      status: st, url: p.urls?.customer || p.url || null, adminUrl: p.urls?.admin || null,
+      status: st, rawStatus: p.status || null, url: p.urls?.customer || p.url || null, adminUrl: p.urls?.admin || null,
     };
   },
   woocommerce(p, { taxPct = 0 } = {}) {
