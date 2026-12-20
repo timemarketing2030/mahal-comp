@@ -54,31 +54,45 @@ async function route() {
   const { brandId, moduleId } = parseHash();
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   if (!brandId) { history.replaceState(null, '', '#/all/mytasks'); return route(); }
-  // «الكل»: نظرة على كل البراندات مع بعض (لأي حد عنده أكتر من براند)
-  if (brandId === 'all' && ctx.brands.length > 1) {
+  // «صفحتي» ومستوى المنصة (لأي حد عنده براند واحد على الأقل): الأقسام العامة بره البراندات
+  if (brandId === 'all' && ctx.brands.length > 0) {
     ctx.brand = null; applyTheme(null);
     const ws = modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace');
     // «صفحتي» أول حاجة (ترحيب + مهامي، والمالك نظرة على البراندات)، وبعدها باقي أقسام المنصة
-    const all = [...ws.filter(m => m.id === 'mytasks'), ...ws.filter(m => m.id !== 'mytasks')];
+    // أقسام البراند اللي بتفتح من هنا باختيار البراند (hubPick): بتظهر لو الشخص ليه القسم ده في براند واحد على الأقل
+    const pickBrands = m => ctx.brands.filter(b => modulesFor(ctx.member, b).some(x => x.id === m.id));
+    const picks = MODULES.filter(m => m.hubPick && pickBrands(m).length);
+    const all = [...ws.filter(m => m.id === 'mytasks'), ...picks, ...ws.filter(m => m.id !== 'mytasks')];
     const mod = all.find(m => m.id === moduleId) || all[0];
     const main = h('div', { class: 'loading' }, 'بيحمّل…');
     renderShell(null, all, main, mod);
     try {
+      if (mod.hubPick) {
+        const bs = pickBrands(mod), key = 'mahal_pick_' + mod.id;
+        const b = bs.find(x => x.id === sessionStorage.getItem(key)) || bs[0];
+        const bar = bs.length > 1 ? h('div', { class: 'chips pick-brand' }, bs.map(x => h('button', { class: x.id === b.id ? 'primary' : '', onclick: () => { sessionStorage.setItem(key, x.id); route(); } }, x.name))) : null;
+        main.replaceWith(h('div', {}, bar, await renderModule(mod, b)));
+        return;
+      }
       const m = await mod.load();
       main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, refresh: route }));
     } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
     return;
   }
   // أقسام «hub» (المساعد، المهام) على مستوى المنصة كلها، مش جوه براند: بتفتح من «كل البراندات»
-  if (brandId !== 'all' && ctx.brands.length > 1 && moduleById(moduleId)?.hub) { history.replaceState(null, '', `#/all/${moduleId}`); return route(); }
+  const asked0 = moduleById(moduleId);
+  if (brandId !== 'all' && ctx.brands.length > 0 && (asked0?.hub || asked0?.hubPick)) {
+    if (asked0.hubPick) sessionStorage.setItem('mahal_pick_' + moduleId, brandId); // لينك براند معيّن (زي تنبيه النتيجة) يفتح على نفس البراند
+    history.replaceState(null, '', `#/all/${moduleId}`); return route();
+  }
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
   applyTheme(brand);
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
-  // أقسام hub (المساعد، المهام، الحسابات المجمّعة) مكانها «كل البراندات» بس، مش قايمة البراند
-  const mods = all.filter(m => !m.parent && !(m.hub && ctx.brands.length > 1));
+  // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
+  const mods = all.filter(m => !m.parent && !((m.hub || m.hubPick) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
@@ -165,7 +179,7 @@ async function renderModule(mod, brand, tab = null) {
 
 function renderShell(brand, mods, main, active) {
   const here = brand?.id || 'all';
-  const brandSel = ctx.brands.length > 1
+  const brandSel = ctx.brands.length > 0
     ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' && (!active.hub || e.target.value === 'all') ? active.id : 'home'}`) },
       h('option', { value: 'all', selected: here === 'all' }, '👋 صفحتي'),
       ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, brandLabel(b))))
@@ -179,7 +193,8 @@ function renderShell(brand, mods, main, active) {
       h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
       m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
       m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'))),
-    h('div', { class: 'me' },
+    // جوه البراند (لو الشخص ليه أكتر من براند): الاسم والخروج والإدارة مكانهم «صفحتي» بس
+    brand && ctx.brands.length > 0 ? h('div', { class: 'me' }, h('a', { href: '#/all/mytasks' }, '👋 رجوع لصفحتي')) : h('div', { class: 'me' },
       h('div', {}, ctx.member.name || ctx.user.email),
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
       h('button', { class: 'link', onclick: signOut }, 'خروج')));
