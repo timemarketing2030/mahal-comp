@@ -93,7 +93,8 @@ export async function listAccounts(platform, token, app = {}) {
   if (platform === 'google') {
     const H = gHeaders(token, app);
     const b = await json(await fetch(`${GADS}/customers:listAccessibleCustomers`, { headers: H }));
-    const out = [], seen = new Set();
+    const out = [], seen = new Set(), errs = [];
+    if (!(b.resourceNames || []).length) throw new Error('حساب جوجل ده مالوش حسابات إعلانية (listAccessibleCustomers فاضي)');
     const add = (a) => { if (!seen.has(a.accountId)) { seen.add(a.accountId); out.push(a); } };
     for (const rn of b.resourceNames || []) {
       const id = rn.split('/')[1];
@@ -105,8 +106,9 @@ export async function listAccounts(platform, token, app = {}) {
         const kids = await gSearch(id, "SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code, customer_client.time_zone, customer_client.manager, customer_client.status FROM customer_client WHERE customer_client.manager = FALSE AND customer_client.status = 'ENABLED'", { ...H, 'login-customer-id': id });
         for (const k of kids) { const x = k.customerClient || {};
           add({ accountId: String(x.id), name: x.descriptiveName || String(x.id), currency: x.currencyCode || null, timezone: x.timeZone || null, loginCustomerId: id }); }
-      } catch { /* حساب مقفول أو مالوش صلاحية */ }
+      } catch (e) { errs.push(`${id}: ${e.message}`); /* حساب مقفول أو مالوش صلاحية */ }
     }
+    if (!out.length && errs.length) throw new Error(errs.slice(0, 3).join(' | ').slice(0, 900));
     return out;
   }
   if (platform === 'tiktok') {
