@@ -2,20 +2,21 @@
 import { h, card, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS } from './index.js';
+import { sessionsView } from './sessions-view.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: التبويب المفتوح والبراند اللي بيتعدّل.
 const ui = { tab: 'brands', open: null };
 
 export async function render(ctx) {
-  const tabs = { brands: 'البراندات', team: 'الفريق', log: 'سجل النشاط', connectors: 'الموصّلات المتاحة' };
+  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', connectors: 'الموصّلات المتاحة' };
   if (!ui.open) ui.open = ctx.brand?.id || null;
   const body = h('div');
   const bar = h('div', { class: 'tabs' });
   const draw = async () => {
     bar.replaceChildren(...Object.entries(tabs).map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(await ({ brands, team, log, connectors })[ui.tab](ctx, draw));
+    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, connectors })[ui.tab](ctx, draw));
   };
   await draw();
   return h('div', {}, bar, body);
@@ -265,7 +266,7 @@ async function team({ store, user }, redraw) {
 }
 
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.
-const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق' };
+const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق', security: '🔐 البصمة', notice: '📣 إشعارات' };
 async function log({ store }) {
   const [events, brandList, members] = await Promise.all([store.events({ limit: 500 }), store.brands(), store.members()]);
   const nameOf = e => members.find(m => m.email === e)?.name || e;

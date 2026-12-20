@@ -1,0 +1,61 @@
+// الإشعارات: كل إشعار بيتكتب في notifications (الجرس جوه المنصة) وبيتبعت push للموبايلات المسجلة.
+// أي دالة سيرفر تقدر تستخدم notifyUsers(db, WS)(emails, { type, title, body, link, brandId }).
+import { getMessaging } from 'firebase-admin/messaging';
+
+const clip = (s, n) => String(s ?? '').slice(0, n);
+
+export function makeNotifier(db, WS) {
+  return async function notifyUsers(emails, p = {}, from = null) {
+    const to = [...new Set((emails || []).map(e => String(e).toLowerCase()).filter(Boolean))];
+    if (!to.length) return { sent: 0, pushed: 0 };
+    const n = { type: clip(p.type || 'info', 30), title: clip(p.title, 120), body: clip(p.body, 600), link: clip(p.link, 300) || null, brandId: p.brandId || null, from, read: false, at: new Date() };
+    const batch = db.batch();
+    for (const e of to) batch.set(db.collection(`${WS}/notifications`).doc(), { ...n, to: e });
+    await batch.commit();
+
+    // push: كل موبايل/متصفح فعّل الإشعارات عنده توكن في pushTokens
+    const tokens = [];
+    for (let i = 0; i < to.length; i += 30) {
+      const s = await db.collection(`${WS}/pushTokens`).where('email', 'in', to.slice(i, i + 30)).get();
+      s.docs.forEach(d => tokens.push(d.id));
+    }
+    let pushed = 0;
+    for (let i = 0; i < tokens.length; i += 500) {
+      const part = tokens.slice(i, i + 500);
+      try {
+        // data بس (من غير notification) عشان sw.js هو اللي يعرض الإشعار مرة واحدة بشكل ثابت
+        const r = await getMessaging().sendEachForMulticast({
+          tokens: part,
+          data: { title: n.title, body: n.body, link: n.link || '', type: n.type },
+          webpush: { headers: { Urgency: 'high', TTL: '86400' } },
+        });
+        pushed += r.successCount;
+        const dead = r.responses.map((x, j) => (!x.success && /registration-token-not-registered|invalid-argument|invalid-registration-token/.test(x.error?.code || '') ? part[j] : null)).filter(Boolean);
+        await Promise.all(dead.map(t => db.doc(`${WS}/pushTokens/${t}`).delete().catch(() => {})));
+      } catch (e) { console.warn('push', e.message); }
+    }
+    return { sent: to.length, pushed };
+  };
+}
+
+// مين يستلم: { to: [emails] } أو { all: true } أو { brandId, module?, role? } (الفريق اللي له دور في البراند/القسم)
+export function recipients(members, target = {}) {
+  const list = members.filter(m => m.email);
+  if (Array.isArray(target.to) && target.to.length) {
+    const want = new Set(target.to.map(e => String(e).toLowerCase()));
+    return list.filter(m => want.has(m.email)).map(m => m.email);
+  }
+  if (target.all) return list.map(m => m.email);
+  if (target.admins) return list.filter(m => m.isOwner || m.isAdmin).map(m => m.email);
+  if (target.brandId) {
+    return list.filter(m => {
+      if (m.isOwner || m.isAdmin) return target.includeAdmins !== false;
+      const mods = m.brands?.[target.brandId]?.modules;
+      if (!m.brands?.[target.brandId]) return false;
+      if (!target.module) return true;
+      const r = mods?.[target.module];
+      return !!r && (!target.role || r === target.role);
+    }).map(m => m.email);
+  }
+  return [];
+}

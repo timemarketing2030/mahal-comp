@@ -55,6 +55,14 @@ export const MODULES = [
     summary: 'الموردين، طلبات الشراء، الزيارات الميدانية، وحد إعادة الطلب.',
   },
   {
+    id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live',
+    roles: ['viewer'], load: () => import('./notifications.js'),
+  },
+  {
+    id: 'me', name: 'حسابي', icon: '👤', scope: 'workspace', status: 'live',
+    roles: ['viewer'], load: () => import('./me.js'),
+  },
+  {
     id: 'admin', name: 'الإدارة', icon: '⚙️', scope: 'workspace', status: 'live', adminOnly: true,
     roles: ['admin'], load: () => import('./admin.js'),
   },

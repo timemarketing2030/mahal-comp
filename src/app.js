@@ -5,6 +5,8 @@ import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/u
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById } from './modules/index.js';
 import { APP_NAME } from './core/config.js';
+import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
+import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
 let ctx = null; // { user, member, brands, brand }
@@ -14,8 +16,16 @@ store.onAuth(async user => {
   const member = await store.member(user.email);
   if (!member) return renderNoAccess(user);
   // دخول واحد في السجل لكل جلسة متصفح
+  // قفل بالبصمة على الجهاز ده (اختياري من «حسابي»): كل ما التطبيق يتفتح من جديد
+  if (localStorage.getItem('mahal_lock_' + user.email) && !sessionStorage.getItem('mahal_unlocked') && sessionStorage.getItem('mahal_method') !== 'passkey') {
+    if (!await renderLock(user)) return;
+  }
+  sessionStorage.setItem('mahal_unlocked', '1');
   const k = 'mahal_logged_' + user.email;
-  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '' }); }
+  const method = sessionStorage.getItem('mahal_method') || 'google';
+  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', method === 'passkey' ? 'دخل المنصة بالبصمة' : 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
+  startPresence(user);
+  watchNotifications(user.email);
   const brands = brandsFor(member, await store.brands());
   ctx = { user, member, brands };
   route();
@@ -145,13 +155,36 @@ function renderShell(brand, mods, main, active) {
     h('div', { class: 'me' },
       h('div', {}, ctx.member.name || ctx.user.email),
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
-      h('button', { class: 'link', onclick: () => store.signOut() }, 'خروج')));
+      h('button', { class: 'link', onclick: signOut }, 'خروج')));
 
+  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات' }, '🔔', h('b', { class: 'badge' }));
+  const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
+  paint(); offBell?.(); offBell = onNotifications(paint);
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
-      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : '')),
+      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : ''), bell),
       main)));
+}
+let offBell = null;
+
+async function signOut() { await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
+
+// شاشة القفل: البصمة أو خروج. بترجع true لما تتفتح.
+function renderLock(user) {
+  applyTheme(null);
+  return new Promise(resolve => {
+    const msg = h('p', { class: 'muted small' });
+    const go = async () => {
+      btn.disabled = true; msg.textContent = '';
+      try { await unlockWithPasskey(store, user.email); resolve(true); }
+      catch (e) { msg.textContent = '⚠️ ' + e.message; btn.disabled = false; }
+    };
+    const btn = h('button', { class: 'primary', onclick: go }, '🔐 افتح بالبصمة');
+    root.replaceChildren(h('div', { class: 'login' }, h('h1', {}, APP_NAME), h('p', {}, user.name || user.email), btn, msg,
+      h('button', { class: 'link', onclick: async () => { resolve(false); localStorage.removeItem('mahal_lock_' + user.email); await store.signOut(); } }, 'خروج والدخول بحساب تاني')));
+    go();
+  });
 }
 
 function renderLogin() {
@@ -163,7 +196,17 @@ function renderLogin() {
         h('button', { onclick: () => store.signIn(p.email) }, p.name, h('small', {}, p.isOwner ? 'المالك' : p.isAdmin ? 'مدير النظام' : Object.keys(p.brands || {}).join('، '))))),
       h('button', { class: 'link', onclick: () => { store.resetDemo(); location.reload(); } }, 'رجّع البيانات التجريبية للأول'));
   } else {
-    box.append(h('button', { class: 'primary', onclick: () => store.signIn() }, 'الدخول بحساب جوجل'));
+    const msg = h('p', { class: 'muted small' });
+    const google = h('button', { class: knownPasskeys().length ? '' : 'primary', onclick: async () => { sessionStorage.setItem('mahal_method', 'google'); try { await store.signIn(); } catch (e) { msg.textContent = '⚠️ ' + e.message; } } }, 'الدخول بحساب جوجل');
+    if (passkeySupported()) {
+      const pk = h('button', { class: knownPasskeys().length ? 'primary' : '', onclick: async () => {
+        pk.disabled = true; msg.textContent = 'بيتأكد من البصمة…';
+        try { await loginWithPasskey(store); }
+        catch (e) { sessionStorage.removeItem('mahal_method'); msg.textContent = '⚠️ ' + e.message; pk.disabled = false; }
+      } }, '🔐 الدخول بالبصمة');
+      box.append(...(knownPasskeys().length ? [pk, google] : [google, pk]), msg,
+        h('p', { class: 'muted small' }, 'البصمة بتتسجل مرة واحدة من «حسابي» بعد أول دخول بجوجل.'));
+    } else box.append(google, msg);
   }
   root.replaceChildren(box);
 }
