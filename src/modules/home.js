@@ -31,9 +31,7 @@ export async function render({ store, brand, member, user }) {
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك من الأنظمة…'));
   wrap.append(card('مهامي', box));
   collectTasks({ store, brand, member, user, mine }).then(items => {
-    box.replaceChildren(items.length ? h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
-      h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))))
-      : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
+    box.replaceChildren(items.length ? taskList(store, items) : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
   });
 
   // الفلوس للإدارة بس (مدير الطلبات، مدير البراند، المالك، مدير النظام). المتابع بيشوف العدد.
@@ -89,6 +87,10 @@ const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('s
 const salesDb = store => remoteDb(store, 'sales');
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 // مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
+// قايمة المستني منك (مهام المدير + مهام الأنظمة)، نفس الشكل في الرئيسية وفي «صفحتي»
+export const taskList = (store, items) => h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
+  h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))));
+
 export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
@@ -107,7 +109,7 @@ export function taskRow(store, { task: t, icon }) {
   return li;
 }
 
-async function collectTasks({ store, brand, member, user, mine }) {
+export async function collectTasks({ store, brand, member, user, mine }) {
   // مهام نزّلها مدير (بنفسه أو عن طريق المساعد): ليها تفاصيل وميعاد وزرار «خلصت»
   const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '📌', text: t.title, href: `#/${brand.id}/${t.module || 'home'}`, task: t }));
   const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true;
@@ -139,6 +141,18 @@ async function collectTasks({ store, brand, member, user, mine }) {
     if (f) out.push({ icon: '⭐', text: 'عملاء تسألهم عن رضاهم', count: f, href });
     if (l) out.push({ icon: '🔁', text: 'متابعات مفتوحة', count: l, href });
     if (!c && !f && !l) out.push({ icon: '👥', text: 'عملاء النهارده في المبيعات', href });
+  })().catch(() => {}));
+  const ir = roleIn(member, brand.id, 'influencers');
+  if (on('influencers') && ir && ir !== 'viewer') jobs.push((async () => { // البلوجرز: المتأخر والشغال والمستني دفع
+    const M = await import('./influencers/model.js');
+    const cs = (await store.mdocs(brand.id, 'influencers', 'collabs').catch(() => [])).filter(c => !c.deleted);
+    const href = `#/${brand.id}/influencers`, day = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+    const late = cs.filter(c => M.isOverdue(c, day)).length;
+    const going = cs.filter(c => !['done', 'cancelled'].includes(c.stage)).length;
+    const unpaid = ir === 'manager' ? cs.filter(c => !c.paid && (M.n(c.fee) || M.n(c.commissionPct)) && ['published', 'done'].includes(c.stage)).length : 0;
+    if (late) out.push({ icon: '⏰', text: 'تعاونات بلوجرز متأخرة عن ميعاد النشر', count: late, href, warn: true });
+    if (unpaid) out.push({ icon: '💳', text: 'تعاونات اتنشرت ومستنية الدفع', count: unpaid, href, warn: true });
+    out.push({ icon: '🤳', text: going ? 'تعاونات البلوجرز الشغالة' : 'البلوجرز: ابدأ أول تعاون', count: going || null, href });
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   if (on('products') && pr && pr !== 'viewer') out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك' : 'منتجات مستنية شغلك', href: `#/${brand.id}/products` });
