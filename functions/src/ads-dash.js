@@ -37,6 +37,32 @@ export function adsAggregate({ sources = [], days = {}, accounts = {}, currency 
   };
 }
 
+// الطلبات الحقيقية لكل حملة: الطلب اللي جاي بـ utm_campaign = اسم الحملة (أو رقمها) بيتحسب لها.
+// + المبيعات حسب المصدر (جوجل، سناب، تيك توك، ميتا، مباشر…) من بيانات مصدر الطلب في المتجر.
+const ck = v => String(v || '').toLowerCase().replace(/[\s_\-]+/g, '');
+const SRC = [[/google|gads|g ads|pmax|cpc/i, 'google'], [/snap/i, 'snap'], [/tiktok/i, 'tiktok'], [/facebook|fb|instagram|\big\b|meta/i, 'meta'],
+  [/direct|^$/i, 'direct'], [/chatgpt|perplexity|gemini|claude/i, 'ai']];
+export const sourceOf = a => { const t = [a?.source, a?.medium, a?.campaign].filter(Boolean).join(' '); for (const [re, k] of SRC) if (re.test(t)) return k; return t ? 'other' : 'direct'; };
+export function attribute(campaigns = [], orders = [], from, to, skip = null) {
+  const byKey = new Map();
+  for (const c of campaigns) { for (const k of [ck(c.name), ck(c.campaignId)]) if (k && !byKey.has(k)) byKey.set(k, c); c.orders = 0; c.revenue = 0; }
+  const sources = {};
+  let matched = 0, tagged = 0;
+  for (const o of orders) {
+    if (!o.createdAt || NOT_SOLD.has(o.status) || isMirror(o, skip)) continue;
+    const d = riyadhDay(o.createdAt);
+    if (d < from || d > to) continue;
+    const v = +o.total || 0, a = o.attribution || {};
+    const S = (sources[sourceOf(a)] ||= { source: sourceOf(a), orders: 0, revenue: 0 }); S.orders++; S.revenue += v;
+    if (!a.campaign) continue;
+    tagged++;
+    const c = byKey.get(ck(a.campaign));
+    if (c) { c.orders++; c.revenue += v; matched++; }
+  }
+  for (const c of campaigns) { c.revenue = r2(c.revenue); c.realRoas = c.spend ? r2(c.revenue / c.spend) : null; }
+  return { sources: Object.values(sources).map(x => ({ ...x, revenue: r2(x.revenue) })).sort((a, b) => b.revenue - a.revenue), tagged, matched };
+}
+
 // التعديل اليدوي فوق الربط: لو حد سجّل صرف منصة بإيده وعلّمه «تعديل» (override) في يوم، الرقم ده بيكسب على السحب في اليوم ده.
 // manual: { date: { plat: { meta|google|snap|tiktok: { spend, override, by, byName, at } } } }
 export function applyOverrides(ads, manual = {}, from, to) {

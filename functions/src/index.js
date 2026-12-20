@@ -25,7 +25,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import * as adsApi from './ads-oauth.js';
-import { adsAggregate, salesAggregate, applyOverrides, totals as adsTotals } from './ads-dash.js';
+import { adsAggregate, salesAggregate, applyOverrides, attribute, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -1018,14 +1018,15 @@ export const adsDashboard = onCall({ region: 'europe-west1', timeoutSeconds: 120
   // الطلبات: يوم زيادة من الناحيتين عشان فرق التوقيت (الرياض)
   const start = new Date(Date.parse(pFrom) - 864e5).toISOString(), end = new Date(Date.parse(to) + 2 * 864e5).toISOString();
   const orders = (await db.collection(`${WS}/brands/${brandId}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-    .select('createdAt', 'status', 'total', 'channel', 'items').get()).docs.map(d => d.data());
+    .select('createdAt', 'status', 'total', 'channel', 'items', 'attribution').get()).docs.map(d => d.data());
   const skip = acc.skipSet(brand.modules?.accounting);
   const manual = Object.fromEntries((await db.collection(`${WS}/brands/${brandId}/m/ads/daily`).where(FieldPath.documentId(), '>=', pFrom).where(FieldPath.documentId(), '<=', to).get()).docs.map(d => [d.id, d.data()]));
   const ads = applyOverrides(adsAggregate({ sources, days, accounts, currency, from, to }), manual, from, to), sales = salesAggregate(orders, from, to, skip);
   const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
-  return { currency, from, to, picked, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
+  const attr = attribute(ads.campaigns, orders, from, to, skip);
+  return { currency, from, to, picked, attribution: attr, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
     campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5) };
 });

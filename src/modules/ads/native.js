@@ -89,10 +89,15 @@ export async function nativeDashboard({ store, brand }, legacy) {
         ...used.map(p => h('td', {}, d.plat[p] ? m(d.plat[p].spend) : '—')), h('td', {}, d.orders), h('td', {}, m(d.revenue)),
         h('td', {}, d.spend ? fx(Math.round((d.revenue / d.spend) * 100) / 100) : '—')))))) : null;
     const camps = r.campaigns.length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['الحملة', 'المنصة', 'الصرف', 'مشتريات', 'تكلفة الشراء', 'عائد المنصة'].map(x => h('th', {}, x)))),
+      h('thead', {}, h('tr', {}, ['الحملة', 'المنصة', 'الصرف', 'مشتريات (المنصة)', 'تكلفة الشراء', 'عائد المنصة', 'طلبات المتجر', 'مبيعات المتجر', 'العائد الحقيقي'].map(x => h('th', {}, x)))),
       h('tbody', {}, r.campaigns.slice(0, 30).map(c => h('tr', {}, h('td', { title: c.account }, c.name || c.campaignId), h('td', {}, PLAT[c.platform] || c.platform),
-        h('td', {}, m(c.spend)), h('td', {}, n0(c.purchases)), h('td', {}, c.cpa == null ? '—' : m(c.cpa)), h('td', {}, fx(c.roas))))))) : null;
+        h('td', {}, m(c.spend)), h('td', {}, n0(c.purchases)), h('td', {}, c.cpa == null ? '—' : m(c.cpa)), h('td', {}, fx(c.roas)),
+        h('td', {}, c.orders ? n0(c.orders) : '—'), h('td', {}, c.revenue ? m(c.revenue) : '—'), h('td', { class: c.realRoas == null ? '' : c.realRoas >= 1 ? 'pos' : 'neg' }, c.orders ? fx(c.realRoas) : '—')))))) : null;
     const chans = r.channels.length > 1 ? h('p', { class: 'muted small' }, 'المبيعات حسب المنصة: ', r.channels.map(c => `${CH[c.channel] || c.channel} ${m(c.revenue)} (${c.orders})`).join(' · ')) : null;
+    const SRCN = { google: '🔍 جوجل', snap: '👻 سناب', tiktok: '🎬 تيك توك', meta: '📘 ميتا', direct: '↪️ مباشر', ai: '🤖 ذكاء اصطناعي', other: 'تاني' };
+    const at = r.attribution;
+    const srcs = at?.sources?.length ? h('p', { class: 'muted small' }, 'المبيعات حسب المصدر (من بيانات الطلب في المتجر): ', at.sources.map(x => `${SRCN[x.source] || x.source} ${m(x.revenue)} (${x.orders})`).join(' · '),
+      at.tagged ? ` — ${at.matched} من ${at.tagged} طلب عليهم اسم حملة اتربطوا بحملة.` : '') : null;
     const notes = [
       r.picked ? 'الصرف من الحملات المتختارة في الحسابات ← «حملات الإعلانات».' : 'الصرف من كل الحسابات الإعلانية المتربطة بالبراند (تقدر تختار حملات بعينها من الحسابات ← «حملات الإعلانات»).',
       r.lastSync ? 'آخر سحب ' + new Date(r.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) + ' (كل 3 ساعات).' : null,
@@ -100,7 +105,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      kpis, trend(days, r.currency), h('h4', {}, 'المنصات'), plats, chans,
+      kpis, trend(days, r.currency), h('h4', {}, 'المنصات'), plats, chans, srcs,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       camps ? [h('h4', {}, 'الحملات'), camps] : null,
       r.edits?.length ? [h('h4', {}, '✏️ تعديلات يدوية فوق الربط'), h('ul', { class: 'small' }, r.edits.map(e =>

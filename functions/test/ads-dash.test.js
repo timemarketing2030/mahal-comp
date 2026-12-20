@@ -28,3 +28,19 @@ test('manual override beats API spend for that day only', () => {
   assert.equal(out.platforms.find(p => p.platform === 'snap').spend, 50);
   assert.equal(out.edits.length, 1);
 });
+
+import { attribute, sourceOf } from '../src/ads-dash.js';
+test('orders attributed to campaigns by utm_campaign, and grouped by source', () => {
+  const camps = [{ campaignId: '111', name: 'Ajmal All Prod', spend: 100 }, { campaignId: '222', name: 'snap1', spend: 50 }];
+  const orders = [
+    { createdAt: '2026-12-01T10:00:00Z', status: 'new', total: 300, attribution: { source: 'Google Ads', medium: 'G ads search', campaign: 'ajmalallprod' } },
+    { createdAt: '2026-12-01T11:00:00Z', status: 'new', total: 80, attribution: { source: 'snapchat', campaign: '222' } },
+    { createdAt: '2026-12-01T12:00:00Z', status: 'new', total: 50 },
+    { createdAt: '2026-12-01T12:00:00Z', status: 'cancelled', total: 999, attribution: { campaign: 'ajmalallprod' } }];
+  const r = attribute(camps, orders, '2026-12-01', '2026-12-01');
+  assert.equal(camps[0].orders, 1); assert.equal(camps[0].realRoas, 3);
+  assert.equal(camps[1].revenue, 80);
+  assert.equal(r.matched, 2);
+  assert.deepEqual(r.sources.map(s => s.source), ['google', 'snap', 'direct']);
+  assert.equal(sourceOf({ source: 'ig', medium: 'social' }), 'meta');
+});
