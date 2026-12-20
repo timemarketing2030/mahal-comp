@@ -23,7 +23,7 @@ export async function render({ store, brand, member, user }) {
   wrap.append(card('مهامي', box));
   collectTasks({ store, brand, member, user, mine }).then(items => {
     box.replaceChildren(items.length ? h('ul', { class: 'list tasks' }, items.map(t =>
-      h('li', {}, h('a', { href: t.href, class: 'task-link' }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))))
+      h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))))
       : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
   });
 
@@ -115,7 +115,12 @@ async function collectTasks({ store, brand, member, user, mine }) {
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
   const ar = roleIn(member, brand.id, 'ads');
-  if (on('ads') && ar && ar !== 'viewer') out.push({ icon: '📊', text: 'سجّل صرف الإعلانات النهارده', href: `#/${brand.id}/ads` });
+  if (on('ads') && ar && ar !== 'viewer') jobs.push((async () => { // تنبيه لو صرف امبارح لسه ماتسجلش
+    const y = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(Date.now() - 864e5));
+    let missing = true;
+    try { const r = await store.call('getAdsDay', { brandId: brand.id, date: y }); const d = r.saved || (r.sheet?.ok ? r.sheet.day : null); missing = !Object.values(d?.plat || {}).some(p => parseFloat(p?.spend) > 0); } catch { }
+    out.push(missing ? { icon: '📊', text: 'صرف الإعلانات بتاع امبارح لسه ماتسجلش', count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
+  })());
   await Promise.all(jobs);
   return out.sort((a, b) => (b.count != null) - (a.count != null));
 }

@@ -18,6 +18,7 @@ const ui = { tab: 'dash' };
 export async function render(ctx) {
   const { role } = ctx;
   const canEnter = role && role !== 'viewer';
+  const want = sessionStorage.getItem('mahal_tab'); if (want) { sessionStorage.removeItem('mahal_tab'); if (want === 'entry' && canEnter) { ui.tab = 'entry'; ui.date = null; } }
   const body = h('div', { class: 'ads-body' });
   const bar = h('div', { class: 'tabs' });
   const draw = async () => {
