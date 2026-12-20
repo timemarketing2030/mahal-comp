@@ -28,7 +28,7 @@ export async function render({ store, brand }) {
       sel('channel', channels.map(c => [c, CONNECTORS[c]?.name || c])),
       sel('status', Object.entries(STATUS).map(([k, [l]]) => [k, l])),
       h('span', { class: 'muted' }, `${orders.length} طلب`)),
-    h('div', { class: 'table-wrap' }, h('table', {},
+    h('div', { class: 'table-wrap orders-table' }, h('table', {},
       h('thead', {}, h('tr', {}, ['المنصة', 'رقم', 'التاريخ', 'العميل', 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
       tbody)));
   draw();
@@ -41,11 +41,11 @@ function row(o) {
   const extra = [o.payment?.provider && (CONNECTORS[o.payment.provider]?.name || o.payment.provider),
     o.shipping?.provider && (CONNECTORS[o.shipping.provider]?.name || o.shipping.provider)].filter(Boolean).join(' · ');
   return h('tr', {},
-    h('td', {}, c?.icon || '', ' ', c?.name || o.channel),
-    h('td', {}, '#', o.number),
-    h('td', {}, dateShort(o.createdAt)),
-    h('td', {}, o.customer?.name || '', h('small', { class: 'muted' }, ' ', o.customer?.city || '')),
-    h('td', {}, h('span', { class: `pill ${color}` }, label)),
-    h('td', {}, money(o.total, o.currency)),
-    h('td', { class: 'muted' }, extra));
+    h('td', { class: 'o-ch' }, c?.icon || '', ' ', c?.name || o.channel),
+    h('td', { class: 'o-no' }, '#', o.number),
+    h('td', { class: 'o-dt' }, dateShort(o.createdAt)),
+    h('td', { class: 'o-cu' }, o.customer?.name || '', h('small', { class: 'muted' }, ' ', o.customer?.city || '')),
+    h('td', { class: 'o-st' }, h('span', { class: `pill ${color}` }, label)),
+    h('td', { class: 'o-tot' }, money(o.total, o.currency)),
+    h('td', { class: 'muted o-ex' }, extra));
 }

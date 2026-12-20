@@ -135,3 +135,17 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .ff-clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; cursor:pointer; }
 .ff-cmds { padding:4px 14px; } .ff-cmds > summary { border:0; }
 .ff-tabs { scrollbar-width:none; } .ff-tabs::-webkit-scrollbar { display:none; }
+
+/* الطلبات: كروت على الموبايل بدل الجدول */
+@media (max-width: 640px) {
+  .orders-table { overflow:visible; border:0; background:transparent; }
+  .orders-table table, .orders-table tbody { display:block; width:100%; }
+  .orders-table thead { display:none; }
+  .orders-table tr { display:grid; grid-template-columns:1fr auto; gap:4px 10px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:8px; }
+  .orders-table td { display:block; padding:0; border:0; }
+  .orders-table .o-no { font-weight:700; } .orders-table .o-ch { grid-column:2; grid-row:1; font-size:.85em; }
+  .orders-table .o-cu { grid-column:1 / -1; } .orders-table .o-dt { font-size:.85em; color:var(--muted); }
+  .orders-table .o-tot { font-weight:700; text-align:end; } .orders-table .o-st { grid-column:1; }
+  .orders-table .o-ex { grid-column:1 / -1; font-size:.8em; } .orders-table .o-ex:empty { display:none; }
+  .filters { flex-wrap:wrap; }
+}
