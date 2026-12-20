@@ -9,6 +9,7 @@ import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
 import * as J from './journey.js';
 import { journeyTab } from './journey-ui.js';
+import { marketTab, myChannels } from './market.js';
 
 const CHANNELS = ['salla', 'woocommerce'];
 const STATUS = { journey: '🧭 في الرحلة', draft: '📝 مسودة', ready: '✅ جاهز للرفع', live: '🟢 ظاهر', hidden: '🙈 مخفي', out: '⛔ خلص', paused: '⏸️ موقوف' };
@@ -87,8 +88,13 @@ export async function render(ctx) {
   const draw = async (reload = true) => {
     if (reload || !state.items) { try { await load(); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); } }
     // اللي اسمه على مرحلة في الرحلة بيفتح على الرحلة، والباقي على الكتالوج
-    if (!ui.tab || !can.full) ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : ui.tab || 'catalog';
-    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean) : [];
+    // مسؤول قناة بيع (أمازون، نون…) عنده تاب «منصاتي» زيادة
+    const mine = myChannels(brand, ctx.user?.email || member?.email);
+    const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»
+    if (want === 'market' && mine.length) { sessionStorage.removeItem('mahal_tab'); ui.tab = 'market'; }
+    if (!ui.tab || (!can.full && !(ui.tab === 'market' && mine.length))) ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : ui.tab || 'catalog';
+    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], mine.length && ['market', '🛒 منصاتي'], ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean)
+      : mine.length ? [['journey', '🧭 رحلة المنتج'], ['market', '🛒 منصاتي']] : [];
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
     if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
       h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: للقراية بس من يوم التحويل (الشغل كله في «رحلة المنتج»). ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
@@ -97,7 +103,7 @@ export async function render(ctx) {
     try {
       if (!state.items) await load();
       const env = { ...ctx, can, live, state, redraw: draw, reload: load };
-      body.replaceChildren(ui.tab === 'journey' ? journeyTab(env) : ui.tab === 'channels' ? channelsTab(env) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
+      body.replaceChildren(ui.tab === 'journey' ? journeyTab(env) : ui.tab === 'market' ? marketTab(env) : ui.tab === 'channels' ? channelsTab(env) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
   await draw();

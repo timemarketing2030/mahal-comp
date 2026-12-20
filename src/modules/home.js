@@ -195,6 +195,23 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
+  // مسؤول قناة بيع (أمازون، نون، ترينديول…): الطلبات المفتوحة عليها والمنتجات اللي لسه مااترفعتش
+  const mine = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');
+  if (mine.length) jobs.push((async () => {
+    const OPEN = ['new', 'on_hold', 'preparing'];
+    const [orders, items] = await Promise.all([
+      on('orders') && roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 300 }).catch(() => []) : [],
+      on('products') && roleIn(member, brand.id, 'products') ? store.mdocs(brand.id, 'products', 'items').catch(() => []) : []]);
+    const today = ryDay(), ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10);
+    for (const ch of mine) {
+      const c = CONNECTORS[ch.type], os = orders.filter(o => o.channel === ch.type);
+      const open = os.filter(o => OPEN.includes(o.status)).length, td = os.filter(o => o.createdAt && ry(o.createdAt) === today).length;
+      if (open) out.push({ icon: c.icon, text: `طلبات ${c.name} مفتوحة`, count: open, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type, warn: true });
+      else if (roleIn(member, brand.id, 'orders')) out.push({ icon: c.icon, text: `طلبات ${c.name} النهارده`, count: td, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type });
+      const left = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]).length;
+      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/products`, tab: 'market' });
+    }
+  })().catch(() => {}));
   const ar = roleIn(member, brand.id, 'ads');
   if (on('ads') && ar && ar !== 'viewer') jobs.push((async () => { // تنبيه لو صرف امبارح لسه ماتسجلش
     const y = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(Date.now() - 864e5));
