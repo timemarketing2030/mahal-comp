@@ -35,7 +35,7 @@ export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   if (/استلام (من )?(ال)?فرع/.test(flags) || /pickup/i.test(found.shipping?.type || '')) return 'استلام من الفرع — مالوش بوليصة';
   if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror && !bankOk) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
   if (rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
-  if (rules.international === 'hold' && intl && intl.test(courier)) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
+  if (rules.international === 'hold' && ((intl && intl.test(courier)) || /شحن دولي/.test(flags))) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
   if (rules.fraud === 'hold' && /احتيال/.test(flags)) return 'عليه «تنبيه احتيال» — مستني قرار مدير النظام';
   if (rules.gift === 'hold' && /إهداء|اهداء|🎁/.test(flags)) return 'إهداء — مستني رسالة الدعم';
   return null;
@@ -49,7 +49,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
   const r = await relay(), token = sec.accessToken;
   const plan = []; let amazonList = null;
-  for (const o of orders) {
+  for (let o of orders) {
     const ref = String(o.ref).trim();
     if (/^\d{3}-\d{7}-\d{7}$/.test(ref)) { // طلب أمازون: بيتعمل له طلب في سلة باسم العميل وحالته «طلبات أمازون»
       const linked = String(o.flags || '').match(/طلب سلة\s*#?(\d{6,12})/);
@@ -72,11 +72,21 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
     if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
+    // الطلبات اللي جاية من المنصة نفسها مابيبقاش معاها اسم الشركة (بنخزن بس الشركات اللي برّه القايمة)، فبنجيبه من سلة
+    let det = null;
+    const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?.company === 'string' ? x.shipping.company : '') || x?.shipments?.[0]?.courier_name || '';
+    if (!o.courier && !courierOf(found)) { const d = await salla(r, token, 'get', 'orders/' + found.id).catch(() => null); det = d?.body?.data || null; }
+    o = { ...o, courier: o.courier || courierOf(found) || courierOf(det) };
+    const cu = found.customer || det?.customer || {};
     const convert = !!CONVERT && CONVERT.test(o.courier || '') && !(KEEP && KEEP.test(o.courier || ''));
     const status = found.status?.slug || '';
-    const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status };
-    const hold = holdReason(found, o, rules, bankSet.has(ref));
-    if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
+    const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
+      customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
+      city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null };
+    // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
+    const hold = ISSUABLE.has(status) ? holdReason(found, o, rules, bankSet.has(ref)) : null;
+    if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
+    else if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }

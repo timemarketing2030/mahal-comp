@@ -561,24 +561,38 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
 
 // ===== إصدار بوليصات سلة من المنصة (صلاحية الطلبات + الوسيط) =====
 export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
-  const { brandId, refs = null, dryRun = true, bankConfirmed = [] } = req.data || {};
+  const { brandId, refs = null, dryRun = true, bankConfirmed = [], fresh = false } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
   const rules = await loadRules(db, WS, brandId);
-  if (!canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
+  // المعاينة (قايمة المستني الإصدار) لأي حد في القسم؛ الإصدار نفسه بقواعد البراند
+  if (dryRun === false && !canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
   if (dryRun === false && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد البراند: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
-  const cfg = await boardConfig(db, WS, brandId);
-  const data = await boardCall(cfg, who, 'getData', []);
-  let orders = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار الإصدار' && /سلة/.test(o['المصدر'] || 'سلة'));
+  // الطلبات من المنصة نفسها (سلة متوصلة وبتتسحب كل ربع ساعة)، مش من لوحة الطلبات القديمة. «حدّث» بيسحب الجديد الأول.
+  if (fresh) {
+    const ch = ((await db.doc(`${WS}/brands/${brandId}`).get()).data()?.channels || []).findIndex(c => c.type === 'salla' && c.status === 'live');
+    if (ch >= 0) await syncChannel(db, WS, brandId, ch, 60e3).catch(e => console.warn('fresh sync', e.message));
+  }
+  const cut = new Date(Date.now() - 30 * 864e5).toISOString();
+  const snap = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', ['under_review', 'in_progress']).get();
+  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي'].filter(Boolean).join(' ');
+  const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
+    .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
+    .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
+      items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
+  let orders = mine;
   if (Array.isArray(refs) && refs.length) {
     const want = new Set(refs.map(String));
-    orders = (data.orders || []).filter(o => want.has(String(o['رقم الطلب'])));
+    orders = mine.filter(o => want.has(String(o.ref)));
+    const missing = [...want].filter(r => !orders.some(o => String(o.ref) === r));
+    // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
+    for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], phone: o['الجوال'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false, rules, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
-  const done = (out.plan || []).filter(p => p.ok && p.step === 'issue').map(p => p.ref);
-  if (!out.dryRun && done.length) {
-    // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.
-    await boardCall(cfg, who, 'sendCommand', ['ملاحظة لـ Claude', 'اتصدرت من المنصة مباشرة على سلة (من غير متصفح): ' + done.join('، ') + (bankConfirmed?.length ? ` — منهم تحويلات اتأكدت من ${who.email}: ${bankConfirmed.join('، ')}` : '') + '. ماتصدرهاش تاني؛ اسحب البوليصات والفواتير وحطها في تجميعة وحدّث المراحل.']).catch(() => {});
-  }
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
+  const mineRefs = new Set(mine.map(o => String(o.ref)));
+  const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
+  if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment' };
+    live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
   if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
     const low = lowBalanceRefs(out);
     if (low.length) {
