@@ -170,3 +170,11 @@ test('الاسم بيتطابق مع اختلاف الهمزة والتطويل'
   const s = summarize({ orders: [mk('امازون'), mk('أمـازون\u200f')], settings: { excludeProducts: 'أمازون' }, from: '2026-12-03', to: '2026-12-03' });
   assert.equal(s.excluded, 2);
 });
+
+test('الإعداد مكتوب بين علامات تنصيص ويرجع القايمة', () => {
+  const mk = name => ({ channel: 'salla', status: 'shipped', createdAt: '2026-12-03T09:00:00Z', total: 1.15, tax: 0, items: [{ name, qty: 1 }] });
+  const s = summarize({ orders: [mk('أمازون'), mk('مسك')], settings: { excludeProducts: '«أمازون»' }, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(s.excluded, 1);
+  assert.equal(s.totals.orders, 1);
+  assert.deepEqual(s.excludeList, ['امازون']);
+});
