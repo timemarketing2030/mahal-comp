@@ -205,6 +205,14 @@ function brandEditor(b, store, refresh, redraw, go) {
           h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       note);
   };
+  // مسؤول قناة البيع (زي أمازون/نون): بيظهرله طلباتها ومنتجاتها اللي لسه مااترفعتش في «صفحتي» وتاب «منصاتي»
+  const teamP = store.members().then(ms => ms.filter(m => m.isAdmin || m.isOwner || m.brands?.[b.id])).catch(() => []);
+  const ownerSel = ch => {
+    const sel = h('select', { title: 'مسؤول القناة', onchange: e => { ch.owner = e.target.value || null; save(false, `مسؤول ${CONNECTORS[ch.type]?.name || ch.type}: ${e.target.selectedOptions[0]?.textContent || 'محدش'}`); } },
+      h('option', { value: '' }, '👤 مسؤولها: محدش'));
+    teamP.then(ms => sel.append(...ms.map(m => h('option', { value: m.email, selected: String(ch.owner || '').toLowerCase() === m.email.toLowerCase() }, '👤 ' + (m.name || m.email)))));
+    return sel;
+  };
   const channelRow = (ch, i) => {
     const c = CONNECTORS[ch.type];
     if (c?.kind === 'ads') return adRow(ch, i, c);
@@ -284,7 +292,8 @@ function brandEditor(b, store, refresh, redraw, go) {
       h('div', { class: 'channel-head' },
         h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
           h('span', { class: 'pill ' + STATUS_PILL[st] }, CHANNEL_STATUS[st]), ' ',
-          h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } })),
+          h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } }),
+          c?.kind === 'sales' ? [' ', ownerSel(ch)] : null),
         h('span', { class: 'chips' },
           spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
             h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
