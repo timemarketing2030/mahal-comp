@@ -87,6 +87,7 @@ service cloud.firestore {
       match /passkeyChallenges/{id} { allow read, write: if false; }
       // مفاتيح المنصات: السيرفر بس
       match /secrets/{id} { allow read, write: if false; }
+      match /pwreq/{id} { allow read, write: if false; } // طلبات لينك الباسورد (السيرفر بس)
     }
   }
 }

@@ -1,0 +1,30 @@
+// الدخول بالإيميل والباسورد: مفيش تسجيل مفتوح. الباسورد بيتعمل من لينك بيوصل على الإيميل،
+// والسيرفر بيجهّز حساب الدخول للإيميلات اللي متضافة في الفريق بس.
+// الرد واحد دايمًا (حتى لو الإيميل مش في الفريق) عشان محدش يعرف مين متسجل.
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const WAIT_MS = 60_000; // طلب واحد في الدقيقة لكل إيميل
+
+export const OK = { ok: true };
+
+// auth: { getUserByEmail, createUser, deleteUser }  — من firebase-admin/auth أو وهمي في الاختبار
+export function passwordHandlers({ db, WS, auth, HttpsError, now = () => Date.now() }) {
+  // بيتنده قبل sendPasswordResetEmail من المتصفح (أول مرة أو نسيت كلمة المرور)
+  async function prepare(req) {
+    const email = String(req.data?.email || '').trim().toLowerCase();
+    if (!EMAIL.test(email) || email.length > 200) throw new HttpsError('invalid-argument', 'اكتب إيميل صحيح.');
+    const member = await db.doc(`${WS}/members/${email}`).get();
+    if (!member.exists) return OK;
+    const lock = db.doc(`${WS}/pwreq/${email}`);
+    const last = (await lock.get()).data()?.at || 0;
+    if (now() - last < WAIT_MS) throw new HttpsError('resource-exhausted', 'استنى دقيقة وجرّب تاني.');
+    await lock.set({ at: now() });
+    let u = null;
+    try { u = await auth.getUserByEmail(email); } catch (e) { if (e?.code !== 'auth/user-not-found') throw e; }
+    // حساب باسورد اتعمل من برّه قبل كده ومش متأكد = حد تاني ممكن يكون عارف الباسورد: نمسحه ونبدأ نضيف
+    if (u && !u.emailVerified) { await auth.deleteUser(u.uid); u = null; }
+    // الإيميل متأكد لأنه في الفريق، والباسورد مش هيتعمل غير من لينك بيوصل على الإيميل نفسه
+    if (!u) await auth.createUser({ email, emailVerified: true, displayName: member.data()?.name || undefined });
+    return OK;
+  }
+  return { prepare };
+}

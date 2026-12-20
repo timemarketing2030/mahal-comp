@@ -20,6 +20,8 @@ import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall }
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients } from './notify.js';
 import { passkeyHandlers } from './passkey.js';
+import { passwordHandlers } from './password.js';
+import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import * as adsApi from './ads-oauth.js';
@@ -607,6 +609,14 @@ export const passkeyLogin = onCall({ region: 'europe-west1', timeoutSeconds: 30 
     console.error('passkeyLogin', e);
     throw new HttpsError('internal', 'مقدرتش أدخّلك بالبصمة: ' + (e.message || e) + ' — ادخل بجوجل.');
   }
+});
+
+// ===== الدخول بالإيميل والباسورد (أول مرة / نسيت كلمة المرور) =====
+// من غير دخول: بيجهّز حساب الباسورد لأعضاء الفريق بس، والمتصفح بعدها بيبعت لينك تعيين الباسورد.
+const passwords = passwordHandlers({ db, WS, auth: getAuth(), HttpsError });
+export const passwordPrepare = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  try { return await passwords.prepare(req); }
+  catch (e) { if (e instanceof HttpsError) throw e; console.error('passwordPrepare', e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
 });
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
