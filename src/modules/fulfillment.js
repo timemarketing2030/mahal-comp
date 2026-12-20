@@ -64,7 +64,7 @@ export async function render(ctx) {
         h('strong', {}, 'الوضع دلوقتي'),
         h('span', { class: 'muted small' }, `آخر تشغيل لـ Claude ${ago(val(S, 'آخر تشغيل لـ Claude'))}`),
         wallet !== '' ? h('span', { class: 'chip' }, `💳 محفظة الشحن ${wallet} ر.س`) : null),
-      rows.map(([k, ic]) => h('div', { class: 'ff-row' }, h('span', { class: 'ff-ic' }, ic), h('div', {}, h('div', { class: 'muted small' }, k), h('div', {}, String(val(S, k)))))));
+      rows.map(([k, ic]) => h('div', { class: 'ff-row' }, h('span', { class: 'ff-ic' }, ic), h('div', {}, h('div', { class: 'muted small' }, k), String(val(S, k)).split(/\s*[•·]\s+|\n+/).filter(Boolean).map(x => h('div', { class: 'ff-line' }, x))))));
   }
 
   function actions() {
