@@ -26,14 +26,14 @@ export async function salla(r, token, method, path, payload) {
 const errMsg = b => (b && (b.error?.message || b.message || JSON.stringify(b.error || b).slice(0, 200))) || '';
 
 // ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
-export function holdReason(found, o, rules = RULE_DEFAULTS) {
+export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   const flags = String(o.flags || ''), courier = String(o.courier || ''), pay = String(found.payment_method || '');
   const intl = matcher(rules.internationalMatch);
   const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
   const stId = String(found.status?.customized?.id || found.status?.id || '');
   const mirror = rules.mirrorPrice === 'real' ? !!rules.mirrorStatusId && stId === String(rules.mirrorStatusId) : (amt > 0 && amt <= 1);
   if (/استلام (من )?(ال)?فرع/.test(flags) || /pickup/i.test(found.shipping?.type || '')) return 'استلام من الفرع — مالوش بوليصة';
-  if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
+  if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror && !bankOk) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
   if (rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
   if (rules.international === 'hold' && intl && intl.test(courier)) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
   if (rules.fraud === 'hold' && /احتيال/.test(flags)) return 'عليه «تنبيه احتيال» — مستني قرار مدير النظام';
@@ -42,7 +42,8 @@ export function holdReason(found, o, rules = RULE_DEFAULTS) {
 }
 
 // orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [] } = {}) {
+  const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
@@ -74,7 +75,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const convert = !!CONVERT && CONVERT.test(o.courier || '') && !(KEEP && KEEP.test(o.courier || ''));
     const status = found.status?.slug || '';
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status };
-    const hold = holdReason(found, o, rules);
+    const hold = holdReason(found, o, rules, bankSet.has(ref));
     if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }

@@ -35,6 +35,13 @@ export async function sallaTool(db, WS, brandId, action, a = {}, rules = null) {
     }
     return out;
   }
+  if (action === 'orderStates') { // حالة طلبات في سلة دلوقتي (عشان نخفي من «محتاج تدخلك» اللي خلص)
+    const refs = [...new Set((a.refs || []).map(String).filter(x => /^\d{6,12}$/.test(x)))].slice(0, 40);
+    const out = {}; let i = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => { while (i < refs.length) { const ref = refs[i++];
+      try { const o = await findOrder(S, ref); out[ref] = o ? { slug: o.status?.slug || '', name: o.status?.name || '', statusId: o.status?.customized?.id || o.status?.id, pay: o.payment_method || '' } : null; } catch { out[ref] = null; } } }));
+    return out;
+  }
   if (action === 'carts') {
     const r = await S('get', `carts/abandoned?per_page=${Math.min(+a.perPage || 50, 65)}&page=${+a.page || 1}`);
     if (r.status >= 300) throw new Error('السلات: ' + err(r.body));

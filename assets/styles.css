@@ -178,3 +178,7 @@ tr.muted td { color:var(--muted); }
 .rules-group { border:1px solid #0001; border-radius:8px; padding:6px 10px; margin:6px 0; }
 .rules-group > summary { cursor:pointer; font-weight:600; padding:4px 0; }
 .rules-group .field { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
+
+.ff-transfer { margin-top:8px; padding:8px; border-radius:10px; background:#fff8e6; border:1px solid #f1dca5; display:grid; gap:6px; }
+.ff-msg summary { cursor:pointer; font-weight:700; font-size:.92em; }
+.ff-msg-text { white-space:pre-wrap; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px; margin:6px 0; font-size:.9em; }

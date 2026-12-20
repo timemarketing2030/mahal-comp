@@ -352,7 +352,7 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
 
 // ===== إصدار بوليصات سلة من المنصة (صلاحية الطلبات + الوسيط) =====
 export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
-  const { brandId, refs = null, dryRun = true } = req.data || {};
+  const { brandId, refs = null, dryRun = true, bankConfirmed = [] } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
   const rules = await loadRules(db, WS, brandId);
   const canIssue = rules.issueWho === 'admin' ? who.isAdmin : rules.issueWho === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) : who.role === 'manager';
@@ -365,18 +365,18 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     const want = new Set(refs.map(String));
     orders = (data.orders || []).filter(o => want.has(String(o['رقم الطلب'])));
   }
-  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], phone: o['الجوال'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false, rules });
+  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], phone: o['الجوال'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false, rules, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   const done = (out.plan || []).filter(p => p.ok && p.step === 'issue').map(p => p.ref);
   if (!out.dryRun && done.length) {
     // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.
-    await boardCall(cfg, who, 'sendCommand', ['ملاحظة لـ Claude', 'اتصدرت من المنصة مباشرة على سلة (من غير متصفح): ' + done.join('، ') + '. ماتصدرهاش تاني؛ اسحب البوليصات والفواتير وحطها في تجميعة وحدّث المراحل.']).catch(() => {});
+    await boardCall(cfg, who, 'sendCommand', ['ملاحظة لـ Claude', 'اتصدرت من المنصة مباشرة على سلة (من غير متصفح): ' + done.join('، ') + (bankConfirmed?.length ? ` — منهم تحويلات اتأكدت من ${who.email}: ${bankConfirmed.join('، ')}` : '') + '. ماتصدرهاش تاني؛ اسحب البوليصات والفواتير وحطها في تجميعة وحدّث المراحل.']).catch(() => {});
   }
-  if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
+  if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
-const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales:manager', 'sales:agent'] };
+const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], orderStates: ['fulfillment'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales:manager', 'sales:agent'] };
 export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const { brandId, action, args = {} } = req.data || {};
   const email = req.auth?.token?.email?.toLowerCase();

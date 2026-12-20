@@ -27,15 +27,26 @@ export async function render(ctx) {
     if (!refs.length) return;
     try { const r = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true }); live = Object.fromEntries(r.plan.map(p => [String(p.ref), p])); draw(); } catch { }
   }
+  // «محتاج تدخلك»: بنقرا حالة كل طلب مذكور فيه من سلة دلوقتي، واللي خلص (اتصدر/اتلغى/اتسلّم) بيستخبى
+  let states = {}, statesKey = '', showDone = false;
+  const PENDING = new Set(['under_review', 'payment_pending', 'in_progress']);
+  const refsIn = x => [...new Set(String(x).match(/\b\d{8,10}\b/g) || [])];
+  async function checkStates() {
+    if (!data) return;
+    const refs = [...new Set(String(val(data.state || {}, 'محتاج تدخلك')).match(/\b\d{8,10}\b/g) || [])];
+    const key = refs.join(','); if (!refs.length || key === statesKey) return;
+    try { states = await store.call('sallaTools', { brandId: brand.id, action: 'orderStates', args: { refs } }) || {}; statesKey = key; draw(); } catch { }
+  }
+  const lineDone = x => { const r = refsIn(x); return r.length > 0 && r.every(n => states[n] && !PENDING.has(states[n].slug)); };
   async function load() {
     try { data = await call('getData'); } catch (e) { root.replaceChildren(empty('⚠️ ' + e.message)); return; }
-    draw(); checkLive();
+    draw(); checkLive(); checkStates();
   }
 
   // «أصدر» = إصدار مباشر على سلة من السيرفر (تطبيق سلة بصلاحية الطلبات): معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
-  async function issue(refs = null) {
+  async function issue(refs = null, bankConfirmed = []) {
     let pre;
-    try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true }); }
+    try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true, bankConfirmed }); }
     catch (e) { toast('⚠️ ' + e.message); busy = false; draw(); return; }
     busy = false; draw();
     const go = pre.plan.filter(p => p.id && !p.skip && p.ok !== false), skip = pre.plan.filter(p => !go.includes(p));
@@ -48,7 +59,7 @@ export async function render(ctx) {
     ].filter(Boolean).join('\n');
     if (!go.length) { alert(lines); return; }
     await confirmRun(`${lines}\n\n${conv ? `${conv} طلب هيتحول لسحاب بنفس سعر الشحن. ` : ''}ضغطتك دي هي الموافقة.`, async () => {
-      const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false });
+      const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed });
       const ok = r.plan.filter(p => p.ok), bad = r.plan.filter(p => p.ok === false && !p.skip);
       alert([ok.length ? `✅ اتبعت ${ok.length} طلب لسلة يتعملهم بوليصة. سلة بتنفذها في ثواني، واللوحة هتسحب البوليصات وتعمل التجميعة.` : '',
         ...bad.map(p => `⚠️ ${p.ref}: ${p.msg}`)].filter(Boolean).join('\n'));
@@ -117,11 +128,15 @@ export async function render(ctx) {
     const lines = k => String(val(S, k)).split(/\s*[•·]\s+|\n+/).map(x => x.trim()).filter(Boolean);
     const wallet = val(S, 'رصيد محفظة الشحن');
     const sec = (k, ic, title, warn) => {
-      const L = lines(k); if (!L.length) return null;
+      let L = lines(k); if (!L.length) return null;
+      let hidden = [];
+      if (k === 'محتاج تدخلك') { hidden = L.filter(lineDone); L = L.filter(x => !lineDone(x)); if (!L.length && !hidden.length) return null; }
       const d = h('details', { class: 'ff-sec' + (warn ? ' warn' : ''), ...(openSec.has(k) ? { open: true } : {}),
         ontoggle: e => e.currentTarget.open ? openSec.add(k) : openSec.delete(k) },
         h('summary', {}, h('span', {}, `${ic} ${title}`), h('span', { class: 'ff-count' }, L.length)),
-        h('div', { class: 'ff-sec-body' }, L.map(x => h('div', { class: 'ff-line' }, x))));
+        h('div', { class: 'ff-sec-body' }, L.length ? L.map(x => h('div', { class: 'ff-line' }, x)) : h('div', { class: 'ff-line muted' }, 'مفيش حاجة مستنياك دلوقتي ✓'),
+          hidden.length ? h('button', { class: 'link small', onclick: e => { e.preventDefault(); showDone = !showDone; draw(); } }, showDone ? 'اخفي اللي خلص' : `✓ ${hidden.length} خلصوا (اتصدروا أو اتلغوا) — اعرضهم`) : null,
+          showDone ? hidden.map(x => h('div', { class: 'ff-line muted', style: 'text-decoration:line-through' }, x, ' ', ...refsIn(x).map(n => states[n] ? h('span', { class: 'chip' }, states[n].name) : null))) : null));
       return d;
     };
     const head = lines('حالة الإصدار')[0];
@@ -177,6 +192,35 @@ export async function render(ctx) {
           role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
   }
 
+  // تحويل بنكي مستني تأكيد: رسالة جاهزة لأبو فهد، ورسالة جاهزة من خدمة العملاء للعميل، و«اتأكد» يصدره على طول و«اتلغى» يلغيه في سلة.
+  const first = n => String(n || '').trim().split(/\s+/)[0] || '';
+  const wa = (phone, text) => `https://wa.me/${String(phone || '').replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}`;
+  const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { prompt('انسخها من هنا:', t); } };
+  function transferBox(o) {
+    const ref = String(o['رقم الطلب']), amt = o['المبلغ'] ? `${o['المبلغ']} ر.س` : '', note = String(o['ملاحظات'] || '').split('\n').find(x => /حو[ّ]?ل/.test(x)) || '';
+    const owner = ['السلام عليكم أبو فهد 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${o['العميل'] || ''}${amt ? ' — ' + amt : ''}`, note && !note.includes(ref) ? note : '', 'وصل؟ 🙏'].filter(Boolean).join('\n');
+    const cust = `هلا ${first(o['العميل'])} 🌿\nمعك خدمة عملاء أرض الأجداد. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
+    const msg = (label, text, phone) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
+      h('div', { class: 'ff-msg-text' }, text),
+      h('div', { class: 'ff-files' }, h('a', { class: 'btn small primary', href: wa(phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب'), h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ')));
+    return h('div', { class: 'ff-transfer' },
+      msg('💬 رسالة أبو فهد', owner, ''),
+      msg('💬 رسالة الدعم للعميل', cust, o['الجوال']),
+      isMgr ? h('div', { class: 'ff-files' },
+        h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره'),
+        h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(o) }, '❌ اتلغى')) : null);
+  }
+  async function cancelOrder(o) {
+    const ref = String(o['رقم الطلب']);
+    await confirmRun(`إلغاء الطلب ${ref} (${o['العميل'] || ''}) في سلة لأن التحويل ماوصلش؟\nحالته في سلة هتبقى «ملغي».`, async () => {
+      const r = await store.call('sallaTools', { brandId: brand.id, action: 'setStatus', args: { refs: [ref], statusId: 624786152, note: 'اتلغى من المنصة: التحويل البنكي ماوصلش' } });
+      const x = (r || [])[0];
+      if (!x?.ok) throw new Error(x?.msg || 'سلة رفضت الإلغاء');
+      await send('ملاحظة لـ Claude', `الطلب ${ref} اتلغى في سلة من المنصة (التحويل ماوصلش). حدّث مرحلته في اللوحة لـ «ملغي/مرتجع» وشيله من «محتاج تدخلك».`).catch(() => {});
+      toast(`اتلغى ${ref} ✓`);
+    });
+  }
+
   function orders() {
     const all = data.orders || [];
     const stages = [...new Set([...ACTIVE, ...all.map(o => o['المرحلة'])])].filter(Boolean);
@@ -197,6 +241,7 @@ export async function render(ctx) {
         o['ملاحظات'] ? h('div', { class: 'small muted ff-clamp', onclick: e => e.currentTarget.classList.toggle('ff-clamp') }, '📝 ' + o['ملاحظات']) : null,
         (L => L?.skip ? (/حالته|بوليصة|واتصدر/.test(L.msg) ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, L.amazon ? `✅ ${L.msg} — اللوحة لسه ماتحدثتش` : `✅ اتصدر على سلة (${L.statusName || 'فيه بوليصة'}) — اللوحة لسه ماتحدثتش`)
           : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + L.msg)) : null)(live[String(o['رقم الطلب'])]),
+        o['المرحلة'] === 'بانتظار تأكيد التحويل' && role !== 'viewer' ? transferBox(o) : null,
         isMgr && stage === 'بانتظار الإصدار' && !live[String(o['رقم الطلب'])]?.skip ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
         : empty('مفيش طلبات في المرحلة دي.'));
   }
