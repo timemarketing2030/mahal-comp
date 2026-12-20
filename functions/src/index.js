@@ -925,6 +925,7 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 });
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات
+export { influencersRefresh, influencersDaily, influencersCatalog } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
 
 // «📂 هات الصور من الدرايف»: صور كل منتج من فولدره (للكاتب فأعلى)
 export const productImages = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {

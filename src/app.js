@@ -3,7 +3,7 @@
 import { store } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
-import { moduleById } from './modules/index.js';
+import { moduleById, MODULES } from './modules/index.js';
 import { APP_NAME } from './core/config.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
@@ -67,14 +67,20 @@ async function route() {
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
   applyTheme(brand);
-  const mods = modulesFor(ctx.member, brand);
-  const mod = mods.find(m => m.id === moduleId) || mods[0];
-  if (location.hash !== `#/${brand.id}/${mod.id}`) history.replaceState(null, '', `#/${brand.id}/${mod.id}`);
+  const all = modulesFor(ctx.member, brand);
+  // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
+  const mods = all.filter(m => !m.parent);
+  for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
+  mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
+  const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
+  const mod = asked?.parent ? moduleById(asked.parent) : asked || mods[0];
+  const tab = asked?.parent ? asked.id : null;
+  if (location.hash !== `#/${brand.id}/${tab || mod.id}`) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
 
   const main = h('div', { class: 'loading' }, 'بيحمّل…');
   renderShell(brand, mods, main, mod);
   try {
-    main.replaceWith(await renderModule(mod, brand));
+    main.replaceWith(await renderModule(mod, brand, tab));
   } catch (e) {
     console.error(e);
     main.replaceWith(empty('حصلت مشكلة في فتح القسم: ' + e.message));
@@ -124,7 +130,7 @@ addEventListener('message', async e => {
     e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.realEmail || ctx.user?.email || '' }, SSO_ORIGIN);
   } catch (err) { console.warn('sso', err); }
 });
-async function renderModule(mod, brand) {
+async function renderModule(mod, brand, tab = null) {
   const role = roleIn(ctx.member, brand.id, mod.id);
   const key = brand.id + '/' + mod.id;
   if (!opened.has(key)) { opened.add(key); store.log('open', 'فتح ' + mod.name, { brandId: brand.id, module: mod.id }); }
@@ -144,7 +150,7 @@ async function renderModule(mod, brand) {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
   }
   const m = await mod.load();
-  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, brands: ctx.brands, refresh: route });
+  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, refresh: route });
 }
 
 const ALL_VIEW = { id: 'home', name: 'كل البراندات', icon: '🗂️', scope: 'all', status: 'live', load: () => import('./modules/overview.js') };

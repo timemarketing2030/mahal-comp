@@ -1,6 +1,6 @@
 // سلة ← الطلب الموحّد.
 // شكل الطلب من Salla Admin API v2 (orders/{id}) وتنبيه order.created / order.updated.
-import { num, hashPhone } from './order.js';
+import { num, hashPhone, couponCodes } from './order.js';
 
 const STATUS = {
   payment_pending: 'pending_payment', under_review: 'new', in_progress: 'preparing',
@@ -22,6 +22,7 @@ export async function normalizeSallaOrder(o, { brandId }) {
     subtotal: amount(o.amounts?.sub_total), discount: amount(o.amounts?.discounts?.[0]?.discount ?? o.amounts?.discount),
     shippingCharged: amount(o.amounts?.shipping_cost), tax: amount(o.amounts?.tax?.amount), total: amount(o.amounts?.total ?? o.total),
     refunded: 0,
+    coupons: couponCodes([...(o.amounts?.discounts || []).map(d => d?.code), o.coupon?.code, ...(o.coupons || []).map(c => typeof c === 'string' ? c : c?.code)]),
     items: (o.items || []).map(i => ({ sku: i.sku || i.product?.sku || null, name: i.name, qty: i.quantity, price: amount(i.amounts?.price_without_tax ?? i.price), total: amount(i.amounts?.total ?? i.total), productRef: i.product_id || i.product?.id ? String(i.product_id || i.product?.id) : null })),
     customer: {
       name: [o.customer?.first_name, o.customer?.last_name].filter(Boolean).join(' ') || o.customer?.name || null,

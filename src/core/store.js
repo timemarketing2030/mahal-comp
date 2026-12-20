@@ -50,6 +50,15 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3 }; }
       if (name === 'syncShares') return {};
+      // البلوجرز في التجريبي: الكتالوج من المنتجات الوهمية، ومبيعات الأكواد من الطلبات الوهمية، والباك أب متمثّل
+      if (name === 'influencersCatalog') { const P0 = db.m?.[data.brandId]?.products || {}; return { items: Object.entries(P0.items || {}).map(([id, x]) => ({ sku: x.sku, name: x.name, price: x.salePrice || x.price, cost: P0.costs?.[id]?.cost ?? null })) }; }
+      if (name === 'influencersRefresh') {
+        const I = db.m?.[data.brandId]?.influencers || {}; const IM = await import('../modules/influencers/model.js');
+        const codes = Object.values(I.collabs || {}).filter(c => !c.deleted && c.couponCode).map(c => c.couponCode);
+        await this.setMdoc(data.brandId, 'influencers', 'stats', 'coupons', { codes: IM.couponStatsFrom(db.orders.filter(o => o.brandId === data.brandId), codes) });
+        const backup = { ok: false, error: 'الباك أب للشيت مش متاح في الوضع التجريبي.', at: new Date().toISOString(), people: Object.keys(I.people || {}).length, collabs: Object.keys(I.collabs || {}).length };
+        await this.setMdoc(data.brandId, 'influencers', 'stats', 'backup', backup); return { backup };
+      }
       // حملات الإعلانات في التجريبي: حساب سناب وهمي فيه حملة للمتجر وحملة للتصنيع
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       if (name === 'saveAdSources') { const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.modules.ads = { ...(bb.modules.ads || {}), sources: data.sources }; save(); } return { ok: true, count: data.sources.length }; }
