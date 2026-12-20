@@ -448,32 +448,51 @@ function couponPerEmployee(b, store, draft, save) {
   return box;
 }
 
-// المساعد الذكي: مفتاح Claude (بيتحفظ على السيرفر ومابيرجعش)، الموديل، واستهلاك الشهر.
+// المساعد الذكي: المفاتيح (بتتحفظ على السيرفر ومابترجعش)، المحرك الافتراضي، تعليمات الإدارة، واستهلاك الشهر.
+// Gemini للخفيف (الخطة المجانية)، وClaude للتقيل (التحليل والتوزيع).
 async function aiSettings({ store }) {
   const info = h('div', { class: 'muted small' }, 'بيحمّل…');
-  const key = h('input', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' });
-  const model = h('input', { placeholder: 'claude-opus-5-5' });
+  const gKey = h('input', { type: 'password', placeholder: 'مفتاح Gemini (AIza…)', autocomplete: 'off' });
+  const gModel = h('input', { placeholder: 'gemini-3.8-flash' });
+  const cKey = h('input', { type: 'password', placeholder: 'مفتاح Claude (sk-ant-…)', autocomplete: 'off' });
+  const cModel = h('input', { placeholder: 'claude-opus-5-5' });
+  const engine = h('select', {}, h('option', { value: 'gemini' }, '⚡ Gemini للخفيف و🧠 Claude للتقيل (الموصى بيه)'), h('option', { value: 'claude' }, '🧠 Claude لكل حاجة'));
+  const rules = h('textarea', { rows: 8, maxlength: 6000, placeholder: 'مثال:\n- رد باختصار وفي نقط.\n- أولوية الفريق النهارده: الطلبات المتأخرة في الشحن.\n- أي مهمة للتجهيز لازم ميعادها نفس اليوم.\n- ماتوزعش شغل على حد في إجازة (فلان من 1 لـ 5).' });
   const msg = h('span', { class: 'small' });
+  const pill = (ok, l) => h('span', { class: 'pill ' + (ok ? 'green' : 'gray') }, ok ? l + ' متفعّل' : l + ': مستني المفتاح');
   const show = r => {
-    model.placeholder = r.model;
-    // تقريب بسعر Opus 5.5 (4$ دخل / 20$ خرج لكل مليون توكن)
+    gModel.placeholder = r.gemini.model; cModel.placeholder = r.claude.model; engine.value = r.defaultEngine;
+    if (document.activeElement !== rules) rules.value = r.rules || '';
+    // تقريب Claude بسعر Opus 5.5 (4$ دخل / 20$ خرج لكل مليون توكن). Gemini على الخطة المجانية = 0
     const usd = (r.usage.input * 4 + r.usage.output * 20) / 1e6;
-    info.replaceChildren(h('div', {}, r.hasKey ? h('span', { class: 'pill green' }, 'متفعّل') : h('span', { class: 'pill gray' }, 'مستني المفتاح'), ' الموديل: ', h('b', {}, r.model)),
-      h('div', { style: 'margin-top:6px' }, `الشهر ده: ${r.usage.turns} رسالة · تقريبًا ${usd.toFixed(2)}$`));
+    info.replaceChildren(h('div', { class: 'chips' }, pill(r.gemini.hasKey, '⚡ Gemini'), pill(r.claude.hasKey, '🧠 Claude')),
+      h('div', { style: 'margin-top:6px' }, `الشهر ده: Gemini ${r.usage.gTurns} رسالة (مجاني) · Claude ${r.usage.turns} رسالة ≈ ${usd.toFixed(2)}$`));
   };
-  const load = () => store.call('assistantKey', { status: true }).then(show).catch(e => info.replaceChildren('⚠️ ' + e.message));
-  load();
-  const save = h('button', { class: 'primary', onclick: async () => {
-    save.disabled = true; msg.textContent = ' بيحفظ…';
-    try { show(await store.call('assistantKey', { apiKey: key.value.trim(), model: model.value.trim() })); key.value = model.value = ''; msg.textContent = ' ✓ اتحفظ'; }
+  store.call('assistantKey', { status: true }).then(show).catch(e => info.replaceChildren('⚠️ ' + e.message));
+  const save = (btn, data) => async () => {
+    btn.disabled = true; msg.textContent = ' بيحفظ…';
+    try { show(await store.call('assistantKey', data())); [gKey, gModel, cKey, cModel].forEach(x => (x.value = '')); msg.textContent = ' ✓ اتحفظ'; }
     catch (e) { msg.textContent = ' ⚠️ ' + e.message; }
-    save.disabled = false;
-  } }, 'احفظ');
-  return h('div', { class: 'grid' }, card('🤖 المساعد الذكي (Claude)',
-    h('p', { class: 'muted small' }, 'المساعد بيظهر للمالك ومدير النظام ومدير البراند (👑 في «الفريق») ومدير أي قسم. بيشوف البيانات اللي في صلاحية اللي بيكلمه بس، وأي مهمة أو تنبيه بيستنى تأكيده.'),
-    info,
-    h('div', { class: 'form', style: 'margin-top:12px' },
-      h('label', { class: 'small' }, 'مفتاح Claude API (من console.anthropic.com ← API Keys)'), key,
-      h('label', { class: 'small' }, 'الموديل (سيبه فاضي للافتراضي)'), model,
-      h('div', {}, save, msg))));
+    btn.disabled = false;
+  };
+  const b1 = h('button', { class: 'primary' }, 'احفظ المفاتيح والمحرك');
+  b1.addEventListener('click', save(b1, () => ({ geminiKey: gKey.value.trim(), geminiModel: gModel.value.trim(), claudeKey: cKey.value.trim(), claudeModel: cModel.value.trim(), defaultEngine: engine.value })));
+  const b2 = h('button', { class: 'primary' }, 'احفظ التعليمات');
+  b2.addEventListener('click', save(b2, () => ({ rules: rules.value })));
+  return h('div', { class: 'grid' },
+    card('🤖 المساعد الذكي',
+      h('p', { class: 'muted small' }, 'بيظهر للمالك ومدير النظام ومدير البراند (👑 في «الفريق») ومدير أي قسم. بيشوف البيانات اللي في صلاحية اللي بيكلمه بس، وأي مهمة أو تنبيه بيستنى تأكيده.'),
+      info,
+      h('div', { class: 'form', style: 'margin-top:12px' },
+        h('label', { class: 'small' }, 'إزاي يختار'), engine,
+        h('b', { class: 'small' }, '⚡ Gemini (الخفيف، مجاني)'),
+        h('p', { class: 'muted small' }, 'المفتاح من aistudio.google.com ← Get API key. الخطة المجانية ليها حد يومي للرسايل (بيتجدد كل يوم)، ولما يخلص المساعد بيكمّل على Claude لوحده لو مفتاحه موجود. على الخطة المجانية جوجل ممكن تستخدم الأسئلة والردود في تحسين خدماتها ومراجعين عندها ممكن يقروها، فماتحطش فيها بيانات حساسة.'),
+        gKey, gModel,
+        h('b', { class: 'small' }, '🧠 Claude (التقيل: التحليل والتوزيع والخطط)'),
+        h('p', { class: 'muted small' }, 'المفتاح من console.anthropic.com ← API Keys، وتقدر تحط حد أقصى للصرف في الشهر من هناك. بيتستخدم لما تعلّم «تقيل» في الشات، أو الطلب فيه توزيع أو تحليل أو خطة، أو لما Gemini يقف.'),
+        cKey, cModel,
+        h('div', {}, b1, msg))),
+    card('📝 تعليمات المساعد',
+      h('p', { class: 'muted small' }, 'دي «التربية»: أسلوب الرد، أولويات الفريق، قواعد التوزيع، أي حاجة عايزه يمشي عليها دايمًا. بيلتزم بيها مع Gemini وClaude، ومش بتفتح له صلاحيات زيادة.'),
+      h('div', { class: 'form' }, rules, h('div', {}, b2))));
 }

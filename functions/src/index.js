@@ -1319,32 +1319,43 @@ async function executeAction(me, kind, p) {
   }
 }
 
-async function aiKey() {
-  const s = (await db.doc(`${WS}/secrets/_anthropic`).get()).data() || {};
-  return { apiKey: s.apiKey || process.env.ANTHROPIC_API_KEY || '', model: s.model || ai.DEFAULT_MODEL };
+// الإعدادات: secrets/_anthropic {apiKey, model} · secrets/_gemini {apiKey, model} · secrets/_aiconfig {defaultEngine, rules}
+async function aiConfig() {
+  const [c, g, x] = await Promise.all(['_anthropic', '_gemini', '_aiconfig'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
+  return {
+    claude: { apiKey: c.apiKey || process.env.ANTHROPIC_API_KEY || '', model: c.model || ai.DEFAULT_MODEL },
+    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI },
+    defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
+  };
 }
+const engineError = (engine, e) => {
+  const who = engine === 'claude' ? 'Claude' : 'Gemini';
+  if (e.status === 401 || e.status === 403) return `مفتاح ${who} مش شغال. مدير النظام يحط مفتاح جديد.`;
+  if (e.status === 429) return engine === 'gemini' ? 'الحد المجاني بتاع Gemini خلص للنهارده (أو دقيقة ضغط). جرّب بعد شوية أو اختار «تقيل» عشان يروح لـ Claude.' : 'ضغط كتير على Claude. جرّب بعد دقيقة.';
+  return `المساعد مارَدّش (${who}): ` + String(e.message || e).slice(0, 200);
+};
 
-// رسالة للمساعد. {chatId?, text} → {chatId, reply, actions:[{id, kind, summary}]}
+// رسالة للمساعد. {chatId?, text, heavy?} → {chatId, reply, actions:[{id, kind, summary}], engine}
 export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth);
   if (!ai.canUseAssistant(me)) throw new HttpsError('permission-denied', 'المساعد للمديرين بس.');
   const text = String(req.data?.text || '').trim().slice(0, 4000);
   if (!text) throw new HttpsError('invalid-argument', 'اكتب رسالتك.');
-  const { apiKey, model } = await aiKey();
-  if (!apiKey) throw new HttpsError('failed-precondition', 'المساعد لسه مش متفعّل: مدير النظام يحط مفتاح Claude من الإدارة.');
+  const cfg = await aiConfig();
+  let engine = ai.pickEngine({ text, heavy: !!req.data?.heavy, keys: { claude: cfg.claude.apiKey, gemini: cfg.gemini.apiKey }, defaultEngine: cfg.defaultEngine });
+  if (!engine) throw new HttpsError('failed-precondition', 'المساعد لسه مش متفعّل: مدير النظام يحط مفتاح Gemini أو Claude من الإدارة.');
   const [members, brands] = await Promise.all([allMembers(), allBrands()]);
   let ref = req.data?.chatId ? db.doc(`${WS}/aiChats/${String(req.data.chatId).replace(/\//g, '')}`) : null;
   let chat = ref ? (await ref.get()).data() : null;
   if (ref && (!chat || chat.by !== me.email)) throw new HttpsError('not-found', 'المحادثة مش موجودة.');
-  if (!ref) { ref = db.collection(`${WS}/aiChats`).doc(); chat = { by: me.email, title: text.slice(0, 60), raw: '[]', view: [], at: new Date() }; }
-  const messages = JSON.parse(chat.raw || '[]');
+  if (!ref) { ref = db.collection(`${WS}/aiChats`).doc(); chat = { by: me.email, title: text.slice(0, 60), raw: '[]', graw: '[]', view: [], at: new Date() }; }
+  const view0 = chat.view || [];
+  // محادثات قبل Gemini: كل اللي في view موجود في سجل Claude
+  const synced = { claude: chat.synced?.claude ?? (chat.raw && chat.raw !== '[]' ? view0.length : 0), gemini: chat.synced?.gemini ?? 0 };
   // اللي اتأكد/اتلغى من المقترحات من آخر رسالة بيتقال للمساعد في أول الرسالة الجديدة
   const pend = (await db.collection(`${WS}/aiActions`).where('chatId', '==', ref.id).where('told', '==', false).get()).docs;
   const notes = pend.filter(d => d.data().status !== 'pending').map(d => `[من النظام: المقترح ${d.id} ${({ done: 'اتنفّذ', cancelled: 'الشخص لغاه', failed: 'فشل: ' + (d.data().error || '') })[d.data().status]}]`);
-  const content = [{ type: 'text', text: [...notes, text].join('\n') }];
-  const last = messages[messages.length - 1];
-  if (last?.role === 'user') last.content = [...(Array.isArray(last.content) ? last.content : [{ type: 'text', text: String(last.content) }]), ...content];
-  else messages.push({ role: 'user', content });
+  const userText = [...notes, text].join('\n');
   const tools = aiTools(me, members, brands);
   const proposed = [];
   const deps = {
@@ -1358,21 +1369,38 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
       return { id: a.id, summary };
     },
   };
-  const system = ai.systemPrompt({ me, brands: brands.filter(b => ai.isBoss(me) || me.brands?.[b.id]), today: riyadhDay(), modules: AI_MODULES });
-  let r;
-  try { r = await ai.runTurn({ apiKey, model, system, messages, deps }); }
+  const system = ai.systemPrompt({ me, brands: brands.filter(b => ai.isBoss(me) || me.brands?.[b.id]), today: riyadhDay(), modules: AI_MODULES, rules: cfg.rules });
+  const logs = { claude: JSON.parse(chat.raw || '[]'), gemini: JSON.parse(chat.graw || '[]') };
+  const run = async eng => {
+    if (eng === 'claude') {
+      const messages = ai.pushText(ai.bridgeClaude(logs.claude, view0, synced.claude), 'user', userText);
+      return ai.runTurn({ apiKey: cfg.claude.apiKey, model: cfg.claude.model, system, messages, deps });
+    }
+    const contents = ai.bridgeGemini(logs.gemini, [...view0.slice(synced.gemini), { role: 'user', text: userText }], 0);
+    return ai.runTurnGemini({ apiKey: cfg.gemini.apiKey, model: cfg.gemini.model, system, contents, deps });
+  };
+  let r, fellBack = false;
+  try { r = await run(engine); }
   catch (e) {
-    console.error('assistant', e.status, e.message);
-    throw new HttpsError('unavailable', e.status === 401 ? 'مفتاح Claude مش شغال. مدير النظام يحط مفتاح جديد.' : e.status === 429 ? 'ضغط كتير على Claude. جرّب بعد دقيقة.' : 'المساعد مارَدّش: ' + String(e.message || e).slice(0, 200));
+    console.error('assistant', engine, e.status, e.message);
+    // Gemini وقع (الحد المجاني أو عطل) ولسه ماجهّزش حاجة: نكمّل على Claude لو مفتاحه موجود
+    const other = engine === 'gemini' ? 'claude' : 'gemini';
+    if (!proposed.length && cfg[other].apiKey && e.status !== 400) {
+      logs[engine] = JSON.parse((engine === 'claude' ? chat.raw : chat.graw) || '[]');
+      try { r = await run(other); engine = other; fellBack = true; }
+      catch (e2) { console.error('assistant fallback', other, e2.status, e2.message); throw new HttpsError('unavailable', engineError(engine, e)); }
+    } else throw new HttpsError('unavailable', engineError(engine, e));
   }
-  const raw = JSON.stringify(messages);
-  if (raw.length > 900000) throw new HttpsError('resource-exhausted', 'المحادثة طولت أوي. ابدأ محادثة جديدة.');
-  const view = [...(chat.view || []), { role: 'user', text, at: new Date() }, { role: 'assistant', text: r.text, actions: proposed, at: new Date() }];
-  await ref.set({ ...chat, raw, view, updated: new Date(), model });
+  const raw = JSON.stringify(logs.claude), graw = JSON.stringify(logs.gemini);
+  if (raw.length + graw.length > 900000) throw new HttpsError('resource-exhausted', 'المحادثة طولت أوي. ابدأ محادثة جديدة.');
+  const view = [...view0, { role: 'user', text, at: new Date() }, { role: 'assistant', text: r.text, actions: proposed, engine, at: new Date() }];
+  await ref.set({ ...chat, raw, graw, view, synced: { ...synced, [engine]: view.length }, updated: new Date(), model: cfg[engine].model });
   await Promise.all(pend.filter(d => d.data().status !== 'pending').map(d => d.ref.update({ told: true })));
-  await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).set({ input: FieldValue.increment(r.usage.input), output: FieldValue.increment(r.usage.output),
-    cacheRead: FieldValue.increment(r.usage.cacheRead), turns: FieldValue.increment(1), [`by.${me.email.replace(/\./g, '_')}`]: FieldValue.increment(1) }, { merge: true });
-  return { chatId: ref.id, reply: r.text, actions: proposed };
+  const pre = engine === 'claude' ? '' : 'g_';
+  await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).set({ [pre + 'input']: FieldValue.increment(r.usage.input), [pre + 'output']: FieldValue.increment(r.usage.output),
+    ...(r.usage.cacheRead ? { cacheRead: FieldValue.increment(r.usage.cacheRead) } : {}), [pre + 'turns']: FieldValue.increment(1), turnsAll: FieldValue.increment(1),
+    [`by.${me.email.replace(/\./g, '_')}`]: FieldValue.increment(1) }, { merge: true });
+  return { chatId: ref.id, reply: r.text, actions: proposed, engine, fellBack };
 });
 
 // تأكيد/إلغاء مقترح المساعد. {id, ok}
@@ -1436,16 +1464,24 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
 // مدير النظام: مفتاح Claude والموديل. {apiKey?, model?} — المفتاح مابيرجعش للمتصفح تاني.
 export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   const email = await requireAdmin(req.auth);
-  const key = String(req.data?.apiKey || '').trim(), model = String(req.data?.model || '').trim();
-  if (!key && !model && !req.data?.status) throw new HttpsError('invalid-argument', 'مفيش حاجة تتحفظ.');
-  if (key && !/^sk-ant-[\w-]{20,300}$/.test(key)) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط (بيبدأ بـ sk-ant-).');
-  if (model && !/^claude-[\w.-]{3,60}$/.test(model)) throw new HttpsError('invalid-argument', 'اسم الموديل مش مظبوط.');
-  const ref = db.doc(`${WS}/secrets/_anthropic`);
-  if (key || model) {
-    await ref.set({ ...(key ? { apiKey: key } : {}), ...(model ? { model } : {}), by: email, at: new Date() }, { merge: true });
-    await db.collection(`${WS}/events`).add({ type: 'brand', text: key ? 'اتحفظ مفتاح المساعد الذكي' : `موديل المساعد بقى ${model}`, by: email, at: new Date() });
+  const d = req.data || {};
+  const ck = String(d.claudeKey ?? d.apiKey ?? '').trim(), cm = String(d.claudeModel ?? d.model ?? '').trim();
+  const gk = String(d.geminiKey || '').trim(), gm = String(d.geminiModel || '').trim();
+  if (ck && !/^sk-ant-[\w-]{20,300}$/.test(ck)) throw new HttpsError('invalid-argument', 'مفتاح Claude شكله مش مظبوط (بيبدأ بـ sk-ant-).');
+  if (cm && !/^claude-[\w.-]{3,60}$/.test(cm)) throw new HttpsError('invalid-argument', 'اسم موديل Claude مش مظبوط.');
+  if (gk && !/^[\w-]{30,120}$/.test(gk)) throw new HttpsError('invalid-argument', 'مفتاح Gemini شكله مش مظبوط (من aistudio.google.com).');
+  if (gm && !/^gemini-[\w.-]{3,60}$/.test(gm)) throw new HttpsError('invalid-argument', 'اسم موديل Gemini مش مظبوط.');
+  const S = k => db.doc(`${WS}/secrets/${k}`), log = text => db.collection(`${WS}/events`).add({ type: 'brand', text, by: email, at: new Date() });
+  if (ck || cm) { await S('_anthropic').set({ ...(ck ? { apiKey: ck } : {}), ...(cm ? { model: cm } : {}), by: email, at: new Date() }, { merge: true }); await log(ck ? 'اتحفظ مفتاح Claude للمساعد' : `موديل Claude بقى ${cm}`); }
+  if (gk || gm) { await S('_gemini').set({ ...(gk ? { apiKey: gk } : {}), ...(gm ? { model: gm } : {}), by: email, at: new Date() }, { merge: true }); await log(gk ? 'اتحفظ مفتاح Gemini للمساعد' : `موديل Gemini بقى ${gm}`); }
+  if (d.defaultEngine || typeof d.rules === 'string') {
+    await S('_aiconfig').set({ ...(['claude', 'gemini'].includes(d.defaultEngine) ? { defaultEngine: d.defaultEngine } : {}),
+      ...(typeof d.rules === 'string' ? { rules: d.rules.slice(0, 6000) } : {}), by: email, at: new Date() }, { merge: true });
+    if (typeof d.rules === 'string') await log('عدّل تعليمات المساعد الذكي');
   }
-  const s = (await ref.get()).data() || {};
+  const cfg = await aiConfig();
   const u = (await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).get()).data() || {};
-  return { hasKey: !!(s.apiKey || process.env.ANTHROPIC_API_KEY), model: s.model || ai.DEFAULT_MODEL, usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0 } };
+  return { claude: { hasKey: !!cfg.claude.apiKey, model: cfg.claude.model }, gemini: { hasKey: !!cfg.gemini.apiKey, model: cfg.gemini.model },
+    defaultEngine: cfg.defaultEngine, rules: cfg.rules,
+    usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0, gInput: u.g_input || 0, gOutput: u.g_output || 0, gTurns: u.g_turns || 0 } };
 });

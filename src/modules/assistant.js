@@ -23,11 +23,16 @@ export async function render({ store, member, brands, user }) {
   const input = h('textarea', { rows: 2, placeholder: 'اسأل أو اطلب: «نزّل مهمة لفريق المحتوى…»، «ابعت تنبيه…»، «إيه أرقام الأسبوع ده؟»', maxlength: 4000 });
   const send = h('button', { class: 'primary' }, 'ابعت');
   const status = h('span', { class: 'muted small' });
+  // «تقيل»: الرسالة دي تروح لـ Claude (التحليل والتوزيع). من غيره السيرفر بيختار: Gemini للخفيف، وClaude لو الطلب فيه توزيع أو تحليل.
+  const heavy = h('input', { type: 'checkbox' });
+  const heavyBox = h('label', { class: 'small ai-heavy', title: 'للتحليل والتوزيع والخطط. من غيره المساعد بيختار لوحده.' }, heavy, ' 🧠 تقيل (Claude)');
   const histSel = h('select', { class: 'ai-hist' });
 
-  const bubble = (role, text, actions = []) => h('div', { class: 'ai-msg ' + role },
+  const ENGINE = { claude: '🧠 Claude', gemini: '⚡ Gemini' };
+  const bubble = (role, text, actions = [], engine = null) => h('div', { class: 'ai-msg ' + role },
     h('div', { class: 'ai-text' }, text),
-    ...actions.map(a => actionCard(a)));
+    ...actions.map(a => actionCard(a)),
+    engine ? h('div', { class: 'ai-engine' }, ENGINE[engine] || engine) : null);
 
   function actionCard(a) {
     const res = h('div', { class: 'small muted' }, a.result || STATUS[a.status] || '');
@@ -62,7 +67,7 @@ export async function render({ store, member, brands, user }) {
     log.replaceChildren(h('div', { class: 'muted small' }, 'بيحمّل المحادثة…'));
     const c = await store.aiChat(id).catch(() => null);
     if (!c) { chatId = null; sessionStorage.removeItem('mahal_ai_chat'); return showEmpty(); }
-    log.replaceChildren(...(c.view || []).map(v => bubble(v.role, v.text, v.actions || [])));
+    log.replaceChildren(...(c.view || []).map(v => bubble(v.role, v.text, v.actions || [], v.engine)));
     log.scrollTop = log.scrollHeight;
   }
 
@@ -82,10 +87,12 @@ export async function render({ store, member, brands, user }) {
     log.append(wait); log.scrollTop = log.scrollHeight;
     input.value = ''; send.disabled = true; status.textContent = '';
     try {
-      const r = await store.call('assistantChat', { chatId, text });
+      const r = await store.call('assistantChat', { chatId, text, heavy: heavy.checked });
+      heavy.checked = false;
       const fresh = !chatId;
       chatId = r.chatId; sessionStorage.setItem('mahal_ai_chat', chatId);
-      wait.replaceWith(bubble('assistant', r.reply, r.actions || []));
+      wait.replaceWith(bubble('assistant', r.reply, r.actions || [], r.engine));
+      if (r.fellBack) status.textContent = 'Gemini ماكانش متاح، فرد Claude.';
       if (fresh) loadHistory();
     } catch (e) {
       wait.replaceWith(bubble('assistant error', '⚠️ ' + e.message));
@@ -103,7 +110,8 @@ export async function render({ store, member, brands, user }) {
   wrap.append(card('🤖 المساعد الذكي',
     h('div', { class: 'chips' }, histSel, del),
     log,
-    h('div', { class: 'ai-input' }, input, h('div', {}, send, status))));
+    h('div', { class: 'ai-input' }, input, h('div', {}, send)),
+    h('div', { class: 'chips' }, heavyBox, status)));
   await Promise.all([openChat(chatId), loadHistory()]);
 
   // ── مهمة مباشرة (من غير المساعد) ──
