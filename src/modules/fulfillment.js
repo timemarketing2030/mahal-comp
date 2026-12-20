@@ -1,43 +1,140 @@
-// تجهيز الطلبات: نفس شاشة لوحة الطلبات اللي الفريق متعود عليها، بس جوه المنصة وبدخول المنصة
-// (من غير باسورد اللوحة القديمة). كل حركة بتعدّي على سيرفر المنصة بصلاحية الشخص في القسم،
-// وكل قراية بتتحفظ نسخة منها على Firebase. اللوحة القديمة لسه هي اللي بتكلّم Claude وبتكتب في الشيت.
+// تجهيز الطلبات — شاشة المنصة نفسها (مناسبة للموبايل). البيانات لايف من لوحة الطلبات عن طريق سيرفر المنصة
+// بصلاحية الشخص في القسم، وكل أمر («أصدر»، «إصدار استثنائي»، «اتبعتت»...) بيروح لنفس اللوحة ويشغّل Claude فورًا.
+// «النسخة الكاملة» بتفتح شاشة اللوحة القديمة زي ما هي لأي حاجة لسه مش هنا.
 import { h, empty } from '../core/ui.js';
 
-const BRIDGE = `<style>header button[onclick^="openPw"],header button[onclick^="logout"]{display:none!important}#login{display:none!important}</style>
-<script>(function(){
-  var seq=0,P={};
-  addEventListener('message',function(e){var d=e.data||{};if(!d.__fr||!P[d.id])return;var p=P[d.id];delete P[d.id];d.ok?p.res(d.result):p.rej(new Error(d.error))});
-  window.call=function(fn){var args=[].slice.call(arguments,2);return new Promise(function(res,rej){var id=++seq;P[id]={res:res,rej:rej};parent.postMessage({__fr:1,id:id,fn:fn,args:args},'*')})};
-  window.logout=function(){};window.openPw=function(){};window.fbWatch=function(){};window.fbOut=function(){};
-  try{localStorage.removeItem('ob_t')}catch(e){}
-  function go(){S.token='mahal';call('getData').then(function(d){start(d.user,d)}).catch(function(e){var m=document.getElementById('main');document.getElementById('app').classList.remove('hidden');if(m)m.innerHTML='<div class="empty">'+String(e.message||e)+'</div>'})}
-  if(document.readyState==='loading')addEventListener('DOMContentLoaded',go);else go();
-})();<\/script>`;
+const ACTIVE = ['بانتظار الإصدار', 'بانتظار تأكيد التحويل', 'دفع عند الاستلام', 'استلام من الفرع', 'اتصدر', 'اتصدرت', 'اتجمعت'];
+const DONE_CMD = /^(تم|ملغي|اتلغى|فشل)/;
+const val = (S, k) => S?.[k]?.v ?? '';
+const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 
-let cache = {};
+export async function render(ctx) {
+  const { brand, store, role } = ctx;
+  const isMgr = role === 'manager';
+  const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
+  const root = h('div', { class: 'ff' });
+  let data = null, stage = 'بانتظار الإصدار', full = false, busy = false;
 
-export async function render({ brand, store }) {
-  let html = cache[brand.id];
-  if (!html) {
-    try { html = await store.call('fulfillment', { brandId: brand.id, action: 'app' }); }
-    catch (e) { return empty('⚠️ ' + e.message); }
-    if (!html || html.length < 3000) return empty('لوحة التجهيز ماردّتش. جرّب تاني كمان شوية.');
-    cache[brand.id] = html;
+  const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
+  const confirmRun = async (text, fn) => { if (!confirm(text)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
+  const send = (type, details = '') => call('sendCommand', type, details);
+
+  async function load() {
+    try { data = await call('getData'); } catch (e) { root.replaceChildren(empty('⚠️ ' + e.message)); return; }
+    draw();
   }
-  const frame = h('iframe', { class: 'module-frame', title: 'تجهيز الطلبات', sandbox: 'allow-scripts allow-same-origin allow-popups allow-downloads allow-modals' });
-  frame.srcdoc = html.replace(/<\/body>/i, BRIDGE + '</body>');
-  const onMsg = async e => {
-    if (e.source !== frame.contentWindow) return;
-    const d = e.data || {};
-    if (!d.__fr) return;
+
+  async function issue() {
+    const line = val(data.state, 'سطر الإصدار المنتظر') || 'الطلبات المستنية';
+    await confirmRun(`تأكيد الإصدار:\n${line}\n\nضغطتك دي هي الموافقة، وClaude هيبدأ يصدر دلوقتي على سلة بالقواعد.`, async () => {
+      const r = await send('أصدر');
+      if (r?.id) await send('وافق على الإصدار', r.id);
+      toast(r?.fired === false ? 'الأمر اتبعت وهيتنفذ في التشغيلة الجاية' : 'Claude بدأ الإصدار — تابع «حالة الإصدار»');
+    });
+  }
+  async function exceptional(ids = '') {
+    const v = ids || prompt('إصدار استثنائي برّه المواعيد. اكتب أرقام الطلبات (أو سيبها فاضية لكل الجاهز):', '');
+    if (v === null) return;
+    await confirmRun(`إصدار استثنائي${v ? ' للطلبات: ' + v : ' لكل الجاهز'}؟`, async () => { await send('إصدار استثنائي', v.trim()); toast('اتبعت لـ Claude'); });
+  }
+  async function noteClaude() {
+    const v = prompt('ملاحظة لـ Claude (هيقراها في التشغيلة الجاية):', ''); if (!v) return;
+    await confirmRun('أبعت الملاحظة؟', async () => { await send('ملاحظة لـ Claude', v); toast('اتبعتت'); });
+  }
+  async function openFile(u, a) {
+    a.textContent = '… بيحمّل';
     try {
-      const result = await store.call('fulfillment', { brandId: brand.id, action: d.fn, args: d.args || [] });
-      frame.contentWindow.postMessage({ __fr: 1, id: d.id, ok: true, result }, '*');
-    } catch (err) { frame.contentWindow.postMessage({ __fr: 1, id: d.id, ok: false, error: err.message }, '*'); }
-  };
-  window.addEventListener('message', onMsg);
-  const wrap = h('div', { class: 'legacy' }, frame);
-  // لما القسم يتقفل، نشيل المستمع
-  new MutationObserver((_, o) => { if (!wrap.isConnected) { window.removeEventListener('message', onMsg); o.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
-  return wrap;
+      const r = await call('getFile', u);
+      const bin = atob(r.b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([arr], { type: r.mime || 'application/pdf' }));
+      const l = document.createElement('a'); l.href = url; l.download = r.name || 'file.pdf'; l.target = '_blank'; l.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { toast('⚠️ ' + e.message); }
+    a.textContent = a.dataset.label;
+  }
+
+  function statusBox() {
+    const S = data.state || {};
+    const rows = [
+      ['حالة الإصدار', '🚚'], ['سطر الإصدار المنتظر', '⏳'], ['محتاج تدخلك', '⚠️'], ['رسالة من Claude', '🤖'], ['شحنات محتاجة متابعة', '📍'],
+    ].filter(([k]) => val(S, k));
+    const wallet = val(S, 'رصيد محفظة الشحن');
+    return h('div', { class: 'card ff-status' },
+      h('div', { class: 'ff-status-head' },
+        h('strong', {}, 'الوضع دلوقتي'),
+        h('span', { class: 'muted small' }, `آخر تشغيل لـ Claude ${ago(val(S, 'آخر تشغيل لـ Claude'))}`),
+        wallet !== '' ? h('span', { class: 'chip' }, `💳 محفظة الشحن ${wallet} ر.س`) : null),
+      rows.map(([k, ic]) => h('div', { class: 'ff-row' }, h('span', { class: 'ff-ic' }, ic), h('div', {}, h('div', { class: 'muted small' }, k), h('div', {}, String(val(S, k)))))));
+  }
+
+  function actions() {
+    if (role === 'viewer') return null;
+    return h('div', { class: 'ff-actions' },
+      isMgr ? h('button', { class: 'btn primary big', disabled: busy, onclick: issue }, '🚀 أصدر') : null,
+      isMgr ? h('button', { class: 'btn', disabled: busy, onclick: () => exceptional() }, '⚡ إصدار استثنائي') : null,
+      h('button', { class: 'btn', disabled: busy, onclick: () => confirmRun('أخلي Claude يسحب طلبات سلة الجديدة دلوقتي؟', async () => { await send('ابحث سلة'); toast('Claude بيسحب طلبات سلة'); }) }, '🔄 اسحب سلة'),
+      h('button', { class: 'btn', disabled: busy, onclick: () => confirmRun('أخلي Claude يسحب طلبات أمازون دلوقتي؟', async () => { await send('ابحث أمازون'); toast('Claude بيسحب طلبات أمازون'); }) }, '🅰️ اسحب أمازون'),
+      isMgr ? h('button', { class: 'btn', disabled: busy, onclick: noteClaude }, '✍️ ملاحظة لـ Claude') : null,
+      h('button', { class: 'btn ghost', onclick: () => load() }, '↻ تحديث'));
+  }
+
+  function pendingCmds() {
+    const open = (data.cmds || []).filter(c => !DONE_CMD.test(String(c['الحالة'] || ''))).slice(-6).reverse();
+    if (!open.length) return null;
+    return h('div', { class: 'card' }, h('strong', {}, 'أوامر شغالة'),
+      open.map(c => h('div', { class: 'ff-row' },
+        h('div', { style: 'flex:1' }, h('div', {}, `${c['الأمر']}${c['التفاصيل'] ? ' — ' + c['التفاصيل'] : ''}`), h('div', { class: 'muted small' }, `${c['الحالة'] || 'مستني'} · ${c['المستخدم'] || ''} · ${ago(c['الوقت'])}`), c['الرد'] ? h('div', { class: 'small' }, c['الرد']) : null),
+        isMgr ? h('button', { class: 'btn ghost small', onclick: () => confirmRun('تلغي الأمر ده؟', () => call('cancelCommand', c['المعرف'])) }, 'إلغاء') : null)));
+  }
+
+  function bundles() {
+    const open = (data.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || ''))).slice(-4).reverse();
+    if (!open.length) return null;
+    const file = (u, label) => u ? h('a', { class: 'btn small', href: '#', 'data-label': label, onclick: e => { e.preventDefault(); openFile(u, e.currentTarget); } }, label) : null;
+    return h('div', { class: 'card' }, h('strong', {}, 'التجميعات المفتوحة'),
+      open.map(b => h('div', { class: 'ff-bundle' },
+        h('div', {}, h('b', {}, b['رقم التجميعة']), h('span', { class: 'muted small' }, ` · ${b['عدد الطلبات'] || 0} طلب · ${b['التكلفة'] || 0} ر.س · ${b['الحالة'] || ''}`)),
+        h('div', { class: 'ff-files' }, file(b['رابط البوليصات'], '🧾 البوليصات'), file(b['رابط الفواتير'], '📄 الفواتير'), file(b['رابط التجهيز'], '📦 التجهيز'),
+          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
+  }
+
+  function orders() {
+    const all = data.orders || [];
+    const stages = [...new Set([...ACTIVE, ...all.map(o => o['المرحلة'])])].filter(Boolean);
+    const count = s => all.filter(o => o['المرحلة'] === s).length;
+    const list = all.filter(o => o['المرحلة'] === stage).slice().reverse();
+    return h('div', { class: 'card' },
+      h('div', { class: 'ff-tabs' }, stages.filter(s => count(s) || ACTIVE.slice(0, 4).includes(s)).map(s =>
+        h('button', { class: 'chip' + (s === stage ? ' on' : ''), onclick: () => { stage = s; draw(); } }, `${s} ${count(s)}`))),
+      list.length ? list.slice(0, 60).map(o => h('div', { class: 'ff-order' },
+        h('div', { class: 'ff-o-head' }, h('b', {}, o['رقم الطلب']), h('span', {}, o['العميل']), h('span', { class: 'muted small' }, o['المدينة'])),
+        h('div', { class: 'ff-o-meta small' },
+          o['المصدر'] ? h('span', { class: 'chip' }, o['المصدر']) : null,
+          o['شركة الشحن'] ? h('span', { class: 'chip' }, '🚚 ' + o['شركة الشحن']) : null,
+          o['الدفع'] ? h('span', { class: 'chip' }, '💳 ' + o['الدفع']) : null,
+          o['المبلغ'] ? h('span', { class: 'chip' }, o['المبلغ'] + ' ر.س') : null,
+          o['رقم البوليصة'] ? h('span', { class: 'chip' }, '🧾 ' + o['رقم البوليصة']) : null),
+        o['المنتج'] ? h('div', { class: 'small' }, `${o['المنتج']}${o['الكمية'] ? ' × ' + o['الكمية'] : ''}`) : null,
+        o['ملاحظات'] ? h('div', { class: 'small muted' }, '📝 ' + o['ملاحظات']) : null,
+        isMgr && stage === 'بانتظار الإصدار' ? h('button', { class: 'btn small', onclick: () => exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
+        : empty('مفيش طلبات في المرحلة دي.'));
+  }
+
+  function draw() {
+    if (full) return;
+    root.replaceChildren(
+      statusBox(), actions(), pendingCmds(), bundles(), orders(),
+      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح النسخة الكاملة من اللوحة ↗')));
+  }
+
+  async function showFull() {
+    full = true;
+    const legacy = await import('./fulfillment-legacy.js');
+    const back = h('button', { class: 'btn small', onclick: () => { full = false; draw(); } }, '← رجوع للشاشة الجديدة');
+    root.replaceChildren(back, await legacy.render(ctx));
+  }
+
+  root.append(h('div', { class: 'loading' }, 'بيحمّل الطلبات…'));
+  load();
+  return root;
 }

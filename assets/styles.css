@@ -88,3 +88,24 @@ a.chip { text-decoration:none; color:inherit; }
 .ads-grid th { white-space:nowrap; }
 .ads-entry textarea { width:100%; margin:8px 0; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; }
 label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
+/* تجهيز الطلبات */
+.ff { display:flex; flex-direction:column; gap:12px; }
+.ff-status-head { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:6px; }
+.ff-row { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-top:1px solid var(--line); }
+.ff-ic { font-size:1.2em; }
+.ff-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.ff-actions .btn { padding:10px 14px; border-radius:10px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+.ff-actions .btn.primary.big { background:var(--brand); color:#fff; font-weight:700; font-size:1.05em; padding:12px 22px; }
+.ff .btn[disabled] { opacity:.5; }
+.ff-tabs { display:flex; gap:6px; overflow-x:auto; padding-bottom:8px; margin-bottom:4px; }
+.ff .chip { display:inline-block; padding:3px 10px; border-radius:20px; background:var(--bg); border:1px solid var(--line); white-space:nowrap; font-size:.85em; }
+.ff-tabs .chip { cursor:pointer; padding:6px 12px; } .ff-tabs .chip.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+.ff-order { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-direction:column; gap:5px; }
+.ff-o-head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+.ff-o-meta { display:flex; gap:5px; flex-wrap:wrap; }
+.ff-bundle { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-direction:column; gap:6px; }
+.ff-files { display:flex; gap:6px; flex-wrap:wrap; }
+.ff .btn.small { padding:6px 10px; font-size:.85em; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; text-decoration:none; color:inherit; align-self:flex-start; }
+.ff .btn.small.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
+.ff-foot { text-align:center; padding:6px; }
+.ff-toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d1f23; color:#fff; padding:10px 16px; border-radius:10px; z-index:50; max-width:90vw; }
