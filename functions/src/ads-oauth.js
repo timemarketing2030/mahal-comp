@@ -1,0 +1,123 @@
+// ربط منصات الإعلانات بضغطة (OAuth) وسحب صرف الحملات يوميًا.
+// التطبيقات اتسجلت مرة واحدة باسم Mahal Comp. المعرّفات العامة هنا، والسيكرت في secrets/_oauthapp_<platform>
+// (المدير بيلزقه من شاشة الإدارة، والقواعد مانعة قرايته من المتصفح). التوكن بعد الموافقة في secrets/_adtoken_<platform>.
+// الصرف بيتكتب في adAccounts/<platform>_<accountId>/days/<date> {campaigns:[{campaignId,name,spend,purchases,value,currency}]}
+// ومع كل سحب lastSync على الحساب، فقسم الحسابات بياخد رقم الحملات بدل الإدخال اليدوي.
+
+export const REDIRECT = 'https://europe-west1-ajdad-products.cloudfunctions.net/hooks/oauth';
+const GRAPH = 'https://graph.facebook.com/v21.0';
+const SNAP_ADS = 'https://adsapi.snapchat.com/v1';
+const SNAP_AUTH = 'https://accounts.snapchat.com/login/oauth2';
+
+export const AD_PLATFORMS = {
+  meta: { name: 'ميتا (فيسبوك وإنستجرام)', clientId: '1086951151082694', configId: '1166382832818002', ready: true },
+  snap: { name: 'سناب شات', clientId: 'ab955e5f-399c-4652-bb98-97023b6fef05', ready: true },
+  tiktok: { name: 'تيك توك', ready: false },
+  google: { name: 'جوجل', ready: false },
+};
+
+export function authUrl(platform, state) {
+  const p = AD_PLATFORMS[platform];
+  if (platform === 'meta') return `https://www.facebook.com/v21.0/dialog/oauth?${new URLSearchParams({
+    client_id: p.clientId, redirect_uri: REDIRECT, state, config_id: p.configId, response_type: 'code', override_default_response_type: 'true' })}`;
+  if (platform === 'snap') return `${SNAP_AUTH}/authorize?${new URLSearchParams({
+    client_id: p.clientId, redirect_uri: REDIRECT, response_type: 'code', scope: 'snapchat-marketing-api', state })}`;
+  throw new Error('المنصة دي لسه ماتجهزتش.');
+}
+
+async function json(r) {
+  const t = await r.text();
+  let b; try { b = JSON.parse(t); } catch { b = { raw: t.slice(0, 200) }; }
+  if (!r.ok) throw new Error(b?.error?.message || b?.error_description || b?.debug_message || b?.request_status || `HTTP ${r.status}`);
+  return b;
+}
+
+// الكود ← توكن
+export async function exchange(platform, code, clientSecret) {
+  const p = AD_PLATFORMS[platform];
+  if (platform === 'meta') {
+    const b = await json(await fetch(`${GRAPH}/oauth/access_token?${new URLSearchParams({ client_id: p.clientId, client_secret: clientSecret, redirect_uri: REDIRECT, code })}`));
+    return { accessToken: b.access_token, refreshToken: null, expiresAt: b.expires_in ? Date.now() + b.expires_in * 1e3 : null };
+  }
+  if (platform === 'snap') return snapToken({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, p.clientId, clientSecret);
+  throw new Error('unsupported');
+}
+async function snapToken(params, clientId, clientSecret) {
+  const b = await json(await fetch(`${SNAP_AUTH}/access_token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ ...params, client_id: clientId, client_secret: clientSecret }) }));
+  return { accessToken: b.access_token, refreshToken: b.refresh_token || params.refresh_token || null, expiresAt: Date.now() + (b.expires_in || 1800) * 1e3 };
+}
+// توكن شغال (سناب بيخلص كل نص ساعة فبنجدده)
+export async function freshToken(platform, tok, clientSecret) {
+  if (platform === 'snap' && tok.refreshToken && (!tok.expiresAt || tok.expiresAt < Date.now() + 120e3))
+    return { ...tok, ...(await snapToken({ grant_type: 'refresh_token', refresh_token: tok.refreshToken }, AD_PLATFORMS.snap.clientId, clientSecret)), refreshed: true };
+  return tok;
+}
+
+// الحسابات الإعلانية اللي التوكن واصل لها: [{accountId, name, currency, timezone}]
+export async function listAccounts(platform, token) {
+  if (platform === 'meta') {
+    const b = await json(await fetch(`${GRAPH}/me/adaccounts?${new URLSearchParams({ fields: 'account_id,name,currency,timezone_name', limit: '200', access_token: token })}`));
+    return (b.data || []).map(a => ({ accountId: String(a.account_id), name: a.name || a.account_id, currency: a.currency || null, timezone: a.timezone_name || null }));
+  }
+  if (platform === 'snap') {
+    const b = await json(await fetch(`${SNAP_ADS}/me/organizations?with_ad_accounts=true`, { headers: { authorization: `Bearer ${token}` } }));
+    return (b.organizations || []).flatMap(o => o.organization?.ad_accounts || [])
+      .map(a => ({ accountId: String(a.id), name: a.name || a.id, currency: a.currency || null, timezone: a.timezone || null }));
+  }
+  return [];
+}
+
+const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
+const pick = (list = [], types) => { for (const t of types) { const x = list.find(a => a.action_type === t); if (x) return +x.value || 0; } return 0; };
+// صفوف insights بتاعة ميتا ← { date: [campaign] }
+export function metaRowsToDays(rows = [], currency = null) {
+  const days = {};
+  for (const r of rows) (days[r.date_start] ||= []).push({ campaignId: String(r.campaign_id), name: r.campaign_name || '', spend: +r.spend || 0,
+    purchases: pick(r.actions, PURCHASE), value: pick(r.action_values, PURCHASE), currency });
+  return days;
+}
+// إحصائيات سناب (breakdown=campaign) ← { date: [campaign] }. الصرف بالميكرو.
+export function snapStatsToDays(body, names = {}, currency = null) {
+  const days = {};
+  for (const ts of body?.timeseries_stats || []) for (const c of ts.timeseries_stat?.breakdown_stats?.campaign || []) for (const t of c.timeseries || []) {
+    const date = String(t.start_time || '').slice(0, 10), s = t.stats || {};
+    if (!date || !(+s.spend || +s.conversion_purchases)) continue;
+    (days[date] ||= []).push({ campaignId: String(c.id), name: names[c.id] || '', spend: (+s.spend || 0) / 1e6,
+      purchases: +s.conversion_purchases || 0, value: (+s.conversion_purchases_value || 0) / 1e6, currency });
+  }
+  return days;
+}
+// فرق التوقيت بتاع منطقة زمنية بصيغة +03:00 (سناب عايز الأوقات بتوقيت الحساب وعلى رأس الساعة)
+export function tzOffset(tz, at = new Date()) {
+  try {
+    const n = new Intl.DateTimeFormat('en-US', { timeZone: tz || 'UTC', timeZoneName: 'longOffset' }).formatToParts(at).find(p => p.type === 'timeZoneName')?.value || 'GMT';
+    const m = n.match(/GMT([+-]\d{2}):?(\d{2})?/); return m ? `${m[1]}:${m[2] || '00'}` : '+00:00';
+  } catch { return '+00:00'; }
+}
+const addDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+
+// صرف الحملات بين تاريخين (شاملين) ← { date: [campaign] }
+export async function fetchDays(platform, token, acct, from, to) {
+  if (platform === 'meta') {
+    const days = {};
+    let url = `${GRAPH}/act_${acct.accountId}/insights?${new URLSearchParams({ level: 'campaign', time_increment: '1', limit: '500',
+      fields: 'campaign_id,campaign_name,spend,actions,action_values', time_range: JSON.stringify({ since: from, until: to }), access_token: token })}`;
+    for (let i = 0; url && i < 20; i++) {
+      const b = await json(await fetch(url));
+      for (const [d, list] of Object.entries(metaRowsToDays(b.data, acct.currency))) (days[d] ||= []).push(...list);
+      url = b.paging?.next || null;
+    }
+    return days;
+  }
+  if (platform === 'snap') {
+    const H = { authorization: `Bearer ${token}` };
+    const camps = await json(await fetch(`${SNAP_ADS}/adaccounts/${acct.accountId}/campaigns`, { headers: H }));
+    const names = Object.fromEntries((camps.campaigns || []).map(x => [x.campaign?.id, x.campaign?.name]));
+    const off = tzOffset(acct.timezone);
+    const q = new URLSearchParams({ granularity: 'DAY', breakdown: 'campaign', fields: 'spend,conversion_purchases,conversion_purchases_value',
+      start_time: `${from}T00:00:00.000${off}`, end_time: `${addDay(to, 1)}T00:00:00.000${off}` });
+    return snapStatsToDays(await json(await fetch(`${SNAP_ADS}/adaccounts/${acct.accountId}/stats?${q}`, { headers: H })), names, acct.currency);
+  }
+  return {};
+}
