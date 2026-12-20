@@ -84,11 +84,12 @@ async function profitTab({ store, brand }, accBrands, redraw) {
   const m = v => money(v, cur);
   const todayRow = view.days.find(d => d.date === today);
 
-  const warns = [];
+  const warns = [], info = [];
   if (all && r.combined.currencies.length > 1) warns.push('البراندات بعملات مختلفة، والمجموع متجمّع من غير تحويل.');
   for (const b of r.brands) {
     const missing = b.days.reduce((s, d) => s + d.missingItems, 0);
     if (missing) warns.push(`${all ? b.name + ': ' : ''}${missing} قطعة اتباعت من غير تكلفة معروفة، فالربح أعلى من الحقيقي. كمّلها من «تكلفة المنتجات».`);
+    if (b.excluded) info.push(`${all ? b.name + ': ' : ''}${b.excluded} طلب منتجاته وهمية متشالين من الحسابات (من إعدادات البراند).`);
     if (b.noItems) warns.push(`${all ? b.name + ': ' : ''}${b.noItems} طلب جاي من غير منتجات، فتكلفتهم مش محسوبة.`);
     if (!b.totals.ads && b.totals.orders) warns.push(`${all ? b.name + ': ' : ''}مفيش صرف إعلانات متسجّل للفترة دي (لا في المنصة ولا في ملف الشهر).`);
     if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
@@ -134,6 +135,7 @@ async function profitTab({ store, brand }, accBrands, redraw) {
   return h('div', {}, head,
     todayRow ? h('p', { class: 'muted small' }, `النهارده لحد دلوقتي: ${todayRow.orders} طلب · إيراد ${m(todayRow.revenue)} · صافي ${m(todayRow.net)}`) : null,
     warns.length ? h('div', { class: 'acc-warn' }, warns.map(w => h('p', {}, '⚠️ ', w))) : null,
+    info.length ? h('p', { class: 'muted small' }, info.join(' · ')) : null,
     kpis, h('h4', {}, 'تفصيل الشهر'), breakdown,
     byBrand ? [h('h4', {}, 'كل براند لوحده'), byBrand] : null,
     h('h4', {}, 'يوم بيوم'), daily,

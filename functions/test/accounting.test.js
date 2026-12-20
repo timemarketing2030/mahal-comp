@@ -155,3 +155,12 @@ test('التحويل البنكي مالوش عمولة إلا لو اتحددت
   assert.equal(summarize({ orders: [o], settings: { payFeePct: 4 }, from: '2026-12-03', to: '2026-12-03' }).totals.fees, 0);
   assert.equal(summarize({ orders: [o], settings: { payFeePct: 4 }, fees: { payments: { bank: { pct: 1, fixed: 0 } } }, from: '2026-12-03', to: '2026-12-03' }).totals.fees, 1);
 });
+
+test('المنتجات الوهمية بتتشال من الحسابات', () => {
+  const mk = (name, total) => ({ channel: 'salla', status: 'shipped', createdAt: '2026-12-03T09:00:00Z', total, tax: 0, items: [{ name, qty: 1 }], checks: { paymentMethod: 'mada' } });
+  const s = summarize({ orders: [mk('أمازون', 1.15), mk(' أمازون ', 1.15), mk('عود', 100)], settings: { excludeProducts: 'أمازون، تجربة', shipCostPerOrder: 25, payFeePct: 4 }, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(s.excluded, 2);
+  assert.equal(s.totals.orders, 1);
+  assert.equal(s.totals.revenue, 100);
+  assert.equal(s.missing.length, 1);
+});
