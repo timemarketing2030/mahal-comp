@@ -36,8 +36,13 @@ export function journeyTab(env) {
   const allOpen = J.myTasks(cfg, who, reqs, items, { all: true });
   const inJ = items.filter(i => i.status === 'journey');
   const openReqs = reqs.filter(r => !r.closed);
-  ui.view ||= mine.length ? 'mine' : 'board';
-  const views = [['mine', `📥 مطلوب مني (${mine.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`], ['board', `🗂️ المتابعة (${inJ.length})`], can.settings && ['cfg', '⚙️ إعدادات الرحلة']].filter(Boolean);
+  // الإدارة بتشوف كله. المشاهد: المتابعة بس. الكاتب والمعتمد: «مطلوب مني»، و«الطلبات» لو دوره يعمل طلبات أو يسعّر.
+  const reqDuty = duties.some(d => d === 'request' || d === 'pricing' || d?.id === 'request' || d?.id === 'pricing');
+  const views = (can.full
+    ? [['mine', `📥 مطلوب مني (${mine.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`], ['board', `🗂️ المتابعة (${inJ.length})`], ['cfg', '⚙️ إعدادات الرحلة']]
+    : can.viewOnly ? [['board', `🗂️ المتابعة (${inJ.length})`]]
+    : [['mine', `📥 مطلوب مني (${mine.length})`], reqDuty && ['reqs', `📝 الطلبات (${openReqs.length})`]]).filter(Boolean);
+  if (!views.some(([k]) => k === ui.view)) ui.view = can.full ? (mine.length ? 'mine' : 'board') : views[0][0];
   const body = ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg) : mineView(env, cfg, who, mine);
   const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد، أو انقل الشغل الحالي من النظام القديم.') : null;
   return h('div', { class: 'jr' },

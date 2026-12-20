@@ -46,13 +46,17 @@ const ui = { detail: null, tab: null, q: '', status: 'all', sel: new Set(), chan
 
 export async function render(ctx) {
   const { brand, member, role } = ctx;
+  // الإدارة = مدير القسم أو مدير البراند (والمالك ومدير النظام بييجوا هنا «مدير»): الكتالوج والمنصات والنظام القديم والإعدادات.
+  // الموظف شغله في «رحلة المنتج» بس: المشاهد المتابعة، والكاتب والمعتمد «مطلوب مني».
+  const mgr = role === 'manager' || !!member?.brands?.[brand.id]?.manager;
   const can = {
-    // الكتالوج (إضافة/تعديل/لصق/صور/مسح/رفع) لمدير القسم بس؛ الفريق شغله في «رحلة المنتج» والكتالوج عنده قراية
-    edit: role === 'manager',
-    push: role === 'manager',
+    full: mgr,
+    viewOnly: !mgr && role === 'viewer',
+    edit: mgr,
+    push: mgr,
     costAccess: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
     get cost() { return this.costAccess && ui.detail; },
-    settings: role === 'manager',
+    settings: mgr,
   };
   // المالك بيشوف ملخص التكلفة والربح، والتفاصيل (عمود التكلفة والربح) لما يفتحها
   can.summary = can.costAccess;
@@ -83,11 +87,11 @@ export async function render(ctx) {
   const draw = async (reload = true) => {
     if (reload || !state.items) { try { await load(); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); } }
     // اللي اسمه على مرحلة في الرحلة بيفتح على الرحلة، والباقي على الكتالوج
-    if (!ui.tab) ui.tab = state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length ? 'journey' : 'catalog';
-    const tabs = [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], can.settings && ['channels', '🔄 المنصات والمقارنة'], can.settings && ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean);
+    if (!ui.tab || !can.full) ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : ui.tab || 'catalog';
+    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean) : [];
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
     if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
-      h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: الفريق لسه شغال عليه لحد يوم التحويل للرحلة الجديدة. ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
+      h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: للقراية بس من يوم التحويل (الشغل كله في «رحلة المنتج»). ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
       h('iframe', { src: legacy, title: 'نظام المنتجات', style: 'width:100%;height:100%;border:0' })));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
