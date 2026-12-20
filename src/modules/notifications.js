@@ -3,7 +3,7 @@ import { h, card, empty } from '../core/ui.js';
 import { notifications, onNotifications } from '../core/presence.js';
 import { MODULES } from './index.js';
 
-const TYPE_ICON = { report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
+const TYPE_ICON = { chat: '💬', report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
 export async function render({ store, member, brands, user }) {

@@ -741,8 +741,10 @@ const chatMember = async req => {
 export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
-  const text = chat.cleanText(req.data?.text);
-  if (!text) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
+  const sticker = chat.cleanSticker(req.data?.sticker);
+  const text = sticker ? '' : chat.cleanText(req.data?.text);
+  if (!text && !sticker) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
+  const preview = sticker ? '🎭 ستيكر' : text;
   const info = chat.parseChatId(id);
   if (!info) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
   const ref = db.doc(`${WS}/chats/${id}`);
@@ -751,17 +753,22 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
   if (info.kind === 'dm' && !info.members.every(e => members.some(m => m.email === e))) throw new HttpsError('failed-precondition', 'الشخص ده مش في الفريق.');
   const now = new Date();
-  const msg = { from: me.email, name: me.name || me.email, text, at: now };
+  // المنشن: @اسم → إشعار في الجرس وعلى الموبايل حتى لو كاتم المحادثة (للي يقدر يشوفها بس)
+  const mentions = [...new Set([].concat(req.data?.mentions || []).map(e => String(e).toLowerCase()))]
+    .filter(e => e !== me.email && members.some(m => m.email === e && chat.canChat(m, id, doc))).slice(0, 30);
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(mentions.length ? { mentions } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
-    lastAt: now, lastText: text.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
+    lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
   // push لكل اللي يقدر يشوف الشات، ماعدا الباعت واللي كاتمه
   const prefs = await db.collection(`${WS}/chatPrefs`).get();
   const muted = new Set(prefs.docs.filter(d => (d.data().muted || []).includes(id)).map(d => d.id));
-  const to = chat.chatRecipients(members, id, doc, me.email, muted);
+  const to = chat.chatRecipients(members, id, doc, me.email, muted).filter(e => !mentions.includes(e));
   const where = info.kind === 'dm' ? '' : ` · ${doc?.name || String(req.data?.title || '').slice(0, 60) || 'الشات'}`;
-  notifyUsers(to, { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${me.name || me.email}${where}`, body: text.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
+  notifyUsers(to, { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${me.name || me.email}${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
     .catch(e => console.warn('chat push', e.message));
+  if (mentions.length) await notifyUsers(mentions, { type: 'chat', tag: 'chat-' + id.slice(0, 50), title: `📣 ${me.name || me.email} عملك منشن${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
+    .catch(e => console.warn('mention push', e.message));
   return { id: mref.id };
 });
 // جروب: القائد يعمله أو يعدّل اسمه وأعضاؤه (اللي عمله أو المدير)

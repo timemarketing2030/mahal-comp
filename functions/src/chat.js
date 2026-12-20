@@ -42,3 +42,6 @@ export function chatRecipients(members, id, chat, sender, muted = new Set()) {
 export const canMakeGroup = m => boss(m) || Object.values(m?.brands || {}).some(b => b?.manager || Object.values(b?.modules || {}).includes('manager'));
 
 export const cleanText = t => String(t || '').replace(/\r/g, '').trim().slice(0, 4000);
+
+// ستيكر = كود إيموجي متحرك من Noto (زي 1f602 أو 1f44d_1f3fb)
+export const cleanSticker = s => (/^[0-9a-f]{4,6}(_[0-9a-f]{4,6}){0,4}$/.test(String(s || '')) ? String(s) : '');

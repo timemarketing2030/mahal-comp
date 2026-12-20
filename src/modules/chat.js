@@ -10,6 +10,20 @@ const when = iso => {
   return d.toLocaleString('ar-EG', today ? { timeStyle: 'short' } : { dateStyle: 'short', timeStyle: 'short' });
 };
 const dmName = (id, email, people) => { const other = id.split('~').slice(1).find(e => e !== email) || ''; return people[other] || other.split('@')[0]; };
+// إيموجي سريعة + ستيكرات متحركة (Noto Animated Emoji من جوجل)
+const EMOJIS = '😂 🤣 😍 🥰 😘 😊 😁 😅 😉 😎 🤩 🥳 😇 🙂 🙃 😏 🤔 🤭 🤫 😬 🙄 😴 🥱 😭 🥺 😢 😡 🤯 😱 😳 🤗 🫡 🤝 👍 👎 👏 🙏 💪 👌 ✌️ 🤞 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 💯 🔥 ✨ ⭐ 🌟 🎉 🎊 🎁 🏆 🚀 💰 💸 📦 🚚 📞 ✅ ❌ ⚠️ ⏰ 📌 📊 🛍️ 🌹 🌙 ☕ 🕌 🤲 🌴 🐪'.split(' ');
+const STICKERS = ['1f602', '1f923', '1f62d', '1f60d', '1f970', '1f618', '1f929', '1f973', '1f60e', '1f60a', '1f601', '1f605', '1f643', '1f60f', '1f914', '1f92d', '1f644', '1f97a', '1f631', '1f621', '1f92f', '1f971', '1f634', '1f480', '1f648', '1fae1', '1f917', '1f911', '1f4b8', '1f525', '2764_fe0f', '1f496', '1f44f', '1f44d', '1f64f', '1f4aa', '1f389', '1f38a', '1f381', '1f3c6', '1f680', '1f4af', '2728', '1f440', '1f4a5', '2615'];
+const stickerUrl = c => `https://fonts.gstatic.com/s/e/notoemoji/latest/${c}/512.webp`;
+const emojiOnly = t => t && t.length <= 12 && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s|\u200d|\ufe0f)+$/u.test(t);
+const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// النص مع إبراز المنشن (@اسم)
+function msgBody(m, people) {
+  const names = (m.mentions || []).map(e => people[e]).filter(Boolean);
+  if (!names.length) return m.text;
+  const re = new RegExp('(@(?:' + names.map(esc).join('|') + '))', 'g');
+  return m.text.split(re).map((part, i) => i % 2 ? h('b', { class: 'mention' }, part) : part);
+}
+
 const currentId = () => decodeURIComponent(location.hash.split('/')[3] || '');
 
 export async function render({ store, member, user }) {
@@ -65,15 +79,64 @@ export async function render({ store, member, user }) {
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
     const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة… (Enter يبعت، Shift+Enter سطر جديد)', maxlength: 4000 });
     const sendBtn = h('button', { class: 'primary' }, 'ابعت');
+    const picked = new Map(); // اسم → إيميل (المنشن اللي اختارهم من القايمة)
+    const errText = err => /internal|not-found|unavailable/i.test(err.code || err.message) ? 'السيرفر مش جاهز للشات لسه (بيتنشر). جرّب كمان شوية.' : err.message;
+    const post = async (text, extra = {}) => {
+      sendBtn.disabled = true; alertBox.textContent = '';
+      try { await store.chatSend(id, text, e.name, extra); return true; }
+      catch (err) { alertBox.textContent = '⚠️ ' + errText(err); return false; }
+      finally { sendBtn.disabled = false; }
+    };
     const send = async () => {
       const text = input.value.trim(); if (!text) return;
-      sendBtn.disabled = true; input.value = '';
-      try { await store.chatSend(id, text, e.name); } catch (err) { input.value = text; alertBox.textContent = '⚠️ ' + err.message; }
-      sendBtn.disabled = false; input.focus();
+      const mentions = [...picked].filter(([n]) => text.includes('@' + n)).map(([, em]) => em);
+      input.value = ''; panel.replaceChildren(); panel.hidden = true;
+      if (!await post(text, mentions.length ? { mentions } : {})) input.value = text; else picked.clear();
+      input.focus();
     };
     sendBtn.onclick = send;
-    input.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); send(); } });
     const alertBox = h('small', { class: 'muted' });
+    // لوحة الإيموجي/الستيكرات/المنشن (تحت الرسايل)
+    const panel = h('div', { class: 'chat-panel', hidden: true });
+    const showPanel = (kind) => {
+      if (!panel.hidden && panel.dataset.kind === kind) { panel.hidden = true; return; }
+      panel.dataset.kind = kind; panel.hidden = false;
+      if (kind === 'emoji') panel.replaceChildren(...EMOJIS.map(x => h('button', { class: 'emo', onclick: () => { insert(x); } }, x)));
+      if (kind === 'sticker') panel.replaceChildren(...STICKERS.map(c => h('button', { class: 'stk', title: 'ابعت', onclick: async () => { panel.hidden = true; await post('', { sticker: c }); } },
+        h('img', { src: stickerUrl(c), loading: 'lazy', alt: '' }))));
+    };
+    const insert = x => {
+      const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
+      input.value = input.value.slice(0, a) + x + input.value.slice(b);
+      input.selectionStart = input.selectionEnd = a + x.length; input.focus();
+    };
+    // @: قايمة بالأسماء وانت بتكتب
+    const mentionAt = () => {
+      const pos = input.selectionStart ?? 0, before = input.value.slice(0, pos);
+      const m = before.match(/(^|\s)@([^\s@]{0,20})$/);
+      if (!m) { if (panel.dataset.kind === 'mention') panel.hidden = true; return; }
+      const q = m[2].toLowerCase();
+      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(q)).slice(0, 8);
+      if (!list.length) { panel.hidden = true; return; }
+      panel.dataset.kind = 'mention'; panel.hidden = false;
+      panel.replaceChildren(...list.map(([em, n]) => h('button', { class: 'men', onclick: () => {
+        const start = pos - m[2].length - 1;
+        input.value = input.value.slice(0, start) + '@' + n + ' ' + input.value.slice(pos);
+        picked.set(n, em); panel.hidden = true;
+        input.selectionStart = input.selectionEnd = start + n.length + 2; input.focus();
+      } }, '@' + n)));
+    };
+    input.addEventListener('input', mentionAt);
+    input.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        if (panel.dataset.kind === 'mention' && !panel.hidden) { ev.preventDefault(); panel.querySelector('button')?.click(); return; }
+        ev.preventDefault(); send();
+      }
+    });
+    const tools = h('span', { class: 'chat-tools' },
+      h('button', { class: 'link', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
+      h('button', { class: 'link', title: 'ستيكرات', onclick: () => showPanel('sticker') }, '🎭'),
+      h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
     const mute = h('button', { class: 'link', onclick: async () => {
       const cur = chatState().prefs.muted || [];
       await store.setChatPrefs(s.email, { muted: muted ? cur.filter(x => x !== id) : [...cur, id] });
@@ -85,7 +148,7 @@ export async function render({ store, member, user }) {
       h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         h('b', {}, e.icon, ' ', e.name), e.doc?.members && e.group === 'جروبات' ? h('small', { class: 'muted' }, ` · ${e.doc.members.length} عضو`) : null,
         h('span', { class: 'chips', style: 'margin-inline-start:auto' }, edit, mute)),
-      msgs, h('div', { class: 'chat-input' }, input, sendBtn), alertBox);
+      msgs, panel, h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
     offMsgs = store.watchMessages(id, list => {
       if (!msgs.isConnected) return offMsgs?.();
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
@@ -94,9 +157,11 @@ export async function render({ store, member, user }) {
         const day = m.at ? new Date(m.at).toLocaleDateString('ar-EG', { dateStyle: 'medium' }) : '';
         const sep = day && day !== lastDay ? h('div', { class: 'chat-day' }, (lastDay = day)) : null;
         const mine = m.from === s.email;
-        return [sep, h('div', { class: 'msg' + (mine ? ' mine' : '') },
+        return [sep, h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker ? ' sticker' : '') },
           !mine && e.group !== 'رسايل خاصة' ? h('small', { class: 'msg-from' }, m.name || m.from) : null,
-          h('div', { class: 'msg-text' }, m.text), h('small', { class: 'muted' }, when(m.at)))].filter(Boolean);
+          m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
+            : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people)),
+          h('small', { class: 'muted' }, when(m.at)))].filter(Boolean);
       }) : [empty('مفيش رسايل لسه. ابدأ انت.')]));
       if (atBottom || list.at(-1)?.from === s.email) msgs.scrollTop = msgs.scrollHeight;
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
