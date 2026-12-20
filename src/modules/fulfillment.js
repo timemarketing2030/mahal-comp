@@ -30,14 +30,17 @@ export async function render(ctx) {
   // «محتاج تدخلك»: بنقرا حالة كل طلب مذكور فيه من سلة دلوقتي، واللي خلص (اتصدر/اتلغى/اتسلّم) بيستخبى
   let states = {}, statesKey = '', showDone = false;
   const PENDING = new Set(['under_review', 'payment_pending', 'in_progress']);
-  const refsIn = x => [...new Set(String(x).match(/\b\d{8,10}\b/g) || [])];
+  // طلب أمازون في السطر: نجيب رقم طلب سلة المقابل من ملاحظاته في اللوحة («طلب سلة #…»)
+  const amzLink = a => { const o = (data?.orders || []).find(x => String(x['رقم الطلب']) === a || String(x['رقم أمازون'] || '') === a); const m = String(o?.['ملاحظات'] || '').match(/طلب سلة\s*#?(\d{6,12})/); return m ? m[1] : null; };
+  const refsIn = x => [...new Set([...(String(x).match(/\b\d{8,10}\b/g) || []), ...(String(x).match(/\b\d{3}-\d{7}-\d{7}\b/g) || []).map(a => amzLink(a) || a)])];
   async function checkStates() {
     if (!data) return;
-    const refs = [...new Set(String(val(data.state || {}, 'محتاج تدخلك')).match(/\b\d{8,10}\b/g) || [])];
+    const refs = refsIn(val(data.state || {}, 'محتاج تدخلك')).filter(r => /^\d{6,12}$/.test(r));
     const key = refs.join(','); if (!refs.length || key === statesKey) return;
     try { states = await store.call('sallaTools', { brandId: brand.id, action: 'orderStates', args: { refs } }) || {}; statesKey = key; draw(); } catch { }
   }
-  const lineDone = x => { const r = refsIn(x); return r.length > 0 && r.every(n => states[n] && !PENDING.has(states[n].slug)); };
+  // سطور الملفات والصلاحيات والرصيد بتفضل لحد ما Claude يشيلها (مش مربوطة بحالة الطلب)
+  const lineDone = x => { if (/ملفات|فولدر|إذن|رصيد|المحفظة/.test(x)) return false; const r = refsIn(x); return r.length > 0 && r.every(n => states[n] && !PENDING.has(states[n].slug)); };
   async function load() {
     try { data = await call('getData'); } catch (e) { root.replaceChildren(empty('⚠️ ' + e.message)); return; }
     draw(); checkLive(); checkStates();
