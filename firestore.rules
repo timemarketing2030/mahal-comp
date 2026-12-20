@@ -15,6 +15,8 @@ service cloud.firestore {
       function role(b, m) { return me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
       function starMgr(b) { return boss() || (member() && role(b, 'star') == 'manager'); }
       function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
+      // الحسابات: أي حد ليه دور يقرا، والمحاسب ومدير القسم بس يكتبوا (تكلفة المنتجات والمصاريف)
+      function accEdit(b) { return boss() || (member() && role(b, 'accounting') in ['accountant', 'manager']); }
 
       allow read: if member();
       allow write: if admin();
@@ -30,9 +32,10 @@ service cloud.firestore {
         match /orders/{id}       { allow read: if canSee(b, 'orders') || canSee(b, 'accounting') || canSee(b, 'fulfillment'); allow write: if false; }
         match /orders_raw/{id}   { allow read: if admin(); allow write: if false; }
         match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
-        match /expenses/{id}     { allow read, write: if canSee(b, 'accounting'); }
+        match /expenses/{id}     { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
-        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && moduleId != 'star'; }
+        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting']); }
+        match /m/accounting/{rest=**} { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
         match /m/star/{coll}/{id} {
           allow read: if starMgr(b) || (inBrand(b) && coll in ['config', 'months']);

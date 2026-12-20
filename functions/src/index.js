@@ -3,15 +3,16 @@
 import { salesSyncData } from './sales-sync.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
-import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
-import { syncChannel, syncAll, canSync, readShared } from './sync.js';
+import { syncChannel, syncAll, canSync, readShared, resolveSecret } from './sync.js';
+import * as acc from './accounting.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { relayCall } from './salla-http.js';
+import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { issueOnSalla } from './salla-issue.js';
@@ -487,3 +488,152 @@ export const passkeyLogin = onCall({ region: 'europe-west1', timeoutSeconds: 30 
     throw new HttpsError('internal', 'مقدرتش أدخّلك بالبصمة: ' + (e.message || e) + ' — ادخل بجوجل.');
   }
 });
+
+// ─────────── الحسابات: صافي ربح كل براند ───────────
+// الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.
+const ACC_EDIT = ['accountant', 'manager'];
+async function accRole(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.accounting;
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على حسابات البراند ده.');
+  return { email, name: m?.name || email, role };
+}
+
+async function brandSummary(brandId, from, to) {
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
+  const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
+  const B = `${WS}/brands/${brandId}`;
+  const [orders, costs, ads, expenses] = await Promise.all([
+    db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
+      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items').get(),
+    db.collection(`${B}/m/accounting/costs`).get(),
+    db.collection(`${B}/m/ads/daily`).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get(),
+    db.collection(`${B}/m/accounting/expenses`).get(),
+  ]);
+  const s = acc.summarize({
+    orders: orders.docs.map(d => d.data()), costs: costs.docs.map(d => d.data()),
+    adsDays: Object.fromEntries(ads.docs.map(d => [d.id, d.data()])), expenses: expenses.docs.map(d => d.data()),
+    settings: brand.modules?.accounting || {}, from, to,
+  });
+  return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s };
+}
+
+export const accountingSummary = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const { brandIds = [], from, to } = req.data || {};
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(from || '') || !re.test(to || '') || to < from) throw new HttpsError('invalid-argument', 'الفترة غلط.');
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 > 92) throw new HttpsError('invalid-argument', 'أقصى فترة 3 شهور.');
+  const ids = [...new Set(brandIds)].slice(0, 20);
+  if (!ids.length) throw new HttpsError('invalid-argument', 'اختار براند.');
+  for (const b of ids) await accRole(req.auth, b);
+  const brands = await Promise.all(ids.map(b => brandSummary(b, from, to)));
+  const currencies = [...new Set(brands.map(b => b.currency))];
+  return { from, to, brands, combined: brands.length > 1 ? { currencies, ...acc.combine(brands) } : null };
+});
+
+// تكلفة المنتجات في جدول مركزي (m/accounting/costs). المصادر بالترتيب:
+// 1) تعديل المحاسب في المنصة (source: manual) 2) شيت التسعير بتاع البراند (من إعداداته) 3) سعر التكلفة في سلة/ووكومرس.
+export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const { brandId } = req.data || {};
+  const who = await accRole(req.auth, brandId);
+  if (!ACC_EDIT.includes(who.role)) throw new HttpsError('permission-denied', 'تحديث التكلفة للمحاسب أو المدير.');
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  const cfg = brand?.modules?.accounting || {};
+  const C = `${WS}/brands/${brandId}/m/accounting/costs`;
+  const existing = new Map((await db.collection(C).get()).docs.map(d => [d.id, d.data()]));
+  const out = { channels: {}, sheet: null };
+
+  // شيت التسعير
+  const sheet = new Map();
+  if (cfg.pricingSheet) {
+    try {
+      const id = acc.sheetIdOf(cfg.pricingSheet);
+      if (!id) throw new Error('لينك شيت التسعير غلط.');
+      const rows = await readSheet(id, cfg.pricingTab);
+      for (const x of acc.parsePricing(rows, { skuCol: cfg.pricingSkuCol, costCol: cfg.pricingCostCol, nameCol: cfg.pricingNameCol })) sheet.set(x.sku.toLowerCase(), x);
+      out.sheet = { rows: sheet.size, matched: 0, error: null };
+    } catch (e) { out.sheet = { rows: 0, matched: 0, error: e.message }; }
+  }
+
+  // المنتجات من المنصات
+  const seenSku = new Set();
+  const writes = [];
+  for (const ch of brand?.channels || []) {
+    if (ch.status !== 'live' || !ch.secretKey || !acc.productCostDoc[ch.type]) continue;
+    let n = 0, withCost = 0, error = null;
+    try {
+      const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
+      for await (const page of productPages(ch.type, s)) for (const p of page) {
+        const d = acc.productCostDoc[ch.type](p);
+        const key = String(d.sku || '').trim().toLowerCase();
+        const fromSheet = key ? sheet.get(key) : null;
+        if (fromSheet) { seenSku.add(key); out.sheet.matched++; }
+        const m = acc.mergeCost(d, existing.get(d.id), fromSheet?.cost ?? null);
+        writes.push([d.id, { ...d, ...m, platformCost: d.cost }]);
+        n++; if (m.cost != null) withCost++;
+      }
+    } catch (e) { error = e.message; }
+    out.channels[ch.type] = { products: n, withCost, error };
+  }
+  // أكواد في الشيت مش لاقيين منتجها في المنصات (زي منتج متباع من أمازون): تتحط بالكود
+  for (const [key, x] of sheet) {
+    if (seenSku.has(key)) continue;
+    const id = 'sheet_' + key.replace(/[^a-z0-9_-]/gi, '_').slice(0, 80);
+    const m = acc.mergeCost(null, existing.get(id), x.cost);
+    writes.push([id, { id, ref: null, channel: null, sku: x.sku, name: x.name || existing.get(id)?.name || x.sku, price: null, ...m }]);
+  }
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = db.batch();
+    for (const [id, d] of writes.slice(i, i + 400)) batch.set(db.doc(`${C}/${id}`), { ...d, syncedAt: new Date().toISOString() }, { merge: true });
+    await batch.commit();
+  }
+  await db.collection(`${WS}/events`).add({ type: 'accounting', text: `${brand?.name || brandId}: حدّث تكلفة المنتجات (${writes.length} منتج)`, brandId, by: who.email, byName: who.name, at: new Date() });
+  return out;
+});
+
+// قراية شيت جوجل بحساب السيرفر نفسه. الشيت لازم يتشارك «عرض» مع إيميل حساب السيرفر (بيظهر في القسم).
+async function readSheet(id, tab) {
+  const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/spreadsheets.readonly',
+    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(10000) }).then(r => r.json());
+  if (!t.access_token) throw new Error('مقدرتش آخد صلاحية قراية الشيت.');
+  const range = encodeURIComponent(tab ? `'${String(tab).replace(/'/g, "''")}'` : 'A:ZZ');
+  const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}?valueRenderOption=UNFORMATTED_VALUE`,
+    { headers: { Authorization: 'Bearer ' + t.access_token }, signal: AbortSignal.timeout(30000) });
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 403 || r.status === 404) throw new Error('السيرفر مش شايف الشيت: شاركه «عرض» مع ' + (await serverEmail()) + ' (' + (body.error?.message || r.status) + ').');
+  if (!r.ok) throw new Error('جوجل شيت رد ' + r.status + ': ' + (body.error?.message || ''));
+  return body.values || [];
+}
+async function serverEmail() {
+  try { return await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email', { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(5000) }).then(r => r.text()); }
+  catch { return 'حساب السيرفر'; }
+}
+export const accountingInfo = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  await accRole(req.auth, req.data?.brandId);
+  return { serverEmail: await serverEmail() };
+});
+
+async function* productPages(type, s) {
+  if (type === 'salla') {
+    for (let page = 1; page <= 60; page++) {
+      const r = await sallaGet(`https://api.salla.dev/admin/v2/products?per_page=50&page=${page}`, s.accessToken);
+      if (r.status !== 200) throw new Error(`سلة ردت ${r.status}`);
+      const list = r.body?.data || [];
+      if (list.length) yield list;
+      if (!list.length || page >= (r.body?.pagination?.totalPages || 1)) return;
+    }
+  } else if (type === 'woocommerce') {
+    const H = { Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64') };
+    for (let page = 1; page <= 30; page++) {
+      const r = await fetch(`${s.url}/wp-json/wc/v3/products?per_page=100&page=${page}`, { headers: H, signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`ووكومرس رد ${r.status}`);
+      const list = await r.json();
+      if (list.length) yield list;
+      if (!list.length || page >= (+r.headers.get('x-wp-totalpages') || 1)) return;
+    }
+  }
+}

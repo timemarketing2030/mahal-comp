@@ -1,0 +1,273 @@
+// الحسابات: صافي ربح كل براند يوم بيوم وشهري، لوحده أو كل البراندات مع بعض.
+// الحساب على السيرفر (functions/src/accounting.js)، والقسم ده بيعرض ويدخّل التكلفة والمصاريف.
+// البيانات: brands/<b>/m/accounting/costs/<id> · brands/<b>/m/accounting/expenses/<id>
+import { h, money, empty } from '../../core/ui.js';
+import { roleIn } from '../../core/permissions.js';
+
+const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج',
+  marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
+const SRC = { manual: '✍️ متعدّل في المنصة', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
+
+const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
+const ymOf = d => d.slice(0, 7);
+const prevYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
+const nextYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
+const lastDay = ym => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`; };
+const ymLabel = ym => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' }).format(new Date(ym + '-15T12:00:00Z'));
+const dayLabel = d => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(d));
+const num = v => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').replace(/[,\s]/g, '')); return isFinite(n) ? n : null; };
+const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
+
+// شكل القسم (هنا عشان مانلمسش ملف الستايل المشترك)
+if (!document.getElementById('acc-css')) document.head.append(h('style', { id: 'acc-css' }, `
+.acc .pos { color:#1e7a34; } .acc .neg { color:#b3261e; }
+.acc-head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+.acc .small-tabs { margin:0; } .acc .small-tabs button { padding:5px 12px; font-size:.9em; }
+.acc-kpis { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:10px 0; }
+.acc-kpis .kpi.pos b { color:#1e7a34; } .acc-kpis .kpi.neg b { color:#b3261e; }
+.acc-warn { background:#fff4e0; border:1px solid #f3d19c; border-radius:10px; padding:4px 12px; margin:8px 0; color:#7a4a00; }
+.acc-warn p { margin:6px 0; }
+.acc-break td.num { text-align:end; font-variant-numeric:tabular-nums; } .acc-break tr.total td { font-weight:700; font-size:1.1em; border-top:2px solid var(--line); }
+.acc-days tr.today { background:#faf6e8; } .acc td { font-variant-numeric:tabular-nums; }
+.acc .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+.acc-help p { margin:6px 0; } .acc .chips { margin:10px 0; } .acc input[placeholder^='دوّر'] { margin:0 0 10px; padding:7px 10px; min-width:240px; }
+.acc-break tr.minus td:first-child { color:var(--muted); } .acc h4 { margin:18px 0 8px; }
+`));
+
+const ui = { tab: 'profit', ym: null, scope: 'brand', costFilter: 'missing', q: '' };
+
+export async function render(ctx) {
+  const { brand, member, role, brands = [] } = ctx;
+  const canEdit = role === 'accountant' || role === 'manager';
+  // البراندات اللي الشخص ليه حسابات فيها (للعرض المجمّع)
+  const accBrands = brands.filter(b => b.modules?.accounting?.enabled && roleIn(member, b.id, 'accounting'));
+  ui.ym ||= ymOf(riyadh());
+  const bar = h('div', { class: 'tabs' });
+  const body = h('div', {});
+  const draw = async () => {
+    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ['costs', '🏷️ تكلفة المنتجات']];
+    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
+    body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
+    try {
+      body.replaceChildren(ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
+    } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
+  };
+  await draw();
+  return h('div', { class: 'acc' }, bar, body);
+}
+
+// ─────────── الأرباح ───────────
+async function profitTab({ store, brand }, accBrands, redraw) {
+  const today = riyadh();
+  const from = ui.ym + '-01';
+  const to = ui.ym === ymOf(today) ? today : lastDay(ui.ym);
+  const all = ui.scope === 'all' && accBrands.length > 1;
+  const ids = all ? accBrands.map(b => b.id) : [brand.id];
+  const head = h('div', { class: 'acc-head' },
+    h('div', { class: 'star-month' },
+      h('button', { class: 'btn', onclick: () => { ui.ym = prevYm(ui.ym); redraw(); } }, '→'),
+      h('b', {}, ymLabel(ui.ym)),
+      h('button', { class: 'btn', disabled: ui.ym >= ymOf(today), onclick: () => { ui.ym = nextYm(ui.ym); redraw(); } }, '←')),
+    accBrands.length > 1 ? h('div', { class: 'tabs small-tabs' },
+      h('button', { class: !all ? 'on' : '', onclick: () => { ui.scope = 'brand'; redraw(); } }, brand.name),
+      h('button', { class: all ? 'on' : '', onclick: () => { ui.scope = 'all'; redraw(); } }, '🗂️ كل البراندات')) : null);
+
+  if (ui.ym > ymOf(today)) return h('div', {}, head, empty('الشهر ده لسه مابدأش.'));
+  let r;
+  try { r = await store.call('accountingSummary', { brandIds: ids, from, to }); }
+  catch (e) { return h('div', {}, head, h('p', { class: 'err' }, '⚠️ ' + e.message)); }
+
+  const view = all ? r.combined : r.brands[0];
+  const cur = all ? (r.combined.currencies.length === 1 ? r.combined.currencies[0] : 'SAR') : view.currency;
+  const t = view.totals;
+  const m = v => money(v, cur);
+  const todayRow = view.days.find(d => d.date === today);
+
+  const warns = [];
+  if (all && r.combined.currencies.length > 1) warns.push('البراندات بعملات مختلفة، والمجموع متجمّع من غير تحويل.');
+  for (const b of r.brands) {
+    const missing = b.days.reduce((s, d) => s + d.missingItems, 0);
+    if (missing) warns.push(`${all ? b.name + ': ' : ''}${missing} قطعة اتباعت من غير تكلفة معروفة، فالربح أعلى من الحقيقي. كمّلها من «تكلفة المنتجات».`);
+    if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
+  }
+  if (!all && !brand.modules?.accounting?.shipCostPerOrder && !brand.modules?.accounting?.payFeePct)
+    warns.push('تكلفة الشحن وعمولة الدفع مش محسوبين. حطهم من الإدارة ← إعدادات البراند ← الحسابات.');
+
+  const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
+  const kpis = h('div', { class: 'kpis acc-kpis' },
+    kpi('صافي الربح', m(t.net), t.net >= 0 ? 'pos' : 'neg'),
+    kpi('هامش الربح', t.margin == null ? '—' : t.margin + '%'),
+    kpi('الإيراد (من غير الضريبة)', m(t.revenue)),
+    kpi('الطلبات', t.orders),
+    kpi('صرف الإعلانات', m(t.ads)),
+    kpi('العائد على الإعلان', t.roas == null ? '—' : t.roas + '×'));
+
+  const line = (label, v, plus = false) => h('tr', { class: plus ? 'plus' : 'minus' }, h('td', {}, plus ? label : '− ' + label), h('td', { class: 'num' }, v ? m(Math.abs(v)) : '—'));
+  const breakdown = h('div', { class: 'table-wrap' }, h('table', { class: 'acc-break' }, h('tbody', {},
+    line('الإيراد (المبيعات من غير الضريبة)', t.revenue, true),
+    line('تكلفة المنتجات', t.cogs),
+    line('الشحن علينا (تقريبي)', t.shipping),
+    line('عمولات الدفع والمنصة (تقريبي)', t.fees),
+    line('الإعلانات', t.ads),
+    ...Object.entries(t.expByCat).map(([c, v]) => line('مصاريف: ' + (CATS[c] || c), v)),
+    h('tr', { class: 'total ' + (t.net >= 0 ? 'pos' : 'neg') }, h('td', {}, 'صافي الربح'), h('td', { class: 'num' }, m(t.net))),
+    t.refundOrders || t.refunds ? h('tr', { class: 'muted' }, h('td', {}, `مرتجعات (${t.refundOrders} طلب، مش داخلة في الإيراد)`), h('td', { class: 'num' }, m(t.refunds))) : null)));
+
+  const byBrand = all ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['البراند', 'الطلبات', 'الإيراد', 'تكلفة المنتجات', 'الإعلانات', 'المصاريف', 'صافي الربح', 'الهامش'].map(x => h('th', {}, x)))),
+    h('tbody', {}, r.brands.map(b => { const x = b.totals; return h('tr', {},
+      h('td', {}, h('a', { href: `#/${b.brandId}/accounting`, onclick: () => { ui.scope = 'brand'; } }, b.name)), h('td', {}, x.orders),
+      h('td', {}, money(x.revenue, b.currency)), h('td', {}, money(x.cogs, b.currency)), h('td', {}, money(x.ads, b.currency)),
+      h('td', {}, money(x.expenses, b.currency)), h('td', { class: x.net >= 0 ? 'pos' : 'neg' }, money(x.net, b.currency)),
+      h('td', {}, x.margin == null ? '—' : x.margin + '%')); })))) : null;
+
+  const daily = h('div', { class: 'table-wrap' }, h('table', { class: 'acc-days' },
+    h('thead', {}, h('tr', {}, ['اليوم', 'الطلبات', 'الإيراد', 'تكلفة المنتجات', 'شحن وعمولات', 'الإعلانات', 'المصاريف', 'صافي الربح'].map(x => h('th', {}, x)))),
+    h('tbody', {}, [...view.days].reverse().map(d => h('tr', { class: d.date === today ? 'today' : '' },
+      h('td', {}, dayLabel(d.date), d.missingItems ? h('span', { class: 'warn-dot', title: `${d.missingItems} قطعة من غير تكلفة` }, ' ⚠️') : null),
+      h('td', {}, d.orders), h('td', {}, m(d.revenue)), h('td', {}, m(d.cogs)), h('td', {}, m(d.shipping + d.fees)),
+      h('td', {}, m(d.ads)), h('td', {}, m(d.expenses)), h('td', { class: d.net >= 0 ? 'pos' : 'neg' }, m(d.net)))))));
+
+  return h('div', {}, head,
+    todayRow ? h('p', { class: 'muted small' }, `النهارده لحد دلوقتي: ${todayRow.orders} طلب · إيراد ${m(todayRow.revenue)} · صافي ${m(todayRow.net)}`) : null,
+    warns.length ? h('div', { class: 'acc-warn' }, warns.map(w => h('p', {}, '⚠️ ', w))) : null,
+    kpis, h('h4', {}, 'تفصيل الشهر'), breakdown,
+    byBrand ? [h('h4', {}, 'كل براند لوحده'), byBrand] : null,
+    h('h4', {}, 'يوم بيوم'), daily,
+    h('p', { class: 'muted small' }, 'الإيراد = إجمالي الطلبات المدفوعة (مش الملغية ولا المرتجعة) من غير الضريبة، شامل الشحن اللي العميل دفعه. المصاريف الشهرية بتتوزّع على أيام الشهر.'));
+}
+
+// ─────────── المصاريف ───────────
+async function expensesTab({ store, brand }, canEdit, redraw) {
+  const list = (await store.mdocs(brand.id, 'accounting', 'expenses')).filter(e => !e.deleted);
+  const ym = ui.ym;
+  const monthly = list.filter(e => e.recurring === 'monthly').sort((a, b) => a.date.localeCompare(b.date));
+  const once = list.filter(e => e.recurring !== 'monthly' && e.date?.slice(0, 7) === ym).sort((a, b) => b.date.localeCompare(a.date));
+  const cur = brand.currency || 'SAR';
+
+  const form = canEdit ? (() => {
+    const v = { date: riyadh(), amount: '', category: 'other', note: '', monthly: false };
+    const msg = h('span', { class: 'small' });
+    const go = h('button', { class: 'primary', onclick: async () => {
+      const amount = num(v.amount);
+      if (!amount || amount <= 0) { msg.textContent = '⚠️ اكتب المبلغ.'; msg.className = 'small err'; return; }
+      go.disabled = true;
+      const id = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      await store.setMdoc(brand.id, 'accounting', 'expenses', id, { date: v.date, amount, category: v.category, note: v.note.trim(), recurring: v.monthly ? 'monthly' : null, until: null, deleted: false });
+      store.log('accounting', `سجّل مصروف ${CATS[v.category]} ${amount}${v.monthly ? ' (شهري)' : ''}`, { brandId: brand.id });
+      toast('✅ اتسجّل'); redraw();
+    } }, 'سجّل');
+    return h('div', { class: 'card acc-form' }, h('h4', {}, 'مصروف جديد'),
+      h('div', { class: 'row' },
+        h('input', { type: 'date', value: v.date, max: riyadh(), onchange: e => { v.date = e.target.value; } }),
+        h('input', { inputmode: 'decimal', dir: 'ltr', placeholder: 'المبلغ', oninput: e => { v.amount = e.target.value; } }),
+        h('select', { onchange: e => { v.category = e.target.value; } }, Object.entries(CATS).map(([k, l]) => h('option', { value: k, selected: k === v.category }, l))),
+        h('input', { placeholder: 'ملاحظة (اختياري)', oninput: e => { v.note = e.target.value; } }),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { v.monthly = e.target.checked; } }), ' بيتكرر كل شهر (زي الإيجار والرواتب)')),
+      h('div', { class: 'chips' }, go, msg));
+  })() : null;
+
+  const row = (e, actions) => h('tr', {}, h('td', {}, e.recurring === 'monthly' ? 'من ' + ymLabel(e.date.slice(0, 7)) + (e.until ? ' لحد ' + ymLabel(e.until) : '') : dayLabel(e.date)),
+    h('td', {}, CATS[e.category] || e.category), h('td', {}, money(e.amount, cur)), h('td', {}, e.note || ''), h('td', { class: 'muted small' }, e.by || ''),
+    canEdit ? h('td', {}, actions) : null);
+  const del = e => h('button', { class: 'btn small', onclick: async () => {
+    if (!confirm('تمسح المصروف ده؟')) return;
+    await store.setMdoc(brand.id, 'accounting', 'expenses', e.id, { deleted: true });
+    store.log('accounting', `مسح مصروف ${CATS[e.category] || ''} ${e.amount}`, { brandId: brand.id }); redraw();
+  } }, 'امسح');
+  const stop = e => e.until ? null : h('button', { class: 'btn small', onclick: async () => {
+    // بيتحسب لحد الشهر اللي فات، ومن الشهر ده لأ
+    await store.setMdoc(brand.id, 'accounting', 'expenses', e.id, { until: prevYm(ymOf(riyadh())) });
+    store.log('accounting', `وقّف مصروف شهري ${CATS[e.category] || ''}`, { brandId: brand.id }); redraw();
+  } }, 'وقّفه من الشهر ده');
+  const table = (rows, mk) => rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['التاريخ', 'النوع', 'المبلغ', 'ملاحظة', 'سجّله', ...(canEdit ? [''] : [])].map(x => h('th', {}, x)))),
+    h('tbody', {}, rows.map(mk)))) : h('p', { class: 'muted' }, 'مفيش.');
+
+  return h('div', {}, form,
+    h('h4', {}, '🔁 مصاريف شهرية ثابتة'), table(monthly, e => row(e, [stop(e), ' ', del(e)])),
+    h('div', { class: 'star-month' },
+      h('button', { class: 'btn', onclick: () => { ui.ym = prevYm(ui.ym); redraw(); } }, '→'),
+      h('b', {}, 'مصاريف ' + ymLabel(ym)),
+      h('button', { class: 'btn', disabled: ui.ym >= ymOf(riyadh()), onclick: () => { ui.ym = nextYm(ui.ym); redraw(); } }, '←')),
+    table(once, e => row(e, del(e))),
+    h('p', { class: 'muted small' }, 'الإعلانات مش هنا: بتتحسب لوحدها من «تسجيل الصرف» في قسم الإعلانات.'));
+}
+
+// ─────────── تكلفة المنتجات ───────────
+async function costsTab({ store, brand }, canEdit, redraw) {
+  const cfg = brand.modules?.accounting || {};
+  const list = await store.mdocs(brand.id, 'accounting', 'costs');
+  const cur = brand.currency || 'SAR';
+  const missing = list.filter(c => c.cost == null);
+  const msg = h('div', { class: 'small' });
+  const sync = canEdit ? h('button', { class: 'primary', onclick: async () => {
+    sync.disabled = true; sync.textContent = 'بيحدّث… (ممكن ياخد دقيقة)';
+    try {
+      const r = await store.call('syncCosts', { brandId: brand.id });
+      const parts = Object.entries(r.channels || {}).map(([k, x]) => `${k}: ${x.products} منتج، ${x.withCost} ليهم تكلفة${x.error ? ' ⚠️ ' + x.error : ''}`);
+      if (r.sheet) parts.push(r.sheet.error ? '⚠️ شيت التسعير: ' + r.sheet.error : `شيت التسعير: ${r.sheet.rows} كود، ${r.sheet.matched} منهم اتربط بمنتج`);
+      toast('✅ اتحدّث'); ui.lastSync = parts; redraw();
+    } catch (e) { msg.className = 'small err'; msg.textContent = '⚠️ ' + e.message; sync.disabled = false; sync.textContent = '🔄 حدّث من الشيت والمنصات'; }
+  } }, '🔄 حدّث من الشيت والمنصات') : null;
+
+  let server = null;
+  if (canEdit && cfg.pricingSheet && !ui.serverEmail) { try { ui.serverEmail = (await store.call('accountingInfo', { brandId: brand.id })).serverEmail; } catch {} }
+  server = ui.serverEmail;
+
+  const help = h('div', { class: 'card acc-help small' },
+    h('p', {}, 'التكلفة بتتاخد بالترتيب ده: ', h('b', {}, 'تعديلك هنا'), ' ← ', h('b', {}, 'شيت التسعير بتاع البراند'), ' ← ', h('b', {}, 'سعر التكلفة في المنصة'), ' (سلة). الطلب بيتربط بالمنتج أو بكوده (SKU).'),
+    cfg.pricingSheet
+      ? h('p', {}, '📄 شيت التسعير: ', h('a', { href: cfg.pricingSheet, target: '_blank', rel: 'noopener' }, 'افتحه'),
+          ` · التاب: ${cfg.pricingTab || 'الأول'} · الكود: ${cfg.pricingSkuCol || '؟'} · التكلفة: ${cfg.pricingCostCol || '؟'}`,
+          server ? h('span', {}, ' · لازم يكون متشارك «عرض» مع ', h('code', { dir: 'ltr' }, server)) : null)
+      : h('p', {}, '📄 مفيش شيت تسعير متحدد للبراند ده. حطه من الإدارة ← إعدادات البراند ← الحسابات (اللينك، التاب، عمود الكود، عمود التكلفة).'),
+    ui.lastSync ? h('ul', {}, ui.lastSync.map(x => h('li', {}, x))) : null);
+
+  const q = h('input', { placeholder: 'دوّر بالاسم أو الكود', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });
+  const filt = h('div', { class: 'tabs small-tabs' }, [['missing', `من غير تكلفة (${missing.length})`], ['all', `الكل (${list.length})`]].map(([k, l]) =>
+    h('button', { class: ui.costFilter === k ? 'on' : '', onclick: () => { ui.costFilter = k; redraw(); } }, l)));
+  const tbody = h('tbody');
+  const fill = () => {
+    const s = ui.q.trim().toLowerCase();
+    const rows = (ui.costFilter === 'missing' ? missing : list)
+      .filter(c => !s || (c.name || '').toLowerCase().includes(s) || (c.sku || '').toLowerCase().includes(s))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar')).slice(0, 300);
+    tbody.replaceChildren(...rows.map(c => {
+      const margin = c.cost != null && c.price ? Math.round((1 - c.cost / c.price) * 100) : null;
+      const input = h('input', { inputmode: 'decimal', dir: 'ltr', size: 8, value: c.cost ?? '', disabled: !canEdit, placeholder: '—',
+        onchange: async e => {
+          const v = e.target.value.trim() === '' ? null : num(e.target.value);
+          if (v != null && v < 0) return toast('⚠️ رقم غلط');
+          await store.setMdoc(brand.id, 'accounting', 'costs', c.id, v == null ? { cost: c.platformCost ?? null, source: c.platformCost != null ? c.channel : null } : { cost: v, source: 'manual' });
+          store.log('accounting', `عدّل تكلفة ${c.name || c.sku} إلى ${v ?? 'الافتراضي'}`, { brandId: brand.id });
+          c.cost = v; c.source = v == null ? null : 'manual'; toast('✅ اتحفظ');
+        } });
+      return h('tr', {}, h('td', {}, c.name || '—'), h('td', { dir: 'ltr' }, c.sku || '—'), h('td', {}, c.price ? money(c.price, cur) : '—'),
+        h('td', {}, input), h('td', { class: margin == null ? '' : margin < 10 ? 'neg' : 'pos' }, margin == null ? '—' : margin + '%'),
+        h('td', { class: 'small muted' }, SRC[c.source] || c.source || '—'));
+    }));
+  };
+  fill();
+
+  const add = canEdit ? (() => {
+    const v = {};
+    return h('details', { class: 'card' }, h('summary', {}, '➕ تكلفة لكود مش موجود في القايمة'),
+      h('div', { class: 'row' },
+        h('input', { placeholder: 'الكود (SKU)', dir: 'ltr', oninput: e => { v.sku = e.target.value.trim(); } }),
+        h('input', { placeholder: 'الاسم', oninput: e => { v.name = e.target.value.trim(); } }),
+        h('input', { placeholder: 'التكلفة', inputmode: 'decimal', dir: 'ltr', oninput: e => { v.cost = num(e.target.value); } }),
+        h('button', { class: 'btn', onclick: async () => {
+          if (!v.sku || v.cost == null) return toast('⚠️ اكتب الكود والتكلفة');
+          const id = 'manual_' + v.sku.toLowerCase().replace(/[^a-z0-9_-]/gi, '_').slice(0, 80);
+          await store.setMdoc(brand.id, 'accounting', 'costs', id, { id, sku: v.sku, name: v.name || v.sku, channel: null, ref: null, price: null, cost: v.cost, source: 'manual' });
+          store.log('accounting', `أضاف تكلفة ${v.sku}`, { brandId: brand.id }); redraw();
+        } }, 'أضف')));
+  })() : null;
+
+  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), filt, q,
+    list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'acc-costs' },
+      h('thead', {}, h('tr', {}, ['المنتج', 'الكود', 'سعر البيع', 'التكلفة', 'الهامش', 'المصدر'].map(x => h('th', {}, x)))), tbody))
+      : empty(canEdit ? 'لسه مفيش منتجات. دوس «حدّث من الشيت والمنصات».' : 'لسه محدش حدّث التكلفة.'),
+    add);
+}

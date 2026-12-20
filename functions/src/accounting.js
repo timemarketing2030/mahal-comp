@@ -1,0 +1,195 @@
+// الحسابات: صافي ربح كل براند يوم بيوم.
+// صافي الربح = الإيراد (من غير الضريبة) − تكلفة المنتجات − الشحن والعمولات (تقدير من إعدادات البراند)
+//              − صرف الإعلانات (قسم الإعلانات) − المصاريف (إدخال في القسم).
+// البيانات كلها تحت brands/<b>/m/accounting/…:
+//   costs/<channel>_<productRef>  { ref, sku, name, price, cost, source: 'salla'|'woocommerce'|'manual', channel }
+//   expenses/<id>                 { date, amount, category, note, recurring: null|'monthly', until: 'YYYY-MM'|null, deleted }
+// الإعدادات في brand.modules.accounting: shipCostPerOrder (ريال لكل طلب)، payFeePct (% من الإجمالي).
+// الملف ده حسابات بس (من غير Firebase) عشان يتختبر ببيانات وهمية.
+
+export const EXPENSE_CATEGORIES = {
+  salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج',
+  marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى',
+};
+
+// الطلبات اللي بتتحسب مبيعات. المرتجع بيتعرض لوحده ومابيدخلش في الإيراد ولا التكلفة.
+const NOT_SALE = new Set(['pending_payment', 'cancelled', 'failed', 'refunded']);
+export const isSale = o => !NOT_SALE.has(o.status);
+
+const r2 = v => Math.round((+v || 0) * 100) / 100;
+export const riyadhDay = iso => new Date(Date.parse(iso) + 3 * 36e5).toISOString().slice(0, 10);
+const daysInMonth = ym => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate(); };
+export function daysBetween(from, to) {
+  const out = [];
+  for (let t = Date.parse(from + 'T00:00:00Z'); t <= Date.parse(to + 'T00:00:00Z'); t += 864e5) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
+export function costIndex(docs) {
+  const byKey = new Map(), bySku = new Map();
+  for (const d of docs) {
+    const cost = d.cost == null || d.cost === '' ? null : Number(d.cost);
+    if (cost == null || !isFinite(cost) || cost < 0) continue;
+    if (d.channel && d.ref) byKey.set(`${d.channel}_${d.ref}`, cost);
+    if (d.sku) bySku.set(String(d.sku).trim().toLowerCase(), cost);
+  }
+  return { byKey, bySku };
+}
+
+export function orderCogs(order, idx) {
+  let cogs = 0; const missing = [];
+  for (const it of order.items || []) {
+    const qty = +it.qty || 0;
+    let c = idx.byKey.get(`${order.channel}_${it.productRef}`);
+    if (c == null && it.sku) c = idx.bySku.get(String(it.sku).trim().toLowerCase());
+    if (c == null) { missing.push({ key: `${order.channel}_${it.productRef}`, sku: it.sku || null, name: it.name || '', qty }); continue; }
+    cogs += c * qty;
+  }
+  return { cogs: r2(cogs), missing };
+}
+
+// مصروف اليوم: المرة الواحدة في يومها، والشهري بيتوزّع بالتساوي على أيام الشهر من شهر بدايته لحد «until».
+export function expensesForDay(expenses, day) {
+  const ym = day.slice(0, 7);
+  const byCat = {};
+  for (const e of expenses) {
+    if (e.deleted) continue;
+    const amt = +e.amount || 0;
+    if (!amt || !e.date) continue;
+    let v = 0;
+    if (e.recurring === 'monthly') {
+      if (ym >= e.date.slice(0, 7) && (!e.until || ym <= e.until)) v = amt / daysInMonth(ym);
+    } else if (e.date === day) v = amt;
+    if (v) byCat[e.category || 'other'] = (byCat[e.category || 'other'] || 0) + v;
+  }
+  return byCat;
+}
+
+export const adsSpend = dayDoc => Object.values(dayDoc?.plat || {}).reduce((s, p) => s + (+p?.spend || 0), 0);
+
+const ZERO = () => ({ orders: 0, revenue: 0, shippingCharged: 0, refunds: 0, refundOrders: 0, cogs: 0, shipping: 0, fees: 0, ads: 0, expenses: 0, net: 0, missingItems: 0 });
+const SUM_KEYS = Object.keys(ZERO());
+
+export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, from, to }) {
+  const idx = costIndex(costs);
+  const shipPer = +settings.shipCostPerOrder || 0, feePct = (+settings.payFeePct || 0) / 100;
+  const days = Object.fromEntries(daysBetween(from, to).map(d => [d, { date: d, ...ZERO(), expByCat: {} }]));
+  const missing = new Map();
+  for (const o of orders) {
+    if (!o.createdAt) continue;
+    const row = days[riyadhDay(o.createdAt)];
+    if (!row) continue;
+    if (o.status === 'refunded') { row.refunds += +o.total || 0; row.refundOrders++; continue; }
+    if (!isSale(o)) continue;
+    const total = +o.total || 0, tax = +o.tax || 0, refunded = Math.abs(+o.refunded || 0);
+    row.orders++;
+    row.revenue += total - tax - refunded;
+    row.refunds += refunded;
+    row.shippingCharged += +o.shippingCharged || 0;
+    row.shipping += shipPer;
+    row.fees += total * feePct;
+    const c = orderCogs(o, idx);
+    row.cogs += c.cogs;
+    for (const m of c.missing) {
+      row.missingItems += m.qty;
+      const x = missing.get(m.key) || { ...m, qty: 0, orders: 0 };
+      x.qty += m.qty; x.orders++; missing.set(m.key, x);
+    }
+  }
+  for (const row of Object.values(days)) {
+    row.ads = adsSpend(adsDays[row.date]);
+    row.expByCat = expensesForDay(expenses, row.date);
+    row.expenses = Object.values(row.expByCat).reduce((s, v) => s + v, 0);
+    row.net = row.revenue - row.cogs - row.shipping - row.fees - row.ads - row.expenses;
+    for (const k of SUM_KEYS) row[k] = r2(row[k]);
+    for (const k in row.expByCat) row.expByCat[k] = r2(row.expByCat[k]);
+  }
+  const list = Object.values(days);
+  return { days: list, totals: totalsOf(list), missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+}
+
+export function totalsOf(days) {
+  const t = { ...ZERO(), expByCat: {} };
+  for (const d of days) {
+    for (const k of SUM_KEYS) t[k] += d[k] || 0;
+    for (const [c, v] of Object.entries(d.expByCat || {})) t.expByCat[c] = (t.expByCat[c] || 0) + v;
+  }
+  for (const k of SUM_KEYS) t[k] = r2(t[k]);
+  for (const c in t.expByCat) t.expByCat[c] = r2(t.expByCat[c]);
+  t.margin = t.revenue ? Math.round((t.net / t.revenue) * 1000) / 10 : null;
+  t.roas = t.ads ? Math.round((t.revenue / t.ads) * 100) / 100 : null;
+  return t;
+}
+
+// مجموع كذا براند يوم بيوم (نفس العملة)
+export function combine(results) {
+  const by = {};
+  for (const r of results) for (const d of r.days) {
+    const x = by[d.date] ||= { date: d.date, ...ZERO(), expByCat: {} };
+    for (const k of SUM_KEYS) x[k] = r2(x[k] + (d[k] || 0));
+    for (const [c, v] of Object.entries(d.expByCat || {})) x.expByCat[c] = r2((x.expByCat[c] || 0) + v);
+  }
+  const days = Object.values(by).sort((a, b) => a.date.localeCompare(b.date));
+  return { days, totals: totalsOf(days) };
+}
+
+// تكلفة منتج من بيانات المنصة
+export const productCostDoc = {
+  salla: p => ({ id: `salla_${p.id}`, ref: String(p.id), channel: 'salla', sku: p.sku || null, name: p.name || '',
+    price: r2(p.price?.amount ?? p.price), cost: p.cost_price == null || p.cost_price === '' ? null : r2(p.cost_price), source: 'salla' }),
+  woocommerce: p => {
+    const meta = Object.fromEntries((p.meta_data || []).map(m => [m.key, m.value]));
+    const c = meta._wc_cog_cost ?? meta._alg_wc_cog_cost ?? meta._purchase_price ?? null;
+    return { id: `woocommerce_${p.id}`, ref: String(p.id), channel: 'woocommerce', sku: p.sku || null, name: p.name || '',
+      price: r2(p.price), cost: c == null || c === '' ? null : r2(c), source: 'woocommerce' };
+  },
+};
+
+// ─────────── شيت التسعير (لكل براند شيته) ───────────
+// العمود يتكتب حرف (A، AB) أو اسم العنوان زي ما هو في الشيت.
+const AR = '٠١٢٣٤٥٦٧٨٩';
+export const toNum = v => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  const s = String(v).replace(/[٠-٩]/g, d => AR.indexOf(d)).replace(/٫/g, '.').replace(/[,\s]|ر\.?س|SAR|ريال/gi, '');
+  const n = parseFloat(s);
+  return isFinite(n) ? n : null;
+};
+const colIndex = L => [...L.toUpperCase()].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0) - 1;
+const norm = v => String(v ?? '').trim().replace(/\s+/g, ' ');
+
+export function parsePricing(rows, { skuCol, costCol, nameCol } = {}) {
+  if (!skuCol || !costCol) throw new Error('حدد عمود الكود وعمود التكلفة في إعدادات الحسابات.');
+  const isLetter = c => /^[A-Z]{1,2}$/i.test(String(c).trim());
+  let head = -1;
+  const find = c => {
+    if (!c) return -1;
+    if (isLetter(c)) return colIndex(String(c).trim());
+    for (let r = 0; r < Math.min(rows.length, 15); r++) {
+      const i = (rows[r] || []).findIndex(x => norm(x) === norm(c));
+      if (i >= 0) { head = Math.max(head, r); return i; }
+    }
+    throw new Error(`مالقيتش عمود «${c}» في أول 15 صف من الشيت.`);
+  };
+  const si = find(skuCol), ci = find(costCol), ni = find(nameCol);
+  const out = new Map();
+  for (let r = head + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    const sku = norm(row[si]);
+    const cost = toNum(row[ci]);
+    if (!sku || cost == null || cost < 0) continue;
+    out.set(sku.toLowerCase(), { sku, cost: r2(cost), name: ni >= 0 ? norm(row[ni]) : '' });
+  }
+  return [...out.values()];
+}
+
+export const sheetIdOf = url => String(url || '').match(/\/d\/([a-zA-Z0-9_-]{20,})/)?.[1] || (/^[a-zA-Z0-9_-]{30,}$/.test(url || '') ? url : null);
+
+// دمج التكلفة: تعديل المحاسب في المنصة ← شيت التسعير ← سعر التكلفة في المنصة (سلة/ووكومرس)
+export function mergeCost(platformDoc, old, sheetCost) {
+  if (old?.source === 'manual') return { cost: old.cost, source: 'manual' };
+  if (sheetCost != null) return { cost: sheetCost, source: 'sheet' };
+  if (platformDoc?.cost != null) return { cost: platformDoc.cost, source: platformDoc.source };
+  if (old?.cost != null) return { cost: old.cost, source: old.source };
+  return { cost: null, source: platformDoc?.source || old?.source || null };
+}

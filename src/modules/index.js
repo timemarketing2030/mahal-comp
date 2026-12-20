@@ -18,9 +18,17 @@ export const MODULES = [
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
   },
   {
-    id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'planned',
-    roles: ['viewer', 'accountant', 'manager'],
-    summary: 'صافي الربح لكل براند وشهر: الإيراد من كل المنصات، تكلفة البضاعة، الإعلانات، الشحن والعمولات، والمصروفات.',
+    id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'live',
+    roles: ['viewer', 'accountant', 'manager'], load: () => import('./accounting/index.js'),
+    config: [
+      { id: 'pricingSheet', label: 'شيت التسعير (لينك جوجل شيت)' },
+      { id: 'pricingTab', label: 'اسم التاب في شيت التسعير' },
+      { id: 'pricingSkuCol', label: 'عمود كود المنتج (حرف زي B أو اسم العنوان)' },
+      { id: 'pricingCostCol', label: 'عمود التكلفة (حرف أو اسم العنوان)' },
+      { id: 'pricingNameCol', label: 'عمود اسم المنتج (اختياري)' },
+      { id: 'shipCostPerOrder', label: 'تكلفة الشحن علينا لكل طلب (تقريبي، بالعملة)' },
+      { id: 'payFeePct', label: 'عمولة الدفع والمنصة % من إجمالي الطلب (تقريبي)' },
+    ],
   },
   {
     id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'legacy',
