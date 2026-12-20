@@ -13,6 +13,9 @@ const STATUS = { draft: '📝 مسودة', ready: '✅ جاهز', live: '🟢 ظ
 const FIELD_TYPES = { text: 'نص', num: 'رقم', money: 'مبلغ', list: 'قايمة (بفاصلة)', bool: 'نعم/لا' };
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 const fmtAt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '—';
+// صورة صغيرة بتختفي لو اللينك مش شغال
+const thumb = (u, cls = 'prd-thumb') => { const i = h('img', { class: cls, src: u, loading: 'lazy', alt: '' }); i.addEventListener('error', () => { i.style.visibility = 'hidden'; }, { once: true }); return i; };
+const fileToB64 = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
 const show = v => Array.isArray(v) ? (v.length ? v.length + ' ' : '—') : v == null || v === '' ? '—' : String(v).length > 60 ? P.stripHtml(v).slice(0, 60) + '…' : v;
 
 if (!document.getElementById('prd-css')) document.head.append(h('style', { id: 'prd-css' }, `
@@ -30,6 +33,11 @@ if (!document.getElementById('prd-css')) document.head.append(h('style', { id: '
 .prd-modal input[type=text], .prd-modal input:not([type]) { width:100%; padding:7px; }
 .prd .diff td { vertical-align:top; } .prd .diff .l { color:#1f3b8a; } .prd .diff .r { color:#7a4a00; }
 .prd .muted-row { color:var(--muted); }
+.prd-thumb { width:36px; height:36px; object-fit:cover; border-radius:6px; background:#eee; vertical-align:middle; }
+.prd-gal { display:flex; flex-wrap:wrap; gap:8px; margin:6px 0; } .prd-gal figure { margin:0; position:relative; width:96px; }
+.prd-gal img { width:96px; height:96px; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:#f3f3f3; display:block; }
+.prd-gal figure.main img { border:2px solid var(--brand); } .prd-gal .acts { display:flex; justify-content:space-between; font-size:.85em; }
+.prd-gal .acts button { border:0; background:none; cursor:pointer; padding:2px 4px; }
 `));
 
 const ui = { detail: null, tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff' };
@@ -155,6 +163,7 @@ function catalogTab(env) {
       const pTd = h('td', {}); profitCell.set(it, pTd);
       const tr = h('tr', { class: ui.sel.has(it.id) ? 'sel' : '' },
         h('td', {}, h('input', { type: 'checkbox', checked: ui.sel.has(it.id), onchange: e => { e.target.checked ? ui.sel.add(it.id) : ui.sel.delete(it.id); tr.className = e.target.checked ? 'sel' : ''; selInfo.textContent = ui.sel.size ? `${ui.sel.size} مختار` : ''; } })),
+        h('td', { title: `${(it.images || []).length} صورة` }, it.images?.length ? thumb(it.images[0]) : h('span', { class: 'muted small' }, '—')),
         cols.map(c => h('td', { class: ['money', 'num', 'int'].includes(c[2]) ? 'num' : '' }, cellInput(it, c))),
         can.cost ? pTd : null,
         h('td', {}, h('select', { disabled: !can.edit, onchange: e => commit(it, 'status', e.target.value) }, Object.entries(STATUS).map(([k, l]) => h('option', { value: k, selected: (it.status || 'draft') === k }, l)))),
@@ -173,6 +182,15 @@ function catalogTab(env) {
   const csvBtn = h('button', { class: 'btn', onclick: () => exportCsv(env, cols) }, '⬇️ نزّل CSV');
   const selAll = h('button', { class: 'btn', onclick: () => { const r = rowsNow(); const all = r.every(i => ui.sel.has(i.id)); r.forEach(i => all ? ui.sel.delete(i.id) : ui.sel.add(i.id)); fill(); } }, '☑️ اختار الظاهر');
   const pushBtn = can.push && live.length ? h('button', { class: 'primary', onclick: () => { if (!ui.sel.size) return toast('اختار منتجات الأول'); pushDialog(env, [...ui.sel]); } }, '🚀 ارفع المختارين') : null;
+  const driveBtn = can.edit ? h('button', { class: 'btn', title: 'صور كل منتج مختار من فولدره على الدرايف', onclick: async e => {
+    if (!ui.sel.size) return toast('اختار منتجات الأول');
+    e.target.disabled = true; e.target.textContent = 'بيجيب الصور…';
+    try {
+      const r = await env.store.call('productImages', { brandId: brand.id, ids: [...ui.sel].slice(0, 100) });
+      const got = r.results.filter(x => x.count), bad = r.results.filter(x => x.error), none = r.results.filter(x => !x.count && !x.error);
+      toast(`🖼️ ${got.length} منتج اتجابت صوره${none.length ? ` · ${none.length} مالهمش فولدر صور` : ''}${bad.length ? ` · ⚠️ ${bad[0].error}` : ''}`); redraw();
+    } catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; e.target.textContent = '📂 صور من الدرايف'; }
+  } }, '📂 صور من الدرايف') : null;
   const delBtn = can.edit ? h('button', { class: 'btn', onclick: async () => {
     if (!ui.sel.size) return toast('اختار منتجات الأول');
     if (!confirm(`تمسح ${ui.sel.size} منتج من الكتالوج؟ (مش هيتمسحوا من المتجر)`)) return;
@@ -180,7 +198,7 @@ function catalogTab(env) {
     env.store.log('products', `مسح ${ui.sel.size} منتج من الكتالوج`, { brandId: brand.id }); ui.sel.clear(); redraw();
   } }, '🗑️') : null;
 
-  const head = h('tr', {}, h('th', {}, ''), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
+  const head = h('tr', {}, h('th', {}, ''), h('th', {}, '🖼️'), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
   const summary = can.summary ? (() => {
     const withCost = items.filter(i => i.cost != null && P.profit(i) != null);
     const margins = withCost.map(i => P.profit(i) / ((P.toNum(i.salePrice) ?? P.toNum(i.price)) / 1.15));
@@ -199,7 +217,7 @@ function catalogTab(env) {
       h('li', {}, '🔄 «المنصات والمقارنة» ← اسحب منتجات المتجر وبعدين «استورد» الكل.'),
       h('li', {}, '📥 الصق صفوف من إكسل أو جوجل شيت (أول سطر عناوين الأعمدة).'),
       h('li', {}, '➕ ضيف منتج بإيدك.'))) : null,
-    h('div', { class: 'bar' }, addBtn, pasteBtn, csvBtn, selAll, pushBtn, delBtn, selInfo),
+    h('div', { class: 'bar' }, addBtn, pasteBtn, csvBtn, selAll, driveBtn, pushBtn, delBtn, selInfo),
     h('div', { class: 'bar' }, q, filt),
     h('div', { class: 'table-wrap' }, h('table', { class: 'prd-grid' }, h('thead', {}, head), tbody)),
     h('p', { class: 'muted small' }, 'التعديل بيتحفظ أول ما تسيب الخانة. الأسعار هنا = اللي العميل بيدفعه (شامل الضريبة). الوصف والسيو والصور والوسوم من «✏️ التفاصيل».'));
@@ -231,7 +249,7 @@ function details(env, it) {
     grid2(f('seoTitle', 'عنوان السيو'), f('seoSlug', 'رابط السيو', 'text', { ltr: true })),
     f('seoDesc', 'وصف السيو', 'text', { area: true, rows: 2 }),
     f('tags', 'الوسوم (بفاصلة)', 'list'),
-    f('images', 'الصور: رابط كل صورة في سطر (أول واحدة الرئيسية)', 'list', { ltr: true, rows: 3 }),
+    gallery(env, d, isNew),
     cf.length ? h('div', {}, h('h4', {}, 'أعمدة البراند'), grid2(...cf.map(x => f('c:' + x.id, x.label, x.type || 'text')))) : null,
     h('div', {}, h('label', {}, 'الحالة'), h('select', { disabled: !can.edit, onchange: e => { d.status = e.target.value; } }, Object.entries(STATUS).map(([k, l]) => h('option', { value: k, selected: (d.status || 'draft') === k }, l)))),
     can.push ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d.allowLoss, onchange: e => { d.allowLoss = e.target.checked; } }), ' ارفعه حتى لو الربح بالسالب') : null,
@@ -244,6 +262,50 @@ function details(env, it) {
       } }, '💾 احفظ') : null,
       h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')));
 }
+// صور المنتج: أول صورة الرئيسية. ترتيب ومسح، وهات من فولدره على الدرايف، وارفع صور جديدة لفولدره، أو حط رابط.
+function gallery(env, d, isNew) {
+  const { can, store, brand } = env;
+  const box = h('div', {});
+  const msg = h('small', { class: 'muted' });
+  d.images ||= [];
+  const draw = () => box.replaceChildren(
+    h('label', {}, `الصور (${d.images.length}/10) — أول واحدة هي الرئيسية`),
+    h('div', { class: 'prd-gal' }, d.images.map((u, i) => h('figure', { class: i === 0 ? 'main' : '' },
+      h('a', { href: u, target: '_blank', rel: 'noopener' }, thumb(u, '')),
+      can.edit ? h('div', { class: 'acts' },
+        h('button', { title: 'قدّم', disabled: i === 0, onclick: () => { [d.images[i - 1], d.images[i]] = [d.images[i], d.images[i - 1]]; draw(); } }, '→'),
+        h('button', { title: 'شيلها من المنتج (الملف بيفضل في الدرايف)', onclick: () => { d.images.splice(i, 1); draw(); } }, '✖'),
+        h('button', { title: 'أخّر', disabled: i === d.images.length - 1, onclick: () => { [d.images[i + 1], d.images[i]] = [d.images[i], d.images[i + 1]]; draw(); } }, '←')) : null))),
+    can.edit ? h('div', { class: 'bar' },
+      h('button', { class: 'btn', disabled: isNew, title: isNew ? 'احفظ المنتج الأول' : '', onclick: async e => {
+        e.target.disabled = true; msg.textContent = 'بيدوّر على فولدر المنتج…';
+        try {
+          const [r] = (await store.call('productImages', { brandId: brand.id, ids: [d.id] })).results;
+          if (r.error) throw new Error(r.error);
+          const fresh = (await store.mdocs(brand.id, 'products', 'items')).find(x => x.id === d.id) || {};
+          if (r.count) d.images = fresh.images || d.images;
+          d.imagesFolder = fresh.imagesFolder || r.folder || d.imagesFolder;
+          msg.textContent = r.count ? `✅ ${r.count} صورة من الدرايف` : 'مفيش صور: مش لاقي فولدر اسمه بيبدأ بالكود جوه فولدر صور البراند.'; draw();
+        } catch (err) { msg.textContent = '⚠️ ' + err.message; e.target.disabled = false; }
+      } }, '📂 هات من الدرايف'),
+      h('label', { class: 'btn', style: 'display:inline-block;margin:0;font-weight:normal;' + (isNew ? 'opacity:.5;pointer-events:none' : 'cursor:pointer') }, '⬆️ ارفع صور',
+        h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: true, style: 'display:none', onchange: async e => {
+          const files = [...e.target.files].slice(0, 10 - d.images.length);
+          for (const [n, f] of files.entries()) {
+            if (f.size > 7e6) { msg.textContent = `⚠️ ${f.name} أكبر من 7 ميجا`; continue; }
+            msg.textContent = `بيرفع ${n + 1} من ${files.length}…`;
+            try { const r = await store.call('productImageUpload', { brandId: brand.id, id: d.id, fileName: f.name, data: await fileToB64(f) }); d.images.push(r.url); d.imagesFolder = r.folder || d.imagesFolder; draw(); }
+            catch (err) { msg.textContent = '⚠️ ' + err.message; return; }
+          }
+          msg.textContent = '✅ اترفعت على فولدر المنتج في الدرايف'; e.target.value = '';
+        } })),
+      h('input', { placeholder: 'أو الصق رابط صورة https://…', dir: 'ltr', style: 'flex:1;min-width:200px', onchange: e => { const u = e.target.value.trim(); if (/^https:\/\//.test(u)) { d.images.push(u); e.target.value = ''; draw(); } else if (u) toast('⚠️ الرابط لازم يبدأ بـ https://'); } }),
+      d.imagesFolder ? h('a', { href: d.imagesFolder, target: '_blank', rel: 'noopener', class: 'small' }, '📁 فولدره') : null) : null,
+    msg);
+  draw();
+  return box;
+}
+
 function modal(...children) {
   const inner = h('div', {}, ...children);
   const m = h('div', { class: 'prd-modal', onclick: e => { if (e.target === m) close(); } }, inner);
@@ -434,5 +496,9 @@ function settingsTab(env) {
         h('button', { class: 'primary', onclick: async () => { s.fields = s.fields.filter(f => f.label); await save('عدّل أعمدة المنتجات'); redraw(); } }, '💾 احفظ الأعمدة'))),
     h('div', {}, live.length ? live.map(chBox) : h('p', { class: 'muted' }, 'مفيش منصة بيع متربطة.'),
       live.length ? h('button', { class: 'primary', onclick: async () => { await save('عدّل إعدادات رفع المنتجات'); redraw(); } }, '💾 احفظ إعدادات المنصات') : null,
+      h('div', { class: 'card' }, h('h4', {}, '🖼️ فولدر صور المنتجات على الدرايف'),
+        h('p', { class: 'muted small' }, 'جواه فولدر لكل منتج اسمه بيبدأ بالكود (زي «Oud_001 — عود مروكي»)، ولو جواه فولدر «صور» أو pic بياخد منه. فاضي = فولدر «صور المنتجات» بتاع البراند.'),
+        h('input', { value: s.imagesRoot || '', dir: 'ltr', placeholder: brand.storage?.products?.url || 'لينك الفولدر', style: 'width:100%', onchange: e => { s.imagesRoot = e.target.value.trim(); } }),
+        h('button', { class: 'primary', style: 'margin-top:8px', onclick: async () => { await save('غيّر فولدر صور المنتجات'); redraw(); } }, '💾 احفظ')),
       h('p', { class: 'muted small' }, 'المنتج الجديد بيترفع ظاهر ولا مخفي حسب «قواعد الشغل ← المنتجات» في إعدادات البراند.')));
 }
