@@ -126,12 +126,19 @@ export function weekId(d = new Date()) {
 // ───── مين يستلم ─────
 const lc = e => String(e || '').toLowerCase();
 const roleOf = (m, b, mod) => m.brands?.[b]?.modules?.[mod] || null;
-// موظفين خدمة العملاء: إعداد «assignees» في القسم (إيميلات بفاصلة) لو موجود، وإلا اللي دورهم agent في القسم ده أو في المبيعات
-export function agentsFor(members, brandId, cfg = {}) {
+// أدوار المبيعات وخدمة العملاء بتشتغل في المساعد من غير دور منفصل: أي مشكلة أو تحويل بيروح لهم.
+// إعدادات المساعد وربطه لمدير النظام بس (القسم مالوش «إعدادات» لحد تاني).
+const SALES_ROLES = { service: ['service_agent', 'agent'], sales: ['sales_agent', 'agent'] };
+const isSalesStaff = (m, b, kind) => SALES_ROLES[kind].includes(roleOf(m, b, 'sales')) || roleOf(m, b, MODULE) === 'agent';
+// kind: 'service' للتصعيدات (خدمة العملاء أولًا) و 'sales' للمهتمين (السيلز أولًا)؛ لو مفيش، الفريق كله ثم المديرين
+export function agentsFor(members, brandId, cfg = {}, kind = 'service') {
   const fixed = String(cfg.assignees || '').split(/[,\s،]+/).map(lc).filter(Boolean);
   if (fixed.length) return members.filter(m => fixed.includes(lc(m.email)));
-  const a = members.filter(m => roleOf(m, brandId, MODULE) === 'agent' || roleOf(m, brandId, 'sales') === 'agent');
-  return a.length ? a : managersFor(members, brandId);
+  for (const k of [kind, kind === 'service' ? 'sales' : 'service']) {
+    const a = members.filter(m => isSalesStaff(m, brandId, k));
+    if (a.length) return a;
+  }
+  return managersFor(members, brandId);
 }
 // اللي يوافقوا على الكوبونات ويكتبوا الردود: مدير القسم أو مدير المبيعات أو مدير البراند، ومعاهم المالك ومدير النظام
 export function managersFor(members, brandId) {
@@ -143,7 +150,7 @@ export function canManage(me, brandId) {
   return !!(me && (me.isOwner || me.isAdmin || me.brands?.[brandId]?.manager || roleOf(me, brandId, MODULE) === 'manager' || roleOf(me, brandId, 'sales') === 'manager'));
 }
 export function canWork(me, brandId) {
-  return canManage(me, brandId) || ['agent'].includes(roleOf(me, brandId, MODULE)) || roleOf(me, brandId, 'sales') === 'agent';
+  return canManage(me, brandId) || (me && (isSalesStaff(me, brandId, 'service') || isSalesStaff(me, brandId, 'sales')));
 }
 
 // أقل واحد عنده مهام مفتوحة من المساعد (load = { email: عدد })

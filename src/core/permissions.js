@@ -15,7 +15,10 @@ export function brandsFor(member, brands) {
 export function roleIn(member, brandId, moduleId) {
   if (!member) return null;
   if (member.isOwner || member.isAdmin) return 'manager';
-  return member.brands?.[brandId]?.modules?.[moduleId] || null;
+  const mods = member.brands?.[brandId]?.modules || {};
+  if (mods[moduleId]) return mods[moduleId];
+  const inh = MODULES.find(m => m.id === moduleId)?.inherit;
+  return (inh && inh.map[mods[inh.from]]) || null;
 }
 
 // الأقسام اللي تظهر للشخص ده في البراند ده
