@@ -115,3 +115,63 @@ test('خطأ الأداة بيرجع للموديل is_error', async () => {
   await ai.runTurn({ client, system: 's', messages, deps: { runTool: async () => { throw new Error('مالكش صلاحية'); }, propose: async () => ({}) } });
   assert.equal(messages[2].content[0].is_error, true);
 });
+
+test('اختيار المحرك: Gemini للخفيف وClaude للتقيل، ولو مفتاح ناقص يروح للتاني', () => {
+  const keys = { claude: 'k', gemini: 'g' };
+  assert.equal(ai.pickEngine({ text: 'مبيعات النهارده كام؟', keys }), 'gemini');
+  assert.equal(ai.pickEngine({ text: 'وزّع السلات على الفريق', keys }), 'claude');
+  assert.equal(ai.pickEngine({ text: 'حلل الإعلانات', keys }), 'claude');
+  assert.equal(ai.pickEngine({ text: 'سؤال', heavy: true, keys }), 'claude');
+  assert.equal(ai.pickEngine({ text: 'سؤال', keys, defaultEngine: 'claude' }), 'claude');
+  assert.equal(ai.pickEngine({ text: 'وزّع', keys: { gemini: 'g' } }), 'gemini');
+  assert.equal(ai.pickEngine({ text: 'سؤال', keys: { claude: 'k' } }), 'claude');
+  assert.equal(ai.pickEngine({ text: 'سؤال', keys: {} }), null);
+});
+
+test('الجسر بين المحركين: الرسايل اللي فاتت بتتضاف نص من غير ما يتعدّل القديم', () => {
+  const view = [{ role: 'user', text: 'أ' }, { role: 'assistant', text: 'ب' }, { role: 'user', text: 'ج' }, { role: 'assistant', text: 'د' }];
+  const claude = [{ role: 'user', content: [{ type: 'text', text: 'أ' }] }, { role: 'assistant', content: [{ type: 'thinking', signature: 'x' }, { type: 'text', text: 'ب' }] }];
+  const before = JSON.stringify(claude);
+  ai.pushText(ai.bridgeClaude(claude, view, 2), 'user', 'هـ');
+  assert.equal(JSON.stringify(claude.slice(0, 2)), before);
+  assert.deepEqual(claude.slice(2).map(m => m.role), ['user', 'assistant', 'user']);
+  const g = ai.bridgeGemini([], [...view, { role: 'user', text: 'هـ' }], 0);
+  assert.deepEqual(g.map(c => c.role), ['user', 'model', 'user', 'model', 'user']);
+});
+
+test('أدوات Gemini من غير additionalProperties وكلها موجودة', () => {
+  const decl = ai.GEMINI_TOOLS[0].functionDeclarations;
+  assert.equal(decl.length, ai.TOOLS.length);
+  assert.ok(!JSON.stringify(decl).includes('additionalProperties'));
+  assert.ok(!decl.find(d => d.name === 'list_brands').parameters);
+});
+
+test('تعليمات الإدارة بتدخل في رسالة النظام', () => {
+  const s = ai.systemPrompt({ me: owner, brands, today: '2026-12-20', modules: 'x', rules: 'رد في نقط' });
+  assert.match(s, /تعليمات الإدارة[\s\S]*رد في نقط/);
+  assert.doesNotMatch(ai.systemPrompt({ me: owner, brands, today: '2026-12-20', modules: 'x' }), /تعليمات الإدارة/);
+});
+
+test('حلقة Gemini: نتايج الأدوات بترجع functionResponse، والرد بيتحفظ زي ما هو', async () => {
+  const replies = [
+    { candidates: [{ content: { role: 'model', parts: [{ functionCall: { name: 'team', args: {} }, thoughtSignature: 'sig1' }] } }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 } },
+    { candidates: [{ content: { role: 'model', parts: [{ text: 'تمام', thought: false }, { functionCall: { name: 'send_notification', args: { title: 'x', all: true } } }] } }] },
+    { candidates: [{ content: { role: 'model', parts: [{ text: 'دوس نفّذ' }] } }] },
+  ];
+  const bodies = [];
+  const fetchImpl = async (url, o) => { bodies.push(JSON.parse(o.body)); assert.equal(o.headers['x-goog-api-key'], 'g'); return { ok: true, json: async () => replies.shift() }; };
+  const contents = [{ role: 'user', parts: [{ text: 'ابعت للكل' }] }];
+  const r = await ai.runTurnGemini({ apiKey: 'g', system: 's', contents, fetchImpl,
+    deps: { runTool: async () => [{ email: 'a' }], propose: async () => ({ id: 'p1', summary: 'تنبيه' }) } });
+  assert.equal(r.text, 'تمام\n\nدوس نفّذ');
+  assert.equal(r.proposals.length, 1);
+  assert.equal(contents[1].parts[0].thoughtSignature, 'sig1');
+  assert.deepEqual(contents[2].parts[0].functionResponse, { name: 'team', response: { result: [{ email: 'a' }] } });
+  assert.match(contents[4].parts[0].functionResponse.response.result, /مستني تأكيد/);
+  assert.equal(bodies[0].systemInstruction.parts[0].text, 's');
+});
+
+test('خطأ Gemini بيطلع برقمه (عشان التحويل لـ Claude)', async () => {
+  const fetchImpl = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) });
+  await assert.rejects(ai.runTurnGemini({ apiKey: 'g', system: 's', contents: [], fetchImpl, deps: {} }), e => e.status === 429);
+});
