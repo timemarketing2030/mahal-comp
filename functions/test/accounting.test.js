@@ -103,3 +103,11 @@ test('لينك الشيت وترتيب مصادر التكلفة', () => {
   assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 45, source: 'sheet' }, null), { cost: 50, source: 'salla' });
   assert.deepEqual(mergeCost({ cost: null, source: 'woocommerce' }, null, null), { cost: null, source: 'woocommerce' });
 });
+
+import { productsCosts } from '../src/accounting.js';
+test('نظام المنتجات: التكلفة بالكود، والمصدر بيغلب الشيت والمنصة', () => {
+  const list = productsCosts([{ id: 'Oud_001', data: { sku: 'Oud_001', pname: 'عود', cost: '120.5' } }, { id: 'Dhn_2', data: { cost: 0 } }, { id: 'Prf_3', data: { cost: 40 } }]);
+  assert.deepEqual(list, [{ sku: 'Oud_001', cost: 120.5, name: 'عود' }, { sku: 'Prf_3', cost: 40, name: '' }]);
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 45, source: 'sheet' }, { cost: 30, source: 'products' }), { cost: 30, source: 'products' });
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 9, source: 'manual' }, { cost: 30, source: 'products' }), { cost: 9, source: 'manual' });
+});

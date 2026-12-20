@@ -6,7 +6,7 @@ import { roleIn } from '../../core/permissions.js';
 
 const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج',
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
-const SRC = { manual: '✍️ متعدّل في المنصة', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
+const SRC = { manual: '✍️ متعدّل في المنصة', products: '🏷️ نظام المنتجات', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
 
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
@@ -206,7 +206,9 @@ async function costsTab({ store, brand }, canEdit, redraw) {
     try {
       const r = await store.call('syncCosts', { brandId: brand.id });
       const parts = Object.entries(r.channels || {}).map(([k, x]) => `${k}: ${x.products} منتج، ${x.withCost} ليهم تكلفة${x.error ? ' ⚠️ ' + x.error : ''}`);
-      if (r.sheet) parts.push(r.sheet.error ? '⚠️ شيت التسعير: ' + r.sheet.error : `شيت التسعير: ${r.sheet.rows} كود، ${r.sheet.matched} منهم اتربط بمنتج`);
+      if (r.products) parts.push(r.products.error ? '⚠️ نظام المنتجات: ' + r.products.error : `نظام المنتجات: ${r.products.rows} منتج ليه تكلفة`);
+      if (r.sheet) parts.push(r.sheet.error ? '⚠️ شيت التسعير: ' + r.sheet.error : `شيت التسعير: ${r.sheet.rows} كود`);
+      parts.push(`${r.matched || 0} كود اتربط بمنتج في المتجر`);
       toast('✅ اتحدّث'); ui.lastSync = parts; redraw();
     } catch (e) { msg.className = 'small err'; msg.textContent = '⚠️ ' + e.message; sync.disabled = false; sync.textContent = '🔄 حدّث من الشيت والمنصات'; }
   } }, '🔄 حدّث من الشيت والمنصات') : null;
@@ -216,12 +218,13 @@ async function costsTab({ store, brand }, canEdit, redraw) {
   server = ui.serverEmail;
 
   const help = h('div', { class: 'card acc-help small' },
-    h('p', {}, 'التكلفة بتتاخد بالترتيب ده: ', h('b', {}, 'تعديلك هنا'), ' ← ', h('b', {}, 'شيت التسعير بتاع البراند'), ' ← ', h('b', {}, 'سعر التكلفة في المنصة'), ' (سلة). الطلب بيتربط بالمنتج أو بكوده (SKU).'),
+    h('p', {}, 'التكلفة بتتاخد بالترتيب ده: ', h('b', {}, 'تعديلك هنا'), ' ← ', h('b', {}, 'نظام المنتجات'), ' ← ', h('b', {}, 'شيت التسعير'), ' ← ', h('b', {}, 'سعر التكلفة في المنصة'), ' (سلة). الطلب بيتربط بالمنتج أو بكوده (SKU).'),
+    cfg.productsCollection ? h('p', {}, '🏷️ نظام المنتجات: ', h('code', { dir: 'ltr' }, cfg.productsCollection), ' · حقل التكلفة: ', h('code', { dir: 'ltr' }, cfg.productsCostField || 'cost')) : null,
     cfg.pricingSheet
       ? h('p', {}, '📄 شيت التسعير: ', h('a', { href: cfg.pricingSheet, target: '_blank', rel: 'noopener' }, 'افتحه'),
           ` · التاب: ${cfg.pricingTab || 'الأول'} · الكود: ${cfg.pricingSkuCol || '؟'} · التكلفة: ${cfg.pricingCostCol || '؟'}`,
           server ? h('span', {}, ' · لازم يكون متشارك «عرض» مع ', h('code', { dir: 'ltr' }, server)) : null)
-      : h('p', {}, '📄 مفيش شيت تسعير متحدد للبراند ده. حطه من الإدارة ← إعدادات البراند ← الحسابات (اللينك، التاب، عمود الكود، عمود التكلفة).'),
+      : cfg.productsCollection ? null : h('p', {}, '⚙️ مفيش مصدر تكلفة متحدد للبراند ده. حدده من الإدارة ← إعدادات البراند ← الحسابات (نظام المنتجات أو شيت تسعير).'),
     ui.lastSync ? h('ul', {}, ui.lastSync.map(x => h('li', {}, x))) : null);
 
   const q = h('input', { placeholder: 'دوّر بالاسم أو الكود', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });

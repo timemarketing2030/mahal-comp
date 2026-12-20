@@ -536,7 +536,7 @@ export const accountingSummary = onCall({ region: 'europe-west1', timeoutSeconds
 });
 
 // تكلفة المنتجات في جدول مركزي (m/accounting/costs). المصادر بالترتيب:
-// 1) تعديل المحاسب في المنصة (source: manual) 2) شيت التسعير بتاع البراند (من إعداداته) 3) سعر التكلفة في سلة/ووكومرس.
+// 1) تعديل المحاسب في المنصة (manual) 2) نظام المنتجات (productsCollection) 3) شيت التسعير 4) سعر التكلفة في سلة/ووكومرس.
 export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const { brandId } = req.data || {};
   const who = await accRole(req.auth, brandId);
@@ -545,19 +545,31 @@ export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
   const cfg = brand?.modules?.accounting || {};
   const C = `${WS}/brands/${brandId}/m/accounting/costs`;
   const existing = new Map((await db.collection(C).get()).docs.map(d => [d.id, d.data()]));
-  const out = { channels: {}, sheet: null };
+  const out = { channels: {}, sheet: null, products: null };
 
-  // شيت التسعير
+  // المصادر الخارجية بالكود: نظام المنتجات الأول (لو البراند متحدد له)، وبعده شيت التسعير للأكواد الناقصة
   const sheet = new Map();
+  if (cfg.productsCollection) {
+    try {
+      const snap = await getFirestore().collection(String(cfg.productsCollection).trim()).get();
+      const list = acc.productsCosts(snap.docs.map(d => ({ id: d.id, data: d.data() })), { skuField: cfg.productsSkuField || 'sku', costField: cfg.productsCostField || 'cost' });
+      for (const x of list) sheet.set(x.sku.toLowerCase(), { ...x, source: 'products' });
+      out.products = { rows: list.length, error: null };
+    } catch (e) { out.products = { rows: 0, error: e.message }; }
+  }
   if (cfg.pricingSheet) {
     try {
       const id = acc.sheetIdOf(cfg.pricingSheet);
       if (!id) throw new Error('لينك شيت التسعير غلط.');
       const rows = await readSheet(id, cfg.pricingTab);
-      for (const x of acc.parsePricing(rows, { skuCol: cfg.pricingSkuCol, costCol: cfg.pricingCostCol, nameCol: cfg.pricingNameCol })) sheet.set(x.sku.toLowerCase(), x);
-      out.sheet = { rows: sheet.size, matched: 0, error: null };
-    } catch (e) { out.sheet = { rows: 0, matched: 0, error: e.message }; }
+      let n = 0;
+      for (const x of acc.parsePricing(rows, { skuCol: cfg.pricingSkuCol, costCol: cfg.pricingCostCol, nameCol: cfg.pricingNameCol })) {
+        n++; const k = x.sku.toLowerCase(); if (!sheet.has(k)) sheet.set(k, { ...x, source: 'sheet' });
+      }
+      out.sheet = { rows: n, error: null };
+    } catch (e) { out.sheet = { rows: 0, error: e.message }; }
   }
+  out.matched = 0;
 
   // المنتجات من المنصات
   const seenSku = new Set();
@@ -571,8 +583,8 @@ export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
         const d = acc.productCostDoc[ch.type](p);
         const key = String(d.sku || '').trim().toLowerCase();
         const fromSheet = key ? sheet.get(key) : null;
-        if (fromSheet) { seenSku.add(key); out.sheet.matched++; }
-        const m = acc.mergeCost(d, existing.get(d.id), fromSheet?.cost ?? null);
+        if (fromSheet) { seenSku.add(key); out.matched++; }
+        const m = acc.mergeCost(d, existing.get(d.id), fromSheet);
         writes.push([d.id, { ...d, ...m, platformCost: d.cost }]);
         n++; if (m.cost != null) withCost++;
       }
@@ -582,8 +594,8 @@ export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
   // أكواد في الشيت مش لاقيين منتجها في المنصات (زي منتج متباع من أمازون): تتحط بالكود
   for (const [key, x] of sheet) {
     if (seenSku.has(key)) continue;
-    const id = 'sheet_' + key.replace(/[^a-z0-9_-]/gi, '_').slice(0, 80);
-    const m = acc.mergeCost(null, existing.get(id), x.cost);
+    const id = 'sku_' + key.replace(/[^a-z0-9_-]/gi, '_').slice(0, 80);
+    const m = acc.mergeCost(null, existing.get(id), x);
     writes.push([id, { id, ref: null, channel: null, sku: x.sku, name: x.name || existing.get(id)?.name || x.sku, price: null, ...m }]);
   }
   for (let i = 0; i < writes.length; i += 400) {

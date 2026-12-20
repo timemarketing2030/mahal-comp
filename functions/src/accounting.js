@@ -185,11 +185,25 @@ export function parsePricing(rows, { skuCol, costCol, nameCol } = {}) {
 
 export const sheetIdOf = url => String(url || '').match(/\/d\/([a-zA-Z0-9_-]{20,})/)?.[1] || (/^[a-zA-Z0-9_-]{30,}$/.test(url || '') ? url : null);
 
-// دمج التكلفة: تعديل المحاسب في المنصة ← شيت التسعير ← سعر التكلفة في المنصة (سلة/ووكومرس)
-export function mergeCost(platformDoc, old, sheetCost) {
+// دمج التكلفة: تعديل المحاسب في المنصة ← نظام المنتجات ← شيت التسعير ← سعر التكلفة في المنصة (سلة/ووكومرس)
+// ext: رقم (من الشيت) أو { cost, source } (من نظام المنتجات أو الشيت)
+export function mergeCost(platformDoc, old, ext) {
   if (old?.source === 'manual') return { cost: old.cost, source: 'manual' };
-  if (sheetCost != null) return { cost: sheetCost, source: 'sheet' };
+  if (ext != null && typeof ext === 'object' && ext.cost != null) return { cost: ext.cost, source: ext.source || 'sheet' };
+  if (typeof ext === 'number') return { cost: ext, source: 'sheet' };
   if (platformDoc?.cost != null) return { cost: platformDoc.cost, source: platformDoc.source };
   if (old?.cost != null) return { cost: old.cost, source: old.source };
   return { cost: null, source: platformDoc?.source || old?.source || null };
+}
+
+// نظام المنتجات (مستند لكل منتج فيه الكود والتكلفة). أسماء الحقول من إعدادات البراند، والافتراضي sku/cost/pname.
+export function productsCosts(docs, { skuField = 'sku', costField = 'cost', nameField = 'pname' } = {}) {
+  const out = [];
+  for (const d of docs) {
+    const sku = norm(d.data?.[skuField] ?? d.id);
+    const cost = toNum(d.data?.[costField]);
+    if (!sku || cost == null || cost <= 0) continue;
+    out.push({ sku, cost: r2(cost), name: norm(d.data?.[nameField] ?? d.data?.name ?? '') });
+  }
+  return out;
 }
