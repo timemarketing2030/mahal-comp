@@ -105,3 +105,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   }
   return { plan, issued: ids.length, actionStatus: a.status, operations: ops };
 }
+
+// رفض الإصدار بسبب رصيد محفظة الشحن؟ (سلة مابتديش الرصيد في الـ API، فده الإنذار الوحيد اللي المنصة تقدر تشوفه)
+const LOW_BALANCE = /رصيد|المحفظ|محفظة|insufficient|balance|wallet|top.?up|اشحن/i;
+export function lowBalanceRefs(out = {}) {
+  const ops = JSON.stringify(out.operations || []);
+  const bad = (out.plan || []).filter(p => p.ok === false && !p.skip && LOW_BALANCE.test(p.msg || ''));
+  if (bad.length) return bad.map(p => String(p.ref));
+  return LOW_BALANCE.test(ops) && /fail|error|reject|فشل|رفض/i.test(ops) ? (out.plan || []).filter(p => p.step === 'issue').map(p => String(p.ref)) : [];
+}
