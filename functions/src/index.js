@@ -197,7 +197,8 @@ async function wooAuthorize(body) {
     lastCheck: new Date().toISOString(), lastError: null, connectedBy: p.by };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ووكومرس اتربط بضغطة (${r.info.account})`, brandId: p.brandId, by: p.by, at: new Date() });
-  await syncChannel(db, WS, p.brandId, p.index, 60e3).catch(e => console.warn('first sync', e.message));
+  // مانستناش أول سحب هنا: ووكومرس بيستنى رد سريع، ولو اتأخر بيعتبر الربط فشل وبيمسح المفتاح.
+  // السحب الدوري هياخد القناة في أول دورة.
 }
 
 async function sallaAuthorize(brandId, body) {
