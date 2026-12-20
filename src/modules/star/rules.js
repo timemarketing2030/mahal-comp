@@ -10,11 +10,13 @@ export const DEFAULT_RULES = {
   weights: { role: 70, attendance: 15, manager: 15 },
   cap: 1.2,            // أقصى إنجاز محسوب لأي مقياس (120%) عشان رقم واحد مايغطيش على الباقي
   minDays: 18,         // أقل أيام شغل في الشهر عشان يدخل المسابقة
-  shiftStart: '10:00', // بداية الدوام (لحساب «في الميعاد»)
-  tz: 3,               // فرق التوقيت لحساب اليوم (السعودية +3)
-  workDays: [6, 0, 1, 2, 3, 4], // السبت للخميس (0 = الأحد)
-  visibility: 'self',  // self: كل موظف يشوف درجته والفايزين · all: الترتيب كامل للكل
-  reward: '',
+  shiftStart: '09:00', // بداية الدوام (لحساب «في الميعاد») — قرار اسلام 20-12: 6 أيام من 9 لـ 5 بتوقيت مصر
+  shiftEnd: '17:00',
+  tz: 'Africa/Cairo',  // المنطقة الزمنية لحساب اليوم والساعة (بتاخد التوقيت الصيفي في الحسبان)
+  workDays: [6, 0, 1, 2, 3, 4], // السبت للخميس، الجمعة إجازة (0 = الأحد)
+  visibility: 'self',  // self: كل موظف يشوف درجته والفايزين بس · all: الترتيب كامل للكل
+  // المكافأة: يحددها مدير النظام والمالك لكل براند (أي واحدة أو أكتر)
+  reward: { money: null, leaveDays: null, certificate: true },
   attendance: [
     { id: 'presentDays', label: 'أيام الدخول من أيام الشغل', weight: 8 },
     { id: 'onTimeDays', label: 'أول دخول قبل بداية الدوام', weight: 4 },
@@ -81,6 +83,22 @@ export const DEFAULT_RULES = {
   },
 };
 
+// التاريخ والدقيقة بتوقيت البراند. tz: اسم منطقة (Africa/Cairo) أو رقم ساعات (قديم)
+export function localParts(date, tz = DEFAULT_RULES.tz) {
+  const d = new Date(date);
+  if (typeof tz === 'number') { const x = new Date(d.getTime() + tz * 36e5); return { ymd: x.toISOString().slice(0, 10), min: x.getUTCHours() * 60 + x.getUTCMinutes() }; }
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(d).map(x => [x.type, x.value]));
+  return { ymd: `${p.year}-${p.month}-${p.day}`, min: (+p.hour % 24) * 60 + +p.minute };
+}
+
+// نص المكافأة للعرض
+export function rewardText(r) {
+  if (!r) return '';
+  if (typeof r === 'string') return r;
+  return [r.money ? `${r.money} ر.س` : '', r.leaveDays ? `${r.leaveDays} يوم إجازة` : '', r.certificate ? 'شهادة الموظف المثالي' : '', r.note || ''].filter(Boolean).join(' + ');
+}
+
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
 // دمج التعديلات فوق الافتراضي. المصفوفات اللي فيها id بتتدمج عنصر بعنصر (فتعديل وزن مقياس مايمسحش الباقي).
 export function mergeRules(over = {}, base = DEFAULT_RULES) {
@@ -114,9 +132,8 @@ export function starRolesOf(rules, member, brandId) {
 export function workDaysIn(rules, ym, today = new Date()) {
   const [y, m] = ym.split('-').map(Number);
   const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const now = new Date(today.getTime() + rules.tz * 36e5);
-  const nowYm = now.toISOString().slice(0, 7);
-  const upto = nowYm === ym ? now.getUTCDate() : nowYm < ym ? 0 : last;
+  const nowYmd = localParts(today, rules.tz).ymd, nowYm = nowYmd.slice(0, 7);
+  const upto = nowYm === ym ? +nowYmd.slice(8, 10) : nowYm < ym ? 0 : last;
   let n = 0;
   for (let d = 1; d <= upto; d++) if (rules.workDays.includes(new Date(Date.UTC(y, m - 1, d)).getUTCDay())) n++;
   return n;
@@ -124,14 +141,12 @@ export function workDaysIn(rules, ym, today = new Date()) {
 
 // الحضور من سجل الجلسات: [{email, start, lastSeen}] (ISO). بيرجّع {email: {presentDays, onTimeDays}}
 export function attendanceFromSessions(rules, sessions, ym) {
-  const [hh, mm] = String(rules.shiftStart || '10:00').split(':').map(Number);
+  const [hh, mm] = String(rules.shiftStart || '09:00').split(':').map(Number);
   const first = {}; // email -> {day -> أول دقيقة في اليوم}
   for (const s of sessions || []) {
     if (!s?.email || !s.start) continue;
-    const local = new Date(Date.parse(s.start) + rules.tz * 36e5);
-    const day = local.toISOString().slice(0, 10);
+    const { ymd: day, min } = localParts(s.start, rules.tz);
     if (day.slice(0, 7) !== ym) continue;
-    const min = local.getUTCHours() * 60 + local.getUTCMinutes();
     const e = (first[s.email.toLowerCase()] ||= {});
     e[day] = Math.min(e[day] ?? 1e9, min);
   }
