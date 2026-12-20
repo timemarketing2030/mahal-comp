@@ -664,7 +664,7 @@ async function adsFromAccountDays(brand, from, to) {
     days[k] = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
   }));
   // المنصة بتتحسب من الحملات بس لو حسابها اتسحب فعلًا، وإلا يفضل الإدخال اليدوي
-  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(x => x.platform))];
+  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(acc.sourceSlot))];
   return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms };
 }
 
@@ -946,7 +946,7 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
   if (!Array.isArray(sources) || sources.length > 30) throw new HttpsError('invalid-argument', 'القايمة غلط.');
   const str = (v, n = 120) => String(v ?? '').trim().slice(0, n);
   const clean = sources.map(x => ({
-    platform: str(x.platform, 30), accountId: str(x.accountId, 60), segment: str(x.segment, 40) || null,
+    platform: str(x.platform, 30), accountId: str(x.accountId, 60), segment: str(x.segment, 40) || null, as: str(x.as, 30) || null,
     match: str(x.match, 300) || null,
     include: (Array.isArray(x.include) ? x.include : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
     exclude: (Array.isArray(x.exclude) ? x.exclude : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
