@@ -112,8 +112,5 @@ export async function render({ store, member, brands, user }) {
     h('div', { class: 'chips' }, heavyBox, status)));
   await Promise.all([openChat(chatId), loadHistory()]);
 
-  // «مهمة مباشرة» و«مهام نزّلتها» بقوا قسم لوحده
-  wrap.append(card('✅ مهمة مباشرة', h('p', { class: 'muted small' }, 'تنزّل مهمة بنفسك من غير المساعد، وتتابع مين خلّص اللي نزّلته (بإيدك أو بالمساعد): في قسم «مهمة مباشرة».'),
-    h('a', { class: 'btn', href: '#/all/tasks' }, 'افتح مهمة مباشرة')));
   return wrap;
 }
