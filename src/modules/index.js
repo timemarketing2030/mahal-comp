@@ -18,9 +18,19 @@ export const MODULES = [
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
   },
   {
-    id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'planned',
-    roles: ['viewer', 'accountant', 'manager'],
-    summary: 'صافي الربح لكل براند وشهر: الإيراد من كل المنصات، تكلفة البضاعة، الإعلانات، الشحن والعمولات، والمصروفات.',
+    id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'live',
+    roles: ['viewer', 'accountant', 'manager'], load: () => import('./accounting/index.js'),
+    config: [
+      { id: 'productsCollection', label: 'تكلفة من نظام المنتجات: اسم المجموعة في Firebase (زي v2_products)' },
+      { id: 'productsCostField', label: 'حقل التكلفة في نظام المنتجات (الافتراضي cost)' },
+      { id: 'pricingSheet', label: 'أو شيت التسعير (لينك جوجل شيت) للأكواد اللي مش في نظام المنتجات' },
+      { id: 'pricingTab', label: 'اسم التاب في شيت التسعير' },
+      { id: 'pricingSkuCol', label: 'عمود كود المنتج (حرف زي B أو اسم العنوان)' },
+      { id: 'pricingCostCol', label: 'عمود التكلفة (حرف أو اسم العنوان)' },
+      { id: 'pricingNameCol', label: 'عمود اسم المنتج (اختياري)' },
+      { id: 'shipCostPerOrder', label: 'تكلفة الشحن علينا لكل طلب (تقريبي، بالعملة)' },
+      { id: 'payFeePct', label: 'عمولة الدفع والمنصة % من إجمالي الطلب (تقريبي)' },
+    ],
   },
   {
     id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'legacy',

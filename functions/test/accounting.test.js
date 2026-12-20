@@ -1,0 +1,113 @@
+// الحسابات: صافي الربح ببيانات وهمية بالكامل
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { summarize, combine, expensesForDay, orderCogs, costIndex, productCostDoc, riyadhDay } from '../src/accounting.js';
+
+const costs = [
+  { channel: 'salla', ref: '1', sku: 'A1', cost: 40 },
+  { channel: 'salla', ref: '2', sku: 'B2', cost: 10 },
+  { channel: 'woocommerce', ref: '9', sku: 'W9', cost: null },
+];
+const order = (id, at, status, total, items, extra = {}) => ({ id, channel: 'salla', status, createdAt: at, total, tax: total * 0.15 / 1.15, shippingCharged: 0, items, ...extra });
+
+test('اليوم بتوقيت الرياض', () => {
+  assert.equal(riyadhDay('2026-12-01T22:30:00Z'), '2026-12-02');
+  assert.equal(riyadhDay('2026-12-01T20:00:00Z'), '2026-12-01');
+});
+
+test('تكلفة الطلب: بالمنتج ثم بالـ SKU، والناقص بيتعد', () => {
+  const idx = costIndex(costs);
+  const r = orderCogs({ channel: 'salla', items: [{ productRef: '1', qty: 2 }, { productRef: '77', sku: 'b2', qty: 1 }, { productRef: '88', sku: 'X', name: 'مجهول', qty: 3 }] }, idx);
+  assert.equal(r.cogs, 90);
+  assert.equal(r.missing.length, 1);
+  assert.equal(r.missing[0].qty, 3);
+});
+
+test('المصاريف: مرة واحدة في يومها، والشهري متوزّع على الأيام', () => {
+  const ex = [
+    { date: '2026-12-05', amount: 100, category: 'packaging' },
+    { date: '2026-11-01', amount: 3100, category: 'rent', recurring: 'monthly' },
+    { date: '2026-12-05', amount: 999, category: 'other', deleted: true },
+    { date: '2026-10-01', amount: 500, category: 'subscriptions', recurring: 'monthly', until: '2026-11' },
+  ];
+  assert.deepEqual(expensesForDay(ex, '2026-12-05'), { packaging: 100, rent: 100 });
+  assert.deepEqual(expensesForDay(ex, '2026-12-06'), { rent: 100 });
+  assert.equal(Math.round(expensesForDay(ex, '2026-11-10').subscriptions * 30), 500);
+});
+
+test('صافي الربح يوم بيوم والإجمالي', () => {
+  const orders = [
+    order('o1', '2026-12-01T09:00:00Z', 'new', 115, [{ productRef: '1', qty: 1 }]),
+    order('o2', '2026-12-01T10:00:00Z', 'shipped', 230, [{ productRef: '2', qty: 2 }]),
+    order('o3', '2026-12-01T11:00:00Z', 'cancelled', 999, [{ productRef: '1', qty: 9 }]),
+    order('o4', '2026-12-02T11:00:00Z', 'refunded', 115, [{ productRef: '1', qty: 1 }]),
+    order('o5', '2026-12-02T12:00:00Z', 'delivered', 115, [{ productRef: '55', name: 'من غير تكلفة', qty: 1 }]),
+    order('o6', '2026-11-30T12:00:00Z', 'new', 115, [{ productRef: '1', qty: 1 }]), // برّه الفترة
+  ];
+  const adsDays = { '2026-12-01': { plat: { google: { spend: 50 }, snap: { spend: 20, clicks: 4 } } } };
+  const expenses = [{ date: '2026-12-02', amount: 30, category: 'packaging' }];
+  const s = summarize({ orders, costs, adsDays, expenses, settings: { shipCostPerOrder: 15, payFeePct: 2 }, from: '2026-12-01', to: '2026-12-02' });
+  const [d1, d2] = s.days;
+  assert.equal(d1.orders, 2);
+  assert.equal(d1.revenue, 300);          // 345 من غير الضريبة
+  assert.equal(d1.cogs, 60);
+  assert.equal(d1.shipping, 30);
+  assert.equal(d1.fees, 6.9);
+  assert.equal(d1.ads, 70);
+  assert.equal(d1.net, 133.1);
+  assert.equal(d2.refundOrders, 1);
+  assert.equal(d2.orders, 1);
+  assert.equal(d2.missingItems, 1);
+  assert.equal(d2.expenses, 30);
+  assert.equal(s.totals.orders, 3);
+  assert.equal(s.totals.net, r2(133.1 + (100 - 0 - 15 - 2.3 - 0 - 30)));
+  assert.equal(s.missing[0].name, 'من غير تكلفة');
+  assert.ok(s.totals.margin > 0);
+});
+
+test('المجمّع بيجمع البراندات يوم بيوم', () => {
+  const a = { days: [{ date: '2026-12-01', orders: 1, revenue: 100, net: 20, expByCat: { rent: 5 } }] };
+  const b = { days: [{ date: '2026-12-01', orders: 2, revenue: 50, net: -10, expByCat: { rent: 1 } }, { date: '2026-12-02', orders: 1, revenue: 10, net: 1, expByCat: {} }] };
+  const c = combine([a, b]);
+  assert.equal(c.days.length, 2);
+  assert.equal(c.days[0].revenue, 150);
+  assert.equal(c.days[0].expByCat.rent, 6);
+  assert.equal(c.totals.net, 11);
+});
+
+test('تكلفة المنتجات من سلة وووكومرس', () => {
+  assert.deepEqual(productCostDoc.salla({ id: 5, sku: 'Oud_1', name: 'عود', price: { amount: 100 }, cost_price: 60.456 }).cost, 60.46);
+  assert.equal(productCostDoc.salla({ id: 5, price: { amount: 100 }, cost_price: null }).cost, null);
+  assert.equal(productCostDoc.woocommerce({ id: 7, price: '80', meta_data: [{ key: '_wc_cog_cost', value: '33' }] }).cost, 33);
+  assert.equal(productCostDoc.woocommerce({ id: 7, price: '80', meta_data: [] }).cost, null);
+});
+
+function r2(v) { return Math.round(v * 100) / 100; }
+
+import { parsePricing, sheetIdOf, mergeCost, toNum } from '../src/accounting.js';
+
+test('شيت التسعير: بالحرف أو باسم العنوان', () => {
+  const rows = [['تسعير المنتجات'], ['الاسم', 'كود المنتج', 'سعر الشراء', 'سعر البيع'], ['عود', 'Oud_001', '١٢٠٫٥', '200'], ['فاضي', '', '5'], ['دهن', 'Oil_2', '35 ر.س', ''], ['غلط', 'X', 'مش رقم']];
+  const a = parsePricing(rows, { skuCol: 'كود المنتج', costCol: 'سعر الشراء', nameCol: 'الاسم' });
+  assert.deepEqual(a, [{ sku: 'Oud_001', cost: 120.5, name: 'عود' }, { sku: 'Oil_2', cost: 35, name: 'دهن' }]);
+  const b = parsePricing(rows, { skuCol: 'B', costCol: 'C' });
+  assert.equal(b.find(x => x.sku === 'Oud_001').cost, 120.5);
+  assert.throws(() => parsePricing(rows, { skuCol: 'SKU', costCol: 'C' }), /SKU/);
+  assert.equal(toNum('1,250.75'), 1250.75);
+});
+
+test('لينك الشيت وترتيب مصادر التكلفة', () => {
+  assert.equal(sheetIdOf('https://docs.google.com/spreadsheets/d/1-YQC_ZatJRKpRGz5L8TYARpky3-t81jSTEwVkgHh4PY/edit#gid=5'), '1-YQC_ZatJRKpRGz5L8TYARpky3-t81jSTEwVkgHh4PY');
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 40, source: 'manual' }, 45), { cost: 40, source: 'manual' });
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, null, 45), { cost: 45, source: 'sheet' });
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 45, source: 'sheet' }, null), { cost: 50, source: 'salla' });
+  assert.deepEqual(mergeCost({ cost: null, source: 'woocommerce' }, null, null), { cost: null, source: 'woocommerce' });
+});
+
+import { productsCosts } from '../src/accounting.js';
+test('نظام المنتجات: التكلفة بالكود، والمصدر بيغلب الشيت والمنصة', () => {
+  const list = productsCosts([{ id: 'Oud_001', data: { sku: 'Oud_001', pname: 'عود', cost: '120.5' } }, { id: 'Dhn_2', data: { cost: 0 } }, { id: 'Prf_3', data: { cost: 40 } }]);
+  assert.deepEqual(list, [{ sku: 'Oud_001', cost: 120.5, name: 'عود' }, { sku: 'Prf_3', cost: 40, name: '' }]);
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 45, source: 'sheet' }, { cost: 30, source: 'products' }), { cost: 30, source: 'products' });
+  assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 9, source: 'manual' }, { cost: 30, source: 'products' }), { cost: 9, source: 'manual' });
+});
