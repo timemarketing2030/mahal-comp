@@ -1,0 +1,43 @@
+// حالة الشات الداخلي على مستوى التطبيق: القنوات اللي الشخص يقدر يشوفها، محادثاته، وعدد اللي ماتقريش (لعلامة القايمة).
+// السيرفر: functions/src/chat.js (نفس قواعد مين يشوف إيه).
+import { store } from './store.js';
+import { MODULES } from '../modules/index.js';
+import { roleIn } from './permissions.js';
+
+let state = { channels: [], chats: {}, mine: [], prefs: {}, email: '' };
+let offs = [];
+const listeners = new Set();
+const emit = () => listeners.forEach(f => f(state));
+export const chatState = () => state;
+export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
+
+// القنوات حسب الصلاحية: كل الفريق، فريق كل براند، وفريق كل قسم ليه فيه دور (المدير ومدير البراند: كل الأقسام المتفعلة)
+export function channelsFor(member, brands) {
+  const out = [{ id: 'all', name: 'كل الفريق', icon: '🏢', group: 'القنوات' }];
+  for (const b of brands) {
+    out.push({ id: 'b~' + b.id, name: 'فريق ' + b.name, icon: '🏷️', group: 'القنوات', brandId: b.id });
+    const lead = member.isOwner || member.isAdmin || member.brands?.[b.id]?.manager;
+    for (const m of MODULES.filter(x => x.scope === 'brand' && x.status !== 'planned' && !x.parent && !x.always && !x.everyone && b.modules?.[x.id]?.enabled)) {
+      if (lead || roleIn(member, b.id, m.id)) out.push({ id: `bm~${b.id}~${m.id}`, name: `${b.name} ← ${m.name}`, icon: m.icon, group: 'الأقسام', brandId: b.id });
+    }
+  }
+  return out;
+}
+
+export function startChat({ user, member, brands }) {
+  stopChat();
+  const email = (user.realEmail || user.email).toLowerCase();
+  state = { channels: channelsFor(member, brands), chats: {}, mine: [], prefs: {}, email };
+  for (const c of state.channels) offs.push(store.watchChat(c.id, d => { state.chats[c.id] = d; emit(); }));
+  offs.push(store.watchMyChats(email, list => { state.mine = list; emit(); }));
+  offs.push(store.watchChatPrefs(email, p => { state.prefs = p || {}; emit(); }));
+}
+export function stopChat() { offs.forEach(f => { try { f?.(); } catch {} }); offs = []; }
+
+export const isUnread = (id, c, s = state) => !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
+export function unreadChats(s = state) {
+  let n = 0;
+  for (const c of s.channels) if (isUnread(c.id, s.chats[c.id], s)) n++;
+  for (const c of s.mine) if (isUnread(c.id, c, s)) n++;
+  return n;
+}

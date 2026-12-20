@@ -25,6 +25,7 @@ import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
 import { passkeyHandlers } from './passkey.js';
+import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
@@ -727,6 +728,66 @@ export const pushStatus = onCall({ region: 'europe-west1', timeoutSeconds: 60 },
   const by = {};
   tokens.docs.forEach(d => { const t = d.data(); (by[t.email] ||= []).push({ device: t.device || '', at: t.at?.toDate?.().toISOString() || '' }); });
   return { people: members.docs.map(d => ({ email: d.id, name: d.data().name || '', devices: by[d.id] || [] })) };
+});
+
+// ── الشات الداخلي ── (شوف functions/src/chat.js). القراية من المتصفح على طول، والكتابة من هنا عشان الـ push.
+const chatMember = async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const me = await memberOf(email);
+  if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
+  return me;
+};
+export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const me = await chatMember(req);
+  const id = String(req.data?.chatId || '');
+  const text = chat.cleanText(req.data?.text);
+  if (!text) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
+  const info = chat.parseChatId(id);
+  if (!info) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
+  const ref = db.doc(`${WS}/chats/${id}`);
+  const doc = (await ref.get()).data() || null;
+  if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك تكتب هنا.');
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  if (info.kind === 'dm' && !info.members.every(e => members.some(m => m.email === e))) throw new HttpsError('failed-precondition', 'الشخص ده مش في الفريق.');
+  const now = new Date();
+  const msg = { from: me.email, name: me.name || me.email, text, at: now };
+  const mref = await ref.collection('messages').add(msg);
+  await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
+    lastAt: now, lastText: text.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
+  // push لكل اللي يقدر يشوف الشات، ماعدا الباعت واللي كاتمه
+  const prefs = await db.collection(`${WS}/chatPrefs`).get();
+  const muted = new Set(prefs.docs.filter(d => (d.data().muted || []).includes(id)).map(d => d.id));
+  const to = chat.chatRecipients(members, id, doc, me.email, muted);
+  const where = info.kind === 'dm' ? '' : ` · ${doc?.name || String(req.data?.title || '').slice(0, 60) || 'الشات'}`;
+  notifyUsers(to, { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${me.name || me.email}${where}`, body: text.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
+    .catch(e => console.warn('chat push', e.message));
+  return { id: mref.id };
+});
+// جروب: القائد يعمله أو يعدّل اسمه وأعضاؤه (اللي عمله أو المدير)
+export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const me = await chatMember(req);
+  const name = String(req.data?.name || '').trim().slice(0, 60);
+  if (!name) throw new HttpsError('invalid-argument', 'اكتب اسم الجروب.');
+  const team = new Set((await db.collection(`${WS}/members`).get()).docs.map(d => d.id));
+  const list = [...new Set([me.email, ...[].concat(req.data?.members || []).map(e => String(e).toLowerCase())])].filter(e => team.has(e));
+  if (list.length < 2) throw new HttpsError('invalid-argument', 'اختار حد واحد على الأقل.');
+  let id = req.data?.id;
+  if (id) {
+    const d = (await db.doc(`${WS}/chats/${id}`).get()).data();
+    if (!d || d.kind !== 'group' || (d.createdBy !== me.email && !me.isOwner && !me.isAdmin)) throw new HttpsError('permission-denied', 'اللي عمل الجروب أو المدير بس يعدّله.');
+    await db.doc(`${WS}/chats/${id}`).update({ name, members: list });
+  } else {
+    if (!chat.canMakeGroup(me)) throw new HttpsError('permission-denied', 'الجروبات بيعملها المديرين بس.');
+    id = 'g~' + randomBytes(8).toString('hex');
+    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, lastAt: new Date(), lastText: `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
+  }
+  return { id };
+});
+// أسماء الفريق (للرسايل الخاصة والجروبات): الاسم والإيميل بس
+export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  await chatMember(req);
+  return (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, name: d.data().name || d.id }));
 });
 
 const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });

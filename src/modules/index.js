@@ -122,6 +122,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {
+    // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، البراند، القسم) + رسايل خاصة + جروبات. اللينك #/all/chat/<المحادثة>
+    id: 'chat', name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true,
+    roles: ['viewer'], load: () => import('./chat.js'),
+  },
+  {
     id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./notifications.js'),
   },

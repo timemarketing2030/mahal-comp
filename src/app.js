@@ -7,6 +7,7 @@ import { moduleById, MODULES } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { APP_NAME } from './core/config.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
+import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
@@ -41,6 +42,7 @@ store.onAuth(async user => {
   } else if (va) sessionStorage.removeItem('mahal_viewas');
   const brands = brandsFor(me, await store.brands());
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
+  if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route();
 });
@@ -194,6 +196,7 @@ function renderShell(brand, mods, main, active) {
     brandBox,
     mods.map(m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
       h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
+      m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
       m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
       m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'))),
     // جوه البراند (لو الشخص ليه أكتر من براند): الاسم والخروج والإدارة مكانهم «صفحتي» بس
@@ -205,6 +208,9 @@ function renderShell(brand, mods, main, active) {
   const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات' }, '🔔', h('b', { class: 'badge' }));
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
+  const chatB = nav.querySelector('.chat-badge');
+  const paintChat = () => { if (!chatB) return; const c = unreadChats(); chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; };
+  paintChat(); offChatBadge?.(); offChatBadge = onChat(paintChat);
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
@@ -214,7 +220,7 @@ function renderShell(brand, mods, main, active) {
       ctx.viewAs ? null : pushBar(),
       main)));
 }
-let offBell = null;
+let offBell = null, offChatBadge = null;
 
 // شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل (أو الشخص يقول «بعدين» = يختفي 3 أيام)
 function pushBar() {
@@ -239,7 +245,7 @@ function pushBar() {
   return bar;
 }
 
-async function signOut() { sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
+async function signOut() { stopChat(); sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
 
 // شاشة القفل: البصمة أو خروج. بترجع true لما تتفتح.
 function renderLock(user) {
