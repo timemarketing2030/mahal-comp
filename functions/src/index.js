@@ -436,6 +436,30 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       if (role !== 'manager') return res.status(403).json({ error: 'المزامنة للإدارة بس' });
       return res.json(await salesSyncData(db, WS, brandId, { mode: args.mode === 'full' ? 'full' : 'carts', openCarts: Array.isArray(args.openCarts) ? args.openCarts.slice(0, 500) : [] }));
     }
+    if (action === 'coupon') { // كوبون للعميل من تطبيق المبيعات، بنفس قواعد البراند (مين، أقصى نسبة، حد اليوم)
+      const rules = await loadRules(db, WS, brandId), boss = !!(m.isAdmin || m.isOwner);
+      if (rules.couponWho === 'off') return res.status(403).json({ error: 'الكوبونات مقفولة في قواعد البراند.' });
+      if (rules.couponWho === 'manager' && role !== 'manager') return res.status(403).json({ error: 'الكوبون لمدير القسم بس (قواعد البراند).' });
+      if (role === 'viewer') return res.status(403).json({ error: 'مالكش صلاحية تعمل كوبون.' });
+      let counter = null;
+      const perDay = Number((rules.couponPerDayBy || {})[email] ?? rules.couponPerDay) || 0;
+      if (perDay > 0 && !boss) {
+        counter = db.doc(`${WS}/counters/coupon_${brandId}_${email}_${new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)}`);
+        if (((await counter.get()).data()?.n || 0) >= perDay) return res.status(429).json({ error: `خلصت حد الكوبونات النهارده (${perDay}).` });
+      }
+      const out = await sallaTool(db, WS, brandId, 'coupon', { amount: +args.amount, days: Math.min(+args.days || 3, 7), customerId: args.customerId || undefined }, rules);
+      if (counter) await counter.set({ n: FieldValue.increment(1), at: new Date() }, { merge: true });
+      await db.collection(`${WS}/events`).add({ type: 'salla_coupon', brandId, by: email, at: new Date(), text: `عمل كوبون ${out.code} (${+args.amount}%) من تطبيق المبيعات${args.phone ? ' لعميل ' + String(args.phone).slice(-4) : ''}` });
+      return res.json(out);
+    }
+    if (action === 'lowRating') { // تقييم ضعيف من عميل: إشعار فوري للمدير ومدير المبيعات
+      const r = +args.rating || 0;
+      if (!(r >= 1 && r <= 3)) return res.json({ sent: 0 });
+      const mem = await db.collection(`${WS}/members`).get();
+      const to = mem.docs.filter(d => { const x = d.data(); return x.isOwner || x.isAdmin || x.brands?.[brandId]?.modules?.sales === 'manager'; }).map(d => d.id).filter(e => e !== email);
+      const out = await notifyUsers(to, { type: 'low_rating', title: `⚠️ تقييم ${r} من 5 من عميل`, body: `${String(args.name || 'عميل').slice(0, 40)}${args.ref ? ' · طلب ' + String(args.ref).slice(0, 15) : ''}${args.note ? ' · ' + String(args.note).slice(0, 120) : ''}`, link: `#/${brandId}/sales`, brandId }, { email, name: m.name || '' });
+      return res.json({ sent: to.length, out: !!out });
+    }
     if (action === 'order') {
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
       const o = out.orders.find(x => String(x.ref) === String(args.ref)) || null;
