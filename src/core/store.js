@@ -60,6 +60,7 @@ function demoStore() {
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now(), ...t, done: false, by: user?.email }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
         if (data.action === 'done') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.done = true; save(); return { ok: true }; }
       }
+      if (name === 'csbotAct') throw new Error('مساعد خدمة العملاء بيتربط على المنصة الحقيقية بس (مش في الوضع التجريبي).');
       if (name === 'assistantChat' || name === 'assistantAct' || name === 'assistantKey') throw new Error('المساعد الذكي بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).');
       // البلوجرز في التجريبي: الكتالوج من المنتجات الوهمية، ومبيعات الأكواد من الطلبات الوهمية، والباك أب متمثّل
       if (name === 'influencersCatalog') { const P0 = db.m?.[data.brandId]?.products || {}; return { items: Object.entries(P0.items || {}).map(([id, x]) => ({ sku: x.sku, name: x.name, price: x.salePrice || x.price, cost: P0.costs?.[id]?.cost ?? null })) }; }

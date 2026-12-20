@@ -5,7 +5,8 @@ import { cleanReport, formatReport } from './sales-reports.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
+import * as cs from './csbot.js';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
@@ -65,6 +66,12 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
       const r = await adConnect(st.platform, String(req.query.code), st.by);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
     } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?ads=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    return;
+  }
+  // جسر مساعد خدمة العملاء: /hooks/csbot/<brandId>/<pull|push|ack> بمفتاح البراند في x-mahal-key
+  if (parts[0] === 'csbot') {
+    try { await csbotBridge(parts[1], parts[2], req, res); }
+    catch (e) { console.error('csbot', e); if (!res.headersSent) res.status(500).json({ error: String(e.message || e).slice(0, 200) }); }
     return;
   }
   if (parts[0] === 'wc-auth') {
@@ -1448,4 +1455,230 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   const s = (await ref.get()).data() || {};
   const u = (await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).get()).data() || {};
   return { hasKey: !!(s.apiKey || process.env.ANTHROPIC_API_KEY), model: s.model || ai.DEFAULT_MODEL, usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0 } };
+});
+
+// ─────────── مساعد خدمة العملاء (شات المتجر) ───────────
+// الجسر (مهمة مجدولة بتقرا لوحة المساعد) بيكلم /hooks/csbot/<brandId>/<op>:
+//   pull: الحاجات اللي مدير وافق عليها (طابور actions) + حالة الجسر (المؤشر، التقرير مستحق ولا لأ)
+//   push: التصعيدات والأسئلة والكوبونات والمهتمين والتقرير ← مهام وتنبيهات وقوايم في القسم
+//   ack : نتيجة تنفيذ كل حاجة من الطابور
+const CS = 'csbot';
+const csBase = b => `${WS}/brands/${b}/m/${CS}`;
+const csDocs = async (b, coll, ids) => {
+  if (!ids.length) return new Map();
+  const out = new Map();
+  for (let i = 0; i < ids.length; i += 100) {
+    const snaps = await db.getAll(...ids.slice(i, i + 100).map(id => db.doc(`${csBase(b)}/${coll}/${id}`)));
+    snaps.forEach(s => s.exists && out.set(s.id, s.data()));
+  }
+  return out;
+};
+const csLink = b => `#/${b}/${CS}`;
+
+async function csbotBridge(brandId, op, req, res) {
+  if (!/^[\w-]{1,40}$/.test(String(brandId || '')) || !['pull', 'push', 'ack'].includes(op)) return res.status(404).json({ error: 'unknown' });
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
+  const s = await secret(brandId, CS);
+  if (!cs.sameKey(req.get('x-mahal-key'), s.key, timingSafeEqual)) return res.status(401).json({ error: 'bad key' });
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  const cfg = brand?.modules?.[CS];
+  if (!cfg?.enabled) return res.status(404).json({ error: 'قسم مساعد خدمة العملاء مش متفعّل في البراند ده.' });
+  const bot = cfg.botName || 'مساعد المتجر';
+  const stateRef = db.doc(`${csBase(brandId)}/state/bridge`);
+  const state = (await stateRef.get()).data() || {};
+  const now = new Date();
+  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+
+  if (op === 'pull') {
+    const acts = (await db.collection(`${csBase(brandId)}/actions`).where('status', '==', 'pending').limit(25).get()).docs
+      .map(d => ({ id: d.id, kind: d.data().kind, payload: d.data().payload, by: d.data().byName || d.data().by, byEmail: d.data().by }));
+    const week = cs.weekId(now);
+    const open = (await db.collection(`${csBase(brandId)}/escalations`).where('status', 'in', ['open', 'assigned']).limit(200).get()).docs.map(d => d.id);
+    const leadsSince = new Date(Date.now() - 14 * 864e5).toISOString();
+    const leads = (await db.collection(`${csBase(brandId)}/leads`).where('firstSeen', '>=', leadsSince).limit(300).get()).docs.map(d => d.id);
+    await stateRef.set({ lastPull: now }, { merge: true });
+    return res.json({ bot, actions: acts, cursor: state.cursor || null, knownOpenEscalations: open, knownLeads: leads,
+      reportDue: state.lastReport === week ? null : { week, from: riyadhDay(Date.now() - 7 * 864e5), to: riyadhDay(Date.now() - 864e5) } });
+  }
+
+  if (op === 'ack') {
+    const results = (Array.isArray(body.results) ? body.results : []).slice(0, 50);
+    let done = 0, failed = 0;
+    for (const r of results) {
+      const id = String(r?.id || '').replace(/\//g, '');
+      if (!id) continue;
+      const ref = db.doc(`${csBase(brandId)}/actions/${id}`), a = (await ref.get()).data();
+      if (!a || a.status !== 'pending') continue;
+      const ok = r.ok === true;
+      ok ? done++ : failed++;
+      await ref.update({ status: ok ? 'done' : 'failed', doneAt: now, error: ok ? null : String(r.error || 'فشل').slice(0, 300), result: r.result ? String(r.result).slice(0, 300) : null });
+      const upd = cs.applyResult(a, ok);
+      if (upd) await db.doc(`${csBase(brandId)}/${upd.coll}/${upd.id}`).set({ ...upd.data, updatedAt: now }, { merge: true });
+      if (!ok && a.by) await notifyUsers([a.by], { type: 'info', title: `⚠️ ${bot}: ماتنفذتش «${a.kind === 'knowledge' ? 'حفظ الرد' : a.kind === 'coupon' ? 'قرار الكوبون' : 'قفل التصعيد'}»`, body: String(r.error || ''), link: csLink(brandId), brandId });
+    }
+    await stateRef.set({ lastAck: now }, { merge: true });
+    return res.json({ ok: true, done, failed });
+  }
+
+  // push
+  const p = cs.cleanPush(body);
+  const members = await allMembers();
+  const agents = cs.agentsFor(members, brandId, cfg), managers = cs.managersFor(members, brandId);
+  const from = { email: `bot:${CS}`, name: bot };
+  const counts = { newEscalations: 0, newQuestions: 0, newCoupons: 0, newLeads: 0, report: false };
+
+  // التصعيدات ← مهام
+  const oldE = await csDocs(brandId, 'escalations', p.escalations.map(e => e.id));
+  const openTasks = (await db.collection(`${WS}/tasks`).where('module', '==', CS).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+  const load = {}; openTasks.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
+  for (const e of p.escalations) {
+    const old = oldE.get(e.id), ref = db.doc(`${csBase(brandId)}/escalations/${e.id}`);
+    if (!old) {
+      const doc = { ...e, firstSeen: now.toISOString() };
+      if (e.status !== 'resolved') {
+        const agent = cs.pickAgent(agents, load);
+        if (agent) {
+          const t = cs.escalationTask(e, { brandId, bot, agent });
+          const tref = db.collection(`${WS}/tasks`).doc();
+          await tref.set({ ...t, done: false, at: now });
+          load[t.assignee] = (load[t.assignee] || 0) + 1;
+          Object.assign(doc, { taskId: tref.id, assignee: t.assignee, assigneeName: t.assigneeName });
+          await notifyUsers([t.assignee], { type: 'task', title: t.title, body: t.details, long: true, link: csLink(brandId), brandId }, from);
+        }
+        counts.newEscalations++;
+      }
+      await ref.set(doc);
+      continue;
+    }
+    const patch = { ...e, summary: e.summary || old.summary || null };
+    if (e.status === 'resolved' && old.taskId) await db.doc(`${WS}/tasks/${old.taskId}`).set({ done: true, doneAt: now, note: `اتقفلت في لوحة ${bot}` }, { merge: true });
+    // الموظف علّم المهمة «خلصت» والتصعيد لسه مفتوح هناك ← نطلب من الجسر يقفله
+    if (e.status !== 'resolved' && old.taskId && !old.resolveQueued) {
+      const t = (await db.doc(`${WS}/tasks/${old.taskId}`).get()).data();
+      if (t?.done) {
+        const a = cs.actionFor('resolve', { id: e.id, note: t.note ? `${t.assigneeName}: ${t.note}` : `اتحلت من المنصة (${t.assigneeName})` });
+        await db.collection(`${csBase(brandId)}/actions`).add({ ...a, status: 'pending', by: t.assignee, byName: t.assigneeName, at: now });
+        patch.resolveQueued = true;
+      }
+    }
+    await ref.set(patch, { merge: true });
+  }
+
+  // الأسئلة اللي ماتجاوبتش
+  const oldQ = await csDocs(brandId, 'questions', p.questions.map(q => q.id));
+  for (const q of p.questions) {
+    if (!oldQ.has(q.id)) counts.newQuestions++;
+    await db.doc(`${csBase(brandId)}/questions/${q.id}`).set(cs.mergeQuestion(oldQ.get(q.id), q), { merge: true });
+  }
+  if (counts.newQuestions && managers.length) await notifyUsers(managers.map(m => m.email), { type: 'info', title: `❓ ${bot}: ${counts.newQuestions} سؤال جديد ماعرفش يرد عليه`, body: 'اكتب الرد مرة واحدة ويتحفظ في معلوماته.', link: csLink(brandId), brandId }, from);
+
+  // اقتراحات الكوبونات
+  const oldC = await csDocs(brandId, 'coupons', p.coupons.map(c => c.id));
+  for (const c of p.coupons) {
+    const old = oldC.get(c.id), waiting = c.status === 'awaiting_confirmation';
+    const doc = { ...c, ...(old?.pending && waiting ? { status: old.status } : {}) };
+    if (waiting && !old?.notified && managers.length) {
+      counts.newCoupons++;
+      doc.notified = true;
+      const pr = c.proposal;
+      await notifyUsers(managers.map(m => m.email), { type: 'task', title: `🎟️ ${bot} بيقترح كوبون ${pr.amount}${pr.type === 'percentage' ? '%' : ''} لعميل`, body: `${pr.reason || ''}\nوافق أو ارفض من قسم المساعد.`, link: csLink(brandId), brandId }, from);
+    }
+    await db.doc(`${csBase(brandId)}/coupons/${c.id}`).set(doc, { merge: true });
+  }
+
+  // العملاء المهتمين اللي مااشتروش
+  const oldL = await csDocs(brandId, 'leads', p.leads.map(l => l.id));
+  for (const l of p.leads) {
+    const old = oldL.get(l.id);
+    // اشترى لوحده بعد المحادثة ← يتقفل
+    const closed = l.ordered && old?.status !== 'done' ? { status: 'done', outcome: 'bought_self', doneAt: now } : {};
+    if (!old && !l.ordered) counts.newLeads++;
+    await db.doc(`${csBase(brandId)}/leads/${l.id}`).set(old ? { ...l, ...closed } : { ...l, status: l.ordered ? 'done' : 'new', ...(l.ordered ? { outcome: 'bought_self' } : {}), firstSeen: now.toISOString() }, { merge: true });
+  }
+  if (counts.newLeads && agents.length) await notifyUsers(agents.map(a => a.email), { type: 'task', title: `🛍️ ${counts.newLeads} عميل سأل ${bot} عن منتجات ومااشتراش`, body: 'خد واحد وتابعه من قسم المساعد.', link: csLink(brandId), brandId }, from);
+
+  // التقرير الأسبوعي
+  if (p.report) {
+    await db.doc(`${csBase(brandId)}/reports/${p.report.id}`).set({ ...p.report, at: now });
+    counts.report = true;
+    if (state.lastReport !== p.report.week) {
+      const top = p.report.topQuestions.slice(0, 3).map(x => x.text).join('، ');
+      await notifyUsers(managers.map(m => m.email), { type: 'info', title: `📈 تقرير ${bot} الأسبوعي جاهز`, body: top ? `أكتر حاجة اتسألت: ${top}` : '', link: csLink(brandId), brandId }, from);
+    }
+  }
+
+  await stateRef.set({ lastPush: now, cursor: p.cursor || state.cursor || null, ...(p.report ? { lastReport: p.report.week } : {}), lastCounts: counts }, { merge: true });
+  return res.json({ ok: true, ...counts });
+}
+
+// قرارات الفريق من جوه القسم. {brandId, action: answer|ignore|coupon|resolve|claim|leadDone|key, ...}
+export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const me = await aiCaller(req.auth);
+  const { brandId, action } = req.data || {};
+  const brand = (await db.doc(`${WS}/brands/${String(brandId || '').replace(/\//g, '')}`).get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const base = csBase(brandId), now = new Date(), who = { by: me.email, byName: me.name || me.email };
+  const bot = brand.modules?.[CS]?.botName || 'المساعد';
+  const queue = async a => db.collection(`${base}/actions`).add({ ...a, status: 'pending', ...who, at: now });
+  const need = ok => { if (!ok) throw new HttpsError('permission-denied', 'الخطوة دي لمدير القسم أو مدير المبيعات.'); };
+  const id = String(req.data?.id || '').replace(/\//g, '');
+  let a;
+  try {
+    if (action === 'key') {
+      await requireAdmin(req.auth);
+      const key = randomBytes(24).toString('hex');
+      await db.doc(`${WS}/secrets/${brandId}_${CS}`).set({ key, connector: CS, brandId, by: me.email, at: now });
+      await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: مفتاح جديد لجسر ${bot}`, brandId, by: me.email, at: now });
+      return { key, url: `${HOOKS_URL}/csbot/${brandId}` };
+    }
+    if (action === 'answer') {
+      need(cs.canManage(me, brandId));
+      a = cs.actionFor('answer', req.data);
+      await queue(a);
+      await db.doc(`${base}/questions/${id}`).set({ status: 'answering', answer: a.payload.answer_ar, category: a.payload.category, answeredBy: me.name || me.email, answeredAt: now }, { merge: true });
+      return { ok: true, msg: `اتسجّل، والرد هيتحفظ في معلومات ${bot} في السحبة الجاية (خلال ساعة).` };
+    }
+    if (action === 'ignore') {
+      need(cs.canManage(me, brandId));
+      await db.doc(`${base}/questions/${id}`).set({ status: 'ignored', ignoredBy: me.name || me.email }, { merge: true });
+      return { ok: true };
+    }
+    if (action === 'coupon') {
+      need(cs.canManage(me, brandId));
+      const c = (await db.doc(`${base}/coupons/${id}`).get()).data();
+      if (!c || c.status !== 'awaiting_confirmation') throw new Error('الكوبون ده مش مستني قرار.');
+      a = cs.actionFor('coupon', req.data);
+      await queue(a);
+      await db.doc(`${base}/coupons/${id}`).set({ pending: a.payload.decision, decidedBy: me.name || me.email, decidedAt: now, rejectReason: a.payload.reason || null }, { merge: true });
+      await db.collection(`${WS}/events`).add({ type: 'csbot', text: `${a.payload.decision === 'approve' ? 'وافق على' : 'رفض'} كوبون ${bot} (${c.proposal?.amount}${c.proposal?.type === 'percentage' ? '%' : ''})`, brandId, by: me.email, at: now });
+      return { ok: true, msg: 'اتسجّل، والقرار هيتنفذ في السحبة الجاية (خلال ساعة).' };
+    }
+    if (action === 'resolve') {
+      need(cs.canWork(me, brandId));
+      const e = (await db.doc(`${base}/escalations/${id}`).get()).data();
+      if (!e) throw new Error('التصعيد مش موجود.');
+      if (e.resolveQueued || e.status === 'resolved') return { ok: true };
+      await queue(cs.actionFor('resolve', { id, note: req.data?.note ? `${me.name || me.email}: ${req.data.note}` : `اتحلت من المنصة (${me.name || me.email})` }));
+      await db.doc(`${base}/escalations/${id}`).set({ resolveQueued: true }, { merge: true });
+      if (e.taskId) await db.doc(`${WS}/tasks/${e.taskId}`).set({ done: true, doneAt: now }, { merge: true });
+      return { ok: true };
+    }
+    if (action === 'claim' || action === 'leadDone') {
+      need(cs.canWork(me, brandId));
+      const ref = db.doc(`${base}/leads/${id}`), l = (await ref.get()).data();
+      if (!l) throw new Error('العميل مش موجود.');
+      if (action === 'claim') {
+        if (l.claimedBy && l.claimedBy !== me.email) throw new Error(`${l.claimedByName || l.claimedBy} واخده بالفعل.`);
+        await ref.set({ status: 'claimed', claimedBy: me.email, claimedByName: me.name || me.email, claimedAt: now }, { merge: true });
+      } else {
+        const outcome = ['bought', 'no', 'later'].includes(req.data?.outcome) ? req.data.outcome : 'no';
+        await ref.set({ status: outcome === 'later' ? 'claimed' : 'done', outcome, note: String(req.data?.note || '').slice(0, 300) || null, doneBy: me.email, doneAt: now }, { merge: true });
+      }
+      return { ok: true };
+    }
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError('invalid-argument', e.message);
+  }
+  throw new HttpsError('invalid-argument', 'طلب مش معروف.');
 });
