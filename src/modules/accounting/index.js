@@ -350,6 +350,7 @@ async function feesTab({ store, brand }, canEdit, redraw) {
   };
   return h('div', {},
     h('p', { class: 'muted small' }, 'اختار من الأرقام الجاهزة أو اكتب رقم عقدك. الجاهز ليه مصدر (حط الماوس على الاختيار)، وتابي وتمارا وميسّر مش بينشروا أسعارهم فأرقامهم «تقديري»، فالأحسن تكتب اللي في عقدك. أي خانة فاضية بتاخد الرقم العام من إعدادات البراند. تكلفة الشحن بتتخصم بس من الطلب اللي شحنه مجاني.'),
+    seen.actual && (seen.actual.fees || seen.actual.shipping) ? h('p', { class: 'small ok' }, `🔗 من الربط المباشر (آخر 3 شهور): ${seen.actual.fees} طلب عمولته فعلية من بوابة الدفع، و${seen.actual.shipping} طلب تكلفة شحنه فعلية من شركة الشحن. الأرقام دي بتغلب الجدول تحت، والجدول للباقي.`) : null,
     h('h4', {}, '💳 عمولات الدفع'), payTable,
     h('h4', {}, '🚚 تكلفة الشحن علينا'), shipTable, add,
     canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => save(false) }, 'احفظ')) : null,

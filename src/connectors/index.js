@@ -43,7 +43,7 @@ export const CONNECTORS = {
   },
   tiktok_shop: {
     kind: 'sales', name: 'تيك توك شوب', icon: '🎵', auth: 'oauth',
-    capabilities: ['orders', 'products', 'fees'],
+    capabilities: ['orders', 'fees', 'costs', 'tracking'],
   },
 
   // ─── الإعلانات ───
@@ -56,12 +56,14 @@ export const CONNECTORS = {
 
   // ─── الدفع ───
   moyasar: { kind: 'payment', name: 'ميسر', icon: '💳', auth: 'api_key', capabilities: ['payments', 'fees', 'refunds', 'settlements'] },
-  tabby: { kind: 'payment', name: 'تابي', icon: '🟩', auth: 'api_key', capabilities: ['payments', 'fees', 'settlements'] },
+  // تابي مابتدّيش عمولتها ولا تسوياتها في الـ API (من لوحة التاجر بس)، فالعمولة من رقم العقد
+  tabby: { kind: 'payment', name: 'تابي', icon: '🟩', auth: 'api_key', capabilities: ['payments', 'refunds'] },
   tamara: { kind: 'payment', name: 'تمارا', icon: '🟪', auth: 'api_key', capabilities: ['payments', 'fees', 'settlements'] },
 
   // ─── الشحن ───
-  oto: { kind: 'shipping', name: 'OTO', icon: '🚚', auth: 'api_key', capabilities: ['rates', 'labels', 'tracking', 'costs'] },
-  fastlo: { kind: 'shipping', name: 'Fastlo', icon: '📦', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
+  oto: { kind: 'shipping', name: 'OTO', icon: '🚚', auth: 'api_key', capabilities: ['tracking', 'costs'] },
+  // Fastlo مالهاش API مفتوح للتجار: الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO
+  fastlo: { kind: 'shipping', name: 'Fastlo', icon: '📦', auth: 'via', capabilities: ['tracking', 'costs'] },
   aramex: { kind: 'shipping', name: 'أرامكس', icon: '🚛', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
   smsa: { kind: 'shipping', name: 'سمسا', icon: '🚐', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
 
@@ -136,5 +138,25 @@ export const CONNECT_FIELDS = {
       { id: 'refreshToken', label: 'Refresh token', placeholder: 'Atzr|…', secret: true },
       { id: 'country', label: 'السوق (SA / AE / EG)', placeholder: 'SA' },
     ],
+  },
+  moyasar: {
+    help: 'من لوحة ميسر (dashboard.moyasar.com) بحساب صاحب الحساب: Settings ← API Keys، وانسخ Secret key اللي بيبدأ بـ sk_live_ (مش المفتاح العام pk_). المفتاح ده بيقرا المدفوعات وعمولة كل عملية والتسويات.',
+    fields: [{ id: 'secretKey', label: 'Secret key', placeholder: 'sk_live_...', secret: true }],
+  },
+  tabby: {
+    help: 'من لوحة تابي للتاجر (merchant.tabby.ai): Settings ← API keys، وانسخ Secret key اللي بيبدأ بـ sk_ (مش pk_). لو مش ظاهر، اطلبه من مدير حسابك في تابي. ملحوظة: تابي مابتدّيش عمولتها في الـ API، فالعمولة بتتحسب من رقم العقد في الحسابات ← الدفع والشحن.',
+    fields: [{ id: 'secretKey', label: 'Secret key', placeholder: 'sk_...', secret: true }],
+  },
+  oto: {
+    help: 'من لوحة OTO (app.tryoto.com): Settings ← API Integrations ← Connect، وانسخ الـ Refresh token. ده بيجيب كل شحنة بشركة الشحن وتكلفتها الفعلية (بعد الوزن).',
+    fields: [{ id: 'refreshToken', label: 'Refresh token', placeholder: '', secret: true }],
+  },
+  fastlo: {
+    help: 'Fastlo مالهاش API مفتوح للتجار. لو بتشحن معاهم عن طريق OTO، اربط OTO الأول ودوس «جرّب واربط» هنا: تكلفة شحنات Fastlo هتيجي من OTO لوحدها من غير مفاتيح.',
+    fields: [],
+  },
+  tiktok_shop: {
+    help: 'ربط بضغطة: صاحب المتجر بيوافق من صفحة تيك توك شوب نفسها. تيك توك شوب لسه مافتحش للبائعين المحليين في السعودية (متوقع أول 2027)، فالربط ده للمتجر لما يتفتح أو لمتجر في سوق تاني.',
+    fields: [],
   },
 };

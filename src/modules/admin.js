@@ -33,6 +33,16 @@ const syncSales = (store, brandId) => import('./sales/team-sync.js').then(x => x
   if (r && !r.ok && r.problems) alert('فريق المبيعات ماتنقلش للتطبيق: ' + r.problems.join(' '));
 }).catch(e => console.warn('sales sync', e));
 export const AD_TYPE = { meta_ads: 'meta', google_ads: 'google', tiktok_ads: 'tiktok', snap_ads: 'snap' };
+// القنوات اللي السيرفر بيسحب منها (طلبات، أو حركات دفع وشحن للحسابات)
+const SYNCABLE = ['woocommerce', 'salla', 'trendyol', 'noon', 'amazon', 'tiktok_shop', 'moyasar', 'tabby', 'oto'];
+// رسالة الرجوع من صفحة موافقة منصة بيع (?ch=ok|err)
+function channelReturnNotice() {
+  const q = new URLSearchParams(location.search);
+  if (!q.get('ch')) return null;
+  const ok = q.get('ch') === 'ok';
+  history.replaceState(null, '', location.pathname + location.hash);
+  return h('p', { class: ok ? 'small ok' : 'small err' }, ok ? `✅ اتربطت (${q.get('n') || ''}). الطلبات هتتسحب في أول دورة (كل ربع ساعة) أو دوس «اسحب دلوقتي».` : `⚠️ الربط ماكملش: ${q.get('m') || ''}`);
+}
 const statusOf = ch => (ch.status === 'on' ? 'live' : CHANNEL_STATUS[ch.status] ? ch.status : 'pending');
 
 // كل براند منفصل: القايمة فيها البراندات، وبتفتح براند واحد بس تعدّله.
@@ -162,6 +172,28 @@ function brandEditor(b, store, refresh, redraw) {
           h('p', { class: 'muted small' }, 'هيفتحلك صفحة موافقة في ووردبريس (لازم تكون داخل كأدمن). دوس «Approve» وهترجع هنا والمتجر متربط، من غير ما تنسخ أي مفاتيح.'), m2,
           h('p', { class: 'muted small' }, 'أو بالمفاتيح يدوي:'));
       })() : null;
+      // تيك توك شوب: تطبيق المنصة بيتسجّل مرة واحدة (App key/secret + Service ID)، وبعدين أي براند بيوافق بضغطة
+      if (ch.type === 'tiktok_shop') {
+        const app = {};
+        const appBox = h('div');
+        const m3 = h('p', { class: 'small' });
+        const btn = h('button', { class: 'primary', onclick: async () => {
+          btn.disabled = true; btn.textContent = 'بيفتح تيك توك شوب…'; m3.textContent = '';
+          try { const r = await store.call('ttsAuthStart', { brandId: b.id, index: i, ...app }); location.href = r.url; }
+          catch (e) { m3.textContent = '⚠️ ' + e.message; m3.className = 'small err'; btn.disabled = false; btn.textContent = '🔗 اربط بضغطة'; }
+        } }, '🔗 اربط بضغطة');
+        store.call('ttsAppStatus', {}).then(r => appBox.replaceChildren(r.ready
+          ? h('p', { class: 'muted small' }, '✅ تطبيق المنصة متسجّل. دوس «اربط بضغطة»، ادخل بحساب صاحب المتجر على تيك توك شوب، ووافق.')
+          : h('div', {}, h('p', { class: 'muted small' }, `أول مرة بس: من TikTok Shop Partner Center افتح تطبيق «Mahal Comp» وخلّي Redirect URL هو ${r.redirect}، وانسخ الـ 3 دول:`),
+            h('div', { class: 'row' }, [['appKey', 'App key'], ['appSecret', 'App secret'], ['serviceId', 'Service ID']].map(([k, l]) => field(l, h('input', {
+              type: 'text', class: k === 'appSecret' ? 'masked' : '', dir: 'ltr', autocomplete: 'one-time-code', 'data-lpignore': 'true', spellcheck: 'false',
+              oninput: e => { app[k] = e.target.value.trim(); } }))))))).catch(e => appBox.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + e.message)));
+        panel.replaceChildren(h('div', { class: 'connect-box' },
+          h('p', { class: 'muted small' }, spec.help), guideBox(ch.type, true), appBox,
+          h('div', { class: 'chips' }, btn, h('button', { class: 'link', onclick: () => panel.replaceChildren() }, 'إلغاء')), m3,
+          h('p', { class: 'muted small' }, '🔒 الموافقة بتتعمل في صفحة تيك توك نفسها، والتوكن بيتحفظ على السيرفر بس وبيتجدد لوحده.')));
+        return;
+      }
       panel.replaceChildren(h('div', { class: 'connect-box' },
         oneClick,
         spec.shared ? h('div', { class: 'shared-key' },
@@ -170,15 +202,18 @@ function brandEditor(b, store, refresh, redraw) {
           h('p', { class: 'muted small' }, 'أو بطريقة تانية:')) : null,
         h('p', { class: 'muted small', dir: 'auto' }, spec.help.replace('{brand}', b.id)),
         guideBox(ch.type, true),
-        h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
+        spec.fields.length ? h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
           type: 'text', class: f.secret ? 'masked' : '', name: 'mc_' + f.id + '_' + Math.random().toString(36).slice(2), placeholder: f.placeholder || '', autocomplete: 'one-time-code', 'data-lpignore': 'true', 'data-1p-ignore': 'true', spellcheck: 'false', dir: 'ltr',
           oninput: e => { vals[f.id] = e.target.value.trim(); },
-        })))),
+        })))) : null,
         h('div', { class: 'chips' }, go, h('button', { class: 'link', onclick: () => panel.replaceChildren() }, 'إلغاء')),
         msg,
         h('p', { class: 'muted small' }, '🔒 المفاتيح بتتبعت للسيرفر مرة واحدة وبتتحفظ هناك بس. محدش يقدر يشوفها تاني من المنصة، ولا حتى انت.')));
     };
-    const info = ch.info ? [ch.info.account, ch.info.orders != null ? `${ch.info.orders} طلب` : null, ch.info.version ? `نسخة ${ch.info.version}` : null].filter(Boolean).join(' · ') : '';
+    const info = ch.info ? [ch.info.account, ch.info.orders != null ? `${ch.info.orders} طلب` : null, ch.info.payments != null ? `${ch.info.payments} عملية دفع` : null,
+      ch.info.shipments30d != null ? `${ch.info.shipments30d} شحنة آخر 30 يوم` : null, ch.info.carriers?.length ? ch.info.carriers.join('، ') : null,
+      ch.info.version ? `نسخة ${ch.info.version}` : null].filter(Boolean).join(' · ') : '';
+    const unit = c?.kind === 'payment' ? 'عملية' : c?.kind === 'shipping' ? 'شحنة' : 'طلب';
     return h('li', { class: 'channel' },
       h('div', { class: 'channel-head' },
         h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
@@ -187,9 +222,9 @@ function brandEditor(b, store, refresh, redraw) {
         h('span', { class: 'chips' },
           spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
             h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
-          st === 'live' && ['woocommerce', 'salla', 'trendyol', 'noon', 'amazon'].includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
+          st === 'live' && SYNCABLE.includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
             e.target.disabled = true; e.target.textContent = 'بيسحب…';
-            try { const r = await store.call('syncNow', { brandId: b.id, index: i }); alert(r.error ? r.error : `اتسحب ${r.count} طلب جديد أو متعدّل.`); await redraw(); }
+            try { const r = await store.call('syncNow', { brandId: b.id, index: i }); alert(r.error ? r.error : `اتسحب ${r.count} ${unit} جديد أو متعدّل.`); await redraw(); }
             catch (err) { alert(err.message); e.target.disabled = false; e.target.textContent = 'اسحب دلوقتي'; }
           } }, 'اسحب دلوقتي') : null,
           st === 'live' ? h('button', { class: 'link', onclick: async () => {
@@ -199,12 +234,12 @@ function brandEditor(b, store, refresh, redraw) {
           h('button', { class: 'link', title: 'إيقاف مؤقت: القناة ماتتحسبش في البراند', onclick: () => { ch.status = st === 'off' ? (ch.info ? 'live' : 'pending') : 'off'; save(true, `${c?.name || ch.type}: ${ch.status === 'off' ? 'إيقاف' : 'تشغيل'}`); } }, st === 'off' ? 'تشغيل' : 'إيقاف'),
           h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       h('small', { class: 'muted' }, info || caps),
-      ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} طلب)`) : null,
+      ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} ${unit})`) : null,
       ch.syncError ? h('small', { class: 'err' }, ' ⚠️ ', ch.syncError) : null,
       ch.lastError ? h('small', { class: 'err' }, ' ⚠️ ', ch.lastError) : null,
       panel);
   };
-  const channels = h('div', {},
+  const channels = h('div', {}, channelReturnNotice(),
     b.channels.length ? h('ul', { class: 'list' }, b.channels.map(channelRow)) : h('p', { class: 'muted small' }, 'البراند ده لسه مش على أي منصة.'),
     h('select', {
       onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
