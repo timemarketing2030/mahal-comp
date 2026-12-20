@@ -579,6 +579,14 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
       items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
+  // شركة الشحن مش بتيجي لتطبيقنا من سلة (محتاجة صلاحية الشحن)، فبناخدها من لوحة الطلبات (تنبيهات سلة بتوصلها). من غيرها الطلب مابيتصدرش.
+  try {
+    const cfg = await boardConfig(db, WS, brandId);
+    if (cfg?.url) {
+      const B = new Map(((await boardCall(cfg, who, 'getData', [])).orders || []).map(o => [String(o['رقم الطلب']), o]));
+      for (const o of mine) { const b = B.get(String(o.ref)); if (b) { o.courier = o.courier || String(b['شركة الشحن'] || ''); o.phone = String(b['الجوال'] || ''); o.tracking = String(b['رقم البوليصة'] || '').trim(); o.flags = [o.flags, b['ملاحظات'], b['الفرز']].filter(Boolean).join(' '); } }
+    }
+  } catch (e) { console.warn('board courier', e.message); }
   let orders = mine;
   if (Array.isArray(refs) && refs.length) {
     const want = new Set(refs.map(String));
