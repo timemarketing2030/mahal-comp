@@ -16,6 +16,8 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { issueOnSalla } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
+import { makeNotifier, recipients } from './notify.js';
+import { passkeyHandlers } from './passkey.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -425,4 +427,43 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     }
     return res.status(400).json({ error: 'أمر مش معروف' });
   } catch (e) { return res.status(e.code?.startsWith?.('auth/') ? 401 : 500).json({ error: e.message }); }
+});
+
+// ===== الإشعارات =====
+// notifyUsers لأي دالة هنا. ملف قسم تاني: import { makeNotifier } from './notify.js' ثم makeNotifier(db, WS)(emails, { type, title, body, link, brandId })
+const notifyUsers = makeNotifier(db, WS);
+const memberOf = async email => { const s = await db.doc(`${WS}/members/${email}`).get(); return s.exists ? { email, ...s.data() } : null; };
+
+// إشعار من المنصة: المالك/مدير النظام لأي حد، ومدير القسم لفريق قسمه في البراند بس.
+export const sendNotice = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const me = await memberOf(email);
+  if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
+  const { title, body, link, target = {} } = req.data || {};
+  if (!String(title || '').trim()) throw new HttpsError('invalid-argument', 'اكتب عنوان الإشعار.');
+  const boss = me.isOwner || me.isAdmin;
+  if (!boss) {
+    const role = me.brands?.[target.brandId]?.modules?.[target.module];
+    if (role !== 'manager' || target.to || target.all || target.admins) throw new HttpsError('permission-denied', 'الإرسال للمديرين، أو مدير القسم لفريق قسمه بس.');
+  }
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  const to = recipients(members, target).filter(e => e !== email || target.to);
+  if (!to.length) throw new HttpsError('failed-precondition', 'مفيش حد بالاختيار ده.');
+  const r = await notifyUsers(to, { type: 'notice', title, body, link, brandId: target.brandId || null }, { email, name: me.name || '' });
+  await db.collection(`${WS}/events`).add({ type: 'notice', text: `بعت إشعار «${String(title).slice(0, 60)}» لـ ${to.length} شخص`, brandId: target.brandId || null, by: email, at: new Date() });
+  return r;
+});
+
+// ===== الدخول بالبصمة =====
+const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });
+export const passkeyOptions = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, req => passkeys.options(req));
+export const passkeyRegister = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, req => passkeys.register(req));
+export const passkeyLogin = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  try { return await passkeys.login(req); }
+  catch (e) {
+    if (e instanceof HttpsError) throw e;
+    console.error('passkeyLogin', e);
+    throw new HttpsError('internal', 'مقدرتش أدخّلك بالبصمة: ' + (e.message || e) + ' — ادخل بجوجل.');
+  }
 });
