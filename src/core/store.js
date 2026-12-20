@@ -170,6 +170,20 @@ function demoStore() {
     async signInWithToken() { throw new Error('البصمة مش متاحة في الوضع التجريبي.'); },
     async signInPassword() { throw new Error('الدخول بالباسورد مش متاح في الوضع التجريبي.'); },
     async passwordLink() { throw new Error('مش متاح في الوضع التجريبي.'); },
+    // الشات في التجريبي: محلي في المتصفح (من غير push)
+    watchChat(id, cb) { const send = () => cb((db.chats || {})[id] || null); send(); const t = setInterval(() => { db = load(); send(); }, 3000); return () => clearInterval(t); },
+    watchMyChats(email, cb) { const send = () => cb(Object.entries(db.chats || {}).filter(([, c]) => c.members?.includes(email)).map(([id, c]) => ({ id, ...c }))); send(); const t = setInterval(send, 3000); return () => clearInterval(t); },
+    watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
+    watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
+    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
+    async chatSend(id, text) {
+      const at = new Date().toISOString(); const name = user.name || user.email;
+      ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user.email, name, text, at });
+      const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
+      Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
+    },
+    async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
+    async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
     async sendNoticeLocal({ title, body, target }) { // في التجريبي الإشعار بيوصل على طول
       const to = target.to?.length ? target.to : db.members.filter(m => target.all || m.isAdmin || m.isOwner || (target.brandId && m.brands?.[target.brandId])).map(m => m.email);
       for (const e of to) (db.notifications ||= []).push({ id: 'n' + Math.random().toString(36).slice(2), to: e, title, body, type: 'notice', read: false, at: new Date().toISOString(), from: { email: user.email, name: user.name } });
@@ -201,6 +215,7 @@ function authError(e) {
   if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
   return e?.message || String(e);
 }
+const chatIso = c => ({ ...c, lastAt: c.lastAt?.toDate?.().toISOString() || c.lastAt || '' });
 async function firebaseStore() {
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
@@ -349,6 +364,34 @@ async function firebaseStore() {
       const msgM = await import(`${FB}/firebase-messaging.js`).catch(() => null);
       await msgM?.deleteToken(msgM.getMessaging(app)).catch(() => {});
     },
+
+    // ── الشات الداخلي ── القراية لحظية من Firestore، والإرسال عن طريق السيرفر (chatSend) عشان الـ push
+    watchChat(id, cb) {
+      return fs.onSnapshot(fs.doc(db, ws('chats', id)), d => cb(d.exists() ? chatIso({ id, ...d.data() }) : null), () => cb(null));
+    },
+    watchMyChats(email, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('chats')), fs.where('members', 'array-contains', email)),
+        s => cb(s.docs.map(d => chatIso({ id: d.id, ...d.data() }))), e => console.warn('chats', e));
+    },
+    watchMessages(id, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.orderBy('at', 'desc'), fs.limit(150)),
+        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).reverse()), e => { console.warn('messages', e); cb([]); });
+    },
+    watchChatPrefs(email, cb) {
+      return fs.onSnapshot(fs.doc(db, ws('chatPrefs', email)), d => {
+        const x = d.data() || {}; cb({ muted: x.muted || [], reads: Object.fromEntries(Object.entries(x.reads || {}).map(([k, v]) => [k, v?.toDate?.().toISOString() || v])) });
+      }, () => cb({}));
+    },
+    // reads: { [chatId]: true } = اتقرت دلوقتي
+    async setChatPrefs(email, { reads, muted }) {
+      const data = {};
+      if (reads) data.reads = Object.fromEntries(Object.keys(reads).map(k => [k, fs.serverTimestamp()]));
+      if (muted) data.muted = muted;
+      await fs.setDoc(fs.doc(db, ws('chatPrefs', email)), data, { merge: true });
+    },
+    async chatSend(chatId, text, title) { return this.call('chatSend', { chatId, text, title }); },
+    async chatGroup(data) { return this.call('chatGroup', data); },
+    async chatPeople() { return this.call('chatPeople', {}); },
 
     // ── البصمة ──
     async myPasskeys(email) { return (await all(ws('passkeys'), fs.where('email', '==', email))).map(p => ({ ...p, createdAt: p.createdAt?.toDate?.().toISOString() || '', lastUsed: p.lastUsed?.toDate?.().toISOString() || '' })); },

@@ -9,9 +9,12 @@ export function makeNotifier(db, WS) {
     const to = [...new Set((emails || []).map(e => String(e).toLowerCase()).filter(Boolean))];
     if (!to.length) return { sent: 0, pushed: 0, devices: 0, errors: [] };
     const n = { type: clip(p.type || 'info', 30), title: clip(p.title, 120), body: clip(p.body, p.long ? 2000 : 600), link: clip(p.link, 300) || null, brandId: p.brandId || null, from, read: false, at: new Date() };
-    const batch = db.batch();
-    for (const e of to) batch.set(db.collection(`${WS}/notifications`).doc(), { ...n, to: e });
-    await batch.commit();
+    // pushOnly: على الموبايل بس من غير ما يتسجل في الجرس (زي رسايل الشات، ليها عدّاد لوحدها)
+    if (!p.pushOnly) {
+      const batch = db.batch();
+      for (const e of to) batch.set(db.collection(`${WS}/notifications`).doc(), { ...n, to: e });
+      await batch.commit();
+    }
 
     // push: كل موبايل/متصفح فعّل الإشعارات عنده توكن في pushTokens
     const tokens = [];
