@@ -18,6 +18,8 @@ export async function render(ctx) {
   const canEdit = !!(member.isAdmin || (!member.isOwner && role === 'manager'));
   const canReward = !!(member.isAdmin || member.isOwner); // المكافأة: مدير النظام والمالك
   const isBoss = !!(member.isAdmin || member.isOwner || role === 'manager');
+  // مدير النظام (مش المالك) مابيشوفش القواعد والأوزان: بيشوف ملخص بسيط لكل واحد بس
+  const friendly = !!(member.isAdmin && !member.isOwner);
   ui.ym ||= ymOf();
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
@@ -56,12 +58,13 @@ export async function render(ctx) {
     h('button', { class: 'btn', disabled: ui.ym >= ymOf(), onclick: () => { ui.ym = nextYm(ui.ym); draw(); } }, '←'));
 
   async function draw() {
-    const tabs = [['rank', '🏆 الترتيب'], ...(canEdit ? [['input', '📝 أرقام الشهر']] : []), ['rules', canEdit || canReward ? '⚙️ القواعد' : '📋 القواعد']];
+    const tabs = friendly ? [['rank', '🏆 الفريق الشهر ده']]
+      : [['rank', '🏆 الترتيب'], ...(canEdit ? [['input', '📝 أرقام الشهر']] : []), ['rules', canEdit || canReward ? '⚙️ القواعد' : '📋 القواعد']];
     if (!tabs.some(([k]) => k === ui.tab)) ui.tab = 'rank';
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     body.replaceChildren(h('div', { class: 'muted' }, 'جاري التحميل…'));
     try {
-      body.replaceChildren(ui.tab === 'input' ? await inputTab() : ui.tab === 'rules' ? rulesTab() : isBoss ? await rankBoss() : await rankMine());
+      body.replaceChildren(ui.tab === 'input' ? await inputTab() : ui.tab === 'rules' ? rulesTab() : friendly ? await rankFriendly() : isBoss ? await rankBoss() : await rankMine());
     } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); }
   }
 
@@ -100,6 +103,26 @@ export async function render(ctx) {
     if (canEdit) wrap.append(card('نشر النتيجة',
       h('p', { class: 'muted' }, final ? 'النشر بيقفل نتيجة الشهر: كل موظف يشوف درجته وتفاصيلها، والكل يشوف الفايزين' + (rules.visibility === 'all' ? ' والترتيب كامل' : '') + '، ويوصلهم إشعار.' : 'الشهر لسه ماخلصش. تقدر تنشر بعد ما يخلص (يوم 1).'),
       h('button', { class: 'btn primary', disabled: !final, onclick: () => publish(rows, w) }, pub ? 'انشر تاني (تحديث)' : 'انشر نتيجة الشهر')));
+    return wrap;
+  }
+
+  // ─────────── ملخص ظريف (مدير النظام): من غير أوزان ولا نقط ───────────
+  async function rankFriendly() {
+    const { rows, final } = await compute(ui.ym);
+    const w = winners(rows);
+    const wrap = h('div', { class: 'star-stack' });
+    wrap.append(card(null, monthNav(), w.star ? h('p', {}, `🌟 ${final ? 'الموظف المثالي' : 'ماشي في الأول لحد دلوقتي'}: `, h('b', {}, w.star.name)) : null));
+    if (!rows.length) { wrap.append(empty('مفيش حد ليه دور في أقسام البراند ده لسه.')); return wrap; }
+    const mood = s => s == null ? '🙂 لسه الأرقام بتتجمع' : s >= 85 ? '🔥 شهر قوي' : s >= 65 ? '🙂 ماشي كويس' : '💪 محتاج دفعة';
+    wrap.append(h('div', { class: 'grid' }, rows.map(r => {
+      const best = r.roles.flatMap(x => x.metrics).filter(m => m.ratio != null).sort((a, b) => b.ratio - a.ratio)[0];
+      const att = r.attendance.find(a => a.value != null);
+      return card(null, h('div', { class: 'member-head' }, h('b', {}, r.name), h('small', { class: 'muted' }, ' ', r.roles.map(x => x.label).join(' · '))),
+        h('p', {}, mood(r.score), r.rank && r.rank <= 3 ? ' ' + ['🥇', '🥈', '🥉'][r.rank - 1] : ''),
+        best ? h('p', { class: 'muted small' }, `أحسن حاجة عنده: ${best.label} (${best.value == null ? '' : fmt(best.value) + ' '}${best.unit || ''})`) : null,
+        att ? h('p', { class: 'muted small' }, `${att.label}: ${fmt(att.value)} ${att.unit || ''}`) : null,
+        r.managerNote ? h('p', { class: 'small' }, '💬 ' + r.managerNote) : null);
+    })));
     return wrap;
   }
 

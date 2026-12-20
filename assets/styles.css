@@ -260,3 +260,24 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 
 /* صفحتي: الجملة التحفيزية */
 .motto { font-size: 1.05rem; margin: 4px 0 0; color: var(--muted, #666); }
+/* الإدارة: قايمة جانبية + بحث */
+.adm-top { margin-bottom:16px; }
+.adm-search-wrap { position:relative; max-width:640px; }
+.adm-search { width:100%; box-sizing:border-box; padding:12px 16px; border:1px solid var(--line); border-radius:12px; font:inherit; background:#fff; }
+.adm-results { position:absolute; top:calc(100% + 6px); inset-inline:0; background:#fff; border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.1); z-index:30; padding:6px; display:flex; flex-direction:column; }
+.adm-results[hidden] { display:none; }
+.adm-results button { all:unset; cursor:pointer; padding:9px 12px; border-radius:8px; display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; }
+.adm-results button:hover, .adm-results button:focus { background:var(--bg); }
+.adm-body { display:flex; gap:18px; align-items:flex-start; flex-wrap:wrap; }
+.adm-nav { flex:0 0 230px; background:#fff; border:1px solid var(--line); border-radius:var(--r); padding:10px; display:flex; flex-direction:column; gap:2px; position:sticky; top:12px; }
+.adm-nav .adm-group { font-size:.78em; font-weight:700; color:var(--muted); padding:12px 10px 4px; }
+.adm-nav button { all:unset; box-sizing:border-box; cursor:pointer; display:flex; align-items:center; gap:8px; width:100%; padding:9px 10px; border-radius:9px; }
+.adm-nav button:hover { background:var(--bg); }
+.adm-nav button.on { background:var(--brand); color:#fff; }
+.adm-nav .ic { width:22px; text-align:center; display:inline-flex; justify-content:center; }
+.adm-main { flex:999 1 560px; min-width:0; }
+.adm-subtabs { border-bottom:1px solid var(--line); padding-bottom:10px; }
+.adm-row { cursor:pointer; } .adm-row:hover td { background:#faf8f4; } .adm-row.on td { background:#fbf6e6; }
+.adm-board { display:flex; flex-direction:column; gap:4px; } .adm-board p { margin:2px 0; } .adm-board button { align-self:flex-start; margin-top:6px; }
+@media (max-width:820px) { .adm-nav { position:static; flex:1 1 100%; flex-direction:row; flex-wrap:wrap; } .adm-nav .adm-group { width:100%; } .adm-nav button { width:auto; } }
+.adm .adm-row td.small { white-space:normal; min-width:90px; } .adm .adm-row td.adm-roles { min-width:260px; line-height:1.6; }
