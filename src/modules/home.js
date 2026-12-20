@@ -17,10 +17,14 @@ export async function render({ store, brand, member, user }) {
   wrap.append(card(`أهلاً ${member.name || ''} 👋`,
     h('p', { class: 'muted' }, `${brand.name}${brand.tagline ? ' · ' + brand.tagline : ''}`)));
 
-  wrap.append(card('مهامي',
-    mine.length ? h('ul', { class: 'list' }, mine.map(t =>
-      h('li', {}, h('span', {}, moduleById(t.module)?.icon || '•', ' ', t.title), h('small', { class: 'muted' }, dateShort(t.due)))))
-      : empty('مفيش مهام عليك في البراند ده 🎉')));
+  // «مهامي»: المستني منك في كل نظام (تجهيز الطلبات والمبيعات من بياناتهم الحقيقية، والباقي لينك مباشر)
+  const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك من الأنظمة…'));
+  wrap.append(card('مهامي', box));
+  collectTasks({ store, brand, member, user, mine }).then(items => {
+    box.replaceChildren(items.length ? h('ul', { class: 'list tasks' }, items.map(t =>
+      h('li', {}, h('a', { href: t.href, class: 'task-link' }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))))
+      : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
+  });
 
   if (roleIn(member, brand.id, 'orders')) {
     wrap.append(card('ملخص الطلبات',
@@ -39,3 +43,60 @@ export async function render({ store, brand, member, user }) {
 }
 
 const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('span', {}, label));
+
+// ===== مهامي من كل الأنظمة =====
+const SALES_FB = { apiKey: 'AIzaSyDpEz0dfxRKBYGbPKUKIQUPDqaJZzg2P50', authDomain: 'ajdad-sales.firebaseapp.com', projectId: 'ajdad-sales', appId: '1:176114274142:web:bdc38922cb08f0a01ec9cf' };
+const FBV = 'https://www.gstatic.com/firebasejs/12.9.0';
+const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+let salesConn = null;
+async function salesDb(store) { // دخول تطبيق المبيعات بنفس الشخص (الدخول الموحد) عشان نقرا المستني منه بصلاحياته هو
+  if (!salesConn) salesConn = (async () => {
+    const [{ initializeApp, getApps }, A, F] = await Promise.all([import(`${FBV}/firebase-app.js`), import(`${FBV}/firebase-auth.js`), import(`${FBV}/firebase-firestore.js`)]);
+    const app = getApps().find(a => a.name === 'sales-ro') || initializeApp(SALES_FB, 'sales-ro');
+    const auth = A.getAuth(app);
+    if (!auth.currentUser) { const { token } = await store.call('ssoToken', { app: 'sales' }); await A.signInWithCustomToken(auth, token); }
+    return { F, db: F.getFirestore(app) };
+  })().catch(e => { salesConn = null; throw e; });
+  return salesConn;
+}
+async function collectTasks({ store, brand, member, user, mine }) {
+  const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '•', text: t.title, href: `#/${brand.id}/${t.module || 'home'}` }));
+  const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true;
+  const jobs = [];
+  const fr = roleIn(member, brand.id, 'fulfillment');
+  if (on('fulfillment') && fr && fr !== 'viewer') jobs.push((async () => {
+    const d = await store.call('fulfillment', { brandId: brand.id, action: 'getData', args: [] });
+    const O = d.orders || [], by = s => O.filter(o => o['المرحلة'] === s).length;
+    const href = `#/${brand.id}/fulfillment`;
+    const tr = by('بانتظار تأكيد التحويل'), wait = by('بانتظار الإصدار');
+    const bundles = (d.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || '')) && (b['رابط البوليصات'] || b['رابط الفواتير'])).length;
+    if (wait) out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href });
+    if (tr && fr === 'manager') out.push({ icon: '🏦', text: 'تحويلات مستنية تأكيد', count: tr, href, warn: true });
+    if (bundles) out.push({ icon: '📤', text: 'تجميعات جاهزة تتبعت للمندوب', count: bundles, href, warn: true });
+  })().catch(() => {}));
+  const sr = roleIn(member, brand.id, 'sales');
+  if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
+    const { F, db } = await salesDb(store);
+    const g = async q => { try { return (await F.getDocs(q)).docs.map(x => x.data()); } catch { return []; } };
+    const today = ryDay(), href = `#/${brand.id}/sales`;
+    const [carts, fus, leads] = await Promise.all([
+      g(F.query(F.collection(db, 'carts'), F.where('rep', '==', em), F.where('outcome', '==', 'open'))),
+      g(F.query(F.collection(db, 'followups'), F.where('rep', '==', em), F.where('status', '==', 'open'))),
+      g(F.query(F.collection(db, 'leads'), F.where('rep', '==', em), F.where('status', '==', 'open')))]);
+    const c = carts.filter(k => !k.st || k.st === 'new' || (k.next && k.next <= today)).length;
+    const f = Math.min(fus.filter(x => x.due <= today).length, 10);
+    const l = leads.filter(x => !x.until || x.until >= today).length;
+    if (c) out.push({ icon: '🛒', text: 'سلات متروكة تكلّمها', count: c, href, warn: true });
+    if (f) out.push({ icon: '⭐', text: 'عملاء تسألهم عن رضاهم', count: f, href });
+    if (l) out.push({ icon: '🔁', text: 'متابعات مفتوحة', count: l, href });
+    if (!c && !f && !l) out.push({ icon: '👥', text: 'عملاء النهارده في المبيعات', href });
+  })().catch(() => {}));
+  const pr = roleIn(member, brand.id, 'products');
+  if (on('products') && pr && pr !== 'viewer') out.push({ icon: '🏷️', text: pr === 'approver' ? 'منتجات مستنية اعتمادك' : 'منتجات مستنية شغلك', href: `#/${brand.id}/products` });
+  const cr = roleIn(member, brand.id, 'content');
+  if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
+  const ar = roleIn(member, brand.id, 'ads');
+  if (on('ads') && ar && ar !== 'viewer') out.push({ icon: '📊', text: 'سجّل صرف الإعلانات النهارده', href: `#/${brand.id}/ads` });
+  await Promise.all(jobs);
+  return out.sort((a, b) => (b.count != null) - (a.count != null));
+}

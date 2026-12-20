@@ -118,6 +118,7 @@ async function renderModule(mod, brand) {
   const role = roleIn(ctx.member, brand.id, mod.id);
   const key = brand.id + '/' + mod.id;
   if (!opened.has(key)) { opened.add(key); store.log('open', 'فتح ' + mod.name, { brandId: brand.id, module: mod.id }); }
+  document.body.classList.toggle('legacy-on', mod.status === 'legacy' && !!brand.modules?.[mod.id]?.legacyUrl);
   if (mod.status === 'legacy') {
     // النظام القديم بتاع البراند ده بس (اللينك محفوظ في إعدادات البراند)، مفيش لينك مشترك بين البراندات.
     const url = brand.modules?.[mod.id]?.legacyUrl;
@@ -125,7 +126,9 @@ async function renderModule(mod, brand) {
     return h('div', { class: 'legacy' },
       h('div', { class: 'legacy-bar' }, `${mod.name}: النظام الحالي شغال هنا لحد ما ينتقل للمنصة.`,
         h('a', { href: url, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
-      h('iframe', { src: url, title: mod.name, allow: 'clipboard-write; notifications', ...(mod.sso ? { 'data-sso': mod.sso } : {}) }));
+      h('iframe', { src: url, title: mod.name, allow: 'clipboard-write; notifications', ...(mod.sso ? { 'data-sso': mod.sso } : {}) }),
+      // على الموبايل النظام بياخد الشاشة كلها (من غير هيدر المنصة)، وده زرار القايمة العايم
+      h('button', { class: 'legacy-fab', title: 'قايمة المنصة', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰'));
   }
   if (mod.status === 'planned') {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
