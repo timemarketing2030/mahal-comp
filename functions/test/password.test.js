@@ -11,7 +11,7 @@ function fakes({ members = [], users = [] } = {}) {
   const auth = {
     getUserByEmail: async e => { if (!list.has(e)) throw Object.assign(new Error('x'), { code: 'auth/user-not-found' }); return list.get(e); },
     createUser: async u => { log.push(['create', u]); list.set(u.email, { ...u, uid: 'n' }); },
-    deleteUser: async uid => { log.push(['delete', uid]); for (const [k, v] of list) if (v.uid === uid) list.delete(k); },
+    updateUser: async (uid, v) => { log.push(['update', uid, v]); },
   };
   let t = 1_000_000;
   const h = passwordHandlers({ db, WS: 'ws', auth, HttpsError, now: () => t });
@@ -37,10 +37,13 @@ test('باسورد: حساب جوجل موجود مايتلمسش', async () => 
   assert.equal(log.length, 0);
 });
 
-test('باسورد: حساب مش متأكد اتعمل من برّه بيتمسح ويتعمل من جديد', async () => {
-  const { h, log } = fakes({ members: ['a@x.com'], users: [{ email: 'a@x.com', uid: 'bad', emailVerified: false }] });
+test('باسورد: حساب قديم مش متأكد مايتمسحش، بيتأكد وباسورده القديم يبطل', async () => {
+  const { h, log } = fakes({ members: ['a@x.com'], users: [{ email: 'a@x.com', uid: 'old', emailVerified: false }] });
   await h.prepare({ data: { email: 'a@x.com' } });
-  assert.deepEqual(log.map(x => x[0]), ['delete', 'create']);
+  assert.deepEqual(log.map(x => x[0]), ['update']);
+  assert.equal(log[0][1], 'old');
+  assert.equal(log[0][2].emailVerified, true);
+  assert.ok(log[0][2].password.length >= 20);
 });
 
 test('باسورد: طلب واحد في الدقيقة، وإيميل غلط مرفوض', async () => {
