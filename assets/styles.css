@@ -155,3 +155,6 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
   .orders-table .o-ex { grid-column:1 / -1; font-size:.8em; } .orders-table .o-ex:empty { display:none; }
   .filters { flex-wrap:wrap; }
 }
+.rules-group { border:1px solid #0001; border-radius:8px; padding:6px 10px; margin:6px 0; }
+.rules-group > summary { cursor:pointer; font-weight:600; padding:4px 0; }
+.rules-group .field { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
