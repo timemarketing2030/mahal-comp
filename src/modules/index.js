@@ -113,7 +113,7 @@ export const MODULES = [
   },
   {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
-    id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting',
+    id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {

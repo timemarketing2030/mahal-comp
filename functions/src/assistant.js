@@ -25,11 +25,13 @@ export function canUseAssistant(m) {
 }
 
 // يقدر يقرا بيانات القسم ده في البراند ده عن طريق المساعد؟ (مدير البراند بيقرا كل أقسام براندُه)
+export const PRIVATE_MODULES = ['accounting'];
 export function canRead(m, brandId, moduleId) {
   if (isBoss(m)) return true;
   const B = m?.brands?.[brandId];
   if (!B) return false;
-  if (B.manager) return true;
+  // مدير البراند بيشوف أقسام البراند، ماعدا الحسابات: دي بدور صريح بس (قرار اسلام 2026-12-20)
+  if (B.manager && !PRIVATE_MODULES.includes(moduleId)) return true;
   return !!B.modules?.[moduleId];
 }
 
