@@ -1,0 +1,62 @@
+// داشبورد الإعلانات جوه المنصة: الصرف والنتايج من حسابات الإعلانات المسحوبة بالـ API (adAccounts/*/days)
+// + مبيعات البراند الفعلية من الطلب الموحّد، فالعائد الحقيقي = مبيعات المتجر ÷ الصرف.
+import { campaignCounts, convert } from './accounting.js';
+
+const riyadhDay = iso => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(iso));
+const r2 = v => Math.round((+v || 0) * 100) / 100;
+const NOT_SOLD = new Set(['pending_payment', 'cancelled', 'failed']);
+
+// sources: [{platform, accountId, include?, exclude?, match?}] ، days: {'<p>_<acct>': {date: {campaigns, currency}}}
+export function adsAggregate({ sources = [], days = {}, accounts = {}, currency = 'SAR', from, to }) {
+  const byDay = {}, byPlat = {}, byCamp = {}, warn = new Set();
+  for (const src of sources) {
+    const key = `${src.platform}_${src.accountId}`;
+    for (const [date, d] of Object.entries(days[key] || {})) {
+      if (date < from || date > to) continue;
+      const cur = d.currency || accounts[key]?.currency || currency;
+      for (const c of d.campaigns || []) {
+        if (!campaignCounts(c, src)) continue;
+        const cc = c.currency || cur;
+        if (cc !== currency && convert(1, cc, currency) === 1) warn.add(cc);
+        const spend = convert(c.spend, cc, currency), value = convert(c.value, cc, currency), purchases = +c.purchases || 0;
+        const D = (byDay[date] ||= { spend: 0, purchases: 0, value: 0, plat: {} });
+        D.spend += spend; D.purchases += purchases; D.value += value;
+        const DP = (D.plat[src.platform] ||= { spend: 0, purchases: 0, value: 0 }); DP.spend += spend; DP.purchases += purchases; DP.value += value;
+        const P = (byPlat[src.platform] ||= { platform: src.platform, spend: 0, purchases: 0, value: 0 }); P.spend += spend; P.purchases += purchases; P.value += value;
+        const C = (byCamp[`${key}:${c.campaignId}`] ||= { platform: src.platform, account: accounts[key]?.name || src.accountId, campaignId: String(c.campaignId), name: c.name || '', spend: 0, purchases: 0, value: 0, last: '' });
+        C.spend += spend; C.purchases += purchases; C.value += value; if (date > C.last) { C.last = date; C.name = c.name || C.name; }
+      }
+    }
+  }
+  const fin = o => ({ ...o, spend: r2(o.spend), value: r2(o.value), purchases: r2(o.purchases), roas: o.spend ? r2(o.value / o.spend) : null, cpa: o.purchases ? r2(o.spend / o.purchases) : null });
+  return {
+    byDay: Object.fromEntries(Object.entries(byDay).map(([d, x]) => [d, { ...fin(x), plat: Object.fromEntries(Object.entries(x.plat).map(([p, v]) => [p, fin(v)])) }])),
+    platforms: Object.values(byPlat).map(fin).sort((a, b) => b.spend - a.spend),
+    campaigns: Object.values(byCamp).map(fin).sort((a, b) => b.spend - a.spend),
+    currencies: [...warn],
+  };
+}
+
+// الطلبات ← مبيعات لكل يوم (بتوقيت الرياض) ولكل منصة بيع
+export function salesAggregate(orders = [], from, to) {
+  const byDay = {}, byChannel = {};
+  for (const o of orders) {
+    if (!o.createdAt || NOT_SOLD.has(o.status)) continue;
+    const d = riyadhDay(o.createdAt);
+    if (d < from || d > to) continue;
+    const v = +o.total || 0;
+    const D = (byDay[d] ||= { orders: 0, revenue: 0 }); D.orders++; D.revenue += v;
+    const C = (byChannel[o.channel || 'other'] ||= { channel: o.channel || 'other', orders: 0, revenue: 0 }); C.orders++; C.revenue += v;
+  }
+  for (const x of [...Object.values(byDay), ...Object.values(byChannel)]) x.revenue = r2(x.revenue);
+  return { byDay, channels: Object.values(byChannel).sort((a, b) => b.revenue - a.revenue) };
+}
+
+export function totals(ads, sales) {
+  const t = { spend: 0, purchases: 0, value: 0, orders: 0, revenue: 0 };
+  for (const x of Object.values(ads.byDay)) { t.spend += x.spend; t.purchases += x.purchases; t.value += x.value; }
+  for (const x of Object.values(sales.byDay)) { t.orders += x.orders; t.revenue += x.revenue; }
+  for (const k of Object.keys(t)) t[k] = r2(t[k]);
+  return { ...t, roas: t.spend ? r2(t.revenue / t.spend) : null, platformRoas: t.spend ? r2(t.value / t.spend) : null,
+    costPerOrder: t.orders ? r2(t.spend / t.orders) : null, cpa: t.purchases ? r2(t.spend / t.purchases) : null };
+}

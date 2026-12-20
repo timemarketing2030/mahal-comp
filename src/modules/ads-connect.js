@@ -1,6 +1,7 @@
 // ربط منصات الإعلانات (للمدير): سيكرت التطبيق مرة واحدة، وبعدين «اربط بضغطة» تفتح صفحة موافقة المنصة وترجع هنا.
 // بعد الربط السيرفر بيسحب صرف كل حملة كل 3 ساعات، وقسم الحسابات بياخده بدل الإدخال اليدوي.
 import { h, card } from '../core/ui.js';
+import { guideBox } from '../connectors/guides.js';
 
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—';
 
@@ -63,6 +64,7 @@ export async function adsConnectView({ store, brand }, redraw) {
     return h('div', { class: 'connect-box' },
       h('p', {}, h('b', {}, p.name), ' ', h('small', { class: 'muted' }, state)),
       p.lastError ? h('p', { class: 'small err' }, '⚠️ ' + p.lastError) : null,
+      guideBox(p.id, p.status !== 'live'),
       h('div', { class: 'chips' }, secret, dev, save),
       h('div', { class: 'chips' }, go, pull),
       p.accounts.length ? h('ul', { class: 'list' }, [...p.accounts].sort((x, y) => (x.off - y.off) || String(x.name).localeCompare(String(y.name))).map(acctRow)) : null,

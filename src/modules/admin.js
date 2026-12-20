@@ -4,13 +4,14 @@ import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHa
 import { MODULES, ROLE_LABELS } from './index.js';
 import { sessionsView } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
+import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: التبويب المفتوح والبراند اللي بيتعدّل.
 const ui = { tab: 'brands', open: null };
 
 export async function render(ctx) {
-  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', ads: 'ربط الإعلانات', connectors: 'الموصّلات المتاحة' };
+  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', ads: 'ربط الإعلانات', guides: '📘 دليل الربط', connectors: 'الموصّلات المتاحة' };
   if (new URLSearchParams(location.search).get('ads')) ui.tab = 'ads';
   if (!ui.open) ui.open = ctx.brand?.id || null;
   const body = h('div');
@@ -18,7 +19,7 @@ export async function render(ctx) {
   const draw = async () => {
     bar.replaceChildren(...Object.entries(tabs).map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, ads: adsConnectView, connectors })[ui.tab](ctx, draw));
+    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, ads: adsConnectView, guides: guidesPage, connectors })[ui.tab](ctx, draw));
   };
   await draw();
   return h('div', {}, bar, body);
@@ -126,6 +127,7 @@ function brandEditor(b, store, refresh, redraw) {
           h('p', { class: 'muted small' }, spec.shared.note),
           h('p', { class: 'muted small' }, 'أو بطريقة تانية:')) : null,
         h('p', { class: 'muted small', dir: 'auto' }, spec.help.replace('{brand}', b.id)),
+        guideBox(ch.type, true),
         h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
           type: 'text', class: f.secret ? 'masked' : '', name: 'mc_' + f.id + '_' + Math.random().toString(36).slice(2), placeholder: f.placeholder || '', autocomplete: 'one-time-code', 'data-lpignore': 'true', 'data-1p-ignore': 'true', spellcheck: 'false', dir: 'ltr',
           oninput: e => { vals[f.id] = e.target.value.trim(); },

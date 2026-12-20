@@ -25,6 +25,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import * as adsApi from './ads-oauth.js';
+import { adsAggregate, salesAggregate, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -967,6 +968,42 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
   await db.doc(`${WS}/brands/${brandId}`).update({ 'modules.ads.sources': clean });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `حدّد حملات الإعلانات اللي تتحسب على البراند (${clean.length} حساب)`, brandId, by: who.email, at: new Date() });
   return { ok: true, count: clean.length };
+});
+
+// ─────────── داشبورد الإعلانات (من الـ API، بدل ملف الشهر) ───────────
+// المصادر: حملات البراند المتختارة في «حملات الإعلانات» (modules.ads.sources)، ولو مفيش: كل حساب إعلاني متربط بالبراند.
+export const adsDashboard = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
+  const { brandId, from, to } = req.data || {};
+  await adsRole(req.auth, brandId);
+  const okD = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  if (!okD(from) || !okD(to) || from > to) throw new HttpsError('invalid-argument', 'الفترة غلط.');
+  const span = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
+  if (span > 186) throw new HttpsError('invalid-argument', 'أقصى فترة 6 شهور.');
+  const pFrom = new Date(Date.parse(from) - span * 864e5).toISOString().slice(0, 10), pTo = new Date(Date.parse(from) - 864e5).toISOString().slice(0, 10);
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const currency = brand.currency || 'SAR';
+  let sources = (brand.modules?.ads?.sources || []).filter(x => x?.platform && x?.accountId), picked = true;
+  const all = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }));
+  if (!sources.length) { picked = false; sources = all.filter(a => a.brandId === brandId && !a.off).map(a => ({ platform: a.platform, accountId: a.accountId })); }
+  const keys = [...new Set(sources.map(x => `${x.platform}_${x.accountId}`))];
+  const accounts = Object.fromEntries(all.map(a => [a.key, a]));
+  const days = {};
+  await Promise.all(keys.map(async k => {
+    const ds = await db.collection(`${WS}/adAccounts/${k}/days`).where(FieldPath.documentId(), '>=', pFrom).where(FieldPath.documentId(), '<=', to).get();
+    days[k] = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
+  }));
+  // الطلبات: يوم زيادة من الناحيتين عشان فرق التوقيت (الرياض)
+  const start = new Date(Date.parse(pFrom) - 864e5).toISOString(), end = new Date(Date.parse(to) + 2 * 864e5).toISOString();
+  const orders = (await db.collection(`${WS}/brands/${brandId}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
+    .select('createdAt', 'status', 'total', 'channel').get()).docs.map(d => d.data());
+  const ads = adsAggregate({ sources, days, accounts, currency, from, to }), sales = salesAggregate(orders, from, to);
+  const pAds = adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), pSales = salesAggregate(orders, pFrom, pTo);
+  const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
+  const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
+  return { currency, from, to, picked, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
+    totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
+    campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, lastSync, errors: errors.slice(0, 5) };
 });
 
 // ─────────── منصات الإعلانات: ربط بضغطة وسحب صرف الحملات ───────────

@@ -1,7 +1,8 @@
 // الإعلانات: غرفة متابعة الإعلانات جوه المنصة.
-// الشاشة نفسها (dashboard.html) اتنقلت هنا من التطبيق القديم، وأرقامها بتيجي من مصدر بيانات البراند
-// (سكريبت جوجل اللي بيقرا ملفات «متابعة الإعلانات» وأرقام سلة). كل براند ليه مصدره في إعداداته.
+// «الداشبورد» من الربط المباشر بالمنصات + مبيعات البراند (native.js). «الداشبورد القديم» (dashboard.html) بيقرا من
+// سكريبت جوجل وملفات «متابعة الإعلانات»، وبيظهر بس لو البراند لسه عنده مصدر بيانات في إعداداته.
 import { h, empty, money } from '../../core/ui.js';
+import { nativeDashboard } from './native.js';
 
 const shim = api => '<script>(function(){var API=' + JSON.stringify(api) + ';var MAP={getData:"data",pullSalla:"pull"};' +
   'function mk(ok,fail){return new Proxy({},{get:function(_,k){' +
@@ -22,9 +23,10 @@ export async function render(ctx) {
   const body = h('div', { class: 'ads-body' });
   const bar = h('div', { class: 'tabs' });
   const draw = async () => {
-    bar.replaceChildren(...[['dash', '📊 الداشبورد'], ...(canEnter ? [['entry', '📝 تسجيل الصرف']] : [])].map(([k, l]) =>
+    const old = ctx.brand.modules?.ads?.dataUrl;
+    bar.replaceChildren(...[['dash', '📊 الداشبورد'], ...(old ? [['old', '📄 الداشبورد القديم']] : []), ...(canEnter ? [['entry', '📝 تسجيل الصرف']] : [])].map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(ui.tab === 'entry' && canEnter ? await entry(ctx) : await dashboard(ctx));
+    body.replaceChildren(ui.tab === 'entry' && canEnter ? await entry(ctx) : ui.tab === 'old' && old ? await dashboard(ctx) : await nativeDashboard(ctx));
   };
   await draw();
   return h('div', { class: 'ads' }, bar, body);

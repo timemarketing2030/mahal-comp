@@ -1,0 +1,82 @@
+// دليل الربط خطوة بخطوة لكل منصة: بيظهر جنب خانة الربط وفي الإدارة ← «دليل الربط».
+// الخطوات عامة لأي براند؛ تطبيقات المطوّر بتاعة المنصة اسمها «Mahal Comp» في كل مكان.
+import { h } from '../core/ui.js';
+
+const L = (text, href) => ({ text, href });
+export const GUIDES = {
+  // ─── منصات البيع (الإدارة ← البراندات ← البراند ← القنوات) ───
+  salla: { name: 'سلة', where: 'الإدارة ← البراندات ← البراند ← القنوات ← سلة ← ربط', steps: [
+    'لو المتجر عليه تطبيق «لوحة الطلبات» القديم: دوس «🔑 استخدم مفتاح لوحة الطلبات» وخلاص، السيرفر بياخد نفس المفتاح وبيجدده لوحده.',
+    ['متجر جديد: من ', L('بوابة شركاء سلة', 'https://portal.salla.partners/'), ' اعمل تطبيق خاص، وفي إعداداته حط Webhook URL اللي مكتوب في خانة الربط واختار Easy Mode.'],
+    'ثبّت التطبيق على المتجر. سلة هتبعت المفتاح للسيرفر لوحدها والقناة هتبقى «متوصلة».',
+  ], note: 'أول سحب بياخد آخر 90 يوم على مراحل (كل ربع ساعة).' },
+  woocommerce: { name: 'ووكومرس', where: 'القنوات ← ووكومرس ← ربط', steps: [
+    'اكتب لينك المتجر ودوس «🔗 اربط بضغطة».',
+    'هتفتح صفحة ووردبريس: لازم تكون داخل بحساب أدمن. دوس Approve.',
+    'هترجع للمنصة والمتجر متربط، من غير ما تنسخ أي مفاتيح.',
+    'بديل يدوي: WooCommerce ← Settings ← Advanced ← REST API ← Add key (Read/Write)، والزق ck_ و cs_.',
+  ] },
+  amazon: { name: 'أمازون', where: 'القنوات ← أمازون ← ربط', steps: [
+    ['ادخل ', L('Solution Provider Portal', 'https://solutionproviderportal.amazon.com/sellingpartner/developerconsole'), ' بحساب البائع الرئيسي (هيطلب كود على الإيميل).'],
+    'في صف تطبيق «Mahal Comp»: من عمود LWA credentials دوس View، وانسخ Client identifier و Client secret.',
+    'من السهم ▾ جنب Edit App دوس Authorize ← Authorize app، وانسخ الـ Refresh token (بيبدأ بـ Atzr|).',
+    'في المنصة الزق التلاتة، واكتب السوق (SA أو AE أو EG)، ودوس «جرّب واربط».',
+  ], note: 'أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة، عشان كده المفاتيح بتتلزق مرة واحدة. عنوان العميل والبوليصات محتاجين صلاحية Direct-to-Consumer Shipping (مقيدة) من بروفايل المطوّر.' },
+  trendyol: { name: 'ترينديول', where: 'القنوات ← ترينديول ← ربط', steps: [
+    ['ادخل ', L('لوحة بائع ترينديول', 'https://partner.trendyol.com/'), ' بحساب صاحب الحساب الرئيسي (المستخدمين الفرعيين مابيشوفوش المفاتيح).'],
+    'من اسم الحساب فوق ← Account Details (معلومات الحساب) ← Integration Details (معلومات التكامل).',
+    'انسخ Seller ID و API Key و API Secret.',
+    'في المنصة الزقهم، واكتب السوق (SA للسعودية، AE للإمارات، KW للكويت)، ودوس «جرّب واربط».',
+  ], note: 'ترينديول بتسمح بسحب آخر شهر بس، فأول سحب بيجيب آخر 30 يوم.' },
+  noon: { name: 'نون', where: 'القنوات ← نون ← ربط', steps: [
+    ['ادخل ', L('noon partners', 'https://noon.partners/'), ' بحساب الأدمن.'],
+    'User & Access ← Project users ← اعمل مستخدم API جديد (Service account).',
+    'نزّل ملف المفاتيح (JSON). افتحه بأي محرر نصوص وانسخ محتواه كله.',
+    'في المنصة الزق المحتوى في خانة الملف. لو نون هي اللي بتشحن (FBN) سيب كود المستودع فاضي. لو انت اللي بتشحن (FBPI) اكتب كود المستودع اللي نون ادّتهولك.',
+  ], note: 'في FBN الطلبات بتيجي من تقرير الطلبات اللي نون بتطلّعه، فبتتأخر شوية عن لوحة نون.' },
+
+  // ─── الإعلانات (الإدارة ← ربط الإعلانات) ───
+  meta: { name: 'ميتا (فيسبوك وانستجرام)', where: 'الإدارة ← ربط الإعلانات ← ميتا', steps: [
+    ['من ', L('Meta for Developers', 'https://developers.facebook.com/apps/'), ' افتح تطبيق «Mahal Comp» ← App settings ← Basic ← App secret ← Show، وانسخه.'],
+    'في المنصة الزقه في خانة السيكرت ودوس «احفظ» (مرة واحدة بس).',
+    'دوس «🔗 اربط بضغطة»، وفي صفحة ميتا اختار البيزنس والحسابات الإعلانية ووافق.',
+    'هترجع للمنصة: جنب كل حساب اختار البراند بتاعه، أو «⛔ مش محتاجه».',
+  ] },
+  snap: { name: 'سناب شات', where: 'الإدارة ← ربط الإعلانات ← سناب', steps: [
+    ['من ', L('Snapchat Business Manager', 'https://business.snapchat.com/'), ' ← Business Details ← OAuth Apps ← «Mahal Comp».'],
+    'الـ Client Secret بيظهر مرة واحدة وقت عمل التطبيق. لو ضاع، اعمل OAuth app جديد بنفس رابط الرجوع وابعت الـ Client ID الجديد.',
+    'الزق السيكرت في المنصة ودوس «احفظ»، وبعدين «🔗 اربط بضغطة» ووافق.',
+    'حدد البراند لكل حساب إعلاني.',
+  ] },
+  tiktok: { name: 'تيك توك', where: 'الإدارة ← ربط الإعلانات ← تيك توك', steps: [
+    ['من ', L('TikTok API for Business', 'https://business-api.tiktok.com/portal/apps'), ' ← My Apps ← «Mahal Comp» ← App detail، وانسخ الـ Secret.'],
+    'الزقه في المنصة ودوس «احفظ».',
+    'دوس «🔗 اربط بضغطة»، اختار الحسابات الإعلانية (Advertisers) ووافق.',
+    'حدد البراند لكل حساب.',
+  ] },
+  google: { name: 'جوجل', where: 'الإدارة ← ربط الإعلانات ← جوجل', steps: [
+    ['من ', L('Google Cloud ← Credentials', 'https://console.cloud.google.com/apis/credentials'), ' (مشروع المنصة) افتح عميل OAuth «Mahal Comp Ads» ← Add secret، وانسخ السيكرت الجديد (جوجل مابتعرضش القديم).'],
+    ['توكن المطوّر: من حساب المدير في ', L('Google Ads', 'https://ads.google.com/aw/apicenter'), ' ← Tools ← API Center ← Developer token.'],
+    'الزق الاتنين في المنصة ودوس «احفظ».',
+    'دوس «🔗 اربط بضغطة» بالإيميل اللي عليه حساب المدير ووافق. الحسابات اللي تحت المدير هتظهر، حدد البراند لكل واحد.',
+    'حساب جديد مش ظاهر؟ ابعتله طلب ربط من حساب المدير (Accounts ← Sub-account settings ← Link) واقبله من الحساب نفسه.',
+  ] },
+};
+
+const part = x => typeof x === 'string' ? x : x.href ? h('a', { href: x.href, target: '_blank', rel: 'noopener' }, x.text) : x.text;
+export function guideBox(id, open = false) {
+  const g = GUIDES[id];
+  if (!g) return null;
+  return h('details', { class: 'guide', open },
+    h('summary', {}, `📘 دليل ربط ${g.name} خطوة بخطوة`),
+    h('ol', {}, g.steps.map(s => h('li', {}, (Array.isArray(s) ? s : [s]).map(part)))),
+    g.note ? h('p', { class: 'muted small' }, g.note) : null);
+}
+// صفحة كل الأدلة (الإدارة ← دليل الربط)
+export function guidesPage() {
+  const sec = (title, ids) => h('div', {}, h('h4', {}, title), ids.map(id => h('div', {}, h('p', { class: 'muted small' }, '📍 ', GUIDES[id].where), guideBox(id))));
+  return h('section', { class: 'card' }, h('h3', {}, 'دليل الربط'),
+    h('p', { class: 'muted small' }, 'المفاتيح بتتلزق مرة واحدة وبتتحفظ على السيرفر بس، ومحدش يقدر يشوفها تاني من المنصة. كل براند بيربط حساباته هو.'),
+    sec('منصات البيع', ['salla', 'woocommerce', 'amazon', 'trendyol', 'noon']),
+    sec('الإعلانات', ['meta', 'snap', 'tiktok', 'google']));
+}

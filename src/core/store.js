@@ -61,6 +61,20 @@ function demoStore() {
       }
       // حملات الإعلانات في التجريبي: حساب سناب وهمي فيه حملة للمتجر وحملة للتصنيع
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
+      // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة
+      if (name === 'adsDashboard') {
+        const ds = []; for (let d = data.from; d <= data.to; d = new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10)) ds.push(d);
+        const byDay = {}, salesByDay = {}; let sp = 0, rv = 0, od = 0, pu = 0, va = 0;
+        ds.forEach((d, i) => { const m = 900 + (i * 137) % 400, s = 300 + (i * 71) % 200, o = 12 + (i * 5) % 9;
+          byDay[d] = { spend: m + s, purchases: o - 3, value: (m + s) * 2.1, plat: { meta: { spend: m }, snap: { spend: s } } };
+          salesByDay[d] = { orders: o, revenue: o * 310 }; sp += m + s; rv += o * 310; od += o; pu += o - 3; va += (m + s) * 2.1; });
+        const T = k => ({ spend: sp * k, revenue: rv * k, orders: Math.round(od * k), purchases: pu * k, value: va * k, roas: Math.round(rv / sp * 100) / 100, platformRoas: 2.1, costPerOrder: Math.round(sp / od), cpa: Math.round(sp / pu) });
+        return { currency: 'SAR', from: data.from, to: data.to, picked: false, accounts: [{ key: 'meta_demo', platform: 'meta', name: 'حساب ميتا تجريبي' }],
+          totals: T(1), prev: { ...T(0.9), roas: 2.2 }, byDay, salesByDay,
+          platforms: [{ platform: 'meta', spend: sp * 0.7, purchases: pu * 0.6, value: va * 0.65, roas: 1.95, cpa: 95 }, { platform: 'snap', spend: sp * 0.3, purchases: pu * 0.4, value: va * 0.35, roas: 2.45, cpa: 60 }],
+          campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
+          channels: [{ channel: 'salla', orders: od - 5, revenue: rv * 0.85 }, { channel: 'amazon', orders: 5, revenue: rv * 0.15 }], currencies: [], lastSync: new Date().toISOString(), errors: [] };
+      }
       if (name === 'saveAdSources') { const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.modules.ads = { ...(bb.modules.ads || {}), sources: data.sources }; save(); } return { ok: true, count: data.sources.length }; }
       if (name === 'fulfillment') throw new Error('تجهيز الطلبات مش متاح في الوضع التجريبي.');
       if (name === 'provisionBrand') { const d = 'https://drive.google.com/'; const st = { folder: { url: d }, products: { url: d }, content: { url: d }, backup: { url: d }, sheet: { url: d } }; const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.storage = st; save(); } return st; }
