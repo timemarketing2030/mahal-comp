@@ -57,6 +57,7 @@ export const fromChannel = {
       seoTitle: p.metadata?.title || null, seoDesc: p.metadata?.description || null, seoSlug: p.metadata?.url || null,
       tags: (p.tags || []).map(t => t.name || t).filter(x => typeof x === 'string'),
       images: [...(p.images || [])].sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || (a.sort || 0) - (b.sort || 0)).map(i => i.url || i.original || i.image?.original).filter(Boolean),
+      imageIds: [...(p.images || [])].sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || (a.sort || 0) - (b.sort || 0)).map(i => i.id != null ? String(i.id) : null),
       brandRef: p.brand?.id ? String(p.brand.id) : null,
       // الخيارات (مقاسات/أحجام): كود كل خيار تحت المنتج الأب
       variants: (p.skus || []).map(x => ({ id: String(x.id), sku: x.sku || null })),
@@ -101,7 +102,7 @@ export const toChannel = {
       out.product_type = 'product';
       out.require_shipping = true;
       if (brandRef) out.brand_id = +brandRef;
-      if (it.images?.length) out.images = it.images.map((u, i) => ({ original: u, default: i === 0, sort: i + 1, alt: it.name }));
+      // الصور بتترفع بعد الإنشاء واحدة واحدة (POST products/{id}/images) من الوسيط، وسلة بتخلي المنتج مخفي لحد أول صورة
       out.status = hidden || it.status === 'hidden' ? 'hidden' : 'sale';
     }
     return out;
@@ -117,21 +118,29 @@ export const toChannel = {
       short_description: it.subtitle || undefined, description: it.description || undefined,
       categories: categoryId ? [{ id: +categoryId }] : undefined,
     };
+    if (it.images?.length) out.images = it.images.map(u => ({ src: wooSrc(u) }));
     if (create) {
       out.type = 'simple';
-      if (it.images?.length) out.images = it.images.map(u => ({ src: u }));
       out.status = hidden || it.status === 'hidden' ? 'draft' : 'publish';
     } else if (it.status === 'hidden' || it.status === 'live') out.status = it.status === 'hidden' ? 'draft' : 'publish';
     return out;
   },
 };
+// ووكومرس بيرفض رابط صورة من غير امتداد (زي صور الدرايف): الامتداد بعد # مابيتبعتش مع الطلب بس بيعدّي الفحص
+export const wooSrc = u => /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(u) ? u : u + '#image.jpg';
+// بصمة قايمة الصور: لو الكتالوج اتغير عن آخر رفع/استيراد للمنصة دي، الصور تتبعت تاني
+export const imagesSig = list => { let h = 0; for (const c of (list || []).join('|')) h = (h * 31 + c.codePointAt(0)) >>> 0; return (list || []).length + ':' + h.toString(36); };
+// صورة من الدرايف: رابط مباشر بيشتغل في المتصفح وبتقراه سلة وووكومرس (الملف لازم يبقى «أي حد معاه اللينك»)
+export const driveImageUrl = id => `https://lh3.googleusercontent.com/d/${id}=s2000`;
+export const driveIdOf = u => (String(u).match(/lh3\.googleusercontent\.com\/d\/([\w-]{20,})/) || String(u).match(/drive\.google\.com\/.*?(?:id=|\/d\/)([\w-]{20,})/) || [])[1] || null;
+
 // كل حقل موحّد بيروح لأنهي مفاتيح في جسم المنصة (للتحديث الجزئي)
 export const PAYLOAD_KEYS = {
   salla: { name: ['name'], price: ['price', 'sale_price'], salePrice: ['price', 'sale_price'], cost: ['cost_price'], qty: ['quantity', 'unlimited_quantity'],
     weight: ['weight', 'weight_type'], subtitle: ['subtitle'], description: ['description'], seoTitle: ['metadata_title'], seoDesc: ['metadata_description'],
     category: ['categories'] },
   woocommerce: { name: ['name'], price: ['regular_price', 'sale_price'], salePrice: ['regular_price', 'sale_price'], qty: ['manage_stock', 'stock_quantity'],
-    weight: ['weight'], subtitle: ['short_description'], description: ['description'], category: ['categories'], status: ['status'] },
+    weight: ['weight'], subtitle: ['short_description'], description: ['description'], category: ['categories'], status: ['status'], images: ['images'] },
 };
 // سلة بتحتاج الاسم والسعر في أي تحديث
 const ALWAYS = { salla: ['name', 'price'], woocommerce: [] };
@@ -154,6 +163,11 @@ export function diff(local, remote, fields = COMPARE) {
     const l = local?.[f], r = remote?.[f];
     if (f === 'status' && !['live', 'hidden'].includes(l)) continue;
     if (l == null || l === '' || (Array.isArray(l) && !l.length)) continue;
+    if (f === 'images') {
+      const sig = local.links?.[remote?.channel]?.imagesSig;
+      if (sig ? sig !== imagesSig(l) : (l || []).length !== (r || []).length) out.push({ field: f, local: l, remote: r ?? [] });
+      continue;
+    }
     if (!sameValue(f, l, r, remote)) out.push({ field: f, local: l, remote: r ?? null });
   }
   return out;
@@ -203,14 +217,16 @@ export function planPush(type, it, remote, opts = {}) {
   if (!remote) {
     const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss });
     if (pr.length) return { action: 'blocked', problems: pr };
-    return { action: 'create', payload: clean(to(it, { ...opts, create: true })) };
+    return { action: 'create', payload: clean(to(it, { ...opts, create: true })), ...(type === 'salla' && it.images?.length ? { images: { add: it.images, remove: [] } } : {}) };
   }
   const pr = problems(it, { allowLoss: opts.allowLoss || it.allowLoss });
   if (pr.length) return { action: 'blocked', problems: pr, ref: remote.ref };
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
   const statusTo = type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
-  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status'));
+  // سلة: الصور الجديدة بتترفع واحدة واحدة وبعدين القديمة بتتمسح (عشان المنتج مايفضلش من غير صور)
+  const images = type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
+  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status') || (images && d.field === 'images'));
   if (!changes.length) return { action: 'same', ref: remote.ref };
   const full = clean(to(it, { ...opts, create: false }));
   const keys = new Set([...changes.flatMap(d => PAYLOAD_KEYS[type][d.field] || []), ...ALWAYS[type]]);
@@ -221,7 +237,7 @@ export function planPush(type, it, remote, opts = {}) {
     payload.categories = type === 'salla' ? ids.map(Number) : ids.map(id => ({ id: +id }));
   }
   if (!payload.categories && keys.has('categories')) delete payload.categories;
-  return { action: 'update', ref: remote.ref, changes, payload, ...(statusTo ? { statusTo } : {}) };
+  return { action: 'update', ref: remote.ref, changes, payload, ...(statusTo ? { statusTo } : {}), ...(images ? { images } : {}) };
 }
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
@@ -244,6 +260,7 @@ export function importRow(remote, existing = null, fields = null) {
   // الفاضي على المنصة مابيمسحش اللي في الكتالوج، إلا لو الحقل اتختار بالاسم
   for (const f of take) if (remote[f] !== undefined && (remote[f] != null || (existing && fields))) base[f] = remote[f];
   if (!base.sku) base.sku = `${remote.channel}_${remote.ref}`;
-  base.links = { ...(existing?.links || {}), [remote.channel]: { ref: String(remote.ref), url: remote.url || null } };
+  base.links = { ...(existing?.links || {}), [remote.channel]: { ...(existing?.links?.[remote.channel] || {}), ref: String(remote.ref), url: remote.url || null,
+    ...(take.includes('images') ? { imagesSig: imagesSig(base.images) } : {}) } };
   return base;
 }

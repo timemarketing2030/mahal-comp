@@ -1,7 +1,7 @@
 // قسم المنتجات على السيرفر: سحب منتجات كل منصة لنسخة جوه المنصة (m/products/remote)،
 // والرفع من الكتالوج (m/products/items + m/products/costs) للمنصة: إنشاء أو تحديث الحقول اللي اتغيرت بس.
 // سلة بتعدّي من وسيط Apps Script (قفل الـ IP)، فالوسيط لازم يسمح بـ POST products و PUT products/{id}.
-import { sallaGet } from './salla-http.js';
+import { sallaGet, relayCall } from './salla-http.js';
 import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
@@ -111,13 +111,22 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
     if (!['create', 'update'].includes(p.action)) continue;
     try {
       let res = await send(p.action, p.ref, p.payload);
-      if (p.statusTo && send.status) res = { ...res, ...(await send.status(p.ref, p.statusTo)), status: p.statusTo };
+      const ref = String(res.id ?? p.ref);
+      const item = rows.find(r => r.item.id === p.id).item;
+      // سلة: الصور واحدة واحدة من الوسيط (من الدرايف أو من الرابط)، وبعدها القديمة تتمسح، وبعدها الحالة
+      if (p.images && send.images) {
+        const r = await send.images(ref, p.images, item.name);
+        if (r.failed) p.warn = [p.warn, `${r.failed} صورة ماترفعتش${r.error ? ': ' + r.error : ''}`].filter(Boolean).join(' · ');
+        if (p.action === 'create' && !hidden && item.status !== 'hidden') p.statusTo = 'sale';
+      }
+      if (p.statusTo && send.status) await send.status(ref, p.statusTo);
+      if ((p.images || p.statusTo) && send.get) res = await send.get(ref).catch(() => res);
       const d = P.fromChannel[type](res, opts);
       p.ok = true; p.ref = d.ref;
       const { cost: rc, ...rd } = d;
       await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...rd, pulledAt: new Date().toISOString() });
       await db.doc(`${B}/m/products/costs/${REMOTE_COST}${type}_${d.ref}`).set({ cost: rc ?? null });
-      await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by } } }, { merge: true });
+      await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by, imagesSig: P.imagesSig(item.images) } } }, { merge: true });
     } catch (e) { p.ok = false; p.error = e.message; }
   }
   return { dryRun: false, channel: type, plan: plan.map(({ payload, ...x }) => x) };
@@ -133,6 +142,21 @@ async function sallaSender(s) {
   };
   const send = (action, ref, payload) => call(action === 'create' ? 'POST' : 'PUT', action === 'create' ? 'products' : `products/${ref}`, payload);
   send.status = (ref, status) => call('POST', `products/${ref}/status`, { status });
+  send.get = async ref => { const g = await sallaGet(`https://api.salla.dev/admin/v2/products/${ref}`, s.accessToken); return g.status === 200 ? g.body?.data || {} : {}; };
+  // الرفع بالملف (multipart) لازم من الوسيط: هو اللي بيجيب الصورة من الدرايف أو من الرابط ويبعتها لسلة
+  send.images = async (ref, { add = [], remove = [] }, alt) => {
+    let ok = 0, failed = 0, error = '';
+    for (const [i, url] of add.slice(0, 10).entries()) {
+      try {
+        const r = await relayCall({ action: 'sallaImage', token: s.accessToken, productId: String(ref), fileId: P.driveIdOf(url), url, isDefault: i === 0, sort: i + 1, alt: alt || '' });
+        if (r?.ok === false || (r?.status && (r.status < 200 || r.status >= 300))) throw new Error(r?.error || errMsg(r?.body) || String(r?.status));
+        ok++;
+      } catch (e) { failed++; error = e.message; }
+    }
+    // القديمة تتمسح بس لو الجديدة اترفعت كلها
+    if (!failed && ok) for (const id of remove) await call('DELETE', `products/images/${id}`).catch(e => { error = e.message; });
+    return { ok, failed, error };
+  };
   return send;
 }
 function wooSender(s) {
@@ -143,4 +167,47 @@ function wooSender(s) {
     if (!r.ok) throw new Error(`ووكومرس رد ${r.status}: ${errMsg(body)}`);
     return body || {};
   };
+}
+
+// ─────────── الصور من فولدر المنتج على الدرايف ───────────
+// فولدر الصور = إعداد القسم (imagesRoot) أو فولدر «صور المنتجات» بتاع البراند. جواه فولدر لكل منتج اسمه بيبدأ بالكود
+// (ولو جواه فولدر صور/pic بياخد منه). الوسيط بيخلي الصور «أي حد معاه اللينك» عشان تظهر وسلة/ووكومرس يقروها.
+export async function imagesRoot(db, B, brand) {
+  const st = await loadSettings(db, B);
+  const raw = st.imagesRoot || brand?.storage?.products?.id || brand?.storage?.products?.url || '';
+  return (String(raw).match(/[-\w]{25,}/) || [])[0] || null;
+}
+export async function fetchDriveImages(db, WS, brandId, ids) {
+  const B = `${WS}/brands/${brandId}`;
+  const brand = (await db.doc(B).get()).data();
+  const root = await imagesRoot(db, B, brand);
+  if (!root) throw new Error('مفيش فولدر صور للبراند: اعمل فولدرات الدرايف من الإدارة أو حط فولدر الصور في إعدادات المنتجات.');
+  const items = await loadCatalog(db, B, ids);
+  const out = [];
+  for (const it of items) {
+    try {
+      const r = await relayCall({ action: 'driveImages', root, sku: it.sku, name: it.name || '' });
+      if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
+      const files = (r.files || []).slice(0, 10);
+      const update = { imagesFolder: r.folder || null, imageFiles: files.map(f => ({ id: f.id, name: f.name })) };
+      if (files.length) update.images = files.map(f => P.driveImageUrl(f.id));
+      await db.doc(`${B}/m/products/items/${it.id}`).set(update, { merge: true });
+      out.push({ id: it.id, sku: it.sku, count: files.length, folder: r.folder || null });
+    } catch (e) { out.push({ id: it.id, sku: it.sku, count: 0, error: e.message }); }
+  }
+  return out;
+}
+export async function uploadDriveImage(db, WS, brandId, id, fileName, data) {
+  const B = `${WS}/brands/${brandId}`;
+  const brand = (await db.doc(B).get()).data();
+  const root = await imagesRoot(db, B, brand);
+  if (!root) throw new Error('مفيش فولدر صور للبراند.');
+  const [it] = await loadCatalog(db, B, [id]);
+  if (!it) throw new Error('المنتج مش موجود.');
+  const r = await relayCall({ action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName, data });
+  if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
+  const url = P.driveImageUrl(r.file.id);
+  const images = [...(it.images || []), url];
+  await db.doc(`${B}/m/products/items/${id}`).set({ images, imagesFolder: r.folder || it.imagesFolder || null, imageFiles: [...(it.imageFiles || []), { id: r.file.id, name: r.file.name }] }, { merge: true });
+  return { url, images, folder: r.folder || null };
 }

@@ -20,7 +20,7 @@ import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients } from './notify.js';
 import { passkeyHandlers } from './passkey.js';
 import { loadRules, isFridayRiyadh } from './rules.js';
-import { pullChannel, pushChannel, loadCatalog, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
+import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -829,3 +829,25 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 });
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات
+
+// «📂 هات الصور من الدرايف»: صور كل منتج من فولدره (للكاتب فأعلى)
+export const productImages = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
+  const { brandId, ids } = req.data || {};
+  if (!Array.isArray(ids) || !ids.length || ids.length > 100) throw new HttpsError('invalid-argument', 'اختار من 1 لـ 100 منتج.');
+  await prodRole(req.auth, brandId, 'writer');
+  try { return { results: await fetchDriveImages(db, WS, brandId, ids.map(String)) }; }
+  catch (e) { throw new HttpsError('failed-precondition', e.message); }
+});
+// رفع صورة من المنصة لفولدر المنتج على الدرايف (أقصى ~7 ميجا)
+export const productImageUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const { brandId, id, fileName, data } = req.data || {};
+  if (!id || typeof data !== 'string' || !data.length) throw new HttpsError('invalid-argument', 'مفيش صورة.');
+  if (data.length > 9.5e6) throw new HttpsError('invalid-argument', 'الصورة أكبر من 7 ميجا.');
+  if (!/\.(jpe?g|png|webp)$/i.test(String(fileName || ''))) throw new HttpsError('invalid-argument', 'الصورة لازم تبقى jpg أو png أو webp.');
+  const who = await prodRole(req.auth, brandId, 'writer');
+  try {
+    const r = await uploadDriveImage(db, WS, brandId, String(id), String(fileName).slice(0, 120), data);
+    await db.collection(`${WS}/events`).add({ type: 'products', text: `رفع صورة لمنتج ${id}`, brandId, by: who.email, byName: who.name, at: new Date() });
+    return r;
+  } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+});
