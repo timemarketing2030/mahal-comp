@@ -1,6 +1,7 @@
 // السيرفر (Cloud Functions). بيتنشر لما مشروع Firebase على Blaze يبقى جاهز.
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
 import { salesSyncData } from './sales-sync.js';
+import { cleanReport, formatReport } from './sales-reports.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
@@ -509,6 +510,20 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       const to = mem.docs.filter(d => { const x = d.data(); return x.isOwner || x.isAdmin || x.brands?.[brandId]?.modules?.sales === 'manager'; }).map(d => d.id).filter(e => e !== email);
       const out = await notifyUsers(to, { type: 'low_rating', title: `⚠️ تقييم ${r} من 5 من عميل`, body: `${String(args.name || 'عميل').slice(0, 40)}${args.ref ? ' · طلب ' + String(args.ref).slice(0, 15) : ''}${args.note ? ' · ' + String(args.note).slice(0, 120) : ''}`, link: `#/${brandId}/sales`, brandId }, { email, name: m.name || '' });
       return res.json({ sent: to.length, out: !!out });
+    }
+    if (action === 'report') { // تقارير فريق المبيعات (بدل مهام Claude المجدولة): التطبيق بيبعت الأرقام، وهنا بتتصاغ وتتبعت لمدير النظام مرة واحدة في اليوم لكل نوع
+      if (role !== 'manager') return res.status(403).json({ error: 'التقارير للإدارة بس' });
+      const rep = cleanReport(String(args.kind || ''), args.report || {});
+      const lock = db.doc(`${WS}/counters/salesreport_${brandId}_${rep.kind}_${rep.date}`);
+      try { await lock.create({ at: new Date(), by: email }); } catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return res.json({ dup: true }); throw e; }
+      const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+      const f = formatReport(rep, brand.name || '');
+      if (!f) { await lock.set({ skipped: 'all-started' }, { merge: true }); return res.json({ sent: 0, skipped: true }); }
+      const mem = await db.collection(`${WS}/members`).get();
+      const to = mem.docs.filter(d => d.data().isAdmin).map(d => d.id);
+      const out = await notifyUsers(to, { type: 'report', title: f.title, body: f.body, long: true, link: `#/${brandId}/sales`, brandId }, { email, name: 'تطبيق المبيعات' });
+      await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body }, { merge: true });
+      return res.json(out);
     }
     if (action === 'order') {
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
