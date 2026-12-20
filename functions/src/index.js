@@ -13,6 +13,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall } from './salla-http.js';
 import { SSO_APPS, mintFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
+import { issueOnSalla } from './salla-issue.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -342,4 +343,21 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على القسم ده.');
   try { return { token: await mintFor(app, email, m.name) }; }
   catch (e) { console.error('sso', app, e); throw new HttpsError('internal', 'مقدرتش أدخّلك النظام: ' + (e.message || e)); }
+});
+
+// ===== إصدار بوليصات سلة من المنصة (صلاحية الطلبات + الوسيط) =====
+export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
+  const { brandId, refs = null, dryRun = true } = req.data || {};
+  const who = await fulfillmentRole(req.auth, brandId);
+  if (who.role !== 'manager') throw new HttpsError('permission-denied', 'الإصدار لمدير القسم بس.');
+  const cfg = await boardConfig(db, WS, brandId);
+  const data = await boardCall(cfg, who, 'getData', []);
+  let orders = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار الإصدار' && /سلة/.test(o['المصدر'] || 'سلة'));
+  if (Array.isArray(refs) && refs.length) {
+    const want = new Set(refs.map(String));
+    orders = (data.orders || []).filter(o => want.has(String(o['رقم الطلب'])));
+  }
+  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], courier: o['شركة الشحن'] })), { dryRun: dryRun !== false });
+  if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
+  return out;
 });

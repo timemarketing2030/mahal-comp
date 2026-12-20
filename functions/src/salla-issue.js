@@ -1,0 +1,57 @@
+// إصدار بوليصات سلة من المنصة بصلاحية الطلبات بس (من غير متصفح):
+// 1) لو شركة الشحن من اللي بتتحول (لوجستي/أرامكس/فاستلو، مش الدولي) → نغيّرها لسحاب بنفس سعر الشحن قبل الإصدار.
+// 2) «إنشاء بوليصة شحن» من أوامر الطلبات في سلة (POST orders/actions create_shipping_policy).
+// الطلبات اللي بتتصدر هي اللي في مرحلة «بانتظار الإصدار» في لوحة الطلبات (يعني عدّت على قواعد الدفع والتحويل).
+import { getFirestore } from 'firebase-admin/firestore';
+import { resolveSecret } from './sync.js';
+
+const API = 'https://api.salla.dev/admin/v2/';
+export const SAHAB_ID = 2135451995; // «سحاب للحلول اللوجستية» في متجر أرض الأجداد
+const CONVERT = /لوجست|أرامكس|ارامكس|فاستلو|fastlo|aramex/i;
+const KEEP = /دولي|international/i;
+
+async function relay() {
+  const r = (await getFirestore('mahal').doc('workspaces/mahal/secrets/_salla_relay').get()).data();
+  if (!r?.url) throw new Error('الوسيط مش متسجّل');
+  return r;
+}
+async function salla(r, token, method, path, payload) {
+  const res = await fetch(r.url, { method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(60000), headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key: r.key, url: API + path, token, method, payload }) });
+  const out = await res.json().catch(() => null);
+  if (!out) throw new Error('الوسيط ماردّش صح (' + res.status + ')');
+  return out; // {status, body}
+}
+const errMsg = b => (b && (b.error?.message || b.message || JSON.stringify(b.error || b).slice(0, 200))) || '';
+
+// orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = {}) {
+  const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
+  if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
+  const r = await relay(), token = sec.accessToken;
+  const plan = [];
+  for (const o of orders) {
+    const ref = String(o.ref).trim();
+    const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
+    const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
+    if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
+    const convert = CONVERT.test(o.courier || '') && !KEEP.test(o.courier || '');
+    plan.push({ ref, id: found.id, courier: o.courier || '', convert, status: found.status?.slug || found.status?.name || '' });
+  }
+  if (dryRun) return { dryRun: true, plan };
+
+  for (const p of plan.filter(p => p.id && p.convert)) {
+    const u = await salla(r, token, 'put', 'orders/' + p.id, { courier_id: SAHAB_ID });
+    p.convertStatus = u.status;
+    if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = 'تحويل الشركة لسحاب اترفض: ' + errMsg(u.body); }
+  }
+  const ids = plan.filter(p => p.id && p.ok !== false).map(p => p.id);
+  if (!ids.length) return { plan, issued: 0 };
+  const a = await salla(r, token, 'post', 'orders/actions', { operations: [{ action_name: 'create_shipping_policy' }], filters: { order_ids: ids } });
+  const ops = a.body?.data || [];
+  for (const p of plan.filter(p => ids.includes(p.id))) {
+    p.ok = a.status < 300 && a.body?.success !== false;
+    p.step = 'issue'; p.msg = p.ok ? (ops[0]?.status || 'اتبعت') : ('الإصدار اترفض: ' + errMsg(a.body));
+  }
+  return { plan, issued: ids.length, actionStatus: a.status, operations: ops };
+}
