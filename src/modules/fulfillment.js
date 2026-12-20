@@ -35,12 +35,14 @@ export async function render(ctx) {
   const refsIn = x => [...new Set([...(String(x).match(/\b\d{8,10}\b/g) || []), ...(String(x).match(/\b\d{3}-\d{7}-\d{7}\b/g) || []).map(a => amzLink(a) || a)])];
   async function checkStates() {
     if (!data) return;
-    const refs = refsIn(val(data.state || {}, 'محتاج تدخلك')).filter(r => /^\d{6,12}$/.test(r));
+    const transfers = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار تأكيد التحويل').map(o => String(o['رقم الطلب']));
+    const refs = [...new Set([...refsIn(val(data.state || {}, 'محتاج تدخلك')), ...transfers])].filter(r => /^\d{6,12}$/.test(r));
     const key = refs.join(','); if (!refs.length || key === statesKey) return;
     try { states = await store.call('sallaTools', { brandId: brand.id, action: 'orderStates', args: { refs } }) || {}; statesKey = key; draw(); } catch { }
   }
   // سطور الملفات والصلاحيات والرصيد بتفضل لحد ما Claude يشيلها (مش مربوطة بحالة الطلب)
-  const lineDone = x => { if (/ملفات|فولدر|إذن|رصيد|المحفظة/.test(x)) return false; const r = refsIn(x); return r.length > 0 && r.every(n => states[n] && !PENDING.has(states[n].slug)); };
+  const bundleSent = x => (String(x).match(/[أا]?[\u0600-\u06FF]+-\d+/g) || []).some(n => (data?.bundles || []).some(b => String(b['رقم التجميعة']) === n && /اتبعت/.test(String(b['الحالة'] || ''))));
+  const lineDone = x => { if (bundleSent(x)) return true; if (/ملفات|فولدر|إذن|رصيد|المحفظة/.test(x)) return false; const r = refsIn(x); return r.length > 0 && r.every(n => states[n] && !PENDING.has(states[n].slug)); };
   async function load() {
     try { data = await call('getData'); } catch (e) { root.replaceChildren(empty('⚠️ ' + e.message)); return; }
     draw(); checkLive(); checkStates();
@@ -200,7 +202,11 @@ export async function render(ctx) {
   const wa = (phone, text) => `https://wa.me/${String(phone || '').replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}`;
   const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { prompt('انسخها من هنا:', t); } };
   function transferBox(o) {
-    const ref = String(o['رقم الطلب']), amt = o['المبلغ'] ? `${o['المبلغ']} ر.س` : '', note = String(o['ملاحظات'] || '').split('\n').find(x => /حو[ّ]?ل/.test(x)) || '';
+    const ref0 = String(o['رقم الطلب']), st = states[ref0], trk = String(o['رقم البوليصة'] || '').trim();
+    // اتصدر بالفعل (بوليصة في اللوحة أو حالته في سلة مش مستنية) — مايتعرضش للتأكيد عشان مايتصدرش مرتين
+    if (trk || (st && !PENDING.has(st.slug))) return h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700;margin-top:6px' }, `✅ اتصدر خلاص${trk ? ' (بوليصة ' + trk + ')' : ''}${st ? ' — حالته في سلة «' + st.name + '»' : ''} — اللوحة لسه ماتحدثتش`);
+    if (!st && statesKey === '') return h('div', { class: 'small muted', style: 'margin-top:6px' }, '… بيتأكد من حالته في سلة');
+    const ref = ref0, amt = o['المبلغ'] ? `${o['المبلغ']} ر.س` : '', note = String(o['ملاحظات'] || '').split('\n').find(x => /حو[ّ]?ل/.test(x)) || '';
     const owner = ['السلام عليكم أبو فهد 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${o['العميل'] || ''}${amt ? ' — ' + amt : ''}`, note && !note.includes(ref) ? note : '', 'وصل؟ 🙏'].filter(Boolean).join('\n');
     const cust = `هلا ${first(o['العميل'])} 🌿\nمعك خدمة عملاء أرض الأجداد. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
     const msg = (label, text, phone) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
