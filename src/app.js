@@ -73,7 +73,8 @@ async function route() {
   applyTheme(brand);
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
-  const mods = all.filter(m => !m.parent);
+  // أقسام hub (المساعد، المهام، الحسابات المجمّعة) مكانها «كل البراندات» بس، مش قايمة البراند
+  const mods = all.filter(m => !m.parent && !(m.hub && ctx.brands.length > 1));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
