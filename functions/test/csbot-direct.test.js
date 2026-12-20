@@ -131,3 +131,13 @@ test('الربط بمفتاح: بيتبعت في الهيدر، والرفض ر�
   assert.equal(seen[0].authorization, 'Bearer ' + 'k'.repeat(20));
   await assert.rejects(new mcp.McpClient(`${B}/mcp`, 'غلط', f, { apiKey: true }).tools(), /مرفوض/);
 });
+
+test('وقوع الاتصال: محاولة تانية وبعدين السبب الحقيقي', async () => {
+  let n = 0;
+  const down = async () => { n++; const e = new TypeError('fetch failed'); e.cause = { code: 'UND_ERR_CONNECT_TIMEOUT', message: 'Connect Timeout Error' }; throw e; };
+  await assert.rejects(mcp.net(down, `${B}/mcp`), e => e.network && /bot\.example/.test(e.message) && /UND_ERR_CONNECT_TIMEOUT/.test(e.message));
+  assert.equal(n, 2);
+  let m = 0;
+  const flaky = async () => { if (++m === 1) throw new TypeError('fetch failed'); return res(200, '{}'); };
+  assert.equal((await mcp.net(flaky, `${B}/x`)).status, 200);
+});

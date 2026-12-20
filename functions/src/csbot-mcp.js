@@ -9,8 +9,21 @@ export function pkce() {
   return { verifier, challenge: b64url(createHash('sha256').update(verifier).digest()) };
 }
 
+// نداء شبكة بمحاولة تانية لو الاتصال نفسه وقع، والسبب الحقيقي (زي ETIMEDOUT) بيظهر بدل «fetch failed»
+export async function net(f, url, init = {}, tries = 2) {
+  for (let i = 1; ; i++) {
+    try { return await f(url, { ...init, signal: AbortSignal.timeout(25000) }); }
+    catch (e) {
+      if (i < tries) { await new Promise(r => setTimeout(r, 1500)); continue; }
+      const c = e.cause || {}, why = c.code || c.name || e.name || '';
+      const err = new Error(`السيرفر مش قادر يوصل لـ ${new URL(url).host} (${why || e.message}${c.message && c.message !== why ? ': ' + c.message : ''}).`);
+      err.network = true; throw err;
+    }
+  }
+}
+
 async function getJson(f, url, init) {
-  const r = await f(url, init);
+  const r = await net(f, url, init);
   const t = await r.text();
   let j; try { j = t ? JSON.parse(t) : {}; } catch { j = { raw: t.slice(0, 200) }; }
   if (!r.ok) { const e = new Error(`${r.status} ${j.error_description || j.error || j.message || j.raw || ''}`.trim()); e.status = r.status; throw e; }
@@ -96,7 +109,7 @@ export class McpClient {
     const id = notify ? undefined : ++this.n;
     const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${this.token}`,
       'mcp-protocol-version': '2025-06-18', ...(this.apiKey ? { 'x-api-key': this.token } : {}), ...(this.session ? { 'mcp-session-id': this.session } : {}) };
-    const r = await this.f(this.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}), ...(notify ? {} : { id }) }) });
+    const r = await net(this.f, this.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}), ...(notify ? {} : { id }) }) });
     const sid = r.headers?.get?.('mcp-session-id');
     if (sid) this.session = sid;
     if (r.status === 401 || r.status === 403) { const e = new Error(this.apiKey ? 'المفتاح مرفوض أو اتلغى، الزق مفتاح جديد.' : 'الربط انتهى، ادوس «اربط» تاني.'); e.status = 401; throw e; }
