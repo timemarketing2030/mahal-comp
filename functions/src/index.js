@@ -3,7 +3,7 @@
 import { salesSyncData } from './sales-sync.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
@@ -16,6 +16,9 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { issueOnSalla } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
+import { makeNotifier, recipients } from './notify.js';
+import { passkeyHandlers } from './passkey.js';
+import { loadRules, isFridayRiyadh } from './rules.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -351,7 +354,10 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
 export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
   const { brandId, refs = null, dryRun = true } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
-  if (who.role !== 'manager') throw new HttpsError('permission-denied', 'الإصدار لمدير القسم بس.');
+  const rules = await loadRules(db, WS, brandId);
+  const canIssue = rules.issueWho === 'admin' ? who.isAdmin : rules.issueWho === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) : who.role === 'manager';
+  if (!canIssue) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
+  if (dryRun === false && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد البراند: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
   const cfg = await boardConfig(db, WS, brandId);
   const data = await boardCall(cfg, who, 'getData', []);
   let orders = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار الإصدار' && /سلة/.test(o['المصدر'] || 'سلة'));
@@ -359,7 +365,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     const want = new Set(refs.map(String));
     orders = (data.orders || []).filter(o => want.has(String(o['رقم الطلب'])));
   }
-  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], phone: o['الجوال'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false });
+  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], phone: o['الجوال'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false, rules });
   const done = (out.plan || []).filter(p => p.ok && p.step === 'issue').map(p => p.ref);
   if (!out.dryRun && done.length) {
     // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.
@@ -380,8 +386,21 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
   const need = TOOL_NEEDS[action]; if (!need) throw new HttpsError('invalid-argument', 'أمر مش معروف');
   const ok = admin || need.some(n => { const [mod, role] = n.split(':'); return mods[mod] && mods[mod] !== 'viewer' && (!role || mods[mod] === role); });
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على الحركة دي.');
+  let rules = null, counter = null;
+  if (action === 'coupon') { // قواعد البراند: مين يعمل كوبون، أقصى نسبة، وحد اليوم لكل موظف
+    rules = await loadRules(db, WS, brandId);
+    if (rules.couponWho === 'off') throw new HttpsError('permission-denied', 'الكوبونات مقفولة في قواعد البراند.');
+    if (rules.couponWho === 'manager' && !admin && mods.sales !== 'manager') throw new HttpsError('permission-denied', 'الكوبون لمدير القسم بس (قواعد البراند).');
+    const perDay = Number((rules.couponPerDayBy || {})[email] ?? rules.couponPerDay) || 0;
+    if (perDay > 0 && !admin) {
+      counter = db.doc(`${WS}/counters/coupon_${brandId}_${email}_${new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)}`);
+      const used = (await counter.get()).data()?.n || 0;
+      if (used >= perDay) throw new HttpsError('resource-exhausted', `خلصت حد الكوبونات النهارده (${perDay}).`);
+    }
+  }
   try {
-    const out = await sallaTool(db, WS, brandId, action, args);
+    const out = await sallaTool(db, WS, brandId, action, args, rules);
+    if (counter) await counter.set({ n: FieldValue.increment(1), at: new Date() }, { merge: true });
     if (['setStatus', 'coupon'].includes(action)) await db.collection(`${WS}/events`).add({ type: 'salla_' + action, brandId, by: email, at: new Date(), text: action === 'setStatus' ? `غيّر حالة ${(args.refs || []).join('، ')} في سلة` : `عمل كوبون ${out.code}` });
     return out;
   } catch (e) { throw new HttpsError('failed-precondition', e.message); }
@@ -425,4 +444,46 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     }
     return res.status(400).json({ error: 'أمر مش معروف' });
   } catch (e) { return res.status(e.code?.startsWith?.('auth/') ? 401 : 500).json({ error: e.message }); }
+});
+
+// ===== الإشعارات =====
+// notifyUsers لأي دالة هنا. ملف قسم تاني: import { makeNotifier } from './notify.js' ثم makeNotifier(db, WS)(emails, { type, title, body, link, brandId })
+const notifyUsers = makeNotifier(db, WS);
+const memberOf = async email => { const s = await db.doc(`${WS}/members/${email}`).get(); return s.exists ? { email, ...s.data() } : null; };
+
+// إشعار من المنصة: المالك/مدير النظام لأي حد، ومدير القسم لفريق قسمه في البراند بس.
+export const sendNotice = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const me = await memberOf(email);
+  if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
+  const { title, body, link, brandId } = req.data || {};
+  // target = { to | all | admins | brandId, module }؛ وكمان مقبول to في أول مستوى (زي قسم الموظف المثالي)
+  const target = req.data?.target || (req.data?.to ? { to: [].concat(req.data.to) } : {});
+  const type = ['notice', 'star', 'task', 'info'].includes(req.data?.type) ? req.data.type : 'notice';
+  if (!String(title || '').trim()) throw new HttpsError('invalid-argument', 'اكتب عنوان الإشعار.');
+  const boss = me.isOwner || me.isAdmin;
+  if (!boss) {
+    const role = me.brands?.[target.brandId]?.modules?.[target.module];
+    if (role !== 'manager' || target.to || target.all || target.admins) throw new HttpsError('permission-denied', 'الإرسال للمديرين، أو مدير القسم لفريق قسمه بس.');
+  }
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  const to = recipients(members, target).filter(e => e !== email || target.to);
+  if (!to.length) throw new HttpsError('failed-precondition', 'مفيش حد بالاختيار ده.');
+  const r = await notifyUsers(to, { type, title, body, link, brandId: target.brandId || brandId || null }, { email, name: me.name || '' });
+  await db.collection(`${WS}/events`).add({ type: 'notice', text: `بعت إشعار «${String(title).slice(0, 60)}» لـ ${to.length} شخص`, brandId: target.brandId || null, by: email, at: new Date() });
+  return r;
+});
+
+// ===== الدخول بالبصمة =====
+const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });
+export const passkeyOptions = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, req => passkeys.options(req));
+export const passkeyRegister = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, req => passkeys.register(req));
+export const passkeyLogin = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  try { return await passkeys.login(req); }
+  catch (e) {
+    if (e instanceof HttpsError) throw e;
+    console.error('passkeyLogin', e);
+    throw new HttpsError('internal', 'مقدرتش أدخّلك بالبصمة: ' + (e.message || e) + ' — ادخل بجوجل.');
+  }
 });

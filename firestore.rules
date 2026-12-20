@@ -46,6 +46,32 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'doneAt']);
       }
       match /events/{id} { allow read: if boss(); allow create: if member() && request.resource.data.by == email(); }
+      // الجلسات: كل فتحة للمنصة. الشخص بيكتب جلسته هو بس (بداية، آخر ظهور، وقت النشاط)، والمديرين بيقروا.
+      match /sessions/{id} {
+        allow read: if boss() || (member() && resource.data.email == email());
+        allow create: if member() && request.resource.data.email == email() && request.resource.data.activeSec == 0;
+        allow update: if member() && resource.data.email == email()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen', 'activeSec', 'end'])
+          && request.resource.data.activeSec >= resource.data.activeSec
+          && request.resource.data.activeSec <= resource.data.activeSec + 180;
+      }
+      // الإشعارات: السيرفر بيبعتها (sendNotice / notifyUsers)، وكل واحد يقرا ويعلّم ويمسح بتاعته.
+      match /notifications/{id} {
+        allow read, delete: if member() && resource.data.to == email();
+        allow update: if member() && resource.data.to == email()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
+      }
+      // أجهزة الإشعارات (push): كل واحد يسجّل جهازه هو. القراية للسيرفر بس.
+      match /pushTokens/{token} {
+        allow create, update: if member() && request.resource.data.email == email();
+        allow delete: if member() && resource.data.email == email();
+      }
+      // البصمات: السيرفر بيسجّلها بعد ما يتأكد منها. صاحبها والمدير يشوفوها ويمسحوها.
+      match /passkeys/{id} {
+        allow read: if member() && (resource.data.email == email() || boss());
+        allow delete: if member() && (resource.data.email == email() || admin());
+      }
+      match /passkeyChallenges/{id} { allow read, write: if false; }
       // مفاتيح المنصات: السيرفر بس
       match /secrets/{id} { allow read, write: if false; }
     }

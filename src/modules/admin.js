@@ -2,19 +2,21 @@
 import { h, card, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS } from './index.js';
+import { sessionsView } from './sessions-view.js';
+import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: التبويب المفتوح والبراند اللي بيتعدّل.
 const ui = { tab: 'brands', open: null };
 
 export async function render(ctx) {
-  const tabs = { brands: 'البراندات', team: 'الفريق', log: 'سجل النشاط', connectors: 'الموصّلات المتاحة' };
+  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', connectors: 'الموصّلات المتاحة' };
   if (!ui.open) ui.open = ctx.brand?.id || null;
   const body = h('div');
   const bar = h('div', { class: 'tabs' });
   const draw = async () => {
     bar.replaceChildren(...Object.entries(tabs).map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(await ({ brands, team, log, connectors })[ui.tab](ctx, draw));
+    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, connectors })[ui.tab](ctx, draw));
   };
   await draw();
   return h('div', {}, bar, body);
@@ -180,6 +182,7 @@ function brandEditor(b, store, refresh, redraw) {
     h('h4', {}, 'المنصات والقنوات'), channels,
     h('p', { class: 'muted small' }, 'اضغط «ربط» وحط بيانات الـ API، والسيرفر بيجرّبها: لو نجحت الحالة بتبقى «متوصلة» لوحدها. «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),
     h('h4', {}, 'الأقسام المفعّلة'), mods, ...modConfig,
+    h('h4', {}, 'قواعد الشغل'), rulesBox(b, store, redraw),
     b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
     h('p', { style: 'margin-top:16px' }, h('button', {
       class: 'link danger', onclick: async () => {
@@ -263,7 +266,7 @@ async function team({ store, user }, redraw) {
 }
 
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.
-const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق' };
+const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق', security: '🔐 البصمة', notice: '📣 إشعارات' };
 async function log({ store }) {
   const [events, brandList, members] = await Promise.all([store.events({ limit: 500 }), store.brands(), store.members()]);
   const nameOf = e => members.find(m => m.email === e)?.name || e;
@@ -319,4 +322,58 @@ function storageBox(b, redraw, store) {
       catch (x) { msg.textContent = ' ⚠️ ' + x.message; e.target.checked = !on; }
     } }), ' شارك الفولدرات تلقائيًا مع إيميلات الفريق حسب أدوارهم (المنتجات ← صور المنتجات، المحتوى ← المحتوى، الباك أب ← المديرين بس)') : null,
     h('div', {}, btn, msg));
+}
+
+// قواعد الشغل للبراند (brand.rules): القيمة الحالية + الاختيارات المقترحة. السيرفر بيطبّق اللي عليه «✓ متطبّقة».
+// براند مستنده لسه مافيهوش rules بيشتغل بالقيم القديمة لحد أول حفظ هنا.
+function rulesBox(b, store, redraw) {
+  const saved = b.rules != null;
+  const draft = { ...RULE_DEFAULTS, ...(b.rules || {}) };
+  const msg = h('span', { class: 'small' });
+  const save = async what => {
+    b.rules = { ...draft };
+    try { await store.saveBrand(b, `${b.name}: قواعد الشغل — ${what}`); msg.textContent = ' ✓ اتحفظ'; msg.className = 'small'; }
+    catch (e) { msg.textContent = ' ⚠️ ' + e.message; msg.className = 'small err'; }
+  };
+  const input = r => {
+    if (r.type === 'multi') return h('div', { class: 'checks' }, r.options.map(([v, l]) => h('label', {},
+      h('input', { type: 'checkbox', checked: (draft[r.id] || []).includes(v), onchange: e => {
+        const set = new Set(draft[r.id] || []); e.target.checked ? set.add(v) : set.delete(v); draft[r.id] = [...set]; save(r.label);
+      } }), ' ', l)));
+    if (r.type === 'text' || r.type === 'number') return h('input', { type: r.type, value: draft[r.id] ?? '', placeholder: r.placeholder || '', dir: 'auto', size: 40,
+      onchange: e => { draft[r.id] = r.type === 'number' ? Number(e.target.value) || 0 : e.target.value.trim(); save(r.label); } });
+    return h('select', { onchange: e => { draft[r.id] = e.target.value; save(r.label); } },
+      r.options.map(([v, l]) => h('option', { value: v, selected: draft[r.id] === v }, l + (v === r.def ? ' (الافتراضي)' : ''))));
+  };
+  const groups = RULE_GROUPS.map(g => h('details', { class: 'rules-group' },
+    h('summary', {}, g.title),
+    g.rules.map(r => h('div', { class: 'field' }, h('span', {}, r.label, r.enforced ? h('small', { class: 'muted' }, ' · ✓ متطبّقة') : h('small', { class: 'muted' }, ' · محفوظة للقسم لما ينتقل')), input(r))),
+    g.id === 'sales' ? couponPerEmployee(b, store, draft, save) : null));
+  const seedBtn = h('button', { class: 'link', onclick: async () => {
+    const { SEED } = await import('../demo/seed.js');
+    const preset = SEED.brands.find(x => x.id === b.id)?.rules;
+    if (!preset) { msg.textContent = ' مفيش قواعد جاهزة للبراند ده، اختار بنفسك واحفظ.'; return; }
+    if (!confirm(`تطبّق القواعد الجاهزة لـ${b.name}؟`)) return;
+    Object.assign(draft, preset); await save('طبّق القواعد الجاهزة'); await redraw();
+  } }, 'طبّق القواعد الجاهزة للبراند');
+  return h('div', {},
+    saved ? null : h('p', { class: 'small err' }, '⚠️ القواعد لسه ماتحفظتش للبراند ده، والمنصة شغالة بالقيم القديمة. راجعها واحفظ (أو طبّق الجاهزة).'),
+    h('p', { class: 'muted small' }, 'مكتوبة بالأدوار مش بالأسماء. أي تغيير بيتحفظ على طول وبيتسجل في سجل النشاط.'),
+    groups, h('div', { class: 'chips' }, seedBtn, saved ? null : h('button', { class: 'primary', onclick: () => save('حفظ أول مرة') }, 'احفظ القواعد زي ما هي'), msg));
+}
+
+// حد الكوبونات في اليوم لكل موظف مبيعات/خدمة عملاء (فاضي = الحد العام)
+function couponPerEmployee(b, store, draft, save) {
+  const box = h('div', { class: 'field' }, h('span', {}, 'حد مختلف لموظف معيّن'), h('small', { class: 'muted' }, 'بيحمّل…'));
+  store.members().then(ms => {
+    const staff = ms.filter(m => !m.isAdmin && !m.isOwner && m.brands?.[b.id]?.modules?.sales && m.brands[b.id].modules.sales !== 'viewer');
+    box.replaceChildren(h('span', {}, 'حد مختلف لموظف معيّن (فاضي = الحد العام)'),
+      staff.length ? h('div', { class: 'row' }, staff.map(m => h('label', { class: 'field' }, h('span', {}, m.name || m.email),
+        h('input', { type: 'number', min: 0, size: 4, value: draft.couponPerDayBy?.[m.email] ?? '', onchange: e => {
+          const by = { ...(draft.couponPerDayBy || {}) };
+          if (e.target.value === '') delete by[m.email]; else by[m.email] = Number(e.target.value) || 0;
+          draft.couponPerDayBy = by; save('حد كوبونات ' + (m.name || m.email));
+        } })))) : h('small', { class: 'muted' }, 'مفيش موظفين مبيعات في البراند ده لسه.'));
+  }).catch(() => box.replaceChildren(h('small', { class: 'err' }, 'مقدرتش أجيب الفريق.')));
+  return box;
 }

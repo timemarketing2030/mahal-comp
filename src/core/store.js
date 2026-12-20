@@ -1,6 +1,9 @@
 // طبقة البيانات: نفس الدوال في الوضع التجريبي وفي Firebase.
 // الأقسام بتكلم store بس، وماتعرفش البيانات جاية منين.
-import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB } from './config.js';
+import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
+
+// اسم الجهاز في السجل (من غير تفاصيل زيادة)
+export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
 import { SEED } from '../demo/seed.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/12.9.0';
@@ -59,6 +62,28 @@ function demoStore() {
       save(); return { ok: true, info: ch.info };
     },
     async log(type, text, extra = {}) { if (user) await this.emit({ type, text, by: user.email, byName: user.name || '', ...extra }); },
+
+    // الجلسات والإشعارات (نفس شكل Firebase)
+    async startSession(info) { const id = 's' + Date.now(); const now = new Date().toISOString(); (db.sessions ||= []).push({ id, email: user.email, name: user.name || '', start: now, lastSeen: now, activeSec: 0, end: null, ...info }); save(); return id; },
+    async beatSession(id, sec) { const x = (db.sessions || []).find(s => s.id === id); if (x) { x.lastSeen = new Date().toISOString(); x.activeSec += sec; save(); } },
+    async endSession(id) { const x = (db.sessions || []).find(s => s.id === id); if (x) { x.end = x.lastSeen = new Date().toISOString(); save(); } },
+    async sessions({ since, email } = {}) { return (db.sessions || []).filter(s => (!since || s.start >= since) && (!email || s.email === email)).sort((a, b) => b.start.localeCompare(a.start)); },
+    watchNotifications(email, cb) {
+      const send = () => cb((db.notifications || []).filter(n => n.to === email).sort((a, b) => b.at.localeCompare(a.at)));
+      send(); const t = setInterval(() => { db = load(); send(); }, 4000); return () => clearInterval(t);
+    },
+    async readNotification(id) { const n = (db.notifications || []).find(x => x.id === id); if (n) { n.read = true; save(); } },
+    async deleteNotification(id) { db.notifications = (db.notifications || []).filter(x => x.id !== id); save(); },
+    async myPasskeys() { return []; },
+    async deletePasskey() {},
+    async enablePush() { throw new Error('الإشعارات على الموبايل مش متاحة في الوضع التجريبي.'); },
+    async pushState() { return 'unconfigured'; },
+    async signInWithToken() { throw new Error('البصمة مش متاحة في الوضع التجريبي.'); },
+    async sendNoticeLocal({ title, body, target }) { // في التجريبي الإشعار بيوصل على طول
+      const to = target.to?.length ? target.to : db.members.filter(m => target.all || m.isAdmin || m.isOwner || (target.brandId && m.brands?.[target.brandId])).map(m => m.email);
+      for (const e of to) (db.notifications ||= []).push({ id: 'n' + Math.random().toString(36).slice(2), to: e, title, body, type: 'notice', read: false, at: new Date().toISOString(), from: { email: user.email, name: user.name } });
+      save(); return { sent: to.length, pushed: 0 };
+    },
   };
 }
 
@@ -98,7 +123,7 @@ async function firebaseStore() {
     },
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
-    async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: user?.email || null }, { merge: true }); },
+    async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async emit(event) { await fs.addDoc(fs.collection(db, ws('events')), { ...event, at: fs.serverTimestamp() }); },
     // دوال السيرفر (الربط بالمنصات وغيره)
@@ -111,6 +136,60 @@ async function firebaseStore() {
       const u = auth.currentUser; if (!u) return;
       try { await this.emit({ type, text, by: u.email.toLowerCase(), byName: u.displayName || '', ...extra }); } catch (e) { console.warn('log', e); }
     },
+
+    // ── الجلسات: مين دخل وإمتى وقعد قد إيه (المديرين بيقروا) ──
+    async startSession(info) {
+      const u = auth.currentUser;
+      const r = await fs.addDoc(fs.collection(db, ws('sessions')), { email: u.email.toLowerCase(), name: u.displayName || '', start: fs.serverTimestamp(), lastSeen: fs.serverTimestamp(), activeSec: 0, end: null, ...info });
+      return r.id;
+    },
+    async beatSession(id, sec) { await fs.updateDoc(fs.doc(db, ws('sessions', id)), { lastSeen: fs.serverTimestamp(), activeSec: fs.increment(Math.min(sec, 180)) }); },
+    async endSession(id) { await fs.updateDoc(fs.doc(db, ws('sessions', id)), { end: fs.serverTimestamp(), lastSeen: fs.serverTimestamp() }); },
+    async sessions({ since, email } = {}) {
+      const iso = d => d?.toDate?.().toISOString() || null;
+      const q = email ? [fs.where('email', '==', email), fs.limit(200)] : [fs.where('start', '>=', new Date(since || 0)), fs.orderBy('start', 'desc'), fs.limit(5000)];
+      return (await all(ws('sessions'), ...q)).map(s => ({ ...s, start: iso(s.start) || '', lastSeen: iso(s.lastSeen) || iso(s.start) || '', end: iso(s.end) }))
+        .filter(s => !since || s.start >= since).sort((a, b) => b.start.localeCompare(a.start));
+    },
+
+    // ── الإشعارات ──
+    watchNotifications(email, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('notifications')), fs.where('to', '==', email), fs.limit(150)),
+        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).sort((a, b) => b.at.localeCompare(a.at))),
+        e => console.warn('notifications', e));
+    },
+    async readNotification(id) { await fs.updateDoc(fs.doc(db, ws('notifications', id)), { read: true, readAt: fs.serverTimestamp() }); },
+    async deleteNotification(id) { await fs.deleteDoc(fs.doc(db, ws('notifications', id))); },
+    // push على الموبايل/الكمبيوتر: محتاج مفتاح VAPID في config.js (من Firebase ← Cloud Messaging ← Web Push certificates)
+    async pushState() {
+      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
+      if (!PUSH_VAPID_KEY) return 'unconfigured';
+      if (Notification.permission === 'denied') return 'denied';
+      return localStorage.getItem('mahal_push_' + auth.currentUser?.email) ? 'on' : 'off';
+    },
+    async enablePush() {
+      const st = await this.pushState();
+      if (st === 'unsupported') throw new Error('المتصفح ده مش بيدعم الإشعارات. على الآيفون: نزّل التطبيق على الشاشة الرئيسية الأول (مشاركة ← إضافة للشاشة الرئيسية) وافتحه من هناك.');
+      if (st === 'unconfigured') throw new Error('إشعارات الموبايل لسه مااتفعلتش من الإدارة.');
+      if (await Notification.requestPermission() !== 'granted') throw new Error('الإشعارات مقفولة للموقع ده. افتحها من إعدادات المتصفح.');
+      const msgM = await import(`${FB}/firebase-messaging.js`);
+      const token = await msgM.getToken(msgM.getMessaging(app), { vapidKey: PUSH_VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
+      if (!token) throw new Error('مقدرتش أسجّل الجهاز.');
+      const email = auth.currentUser.email.toLowerCase();
+      await fs.setDoc(fs.doc(db, ws('pushTokens', token)), { email, at: fs.serverTimestamp(), device: deviceName() });
+      localStorage.setItem('mahal_push_' + email, token);
+      return token;
+    },
+    async disablePush() {
+      const email = auth.currentUser.email.toLowerCase();
+      const t = localStorage.getItem('mahal_push_' + email); localStorage.removeItem('mahal_push_' + email);
+      if (t) await fs.deleteDoc(fs.doc(db, ws('pushTokens', t))).catch(() => {});
+    },
+
+    // ── البصمة ──
+    async myPasskeys(email) { return (await all(ws('passkeys'), fs.where('email', '==', email))).map(p => ({ ...p, createdAt: p.createdAt?.toDate?.().toISOString() || '', lastUsed: p.lastUsed?.toDate?.().toISOString() || '' })); },
+    async deletePasskey(id) { await fs.deleteDoc(fs.doc(db, ws('passkeys', id))); },
+    async signInWithToken(token) { await authM.signInWithCustomToken(auth, token); },
   };
 }
 

@@ -19,7 +19,7 @@ async function findOrder(S, ref) {
 const slimOrder = o => ({ id: o.id, ref: o.reference_id, date: o.date?.date || o.created_at || '', status: o.status?.name || '', statusId: o.status?.customized?.id || o.status?.id,
   total: o.total?.amount ?? o.amounts?.total?.amount, currency: o.total?.currency || 'SAR', items: (o.items || []).map(i => `${i.name} × ${i.quantity}`).join('، ') });
 
-export async function sallaTool(db, WS, brandId, action, a = {}) {
+export async function sallaTool(db, WS, brandId, action, a = {}, rules = null) {
   const S = await conn(db, WS, brandId);
   if (action === 'statuses') {
     const r = await S('get', 'orders/statuses');
@@ -62,8 +62,9 @@ export async function sallaTool(db, WS, brandId, action, a = {}) {
     return { customer: { id: cust.id, name: cust.full_name || [cust.first_name, cust.last_name].join(' '), phone: phone(cust), city: cust.city || '', since: cust.created_at?.date || cust.created_at || '', groups: (cust.groups || []).map(g => g.name || g).join('، ') }, orders };
   }
   if (action === 'coupon') { // كوبون لعميل واحد، استخدام مرة، صلاحيته أيام قليلة
-    // حد اسلام (2026-12-20): نسبة بس، أقصاها 10%
-    const amount = Number(a.amount); if (!(amount > 0 && amount <= 10)) throw new Error('الخصم أقصاه 10%');
+    // نسبة بس، وأقصاها من قواعد البراند (rules.couponMax، الافتراضي 10%)
+    const max = Number(rules?.couponMax) > 0 ? Number(rules.couponMax) : 10;
+    const amount = Number(a.amount); if (!(amount > 0 && amount <= max)) throw new Error(`الخصم أقصاه ${max}%`);
     const type = 'percentage';
     const code = (a.code || ('AJ' + Math.random().toString(36).slice(2, 7))).toUpperCase();
     const d = n => new Date(Date.now() + n * 864e5 + 3 * 36e5).toISOString().slice(0, 10);
