@@ -132,3 +132,14 @@ test('عمولة كل طريقة دفع وتكلفة كل شركة شحن من �
   assert.deepEqual(s.seen.payments, { tabby: 1, mada: 1, cod: 1 });
   assert.deepEqual(s.seen.couriers, { 'سحاب': 2, 'أرامكس': 1 });
 });
+
+test('سلة: المنتج بالاسم لما مفيش رقم منتج، والطلب من غير منتجات بيتعد', () => {
+  const costs2 = [{ channel: 'salla', ref: '9', name: 'مسك  روز ', cost: 30 }];
+  const orders = [
+    { channel: 'salla', status: 'new', createdAt: '2026-12-03T09:00:00Z', total: 115, tax: 15, items: [{ name: 'مسك روز', qty: 2, productRef: null }] },
+    { channel: 'salla', status: 'new', createdAt: '2026-12-03T09:00:00Z', total: 115, tax: 15, items: [] },
+  ];
+  const s = summarize({ orders, costs: costs2, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(s.totals.cogs, 60);
+  assert.equal(s.noItems, 1);
+});

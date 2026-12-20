@@ -88,6 +88,8 @@ async function profitTab({ store, brand }, accBrands, redraw) {
   for (const b of r.brands) {
     const missing = b.days.reduce((s, d) => s + d.missingItems, 0);
     if (missing) warns.push(`${all ? b.name + ': ' : ''}${missing} قطعة اتباعت من غير تكلفة معروفة، فالربح أعلى من الحقيقي. كمّلها من «تكلفة المنتجات».`);
+    if (b.noItems) warns.push(`${all ? b.name + ': ' : ''}${b.noItems} طلب جاي من غير منتجات، فتكلفتهم مش محسوبة.`);
+    if (!b.totals.ads && b.totals.orders) warns.push(`${all ? b.name + ': ' : ''}مفيش صرف إعلانات متسجّل للفترة دي (لا في المنصة ولا في ملف الشهر).`);
     if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
   }
   if (!all && !brand.modules?.accounting?.shipCostPerOrder && !brand.modules?.accounting?.payFeePct)

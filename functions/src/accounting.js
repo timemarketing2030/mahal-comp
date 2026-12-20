@@ -25,24 +25,28 @@ export function daysBetween(from, to) {
   return out;
 }
 
+const nameKey = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
 export function costIndex(docs) {
-  const byKey = new Map(), bySku = new Map();
+  const byKey = new Map(), bySku = new Map(), byName = new Map();
   for (const d of docs) {
     const cost = d.cost == null || d.cost === '' ? null : Number(d.cost);
     if (cost == null || !isFinite(cost) || cost < 0) continue;
     if (d.channel && d.ref) byKey.set(`${d.channel}_${d.ref}`, cost);
     if (d.sku) bySku.set(String(d.sku).trim().toLowerCase(), cost);
+    if (d.name && !byName.has(nameKey(d.name))) byName.set(nameKey(d.name), cost);
   }
-  return { byKey, bySku };
+  return { byKey, bySku, byName };
 }
 
 export function orderCogs(order, idx) {
   let cogs = 0; const missing = [];
   for (const it of order.items || []) {
-    const qty = +it.qty || 0;
-    let c = idx.byKey.get(`${order.channel}_${it.productRef}`);
+    const qty = +it.qty || 1;
+    let c = it.productRef ? idx.byKey.get(`${order.channel}_${it.productRef}`) : null;
     if (c == null && it.sku) c = idx.bySku.get(String(it.sku).trim().toLowerCase());
-    if (c == null) { missing.push({ key: `${order.channel}_${it.productRef}`, sku: it.sku || null, name: it.name || '', qty }); continue; }
+    // آخر حل: اسم المنتج (سلة بتدي الاسم والكمية بس في بعض الطلبات)
+    if (c == null && it.name) c = idx.byName?.get(nameKey(it.name));
+    if (c == null) { missing.push({ key: it.productRef ? `${order.channel}_${it.productRef}` : 'name:' + nameKey(it.name), sku: it.sku || null, name: it.name || '', qty }); continue; }
     cogs += c * qty;
   }
   return { cogs: r2(cogs), missing };
@@ -90,6 +94,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
   const seen = { payments: {}, couriers: {} };
   const days = Object.fromEntries(daysBetween(from, to).map(d => [d, { date: d, ...ZERO(), expByCat: {} }]));
   const missing = new Map();
+  let noItems = 0;
   for (const o of orders) {
     if (!o.createdAt) continue;
     const row = days[riyadhDay(o.createdAt)];
@@ -109,6 +114,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     row.fees += orderFee(o, settings, fees);
     seen.payments[payKey(o)] = (seen.payments[payKey(o)] || 0) + 1;
     seen.couriers[shipKey(o)] = (seen.couriers[shipKey(o)] || 0) + 1;
+    if (!o.items?.length) noItems++;
     const c = orderCogs(o, idx);
     row.cogs += c.cogs;
     for (const m of c.missing) {
@@ -126,7 +132,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     for (const k in row.expByCat) row.expByCat[k] = r2(row.expByCat[k]);
   }
   const list = Object.values(days);
-  return { days: list, totals: totalsOf(list), seen, missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+  return { days: list, totals: totalsOf(list), seen, noItems, missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
 }
 
 export function totalsOf(days) {

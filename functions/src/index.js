@@ -539,12 +539,70 @@ async function brandSummary(brandId, from, to) {
     db.collection(`${B}/m/accounting/expenses`).get(),
     db.doc(`${B}/m/accounting/config/fees`).get(),
   ]);
+  const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
+  await backfillSallaItems(brand, brandId, orderList, from, to);
+  const adsDays = Object.fromEntries(ads.docs.map(d => [d.id, d.data()]));
+  await adsFromSheet(brand, brandId, adsDays, from, to);
   const s = acc.summarize({
-    orders: orders.docs.map(d => d.data()), costs: costs.docs.map(d => d.data()),
-    adsDays: Object.fromEntries(ads.docs.map(d => [d.id, d.data()])), expenses: expenses.docs.map(d => d.data()),
+    orders: orderList, costs: costs.docs.map(d => d.data()),
+    adsDays, expenses: expenses.docs.map(d => d.data()),
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
   });
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s };
+}
+
+
+// طلبات سلة القديمة اتسحبت من غير منتجات (تفاصيل الطلب في سلة مافيهاش items). بنكمّلها من قايمة الطلبات
+// (فيها اسم المنتج والكمية) ونكتبها في الطلب، مرة واحدة لكل طلب.
+async function backfillSallaItems(brand, brandId, orders, from, to) {
+  const need = orders.filter(o => o.channel === 'salla' && !o.items?.length && !o.itemsChecked);
+  if (!need.length) return;
+  const ch = (brand.channels || []).find(c => c.type === 'salla' && c.status === 'live' && c.secretKey);
+  if (!ch) return;
+  const byExt = new Map(need.map(o => [String(o._id).replace(/^salla_/, ''), o]));
+  const deadline = Date.now() + 60e3;
+  try {
+    const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
+    for (let page = 1; page <= 30 && byExt.size && Date.now() < deadline; page++) {
+      const q = new URLSearchParams({ per_page: '50', page: String(page), from_date: from, to_date: to });
+      const r = await sallaGet(`https://api.salla.dev/admin/v2/orders?${q}`, s.accessToken);
+      if (r.status !== 200) break;
+      const batch = db.batch(); let n = 0;
+      for (const o of r.body?.data || []) {
+        const mine = byExt.get(String(o.id));
+        if (!mine) continue;
+        const items = (o.items || []).map(i => ({ sku: i.sku || null, name: i.name || '', qty: +i.quantity || 1, price: null, total: null, productRef: i.product_id ? String(i.product_id) : null }));
+        mine.items = items; byExt.delete(String(o.id));
+        batch.set(db.doc(`${WS}/brands/${brandId}/orders/${mine._id}`), { items, itemsChecked: true }, { merge: true }); n++;
+      }
+      if (n) await batch.commit();
+      if (page >= (r.body?.pagination?.totalPages || 1)) break;
+    }
+  } catch (e) { console.error('backfillSallaItems', e.message); }
+}
+
+// صرف الإعلانات: اللي متسجّل في المنصة هو الأساس، والأيام اللي مش متسجّلة فيها بناخدها من ملف الشهر (لو البراند شغّال
+// باك أب الشيت) ونحفظ الأيام القديمة في m/accounting/adsSheet عشان مانسألش الشيت تاني.
+async function adsFromSheet(brand, brandId, adsDays, from, to) {
+  if (!brand.modules?.ads?.sheetBackup) return;
+  const today = riyadhToday();
+  const missing = acc.daysBetween(from, to).filter(d => !adsDays[d] && d <= today);
+  if (!missing.length) return;
+  const C = `${WS}/brands/${brandId}/m/accounting/adsSheet`;
+  const cached = await db.collection(C).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get();
+  for (const d of cached.docs) if (!adsDays[d.id]) adsDays[d.id] = d.data();
+  const ask = missing.filter(d => !adsDays[d]);
+  const deadline = Date.now() + 50e3;
+  for (let i = 0; i < ask.length && Date.now() < deadline; i += 5) {
+    await Promise.all(ask.slice(i, i + 5).map(async date => {
+      try {
+        const r = await relayCall({ action: 'adsDayGet', date });
+        if (!r?.ok || !r.day) return;
+        adsDays[date] = { plat: r.day.plat || {}, fromSheet: true };
+        if (daysAgo(date) > ADS_LOCK_DAYS) await db.doc(`${C}/${date}`).set({ plat: r.day.plat || {}, at: new Date().toISOString() });
+      } catch (e) { console.error('adsFromSheet', date, e.message); }
+    }));
+  }
 }
 
 export const accountingSummary = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
