@@ -55,6 +55,11 @@ export const MODULES = [
     summary: 'الموردين، طلبات الشراء، الزيارات الميدانية، وحد إعادة الطلب.',
   },
   {
+    // everyone: يظهر لأي حد في البراند (الدور اللي في القسم نفسه للمدير بس: «مدير القسم» يكتب الأرقام والقواعد)
+    id: 'star', name: 'الموظف المثالي', icon: '🏆', scope: 'brand', status: 'live', everyone: true,
+    roles: ['viewer', 'manager'], load: () => import('./star/index.js'),
+  },
+  {
     id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live',
     roles: ['viewer'], load: () => import('./notifications.js'),
   },

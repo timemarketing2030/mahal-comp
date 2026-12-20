@@ -22,7 +22,7 @@ export const SEED = {
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
         fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
         ads: { enabled: true, dataUrl: 'https://script.google.com/macros/s/AKfycbxIzKBDRqOccmGXvioilFoTTBNqFJxDvU0S6RaToQtH9yMShzADnJzXSNLJx3fECV7xwA/exec' },
-        accounting: { enabled: true }, seo: { enabled: true },
+        accounting: { enabled: true }, seo: { enabled: true }, star: { enabled: true },
       },
       extensions: ['ajdad.pricing', 'ajdad.whitening'],
       // قواعد الشغل (قرارات المالك 2026-12-20). الشرح والاختيارات التانية في src/core/rules.js
