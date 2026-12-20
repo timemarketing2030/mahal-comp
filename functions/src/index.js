@@ -406,7 +406,7 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 12
       // التتبع والمرحلة من لوحة تجهيز الطلبات (سلة مابتديش الشحنات لتطبيقنا)
       try {
         const cfg = await boardConfig(db, WS, brandId);
-        const board = await boardCall(cfg, { role: 'fulfillment', name: 'المبيعات' }, 'getData', []);
+        const board = await boardCall(cfg, { role: 'manager', name: 'المبيعات' }, 'getData', []) // قراءة بس;
         const by = new Map((board.orders || []).map(o => [String(o['رقم الطلب']), o]));
         for (const o of out.orders) { const b = by.get(String(o.ref)); if (b) { o.tracking = String(b['رقم البوليصة'] || ''); o.courier = b['شركة الشحن'] || ''; o.stage = b['المرحلة'] || ''; } }
       } catch (e) { out.boardError = e.message; }
