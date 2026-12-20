@@ -14,6 +14,14 @@
 <body>
   <div id="app"><div class="loading">بيحمّل…</div></div>
   <script type="module" src="src/app.js"></script>
-  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');</script>
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+  // زرار «نزّل التطبيق» على أندرويد/كروم أول ما المتصفح يسمح بالتثبيت
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); if (document.getElementById('installBtn')) return;
+    const b = document.createElement('button'); b.id = 'installBtn'; b.textContent = '📲 نزّل التطبيق';
+    b.style.cssText = 'position:fixed;bottom:16px;left:16px;z-index:9999;padding:12px 18px;border-radius:24px;border:0;background:#c9a227;color:#2b2f36;font:700 15px system-ui;box-shadow:0 4px 14px #0004';
+    b.onclick = async () => { e.prompt(); await e.userChoice.catch(() => {}); b.remove(); };
+    (document.body ? Promise.resolve() : new Promise(r => addEventListener('DOMContentLoaded', r))).then(() => document.body.append(b)); });
+  addEventListener('appinstalled', () => document.getElementById('installBtn')?.remove());</script>
 </body>
 </html>

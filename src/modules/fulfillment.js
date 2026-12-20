@@ -65,14 +65,14 @@ export async function render(ctx) {
   }
   // «ابعت الكل»: الملفات بتتحمّل في الخلفية أول ما الشاشة تفتح، فالضغطة تفتح المشاركة (واتساب...) على طول.
   const files = new Map(); // url -> Promise<File>
+  const ready = new Map(); // url -> File (بعد ما يخلص)
   const fetchFile = u => {
     if (!files.has(u)) files.set(u, call('getFile', u).then(r => {
       const bin = atob(r.b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      return new File([arr], r.name || 'file.pdf', { type: r.mime || 'application/pdf' });
+      const f = new File([arr], r.name || 'file.pdf', { type: r.mime || 'application/pdf' }); ready.set(u, f); return f;
     }).catch(e => { files.delete(u); throw e; }));
     return files.get(u);
   };
-  const ready = new Map(); // url -> File (بعد ما يخلص)
   const prefetch = us => us.forEach(u => fetchFile(u).then(f => ready.set(u, f)).catch(() => {}));
   const saveAll = fs => fs.forEach(f => { const url = URL.createObjectURL(f), l = document.createElement('a'); l.href = url; l.download = f.name; l.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); });
   async function shareAll(us, btn) {
@@ -142,7 +142,9 @@ export async function render(ctx) {
       open.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b['رقم التجميعة']), h('span', { class: 'muted small' }, ` · ${b['عدد الطلبات'] || 0} طلب · ${b['التكلفة'] || 0} ر.س · ${b['الحالة'] || ''}`)),
         h('div', { class: 'ff-files' }, (() => { const us = [b['رابط البوليصات'], b['رابط الفواتير'], b['رابط التجهيز']].filter(Boolean); if (!us.length) return null; prefetch(us);
-            return h('button', { class: 'btn small primary', onclick: e => shareAll(us, e.currentTarget) }, '📤 ابعت الكل'); })(),
+            const btn = h('button', { class: 'btn small primary', onclick: e => shareAll(us, e.currentTarget) });
+            const label = () => { const n = us.filter(u => ready.has(u)).length; btn.textContent = n === us.length ? '📤 ابعت الكل' : `⏳ بيحمّل الملفات ${n}/${us.length}`; };
+            label(); us.forEach(u => fetchFile(u).then(label, label)); return btn; })(),
           file(b['رابط البوليصات'], '🧾 البوليصات'), file(b['رابط الفواتير'], '📄 الفواتير'), file(b['رابط التجهيز'], '📦 التجهيز'),
           role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
   }
