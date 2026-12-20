@@ -2,6 +2,7 @@
 // كل خطوة بتتبعت للسيرفر (journeyAct) وهو اللي بيتأكد إنها دور الشخص ومرحلته. المنطق في journey.js.
 import { h, money, empty } from '../../core/ui.js';
 import * as J from './journey.js';
+import { hasRoleIn } from '../../core/permissions.js';
 
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
 const days = iso => iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : null;
@@ -324,7 +325,7 @@ function settingsView(env, cfg) {
   const save = async (what, btn) => { btn && (btn.disabled = true); try { const { id, at, by, ...rest } = s; await store.setMdoc(brand.id, 'products', 'config', 'journey', rest); store.log('products', what, { brandId: brand.id }); toast('✅ اتحفظ'); env.redraw(); } catch (e) { toast('⚠️ ' + e.message); btn && (btn.disabled = false); } };
   const membersList = h('datalist', { id: 'jr-members' });
   store.members?.().then(ms => {
-    const mine = ms.filter(m => m.isAdmin || m.isOwner || m.brands?.[brand.id]);
+    const mine = ms.filter(m => hasRoleIn(m, brand));
     membersList.replaceChildren(...mine.map(m => h('option', { value: m.email }, m.name || m.email)));
     // الأسماء بتتحفظ مع الإعدادات عشان «عند مين» تظهر بالاسم للفريق كله (الفريق مايقدرش يقرا قايمة الأعضاء)
     s.names = Object.fromEntries(mine.filter(m => m.name).map(m => [m.email.toLowerCase(), m.name]));

@@ -112,3 +112,12 @@ test('قرار اسلام: 6 أيام من 9 لـ 5 بتوقيت مصر، وال
   const a = attendanceFromSessions(R, [{ email: 'x@x', start: '2026-12-05T06:59:00Z' }, { email: 'x@x', start: '2026-12-06T07:01:00Z' }], '2026-12');
   assert.deepEqual(a['x@x'], { presentDays: 2, onTimeDays: 1 });
 });
+
+test('اللي مالوش دور في البراند (أو دوره في قسم مقفول) مابيتقيّمش عليه', () => {
+  const R = mergeRules({});
+  const brand = { id: 'b1', modules: { sales: { enabled: true }, content: { enabled: false } } };
+  assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: { content: 'member' } } } }, brand), []);
+  assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: {} } } }, brand), []);
+  assert.deepEqual(starRolesOf(R, { brands: { b2: { modules: { sales: 'agent' } } } }, brand), []);
+  assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: { sales: 'agent', content: 'member' } } } }, brand), ['sales']);
+});

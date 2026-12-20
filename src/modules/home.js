@@ -1,7 +1,7 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById } from './index.js';
-import { roleIn } from '../core/permissions.js';
+import { roleIn, hasRoleIn } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 
@@ -52,7 +52,7 @@ export async function render({ store, brand, member, user }) {
       kpi('طلبات امبارح', yo.length), kpi('مبيعات امبارح', money(yo.reduce((s, o) => s + (+o.total || 0), 0), brand.currency))), teamBox));
     const since = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
     Promise.all([store.members(), store.sessions({ since })]).then(([mem, ses]) => {
-      const team = mem.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[brand.id]);
+      const team = mem.filter(m => !m.isOwner && !m.isAdmin && hasRoleIn(m, brand));
       const sec = {}; ses.forEach(x => { const e = String(x.email || '').toLowerCase(); sec[e] = (sec[e] || 0) + (+x.activeSec || 0); });
       const inn = team.filter(m => sec[m.email.toLowerCase()] != null), out = team.filter(m => sec[m.email.toLowerCase()] == null);
       teamBox.replaceChildren(

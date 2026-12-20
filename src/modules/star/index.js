@@ -32,7 +32,7 @@ export async function render(ctx) {
 
   async function people() {
     const all = await store.members().catch(() => []);
-    return all.map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(rules, m, brand.id) })).filter(p => p.roles.length);
+    return all.map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(rules, m, brand) })).filter(p => p.roles.length);
   }
   async function attendance(ym) {
     if (!store.sessions) return null;
