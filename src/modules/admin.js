@@ -28,6 +28,10 @@ export async function render(ctx) {
 const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always);
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
 const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
+// فريق تطبيق المبيعات بييجي من هنا: أي تغيير في أدوار المبيعات بيتنقل للتطبيق (لو البراند وافق إن المنصة هي الأساس)
+const syncSales = (store, brandId) => import('./sales/team-sync.js').then(x => x.syncSalesTeam(store, brandId)).then(r => {
+  if (r && !r.ok && r.problems) alert('فريق المبيعات ماتنقلش للتطبيق: ' + r.problems.join(' '));
+}).catch(e => console.warn('sales sync', e));
 export const AD_TYPE = { meta_ads: 'meta', google_ads: 'google', tiktok_ads: 'tiktok', snap_ads: 'snap' };
 const statusOf = ch => (ch.status === 'on' ? 'live' : CHANNEL_STATUS[ch.status] ? ch.status : 'pending');
 
@@ -302,6 +306,7 @@ async function team({ store, user }, redraw) {
               if (v) m.brands[b.id].modules[mod.id] = v; else delete m.brands[b.id].modules[mod.id];
               if (!Object.keys(m.brands[b.id].modules).length && !m.brands[b.id].manager) delete m.brands[b.id];
               await store.saveMember(m);
+              if (mod.id === 'sales') syncSales(store, b.id);
             },
           }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, selected: m.brands?.[b.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r))))))))));
     const self = m.email === user.email;
@@ -313,7 +318,7 @@ async function team({ store, user }, redraw) {
       h('label', { class: 'small', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
         type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
           if (e.target.checked && !confirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`)) { e.target.checked = false; return; }
-          m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); redraw();
+          m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id)); redraw();
         },
       }), ' مدير نظام كامل'),
       self ? null : h('button', { class: 'link danger', onclick: async () => {

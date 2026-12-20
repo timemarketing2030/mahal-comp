@@ -3,6 +3,9 @@
 // شغل الموظف اليومي (المهام والمتابعات والتقرير والإثباتات) لسه في تاب «شغل الموظف» لحد ما يتنقل.
 import { h, money, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
+import { syncSalesTeam } from './team-sync.js';
+
+const AGENT = new Set(['agent', 'sales_agent', 'service_agent']);
 
 const ui = { tab: null, cartF: 'open', satF: 'due', rep: '' };
 const ymd = (o = 0) => new Date(Date.now() + 3 * 36e5 + o * 864e5).toISOString().slice(0, 10);
@@ -15,8 +18,8 @@ export async function render(ctx) {
   const { store, brand, role } = ctx;
   const legacy = brand.modules?.sales?.legacyUrl;
   const tabs = [
-    ...(role !== 'agent' ? [['team', '👀 الفريق النهارده'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء']] : []),
-    ...(legacy ? [['app', role === 'agent' ? '📱 شغلي' : '📱 شغل الموظف']] : [])];
+    ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء']] : []),
+    ...(legacy ? [['app', AGENT.has(role) ? '📱 شغلي' : '📱 شغل الموظف']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
   if (!tabs.some(([k]) => k === ui.tab)) ui.tab = tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
@@ -38,7 +41,10 @@ export async function render(ctx) {
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
   };
   await draw();
-  return h('div', { class: 'sales-native' }, bar, body);
+  // الفريق من المنصة: مدير النظام بيتأكد إن فريق التطبيق زي فريق المنصة، وأول مرة بيوافق على الفرق
+  const sync = h('div');
+  if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
+  return h('div', { class: 'sales-native' }, sync, bar, body);
 }
 
 const repName = (team, e) => team.reps?.[e] || (e ? e.split('@')[0] : '—');
@@ -133,4 +139,22 @@ async function satView(R, team, draw) {
         h('td', {}, f.rating ? '★'.repeat(f.rating) : '—'),
         h('td', { class: 'small' }, f.complaint ? '⚠️ ' + (f.complaintText || f.note || 'شكوى') : (f.note || '')),
         h('td', {}, wa(f.p) ? h('a', { href: wa(f.p), target: '_blank', rel: 'noopener' }, 'واتساب') : '')))))) : empty('مفيش حاجة هنا.'));
+}
+
+async function teamSyncBox(store, brand, box) {
+  try {
+    const r = await syncSalesTeam(store, brand.id);
+    if (r.ok) return;
+    if (r.problems) { box.replaceChildren(h('div', { class: 'acc-warn' }, h('p', {}, '⚠️ فريق المبيعات في المنصة ناقص فمش هيتنقل للتطبيق: ', r.problems.join(' '), ' (الإدارة ← الفريق ← «المبيعات وخدمة العملاء»).'))); return; }
+    if (r.needsAdopt) {
+      const go = h('button', { class: 'primary', onclick: async () => {
+        go.disabled = true;
+        try { await syncSalesTeam(store, brand.id, { force: true }); box.replaceChildren(h('p', { class: 'small' }, '✅ فريق التطبيق بقى بييجي من المنصة. أي تعديل في الإدارة ← الفريق بيوصله لوحده.')); }
+        catch (e) { go.disabled = false; alert(e.message); }
+      } }, 'خلّي فريق المنصة هو الأساس');
+      box.replaceChildren(h('div', { class: 'acc-warn' },
+        h('p', {}, '👥 فريق تطبيق المبيعات لسه بيتعدّل من جوه التطبيق. خليه ييجي من فريق المنصة (الإدارة ← الفريق)؟', r.diff.length ? ' اللي هيتغير:' : ' مفيش اختلاف.'),
+        r.diff.length ? h('ul', { class: 'small' }, r.diff.map(d => h('li', { dir: 'auto' }, `${d.email}: ${d.from || 'مش موجود'} ← ${d.to || 'هيتشال'}`))) : null, go));
+    }
+  } catch (e) { console.warn('sales team sync', e); }
 }
