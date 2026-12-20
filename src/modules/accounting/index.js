@@ -3,6 +3,7 @@
 // البيانات: brands/<b>/m/accounting/costs/<id> · brands/<b>/m/accounting/expenses/<id>
 import { h, money, empty } from '../../core/ui.js';
 import { roleIn } from '../../core/permissions.js';
+import { PAY_PRESETS, EXPENSE_PRESETS, payFamily } from './presets.js';
 
 const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج', platform: 'اشتراك المنصة / المتجر',
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
@@ -143,33 +144,46 @@ async function profitTab({ store, brand }, accBrands, redraw) {
 async function expensesTab({ store, brand }, canEdit, redraw) {
   const list = (await store.mdocs(brand.id, 'accounting', 'expenses')).filter(e => !e.deleted);
   const ym = ui.ym;
-  const monthly = list.filter(e => e.recurring === 'monthly').sort((a, b) => a.date.localeCompare(b.date));
-  const once = list.filter(e => e.recurring !== 'monthly' && e.date?.slice(0, 7) === ym).sort((a, b) => b.date.localeCompare(a.date));
+  const monthly = list.filter(e => e.recurring === 'monthly' || e.recurring === 'yearly').sort((a, b) => a.date.localeCompare(b.date));
+  const once = list.filter(e => !e.recurring && e.date?.slice(0, 7) === ym).sort((a, b) => b.date.localeCompare(a.date));
   const cur = brand.currency || 'SAR';
 
   const form = canEdit ? (() => {
-    const v = { date: riyadh(), amount: '', category: 'other', note: '', monthly: false };
+    const v = { date: riyadh(), amount: '', category: 'other', note: '', recurring: '' };
     const msg = h('span', { class: 'small' });
+    const amountIn = h('input', { inputmode: 'decimal', dir: 'ltr', placeholder: 'المبلغ', oninput: e => { v.amount = e.target.value; } });
+    const catIn = h('select', { onchange: e => { v.category = e.target.value; } }, Object.entries(CATS).map(([k, l]) => h('option', { value: k, selected: k === v.category }, l)));
+    const noteIn = h('input', { placeholder: 'ملاحظة (اختياري)', oninput: e => { v.note = e.target.value; } });
+    const recIn = h('select', { onchange: e => { v.recurring = e.target.value; } },
+      h('option', { value: '' }, 'مرة واحدة'), h('option', { value: 'monthly' }, 'كل شهر'), h('option', { value: 'yearly' }, 'سنوي (بيتوزّع على 12 شهر)'));
+    const srcLink = h('span', { class: 'small muted' });
+    const preset = h('select', { onchange: e => {
+      const x = EXPENSE_PRESETS[+e.target.value]; if (!x) return;
+      v.category = x.category; catIn.value = x.category;
+      v.recurring = x.recurring || ''; recIn.value = v.recurring;
+      v.note = x.note || ''; noteIn.value = v.note;
+      v.amount = x.amount ?? ''; amountIn.value = v.amount;
+      srcLink.replaceChildren(...(x.src ? ['المصدر: ', h('a', { href: x.src, target: '_blank', rel: 'noopener' }, new URL(x.src).hostname)] : []));
+      if (x.amount == null) amountIn.focus();
+    } }, h('option', { value: '' }, '— اختار من الجاهز أو اكتب بنفسك —'), EXPENSE_PRESETS.map((x, i) => h('option', { value: i }, x.label)));
     const go = h('button', { class: 'primary', onclick: async () => {
       const amount = num(v.amount);
       if (!amount || amount <= 0) { msg.textContent = '⚠️ اكتب المبلغ.'; msg.className = 'small err'; return; }
       go.disabled = true;
       const id = 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-      await store.setMdoc(brand.id, 'accounting', 'expenses', id, { date: v.date, amount, category: v.category, note: v.note.trim(), recurring: v.monthly ? 'monthly' : null, until: null, deleted: false });
-      store.log('accounting', `سجّل مصروف ${CATS[v.category]} ${amount}${v.monthly ? ' (شهري)' : ''}`, { brandId: brand.id });
+      await store.setMdoc(brand.id, 'accounting', 'expenses', id, { date: v.date, amount, category: v.category, note: v.note.trim(), recurring: v.recurring || null, until: null, deleted: false });
+      store.log('accounting', `سجّل مصروف ${CATS[v.category]} ${amount}${v.recurring ? ' (' + (v.recurring === 'yearly' ? 'سنوي' : 'شهري') + ')' : ''}`, { brandId: brand.id });
       toast('✅ اتسجّل'); redraw();
     } }, 'سجّل');
     return h('div', { class: 'card acc-form' }, h('h4', {}, 'مصروف جديد'),
+      h('div', { class: 'row' }, preset, srcLink),
       h('div', { class: 'row' },
-        h('input', { type: 'date', value: v.date, max: riyadh(), onchange: e => { v.date = e.target.value; } }),
-        h('input', { inputmode: 'decimal', dir: 'ltr', placeholder: 'المبلغ', oninput: e => { v.amount = e.target.value; } }),
-        h('select', { onchange: e => { v.category = e.target.value; } }, Object.entries(CATS).map(([k, l]) => h('option', { value: k, selected: k === v.category }, l))),
-        h('input', { placeholder: 'ملاحظة (اختياري)', oninput: e => { v.note = e.target.value; } }),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { v.monthly = e.target.checked; } }), ' بيتكرر كل شهر (زي الإيجار والرواتب)')),
+        h('input', { type: 'date', value: v.date, onchange: e => { v.date = e.target.value; } }),
+        amountIn, catIn, recIn, noteIn),
       h('div', { class: 'chips' }, go, msg));
   })() : null;
 
-  const row = (e, actions) => h('tr', {}, h('td', {}, e.recurring === 'monthly' ? 'من ' + ymLabel(e.date.slice(0, 7)) + (e.until ? ' لحد ' + ymLabel(e.until) : '') : dayLabel(e.date)),
+  const row = (e, actions) => h('tr', {}, h('td', {}, e.recurring ? (e.recurring === 'yearly' ? 'سنوي · ' : 'شهري · ') + 'من ' + ymLabel(e.date.slice(0, 7)) + (e.until ? ' لحد ' + ymLabel(e.until) : '') : dayLabel(e.date)),
     h('td', {}, CATS[e.category] || e.category), h('td', {}, money(e.amount, cur)), h('td', {}, e.note || ''), h('td', { class: 'muted small' }, e.by || ''),
     canEdit ? h('td', {}, actions) : null);
   const del = e => h('button', { class: 'btn small', onclick: async () => {
@@ -187,7 +201,7 @@ async function expensesTab({ store, brand }, canEdit, redraw) {
     h('tbody', {}, rows.map(mk)))) : h('p', { class: 'muted' }, 'مفيش.');
 
   return h('div', {}, form,
-    h('h4', {}, '🔁 مصاريف شهرية ثابتة'), table(monthly, e => row(e, [stop(e), ' ', del(e)])),
+    h('h4', {}, '🔁 مصاريف ثابتة (شهرية وسنوية)'), table(monthly, e => row(e, [stop(e), ' ', del(e)])),
     h('div', { class: 'star-month' },
       h('button', { class: 'btn', onclick: () => { ui.ym = prevYm(ui.ym); redraw(); } }, '→'),
       h('b', {}, 'مصاريف ' + ymLabel(ym)),
@@ -279,9 +293,9 @@ async function costsTab({ store, brand }, canEdit, redraw) {
 
 // ─────────── عمولات الدفع وتكلفة الشحن (لكل براند) ───────────
 // m/accounting/config/fees: { payments: { <طريقة الدفع>: { pct, fixed } }, couriers: { <شركة الشحن>: تكلفة } }
-const PAY_NAMES = { tabby: 'تابي', tamara: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمان', visa: 'فيزا', mastercard: 'ماستركارد',
+const PAY_NAMES = { tabby: 'تابي', tabby_installment: 'تابي', tamara: 'تمارا', tamara_installment: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمان', visa: 'فيزا', mastercard: 'ماستركارد',
   apple_pay: 'Apple Pay', stc_pay: 'STC Pay', cod: 'الدفع عند الاستلام', bank: 'تحويل بنكي', moyasar: 'ميسّر', paypal: 'PayPal', unknown: 'مش معروفة' };
-const KNOWN_PAY = ['mada', 'credit_card', 'apple_pay', 'tabby', 'tamara', 'stc_pay', 'cod', 'bank'];
+const KNOWN_PAY = ['mada', 'credit_card', 'apple_pay', 'tabby_installment', 'tamara_installment', 'stc_pay', 'cod', 'bank'];
 
 async function feesTab({ store, brand }, canEdit, redraw) {
   const cfg = brand.modules?.accounting || {};
@@ -295,13 +309,28 @@ async function feesTab({ store, brand }, canEdit, redraw) {
   } catch {}
   const pays = [...new Set([...Object.keys(seen.payments).sort((a, b) => seen.payments[b] - seen.payments[a]), ...Object.keys(fees.payments), ...KNOWN_PAY])];
   const couriers = [...new Set([...Object.keys(seen.couriers).sort((a, b) => seen.couriers[b] - seen.couriers[a]), ...Object.keys(fees.couriers)])];
+  const refs = new Map();
+  // قايمة الاختيارات الجاهزة لكل طريقة دفع، واختيار منها بيملا الخانتين (وتقدر تعدّل بعدها)
+  const presetFor = (k, p) => {
+    const fam = payFamily(k);
+    const list = PAY_PRESETS.filter(x => x.family === fam);
+    if (!list.length) return h('span', { class: 'muted small' }, 'اكتب رقمك');
+    const cur = list.findIndex(x => x.pct === p.pct && x.fixed === (p.fixed ?? 0));
+    const sel = h('select', { disabled: !canEdit, onchange: e => {
+      const x = list[+e.target.value]; if (!x) return;
+      p.pct = x.pct; p.fixed = x.fixed; refs.get(p).pct.value = x.pct; refs.get(p).fixed.value = x.fixed;
+    } }, h('option', { value: '' }, cur < 0 && (p.pct != null || p.fixed != null) ? 'رقم مخصص' : '— اختار —'),
+      list.map((x, i) => h('option', { value: i, selected: i === cur, title: x.src || '' }, x.label)));
+    return sel;
+  };
   const inp = (val, on, ph) => h('input', { inputmode: 'decimal', dir: 'ltr', size: 7, value: val ?? '', placeholder: ph, disabled: !canEdit,
     oninput: e => on(e.target.value.trim() === '' ? null : num(e.target.value)) });
   const payTable = h('div', { class: 'table-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['طريقة الدفع', 'طلبات آخر 3 شهور', 'العمولة %', 'مبلغ ثابت لكل طلب'].map(x => h('th', {}, x)))),
+    h('thead', {}, h('tr', {}, ['طريقة الدفع', 'طلبات آخر 3 شهور', 'اختيار جاهز', 'العمولة %', 'مبلغ ثابت لكل طلب'].map(x => h('th', {}, x)))),
     h('tbody', {}, pays.map(k => { const p = fees.payments[k] ||= { pct: null, fixed: null }; return h('tr', {},
       h('td', {}, PAY_NAMES[k] || k, PAY_NAMES[k] ? h('small', { class: 'muted', dir: 'ltr' }, ' ', k) : null), h('td', {}, seen.payments[k] || 0),
-      h('td', {}, inp(p.pct, v => { p.pct = v; }, cfg.payFeePct ? `${cfg.payFeePct} (العام)` : '—')), h('td', {}, inp(p.fixed, v => { p.fixed = v; }, '0'))); }))));
+      h('td', {}, presetFor(k, p)),
+      h('td', {}, refs.set(p, { pct: inp(p.pct, v => { p.pct = v; }, cfg.payFeePct ? `${cfg.payFeePct} (العام)` : '—'), fixed: inp(p.fixed, v => { p.fixed = v; }, '0') }).get(p).pct), h('td', {}, refs.get(p).fixed)); }))));
   const shipTable = couriers.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['شركة الشحن', 'طلبات آخر 3 شهور', 'التكلفة علينا للطلب'].map(x => h('th', {}, x)))),
     h('tbody', {}, couriers.map(k => h('tr', {}, h('td', {}, k === 'unknown' ? 'مش معروفة' : k), h('td', {}, seen.couriers[k] || 0),
@@ -315,7 +344,7 @@ async function feesTab({ store, brand }, canEdit, redraw) {
     toast('✅ اتحفظ'); if (again) redraw();
   };
   return h('div', {},
-    h('p', { class: 'muted small' }, 'سلة مابتديش عمولة كل بوابة دفع ولا سعر شركة الشحن، فبتتكتب هنا لكل براند لوحده. أي خانة فاضية بتاخد الرقم العام من إعدادات البراند. تكلفة الشحن بتتخصم بس من الطلب اللي شحنه مجاني.'),
+    h('p', { class: 'muted small' }, 'اختار من الأرقام الجاهزة أو اكتب رقم عقدك. الجاهز ليه مصدر (حط الماوس على الاختيار)، وتابي وتمارا وميسّر مش بينشروا أسعارهم فأرقامهم «تقديري»، فالأحسن تكتب اللي في عقدك. أي خانة فاضية بتاخد الرقم العام من إعدادات البراند. تكلفة الشحن بتتخصم بس من الطلب اللي شحنه مجاني.'),
     h('h4', {}, '💳 عمولات الدفع'), payTable,
     h('h4', {}, '🚚 تكلفة الشحن علينا'), shipTable, add,
     canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => save(false) }, 'احفظ')) : null,
