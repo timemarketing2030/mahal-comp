@@ -56,12 +56,12 @@ function demoStore() {
       // المنتجات في التجريبي: المنصة الوهمية = remote المحفوظ، والرفع بيكتب فيه
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       if (name === 'productsPush') {
-        const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.values(P0.remote || {}).filter(x => x.channel === data.channel);
-        const items = data.ids.map(id => ({ id, ...P0.items?.[id], cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku);
+        const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
+        const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);
         const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15 }) }));
         if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
           const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
-          P0.remote['salla_' + ref] = { ...it, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; delete P0.remote['salla_' + ref].links; delete P0.remote['salla_' + ref].id;
+          const { cost: c0, links: l0, id: i0, ...rest0 } = it; P0.remote['salla_' + ref] = { ...rest0, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; (P0.costs ||= {})['remote__salla_' + ref] = { cost: c0 };
           P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; p.ok = true; p.ref = ref;
         }
         save(); return { dryRun: data.dryRun !== false, channel: data.channel, plan: plan.map(({ payload, ...x }) => x) };

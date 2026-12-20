@@ -32,16 +32,20 @@ if (!document.getElementById('prd-css')) document.head.append(h('style', { id: '
 .prd .muted-row { color:var(--muted); }
 `));
 
-const ui = { tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff' };
+const ui = { detail: null, tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff' };
 
 export async function render(ctx) {
   const { brand, member, role } = ctx;
   const can = {
     edit: ['writer', 'approver', 'manager'].includes(role),
     push: role === 'manager',
-    cost: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
+    costAccess: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
+    get cost() { return this.costAccess && ui.detail; },
     settings: role === 'manager',
   };
+  // المالك بيشوف ملخص التكلفة والربح، والتفاصيل (عمود التكلفة والربح) لما يفتحها
+  can.summary = can.costAccess;
+  if (ui.detail == null) ui.detail = !(member?.isOwner && !member?.isAdmin);
   const live = CHANNELS.filter(t => (brand.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
   ui.channel = live.includes(ui.channel) ? ui.channel : live[0] || null;
   const legacy = brand.modules?.products?.legacyUrl;
@@ -51,13 +55,13 @@ export async function render(ctx) {
   const load = async () => {
     const [items, costs, remote, cfg] = await Promise.all([
       ctx.store.mdocs(brand.id, 'products', 'items'),
-      can.cost ? ctx.store.mdocs(brand.id, 'products', 'costs').catch(() => []) : [],
+      can.costAccess ? ctx.store.mdocs(brand.id, 'products', 'costs').catch(() => []) : [],
       ctx.store.mdocs(brand.id, 'products', 'remote').catch(() => []),
       ctx.store.mdocs(brand.id, 'products', 'config').catch(() => []),
     ]);
     const cost = new Map(costs.map(c => [c.id, c.cost]));
     state.items = items.filter(x => !x.deleted).map(x => ({ ...x, cost: cost.get(x.id) ?? null }));
-    state.remote = remote;
+    state.remote = remote.map(r => ({ ...r, cost: cost.get('remote__' + r.id) ?? null }));
     state.settings = cfg.find(x => x.id === 'settings') || {};
     state.pulls = Object.fromEntries(cfg.filter(x => x.id.startsWith('pull_')).map(x => [x.id.slice(5), x]));
   };
@@ -86,7 +90,7 @@ async function saveItem({ store, brand, can }, it, what) {
   const { cost, id, at, by, ...rest } = it;
   const key = id || P.itemId(it.sku);
   await store.setMdoc(brand.id, 'products', 'items', key, { ...rest, sku: P.stripHtml(it.sku), deleted: !!it.deleted });
-  if (can.cost && 'cost' in it) await store.setMdoc(brand.id, 'products', 'costs', key, { cost: cost ?? null, sku: it.sku });
+  if (can.costAccess && 'cost' in it) await store.setMdoc(brand.id, 'products', 'costs', key, { cost: cost ?? null, sku: it.sku });
   if (what) store.log('products', what, { brandId: brand.id });
   it.id = key;
   return key;
@@ -177,7 +181,20 @@ function catalogTab(env) {
   } }, '🗑️') : null;
 
   const head = h('tr', {}, h('th', {}, ''), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
-  return h('div', {},
+  const summary = can.summary ? (() => {
+    const withCost = items.filter(i => i.cost != null && P.profit(i) != null);
+    const margins = withCost.map(i => P.profit(i) / ((P.toNum(i.salePrice) ?? P.toNum(i.price)) / 1.15));
+    const avg = margins.length ? Math.round(margins.reduce((a, b) => a + b, 0) / margins.length * 100) : null;
+    const loss = withCost.filter(i => P.profit(i) < 0);
+    const kpi = (v, l, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, l));
+    return h('div', {},
+      h('div', { class: 'kpis', style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:8px 0' },
+        kpi(items.length, 'منتج في الكتالوج'), kpi(items.filter(i => i.status === 'live').length, 'ظاهر على المتجر'),
+        kpi(avg == null ? '—' : avg + '%', 'متوسط هامش الربح'), kpi(loss.length, 'ربحه بالسالب', loss.length ? 'neg' : ''),
+        kpi(items.length - withCost.length, 'من غير تكلفة')),
+      h('button', { class: 'link small', onclick: () => { ui.detail = !ui.detail; redraw(false); } }, ui.detail ? '🙈 خبّي التكلفة والربح' : '👁️ اعرض التكلفة والربح لكل منتج'));
+  })() : null;
+  return h('div', {}, summary,
     !items.length ? h('div', { class: 'card small' }, h('p', {}, 'الكتالوج فاضي. تقدر تبدأ بـ:'), h('ul', {},
       h('li', {}, '🔄 «المنصات والمقارنة» ← اسحب منتجات المتجر وبعدين «استورد» الكل.'),
       h('li', {}, '📥 الصق صفوف من إكسل أو جوجل شيت (أول سطر عناوين الأعمدة).'),
@@ -358,16 +375,16 @@ function channelsTab(env) {
           if (!confirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`)) return;
           e.target.disabled = true; e.target.textContent = 'بيستورد…';
           const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
-          for (const r of list) { const n = P.importRow(r); if (!can.cost) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
+          for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
           store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
         } }, '📥 استورد المختار (أو الكل لو مفيش اختيار)')) : null,
-      remoteTable(remotes.length && onlyRemote, sel, brand)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
+      remoteTable(onlyRemote, sel, brand, can.cost)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
   } else if (ui.cmp === 'local') {
     content = notThere.length ? h('div', {},
       can.push ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, notThere.map(r => r.item.id)) }, `🚀 ارفعهم على ${CONNECTORS[channel]?.name}`)) : null,
       h('ul', {}, notThere.map(({ item }) => h('li', {}, h('b', { dir: 'ltr' }, item.sku), ' ', item.name || '', ' ', h('span', { class: 'small muted' }, STATUS[item.status || 'draft'])))))
       : empty('كل منتجات الكتالوج موجودة على المنصة.');
-  } else content = remoteTable(remotes, null, brand);
+  } else content = remoteTable(remotes, null, brand, can.cost);
 
   return h('div', {},
     live.length > 1 ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { ui.channel = c; redraw(false); } }, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`))) : null,
@@ -376,14 +393,14 @@ function channelsTab(env) {
     content,
     h('p', { class: 'muted small' }, 'المقارنة بالرابط المحفوظ أو بالكود (SKU). الخانة الفاضية في الكتالوج مش بتتحسب فرق. «⬅️ خد» بيكتب قيمة المنصة في الكتالوج، و«🚀 ارفع» بيكتب قيمة الكتالوج على المنصة.'));
 }
-function remoteTable(list, sel, brand) {
+function remoteTable(list, sel, brand, showCost) {
   const cur = brand.currency || 'SAR';
   return h('div', { class: 'table-wrap' }, h('table', { class: 'prd-grid' },
-    h('thead', {}, h('tr', {}, sel ? h('th', {}, '') : null, ['الكود', 'الاسم', 'القسم', 'السعر', 'بعد الخصم', 'التكلفة', 'الكمية', 'الحالة', ''].map(x => h('th', {}, x)))),
+    h('thead', {}, h('tr', {}, sel ? h('th', {}, '') : null, ['الكود', 'الاسم', 'القسم', 'السعر', 'بعد الخصم', showCost && 'التكلفة', 'الكمية', 'الحالة', ''].filter(x => x !== false).map(x => h('th', {}, x)))),
     h('tbody', {}, (list || []).slice(0, 500).map(r => h('tr', {},
       sel ? h('td', {}, h('input', { type: 'checkbox', onchange: e => e.target.checked ? sel.add(r.ref) : sel.delete(r.ref) })) : null,
       h('td', { dir: 'ltr' }, r.sku || '—'), h('td', {}, r.name), h('td', {}, r.category || '—'), h('td', {}, r.price != null ? money(r.price, cur) : '—'),
-      h('td', {}, r.salePrice != null ? money(r.salePrice, cur) : '—'), h('td', {}, r.cost != null ? money(r.cost, cur) : '—'), h('td', {}, r.qty ?? '∞'),
+      h('td', {}, r.salePrice != null ? money(r.salePrice, cur) : '—'), showCost ? h('td', {}, r.cost != null ? money(r.cost, cur) : '—') : null, h('td', {}, r.qty ?? '∞'),
       h('td', {}, STATUS[r.status] || r.status), h('td', {}, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, '↗') : null))))));
 }
 

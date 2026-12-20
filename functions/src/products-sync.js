@@ -8,6 +8,8 @@ import * as P from './products.js';
 import { loadRules } from './rules.js';
 
 export const SUPPORTED = ['salla', 'woocommerce'];
+// تكلفة نسخة المنصة بتتحفظ مع تكاليف الكتالوج (مقفولة على مدير القسم والحسابات) مش في نسخة المنصة اللي أي حد في القسم يقراها
+export const REMOTE_COST = 'remote__';
 const errMsg = b => (b && (b.error?.message || b.message || (b.error?.fields && JSON.stringify(b.error.fields)) || JSON.stringify(b.error || b).slice(0, 240))) || '';
 
 export async function loadSettings(db, B) {
@@ -62,9 +64,12 @@ export async function pullChannel(db, WS, brandId, type) {
   const now = new Date().toISOString();
   const old = await db.collection(C).where('channel', '==', type).select().get();
   const ops = [...list.map(d => ['set', d.id, { ...d, pulledAt: now }]), ...old.docs.filter(x => !seen.has(x.id)).map(x => ['del', x.id])];
-  for (let i = 0; i < ops.length; i += 400) {
+  for (let i = 0; i < ops.length; i += 200) {
     const batch = db.batch();
-    for (const [op, id, d] of ops.slice(i, i + 400)) op === 'set' ? batch.set(db.doc(`${C}/${id}`), d) : batch.delete(db.doc(`${C}/${id}`));
+    for (const [op, id, d] of ops.slice(i, i + 200)) {
+      if (op === 'set') { const { cost, ...rest } = d; batch.set(db.doc(`${C}/${id}`), rest); batch.set(db.doc(`${B}/m/products/costs/${REMOTE_COST}${id}`), { cost: cost ?? null }); }
+      else { batch.delete(db.doc(`${C}/${id}`)); batch.delete(db.doc(`${B}/m/products/costs/${REMOTE_COST}${id}`)); }
+    }
     await batch.commit();
   }
   await db.doc(`${B}/m/products/config/pull_${type}`).set({ at: now, count: list.length });
@@ -74,7 +79,7 @@ export async function pullChannel(db, WS, brandId, type) {
 // الكتالوج كامل مع التكلفة (التكلفة في مجموعة لوحدها عشان مش أي حد يشوفها)
 export async function loadCatalog(db, B, ids = null) {
   const [items, costs] = await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/costs`).get()]);
-  const cost = new Map(costs.docs.map(d => [d.id, d.data().cost]));
+  const cost = new Map(costs.docs.filter(d => !d.id.startsWith(REMOTE_COST)).map(d => [d.id, d.data().cost]));
   const want = ids ? new Set(ids) : null;
   return items.docs.filter(d => !want || want.has(d.id)).map(d => ({ id: d.id, ...d.data(), cost: cost.get(d.id) ?? null })).filter(x => !x.deleted);
 }
@@ -109,7 +114,9 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
       if (p.statusTo && send.status) res = { ...res, ...(await send.status(p.ref, p.statusTo)), status: p.statusTo };
       const d = P.fromChannel[type](res, opts);
       p.ok = true; p.ref = d.ref;
-      await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...d, pulledAt: new Date().toISOString() });
+      const { cost: rc, ...rd } = d;
+      await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...rd, pulledAt: new Date().toISOString() });
+      await db.doc(`${B}/m/products/costs/${REMOTE_COST}${type}_${d.ref}`).set({ cost: rc ?? null });
       await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by } } }, { merge: true });
     } catch (e) { p.ok = false; p.error = e.message; }
   }
