@@ -47,7 +47,8 @@ const ui = { detail: null, tab: null, q: '', status: 'all', sel: new Set(), chan
 export async function render(ctx) {
   const { brand, member, role } = ctx;
   const can = {
-    edit: ['writer', 'approver', 'manager'].includes(role),
+    // الكتالوج (إضافة/تعديل/لصق/صور/مسح/رفع) لمدير القسم بس؛ الفريق شغله في «رحلة المنتج» والكتالوج عنده قراية
+    edit: role === 'manager',
     push: role === 'manager',
     costAccess: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
     get cost() { return this.costAccess && ui.detail; },
@@ -83,7 +84,7 @@ export async function render(ctx) {
     if (reload || !state.items) { try { await load(); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); } }
     // اللي اسمه على مرحلة في الرحلة بيفتح على الرحلة، والباقي على الكتالوج
     if (!ui.tab) ui.tab = state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length ? 'journey' : 'catalog';
-    const tabs = [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], can.settings && ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean);
+    const tabs = [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], can.settings && ['channels', '🔄 المنصات والمقارنة'], can.settings && ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean);
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
     if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
       h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: الفريق لسه شغال عليه لحد يوم التحويل للرحلة الجديدة. ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
@@ -172,7 +173,7 @@ function catalogTab(env) {
     tbody.replaceChildren(...shown.map(it => {
       const pTd = h('td', {}); profitCell.set(it, pTd);
       const tr = h('tr', { class: ui.sel.has(it.id) ? 'sel' : '' },
-        h('td', {}, h('input', { type: 'checkbox', checked: ui.sel.has(it.id), onchange: e => { e.target.checked ? ui.sel.add(it.id) : ui.sel.delete(it.id); tr.className = e.target.checked ? 'sel' : ''; selInfo.textContent = ui.sel.size ? `${ui.sel.size} مختار` : ''; } })),
+        can.edit && h('td', {}, h('input', { type: 'checkbox', checked: ui.sel.has(it.id), onchange: e => { e.target.checked ? ui.sel.add(it.id) : ui.sel.delete(it.id); tr.className = e.target.checked ? 'sel' : ''; selInfo.textContent = ui.sel.size ? `${ui.sel.size} مختار` : ''; } })),
         h('td', { title: `${(it.images || []).length} صورة` }, it.images?.length ? thumb(it.images[0]) : h('span', { class: 'muted small' }, '—')),
         cols.map(c => h('td', { class: ['money', 'num', 'int'].includes(c[2]) ? 'num' : '' }, cellInput(it, c))),
         can.cost ? pTd : null,
@@ -190,8 +191,8 @@ function catalogTab(env) {
 
   const addBtn = can.edit ? h('button', { class: 'primary', onclick: () => details(env, { sku: '', name: '', status: 'draft', custom: {}, ...(can.cost ? { cost: null } : {}) }) }, '➕ منتج') : null;
   const pasteBtn = can.edit ? h('button', { class: 'btn', onclick: () => pasteDialog(env) }, '📥 لصق من إكسل / شيت') : null;
-  const csvBtn = h('button', { class: 'btn', onclick: () => exportCsv(env, cols) }, '⬇️ نزّل CSV');
-  const selAll = h('button', { class: 'btn', onclick: () => { const r = rowsNow(); const all = r.every(i => ui.sel.has(i.id)); r.forEach(i => all ? ui.sel.delete(i.id) : ui.sel.add(i.id)); fill(); } }, '☑️ اختار الظاهر');
+  const csvBtn = can.edit && h('button', { class: 'btn', onclick: () => exportCsv(env, cols) }, '⬇️ نزّل CSV');
+  const selAll = can.edit && h('button', { class: 'btn', onclick: () => { const r = rowsNow(); const all = r.every(i => ui.sel.has(i.id)); r.forEach(i => all ? ui.sel.delete(i.id) : ui.sel.add(i.id)); fill(); } }, '☑️ اختار الظاهر');
   const pushBtn = can.push && live.length ? h('button', { class: 'primary', onclick: () => { if (!ui.sel.size) return toast('اختار منتجات الأول'); pushDialog(env, [...ui.sel]); } }, '🚀 ارفع المختارين') : null;
   const driveBtn = can.edit ? h('button', { class: 'btn', title: 'صور كل منتج مختار من فولدره على الدرايف', onclick: async e => {
     if (!ui.sel.size) return toast('اختار منتجات الأول');
@@ -209,7 +210,7 @@ function catalogTab(env) {
     env.store.log('products', `مسح ${ui.sel.size} منتج من الكتالوج`, { brandId: brand.id }); ui.sel.clear(); redraw();
   } }, '🗑️') : null;
 
-  const head = h('tr', {}, h('th', {}, ''), h('th', {}, '🖼️'), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
+  const head = h('tr', {}, can.edit ? h('th', {}, '') : null, h('th', {}, '🖼️'), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
   const summary = can.summary ? (() => {
     const withCost = items.filter(i => i.cost != null && P.profit(i) != null);
     const margins = withCost.map(i => P.profit(i) / ((P.toNum(i.salePrice) ?? P.toNum(i.price)) / 1.15));
