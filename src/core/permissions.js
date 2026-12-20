@@ -9,7 +9,21 @@ export function brandsFor(member, brands) {
   if (!member) return [];
   brands = brands.filter(b => !b.archived);
   if (member.isOwner || member.isAdmin) return brands;
-  return brands.filter(b => member.brands?.[b.id]);
+  return brands.filter(b => hasRoleIn(member, b));
+}
+
+// أدوار الشخص في أقسام البراند المفعّلة بس: دور في قسم مقفول في البراند ده مالوش لازمة
+export function liveRoles(member, brand) {
+  const mods = member?.brands?.[brand?.id]?.modules || {};
+  return Object.fromEntries(Object.entries(mods).filter(([id, r]) => r && brand.modules?.[id]?.enabled === true));
+}
+
+// ليه دور فعلي في البراند ده؟ (مدير البراند أو دور في قسم مفعّل). غير كده = مالوش دور:
+// البراند مايظهرلوش خالص في لوحته، ومش بيتحسب عليه في الموظف المثالي.
+export function hasRoleIn(member, brand) {
+  if (!member || !brand) return false;
+  if (member.isOwner || member.isAdmin) return true;
+  return !!(member.brands?.[brand.id]?.manager || Object.keys(liveRoles(member, brand)).length);
 }
 
 export function roleIn(member, brandId, moduleId) {

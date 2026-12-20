@@ -1,7 +1,7 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
 import { h, card, empty, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
-import { MODULES, ROLE_LABELS } from './index.js';
+import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
@@ -458,7 +458,11 @@ async function perms({ store }, redraw) {
     h('th', { scope: 'row' }, m.name || m.email),
     h('td', {}, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.manager, 'aria-label': `مدير براند ${B.name}`, title: 'ينزّل مهام ويبعت تنبيهات لكل فريق البراند، والمساعد الذكي بيوريه كل أقسامه',
       onchange: async e => {
-        const x = touch(m); if (e.target.checked) x.manager = true; else delete x.manager; tidy(m);
+        const x = touch(m);
+        // مدير البراند = مدير في كل الأقسام المفعّلة ما عدا الحسابات (الحسابات للمالك ومدير النظام والمحاسب)
+        if (e.target.checked) { x.manager = true; enabled.filter(mod => mod.id !== 'accounting').forEach(mod => { x.modules[mod.id] = 'manager'; }); }
+        else delete x.manager;
+        tidy(m);
         await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
       } })),
     enabled.map(mod => h('td', {}, h('select', { 'aria-label': `${m.name || m.email}: ${mod.name}`, onchange: async e => {
@@ -466,9 +470,19 @@ async function perms({ store }, redraw) {
       if (v) x.modules[mod.id] = v; else delete x.modules[mod.id]; tidy(m);
       await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${v ? ROLE_LABELS[v] || v : 'مالوش دور'}`);
       if (mod.id === 'sales') syncSales(store, B.id);
-    } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))))));
+    } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, title: ROLE_HELP[mod.id]?.[r] || '', selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))))));
+  // ملخص كل دور بيشوف إيه، عشان اللي بيوزّع الأدوار (خصوصًا في براند جديد) يفتكر
+  const help = h('details', { class: 'rules-group', open: !staff.some(m => m.brands?.[B.id]) },
+    h('summary', {}, '📖 كل دور بيشوف إيه'),
+    h('p', { class: 'small' }, 'القاعدة: الموظف يشوف شغله وتخصصه بس. الإدارة (مدير القسم في قسمه، مدير البراند، المالك، مدير النظام) تشوف القسم كله. واحد ممكن ياخد أكتر من دور في أقسام مختلفة.'),
+    h('p', { class: 'small' }, '👑 ', BRAND_MANAGER_HELP),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), h('th', {}, 'الأدوار'))),
+      h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', mod.name),
+        h('td', { class: 'small' }, mod.roles.map(r => h('div', {}, h('b', {}, ROLE_LABELS[r] || r), ': ', ROLE_HELP[mod.id]?.[r] || '—')))))))));
   return card('الصلاحيات',
     h('div', { class: 'tabs' }, brandList.map(b => h('button', { class: b.id === B.id ? 'on' : '', onclick: () => { ui.permBrand = b.id; redraw(); } }, b.name))),
+    help,
     suggest,
     staff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
       h('thead', {}, h('tr', {}, h('th', {}, 'العضو'), h('th', {}, '👑 مدير البراند'), enabled.map(mod => h('th', {}, mod.icon, ' ', mod.name)))),
