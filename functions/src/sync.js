@@ -6,6 +6,8 @@ import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { sallaGet } from './salla-http.js';
+import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeAmazonOrder } from './normalize/marketplaces.js';
+import { trendyolOrders, noonSession, spGet, AMAZON } from './marketplaces.js';
 
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
@@ -78,8 +80,62 @@ const FETCHERS = {
       }
     }
   },
+  // ترينديول: أقصى شباك أسبوعين، والقديم لحد شهر بس. بنمشي بشبابيك أسبوع من الأقدم مع نقطة حفظ.
+  async *trendyol(s, since, deadline) {
+    const from0 = Math.max(since.getTime(), Date.now() - 29 * DAY);
+    for (let from = from0; from < Date.now(); from += 7 * DAY) {
+      const to = Math.min(from + 7 * DAY - 1, Date.now());
+      for (let page = 0; page < 50; page++) {
+        if (Date.now() > deadline) return;
+        const b = await trendyolOrders(s, { start: from, end: to, page, size: 200 });
+        const list = b.content || [];
+        const lastPage = !list.length || page + 1 >= (b.totalPages || 1);
+        yield { orders: list, checkpoint: lastPage ? new Date(to).toISOString() : null };
+        if (lastPage) break;
+      }
+    }
+  },
+  // نون (FBPI): القايمة بتاريخ الإنشاء، 50 في الصفحة.
+  async *noon(s, since, deadline) {
+    if (!s.warehouseCode) throw new Error('محتاج كود مستودع FBPI من نون عشان نسحب الطلبات.');
+    const ses = await noonSession(s);
+    const body = { warehouse_code: s.warehouseCode, created_after: since.toISOString().slice(0, 19) + 'Z' };
+    let token = '';
+    for (let page = 0; page < 200; page++) {
+      if (Date.now() > deadline) return;
+      const r = await ses.post('/fbpi/v1/fbpi-orders/list' + (token ? '?next_token=' + encodeURIComponent(token) : ''), body);
+      if (r.status !== 200) throw new Error(`نون ${r.status}: ${String(r.body?.message || '').slice(0, 120)}`);
+      const list = r.body?.orders || [];
+      token = r.body?.next_token || '';
+      yield { orders: list, checkpoint: token ? null : new Date().toISOString() };
+      if (!token || !list.length) return;
+    }
+  },
+  // أمازون: الطلبات اللي اتعدّلت بعد آخر سحب، ومنتجات كل طلب (orderItems بطيئة: نص طلب في الثانية).
+  async *amazon(s, since, deadline) {
+    const app = s;
+    const ids = (s.marketplaces || ['SA']).map(c => AMAZON.marketplaces[c]).filter(Boolean).join(',');
+    let next = null;
+    for (let page = 0; page < 30; page++) {
+      if (Date.now() > deadline) return;
+      const q = next ? { MarketplaceIds: ids, NextToken: next } : { MarketplaceIds: ids, LastUpdatedAfter: since.toISOString(), MaxResultsPerPage: '50' };
+      const p = await spGet(s, app, '/orders/v0/orders', q);
+      const list = p.Orders || [];
+      const done = [];
+      for (const o of list) {
+        if (Date.now() > deadline) { yield { orders: done, checkpoint: null }; return; }
+        try { o._items = (await spGet(s, app, `/orders/v0/orders/${o.AmazonOrderId}/orderItems`)).OrderItems || []; }
+        catch { o._items = []; }
+        done.push(o);
+        await new Promise(r => setTimeout(r, 1500));
+      }
+      next = p.NextToken || null;
+      yield { orders: done, checkpoint: next ? null : (p.LastUpdatedBefore || new Date(Date.now() - 3 * 60e3).toISOString()) };
+      if (!next) return;
+    }
+  },
 };
-const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder };
+const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder, trendyol: normalizeTrendyolOrder, noon: normalizeNoonOrder, amazon: normalizeAmazonOrder };
 
 export const canSync = type => !!FETCHERS[type];
 
@@ -93,7 +149,7 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
   if (!secret) return { skipped: true };
 
   // سلة بتفلتر بتاريخ الإنشاء، فبنرجع يوم ورا عشان نلقط تغيّر حالة الطلبات الجديدة
-  const back = ch.type === 'salla' ? DAY : 60e3;
+  const back = { salla: DAY, trendyol: 7 * DAY, noon: 3 * DAY }[ch.type] || 60e3;
   const since = ch.syncedUntil ? new Date(new Date(ch.syncedUntil).getTime() - back) : new Date(Date.now() - 90 * DAY);
   let count = 0, last = ch.syncedUntil || null, error = null;
   const saveProgress = async () => {

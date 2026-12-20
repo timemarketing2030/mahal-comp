@@ -1,0 +1,98 @@
+// عملاء API لمنصات البيع اللي مالهاش ربط بضغطة جاهز (ترينديول، نون) + أمازون SP-API.
+// المفاتيح بتيجي من secrets على السيرفر بس، ومابترجعش للمتصفح.
+import { createSign, randomUUID } from 'node:crypto';
+
+const UA = 'MahalComp/1.0';
+const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
+async function call(url, opts = {}) {
+  let r;
+  try { r = await fetch(url, { ...opts, signal: AbortSignal.timeout(30000) }); }
+  catch (e) { throw new Error('مقدرتش أوصل للمنصة: ' + (e.cause?.code || e.message)); }
+  const text = await r.text();
+  let body; try { body = JSON.parse(text); } catch { body = text; }
+  return { status: r.status, headers: r.headers, body };
+}
+
+// ─── ترينديول ───
+// Basic auth بـ API Key/Secret، وUser-Agent إجباري «<sellerId> - SelfIntegration»، وstoreFrontCode للخليج (SA/AE/KW).
+export const TRENDYOL_BASE = 'https://apigw.trendyol.com/integration';
+export function trendyolHeaders(s) {
+  return {
+    Authorization: 'Basic ' + Buffer.from(`${s.apiKey}:${s.apiSecret}`).toString('base64'),
+    'User-Agent': `${s.sellerId} - SelfIntegration`,
+    ...(s.storeFront ? { storeFrontCode: s.storeFront } : {}),
+    Accept: 'application/json',
+  };
+}
+export async function trendyolOrders(s, { start, end, page = 0, size = 200 }) {
+  const q = new URLSearchParams({ startDate: String(start), endDate: String(end), page: String(page), size: String(size),
+    orderByField: 'PackageLastModifiedDate', orderByDirection: 'ASC' });
+  const r = await call(`${TRENDYOL_BASE}/order/sellers/${s.sellerId}/v2/orders?${q}`, { headers: trendyolHeaders(s) });
+  if (r.status === 401) fail('ترينديول رفضت المفاتيح (API Key أو Secret غلط، أو Seller ID مش بتاعهم).');
+  if (r.status === 403) fail('ترينديول قفلت الطلب (403). اتأكد من Seller ID وإن الحساب حساب البائع الرئيسي.');
+  if (r.status !== 200) fail(`ترينديول ردت بخطأ (${r.status}): ${String(r.body?.errors?.[0]?.message || r.body?.message || '').slice(0, 150)}`);
+  return r.body;
+}
+
+// ─── نون ───
+// ملف مفاتيح JSON (key_id + private_key + project_code) ← JWT RS256 ← login ← كوكي جلسة.
+export const NOON_BASE = 'https://noon-api-gateway.noon.partners';
+export function parseNoonKey(raw) {
+  let k = raw;
+  if (typeof raw === 'string') { try { k = JSON.parse(raw); } catch { fail('ملف مفاتيح نون لازم يتلزق زي ما هو (JSON).'); } }
+  const out = { keyId: k.key_id || k.keyId, privateKey: k.private_key || k.privateKey, projectCode: k.project_code || k.projectCode };
+  if (!out.keyId || !out.privateKey || !out.projectCode) fail('ملف نون ناقص: لازم يكون فيه key_id و private_key و project_code.');
+  return out;
+}
+export function noonJwt(k, now = Date.now()) {
+  const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const head = b64({ alg: 'RS256', typ: 'JWT' });
+  const body = b64({ sub: k.keyId, iat: Math.floor(now / 1000), jti: randomUUID() });
+  const sig = createSign('RSA-SHA256').update(`${head}.${body}`).sign(k.privateKey.replace(/\\n/g, '\n'), 'base64url');
+  return `${head}.${body}.${sig}`;
+}
+export async function noonSession(k) {
+  const r = await call(`${NOON_BASE}/identity/public/v1/api/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+    body: JSON.stringify({ token: noonJwt(k), default_project_code: k.projectCode }),
+  });
+  if (r.status === 401 || r.status === 403) fail('نون رفضت ملف المفاتيح. اعمل API user جديد ونزّل ملف جديد.');
+  if (r.status >= 300) fail(`نون ردت بخطأ وقت الدخول (${r.status}): ${String(r.body?.message || '').slice(0, 150)}`);
+  const cookie = (r.headers.getSetCookie?.() || [r.headers.get('set-cookie')]).filter(Boolean).map(c => c.split(';')[0]).join('; ');
+  if (!cookie) fail('نون مارجّعتش جلسة دخول.');
+  return { cookie, get: (p) => call(NOON_BASE + p, { headers: { Cookie: cookie, 'User-Agent': UA } }),
+    post: (p, b) => call(NOON_BASE + p, { method: 'POST', headers: { Cookie: cookie, 'User-Agent': UA, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }) };
+}
+
+// ─── أمازون SP-API ───
+// تطبيق خاص (Private developer): أمازون مابتدّيش صفحة موافقة للتطبيقات الخاصة، فالبائع بيعمل «Authorize»
+// لنفسه من Solution Provider Portal وبياخد Refresh token، وبيلزقه مع Client ID/Secret مرة واحدة.
+export const AMAZON = {
+  appId: 'amzn1.sp.solution.c1c96dda-29d2-4dc9-b1b5-7083116e9d8d', // «Mahal Comp»
+  endpoint: 'https://sellingpartnerapi-eu.amazon.com', // السعودية والإمارات ومصر في منطقة أوروبا
+  marketplaces: { SA: 'A17E79C6D8DWNP', AE: 'A2VIGQ35RCS4UG', EG: 'ARBP9OOSHTCHU' },
+};
+async function lwa(params) {
+  const r = await call('https://api.amazon.com/auth/o2/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(params) });
+  if (r.status !== 200) fail('أمازون رفضت: ' + String(r.body?.error_description || r.body?.error || r.status).slice(0, 200));
+  return r.body;
+}
+export async function amazonAccess(s, app) {
+  if (s.accessToken && s.expiresAt > Date.now()) return s.accessToken;
+  const b = await lwa({ grant_type: 'refresh_token', refresh_token: s.refreshToken, client_id: app.clientId, client_secret: app.clientSecret });
+  s.accessToken = b.access_token; s.expiresAt = Date.now() + (b.expires_in || 3600) * 1000 - 60e3;
+  return s.accessToken;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// GET على SP-API مع إعادة المحاولة لو أمازون قالت «براحة» (429)
+export async function spGet(s, app, path, q = {}) {
+  for (let i = 0; i < 4; i++) {
+    const token = await amazonAccess(s, app);
+    const r = await call(`${AMAZON.endpoint}${path}?${new URLSearchParams(q)}`, { headers: { 'x-amz-access-token': token, 'User-Agent': UA, Accept: 'application/json' } });
+    if (r.status === 429) { await sleep(2000 * (i + 1)); continue; }
+    if (r.status === 403) fail('أمازون رفضت الطلب (403): ' + String(r.body?.errors?.[0]?.message || '').slice(0, 150));
+    if (r.status !== 200) fail(`أمازون ردت بخطأ (${r.status}): ${String(r.body?.errors?.[0]?.message || '').slice(0, 150)}`);
+    return r.body.payload ?? r.body;
+  }
+  fail('أمازون بتقول «براحة» (429). هيكمّل في السحب الجاي.');
+}

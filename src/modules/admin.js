@@ -143,7 +143,7 @@ function brandEditor(b, store, refresh, redraw) {
         h('span', { class: 'chips' },
           spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
             h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
-          st === 'live' && ['woocommerce', 'salla'].includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
+          st === 'live' && ['woocommerce', 'salla', 'trendyol', 'noon', 'amazon'].includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
             e.target.disabled = true; e.target.textContent = 'بيسحب…';
             try { const r = await store.call('syncNow', { brandId: b.id, index: i }); alert(r.error ? r.error : `اتسحب ${r.count} طلب جديد أو متعدّل.`); await redraw(); }
             catch (err) { alert(err.message); e.target.disabled = false; e.target.textContent = 'اسحب دلوقتي'; }

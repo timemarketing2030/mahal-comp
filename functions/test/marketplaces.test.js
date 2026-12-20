@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateKeyPairSync, createVerify } from 'node:crypto';
+import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeAmazonOrder } from '../src/normalize/marketplaces.js';
+import { noonJwt, parseNoonKey, trendyolHeaders } from '../src/marketplaces.js';
+
+test('trendyol package → unified order', () => {
+  const o = normalizeTrendyolOrder({ shipmentPackageId: 991, orderNumber: '10001', shipmentPackageStatus: 'Shipped', orderDate: 1797700000000,
+    lastModifiedDate: 1797710000000, currencyCode: 'SAR', packageTotalPrice: 180, packageTotalDiscount: 20,
+    lines: [{ stockCode: 'OUD1', productName: 'عود', quantity: 2, lineUnitPrice: 100, lineGrossAmount: 200, barcode: 'B1' }],
+    shipmentAddress: { city: 'Riyadh', countryCode: 'SA' }, cargoTrackingNumber: 777, cargoProviderName: 'Aramex' }, { brandId: 'ajdad' });
+  assert.equal(o.id, 'trendyol_991'); assert.equal(o.status, 'shipped'); assert.equal(o.total, 180); assert.equal(o.discount, 20);
+  assert.equal(o.items[0].sku, 'OUD1'); assert.equal(o.shipping.tracking, '777'); assert.equal(o.customer.city, 'Riyadh');
+  assert.equal(o.checks.international, false);
+});
+
+test('noon FBPI order status from items', () => {
+  const base = { fbpi_order_nr: 'F1', mp_order_nr: 'N123', currency_code: 'SAR', order_created_at: '2026-12-20T10:00:00Z', mp_country_code: 'SA', customer_country_code: 'SA' };
+  const a = normalizeNoonOrder({ ...base, items: [{ partner_sku: 'X', mp_status: 'MP_ITEM_STATUS_CONFIRMED', integration_status: 'INTEGRATION_ITEM_STATUS_SHIPPED', delivered_invoice_price: 50 },
+    { partner_sku: 'Y', mp_status: 'MP_ITEM_STATUS_CANCELLED', delivered_invoice_price: 30 }] }, { brandId: 'b' });
+  assert.equal(a.status, 'shipped'); assert.equal(a.total, 50); assert.equal(a.number, 'N123');
+  const c = normalizeNoonOrder({ ...base, items: [{ mp_status: 'MP_ITEM_STATUS_CANCELLED', delivered_invoice_price: 10 }] }, { brandId: 'b' });
+  assert.equal(c.status, 'cancelled');
+});
+
+test('amazon order + items', () => {
+  const o = normalizeAmazonOrder({ AmazonOrderId: '403-1', OrderStatus: 'Unshipped', PurchaseDate: '2026-12-20T08:00:00Z', LastUpdateDate: '2026-12-20T09:00:00Z',
+    OrderTotal: { Amount: '115.00', CurrencyCode: 'SAR' }, FulfillmentChannel: 'MFN', PaymentMethod: 'Other', ShippingAddress: { City: 'Jeddah', CountryCode: 'SA' },
+    _items: [{ SellerSKU: 'S1', Title: 'دهن', QuantityOrdered: 2, ItemPrice: { Amount: '100.00' }, ItemTax: { Amount: '15.00' }, ShippingPrice: { Amount: '0' } }] }, { brandId: 'ajdad' });
+  assert.equal(o.id, 'amazon_403-1'); assert.equal(o.status, 'new'); assert.equal(o.total, 115); assert.equal(o.tax, 15);
+  assert.equal(o.items[0].price, 50); assert.equal(o.customer.name, null); assert.equal(o.customer.city, 'Jeddah');
+});
+
+test('noon JWT is RS256 with sub/iat/jti', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const k = parseNoonKey(JSON.stringify({ key_id: 'kid1', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }), project_code: 'PRJ1' }));
+  const jwt = noonJwt(k, 1797700000123);
+  const [h, b, sig] = jwt.split('.');
+  assert.equal(JSON.parse(Buffer.from(h, 'base64url')).alg, 'RS256');
+  const body = JSON.parse(Buffer.from(b, 'base64url'));
+  assert.equal(body.sub, 'kid1'); assert.equal(body.iat, 1797700000); assert.ok(body.jti);
+  assert.ok(createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, sig, 'base64url'));
+  assert.throws(() => parseNoonKey('{"key_id":1}'));
+});
+
+test('trendyol headers', () => {
+  const hd = trendyolHeaders({ sellerId: '5', apiKey: 'k', apiSecret: 's', storeFront: 'SA' });
+  assert.equal(hd['User-Agent'], '5 - SelfIntegration'); assert.equal(hd.storeFrontCode, 'SA');
+  assert.equal(hd.Authorization, 'Basic ' + Buffer.from('k:s').toString('base64'));
+});

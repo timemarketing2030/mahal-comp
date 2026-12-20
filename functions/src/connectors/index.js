@@ -2,6 +2,7 @@
 // لو المفاتيح غلط بيرمي خطأ برسالة عربي واضحة. المفاتيح نفسها مابترجعش للمتصفح أبدًا.
 
 import { sallaGet } from '../salla-http.js';
+import { trendyolOrders, parseNoonKey, noonSession, spGet, AMAZON } from '../marketplaces.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
 
@@ -57,5 +58,46 @@ export const TESTERS = {
         orders: o.body?.pagination?.total ?? null,
       },
     };
+  },
+  // ترينديول: من لوحة البائع ← Account Details ← Integration Details (Seller ID + API Key + API Secret)
+  async trendyol({ sellerId, apiKey, apiSecret, storeFront }) {
+    if (!sellerId || !apiKey || !apiSecret) fail('محتاج Seller ID و API Key و API Secret.');
+    if (!/^\d+$/.test(String(sellerId).trim())) fail('الـ Seller ID أرقام بس.');
+    const s = { sellerId: String(sellerId).trim(), apiKey: apiKey.trim(), apiSecret: apiSecret.trim(), storeFront: (storeFront || 'SA').trim().toUpperCase() };
+    if (!['SA', 'AE', 'KW', 'DE', 'GR', 'SK', 'RO', 'CZ', 'BG', 'TR'].includes(s.storeFront)) fail('كود السوق غلط (SA أو AE أو KW).');
+    if (s.storeFront === 'TR') delete s.storeFront; // سوق تركيا مابيحتاجش storeFrontCode
+    const now = Date.now();
+    const b = await trendyolOrders(s, { start: now - 14 * 864e5, end: now, size: 1 });
+    return { secret: s, info: { account: `ترينديول ${s.storeFront || 'TR'} · ${s.sellerId}`, orders: b.totalElements ?? null } };
+  },
+
+  // نون: noon partners ← User & Access ← Project users ← API user ← ملف المفاتيح (JSON).
+  // الطلبات بتتسحب من مستودع FBPI (اللي نون بتفعّله للبائع اللي بيشحن بنفسه).
+  async noon({ keyJson, warehouseCode }) {
+    if (!keyJson) fail('الزق محتوى ملف مفاتيح نون (JSON) كله.');
+    const k = parseNoonKey(keyJson);
+    const ses = await noonSession(k);
+    const who = await ses.get('/identity/v1/whoami');
+    const wh = String(warehouseCode || '').trim();
+    let orders = null;
+    if (wh) {
+      const r = await ses.post('/fbpi/v1/fbpi-orders/list', { warehouse_code: wh, created_after: new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 19) + 'Z' });
+      if (r.status !== 200) fail(`نون رفضت كود المستودع ${wh} (${r.status}): ${String(r.body?.message || '').slice(0, 150)}`);
+      orders = (r.body?.orders || []).length;
+    }
+    return { secret: { ...k, warehouseCode: wh || null }, info: { account: `نون · ${who.body?.username || who.body?.email || k.projectCode}`, orders, warehouse: wh || null } };
+  },
+  // أمازون: تطبيق «Mahal Comp» ← LWA credentials (Client ID + Secret) + «Authorize» من نفس الصفحة (Refresh token)
+  async amazon({ clientId, clientSecret, refreshToken, country }) {
+    if (!clientId || !clientSecret || !refreshToken) fail('محتاج Client identifier و Client secret و Refresh token.');
+    if (!/^amzn1\.application-oa2-client\./.test(clientId.trim())) fail('الـ Client identifier بيبدأ بـ amzn1.application-oa2-client.');
+    if (!/^Atzr\|/.test(refreshToken.trim())) fail('الـ Refresh token بيبدأ بـ Atzr|');
+    const c = (country || 'SA').trim().toUpperCase();
+    if (!AMAZON.marketplaces[c]) fail('السوق لازم SA أو AE أو EG.');
+    const s = { clientId: clientId.trim(), clientSecret: clientSecret.trim(), refreshToken: refreshToken.trim(), marketplaces: [c] };
+    const parts = await spGet({ ...s }, s, '/sellers/v1/marketplaceParticipations');
+    const mine = (parts || []).filter(x => x.participation?.isParticipating).map(x => x.marketplace?.countryCode).filter(Boolean);
+    if (mine.length && !mine.includes(c)) fail(`الحساب ده مش بايع على أمازون ${c} (بيبيع على: ${mine.join('، ')}).`);
+    return { secret: s, info: { account: `أمازون ${c}`, markets: mine.slice(0, 20) } };
   },
 };

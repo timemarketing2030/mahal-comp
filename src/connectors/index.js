@@ -112,4 +112,29 @@ export const CONNECT_FIELDS = {
     fields: [{ id: 'accessToken', label: 'Access token', placeholder: 'ory_at_...', secret: true }],
     shared: { label: 'استخدم مفتاح «لوحة طلبات أرض الأجداد»', note: 'لو المتجر متثبّت عليه تطبيق لوحة الطلبات، السيرفر بياخد نفس مفتاحه المحفوظ (وبيتجدد لوحده) من غير ما نغيّر حاجة في سلة.' },
   },
+  trendyol: {
+    help: 'من لوحة بائع ترينديول (بحساب صاحب الحساب الرئيسي): Account Details ← Integration Details. هتلاقي Seller ID و API Key و API Secret. ترينديول مابتدّيش ربط بضغطة، فدول بيتلزقوا مرة واحدة.',
+    fields: [
+      { id: 'sellerId', label: 'Seller ID', placeholder: '123456' },
+      { id: 'apiKey', label: 'API Key', placeholder: '' },
+      { id: 'apiSecret', label: 'API Secret', placeholder: '', secret: true },
+      { id: 'storeFront', label: 'السوق (SA / AE / KW)', placeholder: 'SA' },
+    ],
+  },
+  noon: {
+    help: 'من noon partners: User & Access ← Project users ← اعمل API user ← نزّل ملف المفاتيح (JSON) والزق محتواه كله هنا. كود المستودع (FBPI) بتاخده من مسؤول حسابك في نون، ومن غيره مانقدرش نسحب الطلبات (نون بتدّي الطلبات بالـ API لطلبات المستودع ده بس).',
+    fields: [
+      { id: 'keyJson', label: 'محتوى ملف المفاتيح (JSON)', placeholder: '{"key_id": …}', secret: true },
+      { id: 'warehouseCode', label: 'كود مستودع FBPI', placeholder: 'W…' },
+    ],
+  },
+  amazon: {
+    help: 'من Solution Provider Portal (بحساب بائع أجداد): Develop Apps ← تطبيق «Mahal Comp» ← عمود LWA credentials ← View، وانسخ Client identifier و Client secret. وبعدين من السهم جنب Edit App ← Authorize ← Authorize app، وانسخ الـ Refresh token. الزق التلاتة هنا مرة واحدة (أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة).',
+    fields: [
+      { id: 'clientId', label: 'Client identifier', placeholder: 'amzn1.application-oa2-client.…' },
+      { id: 'clientSecret', label: 'Client secret', placeholder: 'amzn1.oa2-cs.v1.…', secret: true },
+      { id: 'refreshToken', label: 'Refresh token', placeholder: 'Atzr|…', secret: true },
+      { id: 'country', label: 'السوق (SA / AE / EG)', placeholder: 'SA' },
+    ],
+  },
 };
