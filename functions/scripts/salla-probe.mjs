@@ -13,6 +13,8 @@ for (const ref of refs) {
   if (!o) { console.log(ref, 'not found'); continue; }
   const d = (await get('orders/' + o.id)).data || {};
   const s = d.shipping || {};
+  console.log('keys', Object.keys(d).join(','), '| listKeys', Object.keys(o).join(','));
+  for (const k of Object.keys(d)) if (/ship|deliver|courier|policy/i.test(k)) console.log(k, JSON.stringify(d[k]).replace(/"(name|mobile|phone|email|address|street|address_line|first_name|last_name)":"[^"]*"/g,'"$1":"x"').slice(0,600));
   console.log(JSON.stringify({ ref, id: o.id, status: d.status?.slug || d.status?.name, statusId: d.status?.id,
     company: s.company, shipId: s.id, appId: s.app_id, label: !!s.shipment?.label?.url, tracking: !!s.shipment?.tracking_link,
     shipments: (d.shipments || []).map(x => ({ courier_id: x.courier_id, courier: x.courier_name, status: x.status, tracking: !!x.tracking_number, label: !!(x.label?.url || x.label) })) }));
