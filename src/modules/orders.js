@@ -8,15 +8,38 @@ export const STATUS = {
   completed: ['مكتمل', 'green'], cancelled: ['ملغي', 'red'], refunded: ['مسترد', 'red'], failed: ['فشل', 'red'],
 };
 
-export async function render({ store, brand }) {
+export async function render({ store, brand, member }) {
   const orders = await store.orders(brand.id, { limit: 300 });
-  const state = { channel: '', status: '' };
+  const state = { channel: '', status: '', q: '' };
+  // تغيير حالة طلب سلة من هنا: مدير النظام أو مدير التجهيز (نفس صلاحية السيرفر)
+  const canSet = !!(member?.isAdmin || member?.isOwner || member?.brands?.[brand.id]?.modules?.fulfillment === 'manager');
+  let statuses = null;
+  const changeStatus = async (o, cell) => {
+    try {
+      statuses ||= await store.call('sallaTools', { brandId: brand.id, action: 'statuses' });
+      const pick = h('select', {}, h('option', { value: '' }, 'اختار الحالة الجديدة…'), statuses.map(s => h('option', { value: s.id }, s.name)));
+      const note = h('input', { placeholder: 'ملاحظة (اختياري)', style: 'width:100%;margin-top:6px' });
+      const go = h('button', { class: 'primary small', onclick: async () => {
+        const st = statuses.find(s => String(s.id) === pick.value); if (!st) return;
+        if (!confirm(`تغيّر حالة طلب #${o.number} في سلة لـ «${st.name}»؟ العميل ممكن يوصله إشعار من سلة.`)) return;
+        go.disabled = true; go.textContent = 'بيغيّر…';
+        try {
+          const r = await store.call('sallaTools', { brandId: brand.id, action: 'setStatus', args: { refs: [String(o.number)], statusId: st.id, note: note.value.trim().slice(0, 200) || undefined } });
+          const x = (r || [])[0] || r?.[0];
+          if (x && x.ok === false) throw new Error(x.msg || 'ماتغيّرتش');
+          cell.replaceChildren(h('span', { class: 'pill green' }, st.name), h('small', { class: 'muted' }, ' ✓ اتغيرت'));
+        } catch (e) { go.disabled = false; go.textContent = 'غيّر'; alert('ماتغيّرتش: ' + e.message); }
+      } }, 'غيّر');
+      cell.replaceChildren(h('div', { class: 'st-edit' }, pick, note, h('div', { class: 'chips', style: 'margin-top:6px' }, go, h('button', { class: 'link', onclick: draw }, 'إلغاء'))));
+    } catch (e) { alert(e.message); }
+  };
   const tbody = h('tbody');
   const channels = [...new Set(orders.map(o => o.channel))];
 
   const draw = () => {
-    const rows = orders.filter(o => (!state.channel || o.channel === state.channel) && (!state.status || o.status === state.status));
-    tbody.replaceChildren(...(rows.length ? rows.map(row) : [h('tr', {}, h('td', { colspan: 7 }, empty('مفيش طلبات بالفلتر ده')))]));
+    const q = state.q.trim().toLowerCase();
+    const rows = orders.filter(o => (!state.channel || o.channel === state.channel) && (!state.status || o.status === state.status) && (!q || String(o.number).includes(q) || String(o.customer?.name || '').toLowerCase().includes(q)));
+    tbody.replaceChildren(...(rows.length ? rows.map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null)) : [h('tr', {}, h('td', { colspan: 7 }, empty('مفيش طلبات بالفلتر ده')))]));
   };
 
   const sel = (key, opts) => h('select', { onchange: e => { state[key] = e.target.value; draw(); } },
@@ -27,6 +50,7 @@ export async function render({ store, brand }) {
     h('div', { class: 'filters' },
       sel('channel', channels.map(c => [c, CONNECTORS[c]?.name || c])),
       sel('status', Object.entries(STATUS).map(([k, [l]]) => [k, l])),
+      h('input', { type: 'search', placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; draw(); } }),
       h('span', { class: 'muted' }, `${orders.length} طلب`)),
     h('div', { class: 'table-wrap orders-table' }, h('table', {},
       h('thead', {}, h('tr', {}, ['المنصة', 'رقم', 'التاريخ', 'العميل', 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
@@ -35,7 +59,7 @@ export async function render({ store, brand }) {
   return el;
 }
 
-function row(o) {
+function row(o, onStatus) {
   const [label, color] = STATUS[o.status] || [o.status, 'gray'];
   const c = CONNECTORS[o.channel];
   const extra = [o.payment?.provider && (CONNECTORS[o.payment.provider]?.name || o.payment.provider),
@@ -45,7 +69,9 @@ function row(o) {
     h('td', { class: 'o-no' }, '#', o.number),
     h('td', { class: 'o-dt' }, dateShort(o.createdAt)),
     h('td', { class: 'o-cu' }, o.customer?.name || '', h('small', { class: 'muted' }, ' ', o.customer?.city || '')),
-    h('td', { class: 'o-st' }, h('span', { class: `pill ${color}` }, label)),
+    (() => { const td = h('td', { class: 'o-st' }, h('span', { class: `pill ${color}` }, label));
+      if (onStatus) td.append(' ', h('button', { class: 'link small', title: 'غيّر الحالة في سلة', onclick: () => onStatus(o, td) }, '✏️'));
+      return td; })(),
     h('td', { class: 'o-tot' }, money(o.total, o.currency)),
     h('td', { class: 'muted o-ex' }, extra));
 }

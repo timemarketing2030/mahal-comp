@@ -106,7 +106,7 @@ async function profitTab({ store, brand }, accBrands, redraw) {
   const breakdown = h('div', { class: 'table-wrap' }, h('table', { class: 'acc-break' }, h('tbody', {},
     line('الإيراد (المبيعات من غير الضريبة)', t.revenue, true),
     line('تكلفة المنتجات', t.cogs),
-    line('الشحن علينا (تقريبي)', t.shipping),
+    line(`الشحن علينا (${t.freeShip || 0} طلب شحنه مجاني، تقريبي)`, t.shipping),
     line('عمولات الدفع والمنصة (تقريبي)', t.fees),
     line('الإعلانات', t.ads),
     ...Object.entries(t.expByCat).map(([c, v]) => line('مصاريف: ' + (CATS[c] || c), v)),
@@ -134,7 +134,7 @@ async function profitTab({ store, brand }, accBrands, redraw) {
     kpis, h('h4', {}, 'تفصيل الشهر'), breakdown,
     byBrand ? [h('h4', {}, 'كل براند لوحده'), byBrand] : null,
     h('h4', {}, 'يوم بيوم'), daily,
-    h('p', { class: 'muted small' }, 'الإيراد = إجمالي الطلبات المدفوعة (مش الملغية ولا المرتجعة) من غير الضريبة، شامل الشحن اللي العميل دفعه. المصاريف الشهرية بتتوزّع على أيام الشهر.'));
+    h('p', { class: 'muted small' }, 'الإيراد = إجمالي الطلبات المدفوعة (مش الملغية ولا المرتجعة) من غير الضريبة ومن غير الشحن اللي العميل دفعه (ده بيروح لشركة الشحن). الطلب اللي شحنه مجاني بيتخصم منه تكلفة الشحن. المصاريف الشهرية بتتوزّع على أيام الشهر.'));
 }
 
 // ─────────── المصاريف ───────────

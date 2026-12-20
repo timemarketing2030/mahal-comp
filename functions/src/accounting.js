@@ -4,7 +4,7 @@
 // البيانات كلها تحت brands/<b>/m/accounting/…:
 //   costs/<channel>_<productRef>  { ref, sku, name, price, cost, source: 'salla'|'woocommerce'|'manual', channel }
 //   expenses/<id>                 { date, amount, category, note, recurring: null|'monthly', until: 'YYYY-MM'|null, deleted }
-// الإعدادات في brand.modules.accounting: shipCostPerOrder (ريال لكل طلب)، payFeePct (% من الإجمالي).
+// الإعدادات في brand.modules.accounting: shipCostPerOrder (تكلفة الشحن علينا للطلب اللي شحنه مجاني)، payFeePct (% من الإجمالي)، shipMode.
 // الملف ده حسابات بس (من غير Firebase) عشان يتختبر ببيانات وهمية.
 
 export const EXPENSE_CATEGORIES = {
@@ -67,7 +67,7 @@ export function expensesForDay(expenses, day) {
 
 export const adsSpend = dayDoc => Object.values(dayDoc?.plat || {}).reduce((s, p) => s + (+p?.spend || 0), 0);
 
-const ZERO = () => ({ orders: 0, revenue: 0, shippingCharged: 0, refunds: 0, refundOrders: 0, cogs: 0, shipping: 0, fees: 0, ads: 0, expenses: 0, net: 0, missingItems: 0 });
+const ZERO = () => ({ orders: 0, freeShip: 0, revenue: 0, shippingCharged: 0, refunds: 0, refundOrders: 0, cogs: 0, shipping: 0, fees: 0, ads: 0, expenses: 0, net: 0, missingItems: 0 });
 const SUM_KEYS = Object.keys(ZERO());
 
 export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, from, to }) {
@@ -82,11 +82,15 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     if (o.status === 'refunded') { row.refunds += +o.total || 0; row.refundOrders++; continue; }
     if (!isSale(o)) continue;
     const total = +o.total || 0, tax = +o.tax || 0, refunded = Math.abs(+o.refunded || 0);
+    const shipPaid = +o.shippingCharged || 0;
     row.orders++;
-    row.revenue += total - tax - refunded;
+    // الشحن اللي العميل دفعه بيعدّي لشركة الشحن (مش إيراد)، والطلب اللي شحنه مجاني الشحن علينا (shipCostPerOrder).
+    // shipMode: 'all' = تكلفة الشحن على كل طلب والشحن المدفوع داخل في الإيراد.
+    const passThrough = settings.shipMode !== 'all';
+    row.revenue += total - tax - refunded - (passThrough ? shipPaid : 0);
     row.refunds += refunded;
-    row.shippingCharged += +o.shippingCharged || 0;
-    row.shipping += shipPer;
+    row.shippingCharged += shipPaid;
+    if (!passThrough || !shipPaid) { row.shipping += shipPer; row.freeShip++; }
     row.fees += total * feePct;
     const c = orderCogs(o, idx);
     row.cogs += c.cogs;

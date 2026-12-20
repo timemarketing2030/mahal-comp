@@ -40,7 +40,7 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
     const c = await cust(k.customer.id);
     const cp = k.coupon && k.coupon.code ? { code: k.coupon.code, pct: k.coupon.type === 'percentage' ? +(k.coupon.amount?.amount ?? k.coupon.amount ?? 0) : 0, ship: !!k.coupon.free_shipping, min: +(k.coupon.minimum_amount?.amount ?? 0), exp: k.coupon.expiry_date || '' } : null;
     return { id: String(k.id), cid: k.customer.id, n: k.customer.name || '', c: k.customer.city || '', p: phoneOf(c), total: +(k.total?.amount ?? 0), created: iso(k.created_at),
-      items: (k.items || []).map(x => ({ n: x.product_name, q: x.quantity, img: x.thumbnail })), coupon: cp };
+      items: (k.items || []).map(x => ({ n: x.product_name, q: x.quantity, img: x.thumbnail })), coupon: cp, url: /^https:\/\//.test(k.checkout_url || '') ? k.checkout_url : '' };
   });
   // اشترى؟ لكل سلة مفتوحة أو جديدة: طلب لنفس العميل بعد وقت السلة ومش ملغي
   const won = {};

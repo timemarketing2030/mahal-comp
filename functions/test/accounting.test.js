@@ -111,3 +111,14 @@ test('نظام المنتجات: التكلفة بالكود، والمصدر ب
   assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 45, source: 'sheet' }, { cost: 30, source: 'products' }), { cost: 30, source: 'products' });
   assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 9, source: 'manual' }, { cost: 30, source: 'products' }), { cost: 9, source: 'manual' });
 });
+
+test('الشحن: المدفوع من العميل مش إيراد، والمجاني تكلفته علينا', () => {
+  const o = (id, ship) => ({ id, channel: 'salla', status: 'new', createdAt: '2026-12-03T09:00:00Z', total: 115 + ship, tax: 15, shippingCharged: ship, items: [] });
+  const s = summarize({ orders: [o('a', 0), o('b', 25)], settings: { shipCostPerOrder: 25 }, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(s.totals.revenue, 200);
+  assert.equal(s.totals.shipping, 25);
+  assert.equal(s.totals.freeShip, 1);
+  const all = summarize({ orders: [o('a', 0), o('b', 25)], settings: { shipCostPerOrder: 25, shipMode: 'all' }, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(all.totals.revenue, 225);
+  assert.equal(all.totals.shipping, 50);
+});
