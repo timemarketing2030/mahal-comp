@@ -24,7 +24,7 @@ export async function render({ brand, store }) {
     if (!html || html.length < 3000) return empty('لوحة التجهيز ماردّتش. جرّب تاني كمان شوية.');
     cache[brand.id] = html;
   }
-  const frame = h('iframe', { class: 'module-frame', title: 'تجهيز الطلبات', sandbox: 'allow-scripts allow-same-origin allow-popups allow-downloads allow-modals' });
+  const frame = h('iframe', { class: 'module-frame', title: 'تجهيز الطلبات', sandbox: 'allow-scripts allow-same-origin allow-popups allow-downloads allow-modals', allow: 'web-share; clipboard-write' });
   frame.srcdoc = html.replace(/<\/body>/i, BRIDGE + '</body>');
   const onMsg = async e => {
     if (e.source !== frame.contentWindow) return;

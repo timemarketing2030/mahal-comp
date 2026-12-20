@@ -26,3 +26,8 @@ export async function mintFor(key, email, name) {
   if (!user.emailVerified) await auth.updateUser(user.uid, { emailVerified: true }); // الإيميل اتأكد بدخول جوجل في المنصة
   return auth.createCustomToken(user.uid, { via: 'mahal' });
 }
+
+// تطبيق المبيعات بينادي سيرفر المنصة بمفتاح دخوله هو (ajdad-sales)، فبنتأكد منه هنا.
+export async function verifyFor(key, idToken) {
+  return getAuth(appFor(key)).verifyIdToken(idToken);
+}

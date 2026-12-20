@@ -11,7 +11,7 @@ import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared } from './sync.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall } from './salla-http.js';
-import { SSO_APPS, mintFor } from './sso.js';
+import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { issueOnSalla } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -384,4 +384,40 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
     if (['setStatus', 'coupon'].includes(action)) await db.collection(`${WS}/events`).add({ type: 'salla_' + action, brandId, by: email, at: new Date(), text: action === 'setStatus' ? `غيّر حالة ${(args.refs || []).join('، ')} في سلة` : `عمل كوبون ${out.code}` });
     return out;
   } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+});
+
+// ===== تطبيق المبيعات وخدمة العملاء: بيانات سلة للموظف (ملف العميل وطلباته وتتبعها، والتأكد من رقم طلب) =====
+const SALES_ORIGINS = ['https://timemarketing2030.github.io'];
+export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 120 }, async (req, res) => {
+  const origin = req.get('origin') || '';
+  if (SALES_ORIGINS.includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
+  res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type'); res.set('Access-Control-Allow-Methods', 'POST');
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  try {
+    const tok = await verifyFor('sales', String(req.get('authorization') || '').replace(/^Bearer /, ''));
+    const email = String(tok.email || '').toLowerCase();
+    const m = email && (await db.doc(`${WS}/members/${email}`).get()).data();
+    const brandId = 'ajdad';
+    const role = m && ((m.isAdmin || m.isOwner) ? 'manager' : m.brands?.[brandId]?.modules?.sales);
+    if (!role) return res.status(403).json({ error: 'إيميلك مش متضاف في المنصة لقسم المبيعات. كلّم الإدارة.' });
+    const { action, args = {} } = req.body || {};
+    if (action === 'customer') {
+      const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.phone || '').replace(/\D/g, '') });
+      // التتبع والمرحلة من لوحة تجهيز الطلبات (سلة مابتديش الشحنات لتطبيقنا)
+      try {
+        const cfg = await boardConfig(db, WS, brandId);
+        const board = await boardCall(cfg, { role: 'fulfillment', name: 'المبيعات' }, 'getData', []);
+        const by = new Map((board.orders || []).map(o => [String(o['رقم الطلب']), o]));
+        for (const o of out.orders) { const b = by.get(String(o.ref)); if (b) { o.tracking = String(b['رقم البوليصة'] || ''); o.courier = b['شركة الشحن'] || ''; o.stage = b['المرحلة'] || ''; } }
+      } catch (e) { out.boardError = e.message; }
+      return res.json(out);
+    }
+    if (action === 'order') {
+      const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
+      const o = out.orders.find(x => String(x.ref) === String(args.ref)) || null;
+      const want = String(args.phone || '').replace(/\D/g, '').slice(-9);
+      return res.json({ found: !!o, order: o, sameCustomer: !!(o && want && out.customer?.phone.slice(-9) === want), customerName: o ? out.customer?.name : '' });
+    }
+    return res.status(400).json({ error: 'أمر مش معروف' });
+  } catch (e) { return res.status(e.code?.startsWith?.('auth/') ? 401 : 500).json({ error: e.message }); }
 });

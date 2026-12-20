@@ -63,6 +63,30 @@ export async function render(ctx) {
     const v = prompt('ملاحظة لـ Claude (هيقراها في التشغيلة الجاية):', ''); if (!v) return;
     await confirmRun('أبعت الملاحظة؟', async () => { await send('ملاحظة لـ Claude', v); toast('اتبعتت'); });
   }
+  // «ابعت الكل»: الملفات بتتحمّل في الخلفية أول ما الشاشة تفتح، فالضغطة تفتح المشاركة (واتساب...) على طول.
+  const files = new Map(); // url -> Promise<File>
+  const fetchFile = u => {
+    if (!files.has(u)) files.set(u, call('getFile', u).then(r => {
+      const bin = atob(r.b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new File([arr], r.name || 'file.pdf', { type: r.mime || 'application/pdf' });
+    }).catch(e => { files.delete(u); throw e; }));
+    return files.get(u);
+  };
+  const ready = new Map(); // url -> File (بعد ما يخلص)
+  const prefetch = us => us.forEach(u => fetchFile(u).then(f => ready.set(u, f)).catch(() => {}));
+  const saveAll = fs => fs.forEach(f => { const url = URL.createObjectURL(f), l = document.createElement('a'); l.href = url; l.download = f.name; l.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); });
+  async function shareAll(us, btn) {
+    const have = us.map(u => ready.get(u));
+    if (have.every(Boolean)) { // جاهزين: المشاركة لازم تتنادى في نفس الضغطة
+      if (navigator.canShare?.({ files: have })) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') saveAll(have); });
+      return saveAll(have);
+    }
+    const t = btn.textContent; btn.textContent = '… بيجهّز الملفات'; btn.disabled = true;
+    try { await Promise.all(us.map(fetchFile)); us.forEach(u => files.get(u).then(f => ready.set(u, f))); await Promise.all(us.map(u => files.get(u))); }
+    catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; btn.disabled = false; return; }
+    btn.disabled = false; btn.textContent = '📤 جاهزين — دوس ابعت'; btn.classList.add('primary');
+  }
+
   async function openFile(u, a) {
     a.textContent = '… بيحمّل';
     try {
@@ -117,7 +141,9 @@ export async function render(ctx) {
     return h('div', { class: 'card' }, h('strong', {}, 'التجميعات المفتوحة'),
       open.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b['رقم التجميعة']), h('span', { class: 'muted small' }, ` · ${b['عدد الطلبات'] || 0} طلب · ${b['التكلفة'] || 0} ر.س · ${b['الحالة'] || ''}`)),
-        h('div', { class: 'ff-files' }, file(b['رابط البوليصات'], '🧾 البوليصات'), file(b['رابط الفواتير'], '📄 الفواتير'), file(b['رابط التجهيز'], '📦 التجهيز'),
+        h('div', { class: 'ff-files' }, (() => { const us = [b['رابط البوليصات'], b['رابط الفواتير'], b['رابط التجهيز']].filter(Boolean); if (!us.length) return null; prefetch(us);
+            return h('button', { class: 'btn small primary', onclick: e => shareAll(us, e.currentTarget) }, '📤 ابعت الكل'); })(),
+          file(b['رابط البوليصات'], '🧾 البوليصات'), file(b['رابط الفواتير'], '📄 الفواتير'), file(b['رابط التجهيز'], '📦 التجهيز'),
           role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
   }
 
