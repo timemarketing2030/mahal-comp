@@ -18,8 +18,8 @@ export const WORKSPACE_ID = 'mahal';
 export const FIRESTORE_DB = 'mahal';
 
 export const APP_NAME = 'Mahal Comp';
-export const APP_VERSION = '0.10.2';
+export const APP_VERSION = '0.10.3';
 
 // إشعارات الموبايل (push): مفتاح Web Push من Firebase ← Project settings ← Cloud Messaging ← Web Push certificates.
 // المفتاح ده عام (مش سر). فاضي = الجرس جوه المنصة شغال، بس من غير إشعار على الموبايل.
-export const PUSH_VAPID_KEY = '';
+export const PUSH_VAPID_KEY = 'BHZSaIv3SCJnKGthXExdp3aGuOZjEcxmZl8vzKc4ETZvg9C62Guqpc4DEQm5pDL7nUbLyiYe-WOsXV4Asy2p_E8';
