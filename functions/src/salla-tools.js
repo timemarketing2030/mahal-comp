@@ -62,8 +62,9 @@ export async function sallaTool(db, WS, brandId, action, a = {}) {
     return { customer: { id: cust.id, name: cust.full_name || [cust.first_name, cust.last_name].join(' '), phone: phone(cust), city: cust.city || '', since: cust.created_at?.date || cust.created_at || '', groups: (cust.groups || []).map(g => g.name || g).join('، ') }, orders };
   }
   if (action === 'coupon') { // كوبون لعميل واحد، استخدام مرة، صلاحيته أيام قليلة
-    const amount = Number(a.amount); if (!(amount > 0 && amount <= 50)) throw new Error('الخصم لازم يكون بين 1 و 50');
-    const type = a.type === 'fixed' ? 'fixed' : 'percentage';
+    // حد اسلام (2026-12-20): نسبة بس، أقصاها 10%
+    const amount = Number(a.amount); if (!(amount > 0 && amount <= 10)) throw new Error('الخصم أقصاه 10%');
+    const type = 'percentage';
     const code = (a.code || ('AJ' + Math.random().toString(36).slice(2, 7))).toUpperCase();
     const d = n => new Date(Date.now() + n * 864e5 + 3 * 36e5).toISOString().slice(0, 10);
     const r = await S('post', 'coupons', { code, type, amount, free_shipping: !!a.freeShipping, start_date: d(0), expiry_date: d(+a.days || 3),
