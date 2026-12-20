@@ -1,0 +1,37 @@
+// استوديو المحتوى: تابات. «الاستوديو» = النظام الحالي جوه إطار (لينكه في brand.modules.content.legacyUrl، لكل براند لوحده)
+// لحد ما ينتقل، و«البلوجرز» = قسم influencers (صلاحياته وبياناته لوحدهم، بس بيظهر هنا جوه المحتوى).
+// أي قسم في index.js عنده parent: 'content' بيبقى تاب هنا.
+import { h } from '../../core/ui.js';
+import { MODULES } from '../index.js';
+import { roleIn } from '../../core/permissions.js';
+
+export async function render(ctx) {
+  const { brand, member } = ctx;
+  const studioUrl = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? brand.modules?.content?.legacyUrl : null;
+  const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id));
+  const tabs = [...(studioUrl ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...kids];
+  if (!tabs.length) return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🎬'), h('h2', {}, 'استوديو المحتوى'), h('p', {}, 'القسم ده لسه مش متاح للبراند ده.'), h('span', { class: 'pill' }, 'قريبًا'));
+  let active = tabs.find(t => t.id === ctx.tab) || tabs[0];
+
+  const bar = h('div', { class: 'tabs' });
+  const body = h('div', { class: 'content-body' });
+  async function show(t) {
+    active = t;
+    if (location.hash !== `#/${brand.id}/${t.id}`) history.replaceState(null, '', `#/${brand.id}/${t.id}`);
+    bar.replaceChildren(...(tabs.length > 1 ? tabs.map(x => h('button', { class: x === t ? 'on' : '', onclick: () => show(x) }, x.icon, ' ', x.name)) : []));
+    // الاستوديو لوحده على الموبايل بياخد الشاشة كلها زي أي نظام قديم
+    document.body.classList.toggle('legacy-on', t.id === 'content' && tabs.length === 1);
+    if (t.id === 'content') {
+      body.replaceChildren(h('div', { class: 'legacy', style: tabs.length > 1 ? 'height:calc(100vh - 150px)' : null },
+        h('div', { class: 'legacy-bar' }, 'استوديو المحتوى: النظام الحالي شغال هنا لحد ما ينتقل للمنصة.', h('a', { href: studioUrl, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
+        h('iframe', { src: studioUrl, title: 'استوديو المحتوى', allow: 'clipboard-write; notifications', 'data-sso': 'studio' }),
+        h('button', { class: 'legacy-fab', title: 'قايمة المنصة', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰')));
+      return;
+    }
+    body.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
+    const m = await t.load();
+    body.replaceChildren(await m.render({ ...ctx, role: roleIn(member, brand.id, t.id) }));
+  }
+  await show(active);
+  return h('div', {}, bar, body);
+}

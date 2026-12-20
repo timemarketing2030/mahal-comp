@@ -192,3 +192,20 @@ tr.muted td { color:var(--muted); }
 
 .viewas-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 0 12px; padding:8px 12px; border-radius:10px; background:#fff7e0; border:1px solid #e9c46a; font-size:.9em; }
 .viewas-bar button { font:inherit; border:0; border-radius:8px; padding:5px 10px; background:var(--brand); color:#fff; cursor:pointer; }
+/* البلوجرز والمؤثرين */
+.inf-stack { display:flex; flex-direction:column; gap:14px; } .inf-stack > .card { margin:0; }
+.inf .kpis { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+.inf-pipe { display:flex; gap:8px; flex-wrap:wrap; }
+.inf-stage { border:1px solid var(--line); background:#fff; border-radius:12px; padding:10px 14px; cursor:pointer; display:flex; flex-direction:column; align-items:center; min-width:92px; gap:2px; }
+.inf-stage b { font-size:1.4em; } .inf-stage:hover { border-color:var(--brand); }
+.inf-row, .inf-li { cursor:pointer; } .inf-row:hover td { background:var(--bg); } .inf-row.late td { background:#fff4e5; }
+.inf-table td { vertical-align:top; } .inf-table .chips { gap:4px; } .inf-table a.chip { text-decoration:none; color:inherit; font-size:.85em; }
+.inf-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px 14px; border:0; padding:0; margin:0 0 10px; }
+.inf-f { display:flex; flex-direction:column; gap:4px; font-size:.9em; } .inf-f > span { color:var(--muted); }
+.inf-f input, .inf-f select, .inf-f textarea { width:100%; box-sizing:border-box; }
+.inf-plat { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:6px; } .inf-plat > span:first-child { min-width:96px; }
+.inf-plat input { flex:1; min-width:90px; }
+fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea { background:var(--bg); }
+.inf-rec-head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; } .inf-rec-head b { font-size:1.1em; }
+.pill.inf-great { background:#e5f6ea; color:#1d7a3a; } .pill.inf-good { background:#eef3ff; color:#2b4fa8; } .pill.inf-weak { background:#fdeceb; color:#a33; }
+.inf-plats { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); gap:6px 14px; border:0; padding:0; margin:0 0 10px; }

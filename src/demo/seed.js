@@ -19,6 +19,7 @@ export const SEED = {
         orders: { enabled: true },
         products: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-products/' },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
+        influencers: { enabled: true },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
         fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
         ads: { enabled: true, dataUrl: 'https://script.google.com/macros/s/AKfycbxIzKBDRqOccmGXvioilFoTTBNqFJxDvU0S6RaToQtH9yMShzADnJzXSNLJx3fECV7xwA/exec' },
@@ -63,12 +64,13 @@ export const SEED = {
     { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer' } } } },
     { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
+    { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } } } },
   ],
 
   // طلبات موحّدة: نفس الشكل مهما كانت المنصة (شوف functions/src/normalize)
   orders: [
-    { id: 'salla_1001', brandId: 'ajdad', channel: 'salla', number: '1001', status: 'new', total: 840, currency: 'SAR', items: 2, customer: { name: 'عميل تجريبي 1', city: 'الرياض' }, createdAt: day(0), payment: { provider: 'salla', method: 'mada' } },
-    { id: 'salla_1000', brandId: 'ajdad', channel: 'salla', number: '1000', status: 'preparing', total: 315, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 2', city: 'جدة' }, createdAt: day(1) },
+    { id: 'salla_1001', brandId: 'ajdad', channel: 'salla', number: '1001', status: 'new', total: 840, currency: 'SAR', items: 2, customer: { name: 'عميل تجريبي 1', city: 'الرياض' }, createdAt: day(0), payment: { provider: 'salla', method: 'mada' }, coupons: ['LULU10'] },
+    { id: 'salla_1000', brandId: 'ajdad', channel: 'salla', number: '1000', status: 'preparing', total: 315, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 2', city: 'جدة' }, createdAt: day(1), coupons: ['LULU10'] },
     { id: 'amazon_402', brandId: 'ajdad', channel: 'amazon', number: '402-77', status: 'shipped', total: 260, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 3', city: 'الدمام' }, createdAt: day(2) },
     { id: 'woocommerce_2766', brandId: 'broaq', channel: 'woocommerce', number: '2766', status: 'completed', total: 107, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 4', city: 'الرياض' }, createdAt: day(3),
       payment: { provider: 'moyasar', method: 'apple_pay' }, shipping: { provider: 'fastlo', tracking: 'DEMO123' }, attribution: { source: 'instagram', medium: 'social' } },
@@ -85,6 +87,18 @@ export const SEED = {
   // قسم المنتجات: كتالوج تجريبي + نسخة «منصة» وهمية فيها فروق عشان المقارنة تبان
   m: {
     ajdad: {
+      influencers: {
+        people: {
+          p1: { name: 'لولو', platforms: { tiktok: { user: 'its.lulee', followers: 48000 }, snapchat: { user: 'lulee.s', followers: 22000 } }, niche: 'لايف ستايل وعطور', city: 'عنيزة', country: 'السعودية', contactVia: 'whatsapp', contact: '0500000001', rates: { story: 600, reel: 1500 }, status: 'active', verify: 'ok', tags: ['عطور'], deleted: false },
+          p2: { name: 'نجلاء', platforms: { tiktok: { user: 'blogger_najla', followers: 7800 } }, niche: 'تجارب منتجات', city: 'بريدة', contactVia: 'whatsapp', contact: '0500000002', rates: { reel: 500 }, status: 'contacted', verify: 'pending', tags: [], deleted: false },
+          p3: { name: 'غيمة نجد', platforms: { instagram: { user: 'ghaimat.najd', followers: 310000 } }, niche: 'تراث وضيافة', city: 'الرياض', contactVia: 'agent', contact: 'وكالة نجد', agent: 'وكالة نجد', rates: { reel: 6000, visit: 9000 }, status: 'candidate', verify: 'pending', tags: ['ضيافة'], deleted: false },
+        },
+        collabs: {
+          c1: { personId: 'p1', personName: 'لولو', title: 'تجربة عود مروكي', type: 'paid', stage: 'published', platform: 'tiktok', deliverables: 'ريل + 3 ستوري', products: [{ name: 'عود مروكي فاخر', sku: 'Oud_001', qty: 1, cost: 95 }], fee: 1500, shipCost: 25, couponCode: 'LULU10', dueDate: '2026-12-10', publishedAt: '2026-12-10', contentUrl: 'https://www.tiktok.com/@its.lulee', results: { views: 86000, likes: 5200, comments: 310 }, paid: true, paidAt: '2026-12-11', rating: 5, deleted: false },
+          c2: { personId: 'p2', personName: 'نجلاء', title: 'دهن العود', type: 'gift', stage: 'shipped', platform: 'tiktok', products: [{ name: 'دهن عود كمبودي', sku: 'Dhn_001', qty: 1, cost: 380 }], shipCost: 25, couponCode: 'NAJLA', dueDate: '2026-12-15', results: {}, paid: false, deleted: false },
+          c3: { personId: 'p3', personName: 'غيمة نجد', title: 'زيارة المحل', type: 'paid', stage: 'negotiating', platform: 'instagram', fee: 9000, results: {}, paid: false, deleted: false },
+        },
+      },
       products: {
         items: {
           Oud_001: { sku: 'Oud_001', name: 'عود مروكي فاخر', category: 'عود', price: 230, salePrice: 199, qty: null, weight: 0.05, status: 'live', images: ['https://cdn.salla.sa/demo/1.jpg'], custom: { origin: 'مروكي' }, links: { salla: { ref: '9001', url: 'https://ajdad2030.com' } } },

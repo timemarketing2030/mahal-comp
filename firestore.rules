@@ -18,6 +18,9 @@ service cloud.firestore {
       // الحسابات: أي حد ليه دور يقرا، والمحاسب ومدير القسم بس يكتبوا (تكلفة المنتجات والمصاريف)
       function prodEdit(b) { return boss() || (member() && role(b, 'products') in ['writer', 'approver', 'manager']); }
       function prodMgr(b) { return boss() || (member() && role(b, 'products') == 'manager'); }
+      // البلوجرز: المنسق ومدير القسم يكتبوا، والدفع (paid/paidAt) والمسح والإحصائيات لمدير القسم بس
+      function infMgr(b) { return boss() || (member() && role(b, 'influencers') == 'manager'); }
+      function infEdit(b) { return infMgr(b) || (member() && role(b, 'influencers') == 'coordinator'); }
       function accEdit(b) { return boss() || (member() && role(b, 'accounting') in ['accountant', 'manager']); }
 
       allow read: if member();
@@ -36,7 +39,7 @@ service cloud.firestore {
         match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
         match /expenses/{id}     { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
-        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products']); }
+        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers']); }
         // المنتجات: الكتالوج للي ليه دور يقرا، والكاتب فأعلى يعدّل. التكلفة لمدير القسم والحسابات بس.
         // نسخة المنصة (remote) السيرفر بس اللي يكتبها، والإعدادات لمدير القسم.
         match /m/products/{coll}/{id} {
@@ -46,6 +49,12 @@ service cloud.firestore {
         match /m/products/config/{id} { allow write: if prodMgr(b); }
         match /m/products/costs/{id} { allow read: if prodMgr(b) || canSee(b, 'accounting'); allow write: if prodMgr(b) || accEdit(b); }
         match /m/accounting/{rest=**} { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
+        match /m/influencers/{coll}/{id} {
+          allow read: if canSee(b, 'influencers');
+          allow create: if coll in ['people', 'collabs'] && (infMgr(b) || (infEdit(b) && request.resource.data.get('paid', false) == false));
+          allow update: if coll in ['people', 'collabs'] && (infMgr(b) || (infEdit(b) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paid', 'paidAt'])));
+          allow delete: if false;
+        }
         // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
         match /m/star/{coll}/{id} {
           allow read: if starMgr(b) || (inBrand(b) && coll in ['config', 'months']);
