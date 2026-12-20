@@ -36,12 +36,14 @@ export async function render({ store, brand, member, user }) {
       : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
   });
 
-  if (roleIn(member, brand.id, 'orders')) {
+  // الفلوس للإدارة بس (مدير الطلبات، مدير البراند، المالك، مدير النظام). المتابع بيشوف العدد.
+  const or = roleIn(member, brand.id, 'orders');
+  if (or) {
     wrap.append(card('ملخص الطلبات',
       h('div', { class: 'kpis' },
         kpi('طلبات النهارده', todays.length),
-        kpi('مبيعات النهارده', money(todays.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)),
-        kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)))));
+        or === 'manager' ? kpi('مبيعات النهارده', money(todays.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null,
+        or === 'manager' ? kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null)));
   }
 
   // لوحة الصبح للمدير: مبيعات امبارح + مين من الفريق دخل النهارده
@@ -117,7 +119,7 @@ async function collectTasks({ store, brand, member, user, mine }) {
     const href = `#/${brand.id}/fulfillment`;
     const tr = by('بانتظار تأكيد التحويل'), wait = by('بانتظار الإصدار');
     const bundles = (d.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || '')) && (b['رابط البوليصات'] || b['رابط الفواتير'])).length;
-    if (wait) out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href });
+    if (wait && fr === 'manager') out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href }); // لمين يقدر يصدر بس
     if (tr && fr === 'manager') out.push({ icon: '🏦', text: 'تحويلات مستنية تأكيد', count: tr, href, warn: true });
     if (bundles) out.push({ icon: '📤', text: 'تجميعات جاهزة تتبعت للمندوب', count: bundles, href, warn: true });
   })().catch(() => {}));
