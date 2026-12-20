@@ -1301,7 +1301,7 @@ async function executeAction(me, kind, p) {
     const batch = db.batch(), ids = [];
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
-    if (p.notify) for (const t of p.tasks) await notifyUsers([t.assignee], { type: 'task', title: `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: `#/${t.brandId}/home`, brandId: t.brandId }, from);
+    if (p.notify) for (const t of p.tasks) await notifyUsers([t.assignee], { type: 'task', title: `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
     return { done: `اتنزّلت ${p.tasks.length} مهمة${p.notify ? ' ووصل لكل واحد تنبيه' : ''}.`, ids };
   }
@@ -1320,8 +1320,8 @@ async function executeAction(me, kind, p) {
     if (p.due) up.due = p.due;
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
     await ref.update(up);
-    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: `#/${t.brandId}/home`, brandId: t.brandId }, from);
-    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: `#/${t.brandId}/home`, brandId: t.brandId }, from);
+    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
     return { done: 'المهمة اتعدّلت.' };
   }
 }
@@ -1453,7 +1453,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (t.done) return { ok: true };
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
-    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: `#/all/assistant`, brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   if (action === 'people') {
