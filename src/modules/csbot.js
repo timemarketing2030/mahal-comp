@@ -1,0 +1,176 @@
+// مساعد خدمة العملاء (شات المتجر بالذكاء الاصطناعي) جوه المنصة.
+// البيانات بيجيبها «الجسر» من لوحة المساعد كل ساعة (functions/src/csbot.js)، والفريق هنا بيقرا ويقرر:
+// التصعيدات (بتنزل مهام في «مهامي»)، الأسئلة اللي ماعرفش يرد عليها (المدير يكتب الرد مرة)، الكوبونات (موافقة/رفض)،
+// العملاء المهتمين اللي مااشتروش (السيلز ياخدهم)، والتقرير الأسبوعي. أي كتابة بتروح للسيرفر (csbotAct) والجسر بينفذها.
+import { h, empty } from '../core/ui.js';
+
+const ui = { tab: 'dash', qF: 'open', lF: 'new' };
+const CAT = { returns: 'الاسترجاع', delivery: 'الشحن والتوصيل', payment: 'الدفع', national_address: 'العنوان الوطني', warranty: 'الضمان', store_info: 'معلومات المتجر', custom: 'سؤال عام' };
+const REASON = { human_requested: 'طلب يكلم موظف', support_required: 'محتاج دعم', ai_unavailable: 'المساعد ماكانش متاح', complaint: 'شكوى', order_problem: 'مشكلة في طلب' };
+const asDate = v => v?.toDate ? v.toDate() : v ? new Date(v) : null;
+const dt = v => { const d = asDate(v); return d && !isNaN(d) ? d.toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
+const ago = v => { const d = asDate(v); if (!d || isNaN(d)) return 'لسه'; const m = Math.round((Date.now() - d) / 6e4); return m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
+const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
+const pill = (t, c) => h('span', { class: 'pill ' + c }, t);
+const safeUrl = u => /^https:\/\//i.test(String(u || '')) ? u : null;
+
+export async function render(ctx) {
+  const { store, brand, member, role } = ctx;
+  const cfg = brand.modules?.csbot || {};
+  const bot = cfg.botName || 'المساعد';
+  const isMgr = !!(member.isAdmin || member.isOwner || member.brands?.[brand.id]?.manager || role === 'manager');
+  const canWork = isMgr || role === 'agent';
+  const dash = safeUrl(cfg.dashboardUrl);
+  const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
+  const act = async (data, okMsg) => {
+    try { const r = await store.call('csbotAct', { brandId: brand.id, ...data }); toast(r?.msg || okMsg || 'تمام ✓'); await draw(); }
+    catch (e) { toast('⚠️ ' + (e.message || e)); }
+  };
+
+  let D = {};
+  const load = async () => {
+    const get = c => store.mdocs(brand.id, 'csbot', c).catch(() => []);
+    const [esc, qs, cps, leads, reps, st] = await Promise.all(['escalations', 'questions', 'coupons', 'leads', 'reports', 'state'].map(get));
+    D = { esc, qs, cps, leads, reps: reps.sort((a, b) => String(b.week).localeCompare(a.week)), state: st.find(x => x.id === 'bridge') || null };
+  };
+
+  const bar = h('div', { class: 'tabs' }), body = h('div', {});
+  async function draw() {
+    body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
+    try { await load(); } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); return; }
+    const openE = D.esc.filter(e => e.status !== 'resolved'), openQ = D.qs.filter(q => q.status === 'open'),
+      waitC = D.cps.filter(c => c.status === 'awaiting_confirmation'), newL = D.leads.filter(l => l.status === 'new');
+    const tabs = [['dash', '📊 اللوحة'], ['esc', `🙋 التصعيدات (${openE.length})`], ['q', `❓ أسئلة ماعرفش يرد عليها (${openQ.length})`],
+      ['cp', `🎟️ الكوبونات (${waitC.length})`], ['leads', `🛍️ المهتمين (${newL.length})`], ['rep', '📈 التقارير'], ...(member.isAdmin ? [['link', '🔌 الربط']] : [])];
+    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
+    const view = { dash: dashTab, esc: escTab, q: qTab, cp: cpTab, leads: leadsTab, rep: repTab, link: linkTab }[ui.tab] || dashTab;
+    body.replaceChildren(view({ openE, openQ, waitC, newL }));
+  }
+
+  // ───── اللوحة ─────
+  function dashTab({ openE, openQ, waitC, newL }) {
+    const s = D.state, r = D.reps[0];
+    const late = openE.filter(e => e.dueAt && Date.parse(e.dueAt) < Date.now());
+    return h('div', {},
+      h('div', { class: 'kpis ads-kpis' }, kpi('تصعيدات مفتوحة', openE.length, late.length ? 'neg' : ''), kpi('متأخرة عن ميعادها', late.length, late.length ? 'neg' : ''),
+        kpi('أسئلة مستنية رد', openQ.length), kpi('كوبونات مستنية قرار', waitC.length), kpi('مهتمين مااتابعوش', newL.length)),
+      h('p', { class: 'muted small' }, s ? `آخر تحديث من ${bot}: ${ago(s.lastPush)}` : `لسه ${bot} مااتربطش. ${member.isAdmin ? 'افتح تاب «الربط».' : 'كلّم مدير النظام.'}`,
+        dash ? [' · ', h('a', { href: dash, target: '_blank', rel: 'noopener' }, `افتح لوحة ${bot} ↗`)] : null),
+      r ? reportCard(r) : h('p', { class: 'muted' }, 'التقرير الأسبوعي هيظهر هنا أول ما يتعمل.'));
+  }
+
+  // ───── التصعيدات ─────
+  function escTab({ openE }) {
+    const done = D.esc.filter(e => e.status === 'resolved').sort((a, b) => String(b.createdAt).localeCompare(a.createdAt)).slice(0, 30);
+    const row = e => h('tr', {},
+      h('td', {}, e.customerName || 'عميل', h('div', { class: 'small muted' }, dt(e.createdAt))),
+      h('td', {}, REASON[e.reason] || e.reason || '—', e.priority >= 2 ? ' ' : '', e.priority >= 3 ? pill('عاجل', 'red') : null),
+      h('td', { class: 'small' }, e.summary || '—'),
+      h('td', {}, e.assigneeName || '—'),
+      h('td', {}, e.status === 'resolved' ? pill('اتحلت', 'green') : e.resolveQueued ? pill('بيتقفل…', 'gray') : e.dueAt && Date.parse(e.dueAt) < Date.now() ? pill('متأخرة', 'red') : pill('مفتوحة', 'orange')),
+      h('td', {}, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: () => { const note = prompt('اتحلت إزاي؟ (سطر للفريق، اختياري)') ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
+    const table = list => h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['العميل', 'السبب', 'الملخص', 'مع مين', 'الحالة', ''].map(x => h('th', {}, x)))), h('tbody', {}, list.map(row))));
+    return h('div', {},
+      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. الرد نفسه من لوحة ${bot}، وبعدين «اتحلت» هنا أو «خلصت» في مهامي.`),
+      openE.length ? table(openE.sort((a, b) => String(a.dueAt).localeCompare(String(b.dueAt)))) : empty('مفيش تصعيدات مفتوحة 🎉'),
+      done.length ? [h('h3', {}, 'اتحلت مؤخرًا'), table(done)] : null);
+  }
+
+  // ───── الأسئلة اللي ماعرفش يرد عليها ─────
+  function qTab() {
+    const lists = { open: D.qs.filter(q => q.status === 'open'), answering: D.qs.filter(q => q.status === 'answering'), answered: D.qs.filter(q => q.status === 'answered'), ignored: D.qs.filter(q => q.status === 'ignored') };
+    const qs = lists[ui.qF].sort((a, b) => (b.count || 0) - (a.count || 0) || String(b.lastSeenAt).localeCompare(a.lastSeenAt));
+    const item = q => {
+      const ans = h('textarea', { rows: 3, maxlength: 1200, placeholder: `الرد اللي ${bot} يقوله لما حد يسأل كده…` }, q.answer || '');
+      const qq = h('input', { value: q.question, maxlength: 160 });
+      const cat = h('select', {}, Object.entries(CAT).map(([k, l]) => h('option', { value: k, selected: k === (q.category || 'custom') }, l)));
+      return h('div', { class: 'card' },
+        h('div', {}, h('b', {}, q.question), ' ', pill(`${q.count || 1}×`, 'gray'), ' ', h('span', { class: 'small muted' }, dt(q.lastSeenAt))),
+        q.status === 'open' && isMgr ? h('div', { class: 'form', style: 'margin-top:8px' },
+          h('label', {}, 'السؤال زي ما هيتحفظ', qq), h('label', {}, 'النوع', cat), h('label', {}, 'الرد', ans),
+          h('div', { class: 'row' },
+            h('button', { class: 'primary', onclick: () => act({ action: 'answer', id: q.id, question: qq.value, answer: ans.value, category: cat.value }) }, `💾 احفظ في معلومات ${bot}`),
+            h('button', { onclick: () => act({ action: 'ignore', id: q.id }, 'اتشال ✓') }, 'مش محتاج رد'))) :
+          q.answer ? h('p', { class: 'small' }, '↩️ ', q.answer, h('span', { class: 'muted' }, ` — ${q.answeredBy || ''}`)) : null,
+        q.answerError ? h('p', { class: 'err small' }, '⚠️ الحفظ في لوحة المساعد فشل، جرّب تاني.') : null);
+    };
+    return h('div', {},
+      h('p', { class: 'muted small' }, `أسئلة العملاء اللي ${bot} ماعرفش يجاوبها من معلومات المتجر. ${isMgr ? 'اكتب الرد مرة واحدة ويتحفظ في معلوماته، فما يتسألش تاني.' : 'مدير القسم هو اللي يكتب الردود.'}`),
+      h('div', { class: 'chips' }, [['open', 'مستنية رد'], ['answering', 'بتتحفظ'], ['answered', 'اتجاوبت'], ['ignored', 'اتشالت']].map(([k, l]) =>
+        h('button', { class: ui.qF === k ? 'on primary' : '', onclick: () => { ui.qF = k; draw(); } }, `${l} (${lists[k].length})`))),
+      qs.length ? qs.slice(0, 100).map(item) : empty('مفيش أسئلة هنا.'));
+  }
+
+  // ───── الكوبونات ─────
+  function cpTab({ waitC }) {
+    const desc = c => { const p = c.proposal || {}; return `${p.amount || 0}${p.type === 'percentage' ? '%' : ' ريال'}${p.maxAmount ? ` (بحد أقصى ${p.maxAmount})` : ''}${p.validityDays ? ` لمدة ${p.validityDays} يوم` : ''}${p.freeShipping ? ' + شحن مجاني' : ''}`; };
+    const past = D.cps.filter(c => c.status !== 'awaiting_confirmation').sort((a, b) => String(b.createdAt).localeCompare(a.createdAt)).slice(0, 30);
+    const st = { approved: ['اتوافق', 'green'], rejected: ['اترفض', 'gray'], completed: ['اتعمل', 'green'], failed: ['فشل', 'red'] };
+    return h('div', {},
+      h('p', { class: 'muted small' }, `الكوبونات اللي جوه حدود سياسة الخصم ${bot} بيعملها لوحده. اللي بره الحدود بتستنى قرارك هنا، والموافقة بتعمل كوبون حقيقي في المتجر وتبعته للعميل.`),
+      waitC.length ? waitC.map(c => h('div', { class: 'card' },
+        h('b', {}, '🎟️ ', desc(c)), h('div', { class: 'small muted' }, dt(c.createdAt), c.proposal?.reason ? ' · ' + c.proposal.reason : ''),
+        c.pending ? h('p', {}, pill(c.pending === 'approve' ? 'الموافقة بتتنفذ…' : 'الرفض بيتنفذ…', 'gray'), ` (${c.decidedBy || ''})`) :
+          isMgr ? h('div', { class: 'row', style: 'margin-top:8px' },
+            h('button', { class: 'primary', onclick: () => { if (confirm(`توافق على كوبون ${desc(c)}؟ هيتعمل في المتجر ويتبعت للعميل.`)) act({ action: 'coupon', id: c.id, decision: 'approve' }); } }, '✓ وافق'),
+            h('button', { onclick: () => { const reason = prompt('سبب الرفض (سطر)'); if (reason) act({ action: 'coupon', id: c.id, decision: 'reject', reason }); } }, '✕ ارفض')) : h('p', { class: 'muted small' }, 'مستني قرار مدير القسم.'),
+        c.decisionError ? h('p', { class: 'err small' }, '⚠️ القرار ماتنفذش في لوحة المساعد، اعمله من هناك.') : null)) : empty('مفيش كوبونات مستنية قرار.'),
+      past.length ? [h('h3', {}, 'اللي فات'), h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['الخصم', 'الكود', 'الحالة', 'التاريخ'].map(x => h('th', {}, x)))),
+        h('tbody', {}, past.map(c => h('tr', {}, h('td', {}, desc(c)), h('td', {}, c.code || '—'), h('td', {}, pill(...(st[c.status] || [c.status, 'gray']))), h('td', { class: 'small muted' }, dt(c.createdAt)))))))] : null);
+  }
+
+  // ───── العملاء المهتمين ─────
+  function leadsTab() {
+    const mine = l => l.claimedBy === member.email;
+    const lists = { new: D.leads.filter(l => l.status === 'new'), claimed: D.leads.filter(l => l.status === 'claimed'), done: D.leads.filter(l => l.status === 'done') };
+    const out = { bought: 'اشترى', bought_self: 'اشترى لوحده', no: 'مش مهتم' };
+    const ls = lists[ui.lF].sort((a, b) => String(b.lastAt).localeCompare(a.lastAt));
+    return h('div', {},
+      h('p', { class: 'muted small' }, `عملاء سألوا ${bot} عن منتج أو سعر ومااشتروش. خد العميل وتابعه${dash ? ' من صندوق المحادثات في لوحة ' + bot : ''}، وسجّل النتيجة.`),
+      h('div', { class: 'chips' }, [['new', 'محدش أخدهم'], ['claimed', 'بيتتابعوا'], ['done', 'خلصوا']].map(([k, l]) =>
+        h('button', { class: ui.lF === k ? 'on primary' : '', onclick: () => { ui.lF = k; draw(); } }, `${l} (${lists[k].length})`))),
+      ls.length ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['العميل', 'سأل عن', 'إيه اللي حصل', 'آخر رسالة', 'مع مين', ''].map(x => h('th', {}, x)))),
+        h('tbody', {}, ls.slice(0, 200).map(l => h('tr', {},
+          h('td', {}, l.customerName || 'زائر'), h('td', { class: 'small' }, (l.products || []).join('، ') || '—'), h('td', { class: 'small' }, l.interest || '—'),
+          h('td', { class: 'small muted' }, dt(l.lastAt)), h('td', {}, l.claimedByName || '—', l.outcome ? h('div', { class: 'small' }, out[l.outcome] || l.outcome) : null),
+          h('td', {}, !canWork ? null : l.status === 'new' ? h('button', { class: 'primary', onclick: () => act({ action: 'claim', id: l.id }, 'بقى معاك ✓') }, 'أنا هتابعه') :
+            l.status === 'claimed' && (mine(l) || isMgr) ? h('div', { class: 'row' },
+              h('button', { onclick: () => act({ action: 'leadDone', id: l.id, outcome: 'bought' }) }, '✓ اشترى'),
+              h('button', { onclick: () => act({ action: 'leadDone', id: l.id, outcome: 'no' }) }, 'مش مهتم')) : null)))))) : empty('مفيش حد هنا.'));
+  }
+
+  // ───── التقارير ─────
+  function reportCard(r) {
+    const lst = (title, a) => a?.length ? h('div', {}, h('h4', {}, title), h('ol', { class: 'small' }, a.slice(0, 10).map(x => h('li', {}, x.text, h('span', { class: 'muted' }, ` (${x.count})`))))) : null;
+    const t = r.totals || {};
+    return h('div', { class: 'card' },
+      h('h3', {}, `📈 أسبوع ${r.week}`, h('span', { class: 'muted small' }, ` ${r.from || ''} ← ${r.to || ''}`)),
+      h('div', { class: 'kpis' }, kpi('محادثة', t.conversations || 0), kpi('تصعيد', t.escalations || 0), kpi('اتحلت من غير موظف', (t.aiResolutionPct || 0) + '%'), t.coupons ? kpi('كوبون', t.coupons) : null),
+      h('div', { class: 'grid' }, lst('الناس بتسأل عن إيه أكتر', r.topQuestions), lst('الاعتراضات', r.objections), lst('المنتجات المطلوبة', r.requestedProducts)),
+      r.notes ? h('p', { class: 'small' }, '💡 ', r.notes) : null);
+  }
+  const repTab = () => D.reps.length ? h('div', {}, h('p', { class: 'muted small' }, 'يفيد المحتوى والإعلانات: الأسئلة المتكررة = بوست أو فقرة في الوصف، والاعتراضات = رد في الإعلان، والمنتجات المطلوبة = توفير أو حملة.'), D.reps.slice(0, 12).map(reportCard))
+    : empty('لسه مفيش تقارير. أول تقرير بيتعمل في أول تحديث من الأسبوع.');
+
+  // ───── الربط (مدير النظام) ─────
+  function linkTab() {
+    const out = h('div', {});
+    const s = D.state;
+    return h('div', { class: 'card' },
+      h('h3', {}, `🔌 ربط ${bot} بالمنصة`),
+      h('p', { class: 'small' }, `«الجسر» مهمة مجدولة كل ساعة بتقرا لوحة ${bot} وتبعت هنا، وتاخد قرارات الفريق وتنفذها هناك. بيحتاج مفتاح البراند ده (بيظهر مرة واحدة).`),
+      s ? h('p', { class: 'small muted' }, `آخر إرسال: ${ago(s.lastPush)} · آخر سحب للقرارات: ${ago(s.lastPull)}`) : null,
+      h('button', { class: 'primary', onclick: async () => {
+        if (s && !confirm('المفتاح القديم هيبطل، والجسر لازم ياخد الجديد. تكمل؟')) return;
+        try { const r = await store.call('csbotAct', { brandId: brand.id, action: 'key' });
+          out.replaceChildren(h('p', { class: 'small' }, 'اللينك: ', h('code', {}, r.url)), h('p', { class: 'small' }, 'المفتاح (انسخه دلوقتي، مش هيظهر تاني): ', h('code', {}, r.key)));
+        } catch (e) { toast('⚠️ ' + e.message); }
+      } }, s ? '🔁 مفتاح جديد' : '🔑 اعمل مفتاح'), out);
+  }
+
+  await draw();
+  return h('div', {}, h('h2', {}, `💬 ${bot}`), bar, body);
+}
