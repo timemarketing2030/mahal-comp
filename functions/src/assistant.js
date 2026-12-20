@@ -134,15 +134,16 @@ export function prepareTasks(me, members, brands, input) {
     const email = String(t.assignee || '').trim().toLowerCase();
     const who = byEmail.get(email);
     if (!who) throw new Error(`المهمة ${i + 1}: ${email || 'من غير إيميل'} مش في الفريق.`);
-    const brand = brands.find(b => b.id === t.brandId);
-    if (!brand) throw new Error(`المهمة ${i + 1}: البراند ${t.brandId} مش موجود.`);
-    const module = t.module ? String(t.module) : null;
+    // من غير براند = مهمة عامة على مستوى المنصة: للمالك ومدير النظام بس
+    const brand = t.brandId ? brands.find(b => b.id === t.brandId) : (isBoss(me) ? { id: null, name: '' } : null);
+    if (!brand) throw new Error(t.brandId ? `المهمة ${i + 1}: البراند ${t.brandId} مش موجود.` : `المهمة ${i + 1}: اختار البراند.`);
+    const module = brand.id && t.module ? String(t.module) : null;
     if (!canDirect(me, who, brand.id, module)) throw new Error(`المهمة ${i + 1}: مالكش صلاحية تنزّل مهام لـ ${who.name || email}${module ? ` في قسم ${module}` : ''} في ${brand.name}.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
     return {
       assignee: email, assigneeName: who.name || email, title: String(t.title).trim().slice(0, 140), details: String(t.details || '').slice(0, 1500),
-      brandId: brand.id, brandName: brand.name, module, due: t.due || null, priority: ['low', 'high'].includes(t.priority) ? t.priority : 'normal',
+      brandId: brand.id, brandName: brand.name || null, module, due: t.due || null, priority: ['low', 'high'].includes(t.priority) ? t.priority : 'normal',
     };
   });
 }

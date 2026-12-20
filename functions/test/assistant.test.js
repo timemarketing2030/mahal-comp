@@ -175,3 +175,12 @@ test('خطأ Gemini بيطلع برقمه (عشان التحويل لـ Claude)'
   const fetchImpl = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) });
   await assert.rejects(ai.runTurnGemini({ apiKey: 'g', system: 's', contents: [], fetchImpl, deps: {} }), e => e.status === 429);
 });
+
+test('مهمة عامة من غير براند: للمالك ومدير النظام بس', () => {
+  const boss = { email: 'o@x', isOwner: true }, mgr = { email: 'm@x', brands: { b1: { manager: true } } }, w = { email: 'w@x', brands: { b1: { modules: { orders: 'viewer' } } } };
+  const brands = [{ id: 'b1', name: 'B1' }];
+  const [t] = ai.prepareTasks(boss, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x', module: 'orders' }] });
+  assert.equal(t.brandId, null); assert.equal(t.module, null);
+  assert.throws(() => ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x' }] }), /اختار البراند/);
+  assert.equal(ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x', brandId: 'b1' }] })[0].brandId, 'b1');
+});

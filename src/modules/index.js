@@ -2,6 +2,7 @@
 //
 // id        المعرّف (بيظهر في اللينك: #/<brand>/<id>)
 // scope     brand: جوه كل براند · workspace: على مستوى الشركة (زي الإدارة)
+// hub       قسم workspace بيفتح دايمًا من «كل البراندات» (لو الشخص ليه أكتر من براند)
 // roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
@@ -97,8 +98,18 @@ export const MODULES = [
   },
   {
     // المساعد الذكي (Claude): للقادة بس (المالك، مدير النظام، مدير البراند، مدير القسم). leaders: شوف isLeader
-    id: 'assistant', name: 'المساعد الذكي', icon: '🤖', scope: 'workspace', status: 'live', leaders: true,
+    id: 'assistant', name: 'المساعد الذكي', icon: '🤖', scope: 'workspace', status: 'live', leaders: true, hub: true,
     roles: ['viewer'], load: () => import('./assistant.js'),
+  },
+  {
+    // مهامي: المهام اللي عليّا من كل البراندات (أول حاجة في «كل البراندات»). hub: بيفتح من «كل البراندات» مش جوه براند
+    id: 'mytasks', name: 'مهامي', icon: '📋', scope: 'workspace', status: 'live', hub: true,
+    roles: ['viewer'], load: () => import('./mytasks.js'),
+  },
+  {
+    // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه (في أي براند ليه صلاحية فيه) ويتابع مين خلّص
+    id: 'tasks', name: 'مهمة مباشرة', icon: '✅', scope: 'workspace', status: 'live', leaders: true, hub: true,
+    roles: ['viewer'], load: () => import('./tasks.js'),
   },
   {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)

@@ -14,7 +14,7 @@ export async function render({ store, brand, member, user }) {
     store.tasks(user.email),
     roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 200 }) : Promise.resolve([]),
   ]);
-  const mine = tasks.filter(t => t.brandId === brand.id);
+  const mine = tasks.filter(t => !t.brandId || t.brandId === brand.id); // مهمة من غير براند بتظهر في كل براند
   const ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10); // يوم الرياض
   const today = ry(Date.now()), yday = ry(Date.now() - 864e5);
   // طلبات «النسخة» (طلب منصة تانية متعمل في المتجر بريال) مابتتحسبش: الأصلي بييجي من منصته
@@ -87,7 +87,7 @@ const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('s
 const salesDb = store => remoteDb(store, 'sales');
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 // مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
-function taskRow(store, { task: t, icon }) {
+export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
   const done = h('button', { class: 'primary', onclick: async () => {
