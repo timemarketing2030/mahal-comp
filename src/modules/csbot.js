@@ -148,7 +148,8 @@ export async function render(ctx) {
     const t = r.totals || {};
     return h('div', { class: 'card' },
       h('h3', {}, `📈 أسبوع ${r.week}`, h('span', { class: 'muted small' }, ` ${r.from || ''} ← ${r.to || ''}`)),
-      h('div', { class: 'kpis' }, kpi('محادثة', t.conversations || 0), kpi('تصعيد', t.escalations || 0), kpi('اتحلت من غير موظف', (t.aiResolutionPct || 0) + '%'), t.coupons ? kpi('كوبون', t.coupons) : null),
+      h('div', { class: 'kpis' }, kpi('محادثة', t.conversations || 0), kpi('تصعيد', t.escalations || 0), t.conversations ? kpi('خلصت من غير ما تتحوّل لموظف', Math.round(100 * Math.max(0, t.conversations - (t.escalations || 0)) / t.conversations) + '%') : null,
+        t.aiResolutionPct ? kpi('اتقفلت كمحلولة', t.aiResolutionPct + '%') : null, t.coupons ? kpi('كوبون', t.coupons) : null),
       h('div', { class: 'grid' }, lst('الناس بتسأل عن إيه أكتر', r.topQuestions), lst('الاعتراضات', r.objections), lst('المنتجات المطلوبة', r.requestedProducts)),
       r.notes ? h('p', { class: 'small' }, '💡 ', r.notes) : null);
   }
