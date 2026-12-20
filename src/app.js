@@ -150,7 +150,8 @@ addEventListener('message', async e => {
   if (!frame || frame.dataset.sso !== d.app) return;
   try {
     const { token } = await store.call('ssoToken', { app: d.app });
-    e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.realEmail || ctx.user?.email || '' }, SSO_ORIGIN);
+    // «شوف بعينه»: النظام القديم بيفتح بشاشة الموظف ده (قراية بس) بدل شاشة المدير
+    e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.realEmail || ctx.user?.email || '', viewAs: ctx.viewAs?.email || '' }, SSO_ORIGIN);
   } catch (err) { console.warn('sso', err); }
 });
 async function renderModule(mod, brand, tab = null) {
