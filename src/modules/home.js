@@ -7,6 +7,7 @@ import { remoteDb } from '../core/remote.js';
 
 // قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
 const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
+const SLOT_NAMES = { google: 'جوجل', fbnew: 'ميتا', fbre: 'ميتا', snap: 'سناب', tiktok: 'تيك توك' };
 const AD_SLOTS = { meta_ads: ['fbnew', 'fbre'], google_ads: ['google'], tiktok_ads: ['tiktok'], snap_ads: ['snap'] };
 
 export async function render({ store, brand, member, user }) {
@@ -197,7 +198,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   const ar = roleIn(member, brand.id, 'ads');
   if (on('ads') && ar && ar !== 'viewer') jobs.push((async () => { // تنبيه لو صرف امبارح لسه ماتسجلش
     const y = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(Date.now() - 864e5));
-    let missing = true, manual = true;
+    let missing = true, manual = true, which = '';
     try {
       const r = await store.call('getAdsDay', { brandId: brand.id, date: y }); const d = r.saved || (r.sheet?.ok ? r.sheet.day : null);
       // المنصات اللي متربطة صرفها بييجي لوحده؛ التنبيه بس لو فيه منصة لسه بتتسجل باليد
@@ -205,10 +206,12 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       // براند مالوش أي حساب إعلانات (لا قناة ولا سحب ولا صرف متسجل) مالوش تنبيه
       const hasAds = (brand.channels || []).some(ch => CONNECTORS[ch.type]?.kind === 'ads' && ch.status !== 'off') || api.size || d;
       manual = !!hasAds && left.length > 0;
+      // اسم المنصات اللي لسه بتتسجل باليد (عشان يبقى واضح إن التانيين بييجوا لوحدهم)
+      which = [...new Set(left.map(p => SLOT_NAMES[p]))].join(' و');
       missing = !left.some(p => parseFloat(d?.plat?.[p]?.spend) > 0);
     } catch { }
     if (!manual) return;
-    out.push(missing ? { icon: '📊', text: 'صرف الإعلانات بتاع امبارح لسه ماتسجلش', count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
+    out.push(missing ? { icon: '📊', text: `صرف ${which || 'الإعلانات'} بتاع امبارح لسه ماتسجلش`, count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
   })());
   await Promise.all(jobs);
   return out.sort((a, b) => (b.count != null) - (a.count != null));
