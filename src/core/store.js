@@ -70,6 +70,20 @@ function demoStore() {
         const backup = { ok: false, error: 'الباك أب للشيت مش متاح في الوضع التجريبي.', at: new Date().toISOString(), people: Object.keys(I.people || {}).length, collabs: Object.keys(I.collabs || {}).length };
         await this.setMdoc(data.brandId, 'influencers', 'stats', 'backup', backup); return { backup };
       }
+      // الحسابات في التجريبي: نفس حساب السيرفر بالظبط على بيانات المتصفح
+      if (name === 'accountingSummary') {
+        const A = await import('../../functions/src/accounting.js');
+        const brands = await Promise.all(data.brandIds.map(async id => {
+          const b = db.brands.find(x => x.id === id) || { id, name: id };
+          const orders = (await this.orders(id, { limit: 1000 })).filter(o => o.createdAt >= data.from && o.createdAt.slice(0, 10) <= data.to).map(o => ({ ...o, items: Array.isArray(o.items) ? o.items : [] }));
+          const costs = await this.mdocs(id, 'accounting', 'costs').catch(() => []);
+          const expenses = await this.mdocs(id, 'accounting', 'expenses').catch(() => []);
+          const adsDays = db.m?.[id]?.ads?.daily || {};
+          const s = A.summarize({ orders, costs, adsDays, expenses, settings: b.modules?.accounting || {}, fees: {}, from: data.from, to: data.to });
+          return { brandId: id, name: b.name, currency: b.currency || 'SAR', costCount: costs.length, ...s };
+        }));
+        return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
+      }
       // حملات الإعلانات في التجريبي: حساب سناب وهمي فيه حملة للمتجر وحملة للتصنيع
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة

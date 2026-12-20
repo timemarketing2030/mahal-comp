@@ -21,7 +21,13 @@ export function roleIn(member, brandId, moduleId) {
 // الأقسام اللي تظهر للشخص ده في البراند ده
 export function modulesFor(member, brand) {
   return MODULES.filter(m => {
-    if (m.scope === 'workspace') return m.adminOnly ? (member?.isAdmin || member?.isOwner) : m.leaders ? isLeader(member) : true;
+    if (m.scope === 'workspace') {
+      if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
+      // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
+      if (m.anyRole) return !!(member?.isAdmin || member?.isOwner || Object.values(member?.brands || {}).some(b => b?.modules?.[m.anyRole]));
+      if (m.leaders) return isLeader(member);
+      return true;
+    }
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
     return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);

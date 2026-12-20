@@ -85,6 +85,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./assistant.js'),
   },
   {
+    // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
+    id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting',
+    roles: ['viewer'], load: () => import('./finance.js'),
+  },
+  {
     id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live',
     roles: ['viewer'], load: () => import('./notifications.js'),
   },
