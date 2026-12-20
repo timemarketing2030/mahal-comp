@@ -2,6 +2,7 @@
 // بصلاحية الشخص في القسم، وكل أمر («أصدر»، «إصدار استثنائي»، «اتبعتت»...) بيروح لنفس اللوحة ويشغّل Claude فورًا.
 // «النسخة الكاملة» بتفتح شاشة اللوحة القديمة زي ما هي لأي حاجة لسه مش هنا.
 import { h, empty } from '../core/ui.js';
+import { canIssue } from '../core/rules.js';
 
 const ACTIVE = ['بانتظار الإصدار', 'بانتظار تأكيد التحويل', 'دفع عند الاستلام', 'استلام من الفرع', 'اتصدر', 'اتصدرت', 'اتجمعت'];
 const DONE_CMD = /^(تم|ملغي|اتلغى|فشل)/;
@@ -9,8 +10,10 @@ const val = (S, k) => S?.[k]?.v ?? '';
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 
 export async function render(ctx) {
-  const { brand, store, role } = ctx;
+  const { brand, store, role, member } = ctx;
   const isMgr = role === 'manager';
+  // الإصدار حسب «قواعد الشغل» في البراند (مثلًا مدير النظام بس)، مش أي مدير قسم
+  const canIss = canIssue(brand, member, role);
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
   let data = null, stage = 'بانتظار الإصدار', full = false, busy = false;
@@ -161,12 +164,12 @@ export async function render(ctx) {
   function actions() {
     if (role === 'viewer') return null;
     return h('div', { class: 'ff-actions' },
-      isMgr ? h('button', { class: 'btn primary big', disabled: busy, onclick: () => issue() }, '🚀 أصدر من سلة') : null,
-      isMgr ? h('button', { class: 'btn', disabled: busy, onclick: () => exceptional() }, '⚡ إصدار استثنائي') : null,
+      canIss ? h('button', { class: 'btn primary big', disabled: busy, onclick: () => issue() }, '🚀 أصدر من سلة') : null,
+      canIss ? h('button', { class: 'btn', disabled: busy, onclick: () => exceptional() }, '⚡ إصدار استثنائي') : null,
       h('button', { class: 'btn', disabled: busy, onclick: () => confirmRun('أخلي Claude يسحب طلبات سلة الجديدة دلوقتي؟', async () => { await send('ابحث سلة'); toast('Claude بيسحب طلبات سلة'); }) }, '🔄 اسحب سلة'),
       h('button', { class: 'btn', disabled: busy, onclick: () => confirmRun('أخلي Claude يسحب طلبات أمازون دلوقتي؟', async () => { await send('ابحث أمازون'); toast('Claude بيسحب طلبات أمازون'); }) }, '🅰️ اسحب أمازون'),
       isMgr ? h('button', { class: 'btn', disabled: busy, onclick: noteClaude }, '✍️ ملاحظة لـ Claude') : null,
-      isMgr ? h('button', { class: 'btn ghost', disabled: busy, onclick: issueViaClaude }, '🤖 أصدر بـ Claude') : null,
+      canIss ? h('button', { class: 'btn ghost', disabled: busy, onclick: issueViaClaude }, '🤖 أصدر بـ Claude') : null,
       h('button', { class: 'btn ghost', onclick: () => load() }, '↻ تحديث'));
   }
 
@@ -216,7 +219,7 @@ export async function render(ctx) {
       msg('💬 رسالة أبو فهد', owner, ''),
       msg('💬 رسالة الدعم للعميل', cust, o['الجوال']),
       isMgr ? h('div', { class: 'ff-files' },
-        h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره'),
+        canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره') : null,
         h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(o) }, '❌ اتلغى')) : null);
   }
   async function cancelOrder(o) {
@@ -251,7 +254,7 @@ export async function render(ctx) {
         (L => L?.skip ? (/حالته|بوليصة|واتصدر/.test(L.msg) ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, L.amazon ? `✅ ${L.msg} — اللوحة لسه ماتحدثتش` : `✅ اتصدر على سلة (${L.statusName || 'فيه بوليصة'}) — اللوحة لسه ماتحدثتش`)
           : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + L.msg)) : null)(live[String(o['رقم الطلب'])]),
         o['المرحلة'] === 'بانتظار تأكيد التحويل' && role !== 'viewer' ? transferBox(o) : null,
-        isMgr && stage === 'بانتظار الإصدار' && !live[String(o['رقم الطلب'])]?.skip ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
+        canIss && stage === 'بانتظار الإصدار' && !live[String(o['رقم الطلب'])]?.skip ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
         : empty('مفيش طلبات في المرحلة دي.'));
   }
 

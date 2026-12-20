@@ -33,3 +33,12 @@ export function matcher(text) {
 
 // يوم الجمعة بتوقيت الرياض
 export const isFridayRiyadh = (now = new Date()) => new Date(now.getTime() + 3 * 36e5).getUTCDay() === 5;
+
+// مين يقدر يصدر بوليصات (قاعدة issueWho). who = { role: دوره في التجهيز, isAdmin: مدير نظام أو مالك }.
+// نفس الدالة في المتصفح (src/core/rules.js) عشان الزراير تستخبى عند اللي مالوش.
+export const canIssue = (rules, who) => {
+  const w = rules?.issueWho || RULE_DEFAULTS.issueWho;
+  return !!who && (w === 'admin' ? !!who.isAdmin : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) || !!who.isAdmin : who.role === 'manager' || !!who.isAdmin);
+};
+// أوامر لوحة التجهيز اللي بتعمل إصدار (لازم تعدّي على نفس القاعدة)
+export const ISSUE_COMMANDS = ['أصدر', 'وافق على الإصدار', 'إصدار استثنائي'];

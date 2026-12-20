@@ -126,3 +126,12 @@ test('أصيل: التصعيدات لخدمة العملاء والمهتمين 
   assert.ok(!cs.canWork(team[3], 'b'));
   assert.ok(!cs.canManage(team[0], 'b'));
 });
+
+test('تصعيد متأخر: بيتبلّغ مرة واحدة بعد الميعاد', () => {
+  const now = new Date('2026-12-21T10:00:00Z');
+  assert.equal(cs.overdueAlert({ status: 'open', dueAt: '2026-12-20T10:00:00Z' }, {}, now), true);
+  assert.equal(cs.overdueAlert({ status: 'open', dueAt: '2026-12-22T10:00:00Z' }, {}, now), false);
+  assert.equal(cs.overdueAlert({ status: 'open', dueAt: '2026-12-20T10:00:00Z' }, { overdueNotified: 'x' }, now), false);
+  assert.equal(cs.overdueAlert({ status: 'resolved', dueAt: '2026-12-20T10:00:00Z' }, {}, now), false);
+  assert.equal(cs.overdueAlert({ status: 'open', createdAt: '2026-12-19T10:00:00Z' }, {}, now), true);
+});

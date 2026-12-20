@@ -30,7 +30,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
 import { getAuth } from 'firebase-admin/auth';
-import { loadRules, isFridayRiyadh } from './rules.js';
+import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import { canImages } from './journey-fn.js';
 import * as adsApi from './ads-oauth.js';
@@ -509,6 +509,8 @@ export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120,
   const { brandId, action, args = [] } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
   if (!allowed(who.role, action)) throw new HttpsError('permission-denied', 'الحركة دي لمدير التجهيز بس.');
+  if (action === 'sendCommand' && ISSUE_COMMANDS.includes(String(args[0] || '').trim()) && !canIssueRule(await loadRules(db, WS, brandId), who))
+    throw new HttpsError('permission-denied', 'الإصدار مش من صلاحيتك (قواعد البراند).');
   const cfg = await boardConfig(db, WS, brandId);
   if (!cfg?.url) throw new HttpsError('failed-precondition', 'لوحة التجهيز مش مربوطة بالبراند ده لسه.');
   let out;
@@ -562,8 +564,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const { brandId, refs = null, dryRun = true, bankConfirmed = [] } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
   const rules = await loadRules(db, WS, brandId);
-  const canIssue = rules.issueWho === 'admin' ? who.isAdmin : rules.issueWho === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) : who.role === 'manager';
-  if (!canIssue) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
+  if (!canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
   if (dryRun === false && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد البراند: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
   const cfg = await boardConfig(db, WS, brandId);
   const data = await boardCall(cfg, who, 'getData', []);
@@ -1843,6 +1844,12 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
         await db.collection(`${csBase(brandId)}/actions`).add({ ...a, status: 'pending', by: t.assignee, byName: t.assigneeName, at: now });
         patch.resolveQueued = true;
       }
+    }
+    // متأخر ← مدير المبيعات/خدمة العملاء/البراند يتبلّغ (مش اللي ماسكه بس). المالك مشاهد فمش بيتبلّغ.
+    if (cs.overdueAlert(e, old, now)) {
+      const to = managers.filter(m => m.isAdmin || !m.isOwner).map(m => String(m.email).toLowerCase()).filter(x => x !== old.assignee);
+      if (to.length) await notifyUsers(to, { type: 'task', title: `⏰ عميل مستني رد من ${old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
+      patch.overdueNotified = now.toISOString();
     }
     await ref.set(patch, { merge: true });
   }

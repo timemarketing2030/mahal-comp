@@ -52,3 +52,17 @@ test('الجمعة بتوقيت الرياض', () => {
   assert.equal(isFridayRiyadh(new Date('2026-12-24T22:00:00Z')), true); // 1 بالليل الجمعة في الرياض
   assert.equal(isFridayRiyadh(new Date('2026-12-26T10:00:00Z')), false);
 });
+
+test('مين يصدر: نفس القرار في الواجهة والسيرفر حسب issueWho', async () => {
+  const { canIssue } = await import('../src/rules.js');
+  const { canIssue: uiCan } = await import('../../src/core/rules.js');
+  const cases = [
+    ['admin', { role: 'manager', isAdmin: false }, false], ['admin', { role: 'manager', isAdmin: true }, true],
+    ['manager', { role: 'manager', isAdmin: false }, true], ['manager', { role: 'fulfillment', isAdmin: false }, false],
+    ['fulfillment', { role: 'fulfillment', isAdmin: false }, true], [undefined, { role: 'viewer', isAdmin: false }, false],
+  ];
+  for (const [w, who, want] of cases) {
+    assert.equal(canIssue(w ? { issueWho: w } : {}, who), want, `${w} ${who.role}`);
+    assert.equal(uiCan({ rules: w ? { issueWho: w } : undefined }, { isAdmin: who.isAdmin }, who.role), want, `ui ${w} ${who.role}`);
+  }
+});
