@@ -92,7 +92,7 @@ async function collectTasks({ store, brand, member, user, mine }) {
     if (!c && !f && !l) out.push({ icon: '👥', text: 'عملاء النهارده في المبيعات', href });
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
-  if (on('products') && pr && pr !== 'viewer') out.push({ icon: '🏷️', text: pr === 'approver' ? 'منتجات مستنية اعتمادك' : 'منتجات مستنية شغلك', href: `#/${brand.id}/products` });
+  if (on('products') && pr && pr !== 'viewer') out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك' : 'منتجات مستنية شغلك', href: `#/${brand.id}/products` });
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
   const ar = roleIn(member, brand.id, 'ads');
