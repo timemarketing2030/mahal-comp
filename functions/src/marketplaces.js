@@ -96,3 +96,39 @@ export async function spGet(s, app, path, q = {}) {
   }
   fail('أمازون بتقول «براحة» (429). هيكمّل في السحب الجاي.');
 }
+
+// نون FBN (نون هي اللي بتشحن): مافيش قايمة طلبات في الـ API، فبنطلب تقرير الطلبات (Impex) ونستنى الملف.
+// نون بتسمح بحوالي 20 تقرير كل نص ساعة، فبنطلب تقرير واحد في كل سحب.
+export const NOON_ORDERS_EXPORT = 'noon_noonoms_ordersexport';
+export async function noonOrdersCsv(ses, from, to, deadline) {
+  const day = d => d.toISOString().slice(0, 10);
+  const c = await ses.post('/impex/v1/export/create', { export_category_code: NOON_ORDERS_EXPORT, params: { from_date: day(from), to_date: day(to) } });
+  if (c.status !== 200 || !c.body?.export_code) throw new Error(`نون رفضت طلب تقرير الطلبات (${c.status}): ${String(c.body?.message || JSON.stringify(c.body)).slice(0, 160)}`);
+  const code = c.body.export_code;
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 4000));
+    const st = await ses.post('/impex/v1/export/status', { export_code: code });
+    const s = String(st.body?.export_status || '').toUpperCase();
+    if (['RUNNING', 'QUEUED', 'PENDING', 'REQUESTED', 'EXPORTING', ''].includes(s)) continue;
+    if (!['COMPLETE', 'COMPLETED', 'SUCCESS', 'PROCESSED'].includes(s) || !st.body?.download_url) throw new Error(`تقرير نون ماكملش (${s})`);
+    const r = await fetch(st.body.download_url, { signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw new Error(`تنزيل تقرير نون فشل (${r.status})`);
+    return await r.text();
+  }
+  throw new Error('تقرير نون اتأخر، هيكمّل في السحب الجاي');
+}
+// CSV بسيط (فيه علامات تنصيص وفواصل جوه الخانات)
+export function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  const t = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true; else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some(v => v !== '')) rows.push(row); row = []; }
+    else cell += ch;
+  }
+  row.push(cell); if (row.some(v => v !== '')) rows.push(row);
+  const head = (rows.shift() || []).map(h => h.trim().toLowerCase());
+  return rows.map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+}

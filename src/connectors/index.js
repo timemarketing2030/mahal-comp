@@ -122,10 +122,10 @@ export const CONNECT_FIELDS = {
     ],
   },
   noon: {
-    help: 'من noon partners: User & Access ← Project users ← اعمل API user ← نزّل ملف المفاتيح (JSON) والزق محتواه كله هنا. كود المستودع (FBPI) بتاخده من مسؤول حسابك في نون، ومن غيره مانقدرش نسحب الطلبات (نون بتدّي الطلبات بالـ API لطلبات المستودع ده بس).',
+    help: 'من noon partners: User & Access ← Project users ← اعمل API user ← نزّل ملف المفاتيح (JSON) والزق محتواه كله هنا. لو نون هي اللي بتشحن (FBN) سيب كود المستودع فاضي، والطلبات هتيجي من تقرير الطلبات كل ربع ساعة. كود مستودع FBPI بس لو انت اللي بتشحن.',
     fields: [
       { id: 'keyJson', label: 'محتوى ملف المفاتيح (JSON)', placeholder: '{"key_id": …}', secret: true },
-      { id: 'warehouseCode', label: 'كود مستودع FBPI', placeholder: 'W…' },
+      { id: 'warehouseCode', label: 'كود مستودع FBPI (فاضي لو FBN)', placeholder: '' },
     ],
   },
   amazon: {

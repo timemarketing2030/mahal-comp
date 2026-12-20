@@ -48,3 +48,15 @@ test('trendyol headers', () => {
   assert.equal(hd['User-Agent'], '5 - SelfIntegration'); assert.equal(hd.storeFrontCode, 'SA');
   assert.equal(hd.Authorization, 'Basic ' + Buffer.from('k:s').toString('base64'));
 });
+
+test('noon FBN csv rows → orders', async () => {
+  const { parseCsv } = await import('../src/marketplaces.js');
+  const { noonRowsToOrders, normalizeNoonFbnOrder } = await import('../src/normalize/marketplaces.js');
+  const rows = parseCsv('\uFEFForder_nr,partner_sku,item_status,order_status,offer_price,currency_code,order_created_at,city\r\nN1,OUD1,Shipped,Shipped,"100.50",SAR,2026-12-19T10:00:00Z,Riyadh\nN1,OUD2,Cancelled,Shipped,50,SAR,2026-12-19T10:00:00Z,Riyadh\nN2,X,Delivered,Delivered,30,SAR,2026-12-18T10:00:00Z,"Jeddah, KSA"\n');
+  const orders = noonRowsToOrders(rows);
+  assert.equal(orders.length, 2);
+  const a = normalizeNoonFbnOrder(orders[0], { brandId: 'ajdad' });
+  assert.equal(a.id, 'noon_N1'); assert.equal(a.status, 'shipped'); assert.equal(a.total, 100.5); assert.equal(a.items.length, 2);
+  const b = normalizeNoonFbnOrder(orders[1], { brandId: 'ajdad' });
+  assert.equal(b.status, 'delivered'); assert.equal(b.customer.city, 'Jeddah, KSA');
+});

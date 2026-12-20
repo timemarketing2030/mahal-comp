@@ -72,7 +72,7 @@ export const TESTERS = {
   },
 
   // نون: noon partners ← User & Access ← Project users ← API user ← ملف المفاتيح (JSON).
-  // الطلبات بتتسحب من مستودع FBPI (اللي نون بتفعّله للبائع اللي بيشحن بنفسه).
+  // FBN (نون بتشحن): الطلبات من تقرير الطلبات (Impex). FBPI (البائع بيشحن): من قايمة طلبات المستودع لو كوده موجود.
   async noon({ keyJson, warehouseCode }) {
     if (!keyJson) fail('الزق محتوى ملف مفاتيح نون (JSON) كله.');
     const k = parseNoonKey(keyJson);
@@ -85,7 +85,8 @@ export const TESTERS = {
       if (r.status !== 200) fail(`نون رفضت كود المستودع ${wh} (${r.status}): ${String(r.body?.message || '').slice(0, 150)}`);
       orders = (r.body?.orders || []).length;
     }
-    return { secret: { ...k, warehouseCode: wh || null }, info: { account: `نون · ${who.body?.username || who.body?.email || k.projectCode}`, orders, warehouse: wh || null } };
+    if (who.status !== 200) fail(`نون رفضت الجلسة (${who.status}).`);
+    return { secret: { ...k, warehouseCode: wh || null }, info: { account: `نون · ${who.body?.username || who.body?.email || k.projectCode}`, orders, mode: wh ? 'FBPI' : 'FBN' } };
   },
   // أمازون: تطبيق «Mahal Comp» ← LWA credentials (Client ID + Secret) + «Authorize» من نفس الصفحة (Refresh token)
   async amazon({ clientId, clientSecret, refreshToken, country }) {

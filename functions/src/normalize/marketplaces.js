@@ -81,3 +81,44 @@ export function normalizeAmazonOrder(o, { brandId }) {
     ext: { amazon: { fulfillment: o.FulfillmentChannel || null, marketplaceId: o.MarketplaceId || null, prime: !!o.IsPrime, business: !!o.IsBusinessOrder } },
   };
 }
+
+// نون FBN: صفوف تقرير الطلبات (منتج في كل صف) ← طلبات. أسامي الأعمدة بتتلقط بالشبه عشان نون بتغيّرها.
+const col = (r, ...res) => { for (const re of res) { const k = Object.keys(r).find(k => re.test(k)); if (k && r[k] !== '') return r[k]; } return null; };
+const NOON_ST = [[/cancel/i, 'cancelled'], [/return|refund/i, 'refunded'], [/deliver/i, 'delivered'], [/ship|transit|dispatch|picked/i, 'shipped'],
+  [/fail|undeliver|lost/i, 'failed'], [/process|confirm|pack|creat|new|pending/i, 'new']];
+export function noonRowsToOrders(rows) {
+  const by = new Map();
+  for (const r of rows) {
+    const nr = col(r, /^order_?nr$/, /order.*(nr|number|id)$/, /^id_?order/);
+    if (!nr) continue;
+    (by.get(nr) || by.set(nr, []).get(nr)).push(r);
+  }
+  return [...by.entries()].map(([nr, list]) => ({ _fbn: true, order_nr: nr, rows: list }));
+}
+export function normalizeNoonFbnOrder(o, { brandId }) {
+  const r0 = o.rows[0];
+  const items = o.rows.map(r => {
+    const qty = +col(r, /^qty|quantity/) || 1;
+    const price = num(col(r, /invoice_?price|item_?price|offer_?price|^price|unit_?price|selling_?price/));
+    return { sku: col(r, /partner_?sku/, /^sku/, /sku$/), name: col(r, /title|product_?name|name/) || col(r, /sku/), qty, price, total: num(price * qty),
+      status: col(r, /item_?status|status/) };
+  });
+  const raw = col(r0, /order_?status|^status/, /status/) || '';
+  const status = (NOON_ST.find(([re]) => re.test(raw)) || [0, 'on_hold'])[1];
+  const live = items.filter(i => !/cancel/i.test(i.status || ''));
+  const total = num(col(r0, /order_?total|total_?amount|grand_?total/) || live.reduce((s, i) => s + i.total, 0));
+  const created = col(r0, /order_?(created|placed|date)|created_?at|placed_?at|order_?timestamp/);
+  return {
+    ...base('noon', brandId, o.order_nr), number: String(o.order_nr),
+    status, rawStatus: raw || null,
+    createdAt: created ? iso(created) : null, updatedAt: iso(col(r0, /updated|last_?modified|status_?date/) || created),
+    currency: col(r0, /currency/) || 'SAR',
+    subtotal: num(live.reduce((s, i) => s + i.total, 0)), discount: 0, shippingCharged: 0, tax: 0, total,
+    refunded: status === 'refunded' ? total : 0,
+    items: items.map(({ status: _s, ...i }) => ({ ...i, productRef: i.sku })),
+    customer: { name: null, phoneHash: null, city: col(r0, /city/), country: col(r0, /country/), externalId: null },
+    checks: checks({}),
+    shipping: { provider: 'noon_fbn', method: null, tracking: col(r0, /awb|tracking/), trackingUrl: null, labelUrl: null, status: raw || null },
+    ext: { noon: { fulfillment: 'FBN', columns: Object.keys(r0).slice(0, 40) } },
+  };
+}

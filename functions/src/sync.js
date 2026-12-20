@@ -6,8 +6,8 @@ import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { sallaGet } from './salla-http.js';
-import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeAmazonOrder } from './normalize/marketplaces.js';
-import { trendyolOrders, noonSession, spGet, AMAZON } from './marketplaces.js';
+import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeNoonFbnOrder, noonRowsToOrders, normalizeAmazonOrder } from './normalize/marketplaces.js';
+import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } from './marketplaces.js';
 
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
@@ -97,8 +97,12 @@ const FETCHERS = {
   },
   // نون (FBPI): القايمة بتاريخ الإنشاء، 50 في الصفحة.
   async *noon(s, since, deadline) {
-    if (!s.warehouseCode) throw new Error('محتاج كود مستودع FBPI من نون عشان نسحب الطلبات.');
     const ses = await noonSession(s);
+    if (!s.warehouseCode) { // FBN: تقرير الطلبات من أول since لحد النهارده
+      const rows = parseCsv(await noonOrdersCsv(ses, since, new Date(), deadline - 20e3));
+      yield { orders: noonRowsToOrders(rows), checkpoint: new Date().toISOString() };
+      return;
+    }
     const body = { warehouse_code: s.warehouseCode, created_after: since.toISOString().slice(0, 19) + 'Z' };
     let token = '';
     for (let page = 0; page < 200; page++) {
@@ -135,7 +139,7 @@ const FETCHERS = {
     }
   },
 };
-const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder, trendyol: normalizeTrendyolOrder, noon: normalizeNoonOrder, amazon: normalizeAmazonOrder };
+const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder, trendyol: normalizeTrendyolOrder, noon: (o, x) => (o._fbn ? normalizeNoonFbnOrder(o, x) : normalizeNoonOrder(o, x)), amazon: normalizeAmazonOrder };
 
 export const canSync = type => !!FETCHERS[type];
 
