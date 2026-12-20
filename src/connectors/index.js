@@ -51,7 +51,8 @@ export const CONNECTORS = {
   google_ads: { kind: 'ads', name: 'جوجل', icon: '🔍', auth: 'oauth', capabilities: ['spend', 'campaigns', 'conversions'] },
   tiktok_ads: { kind: 'ads', name: 'تيك توك', icon: '🎬', auth: 'oauth', capabilities: ['spend', 'campaigns'] },
   snap_ads: { kind: 'ads', name: 'سناب', icon: '👻', auth: 'oauth', capabilities: ['spend', 'campaigns'] },
-  ads_sheet: { kind: 'ads', name: 'شيت صرف يدوي', icon: '📄', auth: 'url', capabilities: ['spend'] },
+  // قديم: الصرف كان بيتقرا من شيت الإعلانات. الإدخال اليدوي بقى من قسم الإعلانات نفسه، فمخفي من الاختيار.
+  ads_sheet: { kind: 'ads', name: 'شيت صرف يدوي (قديم)', icon: '📄', auth: 'url', capabilities: ['spend'], hidden: true },
 
   // ─── الدفع ───
   moyasar: { kind: 'payment', name: 'ميسر', icon: '💳', auth: 'api_key', capabilities: ['payments', 'fees', 'refunds', 'settlements'] },

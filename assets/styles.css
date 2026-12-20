@@ -95,6 +95,7 @@ a.chip { text-decoration:none; color:inherit; }
 .connect-box { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:8px; }
 .connect-box input { min-width:220px; }
 .err { color:#b91c1c; }
+.ok { color:#15803d; }
 .masked { -webkit-text-security:disc; }
 .ads-entry .day-nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
 .ads-grid input { width:90px; padding:6px; border:1px solid var(--line); border-radius:8px; text-align:center; }
@@ -209,3 +210,18 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .inf-rec-head { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:6px; } .inf-rec-head b { font-size:1.1em; }
 .pill.inf-great { background:#e5f6ea; color:#1d7a3a; } .pill.inf-good { background:#eef3ff; color:#2b4fa8; } .pill.inf-weak { background:#fdeceb; color:#a33; }
 .inf-plats { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr)); gap:6px 14px; border:0; padding:0; margin:0 0 10px; }
+
+/* الدخول بالإيميل والباسورد */
+.pw-login { display:grid; gap:8px; margin:16px auto 4px; max-width:300px; text-align:start; }
+.pw-login input { width:100%; box-sizing:border-box; padding:11px 12px; border:1px solid var(--line); border-radius:10px; font:inherit; font-size:16px; background:#fff; }
+.pw-login input:focus { outline:2px solid var(--brand); outline-offset:-1px; }
+.pw-row { position:relative; }
+.pw-row input { padding-right:64px; }
+.pw-row .link { position:absolute; right:6px; top:50%; transform:translateY(-50%); }
+.pw-login > button.primary { padding:11px; }
+.pw-login > button.link { justify-self:center; }
+.or { display:flex; align-items:center; gap:10px; max-width:300px; margin:10px auto; color:var(--muted); font-size:.85em; }
+.or::before, .or::after { content:''; flex:1; border-top:1px solid var(--line); }
+.login > button:not(.link) { display:block; width:100%; max-width:300px; margin:6px auto; padding:10px; border-radius:10px; font:inherit; cursor:pointer; }
+.login > button:not(.link):not(.primary) { border:1px solid var(--line); background:#fff; }
+.login > button:not(.link):not(.primary):hover { border-color:var(--brand); }

@@ -20,8 +20,11 @@ import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall }
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients } from './notify.js';
 import { passkeyHandlers } from './passkey.js';
+import { passwordHandlers } from './password.js';
+import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
+import * as adsApi from './ads-oauth.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -45,11 +48,23 @@ function sig(body, key, given, enc) {
   return want.length === given.length && timingSafeEqual(Buffer.from(want), Buffer.from(given));
 }
 
-export const hooks = onRequest({ region: 'europe-west1' }, async (req, res) => {
+export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, async (req, res) => {
   // بيشتغل من لينك الدالة (/salla/ajdad) أو من الاستضافة (/hooks/salla/ajdad)
   const parts = req.path.split('/').filter(Boolean);
   if (parts[0] === 'hooks') parts.shift();
   // ووكومرس «اربط بضغطة»: بعد ما المدير يوافق في ووردبريس، ووكومرس بيبعت المفاتيح هنا لوحده
+  // منصات الإعلانات بترجع هنا بعد موافقة المدير (OAuth)، بكود بنبدّله بتوكن
+  if (parts[0] === 'oauth') {
+    let back = '';
+    try {
+      const st = await oauthState(String(req.query.state || ''));
+      back = `#/${st.brandId || ''}/admin`;
+      if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
+      const r = await adConnect(st.platform, String(req.query.code), st.by);
+      res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
+    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?ads=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    return;
+  }
   if (parts[0] === 'wc-auth') {
     try { await wooAuthorize(req.body || {}); res.send('ok'); }
     catch (e) { console.error('wc-auth', e.message); res.status(400).send('rejected'); }
@@ -197,7 +212,8 @@ async function wooAuthorize(body) {
     lastCheck: new Date().toISOString(), lastError: null, connectedBy: p.by };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ووكومرس اتربط بضغطة (${r.info.account})`, brandId: p.brandId, by: p.by, at: new Date() });
-  await syncChannel(db, WS, p.brandId, p.index, 60e3).catch(e => console.warn('first sync', e.message));
+  // مانستناش أول سحب هنا: ووكومرس بيستنى رد سريع، ولو اتأخر بيعتبر الربط فشل وبيمسح المفتاح.
+  // السحب الدوري هياخد القناة في أول دورة.
 }
 
 async function sallaAuthorize(brandId, body) {
@@ -595,6 +611,14 @@ export const passkeyLogin = onCall({ region: 'europe-west1', timeoutSeconds: 30 
   }
 });
 
+// ===== الدخول بالإيميل والباسورد (أول مرة / نسيت كلمة المرور) =====
+// من غير دخول: بيجهّز حساب الباسورد لأعضاء الفريق بس، والمتصفح بعدها بيبعت لينك تعيين الباسورد.
+const passwords = passwordHandlers({ db, WS, auth: getAuth(), HttpsError });
+export const passwordPrepare = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  try { return await passwords.prepare(req); }
+  catch (e) { if (e instanceof HttpsError) throw e; console.error('passwordPrepare', e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
+});
+
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.
 const ACC_EDIT = ['accountant', 'manager'];
@@ -650,7 +674,7 @@ async function adsFromAccountDays(brand, from, to) {
     days[k] = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
   }));
   // المنصة بتتحسب من الحملات بس لو حسابها اتسحب فعلًا، وإلا يفضل الإدخال اليدوي
-  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(x => x.platform))];
+  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(acc.sourceSlot))];
   return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms };
 }
 
@@ -933,7 +957,7 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
   if (!Array.isArray(sources) || sources.length > 30) throw new HttpsError('invalid-argument', 'القايمة غلط.');
   const str = (v, n = 120) => String(v ?? '').trim().slice(0, n);
   const clean = sources.map(x => ({
-    platform: str(x.platform, 30), accountId: str(x.accountId, 60), segment: str(x.segment, 40) || null,
+    platform: str(x.platform, 30), accountId: str(x.accountId, 60), segment: str(x.segment, 40) || null, as: str(x.as, 30) || null,
     match: str(x.match, 300) || null,
     include: (Array.isArray(x.include) ? x.include : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
     exclude: (Array.isArray(x.exclude) ? x.exclude : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
@@ -941,4 +965,106 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
   await db.doc(`${WS}/brands/${brandId}`).update({ 'modules.ads.sources': clean });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `حدّد حملات الإعلانات اللي تتحسب على البراند (${clean.length} حساب)`, brandId, by: who.email, at: new Date() });
   return { ok: true, count: clean.length };
+});
+
+// ─────────── منصات الإعلانات: ربط بضغطة وسحب صرف الحملات ───────────
+const adTokRef = p => db.doc(`${WS}/secrets/_adtoken_${p}`);
+const adAppRef = p => db.doc(`${WS}/secrets/_oauthapp_${p}`);
+const adStatRef = p => db.doc(`${WS}/adPlatforms/${p}`);
+const adPlatform = p => { if (!adsApi.AD_PLATFORMS[p]?.ready) throw new HttpsError('invalid-argument', 'المنصة دي لسه ماتجهزتش.'); return p; };
+async function oauthState(nonce) {
+  if (!/^[0-9a-f]{36}$/.test(nonce)) throw new Error('رابط الرجوع ناقص');
+  const ref = db.doc(`${WS}/secrets/_oauth_${nonce}`);
+  const st = (await ref.get()).data();
+  await ref.delete();
+  if (!st || st.exp < Date.now()) throw new Error('الرابط خلص، دوس «اربط بضغطة» تاني');
+  return st;
+}
+async function adSecret(p) {
+  const s = (await adAppRef(p).get()).data()?.clientSecret;
+  if (!s) throw new Error('سيكرت التطبيق مش متحفوظ. لزقه الأول من الإدارة.');
+  return s;
+}
+async function adConnect(p, code, by) {
+  const tok = await adsApi.exchange(p, code, await adSecret(p));
+  if (!tok.accessToken) throw new Error('المنصة مارجعتش توكن');
+  await adTokRef(p).set({ ...tok, by, at: new Date() });
+  const r = await adPull(p, 14);
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${adsApi.AD_PLATFORMS[p].name}: الإعلانات اتربطت بضغطة (${r.accounts} حساب)`, by, at: new Date() });
+  return r;
+}
+// يسحب آخر <days> يوم لكل الحسابات اللي التوكن واصل لها
+async function adPull(p, days = 3) {
+  const stat = adStatRef(p);
+  try {
+    let tok = (await adTokRef(p).get()).data();
+    if (!tok?.accessToken) return { accounts: 0, skipped: true };
+    const app = p === 'meta' ? {} : (await adAppRef(p).get()).data() || {};
+    const fresh = await adsApi.freshToken(p, tok, app.clientSecret || null);
+    if (fresh.refreshed) { delete fresh.refreshed; await adTokRef(p).set(fresh, { merge: true }); }
+    if (adsApi.AD_PLATFORMS[p].needsDevToken && !app.developerToken) throw new Error('توكن المطوّر بتاع Google Ads لسه مش متحفوظ.');
+    const accounts = await adsApi.listAccounts(p, fresh.accessToken, app);
+    const to = riyadhToday(), from = new Date(Date.parse(to) - (days - 1) * 864e5).toISOString().slice(0, 10);
+    const errors = [];
+    for (const a of accounts) {
+      const A = db.doc(`${WS}/adAccounts/${p}_${a.accountId}`);
+      try {
+        const got = await adsApi.fetchDays(p, fresh.accessToken, a, from, to, app);
+        const batch = db.batch();
+        for (const d of acc.daysBetween(from, to)) batch.set(A.collection('days').doc(d), { campaigns: got[d] || [], currency: a.currency || null, at: new Date() });
+        batch.set(A, { platform: p, accountId: a.accountId, name: a.name, currency: a.currency, timezone: a.timezone, lastSync: new Date().toISOString(), lastError: null }, { merge: true });
+        await batch.commit();
+      } catch (e) { errors.push(`${a.name}: ${e.message}`); await A.set({ platform: p, accountId: a.accountId, name: a.name, currency: a.currency, lastError: e.message }, { merge: true }); }
+    }
+    await stat.set({ status: 'live', accounts: accounts.length, lastSync: new Date().toISOString(), lastError: errors.join(' | ') || null }, { merge: true });
+    return { accounts: accounts.length, errors };
+  } catch (e) {
+    await stat.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true });
+    throw e;
+  }
+}
+
+// المدير بيلزق سيكرت التطبيق مرة واحدة (مابيرجعش للمتصفح تاني)
+export const adOAuthSecret = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const p = adPlatform(req.data?.platform);
+  const ok = v => v.length >= 10 && v.length <= 300 && !/\s/.test(v);
+  const secretVal = String(req.data?.clientSecret || '').trim(), dev = String(req.data?.developerToken || '').trim();
+  if (!secretVal && !dev) throw new HttpsError('invalid-argument', 'مفيش حاجة تتحفظ.');
+  if ((secretVal && !ok(secretVal)) || (dev && !ok(dev))) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط.');
+  await adAppRef(p).set({ ...(secretVal ? { clientSecret: secretVal } : {}), ...(dev ? { developerToken: dev } : {}), by: email, at: new Date() }, { merge: true });
+  await adStatRef(p).set({ ...(secretVal ? { hasSecret: true } : {}), ...(dev ? { hasDevToken: true } : {}) }, { merge: true });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${adsApi.AD_PLATFORMS[p].name}: اتحفظ سيكرت التطبيق`, by: email, at: new Date() });
+  return { ok: true };
+});
+export const adOAuthStart = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const p = adPlatform(req.data?.platform);
+  if (!(await adAppRef(p).get()).exists) throw new HttpsError('failed-precondition', 'لزق سيكرت التطبيق الأول.');
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('');
+  await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: p, brandId: String(req.data?.brandId || '').slice(0, 40), by: email, exp: Date.now() + 15 * 60e3 });
+  return { url: adsApi.authUrl(p, nonce) };
+});
+export const adPlatforms = onCall({ region: 'europe-west1' }, async req => {
+  await requireAdmin(req.auth);
+  const out = [];
+  for (const [id, x] of Object.entries(adsApi.AD_PLATFORMS)) {
+    const s = (await adStatRef(id).get()).data() || {};
+    const accounts = x.ready ? (await db.collection(`${WS}/adAccounts`).where('platform', '==', id).get()).docs
+      .map(d => ({ key: d.id, name: d.data().name, currency: d.data().currency, lastSync: d.data().lastSync || null, lastError: d.data().lastError || null })) : [];
+    out.push({ id, name: x.name, ready: x.ready, hasSecret: !!s.hasSecret, needsDevToken: !!x.needsDevToken, hasDevToken: !!s.hasDevToken, status: s.status || 'pending', lastSync: s.lastSync || null, lastError: s.lastError || null, accounts });
+  }
+  return { platforms: out };
+});
+export const adPullNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
+  await requireAdmin(req.auth);
+  const p = adPlatform(req.data?.platform);
+  try { return await adPull(p, Math.min(Math.max(+req.data?.days || 7, 1), 60)); }
+  catch (e) { throw new HttpsError('failed-precondition', e.message); }
+});
+// كل 3 ساعات: آخر 3 أيام (الأرقام بتتعدّل يومين بعد الصرف)
+export const adPullAll = onSchedule({ region: 'europe-west1', schedule: 'every 3 hours', timeoutSeconds: 540 }, async () => {
+  for (const [p, x] of Object.entries(adsApi.AD_PLATFORMS)) if (x.ready) {
+    try { await adPull(p, 3); } catch (e) { console.error('adPull', p, e.message); }
+  }
 });

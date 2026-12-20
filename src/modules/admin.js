@@ -3,20 +3,22 @@ import { h, card, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES }
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS } from './index.js';
 import { sessionsView } from './sessions-view.js';
+import { adsConnectView } from './ads-connect.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: التبويب المفتوح والبراند اللي بيتعدّل.
 const ui = { tab: 'brands', open: null };
 
 export async function render(ctx) {
-  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', connectors: 'الموصّلات المتاحة' };
+  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', ads: 'ربط الإعلانات', connectors: 'الموصّلات المتاحة' };
+  if (new URLSearchParams(location.search).get('ads')) ui.tab = 'ads';
   if (!ui.open) ui.open = ctx.brand?.id || null;
   const body = h('div');
   const bar = h('div', { class: 'tabs' });
   const draw = async () => {
     bar.replaceChildren(...Object.entries(tabs).map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, connectors })[ui.tab](ctx, draw));
+    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, ads: adsConnectView, connectors })[ui.tab](ctx, draw));
   };
   await draw();
   return h('div', {}, bar, body);
@@ -164,7 +166,7 @@ function brandEditor(b, store, refresh, redraw) {
       onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
     }, h('option', { value: '' }, '+ إضافة منصة / قناة'),
       Object.entries(CONNECTOR_KINDS).map(([k, l]) => h('optgroup', { label: l },
-        Object.entries(CONNECTORS).filter(([, c]) => c.kind === k).map(([id, c]) => h('option', { value: id }, c.name))))));
+        Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([id, c]) => h('option', { value: id }, c.name))))));
 
   const mods = h('div', { class: 'checks' }, brandModules.map(m => {
     const cfg = b.modules[m.id] || {};
@@ -314,7 +316,7 @@ async function log({ store }) {
 
 async function connectors() {
   return h('div', { class: 'grid' }, Object.entries(CONNECTOR_KINDS).map(([k, l]) => card(l,
-    h('ul', { class: 'list' }, Object.entries(CONNECTORS).filter(([, c]) => c.kind === k).map(([, c]) =>
+    h('ul', { class: 'list' }, Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([, c]) =>
       h('li', {}, h('span', {}, c.icon, ' ', h('b', {}, c.name)),
         h('small', { class: 'muted' }, c.capabilities.map(x => CAPABILITY_LABELS[x] || x).join('، '))))))));
 }
