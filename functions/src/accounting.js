@@ -83,6 +83,8 @@ export function orderFee(o, settings, fees) {
   const p = fees?.payments?.[payKey(o)];
   const total = +o.total || 0;
   if (p && (p.pct != null || p.fixed != null)) return total * (+p.pct || 0) / 100 + (+p.fixed || 0);
+  // التحويل البنكي مالوش عمولة بوابة، فالنسبة العامة مابتتطبقش عليه
+  if (payKey(o) === 'bank') return 0;
   return total * (+settings.payFeePct || 0) / 100;
 }
 export function shipCost(o, settings, fees) {
