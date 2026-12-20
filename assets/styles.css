@@ -66,6 +66,7 @@ table.roles select { padding:4px 6px; }
   body.nav-open .side { transform:none; box-shadow:-10px 0 30px rgba(0,0,0,.2); }
   .menu-btn { display:block; } main { padding:0 14px 30px; }
   .kpis { grid-template-columns:1fr 1fr; }
+  .legacy { height:calc(100dvh - 76px); border-radius:10px; }
 }
 .link.danger { color:#b91c1c; }
 .brand-list li.on { background:var(--bg); border-radius:8px; padding-inline:8px; }

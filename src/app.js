@@ -28,6 +28,7 @@ function parseHash() {
 }
 
 async function route() {
+  document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const { brandId, moduleId } = parseHash();
   // «الكل»: نظرة على كل البراندات مع بعض (لأي حد عنده أكتر من براند)
   if (brandId === 'all' && ctx.brands.length > 1) {
@@ -145,7 +146,7 @@ function renderShell(brand, mods, main, active) {
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
       h('button', { class: 'link', onclick: () => store.signOut() }, 'خروج')));
 
-  const menuBtn = h('button', { class: 'menu-btn', onclick: () => document.body.classList.toggle('nav-open') }, '☰');
+  const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
       h('header', { class: 'top' }, menuBtn, h('h1', {}, active ? `${active.icon} ${active.name}` : '')),
