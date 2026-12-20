@@ -54,7 +54,7 @@ export async function render(ctx) {
     return h('div', {},
       h('div', { class: 'kpis ads-kpis' }, kpi('تصعيدات مفتوحة', openE.length, late.length ? 'neg' : ''), kpi('متأخرة عن ميعادها', late.length, late.length ? 'neg' : ''),
         kpi('أسئلة مستنية رد', openQ.length), kpi('كوبونات مستنية قرار', waitC.length), kpi('مهتمين مااتابعوش', newL.length)),
-      h('p', { class: 'muted small' }, s ? `آخر تحديث من ${bot}: ${ago(s.lastPush)}` : `لسه ${bot} مااتربطش. ${member.isAdmin ? 'افتح تاب «الربط».' : 'كلّم مدير النظام.'}`,
+      h('p', { class: 'muted small' }, s?.lastPush ? `آخر تحديث من ${bot}: ${ago(s.lastSync || s.lastPush)}` : `لسه ${bot} مااتربطش. ${member.isAdmin ? 'افتح تاب «الربط».' : 'كلّم مدير النظام.'}`,
         dash ? [' · ', h('a', { href: dash, target: '_blank', rel: 'noopener' }, `افتح لوحة ${bot} ↗`)] : null),
       r ? reportCard(r) : h('p', { class: 'muted' }, 'التقرير الأسبوعي هيظهر هنا أول ما يتعمل.'));
   }
@@ -158,19 +158,50 @@ export async function render(ctx) {
   // ───── الربط (مدير النظام) ─────
   function linkTab() {
     const out = h('div', {});
-    const s = D.state;
+    const s = D.state || {};
+    const status = s.connected ? (s.lastError ? pill('متربط · آخر سحبة فيها مشكلة', 'orange') : pill('متربط', 'green')) : pill('مش متربط', 'gray');
     return h('div', { class: 'card' },
-      h('h3', {}, `🔌 ربط ${bot} بالمنصة`),
-      h('p', { class: 'small' }, `«الجسر» مهمة مجدولة كل ساعة بتقرا لوحة ${bot} وتبعت هنا، وتاخد قرارات الفريق وتنفذها هناك. بيحتاج مفتاح البراند ده (بيظهر مرة واحدة).`),
-      s ? h('p', { class: 'small muted' }, `آخر إرسال: ${ago(s.lastPush)} · آخر سحب للقرارات: ${ago(s.lastPull)}`) : null,
-      h('button', { class: 'primary', onclick: async () => {
-        if (s && !confirm('المفتاح القديم هيبطل، والجسر لازم ياخد الجديد. تكمل؟')) return;
-        try { const r = await store.call('csbotAct', { brandId: brand.id, action: 'key' });
-          out.replaceChildren(h('p', { class: 'small' }, 'اللينك: ', h('code', {}, r.url)), h('p', { class: 'small' }, 'المفتاح (انسخه دلوقتي، مش هيظهر تاني): ', h('code', {}, r.key)));
-        } catch (e) { toast('⚠️ ' + e.message); }
-      } }, s ? '🔁 مفتاح جديد' : '🔑 اعمل مفتاح'), out);
+      h('h3', {}, `🔌 ربط ${bot} بالمنصة`, ' ', status),
+      h('p', { class: 'small' }, `السيرفر بيتربط بموصّل ${bot} مباشرة، وكل 10 دقايق بينفذ قرارات الفريق ويسحب الجديد. محتاج لينك الموصّل (MCP) في إعدادات القسم، وبعدين «اربط» مرة واحدة وتوافق في صفحة ${bot}.`),
+      cfg.mcpUrl ? h('p', { class: 'small muted' }, 'الموصّل: ', h('code', {}, cfg.mcpUrl)) : h('p', { class: 'err small' }, '⚠️ اكتب لينك الموصّل في الإدارة ← البراند ← إعدادات القسم.'),
+      s.lastSync ? h('p', { class: 'small muted' }, `آخر سحبة: ${ago(s.lastSync)}`) : null,
+      s.lastError ? h('p', { class: 'err small' }, '⚠️ ', s.lastError) : null,
+      h('div', { class: 'row' },
+        h('button', { class: 'primary', disabled: !cfg.mcpUrl, onclick: async () => {
+          try { const r = await store.call('csbotAct', { brandId: brand.id, action: 'connect' }); location.href = r.url; }
+          catch (e) { toast('⚠️ ' + (e.message || e)); }
+        } }, s.connected ? '🔁 اربط تاني' : '🔗 اربط'),
+        s.connected ? h('button', { onclick: async () => {
+          out.replaceChildren(h('p', { class: 'muted small' }, 'بيسحب…'));
+          try { const r = await store.call('csbotAct', { brandId: brand.id, action: 'syncNow' });
+            out.replaceChildren(h('p', { class: 'small' }, r.ok ? `✓ اتسحب: ${r.newEscalations || 0} تصعيد، ${r.newQuestions || 0} سؤال، ${r.newCoupons || 0} كوبون، ${r.newLeads || 0} مهتم جديد.` : '⚠️ ' + (r.error || r.skipped)));
+            await draw();
+          } catch (e) { out.replaceChildren(h('p', { class: 'err small' }, '⚠️ ', e.message)); }
+        } }, '⟳ اسحب دلوقتي') : null),
+      keyBox(), out);
   }
 
+  // لو لوحة الموصّل ادّت مفتاح: بيتلزق هنا بس، بيروح للسيرفر ويتجرب ويتحفظ في الأسرار، ومابيظهرش تاني
+  function keyBox() {
+    const inp = h('input', { type: 'password', autocomplete: 'off', placeholder: 'الزق المفتاح هنا', style: 'flex:1;min-width:220px' });
+    const msg = h('p', { class: 'small' });
+    return h('div', { style: 'margin-top:14px;border-top:1px solid var(--line,#ddd);padding-top:10px' },
+      h('h4', {}, `🔑 أو اربط بمفتاح من لوحة ${bot}`),
+      h('p', { class: 'small muted' }, (D.state?.via === 'key' ? 'متربط بمفتاح. ' : '') + 'المفتاح بيتحفظ على السيرفر بس، ومحدش في الفريق يقدر يشوفه. ماتبعتهوش في شات أو رسالة.'),
+      h('div', { class: 'row' }, inp,
+        h('button', { class: 'primary', disabled: !cfg.mcpUrl, onclick: async e => {
+          const key = inp.value.trim(); if (!key) return;
+          e.target.disabled = true; msg.className = 'small muted'; msg.textContent = 'بيجرّب المفتاح…';
+          try { const r = await store.call('csbotAct', { brandId: brand.id, action: 'apiKey', key });
+            inp.value = ''; msg.className = 'small'; msg.textContent = `✓ المفتاح شغال (${r.tools} أداة)` + (r.first?.error ? ` بس أول سحبة: ${r.first.error}` : '، وأول سحبة خلصت.');
+            await draw();
+          } catch (err) { msg.className = 'err small'; msg.textContent = '⚠️ ' + (err.message || err); }
+          e.target.disabled = false;
+        } }, 'حفظ المفتاح')), msg);
+  }
+
+  const qs = new URLSearchParams(location.search);
+  if (qs.get('csbot')) { toast(qs.get('csbot') === 'ok' ? `✓ ${bot} اتربط، وأول سحبة شغالة` : '⚠️ الربط ماكملش: ' + (qs.get('m') || '')); ui.tab = 'link'; history.replaceState(null, '', location.pathname + location.hash); }
   await draw();
   return h('div', {}, h('h2', {}, `💬 ${bot}`), bar, body);
 }

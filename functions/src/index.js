@@ -7,6 +7,8 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
 import * as cs from './csbot.js';
+import * as mcp from './csbot-mcp.js';
+import * as rafd from './csbot-rafd.js';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
@@ -71,6 +73,18 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     return;
   }
   // جسر مساعد خدمة العملاء: /hooks/csbot/<brandId>/<pull|push|ack> بمفتاح البراند في x-mahal-key
+  // رجوع ربط مساعد الشات (OAuth) بعد موافقة المدير
+  if (parts[0] === 'csbot-oauth') {
+    let back = '';
+    try {
+      const st = await csOauthState(String(req.query.state || ''));
+      back = `#/${st.brandId}/${CS}`;
+      if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
+      await csOauthFinish(st, String(req.query.code));
+      res.redirect(`${APP_URL}?csbot=ok${back}`);
+    } catch (e) { console.error('csbot-oauth', e.message); res.redirect(`${APP_URL}?csbot=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    return;
+  }
   if (parts[0] === 'csbot') {
     try { await csbotBridge(parts[1], parts[2], req, res); }
     catch (e) { console.error('csbot', e); if (!res.headersSent) res.status(500).json({ error: String(e.message || e).slice(0, 200) }); }
@@ -1589,47 +1603,58 @@ async function csbotBridge(brandId, op, req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   const s = await secret(brandId, CS);
   if (!cs.sameKey(req.get('x-mahal-key'), s.key, timingSafeEqual)) return res.status(401).json({ error: 'bad key' });
+  const ctx = await csContext(brandId);
+  if (!ctx) return res.status(404).json({ error: 'قسم مساعد خدمة العملاء مش متفعّل في البراند ده.' });
+  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+  if (op === 'pull') return res.json({ bot: ctx.bot, ...(await csPending(ctx)) });
+  if (op === 'ack') return res.json({ ok: true, ...(await csAck(ctx, body.results)) });
+  return res.json({ ok: true, ...(await csIngest(ctx, body)) });
+}
+
+async function csContext(brandId) {
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   const cfg = brand?.modules?.[CS];
-  if (!cfg?.enabled) return res.status(404).json({ error: 'قسم مساعد خدمة العملاء مش متفعّل في البراند ده.' });
-  const bot = cfg.botName || 'مساعد المتجر';
+  if (!cfg?.enabled) return null;
   const stateRef = db.doc(`${csBase(brandId)}/state/bridge`);
-  const state = (await stateRef.get()).data() || {};
+  return { brandId, brand, cfg, bot: cfg.botName || 'مساعد المتجر', stateRef, state: (await stateRef.get()).data() || {} };
+}
+
+// الحاجات اللي مستنية تتنفذ عند المساعد + اللي محتاجه عشان مايجيبش القديم تاني
+async function csPending({ brandId, stateRef, state }) {
   const now = new Date();
-  const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
+  const actions = (await db.collection(`${csBase(brandId)}/actions`).where('status', '==', 'pending').limit(25).get()).docs
+    .map(d => ({ id: d.id, kind: d.data().kind, payload: d.data().payload, by: d.data().byName || d.data().by, byEmail: d.data().by }));
+  const week = cs.weekId(now);
+  const knownOpenEscalations = (await db.collection(`${csBase(brandId)}/escalations`).where('status', 'in', ['open', 'assigned']).limit(200).get()).docs.map(d => d.id);
+  const leadsSince = new Date(Date.now() - 14 * 864e5).toISOString();
+  const knownLeads = (await db.collection(`${csBase(brandId)}/leads`).where('firstSeen', '>=', leadsSince).limit(300).get()).docs.map(d => d.id);
+  await stateRef.set({ lastPull: now }, { merge: true });
+  return { actions, cursor: state.cursor || null, knownOpenEscalations, knownLeads,
+    reportDue: state.lastReport === week ? null : { week, from: riyadhDay(Date.now() - 7 * 864e5), to: riyadhDay(Date.now() - 864e5) } };
+}
 
-  if (op === 'pull') {
-    const acts = (await db.collection(`${csBase(brandId)}/actions`).where('status', '==', 'pending').limit(25).get()).docs
-      .map(d => ({ id: d.id, kind: d.data().kind, payload: d.data().payload, by: d.data().byName || d.data().by, byEmail: d.data().by }));
-    const week = cs.weekId(now);
-    const open = (await db.collection(`${csBase(brandId)}/escalations`).where('status', 'in', ['open', 'assigned']).limit(200).get()).docs.map(d => d.id);
-    const leadsSince = new Date(Date.now() - 14 * 864e5).toISOString();
-    const leads = (await db.collection(`${csBase(brandId)}/leads`).where('firstSeen', '>=', leadsSince).limit(300).get()).docs.map(d => d.id);
-    await stateRef.set({ lastPull: now }, { merge: true });
-    return res.json({ bot, actions: acts, cursor: state.cursor || null, knownOpenEscalations: open, knownLeads: leads,
-      reportDue: state.lastReport === week ? null : { week, from: riyadhDay(Date.now() - 7 * 864e5), to: riyadhDay(Date.now() - 864e5) } });
+async function csAck({ brandId, bot, stateRef }, list) {
+  const now = new Date();
+  const results = (Array.isArray(list) ? list : []).slice(0, 50);
+  let done = 0, failed = 0;
+  for (const r of results) {
+    const id = String(r?.id || '').replace(/\//g, '');
+    if (!id) continue;
+    const ref = db.doc(`${csBase(brandId)}/actions/${id}`), a = (await ref.get()).data();
+    if (!a || a.status !== 'pending') continue;
+    const ok = r.ok === true;
+    ok ? done++ : failed++;
+    await ref.update({ status: ok ? 'done' : 'failed', doneAt: now, error: ok ? null : String(r.error || 'فشل').slice(0, 300), result: r.result ? String(r.result).slice(0, 300) : null });
+    const upd = cs.applyResult(a, ok);
+    if (upd) await db.doc(`${csBase(brandId)}/${upd.coll}/${upd.id}`).set({ ...upd.data, updatedAt: now }, { merge: true });
+    if (!ok && a.by) await notifyUsers([a.by], { type: 'info', title: `⚠️ ${bot}: ماتنفذتش «${a.kind === 'knowledge' ? 'حفظ الرد' : a.kind === 'coupon' ? 'قرار الكوبون' : 'قفل التصعيد'}»`, body: String(r.error || ''), link: csLink(brandId), brandId });
   }
+  await stateRef.set({ lastAck: now }, { merge: true });
+  return { done, failed };
+}
 
-  if (op === 'ack') {
-    const results = (Array.isArray(body.results) ? body.results : []).slice(0, 50);
-    let done = 0, failed = 0;
-    for (const r of results) {
-      const id = String(r?.id || '').replace(/\//g, '');
-      if (!id) continue;
-      const ref = db.doc(`${csBase(brandId)}/actions/${id}`), a = (await ref.get()).data();
-      if (!a || a.status !== 'pending') continue;
-      const ok = r.ok === true;
-      ok ? done++ : failed++;
-      await ref.update({ status: ok ? 'done' : 'failed', doneAt: now, error: ok ? null : String(r.error || 'فشل').slice(0, 300), result: r.result ? String(r.result).slice(0, 300) : null });
-      const upd = cs.applyResult(a, ok);
-      if (upd) await db.doc(`${csBase(brandId)}/${upd.coll}/${upd.id}`).set({ ...upd.data, updatedAt: now }, { merge: true });
-      if (!ok && a.by) await notifyUsers([a.by], { type: 'info', title: `⚠️ ${bot}: ماتنفذتش «${a.kind === 'knowledge' ? 'حفظ الرد' : a.kind === 'coupon' ? 'قرار الكوبون' : 'قفل التصعيد'}»`, body: String(r.error || ''), link: csLink(brandId), brandId });
-    }
-    await stateRef.set({ lastAck: now }, { merge: true });
-    return res.json({ ok: true, done, failed });
-  }
-
-  // push
+async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
+  const now = new Date();
   const p = cs.cleanPush(body);
   const members = await allMembers();
   const agents = cs.agentsFor(members, brandId, cfg), managers = cs.managersFor(members, brandId);
@@ -1717,7 +1742,7 @@ async function csbotBridge(brandId, op, req, res) {
   }
 
   await stateRef.set({ lastPush: now, cursor: p.cursor || state.cursor || null, ...(p.report ? { lastReport: p.report.week } : {}), lastCounts: counts }, { merge: true });
-  return res.json({ ok: true, ...counts });
+  return counts;
 }
 
 // قرارات الفريق من جوه القسم. {brandId, action: answer|ignore|coupon|resolve|claim|leadDone|key, ...}
@@ -1739,6 +1764,29 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       await db.doc(`${WS}/secrets/${brandId}_${CS}`).set({ key, connector: CS, brandId, by: me.email, at: now });
       await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: مفتاح جديد لجسر ${bot}`, brandId, by: me.email, at: now });
       return { key, url: `${HOOKS_URL}/csbot/${brandId}` };
+    }
+    if (action === 'connect') {
+      await requireAdmin(req.auth);
+      return { url: await csOauthStart(brandId, brand, me.email) };
+    }
+    if (action === 'apiKey') {
+      // مفتاح من لوحة الموصّل: بيتجرب الأول، وبيتحفظ في secrets بس (مابيرجعش للمتصفح تاني)
+      await requireAdmin(req.auth);
+      const k = String(req.data?.key || '').trim(), url = brand.modules?.[CS]?.mcpUrl;
+      if (!url) throw new HttpsError('failed-precondition', 'اكتب لينك الموصّل في إعدادات القسم الأول.');
+      if (k.length < 16 || /\s/.test(k)) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط.');
+      let tools;
+      try { tools = await new mcp.McpClient(url, k, fetch, { apiKey: true }).tools(); }
+      catch (e) { throw new HttpsError('failed-precondition', 'الموصّل رفض المفتاح: ' + e.message); }
+      await db.doc(`${WS}/secrets/${brandId}_csbot_oauth`).set({ apiKey: true, access_token: k, url, by: me.email, at: now, exp: null, refresh_token: null, clientId: null });
+      await db.doc(`${csBase(brandId)}/state/bridge`).set({ connected: true, connectedBy: me.email, connectedAt: now, lastError: null, authAlerted: false, via: 'key' }, { merge: true });
+      await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${bot} بمفتاح`, brandId, by: me.email, at: now });
+      const first = await csSyncBrand(brandId).catch(e => ({ error: e.message }));
+      return { ok: true, tools: tools.length, first };
+    }
+    if (action === 'syncNow') {
+      need(cs.canManage(me, brandId));
+      return csSyncBrand(brandId);
     }
     if (action === 'answer') {
       need(cs.canManage(me, brandId));
@@ -1790,4 +1838,94 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     throw new HttpsError('invalid-argument', e.message);
   }
   throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+});
+
+// ─────────── ربط مباشر بموصّل المساعد (MCP + OAuth) ───────────
+// المدير بيدوس «اربط» ← صفحة موافقة المساعد ← hooks/csbot-oauth ← السيرفر بيحفظ التوكن في secrets/<brand>_csbot_oauth.
+// csbotSync كل 10 دقايق: بينفذ قرارات الفريق، وبيسحب الجديد، ويدخّله بنفس csIngest. من غير Claude.
+const CS_REDIRECT = `${HOOKS_URL}/csbot-oauth`;
+const csProviders = { rafd };
+const csMcpUrl = cfg => String(cfg?.mcpUrl || '').trim();
+
+async function csOauthStart(brandId, brand, by) {
+  const cfg = brand.modules?.[CS] || {};
+  const url = csMcpUrl(cfg);
+  if (!/^https:\/\//.test(url)) throw new Error('اكتب لينك موصّل المساعد (MCP) في إعدادات القسم الأول.');
+  const meta = await mcp.discover(url);
+  const host = new URL(url).host;
+  const regRef = db.doc(`${WS}/secrets/_csbot_client_${host.replace(/[^\w.-]/g, '_')}`);
+  let clientId = (await regRef.get()).data()?.clientId;
+  if (!clientId) { clientId = await mcp.register(meta, CS_REDIRECT); await regRef.set({ clientId, redirect: CS_REDIRECT, at: new Date() }); }
+  const { verifier, challenge } = mcp.pkce();
+  const state = randomBytes(18).toString('hex');
+  await db.doc(`${WS}/secrets/_csbotstate_${state}`).set({ brandId, verifier, clientId, url, by, exp: Date.now() + 15 * 60e3 });
+  return mcp.authorizeUrl(meta, { clientId, redirectUri: CS_REDIRECT, state, challenge });
+}
+async function csOauthState(state) {
+  if (!/^[a-f0-9]{36}$/.test(state)) throw new Error('الطلب مش معروف.');
+  const ref = db.doc(`${WS}/secrets/_csbotstate_${state}`), st = (await ref.get()).data();
+  await ref.delete().catch(() => {});
+  if (!st || st.exp < Date.now()) throw new Error('الطلب انتهى، دوس «اربط» تاني.');
+  return st;
+}
+async function csOauthFinish(st, code) {
+  const meta = await mcp.discover(st.url);
+  const t = await mcp.exchange(meta, { clientId: st.clientId, code, verifier: st.verifier, redirectUri: CS_REDIRECT });
+  await db.doc(`${WS}/secrets/${st.brandId}_csbot_oauth`).set({ ...t, clientId: st.clientId, url: st.url, by: st.by, at: new Date() });
+  await db.doc(`${csBase(st.brandId)}/state/bridge`).set({ connected: true, connectedBy: st.by, connectedAt: new Date(), lastError: null }, { merge: true });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `ربط مساعد خدمة العملاء (${new URL(st.url).host})`, brandId: st.brandId, by: st.by, at: new Date() });
+  csSyncBrand(st.brandId).catch(e => console.error('csbot first sync', e.message));
+}
+
+async function csClient(brandId) {
+  const ref = db.doc(`${WS}/secrets/${brandId}_csbot_oauth`), s = (await ref.get()).data();
+  if (!s?.access_token) return null;
+  if (s.apiKey) return new mcp.McpClient(s.url, s.access_token, fetch, { apiKey: true });
+  let tok = s;
+  if (s.exp < Date.now()) {
+    if (!s.refresh_token) throw new Error('الربط انتهى، ادوس «اربط» تاني.');
+    const meta = await mcp.discover(s.url);
+    tok = await mcp.refresh(meta, { clientId: s.clientId, refreshToken: s.refresh_token });
+    await ref.set(tok, { merge: true });
+  }
+  return new mcp.McpClient(s.url, tok.access_token);
+}
+
+async function csSyncBrand(brandId) {
+  const ctx = await csContext(brandId);
+  if (!ctx) return { skipped: 'off' };
+  const provider = csProviders[ctx.cfg.provider || 'rafd'];
+  try {
+    const client = await csClient(brandId);
+    if (!client) return { skipped: 'not connected' };
+    const call = (n, a) => client.call(n, a);
+    const pend = await csPending(ctx);
+    const results = [];
+    for (const a of pend.actions) {
+      try { results.push({ id: a.id, ok: true, result: await provider.runAction(call, a, a.by) }); }
+      catch (e) { results.push({ id: a.id, ok: false, error: String(e.message || e).slice(0, 300) }); }
+    }
+    const ack = results.length ? await csAck(ctx, results) : { done: 0, failed: 0 };
+    const lastWeek = cs.weekId(new Date(Date.now() - 7 * 864e5));
+    const pc = pend.reportDue ? (await db.doc(`${csBase(brandId)}/state/products_${lastWeek}`).get()).data() || {} : {};
+    const got = await provider.collect(call, { cursor: pend.cursor, knownOpen: pend.knownOpenEscalations, reportDue: pend.reportDue, productCounts: pc.counts || {} });
+    const counts = await csIngest({ ...ctx, state: (await ctx.stateRef.get()).data() || {} }, got);
+    const inc = Object.fromEntries(Object.entries(got.mentions || {}).slice(0, 200).map(([k, v]) => [k.replace(/[.\/]/g, ' ').slice(0, 80), FieldValue.increment(v)]));
+    if (Object.keys(inc).length) await db.doc(`${csBase(brandId)}/state/products_${cs.weekId()}`).set({ counts: inc }, { merge: true });
+    await ctx.stateRef.set({ lastSync: new Date(), lastError: null, connected: true, authAlerted: false }, { merge: true });
+    return { ok: true, actions: ack, ...counts };
+  } catch (e) {
+    console.error('csbot sync', brandId, e.message);
+    await ctx.stateRef.set({ lastError: String(e.message || e).slice(0, 300), lastErrorAt: new Date(), ...(e.status === 401 ? { connected: false } : {}) }, { merge: true });
+    if (e.status === 401 && !ctx.state.authAlerted) {
+      const admins = cs.managersFor(await allMembers(), brandId).filter(m => m.isAdmin || m.isOwner).map(m => m.email);
+      await notifyUsers(admins, { type: 'info', title: `⚠️ ربط ${ctx.bot} وقف`, body: 'ادخل قسم المساعد ← «الربط» ودوس «اربط» تاني.', link: csLink(brandId), brandId });
+      await ctx.stateRef.set({ authAlerted: true }, { merge: true });
+    }
+    return { ok: false, error: e.message };
+  }
+}
+
+export const csbotSync = onSchedule({ region: 'europe-west1', schedule: 'every 10 minutes', timeoutSeconds: 300 }, async () => {
+  for (const b of await allBrands()) if (b.modules?.[CS]?.enabled) console.log('csbot', b.id, JSON.stringify(await csSyncBrand(b.id)));
 });
