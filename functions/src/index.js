@@ -16,7 +16,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { issueOnSalla } from './salla-issue.js';
+import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients } from './notify.js';
 import { passkeyHandlers } from './passkey.js';
@@ -422,6 +422,14 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.
     await boardCall(cfg, who, 'sendCommand', ['ملاحظة لـ Claude', 'اتصدرت من المنصة مباشرة على سلة (من غير متصفح): ' + done.join('، ') + (bankConfirmed?.length ? ` — منهم تحويلات اتأكدت من ${who.email}: ${bankConfirmed.join('، ')}` : '') + '. ماتصدرهاش تاني؛ اسحب البوليصات والفواتير وحطها في تجميعة وحدّث المراحل.']).catch(() => {});
   }
+  if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
+    const low = lowBalanceRefs(out);
+    if (low.length) {
+      const admins = (await db.collection(`${WS}/members`).get()).docs.filter(d => d.data().isAdmin).map(d => d.id);
+      const why = (out.plan.find(p => low.includes(String(p.ref)))?.msg || '').slice(0, 200);
+      await notifyUsers(admins, { type: 'order', title: '💳 رصيد محفظة الشحن في سلة مش كفاية', body: `الإصدار اترفض لـ ${low.length} طلب (${low.slice(0, 10).join('، ')}). اشحن المحفظة من لوحة سلة وبعدين أصدر تاني.${why ? '\nرد سلة: ' + why : ''}`, link: `#/${brandId}/fulfillment`, brandId }, { email: who.email, name: 'إصدار سلة' }).catch(e => console.warn('lowBalance notify', e.message));
+    }
+  }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });
@@ -434,6 +442,16 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const admin = !!(m?.isAdmin || m?.isOwner), mods = m?.brands?.[brandId]?.modules || {};
+  if (action === 'probe') { // تشخيص لمدير النظام بس: قراءة GET لمسارات سلة محددة (مثلًا: هل فيه رصيد محفظة الشحن؟)
+    if (!m?.isAdmin) throw new HttpsError('permission-denied', 'لمدير النظام بس.');
+    const PROBE = ['store/info', 'settings?entity=store', 'settings?entity=orders', 'transactions?per_page=1', 'wallet', 'store/wallet', 'merchant/wallet', 'shipping/wallet', 'shipments/wallet', 'payments/balance', 'settlements', 'apps/subscriptions'];
+    const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
+    if (!sec?.accessToken) throw new HttpsError('failed-precondition', 'سلة مش متوصلة');
+    const r = await sallaRelay();
+    const out = [];
+    for (const p of PROBE) { try { const x = await sallaCall(r, sec.accessToken, 'get', p); out.push({ path: p, status: x.status, body: JSON.stringify(x.body ?? '').slice(0, 600) }); } catch (e) { out.push({ path: p, error: String(e.message || e).slice(0, 200) }); } }
+    return { scope: sec.scope || null, results: out };
+  }
   const need = TOOL_NEEDS[action]; if (!need) throw new HttpsError('invalid-argument', 'أمر مش معروف');
   const ok = admin || need.some(n => { const [mod, role] = n.split(':'); return mods[mod] && mods[mod] !== 'viewer' && (!role || mods[mod] === role); });
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على الحركة دي.');
