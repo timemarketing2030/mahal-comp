@@ -25,6 +25,7 @@ export function modulesFor(member, brand) {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
       if (m.anyRole) return !!(member?.isAdmin || member?.isOwner || Object.values(member?.brands || {}).some(b => b?.modules?.[m.anyRole]));
+      if (m.leaders) return isLeader(member);
       return true;
     }
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
@@ -40,4 +41,12 @@ export function can(member, brandId, moduleId, minRole) {
   const mod = MODULES.find(m => m.id === moduleId);
   const order = mod?.roles || [];
   return order.indexOf(role) >= order.indexOf(minRole);
+}
+
+// «قائد»: المالك أو مدير النظام أو مدير براند (brands[b].manager) أو مدير قسم في أي براند.
+// هو اللي يستخدم المساعد الذكي وينزّل مهام. نفس قرار canUseAssistant في السيرفر (functions/src/assistant.js).
+export function isLeader(member) {
+  if (!member) return false;
+  if (member.isOwner || member.isAdmin) return true;
+  return Object.values(member.brands || {}).some(b => b?.manager || Object.values(b?.modules || {}).includes('manager'));
 }

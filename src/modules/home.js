@@ -31,7 +31,7 @@ export async function render({ store, brand, member, user }) {
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك من الأنظمة…'));
   wrap.append(card('مهامي', box));
   collectTasks({ store, brand, member, user, mine }).then(items => {
-    box.replaceChildren(items.length ? h('ul', { class: 'list tasks' }, items.map(t =>
+    box.replaceChildren(items.length ? h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
       h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))))
       : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
   });
@@ -86,8 +86,28 @@ const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('s
 // دخول تطبيق المبيعات بنفس الشخص (الدخول الموحد) عشان نقرا المستني منه بصلاحياته هو
 const salesDb = store => remoteDb(store, 'sales');
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+// مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
+function taskRow(store, { task: t, icon }) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
+  const li = h('li', { class: 'task-own' });
+  const done = h('button', { class: 'primary', onclick: async () => {
+    const note = prompt('تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '');
+    if (note === null) return;
+    done.disabled = true;
+    try { await store.call('teamTask', { action: 'done', id: t.id, note }); li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت')); }
+    catch (e) { done.disabled = false; alert(e.message); }
+  } }, '✓ خلصت');
+  li.append(h('div', {},
+    h('b', {}, icon, ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
+    t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
+    h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
+    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, done));
+  return li;
+}
+
 async function collectTasks({ store, brand, member, user, mine }) {
-  const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '•', text: t.title, href: `#/${brand.id}/${t.module || 'home'}` }));
+  // مهام نزّلها مدير (بنفسه أو عن طريق المساعد): ليها تفاصيل وميعاد وزرار «خلصت»
+  const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '📌', text: t.title, href: `#/${brand.id}/${t.module || 'home'}`, task: t }));
   const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true;
   const jobs = [];
   const fr = roleIn(member, brand.id, 'fulfillment');

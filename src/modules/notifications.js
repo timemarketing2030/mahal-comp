@@ -31,14 +31,15 @@ export async function render({ store, member, brands, user }) {
 function composer({ store, member, brands }) {
   const boss = member.isOwner || member.isAdmin;
   const managed = brands.flatMap(b => Object.entries(member.brands?.[b.id]?.modules || {}).filter(([, r]) => r === 'manager').map(([m]) => ({ b, m })));
-  if (!boss && !managed.length) return null;
+  const bms = brands.filter(b => member.brands?.[b.id]?.manager); // مدير البراند: لفريق البراند كله
+  if (!boss && !managed.length && !bms.length) return null;
   const title = h('input', { placeholder: 'العنوان', maxlength: 120 });
   const body = h('textarea', { placeholder: 'التفاصيل (اختياري)', rows: 3, maxlength: 600 });
   const modName = id => MODULES.find(m => m.id === id)?.name || id;
   const opts = [
     ...(boss ? [['all', 'كل الفريق'], ['admins', 'المديرين بس'], ...brands.map(b => ['b:' + b.id, 'فريق ' + b.name])] : []),
     ...(boss ? brands.flatMap(b => MODULES.filter(m => m.scope === 'brand' && b.modules?.[m.id]?.enabled).map(m => ['bm:' + b.id + ':' + m.id, `${b.name} ← ${m.name}`]))
-      : managed.map(({ b, m }) => ['bm:' + b.id + ':' + m, `${b.name} ← ${modName(m)}`])),
+      : [...bms.map(b => ['b:' + b.id, 'فريق ' + b.name]), ...managed.map(({ b, m }) => ['bm:' + b.id + ':' + m, `${b.name} ← ${modName(m)}`])]),
     ...(boss ? [['to', 'إيميلات محددة…']] : []),
   ];
   const target = h('select', {}, opts.map(([v, l]) => h('option', { value: v }, l)));

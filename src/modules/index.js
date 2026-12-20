@@ -80,6 +80,11 @@ export const MODULES = [
     roles: ['viewer', 'manager'], load: () => import('./star/index.js'),
   },
   {
+    // المساعد الذكي (Claude): للقادة بس (المالك، مدير النظام، مدير البراند، مدير القسم). leaders: شوف isLeader
+    id: 'assistant', name: 'المساعد الذكي', icon: '🤖', scope: 'workspace', status: 'live', leaders: true,
+    roles: ['viewer'], load: () => import('./assistant.js'),
+  },
+  {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
     id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting',
     roles: ['viewer'], load: () => import('./finance.js'),

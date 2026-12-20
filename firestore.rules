@@ -63,7 +63,7 @@ service cloud.firestore {
         match /m/star/people/{e}/months/{ym} { allow read: if starMgr(b) || (member() && e == email()); allow write: if starMgr(b); }
       }
       match /tasks/{id} {
-        allow read: if member() && (resource.data.assignee == email() || boss() || canSee(resource.data.brandId, resource.data.module));
+        allow read: if member() && (resource.data.assignee == email() || resource.data.get('by', '') == email() || boss() || canSee(resource.data.brandId, resource.data.module));
         allow update: if member() && resource.data.assignee == email()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'doneAt']);
       }
@@ -95,6 +95,10 @@ service cloud.firestore {
       }
       match /passkeyChallenges/{id} { allow read, write: if false; }
       // مفاتيح المنصات: السيرفر بس
+      // المساعد الذكي: كل واحد يقرا محادثاته ومقترحاته بس، والكتابة من السيرفر
+      match /aiChats/{id} { allow read: if member() && resource.data.by == email(); allow delete: if member() && resource.data.by == email(); }
+      match /aiActions/{id} { allow read: if member() && resource.data.by == email(); }
+      match /aiUsage/{id} { allow read: if admin(); }
       match /secrets/{id} { allow read, write: if false; }
       match /pwreq/{id} { allow read, write: if false; } // طلبات لينك الباسورد (السيرفر بس)
     }

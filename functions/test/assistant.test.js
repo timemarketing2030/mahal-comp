@@ -1,0 +1,117 @@
+// المساعد الذكي: الصلاحيات (مين يوجّه لمين)، تجهيز المهام، ملخص الطلبات، والحلقة بموديل وهمي.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as ai from '../src/assistant.js';
+import { isLeader } from '../../src/core/permissions.js';
+
+const owner = { email: 'o@x.com', name: 'المالك', isOwner: true };
+const bm = { email: 'bm@x.com', name: 'مدير براند', brands: { a: { manager: true, modules: {} } } };
+const salesMgr = { email: 'sm@x.com', name: 'مدير مبيعات', brands: { a: { modules: { sales: 'manager' } } } };
+const agent1 = { email: 'ag1@x.com', name: 'سيلز 1', brands: { a: { modules: { sales: 'agent' } } } };
+const agent2 = { email: 'ag2@x.com', name: 'سيلز 2', brands: { a: { modules: { sales: 'agent' } }, b: { modules: { sales: 'agent' } } } };
+const writer = { email: 'w@x.com', name: 'كاتب', brands: { a: { modules: { content: 'member' } } } };
+const otherBrand = { email: 'ob@x.com', name: 'براند تاني', brands: { b: { modules: { ads: 'media_buyer' } } } };
+const members = [owner, bm, salesMgr, agent1, agent2, writer, otherBrand];
+const brands = [{ id: 'a', name: 'براند أ' }, { id: 'b', name: 'براند ب' }];
+
+test('مين يستخدم المساعد: المالك ومدير البراند ومدير القسم بس', () => {
+  assert.ok(ai.canUseAssistant(owner));
+  assert.ok(ai.canUseAssistant(bm));
+  assert.ok(ai.canUseAssistant(salesMgr));
+  assert.ok(!ai.canUseAssistant(agent1));
+  assert.ok(!ai.canUseAssistant(null));
+  // الواجهة والسيرفر نفس القرار
+  for (const m of members) assert.equal(isLeader(m), ai.canUseAssistant(m), m.email);
+});
+
+test('التوجيه: مدير القسم لفريق قسمه بس، مدير البراند لكل البراند', () => {
+  assert.ok(ai.canDirect(salesMgr, agent1, 'a', 'sales'));
+  assert.ok(!ai.canDirect(salesMgr, writer, 'a', 'content'));
+  assert.ok(!ai.canDirect(salesMgr, agent1, 'a', null));
+  assert.ok(!ai.canDirect(salesMgr, agent2, 'b', 'sales'));
+  assert.ok(ai.canDirect(bm, writer, 'a', 'content'));
+  assert.ok(ai.canDirect(bm, writer, 'a', null));
+  assert.ok(!ai.canDirect(bm, otherBrand, 'b', 'ads'));
+  assert.ok(ai.canDirect(owner, otherBrand, 'b', 'ads'));
+  assert.deepEqual(ai.directable(salesMgr, members, 'a', 'sales').map(m => m.email), ['ag1@x.com', 'ag2@x.com']);
+});
+
+test('القراية: مدير البراند كل الأقسام، مدير القسم قسمه بس', () => {
+  assert.ok(ai.canRead(bm, 'a', 'accounting'));
+  assert.ok(!ai.canRead(bm, 'b', 'orders'));
+  assert.ok(ai.canRead(salesMgr, 'a', 'sales'));
+  assert.ok(!ai.canRead(salesMgr, 'a', 'accounting'));
+});
+
+test('الفريق اللي يشوفه مدير القسم', () => {
+  const t = ai.visibleTeam(salesMgr, members).map(m => m.email).sort();
+  assert.deepEqual(t, ['ag1@x.com', 'ag2@x.com', 'o@x.com', 'sm@x.com']);
+});
+
+test('التنبيهات', () => {
+  assert.ok(ai.canNotify(owner, { all: true }, members));
+  assert.ok(!ai.canNotify(bm, { all: true }, members));
+  assert.ok(ai.canNotify(bm, { brandId: 'a' }, members));
+  assert.ok(!ai.canNotify(salesMgr, { brandId: 'a' }, members));
+  assert.ok(ai.canNotify(salesMgr, { brandId: 'a', module: 'sales' }, members));
+  assert.ok(ai.canNotify(salesMgr, { to: ['ag1@x.com'] }, members));
+  assert.ok(!ai.canNotify(salesMgr, { to: ['ag1@x.com', 'w@x.com'] }, members));
+  assert.ok(!ai.canNotify(salesMgr, { to: ['nobody@x.com'] }, members));
+});
+
+test('تجهيز المهام بيرفض اللي برّه الصلاحية', () => {
+  const ok = ai.prepareTasks(salesMgr, members, brands, { tasks: [{ assignee: 'AG1@x.com', title: ' كلّم السلات ', brandId: 'a', module: 'sales', due: '2026-12-21' }] });
+  assert.equal(ok[0].assignee, 'ag1@x.com');
+  assert.equal(ok[0].title, 'كلّم السلات');
+  assert.equal(ok[0].priority, 'normal');
+  assert.throws(() => ai.prepareTasks(salesMgr, members, brands, { tasks: [{ assignee: 'w@x.com', title: 'x', brandId: 'a', module: 'content' }] }), /صلاحية/);
+  assert.throws(() => ai.prepareTasks(owner, members, brands, { tasks: [{ assignee: 'zz@x.com', title: 'x', brandId: 'a' }] }), /مش في الفريق/);
+  assert.throws(() => ai.prepareTasks(owner, members, brands, { tasks: [{ assignee: 'w@x.com', title: 'x', brandId: 'a', due: 'بكرة' }] }), /YYYY/);
+});
+
+test('ملخص الطلبات بيشيل الملغي ويجمع', () => {
+  const d = ai.ordersDigest([
+    { status: 'completed', total: 100, channel: 'salla', createdAt: '2026-12-19T22:30:00Z', items: [{ name: 'عود', qty: 2, total: 100 }], customer: { city: 'الرياض' }, coupons: ['X10'] },
+    { status: 'new', total: 50, channel: 'woo', createdAt: '2026-12-20T10:00:00Z', items: [{ name: 'بخور', qty: 1, total: 50 }] },
+    { status: 'cancelled', total: 999, channel: 'salla', createdAt: '2026-12-20T10:00:00Z' },
+  ]);
+  assert.equal(d.orders, 2);
+  assert.equal(d.sales, 150);
+  assert.equal(d.byStatus.cancelled, 1);
+  assert.deepEqual(d.byDay['2026-12-20'], { orders: 2, sales: 150 }); // 22:30 UTC = بعد نص الليل في الرياض
+  assert.equal(d.topProducts['عود'].qty, 2);
+});
+
+test('الحلقة: أداة قراية بتتنفذ، وأداة كتابة بتتحول مقترح من غير تنفيذ', async () => {
+  const script = [
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'team', input: {} }], usage: { input_tokens: 10, output_tokens: 5 } },
+    { stop_reason: 'tool_use', content: [{ type: 'text', text: 'هنزّل المهام' }, { type: 'tool_use', id: 't2', name: 'assign_tasks', input: { tasks: [] } }], usage: { input_tokens: 10, output_tokens: 5 } },
+    { stop_reason: 'end_turn', content: [{ type: 'text', text: 'اضغط نفّذ' }], usage: { input_tokens: 10, output_tokens: 5 } },
+  ];
+  const sent = [];
+  const client = { beta: { messages: { create: async p => { sent.push(structuredClone(p)); return script.shift(); } } } };
+  const ran = [];
+  const deps = { runTool: async n => { ran.push(n); return [{ email: 'a' }]; }, propose: async () => ({ id: 'p1', summary: 'مهمة' }) };
+  const messages = [{ role: 'user', content: 'وزّع' }];
+  const r = await ai.runTurn({ client, system: 's', messages, deps });
+  assert.deepEqual(ran, ['team']);
+  assert.equal(r.proposals.length, 1);
+  assert.equal(r.text, 'هنزّل المهام\n\nاضغط نفّذ');
+  assert.equal(r.usage.input, 30);
+  assert.equal(sent[0].model, ai.DEFAULT_MODEL);
+  assert.deepEqual(sent[0].thinking, { type: 'adaptive' });
+  // الرسايل بتتضاف زي ما هي (من غير تعديل)
+  assert.equal(messages.length, 6);
+  assert.match(messages[4].content[0].content, /مستني تأكيد/);
+});
+
+test('خطأ الأداة بيرجع للموديل is_error', async () => {
+  const script = [
+    { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'orders_summary', input: {} }], usage: {} },
+    { stop_reason: 'end_turn', content: [{ type: 'text', text: 'مالكش صلاحية' }], usage: {} },
+  ];
+  const client = { beta: { messages: { create: async () => script.shift() } } };
+  const messages = [{ role: 'user', content: 'x' }];
+  await ai.runTurn({ client, system: 's', messages, deps: { runTool: async () => { throw new Error('مالكش صلاحية'); }, propose: async () => ({}) } });
+  assert.equal(messages[2].content[0].is_error, true);
+});
