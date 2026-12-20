@@ -37,6 +37,31 @@ export function adsAggregate({ sources = [], days = {}, accounts = {}, currency 
   };
 }
 
+// التعديل اليدوي فوق الربط: لو حد سجّل صرف منصة بإيده وعلّمه «تعديل» (override) في يوم، الرقم ده بيكسب على السحب في اليوم ده.
+// manual: { date: { plat: { meta|google|snap|tiktok: { spend, override, by, byName, at } } } }
+export function applyOverrides(ads, manual = {}, from, to) {
+  const edits = [];
+  const P = Object.fromEntries(ads.platforms.map(x => [x.platform, x]));
+  for (const [date, doc] of Object.entries(manual)) {
+    if (date < from || date > to) continue;
+    for (const [p, m] of Object.entries(doc?.plat || {})) {
+      if (!m?.override || m.spend == null) continue;
+      const D = (ads.byDay[date] ||= { spend: 0, purchases: 0, value: 0, plat: {} });
+      const cur = D.plat[p]?.spend || 0, delta = (+m.spend || 0) - cur;
+      if (!delta) continue;
+      D.spend = r2(D.spend + delta);
+      D.plat[p] = { ...(D.plat[p] || { purchases: 0, value: 0 }), spend: r2(+m.spend), edited: true };
+      const X = (P[p] ||= { platform: p, spend: 0, purchases: 0, value: 0 });
+      X.spend = r2(X.spend + delta); X.edited = true;
+      edits.push({ date, platform: p, spend: r2(+m.spend), api: r2(cur), by: m.byName || m.by || null, at: m.at || null });
+    }
+  }
+  for (const x of Object.values(P)) { x.roas = x.spend ? r2(x.value / x.spend) : null; x.cpa = x.purchases ? r2(x.spend / x.purchases) : null; }
+  ads.platforms = Object.values(P).sort((a, b) => b.spend - a.spend);
+  ads.edits = edits.sort((a, b) => a.date < b.date ? 1 : -1);
+  return ads;
+}
+
 // الطلبات ← مبيعات لكل يوم (بتوقيت الرياض) ولكل منصة بيع
 // skip: طلبات «النسخة» (زي طلب أمازون اللي بيتعمل في المتجر بريال) مابتتحسبش، الطلب الأصلي بييجي من منصته
 export function salesAggregate(orders = [], from, to, skip = null) {

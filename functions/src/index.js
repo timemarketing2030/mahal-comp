@@ -25,7 +25,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import * as adsApi from './ads-oauth.js';
-import { adsAggregate, salesAggregate, totals as adsTotals } from './ads-dash.js';
+import { adsAggregate, salesAggregate, applyOverrides, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -242,7 +242,7 @@ async function sallaAuthorize(brandId, body) {
 // ─────────── الإعلانات: تسجيل صرف اليوم ───────────
 // المنصة هي الأساس (brands/<b>/m/ads/daily/<YYYY-MM-DD>)، وملف الشهر على الشيت نسخة احتياطية بتتكتب مع كل حفظ
 // (عشان الداشبورد اللي بيقرا من الشيت يفضل شغال). الأيام اللي فات عليها أكتر من يومين تعديلها محتاج سبب.
-const ADS_PLATS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
+const ADS_PLATS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok', 'meta'];
 const ADS_F = ['spend', 'impr', 'clicks', 'conv', 'value', 'conf'];
 const ADS_LOCK_DAYS = 2;
 async function adsRole(auth, brandId) {
@@ -264,21 +264,27 @@ export const getAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   let sheet = null;
   if (brand?.modules?.ads?.sheetBackup) { try { sheet = await relayCall({ action: 'adsDayGet', date }); } catch (e) { sheet = { ok: false, error: e.message }; } }
-  return { saved: snap.exists ? snap.data() : null, sheet, locked: daysAgo(date) > ADS_LOCK_DAYS, apiSlots: await brandApiSlots(brand, brandId) };
+  return { saved: snap.exists ? snap.data() : null, sheet, locked: daysAgo(date) > ADS_LOCK_DAYS, ...(await (async () => { const a = await brandApi(brand, brandId, date); return { apiSlots: a.apiSlots, api: { slots: a.slots, spend: a.spend } }; })()) };
 });
-// خانات الإدخال اليدوي اللي بقت بتيجي من الربط المباشر (حساب إعلاني للبراند اتسحب فعلًا): مابتتسجلش باليد
-async function brandApiSlots(brand, brandId) {
+// المنصات اللي صرفها بييجي من الربط المباشر (حساب إعلاني للبراند اتسحب فعلًا) + صرفها في اليوم ده.
+// slots: زي ما الربط بيسميها (meta بتغطي خانتين فيسبوك)، apiSlots: الخانات اليدوية اللي بتتغطى.
+async function brandApi(brand, brandId, date) {
   const all = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }));
   const byKey = Object.fromEntries(all.map(a => [a.key, a]));
   let sources = (brand?.modules?.ads?.sources || []).filter(x => x?.platform && x?.accountId);
   if (!sources.length) sources = all.filter(a => a.brandId === brandId && !a.off).map(a => ({ platform: a.platform, accountId: a.accountId }));
-  const out = new Set();
-  for (const src of sources) {
-    if (!byKey[`${src.platform}_${src.accountId}`]?.lastSync) continue;
-    const slot = acc.sourceSlot(src);
-    for (const x of src.as ? [slot] : (acc.AD_SLOT_PARTS[slot] || [slot])) out.add(x);
-  }
-  return [...out];
+  sources = sources.filter(src => byKey[`${src.platform}_${src.accountId}`]?.lastSync);
+  const slots = [...new Set(sources.map(acc.sourceSlot))];
+  const apiSlots = [...new Set(slots.flatMap(x => acc.AD_SLOT_PARTS[x] || [x]))];
+  const days = {};
+  await Promise.all(sources.map(async src => {
+    const k = `${src.platform}_${src.accountId}`;
+    const d = await db.doc(`${WS}/adAccounts/${k}/days/${date}`).get();
+    days[k] = d.exists ? { [date]: d.data() } : {};
+  }));
+  const spend = acc.adsFromAccounts(sources, days, byKey, brand?.currency || 'SAR').byDay[date] || {};
+  for (const x of slots) spend[x] = Math.round((spend[x] || 0) * 100) / 100;
+  return { slots, apiSlots, spend };
 }
 
 export const saveAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 90 }, async req => {
@@ -291,6 +297,8 @@ export const saveAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 90 },
     if (!plat[p]) continue;
     const o = {}; let any = false;
     for (const f of ADS_F) { const v = plat[p][f]; o[f] = v === '' || v == null ? null : Number(v); if (o[f] != null) { any = true; if (!isFinite(o[f]) || o[f] < 0) throw new HttpsError('invalid-argument', 'فيه رقم غلط.'); } }
+    // تعديل يدوي فوق الربط المباشر: الرقم ده بيكسب على السحب، ومعاه الرقم اللي كان جاي من الربط وقت التعديل
+    if (any && plat[p].override) { o.override = true; o.apiSpend = isFinite(+plat[p].apiSpend) ? +plat[p].apiSpend : null; o.by = who.email; o.byName = who.name; o.at = new Date().toISOString(); }
     if (any) clean[p] = o;
   }
   const ref = db.doc(`${WS}/brands/${brandId}/m/ads/daily/${date}`);
@@ -1012,13 +1020,14 @@ export const adsDashboard = onCall({ region: 'europe-west1', timeoutSeconds: 120
   const orders = (await db.collection(`${WS}/brands/${brandId}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
     .select('createdAt', 'status', 'total', 'channel', 'items').get()).docs.map(d => d.data());
   const skip = acc.skipSet(brand.modules?.accounting);
-  const ads = adsAggregate({ sources, days, accounts, currency, from, to }), sales = salesAggregate(orders, from, to, skip);
-  const pAds = adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), pSales = salesAggregate(orders, pFrom, pTo, skip);
+  const manual = Object.fromEntries((await db.collection(`${WS}/brands/${brandId}/m/ads/daily`).where(FieldPath.documentId(), '>=', pFrom).where(FieldPath.documentId(), '<=', to).get()).docs.map(d => [d.id, d.data()]));
+  const ads = applyOverrides(adsAggregate({ sources, days, accounts, currency, from, to }), manual, from, to), sales = salesAggregate(orders, from, to, skip);
+  const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
   return { currency, from, to, picked, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
-    campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, lastSync, errors: errors.slice(0, 5) };
+    campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5) };
 });
 
 // ─────────── منصات الإعلانات: ربط بضغطة وسحب صرف الحملات ───────────

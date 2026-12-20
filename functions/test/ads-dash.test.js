@@ -17,3 +17,14 @@ test('ads dashboard: spend by platform/campaign + real roas from orders', () => 
   const t = totals(ads, sales);
   assert.equal(t.spend, 175); assert.equal(t.roas, 2.57); assert.equal(t.costPerOrder, 87.5);
 });
+
+import { applyOverrides } from '../src/ads-dash.js';
+test('manual override beats API spend for that day only', () => {
+  const ads = { byDay: { '2026-12-01': { spend: 150, purchases: 2, value: 400, plat: { meta: { spend: 100, purchases: 2, value: 400 }, snap: { spend: 50 } } } },
+    platforms: [{ platform: 'meta', spend: 100, purchases: 2, value: 400 }, { platform: 'snap', spend: 50, purchases: 0, value: 0 }], campaigns: [] };
+  const out = applyOverrides(ads, { '2026-12-01': { plat: { meta: { spend: 80, override: true, byName: 'x' }, snap: { spend: 999 } } } }, '2026-12-01', '2026-12-01');
+  assert.equal(out.byDay['2026-12-01'].spend, 130);
+  assert.equal(out.platforms.find(p => p.platform === 'meta').spend, 80);
+  assert.equal(out.platforms.find(p => p.platform === 'snap').spend, 50);
+  assert.equal(out.edits.length, 1);
+});

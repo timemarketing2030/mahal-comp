@@ -293,7 +293,11 @@ export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = []) {
   for (const date of new Set([...Object.keys(adsDays), ...Object.keys(byDay)])) {
     const plat = { ...(adsDays[date]?.plat || {}) };
     for (const p of plats) for (const part of AD_SLOT_PARTS[p] || []) if (!plats.has(part) && plat[part]) plat[part] = { ...plat[part], spend: 0, replacedBy: p };
-    for (const p of plats) if (byDay[date]?.[p] != null || plat[p]) plat[p] = { ...(plat[p] || {}), spend: byDay[date]?.[p] || 0, fromApi: true };
+    // التعديل اليدوي (override) بيكسب على رقم الربط؛ غير كده رقم الربط هو اللي بيتحسب
+    for (const p of plats) {
+      if (plat[p]?.override) { plat[p] = { ...plat[p], edited: true, apiNow: byDay[date]?.[p] || 0 }; continue; }
+      if (byDay[date]?.[p] != null || plat[p]) plat[p] = { ...(plat[p] || {}), spend: byDay[date]?.[p] || 0, fromApi: true };
+    }
     out[date] = { ...(adsDays[date] || {}), plat };
   }
   return out;

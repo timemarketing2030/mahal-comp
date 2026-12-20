@@ -103,6 +103,8 @@ export async function nativeDashboard({ store, brand }, legacy) {
       kpis, trend(days, r.currency), h('h4', {}, 'المنصات'), plats, chans,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       camps ? [h('h4', {}, 'الحملات'), camps] : null,
+      r.edits?.length ? [h('h4', {}, '✏️ تعديلات يدوية فوق الربط'), h('ul', { class: 'small' }, r.edits.map(e =>
+        h('li', {}, `${e.date} · ${PLAT[e.platform] || e.platform}: ${m(e.spend)} بدل ${m(e.api)} من الربط`, e.by ? ` — ${e.by}` : '')))] : null,
       h('p', { class: 'muted small' }, notes.join(' ')),
       h('p', { class: 'muted small' }, 'العائد الحقيقي = كل مبيعات المتجر المدفوعة (من غير الملغية) ÷ صرف الإعلانات. عائد المنصة = اللي كل منصة بتقول إنه جه منها، وغالبًا بيتعدّ مرتين بين المنصات.'),
       legacy || '');

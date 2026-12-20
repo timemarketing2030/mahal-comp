@@ -209,3 +209,10 @@ test('ميتا بالـ API بتشيل خانتين فيسبوك اليدويت�
   const m2 = mergeAds(manual, one.byDay, ['fbnew']);
   assert.equal(sum(m2['2026-12-01']), 177);
 });
+
+test('mergeAds keeps a manual override over the API number', () => {
+  const m = mergeAds({ '2026-12-01': { plat: { snap: { spend: 40, override: true } } } }, { '2026-12-01': { snap: 70 } }, ['snap']);
+  assert.equal(m['2026-12-01'].plat.snap.spend, 40);
+  const n = mergeAds({ '2026-12-01': { plat: { snap: { spend: 40 } } } }, { '2026-12-01': { snap: 70 } }, ['snap']);
+  assert.equal(n['2026-12-01'].plat.snap.spend, 70);
+});
