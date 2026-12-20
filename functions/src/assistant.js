@@ -40,8 +40,11 @@ export function canRead(m, brandId, moduleId) {
 export function canDirect(me, target, brandId, moduleId) {
   if (!me || !target) return false;
   if (target.isOwner) return false; // المالك مراقب: محدش بيوجّهله مهام ولا تنبيهات من هنا
+  // اللي مالوش دور في البراند (أو القسم) مايتوجّهلوش فيه، حتى من المدير
+  if (brandId && !target.brands?.[brandId]) return false;
+  if (brandId && moduleId && !target.brands[brandId].modules?.[moduleId]) return false;
   if (isBoss(me)) return true;
-  if (!brandId || !target.brands?.[brandId] && !isBoss(target)) return false;
+  if (!brandId) return false;
   if (brandManagerOf(me, brandId)) return true;
   if (!moduleId || me.brands?.[brandId]?.modules?.[moduleId] !== 'manager') return false;
   return !!target.brands?.[brandId]?.modules?.[moduleId];
