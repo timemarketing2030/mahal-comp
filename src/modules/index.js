@@ -53,7 +53,7 @@ export const MODULES = [
   {
     // شاشات المتابعة جوه المنصة من داتا تطبيق المبيعات، وشغل الموظف لسه من التطبيق (تاب جوه القسم، legacyUrl لكل براند)
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
-    roles: ['viewer', 'agent', 'manager'], load: () => import('./sales/index.js'),
+    roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
   },
   {
     // مساعد الشات في المتجر (زي رفد): التصعيدات بتنزل مهام، الأسئلة اللي ماعرفش يرد عليها، الكوبونات، المهتمين، وتقرير أسبوعي.
@@ -116,7 +116,7 @@ export const MODULES = [
 
 export const ROLE_LABELS = {
   viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
-  writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز / خدمة عملاء',
+  writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز + خدمة عملاء', sales_agent: 'سيلز', service_agent: 'خدمة عملاء',
   media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
