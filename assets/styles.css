@@ -189,3 +189,6 @@ tr.muted td { color:var(--muted); }
 .ff-transfer { margin-top:8px; padding:8px; border-radius:10px; background:#fff8e6; border:1px solid #f1dca5; display:grid; gap:6px; }
 .ff-msg summary { cursor:pointer; font-weight:700; font-size:.92em; }
 .ff-msg-text { white-space:pre-wrap; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px; margin:6px 0; font-size:.9em; }
+
+.viewas-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 0 12px; padding:8px 12px; border-radius:10px; background:#fff7e0; border:1px solid #e9c46a; font-size:.9em; }
+.viewas-bar button { font:inherit; border:0; border-radius:8px; padding:5px 10px; background:var(--brand); color:#fff; cursor:pointer; }
