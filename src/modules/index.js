@@ -56,6 +56,17 @@ export const MODULES = [
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
   },
   {
+    // مساعد الشات في المتجر (زي رفد): التصعيدات بتنزل مهام، الأسئلة اللي ماعرفش يرد عليها، الكوبونات، المهتمين، وتقرير أسبوعي.
+    // البيانات بيجيبها «الجسر» (مهمة مجدولة) على /hooks/csbot/<brand>، والكتابة من السيرفر بس. شوف functions/src/csbot.js
+    id: 'csbot', name: 'مساعد خدمة العملاء', icon: '💬', scope: 'brand', status: 'live',
+    roles: ['viewer', 'agent', 'manager'], load: () => import('./csbot.js'),
+    config: [
+      { id: 'botName', label: 'اسم المساعد اللي العملاء بيشوفوه' },
+      { id: 'dashboardUrl', label: 'لينك لوحة المساعد (صندوق المحادثات)' },
+      { id: 'assignees', label: 'مين يستلم التصعيدات والمهتمين (إيميلات بفاصلة). فاضي = سيلز/خدمة العملاء في القسم ده أو المبيعات' },
+    ],
+  },
+  {
     id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'live',
     roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./fulfillment.js'),
   },
