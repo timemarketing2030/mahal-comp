@@ -1,6 +1,8 @@
 // الدخول بالإيميل والباسورد: مفيش تسجيل مفتوح. الباسورد بيتعمل من لينك بيوصل على الإيميل،
 // والسيرفر بيجهّز حساب الدخول للإيميلات اللي متضافة في الفريق بس.
 // الرد واحد دايمًا (حتى لو الإيميل مش في الفريق) عشان محدش يعرف مين متسجل.
+import { randomBytes } from 'node:crypto';
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const WAIT_MS = 60_000; // طلب واحد في الدقيقة لكل إيميل
 
@@ -20,8 +22,10 @@ export function passwordHandlers({ db, WS, auth, HttpsError, now = () => Date.no
     await lock.set({ at: now() });
     let u = null;
     try { u = await auth.getUserByEmail(email); } catch (e) { if (e?.code !== 'auth/user-not-found') throw e; }
-    // حساب باسورد اتعمل من برّه قبل كده ومش متأكد = حد تاني ممكن يكون عارف الباسورد: نمسحه ونبدأ نضيف
-    if (u && !u.emailVerified) { await auth.deleteUser(u.uid); u = null; }
+    // حساب مش متأكد (زي حسابات تطبيق المنتجات القديم على نفس المشروع، أو حد عمله من برّه):
+    // مانمسحوش عشان بياناته القديمة مربوطة بيه، بس نأكده ونغيّر الباسورد لحاجة عشوائية،
+    // فأي حد كان عارف الباسورد القديم مايقدرش يدخل، والعضو يعمل باسورد جديد من اللينك.
+    if (u && !u.emailVerified) await auth.updateUser(u.uid, { emailVerified: true, password: randomBytes(24).toString('base64url') });
     // الإيميل متأكد لأنه في الفريق، والباسورد مش هيتعمل غير من لينك بيوصل على الإيميل نفسه
     if (!u) await auth.createUser({ email, emailVerified: true, displayName: member.data()?.name || undefined });
     return OK;
