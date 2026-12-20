@@ -574,7 +574,7 @@ async function accRole(auth, brandId) {
   return { email, name: m?.name || email, role };
 }
 
-async function brandSummary(brandId, from, to) {
+async function brandSummary(brandId, from, to, light = false) {
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
@@ -589,9 +589,10 @@ async function brandSummary(brandId, from, to) {
     db.doc(`${B}/m/accounting/config/fees`).get(),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
-  await backfillSallaItems(brand, brandId, orderList, from, to);
+  // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
+  if (!light) await backfillSallaItems(brand, brandId, orderList, from, to);
   const adsDays = Object.fromEntries(ads.docs.map(d => [d.id, d.data()]));
-  await adsFromSheet(brand, brandId, adsDays, from, to);
+  if (!light) await adsFromSheet(brand, brandId, adsDays, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => d.data()),
     adsDays, expenses: expenses.docs.map(d => d.data()),
@@ -655,14 +656,14 @@ async function adsFromSheet(brand, brandId, adsDays, from, to) {
 }
 
 export const accountingSummary = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
-  const { brandIds = [], from, to } = req.data || {};
+  const { brandIds = [], from, to, light = false } = req.data || {};
   const re = /^\d{4}-\d{2}-\d{2}$/;
   if (!re.test(from || '') || !re.test(to || '') || to < from) throw new HttpsError('invalid-argument', 'الفترة غلط.');
   if ((Date.parse(to) - Date.parse(from)) / 864e5 > 92) throw new HttpsError('invalid-argument', 'أقصى فترة 3 شهور.');
   const ids = [...new Set(brandIds)].slice(0, 20);
   if (!ids.length) throw new HttpsError('invalid-argument', 'اختار براند.');
   for (const b of ids) await accRole(req.auth, b);
-  const brands = await Promise.all(ids.map(b => brandSummary(b, from, to)));
+  const brands = await Promise.all(ids.map(b => brandSummary(b, from, to, !!light)));
   const currencies = [...new Set(brands.map(b => b.currency))];
   return { from, to, brands, combined: brands.length > 1 ? { currencies, ...acc.combine(brands) } : null };
 });
