@@ -1,14 +1,13 @@
 // إصدار بوليصات سلة من المنصة بصلاحية الطلبات بس (من غير متصفح):
-// 1) لو شركة الشحن من اللي بتتحول (لوجستي/أرامكس/فاستلو، مش الدولي) → نغيّرها لسحاب بنفس سعر الشحن قبل الإصدار.
+// القواعد كلها من إعدادات البراند (brand.rules، شوف src/core/rules.js):
+// 1) لو شركة الشحن من اللي بتتحول (rules.convertMatch، مش الدولي) → نغيّرها للشركة المحددة بنفس سعر الشحن قبل الإصدار.
 // 2) «إنشاء بوليصة شحن» من أوامر الطلبات في سلة (POST orders/actions create_shipping_policy).
-// الطلبات اللي بتتصدر هي اللي في مرحلة «بانتظار الإصدار» في لوحة الطلبات (يعني عدّت على قواعد الدفع والتحويل).
+// الطلبات اللي بتتصدر هي اللي في مرحلة «بانتظار الإصدار» في لوحة الطلبات، وبنفحصها تاني هنا بقواعد البراند.
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
+import { RULE_DEFAULTS, matcher } from './rules.js';
 
 const API = 'https://api.salla.dev/admin/v2/';
-export const SAHAB_ID = 2135451995; // «سحاب للحلول اللوجستية» في متجر أرض الأجداد
-const CONVERT = /لوجست|أرامكس|ارامكس|فاستلو|fastlo|aramex/i;
-const KEEP = /دولي|international/i;
 // الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
 const ISSUABLE = new Set(['under_review', 'in_progress']);
 
@@ -26,8 +25,25 @@ export async function salla(r, token, method, path, payload) {
 }
 const errMsg = b => (b && (b.error?.message || b.message || JSON.stringify(b.error || b).slice(0, 200))) || '';
 
+// ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
+export function holdReason(found, o, rules = RULE_DEFAULTS) {
+  const flags = String(o.flags || ''), courier = String(o.courier || ''), pay = String(found.payment_method || '');
+  const intl = matcher(rules.internationalMatch);
+  const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
+  const stId = String(found.status?.customized?.id || found.status?.id || '');
+  const mirror = rules.mirrorPrice === 'real' ? !!rules.mirrorStatusId && stId === String(rules.mirrorStatusId) : (amt > 0 && amt <= 1);
+  if (/استلام (من )?(ال)?فرع/.test(flags) || /pickup/i.test(found.shipping?.type || '')) return 'استلام من الفرع — مالوش بوليصة';
+  if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
+  if (rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
+  if (rules.international === 'hold' && intl && intl.test(courier)) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
+  if (rules.fraud === 'hold' && /احتيال/.test(flags)) return 'عليه «تنبيه احتيال» — مستني قرار مدير النظام';
+  if (rules.gift === 'hold' && /إهداء|اهداء|🎁/.test(flags)) return 'إهداء — مستني رسالة الدعم';
+  return null;
+}
+
 // orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS } = {}) {
+  const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
   const r = await relay(), token = sec.accessToken;
@@ -41,7 +57,9 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
         const x = (l.body?.data || []).find(y => String(y.reference_id) === linked[1]);
         if (x && !ISSUABLE.has(x.status?.slug || '')) { plan.push({ ref, ok: false, skip: true, amazon: true, statusName: x.status?.name, msg: `اتعمل في سلة #${linked[1]} واتصدر` }); continue; }
       }
-      if (!amazonList) { const l = await salla(r, token, 'get', 'orders?status=338109418&per_page=50'); amazonList = (l.body?.data || []).filter(x => /أمازون/.test(x.status?.name || '')); }
+      if (!amazonList) { amazonList = [];
+        if (rules.mirrorStatusId) { const l = await salla(r, token, 'get', `orders?status=${encodeURIComponent(rules.mirrorStatusId)}&per_page=50`);
+          amazonList = (l.body?.data || []).filter(x => String(x.status?.customized?.id || x.status?.id) === String(rules.mirrorStatusId) || /أمازون/.test(x.status?.name || '')); } }
       const ph = String(o.phone || '').replace(/\D/g, '').slice(-9), nm = String(o.customer || '').trim().toLowerCase();
       const m = amazonList.find(x => { const c = x.customer || {}; const xp = String((c.mobile_code || '') + (c.mobile || '')).replace(/\D/g, '').slice(-9);
         const xn = String(c.full_name || c.name || [c.first_name, c.last_name].join(' ')).toLowerCase();
@@ -53,14 +71,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
     const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
     if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
-    const convert = CONVERT.test(o.courier || '') && !KEEP.test(o.courier || '');
+    const convert = !!CONVERT && CONVERT.test(o.courier || '') && !(KEEP && KEEP.test(o.courier || ''));
     const status = found.status?.slug || '';
-    const item = { ref, id: found.id, courier: o.courier || '', convert, status, statusName: found.status?.name || status };
-    const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
-    const bank = /bank/i.test(found.payment_method || '') && !(amt > 0 && amt <= 1); // طلبات أمازون اللي بنعملها بريال مستثناه
-    if (bank) { item.ok = false; item.skip = true; item.msg = 'تحويل بنكي — مايتصدرش من هنا، ليه سيستم تأكيد أبو فهد'; }
-    else if (KEEP.test(o.courier || '')) { item.ok = false; item.skip = true; item.msg = 'شحن دولي — بيفضل زي ما هو ومايتصدرش من هنا'; }
-    else if (/احتيال/.test(o.flags || '')) { item.ok = false; item.skip = true; item.msg = 'عليه «تنبيه احتيال» — مستني قرار اسلام'; }
+    const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status };
+    const hold = holdReason(found, o, rules);
+    if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
+    else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
     plan.push(item);
@@ -68,9 +84,9 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
   if (dryRun) return { dryRun: true, plan };
 
   for (const p of plan.filter(p => p.id && p.convert && !p.skip)) {
-    const u = await salla(r, token, 'put', 'orders/' + p.id, { courier_id: SAHAB_ID });
+    const u = await salla(r, token, 'put', 'orders/' + p.id, { courier_id: TARGET });
     p.convertStatus = u.status;
-    if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = 'تحويل الشركة لسحاب اترفض: ' + errMsg(u.body); }
+    if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); }
   }
   const ids = plan.filter(p => p.id && p.ok !== false).map(p => p.id);
   if (!ids.length) return { plan, issued: 0 };
@@ -79,6 +95,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
   for (const p of plan.filter(p => ids.includes(p.id))) {
     p.ok = a.status < 300 && a.body?.success !== false;
     p.step = 'issue'; p.msg = p.ok ? (ops[0]?.status || 'اتبعت') : ('الإصدار اترفض: ' + errMsg(a.body));
+  }
+  if (rules.afterStatus === 'in_progress') { // قاعدة البراند: الطلب يرجع «قيد التنفيذ» بعد الإصدار بدل «تم التنفيذ»
+    for (const p of plan.filter(p => p.ok && p.step === 'issue')) {
+      const s2 = await salla(r, token, 'post', `orders/${p.id}/status`, { slug: 'in_progress' }).catch(e => ({ status: 599, body: { message: e.message } }));
+      if (s2.status >= 300) p.msg += ' · الحالة مارجعتش «قيد التنفيذ»: ' + errMsg(s2.body);
+    }
   }
   return { plan, issued: ids.length, actionStatus: a.status, operations: ops };
 }
