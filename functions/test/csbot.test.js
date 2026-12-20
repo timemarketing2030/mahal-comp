@@ -114,3 +114,15 @@ test('أسبوع ISO', () => {
   assert.equal(cs.weekId(new Date('2026-12-21T12:00:00Z')), '2026-W52');
   assert.equal(cs.weekId(new Date('2027-01-01T12:00:00Z')), '2026-W53');
 });
+
+test('أصيل: التصعيدات لخدمة العملاء والمهتمين للسيلز من دورهم في المبيعات', async () => {
+  const cs = await import('../src/csbot.js');
+  const m = (email, sales) => ({ email, brands: { b: { modules: { sales } } } });
+  const team = [m('s@x', 'sales_agent'), m('c@x', 'service_agent'), m('a@x', 'agent'), m('v@x', 'viewer'), { email: 'o@x', isOwner: true }];
+  assert.deepEqual(cs.agentsFor(team, 'b', {}, 'service').map(x => x.email), ['c@x', 'a@x']);
+  assert.deepEqual(cs.agentsFor(team, 'b', {}, 'sales').map(x => x.email), ['s@x', 'a@x']);
+  assert.deepEqual(cs.agentsFor([m('s@x', 'sales_agent'), { email: 'o@x', isOwner: true }], 'b', {}, 'service').map(x => x.email), ['s@x']);
+  assert.ok(cs.canWork(team[1], 'b'));
+  assert.ok(!cs.canWork(team[3], 'b'));
+  assert.ok(!cs.canManage(team[0], 'b'));
+});

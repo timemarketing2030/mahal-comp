@@ -1679,7 +1679,7 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
   const now = new Date();
   const p = cs.cleanPush(body);
   const members = await allMembers();
-  const agents = cs.agentsFor(members, brandId, cfg), managers = cs.managersFor(members, brandId);
+  const agents = cs.agentsFor(members, brandId, cfg, 'service'), sellers = cs.agentsFor(members, brandId, cfg, 'sales'), managers = cs.managersFor(members, brandId);
   const from = { email: `bot:${CS}`, name: bot };
   const counts = { newEscalations: 0, newQuestions: 0, newCoupons: 0, newLeads: 0, report: false };
 
@@ -1751,7 +1751,7 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     if (!old && !l.ordered) counts.newLeads++;
     await db.doc(`${csBase(brandId)}/leads/${l.id}`).set(old ? { ...l, ...closed } : { ...l, status: l.ordered ? 'done' : 'new', ...(l.ordered ? { outcome: 'bought_self' } : {}), firstSeen: now.toISOString() }, { merge: true });
   }
-  if (counts.newLeads && agents.length) await notifyUsers(agents.map(a => a.email), { type: 'task', title: `🛍️ ${counts.newLeads} عميل سأل ${bot} عن منتجات ومااشتراش`, body: 'خد واحد وتابعه من قسم المساعد.', link: csLink(brandId), brandId }, from);
+  if (counts.newLeads && sellers.length) await notifyUsers(sellers.map(a => a.email), { type: 'task', title: `🛍️ ${counts.newLeads} عميل سأل ${bot} عن منتجات ومااشتراش`, body: 'خد واحد وتابعه من قسم المساعد.', link: csLink(brandId), brandId }, from);
 
   // التقرير الأسبوعي
   if (p.report) {

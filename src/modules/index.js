@@ -67,6 +67,8 @@ export const MODULES = [
     // السيرفر بيتربط بموصّل المساعد (MCP بـ OAuth) ويسحب كل 10 دقايق (csbotSync)، والكتابة من السيرفر بس. شوف functions/src/csbot*.js
     id: 'csbot', name: 'مساعد خدمة العملاء', icon: '💬', scope: 'brand', status: 'live',
     roles: ['viewer', 'agent', 'manager'], load: () => import('./csbot.js'),
+    // فريق المبيعات وخدمة العملاء بيشوف القسم ويشتغل فيه بدوره هناك من غير دور منفصل
+    inherit: { from: 'sales', map: { viewer: 'viewer', sales_agent: 'agent', service_agent: 'agent', agent: 'agent', manager: 'manager' } },
     config: [
       { id: 'botName', label: 'اسم المساعد اللي العملاء بيشوفوه' },
       { id: 'mcpUrl', label: 'لينك موصّل المساعد MCP (للربط المباشر، زي https://…/mcp)' },
