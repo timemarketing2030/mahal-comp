@@ -110,19 +110,33 @@ export async function render(ctx) {
     a.textContent = a.dataset.label;
   }
 
+  // الوضع: سطر واحد للإصدار، والباقي أقسام بتتفتح بدوسة (مقفولة افتراضيًا عشان الشاشة تفضل نضيفة على الموبايل)
+  const openSec = new Set();
   function statusBox() {
     const S = data.state || {};
-    const rows = [
-      ['حالة الإصدار', '🚚'], ['سطر الإصدار المنتظر', '⏳'], ['محتاج تدخلك', '⚠️'], ['رسالة من Claude', '🤖'], ['شحنات محتاجة متابعة', '📍'],
-    ].filter(([k]) => val(S, k));
+    const lines = k => String(val(S, k)).split(/\s*[•·]\s+|\n+/).map(x => x.trim()).filter(Boolean);
     const wallet = val(S, 'رصيد محفظة الشحن');
+    const sec = (k, ic, title, warn) => {
+      const L = lines(k); if (!L.length) return null;
+      const d = h('details', { class: 'ff-sec' + (warn ? ' warn' : ''), ...(openSec.has(k) ? { open: true } : {}),
+        ontoggle: e => e.currentTarget.open ? openSec.add(k) : openSec.delete(k) },
+        h('summary', {}, h('span', {}, `${ic} ${title}`), h('span', { class: 'ff-count' }, L.length)),
+        h('div', { class: 'ff-sec-body' }, L.map(x => h('div', { class: 'ff-line' }, x))));
+      return d;
+    };
+    const head = lines('حالة الإصدار')[0];
     return h('div', { class: 'card ff-status' },
       h('div', { class: 'ff-status-head' },
         h('strong', {}, 'الوضع دلوقتي'),
-        h('span', { class: 'muted small' }, `آخر تشغيل لـ Claude ${ago(val(S, 'آخر تشغيل لـ Claude'))}`),
-        wallet !== '' ? h('span', { class: 'chip' }, `💳 محفظة الشحن ${wallet} ر.س`) : null),
-      rows.map(([k, ic]) => h('div', { class: 'ff-row' }, h('span', { class: 'ff-ic' }, ic), h('div', {}, h('div', { class: 'muted small' }, k), String(val(S, k)).split(/\s*[•·]\s+|\n+/).filter(Boolean).map(x => h('div', { class: 'ff-line' }, x))))));
+        wallet !== '' ? h('span', { class: 'chip' }, `💳 ${wallet} ر.س`) : null,
+        h('span', { class: 'muted small ff-ago' }, `🤖 ${ago(val(S, 'آخر تشغيل لـ Claude'))}`)),
+      head ? h('div', { class: 'ff-headline' }, '🚚 ', head) : null,
+      sec('محتاج تدخلك', '⚠️', 'محتاج تدخلك', true),
+      sec('رسالة من Claude', '💬', 'رسالة من Claude'),
+      sec('شحنات محتاجة متابعة', '📍', 'شحنات محتاجة متابعة'),
+      sec('سطر الإصدار المنتظر', '⏳', 'المستني الإصدار (حسب اللوحة)'));
   }
+
 
   function actions() {
     if (role === 'viewer') return null;
@@ -187,7 +201,7 @@ export async function render(ctx) {
   function draw() {
     if (full) return;
     root.replaceChildren(
-      statusBox(), actions(), pendingCmds(), bundles(), orders(),
+      actions(), statusBox(), pendingCmds(), bundles(), orders(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح النسخة الكاملة من اللوحة ↗')));
   }
 
