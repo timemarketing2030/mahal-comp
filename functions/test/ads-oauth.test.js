@@ -29,7 +29,8 @@ test('فرق التوقيت ورابط الموافقة', () => {
   assert.equal(u.searchParams.get('redirect_uri'), REDIRECT);
   assert.equal(u.searchParams.get('state'), 'abc');
   assert.ok(u.searchParams.get('config_id'));
-  assert.throws(() => authUrl('tiktok', 'x'));
+  assert.equal(new URL(authUrl('tiktok', 'x')).searchParams.get('app_id'), '7721391221194162183');
+  assert.throws(() => authUrl('nope', 'x'));
 });
 
 test('جوجل: التكلفة بالميكرو والتحويلات من المقاييس', () => {
