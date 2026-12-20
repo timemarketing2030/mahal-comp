@@ -308,7 +308,7 @@ async function feesTab({ store, brand }, canEdit, redraw) {
   let seen = { payments: {}, couriers: {} };
   try {
     const to = riyadh(), from = new Date(Date.parse(to) - 89 * 864e5).toISOString().slice(0, 10);
-    seen = (await store.call('accountingSummary', { brandIds: [brand.id], from, to })).brands[0].seen || seen;
+    seen = (await store.call('accountingSummary', { brandIds: [brand.id], from, to, light: true })).brands[0].seen || seen;
   } catch {}
   const pays = [...new Set([...Object.keys(seen.payments).sort((a, b) => seen.payments[b] - seen.payments[a]), ...Object.keys(fees.payments), ...KNOWN_PAY])];
   const couriers = [...new Set([...Object.keys(seen.couriers).sort((a, b) => seen.couriers[b] - seen.couriers[a]), ...Object.keys(fees.couriers)])];
