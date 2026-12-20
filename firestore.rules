@@ -62,8 +62,16 @@ service cloud.firestore {
           allow read: if canSee(b, 'series');
           allow write: if (coll == 'episodes' && serEdit(b)) || (coll == 'shows' && serMgr(b));
         }
-        // مساعد خدمة العملاء: الفريق بيقرا، والكتابة كلها من السيرفر (الجسر وقرارات المدير عن طريق csbotAct)
-        match /m/csbot/{coll}/{id} { allow read: if canSee(b, 'csbot') || canSee(b, 'sales'); allow write: if false; }
+        // المساعد: المدير (مدير البراند/القسم/المبيعات) بيشوف كله؛ خدمة العملاء التصعيدات المتعينة له بس، والسيلز المهتمين اللي محدش أخدهم أو اللي معاه
+        match /m/csbot/{coll}/{id} {
+          function csMgr() { return boss() || (member() && (me().get('brands', {}).get(b, {}).get('manager', false) == true || role(b, 'csbot') == 'manager' || role(b, 'sales') == 'manager')); }
+          function csService() { return member() && (role(b, 'csbot') == 'agent' || role(b, 'sales') in ['service_agent', 'agent']); }
+          function csSales() { return member() && (role(b, 'csbot') == 'agent' || role(b, 'sales') in ['sales_agent', 'agent']); }
+          allow read: if csMgr()
+            || (coll == 'escalations' && csService() && resource.data.get('assignee', '') == email())
+            || (coll == 'leads' && csSales() && (resource.data.get('status', '') == 'new' || resource.data.get('claimedBy', '') == email()));
+          allow write: if false;
+        }
         // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
         match /m/star/{coll}/{id} {
           allow read: if starMgr(b) || (inBrand(b) && coll in ['config', 'months']);
