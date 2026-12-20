@@ -19,7 +19,11 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة');
   const r = await relay();
-  const S = async p => { const x = await salla(r, sec.accessToken, 'get', p); if (x.status >= 300) throw new Error(p.split('?')[0] + ': ' + x.status); return x.body; };
+  const S = async p => { let last;
+    for (let t = 0; t < 4; t++) { try { const x = await salla(r, sec.accessToken, 'get', p); if (x.status === 429 || x.status >= 500) throw new Error(p.split('?')[0] + ': ' + x.status);
+        if (x.status >= 300) { const e = new Error(p.split('?')[0] + ': ' + x.status); e.final = true; throw e; } return x.body; }
+      catch (e) { last = e; if (e.final) throw e; await new Promise(z => setTimeout(z, 1500 * (t + 1) + Math.random() * 800)); } }
+    throw last; };
   const pages = async (base, stop) => { const all = []; for (let p = 1; p <= 40; p++) { const b = await S(base + (base.includes('?') ? '&' : '?') + 'page=' + p); const d = b?.data || []; all.push(...d); if (!d.length || p >= (b?.pagination?.totalPages || 1) || (stop && stop(d))) break; } return all; };
   const stats = { calls: 0 };
 
@@ -32,7 +36,7 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
   const fresh = raw.filter(k => k.customer?.id && Date.parse(iso(k.created_at)) >= cut26);
   const openIds = new Set(openCarts.map(k => String(k.id)));
   const keep = raw.filter(k => k.customer?.id && (Date.parse(iso(k.created_at)) >= cut26 || openIds.has(String(k.id))));
-  const carts = await pool(keep, 6, async k => {
+  const carts = await pool(keep, 3, async k => {
     const c = await cust(k.customer.id);
     const cp = k.coupon && k.coupon.code ? { code: k.coupon.code, pct: k.coupon.type === 'percentage' ? +(k.coupon.amount?.amount ?? k.coupon.amount ?? 0) : 0, ship: !!k.coupon.free_shipping, min: +(k.coupon.minimum_amount?.amount ?? 0), exp: k.coupon.expiry_date || '' } : null;
     return { id: String(k.id), cid: k.customer.id, n: k.customer.name || '', c: k.customer.city || '', p: phoneOf(c), total: +(k.total?.amount ?? 0), created: iso(k.created_at),
@@ -41,7 +45,7 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
   // اشترى؟ لكل سلة مفتوحة أو جديدة: طلب لنفس العميل بعد وقت السلة ومش ملغي
   const won = {};
   const toCheck = [...new Map([...openCarts.map(k => [String(k.id), { id: String(k.id), cid: k.cid, created: k.created }]), ...carts.map(k => [k.id, k])]).values()].filter(k => k.cid);
-  await pool(toCheck, 6, async k => {
+  await pool(toCheck, 3, async k => {
     try { const b = await S(`orders?customer_id=${k.cid}&from_date=${String(k.created).slice(0, 10)}&per_page=30`);
       const t = Date.parse(k.created); const o = (b?.data || []).find(o => !['canceled', 'deleted'].includes(o.status?.slug) && sid(o) !== 624786152 && Date.parse(iso(o.date)) >= t);
       if (o) won[k.id] = String(o.reference_id); } catch (e) {}
@@ -59,7 +63,7 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
     const ship = [];
     for (const s of SHIPPING) ship.push(...await pages(`orders?status=${s}&from_date=${ryDay(-30)}&to_date=${ryDay(-10)}&per_page=30`));
     const hist = [...del.map(o => [o, false]), ...ship.map(o => [o, true])].filter(([o]) => !skipOrder(o) && phoneOf(o.customer));
-    await pool(hist, 6, async ([o, assumed]) => {
+    await pool(hist, 3, async ([o, assumed]) => {
       let deliveredAt = '', completedAt = '';
       try { const h = (await S(`orders/${o.id}/histories`))?.data || [];
         for (const x of h.slice().sort((a, b) => iso(a.created_at).localeCompare(iso(b.created_at)))) {
