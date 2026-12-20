@@ -25,7 +25,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import * as adsApi from './ads-oauth.js';
-import { adsAggregate, salesAggregate, applyOverrides, attribute, totals as adsTotals } from './ads-dash.js';
+import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -1025,10 +1025,26 @@ export const adsDashboard = onCall({ region: 'europe-west1', timeoutSeconds: 120
   const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
-  const attr = attribute(ads.campaigns, orders, from, to, skip);
+  const attr = attribute(ads.campaigns, orders, from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
   return { currency, from, to, picked, attribution: attr, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
     campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5) };
+});
+
+// ربط اسم حملة في الـ UTM (من طلبات المتجر) بحملة إعلانية، لما الاسمين مختلفين. campaignId فاضي = شيل الربط.
+export const adsUtmMap = onCall({ region: 'europe-west1' }, async req => {
+  const { brandId, utm, campaignId } = req.data || {};
+  const who = await adsRole(req.auth, brandId);
+  if (who.role === 'viewer') throw new HttpsError('permission-denied', 'الربط لمسؤول الإعلانات أو المدير.');
+  const k = utmKey(utm);
+  if (!k || k.length > 80) throw new HttpsError('invalid-argument', 'اسم الحملة في الـ UTM مش مظبوط.');
+  // في دوك منفصل (مش في البراند) عشان حفظ إعدادات البراند من الإدارة مايمسحهوش
+  const ref = db.doc(`${WS}/brands/${brandId}/m/ads`);
+  const cur = (await ref.get()).data() || {};
+  const map = { ...(cur.utmMap || {}) };
+  if (campaignId) map[k] = String(campaignId).slice(0, 60); else delete map[k];
+  await ref.set({ ...cur, utmMap: map, utmMapBy: who.email, utmMapAt: new Date().toISOString() });
+  return { ok: true, map };
 });
 
 // ─────────── منصات الإعلانات: ربط بضغطة وسحب صرف الحملات ───────────

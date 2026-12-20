@@ -98,6 +98,18 @@ export async function nativeDashboard({ store, brand }, legacy) {
     const at = r.attribution;
     const srcs = at?.sources?.length ? h('p', { class: 'muted small' }, 'المبيعات حسب المصدر (من بيانات الطلب في المتجر): ', at.sources.map(x => `${SRCN[x.source] || x.source} ${m(x.revenue)} (${x.orders})`).join(' · '),
       at.tagged ? ` — ${at.matched} من ${at.tagged} طلب عليهم اسم حملة اتربطوا بحملة.` : '') : null;
+    // اسم الحملة في رابط الإعلان (UTM) ساعات بيختلف عن اسمها في المنصة: اربطهم مرة واحدة وتتحسب على طول
+    const unm = at?.unmatched?.length && r.campaigns.length ? h('details', { class: 'utm-map' },
+      h('summary', {}, `🔗 أسامي حملات في طلبات المتجر مش مربوطة (${at.unmatched.length}) — اربطها بالحملة عشان عائدها يتحسب`),
+      h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, ['الاسم في الطلب (UTM)', 'المصدر', 'طلبات', 'مبيعات', 'الحملة'].map(x => h('th', {}, x)))),
+        h('tbody', {}, at.unmatched.map(u => h('tr', {}, h('td', { dir: 'ltr' }, u.utm), h('td', {}, SRCN[u.source] || u.source), h('td', {}, u.orders), h('td', {}, m(u.revenue)),
+          h('td', {}, h('select', { onchange: async e => {
+            e.target.disabled = true;
+            try { await store.call('adsUtmMap', { brandId: brand.id, utm: u.utm, campaignId: e.target.value }); await load(); }
+            catch (err) { alert(err.message); e.target.disabled = false; }
+          } }, h('option', { value: '' }, 'اختار الحملة…'),
+            r.campaigns.map(c => h('option', { value: c.campaignId }, `${PLAT[c.platform] || c.platform} · ${c.name || c.campaignId}`)))))))))) : null;
     const notes = [
       r.picked ? 'الصرف من الحملات المتختارة في الحسابات ← «حملات الإعلانات».' : 'الصرف من كل الحسابات الإعلانية المتربطة بالبراند (تقدر تختار حملات بعينها من الحسابات ← «حملات الإعلانات»).',
       r.lastSync ? 'آخر سحب ' + new Date(r.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) + ' (كل 3 ساعات).' : null,
@@ -105,7 +117,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      kpis, trend(days, r.currency), h('h4', {}, 'المنصات'), plats, chans, srcs,
+      kpis, trend(days, r.currency), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       camps ? [h('h4', {}, 'الحملات'), camps] : null,
       r.edits?.length ? [h('h4', {}, '✏️ تعديلات يدوية فوق الربط'), h('ul', { class: 'small' }, r.edits.map(e =>
