@@ -15,8 +15,8 @@ const TT = 'https://business-api.tiktok.com/open_api/v1.3';
 export const AD_PLATFORMS = {
   meta: { name: 'ميتا (فيسبوك وإنستجرام)', clientId: '1086951151082694', configId: '1166382832818002', ready: true },
   snap: { name: 'سناب شات', clientId: 'ab955e5f-399c-4652-bb98-97023b6fef05', ready: true },
-  // تيك توك: التطبيق «Mahal Comp» اتسجل 2026-12-20 ومستني مراجعة تيك توك (لحد 3 أيام). أول ما App ID يطلع يتحط هنا وready: true.
-  tiktok: { name: 'تيك توك', clientId: '', ready: false },
+  // تيك توك: التطبيق «Mahal Comp» اتسجل 2026-12-20 وواتوافق عليه نفس اليوم.
+  tiktok: { name: 'تيك توك', clientId: '7721391221194162183', ready: true },
   // جوجل: من 2026 الوصول بيتحدد من مشروع Cloud بتاع OAuth (ajdad-products) مش من توكن المطوّر، فالتوكن بقى اختياري.
   google: { name: 'جوجل', clientId: '476262795068-efqfv6km3332csanjte5ka6ha9pb9jvu.apps.googleusercontent.com', ready: true },
 };
