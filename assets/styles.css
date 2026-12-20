@@ -312,3 +312,17 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
   .chat:not(.open) .chat-pane { display:none; }
   .chat-back { display:inline-block; font-size:1.2em; }
 }
+.chat-tools { display:flex; gap:2px; }
+.chat-tools button { font-size:1.25em; padding:4px; text-decoration:none; }
+.chat-panel { display:flex; flex-wrap:wrap; gap:4px; max-height:190px; overflow:auto; padding:6px; border-top:1px solid #eee; }
+.chat-panel[hidden] { display:none; }
+.chat-panel .emo { font-size:1.5em; background:none; border:0; cursor:pointer; padding:2px 4px; border-radius:8px; }
+.chat-panel .stk { background:none; border:0; cursor:pointer; padding:2px; border-radius:10px; }
+.chat-panel .stk img { width:56px; height:56px; }
+.chat-panel .emo:hover, .chat-panel .stk:hover, .chat-panel .men:hover { background:#f1ede4; }
+.chat-panel .men { background:#fff; border:1px solid #ddd; border-radius:14px; padding:4px 10px; cursor:pointer; font:inherit; }
+.msg.sticker { background:none; padding:0; }
+.msg-sticker { width:120px; height:120px; }
+.msg-text.big { font-size:2.2em; line-height:1.2; }
+.msg-text .mention { color:#1d4ed8; }
+.msg-text.me-mentioned { background:#fff7cc; border-radius:6px; padding:0 4px; }
