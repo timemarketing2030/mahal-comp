@@ -1,0 +1,438 @@
+// المنتجات: كتالوج موحّد لكل براند (شيت جوه المنصة) هو المصدر لباقي الأقسام (الحسابات بتاخد التكلفة منه).
+// منه بترفع على المنصات (سلة عن طريق تطبيقنا، ووكومرس بالـ API) الحقول اللي اتغيرت بس، وبتسحب منتجات
+// كل منصة لنسخة جوه المنصة تقارنها بالكتالوج وتستورد منها.
+// البيانات: brands/<b>/m/products/items/<id> · costs/<id> (التكلفة، للمدير والحسابات بس) · remote/<منصة>_<رقم> (السيرفر بيكتبها)
+//           config/settings (أعمدة البراند الخاصة وإعدادات كل منصة)
+import { h, money, empty } from '../../core/ui.js';
+import { roleIn } from '../../core/permissions.js';
+import { CONNECTORS } from '../../connectors/index.js';
+import * as P from './model.js';
+
+const CHANNELS = ['salla', 'woocommerce'];
+const STATUS = { draft: '📝 مسودة', ready: '✅ جاهز', live: '🟢 ظاهر', hidden: '🙈 مخفي', out: '⛔ خلص', paused: '⏸️ موقوف' };
+const FIELD_TYPES = { text: 'نص', num: 'رقم', money: 'مبلغ', list: 'قايمة (بفاصلة)', bool: 'نعم/لا' };
+const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
+const fmtAt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '—';
+const show = v => Array.isArray(v) ? (v.length ? v.length + ' ' : '—') : v == null || v === '' ? '—' : String(v).length > 60 ? P.stripHtml(v).slice(0, 60) + '…' : v;
+
+if (!document.getElementById('prd-css')) document.head.append(h('style', { id: 'prd-css' }, `
+.prd .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:8px 0; }
+.prd .bar input[type=search] { padding:7px 10px; min-width:220px; }
+.prd table.prd-grid td { padding:2px 4px; white-space:nowrap; } .prd table.prd-grid th { white-space:nowrap; font-size:.85em; }
+.prd table.prd-grid input, .prd table.prd-grid select { border:1px solid transparent; background:transparent; padding:5px 6px; width:100%; min-width:70px; font:inherit; }
+.prd table.prd-grid input:focus, .prd table.prd-grid select:focus { border-color:var(--brand); background:#fff; outline:none; }
+.prd table.prd-grid input.w-name { min-width:220px; } .prd table.prd-grid td:nth-child(4) input { min-width:110px; } .prd table.prd-grid input.w-sku { min-width:110px; } .prd table.prd-grid td.num input { text-align:end; }
+.prd table.prd-grid tr.sel { background:#faf6e8; } .prd .pos { color:#1e7a34; } .prd .neg { color:#b3261e; }
+.prd .dot { font-size:.8em; } .prd .links a { margin-inline-end:6px; text-decoration:none; }
+.prd-modal { position:fixed; inset:0; background:#0006; z-index:40; display:flex; align-items:flex-start; justify-content:center; padding:4vh 10px; overflow:auto; }
+.prd-modal > div { background:#fff; border-radius:14px; padding:16px 18px; width:min(860px,100%); }
+.prd-modal textarea { width:100%; min-height:120px; font:inherit; } .prd-modal label { display:block; margin:8px 0 3px; font-weight:600; font-size:.9em; }
+.prd-modal input[type=text], .prd-modal input:not([type]) { width:100%; padding:7px; }
+.prd .diff td { vertical-align:top; } .prd .diff .l { color:#1f3b8a; } .prd .diff .r { color:#7a4a00; }
+.prd .muted-row { color:var(--muted); }
+`));
+
+const ui = { detail: null, tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff' };
+
+export async function render(ctx) {
+  const { brand, member, role } = ctx;
+  const can = {
+    edit: ['writer', 'approver', 'manager'].includes(role),
+    push: role === 'manager',
+    costAccess: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
+    get cost() { return this.costAccess && ui.detail; },
+    settings: role === 'manager',
+  };
+  // المالك بيشوف ملخص التكلفة والربح، والتفاصيل (عمود التكلفة والربح) لما يفتحها
+  can.summary = can.costAccess;
+  if (ui.detail == null) ui.detail = !(member?.isOwner && !member?.isAdmin);
+  const live = CHANNELS.filter(t => (brand.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
+  ui.channel = live.includes(ui.channel) ? ui.channel : live[0] || null;
+  const legacy = brand.modules?.products?.legacyUrl;
+  const bar = h('div', { class: 'tabs' });
+  const body = h('div', {});
+  const state = {};
+  const load = async () => {
+    const [items, costs, remote, cfg] = await Promise.all([
+      ctx.store.mdocs(brand.id, 'products', 'items'),
+      can.costAccess ? ctx.store.mdocs(brand.id, 'products', 'costs').catch(() => []) : [],
+      ctx.store.mdocs(brand.id, 'products', 'remote').catch(() => []),
+      ctx.store.mdocs(brand.id, 'products', 'config').catch(() => []),
+    ]);
+    const cost = new Map(costs.map(c => [c.id, c.cost]));
+    state.items = items.filter(x => !x.deleted).map(x => ({ ...x, cost: cost.get(x.id) ?? null }));
+    state.remote = remote.map(r => ({ ...r, cost: cost.get('remote__' + r.id) ?? null }));
+    state.settings = cfg.find(x => x.id === 'settings') || {};
+    state.pulls = Object.fromEntries(cfg.filter(x => x.id.startsWith('pull_')).map(x => [x.id.slice(5), x]));
+  };
+  const draw = async (reload = true) => {
+    const tabs = [['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], can.settings && ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🧭 رحلة المنتج (النظام الحالي)']].filter(Boolean);
+    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
+    if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
+      h('div', { class: 'legacy-bar' }, 'رحلة المنتج الجديد (طلب ← تسعير ← وصف ← سيو ← اعتماد) لسه على النظام الحالي لحد ما تتنقل هنا. ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
+      h('iframe', { src: legacy, title: 'نظام المنتجات', style: 'width:100%;height:100%;border:0' })));
+    body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
+    try {
+      if (reload || !state.items) await load();
+      const env = { ...ctx, can, live, state, redraw: draw };
+      body.replaceChildren(ui.tab === 'channels' ? channelsTab(env) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
+    } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
+  };
+  await draw();
+  return h('div', { class: 'prd' }, bar, body);
+}
+
+// أعمدة البراند الخاصة (زي نوتات العطر ونوع العود)
+const customFields = s => (s.fields || []).filter(f => f && f.id && f.label);
+
+// ─────────── حفظ ───────────
+async function saveItem({ store, brand, can }, it, what) {
+  const { cost, id, at, by, ...rest } = it;
+  const key = id || P.itemId(it.sku);
+  await store.setMdoc(brand.id, 'products', 'items', key, { ...rest, sku: P.stripHtml(it.sku), deleted: !!it.deleted });
+  if (can.costAccess && 'cost' in it) await store.setMdoc(brand.id, 'products', 'costs', key, { cost: cost ?? null, sku: it.sku });
+  if (what) store.log('products', what, { brandId: brand.id });
+  it.id = key;
+  return key;
+}
+const parseVal = (type, v) => {
+  const s = String(v ?? '').trim();
+  if (type === 'money' || type === 'num') return s === '' ? null : P.toNum(s);
+  if (type === 'int') return s === '' ? null : Math.round(P.toNum(s) ?? 0);
+  if (type === 'list') return s ? s.split(/\n|،|,(?!\S*\/)/).map(x => x.trim()).filter(Boolean) : [];
+  if (type === 'bool') return /^(1|true|yes|نعم|اه|✔|✓)$/i.test(s);
+  return s;
+};
+
+// ─────────── الكتالوج (الشيت) ───────────
+function catalogTab(env) {
+  const { brand, can, state, redraw, live } = env;
+  const cur = brand.currency || 'SAR';
+  const cf = customFields(state.settings);
+  const items = state.items;
+  const cols = [['sku', 'الكود', 'text', 'w-sku'], ['name', 'الاسم', 'text', 'w-name'], ['category', 'القسم', 'text'],
+    ['price', 'السعر', 'money'], ['salePrice', 'بعد الخصم', 'money'], ...(can.cost ? [['cost', 'التكلفة', 'money']] : []),
+    ['qty', 'الكمية', 'int'], ['weight', 'الوزن', 'num'], ...cf.map(f => ['c:' + f.id, f.label, f.type || 'text'])];
+
+  const q = h('input', { type: 'search', placeholder: 'دوّر بالاسم أو الكود أو القسم', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });
+  const counts = Object.fromEntries(Object.keys(STATUS).map(k => [k, items.filter(i => (i.status || 'draft') === k).length]));
+  const filt = h('select', { onchange: e => { ui.status = e.target.value; fill(); } },
+    h('option', { value: 'all' }, `كل الحالات (${items.length})`),
+    Object.entries(STATUS).filter(([k]) => counts[k]).map(([k, l]) => h('option', { value: k, selected: ui.status === k }, `${l} (${counts[k]})`)),
+    h('option', { value: 'notlinked', selected: ui.status === 'notlinked' }, '🔗 مش مرفوع على أي منصة'));
+  const selInfo = h('b', {});
+  const tbody = h('tbody');
+  const rowsNow = () => {
+    const s = ui.q.trim().toLowerCase();
+    return items.filter(i => (ui.status === 'all' || (ui.status === 'notlinked' ? !Object.keys(i.links || {}).length : (i.status || 'draft') === ui.status))
+      && (!s || [i.name, i.sku, i.category].some(x => String(x || '').toLowerCase().includes(s))))
+      .sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'en', { numeric: true }));
+  };
+  const cellInput = (it, [key, , type, cls]) => {
+    const custom = key.startsWith('c:');
+    const val = custom ? it.custom?.[key.slice(2)] : it[key];
+    const locked = !can.edit || (key === 'sku' && it.id);
+    if (type === 'bool') return h('input', { type: 'checkbox', checked: !!val, disabled: locked, onchange: e => commit(it, key, e.target.checked) });
+    return h('input', { class: cls || '', value: Array.isArray(val) ? val.join('، ') : val ?? '', dir: ['money', 'num', 'int'].includes(type) || key === 'sku' ? 'ltr' : 'auto',
+      inputmode: ['money', 'num', 'int'].includes(type) ? 'decimal' : null, readonly: locked, placeholder: key === 'qty' ? '∞' : null, title: key === 'sku' && it.id ? 'الكود مابيتغيرش بعد الإضافة' : null,
+      onchange: e => commit(it, key, parseVal(type, e.target.value)) });
+  };
+  const commit = async (it, key, v) => {
+    if (key.startsWith('c:')) it.custom = { ...(it.custom || {}), [key.slice(2)]: v };
+    else it[key] = v;
+    try { await saveItem(env, it); fillRowProfit(it); } catch (e) { toast('⚠️ ' + e.message); }
+  };
+  const profitCell = new Map();
+  const fillRowProfit = it => {
+    const td = profitCell.get(it); if (!td) return;
+    const pr = P.profit(it);
+    td.className = pr == null ? 'num' : pr < 0 ? 'num neg' : 'num pos'; td.textContent = pr == null ? '—' : money(pr, cur);
+  };
+  const fill = () => {
+    const rows = rowsNow();
+    const shown = rows.slice(0, 400);
+    tbody.replaceChildren(...shown.map(it => {
+      const pTd = h('td', {}); profitCell.set(it, pTd);
+      const tr = h('tr', { class: ui.sel.has(it.id) ? 'sel' : '' },
+        h('td', {}, h('input', { type: 'checkbox', checked: ui.sel.has(it.id), onchange: e => { e.target.checked ? ui.sel.add(it.id) : ui.sel.delete(it.id); tr.className = e.target.checked ? 'sel' : ''; selInfo.textContent = ui.sel.size ? `${ui.sel.size} مختار` : ''; } })),
+        cols.map(c => h('td', { class: ['money', 'num', 'int'].includes(c[2]) ? 'num' : '' }, cellInput(it, c))),
+        can.cost ? pTd : null,
+        h('td', {}, h('select', { disabled: !can.edit, onchange: e => commit(it, 'status', e.target.value) }, Object.entries(STATUS).map(([k, l]) => h('option', { value: k, selected: (it.status || 'draft') === k }, l)))),
+        h('td', { class: 'links' }, CHANNELS.filter(c => it.links?.[c]).map(c => h('a', { href: it.links[c].url || '#', target: '_blank', rel: 'noopener', title: CONNECTORS[c]?.name }, CONNECTORS[c]?.icon || c))),
+        h('td', {}, h('button', { class: 'link', onclick: () => details(env, it) }, '✏️ التفاصيل')));
+      fillRowProfit(it);
+      return tr;
+    }), ...(rows.length > shown.length ? [h('tr', {}, h('td', { colspan: 99, class: 'muted' }, `ظاهر ${shown.length} من ${rows.length}. دوّر عشان تلاقي الباقي.`))] : []),
+    ...(!rows.length ? [h('tr', {}, h('td', { colspan: 99, class: 'muted' }, 'مفيش منتجات بالبحث ده.'))] : []));
+    selInfo.textContent = ui.sel.size ? `${ui.sel.size} مختار` : '';
+  };
+  fill();
+
+  const addBtn = can.edit ? h('button', { class: 'primary', onclick: () => details(env, { sku: '', name: '', status: 'draft', custom: {}, ...(can.cost ? { cost: null } : {}) }) }, '➕ منتج') : null;
+  const pasteBtn = can.edit ? h('button', { class: 'btn', onclick: () => pasteDialog(env) }, '📥 لصق من إكسل / شيت') : null;
+  const csvBtn = h('button', { class: 'btn', onclick: () => exportCsv(env, cols) }, '⬇️ نزّل CSV');
+  const selAll = h('button', { class: 'btn', onclick: () => { const r = rowsNow(); const all = r.every(i => ui.sel.has(i.id)); r.forEach(i => all ? ui.sel.delete(i.id) : ui.sel.add(i.id)); fill(); } }, '☑️ اختار الظاهر');
+  const pushBtn = can.push && live.length ? h('button', { class: 'primary', onclick: () => { if (!ui.sel.size) return toast('اختار منتجات الأول'); pushDialog(env, [...ui.sel]); } }, '🚀 ارفع المختارين') : null;
+  const delBtn = can.edit ? h('button', { class: 'btn', onclick: async () => {
+    if (!ui.sel.size) return toast('اختار منتجات الأول');
+    if (!confirm(`تمسح ${ui.sel.size} منتج من الكتالوج؟ (مش هيتمسحوا من المتجر)`)) return;
+    for (const id of ui.sel) { const it = items.find(x => x.id === id); if (it) await env.store.setMdoc(brand.id, 'products', 'items', id, { ...stripMeta(it), deleted: true }); }
+    env.store.log('products', `مسح ${ui.sel.size} منتج من الكتالوج`, { brandId: brand.id }); ui.sel.clear(); redraw();
+  } }, '🗑️') : null;
+
+  const head = h('tr', {}, h('th', {}, ''), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
+  const summary = can.summary ? (() => {
+    const withCost = items.filter(i => i.cost != null && P.profit(i) != null);
+    const margins = withCost.map(i => P.profit(i) / ((P.toNum(i.salePrice) ?? P.toNum(i.price)) / 1.15));
+    const avg = margins.length ? Math.round(margins.reduce((a, b) => a + b, 0) / margins.length * 100) : null;
+    const loss = withCost.filter(i => P.profit(i) < 0);
+    const kpi = (v, l, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, l));
+    return h('div', {},
+      h('div', { class: 'kpis', style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:8px 0' },
+        kpi(items.length, 'منتج في الكتالوج'), kpi(items.filter(i => i.status === 'live').length, 'ظاهر على المتجر'),
+        kpi(avg == null ? '—' : avg + '%', 'متوسط هامش الربح'), kpi(loss.length, 'ربحه بالسالب', loss.length ? 'neg' : ''),
+        kpi(items.length - withCost.length, 'من غير تكلفة')),
+      h('button', { class: 'link small', onclick: () => { ui.detail = !ui.detail; redraw(false); } }, ui.detail ? '🙈 خبّي التكلفة والربح' : '👁️ اعرض التكلفة والربح لكل منتج'));
+  })() : null;
+  return h('div', {}, summary,
+    !items.length ? h('div', { class: 'card small' }, h('p', {}, 'الكتالوج فاضي. تقدر تبدأ بـ:'), h('ul', {},
+      h('li', {}, '🔄 «المنصات والمقارنة» ← اسحب منتجات المتجر وبعدين «استورد» الكل.'),
+      h('li', {}, '📥 الصق صفوف من إكسل أو جوجل شيت (أول سطر عناوين الأعمدة).'),
+      h('li', {}, '➕ ضيف منتج بإيدك.'))) : null,
+    h('div', { class: 'bar' }, addBtn, pasteBtn, csvBtn, selAll, pushBtn, delBtn, selInfo),
+    h('div', { class: 'bar' }, q, filt),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'prd-grid' }, h('thead', {}, head), tbody)),
+    h('p', { class: 'muted small' }, 'التعديل بيتحفظ أول ما تسيب الخانة. الأسعار هنا = اللي العميل بيدفعه (شامل الضريبة). الوصف والسيو والصور والوسوم من «✏️ التفاصيل».'));
+}
+const stripMeta = ({ cost, at, by, id, ...x }) => x;
+
+// ─────────── تفاصيل منتج (كل الحقول) ───────────
+function details(env, it) {
+  const { can, state } = env;
+  const isNew = !it.id;
+  const d = structuredClone(it);
+  const cf = customFields(state.settings);
+  const f = (key, label, type = 'text', opts = {}) => {
+    const val = key.startsWith('c:') ? d.custom?.[key.slice(2)] : d[key];
+    const set = v => { if (key.startsWith('c:')) d.custom = { ...(d.custom || {}), [key.slice(2)]: v }; else d[key] = v; };
+    const el = opts.area || type === 'list'
+      ? h('textarea', { rows: opts.rows || 3, dir: opts.ltr ? 'ltr' : 'auto', readonly: !can.edit, onchange: e => set(parseVal(type, e.target.value)) }, Array.isArray(val) ? val.join(type === 'list' && opts.ltr ? '\n' : '، ') : val ?? '')
+      : type === 'bool' ? h('input', { type: 'checkbox', checked: !!val, disabled: !can.edit, onchange: e => set(e.target.checked) })
+      : h('input', { value: val ?? '', dir: opts.ltr || ['money', 'num', 'int'].includes(type) ? 'ltr' : 'auto', readonly: !can.edit || (key === 'sku' && !isNew), onchange: e => set(parseVal(type, e.target.value)) });
+    return h('div', {}, h('label', {}, label), el, opts.hint ? h('small', { class: 'muted' }, opts.hint) : null);
+  };
+  const remotes = CHANNELS.filter(c => d.links?.[c]).map(c => h('li', {}, CONNECTORS[c]?.name, ' · ', d.links[c].url ? h('a', { href: d.links[c].url, target: '_blank', rel: 'noopener' }, 'صفحته ↗') : `#${d.links[c].ref}`, d.links[c].pushedAt ? ` · آخر رفع ${fmtAt(d.links[c].pushedAt)}` : ''));
+  const grid2 = (...xs) => h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px' }, ...xs);
+  const box = modal(h('h3', {}, isNew ? '➕ منتج جديد' : `✏️ ${d.name || d.sku}`),
+    grid2(f('sku', 'الكود (SKU)', 'text', { ltr: true, hint: isNew ? 'مابيتغيرش بعد الحفظ' : '' }), f('name', 'الاسم'), f('category', 'القسم', 'text', { hint: 'زي اسمه على المتجر بالظبط' }),
+      f('price', 'السعر قبل الخصم (شامل الضريبة)', 'money'), f('salePrice', 'السعر بعد الخصم', 'money'), can.cost ? f('cost', 'التكلفة', 'money') : null,
+      f('qty', 'الكمية (فاضي = غير محدودة)', 'int'), f('weight', 'الوزن بالكيلو', 'num'), f('subtitle', 'العنوان الفرعي (35 حرف لسلة)')),
+    f('description', 'الوصف (نص أو HTML)', 'text', { area: true, rows: 6 }),
+    grid2(f('seoTitle', 'عنوان السيو'), f('seoSlug', 'رابط السيو', 'text', { ltr: true })),
+    f('seoDesc', 'وصف السيو', 'text', { area: true, rows: 2 }),
+    f('tags', 'الوسوم (بفاصلة)', 'list'),
+    f('images', 'الصور: رابط كل صورة في سطر (أول واحدة الرئيسية)', 'list', { ltr: true, rows: 3 }),
+    cf.length ? h('div', {}, h('h4', {}, 'أعمدة البراند'), grid2(...cf.map(x => f('c:' + x.id, x.label, x.type || 'text')))) : null,
+    h('div', {}, h('label', {}, 'الحالة'), h('select', { disabled: !can.edit, onchange: e => { d.status = e.target.value; } }, Object.entries(STATUS).map(([k, l]) => h('option', { value: k, selected: (d.status || 'draft') === k }, l)))),
+    can.push ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d.allowLoss, onchange: e => { d.allowLoss = e.target.checked; } }), ' ارفعه حتى لو الربح بالسالب') : null,
+    remotes.length ? h('ul', { class: 'small' }, remotes) : null,
+    h('div', { class: 'bar' },
+      can.edit ? h('button', { class: 'primary', onclick: async () => {
+        if (!P.stripHtml(d.sku) || !P.stripHtml(d.name)) return toast('⚠️ الكود والاسم لازم');
+        if (isNew && state.items.some(x => P.skuKey(x.sku) === P.skuKey(d.sku))) return toast('⚠️ الكود ده موجود');
+        try { await saveItem(env, d, `${isNew ? 'أضاف' : 'عدّل'} منتج ${d.sku}`); box.close(); toast('✅ اتحفظ'); env.redraw(); } catch (e) { toast('⚠️ ' + e.message); }
+      } }, '💾 احفظ') : null,
+      h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')));
+}
+function modal(...children) {
+  const inner = h('div', {}, ...children);
+  const m = h('div', { class: 'prd-modal', onclick: e => { if (e.target === m) close(); } }, inner);
+  const close = () => m.remove();
+  document.body.append(m);
+  m.close = close;
+  return m;
+}
+
+// ─────────── لصق من إكسل/شيت ───────────
+function pasteDialog(env) {
+  const { state, can } = env;
+  const cf = customFields(state.settings);
+  const known = [...P.FIELDS.map(f => [f[0], f[1], f[2]]), ['seoSlug', 'رابط السيو', 'text'], ...cf.map(f => ['c:' + f.id, f.label, f.type || 'text'])]
+    .filter(f => f[0] !== 'cost' || can.cost);
+  const ta = h('textarea', { rows: 10, dir: 'auto', placeholder: 'انسخ الصفوف من إكسل أو جوجل شيت والصقها هنا. أول سطر = عناوين الأعمدة (الكود، الاسم، السعر…).' });
+  const out = h('div', { class: 'small' });
+  let parsed = null;
+  const parse = () => {
+    const lines = ta.value.replace(/\r/g, '').split('\n').filter(l => l.trim());
+    if (lines.length < 2) { out.textContent = 'محتاج سطر عناوين وسطر بيانات على الأقل.'; return; }
+    const sep = lines[0].includes('\t') ? '\t' : ',';
+    const head = lines[0].split(sep).map(x => x.trim());
+    const map = head.map(t => { const n = t.replace(/\s+/g, ' ').toLowerCase(); return known.find(k => k[1].toLowerCase() === n || k[0].toLowerCase() === n || (n.length > 2 && k[1].toLowerCase().startsWith(n))) || null; });
+    const skuCol = map.findIndex(m => m?.[0] === 'sku');
+    if (skuCol < 0) { out.textContent = '⚠️ مش لاقي عمود «الكود».'; return; }
+    const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
+    parsed = lines.slice(1).map(l => l.split(sep)).filter(c => (c[skuCol] || '').trim()).map(c => {
+      const sku = c[skuCol].trim();
+      const old = bySku.get(P.skuKey(sku));
+      const it = old ? structuredClone(old) : { sku, status: 'draft', custom: {} };
+      map.forEach((m, i) => { if (!m || m[0] === 'sku' || c[i] == null || c[i].trim() === '') return; const v = parseVal(m[2], c[i]); if (m[0].startsWith('c:')) it.custom = { ...(it.custom || {}), [m[0].slice(2)]: v }; else it[m[0]] = v; });
+      return { it, isNew: !old };
+    });
+    out.replaceChildren(h('div', {}, h('p', {}, `الأعمدة اللي اتعرفت: ${map.filter(Boolean).map(m => m[1]).join('، ') || '—'}`),
+      map.some(m => !m) ? h('p', { class: 'muted' }, `اتجاهلت: ${head.filter((_, i) => !map[i]).join('، ')}`) : null,
+      h('p', {}, h('b', {}, `${parsed.filter(x => x.isNew).length} جديد · ${parsed.filter(x => !x.isNew).length} هيتحدّث`))));
+  };
+  const box = modal(h('h3', {}, '📥 لصق من إكسل / جوجل شيت'), ta, h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: parse }, '👀 شوف'),
+    h('button', { class: 'primary', onclick: async e => {
+      parse(); if (!parsed?.length) return;
+      e.target.disabled = true; e.target.textContent = 'بيحفظ…';
+      for (const { it } of parsed) await saveItem(env, it);
+      env.store.log('products', `لصق ${parsed.length} منتج في الكتالوج`, { brandId: env.brand.id });
+      box.close(); toast(`✅ اتحفظ ${parsed.length}`); env.redraw();
+    } }, '💾 احفظ'), h('button', { class: 'btn', onclick: () => box.close() }, 'إلغاء')), out,
+    h('p', { class: 'muted small' }, 'الأعمدة المعروفة: ' + known.map(k => k[1]).join('، ') + '. الخانة الفاضية مابتمسحش القيمة القديمة.'));
+}
+
+function exportCsv({ state, brand }, cols) {
+  const extra = [['subtitle', 'العنوان الفرعي'], ['description', 'الوصف'], ['seoTitle', 'عنوان السيو'], ['seoDesc', 'وصف السيو'], ['seoSlug', 'رابط السيو'], ['tags', 'الوسوم'], ['images', 'الصور'], ['status', 'الحالة']];
+  const all = [...cols.map(c => [c[0], c[1]]), ...extra];
+  const esc = v => { const s = Array.isArray(v) ? v.join(' | ') : v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const rows = [all.map(c => c[1]), ...state.items.map(it => all.map(([k]) => esc(k.startsWith('c:') ? it.custom?.[k.slice(2)] : it[k])))];
+  const blob = new Blob(['\ufeff' + rows.map(r => r.join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = h('a', { href: URL.createObjectURL(blob), download: `منتجات-${brand.name}-${new Date().toISOString().slice(0, 10)}.csv` });
+  document.body.append(a); a.click(); a.remove();
+}
+
+// ─────────── الرفع على المنصة (معاينة ثم تنفيذ) ───────────
+async function pushDialog(env, ids) {
+  const { live, store, brand } = env;
+  let channel = ui.channel || live[0];
+  const out = h('div', {}, h('p', { class: 'muted' }, 'بيجهّز المعاينة (بيسحب منتجات المنصة الأول عشان يقارن)…'));
+  const pick = live.length > 1 ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
+  const box = modal(h('h3', {}, `🚀 الرفع على ${CONNECTORS[channel]?.name}`), pick, out);
+  const ACT = { create: '🆕 هيتعمل جديد', update: '✏️ هيتحدّث', same: '✔️ زي ما هو', blocked: '⛔ ناقص', skip: '—' };
+  const table = plan => h('div', { class: 'table-wrap' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['المنتج', 'اللي هيحصل', 'التفاصيل', ''].map(x => h('th', {}, x)))),
+    h('tbody', {}, plan.map(p => h('tr', {}, h('td', {}, h('b', {}, p.sku), ' ', p.name || ''), h('td', {}, ACT[p.action] || p.action),
+      h('td', { class: 'small' }, p.problems?.join('، ') || (p.changes || []).map(c => `${P.FIELD_LABEL[c.field] || c.field}: ${show(c.remote)} ← ${show(c.local)}`).join(' · ') || '', p.warn ? h('div', { class: 'neg' }, '⚠️ ' + p.warn) : null, p.error ? h('div', { class: 'neg' }, '⚠️ ' + p.error) : null),
+      h('td', {}, p.ok === true ? '✅' : p.ok === false ? '❌' : ''))))));
+  try {
+    const r = await store.call('productsPush', { brandId: brand.id, channel, ids, dryRun: true });
+    const n = a => r.plan.filter(p => p.action === a).length;
+    const go = n('create') + n('update');
+    out.replaceChildren(h('p', {}, h('b', {}, `${n('create')} جديد · ${n('update')} هيتحدّث (الحقول اللي اتغيرت بس) · ${n('same')} زي ما هو · ${n('blocked')} ناقص`)),
+      table(r.plan),
+      h('div', { class: 'bar' }, go ? h('button', { class: 'primary', onclick: async e => {
+        e.target.disabled = true; e.target.textContent = 'بيرفع… (ممكن ياخد دقايق)';
+        try {
+          const x = await store.call('productsPush', { brandId: brand.id, channel, ids, dryRun: false });
+          const ok = x.plan.filter(p => p.ok).length, bad = x.plan.filter(p => p.ok === false).length;
+          out.replaceChildren(h('p', {}, h('b', {}, `✅ ${ok} اتعمل${bad ? ` · ❌ ${bad} فشل` : ''}`)), table(x.plan), h('button', { class: 'btn', onclick: () => { box.close(); env.redraw(); } }, 'تمام'));
+        } catch (err) { e.target.disabled = false; e.target.textContent = `🚀 نفّذ (${go})`; toast('⚠️ ' + err.message); }
+      } }, `🚀 نفّذ (${go})`) : null, h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')));
+  } catch (e) { out.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message), h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')); }
+}
+
+// ─────────── المنصات: نسخة من منتجات كل منصة + المقارنة + الاستيراد ───────────
+function channelsTab(env) {
+  const { brand, store, can, state, live, redraw } = env;
+  if (!live.length) return empty('البراند ده مش متربط بسلة أو ووكومرس لسه. اربطه من الإدارة ← إعدادات البراند ← المنصات.');
+  const channel = ui.channel;
+  const remotes = state.remote.filter(r => r.channel === channel);
+  const pull = state.pulls[channel];
+  const { rows, onlyRemote } = P.match(state.items, remotes, channel);
+  const withDiff = rows.filter(r => r.remote && r.diffs.length);
+  const notThere = rows.filter(r => !r.remote);
+  const sameN = rows.filter(r => r.remote && !r.diffs.length).length;
+
+  const pullBtn = can.edit ? h('button', { class: 'primary', onclick: async e => {
+    e.target.disabled = true; e.target.textContent = 'بيسحب…';
+    try { const r = await store.call('productsPull', { brandId: brand.id, channel }); toast(`✅ ${r.count} منتج`); redraw(); }
+    catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; e.target.textContent = `🔄 اسحب من ${CONNECTORS[channel]?.name}`; }
+  } }, `🔄 اسحب من ${CONNECTORS[channel]?.name}`) : null;
+
+  const views = [['diff', `✏️ مختلف (${withDiff.length})`], ['remote', `📦 على المنصة بس (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج بس (${notThere.length})`], ['all', `📄 نسخة المنصة كاملة (${remotes.length})`]];
+  const take = async (it, remote, fields) => {
+    const n = P.importRow(remote, it, fields);
+    await saveItem(env, { ...n, id: it?.id }, it ? `خد ${fields ? fields.map(f => P.FIELD_LABEL[f]).join('، ') : 'كل الحقول'} لـ ${n.sku} من ${CONNECTORS[channel]?.name}` : null);
+  };
+  let content;
+  if (ui.cmp === 'diff') {
+    content = withDiff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'diff' },
+      h('thead', {}, h('tr', {}, ['المنتج', 'الحقل', 'في الكتالوج', `على ${CONNECTORS[channel]?.name}`, ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, withDiff.flatMap(({ item, remote, diffs }) => diffs.map((d, i) => h('tr', {},
+        i === 0 ? h('td', { rowspan: diffs.length }, h('b', {}, item.sku), h('div', { class: 'small' }, item.name),
+          can.edit ? h('button', { class: 'link small', onclick: async () => { await take(item, remote, diffs.map(x => x.field)); redraw(); } }, '⬅️ خد كله من المنصة') : null,
+          can.push ? h('button', { class: 'link small', onclick: () => pushDialog(env, [item.id]) }, '🚀 ارفع اللي في الكتالوج') : null) : null,
+        h('td', {}, P.FIELD_LABEL[d.field] || d.field), h('td', { class: 'l' }, show(d.local)), h('td', { class: 'r' }, show(d.remote)),
+        h('td', {}, can.edit && (d.field !== 'cost' || can.cost) ? h('button', { class: 'link small', onclick: async () => { await take(item, remote, [d.field]); redraw(); } }, '⬅️ خد ده') : null))))))) 
+      : empty(remotes.length ? `مفيش فروق في الحقول المتربطة (${sameN} منتج زي بعض).` : 'دوس «اسحب» الأول.');
+  } else if (ui.cmp === 'remote') {
+    const sel = new Set();
+    content = onlyRemote.length ? h('div', {},
+      can.edit ? h('div', { class: 'bar' },
+        h('button', { class: 'primary', onclick: async e => {
+          const list = sel.size ? onlyRemote.filter(r => sel.has(r.ref)) : onlyRemote;
+          if (!confirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`)) return;
+          e.target.disabled = true; e.target.textContent = 'بيستورد…';
+          const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
+          for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
+          store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
+        } }, '📥 استورد المختار (أو الكل لو مفيش اختيار)')) : null,
+      remoteTable(onlyRemote, sel, brand, can.cost)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
+  } else if (ui.cmp === 'local') {
+    content = notThere.length ? h('div', {},
+      can.push ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, notThere.map(r => r.item.id)) }, `🚀 ارفعهم على ${CONNECTORS[channel]?.name}`)) : null,
+      h('ul', {}, notThere.map(({ item }) => h('li', {}, h('b', { dir: 'ltr' }, item.sku), ' ', item.name || '', ' ', h('span', { class: 'small muted' }, STATUS[item.status || 'draft'])))))
+      : empty('كل منتجات الكتالوج موجودة على المنصة.');
+  } else content = remoteTable(remotes, null, brand, can.cost);
+
+  return h('div', {},
+    live.length > 1 ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { ui.channel = c; redraw(false); } }, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`))) : null,
+    h('div', { class: 'bar' }, pullBtn, h('span', { class: 'small muted' }, pull ? `آخر سحب ${fmtAt(pull.at)} · ${pull.count} منتج` : 'لسه ماتسحبش')),
+    h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.cmp === k ? 'on' : '', onclick: () => { ui.cmp = k; redraw(false); } }, l))),
+    content,
+    h('p', { class: 'muted small' }, 'المقارنة بالرابط المحفوظ أو بالكود (SKU). الخانة الفاضية في الكتالوج مش بتتحسب فرق. «⬅️ خد» بيكتب قيمة المنصة في الكتالوج، و«🚀 ارفع» بيكتب قيمة الكتالوج على المنصة.'));
+}
+function remoteTable(list, sel, brand, showCost) {
+  const cur = brand.currency || 'SAR';
+  return h('div', { class: 'table-wrap' }, h('table', { class: 'prd-grid' },
+    h('thead', {}, h('tr', {}, sel ? h('th', {}, '') : null, ['الكود', 'الاسم', 'القسم', 'السعر', 'بعد الخصم', showCost && 'التكلفة', 'الكمية', 'الحالة', ''].filter(x => x !== false).map(x => h('th', {}, x)))),
+    h('tbody', {}, (list || []).slice(0, 500).map(r => h('tr', {},
+      sel ? h('td', {}, h('input', { type: 'checkbox', onchange: e => e.target.checked ? sel.add(r.ref) : sel.delete(r.ref) })) : null,
+      h('td', { dir: 'ltr' }, r.sku || '—'), h('td', {}, r.name), h('td', {}, r.category || '—'), h('td', {}, r.price != null ? money(r.price, cur) : '—'),
+      h('td', {}, r.salePrice != null ? money(r.salePrice, cur) : '—'), showCost ? h('td', {}, r.cost != null ? money(r.cost, cur) : '—') : null, h('td', {}, r.qty ?? '∞'),
+      h('td', {}, STATUS[r.status] || r.status), h('td', {}, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, '↗') : null))))));
+}
+
+// ─────────── الإعدادات: أعمدة البراند الخاصة + كل منصة ───────────
+function settingsTab(env) {
+  const { brand, store, state, redraw, live } = env;
+  const s = structuredClone(state.settings || {});
+  s.fields ||= []; s.channels ||= {};
+  const save = async what => { const { id, at, by, ...rest } = s; await store.setMdoc(brand.id, 'products', 'config', 'settings', rest); store.log('products', what, { brandId: brand.id }); toast('✅ اتحفظ'); };
+  const list = h('tbody');
+  const fillFields = () => list.replaceChildren(...s.fields.map((f, i) => h('tr', {},
+    h('td', {}, h('input', { value: f.label || '', placeholder: 'اسم العمود', onchange: e => { f.label = e.target.value.trim(); if (!f.id) f.id = 'f' + Date.now().toString(36); } })),
+    h('td', {}, h('select', { onchange: e => { f.type = e.target.value; } }, Object.entries(FIELD_TYPES).map(([k, l]) => h('option', { value: k, selected: (f.type || 'text') === k }, l)))),
+    h('td', {}, h('button', { class: 'link', onclick: () => { if (confirm(`تشيل عمود «${f.label}»؟ (القيم اللي فيه بتفضل محفوظة لو رجّعته)`)) { s.fields.splice(i, 1); fillFields(); } } }, '✖')))));
+  fillFields();
+  const chBox = c => {
+    const o = s.channels[c] ||= {};
+    const def = c === 'salla' ? 15 : 0;
+    return h('div', { class: 'card' }, h('h4', {}, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`),
+      h('label', {}, 'الأسعار على المنصة دي من غير ضريبة بنسبة (%) — 0 لو السعر عليها شامل الضريبة'),
+      h('input', { value: o.taxPct ?? def, dir: 'ltr', inputmode: 'decimal', onchange: e => { o.taxPct = P.toNum(e.target.value) ?? def; } }),
+      c === 'salla' ? h('div', {}, h('label', {}, 'رقم الماركة على سلة (بتتحط على المنتج الجديد)'), h('input', { value: o.brandRef || '', dir: 'ltr', onchange: e => { o.brandRef = e.target.value.trim(); } })) : null,
+      h('label', {}, 'أرقام الأقسام: سطر لكل قسم «الاسم=الرقم» (اللي مش مكتوب بيتعرف لوحده من أسماء الأقسام على المنصة)'),
+      h('textarea', { rows: 3, dir: 'auto', onchange: e => { o.categoryMap = e.target.value; } }, o.categoryMap || ''));
+  };
+  return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },
+    h('div', { class: 'card' }, h('h3', {}, '🧩 أعمدة خاصة بـ ' + brand.name),
+      h('p', { class: 'muted small' }, 'أعمدة زيادة بتظهر في الكتالوج للبراند ده بس (زي نوتات العطر، نوع العود، الحجم، المورد). الأعمدة الأساسية ثابتة لكل البراندات.'),
+      h('table', {}, list),
+      h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: () => { s.fields.push({ id: 'f' + Date.now().toString(36), label: '', type: 'text' }); fillFields(); } }, '➕ عمود'),
+        h('button', { class: 'primary', onclick: async () => { s.fields = s.fields.filter(f => f.label); await save('عدّل أعمدة المنتجات'); redraw(); } }, '💾 احفظ الأعمدة'))),
+    h('div', {}, live.length ? live.map(chBox) : h('p', { class: 'muted' }, 'مفيش منصة بيع متربطة.'),
+      live.length ? h('button', { class: 'primary', onclick: async () => { await save('عدّل إعدادات رفع المنتجات'); redraw(); } }, '💾 احفظ إعدادات المنصات') : null,
+      h('p', { class: 'muted small' }, 'المنتج الجديد بيترفع ظاهر ولا مخفي حسب «قواعد الشغل ← المنتجات» في إعدادات البراند.')));
+}

@@ -60,7 +60,7 @@ export const SEED = {
   members: [
     { email: 'owner@demo', name: 'أبو فهد', isOwner: true },
     { email: 'admin@demo', name: 'إسلام', isAdmin: true },
-    { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer' } } } },
+    { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer' } } } },
     { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
   ],
@@ -82,4 +82,23 @@ export const SEED = {
     { id: 't3', brandId: 'ajdad', module: 'ads', assignee: 'abdullah@demo', title: 'سجّل صرف إمبارح', due: day(0) },
     { id: 't4', brandId: 'broaq', module: 'orders', assignee: 'packer@demo', title: 'راجع مرتجع 4171', due: day(1) },
   ],
+  // قسم المنتجات: كتالوج تجريبي + نسخة «منصة» وهمية فيها فروق عشان المقارنة تبان
+  m: {
+    ajdad: {
+      products: {
+        items: {
+          Oud_001: { sku: 'Oud_001', name: 'عود مروكي فاخر', category: 'عود', price: 230, salePrice: 199, qty: null, weight: 0.05, status: 'live', images: ['https://cdn.salla.sa/demo/1.jpg'], custom: { origin: 'مروكي' }, links: { salla: { ref: '9001', url: 'https://ajdad2030.com' } } },
+          Oud_002: { sku: 'Oud_002', name: 'عود دقة', category: 'عود', price: 180, salePrice: null, qty: 12, weight: 0.05, status: 'live', images: ['https://cdn.salla.sa/demo/2.jpg'], custom: {} },
+          Dhn_001: { sku: 'Dhn_001', name: 'دهن عود كمبودي', category: 'دهن العود', price: 450, salePrice: 399, qty: 4, weight: 0.03, status: 'ready', images: [], custom: {} },
+        },
+        costs: { Oud_001: { cost: 95 }, Oud_002: { cost: 70 }, Dhn_001: { cost: 380 }, remote__salla_9001: { cost: 90 }, remote__salla_9002: { cost: 70 }, remote__salla_9003: { cost: 45 } },
+        config: { settings: { fields: [{ id: 'origin', label: 'الأصل', type: 'text' }], channels: { salla: { taxPct: 15 } } } },
+        remote: {
+          salla_9001: { channel: 'salla', ref: '9001', sku: 'Oud_001', name: 'عود مروكي فاخر', category: 'عود', categories: [{ id: '1550780995', name: 'عود' }], price: 230, salePrice: 210, qty: null, weight: 0.05, status: 'live', images: ['x'], url: 'https://ajdad2030.com' },
+          salla_9002: { channel: 'salla', ref: '9002', sku: 'Oud_002', name: 'عود دقة', category: 'عود', categories: [{ id: '1550780995', name: 'عود' }], price: 180, salePrice: null, qty: 12, weight: 0.05, status: 'live', images: ['x'], url: 'https://ajdad2030.com' },
+          salla_9003: { channel: 'salla', ref: '9003', sku: 'Mkh_001', name: 'مبخرة نحاس', category: 'مباخر', categories: [{ id: '77', name: 'مباخر' }], price: 120, salePrice: null, qty: 6, weight: 0.4, status: 'live', images: ['x'], url: 'https://ajdad2030.com' },
+        },
+      },
+    },
+  },
 };

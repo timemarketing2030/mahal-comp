@@ -1,0 +1,113 @@
+// قسم المنتجات: التحويل من/إلى المنصات والمقارنة وخطة الرفع ببيانات وهمية
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as P from '../src/products.js';
+
+const sallaP = {
+  id: 111, sku: 'Oud_001', name: 'عود تجربة', status: 'sale', price: { amount: 100 }, regular_price: { amount: 100 }, sale_price: { amount: 80 },
+  cost_price: '40', quantity: 0, unlimited_quantity: true, weight: 0.1, subtitle: 'فرعي', description: '<p>وصف  طويل</p>',
+  metadata: { title: 'سيو', description: 'وصف سيو', url: 'oud' }, categories: [{ id: 5, name: 'عود' }], images: [{ url: 'https://x/1.jpg' }],
+  urls: { customer: 'https://store/p1' },
+};
+
+test('سلة ← المنتج الموحّد: السعر بالضريبة والكمية المفتوحة', () => {
+  const d = P.fromChannel.salla(sallaP, { taxPct: 15 });
+  assert.equal(d.ref, '111');
+  assert.equal(d.price, 115);
+  assert.equal(d.salePrice, 92);
+  assert.equal(d.cost, 40);
+  assert.equal(d.qty, null);
+  assert.equal(d.category, 'عود');
+  assert.equal(d.status, 'live');
+  assert.deepEqual(d.images, ['https://x/1.jpg']);
+});
+
+test('المنتج الموحّد ← سلة: السعر من غير ضريبة وإنشاء بالصور والماركة', () => {
+  const it = { sku: 'A', name: 'منتج', price: 115, salePrice: 92, cost: 40, qty: null, images: ['https://x/1.jpg'], status: 'live' };
+  const b = P.toChannel.salla(it, { taxPct: 15, create: true, brandRef: '77', categoryId: '5' });
+  assert.equal(b.price, 100);
+  assert.equal(b.sale_price, 80);
+  assert.equal(b.unlimited_quantity, true);
+  assert.equal(b.brand_id, 77);
+  assert.deepEqual(b.categories, [5]);
+  assert.equal(b.status, 'sale');
+  assert.equal(b.images[0].original, 'https://x/1.jpg');
+  assert.equal(P.toChannel.salla(it, { create: true, hidden: true }).status, 'hidden');
+});
+
+test('ووكومرس في الاتجاهين', () => {
+  const w = { id: 9, sku: 'B', name: 'بخور', regular_price: '50', sale_price: '', manage_stock: true, stock_quantity: 3, status: 'publish', stock_status: 'instock',
+    short_description: '<p>قصير</p>', description: 'x', categories: [{ id: 2, name: 'بخور' }], images: [{ src: 'https://y' }], meta_data: [{ key: '_wc_cog_cost', value: '20' }] };
+  const d = P.fromChannel.woocommerce(w);
+  assert.equal(d.price, 50); assert.equal(d.salePrice, null); assert.equal(d.qty, 3); assert.equal(d.cost, 20); assert.equal(d.subtitle, 'قصير');
+  const b = P.toChannel.woocommerce({ ...d, qty: null, status: 'hidden' }, { create: true });
+  assert.equal(b.regular_price, '50'); assert.equal(b.manage_stock, false); assert.equal(b.status, 'draft');
+});
+
+test('المقارنة: الوصف من غير HTML، والفاضي في الكتالوج مش فرق', () => {
+  const remote = P.fromChannel.salla(sallaP, { taxPct: 15 });
+  const local = { sku: 'Oud_001', name: 'عود تجربة', price: 115, salePrice: 92, description: 'وصف طويل', cost: null, qty: 5, status: 'live' };
+  const d = P.diff(local, remote);
+  assert.deepEqual(d.map(x => x.field), ['qty']);
+});
+
+test('الربط بالرابط ثم بالكود، واللي على المنصة بس', () => {
+  const remotes = [{ ref: '1', sku: 'A' }, { ref: '2', sku: 'b' }, { ref: '3', sku: 'C' }];
+  const items = [{ id: 'x', sku: 'zz', links: { salla: { ref: '1' } } }, { id: 'y', sku: 'B ' }, { id: 'z', sku: 'Q' }];
+  const m = P.match(items, remotes, 'salla');
+  assert.deepEqual(m.rows.map(r => r.remote?.ref ?? null), ['1', '2', null]);
+  assert.deepEqual(m.onlyRemote.map(r => r.ref), ['3']);
+});
+
+test('خطة الرفع: إنشاء، تحديث الحقول المتغيرة بس، زي ما هو، وناقص', () => {
+  const remote = P.fromChannel.salla(sallaP, { taxPct: 15 });
+  const base = { sku: 'Oud_001', name: 'عود تجربة', price: 115, salePrice: 92, cost: 40, images: ['https://x/1.jpg'], status: 'live' };
+  assert.equal(P.planPush('salla', base, remote, { taxPct: 15 }).action, 'same');
+  const up = P.planPush('salla', { ...base, cost: 45 }, remote, { taxPct: 15 });
+  assert.equal(up.action, 'update');
+  assert.deepEqual(Object.keys(up.payload).sort(), ['cost_price', 'name', 'price']);
+  assert.equal(up.payload.cost_price, 45);
+  const cr = P.planPush('salla', { ...base, sku: 'NEW' }, null, { taxPct: 15 });
+  assert.equal(cr.action, 'create');
+  const bad = P.planPush('salla', { sku: 'N', name: 'x', price: 50, cost: 60 }, null, {});
+  assert.equal(bad.action, 'blocked');
+  assert.ok(bad.problems.includes('ربح بالسالب'));
+  assert.ok(bad.problems.includes('مفيش صور'));
+});
+
+test('الاستيراد: منتج جديد، والفاضي ما يمسحش الموجود', () => {
+  const remote = P.fromChannel.salla({ ...sallaP, cost_price: null }, { taxPct: 15 });
+  const n = P.importRow(remote);
+  assert.equal(n.sku, 'Oud_001'); assert.equal(n.links.salla.ref, '111'); assert.equal(n.price, 115);
+  const e = P.importRow(remote, { sku: 'Oud_001', cost: 40, name: 'قديم' });
+  assert.equal(e.cost, 40); assert.equal(e.name, 'عود تجربة');
+  const only = P.importRow(remote, { sku: 'Oud_001', name: 'قديم', price: 1 }, ['price']);
+  assert.equal(only.name, 'قديم'); assert.equal(only.price, 115);
+});
+
+test('أرقام القسم بالاسم ومن الإعدادات', () => {
+  const m = P.categoryIndex([{ categories: [{ id: '5', name: 'عود' }] }], 'دهن العود=9\nعطور = 12');
+  assert.equal(m.get('عود'), '5'); assert.equal(m.get('دهن العود'), '9'); assert.equal(m.get('عطور'), '12');
+});
+
+test('نسخة الواجهة من منطق المنتجات زي نسخة السيرفر بالظبط', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const a = await readFile(new URL('../src/products.js', import.meta.url), 'utf8');
+  const b = await readFile(new URL('../../src/modules/products/model.js', import.meta.url), 'utf8');
+  assert.equal(b, a, 'انسخ functions/src/products.js لـ src/modules/products/model.js');
+});
+
+test('سلة الحقيقية: السعر قبل الخصم من regular_price، والخصم صفر = مفيش، والقسم من أي قسم من أقسامه', () => {
+  const real = { id: 5, sku: 'Oud_027', price: { amount: 100 }, regular_price: { amount: 133.39 }, sale_price: { amount: 100 }, promotion: { sub_title: '30 جرام' },
+    status: 'sale', unlimited_quantity: true, quantity: null, weight: 30, weight_type: 'g', cost_price: '62.44',
+    images: [{ url: 'b', main: false, sort: 2 }, { url: 'a', main: true, sort: 1 }], skus: [{ id: 9, sku: 'Oud_027_30' }],
+    categories: [{ id: 1, name: 'العود' }, { id: 2, name: 'عود كينام صيني' }] };
+  const d = P.fromChannel.salla(real, { taxPct: 15 });
+  assert.equal(d.price, 153.4); assert.equal(d.salePrice, 115); assert.equal(d.weight, 0.03); assert.equal(d.subtitle, '30 جرام');
+  assert.deepEqual(d.images, ['a', 'b']); assert.deepEqual(d.variants, [{ id: '9', sku: 'Oud_027_30' }]);
+  assert.equal(P.fromChannel.salla({ ...real, sale_price: { amount: 0 }, price: { amount: 133.39 } }, { taxPct: 15 }).salePrice, null);
+  assert.deepEqual(P.diff({ category: 'عود كينام صيني' }, d), []);
+  // تغيير القسم بيضيف على أقسامه، والإخفاء أمر لوحده
+  const up = P.planPush('salla', { sku: 'Oud_027', name: d.name || 'x', price: 153.4, salePrice: 115, category: 'جديد', status: 'hidden' }, { ...d, name: d.name || 'x' }, { taxPct: 15, categoryId: '3' });
+  assert.equal(up.action, 'update'); assert.deepEqual(up.payload.categories, [1, 2, 3]); assert.equal(up.statusTo, 'hidden'); assert.equal(up.payload.status, undefined);
+});
