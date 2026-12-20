@@ -54,6 +54,7 @@ function demoStore() {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
+    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async aiChats() { return []; },
@@ -281,6 +282,8 @@ async function firebaseStore() {
     },
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
+    // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
+    async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)
