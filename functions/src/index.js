@@ -1777,7 +1777,7 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       if (k.length < 16 || /\s/.test(k)) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط.');
       let tools;
       try { tools = await new mcp.McpClient(url, k, fetch, { apiKey: true }).tools(); }
-      catch (e) { throw new HttpsError('failed-precondition', 'الموصّل رفض المفتاح: ' + e.message); }
+      catch (e) { console.error('csbot apiKey', e.message, e.cause); throw new HttpsError('failed-precondition', (e.network ? '' : 'الموصّل رفض المفتاح: ') + e.message); }
       await db.doc(`${WS}/secrets/${brandId}_csbot_oauth`).set({ apiKey: true, access_token: k, url, by: me.email, at: now, exp: null, refresh_token: null, clientId: null });
       await db.doc(`${csBase(brandId)}/state/bridge`).set({ connected: true, connectedBy: me.email, connectedAt: now, lastError: null, authAlerted: false, via: 'key' }, { merge: true });
       await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${bot} بمفتاح`, brandId, by: me.email, at: now });
