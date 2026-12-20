@@ -1,0 +1,95 @@
+// قواعد الشغل لكل براند (brand.rules). مكتوبة بالأدوار مش بالأسماء عشان تنفع لأي براند وأي موظف.
+// كل قاعدة ليها قيمة افتراضية عامة + اختيارات مقترحة. قيم كل براند بتتحفظ في مستنده وبتتغير من «الإدارة».
+// السيرفر عنده نسخة من القيم الافتراضية (functions/src/rules.js) والاختبار بيتأكد إنهم زي بعض.
+//
+// type: choice (اختيار من options) · text · number · multi (أكتر من اختيار)
+// enforced: السيرفر بيطبّقها دلوقتي. الباقي محفوظ للأقسام اللي لسه على النظام القديم لحد ما تتنقل.
+
+export const RULE_GROUPS = [
+  {
+    id: 'issue', title: '🧾 إصدار البوليصات',
+    rules: [
+      { id: 'issueWho', label: 'مين يقدر يصدر', def: 'manager', enforced: true, options: [
+        ['admin', 'مدير النظام بس'],
+        ['manager', 'مدير قسم التجهيز ومدير النظام'],
+        ['fulfillment', 'أي موظف تجهيز'] ] },
+      { id: 'issueDays', label: 'أيام الإصدار', def: 'any', enforced: true, options: [
+        ['any', 'أي وقت'],
+        ['sat-thu', 'من السبت للخميس بس (الجمعة يتأجل للسبت)'] ] },
+      { id: 'bank', label: 'الدفع بتحويل بنكي', def: 'hold', enforced: true, options: [
+        ['hold', 'مايتصدرش لحد ما المالك يأكد إن الفلوس وصلت'],
+        ['issue', 'يتصدر عادي'] ] },
+      { id: 'cod', label: 'الدفع عند الاستلام', def: 'hold', enforced: true, options: [
+        ['hold', 'مايتصدرش'],
+        ['issue', 'يتصدر عادي'] ] },
+      { id: 'fraud', label: 'طلب عليه تنبيه احتيال من المتجر', def: 'hold', enforced: true, options: [
+        ['hold', 'يستنى قرار مدير النظام'],
+        ['issue', 'يتصدر عادي'] ] },
+      { id: 'international', label: 'الشحن الدولي', def: 'hold', enforced: true, options: [
+        ['hold', 'مايتصدرش لحد ما شركة الدولي تتفعّل'],
+        ['issue', 'يتصدر على شركته'] ] },
+      { id: 'gift', label: 'طلبات الإهداء', def: 'issue', enforced: true, options: [
+        ['issue', 'تتصدر عادي، ومع التجميعة ملف إهداءات منفصل (صورة لكل طلب باسم رقمه)'],
+        ['hold', 'تستنى رسالة الدعم الأول'] ] },
+      { id: 'afterStatus', label: 'حالة الطلب في المتجر بعد الإصدار', def: 'keep', enforced: true, options: [
+        ['keep', 'تفضل «تم التنفيذ» زي ما المتجر بيعملها'],
+        ['in_progress', 'ترجع «قيد التنفيذ»'] ] },
+    ],
+  },
+  {
+    id: 'shipping', title: '🚚 شركات الشحن',
+    rules: [
+      { id: 'convertMatch', type: 'text', label: 'شركات تتحول عند الإصدار (كلمات من اسمها مفصولة بـ |)', def: '', enforced: true,
+        placeholder: 'مثلاً: لوجست|أرامكس|فاستلو' },
+      { id: 'convertToId', type: 'text', label: 'رقم الشركة اللي بنحوّل لها في المتجر', def: '', enforced: true },
+      { id: 'convertToName', type: 'text', label: 'اسمها', def: '', enforced: true },
+      { id: 'convertPrice', label: 'سعر الشحن بعد التحويل', def: 'same', enforced: true, options: [
+        ['same', 'نفس اللي دفعه العميل (المجاني يفضل مجاني، والإجمالي مايتغيرش)'] ] },
+      { id: 'internationalMatch', type: 'text', label: 'كلمات بتعرّف الشحن الدولي', def: 'دولي|international', enforced: true },
+      { id: 'shippingNote', type: 'text', label: 'ملاحظة على التحويل', def: '', placeholder: 'مثلاً: مؤقت لحد تفعيل عقد الشركة' },
+    ],
+  },
+  {
+    id: 'marketplace', title: '🛒 طلبات المنصات الخارجية (اللي بتتعمل في المتجر)',
+    rules: [
+      { id: 'mirrorPrice', label: 'سعر المنتج في طلب المتجر', def: 'one', enforced: true, options: [
+        ['one', 'ريال واحد (والطلب بيتعرف بيه)'],
+        ['real', 'سعر المنصة الحقيقي (والطلب بيتعرف بحالته)'] ] },
+      { id: 'mirrorStatusId', type: 'text', label: 'رقم الحالة المخصصة لطلبات المنصات في المتجر', def: '', enforced: true },
+    ],
+  },
+  {
+    id: 'sales', title: '📞 المبيعات وخدمة العملاء',
+    rules: [
+      { id: 'couponWho', label: 'مين يعمل كوبون للعميل', def: 'agent', enforced: true, options: [
+        ['agent', 'موظف المبيعات وخدمة العملاء ومدير القسم'],
+        ['manager', 'مدير القسم بس'],
+        ['off', 'مقفول'] ] },
+      { id: 'couponMax', type: 'number', label: 'أقصى خصم للكوبون (%)', def: 10, enforced: true },
+      { id: 'couponPerDay', type: 'number', label: 'حد الكوبونات لكل موظف في اليوم (0 = مفتوح)', def: 0, enforced: true },
+    ],
+  },
+  {
+    id: 'products', title: '🏷️ المنتجات',
+    rules: [
+      { id: 'uploadVisible', label: 'المنتج لما يترفع على المتجر', def: 'visible', options: [
+        ['visible', 'ظاهر للعملاء على طول'],
+        ['hidden', 'مخفي لحد موافقة مدير النظام'] ] },
+    ],
+  },
+  {
+    id: 'content', title: '🎬 المحتوى والكامبينات',
+    rules: [
+      { id: 'campaignApprovers', type: 'multi', label: 'مين لازم يعتمد الكامبين', def: ['admin', 'projectManager', 'ads'], options: [
+        ['admin', 'مدير النظام'],
+        ['projectManager', 'مدير المشروع (مدير البراند)'],
+        ['ads', 'مسؤول الإعلانات'],
+        ['owner', 'المالك'] ] },
+    ],
+  },
+];
+
+export const RULE_DEFAULTS = Object.fromEntries(RULE_GROUPS.flatMap(g => g.rules.map(r => [r.id, r.def])));
+
+// قواعد البراند = الافتراضي + اللي اتحفظ في مستنده
+export const rulesOf = brand => ({ ...RULE_DEFAULTS, ...(brand?.rules || {}) });

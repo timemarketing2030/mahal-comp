@@ -25,6 +25,15 @@ export const SEED = {
         accounting: { enabled: true }, seo: { enabled: true },
       },
       extensions: ['ajdad.pricing', 'ajdad.whitening'],
+      // قواعد الشغل (قرارات المالك 2026-12-20). الشرح والاختيارات التانية في src/core/rules.js
+      rules: {
+        issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', afterStatus: 'keep',
+        convertMatch: 'لوجست|أرامكس|ارامكس|فاستلو|fastlo|aramex', convertToId: '2135451995', convertToName: 'سحاب', convertPrice: 'same',
+        internationalMatch: 'دولي|international', shippingNote: 'أرامكس المحلي مؤقت لحد ما عقد أرامكس يتفعّل، وبعدها يرجع يتصدر أرامكس والدولي يتصدر عليه.',
+        mirrorPrice: 'one', mirrorStatusId: '338109418',
+        couponWho: 'agent', couponMax: 10, couponPerDay: 0,
+        uploadVisible: 'visible', campaignApprovers: ['admin', 'projectManager', 'ads'],
+      },
     },
     {
       id: 'broaq', name: 'بروق', tagline: 'العطور والعود والبخور',
