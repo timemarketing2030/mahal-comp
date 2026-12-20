@@ -440,7 +440,10 @@ export const sendNotice = onCall({ region: 'europe-west1', timeoutSeconds: 60 },
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const me = await memberOf(email);
   if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
-  const { title, body, link, target = {} } = req.data || {};
+  const { title, body, link, brandId } = req.data || {};
+  // target = { to | all | admins | brandId, module }؛ وكمان مقبول to في أول مستوى (زي قسم الموظف المثالي)
+  const target = req.data?.target || (req.data?.to ? { to: [].concat(req.data.to) } : {});
+  const type = ['notice', 'star', 'task', 'info'].includes(req.data?.type) ? req.data.type : 'notice';
   if (!String(title || '').trim()) throw new HttpsError('invalid-argument', 'اكتب عنوان الإشعار.');
   const boss = me.isOwner || me.isAdmin;
   if (!boss) {
@@ -450,7 +453,7 @@ export const sendNotice = onCall({ region: 'europe-west1', timeoutSeconds: 60 },
   const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
   const to = recipients(members, target).filter(e => e !== email || target.to);
   if (!to.length) throw new HttpsError('failed-precondition', 'مفيش حد بالاختيار ده.');
-  const r = await notifyUsers(to, { type: 'notice', title, body, link, brandId: target.brandId || null }, { email, name: me.name || '' });
+  const r = await notifyUsers(to, { type, title, body, link, brandId: target.brandId || brandId || null }, { email, name: me.name || '' });
   await db.collection(`${WS}/events`).add({ type: 'notice', text: `بعت إشعار «${String(title).slice(0, 60)}» لـ ${to.length} شخص`, brandId: target.brandId || null, by: email, at: new Date() });
   return r;
 });
