@@ -69,7 +69,10 @@ export async function render(ctx) {
   const fetchFile = u => {
     if (!files.has(u)) files.set(u, call('getFile', u).then(r => {
       const bin = atob(r.b64), arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      const f = new File([arr], r.name || 'file.pdf', { type: r.mime || 'application/pdf' }); ready.set(u, f); return f;
+      const mime = r.mime || 'application/pdf', ext = { 'application/pdf': '.pdf', 'text/html': '.html', 'image/png': '.png', 'image/jpeg': '.jpg' }[mime] || '.pdf';
+      // أندرويد بيرفض مشاركة ملف من غير امتداد (زي «5 بوليصات سلة»)، فبنضيفه
+      const name = /\.[a-z0-9]{2,5}$/i.test(r.name || '') ? r.name : (r.name || 'file') + ext;
+      const f = new File([arr], name, { type: mime }); ready.set(u, f); return f;
     }).catch(e => { files.delete(u); throw e; }));
     return files.get(u);
   };
@@ -78,8 +81,8 @@ export async function render(ctx) {
   async function shareAll(us, btn) {
     const have = us.map(u => ready.get(u));
     if (have.every(Boolean)) { // جاهزين: المشاركة لازم تتنادى في نفس الضغطة
-      if (navigator.canShare?.({ files: have })) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') saveAll(have); });
-      return saveAll(have);
+      if (navigator.canShare?.({ files: have })) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
+      toast('⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها'); return saveAll(have);
     }
     const t = btn.textContent; btn.textContent = '… بيجهّز الملفات'; btn.disabled = true;
     try { await Promise.all(us.map(fetchFile)); us.forEach(u => files.get(u).then(f => ready.set(u, f))); await Promise.all(us.map(u => files.get(u))); }
