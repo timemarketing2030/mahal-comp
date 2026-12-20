@@ -24,7 +24,7 @@ export const DEFAULT_RULES = {
   ],
   roles: {
     sales: {
-      label: 'سيلز / خدمة عملاء', from: { sales: ['agent'] },
+      label: 'سيلز / خدمة عملاء', from: { sales: ['agent', 'sales_agent', 'service_agent'] },
       metrics: [
         { id: 'orders', label: 'بيعات مؤكدة', weight: 25, target: 'person', unit: 'طلب' },
         { id: 'revenue', label: 'قيمة المبيعات', weight: 15, target: 'person', unit: 'ر.س' },

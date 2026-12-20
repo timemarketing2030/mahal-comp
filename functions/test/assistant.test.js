@@ -37,7 +37,9 @@ test('التوجيه: مدير القسم لفريق قسمه بس، مدير ا
 });
 
 test('القراية: مدير البراند كل الأقسام، مدير القسم قسمه بس', () => {
-  assert.ok(ai.canRead(bm, 'a', 'accounting'));
+  assert.ok(ai.canRead(bm, 'a', 'orders'));
+  assert.ok(!ai.canRead(bm, 'a', 'accounting')); // الحسابات بدور صريح بس
+  assert.ok(ai.canRead({ brands: { a: { manager: true, modules: { accounting: 'viewer' } } } }, 'a', 'accounting'));
   assert.ok(!ai.canRead(bm, 'b', 'orders'));
   assert.ok(ai.canRead(salesMgr, 'a', 'sales'));
   assert.ok(!ai.canRead(salesMgr, 'a', 'accounting'));
@@ -174,4 +176,13 @@ test('حلقة Gemini: نتايج الأدوات بترجع functionResponse، �
 test('خطأ Gemini بيطلع برقمه (عشان التحويل لـ Claude)', async () => {
   const fetchImpl = async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'quota' } }) });
   await assert.rejects(ai.runTurnGemini({ apiKey: 'g', system: 's', contents: [], fetchImpl, deps: {} }), e => e.status === 429);
+});
+
+test('مهمة عامة من غير براند: للمالك ومدير النظام بس', () => {
+  const boss = { email: 'o@x', isOwner: true }, mgr = { email: 'm@x', brands: { b1: { manager: true } } }, w = { email: 'w@x', brands: { b1: { modules: { orders: 'viewer' } } } };
+  const brands = [{ id: 'b1', name: 'B1' }];
+  const [t] = ai.prepareTasks(boss, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x', module: 'orders' }] });
+  assert.equal(t.brandId, null); assert.equal(t.module, null);
+  assert.throws(() => ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x' }] }), /اختار البراند/);
+  assert.equal(ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x', brandId: 'b1' }] })[0].brandId, 'b1');
 });

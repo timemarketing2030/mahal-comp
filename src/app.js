@@ -53,7 +53,9 @@ async function route() {
   // «الكل»: نظرة على كل البراندات مع بعض (لأي حد عنده أكتر من براند)
   if (brandId === 'all' && ctx.brands.length > 1) {
     ctx.brand = null; applyTheme(null);
-    const all = [ALL_VIEW, ...modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace')];
+    const ws = modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace');
+    // «مهامي» أول حاجة، وبعدها نظرة كل البراندات وباقي أقسام المنصة
+    const all = [...ws.filter(m => m.id === 'mytasks'), ALL_VIEW, ...ws.filter(m => m.id !== 'mytasks')];
     const mod = all.find(m => m.id === moduleId) || all[0];
     const main = h('div', { class: 'loading' }, 'بيحمّل…');
     renderShell(null, all, main, mod);
@@ -63,13 +65,16 @@ async function route() {
     } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
     return;
   }
+  // أقسام «hub» (المساعد، المهام) على مستوى المنصة كلها، مش جوه براند: بتفتح من «كل البراندات»
+  if (brandId !== 'all' && ctx.brands.length > 1 && moduleById(moduleId)?.hub) { history.replaceState(null, '', `#/all/${moduleId}`); return route(); }
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
   applyTheme(brand);
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
-  const mods = all.filter(m => !m.parent);
+  // أقسام hub (المساعد، المهام، الحسابات المجمّعة) مكانها «كل البراندات» بس، مش قايمة البراند
+  const mods = all.filter(m => !m.parent && !(m.hub && ctx.brands.length > 1));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
@@ -158,7 +163,7 @@ const ALL_VIEW = { id: 'home', name: 'كل البراندات', icon: '🗂️',
 function renderShell(brand, mods, main, active) {
   const here = brand?.id || 'all';
   const brandSel = ctx.brands.length > 1
-    ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' ? active.id : 'home'}`) },
+    ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' && (!active.hub || e.target.value === 'all') ? active.id : 'home'}`) },
       h('option', { value: 'all', selected: here === 'all' }, '🗂️ كل البراندات'),
       ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, brandLabel(b))))
     : h('div', { class: 'brand-name' }, brand ? brand.name : '');

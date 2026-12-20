@@ -2,6 +2,7 @@
 //
 // id        المعرّف (بيظهر في اللينك: #/<brand>/<id>)
 // scope     brand: جوه كل براند · workspace: على مستوى الشركة (زي الإدارة)
+// hub       قسم workspace بيفتح دايمًا من «كل البراندات» (لو الشخص ليه أكتر من براند)
 // roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
@@ -51,9 +52,25 @@ export const MODULES = [
     config: [{ id: 'noAccounting', type: 'bool', label: 'ماتنزّلش تكلفة التعاونات المدفوعة في الحسابات (الافتراضي إنها بتنزل كمصروف تسويق)' }],
   },
   {
+    // سلاسل الحلقات (شخصية ثابتة ومواعيد نشر): تاب جوه استوديو المحتوى، بياناته brands/<b>/m/series/…
+    id: 'series', name: 'السلاسل', icon: '🎞️', scope: 'brand', status: 'live', parent: 'content',
+    roles: ['viewer', 'writer', 'manager'], load: () => import('./series/index.js'),
+  },
+  {
     // شاشات المتابعة جوه المنصة من داتا تطبيق المبيعات، وشغل الموظف لسه من التطبيق (تاب جوه القسم، legacyUrl لكل براند)
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
-    roles: ['viewer', 'agent', 'manager'], load: () => import('./sales/index.js'),
+    roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
+  },
+  {
+    // مساعد الشات في المتجر (زي رفد): التصعيدات بتنزل مهام، الأسئلة اللي ماعرفش يرد عليها، الكوبونات، المهتمين، وتقرير أسبوعي.
+    // البيانات بيجيبها «الجسر» (مهمة مجدولة) على /hooks/csbot/<brand>، والكتابة من السيرفر بس. شوف functions/src/csbot.js
+    id: 'csbot', name: 'مساعد خدمة العملاء', icon: '💬', scope: 'brand', status: 'live',
+    roles: ['viewer', 'agent', 'manager'], load: () => import('./csbot.js'),
+    config: [
+      { id: 'botName', label: 'اسم المساعد اللي العملاء بيشوفوه' },
+      { id: 'dashboardUrl', label: 'لينك لوحة المساعد (صندوق المحادثات)' },
+      { id: 'assignees', label: 'مين يستلم التصعيدات والمهتمين (إيميلات بفاصلة). فاضي = سيلز/خدمة العملاء في القسم ده أو المبيعات' },
+    ],
   },
   {
     id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'live',
@@ -81,12 +98,22 @@ export const MODULES = [
   },
   {
     // المساعد الذكي (Claude): للقادة بس (المالك، مدير النظام، مدير البراند، مدير القسم). leaders: شوف isLeader
-    id: 'assistant', name: 'المساعد الذكي', icon: '🤖', scope: 'workspace', status: 'live', leaders: true,
+    id: 'assistant', name: 'المساعد الذكي', icon: '🤖', scope: 'workspace', status: 'live', leaders: true, hub: true,
     roles: ['viewer'], load: () => import('./assistant.js'),
   },
   {
+    // مهامي: المهام اللي عليّا من كل البراندات (أول حاجة في «كل البراندات»). hub: بيفتح من «كل البراندات» مش جوه براند
+    id: 'mytasks', name: 'مهامي', icon: '📋', scope: 'workspace', status: 'live', hub: true,
+    roles: ['viewer'], load: () => import('./mytasks.js'),
+  },
+  {
+    // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه (في أي براند ليه صلاحية فيه) ويتابع مين خلّص
+    id: 'tasks', name: 'مهمة مباشرة', icon: '✅', scope: 'workspace', status: 'live', leaders: true, hub: true,
+    roles: ['viewer'], load: () => import('./tasks.js'),
+  },
+  {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
-    id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting',
+    id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {
@@ -105,7 +132,7 @@ export const MODULES = [
 
 export const ROLE_LABELS = {
   viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
-  writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز / خدمة عملاء',
+  writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز + خدمة عملاء', sales_agent: 'سيلز', service_agent: 'خدمة عملاء',
   media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
