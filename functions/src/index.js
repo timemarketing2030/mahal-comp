@@ -358,7 +358,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     const want = new Set(refs.map(String));
     orders = (data.orders || []).filter(o => want.has(String(o['رقم الطلب'])));
   }
-  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false });
+  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], customer: o['العميل'], phone: o['الجوال'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim(), flags: [o['ملاحظات'], o['الفرز'], o['النوع'], o['الدفع']].join(' ') })), { dryRun: dryRun !== false });
   const done = (out.plan || []).filter(p => p.ok && p.step === 'issue').map(p => p.ref);
   if (!out.dryRun && done.length) {
     // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.

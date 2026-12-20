@@ -31,12 +31,15 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
   const r = await relay(), token = sec.accessToken;
-  const plan = [];
+  const plan = []; let amazonList = null;
   for (const o of orders) {
     const ref = String(o.ref).trim();
     if (/^\d{3}-\d{7}-\d{7}$/.test(ref)) { // طلب أمازون: بيتعمل له طلب في سلة باسم العميل وحالته «طلبات أمازون»
-      const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(String(o.customer || '').trim()));
-      const m = (l.body?.data || []).find(x => /أمازون/.test(x.status?.name || '') && Date.now() - new Date(x.date?.date || x.created_at || 0) < 5 * 864e5);
+      if (!amazonList) { const l = await salla(r, token, 'get', 'orders?status=338109418&per_page=50'); amazonList = (l.body?.data || []).filter(x => /أمازون/.test(x.status?.name || '')); }
+      const ph = String(o.phone || '').replace(/\D/g, '').slice(-9), nm = String(o.customer || '').trim().toLowerCase();
+      const m = amazonList.find(x => { const c = x.customer || {}; const xp = String((c.mobile_code || '') + (c.mobile || '')).replace(/\D/g, '').slice(-9);
+        const xn = String(c.full_name || c.name || [c.first_name, c.last_name].join(' ')).toLowerCase();
+        return (ph && xp === ph) || (nm && xn.includes(nm)); });
       plan.push(m ? { ref, ok: false, skip: true, amazon: true, statusName: 'طلبات أمازون', msg: `اتعمل في سلة #${m.reference_id} واتصدر` }
                   : { ref, ok: false, amazon: true, msg: 'طلب أمازون — بيتصدر من مسار أمازون (إصدار استثنائي)' });
       continue;
