@@ -8,12 +8,14 @@ export const REDIRECT = 'https://europe-west1-ajdad-products.cloudfunctions.net/
 const GRAPH = 'https://graph.facebook.com/v21.0';
 const SNAP_ADS = 'https://adsapi.snapchat.com/v1';
 const SNAP_AUTH = 'https://accounts.snapchat.com/login/oauth2';
+const GADS = 'https://googleads.googleapis.com/v26';
+const GTOKEN = 'https://oauth2.googleapis.com/token';
 
 export const AD_PLATFORMS = {
   meta: { name: 'ميتا (فيسبوك وإنستجرام)', clientId: '1086951151082694', configId: '1166382832818002', ready: true },
   snap: { name: 'سناب شات', clientId: 'ab955e5f-399c-4652-bb98-97023b6fef05', ready: true },
   tiktok: { name: 'تيك توك', ready: false },
-  google: { name: 'جوجل', ready: false },
+  google: { name: 'جوجل', clientId: '476262795068-efqfv6km3332csanjte5ka6ha9pb9jvu.apps.googleusercontent.com', ready: true, needsDevToken: true },
 };
 
 export function authUrl(platform, state) {
@@ -22,6 +24,9 @@ export function authUrl(platform, state) {
     client_id: p.clientId, redirect_uri: REDIRECT, state, config_id: p.configId, response_type: 'code', override_default_response_type: 'true' })}`;
   if (platform === 'snap') return `${SNAP_AUTH}/authorize?${new URLSearchParams({
     client_id: p.clientId, redirect_uri: REDIRECT, response_type: 'code', scope: 'snapchat-marketing-api', state })}`;
+  if (platform === 'google') return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+    client_id: p.clientId, redirect_uri: REDIRECT, response_type: 'code', scope: 'https://www.googleapis.com/auth/adwords',
+    access_type: 'offline', prompt: 'consent', state })}`;
   throw new Error('المنصة دي لسه ماتجهزتش.');
 }
 
@@ -40,6 +45,7 @@ export async function exchange(platform, code, clientSecret) {
     return { accessToken: b.access_token, refreshToken: null, expiresAt: b.expires_in ? Date.now() + b.expires_in * 1e3 : null };
   }
   if (platform === 'snap') return snapToken({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, p.clientId, clientSecret);
+  if (platform === 'google') return googleToken({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, clientSecret);
   throw new Error('unsupported');
 }
 async function snapToken(params, clientId, clientSecret) {
@@ -47,15 +53,22 @@ async function snapToken(params, clientId, clientSecret) {
     body: new URLSearchParams({ ...params, client_id: clientId, client_secret: clientSecret }) }));
   return { accessToken: b.access_token, refreshToken: b.refresh_token || params.refresh_token || null, expiresAt: Date.now() + (b.expires_in || 1800) * 1e3 };
 }
-// توكن شغال (سناب بيخلص كل نص ساعة فبنجدده)
+async function googleToken(params, clientSecret) {
+  const b = await json(await fetch(GTOKEN, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ ...params, client_id: AD_PLATFORMS.google.clientId, client_secret: clientSecret }) }));
+  return { accessToken: b.access_token, refreshToken: b.refresh_token || params.refresh_token || null, expiresAt: Date.now() + (b.expires_in || 3600) * 1e3 };
+}
+// توكن شغال (سناب بيخلص كل نص ساعة وجوجل كل ساعة فبنجدده)
 export async function freshToken(platform, tok, clientSecret) {
+  if (platform === 'google' && tok.refreshToken && (!tok.expiresAt || tok.expiresAt < Date.now() + 120e3))
+    return { ...tok, ...(await googleToken({ grant_type: 'refresh_token', refresh_token: tok.refreshToken }, clientSecret)), refreshed: true };
   if (platform === 'snap' && tok.refreshToken && (!tok.expiresAt || tok.expiresAt < Date.now() + 120e3))
     return { ...tok, ...(await snapToken({ grant_type: 'refresh_token', refresh_token: tok.refreshToken }, AD_PLATFORMS.snap.clientId, clientSecret)), refreshed: true };
   return tok;
 }
 
 // الحسابات الإعلانية اللي التوكن واصل لها: [{accountId, name, currency, timezone}]
-export async function listAccounts(platform, token) {
+export async function listAccounts(platform, token, app = {}) {
   if (platform === 'meta') {
     const b = await json(await fetch(`${GRAPH}/me/adaccounts?${new URLSearchParams({ fields: 'account_id,name,currency,timezone_name', limit: '200', access_token: token })}`));
     return (b.data || []).map(a => ({ accountId: String(a.account_id), name: a.name || a.account_id, currency: a.currency || null, timezone: a.timezone_name || null }));
@@ -64,6 +77,20 @@ export async function listAccounts(platform, token) {
     const b = await json(await fetch(`${SNAP_ADS}/me/organizations?with_ad_accounts=true`, { headers: { authorization: `Bearer ${token}` } }));
     return (b.organizations || []).flatMap(o => o.organization?.ad_accounts || [])
       .map(a => ({ accountId: String(a.id), name: a.name || a.id, currency: a.currency || null, timezone: a.timezone || null }));
+  }
+  if (platform === 'google') {
+    const H = gHeaders(token, app);
+    const b = await json(await fetch(`${GADS}/customers:listAccessibleCustomers`, { headers: H }));
+    const out = [];
+    for (const rn of b.resourceNames || []) {
+      const id = rn.split('/')[1];
+      try {
+        const r = await gSearch(id, 'SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, customer.manager FROM customer', H);
+        const c = r[0]?.customer || {};
+        if (!c.manager) out.push({ accountId: id, name: c.descriptiveName || id, currency: c.currencyCode || null, timezone: c.timeZone || null });
+      } catch { /* حساب مقفول أو مالوش صلاحية */ }
+    }
+    return out;
   }
   return [];
 }
@@ -98,7 +125,34 @@ export function tzOffset(tz, at = new Date()) {
 const addDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
 // صرف الحملات بين تاريخين (شاملين) ← { date: [campaign] }
-export async function fetchDays(platform, token, acct, from, to) {
+const gHeaders = (token, app) => ({ authorization: `Bearer ${token}`, 'developer-token': app.developerToken || '', 'content-type': 'application/json' });
+async function gSearch(customerId, query, H) {
+  const rows = [];
+  let pageToken;
+  for (let i = 0; i < 50; i++) {
+    const b = await json(await fetch(`${GADS}/customers/${customerId}/googleAds:search`, { method: 'POST', headers: H, body: JSON.stringify({ query, pageToken }) }));
+    rows.push(...(b.results || []));
+    if (!(pageToken = b.nextPageToken)) break;
+  }
+  return rows;
+}
+// صفوف جوجل (campaign × segments.date) ← { date: [campaign] }. التكلفة بالميكرو.
+export function googleRowsToDays(rows = [], currency = null) {
+  const days = {};
+  for (const r of rows) {
+    const date = r.segments?.date, m = r.metrics || {};
+    if (!date || !(+m.costMicros || +m.conversions)) continue;
+    (days[date] ||= []).push({ campaignId: String(r.campaign?.id), name: r.campaign?.name || '', spend: (+m.costMicros || 0) / 1e6,
+      purchases: +m.conversions || 0, value: +m.conversionsValue || 0, currency });
+  }
+  return days;
+}
+
+export async function fetchDays(platform, token, acct, from, to, app = {}) {
+  if (platform === 'google') {
+    const rows = await gSearch(acct.accountId, `SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`, gHeaders(token, app));
+    return googleRowsToDays(rows, acct.currency);
+  }
   if (platform === 'meta') {
     const days = {};
     let url = `${GRAPH}/act_${acct.accountId}/insights?${new URLSearchParams({ level: 'campaign', time_increment: '1', limit: '500',

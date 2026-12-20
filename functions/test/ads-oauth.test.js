@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { metaRowsToDays, snapStatsToDays, tzOffset, authUrl, REDIRECT } from '../src/ads-oauth.js';
+import { metaRowsToDays, snapStatsToDays, googleRowsToDays, tzOffset, authUrl, REDIRECT } from '../src/ads-oauth.js';
 
 test('ميتا: صف لكل حملة في اليوم، والشراء من omni_purchase قبل purchase', () => {
   const d = metaRowsToDays([
@@ -30,4 +30,15 @@ test('فرق التوقيت ورابط الموافقة', () => {
   assert.equal(u.searchParams.get('state'), 'abc');
   assert.ok(u.searchParams.get('config_id'));
   assert.throws(() => authUrl('tiktok', 'x'));
+});
+
+test('جوجل: التكلفة بالميكرو والتحويلات من المقاييس', () => {
+  const d = googleRowsToDays([
+    { segments: { date: '2026-12-19' }, campaign: { id: '55', name: 'اجمل' }, metrics: { costMicros: '813500000', conversions: 4.5, conversionsValue: 1200 } },
+    { segments: { date: '2026-12-19' }, campaign: { id: '56', name: 'موقوفة' }, metrics: { costMicros: '0', conversions: 0 } },
+  ], 'SAR');
+  assert.deepEqual(d, { '2026-12-19': [{ campaignId: '55', name: 'اجمل', spend: 813.5, purchases: 4.5, value: 1200, currency: 'SAR' }] });
+  const u = new URL(authUrl('google', 's'));
+  assert.equal(u.searchParams.get('access_type'), 'offline');
+  assert.equal(u.searchParams.get('scope'), 'https://www.googleapis.com/auth/adwords');
 });

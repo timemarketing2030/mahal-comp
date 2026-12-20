@@ -988,15 +988,17 @@ async function adPull(p, days = 3) {
   try {
     let tok = (await adTokRef(p).get()).data();
     if (!tok?.accessToken) return { accounts: 0, skipped: true };
-    const fresh = await adsApi.freshToken(p, tok, p === 'snap' ? await adSecret(p) : null);
+    const app = p === 'meta' ? {} : (await adAppRef(p).get()).data() || {};
+    const fresh = await adsApi.freshToken(p, tok, app.clientSecret || null);
     if (fresh.refreshed) { delete fresh.refreshed; await adTokRef(p).set(fresh, { merge: true }); }
-    const accounts = await adsApi.listAccounts(p, fresh.accessToken);
+    if (adsApi.AD_PLATFORMS[p].needsDevToken && !app.developerToken) throw new Error('توكن المطوّر بتاع Google Ads لسه مش متحفوظ.');
+    const accounts = await adsApi.listAccounts(p, fresh.accessToken, app);
     const to = riyadhToday(), from = new Date(Date.parse(to) - (days - 1) * 864e5).toISOString().slice(0, 10);
     const errors = [];
     for (const a of accounts) {
       const A = db.doc(`${WS}/adAccounts/${p}_${a.accountId}`);
       try {
-        const got = await adsApi.fetchDays(p, fresh.accessToken, a, from, to);
+        const got = await adsApi.fetchDays(p, fresh.accessToken, a, from, to, app);
         const batch = db.batch();
         for (const d of acc.daysBetween(from, to)) batch.set(A.collection('days').doc(d), { campaigns: got[d] || [], currency: a.currency || null, at: new Date() });
         batch.set(A, { platform: p, accountId: a.accountId, name: a.name, currency: a.currency, timezone: a.timezone, lastSync: new Date().toISOString(), lastError: null }, { merge: true });
@@ -1015,10 +1017,12 @@ async function adPull(p, days = 3) {
 export const adOAuthSecret = onCall({ region: 'europe-west1' }, async req => {
   const email = await requireAdmin(req.auth);
   const p = adPlatform(req.data?.platform);
-  const secretVal = String(req.data?.clientSecret || '').trim();
-  if (secretVal.length < 10 || secretVal.length > 300 || /\s/.test(secretVal)) throw new HttpsError('invalid-argument', 'السيكرت شكله مش مظبوط.');
-  await adAppRef(p).set({ clientSecret: secretVal, by: email, at: new Date() });
-  await adStatRef(p).set({ hasSecret: true }, { merge: true });
+  const ok = v => v.length >= 10 && v.length <= 300 && !/\s/.test(v);
+  const secretVal = String(req.data?.clientSecret || '').trim(), dev = String(req.data?.developerToken || '').trim();
+  if (!secretVal && !dev) throw new HttpsError('invalid-argument', 'مفيش حاجة تتحفظ.');
+  if ((secretVal && !ok(secretVal)) || (dev && !ok(dev))) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط.');
+  await adAppRef(p).set({ ...(secretVal ? { clientSecret: secretVal } : {}), ...(dev ? { developerToken: dev } : {}), by: email, at: new Date() }, { merge: true });
+  await adStatRef(p).set({ ...(secretVal ? { hasSecret: true } : {}), ...(dev ? { hasDevToken: true } : {}) }, { merge: true });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${adsApi.AD_PLATFORMS[p].name}: اتحفظ سيكرت التطبيق`, by: email, at: new Date() });
   return { ok: true };
 });
@@ -1037,7 +1041,7 @@ export const adPlatforms = onCall({ region: 'europe-west1' }, async req => {
     const s = (await adStatRef(id).get()).data() || {};
     const accounts = x.ready ? (await db.collection(`${WS}/adAccounts`).where('platform', '==', id).get()).docs
       .map(d => ({ key: d.id, name: d.data().name, currency: d.data().currency, lastSync: d.data().lastSync || null, lastError: d.data().lastError || null })) : [];
-    out.push({ id, name: x.name, ready: x.ready, hasSecret: !!s.hasSecret, status: s.status || 'pending', lastSync: s.lastSync || null, lastError: s.lastError || null, accounts });
+    out.push({ id, name: x.name, ready: x.ready, hasSecret: !!s.hasSecret, needsDevToken: !!x.needsDevToken, hasDevToken: !!s.hasDevToken, status: s.status || 'pending', lastSync: s.lastSync || null, lastError: s.lastError || null, accounts });
   }
   return { platforms: out };
 });

@@ -26,10 +26,12 @@ export async function adsConnectView({ store, brand }, redraw) {
     if (!p.ready) return h('div', { class: 'connect-box' }, h('b', {}, p.name), ' ', h('small', { class: 'muted' }, 'بنجهّز تطبيق المطوّر بتاعها.'));
     const secret = h('input', { type: 'password', autocomplete: 'new-password', 'data-lpignore': 'true', 'data-1p-ignore': 'true', dir: 'ltr', size: 28,
       placeholder: p.hasSecret ? 'متحفوظ ✓ (لزق جديد لو اتغير)' : 'Client Secret / App Secret' });
+    const dev = p.needsDevToken ? h('input', { type: 'password', autocomplete: 'new-password', 'data-lpignore': 'true', 'data-1p-ignore': 'true', dir: 'ltr', size: 24,
+      placeholder: p.hasDevToken ? 'توكن المطوّر متحفوظ ✓' : 'Developer token (Google Ads)' }) : null;
     const save = h('button', { onclick: async () => {
-      if (!secret.value.trim()) return;
+      if (!secret.value.trim() && !dev?.value.trim()) return;
       save.disabled = true;
-      try { await store.call('adOAuthSecret', { platform: p.id, clientSecret: secret.value.trim() }); secret.value = ''; await redraw(); }
+      try { await store.call('adOAuthSecret', { platform: p.id, clientSecret: secret.value.trim(), developerToken: dev?.value.trim() || '' }); secret.value = ''; if (dev) dev.value = ''; await redraw(); }
       catch (e) { fail(e, save, 'احفظ'); }
     } }, 'احفظ');
     const go = h('button', { class: 'primary', disabled: !p.hasSecret, onclick: async () => {
@@ -46,7 +48,7 @@ export async function adsConnectView({ store, brand }, redraw) {
     return h('div', { class: 'connect-box' },
       h('p', {}, h('b', {}, p.name), ' ', h('small', { class: 'muted' }, state)),
       p.lastError ? h('p', { class: 'small err' }, '⚠️ ' + p.lastError) : null,
-      h('div', { class: 'chips' }, secret, save),
+      h('div', { class: 'chips' }, secret, dev, save),
       h('div', { class: 'chips' }, go, pull),
       p.accounts.length ? h('ul', { class: 'list' }, p.accounts.map(a => h('li', {}, h('span', {}, a.name, ' ', h('small', { class: 'muted' }, `${a.currency || ''} · ${a.lastError ? '⚠️ ' + a.lastError : 'آخر سحب ' + when(a.lastSync)}`))))) : null,
       msg);
