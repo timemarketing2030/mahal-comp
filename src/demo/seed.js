@@ -13,7 +13,6 @@ export const SEED = {
         { type: 'salla', label: 'ajdad2030.com', status: 'on' },
         { type: 'amazon', label: 'أمازون السعودية', status: 'on' },
         { type: 'google_ads', label: 'حساب جوجل', status: 'on' },
-        { type: 'ads_sheet', label: 'شيت الصرف اليومي', status: 'on' },
       ],
       modules: {
         orders: { enabled: true },

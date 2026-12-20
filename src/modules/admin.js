@@ -164,7 +164,7 @@ function brandEditor(b, store, refresh, redraw) {
       onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
     }, h('option', { value: '' }, '+ إضافة منصة / قناة'),
       Object.entries(CONNECTOR_KINDS).map(([k, l]) => h('optgroup', { label: l },
-        Object.entries(CONNECTORS).filter(([, c]) => c.kind === k).map(([id, c]) => h('option', { value: id }, c.name))))));
+        Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([id, c]) => h('option', { value: id }, c.name))))));
 
   const mods = h('div', { class: 'checks' }, brandModules.map(m => {
     const cfg = b.modules[m.id] || {};
@@ -314,7 +314,7 @@ async function log({ store }) {
 
 async function connectors() {
   return h('div', { class: 'grid' }, Object.entries(CONNECTOR_KINDS).map(([k, l]) => card(l,
-    h('ul', { class: 'list' }, Object.entries(CONNECTORS).filter(([, c]) => c.kind === k).map(([, c]) =>
+    h('ul', { class: 'list' }, Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([, c]) =>
       h('li', {}, h('span', {}, c.icon, ' ', h('b', {}, c.name)),
         h('small', { class: 'muted' }, c.capabilities.map(x => CAPABILITY_LABELS[x] || x).join('، '))))))));
 }
