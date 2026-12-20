@@ -3,7 +3,7 @@ import { h, card, empty } from '../core/ui.js';
 import { notifications, onNotifications } from '../core/presence.js';
 import { MODULES } from './index.js';
 
-const TYPE_ICON = { notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
+const TYPE_ICON = { report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
 export async function render({ store, member, brands, user }) {
@@ -11,7 +11,7 @@ export async function render({ store, member, brands, user }) {
   const draw = items => list.replaceChildren(...(items.length ? items.map(n => h('li', { class: n.read ? '' : 'unread' },
     h('div', { class: 'note-body', onclick: () => { if (!n.read) store.readNotification(n.id).catch(() => {}); if (n.link) location.hash = n.link.replace(/^#/, ''); } },
       h('b', {}, TYPE_ICON[n.type] || '🔔', ' ', n.title),
-      n.body ? h('div', { class: 'small' }, n.body) : null,
+      n.body ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, n.body) : null,
       h('small', { class: 'muted' }, when(n.at), n.from?.name ? ' · من ' + n.from.name : '')),
     h('div', { class: 'chips' },
       !n.read && h('button', { class: 'link', onclick: () => store.readNotification(n.id) }, 'اتقرا'),
