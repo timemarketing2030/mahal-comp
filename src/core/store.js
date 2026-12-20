@@ -5,6 +5,7 @@ import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.j
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
 import { SEED } from '../demo/seed.js';
+import * as PM from '../modules/products/model.js';
 
 const FB = 'https://www.gstatic.com/firebasejs/12.9.0';
 
@@ -52,6 +53,19 @@ function demoStore() {
       if (name === 'fulfillment') throw new Error('تجهيز الطلبات مش متاح في الوضع التجريبي.');
       if (name === 'provisionBrand') { const d = 'https://drive.google.com/'; const st = { folder: { url: d }, products: { url: d }, content: { url: d }, backup: { url: d }, sheet: { url: d } }; const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.storage = st; save(); } return st; }
       if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
+      // المنتجات في التجريبي: المنصة الوهمية = remote المحفوظ، والرفع بيكتب فيه
+      if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
+      if (name === 'productsPush') {
+        const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.values(P0.remote || {}).filter(x => x.channel === data.channel);
+        const items = data.ids.map(id => ({ id, ...P0.items?.[id], cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku);
+        const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15 }) }));
+        if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
+          const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
+          P0.remote['salla_' + ref] = { ...it, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; delete P0.remote['salla_' + ref].links; delete P0.remote['salla_' + ref].id;
+          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; p.ok = true; p.ref = ref;
+        }
+        save(); return { dryRun: data.dryRun !== false, channel: data.channel, plan: plan.map(({ payload, ...x }) => x) };
+      }
       const b = db.brands.find(x => x.id === data.brandId); const ch = b?.channels?.[data.index];
       if (!ch) throw new Error('القناة مش موجودة.');
       if (name === 'connectChannel') {

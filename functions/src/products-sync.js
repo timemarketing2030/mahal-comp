@@ -1,0 +1,139 @@
+// قسم المنتجات على السيرفر: سحب منتجات كل منصة لنسخة جوه المنصة (m/products/remote)،
+// والرفع من الكتالوج (m/products/items + m/products/costs) للمنصة: إنشاء أو تحديث الحقول اللي اتغيرت بس.
+// سلة بتعدّي من وسيط Apps Script (قفل الـ IP)، فالوسيط لازم يسمح بـ POST products و PUT products/{id}.
+import { sallaGet } from './salla-http.js';
+import { relay, salla } from './salla-issue.js';
+import { resolveSecret } from './sync.js';
+import * as P from './products.js';
+import { loadRules } from './rules.js';
+
+export const SUPPORTED = ['salla', 'woocommerce'];
+const errMsg = b => (b && (b.error?.message || b.message || (b.error?.fields && JSON.stringify(b.error.fields)) || JSON.stringify(b.error || b).slice(0, 240))) || '';
+
+export async function loadSettings(db, B) {
+  return (await db.doc(`${B}/m/products/config/settings`).get()).data() || {};
+}
+const chOpts = (settings, type) => ({ taxPct: 0, ...(type === 'salla' ? { taxPct: 15 } : {}), ...(settings.channels?.[type] || {}) });
+
+async function channelOf(db, WS, brand, type) {
+  const ch = (brand.channels || []).find(c => c.type === type && c.status === 'live' && c.secretKey);
+  if (!ch) throw new Error('البراند مش متربط بالمنصة دي.');
+  const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
+  return { ch, s };
+}
+
+// كل منتجات المنصة (صفحة صفحة)
+async function* pages(type, s) {
+  if (type === 'salla') {
+    for (let page = 1; page <= 80; page++) {
+      const r = await sallaGet(`https://api.salla.dev/admin/v2/products?per_page=50&page=${page}`, s.accessToken);
+      if (r.status !== 200) throw new Error(`سلة ردت ${r.status} ${errMsg(r.body)}`);
+      const list = r.body?.data || [];
+      if (list.length) yield list;
+      if (!list.length || page >= (r.body?.pagination?.totalPages || 1)) return;
+    }
+  } else if (type === 'woocommerce') {
+    for (let page = 1; page <= 40; page++) {
+      const r = await fetch(`${s.url}/wp-json/wc/v3/products?per_page=100&page=${page}`, { headers: wooH(s), signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`ووكومرس رد ${r.status}`);
+      const list = await r.json();
+      if (list.length) yield list;
+      if (!list.length || page >= (+r.headers.get('x-wp-totalpages') || 1)) return;
+    }
+  }
+}
+const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'Content-Type': 'application/json' });
+
+// سحب منتجات منصة واحدة لنسخة المنصة. اللي اتشال من المنصة بيتشال من النسخة.
+export async function pullChannel(db, WS, brandId, type) {
+  const B = `${WS}/brands/${brandId}`;
+  const brand = (await db.doc(B).get()).data();
+  const settings = await loadSettings(db, B);
+  const { s } = await channelOf(db, WS, brand, type);
+  const opts = chOpts(settings, type);
+  const C = `${B}/m/products/remote`;
+  const seen = new Set();
+  const list = [];
+  for await (const page of pages(type, s)) for (const p of page) {
+    const d = P.fromChannel[type](p, opts);
+    const id = `${type}_${d.ref}`;
+    seen.add(id); list.push({ id, ...d });
+  }
+  const now = new Date().toISOString();
+  const old = await db.collection(C).where('channel', '==', type).select().get();
+  const ops = [...list.map(d => ['set', d.id, { ...d, pulledAt: now }]), ...old.docs.filter(x => !seen.has(x.id)).map(x => ['del', x.id])];
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = db.batch();
+    for (const [op, id, d] of ops.slice(i, i + 400)) op === 'set' ? batch.set(db.doc(`${C}/${id}`), d) : batch.delete(db.doc(`${C}/${id}`));
+    await batch.commit();
+  }
+  await db.doc(`${B}/m/products/config/pull_${type}`).set({ at: now, count: list.length });
+  return { channel: type, count: list.length, removed: ops.filter(o => o[0] === 'del').length, list };
+}
+
+// الكتالوج كامل مع التكلفة (التكلفة في مجموعة لوحدها عشان مش أي حد يشوفها)
+export async function loadCatalog(db, B, ids = null) {
+  const [items, costs] = await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/costs`).get()]);
+  const cost = new Map(costs.docs.map(d => [d.id, d.data().cost]));
+  const want = ids ? new Set(ids) : null;
+  return items.docs.filter(d => !want || want.has(d.id)).map(d => ({ id: d.id, ...d.data(), cost: cost.get(d.id) ?? null })).filter(x => !x.deleted);
+}
+
+// الرفع: dryRun يرجّع الخطة بس. بيسحب منتجات المنصة الأول عشان المقارنة تبقى على آخر حاجة.
+export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, by = null } = {}) {
+  if (!SUPPORTED.includes(type)) throw new Error('الرفع على المنصة دي لسه مش مدعوم.');
+  const B = `${WS}/brands/${brandId}`;
+  const brand = (await db.doc(B).get()).data();
+  const settings = await loadSettings(db, B);
+  const opts = chOpts(settings, type);
+  // قاعدة البراند: المنتج الجديد يترفع ظاهر للعملاء ولا مخفي (قواعد الشغل ← المنتجات)
+  const hidden = (await loadRules(db, WS, brandId)).uploadVisible === 'hidden';
+  const pulled = await pullChannel(db, WS, brandId, type);
+  const items = await loadCatalog(db, B, ids);
+  const { rows } = P.match(items, pulled.list, type);
+  const cats = P.categoryIndex(pulled.list, opts.categoryMap);
+  const plan = rows.map(({ item, remote }) => {
+    const categoryId = item.category ? cats.get(String(item.category).trim().replace(/\s+/g, ' ')) || null : null;
+    const p = P.planPush(type, item, remote, { ...opts, categoryId, brandRef: opts.brandRef, hidden });
+    if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = `القسم «${item.category}» مش لاقيه على المنصة`;
+    return { id: item.id, sku: item.sku, name: item.name, ...p };
+  });
+  if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, ...x }) => x) };
+
+  const { s } = await channelOf(db, WS, brand, type);
+  const send = type === 'salla' ? await sallaSender(s) : wooSender(s);
+  for (const p of plan) {
+    if (!['create', 'update'].includes(p.action)) continue;
+    try {
+      let res = await send(p.action, p.ref, p.payload);
+      if (p.statusTo && send.status) res = { ...res, ...(await send.status(p.ref, p.statusTo)), status: p.statusTo };
+      const d = P.fromChannel[type](res, opts);
+      p.ok = true; p.ref = d.ref;
+      await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...d, pulledAt: new Date().toISOString() });
+      await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by } } }, { merge: true });
+    } catch (e) { p.ok = false; p.error = e.message; }
+  }
+  return { dryRun: false, channel: type, plan: plan.map(({ payload, ...x }) => x) };
+}
+
+async function sallaSender(s) {
+  const r = await relay();
+  const call = async (method, path, payload) => {
+    const out = await salla(r, s.accessToken, method, path, payload);
+    if (out.status === 403 && /relay|مسموح|allowed/i.test(errMsg(out.body))) throw new Error('وسيط سلة مش سامح برفع المنتجات لسه (محتاج تحديث).');
+    if (out.status < 200 || out.status >= 300) throw new Error(`سلة ردت ${out.status}: ${errMsg(out.body)}`);
+    return out.body?.data || {};
+  };
+  const send = (action, ref, payload) => call(action === 'create' ? 'POST' : 'PUT', action === 'create' ? 'products' : `products/${ref}`, payload);
+  send.status = (ref, status) => call('POST', `products/${ref}/status`, { status });
+  return send;
+}
+function wooSender(s) {
+  return async (action, ref, payload) => {
+    const r = await fetch(`${s.url}/wp-json/wc/v3/products${action === 'create' ? '' : '/' + ref}`, { method: action === 'create' ? 'POST' : 'PUT', headers: wooH(s), body: JSON.stringify(payload), signal: AbortSignal.timeout(60000) });
+    const body = await r.json().catch(() => null);
+    if (r.status === 401 || r.status === 403) throw new Error('ووكومرس رفض الكتابة: المفتاح لازم يبقى «قراءة وكتابة».');
+    if (!r.ok) throw new Error(`ووكومرس رد ${r.status}: ${errMsg(body)}`);
+    return body || {};
+  };
+}

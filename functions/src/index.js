@@ -20,6 +20,7 @@ import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients } from './notify.js';
 import { passkeyHandlers } from './passkey.js';
 import { loadRules, isFridayRiyadh } from './rules.js';
+import { pullChannel, pushChannel, loadCatalog, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
 dns.setDefaultResultOrder('ipv4first');
@@ -628,15 +629,21 @@ export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
   const cfg = brand?.modules?.accounting || {};
   const C = `${WS}/brands/${brandId}/m/accounting/costs`;
   const existing = new Map((await db.collection(C).get()).docs.map(d => [d.id, d.data()]));
-  const out = { channels: {}, sheet: null, products: null };
+  const out = { channels: {}, sheet: null, products: null, catalog: null };
 
-  // المصادر الخارجية بالكود: نظام المنتجات الأول (لو البراند متحدد له)، وبعده شيت التسعير للأكواد الناقصة
+  // المصادر الخارجية بالكود: كتالوج المنتجات اللي جوه المنصة الأول، وبعده نظام المنتجات القديم (لو متحدد)، وبعده شيت التسعير
   const sheet = new Map();
+  try {
+    const cat = await loadCatalog(db, `${WS}/brands/${brandId}`);
+    let n = 0;
+    for (const it of cat) if (it.sku && it.cost != null && it.cost > 0) { sheet.set(String(it.sku).trim().toLowerCase(), { sku: it.sku, name: it.name, cost: it.cost, source: 'catalog' }); n++; }
+    out.catalog = { rows: n, error: null };
+  } catch (e) { out.catalog = { rows: 0, error: e.message }; }
   if (cfg.productsCollection) {
     try {
       const snap = await getFirestore().collection(String(cfg.productsCollection).trim()).get();
       const list = acc.productsCosts(snap.docs.map(d => ({ id: d.id, data: d.data() })), { skuField: cfg.productsSkuField || 'sku', costField: cfg.productsCostField || 'cost' });
-      for (const x of list) sheet.set(x.sku.toLowerCase(), { ...x, source: 'products' });
+      for (const x of list) if (!sheet.has(x.sku.toLowerCase())) sheet.set(x.sku.toLowerCase(), { ...x, source: 'products' });
       out.products = { rows: list.length, error: null };
     } catch (e) { out.products = { rows: 0, error: e.message }; }
   }
@@ -732,3 +739,43 @@ async function* productPages(type, s) {
     }
   }
 }
+
+// ─────────── قسم المنتجات: الكتالوج ↔ المنصات ───────────
+const PROD_ORDER = ['viewer', 'writer', 'approver', 'manager'];
+async function prodRole(auth, brandId, min) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.products;
+  if (!role || PROD_ORDER.indexOf(role) < PROD_ORDER.indexOf(min)) throw new HttpsError('permission-denied', min === 'manager' ? 'الرفع على المنصة لمدير قسم المنتجات.' : 'مالكش صلاحية على منتجات البراند ده.');
+  return { email, name: m?.name || email, role };
+}
+const prodChannel = c => { if (!PRODUCT_CHANNELS.includes(c)) throw new HttpsError('invalid-argument', 'المنصة دي لسه مش مدعومة في المنتجات.'); return c; };
+
+// «اسحب من المنصة»: نسخة من منتجات المنصة جوه m/products/remote للمقارنة والاستيراد
+export const productsPull = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const { brandId, channel } = req.data || {};
+  const who = await prodRole(req.auth, brandId, 'writer');
+  try {
+    const r = await pullChannel(db, WS, brandId, prodChannel(channel));
+    await db.collection(`${WS}/events`).add({ type: 'products', text: `سحب منتجات ${channel} (${r.count})`, brandId, by: who.email, byName: who.name, at: new Date() });
+    return { channel: r.channel, count: r.count, removed: r.removed };
+  } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
+});
+
+// «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
+export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
+  const { brandId, channel, ids, dryRun = true } = req.data || {};
+  if (!Array.isArray(ids) || !ids.length) throw new HttpsError('invalid-argument', 'اختار منتجات.');
+  if (ids.length > 200) throw new HttpsError('invalid-argument', 'أقصى 200 منتج في المرة.');
+  const who = await prodRole(req.auth, brandId, 'manager');
+  try {
+    const r = await pushChannel(db, WS, brandId, prodChannel(channel), ids.map(String), { dryRun: dryRun !== false, by: who.email });
+    if (!r.dryRun) {
+      const done = r.plan.filter(p => p.ok);
+      await db.collection(`${WS}/events`).add({ type: 'products', text: `رفع على ${channel}: ${done.filter(p => p.action === 'create').length} جديد، ${done.filter(p => p.action === 'update').length} اتحدّث`, brandId, by: who.email, byName: who.name, at: new Date(),
+        result: r.plan.map(p => ({ sku: p.sku, action: p.action, ok: !!p.ok, error: p.error || '' })).slice(0, 200) });
+    }
+    return r;
+  } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
+});

@@ -16,6 +16,8 @@ service cloud.firestore {
       function starMgr(b) { return boss() || (member() && role(b, 'star') == 'manager'); }
       function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
       // الحسابات: أي حد ليه دور يقرا، والمحاسب ومدير القسم بس يكتبوا (تكلفة المنتجات والمصاريف)
+      function prodEdit(b) { return boss() || (member() && role(b, 'products') in ['writer', 'approver', 'manager']); }
+      function prodMgr(b) { return boss() || (member() && role(b, 'products') == 'manager'); }
       function accEdit(b) { return boss() || (member() && role(b, 'accounting') in ['accountant', 'manager']); }
 
       allow read: if member();
@@ -34,7 +36,15 @@ service cloud.firestore {
         match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
         match /expenses/{id}     { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
-        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting']); }
+        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products']); }
+        // المنتجات: الكتالوج للي ليه دور يقرا، والكاتب فأعلى يعدّل. التكلفة لمدير القسم والحسابات بس.
+        // نسخة المنصة (remote) السيرفر بس اللي يكتبها، والإعدادات لمدير القسم.
+        match /m/products/{coll}/{id} {
+          allow read: if canSee(b, 'products') && coll != 'costs';
+          allow write: if prodEdit(b) && coll == 'items';
+        }
+        match /m/products/config/{id} { allow write: if prodMgr(b); }
+        match /m/products/costs/{id} { allow read: if prodMgr(b) || canSee(b, 'accounting'); allow write: if prodMgr(b) || accEdit(b); }
         match /m/accounting/{rest=**} { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
         match /m/star/{coll}/{id} {

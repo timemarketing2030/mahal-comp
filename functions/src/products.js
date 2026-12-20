@@ -1,0 +1,249 @@
+// قسم المنتجات: الكتالوج الموحّد جوه المنصة ↔ منتجات كل منصة بيع (سلة، ووكومرس…).
+// «المنتج الموحّد» بنفس الشكل في الكتالوج وفي نسخة المنصة، فالمقارنة والرفع والاستيراد كلهم بيشتغلوا على نفس الحقول.
+// كل الأسعار في الكتالوج = السعر اللي العميل بيدفعه (شامل الضريبة). لو المنصة بتخزن السعر من غير ضريبة
+// (زي سلة أرض الأجداد) بنقسم/نضرب بـ taxPct من إعدادات القسم للمنصة دي.
+
+export const FIELDS = [
+  // id، الاسم، النوع، بيتقارن مع المنصة؟
+  ['sku', 'الكود', 'text'],
+  ['name', 'الاسم', 'text', true],
+  ['category', 'القسم', 'text', true],
+  ['price', 'السعر قبل الخصم', 'money', true],
+  ['salePrice', 'السعر بعد الخصم', 'money', true],
+  ['cost', 'التكلفة', 'money', true],
+  ['qty', 'الكمية', 'int', true],
+  ['weight', 'الوزن (كجم)', 'num', true],
+  ['subtitle', 'العنوان الفرعي', 'text', true],
+  ['description', 'الوصف', 'html', true],
+  ['seoTitle', 'عنوان السيو', 'text', true],
+  ['seoDesc', 'وصف السيو', 'text', true],
+  ['tags', 'الوسوم', 'list'],
+  ['images', 'الصور', 'list', true],
+  ['status', 'الحالة', 'status', true],
+];
+export const COMPARE = FIELDS.filter(f => f[3]).map(f => f[0]);
+export const FIELD_LABEL = Object.fromEntries(FIELDS.map(f => [f[0], f[1]]));
+
+const r2 = n => (n == null || n === '' || !isFinite(+n)) ? null : Math.round(+n * 100) / 100;
+const AR = '٠١٢٣٤٥٦٧٨٩';
+export const toNum = v => {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  const n = parseFloat(String(v).replace(/[٠-٩]/g, d => AR.indexOf(d)).replace(/٫/g, '.').replace(/[,\s]|ر\.?س|SAR|ريال/gi, ''));
+  return isFinite(n) ? n : null;
+};
+const amount = v => r2(v && typeof v === 'object' ? v.amount : v);
+const withTax = (n, pct) => n == null ? null : r2(n * (1 + (pct || 0) / 100));
+const noTax = (n, pct) => n == null ? null : r2(n / (1 + (pct || 0) / 100));
+export const stripHtml = s => String(s ?? '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const text = s => String(s ?? '').trim().replace(/\s+/g, ' ');
+export const skuKey = s => text(s).toLowerCase();
+// معرّف المنتج في الكتالوج من الكود (المستند بيتسمى بيه)
+export const itemId = sku => text(sku).replace(/[\/\s#?]+/g, '_').slice(0, 120);
+
+// ─────────── من المنصة للمنتج الموحّد ───────────
+export const fromChannel = {
+  salla(p, { taxPct = 0 } = {}) {
+    const st = p.status === 'hidden' ? 'hidden' : p.status === 'out' || p.is_available === false && !p.unlimited_quantity ? 'out' : 'live';
+    const regular = amount(p.regular_price) ?? amount(p.price);
+    const sale = amount(p.sale_price);
+    return {
+      ref: String(p.id), channel: 'salla', sku: p.sku || null, name: text(p.name),
+      category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(c => ({ id: String(c.id), name: c.name || '' })),
+      price: withTax(regular, taxPct), salePrice: sale && sale < regular ? withTax(sale, taxPct) : null,
+      cost: p.cost_price == null || p.cost_price === '' ? null : r2(p.cost_price),
+      qty: p.unlimited_quantity ? null : (toNum(p.quantity) ?? 0),
+      weight: p.weight_type === 'g' ? r2(p.weight / 1000) : r2(p.weight), subtitle: text(p.subtitle ?? p.promotion?.sub_title) || null, description: p.description || '',
+      seoTitle: p.metadata?.title || null, seoDesc: p.metadata?.description || null, seoSlug: p.metadata?.url || null,
+      tags: (p.tags || []).map(t => t.name || t).filter(x => typeof x === 'string'),
+      images: [...(p.images || [])].sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || (a.sort || 0) - (b.sort || 0)).map(i => i.url || i.original || i.image?.original).filter(Boolean),
+      brandRef: p.brand?.id ? String(p.brand.id) : null,
+      // الخيارات (مقاسات/أحجام): كود كل خيار تحت المنتج الأب
+      variants: (p.skus || []).map(x => ({ id: String(x.id), sku: x.sku || null })),
+      status: st, url: p.urls?.customer || p.url || null, adminUrl: p.urls?.admin || null,
+    };
+  },
+  woocommerce(p, { taxPct = 0 } = {}) {
+    const meta = Object.fromEntries((p.meta_data || []).map(m => [m.key, m.value]));
+    const c = meta._wc_cog_cost ?? meta._alg_wc_cog_cost ?? meta._purchase_price ?? null;
+    const regular = r2(p.regular_price) ?? r2(p.price);
+    return {
+      ref: String(p.id), channel: 'woocommerce', sku: p.sku || null, name: text(stripHtml(p.name)),
+      category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(x => ({ id: String(x.id), name: x.name || '' })),
+      price: withTax(regular, taxPct), salePrice: p.sale_price ? withTax(r2(p.sale_price), taxPct) : null,
+      cost: c == null || c === '' ? null : r2(c),
+      qty: p.manage_stock ? (toNum(p.stock_quantity) ?? 0) : null,
+      weight: r2(p.weight), subtitle: stripHtml(p.short_description) || null, description: p.description || '',
+      seoTitle: meta.rank_math_title || meta._yoast_wpseo_title || null, seoDesc: meta.rank_math_description || meta._yoast_wpseo_metadesc || null, seoSlug: p.slug || null,
+      tags: (p.tags || []).map(t => t.name).filter(Boolean),
+      images: (p.images || []).map(i => i.src).filter(Boolean),
+      status: p.status !== 'publish' ? 'hidden' : p.stock_status === 'outofstock' ? 'out' : 'live',
+      url: p.permalink || null, adminUrl: null,
+    };
+  },
+};
+
+// ─────────── من المنتج الموحّد للمنصة ───────────
+// بيرجّع الجسم كامل، والتحديث بياخد منه الحقول اللي اتغيرت بس (PAYLOAD_KEYS).
+export const toChannel = {
+  salla(it, { taxPct = 0, categoryId = null, brandRef = null, create = false, hidden = false } = {}) {
+    const unlimited = it.qty == null || it.qty === '';
+    const sale = it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(it.salePrice, taxPct) : 0;
+    const out = {
+      name: it.name, price: noTax(it.price, taxPct), sale_price: sale, cost_price: it.cost ?? undefined,
+      sku: it.sku, quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)), unlimited_quantity: unlimited,
+      weight: it.weight ?? undefined, weight_type: it.weight != null ? 'kg' : undefined,
+      subtitle: it.subtitle ? String(it.subtitle).slice(0, 35) : undefined, description: it.description || undefined,
+      metadata_title: it.seoTitle || undefined, metadata_description: it.seoDesc || undefined,
+      categories: categoryId ? [+categoryId] : undefined,
+    };
+    if (create) {
+      out.product_type = 'product';
+      out.require_shipping = true;
+      if (brandRef) out.brand_id = +brandRef;
+      if (it.images?.length) out.images = it.images.map((u, i) => ({ original: u, default: i === 0, sort: i + 1, alt: it.name }));
+      out.status = hidden || it.status === 'hidden' ? 'hidden' : 'sale';
+    }
+    return out;
+  },
+  woocommerce(it, { taxPct = 0, categoryId = null, create = false, hidden = false } = {}) {
+    const unlimited = it.qty == null || it.qty === '';
+    const s = n => n == null ? '' : String(n);
+    const out = {
+      name: it.name, sku: it.sku, regular_price: s(noTax(it.price, taxPct)),
+      sale_price: it.salePrice != null && it.price != null && +it.salePrice < +it.price ? s(noTax(it.salePrice, taxPct)) : '',
+      manage_stock: !unlimited, stock_quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)),
+      weight: it.weight != null ? String(it.weight) : undefined,
+      short_description: it.subtitle || undefined, description: it.description || undefined,
+      categories: categoryId ? [{ id: +categoryId }] : undefined,
+    };
+    if (create) {
+      out.type = 'simple';
+      if (it.images?.length) out.images = it.images.map(u => ({ src: u }));
+      out.status = hidden || it.status === 'hidden' ? 'draft' : 'publish';
+    } else if (it.status === 'hidden' || it.status === 'live') out.status = it.status === 'hidden' ? 'draft' : 'publish';
+    return out;
+  },
+};
+// كل حقل موحّد بيروح لأنهي مفاتيح في جسم المنصة (للتحديث الجزئي)
+export const PAYLOAD_KEYS = {
+  salla: { name: ['name'], price: ['price', 'sale_price'], salePrice: ['price', 'sale_price'], cost: ['cost_price'], qty: ['quantity', 'unlimited_quantity'],
+    weight: ['weight', 'weight_type'], subtitle: ['subtitle'], description: ['description'], seoTitle: ['metadata_title'], seoDesc: ['metadata_description'],
+    category: ['categories'] },
+  woocommerce: { name: ['name'], price: ['regular_price', 'sale_price'], salePrice: ['regular_price', 'sale_price'], qty: ['manage_stock', 'stock_quantity'],
+    weight: ['weight'], subtitle: ['short_description'], description: ['description'], category: ['categories'], status: ['status'] },
+};
+// سلة بتحتاج الاسم والسعر في أي تحديث
+const ALWAYS = { salla: ['name', 'price'], woocommerce: [] };
+
+// ─────────── المقارنة ───────────
+const numEq = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(+a - +b) < 0.011);
+export function sameValue(field, a, b, ctx = null) {
+  if (['price', 'salePrice', 'cost', 'weight', 'qty'].includes(field)) return numEq(toNum(a), toNum(b));
+  if (field === 'description') return stripHtml(a) === stripHtml(b);
+  if (field === 'images') return (a || []).length === (b || []).length;
+  if (field === 'tags') return [...(a || [])].sort().join('|') === [...(b || [])].sort().join('|');
+  if (field === 'category' && Array.isArray(ctx?.categories) && ctx.categories.some(c => text(c.name) === text(a))) return true;
+  if (field === 'status') return (a || 'live') === (b || 'live') || (a === 'draft' && b === 'hidden') || (a === 'ready' && b === 'live');
+  return text(a) === text(b);
+}
+// الفروق بين منتج الكتالوج ونسخته على المنصة. الحقول الفاضية في الكتالوج مابتتحسبش فرق (مش هنمسح حاجة من المنصة).
+export function diff(local, remote, fields = COMPARE) {
+  const out = [];
+  for (const f of fields) {
+    const l = local?.[f], r = remote?.[f];
+    if (f === 'status' && !['live', 'hidden'].includes(l)) continue;
+    if (l == null || l === '' || (Array.isArray(l) && !l.length)) continue;
+    if (!sameValue(f, l, r, remote)) out.push({ field: f, local: l, remote: r ?? null });
+  }
+  return out;
+}
+
+// ربط الكتالوج بنسخ المنصة: بالرابط المحفوظ (links[channel].ref) الأول، وبعده بالكود.
+export function match(items, remotes, channel) {
+  const byRef = new Map(remotes.map(r => [String(r.ref), r]));
+  const bySku = new Map();
+  for (const r of remotes) if (r.sku) bySku.set(skuKey(r.sku), r);
+  const used = new Set();
+  const rows = [];
+  for (const it of items) {
+    const ref = it.links?.[channel]?.ref;
+    const r = (ref && byRef.get(String(ref))) || (it.sku && bySku.get(skuKey(it.sku))) || null;
+    if (r) used.add(String(r.ref));
+    rows.push({ item: it, remote: r, diffs: r ? diff(it, r) : [] });
+  }
+  const onlyRemote = remotes.filter(r => !used.has(String(r.ref)));
+  return { rows, onlyRemote };
+}
+
+// ─────────── قبل الرفع ───────────
+// الناقص اللي يمنع الرفع (رسايل عربي)
+export function problems(it, { create = false, allowLoss = false } = {}) {
+  const p = [];
+  if (!text(it.sku)) p.push('مفيش كود');
+  if (!text(it.name)) p.push('مفيش اسم');
+  if (toNum(it.price) == null || toNum(it.price) <= 0) p.push('مفيش سعر');
+  if (it.salePrice != null && toNum(it.salePrice) > toNum(it.price)) p.push('سعر الخصم أعلى من السعر');
+  const sell = toNum(it.salePrice) ?? toNum(it.price);
+  if (!allowLoss && it.cost != null && sell != null && sell / 1.15 - toNum(it.cost) < 0) p.push('ربح بالسالب');
+  if (create && !it.images?.length) p.push('مفيش صور');
+  return p;
+}
+// الربح التقريبي للقطعة (السعر من غير ضريبة 15% − التكلفة)
+export const profit = (it, taxPct = 15) => {
+  const sell = toNum(it.salePrice) ?? toNum(it.price), c = toNum(it.cost);
+  return sell == null || c == null ? null : r2(sell / (1 + taxPct / 100) - c);
+};
+
+// خطة الرفع لمنتج واحد على منصة: إنشاء ولا تحديث الحقول اللي اتغيرت ولا مفيش حاجة.
+// remote = نسخته على المنصة لو موجود. opts: taxPct, categoryId, brandRef, hidden, allowLoss
+export function planPush(type, it, remote, opts = {}) {
+  const to = toChannel[type];
+  if (!to) return { action: 'skip', reason: 'المنصة دي لسه مش مدعومة للرفع' };
+  if (!remote) {
+    const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss });
+    if (pr.length) return { action: 'blocked', problems: pr };
+    return { action: 'create', payload: clean(to(it, { ...opts, create: true })) };
+  }
+  const pr = problems(it, { allowLoss: opts.allowLoss || it.allowLoss });
+  if (pr.length) return { action: 'blocked', problems: pr, ref: remote.ref };
+  // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
+  const all = diff(it, remote);
+  const statusTo = type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
+  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status'));
+  if (!changes.length) return { action: 'same', ref: remote.ref };
+  const full = clean(to(it, { ...opts, create: false }));
+  const keys = new Set([...changes.flatMap(d => PAYLOAD_KEYS[type][d.field] || []), ...ALWAYS[type]]);
+  const payload = Object.fromEntries(Object.entries(full).filter(([k]) => keys.has(k)));
+  // القسم: بنضيف القسم الجديد على أقسام المنتج اللي على المنصة (مش بنشيلها)
+  if (payload.categories && remote.categories?.length) {
+    const ids = [...new Set([...remote.categories.map(c => String(c.id)), String(opts.categoryId)])];
+    payload.categories = type === 'salla' ? ids.map(Number) : ids.map(id => ({ id: +id }));
+  }
+  if (!payload.categories && keys.has('categories')) delete payload.categories;
+  return { action: 'update', ref: remote.ref, changes, payload, ...(statusTo ? { statusTo } : {}) };
+}
+const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+// القسم بالاسم ← رقمه على المنصة: من الإعدادات (اسم=رقم) الأول، وبعده من أقسام المنتجات اللي اتسحبت.
+export function categoryIndex(remotes, manual = '') {
+  const m = new Map();
+  for (const r of remotes) for (const c of r.categories || []) if (c.name && !m.has(text(c.name))) m.set(text(c.name), c.id);
+  for (const line of String(manual || '').split(/\n|،|,/)) {
+    const [k, v] = line.split('=').map(x => text(x));
+    if (k && v) m.set(k, v);
+  }
+  return m;
+}
+
+// ─────────── الاستيراد من المنصة للكتالوج ───────────
+// منتج المنصة ← صف كتالوج. لو المنتج موجود في الكتالوج، الحقول المختارة بس هي اللي بتتاخد من المنصة.
+export function importRow(remote, existing = null, fields = null) {
+  const take = fields || COMPARE.concat(['sku', 'tags', 'seoSlug']);
+  const base = existing ? { ...existing } : { sku: remote.sku || `${remote.channel}_${remote.ref}`, status: remote.status === 'hidden' ? 'hidden' : 'live', custom: {} };
+  // الفاضي على المنصة مابيمسحش اللي في الكتالوج، إلا لو الحقل اتختار بالاسم
+  for (const f of take) if (remote[f] !== undefined && (remote[f] != null || (existing && fields))) base[f] = remote[f];
+  if (!base.sku) base.sku = `${remote.channel}_${remote.ref}`;
+  base.links = { ...(existing?.links || {}), [remote.channel]: { ref: String(remote.ref), url: remote.url || null } };
+  return base;
+}

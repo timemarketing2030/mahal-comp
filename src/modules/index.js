@@ -21,7 +21,7 @@ export const MODULES = [
     id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'live',
     roles: ['viewer', 'accountant', 'manager'], load: () => import('./accounting/index.js'),
     config: [
-      { id: 'productsCollection', label: 'تكلفة من نظام المنتجات: اسم المجموعة في Firebase (زي v2_products)' },
+      { id: 'productsCollection', label: 'تكلفة من نظام المنتجات القديم (بعد كتالوج المنتجات): اسم المجموعة في Firebase (زي v2_products)' },
       { id: 'productsCostField', label: 'حقل التكلفة في نظام المنتجات (الافتراضي cost)' },
       { id: 'pricingSheet', label: 'أو شيت التسعير (لينك جوجل شيت) للأكواد اللي مش في نظام المنتجات' },
       { id: 'pricingTab', label: 'اسم التاب في شيت التسعير' },
@@ -33,8 +33,9 @@ export const MODULES = [
     ],
   },
   {
-    id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'legacy',
-    roles: ['viewer', 'writer', 'approver', 'manager'],
+    // الكتالوج الموحّد (شيت جوه المنصة) + الرفع على المنصات والمقارنة. legacyUrl لو موجود بيفتح رحلة المنتج القديمة كتاب جوه القسم.
+    id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'live',
+    roles: ['viewer', 'writer', 'approver', 'manager'], load: () => import('./products/index.js'),
   },
   {
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'legacy', sso: 'studio',
