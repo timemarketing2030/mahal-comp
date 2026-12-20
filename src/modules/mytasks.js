@@ -4,6 +4,7 @@
 import { h, card, empty } from '../core/ui.js';
 import { taskRow } from './home.js';
 import { moduleById } from './index.js';
+import { isSaudi } from '../core/dialect.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
 const LINES = [
@@ -18,9 +19,22 @@ const LINES = [
   'مفيش حاجة اسمها مستحيل، فيه حاجة لسه ماتعملتش.',
   'ركّز على اللي في إيدك النهارده، وبكرة هييجي أحسن.',
 ];
+// نفس الفكرة بالسعودي (للي جنسيته سعودي)
+const LINES_SA = [
+  'كل مهمة تخلّصها اليوم خطوة لقدّام للبراند كله 💪',
+  'الشغل الصغير المضبوط كل يوم يسوي فرق كبير آخر الشهر.',
+  'ابدأ بأصعب شي، والباقي يمشي لحاله.',
+  'العميل اللي نخدمه زين اليوم هو اللي بيرجع بكرة.',
+  'خلّص، راجع، وبعدها اللي بعده. خطوة خطوة.',
+  'حنا فريق واحد: نجاحك هو نجاح الكل 🤝',
+  'يوم جديد وفرصة جديدة تسوي شي تفتخر فيه.',
+  'التفاصيل الصغيرة هي اللي تميّزنا عن غيرنا.',
+  'ما فيه شي مستحيل، فيه شي للحين ما انسوى.',
+  'ركّز على اللي في يدك اليوم، وبكرة بيجي أحسن.',
+];
 const riyadh = () => new Date(Date.now() + 3 * 36e5);
-export const lineOfDay = (d = riyadh()) => LINES[Math.floor(d.getTime() / 864e5) % LINES.length];
-const greeting = (hr = riyadh().getUTCHours()) => hr < 12 ? 'صباح الخير' : hr < 18 ? 'أهلًا' : 'مساء الخير';
+export const lineOfDay = (d = riyadh(), sa = isSaudi()) => { const L = sa ? LINES_SA : LINES; return L[Math.floor(d.getTime() / 864e5) % L.length]; };
+const greeting = (hr = riyadh().getUTCHours()) => hr < 12 ? 'صباح الخير' : hr < 18 ? (isSaudi() ? 'هلا والله' : 'أهلًا') : 'مساء الخير';
 
 export async function render(ctx) {
   const { store, user, member, brands } = ctx;

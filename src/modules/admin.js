@@ -348,8 +348,13 @@ async function team({ store, user }, redraw) {
     const viewAs = self ? null : h('button', { class: 'link', title: 'تفتح المنصة زي ما هو بيشوفها بالظبط (الأقسام والصلاحيات ومهامه)', onclick: () => {
       sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); location.hash = '#/'; location.reload();
     } }, '👁️ شوف بعينه');
-    const actions = m.isOwner ? (viewAs && h('div', { class: 'chips', style: 'margin-top:10px' }, viewAs)) : h('div', { class: 'chips', style: 'margin-top:10px' },
-      viewAs,
+    // الجنسية: السعودي بيشوف المنصة كلها والمساعد بالنبرة السعودية
+    const nat = h('label', { class: 'small', title: 'المنصة والمساعد بيكلّموه باللهجة السعودية' }, h('select', { onchange: async e => {
+      if (e.target.value === 'sa') m.dialect = 'sa'; else delete m.dialect;
+      await store.saveMember(m, `غيّر جنسية ${m.name || m.email} لـ ${m.dialect === 'sa' ? 'سعودي' : 'غير سعودي'}`);
+    } }, h('option', { value: '' }, 'غير سعودي'), h('option', { value: 'sa', selected: m.dialect === 'sa' }, '🇸🇦 سعودي')));
+    const actions = m.isOwner ? h('div', { class: 'chips', style: 'margin-top:10px' }, viewAs, nat) : h('div', { class: 'chips', style: 'margin-top:10px' },
+      viewAs, nat,
       h('label', { class: 'small', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
         type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
           if (e.target.checked && !confirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`)) { e.target.checked = false; return; }
