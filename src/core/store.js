@@ -45,11 +45,22 @@ function demoStore() {
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
+    async aiChats() { return []; },
+    async aiChat() { return null; },
+    async deleteAiChat() { },
     async emit(event) { (db.events ||= []).push({ ...event, at: new Date().toISOString() }); save(); },
     // في التجريبي الربط بيتمثّل بس: أي بيانات كاملة = نجاح
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
+      if (name === 'teamTask') {
+        if (data.action === 'people') return db.members;
+        if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
+        if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now(), ...t, done: false, by: user?.email }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
+        if (data.action === 'done') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.done = true; save(); return { ok: true }; }
+      }
+      if (name === 'assistantChat' || name === 'assistantAct' || name === 'assistantKey') throw new Error('المساعد الذكي بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).');
       // البلوجرز في التجريبي: الكتالوج من المنتجات الوهمية، ومبيعات الأكواد من الطلبات الوهمية، والباك أب متمثّل
       if (name === 'influencersCatalog') { const P0 = db.m?.[data.brandId]?.products || {}; return { items: Object.entries(P0.items || {}).map(([id, x]) => ({ sku: x.sku, name: x.name, price: x.salePrice || x.price, cost: P0.costs?.[id]?.cost ?? null })) }; }
       if (name === 'influencersRefresh') {
@@ -225,6 +236,14 @@ async function firebaseStore() {
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
+    // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)
+    async aiChats(email) {
+      const iso = d => d?.toDate?.().toISOString() || '';
+      return (await all(ws('aiChats'), fs.where('by', '==', email), fs.limit(100)))
+        .map(c => ({ id: c.id, title: c.title, updated: iso(c.updated) || iso(c.at) })).sort((a, b) => b.updated.localeCompare(a.updated));
+    },
+    async aiChat(id) { const s = await fs.getDoc(fs.doc(db, ws('aiChats', id))); return s.exists() ? { id, ...s.data() } : null; },
+    async deleteAiChat(id) { await fs.deleteDoc(fs.doc(db, ws('aiChats', id))); },
     async emit(event) { await fs.addDoc(fs.collection(db, ws('events')), { ...event, at: fs.serverTimestamp() }); },
     // دوال السيرفر (الربط بالمنصات وغيره)
     async call(name, data) {

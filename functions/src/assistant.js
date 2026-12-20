@@ -1,0 +1,241 @@
+// المساعد الذكي (Claude) جوه المنصة.
+// بيفهم بيانات المنصة حسب صلاحية اللي بيكلمه، وبينزّل مهام للفريق ويبعت تنبيهات.
+// أي حاجة بتكتب (مهمة، تنبيه، تعديل مهمة) مابتتنفذش لوحدها: بتتحفظ «مقترح» والشخص يأكّدها من الشات.
+//
+// مين يستخدمه: المالك ومدير النظام (كل حاجة)، مدير البراند (brands[b].manager، كل البراند ده)،
+// ومدير القسم (دور manager في قسم، فريق القسم ده في البراند ده). الصلاحيات بالأدوار مش بالأسماء.
+
+import Anthropic from '@anthropic-ai/sdk';
+
+export const DEFAULT_MODEL = 'claude-opus-5-5';
+const MAX_ROUNDS = 8;          // أقصى عدد لفّات أدوات في الرد الواحد
+const MAX_RESULT = 14000;      // أقصى طول لنتيجة أداة (حروف)
+
+// ───────── الصلاحيات ─────────
+export const isBoss = m => !!(m?.isOwner || m?.isAdmin);
+export const brandManagerOf = (m, b) => !!m?.brands?.[b]?.manager;
+export const managedModules = (m, b) => Object.entries(m?.brands?.[b]?.modules || {}).filter(([, r]) => r === 'manager').map(([x]) => x);
+
+// يقدر يستخدم المساعد؟
+export function canUseAssistant(m) {
+  if (!m) return false;
+  if (isBoss(m)) return true;
+  return Object.keys(m.brands || {}).some(b => brandManagerOf(m, b) || managedModules(m, b).length > 0);
+}
+
+// يقدر يقرا بيانات القسم ده في البراند ده عن طريق المساعد؟ (مدير البراند بيقرا كل أقسام براندُه)
+export function canRead(m, brandId, moduleId) {
+  if (isBoss(m)) return true;
+  const B = m?.brands?.[brandId];
+  if (!B) return false;
+  if (B.manager) return true;
+  return !!B.modules?.[moduleId];
+}
+
+// يقدر يوجّه (مهمة/تنبيه) للشخص ده؟ البراند لازم، والقسم اختياري.
+// المدير: أي حد. مدير البراند: أي حد في البراند. مدير القسم: فريق القسم ده في البراند ده بس.
+export function canDirect(me, target, brandId, moduleId) {
+  if (!me || !target) return false;
+  if (isBoss(me)) return true;
+  if (!brandId || !target.brands?.[brandId] && !isBoss(target)) return false;
+  if (brandManagerOf(me, brandId)) return true;
+  if (!moduleId || me.brands?.[brandId]?.modules?.[moduleId] !== 'manager') return false;
+  return !!target.brands?.[brandId]?.modules?.[moduleId];
+}
+
+// الناس اللي يقدر يوجّهلهم في البراند/القسم ده
+export function directable(me, members, brandId, moduleId) {
+  return members.filter(t => t.email !== me.email && canDirect(me, t, brandId, moduleId));
+}
+
+// الفريق اللي يشوفه (للأداة team)
+export function visibleTeam(me, members) {
+  if (isBoss(me)) return members;
+  const mine = Object.keys(me.brands || {});
+  return members.filter(t => t.email === me.email || isBoss(t) || mine.some(b => {
+    if (!t.brands?.[b]) return false;
+    if (brandManagerOf(me, b)) return true;
+    return managedModules(me, b).some(x => t.brands[b].modules?.[x]);
+  }));
+}
+
+// التنبيه: { to:[emails] } | { all } | { admins } | { brandId, module? }
+export function canNotify(me, target, members) {
+  if (isBoss(me)) return true;
+  if (target.all || target.admins) return false;
+  if (target.to?.length) {
+    const want = new Set(target.to.map(e => String(e).toLowerCase()));
+    const ts = members.filter(x => want.has(x.email));
+    if (ts.length !== want.size) return false;
+    // لازم كل واحد يبقى في براند هو مديره أو فريق قسم هو مديره
+    return ts.every(t => Object.keys(me.brands || {}).some(b => canDirect(me, t, b, null) || managedModules(me, b).some(x => canDirect(me, t, b, x))));
+  }
+  if (!target.brandId) return false;
+  if (brandManagerOf(me, target.brandId)) return true;
+  return !!target.module && me.brands?.[target.brandId]?.modules?.[target.module] === 'manager';
+}
+
+// ───────── الأدوات ─────────
+const S = (props, req = []) => ({ type: 'object', properties: props, required: req, additionalProperties: false });
+const str = d => ({ type: 'string', description: d });
+const date = d => ({ type: 'string', description: d + ' (YYYY-MM-DD بتوقيت السعودية)' });
+
+export const TOOLS = [
+  { name: 'list_brands', description: 'البراندات اللي الشخص يشوفها: الاسم والمعرّف والعملة والأقسام المفعّلة ومنصات البيع المتوصلة.', input_schema: S({}) },
+  { name: 'team', description: 'أعضاء الفريق اللي الشخص يشوفهم وأدوارهم في كل براند وقسم، وإيميلاتهم (للمهام والتنبيهات).', input_schema: S({ brandId: str('براند محدد (اختياري)') }) },
+  { name: 'orders_summary', description: 'ملخص طلبات براند في فترة: العدد والمبيعات حسب اليوم والحالة والمنصة وأكتر المنتجات والمدن والكوبونات.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
+  { name: 'recent_orders', description: 'آخر طلبات براند (رقم، حالة، إجمالي، منصة، مدينة، شحن، دفع). من غير بيانات تواصل العميل.', input_schema: S({ brandId: str('معرّف البراند'), status: str('حالة واحدة (اختياري): pending_payment,new,on_hold,preparing,shipped,delivered,completed,cancelled,refunded,failed'), limit: { type: 'integer', description: 'لحد 50' } }, ['brandId']) },
+  { name: 'accounting_summary', description: 'صافي الربح لبراند في فترة (لحد 3 شهور): الإيراد والتكلفة والإعلانات والمصاريف والصافي.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
+  { name: 'ads_summary', description: 'أداء الإعلانات لبراند في فترة: الصرف والعائد والطلبات حسب المنصة وأهم الحملات، ومقارنة بالفترة اللي قبلها.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
+  { name: 'tasks_list', description: 'مهام الفريق اللي جوه صلاحيته (المفتوحة افتراضيًا).', input_schema: S({ brandId: str('اختياري'), assignee: str('إيميل (اختياري)'), includeDone: { type: 'boolean' } }) },
+  { name: 'team_activity', description: 'مين من الفريق دخل المنصة في يوم معين وقعد قد إيه (للمديرين).', input_schema: S({ date: date('اليوم') }, ['date']) },
+  {
+    name: 'assign_tasks',
+    description: 'ينزّل مهمة أو أكتر لأعضاء الفريق. مابيتنفذش غير لما الشخص يأكّد من الشات. وزّع على الناس حسب أدوارهم في القسم. كل مهمة لشخص واحد.',
+    input_schema: S({
+      tasks: { type: 'array', items: S({
+        assignee: str('إيميل اللي هيعملها (من أداة team)'), title: str('عنوان قصير'), details: str('التفاصيل والمطلوب بالظبط'),
+        brandId: str('البراند'), module: str('القسم (id) زي orders, sales, content, ads, products, fulfillment, accounting'),
+        due: date('آخر ميعاد (اختياري)'), priority: { type: 'string', enum: ['low', 'normal', 'high'] },
+      }, ['assignee', 'title', 'brandId']) },
+      notify: { type: 'boolean', description: 'يبعت تنبيه لكل واحد بمهمته (الافتراضي نعم)' },
+    }, ['tasks']),
+  },
+  {
+    name: 'send_notification',
+    description: 'يبعت تنبيه (جرس المنصة + الموبايل). مابيتبعتش غير لما الشخص يأكّد. الهدف: to (إيميلات) أو brandId مع module اختياري (فريق براند/قسم) أو all أو admins (للمدير بس).',
+    input_schema: S({
+      title: str('العنوان'), body: str('النص'),
+      to: { type: 'array', items: { type: 'string' } }, brandId: str('اختياري'), module: str('اختياري'),
+      all: { type: 'boolean' }, admins: { type: 'boolean' },
+    }, ['title']),
+  },
+  {
+    name: 'update_task', description: 'يعدّل مهمة: يقفلها أو يلغيها أو يغيّر ميعادها أو اللي ماسكها. بيتأكد من الشخص الأول.',
+    input_schema: S({ taskId: str('رقم المهمة'), done: { type: 'boolean' }, cancel: { type: 'boolean' }, due: date('ميعاد جديد'), assignee: str('إيميل جديد') }, ['taskId']),
+  },
+];
+export const WRITE_TOOLS = new Set(['assign_tasks', 'send_notification', 'update_task']);
+
+// ───────── تحقق من المدخلات ─────────
+const reDate = /^\d{4}-\d{2}-\d{2}$/;
+export function checkRange(from, to, maxDays) {
+  if (!reDate.test(from || '') || !reDate.test(to || '') || to < from) throw new Error('الفترة غلط، لازم YYYY-MM-DD ومن قبل لحد.');
+  if ((Date.parse(to) - Date.parse(from)) / 864e5 > maxDays) throw new Error(`أقصى فترة ${maxDays} يوم.`);
+}
+
+// تجهيز مهام assign_tasks: بيرجّع المهام النضيفة أو يرمي خطأ بالسبب
+export function prepareTasks(me, members, brands, input) {
+  const list = Array.isArray(input?.tasks) ? input.tasks.slice(0, 30) : [];
+  if (!list.length) throw new Error('مفيش مهام.');
+  const byEmail = new Map(members.map(m => [m.email, m]));
+  return list.map((t, i) => {
+    const email = String(t.assignee || '').trim().toLowerCase();
+    const who = byEmail.get(email);
+    if (!who) throw new Error(`المهمة ${i + 1}: ${email || 'من غير إيميل'} مش في الفريق.`);
+    const brand = brands.find(b => b.id === t.brandId);
+    if (!brand) throw new Error(`المهمة ${i + 1}: البراند ${t.brandId} مش موجود.`);
+    const module = t.module ? String(t.module) : null;
+    if (!canDirect(me, who, brand.id, module)) throw new Error(`المهمة ${i + 1}: مالكش صلاحية تنزّل مهام لـ ${who.name || email}${module ? ` في قسم ${module}` : ''} في ${brand.name}.`);
+    if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
+    if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
+    return {
+      assignee: email, assigneeName: who.name || email, title: String(t.title).trim().slice(0, 140), details: String(t.details || '').slice(0, 1500),
+      brandId: brand.id, brandName: brand.name, module, due: t.due || null, priority: ['low', 'high'].includes(t.priority) ? t.priority : 'normal',
+    };
+  });
+}
+
+export function notifyTarget(input) {
+  if (input.all) return { all: true };
+  if (input.admins) return { admins: true };
+  if (Array.isArray(input.to) && input.to.length) return { to: input.to.map(e => String(e).trim().toLowerCase()).filter(Boolean).slice(0, 50) };
+  if (input.brandId) return { brandId: String(input.brandId), ...(input.module ? { module: String(input.module) } : {}) };
+  throw new Error('حدد مين يستلم: to أو brandId أو all أو admins.');
+}
+
+// ───────── تجميع الطلبات (orders_summary) ─────────
+const DEAD = new Set(['cancelled', 'refunded', 'failed', 'pending_payment']);
+const r2 = n => Math.round(n * 100) / 100;
+export function ordersDigest(orders, tz = 'Asia/Riyadh') {
+  const day = iso => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(iso));
+  const inc = (o, k, v = 1) => { o[k] = r2((o[k] || 0) + v); };
+  const byStatus = {}, byChannel = {}, byDay = {}, products = {}, cities = {}, coupons = {};
+  let count = 0, sales = 0;
+  for (const o of orders) {
+    inc(byStatus, o.status || 'unknown');
+    if (DEAD.has(o.status)) continue;
+    count++; sales += +o.total || 0;
+    inc(byChannel, o.channel || '—', +o.total || 0);
+    if (o.createdAt) { const d = byDay[day(o.createdAt)] ||= { orders: 0, sales: 0 }; d.orders++; d.sales = r2(d.sales + (+o.total || 0)); }
+    for (const it of o.items || []) { const p = products[it.name || it.sku || '؟'] ||= { qty: 0, sales: 0 }; p.qty += +it.qty || 0; p.sales = r2(p.sales + (+it.total || 0)); }
+    if (o.customer?.city) inc(cities, o.customer.city);
+    for (const c of o.coupons || []) inc(coupons, c);
+  }
+  const top = (o, n, key) => Object.entries(o).sort((a, b) => (key ? b[1][key] - a[1][key] : b[1] - a[1])).slice(0, n);
+  return {
+    orders: count, sales: r2(sales), avgOrder: count ? r2(sales / count) : 0, allIncludingCancelled: orders.length,
+    byStatus, byChannel, byDay, topProducts: Object.fromEntries(top(products, 15, 'sales')),
+    topCities: Object.fromEntries(top(cities, 10)), coupons: Object.fromEntries(top(coupons, 10)),
+  };
+}
+
+// ───────── رسالة النظام ─────────
+export function systemPrompt({ me, brands, today, modules }) {
+  const role = me.isOwner ? 'المالك' : me.isAdmin ? 'مدير النظام' : 'مدير';
+  const scopes = isBoss(me) ? 'كل البراندات وكل الأقسام وكل الفريق.' : Object.entries(me.brands || {}).map(([b, x]) => {
+    const name = brands.find(y => y.id === b)?.name || b;
+    if (x.manager) return `مدير براند ${name} (كل أقسامه وفريقه)`;
+    const mg = managedModules(me, b);
+    return mg.length ? `مدير ${mg.join('، ')} في ${name}` : null;
+  }).filter(Boolean).join('. ');
+  return [
+    'إنت «مساعد Mahal Comp»، مساعد ذكي جوه منصة Mahal Comp لإدارة شغل البراندات (متاجر إلكترونية): الطلبات، المبيعات وخدمة العملاء، التجهيز والشحن، المنتجات، المحتوى، الإعلانات، والحسابات.',
+    'اتكلم بالعامية المصرية، باختصار وفي الصميم، والأرقام بالأرقام الإنجليزي. استخدم الأدوات تجيب البيانات الحقيقية قبل ما تجاوب، وماتألّفش أرقام. لو الأداة رجّعت خطأ صلاحية قول كده ببساطة.',
+    'المهام والتنبيهات: لما الشخص يطلب تنزّل مهام أو توزّعها، شوف الفريق بأداة team واختار الناس حسب أدوارهم في القسم، وقسّم الشغل بالعدل، واكتب لكل واحد مهمة واضحة بمطلوب وميعاد. أدوات الكتابة (assign_tasks, send_notification, update_task) بتتعرض على الشخص يأكّدها، فبعد ما تستخدمها قوله باختصار إيه اللي اتجهّز وإنه يضغط «نفّذ».',
+    'التنبيه «عن طريقك» يعني إنت تصيغه وتبعته بعد تأكيده. ماتبعتش حاجة محدش طلبها.',
+    `أقسام المنصة: ${modules}.`,
+    `النهارده ${today} (بتوقيت السعودية).`,
+    `اللي بيكلمك: ${me.name || me.email} (${me.email})، ${role}. صلاحيته: ${scopes}`,
+  ].join('\n');
+}
+
+// ───────── الحلقة ─────────
+// deps.runTool(name, input) → نتيجة (أي شكل) أو يرمي Error. deps.propose(name, input) → { id, summary } لأدوات الكتابة.
+export async function runTurn({ apiKey, model = DEFAULT_MODEL, system, messages, deps, effort = 'medium', client = new Anthropic({ apiKey, maxRetries: 2, timeout: 240e3 }) }) {
+  const proposals = [];
+  const usage = { input: 0, output: 0, cacheRead: 0 };
+  let text = '';
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const res = await client.beta.messages.create({
+      model, max_tokens: 16000, system, tools: TOOLS, messages,
+      thinking: { type: 'adaptive' }, output_config: { effort },
+      cache_control: { type: 'ephemeral' },
+      betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
+    });
+    usage.input += res.usage?.input_tokens || 0; usage.output += res.usage?.output_tokens || 0; usage.cacheRead += res.usage?.cache_read_input_tokens || 0;
+    messages.push({ role: 'assistant', content: res.content });
+    const said = res.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+    if (said) text = text ? text + '\n\n' + said : said;
+    if (res.stop_reason === 'refusal') { text ||= 'معلش، مقدرش أساعد في الطلب ده.'; break; }
+    if (res.stop_reason === 'pause_turn') continue;
+    if (res.stop_reason !== 'tool_use') break;
+    const calls = res.content.filter(b => b.type === 'tool_use');
+    const results = await Promise.all(calls.map(async c => {
+      try {
+        if (WRITE_TOOLS.has(c.name)) {
+          const p = await deps.propose(c.name, c.input || {});
+          proposals.push(p);
+          return { type: 'tool_result', tool_use_id: c.id, content: `اتجهّز ومستني تأكيد الشخص (رقم ${p.id}): ${p.summary}` };
+        }
+        const out = await deps.runTool(c.name, c.input || {});
+        const s = JSON.stringify(out);
+        return { type: 'tool_result', tool_use_id: c.id, content: s.length > MAX_RESULT ? s.slice(0, MAX_RESULT) + ' …(اتقص)' : s };
+      } catch (e) {
+        return { type: 'tool_result', tool_use_id: c.id, is_error: true, content: String(e.message || e).slice(0, 500) };
+      }
+    }));
+    messages.push({ role: 'user', content: results });
+  }
+  return { text: text || '…', proposals, usage };
+}

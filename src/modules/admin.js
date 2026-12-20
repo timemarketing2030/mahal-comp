@@ -11,7 +11,7 @@ import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 const ui = { tab: 'brands', open: null };
 
 export async function render(ctx) {
-  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', ads: 'ربط الإعلانات', guides: '📘 دليل الربط', connectors: 'الموصّلات المتاحة' };
+  const tabs = { brands: 'البراندات', team: 'الفريق', sessions: 'الحضور والجلسات', log: 'سجل النشاط', ads: 'ربط الإعلانات', ai: '🤖 المساعد الذكي', guides: '📘 دليل الربط', connectors: 'الموصّلات المتاحة' };
   if (new URLSearchParams(location.search).get('ads')) ui.tab = 'ads';
   if (!ui.open) ui.open = ctx.brand?.id || null;
   const body = h('div');
@@ -19,7 +19,7 @@ export async function render(ctx) {
   const draw = async () => {
     bar.replaceChildren(...Object.entries(tabs).map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, ads: adsConnectView, guides: guidesPage, connectors })[ui.tab](ctx, draw));
+    body.replaceChildren(await ({ brands, team, sessions: sessionsView, log, ads: adsConnectView, ai: aiSettings, guides: guidesPage, connectors })[ui.tab](ctx, draw));
   };
   await draw();
   return h('div', {}, bar, body);
@@ -286,12 +286,21 @@ async function team({ store, user }, redraw) {
     const grid = (m.isOwner || m.isAdmin) ? h('p', { class: 'muted small' }, 'بيشوف كل البراندات وكل الأقسام.') :
       h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
         h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), brandList.map(b => h('th', {}, b.name)))),
-        h('tbody', {}, brandModules.map(mod => h('tr', {}, h('td', {}, mod.icon, ' ', mod.name),
+        h('tbody', {},
+          // مدير البراند: كل أقسام البراند في المساعد الذكي والمهام والتنبيهات لفريق البراند كله
+          h('tr', {}, h('td', {}, '👑 مدير البراند'), brandList.map(b => h('td', {}, h('input', { type: 'checkbox', checked: !!m.brands?.[b.id]?.manager, title: 'ينزّل مهام ويبعت تنبيهات لكل فريق البراند، والمساعد الذكي بيوريه كل أقسامه',
+            onchange: async e => {
+              m.brands ||= {}; m.brands[b.id] ||= { modules: {} };
+              if (e.target.checked) m.brands[b.id].manager = true; else delete m.brands[b.id].manager;
+              if (!m.brands[b.id].manager && !Object.keys(m.brands[b.id].modules || {}).length) delete m.brands[b.id];
+              await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${b.name}`);
+            } })))),
+          brandModules.map(mod => h('tr', {}, h('td', {}, mod.icon, ' ', mod.name),
           brandList.map(b => h('td', {}, !b.modules?.[mod.id]?.enabled ? h('span', { class: 'muted small', title: 'القسم مش متفعّل للبراند ده' }, 'مش متفعّل') : h('select', {
             onchange: async e => {
               const v = e.target.value; m.brands ||= {}; m.brands[b.id] ||= { modules: {} };
               if (v) m.brands[b.id].modules[mod.id] = v; else delete m.brands[b.id].modules[mod.id];
-              if (!Object.keys(m.brands[b.id].modules).length) delete m.brands[b.id];
+              if (!Object.keys(m.brands[b.id].modules).length && !m.brands[b.id].manager) delete m.brands[b.id];
               await store.saveMember(m);
             },
           }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, selected: m.brands?.[b.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r))))))))));
@@ -437,4 +446,34 @@ function couponPerEmployee(b, store, draft, save) {
         } })))) : h('small', { class: 'muted' }, 'مفيش موظفين مبيعات في البراند ده لسه.'));
   }).catch(() => box.replaceChildren(h('small', { class: 'err' }, 'مقدرتش أجيب الفريق.')));
   return box;
+}
+
+// المساعد الذكي: مفتاح Claude (بيتحفظ على السيرفر ومابيرجعش)، الموديل، واستهلاك الشهر.
+async function aiSettings({ store }) {
+  const info = h('div', { class: 'muted small' }, 'بيحمّل…');
+  const key = h('input', { type: 'password', placeholder: 'sk-ant-…', autocomplete: 'off' });
+  const model = h('input', { placeholder: 'claude-opus-5-5' });
+  const msg = h('span', { class: 'small' });
+  const show = r => {
+    model.placeholder = r.model;
+    // تقريب بسعر Opus 5.5 (4$ دخل / 20$ خرج لكل مليون توكن)
+    const usd = (r.usage.input * 4 + r.usage.output * 20) / 1e6;
+    info.replaceChildren(h('div', {}, r.hasKey ? h('span', { class: 'pill green' }, 'متفعّل') : h('span', { class: 'pill gray' }, 'مستني المفتاح'), ' الموديل: ', h('b', {}, r.model)),
+      h('div', { style: 'margin-top:6px' }, `الشهر ده: ${r.usage.turns} رسالة · تقريبًا ${usd.toFixed(2)}$`));
+  };
+  const load = () => store.call('assistantKey', { status: true }).then(show).catch(e => info.replaceChildren('⚠️ ' + e.message));
+  load();
+  const save = h('button', { class: 'primary', onclick: async () => {
+    save.disabled = true; msg.textContent = ' بيحفظ…';
+    try { show(await store.call('assistantKey', { apiKey: key.value.trim(), model: model.value.trim() })); key.value = model.value = ''; msg.textContent = ' ✓ اتحفظ'; }
+    catch (e) { msg.textContent = ' ⚠️ ' + e.message; }
+    save.disabled = false;
+  } }, 'احفظ');
+  return h('div', { class: 'grid' }, card('🤖 المساعد الذكي (Claude)',
+    h('p', { class: 'muted small' }, 'المساعد بيظهر للمالك ومدير النظام ومدير البراند (👑 في «الفريق») ومدير أي قسم. بيشوف البيانات اللي في صلاحية اللي بيكلمه بس، وأي مهمة أو تنبيه بيستنى تأكيده.'),
+    info,
+    h('div', { class: 'form', style: 'margin-top:12px' },
+      h('label', { class: 'small' }, 'مفتاح Claude API (من console.anthropic.com ← API Keys)'), key,
+      h('label', { class: 'small' }, 'الموديل (سيبه فاضي للافتراضي)'), model,
+      h('div', {}, save, msg))));
 }

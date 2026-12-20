@@ -80,6 +80,11 @@ export const MODULES = [
     roles: ['viewer', 'manager'], load: () => import('./star/index.js'),
   },
   {
+    // المساعد الذكي (Claude): للقادة بس (المالك، مدير النظام، مدير البراند، مدير القسم). leaders: شوف isLeader
+    id: 'assistant', name: 'المساعد الذكي', icon: '🤖', scope: 'workspace', status: 'live', leaders: true,
+    roles: ['viewer'], load: () => import('./assistant.js'),
+  },
+  {
     id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live',
     roles: ['viewer'], load: () => import('./notifications.js'),
   },
