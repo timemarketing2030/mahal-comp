@@ -40,7 +40,7 @@ if (!document.getElementById('prd-css')) document.head.append(h('style', { id: '
 .prd-gal .acts button { border:0; background:none; cursor:pointer; padding:2px 4px; }
 `));
 
-const ui = { detail: null, tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff' };
+const ui = { detail: null, tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff', rstat: 'live' };
 
 export async function render(ctx) {
   const { brand, member, role } = ctx;
@@ -417,6 +417,11 @@ function channelsTab(env) {
     const n = P.importRow(remote, it, fields);
     await saveItem(env, { ...n, id: it?.id }, it ? `خد ${fields ? fields.map(f => P.FIELD_LABEL[f]).join('، ') : 'كل الحقول'} لـ ${n.sku} من ${CONNECTORS[channel]?.name}` : null);
   };
+  // فلتر حالة المنتج على المنصة (للاستيراد والنسخة الكاملة): الافتراضي «ظاهر» بس
+  const rCount = k => list => k === 'all' ? list.length : list.filter(r => r.status === k).length;
+  const byStat = list => ui.rstat === 'all' ? list : list.filter(r => r.status === ui.rstat);
+  const statBar = list => h('div', { class: 'tabs small-tabs' }, [['live', '🟢 ظاهر'], ['out', '⛔ خلص'], ['hidden', '🙈 مخفي/مسودة'], ['all', 'الكل']]
+    .map(([k, l]) => h('button', { class: ui.rstat === k ? 'on' : '', onclick: () => { ui.rstat = k; redraw(false); } }, `${l} (${rCount(k)(list)})`)));
   let content;
   if (ui.cmp === 'diff') {
     content = withDiff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'diff' },
@@ -430,23 +435,24 @@ function channelsTab(env) {
       : empty(remotes.length ? `مفيش فروق في الحقول المتربطة (${sameN} منتج زي بعض).` : 'دوس «اسحب» الأول.');
   } else if (ui.cmp === 'remote') {
     const sel = new Set();
-    content = onlyRemote.length ? h('div', {},
-      can.edit ? h('div', { class: 'bar' },
+    const shown = byStat(onlyRemote);
+    content = onlyRemote.length ? h('div', {}, statBar(onlyRemote),
+      can.edit && shown.length ? h('div', { class: 'bar' },
         h('button', { class: 'primary', onclick: async e => {
-          const list = sel.size ? onlyRemote.filter(r => sel.has(r.ref)) : onlyRemote;
+          const list = sel.size ? shown.filter(r => sel.has(r.ref)) : shown;
           if (!confirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`)) return;
           e.target.disabled = true; e.target.textContent = 'بيستورد…';
           const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
           for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
           store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
-        } }, '📥 استورد المختار (أو الكل لو مفيش اختيار)')) : null,
-      remoteTable(onlyRemote, sel, brand, can.cost)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
+        } }, `📥 استورد المختار (أو الـ ${shown.length} اللي ظاهرين هنا لو مفيش اختيار)`)) : null,
+      remoteTable(shown, sel, brand, can.cost)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
   } else if (ui.cmp === 'local') {
     content = notThere.length ? h('div', {},
       can.push ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, notThere.map(r => r.item.id)) }, `🚀 ارفعهم على ${CONNECTORS[channel]?.name}`)) : null,
       h('ul', {}, notThere.map(({ item }) => h('li', {}, h('b', { dir: 'ltr' }, item.sku), ' ', item.name || '', ' ', h('span', { class: 'small muted' }, STATUS[item.status || 'draft'])))))
       : empty('كل منتجات الكتالوج موجودة على المنصة.');
-  } else content = remoteTable(remotes, null, brand, can.cost);
+  } else content = h('div', {}, statBar(remotes), remoteTable(byStat(remotes), null, brand, can.cost));
 
   return h('div', {},
     live.length > 1 ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { ui.channel = c; redraw(false); } }, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`))) : null,
