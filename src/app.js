@@ -13,6 +13,8 @@ let ctx = null; // { user, member, brands, brand }
 
 store.onAuth(async user => {
   if (!user) return renderLogin();
+  // حساب باسورد اتعمل من برّه ومش متأكد: مالوش دخول (القواعد كمان رافضاه)
+  if (user.provider === 'password' && !user.verified) return renderNoAccess(user);
   const member = await store.member(user.email);
   if (!member) return renderNoAccess(user);
   // دخول واحد في السجل لكل جلسة متصفح
@@ -22,8 +24,9 @@ store.onAuth(async user => {
   }
   sessionStorage.setItem('mahal_unlocked', '1');
   const k = 'mahal_logged_' + user.email;
-  const method = sessionStorage.getItem('mahal_method') || 'google';
-  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', method === 'passkey' ? 'دخل المنصة بالبصمة' : 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
+  const method = sessionStorage.getItem('mahal_method') || ({ password: 'password', custom: 'passkey' }[user.provider]) || 'google';
+  sessionStorage.setItem('mahal_method', method);
+  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', { passkey: 'دخل المنصة بالبصمة', password: 'دخل المنصة بالإيميل والباسورد' }[method] || 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
   startPresence(user);
   watchNotifications(user.email);
   // «شوف بعين موظف»: مدير النظام يفتح المنصة بأقسام وصلاحيات واحد من الفريق (الجلسة دي بس)
@@ -209,18 +212,43 @@ function renderLogin() {
       h('button', { class: 'link', onclick: () => { store.resetDemo(); location.reload(); } }, 'رجّع البيانات التجريبية للأول'));
   } else {
     const msg = h('p', { class: 'muted small' });
-    const google = h('button', { class: knownPasskeys().length ? '' : 'primary', onclick: async () => { sessionStorage.setItem('mahal_method', 'google'); try { await store.signIn(); } catch (e) { msg.textContent = '⚠️ ' + e.message; } } }, 'الدخول بحساب جوجل');
+    const google = h('button', { type: 'button', onclick: async () => { sessionStorage.setItem('mahal_method', 'google'); try { await store.signIn(); } catch (e) { msg.textContent = '⚠️ ' + e.message; } } }, 'الدخول بحساب جوجل');
     if (passkeySupported()) {
-      const pk = h('button', { class: knownPasskeys().length ? 'primary' : '', onclick: async () => {
+      const pk = h('button', { class: knownPasskeys().length ? 'primary' : '', type: 'button', onclick: async () => {
         pk.disabled = true; msg.textContent = 'بيتأكد من البصمة…';
         try { await loginWithPasskey(store); }
         catch (e) { sessionStorage.removeItem('mahal_method'); msg.textContent = '⚠️ ' + e.message; pk.disabled = false; }
       } }, '🔐 الدخول بالبصمة');
-      box.append(...(knownPasskeys().length ? [pk, google] : [google, pk]), msg,
-        h('p', { class: 'muted small' }, 'البصمة بتتسجل مرة واحدة من «حسابي» بعد أول دخول بجوجل.'));
-    } else box.append(google, msg);
+      box.append(...(knownPasskeys().length ? [pk, passwordForm(msg), or(), google] : [passwordForm(msg), or(), google, pk]), msg,
+        h('p', { class: 'muted small' }, 'البصمة بتتسجل مرة واحدة من «حسابي» بعد أول دخول بالإيميل أو جوجل.'));
+    } else box.append(passwordForm(msg), or(), google, msg);
   }
   root.replaceChildren(box);
+}
+
+const or = () => h('div', { class: 'or' }, h('span', {}, 'أو'));
+
+// الإيميل والباسورد + «نسيت كلمة المرور» (نفس اللينك لأول مرة). مفيش تسجيل جديد: الإيميل لازم يكون في الفريق.
+function passwordForm(msg) {
+  const last = localStorage.getItem('mahal_last_email') || '';
+  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', inputmode: 'email', dir: 'ltr', placeholder: 'الإيميل', value: last, required: true });
+  const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', dir: 'ltr', placeholder: 'الباسورد', required: true });
+  const show = h('button', { type: 'button', class: 'link small', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; show.textContent = pass.type === 'password' ? 'إظهار' : 'إخفاء'; } }, 'إظهار');
+  const go = h('button', { class: 'primary', type: 'submit' }, 'دخول');
+  const forgot = h('button', { type: 'button', class: 'link small', onclick: async () => {
+    const e = email.value.trim();
+    if (!e || !email.checkValidity()) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
+    forgot.disabled = true; msg.textContent = 'بيبعت…';
+    try { await store.passwordLink(e); localStorage.setItem('mahal_last_email', e.toLowerCase()); msg.textContent = `✓ لو ${e} متضاف في الفريق، هيوصله إيميل فيه لينك تعمل منه باسورد جديد. بُص في الـ Spam كمان.`; }
+    catch (err) { msg.textContent = '⚠️ ' + err.message; }
+    forgot.disabled = false;
+  } }, 'نسيت كلمة المرور / أول مرة؟');
+  return h('form', { class: 'pw-login', onsubmit: async ev => {
+    ev.preventDefault(); go.disabled = true; msg.textContent = 'بيدخل…';
+    sessionStorage.setItem('mahal_method', 'password');
+    try { await store.signInPassword(email.value, pass.value); localStorage.setItem('mahal_last_email', email.value.trim().toLowerCase()); msg.textContent = ''; }
+    catch (err) { sessionStorage.removeItem('mahal_method'); msg.textContent = '⚠️ ' + err.message; go.disabled = false; }
+  } }, email, h('div', { class: 'pw-row' }, pass, show), go, forgot);
 }
 
 function renderNoAccess(user) {

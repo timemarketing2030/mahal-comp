@@ -103,6 +103,8 @@ function demoStore() {
     async enablePush() { throw new Error('الإشعارات على الموبايل مش متاحة في الوضع التجريبي.'); },
     async pushState() { return 'unconfigured'; },
     async signInWithToken() { throw new Error('البصمة مش متاحة في الوضع التجريبي.'); },
+    async signInPassword() { throw new Error('الدخول بالباسورد مش متاح في الوضع التجريبي.'); },
+    async passwordLink() { throw new Error('مش متاح في الوضع التجريبي.'); },
     async sendNoticeLocal({ title, body, target }) { // في التجريبي الإشعار بيوصل على طول
       const to = target.to?.length ? target.to : db.members.filter(m => target.all || m.isAdmin || m.isOwner || (target.brandId && m.brands?.[target.brandId])).map(m => m.email);
       for (const e of to) (db.notifications ||= []).push({ id: 'n' + Math.random().toString(36).slice(2), to: e, title, body, type: 'notice', read: false, at: new Date().toISOString(), from: { email: user.email, name: user.name } });
@@ -123,6 +125,17 @@ function diffPaths(a, b, path, out) {
     else if (JSON.stringify(x) !== JSON.stringify(y)) out(p, y === undefined ? undefined : clone(y));
   }
 }
+// رسايل أخطاء الدخول بالباسورد بالعربي
+function authError(e) {
+  const c = e?.code || '';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return 'الإيميل أو الباسورد غلط. لو أول مرة أو ناسيه، دوس «نسيت كلمة المرور».';
+  if (/too-many-requests/.test(c)) return 'محاولات كتير. استنى شوية أو اعمل باسورد جديد من «نسيت كلمة المرور».';
+  if (/invalid-email/.test(c)) return 'اكتب إيميل صحيح.';
+  if (/user-disabled/.test(c)) return 'الحساب ده متوقف. كلّم مدير النظام.';
+  if (/operation-not-allowed/.test(c)) return 'الدخول بالباسورد لسه مش متفعّل. ادخل بجوجل.';
+  if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
+  return e?.message || String(e);
+}
 async function firebaseStore() {
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
@@ -137,9 +150,27 @@ async function firebaseStore() {
   return {
     mode: 'firebase',
     onAuth(cb) {
-      return authM.onAuthStateChanged(auth, u => cb(u ? { email: u.email.toLowerCase(), name: u.displayName, photo: u.photoURL } : null));
+      return authM.onAuthStateChanged(auth, async u => {
+        if (!u) return cb(null);
+        // الطريقة اللي دخل بيها (google.com / password / custom = البصمة) عشان سجل الجلسات حتى لو الدخول محفوظ من قبل
+        const provider = await u.getIdTokenResult().then(t => t.signInProvider).catch(() => null);
+        cb({ email: u.email.toLowerCase(), name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
+      });
     },
     async signIn() { await authM.signInWithPopup(auth, new authM.GoogleAuthProvider()); },
+    // الإيميل والباسورد: مفيش تسجيل جديد من هنا. الباسورد بيتعمل من لينك على الإيميل (passwordLink).
+    async signInPassword(email, password) {
+      try { await authM.signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password); }
+      catch (e) { throw new Error(authError(e)); }
+    },
+    // أول مرة أو نسيت كلمة المرور: السيرفر يجهّز الحساب لو الإيميل في الفريق، وبعدين لينك تعيين الباسورد
+    async passwordLink(email) {
+      email = email.trim().toLowerCase();
+      await this.call('passwordPrepare', { email });
+      auth.languageCode = 'ar';
+      try { await authM.sendPasswordResetEmail(auth, email, { url: location.origin + location.pathname }); }
+      catch (e) { if (e?.code !== 'auth/user-not-found') throw new Error(authError(e)); }
+    },
     async signOut() { await authM.signOut(auth); },
 
     async workspace() { const s = await fs.getDoc(fs.doc(db, ws())); return s.exists() ? { id: s.id, ...s.data() } : { id: WORKSPACE_ID }; },

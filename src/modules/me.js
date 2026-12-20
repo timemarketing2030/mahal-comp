@@ -8,7 +8,7 @@ const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'me
 export async function render(ctx) {
   const { store, user } = ctx;
   const wrap = h('div', { class: 'grid' });
-  const draw = async () => wrap.replaceChildren(await passkeys(ctx, draw), await push(ctx), await mySessions(store, user));
+  const draw = async () => wrap.replaceChildren(await passkeys(ctx, draw), password(ctx), await push(ctx), await mySessions(store, user));
   await draw();
   return wrap;
 }
@@ -43,6 +43,21 @@ async function passkeys({ store, user }, redraw) {
     h('div', { style: 'margin-top:10px' }, add, msg), lock);
 }
 
+// الباسورد: نفس لينك «نسيت كلمة المرور» بيوصل على إيميلك، تعمل منه باسورد أو تغيّره
+function password({ store, user }) {
+  if (store.mode === 'demo') return card('🔑 الباسورد', empty('مش متاح في الوضع التجريبي.'));
+  const email = user.realEmail || user.email;
+  const msg = h('span', { class: 'small' });
+  const btn = h('button', { onclick: async () => {
+    btn.disabled = true; msg.textContent = ' بيبعت…';
+    try { await store.passwordLink(email); msg.textContent = ` ✓ اتبعت لينك على ${email}. افتحه واكتب الباسورد الجديد.`; }
+    catch (e) { msg.textContent = ' ⚠️ ' + e.message; btn.disabled = false; }
+  } }, 'ابعتلي لينك أعمل/أغيّر الباسورد');
+  return card('🔑 الدخول بالإيميل والباسورد',
+    h('p', { class: 'muted small' }, 'تقدر تدخل المنصة بإيميلك وباسورد بدل جوجل. اللينك بيوصل على إيميلك وصالح لمدة ساعة.'),
+    h('div', {}, btn, msg));
+}
+
 async function push({ store }) {
   const st = await store.pushState();
   const msg = h('span', { class: 'small' });
@@ -58,6 +73,6 @@ async function push({ store }) {
 async function mySessions(store, user) {
   const list = (await store.sessions({ email: user.email }).catch(() => [])).slice(0, 15);
   return card('🕒 آخر دخولاتي', list.length ? h('ul', { class: 'list' }, list.map(s => h('li', {},
-    h('span', {}, when(s.start), h('br'), h('small', { class: 'muted' }, [s.device, s.method === 'passkey' ? 'بالبصمة' : 'جوجل'].filter(Boolean).join(' · '))),
+    h('span', {}, when(s.start), h('br'), h('small', { class: 'muted' }, [s.device, { passkey: 'بالبصمة', password: 'بالباسورد' }[s.method] || 'جوجل'].filter(Boolean).join(' · '))),
     h('small', {}, 'نشاط ', dur(s.activeSec))))) : empty('مفيش جلسات لسه.'));
 }
