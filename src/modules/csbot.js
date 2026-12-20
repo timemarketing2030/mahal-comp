@@ -20,6 +20,9 @@ export async function render(ctx) {
   const bot = cfg.botName || 'المساعد';
   const isMgr = !!(member.isAdmin || member.isOwner || member.brands?.[brand.id]?.manager || role === 'manager');
   const canWork = isMgr || role === 'agent';
+  // كل واحد على قد تخصصه: خدمة العملاء التصعيدات المتعينة له، والسيلز المهتمين؛ اللوحة والأسئلة والكوبونات والتقارير للمدير
+  const myMods = member.brands?.[brand.id]?.modules || {}, sales = myMods.sales, own = myMods.csbot === 'agent';
+  const service = isMgr || own || ['service_agent', 'agent'].includes(sales), seller = isMgr || own || ['sales_agent', 'agent'].includes(sales);
   const dash = safeUrl(cfg.dashboardUrl);
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
   const act = async (data, okMsg) => {
@@ -30,6 +33,12 @@ export async function render(ctx) {
   let D = {};
   const load = async () => {
     const get = c => store.mdocs(brand.id, 'csbot', c).catch(() => []);
+    const by = (c, f, v) => store.mwhere(brand.id, 'csbot', c, f, v).catch(() => []);
+    if (!isMgr) {
+      const [esc, fresh, mine] = await Promise.all([service ? by('escalations', 'assignee', member.email) : [], seller ? by('leads', 'status', 'new') : [], seller ? by('leads', 'claimedBy', member.email) : []]);
+      D = { esc, qs: [], cps: [], leads: [...new Map([...fresh, ...mine].map(l => [l.id, l])).values()], reps: [], state: null };
+      return;
+    }
     const [esc, qs, cps, leads, reps, st] = await Promise.all(['escalations', 'questions', 'coupons', 'leads', 'reports', 'state'].map(get));
     D = { esc, qs, cps, leads, reps: reps.sort((a, b) => String(b.week).localeCompare(a.week)), state: st.find(x => x.id === 'bridge') || null };
   };
@@ -40,8 +49,11 @@ export async function render(ctx) {
     try { await load(); } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); return; }
     const openE = D.esc.filter(e => e.status !== 'resolved'), openQ = D.qs.filter(q => q.status === 'open'),
       waitC = D.cps.filter(c => c.status === 'awaiting_confirmation'), newL = D.leads.filter(l => l.status === 'new');
-    const tabs = [['dash', '📊 اللوحة'], ['esc', `🙋 التصعيدات (${openE.length})`], ['q', `❓ أسئلة ماعرفش يرد عليها (${openQ.length})`],
-      ['cp', `🎟️ الكوبونات (${waitC.length})`], ['leads', `🛍️ المهتمين (${newL.length})`], ['rep', '📈 التقارير'], ...(member.isAdmin ? [['link', '🔌 الربط']] : [])];
+    const tabs = isMgr ? [['dash', '📊 اللوحة'], ['esc', `🙋 التصعيدات (${openE.length})`], ['q', `❓ أسئلة ماعرفش يرد عليها (${openQ.length})`],
+      ['cp', `🎟️ الكوبونات (${waitC.length})`], ['leads', `🛍️ المهتمين (${newL.length})`], ['rep', '📈 التقارير'], ...(member.isAdmin ? [['link', '🔌 الربط']] : [])]
+      : [...(service ? [['esc', `🙋 تصعيداتي (${openE.length})`]] : []), ...(seller ? [['leads', `🛍️ المهتمين (${newL.length})`]] : [])];
+    if (!tabs.some(([k]) => k === ui.tab)) ui.tab = tabs[0]?.[0];
+    if (!tabs.length) { bar.replaceChildren(); body.replaceChildren(empty('مفيش حاجة ليك هنا.')); return; }
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     const view = { dash: dashTab, esc: escTab, q: qTab, cp: cpTab, leads: leadsTab, rep: repTab, link: linkTab }[ui.tab] || dashTab;
     body.replaceChildren(view({ openE, openQ, waitC, newL }));
