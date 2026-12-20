@@ -24,9 +24,31 @@ export async function render(ctx) {
     draw();
   }
 
-  async function issue() {
+  // «أصدر» = إصدار مباشر على سلة من السيرفر (تطبيق سلة بصلاحية الطلبات): معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
+  async function issue(refs = null) {
+    let pre;
+    try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true }); }
+    catch (e) { toast('⚠️ ' + e.message); busy = false; draw(); return; }
+    busy = false; draw();
+    const go = pre.plan.filter(p => p.id && !p.skip && p.ok !== false), skip = pre.plan.filter(p => !go.includes(p));
+    const conv = go.filter(p => p.convert).length;
+    const lines = [
+      go.length ? `هيتصدر ${go.length} طلب على سلة:` : 'مفيش طلبات جاهزة للإصدار دلوقتي.',
+      ...go.map(p => `• ${p.ref} — ${p.convert ? 'يتحول سحاب (من ' + p.courier.replace(/\s*←.*$/, '') + ')' : p.courier}`),
+      skip.length ? `\nمش هيتصدر (${skip.length}):` : '',
+      ...skip.map(p => `• ${p.ref} — ${p.msg || 'مش جاهز'}`),
+    ].filter(Boolean).join('\n');
+    if (!go.length) { alert(lines); return; }
+    await confirmRun(`${lines}\n\n${conv ? `${conv} طلب هيتحول لسحاب بنفس سعر الشحن. ` : ''}ضغطتك دي هي الموافقة.`, async () => {
+      const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false });
+      const ok = r.plan.filter(p => p.ok), bad = r.plan.filter(p => p.ok === false && !p.skip);
+      alert([ok.length ? `✅ اتبعت ${ok.length} طلب لسلة يتعملهم بوليصة. سلة بتنفذها في ثواني، واللوحة هتسحب البوليصات وتعمل التجميعة.` : '',
+        ...bad.map(p => `⚠️ ${p.ref}: ${p.msg}`)].filter(Boolean).join('\n'));
+    });
+  }
+  async function issueViaClaude() {
     const line = val(data.state, 'سطر الإصدار المنتظر') || 'الطلبات المستنية';
-    await confirmRun(`تأكيد الإصدار:\n${line}\n\nضغطتك دي هي الموافقة، وClaude هيبدأ يصدر دلوقتي على سلة بالقواعد.`, async () => {
+    await confirmRun(`الإصدار عن طريق Claude بالمتصفح (الطريقة القديمة):\n${line}`, async () => {
       const r = await send('أصدر');
       if (r?.id) await send('وافق على الإصدار', r.id);
       toast(r?.fired === false ? 'الأمر اتبعت وهيتنفذ في التشغيلة الجاية' : 'Claude بدأ الإصدار — تابع «حالة الإصدار»');
@@ -70,11 +92,12 @@ export async function render(ctx) {
   function actions() {
     if (role === 'viewer') return null;
     return h('div', { class: 'ff-actions' },
-      isMgr ? h('button', { class: 'btn primary big', disabled: busy, onclick: issue }, '🚀 أصدر') : null,
+      isMgr ? h('button', { class: 'btn primary big', disabled: busy, onclick: () => issue() }, '🚀 أصدر من سلة') : null,
       isMgr ? h('button', { class: 'btn', disabled: busy, onclick: () => exceptional() }, '⚡ إصدار استثنائي') : null,
       h('button', { class: 'btn', disabled: busy, onclick: () => confirmRun('أخلي Claude يسحب طلبات سلة الجديدة دلوقتي؟', async () => { await send('ابحث سلة'); toast('Claude بيسحب طلبات سلة'); }) }, '🔄 اسحب سلة'),
       h('button', { class: 'btn', disabled: busy, onclick: () => confirmRun('أخلي Claude يسحب طلبات أمازون دلوقتي؟', async () => { await send('ابحث أمازون'); toast('Claude بيسحب طلبات أمازون'); }) }, '🅰️ اسحب أمازون'),
       isMgr ? h('button', { class: 'btn', disabled: busy, onclick: noteClaude }, '✍️ ملاحظة لـ Claude') : null,
+      isMgr ? h('button', { class: 'btn ghost', disabled: busy, onclick: issueViaClaude }, '🤖 أصدر بـ Claude') : null,
       h('button', { class: 'btn ghost', onclick: () => load() }, '↻ تحديث'));
   }
 
@@ -116,7 +139,7 @@ export async function render(ctx) {
           o['رقم البوليصة'] ? h('span', { class: 'chip' }, '🧾 ' + o['رقم البوليصة']) : null),
         o['المنتج'] ? h('div', { class: 'small' }, `${o['المنتج']}${o['الكمية'] ? ' × ' + o['الكمية'] : ''}`) : null,
         o['ملاحظات'] ? h('div', { class: 'small muted' }, '📝 ' + o['ملاحظات']) : null,
-        isMgr && stage === 'بانتظار الإصدار' ? h('button', { class: 'btn small', onclick: () => exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
+        isMgr && stage === 'بانتظار الإصدار' ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
         : empty('مفيش طلبات في المرحلة دي.'));
   }
 

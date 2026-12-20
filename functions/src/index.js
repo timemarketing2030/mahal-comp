@@ -357,7 +357,12 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     const want = new Set(refs.map(String));
     orders = (data.orders || []).filter(o => want.has(String(o['رقم الطلب'])));
   }
-  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], courier: o['شركة الشحن'] })), { dryRun: dryRun !== false });
+  const out = await issueOnSalla(db, WS, brandId, orders.map(o => ({ ref: o['رقم الطلب'], courier: o['شركة الشحن'], tracking: String(o['رقم البوليصة'] || '').trim() })), { dryRun: dryRun !== false });
+  const done = (out.plan || []).filter(p => p.ok && p.step === 'issue').map(p => p.ref);
+  if (!out.dryRun && done.length) {
+    // نبلّغ لوحة الطلبات عشان تكمّل: تسحب البوليصات وتعمل التجميعة وتحدث المراحل.
+    await boardCall(cfg, who, 'sendCommand', ['ملاحظة لـ Claude', 'اتصدرت من المنصة مباشرة على سلة (من غير متصفح): ' + done.join('، ') + '. ماتصدرهاش تاني؛ اسحب البوليصات والفواتير وحطها في تجميعة وحدّث المراحل.']).catch(() => {});
+  }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });

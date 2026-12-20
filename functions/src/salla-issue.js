@@ -9,6 +9,8 @@ const API = 'https://api.salla.dev/admin/v2/';
 export const SAHAB_ID = 2135451995; // «سحاب للحلول اللوجستية» في متجر أرض الأجداد
 const CONVERT = /لوجست|أرامكس|ارامكس|فاستلو|fastlo|aramex/i;
 const KEEP = /دولي|international/i;
+// الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
+const ISSUABLE = new Set(['under_review', 'in_progress']);
 
 async function relay() {
   const r = (await getFirestore('mahal').doc('workspaces/mahal/secrets/_salla_relay').get()).data();
@@ -36,11 +38,15 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
     if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
     const convert = CONVERT.test(o.courier || '') && !KEEP.test(o.courier || '');
-    plan.push({ ref, id: found.id, courier: o.courier || '', convert, status: found.status?.slug || found.status?.name || '' });
+    const status = found.status?.slug || '';
+    const item = { ref, id: found.id, courier: o.courier || '', convert, status, statusName: found.status?.name || status };
+    if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
+    else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
+    plan.push(item);
   }
   if (dryRun) return { dryRun: true, plan };
 
-  for (const p of plan.filter(p => p.id && p.convert)) {
+  for (const p of plan.filter(p => p.id && p.convert && !p.skip)) {
     const u = await salla(r, token, 'put', 'orders/' + p.id, { courier_id: SAHAB_ID });
     p.convertStatus = u.status;
     if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = 'تحويل الشركة لسحاب اترفض: ' + errMsg(u.body); }
