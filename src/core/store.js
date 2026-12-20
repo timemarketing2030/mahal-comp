@@ -289,7 +289,10 @@ async function firebaseStore() {
     // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)
     async aiChats(email) {
       const iso = d => d?.toDate?.().toISOString() || '';
-      return (await all(ws('aiChats'), fs.where('by', '==', email), fs.limit(100)))
+      // الأحدث الأول (محتاج فهرس by+updated في firestore.indexes.json)، ولو الفهرس لسه ماتنشرش نرجع للطريقة القديمة
+      const list = await all(ws('aiChats'), fs.where('by', '==', email), fs.orderBy('updated', 'desc'), fs.limit(100))
+        .catch(() => all(ws('aiChats'), fs.where('by', '==', email), fs.limit(100)));
+      return list
         .map(c => ({ id: c.id, title: c.title, updated: iso(c.updated) || iso(c.at) })).sort((a, b) => b.updated.localeCompare(a.updated));
     },
     async aiChat(id) { const s = await fs.getDoc(fs.doc(db, ws('aiChats', id))); return s.exists() ? { id, ...s.data() } : null; },
@@ -322,10 +325,16 @@ async function firebaseStore() {
     },
 
     // ── الإشعارات ──
+    // آخر 150 إشعار بالترتيب (محتاج فهرس to+at في firestore.indexes.json). من غير orderBy كان Firestore بيرجّع 150 بترتيب
+    // الـ ID العشوائي، فبعد 150 إشعار الجديد ممكن مايظهرش. لو الفهرس لسه ماتنشرش: نرجع للطريقة القديمة لحد ما يتنشر.
     watchNotifications(email, cb) {
-      return fs.onSnapshot(fs.query(fs.collection(db, ws('notifications')), fs.where('to', '==', email), fs.limit(150)),
-        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).sort((a, b) => b.at.localeCompare(a.at))),
-        e => console.warn('notifications', e));
+      const col = fs.collection(db, ws('notifications'));
+      const map = s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).sort((a, b) => b.at.localeCompare(a.at)));
+      let un = fs.onSnapshot(fs.query(col, fs.where('to', '==', email), fs.orderBy('at', 'desc'), fs.limit(150)), map, e => {
+        console.warn('notifications', e);
+        if (e.code === 'failed-precondition') un = fs.onSnapshot(fs.query(col, fs.where('to', '==', email), fs.limit(150)), map, e2 => console.warn('notifications', e2));
+      });
+      return () => un();
     },
     async readNotification(id) { await fs.updateDoc(fs.doc(db, ws('notifications', id)), { read: true, readAt: fs.serverTimestamp() }); },
     async deleteNotification(id) { await fs.deleteDoc(fs.doc(db, ws('notifications', id))); },

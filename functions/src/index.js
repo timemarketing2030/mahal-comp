@@ -24,6 +24,8 @@ import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall }
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
+import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
+import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
@@ -120,11 +122,14 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     catch (e) { console.error(e); res.status(400).send('rejected'); }
     return;
   }
-  const s = await secret(brandId, connector);
+  if (connector === 'woocommerce' && isWooPing(req)) return res.send('ok');
+  // قناة تانية من نفس النوع في البراند: ?i=<رقمها> (السر بتاعها <brand>_<connector>_<i>)
+  const idx = Math.max(0, Math.min(20, parseInt(req.query.i, 10) || 0));
+  const s = (await db.doc(`${WS}/secrets/${brandId}_${connector}${idx ? '_' + idx : ''}`).get()).data() || {};
   if (!n.verify(req, s)) return res.status(401).send('bad signature');
 
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
-  const ch = brand?.channels?.find(c => c.type === connector);
+  const ch = brand?.channels?.[idx]?.type === connector ? brand.channels[idx] : brand?.channels?.find(c => c.type === connector);
   const order = await n.normalize(n.unwrap ? n.unwrap(req.body) : req.body, { brandId, metaMap: ch?.metaMap || {} });
 
   const batch = db.batch();
@@ -177,6 +182,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${ch.type} (${result.info.account})`, brandId, by: email, at: new Date() });
+  if (ch.type === 'woocommerce') await ensureWooHooks(brandId, index, true).catch(e => console.warn('wooHooks', e.message));
   // أول سحب على طول (آخر 90 يوم)
   const sync = canSync(ch.type) ? await syncChannel(db, WS, brandId, index, 60e3) : null;
   return { ok: true, info: result.info, sync };
@@ -200,6 +206,10 @@ export const disconnectChannel = onCall({ region: 'europe-west1' }, async req =>
 // ─────────── سحب الطلبات ───────────
 // كل ربع ساعة لكل القنوات المتوصلة
 export const syncOrders = onSchedule({ region: 'europe-west1', schedule: 'every 15 minutes', timeoutSeconds: 540 }, async () => {
+  // قنوات ووكومرس اللي اتربطت بضغطة ولسه تنبيهاتها الفورية ماتسجّلتش (بنجرّب مرة كل 12 ساعة)
+  for (const d of (await db.collection(`${WS}/brands`).get()).docs)
+    for (const [i, c] of (d.data().channels || []).entries())
+      if (c.type === 'woocommerce' && c.status === 'live' && !c.webhooks?.ok) await ensureWooHooks(d.id, i).catch(e => console.warn('wooHooks', d.id, e.message));
   const r = await syncAll(db, WS);
   console.log(JSON.stringify(r));
 });
@@ -210,9 +220,27 @@ export const syncNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, a
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const { brandId, index } = req.data || {};
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  if (!m?.isAdmin && m?.brands?.[brandId]?.modules?.orders !== 'manager') throw new HttpsError('permission-denied', 'السحب لمدير النظام أو مدير الطلبات.');
+  if (!m?.isAdmin && modRole(m, brandId, 'orders') !== 'manager') throw new HttpsError('permission-denied', 'السحب لمدير النظام أو مدير الطلبات.');
   return syncChannel(db, WS, brandId, index);
 });
+
+// تسجيل تنبيهات ووكومرس الفورية للقناة وحفظ السر في secrets، والنتيجة في channels[i].webhooks
+async function ensureWooHooks(brandId, index, force = false) {
+  const ref = db.doc(`${WS}/brands/${brandId}`);
+  const brand = (await ref.get()).data();
+  const ch = brand?.channels?.[index];
+  if (ch?.type !== 'woocommerce' || !ch.secretKey) return null;
+  if (!force && ch.webhooks?.at && Date.now() - Date.parse(ch.webhooks.at) < 12 * 36e5) return ch.webhooks;
+  const sref = db.doc(`${WS}/secrets/${ch.secretKey}`), sec = (await sref.get()).data();
+  if (!sec?.consumerKey) return null;
+  const url = `${HOOKS_URL}/woocommerce/${brandId}${index ? '?i=' + index : ''}`;
+  const r = await registerWooHooks(sec, url);
+  if (r.ok) await sref.update({ webhookSecret: r.secret, webhookIds: r.ids });
+  const webhooks = { ok: !!r.ok, error: r.error || null, at: new Date().toISOString() };
+  brand.channels[index] = { ...ch, webhooks };
+  await ref.update({ channels: brand.channels });
+  return webhooks;
+}
 
 // ─────────── ربط ووكومرس بضغطة (WooCommerce /wc-auth/v1/authorize) ───────────
 const HOOKS_URL = 'https://europe-west1-ajdad-products.cloudfunctions.net/hooks';
@@ -338,7 +366,7 @@ async function adsRole(auth, brandId) {
   const email = auth?.token?.email?.toLowerCase();
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.ads;
+  const role = modRole(m, brandId, 'ads');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على الإعلانات.');
   return { email, name: m?.name || email, role };
 }
@@ -441,7 +469,7 @@ async function syncBrandShares(brandId, storage) {
     const editors = [], viewers = [];
     for (const m of members) {
       if (m.isOwner || m.isAdmin) { editors.push(m.email); continue; }
-      const role = m.brands?.[brandId]?.modules?.[mod];
+      const role = modRole(m, brandId, mod);
       if (!role) continue;
       (role === 'viewer' ? viewers : editors).push(m.email);
     }
@@ -472,7 +500,7 @@ async function fulfillmentRole(auth, brandId) {
   const email = auth?.token?.email?.toLowerCase();
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.fulfillment;
+  const role = modRole(m, brandId, 'fulfillment');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على تجهيز الطلبات.');
   return { email, name: m?.name || email, role, isAdmin: !!(m?.isAdmin || m?.isOwner) };
 }
@@ -523,7 +551,7 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
   const cfg = SSO_APPS[app];
   if (!cfg) throw new HttpsError('invalid-argument', 'نظام مش معروف.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  const ok = m && (m.isAdmin || m.isOwner || Object.values(m.brands || {}).some(b => b?.modules?.[cfg.module]));
+  const ok = anyRole(m, cfg.module);
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على القسم ده.');
   try { return { token: await mintFor(app, email, m.name) }; }
   catch (e) { console.error('sso', app, e); throw new HttpsError('internal', 'مقدرتش أدخّلك النظام: ' + (e.message || e)); }
@@ -563,13 +591,14 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
 });
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
-const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], orderStates: ['fulfillment'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales:manager', 'sales:agent'] };
+// الكوبون لأي دور في المبيعات غير المشاهد (زي تطبيق المبيعات بالظبط)، وقواعد البراند بتقفله على المدير لو حابب
+const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], orderStates: ['fulfillment'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales'] };
 export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const { brandId, action, args = {} } = req.data || {};
   const email = req.auth?.token?.email?.toLowerCase();
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  const admin = !!(m?.isAdmin || m?.isOwner), mods = m?.brands?.[brandId]?.modules || {};
+  const admin = !!(m?.isAdmin || m?.isOwner), roleOf = mod => modRole(m, brandId, mod);
   if (action === 'probe') { // تشخيص لمدير النظام بس: قراءة GET لمسارات سلة محددة (مثلًا: هل فيه رصيد محفظة الشحن؟)
     if (!m?.isAdmin) throw new HttpsError('permission-denied', 'لمدير النظام بس.');
     const PROBE = ['store/info', 'settings?entity=store', 'settings?entity=orders', 'transactions?per_page=1', 'wallet', 'store/wallet', 'merchant/wallet', 'shipping/wallet', 'shipments/wallet', 'payments/balance', 'settlements', 'apps/subscriptions'];
@@ -581,13 +610,13 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
     return { scope: sec.scope || null, results: out };
   }
   const need = TOOL_NEEDS[action]; if (!need) throw new HttpsError('invalid-argument', 'أمر مش معروف');
-  const ok = admin || need.some(n => { const [mod, role] = n.split(':'); return mods[mod] && mods[mod] !== 'viewer' && (!role || mods[mod] === role); });
+  const ok = admin || need.some(n => { const [mod, role] = n.split(':'); const r = roleOf(mod); return r && r !== 'viewer' && (!role || r === role); });
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على الحركة دي.');
   let rules = null, counter = null;
   if (action === 'coupon') { // قواعد البراند: مين يعمل كوبون، أقصى نسبة، وحد اليوم لكل موظف
     rules = await loadRules(db, WS, brandId);
     if (rules.couponWho === 'off') throw new HttpsError('permission-denied', 'الكوبونات مقفولة في قواعد البراند.');
-    if (rules.couponWho === 'manager' && !admin && mods.sales !== 'manager') throw new HttpsError('permission-denied', 'الكوبون لمدير القسم بس (قواعد البراند).');
+    if (rules.couponWho === 'manager' && !admin && roleOf('sales') !== 'manager') throw new HttpsError('permission-denied', 'الكوبون لمدير القسم بس (قواعد البراند).');
     const perDay = Number((rules.couponPerDayBy || {})[email] ?? rules.couponPerDay) || 0;
     if (perDay > 0 && !admin) {
       counter = db.doc(`${WS}/counters/coupon_${brandId}_${email}_${new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)}`);
@@ -605,6 +634,22 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
 
 // ===== تطبيق المبيعات وخدمة العملاء: بيانات سلة للموظف (ملف العميل وطلباته وتتبعها، والتأكد من رقم طلب) =====
 const SALES_ORIGINS = ['https://timemarketing2030.github.io'];
+// تطبيق المبيعات بتاع أنهي براند: brandId لو التطبيق بعته، وإلا البراند اللي لينك تطبيقه (modules.sales.legacyUrl)
+// هو اللي الطلب جاي منه، وإلا البراند الوحيد اللي قسم المبيعات مفعّل فيه. (من غير اسم براند ثابت في الكود)
+let salesBrands = null;
+async function salesAppBrand(req) {
+  const asked = String(req.body?.brandId || '');
+  if (/^[\w-]{1,40}$/.test(asked)) return asked;
+  if (!salesBrands || salesBrands.at < Date.now() - 10 * 60e3) {
+    const list = (await db.collection(`${WS}/brands`).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(b => !b.archived && b.modules?.sales?.enabled);
+    salesBrands = { at: Date.now(), list };
+  }
+  const { list } = salesBrands;
+  const withApp = list.filter(b => b.modules.sales.legacyUrl);
+  const ref = String(req.get('referer') || '');
+  const byRef = withApp.find(b => ref && ref.startsWith(String(b.modules.sales.legacyUrl).replace(/[?#].*$/, '')));
+  return (byRef || (withApp.length === 1 ? withApp[0] : null) || (list.length === 1 ? list[0] : null) || withApp[0] || null)?.id || null;
+}
 export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
   const origin = req.get('origin') || '';
   if (SALES_ORIGINS.includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
@@ -614,8 +659,9 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     const tok = await verifyFor('sales', String(req.get('authorization') || '').replace(/^Bearer /, ''));
     const email = String(tok.email || '').toLowerCase();
     const m = email && (await db.doc(`${WS}/members/${email}`).get()).data();
-    const brandId = 'ajdad';
-    const role = m && ((m.isAdmin || m.isOwner) ? 'manager' : m.brands?.[brandId]?.modules?.sales);
+    const brandId = await salesAppBrand(req);
+    if (!brandId) return res.status(400).json({ error: 'مش لاقي البراند اللي تطبيق المبيعات ده بتاعه (لينك التطبيق في إعدادات قسم المبيعات).' });
+    const role = modRole(m, brandId, 'sales');
     if (!role) return res.status(403).json({ error: 'إيميلك مش متضاف في المنصة لقسم المبيعات. كلّم الإدارة.' });
     const { action, args = {} } = req.body || {};
     if (action === 'customer') {
@@ -650,10 +696,11 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       return res.json(out);
     }
     if (action === 'lowRating') { // تقييم ضعيف من عميل: إشعار فوري للمدير ومدير المبيعات
+      if (role === 'viewer') return res.status(403).json({ error: 'مالكش صلاحية.' });
       const r = +args.rating || 0;
       if (!(r >= 1 && r <= 3)) return res.json({ sent: 0 });
       const mem = await db.collection(`${WS}/members`).get();
-      const to = mem.docs.filter(d => { const x = d.data(); return x.isOwner || x.isAdmin || x.brands?.[brandId]?.modules?.sales === 'manager'; }).map(d => d.id).filter(e => e !== email);
+      const to = mem.docs.filter(d => { const x = d.data(); return modRole(x, brandId, 'sales') === 'manager'; }).map(d => d.id).filter(e => e !== email);
       const out = await notifyUsers(to, { type: 'low_rating', title: `⚠️ تقييم ${r} من 5 من عميل`, body: `${String(args.name || 'عميل').slice(0, 40)}${args.ref ? ' · طلب ' + String(args.ref).slice(0, 15) : ''}${args.note ? ' · ' + String(args.note).slice(0, 120) : ''}`, link: `#/${brandId}/sales`, brandId }, { email, name: m.name || '' });
       return res.json({ sent: to.length, out: !!out });
     }
@@ -716,6 +763,18 @@ export const pushTest = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
   const r = await notifyUsers([email], { type: 'info', title: '✅ تجربة الإشعارات', body: 'لو شايف الرسالة دي على شاشة الموبايل أو الكمبيوتر، الإشعارات شغالة.', link: '#/all/me', tag: 'push-test' }, { email, name: 'Mahal Comp' });
   return { devices: r.devices, pushed: r.pushed, errors: r.errors.map(pushErrorText) };
+});
+
+// تنضيف الجرس: الإشعارات اللي عدّى عليها 60 يوم بتتمسح كل يوم (الجرس بيعرض آخر 150 بس)
+export const cleanupNotifications = onSchedule({ region: 'europe-west1', schedule: 'every day 03:30', timeZone: 'Asia/Riyadh', timeoutSeconds: 300 }, async () => {
+  const cutoff = new Date(Date.now() - 60 * 864e5);
+  let n = 0;
+  for (let i = 0; i < 50; i++) {
+    const s = await db.collection(`${WS}/notifications`).where('at', '<', cutoff).limit(400).get();
+    if (s.empty) break;
+    const batch = db.batch(); s.docs.forEach(d => batch.delete(d.ref)); await batch.commit(); n += s.size;
+  }
+  console.log('cleanupNotifications', n);
 });
 
 // مين مفعّل الإشعارات على أنهي أجهزة (للمالك ومدير النظام): عشان يتابع مع اللي لسه مافعّلش.
@@ -824,7 +883,7 @@ async function accRole(auth, brandId) {
   const email = auth?.token?.email?.toLowerCase();
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.accounting;
+  const role = modRole(m, brandId, 'accounting');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على حسابات البراند ده.');
   return { email, name: m?.name || email, role };
 }
@@ -1094,7 +1153,7 @@ async function prodRole(auth, brandId, min) {
   const email = auth?.token?.email?.toLowerCase();
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.products;
+  const role = modRole(m, brandId, 'products');
   if (!role || PROD_ORDER.indexOf(role) < PROD_ORDER.indexOf(min)) throw new HttpsError('permission-denied', min === 'manager' ? 'الرفع على المنصة لمدير قسم المنتجات.' : 'مالكش صلاحية على منتجات البراند ده.');
   return { email, name: m?.name || email, role };
 }

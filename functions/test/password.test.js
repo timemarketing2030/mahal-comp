@@ -47,9 +47,12 @@ test('باسورد: حساب قديم مش متأكد مايتمسحش، بيت�
 });
 
 test('باسورد: طلب واحد في الدقيقة، وإيميل غلط مرفوض', async () => {
-  const { h, tick } = fakes({ members: ['a@x.com'] });
+  const { h, tick, log } = fakes({ members: ['a@x.com'] });
   await h.prepare({ data: { email: 'a@x.com' } });
-  await assert.rejects(h.prepare({ data: { email: 'a@x.com' } }), e => e.code === 'resource-exhausted');
+  const n = log.length;
+  // التاني جوه الدقيقة: نفس رد الإيميل اللي مش في الفريق، ومن غير أي حركة
+  assert.deepEqual(await h.prepare({ data: { email: 'a@x.com' } }), await h.prepare({ data: { email: 'nobody@x.com' } }));
+  assert.equal(log.length, n);
   tick(61_000);
   await h.prepare({ data: { email: 'a@x.com' } });
   await assert.rejects(h.prepare({ data: { email: 'mesh-email' } }), e => e.code === 'invalid-argument');
