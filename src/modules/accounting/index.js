@@ -4,7 +4,7 @@
 import { h, money, empty } from '../../core/ui.js';
 import { roleIn } from '../../core/permissions.js';
 
-const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج',
+const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج', platform: 'اشتراك المنصة / المتجر',
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
 const SRC = { manual: '✍️ متعدّل في المنصة', products: '🏷️ نظام المنتجات', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
 
@@ -45,11 +45,11 @@ export async function render(ctx) {
   const bar = h('div', { class: 'tabs' });
   const body = h('div', {});
   const draw = async () => {
-    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ['costs', '🏷️ تكلفة المنتجات']];
+    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ['costs', '🏷️ تكلفة المنتجات'], ['fees', '💳 الدفع والشحن']];
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
-      body.replaceChildren(ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
+      body.replaceChildren(ui.tab === 'fees' ? await feesTab(ctx, canEdit, draw) : ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
   await draw();
@@ -273,4 +273,49 @@ async function costsTab({ store, brand }, canEdit, redraw) {
       h('thead', {}, h('tr', {}, ['المنتج', 'الكود', 'سعر البيع', 'التكلفة', 'الهامش', 'المصدر'].map(x => h('th', {}, x)))), tbody))
       : empty(canEdit ? 'لسه مفيش منتجات. دوس «حدّث من الشيت والمنصات».' : 'لسه محدش حدّث التكلفة.'),
     add);
+}
+
+// ─────────── عمولات الدفع وتكلفة الشحن (لكل براند) ───────────
+// m/accounting/config/fees: { payments: { <طريقة الدفع>: { pct, fixed } }, couriers: { <شركة الشحن>: تكلفة } }
+const PAY_NAMES = { tabby: 'تابي', tamara: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمان', visa: 'فيزا', mastercard: 'ماستركارد',
+  apple_pay: 'Apple Pay', stc_pay: 'STC Pay', cod: 'الدفع عند الاستلام', bank: 'تحويل بنكي', moyasar: 'ميسّر', paypal: 'PayPal', unknown: 'مش معروفة' };
+const KNOWN_PAY = ['mada', 'credit_card', 'apple_pay', 'tabby', 'tamara', 'stc_pay', 'cod', 'bank'];
+
+async function feesTab({ store, brand }, canEdit, redraw) {
+  const cfg = brand.modules?.accounting || {};
+  const saved = (await store.mdocs(brand.id, 'accounting', 'config')).find(d => d.id === 'fees') || {};
+  const fees = { payments: structuredClone(saved.payments || {}), couriers: structuredClone(saved.couriers || {}) };
+  // الطرق والشركات اللي ظهرت في طلبات آخر 3 شهور
+  let seen = { payments: {}, couriers: {} };
+  try {
+    const to = riyadh(), from = new Date(Date.parse(to) - 89 * 864e5).toISOString().slice(0, 10);
+    seen = (await store.call('accountingSummary', { brandIds: [brand.id], from, to })).brands[0].seen || seen;
+  } catch {}
+  const pays = [...new Set([...Object.keys(seen.payments).sort((a, b) => seen.payments[b] - seen.payments[a]), ...Object.keys(fees.payments), ...KNOWN_PAY])];
+  const couriers = [...new Set([...Object.keys(seen.couriers).sort((a, b) => seen.couriers[b] - seen.couriers[a]), ...Object.keys(fees.couriers)])];
+  const inp = (val, on, ph) => h('input', { inputmode: 'decimal', dir: 'ltr', size: 7, value: val ?? '', placeholder: ph, disabled: !canEdit,
+    oninput: e => on(e.target.value.trim() === '' ? null : num(e.target.value)) });
+  const payTable = h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['طريقة الدفع', 'طلبات آخر 3 شهور', 'العمولة %', 'مبلغ ثابت لكل طلب'].map(x => h('th', {}, x)))),
+    h('tbody', {}, pays.map(k => { const p = fees.payments[k] ||= { pct: null, fixed: null }; return h('tr', {},
+      h('td', {}, PAY_NAMES[k] || k, PAY_NAMES[k] ? h('small', { class: 'muted', dir: 'ltr' }, ' ', k) : null), h('td', {}, seen.payments[k] || 0),
+      h('td', {}, inp(p.pct, v => { p.pct = v; }, cfg.payFeePct ? `${cfg.payFeePct} (العام)` : '—')), h('td', {}, inp(p.fixed, v => { p.fixed = v; }, '0'))); }))));
+  const shipTable = couriers.length ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['شركة الشحن', 'طلبات آخر 3 شهور', 'التكلفة علينا للطلب'].map(x => h('th', {}, x)))),
+    h('tbody', {}, couriers.map(k => h('tr', {}, h('td', {}, k === 'unknown' ? 'مش معروفة' : k), h('td', {}, seen.couriers[k] || 0),
+      h('td', {}, inp(fees.couriers[k], v => { fees.couriers[k] = v; }, cfg.shipCostPerOrder ? `${cfg.shipCostPerOrder} (العام)` : '—'))))))) : h('p', { class: 'muted' }, 'لسه مفيش شركات شحن ظهرت في الطلبات.');
+  const add = canEdit ? (() => { let n = ''; return h('div', { class: 'row' }, h('input', { placeholder: 'شركة شحن أو طريقة دفع تانية', oninput: e => { n = e.target.value.trim(); } }),
+    h('button', { class: 'btn', onclick: () => { if (n) { fees.couriers[n] ??= null; save(true); } } }, '+ شركة شحن'),
+    h('button', { class: 'btn', onclick: () => { if (n) { fees.payments[n.toLowerCase()] ??= { pct: null, fixed: null }; save(true); } } }, '+ طريقة دفع')); })() : null;
+  const save = async again => {
+    await store.setMdoc(brand.id, 'accounting', 'config', 'fees', fees);
+    store.log('accounting', 'عدّل عمولات الدفع وتكلفة الشحن', { brandId: brand.id });
+    toast('✅ اتحفظ'); if (again) redraw();
+  };
+  return h('div', {},
+    h('p', { class: 'muted small' }, 'سلة مابتديش عمولة كل بوابة دفع ولا سعر شركة الشحن، فبتتكتب هنا لكل براند لوحده. أي خانة فاضية بتاخد الرقم العام من إعدادات البراند. تكلفة الشحن بتتخصم بس من الطلب اللي شحنه مجاني.'),
+    h('h4', {}, '💳 عمولات الدفع'), payTable,
+    h('h4', {}, '🚚 تكلفة الشحن علينا'), shipTable, add,
+    canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => save(false) }, 'احفظ')) : null,
+    h('p', { class: 'muted small' }, 'اشتراك المنصة والرواتب والإيجار: من «المصاريف» كمصروف شهري بيتكرر.'));
 }

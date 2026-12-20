@@ -70,9 +70,24 @@ export const adsSpend = dayDoc => Object.values(dayDoc?.plat || {}).reduce((s, p
 const ZERO = () => ({ orders: 0, freeShip: 0, revenue: 0, shippingCharged: 0, refunds: 0, refundOrders: 0, cogs: 0, shipping: 0, fees: 0, ads: 0, expenses: 0, net: 0, missingItems: 0 });
 const SUM_KEYS = Object.keys(ZERO());
 
-export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, from, to }) {
+// مفتاح طريقة الدفع وشركة الشحن في الطلب (عشان تكلفة كل واحدة تتحدد في إعدادات البراند)
+export const payKey = o => String(o.checks?.paymentMethod || o.payment?.method || o.payment?.provider || 'unknown').trim().toLowerCase();
+export const shipKey = o => String(o.shipping?.provider || o.checks?.courier || 'unknown').trim();
+// fees: { payments: { <method>: { pct, fixed } }, couriers: { <name>: cost } } من m/accounting/config/fees
+export function orderFee(o, settings, fees) {
+  const p = fees?.payments?.[payKey(o)];
+  const total = +o.total || 0;
+  if (p && (p.pct != null || p.fixed != null)) return total * (+p.pct || 0) / 100 + (+p.fixed || 0);
+  return total * (+settings.payFeePct || 0) / 100;
+}
+export function shipCost(o, settings, fees) {
+  const c = fees?.couriers?.[shipKey(o)];
+  return c != null && c !== '' && isFinite(+c) ? +c : (+settings.shipCostPerOrder || 0);
+}
+
+export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, from, to }) {
   const idx = costIndex(costs);
-  const shipPer = +settings.shipCostPerOrder || 0, feePct = (+settings.payFeePct || 0) / 100;
+  const seen = { payments: {}, couriers: {} };
   const days = Object.fromEntries(daysBetween(from, to).map(d => [d, { date: d, ...ZERO(), expByCat: {} }]));
   const missing = new Map();
   for (const o of orders) {
@@ -90,8 +105,10 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     row.revenue += total - tax - refunded - (passThrough ? shipPaid : 0);
     row.refunds += refunded;
     row.shippingCharged += shipPaid;
-    if (!passThrough || !shipPaid) { row.shipping += shipPer; row.freeShip++; }
-    row.fees += total * feePct;
+    if (!passThrough || !shipPaid) { row.shipping += shipCost(o, settings, fees); row.freeShip++; }
+    row.fees += orderFee(o, settings, fees);
+    seen.payments[payKey(o)] = (seen.payments[payKey(o)] || 0) + 1;
+    seen.couriers[shipKey(o)] = (seen.couriers[shipKey(o)] || 0) + 1;
     const c = orderCogs(o, idx);
     row.cogs += c.cogs;
     for (const m of c.missing) {
@@ -109,7 +126,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     for (const k in row.expByCat) row.expByCat[k] = r2(row.expByCat[k]);
   }
   const list = Object.values(days);
-  return { days: list, totals: totalsOf(list), missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+  return { days: list, totals: totalsOf(list), seen, missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
 }
 
 export function totalsOf(days) {
