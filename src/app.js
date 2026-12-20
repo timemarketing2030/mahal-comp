@@ -4,6 +4,7 @@ import { store } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById, MODULES } from './modules/index.js';
+import { startDialect } from './core/dialect.js';
 import { APP_NAME } from './core/config.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
@@ -38,6 +39,7 @@ store.onAuth(async user => {
   } else if (va) sessionStorage.removeItem('mahal_viewas');
   const brands = brandsFor(me, await store.brands());
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
+  startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route();
 });
 window.addEventListener('hashchange', () => ctx && route());
