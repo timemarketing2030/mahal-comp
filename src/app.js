@@ -26,8 +26,15 @@ store.onAuth(async user => {
   if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', method === 'passkey' ? 'دخل المنصة بالبصمة' : 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
   startPresence(user);
   watchNotifications(user.email);
-  const brands = brandsFor(member, await store.brands());
-  ctx = { user, member, brands };
+  // «شوف بعين موظف»: مدير النظام يفتح المنصة بأقسام وصلاحيات واحد من الفريق (الجلسة دي بس)
+  let me = member, as = null;
+  const va = sessionStorage.getItem('mahal_viewas');
+  if (va && (member.isAdmin || member.isOwner) && va !== user.email) {
+    const other = await store.member(va);
+    if (other) { me = other; as = { email: va, name: other.name || va }; } else sessionStorage.removeItem('mahal_viewas');
+  } else if (va) sessionStorage.removeItem('mahal_viewas');
+  const brands = brandsFor(me, await store.brands());
+  ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
   route();
 });
 window.addEventListener('hashchange', () => ctx && route());
@@ -111,7 +118,7 @@ addEventListener('message', async e => {
   if (!frame || frame.dataset.sso !== d.app) return;
   try {
     const { token } = await store.call('ssoToken', { app: d.app });
-    e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.email || '' }, SSO_ORIGIN);
+    e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.realEmail || ctx.user?.email || '' }, SSO_ORIGIN);
   } catch (err) { console.warn('sso', err); }
 });
 async function renderModule(mod, brand) {
@@ -167,11 +174,13 @@ function renderShell(brand, mods, main, active) {
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
       h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : ''), bell),
+      ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
+        h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       main)));
 }
 let offBell = null;
 
-async function signOut() { await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
+async function signOut() { sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
 
 // شاشة القفل: البصمة أو خروج. بترجع true لما تتفتح.
 function renderLock(user) {

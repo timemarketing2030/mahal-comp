@@ -239,7 +239,11 @@ async function team({ store, user }, redraw) {
             },
           }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, selected: m.brands?.[b.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r))))))))));
     const self = m.email === user.email;
-    const actions = m.isOwner ? null : h('div', { class: 'chips', style: 'margin-top:10px' },
+    const viewAs = self ? null : h('button', { class: 'link', title: 'تفتح المنصة زي ما هو بيشوفها بالظبط (الأقسام والصلاحيات ومهامه)', onclick: () => {
+      sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); location.hash = '#/'; location.reload();
+    } }, '👁️ شوف بعينه');
+    const actions = m.isOwner ? (viewAs && h('div', { class: 'chips', style: 'margin-top:10px' }, viewAs)) : h('div', { class: 'chips', style: 'margin-top:10px' },
+      viewAs,
       h('label', { class: 'small', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
         type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
           if (e.target.checked && !confirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`)) { e.target.checked = false; return; }

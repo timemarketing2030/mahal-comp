@@ -9,8 +9,9 @@ export async function render({ store, brand, member, user }) {
     roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 200 }) : Promise.resolve([]),
   ]);
   const mine = tasks.filter(t => t.brandId === brand.id);
-  const today = new Date().toISOString().slice(0, 10);
-  const todays = orders.filter(o => o.createdAt?.slice(0, 10) === today);
+  const ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10); // يوم الرياض
+  const today = ry(Date.now()), yday = ry(Date.now() - 864e5);
+  const todays = orders.filter(o => o.createdAt && ry(o.createdAt) === today);
   const live = orders.filter(o => !['cancelled', 'refunded', 'failed'].includes(o.status));
 
   const wrap = h('div', { class: 'grid' });
@@ -32,6 +33,24 @@ export async function render({ store, brand, member, user }) {
         kpi('طلبات النهارده', todays.length),
         kpi('مبيعات النهارده', money(todays.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)),
         kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)))));
+  }
+
+  // لوحة الصبح للمدير: مبيعات امبارح + مين من الفريق دخل النهارده
+  if (member.isAdmin || member.isOwner) {
+    const yo = live.filter(o => o.createdAt && ry(o.createdAt) === yday);
+    const teamBox = h('div', { class: 'muted small' }, 'بيجيب الفريق…');
+    wrap.append(card('☀️ لوحة الصبح', h('div', { class: 'kpis' },
+      kpi('طلبات امبارح', yo.length), kpi('مبيعات امبارح', money(yo.reduce((s, o) => s + (+o.total || 0), 0), brand.currency))), teamBox));
+    const since = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
+    Promise.all([store.members(), store.sessions({ since })]).then(([mem, ses]) => {
+      const team = mem.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[brand.id]);
+      const sec = {}; ses.forEach(x => { const e = String(x.email || '').toLowerCase(); sec[e] = (sec[e] || 0) + (+x.activeSec || 0); });
+      const inn = team.filter(m => sec[m.email.toLowerCase()] != null), out = team.filter(m => sec[m.email.toLowerCase()] == null);
+      teamBox.replaceChildren(
+        h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, `دخلوا المنصة النهارده (${inn.length}): `), inn.map(m => `${m.name || m.email} (${Math.round(sec[m.email.toLowerCase()] / 60)} د)`).join('، ') || '—'),
+        h('div', { class: 'small', style: 'margin-top:6px' }, h('b', {}, `لسه مادخلوش (${out.length}): `), out.map(m => m.name || m.email).join('، ') || '—'),
+        h('a', { class: 'small', href: `#/${brand.id}/admin` }, 'سجل النشاط والجلسات في الإدارة ←'));
+    }).catch(() => teamBox.replaceChildren());
   }
 
   wrap.append(card('القنوات المتوصّلة',
