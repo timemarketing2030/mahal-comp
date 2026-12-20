@@ -59,7 +59,9 @@ test('مين يصدر: نفس القرار في الواجهة والسيرفر 
   const cases = [
     ['admin', { role: 'manager', isAdmin: false }, false], ['admin', { role: 'manager', isAdmin: true }, true],
     ['manager', { role: 'manager', isAdmin: false }, true], ['manager', { role: 'fulfillment', isAdmin: false }, false],
-    ['fulfillment', { role: 'fulfillment', isAdmin: false }, true], [undefined, { role: 'viewer', isAdmin: false }, false],
+    ['fulfillment', { role: 'fulfillment', isAdmin: false }, true],
+    ['prep', { role: 'fulfillment', isAdmin: false }, true], ['prep', { role: 'manager', isAdmin: false }, false], ['prep', { role: 'manager', isAdmin: true }, true],
+    [undefined, { role: 'viewer', isAdmin: false }, false],
   ];
   for (const [w, who, want] of cases) {
     assert.equal(canIssue(w ? { issueWho: w } : {}, who), want, `${w} ${who.role}`);

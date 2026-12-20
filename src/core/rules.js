@@ -11,6 +11,7 @@ export const RULE_GROUPS = [
     rules: [
       { id: 'issueWho', label: 'مين يقدر يصدر', def: 'manager', enforced: true, options: [
         ['admin', 'مدير النظام بس'],
+        ['prep', 'موظف التجهيز ومدير النظام بس (مش المديرين)'],
         ['manager', 'مدير قسم التجهيز ومدير النظام'],
         ['fulfillment', 'أي موظف تجهيز'] ] },
       { id: 'issueDays', label: 'أيام الإصدار', def: 'any', enforced: true, options: [
@@ -96,6 +97,6 @@ export const rulesOf = brand => ({ ...RULE_DEFAULTS, ...(brand?.rules || {}) });
 
 // مين يقدر يصدر بوليصات — نفس canIssue في functions/src/rules.js (السيرفر هو اللي بيمنع فعلًا، هنا الزراير بس)
 export const canIssue = (brand, member, role) => {
-  const w = rulesOf(brand).issueWho, admin = !!(member?.isAdmin || member?.isOwner);
-  return w === 'admin' ? admin : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(role) || admin : role === 'manager' || admin;
+  const w = rulesOf(brand).issueWho, admin = !!(member?.isAdmin || member?.isOwner), sys = !!member?.isAdmin;
+  return w === 'admin' ? sys : w === 'prep' ? role === 'fulfillment' || sys : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(role) || admin : role === 'manager' || admin;
 };
