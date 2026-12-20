@@ -51,8 +51,9 @@ export const MODULES = [
     config: [{ id: 'noAccounting', type: 'bool', label: 'ماتنزّلش تكلفة التعاونات المدفوعة في الحسابات (الافتراضي إنها بتنزل كمصروف تسويق)' }],
   },
   {
-    id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'legacy', sso: 'sales',
-    roles: ['viewer', 'agent', 'manager'],
+    // شاشات المتابعة جوه المنصة من داتا تطبيق المبيعات، وشغل الموظف لسه من التطبيق (تاب جوه القسم، legacyUrl لكل براند)
+    id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
+    roles: ['viewer', 'agent', 'manager'], load: () => import('./sales/index.js'),
   },
   {
     id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'live',

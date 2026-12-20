@@ -3,6 +3,7 @@ import { CONNECTORS } from '../connectors/index.js';
 import { moduleById } from './index.js';
 import { roleIn } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
+import { remoteDb } from '../core/remote.js';
 
 // قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
 const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
@@ -82,20 +83,9 @@ export async function render({ store, brand, member, user }) {
 const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('span', {}, label));
 
 // ===== مهامي من كل الأنظمة =====
-const SALES_FB = { apiKey: 'AIzaSyDpEz0dfxRKBYGbPKUKIQUPDqaJZzg2P50', authDomain: 'ajdad-sales.firebaseapp.com', projectId: 'ajdad-sales', appId: '1:176114274142:web:bdc38922cb08f0a01ec9cf' };
-const FBV = 'https://www.gstatic.com/firebasejs/12.9.0';
+// دخول تطبيق المبيعات بنفس الشخص (الدخول الموحد) عشان نقرا المستني منه بصلاحياته هو
+const salesDb = store => remoteDb(store, 'sales');
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
-let salesConn = null;
-async function salesDb(store) { // دخول تطبيق المبيعات بنفس الشخص (الدخول الموحد) عشان نقرا المستني منه بصلاحياته هو
-  if (!salesConn) salesConn = (async () => {
-    const [{ initializeApp, getApps }, A, F] = await Promise.all([import(`${FBV}/firebase-app.js`), import(`${FBV}/firebase-auth.js`), import(`${FBV}/firebase-firestore.js`)]);
-    const app = getApps().find(a => a.name === 'sales-ro') || initializeApp(SALES_FB, 'sales-ro');
-    const auth = A.getAuth(app);
-    if (!auth.currentUser) { const { token } = await store.call('ssoToken', { app: 'sales' }); await A.signInWithCustomToken(auth, token); }
-    return { F, db: F.getFirestore(app) };
-  })().catch(e => { salesConn = null; throw e; });
-  return salesConn;
-}
 async function collectTasks({ store, brand, member, user, mine }) {
   const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '•', text: t.title, href: `#/${brand.id}/${t.module || 'home'}` }));
   const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true;
