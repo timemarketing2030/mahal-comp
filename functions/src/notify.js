@@ -7,7 +7,7 @@ const clip = (s, n) => String(s ?? '').slice(0, n);
 export function makeNotifier(db, WS) {
   return async function notifyUsers(emails, p = {}, from = null) {
     const to = [...new Set((emails || []).map(e => String(e).toLowerCase()).filter(Boolean))];
-    if (!to.length) return { sent: 0, pushed: 0 };
+    if (!to.length) return { sent: 0, pushed: 0, devices: 0, errors: [] };
     const n = { type: clip(p.type || 'info', 30), title: clip(p.title, 120), body: clip(p.body, p.long ? 2000 : 600), link: clip(p.link, 300) || null, brandId: p.brandId || null, from, read: false, at: new Date() };
     const batch = db.batch();
     for (const e of to) batch.set(db.collection(`${WS}/notifications`).doc(), { ...n, to: e });
@@ -19,22 +19,23 @@ export function makeNotifier(db, WS) {
       const s = await db.collection(`${WS}/pushTokens`).where('email', 'in', to.slice(i, i + 30)).get();
       s.docs.forEach(d => tokens.push(d.id));
     }
-    let pushed = 0;
+    let pushed = 0; const errors = [];
     for (let i = 0; i < tokens.length; i += 500) {
       const part = tokens.slice(i, i + 500);
       try {
         // data بس (من غير notification) عشان sw.js هو اللي يعرض الإشعار مرة واحدة بشكل ثابت
         const r = await getMessaging().sendEachForMulticast({
           tokens: part,
-          data: { title: n.title, body: n.body, link: n.link || '', type: n.type },
+          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || '', 60) },
           webpush: { headers: { Urgency: 'high', TTL: '86400' } },
         });
         pushed += r.successCount;
+        r.responses.forEach(x => { if (!x.success) errors.push(x.error?.code || x.error?.message || 'unknown'); });
         const dead = r.responses.map((x, j) => (!x.success && /registration-token-not-registered|invalid-argument|invalid-registration-token/.test(x.error?.code || '') ? part[j] : null)).filter(Boolean);
         await Promise.all(dead.map(t => db.doc(`${WS}/pushTokens/${t}`).delete().catch(() => {})));
-      } catch (e) { console.warn('push', e.message); }
+      } catch (e) { console.warn('push', e.message); errors.push(e.code || e.message); }
     }
-    return { sent: to.length, pushed };
+    return { sent: to.length, pushed, devices: tokens.length, errors: [...new Set(errors)].slice(0, 5) };
   };
 }
 
@@ -58,4 +59,13 @@ export function recipients(members, target = {}) {
     }).map(m => m.email);
   }
   return [];
+}
+
+// سبب فشل الـ push بكلام مفهوم (زرار «جرّب» في حسابي)
+export function pushErrorText(code = '') {
+  if (/third-party-auth-error|mismatched-credential|sender-id-mismatch/.test(code)) return 'مفتاح الإشعارات (VAPID) مش مطابق لمشروع Firebase. لازم يتراجع من الإعدادات.';
+  if (/PERMISSION_DENIED|permission|API has not been used|disabled/i.test(code)) return 'خدمة Firebase Cloud Messaging مقفولة في المشروع. لازم تتفعّل من Google Cloud.';
+  if (/registration-token-not-registered|invalid-registration-token|invalid-argument/.test(code)) return 'تسجيل الجهاز ده قديم واتشال. اقفل التطبيق وافتحه ودوس «فعّل» تاني.';
+  if (/quota|resource-exhausted/i.test(code)) return 'عدد الإشعارات عدّى الحد مؤقتًا. جرّب بعد شوية.';
+  return code;
 }

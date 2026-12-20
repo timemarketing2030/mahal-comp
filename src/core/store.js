@@ -1,11 +1,22 @@
 // طبقة البيانات: نفس الدوال في الوضع التجريبي وفي Firebase.
 // الأقسام بتكلم store بس، وماتعرفش البيانات جاية منين.
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
+import { SEED } from '../demo/seed.js';
+import * as PM from '../modules/products/model.js';
 
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
-import { SEED } from '../demo/seed.js';
-import * as PM from '../modules/products/model.js';
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+export const iosNotInstalled = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !isStandalone();
+// on: الجهاز ده متسجل · off: ممكن يتفعّل · denied: المتصفح مانع · unsupported: مفيش دعم (أو آيفون من غير الشاشة الرئيسية)
+function pushStateNow(email = '') {
+  if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
+  if (!PUSH_VAPID_KEY) return 'unconfigured';
+  if (Notification.permission === 'denied') return 'denied';
+  email = email.toLowerCase();
+  if (Notification.permission === 'granted' && (localStorage.getItem('mahal_push_' + email) || !localStorage.getItem('mahal_push_off_' + email))) return 'on';
+  return 'off';
+}
 
 const FB = 'https://www.gstatic.com/firebasejs/12.9.0';
 
@@ -154,6 +165,8 @@ function demoStore() {
     async deletePasskey() {},
     async enablePush() { throw new Error('الإشعارات على الموبايل مش متاحة في الوضع التجريبي.'); },
     async pushState() { return 'unconfigured'; },
+    async registerPush() { return null; },
+    async pushTest() { throw new Error('مش متاح في الوضع التجريبي.'); },
     async signInWithToken() { throw new Error('البصمة مش متاحة في الوضع التجريبي.'); },
     async signInPassword() { throw new Error('الدخول بالباسورد مش متاح في الوضع التجريبي.'); },
     async passwordLink() { throw new Error('مش متاح في الوضع التجريبي.'); },
@@ -298,29 +311,43 @@ async function firebaseStore() {
     async readNotification(id) { await fs.updateDoc(fs.doc(db, ws('notifications', id)), { read: true, readAt: fs.serverTimestamp() }); },
     async deleteNotification(id) { await fs.deleteDoc(fs.doc(db, ws('notifications', id))); },
     // push على الموبايل/الكمبيوتر: محتاج مفتاح VAPID في config.js (من Firebase ← Cloud Messaging ← Web Push certificates)
-    async pushState() {
-      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
-      if (!PUSH_VAPID_KEY) return 'unconfigured';
-      if (Notification.permission === 'denied') return 'denied';
-      return localStorage.getItem('mahal_push_' + auth.currentUser?.email) ? 'on' : 'off';
-    },
+    // الآيفون: لازم التطبيق يكون متضاف للشاشة الرئيسية ومتفتح منها (iOS 16.4+)، غير كده Safari مابيدعمش الإشعارات.
+    pushState() { return Promise.resolve(pushStateNow(auth.currentUser?.email)); },
     async enablePush() {
-      const st = await this.pushState();
-      if (st === 'unsupported') throw new Error('المتصفح ده مش بيدعم الإشعارات. على الآيفون: نزّل التطبيق على الشاشة الرئيسية الأول (مشاركة ← إضافة للشاشة الرئيسية) وافتحه من هناك.');
+      const st = pushStateNow(auth.currentUser?.email);
+      if (st === 'unsupported') throw new Error(iosNotInstalled() ? 'على الآيفون: نزّل التطبيق على الشاشة الرئيسية الأول (زرار المشاركة ⬆️ ← «إضافة إلى الصفحة الرئيسية») وافتحه من الأيقونة، وبعدين فعّل من هناك.' : 'المتصفح ده مش بيدعم الإشعارات. جرّب Chrome أو Safari جديد.');
       if (st === 'unconfigured') throw new Error('إشعارات الموبايل لسه مااتفعلتش من الإدارة.');
-      if (await Notification.requestPermission() !== 'granted') throw new Error('الإشعارات مقفولة للموقع ده. افتحها من إعدادات المتصفح.');
-      const msgM = await import(`${FB}/firebase-messaging.js`);
-      const token = await msgM.getToken(msgM.getMessaging(app), { vapidKey: PUSH_VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
-      if (!token) throw new Error('مقدرتش أسجّل الجهاز.');
-      const email = auth.currentUser.email.toLowerCase();
-      await fs.setDoc(fs.doc(db, ws('pushTokens', token)), { email, at: fs.serverTimestamp(), device: deviceName() });
-      localStorage.setItem('mahal_push_' + email, token);
+      // طلب الإذن لازم يبقى أول حاجة بعد الضغطة (Safari بيرفض لو اتأخر)
+      if (await Notification.requestPermission() !== 'granted') throw new Error('الإشعارات مقفولة للموقع ده. افتحها من إعدادات المتصفح (أو إعدادات الموبايل ← الإشعارات) وجرّب تاني.');
+      localStorage.removeItem('mahal_push_off_' + auth.currentUser.email.toLowerCase());
+      const token = await this.registerPush(true);
+      if (!token) throw new Error('مقدرتش أسجّل الجهاز. اقفل التطبيق وافتحه وجرّب تاني.');
       return token;
     },
+    // بيتنادى كل ما التطبيق يتفتح: توكن FCM بيتغيّر مع الوقت، فلو الإذن موجود بنجدده من غير ما نسأل تاني.
+    async registerPush(force = false) {
+      if (pushStateNow(auth.currentUser?.email) !== 'on' && !force) return null;
+      if (Notification.permission !== 'granted') return null;
+      const msgM = await import(`${FB}/firebase-messaging.js`);
+      if (!(await msgM.isSupported().catch(() => true))) return null;
+      const token = await msgM.getToken(msgM.getMessaging(app), { vapidKey: PUSH_VAPID_KEY, serviceWorkerRegistration: await navigator.serviceWorker.ready });
+      if (!token) return null;
+      const email = auth.currentUser.email.toLowerCase();
+      const key = 'mahal_push_' + email, old = localStorage.getItem(key);
+      if (old && old !== token) await fs.deleteDoc(fs.doc(db, ws('pushTokens', old))).catch(() => {});
+      await fs.setDoc(fs.doc(db, ws('pushTokens', token)), { email, at: fs.serverTimestamp(), device: deviceName(), standalone: isStandalone() });
+      localStorage.setItem(key, token);
+      return token;
+    },
+    // تجربة: السيرفر يبعتلي إشعار ويرجّع اتبعت لكام جهاز، وسبب الفشل لو فيه
+    async pushTest() { return this.call('pushTest', {}); },
     async disablePush() {
       const email = auth.currentUser.email.toLowerCase();
       const t = localStorage.getItem('mahal_push_' + email); localStorage.removeItem('mahal_push_' + email);
+      localStorage.setItem('mahal_push_off_' + email, '1');
       if (t) await fs.deleteDoc(fs.doc(db, ws('pushTokens', t))).catch(() => {});
+      const msgM = await import(`${FB}/firebase-messaging.js`).catch(() => null);
+      await msgM?.deleteToken(msgM.getMessaging(app)).catch(() => {});
     },
 
     // ── البصمة ──

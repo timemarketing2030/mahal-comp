@@ -22,7 +22,7 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
-import { makeNotifier, recipients } from './notify.js';
+import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
 import { passkeyHandlers } from './passkey.js';
 import { passwordHandlers } from './password.js';
@@ -707,6 +707,28 @@ export const sendNotice = onCall({ region: 'europe-west1', timeoutSeconds: 60 },
 });
 
 // ===== الدخول بالبصمة =====
+// تجربة الإشعارات: يبعت لصاحب الطلب إشعار ويرجّع اتبعت لكام جهاز، وسبب الفشل بكلام مفهوم.
+export const pushTest = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const me = await memberOf(email);
+  if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
+  const r = await notifyUsers([email], { type: 'info', title: '✅ تجربة الإشعارات', body: 'لو شايف الرسالة دي على شاشة الموبايل أو الكمبيوتر، الإشعارات شغالة.', link: '#/all/me', tag: 'push-test' }, { email, name: 'Mahal Comp' });
+  return { devices: r.devices, pushed: r.pushed, errors: r.errors.map(pushErrorText) };
+});
+
+// مين مفعّل الإشعارات على أنهي أجهزة (للمالك ومدير النظام): عشان يتابع مع اللي لسه مافعّلش.
+export const pushStatus = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const me = await memberOf(email);
+  if (!me?.isOwner && !me?.isAdmin) throw new HttpsError('permission-denied', 'للمديرين بس.');
+  const [members, tokens] = await Promise.all([db.collection(`${WS}/members`).get(), db.collection(`${WS}/pushTokens`).get()]);
+  const by = {};
+  tokens.docs.forEach(d => { const t = d.data(); (by[t.email] ||= []).push({ device: t.device || '', at: t.at?.toDate?.().toISOString() || '' }); });
+  return { people: members.docs.map(d => ({ email: d.id, name: d.data().name || '', devices: by[d.id] || [] })) };
+});
+
 const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });
 export const passkeyOptions = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, req => passkeys.options(req));
 export const passkeyRegister = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, req => passkeys.register(req));

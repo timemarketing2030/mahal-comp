@@ -24,6 +24,7 @@ export async function render({ store, member, brands, user }) {
   const out = h('div', { class: 'grid' }, card('الإشعارات', h('div', { class: 'chips' }, readAll, h('a', { class: 'btn', href: '#/all/me' }, '📱 فعّل الإشعارات على موبايلك')), list));
   const box = composer({ store, member, brands, user });
   if (box) out.append(box);
+  if ((member.isOwner || member.isAdmin) && store.mode !== 'demo') out.append(pushStatus(store));
   return out;
 }
 
@@ -62,4 +63,19 @@ function composer({ store, member, brands }) {
     send.disabled = false;
   } }, 'ابعت');
   return card('ابعت إشعار', h('div', { class: 'form' }, target, emails, title, body, h('div', {}, send, msg)));
+}
+
+// للمديرين: مين فعّل الإشعارات على أنهي أجهزة، عشان تتابع مع اللي لسه
+function pushStatus(store) {
+  const body = h('div', {}, h('p', { class: 'muted small' }, 'بيحمّل…'));
+  store.call('pushStatus', {}).then(({ people }) => {
+    people.sort((a, b) => a.devices.length - b.devices.length || (a.name || a.email).localeCompare(b.name || b.email, 'ar'));
+    const off = people.filter(p => !p.devices.length).length;
+    body.replaceChildren(
+      h('p', { class: 'small' }, off ? `⚠️ ${off} من ${people.length} لسه مافعّلوش على أي جهاز.` : '✓ الكل مفعّل على جهاز واحد على الأقل.'),
+      h('ul', { class: 'list' }, people.map(p => h('li', {},
+        h('span', {}, p.devices.length ? '✅ ' : '⬜ ', h('b', {}, p.name || p.email), h('br'),
+          h('small', { class: 'muted' }, p.devices.length ? p.devices.map(d => d.device || 'جهاز').join(' · ') : 'مفيش جهاز متسجل'))))));
+  }).catch(e => body.replaceChildren(empty('⚠️ ' + e.message)));
+  return card('📱 مين فعّل الإشعارات', body);
 }

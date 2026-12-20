@@ -1,6 +1,6 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
-import { store } from './core/store.js';
+import { store, iosNotInstalled } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById, MODULES } from './modules/index.js';
@@ -30,6 +30,8 @@ store.onAuth(async user => {
   if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', { passkey: 'دخل المنصة بالبصمة', password: 'دخل المنصة بالإيميل والباسورد' }[method] || 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
   startPresence(user);
   watchNotifications(user.email);
+  // توكن الإشعارات بيتغيّر مع الوقت: نجدده كل فتحة (من غير ما نسأل تاني لو الإذن موجود)
+  store.registerPush?.().catch(e => console.warn('push', e.message));
   // «شوف بعين موظف»: مدير النظام يفتح المنصة بأقسام وصلاحيات واحد من الفريق (الجلسة دي بس)
   let me = member, as = null;
   const va = sessionStorage.getItem('mahal_viewas');
@@ -208,9 +210,33 @@ function renderShell(brand, mods, main, active) {
       h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : ''), bell),
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
+      ctx.viewAs ? null : pushBar(),
       main)));
 }
 let offBell = null;
+
+// شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل (أو الشخص يقول «بعدين» = يختفي 3 أيام)
+function pushBar() {
+  if (store.mode === 'demo' || !('Notification' in window && 'serviceWorker' in navigator) && !iosNotInstalled()) return null;
+  const k = 'mahal_pushbar_' + ctx.user.email;
+  if (Date.now() < +(localStorage.getItem(k) || 0)) return null;
+  const bar = h('div', { class: 'viewas-bar push-bar' });
+  const later = h('button', { class: 'ghost', onclick: () => { localStorage.setItem(k, Date.now() + 3 * 864e5); bar.remove(); } }, 'بعدين');
+  store.pushState().then(st => {
+    if (iosNotInstalled()) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later);
+    else if (st === 'off') {
+      const msg = h('span', {}, '🔔 فعّل الإشعارات على الجهاز ده عشان المهام والتنبيهات توصلك حتى والمنصة مقفولة.');
+      const on = h('button', { onclick: async () => {
+        on.disabled = true;
+        try { await store.enablePush(); msg.textContent = '✓ الإشعارات اتفعلت على الجهاز ده.'; on.remove(); later.remove(); setTimeout(() => bar.remove(), 4000); }
+        catch (e) { msg.textContent = '⚠️ ' + e.message; on.disabled = false; }
+      } }, 'فعّل');
+      bar.append(msg, h('span', { class: 'chips' }, on, later));
+    } else if (st === 'denied') bar.append(h('span', {}, '🔕 المتصفح مانع الإشعارات للمنصة. افتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.'), later);
+    else bar.remove();
+  });
+  return bar;
+}
 
 async function signOut() { sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
 
