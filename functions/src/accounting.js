@@ -270,7 +270,8 @@ export function adsFromAccounts(sources = [], days = {}, accounts = {}, currency
       for (const c of d.campaigns || []) {
         if (!campaignCounts(c, src)) continue;
         const v = convert(c.spend, c.currency || cur, currency);
-        ((out[date] ||= {})[src.platform] = (out[date][src.platform] || 0) + v);
+        const slot = src.as || src.platform;
+        ((out[date] ||= {})[slot] = (out[date][slot] || 0) + v);
         const u = (used[`${key}:${c.campaignId}`] ||= { platform: src.platform, accountId: src.accountId, campaignId: c.campaignId, name: c.name, spend: 0 });
         u.spend += v;
       }
@@ -278,12 +279,17 @@ export function adsFromAccounts(sources = [], days = {}, accounts = {}, currency
   }
   return { byDay: out, campaigns: Object.values(used).sort((a, b) => b.spend - a.spend), currencies: [...warn] };
 }
+// خانات الإدخال اليدوي اللي جوه منصة واحدة: ميتا في قسم الإعلانات متقسمة لحسابين (فيسبوك الجديد والمعاد تفعيله).
+// المصدر ممكن ينزل على خانة منهم بـ as، ولو نزل على «meta» كلها بتتشال الخانتين اليدويتين عشان الصرف مايتحسبش مرتين.
+export const AD_SLOT_PARTS = { meta: ['fbnew', 'fbre'] };
+export const sourceSlot = src => src.as || src.platform;
 // المنصة اللي ليها حساب متربط بتاخد رقم الحملات بدل الإدخال اليدوي في اليوم ده؛ والباقي يفضل زي ما هو
 export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = []) {
   const out = { ...adsDays };
   const plats = new Set(platformsWithApi);
   for (const date of new Set([...Object.keys(adsDays), ...Object.keys(byDay)])) {
     const plat = { ...(adsDays[date]?.plat || {}) };
+    for (const p of plats) for (const part of AD_SLOT_PARTS[p] || []) if (!plats.has(part) && plat[part]) plat[part] = { ...plat[part], spend: 0, replacedBy: p };
     for (const p of plats) if (byDay[date]?.[p] != null || plat[p]) plat[p] = { ...(plat[p] || {}), spend: byDay[date]?.[p] || 0, fromApi: true };
     out[date] = { ...(adsDays[date] || {}), plat };
   }

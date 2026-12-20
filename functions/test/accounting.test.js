@@ -198,3 +198,14 @@ test('صرف الحملات بيتقسم على البراند والأجزاء 
   assert.equal(merged['2026-12-01'].plat.snap.spend, 37.5);
   assert.equal(merged['2026-12-01'].plat.meta.spend, 5);
 });
+test('ميتا بالـ API بتشيل خانتين فيسبوك اليدويتين، أو تنزل على خانة واحدة بـ as', () => {
+  const manual = { '2026-12-01': { plat: { fbnew: { spend: 100 }, fbre: { spend: 50 }, snap: { spend: 7 } } } };
+  const days = { meta_1: { '2026-12-01': { currency: 'SAR', campaigns: [{ campaignId: 'x', name: 'متجر', spend: 120 }] } } };
+  const all = adsFromAccounts([{ platform: 'meta', accountId: '1' }], days);
+  const m1 = mergeAds(manual, all.byDay, ['meta']);
+  const sum = d => Object.values(d.plat).reduce((s, p) => s + (+p.spend || 0), 0);
+  assert.equal(sum(m1['2026-12-01']), 127);
+  const one = adsFromAccounts([{ platform: 'meta', accountId: '1', as: 'fbnew' }], days);
+  const m2 = mergeAds(manual, one.byDay, ['fbnew']);
+  assert.equal(sum(m2['2026-12-01']), 177);
+});

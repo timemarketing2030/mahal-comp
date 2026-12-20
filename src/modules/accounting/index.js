@@ -386,7 +386,10 @@ async function adsTab({ store, brand }, canEdit, redraw) {
         canEdit ? h('button', { class: 'link', onclick: () => { sources.splice(i, 1); draw(); } }, 'شيل') : null),
       h('div', { class: 'row' },
         h('label', {}, 'الجزء من البراند (اختياري): ', h('input', { value: src.segment || '', placeholder: 'مثلاً: المتجر أو التصنيع', disabled: !canEdit, oninput: e => { src.segment = e.target.value.trim() || null; } })),
-        h('label', {}, 'كلمة في اسم الحملة: ', h('input', { value: src.match || '', placeholder: 'مثلاً: تصنيع، مصنع', disabled: !canEdit, oninput: e => { src.match = e.target.value.trim() || null; } }))),
+        h('label', {}, 'كلمة في اسم الحملة: ', h('input', { value: src.match || '', placeholder: 'مثلاً: تصنيع، مصنع', disabled: !canEdit, oninput: e => { src.match = e.target.value.trim() || null; } })),
+        // ميتا في قسم الإعلانات متقسمة لحسابين يدويًا، فنحدد الصرف ده بيحل محل أنهي خانة
+        src.platform === 'meta' ? h('label', {}, 'يتحسب مكان: ', h('select', { disabled: !canEdit, onchange: e => { src.as = e.target.value || null; } },
+          [['', 'ميتا كلها (بيشيل فيسبوك الجديد والمعاد تفعيله اليدوي)'], ['fbnew', 'فيسبوك الجديد'], ['fbre', 'فيسبوك المعاد تفعيله']].map(([v, l]) => h('option', { value: v, selected: (src.as || '') === v }, l)))) : null),
       h('p', { class: 'muted small' }, 'الحملة بتتحسب هنا لو اسمها فيه كلمة من اللي فوق أو متعلّم عليها تحت. لو مفيش كلمة ولا علامة، كل حملات الحساب بتتحسب.'),
       list);
   };
