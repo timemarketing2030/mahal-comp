@@ -176,9 +176,10 @@ function demoStore() {
     watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
-    async chatSend(id, text) {
+    async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
-      ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user.email, name, text, at });
+      ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user.email, name, text, ...extra, at });
+      if (extra.sticker) text = '🎭 ستيكر';
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
     },
@@ -389,7 +390,7 @@ async function firebaseStore() {
       if (muted) data.muted = muted;
       await fs.setDoc(fs.doc(db, ws('chatPrefs', email)), data, { merge: true });
     },
-    async chatSend(chatId, text, title) { return this.call('chatSend', { chatId, text, title }); },
+    async chatSend(chatId, text, title, extra = {}) { return this.call('chatSend', { chatId, text, title, ...extra }); },
     async chatGroup(data) { return this.call('chatGroup', data); },
     async chatPeople() { return this.call('chatPeople', {}); },
 

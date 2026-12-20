@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseChatId, dmId, canChat, chatRecipients, canMakeGroup } from '../src/chat.js';
+import { parseChatId, dmId, canChat, chatRecipients, canMakeGroup, cleanSticker } from '../src/chat.js';
 
 const owner = { email: 'o@x.com', isOwner: true };
 const sales = { email: 's@x.com', brands: { a: { modules: { sales: 'agent' } } } };
@@ -38,4 +38,10 @@ test('chatRecipients: من غير الباعت والكاتمين', () => {
 test('canMakeGroup', () => {
   assert.ok(canMakeGroup(owner) && canMakeGroup(bm) && canMakeGroup(other));
   assert.ok(!canMakeGroup(sales));
+});
+
+test('cleanSticker', () => {
+  assert.equal(cleanSticker('1f602'), '1f602');
+  assert.equal(cleanSticker('1f44d_1f3fb'), '1f44d_1f3fb');
+  assert.equal(cleanSticker('../x'), '');
 });
