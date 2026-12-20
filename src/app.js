@@ -45,8 +45,27 @@ store.onAuth(async user => {
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route();
+  pendingLink();
 });
 window.addEventListener('hashchange', () => ctx && route());
+
+// الضغط على إشعار الموبايل (sw.js): نروح للمكان اللي بيتكلم عنه
+function openLink(link) {
+  if (!link) return;
+  caches.open('mahal-pending').then(c => c.delete('pending-link')).catch(() => {});
+  const h = link.startsWith('#') ? link : '#' + link;
+  if (location.hash === h) { if (ctx) route(); } else location.hash = h;
+}
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'mahal-open') openLink(e.data.link); });
+// التطبيق اتفتح من إشعار (لو الجهاز تجاهل اللينك وفتح الرئيسية): اللينك متحفظ لمدة دقيقتين
+async function pendingLink() {
+  try {
+    const r = await (await caches.open('mahal-pending')).match('pending-link');
+    const p = r && await r.json();
+    if (p && Date.now() - p.at < 120e3) openLink(p.link);
+    else if (r) (await caches.open('mahal-pending')).delete('pending-link');
+  } catch {}
+}
 
 function parseHash() {
   const [, brandId, moduleId] = location.hash.split('/');

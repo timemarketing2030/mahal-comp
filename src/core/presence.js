@@ -2,6 +2,7 @@
 // كل دقيقة والشاشة ظاهرة والشخص بيتحرك (أو بيشتغل جوه قسم) = دقيقة نشاط. غاب أكتر من 30 دقيقة = جلسة جديدة.
 // + جرس الإشعارات: عدد اللي ماتقريش، بيتحدث لحظيًا.
 import { store, deviceName } from './store.js';
+import { chime } from './sound.js';
 
 const BEAT = 60e3, IDLE = 10 * 60e3, GAP = 30 * 60e3;
 let sid = null, lastBeat = 0, lastMove = Date.now(), timer = null, method = 'google', unwatch = null;
@@ -53,6 +54,7 @@ export function watchNotifications(email) {
     const fresh = first ? [] : list.filter(n => !n.read && !notes.some(o => o.id === n.id));
     notes = list; first = false;
     listeners.forEach(f => f(list, fresh));
+    if (fresh.some(n => n.type !== 'chat')) chime('note'); // رسايل الشات ليها صوتها في core/chat.js
     const c = unreadCount();
     document.title = (c ? `(${c}) ` : '') + 'Mahal Comp';
     navigator.setAppBadge?.(c).catch?.(() => {});
