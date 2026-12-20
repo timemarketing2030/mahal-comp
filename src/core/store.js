@@ -107,6 +107,9 @@ function demoStore() {
       // المنتجات في التجريبي: المنصة الوهمية = remote المحفوظ، والرفع بيكتب فيه
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
+      // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'journeyAct') return demoJourney(db, user, data, save);
+      if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
       if (name === 'productImages') return { results: data.ids.map(id => ({ id, sku: db.m?.[data.brandId]?.products?.items?.[id]?.sku, count: 0, folder: null })) };
       if (name === 'productImageUpload') {
         const it = db.m?.[data.brandId]?.products?.items?.[data.id]; if (!it) throw new Error('احفظ المنتج الأول.');
@@ -329,3 +332,44 @@ async function firebaseStore() {
 // ?demo في اللينك يفتح الوضع التجريبي حتى لو Firebase متوصل (للتجربة والعرض).
 const DEMO = new URLSearchParams(location.search).has('demo');
 export const store = FIREBASE && !DEMO ? await firebaseStore() : demoStore();
+
+// ─────────── رحلة المنتج في الوضع التجريبي ───────────
+async function demoJourney(db, user, a, save) {
+  const J = await import('../modules/products/journey.js');
+  const M = ((db.m ||= {})[a.brandId] ||= {}).products ||= {};
+  for (const c of ['items', 'requests', 'costs', 'config']) M[c] ||= {};
+  const me = db.members.find(m => m.email === user?.email) || {};
+  const who = { email: user?.email, name: me.name || user?.email, isMgr: !!(me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.modules?.products === 'manager') };
+  const cfg = J.normalize(M.config.journey || {});
+  const now = new Date().toISOString();
+  const put = (coll, id, patch) => { M[coll][id] = { ...J.applyPatch(M[coll][id] || {}, patch), at: now, by: who.email }; save(); };
+  if (a.act === 'step') {
+    const coll = a.kind === 'item' ? 'items' : 'requests';
+    const r = J.act(cfg, who, a, M[coll][a.id] || null);
+    put(coll, a.id, r.patch);
+    return { ok: true, where: J.whereIs(cfg, M[coll][a.id]).label, status: M[coll][a.id].status || null };
+  }
+  if (a.act === 'reqNew') { const code = J.nextReqCode(Object.keys(M.requests)); M.requests[code] = { code, name: a.name, category: a.category || null, notes: a.notes || null, createdAt: now, createdBy: who.email, createdByName: who.name, steps: {}, data: {}, lines: [], closed: false }; save(); return { ok: true, code }; }
+  if (a.act === 'reqClose') { put('requests', a.id, { closed: !a.open }); return { ok: true }; }
+  if (a.act === 'costs') return { lines: M.costs['req__' + a.id]?.lines || {} };
+  if (a.act === 'line' || a.act === 'lineDel') {
+    const q = M.requests[a.id]; const lines = [...(q.lines || [])];
+    if (a.act === 'lineDel') { put('requests', a.id, { lines: lines.filter(l => l.id !== a.lineId) }); return { ok: true }; }
+    const L = a.line; const i = lines.findIndex(l => l.id === L.id);
+    const row = { id: L.id || 'L' + Date.now().toString(36), name: L.name || '', size: L.size || null, price: L.price === '' || L.price == null ? null : +L.price, salePrice: L.salePrice === '' || L.salePrice == null ? null : +L.salePrice, notes: L.notes || null, category: L.category || null, weight: L.weight ? +L.weight : null };
+    if (i >= 0) lines[i] = { ...lines[i], ...row }; else lines.push(row);
+    put('requests', a.id, { lines });
+    if ('cost' in L) { M.costs['req__' + a.id] = { lines: { ...(M.costs['req__' + a.id]?.lines || {}), [row.id]: L.cost === '' || L.cost == null ? null : +L.cost } }; save(); }
+    return { ok: true, line: row };
+  }
+  if (a.act === 'start') {
+    const q = M.requests[a.id]; const lines = [...q.lines]; const i = lines.findIndex(l => l.id === a.lineId);
+    const { sku, item } = J.startProduct(cfg, q, lines[i], { skus: Object.values(M.items).map(x => x.sku), cost: M.costs['req__' + a.id]?.lines?.[a.lineId] ?? null, by: who.email });
+    const id = sku.replace(/[\/\s#?]+/g, '_');
+    M.items[id] = { ...item, at: now, by: who.email }; M.costs[id] = { cost: M.costs['req__' + a.id]?.lines?.[a.lineId] ?? null, sku };
+    lines[i] = { ...lines[i], sku, itemId: id }; put('requests', a.id, { lines });
+    return { ok: true, sku, id };
+  }
+  if (a.act === 'launch') { put('items', a.id, { 'journey.pending': false, 'journey.startedAt': now }); return { ok: true }; }
+  throw new Error('الخطوة دي مش مفهومة.');
+}

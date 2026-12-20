@@ -7,9 +7,11 @@ import { h, money, empty } from '../../core/ui.js';
 import { roleIn } from '../../core/permissions.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
+import * as J from './journey.js';
+import { journeyTab } from './journey-ui.js';
 
 const CHANNELS = ['salla', 'woocommerce'];
-const STATUS = { draft: '📝 مسودة', ready: '✅ جاهز', live: '🟢 ظاهر', hidden: '🙈 مخفي', out: '⛔ خلص', paused: '⏸️ موقوف' };
+const STATUS = { journey: '🧭 في الرحلة', draft: '📝 مسودة', ready: '✅ جاهز للرفع', live: '🟢 ظاهر', hidden: '🙈 مخفي', out: '⛔ خلص', paused: '⏸️ موقوف' };
 const FIELD_TYPES = { text: 'نص', num: 'رقم', money: 'مبلغ', list: 'قايمة (بفاصلة)', bool: 'نعم/لا' };
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 const fmtAt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '—';
@@ -40,7 +42,7 @@ if (!document.getElementById('prd-css')) document.head.append(h('style', { id: '
 .prd-gal .acts button { border:0; background:none; cursor:pointer; padding:2px 4px; }
 `));
 
-const ui = { detail: null, tab: 'catalog', q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff', rstat: 'live' };
+const ui = { detail: null, tab: null, q: '', status: 'all', sel: new Set(), channel: null, cmp: 'diff', rstat: 'live' };
 
 export async function render(ctx) {
   const { brand, member, role } = ctx;
@@ -61,12 +63,16 @@ export async function render(ctx) {
   const body = h('div', {});
   const state = {};
   const load = async () => {
-    const [items, costs, remote, cfg] = await Promise.all([
+    const [items, costs, remote, cfg, requests] = await Promise.all([
       ctx.store.mdocs(brand.id, 'products', 'items'),
       can.costAccess ? ctx.store.mdocs(brand.id, 'products', 'costs').catch(() => []) : [],
       ctx.store.mdocs(brand.id, 'products', 'remote').catch(() => []),
       ctx.store.mdocs(brand.id, 'products', 'config').catch(() => []),
+      ctx.store.mdocs(brand.id, 'products', 'requests').catch(() => []),
     ]);
+    state.requests = requests.map(r => ({ ...r, code: r.code || r.id }));
+    state.journey = cfg.find(x => x.id === 'journey') || null;
+    state.legacySync = cfg.find(x => x.id === 'legacy_sync') || null;
     const cost = new Map(costs.map(c => [c.id, c.cost]));
     state.items = items.filter(x => !x.deleted).map(x => ({ ...x, cost: cost.get(x.id) ?? null }));
     state.remote = remote.map(r => ({ ...r, cost: cost.get('remote__' + r.id) ?? null }));
@@ -74,16 +80,19 @@ export async function render(ctx) {
     state.pulls = Object.fromEntries(cfg.filter(x => x.id.startsWith('pull_')).map(x => [x.id.slice(5), x]));
   };
   const draw = async (reload = true) => {
-    const tabs = [['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], can.settings && ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🧭 رحلة المنتج (النظام الحالي)']].filter(Boolean);
+    if (reload || !state.items) { try { await load(); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); } }
+    // اللي اسمه على مرحلة في الرحلة بيفتح على الرحلة، والباقي على الكتالوج
+    if (!ui.tab) ui.tab = state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length ? 'journey' : 'catalog';
+    const tabs = [['journey', '🧭 رحلة المنتج'], ['catalog', `📋 الكتالوج`], ['channels', '🔄 المنصات والمقارنة'], can.settings && ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean);
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
     if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
-      h('div', { class: 'legacy-bar' }, 'رحلة المنتج الجديد (طلب ← تسعير ← وصف ← سيو ← اعتماد) لسه على النظام الحالي لحد ما تتنقل هنا. ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
+      h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: الفريق لسه شغال عليه لحد يوم التحويل للرحلة الجديدة. ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
       h('iframe', { src: legacy, title: 'نظام المنتجات', style: 'width:100%;height:100%;border:0' })));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
-      if (reload || !state.items) await load();
-      const env = { ...ctx, can, live, state, redraw: draw };
-      body.replaceChildren(ui.tab === 'channels' ? channelsTab(env) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
+      if (!state.items) await load();
+      const env = { ...ctx, can, live, state, redraw: draw, reload: load };
+      body.replaceChildren(ui.tab === 'journey' ? journeyTab(env) : ui.tab === 'channels' ? channelsTab(env) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
   await draw();
@@ -118,6 +127,7 @@ function catalogTab(env) {
   const cur = brand.currency || 'SAR';
   const cf = customFields(state.settings);
   const items = state.items;
+  const jcfg = J.normalize(state.journey || {});
   const cols = [['sku', 'الكود', 'text', 'w-sku'], ['name', 'الاسم', 'text', 'w-name'], ['category', 'القسم', 'text'],
     ['price', 'السعر', 'money'], ['salePrice', 'بعد الخصم', 'money'], ...(can.cost ? [['cost', 'التكلفة', 'money']] : []),
     ['qty', 'الكمية', 'int'], ['weight', 'الوزن', 'num'], ...cf.map(f => ['c:' + f.id, f.label, f.type || 'text'])];
@@ -166,7 +176,8 @@ function catalogTab(env) {
         h('td', { title: `${(it.images || []).length} صورة` }, it.images?.length ? thumb(it.images[0]) : h('span', { class: 'muted small' }, '—')),
         cols.map(c => h('td', { class: ['money', 'num', 'int'].includes(c[2]) ? 'num' : '' }, cellInput(it, c))),
         can.cost ? pTd : null,
-        h('td', {}, h('select', { disabled: !can.edit, onchange: e => commit(it, 'status', e.target.value) }, Object.entries(STATUS).map(([k, l]) => h('option', { value: k, selected: (it.status || 'draft') === k }, l)))),
+        h('td', {}, it.status === 'journey' ? h('span', { class: 'small', title: 'الحالة بتتغير من رحلة المنتج' }, J.whereIs(jcfg, it).label)
+          : h('select', { disabled: !can.edit, onchange: e => commit(it, 'status', e.target.value) }, Object.entries(STATUS).filter(([k]) => k !== 'journey').map(([k, l]) => h('option', { value: k, selected: (it.status || 'draft') === k }, l)))),
         h('td', { class: 'links' }, CHANNELS.filter(c => it.links?.[c]).map(c => h('a', { href: it.links[c].url || '#', target: '_blank', rel: 'noopener', title: CONNECTORS[c]?.name }, CONNECTORS[c]?.icon || c))),
         h('td', {}, h('button', { class: 'link', onclick: () => details(env, it) }, '✏️ التفاصيل')));
       fillRowProfit(it);
@@ -208,6 +219,7 @@ function catalogTab(env) {
     return h('div', {},
       h('div', { class: 'kpis', style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:8px 0' },
         kpi(items.length, 'منتج في الكتالوج'), kpi(items.filter(i => i.status === 'live').length, 'ظاهر على المتجر'),
+        kpi(items.filter(i => i.status === 'journey').length, 'في رحلة المنتج'), kpi(items.filter(i => i.status === 'ready').length, 'جاهز للرفع'),
         kpi(avg == null ? '—' : avg + '%', 'متوسط هامش الربح'), kpi(loss.length, 'ربحه بالسالب', loss.length ? 'neg' : ''),
         kpi(items.length - withCost.length, 'من غير تكلفة')),
       h('button', { class: 'link small', onclick: () => { ui.detail = !ui.detail; redraw(false); } }, ui.detail ? '🙈 خبّي التكلفة والربح' : '👁️ اعرض التكلفة والربح لكل منتج'));

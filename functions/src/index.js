@@ -25,6 +25,7 @@ import { passwordHandlers } from './password.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
+import { canImages } from './journey-fn.js';
 import * as adsApi from './ads-oauth.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
@@ -946,6 +947,7 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
     return r;
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
 });
+export { journeyAct, journeyLegacy, journeyLegacySync } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات
 export { influencersRefresh, influencersDaily, influencersCatalog } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
@@ -954,7 +956,7 @@ export { influencersRefresh, influencersDaily, influencersCatalog } from './infl
 export const productImages = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
   const { brandId, ids } = req.data || {};
   if (!Array.isArray(ids) || !ids.length || ids.length > 100) throw new HttpsError('invalid-argument', 'اختار من 1 لـ 100 منتج.');
-  await prodRole(req.auth, brandId, 'writer');
+  await canImages(req.auth, brandId);
   try { return { results: await fetchDriveImages(db, WS, brandId, ids.map(String)) }; }
   catch (e) { throw new HttpsError('failed-precondition', e.message); }
 });
@@ -964,7 +966,7 @@ export const productImageUpload = onCall({ region: 'europe-west1', timeoutSecond
   if (!id || typeof data !== 'string' || !data.length) throw new HttpsError('invalid-argument', 'مفيش صورة.');
   if (data.length > 9.5e6) throw new HttpsError('invalid-argument', 'الصورة أكبر من 7 ميجا.');
   if (!/\.(jpe?g|png|webp)$/i.test(String(fileName || ''))) throw new HttpsError('invalid-argument', 'الصورة لازم تبقى jpg أو png أو webp.');
-  const who = await prodRole(req.auth, brandId, 'writer');
+  const who = await canImages(req.auth, brandId);
   try {
     const r = await uploadDriveImage(db, WS, brandId, String(id), String(fileName).slice(0, 120), data);
     await db.collection(`${WS}/events`).add({ type: 'products', text: `رفع صورة لمنتج ${id}`, brandId, by: who.email, byName: who.name, at: new Date() });

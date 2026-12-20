@@ -194,6 +194,7 @@ export function match(items, remotes, channel) {
 // الناقص اللي يمنع الرفع (رسايل عربي)
 export function problems(it, { create = false, allowLoss = false } = {}) {
   const p = [];
+  if (it.status === 'journey') p.push('لسه في رحلة المنتج (مااتعتمدش)');
   if (!text(it.sku)) p.push('مفيش كود');
   if (!text(it.name)) p.push('مفيش اسم');
   if (toNum(it.price) == null || toNum(it.price) <= 0) p.push('مفيش سعر');
