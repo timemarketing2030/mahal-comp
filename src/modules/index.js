@@ -104,7 +104,7 @@ export const MODULES = [
   },
   {
     // مهامي: المهام اللي عليّا من كل البراندات (أول حاجة في «كل البراندات»). hub: بيفتح من «كل البراندات» مش جوه براند
-    id: 'mytasks', name: 'مهامي', icon: '📋', scope: 'workspace', status: 'live', hub: true,
+    id: 'mytasks', name: 'صفحتي', icon: '👋', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./mytasks.js'),
   },
   {

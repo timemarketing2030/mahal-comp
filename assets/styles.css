@@ -255,3 +255,6 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .ser .list li input { width:auto; margin-inline-end:6px; }
 .ai-engine { font-size:.72em; opacity:.6; margin-top:6px; }
 .ai-heavy { cursor:pointer; }
+
+/* صفحتي: الجملة التحفيزية */
+.motto { font-size: 1.05rem; margin: 4px 0 0; color: var(--muted, #666); }

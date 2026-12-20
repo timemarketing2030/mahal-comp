@@ -50,12 +50,14 @@ function parseHash() {
 async function route() {
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const { brandId, moduleId } = parseHash();
+  // أول ما المنصة تفتح (من غير لينك): «صفحتي»
+  if (!brandId) { history.replaceState(null, '', '#/all/mytasks'); return route(); }
   // «الكل»: نظرة على كل البراندات مع بعض (لأي حد عنده أكتر من براند)
   if (brandId === 'all' && ctx.brands.length > 1) {
     ctx.brand = null; applyTheme(null);
     const ws = modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace');
-    // «مهامي» أول حاجة، وبعدها نظرة كل البراندات وباقي أقسام المنصة
-    const all = [...ws.filter(m => m.id === 'mytasks'), ALL_VIEW, ...ws.filter(m => m.id !== 'mytasks')];
+    // «صفحتي» أول حاجة (ترحيب + مهامي، والمالك نظرة على البراندات)، وبعدها باقي أقسام المنصة
+    const all = [...ws.filter(m => m.id === 'mytasks'), ...ws.filter(m => m.id !== 'mytasks')];
     const mod = all.find(m => m.id === moduleId) || all[0];
     const main = h('div', { class: 'loading' }, 'بيحمّل…');
     renderShell(null, all, main, mod);
@@ -158,13 +160,12 @@ async function renderModule(mod, brand, tab = null) {
   return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, refresh: route });
 }
 
-const ALL_VIEW = { id: 'home', name: 'كل البراندات', icon: '🗂️', scope: 'all', status: 'live', load: () => import('./modules/overview.js') };
 
 function renderShell(brand, mods, main, active) {
   const here = brand?.id || 'all';
   const brandSel = ctx.brands.length > 1
     ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' && (!active.hub || e.target.value === 'all') ? active.id : 'home'}`) },
-      h('option', { value: 'all', selected: here === 'all' }, '🗂️ كل البراندات'),
+      h('option', { value: 'all', selected: here === 'all' }, '👋 صفحتي'),
       ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, brandLabel(b))))
     : h('div', { class: 'brand-name' }, brand ? brand.name : '');
   const brandBox = h('div', { class: 'brand-box' }, brand ? brandLogo(brand, 34) : h('span', { class: 'blogo blogo-t all' }, '🗂️'), brandSel);
