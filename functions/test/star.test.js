@@ -1,0 +1,100 @@
+// «الموظف المثالي»: حساب الدرجة بأرقام وهمية بالكامل
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn } from '../../src/modules/star/rules.js';
+
+const R = mergeRules({});
+
+test('الدمج: تعديل وزن مقياس مايمسحش الباقي، و off بيشيله', () => {
+  const r = mergeRules({ weights: { manager: 20 }, roles: { sales: { metrics: [{ id: 'orders', weight: 30 }, { id: 'quotaDays', off: true }] } } });
+  assert.equal(r.weights.manager, 20);
+  assert.equal(r.weights.role, 70);
+  const ids = r.roles.sales.metrics.map(m => m.id);
+  assert.deepEqual(ids, ['orders', 'revenue', 'contacts', 'stars']);
+  assert.equal(r.roles.sales.metrics[0].weight, 30);
+  assert.equal(r.roles.sales.metrics[0].label, 'بيعات مؤكدة');
+  assert.equal(DEFAULT_RULES.roles.sales.metrics.length, 5); // الافتراضي ماتغيرش
+});
+
+test('أدوار المسابقة من صلاحيات الأقسام', () => {
+  const m = { brands: { b1: { modules: { sales: 'agent', content: 'viewer' } } } };
+  assert.deepEqual(starRolesOf(R, m, 'b1'), ['sales']);
+  assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: { products: 'writer', fulfillment: 'fulfillment' } } } }, 'b1'), ['products', 'fulfillment']);
+  assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: { ads: 'manager', sales: 'agent' } } } }, 'b1'), ['brandManager']);
+  assert.deepEqual(starRolesOf(R, { isAdmin: true }, 'b1'), []);
+});
+
+test('الدرجة: 70 أرقام + 15 حضور + 15 مدير، والإنجاز مقفول عند 120%', () => {
+  const people = [{ email: 'a@x', name: 'أ', roles: ['sales'] }];
+  const full = {
+    numbers: { 'a@x': { sales: { orders: 50, revenue: 20000, contacts: 600, stars: 4.5, quotaDays: 22 } } },
+    targets: { 'a@x': { sales: { orders: 50, revenue: 20000, contacts: 600 } } },
+    attendance: { 'a@x': { presentDays: 22, onTimeDays: 22, noticeReply: 90 } },
+    manager: { 'a@x': { stars: 5 } },
+  };
+  const [row] = scoreMonth(R, people, full, { workDays: 22, final: true });
+  assert.equal(row.score, 100);
+  assert.equal(row.eligible, true);
+  // ضعف التارجت في البيعات مايعدّيش 70 في جزء الدور
+  full.numbers['a@x'].sales.orders = 200;
+  assert.equal(scoreMonth(R, people, full, { workDays: 22 })[0].rolePart, 70);
+});
+
+test('الأرقام الناقصة بتتشال والأوزان بتتظبط، والخصومات بتتطرح', () => {
+  const people = [{ email: 'a@x', roles: ['fulfillment'] }, { email: 'b@x', roles: ['fulfillment'] }];
+  const input = {
+    numbers: { 'a@x': { fulfillment: { orders: 300, sameDayPct: 95 } }, 'b@x': { fulfillment: { orders: 100, sameDayPct: 95 } } },
+    penalties: { 'b@x': { fulfillment: { errors: 2 } } },
+  };
+  const rows = scoreMonth(R, people, input, { workDays: 22 });
+  const a = rows.find(r => r.email === 'a@x'), b = rows.find(r => r.email === 'b@x');
+  // متوسط الفريق 200: أ 150% ← 120%، ب 50%
+  assert.equal(a.partial, true);
+  assert.ok(a.score > b.score);
+  assert.equal(b.penaltyPoints, 10);
+  assert.equal(rows[0].email, 'a@x');
+  assert.equal(rows[0].rank, 1);
+});
+
+test('الأقل أحسن (دقايق الرد) وشرط أيام الشغل والمخالفة', () => {
+  const people = [{ email: 'c@x', roles: ['content'] }, { email: 'd@x', roles: ['content'] }, { email: 'e@x', roles: ['content'] }];
+  const input = {
+    numbers: { 'c@x': { content: { replyMin: 60 } }, 'd@x': { content: { replyMin: 240 } }, 'e@x': { content: { replyMin: 30 } } },
+    attendance: { 'c@x': { presentDays: 20 }, 'd@x': { presentDays: 10 }, 'e@x': { presentDays: 22 } },
+    violations: { 'e@x': 'كوبون فوق الحد' },
+  };
+  const rows = scoreMonth(R, people, input, { workDays: 22, final: true });
+  const by = Object.fromEntries(rows.map(r => [r.email, r]));
+  assert.ok(by['c@x'].rolePart > by['d@x'].rolePart);
+  assert.equal(by['d@x'].eligible, false);
+  assert.equal(by['e@x'].eligible, false);
+  const w = winners(rows);
+  assert.equal(w.star.email, 'c@x');
+  assert.equal(w.roles.content.email, 'c@x');
+});
+
+test('مدير البراند ياخد متوسط درجة فريقه', () => {
+  const people = [{ email: 'm@x', roles: ['brandManager'] }, { email: 'a@x', roles: ['sales'] }];
+  const input = { numbers: { 'm@x': { brandManager: { approveHours: 12 } }, 'a@x': { sales: { stars: 4.5 } } } };
+  const rows = scoreMonth(R, people, input, { workDays: 22 });
+  const m = rows.find(r => r.email === 'm@x');
+  assert.equal(m.roles[0].metrics.find(x => x.id === 'teamAvg').value, 100);
+  assert.equal(m.rolePart, 70);
+});
+
+test('الحضور من سجل الجلسات: أول دخول في اليوم بتوقيت البراند', () => {
+  const sessions = [
+    { email: 'A@x', start: '2026-12-05T06:30:00Z' }, // السبت 9:30 ← في الميعاد
+    { email: 'a@x', start: '2026-12-05T09:00:00Z' }, // نفس اليوم، مايتحسبش تاني
+    { email: 'a@x', start: '2026-12-06T08:00:00Z' }, // الأحد 11:00 ← متأخر
+    { email: 'a@x', start: '2026-12-11T06:00:00Z' }, // الجمعة ← مش يوم شغل
+    { email: 'a@x', start: '2026-11-30T06:00:00Z' }, // شهر تاني
+  ];
+  assert.deepEqual(attendanceFromSessions(R, sessions, '2026-12'), { 'a@x': { presentDays: 2, onTimeDays: 1 } });
+});
+
+test('أيام الشغل في الشهر', () => {
+  assert.equal(workDaysIn(R, '2026-11', new Date('2026-12-20T00:00:00Z')), 26); // نوفمبر 2026: 30 يوم منهم 4 جمعات
+  assert.equal(workDaysIn(R, '2026-12', new Date('2026-12-03T10:00:00Z')), 3);
+  assert.equal(workDaysIn(R, '2027-01', new Date('2026-12-20T00:00:00Z')), 0);
+});

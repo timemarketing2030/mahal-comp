@@ -13,6 +13,7 @@ service cloud.firestore {
       function admin() { return member() && me().get('isAdmin', false) == true; }
       function inBrand(b) { return boss() || (member() && me().get('brands', {}).get(b, null) != null); }
       function role(b, m) { return me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
+      function starMgr(b) { return boss() || (member() && role(b, 'star') == 'manager'); }
       function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
 
       allow read: if member();
@@ -31,7 +32,13 @@ service cloud.firestore {
         match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
         match /expenses/{id}     { allow read, write: if canSee(b, 'accounting'); }
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
-        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId); }
+        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && moduleId != 'star'; }
+        // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
+        match /m/star/{coll}/{id} {
+          allow read: if starMgr(b) || (inBrand(b) && coll in ['config', 'months']);
+          allow write: if starMgr(b);
+        }
+        match /m/star/people/{e}/months/{ym} { allow read: if starMgr(b) || (member() && e == email()); allow write: if starMgr(b); }
       }
       match /tasks/{id} {
         allow read: if member() && (resource.data.assignee == email() || boss() || canSee(resource.data.brandId, resource.data.module));

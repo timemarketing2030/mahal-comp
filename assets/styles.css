@@ -155,3 +155,13 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
   .orders-table .o-ex { grid-column:1 / -1; font-size:.8em; } .orders-table .o-ex:empty { display:none; }
   .filters { flex-wrap:wrap; }
 }
+/* الموظف المثالي */
+.star-month { display:flex; align-items:center; gap:12px; margin-bottom:6px; } .star-month b { font-size:1.1em; }
+.star-winner { display:flex; align-items:center; gap:14px; margin:6px 0 10px; } .star-winner b { font-size:1.3em; }
+.star-score { display:inline-block; min-width:52px; text-align:center; padding:4px 10px; border-radius:20px; font-weight:700; background:var(--bg); }
+.star-score.good { background:#e6f4ea; color:#1e7a34; } .star-score.mid { background:#fff4e0; color:#a85d00; } .star-score.low { background:#fde8e6; color:#b3261e; }
+.star-row { cursor:pointer; } .star-row:hover { background:#faf9f6; }
+.star-detail { display:grid; gap:12px; padding:6px 0; white-space:normal; } .star-detail table th, .star-detail table td { padding:5px 8px; font-size:.9em; }
+.star-input input { padding:5px; border:1px solid var(--line); border-radius:8px; text-align:center; }
+.star-input input:not([type=number]) { width:150px; text-align:start; }
+.star-stack { display:flex; flex-direction:column; gap:14px; } .star-stack > .card { margin:0; }

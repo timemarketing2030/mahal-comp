@@ -24,7 +24,7 @@ export function modulesFor(member, brand) {
     if (m.scope === 'workspace') return m.adminOnly ? (member?.isAdmin || member?.isOwner) : true;
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
-    return m.always || !!roleIn(member, brand.id, m.id);
+    return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);
   });
 }
 
