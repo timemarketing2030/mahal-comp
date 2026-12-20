@@ -20,7 +20,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
+import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
@@ -579,6 +579,11 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
       items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
+  // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
+  try {
+    const live = await pendingOnSalla(db, WS, brandId);
+    if (live) { const have = new Set(mine.map(o => String(o.ref))); for (const o of live) if (!have.has(o.ref)) mine.push({ ...o, courier: '', tracking: '' }); }
+  } catch (e) { console.warn('salla pending', e.message); }
   // شركة الشحن مش بتيجي لتطبيقنا من سلة (محتاجة صلاحية الشحن)، فبناخدها من لوحة الطلبات (تنبيهات سلة بتوصلها). من غيرها الطلب مابيتصدرش.
   try {
     const cfg = await boardConfig(db, WS, brandId);

@@ -41,6 +41,27 @@ export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   return null;
 }
 
+// المستني الإصدار من سلة نفسها دلوقتي (آخر 150 طلب، الأحدث الأول): عشان طلب لسه ماتسحبش للمنصة مايقعش من القايمة.
+export async function pendingOnSalla(db, WS, brandId, days = 30) {
+  const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
+  if (!sec?.accessToken) return null;
+  const r = await relay(), cut = Date.now() - days * 864e5, out = [];
+  for (let page = 1; page <= 3; page++) {
+    const l = await salla(r, sec.accessToken, 'get', `orders?per_page=50&page=${page}`);
+    if (l.status !== 200) return page === 1 ? null : out;
+    const list = l.body?.data || [];
+    for (const x of list) {
+      const at = x.date?.date ? new Date(x.date.date.replace(' ', 'T') + '+03:00') : null;
+      if (ISSUABLE.has(x.status?.slug || '')) out.push({ ref: String(x.reference_id), customer: x.customer?.full_name?.trim() || '', city: x.customer?.city || '', total: Number(x.total?.amount || 0),
+        at: at ? at.toISOString() : null, flags: [x.features?.has_suspicious_alert && 'تنبيه احتيال', x.features?.is_international && 'شحن دولي', x.features?.pickable && 'استلام من الفرع'].filter(Boolean).join(' '),
+        items: (x.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.quantity })) });
+    }
+    const last = list[list.length - 1]?.date?.date;
+    if (list.length < 50 || (last && new Date(last.replace(' ', 'T') + '+03:00').getTime() < cut)) break;
+  }
+  return out;
+}
+
 // orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
 export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [] } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
