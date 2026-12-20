@@ -1,18 +1,7 @@
 // الإعلانات: غرفة متابعة الإعلانات جوه المنصة.
-// «الداشبورد» من الربط المباشر بالمنصات + مبيعات البراند (native.js). «الداشبورد القديم» (dashboard.html) بيقرا من
-// سكريبت جوجل وملفات «متابعة الإعلانات»، وبيظهر بس لو البراند لسه عنده مصدر بيانات في إعداداته.
+// «الداشبورد» من الربط المباشر بالمنصات + مبيعات البراند (native.js). «تسجيل الصرف» للمنصات اللي لسه مش متربطة بس.
 import { h, empty, money } from '../../core/ui.js';
 import { nativeDashboard } from './native.js';
-
-const shim = api => '<script>(function(){var API=' + JSON.stringify(api) + ';var MAP={getData:"data",pullSalla:"pull"};' +
-  'function mk(ok,fail){return new Proxy({},{get:function(_,k){' +
-  'if(k==="withSuccessHandler")return function(h){return mk(h,fail)};' +
-  'if(k==="withFailureHandler")return function(h){return mk(ok,h)};' +
-  'if(k==="withUserObject")return function(){return mk(ok,fail)};' +
-  'return function(){fetch(API+"?api="+(MAP[k]||k)+"&t="+Date.now(),{credentials:"omit"}).then(function(r){return r.json()})' +
-  '.then(function(d){if(d&&d.error&&fail)fail(new Error(d.error));else if(ok)ok(d)})' +
-  '.catch(function(e){if(fail)fail(e)})}}})}' +
-  'window.google={script:{run:mk(null,null)}};})();<\/script>';
 
 const ui = { tab: 'dash' };
 
@@ -22,23 +11,21 @@ export async function render(ctx) {
   const want = sessionStorage.getItem('mahal_tab'); if (want) { sessionStorage.removeItem('mahal_tab'); if (want === 'entry' && canEnter) { ui.tab = 'entry'; ui.date = null; } }
   const body = h('div', { class: 'ads-body' });
   const bar = h('div', { class: 'tabs' });
+  // «تسجيل الصرف» بيظهر بس لو فيه منصة لسه مش متربطة؛ المتربطة صرفها بييجي لوحده من الربط المباشر
+  if (canEnter && ui.slotsFor !== ctx.brand.id) {
+    ui.slotsFor = ctx.brand.id;
+    try { ui.apiSlots = (await ctx.store.call('getAdsDay', { brandId: ctx.brand.id, date: riyadh(-1) })).apiSlots || []; } catch { ui.apiSlots = []; }
+  }
+  const manualLeft = PLATS.filter(([p]) => !(ui.apiSlots || []).includes(p));
+  const showEntry = canEnter && manualLeft.length > 0;
+  if (ui.tab !== 'entry' || !showEntry) ui.tab = ui.tab === 'entry' && showEntry ? 'entry' : 'dash';
   const draw = async () => {
-    const old = ctx.brand.modules?.ads?.dataUrl;
-    bar.replaceChildren(...[['dash', '📊 الداشبورد'], ...(old ? [['old', '📄 الداشبورد القديم']] : []), ...(canEnter ? [['entry', '📝 تسجيل الصرف']] : [])].map(([k, l]) =>
+    bar.replaceChildren(...[['dash', '📊 الداشبورد'], ...(showEntry ? [['entry', '📝 تسجيل الصرف']] : [])].map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
-    body.replaceChildren(ui.tab === 'entry' && canEnter ? await entry(ctx) : ui.tab === 'old' && old ? await dashboard(ctx) : await nativeDashboard(ctx));
+    body.replaceChildren(ui.tab === 'entry' && showEntry ? await entry(ctx, manualLeft) : await nativeDashboard(ctx));
   };
   await draw();
   return h('div', { class: 'ads' }, bar, body);
-}
-
-async function dashboard({ brand }) {
-  const api = brand.modules?.ads?.dataUrl;
-  if (!api) return empty('الداشبورد محتاج مصدر بيانات. من الإدارة ← البراندات ← إعدادات البراند ← «مصدر بيانات الإعلانات».');
-  const html = await (await fetch(new URL('./dashboard.html', import.meta.url), { cache: 'no-cache' })).text();
-  const frame = h('iframe', { class: 'module-frame', title: 'الإعلانات', sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-same-origin' });
-  frame.srcdoc = html.replace(/<head[^>]*>/i, m => m + shim(api));
-  return h('div', { class: 'legacy' }, frame);
 }
 
 // ─────────── تسجيل الصرف اليومي (بدل ملف الشهر) ───────────
@@ -48,7 +35,7 @@ const riyadh = (offset = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asi
 const shift = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
 const dayName = d => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(d));
 
-async function entry({ store, brand }) {
+async function entry({ store, brand }, plats = PLATS) {
   ui.date ||= riyadh(-1);
   const wrap = h('div', { class: 'card ads-entry' });
   const load = async () => {
@@ -57,14 +44,14 @@ async function entry({ store, brand }) {
     try { r = await store.call('getAdsDay', { brandId: brand.id, date: ui.date }); }
     catch (e) { wrap.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
     const src = r.saved ? r.saved : r.sheet?.ok ? r.sheet.day : null;
-    const vals = {}; for (const [p] of PLATS) vals[p] = { ...(src?.plat?.[p] || {}) };
+    const vals = {}; for (const [p] of plats) vals[p] = { ...(src?.plat?.[p] || {}) };
     let notes = src?.notes || '';
-    const hadData = !!r.saved || PLATS.some(([p]) => Object.values(vals[p]).some(v => v != null && v !== ''));
+    const hadData = !!r.saved || plats.some(([p]) => Object.values(vals[p]).some(v => v != null && v !== ''));
     const total = h('b');
-    const sumSpend = () => { total.textContent = money(PLATS.reduce((t, [p]) => t + (parseFloat(vals[p].spend) || 0), 0), brand.currency || 'SAR'); };
+    const sumSpend = () => { total.textContent = money(plats.reduce((t, [p]) => t + (parseFloat(vals[p].spend) || 0), 0), brand.currency || 'SAR'); };
     const table = h('div', { class: 'table-wrap' }, h('table', { class: 'ads-grid' },
       h('thead', {}, h('tr', {}, h('th', {}, 'المنصة'), FIELDS.map(([, l]) => h('th', {}, l)))),
-      h('tbody', {}, PLATS.map(([p, name]) => h('tr', {}, h('th', {}, name), FIELDS.map(([f]) => h('td', {},
+      h('tbody', {}, plats.map(([p, name]) => h('tr', {}, h('th', {}, name), FIELDS.map(([f]) => h('td', {},
         h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', value: vals[p][f] ?? '', placeholder: '—',
           oninput: e => { vals[p][f] = e.target.value.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,\s]/g, ''); if (f === 'spend') sumSpend(); } }))))))));
     const note = h('textarea', { rows: 2, placeholder: 'ملاحظات اليوم (أي خلل أو تغيير في الحملات)', oninput: e => { notes = e.target.value; } }, notes);

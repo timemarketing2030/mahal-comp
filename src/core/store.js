@@ -48,7 +48,7 @@ function demoStore() {
     async emit(event) { (db.events ||= []).push({ ...event, at: new Date().toISOString() }); save(); },
     // في التجريبي الربط بيتمثّل بس: أي بيانات كاملة = نجاح
     async call(name, data) {
-      if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3 }; }
+      if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
       // البلوجرز في التجريبي: الكتالوج من المنتجات الوهمية، ومبيعات الأكواد من الطلبات الوهمية، والباك أب متمثّل
       if (name === 'influencersCatalog') { const P0 = db.m?.[data.brandId]?.products || {}; return { items: Object.entries(P0.items || {}).map(([id, x]) => ({ sku: x.sku, name: x.name, price: x.salePrice || x.price, cost: P0.costs?.[id]?.cost ?? null })) }; }

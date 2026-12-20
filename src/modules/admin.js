@@ -28,6 +28,7 @@ export async function render(ctx) {
 const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always);
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
 const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
+export const AD_TYPE = { meta_ads: 'meta', google_ads: 'google', tiktok_ads: 'tiktok', snap_ads: 'snap' };
 const statusOf = ch => (ch.status === 'on' ? 'live' : CHANNEL_STATUS[ch.status] ? ch.status : 'pending');
 
 // كل براند منفصل: القايمة فيها البراندات، وبتفتح براند واحد بس تعدّله.
@@ -88,8 +89,45 @@ function brandEditor(b, store, refresh, redraw) {
     LOGO_CHOICES.map(x => h('button', { type: 'button', class: b.identity.logo === x ? 'on' : '', onclick: () => { b.identity.logo = x; save(true, 'غيّر الرمز'); } }, x)),
     h('input', { value: b.identity.logo || '', size: 3, title: 'أو اكتب/الصق أي رمز', placeholder: brandMark(b), onchange: e => { b.identity.logo = e.target.value.trim(); save(true, 'غيّر الرمز'); } }));
 
+  // قنوات الإعلانات حالتها الحقيقية من «ربط الإعلانات» (حسابات البراند اللي اتسحبت)، مش من الكارت
+  let adsP = null;
+  const adState = ch => {
+    adsP ||= store.call('adPlatforms', {}).then(r => r.platforms || []).catch(() => null);
+    return adsP.then(list => {
+      if (!list) return null;
+      const mine = p => (p?.accounts || []).filter(a => a.brandId === b.id && !a.off && a.lastSync);
+      if (ch.type === 'ads_sheet') {
+        const live = list.filter(p => p.ready && mine(p).length);
+        const left = list.filter(p => p.ready && !mine(p).length).map(p => p.name);
+        return live.length && !left.length ? { st: 'off', text: 'مش محتاجه: كل منصات الإعلانات متربطة والصرف بييجي لوحده', note: '' }
+          : { st: 'live', text: left.length ? 'للمنصات اللي مش متربطة بس: ' + left.join('، ') : '', note: '' };
+      }
+      const p = list.find(x => x.id === AD_TYPE[ch.type]);
+      const acc = mine(p);
+      if (acc.length) return { st: 'live', text: `${acc.length} حساب إعلاني للبراند · آخر سحب ${new Date(acc.map(a => a.lastSync).sort().pop()).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })}` };
+      if (p?.status === 'live') return { st: 'pending', text: 'المنصة متربطة بس مفيش حساب متحدد للبراند ده (حدده من «ربط الإعلانات»)' };
+      return { st: 'pending', text: '' };
+    });
+  };
+  const adRow = (ch, i, c) => {
+    const pill = h('span', { class: 'pill' }, '…');
+    const note = h('small', { class: 'muted' }, '');
+    adState(ch).then(r => {
+      const st = r?.st || statusOf(ch);
+      pill.className = 'pill ' + STATUS_PILL[st]; pill.textContent = ch.type === 'ads_sheet' && st === 'off' ? 'مش محتاجه' : CHANNEL_STATUS[st];
+      note.textContent = r?.text || '';
+    });
+    return h('li', { class: 'channel' },
+      h('div', { class: 'channel-head' },
+        h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ', pill),
+        h('span', { class: 'chips' },
+          ch.type !== 'ads_sheet' ? h('button', { onclick: () => { ui.tab = 'ads'; redraw(); } }, 'ربط الإعلانات ←') : null,
+          h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
+      note);
+  };
   const channelRow = (ch, i) => {
     const c = CONNECTORS[ch.type];
+    if (c?.kind === 'ads') return adRow(ch, i, c);
     const spec = CONNECT_FIELDS[ch.type];
     const st = statusOf(ch);
     const caps = (ch.capabilities || c?.capabilities || []).map(x => CAPABILITY_LABELS[x] || x).join('، ');

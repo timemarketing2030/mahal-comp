@@ -26,8 +26,11 @@ export function daysBetween(from, to) {
 }
 
 // توحيد الأسماء العربي: الهمزات والتشكيل والتطويل والمسافات، عشان «أمازون» و«امازون» يبقوا نفس الاسم
-const nameKey = v => String(v || '').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640\u200B-\u200F]/g, '')
+export const nameKey = v => String(v || '').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640\u200B-\u200F]/g, '')
   .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim().replace(/\s+/g, ' ').toLowerCase();
+// طلب «نسخة» (منتج وهمي زي طلب بريال عشان البوليصة): كل منتجاته من قايمة excludeProducts في إعدادات الحسابات
+export const skipSet = settings => new Set(String(settings?.excludeProducts || '').split(/[,،;؛\n]/).map(v => nameKey(v.replace(/["'«»“”‘’]/g, ''))).filter(Boolean));
+export const isMirror = (o, skip) => !!(skip?.size && o?.items?.length && o.items.every(i => skip.has(nameKey(i.name))));
 export function costIndex(docs) {
   const byKey = new Map(), bySku = new Map(), byName = new Map();
   for (const d of docs) {
@@ -101,10 +104,10 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
   const missing = new Map();
   let noItems = 0, excluded = 0;
   // منتجات وهمية (زي منتج بيتعمل بيه طلب بريال عشان البوليصة): الطلب اللي كل منتجاته منها مابيدخلش الحسابات خالص
-  const skip = new Set(String(settings.excludeProducts || '').split(/[,،;؛\n]/).map(v => nameKey(v.replace(/["'«»“”‘’]/g, ''))).filter(Boolean));
+  const skip = skipSet(settings);
   for (const o of orders) {
     if (!o.createdAt) continue;
-    if (skip.size && o.items?.length && o.items.every(i => skip.has(nameKey(i.name)))) { excluded++; continue; }
+    if (isMirror(o, skip)) { excluded++; continue; }
     const row = days[riyadhDay(o.createdAt)];
     if (!row) continue;
     if (o.status === 'refunded') { row.refunds += +o.total || 0; row.refundOrders++; continue; }

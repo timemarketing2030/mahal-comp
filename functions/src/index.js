@@ -264,8 +264,22 @@ export const getAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   let sheet = null;
   if (brand?.modules?.ads?.sheetBackup) { try { sheet = await relayCall({ action: 'adsDayGet', date }); } catch (e) { sheet = { ok: false, error: e.message }; } }
-  return { saved: snap.exists ? snap.data() : null, sheet, locked: daysAgo(date) > ADS_LOCK_DAYS };
+  return { saved: snap.exists ? snap.data() : null, sheet, locked: daysAgo(date) > ADS_LOCK_DAYS, apiSlots: await brandApiSlots(brand, brandId) };
 });
+// خانات الإدخال اليدوي اللي بقت بتيجي من الربط المباشر (حساب إعلاني للبراند اتسحب فعلًا): مابتتسجلش باليد
+async function brandApiSlots(brand, brandId) {
+  const all = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }));
+  const byKey = Object.fromEntries(all.map(a => [a.key, a]));
+  let sources = (brand?.modules?.ads?.sources || []).filter(x => x?.platform && x?.accountId);
+  if (!sources.length) sources = all.filter(a => a.brandId === brandId && !a.off).map(a => ({ platform: a.platform, accountId: a.accountId }));
+  const out = new Set();
+  for (const src of sources) {
+    if (!byKey[`${src.platform}_${src.accountId}`]?.lastSync) continue;
+    const slot = acc.sourceSlot(src);
+    for (const x of src.as ? [slot] : (acc.AD_SLOT_PARTS[slot] || [slot])) out.add(x);
+  }
+  return [...out];
+}
 
 export const saveAdsDay = onCall({ region: 'europe-west1', timeoutSeconds: 90 }, async req => {
   const { brandId, date, plat = {}, notes = '', reason = '' } = req.data || {};
@@ -996,9 +1010,10 @@ export const adsDashboard = onCall({ region: 'europe-west1', timeoutSeconds: 120
   // الطلبات: يوم زيادة من الناحيتين عشان فرق التوقيت (الرياض)
   const start = new Date(Date.parse(pFrom) - 864e5).toISOString(), end = new Date(Date.parse(to) + 2 * 864e5).toISOString();
   const orders = (await db.collection(`${WS}/brands/${brandId}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-    .select('createdAt', 'status', 'total', 'channel').get()).docs.map(d => d.data());
-  const ads = adsAggregate({ sources, days, accounts, currency, from, to }), sales = salesAggregate(orders, from, to);
-  const pAds = adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), pSales = salesAggregate(orders, pFrom, pTo);
+    .select('createdAt', 'status', 'total', 'channel', 'items').get()).docs.map(d => d.data());
+  const skip = acc.skipSet(brand.modules?.accounting);
+  const ads = adsAggregate({ sources, days, accounts, currency, from, to }), sales = salesAggregate(orders, from, to, skip);
+  const pAds = adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), pSales = salesAggregate(orders, pFrom, pTo, skip);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
   return { currency, from, to, picked, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),

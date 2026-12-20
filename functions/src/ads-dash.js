@@ -1,6 +1,6 @@
 // داشبورد الإعلانات جوه المنصة: الصرف والنتايج من حسابات الإعلانات المسحوبة بالـ API (adAccounts/*/days)
 // + مبيعات البراند الفعلية من الطلب الموحّد، فالعائد الحقيقي = مبيعات المتجر ÷ الصرف.
-import { campaignCounts, convert } from './accounting.js';
+import { campaignCounts, convert, isMirror } from './accounting.js';
 
 const riyadhDay = iso => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(iso));
 const r2 = v => Math.round((+v || 0) * 100) / 100;
@@ -38,10 +38,11 @@ export function adsAggregate({ sources = [], days = {}, accounts = {}, currency 
 }
 
 // الطلبات ← مبيعات لكل يوم (بتوقيت الرياض) ولكل منصة بيع
-export function salesAggregate(orders = [], from, to) {
+// skip: طلبات «النسخة» (زي طلب أمازون اللي بيتعمل في المتجر بريال) مابتتحسبش، الطلب الأصلي بييجي من منصته
+export function salesAggregate(orders = [], from, to, skip = null) {
   const byDay = {}, byChannel = {};
   for (const o of orders) {
-    if (!o.createdAt || NOT_SOLD.has(o.status)) continue;
+    if (!o.createdAt || NOT_SOLD.has(o.status) || isMirror(o, skip)) continue;
     const d = riyadhDay(o.createdAt);
     if (d < from || d > to) continue;
     const v = +o.total || 0;

@@ -2,6 +2,11 @@ import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById } from './index.js';
 import { roleIn } from '../core/permissions.js';
+import { skipSet, isMirror } from '../core/mirror.js';
+
+// قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
+const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
+const AD_SLOTS = { meta_ads: ['fbnew', 'fbre'], google_ads: ['google'], tiktok_ads: ['tiktok'], snap_ads: ['snap'] };
 
 export async function render({ store, brand, member, user }) {
   const [tasks, orders] = await Promise.all([
@@ -11,8 +16,11 @@ export async function render({ store, brand, member, user }) {
   const mine = tasks.filter(t => t.brandId === brand.id);
   const ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10); // يوم الرياض
   const today = ry(Date.now()), yday = ry(Date.now() - 864e5);
-  const todays = orders.filter(o => o.createdAt && ry(o.createdAt) === today);
-  const live = orders.filter(o => !['cancelled', 'refunded', 'failed'].includes(o.status));
+  // طلبات «النسخة» (طلب منصة تانية متعمل في المتجر بريال) مابتتحسبش: الأصلي بييجي من منصته
+  const skip = skipSet(brand);
+  const real = orders.filter(o => !isMirror(o, skip));
+  const todays = real.filter(o => o.createdAt && ry(o.createdAt) === today);
+  const live = real.filter(o => !['cancelled', 'refunded', 'failed'].includes(o.status));
 
   const wrap = h('div', { class: 'grid' });
   wrap.append(card(`أهلاً ${member.name || ''} 👋`,
@@ -53,11 +61,21 @@ export async function render({ store, brand, member, user }) {
     }).catch(() => teamBox.replaceChildren());
   }
 
-  wrap.append(card('القنوات المتوصّلة',
-    h('div', { class: 'chips' }, (brand.channels || []).map(ch => {
+  // المتوصّل فعلًا بس: منصات البيع اللي حالتها متوصلة، والإعلانات اللي حسابات البراند بتاعتها بتتسحب
+  const chipsBox = h('div', { class: 'chips' });
+  const chip = (ch, c) => h('span', { class: 'chip' }, c?.icon || '🔌', ' ', c?.name || ch.type, ch.label ? h('small', {}, ' ', ch.label) : null);
+  const drawChips = slots => {
+    const list = (brand.channels || []).filter(ch => {
       const c = CONNECTORS[ch.type];
-      return h('span', { class: 'chip' + (ch.status === 'off' ? ' off' : '') }, c?.icon || '🔌', ' ', c?.name || ch.type, ch.label ? h('small', {}, ' ', ch.label) : null);
-    }))));
+      if (ch.status === 'off') return false;
+      if (c?.kind === 'ads') return !!AD_SLOTS[ch.type] && AD_SLOTS[ch.type].some(x => slots.includes(x));
+      return ch.status === 'live' || ch.status === 'on';
+    });
+    chipsBox.replaceChildren(...(list.length ? list.map(ch => chip(ch, CONNECTORS[ch.type])) : [h('span', { class: 'muted small' }, 'مفيش قنوات متوصلة لسه.')]));
+  };
+  drawChips([]);
+  if (roleIn(member, brand.id, 'ads')) store.call('getAdsDay', { brandId: brand.id, date: yday }).then(r => drawChips(r.apiSlots || [])).catch(() => {});
+  wrap.append(card('القنوات المتوصّلة', chipsBox));
   return wrap;
 }
 
@@ -117,8 +135,15 @@ async function collectTasks({ store, brand, member, user, mine }) {
   const ar = roleIn(member, brand.id, 'ads');
   if (on('ads') && ar && ar !== 'viewer') jobs.push((async () => { // تنبيه لو صرف امبارح لسه ماتسجلش
     const y = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(Date.now() - 864e5));
-    let missing = true;
-    try { const r = await store.call('getAdsDay', { brandId: brand.id, date: y }); const d = r.saved || (r.sheet?.ok ? r.sheet.day : null); missing = !Object.values(d?.plat || {}).some(p => parseFloat(p?.spend) > 0); } catch { }
+    let missing = true, manual = true;
+    try {
+      const r = await store.call('getAdsDay', { brandId: brand.id, date: y }); const d = r.saved || (r.sheet?.ok ? r.sheet.day : null);
+      // المنصات اللي متربطة صرفها بييجي لوحده؛ التنبيه بس لو فيه منصة لسه بتتسجل باليد
+      const api = new Set(r.apiSlots || []), left = MANUAL_SLOTS.filter(p => !api.has(p));
+      manual = left.length > 0;
+      missing = !left.some(p => parseFloat(d?.plat?.[p]?.spend) > 0);
+    } catch { }
+    if (!manual) return;
     out.push(missing ? { icon: '📊', text: 'صرف الإعلانات بتاع امبارح لسه ماتسجلش', count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
   })());
   await Promise.all(jobs);
