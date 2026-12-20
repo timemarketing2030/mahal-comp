@@ -2,6 +2,7 @@
 import { h, card, empty } from '../core/ui.js';
 import { passkeySupported, platformAvailable, registerPasskey, forgetPasskey, knownPasskeys } from '../core/passkey.js';
 import { dur } from './sessions-view.js';
+import { iosNotInstalled } from '../core/store.js';
 
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
@@ -61,13 +62,28 @@ function password({ store, user }) {
 async function push({ store }) {
   const st = await store.pushState();
   const msg = h('span', { class: 'small' });
-  const label = { on: '✓ الإشعارات شغالة على الجهاز ده', off: 'الإشعارات مقفولة على الجهاز ده', denied: '⚠️ المتصفح مانع الإشعارات للموقع ده. افتحها من إعدادات الموقع في المتصفح.', unsupported: 'المتصفح ده مش بيدعم الإشعارات. على الآيفون: نزّل التطبيق على الشاشة الرئيسية الأول (مشاركة ← إضافة للشاشة الرئيسية) وافتحه من هناك.', unconfigured: 'إشعارات الموبايل لسه بتتجهز من الإدارة. الجرس جوه المنصة شغال.' }[st];
-  const btn = st === 'off' ? h('button', { class: 'primary', onclick: async () => {
+  const ios = iosNotInstalled();
+  const label = ios ? '📲 على الآيفون الإشعارات بتشتغل بس لو المنصة متضافة للشاشة الرئيسية: زرار المشاركة ⬆️ ← «إضافة إلى الصفحة الرئيسية»، وبعدين افتحها من الأيقونة وفعّل من هنا. (محتاج iOS 16.4 أو أحدث)'
+    : { on: '✓ الإشعارات شغالة على الجهاز ده', off: 'الإشعارات مقفولة على الجهاز ده', denied: '⚠️ المتصفح مانع الإشعارات للموقع ده. افتحها من إعدادات الموقع في المتصفح (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.', unsupported: 'المتصفح ده مش بيدعم الإشعارات. جرّب Chrome أو Safari جديد.', unconfigured: 'إشعارات الموبايل لسه بتتجهز من الإدارة. الجرس جوه المنصة شغال.' }[st];
+  const test = h('button', { onclick: async () => {
+    test.disabled = true; msg.textContent = ' بيبعت…';
+    try {
+      const r = await store.pushTest();
+      msg.textContent = !r.devices ? ' ⚠️ مفيش ولا جهاز متسجل باسمك. دوس «فعّل» الأول.'
+        : r.pushed ? ` ✓ اتبعت لـ ${r.pushed} من ${r.devices} جهاز. لو مظهرش على الشاشة خلال دقيقة، شوف إعدادات الإشعارات في الموبايل.${r.errors.length ? ' · ' + r.errors.join(' · ') : ''}`
+        : ' ⚠️ ماوصلش لأي جهاز: ' + (r.errors.join(' · ') || 'سبب مش معروف');
+    } catch (e) { msg.textContent = ' ⚠️ ' + e.message; }
+    test.disabled = false;
+  } }, '🧪 ابعتلي إشعار تجربة');
+  const btn = st === 'off' && !ios ? h('button', { class: 'primary', onclick: async () => {
     btn.disabled = true; msg.textContent = ' بيفعّل…';
-    try { await store.enablePush(); msg.textContent = ' ✓ اتفعلت.'; btn.remove(); } catch (e) { msg.textContent = ' ⚠️ ' + e.message; btn.disabled = false; }
+    try { await store.enablePush(); msg.textContent = ' ✓ اتفعلت. جرّب زرار التجربة.'; btn.replaceWith(test); } catch (e) { msg.textContent = ' ⚠️ ' + e.message; btn.disabled = false; }
   } }, '🔔 فعّل الإشعارات على الجهاز ده')
-    : st === 'on' ? h('button', { onclick: async () => { await store.disablePush(); msg.textContent = ' اتقفلت.'; btn.remove(); } }, 'اقفلها') : null;
-  return card('📱 إشعارات الموبايل', h('p', {}, label), h('div', {}, btn, msg));
+    : st === 'on' ? h('button', { onclick: async () => { await store.disablePush(); msg.textContent = ' اتقفلت.'; btn.remove(); test.remove(); } }, 'اقفلها') : null;
+  return card('📱 إشعارات الموبايل والكمبيوتر',
+    h('p', {}, label),
+    h('p', { class: 'muted small' }, 'فعّلها على كل جهاز بتستخدمه (الموبايل والكمبيوتر كل واحد لوحده). بعدها المهام والتنبيهات بتوصلك حتى والمنصة مقفولة.'),
+    h('div', { class: 'chips' }, btn, st === 'on' ? test : null, msg));
 }
 
 async function mySessions(store, user) {

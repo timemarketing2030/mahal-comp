@@ -15,9 +15,10 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => {
   let p = {}; try { p = e.data?.json() || {}; } catch { p = { data: { title: e.data?.text() } }; }
   const d = p.data || p.notification || {};
+  // tag: إشعارات نفس الموضوع (زي محادثة واحدة) بتحل محل بعض بدل ما تتكوّم، وrenotify عشان يرن تاني
   e.waitUntil(self.registration.showNotification(d.title || 'Mahal Comp', {
     body: d.body || '', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar',
-    tag: d.tag || undefined, data: { link: d.link || '' },
+    ...(d.tag ? { tag: d.tag, renotify: true } : {}), data: { link: d.link || '' },
   }));
 });
 self.addEventListener('notificationclick', e => {
