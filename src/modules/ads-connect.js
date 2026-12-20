@@ -20,6 +20,21 @@ export async function adsConnectView({ store, brand }, redraw) {
   let list;
   try { list = (await store.call('adPlatforms', {})).platforms; }
   catch (e) { return card('ربط الإعلانات', h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
+  const brands = (await store.brands().catch(() => [])).filter(b => !b.archived);
+  // كل حساب: براند ولا «مش محتاجه» (بيتشال من السحب ومن قسم الحسابات)
+  const owner = a => {
+    const sel = h('select', { onchange: async () => {
+      sel.disabled = true;
+      try { await store.call('adAccountSet', { key: a.key, off: sel.value === '_off', brandId: sel.value === '_off' ? '' : sel.value }); await redraw(); }
+      catch (e) { alert('⚠️ ' + e.message); sel.disabled = false; }
+    } },
+      h('option', { value: '' }, '— اختار البراند —'),
+      ...brands.map(b => h('option', { value: b.id, selected: a.brandId === b.id }, b.name)),
+      h('option', { value: '_off', selected: a.off }, '⛔ مش محتاجه'));
+    return sel;
+  };
+  const acctRow = a => h('li', { style: a.off ? 'opacity:.5' : '' }, h('span', {}, a.name, ' ',
+    h('small', { class: 'muted' }, a.off ? 'مابيتسحبش' : `${a.currency || ''} · ${a.lastError ? '⚠️ ' + a.lastError : 'آخر سحب ' + when(a.lastSync)}`)), ' ', owner(a));
   const rows = list.map(p => {
     const msg = h('p', { class: 'small' });
     const fail = (e, b, label) => { msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; if (b) { b.disabled = false; b.textContent = label; } };
@@ -50,11 +65,11 @@ export async function adsConnectView({ store, brand }, redraw) {
       p.lastError ? h('p', { class: 'small err' }, '⚠️ ' + p.lastError) : null,
       h('div', { class: 'chips' }, secret, dev, save),
       h('div', { class: 'chips' }, go, pull),
-      p.accounts.length ? h('ul', { class: 'list' }, p.accounts.map(a => h('li', {}, h('span', {}, a.name, ' ', h('small', { class: 'muted' }, `${a.currency || ''} · ${a.lastError ? '⚠️ ' + a.lastError : 'آخر سحب ' + when(a.lastSync)}`))))) : null,
+      p.accounts.length ? h('ul', { class: 'list' }, [...p.accounts].sort((x, y) => (x.off - y.off) || String(x.name).localeCompare(String(y.name))).map(acctRow)) : null,
       msg);
   });
   return card('ربط منصات الإعلانات',
     notice,
-    h('p', { class: 'muted small' }, 'سيكرت التطبيق بيتلزق مرة واحدة وبيتحفظ على السيرفر بس (مابيظهرش تاني). بعدها «اربط بضغطة» هتفتح صفحة موافقة المنصة بحسابك، اختار الحسابات الإعلانية ووافق وهترجع هنا. الصرف بيتسحب لوحده كل 3 ساعات، واختيار الحملات اللي تتحسب على كل براند من قسم الحسابات.'),
+    h('p', { class: 'muted small' }, 'سيكرت التطبيق بيتلزق مرة واحدة وبيتحفظ على السيرفر بس (مابيظهرش تاني). بعدها «اربط بضغطة» هتفتح صفحة موافقة المنصة بحسابك، اختار الحسابات الإعلانية ووافق وهترجع هنا. الصرف بيتسحب لوحده كل 3 ساعات، وجنب كل حساب اختار البراند بتاعه، أو «مش محتاجه» عشان يتشال من السحب. قسم الحسابات في كل براند بيعرض حساباته بس (واللي لسه ماتحددش)، ومنه تختار الحملات.'),
     ...rows);
 }
