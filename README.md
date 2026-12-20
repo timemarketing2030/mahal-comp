@@ -25,7 +25,7 @@
 1. مشروع Firebase جديد على حساب time.marketing، باقة Blaze. فعّل Authentication (Google) و Firestore.
 2. حط `firebaseConfig` في `src/core/config.js`.
 3. في Firestore اعمل `workspaces/mahal/members/<إيميلك>` فيه `isAdmin: true`، والباقي من شاشة الإدارة.
-4. `firebase deploy --only firestore:rules,functions` (والاستضافة: GitHub Pages أو `--only hosting`).
+4. `firebase deploy --only firestore:rules,firestore:indexes,functions` (والاستضافة: GitHub Pages أو `--only hosting`).
 5. لكل براند وموصّل: المفاتيح في `workspaces/mahal/secrets/<brandId>_<connector>` (من الكونسول، مش من الكود)،
    والتنبيهات على `https://<domain>/hooks/<connector>/<brandId>`.
 

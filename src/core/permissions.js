@@ -29,6 +29,8 @@ export function hasRoleIn(member, brand) {
 export function roleIn(member, brandId, moduleId) {
   if (!member) return null;
   if (member.isOwner || member.isAdmin) return 'manager';
+  // مدير البراند = مدير كل الأقسام ما عدا الحسابات (نفس firestore.rules و functions/src/roles.js)
+  if (member.brands?.[brandId]?.manager && moduleId !== 'accounting') return 'manager';
   const mods = member.brands?.[brandId]?.modules || {};
   if (mods[moduleId]) return mods[moduleId];
   const inh = MODULES.find(m => m.id === moduleId)?.inherit;

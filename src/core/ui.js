@@ -1,4 +1,16 @@
 // أدوات واجهة صغيرة من غير مكتبات.
+
+// لينك آمن: أي لينك جاي من بيانات (منتج، طلب، إعدادات) مايشغّلش كود لو حد كتبه javascript: أو data:text/html.
+// المسموح: http(s)، mailto/tel/wa، لينكات المنصة (# أو نسبي)، blob:، وصور data:image.
+export const safeHref = v => {
+  const u = String(v ?? '').trim();
+  const scheme = u.replace(/[\u0000-\u0020]/g, '').match(/^([a-z][a-z0-9+.-]*):/i)?.[1]?.toLowerCase();
+  if (!scheme || ['http', 'https', 'mailto', 'tel', 'blob', 'whatsapp'].includes(scheme)) return u;
+  if (scheme === 'data' && /^data:image\/(png|jpe?g|gif|webp);/i.test(u)) return u;
+  return null;
+};
+const URL_ATTRS = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -6,6 +18,7 @@ export function h(tag, attrs = {}, ...children) {
     if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
     else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
     else if (k === 'class') el.className = v;
+    else if (URL_ATTRS.has(k)) { const u = safeHref(v); if (u != null) el.setAttribute(k, u); }
     else el.setAttribute(k, v === true ? '' : v);
   }
   for (const c of children.flat(Infinity)) {

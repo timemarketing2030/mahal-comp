@@ -4,6 +4,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import * as J from './journey.js';
+import { modRole } from './roles.js';
 import { itemId } from './products.js';
 import { prefixesFrom, templatesFrom, mapRequest, mapProduct } from './journey-legacy.js';
 
@@ -19,7 +20,7 @@ export async function whoIn(auth, brandId) {
   if (!brandId || /[/]/.test(brandId)) throw new HttpsError('invalid-argument', 'البراند مش معروف.');
   const m = (await db().doc(`${WS}/members/${email}`).get()).data();
   const boss = !!(m?.isAdmin || m?.isOwner);
-  const role = boss ? 'manager' : m?.brands?.[brandId]?.modules?.products;
+  const role = modRole(m, brandId, 'products');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على منتجات البراند ده.');
   return { email, name: m?.name || email, role, isMgr: role === 'manager', costAccess: role === 'manager' || !!m?.brands?.[brandId]?.modules?.accounting, admin: !!m?.isAdmin };
 }

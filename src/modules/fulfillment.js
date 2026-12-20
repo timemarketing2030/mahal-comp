@@ -207,8 +207,8 @@ export async function render(ctx) {
     if (trk || (st && !PENDING.has(st.slug))) return h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700;margin-top:6px' }, `✅ اتصدر خلاص${trk ? ' (بوليصة ' + trk + ')' : ''}${st ? ' — حالته في سلة «' + st.name + '»' : ''} — اللوحة لسه ماتحدثتش`);
     if (!st && statesKey === '') return h('div', { class: 'small muted', style: 'margin-top:6px' }, '… بيتأكد من حالته في سلة');
     const ref = ref0, amt = o['المبلغ'] ? `${o['المبلغ']} ر.س` : '', note = String(o['ملاحظات'] || '').split('\n').find(x => /حو[ّ]?ل/.test(x)) || '';
-    const owner = ['السلام عليكم أبو فهد 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${o['العميل'] || ''}${amt ? ' — ' + amt : ''}`, note && !note.includes(ref) ? note : '', 'وصل؟ 🙏'].filter(Boolean).join('\n');
-    const cust = `هلا ${first(o['العميل'])} 🌿\nمعك خدمة عملاء أرض الأجداد. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
+    const owner = ['السلام عليكم 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${o['العميل'] || ''}${amt ? ' — ' + amt : ''}`, note && !note.includes(ref) ? note : '', 'وصل؟ 🙏'].filter(Boolean).join('\n');
+    const cust = `هلا ${first(o['العميل'])} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
     const msg = (label, text, phone) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
       h('div', { class: 'ff-files' }, h('a', { class: 'btn small primary', href: wa(phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب'), h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ')));

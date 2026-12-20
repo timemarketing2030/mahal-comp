@@ -18,7 +18,8 @@ export function passwordHandlers({ db, WS, auth, HttpsError, now = () => Date.no
     if (!member.exists) return OK;
     const lock = db.doc(`${WS}/pwreq/${email}`);
     const last = (await lock.get()).data()?.at || 0;
-    if (now() - last < WAIT_MS) throw new HttpsError('resource-exhausted', 'استنى دقيقة وجرّب تاني.');
+    // طلب تاني جوه الدقيقة: نفس الرد بالظبط ومن غير ما نعمل حاجة (رسالة مختلفة كانت بتكشف إن الإيميل في الفريق)
+    if (now() - last < WAIT_MS) return OK;
     await lock.set({ at: now() });
     let u = null;
     try { u = await auth.getUserByEmail(email); } catch (e) { if (e?.code !== 'auth/user-not-found') throw e; }
