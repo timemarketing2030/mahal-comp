@@ -2,7 +2,8 @@
 //
 // id        المعرّف (بيظهر في اللينك: #/<brand>/<id>)
 // scope     brand: جوه كل براند · workspace: على مستوى الشركة (زي الإدارة)
-// hub       قسم workspace بيفتح دايمًا من «كل البراندات» (لو الشخص ليه أكتر من براند)
+// hub       قسم workspace بيفتح دايمًا من «كل البراندات» (لأي حد ليه براند)
+// hubPick   قسم براند بيفتح من مستوى المنصة باختيار البراند (زي الموظف المثالي)
 // roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
@@ -94,7 +95,8 @@ export const MODULES = [
   },
   {
     // everyone: يظهر لأي حد في البراند (الدور اللي في القسم نفسه للمدير بس: «مدير القسم» يكتب الأرقام والقواعد)
-    id: 'star', name: 'الموظف المثالي', icon: '🏆', scope: 'brand', status: 'live', everyone: true,
+    // hubPick: بياناته لكل براند، بس بيفتح من «صفحتي» (مستوى المنصة) باختيار البراند، مش من قايمة البراند
+    id: 'star', name: 'الموظف المثالي', icon: '🏆', scope: 'brand', status: 'live', everyone: true, hubPick: true,
     roles: ['viewer', 'manager'], load: () => import('./star/index.js'),
   },
   {
@@ -118,15 +120,15 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {
-    id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live',
+    id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./notifications.js'),
   },
   {
-    id: 'me', name: 'حسابي', icon: '👤', scope: 'workspace', status: 'live',
+    id: 'me', name: 'حسابي', icon: '👤', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./me.js'),
   },
   {
-    id: 'admin', name: 'الإدارة', icon: '⚙️', scope: 'workspace', status: 'live', adminOnly: true,
+    id: 'admin', name: 'الإدارة', icon: '⚙️', scope: 'workspace', status: 'live', hub: true, adminOnly: true,
     roles: ['admin'], load: () => import('./admin.js'),
   },
 ];
