@@ -55,6 +55,13 @@ function demoStore() {
       if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
       // المنتجات في التجريبي: المنصة الوهمية = remote المحفوظ، والرفع بيكتب فيه
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
+      // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
+      if (name === 'productImages') return { results: data.ids.map(id => ({ id, sku: db.m?.[data.brandId]?.products?.items?.[id]?.sku, count: 0, folder: null })) };
+      if (name === 'productImageUpload') {
+        const it = db.m?.[data.brandId]?.products?.items?.[data.id]; if (!it) throw new Error('احفظ المنتج الأول.');
+        const url = 'data:image/' + (/png$/i.test(data.fileName) ? 'png' : 'jpeg') + ';base64,' + data.data;
+        it.images = [...(it.images || []), url]; save(); return { url, images: it.images, folder: 'https://drive.google.com/' };
+      }
       if (name === 'productsPush') {
         const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
         const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);

@@ -31,7 +31,8 @@ test('المنتج الموحّد ← سلة: السعر من غير ضريبة 
   assert.equal(b.brand_id, 77);
   assert.deepEqual(b.categories, [5]);
   assert.equal(b.status, 'sale');
-  assert.equal(b.images[0].original, 'https://x/1.jpg');
+  assert.equal(b.images, undefined); // الصور بتترفع بعد الإنشاء من الوسيط
+  assert.deepEqual(P.planPush('salla', it, null, { taxPct: 15 }).images, { add: ['https://x/1.jpg'], remove: [] });
   assert.equal(P.toChannel.salla(it, { create: true, hidden: true }).status, 'hidden');
 });
 
@@ -110,4 +111,19 @@ test('سلة الحقيقية: السعر قبل الخصم من regular_price،
   // تغيير القسم بيضيف على أقسامه، والإخفاء أمر لوحده
   const up = P.planPush('salla', { sku: 'Oud_027', name: d.name || 'x', price: 153.4, salePrice: 115, category: 'جديد', status: 'hidden' }, { ...d, name: d.name || 'x' }, { taxPct: 15, categoryId: '3' });
   assert.equal(up.action, 'update'); assert.deepEqual(up.payload.categories, [1, 2, 3]); assert.equal(up.statusTo, 'hidden'); assert.equal(up.payload.status, undefined);
+});
+
+test('الصور: بصمة لكل منصة، ووكومرس بيبعت الروابط، وسلة ترفع الجديد وتمسح القديم', () => {
+  const remote = { channel: 'salla', ref: '1', sku: 'A', name: 'x', price: 115, images: ['https://cdn/1.png'], imageIds: ['11'] };
+  const it = { sku: 'A', name: 'x', price: 115, images: ['https://cdn/1.png'], status: 'live' };
+  assert.equal(P.planPush('salla', it, remote, { taxPct: 15 }).action, 'same');
+  const imp = P.importRow(remote, it);
+  assert.equal(imp.links.salla.imagesSig, P.imagesSig(['https://cdn/1.png']));
+  const changed = { ...imp, images: [P.driveImageUrl('1AbCdEfGhIjKlMnOpQrStUvWx'), 'https://cdn/1.png'] };
+  const up = P.planPush('salla', changed, remote, { taxPct: 15 });
+  assert.equal(up.action, 'update'); assert.deepEqual(up.images.remove, ['11']); assert.equal(up.images.add.length, 2);
+  assert.equal(P.driveIdOf(changed.images[0]), '1AbCdEfGhIjKlMnOpQrStUvWx');
+  const w = P.planPush('woocommerce', changed, { ...remote, channel: 'woocommerce' }, {});
+  assert.equal(w.payload.images[0].src, changed.images[0] + '#image.jpg');
+  assert.equal(w.payload.images[1].src, 'https://cdn/1.png');
 });
