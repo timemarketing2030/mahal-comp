@@ -17,6 +17,8 @@ store.onAuth(async user => {
   if (!user) return renderLogin();
   // حساب باسورد اتعمل من برّه ومش متأكد: مالوش دخول (القواعد كمان رافضاه)
   if (user.provider === 'password' && !user.verified) return renderNoAccess(user);
+  // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
+  const brandsP = store.brands().catch(() => null);
   const member = await store.member(user.email);
   if (!member) return renderNoAccess(user);
   // دخول واحد في السجل لكل جلسة متصفح
@@ -40,7 +42,7 @@ store.onAuth(async user => {
     const other = await store.member(va);
     if (other) { me = other; as = { email: va, name: other.name || va }; } else sessionStorage.removeItem('mahal_viewas');
   } else if (va) sessionStorage.removeItem('mahal_viewas');
-  const brands = brandsFor(me, await store.brands());
+  const brands = brandsFor(me, (await brandsP) || await store.brands());
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
@@ -177,6 +179,8 @@ addEventListener('message', async e => {
     e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.realEmail || ctx.user?.email || '', viewAs: ctx.viewAs?.email || '' }, SSO_ORIGIN);
   } catch (err) { console.warn('sso', err); }
 });
+// الإطار حمّل ← نشيل رسالة «بيفتح النظام…» (حدث load مابيطلعش لفوق، فبنسمعه في الـ capture)
+document.addEventListener('load', e => { if (e.target?.tagName === 'IFRAME') e.target.closest('.legacy')?.classList.add('loaded'); }, true);
 async function renderModule(mod, brand, tab = null) {
   const role = roleIn(ctx.member, brand.id, mod.id);
   const key = brand.id + '/' + mod.id;

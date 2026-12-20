@@ -102,11 +102,36 @@ export function taskRow(store, { task: t, icon }) {
     catch (e) { done.disabled = false; alert(e.message); }
   } }, '✓ خلصت');
   li.append(h('div', {},
-    h('b', {}, icon, ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
+    h('b', {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, done));
   return li;
+}
+
+// تصعيد متأخر: عدّى ميعاده، أو من غير ميعاد وفاتله يوم
+const overdue = e => e.dueAt ? Date.parse(e.dueAt) < Date.now() : Date.now() - Date.parse(e.createdAt || e.firstSeen || Date.now()) > 864e5;
+const daysSince = iso => iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 864e5)) : 0;
+
+// المنتجات: عدد اللي مستني الشخص ده في رحلة المنتج (نفس «مطلوب مني»)، ولمدير القسم: أكتر مرحلة واقف عندها شغل
+async function productTasks({ store, brand, em, pr, out }) {
+  const [J, items, cfgs, reqs] = await Promise.all([import('./products/journey.js'),
+    store.mdocs(brand.id, 'products', 'items'), store.mdocs(brand.id, 'products', 'config').catch(() => []), store.mdocs(brand.id, 'products', 'requests').catch(() => [])]);
+  const raw = cfgs.find(x => x.id === 'journey');
+  if (!raw) return;
+  const cfg = J.normalize(raw), live = items.filter(x => !x.deleted), rq = reqs.map(r => ({ ...r, code: r.code || r.id }));
+  const href = `#/${brand.id}/products`;
+  const mine = J.myTasks(cfg, { email: em }, rq, live);
+  if (mine.length) out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك أو شغلك' : 'منتجات مستنية شغلك', count: mine.length, href });
+  if (pr !== 'manager') return;
+  const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
+  const by = {};
+  for (const t of all) (by[t.step.id] ||= { step: t.step, n: 0, oldest: t.since }).n++, by[t.step.id].oldest = [by[t.step.id].oldest, t.since].filter(Boolean).sort()[0];
+  const top = Object.values(by).sort((a, b) => b.n - a.n)[0];
+  if (!top || top.n < 3) return;
+  const names = J.peopleOf(cfg, top.step.id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
+  const d = daysSince(top.oldest);
+  out.push({ icon: '🚧', text: `${top.step.icon || ''} ${top.n} منتج واقفين عند «${top.step.name}»${names ? ' (' + names + ')' : ''}${d ? ' من ' + d + ' يوم' : ''}`, count: top.n, href, warn: d >= 3 });
 }
 
 export async function collectTasks({ store, brand, member, user, mine }) {
@@ -124,6 +149,9 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     if (wait && fr === 'manager') out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href }); // لمين يقدر يصدر بس
     if (tr && fr === 'manager') out.push({ icon: '🏦', text: 'تحويلات مستنية تأكيد', count: tr, href, warn: true });
     if (bundles) out.push({ icon: '📤', text: 'تجميعات جاهزة تتبعت للمندوب', count: bundles, href, warn: true });
+    // موظف التجهيز: الطلبات اللي اتصدرت ومستنية تتجهّز وتتجمع
+    const prep = by('اتصدر') + by('اتصدرت');
+    if (prep && fr !== 'manager') out.push({ icon: '📦', text: 'طلبات اتصدرت مستنية تجهيز', count: prep, href, warn: true });
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
@@ -155,7 +183,15 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     out.push({ icon: '🤳', text: going ? 'تعاونات البلوجرز الشغالة' : 'البلوجرز: ابدأ أول تعاون', count: going || null, href });
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
-  if (on('products') && pr && pr !== 'viewer') out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك' : 'منتجات مستنية شغلك', href: `#/${brand.id}/products` });
+  if (on('products') && pr && pr !== 'viewer') jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
+  // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
+  if (on('csbot') && roleIn(member, brand.id, 'csbot') === 'manager') jobs.push((async () => {
+    const es = await store.mdocs(brand.id, 'csbot', 'escalations');
+    const late = es.filter(e => e.status !== 'resolved' && overdue(e));
+    if (!late.length) return;
+    const who = [...new Set(late.map(e => e.assigneeName).filter(Boolean))].join('، ');
+    out.push({ icon: '⏰', text: `تصعيدات عملاء متأخرة${who ? ' (عند ' + who + ')' : ''}`, count: late.length, href: `#/${brand.id}/csbot`, warn: true });
+  })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
   const ar = roleIn(member, brand.id, 'ads');
@@ -166,7 +202,9 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       const r = await store.call('getAdsDay', { brandId: brand.id, date: y }); const d = r.saved || (r.sheet?.ok ? r.sheet.day : null);
       // المنصات اللي متربطة صرفها بييجي لوحده؛ التنبيه بس لو فيه منصة لسه بتتسجل باليد
       const api = new Set(r.apiSlots || []), left = MANUAL_SLOTS.filter(p => !api.has(p));
-      manual = left.length > 0;
+      // براند مالوش أي حساب إعلانات (لا قناة ولا سحب ولا صرف متسجل) مالوش تنبيه
+      const hasAds = (brand.channels || []).some(ch => CONNECTORS[ch.type]?.kind === 'ads' && ch.status !== 'off') || api.size || d;
+      manual = !!hasAds && left.length > 0;
       missing = !left.some(p => parseFloat(d?.plat?.[p]?.spend) > 0);
     } catch { }
     if (!manual) return;

@@ -2,6 +2,7 @@
 import { h, card, empty, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
+import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
@@ -41,6 +42,18 @@ export async function render(ctx) {
   if (q.get('ch') && ctx.brand) { ui.sec = 'brand:' + ctx.brand.id; ui.btab = 'channels'; }
   const nav = h('nav', { class: 'adm-nav' });
   const main = h('div', { class: 'adm-main' });
+  // المالك بيشوف الإدارة قراية بس (التعديل لمدير النظام): أي زرار أو خانة بيتقفل، ما عدا التنقل و«افتح لوحته»
+  const ro = !!(ctx.member?.isOwner && !ctx.member?.isAdmin);
+  if (ro) {
+    main.classList.add('adm-ro');
+    main.addEventListener('click', e => {
+      const el = e.target.closest('button, input, select, textarea, label');
+      if (!el || el.closest('.tabs, .adm-subtabs, [data-ro="ok"]')) return;
+      e.preventDefault(); e.stopPropagation();
+      alert('الإدارة عندك قراية بس. أي تعديل بيعمله مدير النظام.');
+    }, true);
+    if (!document.getElementById('adm-ro-css')) document.head.append(h('style', { id: 'adm-ro-css' }, '.adm-ro input, .adm-ro select, .adm-ro textarea { pointer-events:none; background:#f6f5f1; }'));
+  }
   const results = h('div', { class: 'adm-results', hidden: true });
   let brandList = [];
   const go = (sec, btab) => { ui.sec = sec; if (btab) ui.btab = btab; ui.q = ''; search.value = ''; results.hidden = true; draw(); };
@@ -72,6 +85,7 @@ export async function render(ctx) {
   }
   await draw();
   return h('div', { class: 'adm' },
+    ro ? h('div', { class: 'card small', style: 'background:#fff8e6' }, '👀 الإدارة عندك قراية بس: تشوف الفريق والإعدادات والسجل ولوحة أي حد، والتعديل من مدير النظام.') : null,
     h('div', { class: 'adm-top' }, h('div', { class: 'adm-search-wrap' }, search, results)),
     h('div', { class: 'adm-body' }, nav, main));
 }
@@ -512,8 +526,29 @@ async function boards({ store, user }) {
         h('p', { class: 'small' }, rolesLine(m, brandList)),
         h('p', {}, mood(d, on)),
         h('p', { class: 'muted small' }, d.length ? `اشتغل ${d.length} يوم من آخر 7 · ${dur(act)} شغل فعلي` : 'مفيش دخول في آخر 7 أيام'),
-        h('button', { class: 'primary', onclick: () => openAs(m) }, '👁️ افتح لوحته'));
+        h('div', { class: 'chips' },
+          h('button', { class: 'primary', 'data-ro': 'ok', onclick: () => openAs(m) }, '👁️ افتح لوحته'),
+          d.length ? null : h('button', { 'data-ro': 'ok', onclick: async e => {
+            const t = inviteText(m, brandList);
+            try { await navigator.clipboard.writeText(t); e.target.textContent = '✓ اتنسخت — ابعتها له'; }
+            catch { prompt('انسخ الرسالة دي وابعتها له:', t); }
+          } }, '📋 انسخ رسالة الدخول')));
     })) : empty('مفيش حد في الفريق غيرك لسه.'));
+}
+
+// رسالة دخول جاهزة للي لسه مادخلش: اللينك، يدخل بإيميله، يفعّل الإشعارات، وأقسامه فين
+function inviteText(m, brandList) {
+  const first = String(m.name || '').split(' ')[0];
+  const mods = brandList.flatMap(b => modulesFor(m, b).filter(x => x.scope === 'brand' && !x.always && x.id !== 'home').map(x => x.name + (brandList.length > 1 ? ` (${b.name})` : '')));
+  return [
+    `السلام عليكم${first ? ' ' + first : ''} 🌿`,
+    'الشغل بقى من المنصة الجديدة، لينك واحد لكل حاجة:',
+    location.origin + location.pathname,
+    `1) ادخل بزرار جوجل بإيميلك ${m.email}`,
+    '2) أول ما تدخل دوس «🔔 فعّل الإشعارات» عشان المهام توصلك على الموبايل.',
+    '3) افتح «صفحتي»: هتلاقي فيها كل اللي مستنيك' + (mods.length ? '، وأقسامك: ' + [...new Set(mods)].join('، ') : '') + '.',
+    'لو حاجة مش ظاهرة لك ابعتلي 🙏',
+  ].join('\n');
 }
 
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.

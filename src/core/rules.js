@@ -93,3 +93,9 @@ export const RULE_DEFAULTS = Object.fromEntries(RULE_GROUPS.flatMap(g => g.rules
 
 // قواعد البراند = الافتراضي + اللي اتحفظ في مستنده
 export const rulesOf = brand => ({ ...RULE_DEFAULTS, ...(brand?.rules || {}) });
+
+// مين يقدر يصدر بوليصات — نفس canIssue في functions/src/rules.js (السيرفر هو اللي بيمنع فعلًا، هنا الزراير بس)
+export const canIssue = (brand, member, role) => {
+  const w = rulesOf(brand).issueWho, admin = !!(member?.isAdmin || member?.isOwner);
+  return w === 'admin' ? admin : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(role) || admin : role === 'manager' || admin;
+};
