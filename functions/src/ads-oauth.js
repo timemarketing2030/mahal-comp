@@ -17,7 +17,8 @@ export const AD_PLATFORMS = {
   snap: { name: 'سناب شات', clientId: 'ab955e5f-399c-4652-bb98-97023b6fef05', ready: true },
   // تيك توك: التطبيق «Mahal Comp» اتسجل 2026-12-20 ومستني مراجعة تيك توك (لحد 3 أيام). أول ما App ID يطلع يتحط هنا وready: true.
   tiktok: { name: 'تيك توك', clientId: '', ready: false },
-  google: { name: 'جوجل', clientId: '476262795068-efqfv6km3332csanjte5ka6ha9pb9jvu.apps.googleusercontent.com', ready: true, needsDevToken: true },
+  // جوجل: من 2026 الوصول بيتحدد من مشروع Cloud بتاع OAuth (ajdad-products) مش من توكن المطوّر، فالتوكن بقى اختياري.
+  google: { name: 'جوجل', clientId: '476262795068-efqfv6km3332csanjte5ka6ha9pb9jvu.apps.googleusercontent.com', ready: true },
 };
 
 export function authUrl(platform, state) {
@@ -92,13 +93,18 @@ export async function listAccounts(platform, token, app = {}) {
   if (platform === 'google') {
     const H = gHeaders(token, app);
     const b = await json(await fetch(`${GADS}/customers:listAccessibleCustomers`, { headers: H }));
-    const out = [];
+    const out = [], seen = new Set();
+    const add = (a) => { if (!seen.has(a.accountId)) { seen.add(a.accountId); out.push(a); } };
     for (const rn of b.resourceNames || []) {
       const id = rn.split('/')[1];
       try {
         const r = await gSearch(id, 'SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, customer.manager FROM customer', H);
         const c = r[0]?.customer || {};
-        if (!c.manager) out.push({ accountId: id, name: c.descriptiveName || id, currency: c.currencyCode || null, timezone: c.timeZone || null });
+        if (!c.manager) { add({ accountId: id, name: c.descriptiveName || id, currency: c.currencyCode || null, timezone: c.timeZone || null }); continue; }
+        // حساب مدير (MCC): الحسابات اللي تحته بتتقري بـ login-customer-id بتاعه
+        const kids = await gSearch(id, "SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code, customer_client.time_zone, customer_client.manager, customer_client.status FROM customer_client WHERE customer_client.manager = FALSE AND customer_client.status = 'ENABLED'", { ...H, 'login-customer-id': id });
+        for (const k of kids) { const x = k.customerClient || {};
+          add({ accountId: String(x.id), name: x.descriptiveName || String(x.id), currency: x.currencyCode || null, timezone: x.timeZone || null, loginCustomerId: id }); }
       } catch { /* حساب مقفول أو مالوش صلاحية */ }
     }
     return out;
@@ -157,7 +163,8 @@ export function tzOffset(tz, at = new Date()) {
 const addDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
 // صرف الحملات بين تاريخين (شاملين) ← { date: [campaign] }
-const gHeaders = (token, app) => ({ authorization: `Bearer ${token}`, 'developer-token': app.developerToken || '', 'content-type': 'application/json' });
+const gHeaders = (token, app = {}, login) => ({ authorization: `Bearer ${token}`, 'content-type': 'application/json',
+  ...(app.developerToken ? { 'developer-token': app.developerToken } : {}), ...(login ? { 'login-customer-id': String(login) } : {}) });
 async function gSearch(customerId, query, H) {
   const rows = [];
   let pageToken;
@@ -182,7 +189,7 @@ export function googleRowsToDays(rows = [], currency = null) {
 
 export async function fetchDays(platform, token, acct, from, to, app = {}) {
   if (platform === 'google') {
-    const rows = await gSearch(acct.accountId, `SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`, gHeaders(token, app));
+    const rows = await gSearch(acct.accountId, `SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`, gHeaders(token, app, acct.loginCustomerId));
     return googleRowsToDays(rows, acct.currency);
   }
   if (platform === 'meta') {

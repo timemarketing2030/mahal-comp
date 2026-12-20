@@ -1004,7 +1004,6 @@ async function adPull(p, days = 3) {
     const app = p === 'meta' ? {} : (await adAppRef(p).get()).data() || {};
     const fresh = await adsApi.freshToken(p, tok, app.clientSecret || null);
     if (fresh.refreshed) { delete fresh.refreshed; await adTokRef(p).set(fresh, { merge: true }); }
-    if (adsApi.AD_PLATFORMS[p].needsDevToken && !app.developerToken) throw new Error('توكن المطوّر بتاع Google Ads لسه مش متحفوظ.');
     const accounts = await adsApi.listAccounts(p, fresh.accessToken, app);
     const to = riyadhToday(), from = new Date(Date.parse(to) - (days - 1) * 864e5).toISOString().slice(0, 10);
     const errors = [];
@@ -1017,7 +1016,7 @@ async function adPull(p, days = 3) {
         const got = await adsApi.fetchDays(p, fresh.accessToken, a, from, to, app);
         const batch = db.batch();
         for (const d of acc.daysBetween(from, to)) batch.set(A.collection('days').doc(d), { campaigns: got[d] || [], currency: a.currency || null, at: new Date() });
-        batch.set(A, { platform: p, accountId: a.accountId, name: a.name, currency: a.currency, timezone: a.timezone, lastSync: new Date().toISOString(), lastError: null }, { merge: true });
+        batch.set(A, { platform: p, accountId: a.accountId, name: a.name, currency: a.currency, timezone: a.timezone, loginCustomerId: a.loginCustomerId || null, lastSync: new Date().toISOString(), lastError: null }, { merge: true });
         await batch.commit();
       } catch (e) { errors.push(`${a.name}: ${e.message}`); await A.set({ platform: p, accountId: a.accountId, name: a.name, currency: a.currency, lastError: e.message }, { merge: true }); }
     }
