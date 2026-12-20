@@ -37,7 +37,9 @@ test('التوجيه: مدير القسم لفريق قسمه بس، مدير ا
 });
 
 test('القراية: مدير البراند كل الأقسام، مدير القسم قسمه بس', () => {
-  assert.ok(ai.canRead(bm, 'a', 'accounting'));
+  assert.ok(ai.canRead(bm, 'a', 'orders'));
+  assert.ok(!ai.canRead(bm, 'a', 'accounting')); // الحسابات بدور صريح بس
+  assert.ok(ai.canRead({ brands: { a: { manager: true, modules: { accounting: 'viewer' } } } }, 'a', 'accounting'));
   assert.ok(!ai.canRead(bm, 'b', 'orders'));
   assert.ok(ai.canRead(salesMgr, 'a', 'sales'));
   assert.ok(!ai.canRead(salesMgr, 'a', 'accounting'));
