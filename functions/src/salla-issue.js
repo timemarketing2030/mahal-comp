@@ -35,6 +35,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
   for (const o of orders) {
     const ref = String(o.ref).trim();
     if (/^\d{3}-\d{7}-\d{7}$/.test(ref)) { // طلب أمازون: بيتعمل له طلب في سلة باسم العميل وحالته «طلبات أمازون»
+      const linked = String(o.flags || '').match(/طلب سلة\s*#?(\d{6,12})/);
+      if (linked) { // ثريد الطلبات بيكتب رقم طلب سلة المقابل في الملاحظات
+        const l = await salla(r, token, 'get', 'orders?keyword=' + linked[1]);
+        const x = (l.body?.data || []).find(y => String(y.reference_id) === linked[1]);
+        if (x && !ISSUABLE.has(x.status?.slug || '')) { plan.push({ ref, ok: false, skip: true, amazon: true, statusName: x.status?.name, msg: `اتعمل في سلة #${linked[1]} واتصدر` }); continue; }
+      }
       if (!amazonList) { const l = await salla(r, token, 'get', 'orders?status=338109418&per_page=50'); amazonList = (l.body?.data || []).filter(x => /أمازون/.test(x.status?.name || '')); }
       const ph = String(o.phone || '').replace(/\D/g, '').slice(-9), nm = String(o.customer || '').trim().toLowerCase();
       const m = amazonList.find(x => { const c = x.customer || {}; const xp = String((c.mobile_code || '') + (c.mobile || '')).replace(/\D/g, '').slice(-9);
