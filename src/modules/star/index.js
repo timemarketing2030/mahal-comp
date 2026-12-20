@@ -2,10 +2,10 @@
 // القواعد في rules.js (افتراضي) + brands/<b>/m/star/config/rules (تعديلات البراند).
 // أرقام الشهر: m/star/inputs/<ym> (المدير بس) · النتيجة المنشورة: m/star/months/<ym> (للكل) + m/star/people/<email>/months/<ym> (لصاحبها).
 import { h, card, empty } from '../../core/ui.js';
-import { mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn } from './rules.js';
+import { mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, localParts, rewardText, DEFAULT_RULES } from './rules.js';
 
 const ui = { tab: 'rank', ym: null };
-const ymOf = (d = new Date()) => new Date(d.getTime() + 3 * 36e5).toISOString().slice(0, 7);
+const ymOf = (d = new Date(), tz = DEFAULT_RULES.tz) => localParts(d, tz).ymd.slice(0, 7);
 const prevYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
 const nextYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
 const ymLabel = ym => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' }).format(new Date(ym + '-15T12:00:00Z'));
@@ -16,6 +16,7 @@ const color = s => s == null ? '' : s >= 85 ? 'good' : s >= 65 ? 'mid' : 'low';
 export async function render(ctx) {
   const { store, brand, member, role } = ctx;
   const canEdit = !!(member.isAdmin || (!member.isOwner && role === 'manager'));
+  const canReward = !!(member.isAdmin || member.isOwner); // المكافأة: مدير النظام والمالك
   const isBoss = !!(member.isAdmin || member.isOwner || role === 'manager');
   ui.ym ||= ymOf();
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
@@ -55,7 +56,7 @@ export async function render(ctx) {
     h('button', { class: 'btn', disabled: ui.ym >= ymOf(), onclick: () => { ui.ym = nextYm(ui.ym); draw(); } }, '←'));
 
   async function draw() {
-    const tabs = [['rank', '🏆 الترتيب'], ...(canEdit ? [['input', '📝 أرقام الشهر'], ['rules', '⚙️ القواعد']] : [['rules', '📋 القواعد']])];
+    const tabs = [['rank', '🏆 الترتيب'], ...(canEdit ? [['input', '📝 أرقام الشهر']] : []), ['rules', canEdit || canReward ? '⚙️ القواعد' : '📋 القواعد']];
     if (!tabs.some(([k]) => k === ui.tab)) ui.tab = 'rank';
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     body.replaceChildren(h('div', { class: 'muted' }, 'جاري التحميل…'));
@@ -77,7 +78,7 @@ export async function render(ctx) {
     if (w.star) wrap.append(card('🌟 الموظف المثالي' + (final ? '' : ' (لحد دلوقتي)'),
       h('div', { class: 'star-winner' }, h('b', {}, w.star.name), h('span', { class: 'star-score ' + color(w.star.score) }, fmt(w.star.score))),
       h('div', { class: 'chips' }, Object.values(w.roles).map(x => h('span', { class: 'chip' }, `⭐ ${x.role}: ${x.name} (${fmt(x.score)})`))),
-      rules.reward ? h('p', { class: 'muted' }, '🎁 ' + rules.reward) : null));
+      rewardText(rules.reward) ? h('p', { class: 'muted' }, '🎁 ' + rewardText(rules.reward)) : null));
 
     const tbody = h('tbody', {});
     for (const r of rows) {
@@ -118,7 +119,7 @@ export async function render(ctx) {
     try {
       const strip = r => ({ email: r.email, name: r.name, rank: r.rank, score: r.score, eligible: r.eligible, why: r.why, rolePart: r.rolePart, attendancePart: r.attendancePart, managerPart: r.managerPart, penaltyPoints: r.penaltyPoints, roles: r.roles, attendance: r.attendance, managerStars: r.managerStars, managerNote: r.managerNote });
       await store.setMdoc(brand.id, 'star', 'months', ui.ym, {
-        ym: ui.ym, publishedAt: new Date().toISOString(), star: w.star, roles: w.roles, reward: rules.reward || '', count: rows.length,
+        ym: ui.ym, publishedAt: new Date().toISOString(), star: w.star, roles: w.roles, reward: rewardText(rules.reward), count: rows.length,
         table: rules.visibility === 'all' ? rows.map(r => ({ name: r.name, rank: r.rank, score: r.score, roles: r.roles.map(x => x.label) })) : null,
       });
       await Promise.all(rows.map(r => store.setMdoc(brand.id, 'star', `people/${r.email}/months`, ui.ym, { ...strip(r), of: rows.filter(x => x.rank).length })));
@@ -198,6 +199,7 @@ export async function render(ctx) {
   // ─────────── القواعد ───────────
   function rulesTab() {
     const edit = structuredClone(over);
+    if (typeof edit.reward === 'string') edit.reward = { note: edit.reward };
     const set = (path, v) => { let o = edit; for (const k of path.slice(0, -1)) o = (o[k] ||= {}); o[path.at(-1)] = v; };
     const setMetric = (rid, mid, key, v) => {
       const arr = (((edit.roles ||= {})[rid] ||= {}).metrics ||= []);
@@ -206,7 +208,6 @@ export async function render(ctx) {
     };
     const ro = !canEdit;
     const n = (val, on, w = 70) => ro ? h('b', {}, val ?? '—') : h('input', { type: 'number', step: 'any', value: val ?? '', style: { width: w + 'px' }, onchange: e => on(e.target.value === '' ? null : +e.target.value) });
-    const t = (val, on) => ro ? h('b', {}, val || '—') : h('input', { value: val ?? '', onchange: e => on(e.target.value) });
     const targetTxt = m => m.target === 'person' ? 'تارجت الموظف' : m.target === 'team' ? 'متوسط الفريق' : m.target === 'workdays' ? 'كل أيام الشغل' : null;
     const sum = rules.weights.role + rules.weights.attendance + rules.weights.manager;
 
@@ -221,11 +222,20 @@ export async function render(ctx) {
       h('label', { class: 'field' }, 'أقصى إنجاز للمقياس %', n(Math.round(rules.cap * 100), v => set(['cap'], v / 100))),
       h('label', { class: 'field' }, 'أقل أيام شغل', n(rules.minDays, v => set(['minDays'], v))),
       h('label', { class: 'field' }, 'بداية الدوام', ro ? h('b', {}, rules.shiftStart) : h('input', { type: 'time', value: rules.shiftStart, onchange: e => set(['shiftStart'], e.target.value) })),
+      h('label', { class: 'field' }, 'نهاية الدوام', ro ? h('b', {}, rules.shiftEnd) : h('input', { type: 'time', value: rules.shiftEnd, onchange: e => set(['shiftEnd'], e.target.value) })),
       h('label', { class: 'field' }, 'مين يشوف الترتيب', ro ? h('b', {}, rules.visibility === 'all' ? 'الفريق كله' : 'كل واحد درجته + الفايزين') :
         h('select', { onchange: e => set(['visibility'], e.target.value) },
           h('option', { value: 'self', selected: rules.visibility !== 'all' }, 'كل واحد درجته + الفايزين'),
           h('option', { value: 'all', selected: rules.visibility === 'all' }, 'الترتيب كامل للفريق'))),
-      h('label', { class: 'field', style: { flex: '1 1 240px' } }, 'المكافأة', t(rules.reward, v => set(['reward'], v))))));
+      )));
+    const rw = typeof rules.reward === 'object' && rules.reward ? rules.reward : { note: rules.reward || '' };
+    const setR = (k, v) => set(['reward', k], v);
+    wrap.append(card('🎁 المكافأة', h('p', { class: 'muted' }, 'بيحددها مدير النظام والمالك. اختار واحدة أو أكتر.'),
+      !canReward ? h('p', {}, rewardText(rules.reward) || '—') : h('div', { class: 'row' },
+        h('label', { class: 'field' }, 'مبلغ (ر.س)', h('input', { type: 'number', min: 0, value: rw.money ?? '', style: { width: '110px' }, onchange: e => setR('money', e.target.value === '' ? null : +e.target.value) })),
+        h('label', { class: 'field' }, 'أيام إجازة', h('input', { type: 'number', min: 0, value: rw.leaveDays ?? '', style: { width: '90px' }, onchange: e => setR('leaveDays', e.target.value === '' ? null : +e.target.value) })),
+        h('label', { class: 'field' }, 'شهادة', h('input', { type: 'checkbox', checked: !!rw.certificate, onchange: e => setR('certificate', e.target.checked) })),
+        h('label', { class: 'field', style: { flex: '1 1 200px' } }, 'ملاحظة', h('input', { value: rw.note || '', onchange: e => setR('note', e.target.value) })))));
 
     for (const [rid, r] of Object.entries(rules.roles)) {
       wrap.append(card(r.label, h('div', { class: 'table-wrap' }, h('table', {},
@@ -237,9 +247,9 @@ export async function render(ctx) {
     }
     wrap.append(card('الحضور والالتزام', h('ul', { class: 'list' }, rules.attendance.map(a => h('li', {}, h('span', {}, a.label), h('b', {}, a.weight))))));
 
-    if (canEdit) wrap.append(h('div', { class: 'row' },
-      h('button', { class: 'btn primary', onclick: () => saveRules(edit) }, 'احفظ القواعد'),
-      h('button', { class: 'btn', onclick: () => confirm('ترجع كل القواعد للقيم الافتراضية؟') && saveRules({}) }, 'رجّع الافتراضي')));
+    if (canEdit || canReward) wrap.append(h('div', { class: 'row' },
+      h('button', { class: 'btn primary', onclick: () => saveRules(edit) }, canEdit ? 'احفظ القواعد' : 'احفظ المكافأة'),
+      canEdit ? h('button', { class: 'btn', onclick: () => confirm('ترجع كل القواعد للقيم الافتراضية؟') && saveRules({}) }, 'رجّع الافتراضي') : null));
     return wrap;
   }
   async function saveRules(edit) {

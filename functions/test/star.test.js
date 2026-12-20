@@ -98,3 +98,17 @@ test('أيام الشغل في الشهر', () => {
   assert.equal(workDaysIn(R, '2026-12', new Date('2026-12-03T10:00:00Z')), 3);
   assert.equal(workDaysIn(R, '2027-01', new Date('2026-12-20T00:00:00Z')), 0);
 });
+
+test('قرار اسلام: 6 أيام من 9 لـ 5 بتوقيت مصر، والمكافأة', async () => {
+  const { localParts, rewardText } = await import('../../src/modules/star/rules.js');
+  assert.equal(R.shiftStart, '09:00');
+  assert.equal(R.tz, 'Africa/Cairo');
+  assert.deepEqual(localParts('2026-12-20T07:30:00Z'), { ymd: '2026-12-20', min: 9 * 60 + 30 }); // شتا +2
+  assert.deepEqual(localParts('2026-07-01T06:30:00Z'), { ymd: '2026-07-01', min: 9 * 60 + 30 }); // صيفي +3
+  assert.deepEqual(localParts('2026-12-31T22:30:00Z'), { ymd: '2027-01-01', min: 30 });
+  assert.equal(rewardText(R.reward), 'شهادة الموظف المثالي');
+  assert.equal(rewardText({ money: 500, leaveDays: 1, certificate: true }), '500 ر.س + 1 يوم إجازة + شهادة الموظف المثالي');
+  // 8:59 مصر في الميعاد، 9:01 متأخر
+  const a = attendanceFromSessions(R, [{ email: 'x@x', start: '2026-12-05T06:59:00Z' }, { email: 'x@x', start: '2026-12-06T07:01:00Z' }], '2026-12');
+  assert.deepEqual(a['x@x'], { presentDays: 2, onTimeDays: 1 });
+});
