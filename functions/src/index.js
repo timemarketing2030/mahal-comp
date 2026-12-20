@@ -13,6 +13,7 @@ import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared, resolveSecret } from './sync.js';
 import * as acc from './accounting.js';
+import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
@@ -74,6 +75,21 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     catch (e) { console.error('csbot', e); if (!res.headersSent) res.status(500).json({ error: String(e.message || e).slice(0, 200) }); }
     return;
   }
+  // تيك توك شوب بيرجع هنا بعد موافقة صاحب المتجر (code + state)
+  if (parts[0] === 'tts-auth') {
+    let back = '';
+    try {
+      const pref = db.doc(`${WS}/secrets/_ttsauth_${String(req.query.state || '').replace(/[^0-9a-f]/g, '').slice(0, 40)}`);
+      const p = (await pref.get()).data();
+      await pref.delete().catch(() => {});
+      if (!p || p.exp < Date.now()) throw new Error('الموافقة اتأخرت. دوس «اربط بضغطة» تاني.');
+      back = `#/${p.brandId}/admin`;
+      if (!req.query.code) throw new Error(String(req.query.error || 'مفيش موافقة'));
+      const r = await ttsConnect(p, String(req.query.code));
+      res.redirect(`${APP_URL}?ch=ok&n=${encodeURIComponent(r.account)}${back}`);
+    } catch (e) { console.error('tts-auth', e.message); res.redirect(`${APP_URL}?ch=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    return;
+  }
   if (parts[0] === 'wc-auth') {
     try { await wooAuthorize(req.body || {}); res.send('ok'); }
     catch (e) { console.error('wc-auth', e.message); res.status(400).send('rejected'); }
@@ -132,7 +148,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     input = { accessToken: sh.token }; sharedDoc = sh.path; sharedKeys = sh.keys.join(', ');
   }
   let result;
-  try { result = await test(input); }
+  try { result = await test(input, { brand }); }
   catch (e) {
     const msg = (e.userMessage || 'حصل خطأ وقت التجربة.') + (input !== fields && sharedKeys ? ` [المفتاح المحفوظ فيه: ${sharedKeys}]` : '');
     brand.channels[index] = { ...ch, status: ch.status === 'live' ? 'live' : 'error', lastCheck: new Date().toISOString(), lastError: msg };
@@ -223,6 +239,55 @@ async function wooAuthorize(body) {
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ووكومرس اتربط بضغطة (${r.info.account})`, brandId: p.brandId, by: p.by, at: new Date() });
   // مانستناش أول سحب هنا: ووكومرس بيستنى رد سريع، ولو اتأخر بيعتبر الربط فشل وبيمسح المفتاح.
   // السحب الدوري هياخد القناة في أول دورة.
+}
+
+// ─────────── تيك توك شوب بضغطة (OAuth) ───────────
+// تطبيق المطوّر واحد للمنصة (App key/secret + Service ID) بيتلزق مرة واحدة، وبعدين أي براند بيوافق من حسابه.
+// Redirect URL في التطبيق على Partner Center لازم يبقى: HOOKS_URL/tts-auth
+const TTS_APP = () => db.doc(`${WS}/secrets/_app_tiktok_shop`);
+export const ttsAuthStart = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const { brandId, index, appKey, appSecret, serviceId } = req.data || {};
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  if (brand?.channels?.[index]?.type !== 'tiktok_shop') throw new HttpsError('not-found', 'قناة تيك توك شوب مش موجودة في البراند ده.');
+  const clean = v => String(v || '').trim();
+  if (clean(appKey) || clean(appSecret) || clean(serviceId)) {
+    if (!/^[\w-]{6,64}$/.test(clean(appKey)) || !/^[\w-]{10,128}$/.test(clean(appSecret)) || !/^\d{6,30}$/.test(clean(serviceId)))
+      throw new HttpsError('invalid-argument', 'App key و App secret و Service ID شكلهم مش مظبوط (الـ Service ID أرقام بس).');
+    await TTS_APP().set({ appKey: clean(appKey), appSecret: clean(appSecret), serviceId: clean(serviceId), by: email, at: new Date() });
+    await db.collection(`${WS}/events`).add({ type: 'brand', text: 'تيك توك شوب: اتحفظ تطبيق المطوّر', by: email, at: new Date() });
+  }
+  const app = (await TTS_APP().get()).data();
+  if (!app?.appKey) throw new HttpsError('failed-precondition', 'الزق App key و App secret و Service ID بتوع تطبيق المنصة على TikTok Shop Partner Center أول مرة.');
+  const nonce = randomBytes(18).toString('hex');
+  await db.doc(`${WS}/secrets/_ttsauth_${nonce}`).set({ brandId, index, by: email, exp: Date.now() + 20 * 60e3 });
+  return { url: ttsAuthUrl(app, nonce), redirect: `${HOOKS_URL}/tts-auth` };
+});
+export const ttsAppStatus = onCall({ region: 'europe-west1' }, async req => {
+  await requireAdmin(req.auth);
+  const app = (await TTS_APP().get()).data();
+  return { ready: !!app?.appKey, redirect: `${HOOKS_URL}/tts-auth` };
+});
+async function ttsConnect(p, code) {
+  const app = (await TTS_APP().get()).data();
+  if (!app?.appKey) throw new Error('تطبيق تيك توك شوب مش متسجّل');
+  const tok = await ttsExchange(app, code);
+  const shops = await ttsShops(tok, app);
+  if (!shops.length) throw new Error('الحساب ده مالوش متاجر على تيك توك شوب');
+  const ref = db.doc(`${WS}/brands/${p.brandId}`);
+  const brand = (await ref.get()).data();
+  const ch = brand?.channels?.[p.index];
+  if (!ch || ch.type !== 'tiktok_shop') throw new Error('القناة اتشالت');
+  // المتجر الأول، أو نفس المتجر اللي كان متربط قبل كده
+  const shop = shops.find(x => x.id === ch.info?.shopId) || shops[0];
+  const key = `${p.brandId}_tiktok_shop${p.index ? '_' + p.index : ''}`;
+  await db.doc(`${WS}/secrets/${key}`).set({ ...tok, shopCipher: shop.cipher, shopId: shop.id, connector: 'tiktok_shop', brandId: p.brandId, by: p.by, via: 'oauth', at: new Date() });
+  const account = `${shop.name || tok.seller || 'تيك توك شوب'} · ${shop.region || ''}`.trim();
+  brand.channels[p.index] = { ...ch, status: 'live', secretKey: key, label: ch.label || shop.name || account,
+    info: { account, shopId: shop.id, region: shop.region, shops: shops.length }, lastCheck: new Date().toISOString(), lastError: null, connectedBy: p.by };
+  await ref.update({ channels: brand.channels });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: تيك توك شوب اتربط بضغطة (${account})`, brandId: p.brandId, by: p.by, at: new Date() });
+  return { account };
 }
 
 async function sallaAuthorize(brandId, body) {
@@ -665,13 +730,16 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks').get(),
+      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
     db.collection(`${B}/m/ads/daily`).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get(),
     db.collection(`${B}/m/accounting/expenses`).get(),
     db.doc(`${B}/m/accounting/config/fees`).get(),
+    // الأرقام الفعلية من ميسر/OTO/تيك توك (العملية ممكن تتسجل قبل الطلب بشوية والشحنة بعده بأيام)
+    db.collection(`${B}/m/accounting/actuals`).where('at', '>=', new Date(Date.parse(start) - 3 * 864e5).toISOString())
+      .where('at', '<', new Date(Date.parse(end) + 30 * 864e5).toISOString()).get().catch(() => ({ docs: [] })),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -683,6 +751,7 @@ async function brandSummary(brandId, from, to, light = false) {
     orders: orderList, costs: costs.docs.map(d => d.data()),
     adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: expenses.docs.map(d => d.data()),
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
+    actuals: actuals.docs.map(d => d.data()),
   });
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
     adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };

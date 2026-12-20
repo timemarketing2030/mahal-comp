@@ -3,6 +3,7 @@
 
 import { sallaGet } from '../salla-http.js';
 import { trendyolOrders, parseNoonKey, noonSession, spGet, AMAZON } from '../marketplaces.js';
+import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
 
@@ -100,5 +101,47 @@ export const TESTERS = {
     const mine = (parts || []).filter(x => x.participation?.isParticipating).map(x => x.marketplace?.countryCode).filter(Boolean);
     if (mine.length && !mine.includes(c)) fail(`الحساب ده مش بايع على أمازون ${c} (بيبيع على: ${mine.join('، ')}).`);
     return { secret: s, info: { account: `أمازون ${c}`, markets: mine.slice(0, 20) } };
+  },
+
+  // ميسر: لوحة ميسر ← Settings ← API Keys ← Secret key (sk_live_…). بيقرا المدفوعات وعمولة كل عملية والتسويات.
+  async moyasar({ secretKey }) {
+    const k = String(secretKey || '').trim();
+    if (!k) fail('محتاج المفتاح السري (Secret key).');
+    if (/^pk_/.test(k)) fail('ده المفتاح العام (pk_). محتاج المفتاح السري اللي بيبدأ بـ sk_live_.');
+    if (!/^sk_(live|test)_/.test(k)) fail('المفتاح السري بتاع ميسر بيبدأ بـ sk_live_.');
+    const b = await moyasarGet({ secretKey: k }, '/payments', { page: '1' });
+    return { secret: { secretKey: k }, info: { account: k.startsWith('sk_test_') ? 'ميسر (تجريبي)' : 'ميسر', payments: b.meta?.total_count ?? null, test: k.startsWith('sk_test_') } };
+  },
+  // تابي: لوحة تابي للتاجر ← Settings ← API keys ← Secret key (sk_…). بيجرّب سيرفر السعودية الأول وبعدين الإمارات.
+  async tabby({ secretKey }) {
+    const k = String(secretKey || '').trim();
+    if (!k) fail('محتاج المفتاح السري (Secret key).');
+    if (/^pk_/.test(k)) fail('ده المفتاح العام (pk_). محتاج المفتاح السري اللي بيبدأ بـ sk_.');
+    if (!/^sk_/.test(k)) fail('المفتاح السري بتاع تابي بيبدأ بـ sk_.');
+    let last;
+    for (const base of TABBY_HOSTS) {
+      try {
+        const b = await tabbyGet({ base, secretKey: k }, { limit: '1' });
+        return { secret: { secretKey: k, base }, info: { account: `تابي ${base.endsWith('.sa') ? 'السعودية' : 'الإمارات'}${k.startsWith('sk_test_') ? ' (تجريبي)' : ''}`, payments: b.pagination?.total_count ?? null } };
+      } catch (e) { last = e; }
+    }
+    throw last;
+  },
+  // OTO: لوحة OTO ← Settings ← API Integrations ← Connect ← Refresh token (دايم).
+  async oto({ refreshToken }) {
+    const t = String(refreshToken || '').trim();
+    if (!t) fail('محتاج الـ Refresh token من لوحة OTO.');
+    const s = { refreshToken: t };
+    const today = new Date().toISOString().slice(0, 10), from = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    const b = await otoGet(s, '/shipmentTransactions', { perPage: '100', page: '1', minDate: from, maxDate: today });
+    const carriers = [...new Set((b.shipments || []).map(x => x.deliveryCompanyName).filter(Boolean))];
+    return { secret: s, info: { account: 'OTO', shipments30d: (b.shipments || []).length, carriers: carriers.slice(0, 20) } };
+  },
+  // Fastlo: مالهاش API عام للتجار. الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO نفسه، فالربط هنا «عن طريق OTO».
+  async fastlo(_fields, { brand } = {}) {
+    const oto = (brand?.channels || []).find(c => c.type === 'oto' && c.status === 'live');
+    if (!oto) fail('Fastlo مالهاش API مفتوح للتجار. لو شحناتك بتطلع عن طريق OTO: اربط OTO الأول، وبعدين ارجع دوس هنا. لو بتشحن معاهم مباشر: اطلب من مدير حسابك في Fastlo مفاتيح API وابعتلنا التوثيق بتاعهم.');
+    const seen = (oto.info?.carriers || []).filter(c => /fast\s*lo|فاستلو/i.test(c));
+    return { secret: { via: 'oto' }, info: { account: 'عن طريق OTO', via: 'oto', seenInOto: seen.length > 0 } };
   },
 };

@@ -8,6 +8,9 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { sallaGet } from './salla-http.js';
 import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeNoonFbnOrder, noonRowsToOrders, normalizeAmazonOrder } from './normalize/marketplaces.js';
 import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } from './marketplaces.js';
+import { LEDGERS } from './ledgers.js';
+import { normalizeTikTokOrder } from './normalize/tiktok.js';
+import { ttsCall, ttsOrderFees } from './tiktok-shop.js';
 
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
@@ -138,8 +141,35 @@ const FETCHERS = {
       if (!next) return;
     }
   },
+  // تيك توك شوب: الطلبات المتعدّلة من آخر سحب، وعمولات الطلبات اللي خلصت من الماليات (حركات للحسابات)
+  async *tiktok_shop(s, since, deadline, { app }) {
+    if (!app?.appKey) throw new Error('تطبيق تيك توك شوب مش متسجّل في المنصة');
+    let token = '';
+    for (let page = 0; page < 40; page++) {
+      if (Date.now() > deadline) return;
+      const d = await ttsCall(s, app, 'POST', '/order/202309/orders/search',
+        { page_size: '50', sort_field: 'update_time', sort_order: 'ASC', ...(token ? { page_token: token } : {}) },
+        { update_time_ge: Math.floor(since.getTime() / 1000) });
+      const list = d.orders || [];
+      const records = [];
+      for (const o of list.filter(o => ['COMPLETED', 'DELIVERED'].includes(o.status)).slice(0, 15)) {
+        if (Date.now() > deadline) break;
+        try {
+          const f = await ttsOrderFees(s, app, o.id);
+          if (!f) continue;
+          const base = { refs: [String(o.id)], currency: f.currency || o.payment?.currency || null, at: new Date((o.create_time || 0) * 1000).toISOString(), counted: true };
+          records.push({ ...base, id: `tiktok_shop_${o.id}`, provider: 'tiktok_shop', kind: 'payment', method: 'tiktok_shop', fee: f.fee, amount: f.settled, refunded: 0 });
+          if (f.shipping) records.push({ ...base, id: `tiktok_shop_${o.id}_ship`, provider: 'tiktok_shop', kind: 'shipping', carrier: o.shipping_provider || 'tiktok', cost: f.shipping });
+        } catch { /* الماليات بتتأخر لحد التسوية */ }
+      }
+      token = d.next_page_token || '';
+      yield { orders: list, records, checkpoint: token ? null : new Date(Date.now() - 5 * 60e3).toISOString() };
+      if (!token || !list.length) return;
+    }
+  },
 };
-const NORMALIZE = { woocommerce: normalizeWooOrder, salla: normalizeSallaOrder, trendyol: normalizeTrendyolOrder, noon: (o, x) => (o._fbn ? normalizeNoonFbnOrder(o, x) : normalizeNoonOrder(o, x)), amazon: normalizeAmazonOrder };
+for (const [k, f] of Object.entries(LEDGERS)) FETCHERS[k] = f;
+const NORMALIZE = { tiktok_shop: normalizeTikTokOrder, woocommerce: normalizeWooOrder, salla: normalizeSallaOrder, trendyol: normalizeTrendyolOrder, noon: (o, x) => (o._fbn ? normalizeNoonFbnOrder(o, x) : normalizeNoonOrder(o, x)), amazon: normalizeAmazonOrder };
 
 export const canSync = type => !!FETCHERS[type];
 
@@ -151,6 +181,8 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
   if (!ch || ch.status !== 'live' || !ch.secretKey || !FETCHERS[ch.type]) return { skipped: true };
   let secret = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
   if (!secret) return { skipped: true };
+  const ctx = { app: ch.type === 'tiktok_shop' ? (await db.doc(`${WS}/secrets/_app_tiktok_shop`).get()).data() : null };
+  const M = `${WS}/brands/${brandId}/m/accounting`;
 
   // سلة بتفلتر بتاريخ الإنشاء، فبنرجع يوم ورا عشان نلقط تغيّر حالة الطلبات الجديدة
   const back = { salla: DAY, trendyol: 7 * DAY, noon: 3 * DAY }[ch.type] || 60e3;
@@ -162,9 +194,12 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
   };
   try {
     secret = await resolveSecret(secret);
-    for await (const chunk of FETCHERS[ch.type](secret, since, deadline)) {
-      const page = Array.isArray(chunk) ? chunk : chunk.orders;
+    for await (const chunk of FETCHERS[ch.type](secret, since, deadline, ctx)) {
+      const page = Array.isArray(chunk) ? chunk : chunk.orders || [];
       const batch = db.batch();
+      // حركات الدفع والشحن (ميسر، تابي، OTO، عمولات تيك توك) للحسابات
+      for (const r of chunk.records || []) { batch.set(db.doc(`${M}/actuals/${r.id}`), { ...r, channel: ch.type, syncedAt: new Date().toISOString() }, { merge: true }); count++; }
+      for (const st of chunk.settlements || []) batch.set(db.doc(`${M}/settlements/${st.id}`), st, { merge: true });
       for (const raw of page) {
         const o = await NORMALIZE[ch.type](raw, { brandId, metaMap: ch.metaMap || {} });
         o.syncedAt = new Date().toISOString();
@@ -177,6 +212,11 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
       if (chunk.checkpoint) { last = chunk.checkpoint; await saveProgress(); }
     }
   } catch (e) { error = 'السحب وقف: ' + e.message; }
+  // التوكن اتجدد في النص (تيك توك شوب): نحفظ الجديد
+  if (secret._refreshed) {
+    const { _refreshed, ...keep } = secret;
+    await db.doc(`${WS}/secrets/${ch.secretKey}`).set({ accessToken: keep.accessToken, accessExp: keep.accessExp, refreshToken: keep.refreshToken, refreshExp: keep.refreshExp }, { merge: true });
+  }
 
   // نقرا البراند تاني قبل الكتابة عشان مانمسحش تعديل حصل في النص
   const fresh = (await ref.get()).data();

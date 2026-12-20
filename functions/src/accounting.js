@@ -5,7 +5,9 @@
 //   costs/<channel>_<productRef>  { ref, sku, name, price, cost, source: 'salla'|'woocommerce'|'manual', channel }
 //   expenses/<id>                 { date, amount, category, note, recurring: null|'monthly', until: 'YYYY-MM'|null, deleted }
 // الإعدادات في brand.modules.accounting: shipCostPerOrder (تكلفة الشحن علينا للطلب اللي شحنه مجاني)، payFeePct (% من الإجمالي)، shipMode.
+//   actuals/<provider>_<id>       { kind: payment|shipping, refs, fee, cost, carrier } من ميسر/OTO/تيك توك: الرقم الفعلي بيغلب التقدير (ledgers.js)
 // الملف ده حسابات بس (من غير Firebase) عشان يتختبر ببيانات وهمية.
+import { actualsIndex } from './ledgers.js';
 
 export const EXPENSE_CATEGORIES = {
   salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج',
@@ -97,9 +99,11 @@ export function shipCost(o, settings, fees) {
   return c != null && c !== '' && isFinite(+c) ? +c : (+settings.shipCostPerOrder || 0);
 }
 
-export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, from, to }) {
+export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, actuals = [], from, to }) {
   const idx = costIndex(costs);
-  const seen = { payments: {}, couriers: {} };
+  // الأرقام الفعلية من موصّلات الدفع والشحن (ميسر، OTO، تيك توك) بتغلب التقدير لما الطلب يتطابق
+  const act = actualsIndex(actuals);
+  const seen = { payments: {}, couriers: {}, actual: { fees: 0, shipping: 0 } };
   const days = Object.fromEntries(daysBetween(from, to).map(d => [d, { date: d, ...ZERO(), expByCat: {} }]));
   const missing = new Map();
   let noItems = 0, excluded = 0;
@@ -121,10 +125,14 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     row.revenue += total - tax - refunded - (passThrough ? shipPaid : 0);
     row.refunds += refunded;
     row.shippingCharged += shipPaid;
-    if (!passThrough || !shipPaid) { row.shipping += shipCost(o, settings, fees); row.freeShip++; }
-    row.fees += orderFee(o, settings, fees);
+    const realShip = act.ship(o), realFee = act.fee(o);
+    if (!passThrough || !shipPaid) { row.shipping += realShip ? realShip.cost : shipCost(o, settings, fees); row.freeShip++; }
+    row.fees += realFee != null ? realFee : orderFee(o, settings, fees);
+    if (realFee != null) seen.actual.fees++;
+    if (realShip) seen.actual.shipping++;
     seen.payments[payKey(o)] = (seen.payments[payKey(o)] || 0) + 1;
-    seen.couriers[shipKey(o)] = (seen.couriers[shipKey(o)] || 0) + 1;
+    const ck = realShip?.carrier || shipKey(o);
+    seen.couriers[ck] = (seen.couriers[ck] || 0) + 1;
     if (!o.items?.length) noItems++;
     const c = orderCogs(o, idx);
     row.cogs += c.cogs;
