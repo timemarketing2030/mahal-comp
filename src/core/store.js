@@ -109,6 +109,17 @@ function demoStore() {
 }
 
 // ─────────────── Firebase ───────────────
+// نسخة كل براند زي ما اتقرت، عشان الحفظ يكتب الفرق بس
+const brandBase = new Map();
+const clone = v => JSON.parse(JSON.stringify(v ?? null));
+const isObj = v => v && typeof v === 'object' && !Array.isArray(v);
+function diffPaths(a, b, path, out) {
+  for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+    const x = a?.[k], y = b?.[k], p = [...path, k];
+    if (isObj(x) && isObj(y)) diffPaths(x, y, p, out);
+    else if (JSON.stringify(x) !== JSON.stringify(y)) out(p, y === undefined ? undefined : clone(y));
+  }
+}
 async function firebaseStore() {
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
@@ -129,9 +140,20 @@ async function firebaseStore() {
     async signOut() { await authM.signOut(auth); },
 
     async workspace() { const s = await fs.getDoc(fs.doc(db, ws())); return s.exists() ? { id: s.id, ...s.data() } : { id: WORKSPACE_ID }; },
-    async brands() { return all(ws('brands')); },
-    // الحفظ بيكتب المستند كله (مش merge) عشان أي حاجة اتشالت تتشال فعلًا.
-    async saveBrand(b, what) { const { id, ...rest } = b; await fs.setDoc(fs.doc(db, ws('brands', id)), rest); this.log('brand', what || 'عدّل إعدادات البراند', { brandId: id }); },
+    async brands() { const list = await all(ws('brands')); for (const b of list) brandBase.set(b.id, clone(b)); return list; },
+    // الحفظ بيكتب اللي اتغير بس من ساعة ما الصفحة قرت البراند (واللي اتشال بيتشال فعلًا)، عشان صفحة مفتوحة بنسخة قديمة
+    // ماتمسحش إعدادات حد تاني حفظها في نفس الوقت. البراند الجديد بيتكتب كله.
+    async saveBrand(b, what) {
+      const { id, ...rest } = b, ref = fs.doc(db, ws('brands', id)), base = brandBase.get(id);
+      if (!base) await fs.setDoc(ref, rest);
+      else {
+        const { id: _, ...old } = base, pairs = [];
+        diffPaths(old, rest, [], (path, v) => pairs.push(new fs.FieldPath(...path), v === undefined ? fs.deleteField() : v));
+        if (pairs.length) await fs.updateDoc(ref, ...pairs);
+      }
+      brandBase.set(id, clone(b));
+      this.log('brand', what || 'عدّل إعدادات البراند', { brandId: id });
+    },
     async member(email) { const s = await fs.getDoc(fs.doc(db, ws('members', email))); return s.exists() ? { email, ...s.data() } : null; },
     async members() { return (await all(ws('members'))).map(m => ({ email: m.id, ...m })); },
     async saveMember(m, what) { const { email, id, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); this.call('syncShares', {}).catch(() => {}); },
