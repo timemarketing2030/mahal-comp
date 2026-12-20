@@ -34,6 +34,13 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
   const plan = [];
   for (const o of orders) {
     const ref = String(o.ref).trim();
+    if (/^\d{3}-\d{7}-\d{7}$/.test(ref)) { // طلب أمازون: بيتعمل له طلب في سلة باسم العميل وحالته «طلبات أمازون»
+      const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(String(o.customer || '').trim()));
+      const m = (l.body?.data || []).find(x => /أمازون/.test(x.status?.name || '') && Date.now() - new Date(x.date?.date || x.created_at || 0) < 5 * 864e5);
+      plan.push(m ? { ref, ok: false, skip: true, amazon: true, statusName: 'طلبات أمازون', msg: `اتعمل في سلة #${m.reference_id} واتصدر` }
+                  : { ref, ok: false, amazon: true, msg: 'طلب أمازون — بيتصدر من مسار أمازون (إصدار استثنائي)' });
+      continue;
+    }
     const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
     if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }

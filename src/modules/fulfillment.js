@@ -23,7 +23,7 @@ export async function render(ctx) {
   let live = {}; // ref -> {skip, msg}
   async function checkLive() {
     if (!isMgr || !data) return;
-    const refs = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار الإصدار' && /سلة/.test(o['المصدر'] || 'سلة')).map(o => String(o['رقم الطلب']));
+    const refs = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار الإصدار').map(o => String(o['رقم الطلب']));
     if (!refs.length) return;
     try { const r = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true }); live = Object.fromEntries(r.plan.map(p => [String(p.ref), p])); draw(); } catch { }
   }
@@ -178,7 +178,7 @@ export async function render(ctx) {
           o['رقم البوليصة'] ? h('span', { class: 'chip' }, '🧾 ' + o['رقم البوليصة']) : null),
         o['المنتج'] ? h('div', { class: 'small' }, `${o['المنتج']}${o['الكمية'] ? ' × ' + o['الكمية'] : ''}`) : null,
         o['ملاحظات'] ? h('div', { class: 'small muted' }, '📝 ' + o['ملاحظات']) : null,
-        (L => L?.skip ? (/حالته|بوليصة/.test(L.msg) ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, `✅ اتصدر على سلة (${L.statusName || 'فيه بوليصة'}) — اللوحة لسه ماتحدثتش`)
+        (L => L?.skip ? (/حالته|بوليصة|واتصدر/.test(L.msg) ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, L.amazon ? `✅ ${L.msg} — اللوحة لسه ماتحدثتش` : `✅ اتصدر على سلة (${L.statusName || 'فيه بوليصة'}) — اللوحة لسه ماتحدثتش`)
           : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + L.msg)) : null)(live[String(o['رقم الطلب'])]),
         isMgr && stage === 'بانتظار الإصدار' && !live[String(o['رقم الطلب'])]?.skip ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
         : empty('مفيش طلبات في المرحلة دي.'));
