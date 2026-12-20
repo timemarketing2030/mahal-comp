@@ -149,3 +149,9 @@ test('الاشتراك السنوي بيتوزّع على 12 شهر', () => {
   assert.equal(Math.round(expensesForDay(ex, '2026-12-05').platform * 31 * 12), 990);
   assert.deepEqual(expensesForDay(ex, '2025-12-05'), {});
 });
+
+test('التحويل البنكي مالوش عمولة إلا لو اتحددت', () => {
+  const o = { channel: 'salla', status: 'new', createdAt: '2026-12-03T09:00:00Z', total: 100, tax: 0, items: [], checks: { paymentMethod: 'bank' } };
+  assert.equal(summarize({ orders: [o], settings: { payFeePct: 4 }, from: '2026-12-03', to: '2026-12-03' }).totals.fees, 0);
+  assert.equal(summarize({ orders: [o], settings: { payFeePct: 4 }, fees: { payments: { bank: { pct: 1, fixed: 0 } } }, from: '2026-12-03', to: '2026-12-03' }).totals.fees, 1);
+});
