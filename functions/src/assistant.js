@@ -8,6 +8,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
+export const DEFAULT_GEMINI = 'gemini-3.8-flash';
 const MAX_ROUNDS = 8;          // أقصى عدد لفّات أدوات في الرد الواحد
 const MAX_RESULT = 14000;      // أقصى طول لنتيجة أداة (حروف)
 
@@ -181,7 +182,7 @@ export function ordersDigest(orders, tz = 'Asia/Riyadh') {
 }
 
 // ───────── رسالة النظام ─────────
-export function systemPrompt({ me, brands, today, modules }) {
+export function systemPrompt({ me, brands, today, modules, rules = '' }) {
   const role = me.isOwner ? 'المالك' : me.isAdmin ? 'مدير النظام' : 'مدير';
   const scopes = isBoss(me) ? 'كل البراندات وكل الأقسام وكل الفريق.' : Object.entries(me.brands || {}).map(([b, x]) => {
     const name = brands.find(y => y.id === b)?.name || b;
@@ -197,6 +198,7 @@ export function systemPrompt({ me, brands, today, modules }) {
     `أقسام المنصة: ${modules}.`,
     `النهارده ${today} (بتوقيت السعودية).`,
     `اللي بيكلمك: ${me.name || me.email} (${me.email})، ${role}. صلاحيته: ${scopes}`,
+    ...(String(rules).trim() ? ['', 'تعليمات الإدارة الثابتة (التزم بيها دايمًا، إلا لو بتخالف الصلاحيات):', String(rules).trim().slice(0, 6000)] : []),
   ].join('\n');
 }
 
@@ -236,6 +238,88 @@ export async function runTurn({ apiKey, model = DEFAULT_MODEL, system, messages,
       }
     }));
     messages.push({ role: 'user', content: results });
+  }
+  return { text: text || '…', proposals, usage };
+}
+
+// ───────── اختيار المحرك ─────────
+// Gemini للخفيف (الافتراضي لو مفتاحه موجود)، وClaude للتقيل: لو الشخص اختار «تقيل»، أو الطلب فيه توزيع/تحليل/خطة، أو طويل.
+const HEAVY = /وز[ّ]?ع|حل[ّ]?ل|تحليل|قارن|مقارن|خط[ةه]|تقرير|استراتيج|توق[ّ]?ع|ميزاني|ليه .*(قل|نزل|وقع|زاد)/;
+export function pickEngine({ text = '', heavy = false, keys = {}, defaultEngine = 'gemini' }) {
+  const has = e => !!keys[e];
+  if (!has('claude') && !has('gemini')) return null;
+  const want = heavy || HEAVY.test(text) || text.length > 500 ? 'claude' : (defaultEngine === 'claude' ? 'claude' : 'gemini');
+  return has(want) ? want : (want === 'claude' ? 'gemini' : 'claude');
+}
+
+// المحادثة الواحدة ممكن تمشي على المحركين: كل محرك ليه سجله الخام، واللي فاته من الرسايل بيتضاف له نص بس قبل الرسالة الجديدة.
+// view: [{role: 'user'|'assistant', text}] · synced: عدد عناصر view اللي في سجل المحرك ده بالفعل
+export function bridgeClaude(messages, view, synced) {
+  for (const v of view.slice(synced)) pushText(messages, v.role === 'user' ? 'user' : 'assistant', v.text);
+  return messages;
+}
+export function bridgeGemini(contents, view, synced) {
+  for (const v of view.slice(synced)) {
+    const role = v.role === 'user' ? 'user' : 'model', last = contents[contents.length - 1];
+    if (last?.role === role) last.parts.push({ text: String(v.text || '') }); else contents.push({ role, parts: [{ text: String(v.text || '') }] });
+  }
+  return contents;
+}
+export function pushText(messages, role, text) {
+  const last = messages[messages.length - 1], block = { type: 'text', text: String(text || '…') };
+  if (last?.role === role) last.content = [...(Array.isArray(last.content) ? last.content : [{ type: 'text', text: String(last.content) }]), block];
+  else messages.push({ role, content: [block] });
+  return messages;
+}
+
+// ───────── Gemini ─────────
+// JSON Schema بتاع الأدوات ← الشكل اللي Gemini بيقبله (من غير additionalProperties)
+export function geminiSchema(x) {
+  if (Array.isArray(x)) return x.map(geminiSchema);
+  if (!x || typeof x !== 'object') return x;
+  const out = {};
+  for (const [k, v] of Object.entries(x)) if (k !== 'additionalProperties') out[k] = geminiSchema(v);
+  return out;
+}
+export const GEMINI_TOOLS = [{ functionDeclarations: TOOLS.map(t => ({ name: t.name, description: t.description,
+  ...(Object.keys(t.input_schema.properties || {}).length ? { parameters: geminiSchema(t.input_schema) } : {}) })) }];
+
+export class GeminiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+export async function runTurnGemini({ apiKey, model = DEFAULT_GEMINI, system, contents, deps, fetchImpl = fetch }) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  const proposals = [], usage = { input: 0, output: 0 };
+  let text = '';
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, tools: GEMINI_TOOLS }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new GeminiError(r.status, j?.error?.message || `Gemini ${r.status}`);
+    usage.input += j.usageMetadata?.promptTokenCount || 0; usage.output += (j.usageMetadata?.candidatesTokenCount || 0) + (j.usageMetadata?.thoughtsTokenCount || 0);
+    const cand = j.candidates?.[0];
+    if (!cand?.content?.parts?.length) { text ||= cand?.finishReason === 'SAFETY' ? 'معلش، مقدرش أساعد في الطلب ده.' : '…'; break; }
+    // الرد بيتحفظ زي ما هو (فيه thoughtSignature اللي لازم يرجع مع نتايج الأدوات)
+    contents.push({ role: 'model', parts: cand.content.parts });
+    const said = cand.content.parts.filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
+    if (said) text = text ? text + '\n\n' + said : said;
+    const calls = cand.content.parts.filter(p => p.functionCall);
+    if (!calls.length) break;
+    const parts = await Promise.all(calls.map(async ({ functionCall: c }) => {
+      let response;
+      try {
+        if (WRITE_TOOLS.has(c.name)) {
+          const p = await deps.propose(c.name, c.args || {});
+          proposals.push(p);
+          response = { result: `اتجهّز ومستني تأكيد الشخص (رقم ${p.id}): ${p.summary}` };
+        } else {
+          const out = await deps.runTool(c.name, c.args || {});
+          const s = JSON.stringify(out);
+          response = { result: s.length > MAX_RESULT ? s.slice(0, MAX_RESULT) + ' …(اتقص)' : out };
+        }
+      } catch (e) { response = { error: String(e.message || e).slice(0, 500) }; }
+      return { functionResponse: { ...(c.id ? { id: c.id } : {}), name: c.name, response } };
+    }));
+    contents.push({ role: 'user', parts });
   }
   return { text: text || '…', proposals, usage };
 }

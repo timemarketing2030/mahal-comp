@@ -253,3 +253,5 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .ser .card textarea { margin-top:4px; }
 .ser .chip { white-space:nowrap; }
 .ser .list li input { width:auto; margin-inline-end:6px; }
+.ai-engine { font-size:.72em; opacity:.6; margin-top:6px; }
+.ai-heavy { cursor:pointer; }
