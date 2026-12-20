@@ -1,5 +1,6 @@
 // السيرفر (Cloud Functions). بيتنشر لما مشروع Firebase على Blaze يبقى جاهز.
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
+import { salesSyncData } from './sales-sync.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -388,7 +389,7 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
 
 // ===== تطبيق المبيعات وخدمة العملاء: بيانات سلة للموظف (ملف العميل وطلباته وتتبعها، والتأكد من رقم طلب) =====
 const SALES_ORIGINS = ['https://timemarketing2030.github.io'];
-export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 120 }, async (req, res) => {
+export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
   const origin = req.get('origin') || '';
   if (SALES_ORIGINS.includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
   res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type'); res.set('Access-Control-Allow-Methods', 'POST');
@@ -411,6 +412,10 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 12
         for (const o of out.orders) { const b = by.get(String(o.ref)); if (b) { o.tracking = String(b['رقم البوليصة'] || ''); o.courier = b['شركة الشحن'] || ''; o.stage = b['المرحلة'] || ''; } }
       } catch (e) { out.boardError = e.message; }
       return res.json(out);
+    }
+    if (action === 'syncData') {
+      if (role !== 'manager') return res.status(403).json({ error: 'المزامنة للإدارة بس' });
+      return res.json(await salesSyncData(db, WS, brandId, { mode: args.mode === 'full' ? 'full' : 'carts', openCarts: Array.isArray(args.openCarts) ? args.openCarts.slice(0, 500) : [] }));
     }
     if (action === 'order') {
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
