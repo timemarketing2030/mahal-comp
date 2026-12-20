@@ -47,7 +47,10 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true } = 
     const convert = CONVERT.test(o.courier || '') && !KEEP.test(o.courier || '');
     const status = found.status?.slug || '';
     const item = { ref, id: found.id, courier: o.courier || '', convert, status, statusName: found.status?.name || status };
-    if (KEEP.test(o.courier || '')) { item.ok = false; item.skip = true; item.msg = 'شحن دولي — بيفضل زي ما هو ومايتصدرش من هنا'; }
+    const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
+    const bank = /bank/i.test(found.payment_method || '') && !(amt > 0 && amt <= 1); // طلبات أمازون اللي بنعملها بريال مستثناه
+    if (bank) { item.ok = false; item.skip = true; item.msg = 'تحويل بنكي — مايتصدرش من هنا، ليه سيستم تأكيد أبو فهد'; }
+    else if (KEEP.test(o.courier || '')) { item.ok = false; item.skip = true; item.msg = 'شحن دولي — بيفضل زي ما هو ومايتصدرش من هنا'; }
     else if (/احتيال/.test(o.flags || '')) { item.ok = false; item.skip = true; item.msg = 'عليه «تنبيه احتيال» — مستني قرار اسلام'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
