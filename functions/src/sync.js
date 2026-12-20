@@ -66,7 +66,12 @@ const FETCHERS = {
         const list = body.data || [];
         const full = [];
         for (let i = 0; i < list.length; i += 6)
-          full.push(...await Promise.all(list.slice(i, i + 6).map(async o => (await sget(`https://api.salla.dev/admin/v2/orders/${o.id}`)).body.data)));
+          full.push(...await Promise.all(list.slice(i, i + 6).map(async o => {
+            // تفاصيل الطلب في سلة مافيهاش المنتجات، فبناخدها من القايمة (الاسم والكمية)
+            const d = (await sget(`https://api.salla.dev/admin/v2/orders/${o.id}`)).body.data;
+            if (d && !d.items?.length && o.items?.length) d.items = o.items;
+            return d;
+          })));
         const lastPage = !list.length || page >= (body.pagination?.totalPages || 1);
         yield { orders: full, checkpoint: lastPage ? to.toISOString() : null };
         if (lastPage) break;
