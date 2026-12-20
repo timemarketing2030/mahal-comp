@@ -95,6 +95,7 @@ a.chip { text-decoration:none; color:inherit; }
 .connect-box { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:8px; }
 .connect-box input { min-width:220px; }
 .err { color:#b91c1c; }
+.ok { color:#15803d; }
 .masked { -webkit-text-security:disc; }
 .ads-entry .day-nav { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
 .ads-grid input { width:90px; padding:6px; border:1px solid var(--line); border-radius:8px; text-align:center; }
