@@ -19,9 +19,17 @@ export async function render(ctx) {
   const confirmRun = async (text, fn) => { if (!confirm(text)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
   const send = (type, details = '') => call('sendCommand', type, details);
 
+  // الحالة الحقيقية من سلة للطلبات اللي اللوحة لسه شايفاها «بانتظار الإصدار» (اللوحة بتتأخر في التحديث)
+  let live = {}; // ref -> {skip, msg}
+  async function checkLive() {
+    if (!isMgr || !data) return;
+    const refs = (data.orders || []).filter(o => o['المرحلة'] === 'بانتظار الإصدار' && /سلة/.test(o['المصدر'] || 'سلة')).map(o => String(o['رقم الطلب']));
+    if (!refs.length) return;
+    try { const r = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true }); live = Object.fromEntries(r.plan.map(p => [String(p.ref), p])); draw(); } catch { }
+  }
   async function load() {
     try { data = await call('getData'); } catch (e) { root.replaceChildren(empty('⚠️ ' + e.message)); return; }
-    draw();
+    draw(); checkLive();
   }
 
   // «أصدر» = إصدار مباشر على سلة من السيرفر (تطبيق سلة بصلاحية الطلبات): معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
@@ -156,7 +164,7 @@ export async function render(ctx) {
     const all = data.orders || [];
     const stages = [...new Set([...ACTIVE, ...all.map(o => o['المرحلة'])])].filter(Boolean);
     const count = s => all.filter(o => o['المرحلة'] === s).length;
-    const list = all.filter(o => o['المرحلة'] === stage).slice().reverse();
+    const list = all.filter(o => o['المرحلة'] === stage).slice().reverse().sort((a, b) => !!live[String(a['رقم الطلب'])]?.skip - !!live[String(b['رقم الطلب'])]?.skip);
     return h('div', { class: 'card' },
       h('div', { class: 'ff-tabs' }, stages.filter(s => count(s) || ACTIVE.slice(0, 4).includes(s)).map(s =>
         h('button', { class: 'chip' + (s === stage ? ' on' : ''), onclick: () => { stage = s; draw(); } }, `${s} ${count(s)}`))),
@@ -170,7 +178,9 @@ export async function render(ctx) {
           o['رقم البوليصة'] ? h('span', { class: 'chip' }, '🧾 ' + o['رقم البوليصة']) : null),
         o['المنتج'] ? h('div', { class: 'small' }, `${o['المنتج']}${o['الكمية'] ? ' × ' + o['الكمية'] : ''}`) : null,
         o['ملاحظات'] ? h('div', { class: 'small muted' }, '📝 ' + o['ملاحظات']) : null,
-        isMgr && stage === 'بانتظار الإصدار' ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
+        (L => L?.skip ? (/حالته|بوليصة/.test(L.msg) ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, `✅ اتصدر على سلة (${L.statusName || 'فيه بوليصة'}) — اللوحة لسه ماتحدثتش`)
+          : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + L.msg)) : null)(live[String(o['رقم الطلب'])]),
+        isMgr && stage === 'بانتظار الإصدار' && !live[String(o['رقم الطلب'])]?.skip ? h('button', { class: 'btn small', onclick: () => /سلة/.test(o['المصدر'] || 'سلة') ? issue([String(o['رقم الطلب'])]) : exceptional(String(o['رقم الطلب'])) }, 'صدّره دلوقتي') : null))
         : empty('مفيش طلبات في المرحلة دي.'));
   }
 
@@ -190,5 +200,7 @@ export async function render(ctx) {
 
   root.append(h('div', { class: 'loading' }, 'بيحمّل الطلبات…'));
   load();
+  // تحديث تلقائي كل دقيقة ونص طول ما الشاشة مفتوحة وظاهرة
+  const timer = setInterval(() => { if (!root.isConnected) return clearInterval(timer); if (!document.hidden && !busy) load(); }, 90000);
   return root;
 }
