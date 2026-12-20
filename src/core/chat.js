@@ -3,11 +3,25 @@
 import { store } from './store.js';
 import { MODULES } from '../modules/index.js';
 import { roleIn } from './permissions.js';
+import { chime } from './sound.js';
 
 let state = { channels: [], chats: {}, mine: [], prefs: {}, email: '' };
 let offs = [];
 const listeners = new Set();
-const emit = () => listeners.forEach(f => f(state));
+const seen = new Map(); // آخر رسالة شفناها في كل محادثة (عشان الصوت يرن للجديد بس)
+const emit = () => {
+  // صوت لرسالة جديدة من حد تاني، في محادثة مش مكتومة ومش مفتوحة قدامك دلوقتي
+  const all = [...state.channels.map(c => [c.id, state.chats[c.id]]), ...state.mine.map(c => [c.id, c])];
+  let ring = false;
+  for (const [id, c] of all) {
+    if (!c?.lastAt) continue;
+    const prev = seen.get(id); seen.set(id, c.lastAt);
+    const open = location.hash.startsWith('#/all/chat/') && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
+    if (prev && c.lastAt > prev && c.lastFrom !== state.email && !(state.prefs.muted || []).includes(id) && !open) ring = true;
+  }
+  if (ring) chime('chat');
+  listeners.forEach(f => f(state));
+};
 export const chatState = () => state;
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
@@ -27,7 +41,7 @@ export function channelsFor(member, brands) {
 export function startChat({ user, member, brands }) {
   stopChat();
   const email = (user.realEmail || user.email).toLowerCase();
-  state = { channels: channelsFor(member, brands), chats: {}, mine: [], prefs: {}, email };
+  state = { channels: channelsFor(member, brands), chats: {}, mine: [], prefs: {}, email }; seen.clear();
   for (const c of state.channels) offs.push(store.watchChat(c.id, d => { state.chats[c.id] = d; emit(); }));
   offs.push(store.watchMyChats(email, list => { state.mine = list; emit(); }));
   offs.push(store.watchChatPrefs(email, p => { state.prefs = p || {}; emit(); }));
