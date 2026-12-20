@@ -103,7 +103,22 @@ function brandEditor(b, store, refresh, redraw) {
           await redraw(); refresh();
         } catch (e) { msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط'; }
       } }, 'جرّب واربط');
+      // ووكومرس: ربط بضغطة. ووردبريس بيسألك توافق، ومفاتيح القراية والكتابة بتتبعت للسيرفر لوحدها.
+      const oneClick = ch.type === 'woocommerce' ? (() => {
+        const site = h('input', { value: /\./.test(ch.label || '') ? ch.label : '', placeholder: 'broaq.com', dir: 'ltr', size: 24 });
+        const m2 = h('p', { class: 'small' });
+        const btn = h('button', { class: 'primary', onclick: async () => {
+          if (!site.value.trim()) { m2.textContent = '⚠️ اكتب لينك المتجر.'; m2.className = 'small err'; return; }
+          btn.disabled = true; btn.textContent = 'بيفتح ووردبريس…';
+          try { const r = await store.call('wooAuthStart', { brandId: b.id, index: i, url: site.value.trim() }); location.href = r.url; }
+          catch (e) { m2.textContent = '⚠️ ' + e.message; m2.className = 'small err'; btn.disabled = false; btn.textContent = '🔗 اربط بضغطة'; }
+        } }, '🔗 اربط بضغطة');
+        return h('div', { class: 'shared-key' }, h('div', { class: 'chips' }, site, btn),
+          h('p', { class: 'muted small' }, 'هيفتحلك صفحة موافقة في ووردبريس (لازم تكون داخل كأدمن). دوس «Approve» وهترجع هنا والمتجر متربط، من غير ما تنسخ أي مفاتيح.'), m2,
+          h('p', { class: 'muted small' }, 'أو بالمفاتيح يدوي:'));
+      })() : null;
       panel.replaceChildren(h('div', { class: 'connect-box' },
+        oneClick,
         spec.shared ? h('div', { class: 'shared-key' },
           h('button', { class: 'primary', onclick: () => { for (const k in vals) delete vals[k]; vals.shared = true; go.click(); } }, '🔑 ' + spec.shared.label),
           h('p', { class: 'muted small' }, spec.shared.note),

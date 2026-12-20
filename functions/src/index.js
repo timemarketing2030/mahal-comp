@@ -48,6 +48,12 @@ export const hooks = onRequest({ region: 'europe-west1' }, async (req, res) => {
   // بيشتغل من لينك الدالة (/salla/ajdad) أو من الاستضافة (/hooks/salla/ajdad)
   const parts = req.path.split('/').filter(Boolean);
   if (parts[0] === 'hooks') parts.shift();
+  // ووكومرس «اربط بضغطة»: بعد ما المدير يوافق في ووردبريس، ووكومرس بيبعت المفاتيح هنا لوحده
+  if (parts[0] === 'wc-auth') {
+    try { await wooAuthorize(req.body || {}); res.send('ok'); }
+    catch (e) { console.error('wc-auth', e.message); res.status(400).send('rejected'); }
+    return;
+  }
   const [connector, brandId] = parts;
   const n = NORMALIZERS[connector];
   if (!n || !brandId) return res.status(404).send('unknown');
@@ -150,6 +156,48 @@ export const syncNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, a
   if (!m?.isAdmin && m?.brands?.[brandId]?.modules?.orders !== 'manager') throw new HttpsError('permission-denied', 'السحب لمدير النظام أو مدير الطلبات.');
   return syncChannel(db, WS, brandId, index);
 });
+
+// ─────────── ربط ووكومرس بضغطة (WooCommerce /wc-auth/v1/authorize) ───────────
+const HOOKS_URL = 'https://europe-west1-ajdad-products.cloudfunctions.net/hooks';
+const APP_URL = 'https://timemarketing2030.github.io/mahal-comp/';
+export const wooAuthStart = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const { brandId, index, url } = req.data || {};
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  const ch = brand?.channels?.[index];
+  if (!ch || ch.type !== 'woocommerce') throw new HttpsError('not-found', 'قناة ووكومرس مش موجودة في البراند ده.');
+  let base = String(url || '').trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//.test(base)) base = 'https://' + base;
+  let u; try { u = new URL(base); } catch { throw new HttpsError('invalid-argument', 'لينك المتجر مش مظبوط.'); }
+  if (u.protocol !== 'https:') throw new HttpsError('invalid-argument', 'المتجر لازم يكون https.');
+  base = u.origin + u.pathname.replace(/\/+$/, '');
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('');
+  await db.doc(`${WS}/secrets/_wcauth_${nonce}`).set({ brandId, index, url: base, by: email, exp: Date.now() + 30 * 60e3 });
+  const q = new URLSearchParams({ app_name: 'Mahal Comp', scope: 'read_write', user_id: nonce,
+    return_url: `${APP_URL}#/${brandId}/admin`, callback_url: `${HOOKS_URL}/wc-auth` });
+  return { url: `${base}/wc-auth/v1/authorize?${q}` };
+});
+async function wooAuthorize(body) {
+  const b = typeof body === 'string' ? JSON.parse(body) : body;
+  const nonce = String(b.user_id || '');
+  if (!/^[0-9a-f]{36}$/.test(nonce) || !b.consumer_key || !b.consumer_secret) throw new Error('bad payload');
+  const pref = db.doc(`${WS}/secrets/_wcauth_${nonce}`);
+  const p = (await pref.get()).data();
+  await pref.delete();
+  if (!p || p.exp < Date.now()) throw new Error('expired');
+  const r = await TESTERS.woocommerce({ url: p.url, consumerKey: b.consumer_key, consumerSecret: b.consumer_secret });
+  const ref = db.doc(`${WS}/brands/${p.brandId}`);
+  const brand = (await ref.get()).data();
+  const ch = brand?.channels?.[p.index];
+  if (!ch || ch.type !== 'woocommerce') throw new Error('channel gone');
+  const key = `${p.brandId}_woocommerce${p.index ? '_' + p.index : ''}`;
+  await db.doc(`${WS}/secrets/${key}`).set({ ...r.secret, connector: 'woocommerce', brandId: p.brandId, by: p.by, via: 'wc-auth', at: new Date() });
+  brand.channels[p.index] = { ...ch, status: 'live', secretKey: key, label: ch.label || r.info.account, info: r.info,
+    lastCheck: new Date().toISOString(), lastError: null, connectedBy: p.by };
+  await ref.update({ channels: brand.channels });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ووكومرس اتربط بضغطة (${r.info.account})`, brandId: p.brandId, by: p.by, at: new Date() });
+  await syncChannel(db, WS, p.brandId, p.index, 60e3).catch(e => console.warn('first sync', e.message));
+}
 
 async function sallaAuthorize(brandId, body) {
   const token = body.data?.access_token;
