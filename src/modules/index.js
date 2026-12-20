@@ -4,6 +4,7 @@
 // scope     brand: جوه كل براند · workspace: على مستوى الشركة (زي الإدارة)
 // roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
+// parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
 // status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
 // config    إعدادات القسم لكل براند (بتظهر في إعدادات البراند لما القسم يتفعّل)
@@ -39,8 +40,15 @@ export const MODULES = [
     roles: ['viewer', 'writer', 'approver', 'manager'], load: () => import('./products/index.js'),
   },
   {
-    id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'legacy', sso: 'studio',
-    roles: ['viewer', 'member', 'approver', 'manager'],
+    // تابات: «الاستوديو» (النظام الحالي جوه إطار، لينكه legacyUrl لكل براند) + أي قسم parent: 'content' (زي البلوجرز)
+    id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
+    roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
+  },
+  {
+    // تاب جوه استوديو المحتوى (parent)، بس صلاحياته وبياناته لوحدها: brands/<b>/m/influencers/…
+    id: 'influencers', name: 'البلوجرز والمؤثرين', icon: '🤳', scope: 'brand', status: 'live', parent: 'content',
+    roles: ['viewer', 'coordinator', 'manager'], load: () => import('./influencers/index.js'),
+    config: [{ id: 'noAccounting', type: 'bool', label: 'ماتنزّلش تكلفة التعاونات المدفوعة في الحسابات (الافتراضي إنها بتنزل كمصروف تسويق)' }],
   },
   {
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'legacy', sso: 'sales',
@@ -88,7 +96,7 @@ export const MODULES = [
 export const ROLE_LABELS = {
   viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
   writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز / خدمة عملاء',
-  media_buyer: 'ميديا باير', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
+  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
 export const moduleById = id => MODULES.find(m => m.id === id);

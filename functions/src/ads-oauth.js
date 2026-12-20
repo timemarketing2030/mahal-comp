@@ -10,12 +10,15 @@ const SNAP_ADS = 'https://adsapi.snapchat.com/v1';
 const SNAP_AUTH = 'https://accounts.snapchat.com/login/oauth2';
 const GADS = 'https://googleads.googleapis.com/v26';
 const GTOKEN = 'https://oauth2.googleapis.com/token';
+const TT = 'https://business-api.tiktok.com/open_api/v1.3';
 
 export const AD_PLATFORMS = {
   meta: { name: 'ميتا (فيسبوك وإنستجرام)', clientId: '1086951151082694', configId: '1166382832818002', ready: true },
   snap: { name: 'سناب شات', clientId: 'ab955e5f-399c-4652-bb98-97023b6fef05', ready: true },
-  tiktok: { name: 'تيك توك', ready: false },
-  google: { name: 'جوجل', clientId: '476262795068-efqfv6km3332csanjte5ka6ha9pb9jvu.apps.googleusercontent.com', ready: true, needsDevToken: true },
+  // تيك توك: التطبيق «Mahal Comp» اتسجل 2026-12-20 ومستني مراجعة تيك توك (لحد 3 أيام). أول ما App ID يطلع يتحط هنا وready: true.
+  tiktok: { name: 'تيك توك', clientId: '', ready: false },
+  // جوجل: من 2026 الوصول بيتحدد من مشروع Cloud بتاع OAuth (ajdad-products) مش من توكن المطوّر، فالتوكن بقى اختياري.
+  google: { name: 'جوجل', clientId: '476262795068-efqfv6km3332csanjte5ka6ha9pb9jvu.apps.googleusercontent.com', ready: true },
 };
 
 export function authUrl(platform, state) {
@@ -27,6 +30,7 @@ export function authUrl(platform, state) {
   if (platform === 'google') return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
     client_id: p.clientId, redirect_uri: REDIRECT, response_type: 'code', scope: 'https://www.googleapis.com/auth/adwords',
     access_type: 'offline', prompt: 'consent', state })}`;
+  if (platform === 'tiktok' && p.clientId) return `https://business-api.tiktok.com/portal/auth?${new URLSearchParams({ app_id: p.clientId, state, redirect_uri: REDIRECT })}`;
   throw new Error('المنصة دي لسه ماتجهزتش.');
 }
 
@@ -37,6 +41,9 @@ async function json(r) {
   return b;
 }
 
+// تيك توك بيرجّع 200 دايمًا وفيه code؛ غير 0 يبقى غلط
+function ttOk(b) { if (b?.code !== 0) throw new Error(b?.message || 'TikTok error ' + b?.code); return b.data || {}; }
+
 // الكود ← توكن
 export async function exchange(platform, code, clientSecret) {
   const p = AD_PLATFORMS[platform];
@@ -46,6 +53,11 @@ export async function exchange(platform, code, clientSecret) {
   }
   if (platform === 'snap') return snapToken({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, p.clientId, clientSecret);
   if (platform === 'google') return googleToken({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, clientSecret);
+  if (platform === 'tiktok') { // توكن تيك توك مابيخلصش لحد ما المعلن يلغي الصلاحية
+    const b = ttOk(await json(await fetch(`${TT}/oauth2/access_token/`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ app_id: p.clientId, secret: clientSecret, auth_code: code }) })));
+    return { accessToken: b.access_token, refreshToken: null, expiresAt: null, advertiserIds: (b.advertiser_ids || []).map(String) };
+  }
   throw new Error('unsupported');
 }
 async function snapToken(params, clientId, clientSecret) {
@@ -81,18 +93,44 @@ export async function listAccounts(platform, token, app = {}) {
   if (platform === 'google') {
     const H = gHeaders(token, app);
     const b = await json(await fetch(`${GADS}/customers:listAccessibleCustomers`, { headers: H }));
-    const out = [];
+    const out = [], seen = new Set();
+    const add = (a) => { if (!seen.has(a.accountId)) { seen.add(a.accountId); out.push(a); } };
     for (const rn of b.resourceNames || []) {
       const id = rn.split('/')[1];
       try {
         const r = await gSearch(id, 'SELECT customer.descriptive_name, customer.currency_code, customer.time_zone, customer.manager FROM customer', H);
         const c = r[0]?.customer || {};
-        if (!c.manager) out.push({ accountId: id, name: c.descriptiveName || id, currency: c.currencyCode || null, timezone: c.timeZone || null });
+        if (!c.manager) { add({ accountId: id, name: c.descriptiveName || id, currency: c.currencyCode || null, timezone: c.timeZone || null }); continue; }
+        // حساب مدير (MCC): الحسابات اللي تحته بتتقري بـ login-customer-id بتاعه
+        const kids = await gSearch(id, "SELECT customer_client.id, customer_client.descriptive_name, customer_client.currency_code, customer_client.time_zone, customer_client.manager, customer_client.status FROM customer_client WHERE customer_client.manager = FALSE AND customer_client.status = 'ENABLED'", { ...H, 'login-customer-id': id });
+        for (const k of kids) { const x = k.customerClient || {};
+          add({ accountId: String(x.id), name: x.descriptiveName || String(x.id), currency: x.currencyCode || null, timezone: x.timeZone || null, loginCustomerId: id }); }
       } catch { /* حساب مقفول أو مالوش صلاحية */ }
     }
     return out;
   }
+  if (platform === 'tiktok') {
+    const b = ttOk(await json(await fetch(`${TT}/oauth2/advertiser/get/?${new URLSearchParams({ app_id: AD_PLATFORMS.tiktok.clientId, secret: app.clientSecret || '' })}`, { headers: { 'Access-Token': token } })));
+    const ids = (b.list || []).map(a => String(a.advertiser_id));
+    if (!ids.length) return [];
+    const info = ttOk(await json(await fetch(`${TT}/advertiser/info/?${new URLSearchParams({ advertiser_ids: JSON.stringify(ids), fields: JSON.stringify(['advertiser_id', 'name', 'currency', 'timezone']) })}`, { headers: { 'Access-Token': token } })));
+    const byId = Object.fromEntries((info.list || []).map(a => [String(a.advertiser_id), a]));
+    return (b.list || []).map(a => { const x = byId[String(a.advertiser_id)] || {};
+      return { accountId: String(a.advertiser_id), name: x.name || a.advertiser_name || String(a.advertiser_id), currency: x.currency || null, timezone: x.timezone || null }; });
+  }
   return [];
+}
+
+// صفوف تقرير تيك توك (campaign × stat_time_day) ← { date: [campaign] }. القيمة = العائد × الصرف.
+export function tiktokRowsToDays(rows = [], currency = null) {
+  const days = {};
+  for (const r of rows) {
+    const d = r.dimensions || {}, m = r.metrics || {}, date = String(d.stat_time_day || '').slice(0, 10), spend = +m.spend || 0;
+    if (!date || !(spend || +m.complete_payment)) continue;
+    (days[date] ||= []).push({ campaignId: String(d.campaign_id), name: m.campaign_name || '', spend,
+      purchases: +m.complete_payment || 0, value: Math.round(spend * (+m.complete_payment_roas || 0) * 100) / 100, currency });
+  }
+  return days;
 }
 
 const PURCHASE = ['omni_purchase', 'purchase', 'offsite_conversion.fb_pixel_purchase'];
@@ -125,7 +163,8 @@ export function tzOffset(tz, at = new Date()) {
 const addDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
 // صرف الحملات بين تاريخين (شاملين) ← { date: [campaign] }
-const gHeaders = (token, app) => ({ authorization: `Bearer ${token}`, 'developer-token': app.developerToken || '', 'content-type': 'application/json' });
+const gHeaders = (token, app = {}, login) => ({ authorization: `Bearer ${token}`, 'content-type': 'application/json',
+  ...(app.developerToken ? { 'developer-token': app.developerToken } : {}), ...(login ? { 'login-customer-id': String(login) } : {}) });
 async function gSearch(customerId, query, H) {
   const rows = [];
   let pageToken;
@@ -150,7 +189,7 @@ export function googleRowsToDays(rows = [], currency = null) {
 
 export async function fetchDays(platform, token, acct, from, to, app = {}) {
   if (platform === 'google') {
-    const rows = await gSearch(acct.accountId, `SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`, gHeaders(token, app));
+    const rows = await gSearch(acct.accountId, `SELECT segments.date, campaign.id, campaign.name, metrics.cost_micros, metrics.conversions, metrics.conversions_value FROM campaign WHERE segments.date BETWEEN '${from}' AND '${to}'`, gHeaders(token, app, acct.loginCustomerId));
     return googleRowsToDays(rows, acct.currency);
   }
   if (platform === 'meta') {
@@ -172,6 +211,18 @@ export async function fetchDays(platform, token, acct, from, to, app = {}) {
     const q = new URLSearchParams({ granularity: 'DAY', breakdown: 'campaign', fields: 'spend,conversion_purchases,conversion_purchases_value',
       start_time: `${from}T00:00:00.000${off}`, end_time: `${addDay(to, 1)}T00:00:00.000${off}` });
     return snapStatsToDays(await json(await fetch(`${SNAP_ADS}/adaccounts/${acct.accountId}/stats?${q}`, { headers: H })), names, acct.currency);
+  }
+  if (platform === 'tiktok') {
+    const rows = [];
+    for (let page = 1; page <= 20; page++) {
+      const q = new URLSearchParams({ advertiser_id: acct.accountId, report_type: 'BASIC', data_level: 'AUCTION_CAMPAIGN',
+        dimensions: JSON.stringify(['campaign_id', 'stat_time_day']), metrics: JSON.stringify(['campaign_name', 'spend', 'complete_payment', 'complete_payment_roas']),
+        start_date: from, end_date: to, page: String(page), page_size: '1000' });
+      const b = ttOk(await json(await fetch(`${TT}/report/integrated/get/?${q}`, { headers: { 'Access-Token': token } })));
+      rows.push(...(b.list || []));
+      if (page >= (b.page_info?.total_page || 1)) break;
+    }
+    return tiktokRowsToDays(rows, acct.currency);
   }
   return {};
 }

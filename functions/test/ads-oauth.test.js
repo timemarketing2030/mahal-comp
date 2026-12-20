@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { metaRowsToDays, snapStatsToDays, googleRowsToDays, tzOffset, authUrl, REDIRECT } from '../src/ads-oauth.js';
+import { metaRowsToDays, snapStatsToDays, googleRowsToDays, tiktokRowsToDays, tzOffset, authUrl, REDIRECT } from '../src/ads-oauth.js';
 
 test('ميتا: صف لكل حملة في اليوم، والشراء من omni_purchase قبل purchase', () => {
   const d = metaRowsToDays([
@@ -41,4 +41,12 @@ test('جوجل: التكلفة بالميكرو والتحويلات من الم
   const u = new URL(authUrl('google', 's'));
   assert.equal(u.searchParams.get('access_type'), 'offline');
   assert.equal(u.searchParams.get('scope'), 'https://www.googleapis.com/auth/adwords');
+});
+
+test('tiktok report rows → days', () => {
+  const d = tiktokRowsToDays([
+    { dimensions: { campaign_id: 7, stat_time_day: '2026-12-19 00:00:00' }, metrics: { campaign_name: 'X', spend: '100', complete_payment: '4', complete_payment_roas: '2.5' } },
+    { dimensions: { campaign_id: 8, stat_time_day: '2026-12-19 00:00:00' }, metrics: { spend: '0', complete_payment: '0' } },
+  ], 'SAR');
+  assert.deepEqual(d, { '2026-12-19': [{ campaignId: '7', name: 'X', spend: 100, purchases: 4, value: 250, currency: 'SAR' }] });
 });

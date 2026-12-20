@@ -682,7 +682,9 @@ async function adsFromAccountDays(brand, from, to) {
 export const adCampaigns = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const { brandId, account } = req.data || {};
   await accRole(req.auth, brandId);
-  const list = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }));
+  // البراند بيشوف حساباته + اللي لسه ماتحددلهاش براند، ومن غير اللي اتعلّم «مش محتاجه»
+  const list = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }))
+    .filter(a => !a.off && (!a.brandId || a.brandId === brandId));
   if (!account) return { accounts: list.map(a => ({ key: a.key, platform: a.platform, accountId: a.accountId, name: a.name || a.accountId, currency: a.currency || null, lastSync: a.lastSync || null })) };
   if (!list.some(a => a.key === account)) throw new HttpsError('not-found', 'الحساب ده مش متسحب.');
   const from = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
@@ -925,6 +927,7 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 });
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات
+export { influencersRefresh, influencersDaily, influencersCatalog } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
 
 // «📂 هات الصور من الدرايف»: صور كل منتج من فولدره (للكاتب فأعلى)
 export const productImages = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
@@ -1001,17 +1004,19 @@ async function adPull(p, days = 3) {
     const app = p === 'meta' ? {} : (await adAppRef(p).get()).data() || {};
     const fresh = await adsApi.freshToken(p, tok, app.clientSecret || null);
     if (fresh.refreshed) { delete fresh.refreshed; await adTokRef(p).set(fresh, { merge: true }); }
-    if (adsApi.AD_PLATFORMS[p].needsDevToken && !app.developerToken) throw new Error('توكن المطوّر بتاع Google Ads لسه مش متحفوظ.');
     const accounts = await adsApi.listAccounts(p, fresh.accessToken, app);
     const to = riyadhToday(), from = new Date(Date.parse(to) - (days - 1) * 864e5).toISOString().slice(0, 10);
     const errors = [];
+    // الحسابات اللي المدير علّم عليها «مش محتاجه» مابتتسحبش (بس اسمها بيتحدّث)
+    const off = new Set((await db.collection(`${WS}/adAccounts`).where('platform', '==', p).get()).docs.filter(d => d.data().off).map(d => d.id));
     for (const a of accounts) {
       const A = db.doc(`${WS}/adAccounts/${p}_${a.accountId}`);
+      if (off.has(A.id)) { await A.set({ name: a.name, currency: a.currency }, { merge: true }); continue; }
       try {
         const got = await adsApi.fetchDays(p, fresh.accessToken, a, from, to, app);
         const batch = db.batch();
         for (const d of acc.daysBetween(from, to)) batch.set(A.collection('days').doc(d), { campaigns: got[d] || [], currency: a.currency || null, at: new Date() });
-        batch.set(A, { platform: p, accountId: a.accountId, name: a.name, currency: a.currency, timezone: a.timezone, lastSync: new Date().toISOString(), lastError: null }, { merge: true });
+        batch.set(A, { platform: p, accountId: a.accountId, name: a.name, currency: a.currency, timezone: a.timezone, loginCustomerId: a.loginCustomerId || null, lastSync: new Date().toISOString(), lastError: null }, { merge: true });
         await batch.commit();
       } catch (e) { errors.push(`${a.name}: ${e.message}`); await A.set({ platform: p, accountId: a.accountId, name: a.name, currency: a.currency, lastError: e.message }, { merge: true }); }
     }
@@ -1050,10 +1055,24 @@ export const adPlatforms = onCall({ region: 'europe-west1' }, async req => {
   for (const [id, x] of Object.entries(adsApi.AD_PLATFORMS)) {
     const s = (await adStatRef(id).get()).data() || {};
     const accounts = x.ready ? (await db.collection(`${WS}/adAccounts`).where('platform', '==', id).get()).docs
-      .map(d => ({ key: d.id, name: d.data().name, currency: d.data().currency, lastSync: d.data().lastSync || null, lastError: d.data().lastError || null })) : [];
+      .map(d => ({ key: d.id, name: d.data().name, currency: d.data().currency, lastSync: d.data().lastSync || null, lastError: d.data().lastError || null, brandId: d.data().brandId || null, off: !!d.data().off })) : [];
     out.push({ id, name: x.name, ready: x.ready, hasSecret: !!s.hasSecret, needsDevToken: !!x.needsDevToken, hasDevToken: !!s.hasDevToken, status: s.status || 'pending', lastSync: s.lastSync || null, lastError: s.lastError || null, accounts });
   }
   return { platforms: out };
+});
+// كل حساب إعلاني يتربط ببراند، أو يتعلّم «مش محتاجه» فيتشال من السحب ومن قسم الحسابات
+export const adAccountSet = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth);
+  const key = String(req.data?.key || '');
+  if (!/^[a-z]+_[\w-]{1,60}$/.test(key)) throw new HttpsError('invalid-argument', 'الحساب مش مظبوط.');
+  const A = db.doc(`${WS}/adAccounts/${key}`);
+  const cur = await A.get();
+  if (!cur.exists) throw new HttpsError('not-found', 'الحساب ده مش متسحب.');
+  const off = !!req.data?.off, brandId = off ? null : (String(req.data?.brandId || '').slice(0, 40) || null);
+  if (brandId && !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+  await A.set({ off, brandId }, { merge: true });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `حساب إعلانات ${cur.data().name || key}: ${off ? 'اتشال (مش محتاجه)' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, by: email, at: new Date() });
+  return { ok: true };
 });
 export const adPullNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
   await requireAdmin(req.auth);

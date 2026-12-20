@@ -2,7 +2,7 @@
 // الأساس من حقول ووكومرس القياسية (موجودة في أي متجر).
 // اللي فوقها (شحن، دفع، تحقق، حقول خاصة) بييجي من metaMap: إعداد لكل متجر بيقول
 // «المفتاح الفلاني في meta_data معناه كذا في الطلب الموحّد». كده متجر جديد بإضافات مختلفة = إعداد مش كود.
-import { num, hashPhone } from './order.js';
+import { num, hashPhone, couponCodes } from './order.js';
 
 const STATUS = {
   pending: 'pending_payment', 'checkout-draft': 'pending_payment', processing: 'new', 'on-hold': 'on_hold',
@@ -39,6 +39,7 @@ export async function normalizeWooOrder(o, { brandId, metaMap = {} }) {
     subtotal: num((o.line_items || []).reduce((s, i) => s + num(i.subtotal), 0)),
     discount: num(o.discount_total), shippingCharged: num(o.shipping_total), tax: num(o.total_tax), total: num(o.total),
     refunded: num((o.refunds || []).reduce((s, r) => s + Math.abs(num(r.total)), 0)),
+    coupons: couponCodes((o.coupon_lines || []).map(c => c.code)),
     items: (o.line_items || []).map(i => ({ sku: i.sku || null, name: i.name, qty: i.quantity, price: num(i.price), total: num(i.total), productRef: String(i.variation_id || i.product_id) })),
     customer: {
       name: [o.billing?.first_name, o.billing?.last_name].filter(Boolean).join(' ') || null,
