@@ -25,7 +25,9 @@ export function daysBetween(from, to) {
   return out;
 }
 
-const nameKey = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+// توحيد الأسماء العربي: الهمزات والتشكيل والتطويل والمسافات، عشان «أمازون» و«امازون» يبقوا نفس الاسم
+const nameKey = v => String(v || '').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640\u200B-\u200F]/g, '')
+  .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').trim().replace(/\s+/g, ' ').toLowerCase();
 export function costIndex(docs) {
   const byKey = new Map(), bySku = new Map(), byName = new Map();
   for (const d of docs) {
