@@ -317,3 +317,4 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .tk-hot { margin-inline-end:4px; }
 .tk-side { flex:none; }
 .tk-empty { text-align:center; color:var(--muted); padding:28px 8px; } .tk-empty .big { font-size:2.2em; margin-bottom:6px; }
+.tk-tag { font-size:.72em; background:#fff4d6; color:#8a6400; border-radius:10px; padding:1px 6px; } .tk-person.on .tk-tag { background:rgba(255,255,255,.2); color:#fff; }

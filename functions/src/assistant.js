@@ -39,6 +39,7 @@ export function canRead(m, brandId, moduleId) {
 // المدير: أي حد. مدير البراند: أي حد في البراند. مدير القسم: فريق القسم ده في البراند ده بس.
 export function canDirect(me, target, brandId, moduleId) {
   if (!me || !target) return false;
+  if (target.isOwner) return false; // المالك مراقب: محدش بيوجّهله مهام ولا تنبيهات من هنا
   if (isBoss(me)) return true;
   if (!brandId || !target.brands?.[brandId] && !isBoss(target)) return false;
   if (brandManagerOf(me, brandId)) return true;
@@ -47,6 +48,9 @@ export function canDirect(me, target, brandId, moduleId) {
 }
 
 // الناس اللي يقدر يوجّهلهم في البراند/القسم ده
+// مدير البراند (في أي براند): بيوصله «تذكير» مش مهمة (قرار اسلام 2026-12-20). مدير القسم بياخد مهام عادي.
+export const isBrandManager = m => Object.values(m?.brands || {}).some(b => b?.manager);
+
 export function directable(me, members, brandId, moduleId) {
   return members.filter(t => t.email !== me.email && canDirect(me, t, brandId, moduleId));
 }
@@ -141,6 +145,7 @@ export function prepareTasks(me, members, brands, input) {
     if (!brand) throw new Error(t.brandId ? `المهمة ${i + 1}: البراند ${t.brandId} مش موجود.` : `المهمة ${i + 1}: اختار البراند.`);
     const module = brand.id && t.module ? String(t.module) : null;
     if (!canDirect(me, who, brand.id, module)) throw new Error(`المهمة ${i + 1}: مالكش صلاحية تنزّل مهام لـ ${who.name || email}${module ? ` في قسم ${module}` : ''} في ${brand.name}.`);
+    if (isBrandManager(who)) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
     return {
@@ -197,6 +202,7 @@ export function systemPrompt({ me, brands, today, modules, rules = '' }) {
     'إنت «مساعد Mahal Comp»، مساعد ذكي جوه منصة Mahal Comp لإدارة شغل البراندات (متاجر إلكترونية): الطلبات، المبيعات وخدمة العملاء، التجهيز والشحن، المنتجات، المحتوى، الإعلانات، والحسابات.',
     (me.dialect === 'sa' ? 'الشخص اللي بتكلمه سعودي: اتكلم معاه باللهجة السعودية البيضاء (زي: وش، الحين، اليوم، أبي، زين، ما فيه)، مش بالمصري. اكتب المهام والتنبيهات اللي هتوصل للفريق بالعربي الواضح.' : 'اتكلم بالعامية المصرية.') + ' باختصار وفي الصميم، والأرقام بالأرقام الإنجليزي. استخدم الأدوات تجيب البيانات الحقيقية قبل ما تجاوب، وماتألّفش أرقام. لو الأداة رجّعت خطأ صلاحية قول كده ببساطة.',
     'المهام والتنبيهات: لما الشخص يطلب تنزّل مهام أو توزّعها، شوف الفريق بأداة team واختار الناس حسب أدوارهم في القسم، وقسّم الشغل بالعدل، واكتب لكل واحد مهمة واضحة بمطلوب وميعاد. أدوات الكتابة (assign_tasks, send_notification, update_task) بتتعرض على الشخص يأكّدها، فبعد ما تستخدمها قوله باختصار إيه اللي اتجهّز وإنه يضغط «نفّذ».',
+    'المالك مراقب: ماتنزّلوش مهام. مدير البراند (👑) مابياخدش مهام، ابعتله تذكير بـ send_notification. مدير القسم والموظفين بياخدوا مهام عادي.',
     'التنبيه «عن طريقك» يعني إنت تصيغه وتبعته بعد تأكيده. ماتبعتش حاجة محدش طلبها.',
     `أقسام المنصة: ${modules}.`,
     `النهارده ${today} (بتوقيت السعودية).`,

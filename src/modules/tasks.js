@@ -5,6 +5,8 @@ import { MODULES } from './index.js';
 import { isLeader } from '../core/permissions.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
+// مدير البراند بيوصله «تذكير» (إشعار) مش مهمة؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
+const isBrandMgr = p => Object.values(p?.brands || {}).some(b => b?.manager);
 
 // البراندات والأقسام اللي «أنا» أقدر أوجّه «هو» فيها. نفس منطق canDirect في functions/src/assistant.js
 export function targetsFor(me, p, brands) {
@@ -82,12 +84,13 @@ function form({ store, member, brands, onDone }) {
   const dueBox = h('div', {}), prioBox = h('div', {});
   const msg = h('div', { class: 'tk-msg' });
   const step = (n, label, ...body) => h('div', { class: 'tk-step' }, h('div', { class: 'tk-step-h' }, h('span', { class: 'tk-n' }, n), label), ...body);
+  const head = h('h3', {}, '✅ مهمة جديدة'), reqLabel = h('span', {}, 'المطلوب');
 
   const drawPeople = () => {
     const f = q.value.trim();
     const list = people.filter(p => !f || (p.name || '').includes(f) || p.email.includes(f.toLowerCase()));
     peopleBox.replaceChildren(...(list.length ? list.map(p => h('button', { type: 'button', class: 'tk-person' + (st.who === p.email ? ' on' : ''), title: p.email,
-      onclick: () => { st.who = p.email; st.brand = null; st.mod = ''; drawPeople(); drawWhere(); } }, avatar(p), h('span', {}, p.name || p.email)))
+      onclick: () => { st.who = p.email; st.brand = null; st.mod = ''; drawPeople(); drawWhere(); drawMode(); } }, avatar(p), h('span', {}, p.name || p.email), isBrandMgr(p) ? h('small', { class: 'tk-tag' }, '👑 تذكير') : null))
       : [h('div', { class: 'muted small' }, people.length ? 'مفيش حد بالاسم ده' : 'مفيش حد تقدر تنزّله مهمة')]));
   };
   const drawWhere = () => {
@@ -97,7 +100,7 @@ function form({ store, member, brands, onDone }) {
     const bOpts = [...targets.map(t => [t.brand.id, t.brand.name]), ...(boss(member) ? [['', '🗂️ عامة']] : [])];
     if (st.brand === null || !bOpts.some(([v]) => v === st.brand)) st.brand = bOpts[0]?.[0] ?? '';
     const t = targets.find(x => x.brand.id === st.brand);
-    const mOpts = !t ? [] : [...(t.general ? [['', 'عام']] : []), ...t.mods.map(m => [m.id, m.icon + ' ' + m.name])];
+    const mOpts = !t || isBrandMgr(p) ? [] : [...(t.general ? [['', 'عام']] : []), ...t.mods.map(m => [m.id, m.icon + ' ' + m.name])];
     if (!mOpts.some(([v]) => v === st.mod)) st.mod = mOpts[0]?.[0] ?? '';
     whereBox.replaceChildren(...[
       bOpts.length > 1 ? seg(bOpts, st.brand, v => { st.brand = v; drawWhere(); }) : h('div', { class: 'small muted' }, bOpts[0]?.[1] || ''),
@@ -108,12 +111,22 @@ function form({ store, member, brands, onDone }) {
     dueBox.replaceChildren(h('div', { class: 'tk-due' }, seg([['', 'من غير'], [today(), 'النهارده'], [plusDays(1), 'بكرة'], [plusDays(3), 'بعد 3 أيام']], st.due, v => { st.due = v; drawDue(); }), d));
   };
   const drawPrio = () => prioBox.replaceChildren(seg([['normal', 'عادية'], ['high', '🔥 مهمة']], st.prio, v => { st.prio = v; drawPrio(); }));
+  // مدير البراند: الشاشة بتتحول لـ «تذكير»
+  const reminder = () => isBrandMgr(people.find(x => x.email === st.who));
+  const drawMode = () => {
+    const r = reminder();
+    head.textContent = r ? '⏰ تذكير لمدير البراند' : '✅ مهمة جديدة';
+    reqLabel.textContent = r ? 'التذكير' : 'المطلوب';
+    title.placeholder = r ? 'فكّره بإيه؟ مثلًا: تقرير الأسبوع مطلوب الخميس' : 'المطلوب إيه؟ مثلًا: راجع طلبات النهارده المتأخرة';
+    prioBox.hidden = r;
+    btn.textContent = r ? '⏰ ابعت التذكير' : '📨 نزّل المهمة';
+  };
   q.addEventListener('input', drawPeople);
   drawWhere(); drawDue(); drawPrio();
 
   // الفريق اللي تقدر توجّهه (السيرفر بيقصّه على صلاحيتك، لأن القواعد مابتسمحش لغير المدير يقرا الأعضاء)
   store.call('teamTask', { action: 'people' }).then(ms => {
-    people = ms.filter(p => p.email !== member.email && (boss(member) || targetsFor(member, p, brands).length))
+    people = ms.filter(p => p.email !== member.email && !p.isOwner && (boss(member) || targetsFor(member, p, brands).length))
       .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'ar'));
     drawPeople();
   }).catch(e => peopleBox.replaceChildren(h('div', { class: 'small' }, '⚠️ ' + e.message)));
@@ -123,6 +136,13 @@ function form({ store, member, brands, onDone }) {
     if (!title.value.trim()) return (msg.textContent = '⚠️ اكتب المطلوب'), (msg.className = 'tk-msg bad'), title.focus();
     btn.disabled = true; msg.className = 'tk-msg'; msg.textContent = 'بينزّل…';
     try {
+      if (reminder()) {
+        const body = [details.value.trim(), st.due && `الميعاد: ${st.due}`].filter(Boolean).join('\n');
+        await store.call('sendNotice', { to: [st.who], type: 'notice', title: '⏰ تذكير: ' + title.value.trim(), body, brandId: st.brand || null });
+        msg.className = 'tk-msg ok'; msg.textContent = '✓ التذكير وصل';
+        title.value = details.value = ''; st.due = ''; drawDue();
+        btn.disabled = false; return;
+      }
       const r = await store.call('teamTask', { action: 'create', notify: true, tasks: [{ assignee: st.who, title: title.value, details: details.value, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio === 'high' ? 'high' : 'normal' }] });
       msg.className = 'tk-msg ok'; msg.textContent = '✓ ' + r.done;
       title.value = details.value = ''; st.due = ''; st.prio = 'normal'; drawDue(); drawPrio(); onDone();
@@ -130,10 +150,10 @@ function form({ store, member, brands, onDone }) {
     btn.disabled = false;
   } }, '📨 نزّل المهمة');
   return h('section', { class: 'card tk-form' },
-    h('h3', {}, '✅ مهمة جديدة'),
+    head,
     step(1, 'لمين؟', q, peopleBox),
     step(2, 'فين؟', whereBox),
-    step(3, 'المطلوب', title, details),
+    step(3, reqLabel, title, details),
     step(4, 'الميعاد والأهمية', dueBox, prioBox),
     btn, msg);
 }
