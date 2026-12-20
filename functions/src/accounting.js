@@ -61,8 +61,9 @@ export function expensesForDay(expenses, day) {
     const amt = +e.amount || 0;
     if (!amt || !e.date) continue;
     let v = 0;
-    if (e.recurring === 'monthly') {
-      if (ym >= e.date.slice(0, 7) && (!e.until || ym <= e.until)) v = amt / daysInMonth(ym);
+    if (e.recurring === 'monthly' || e.recurring === 'yearly') {
+      // السنوي بيتوزّع على 12 شهر
+      if (ym >= e.date.slice(0, 7) && (!e.until || ym <= e.until)) v = amt / (e.recurring === 'yearly' ? 12 : 1) / daysInMonth(ym);
     } else if (e.date === day) v = amt;
     if (v) byCat[e.category || 'other'] = (byCat[e.category || 'other'] || 0) + v;
   }

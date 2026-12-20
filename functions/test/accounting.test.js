@@ -143,3 +143,9 @@ test('سلة: المنتج بالاسم لما مفيش رقم منتج، وال
   assert.equal(s.totals.cogs, 60);
   assert.equal(s.noItems, 1);
 });
+
+test('الاشتراك السنوي بيتوزّع على 12 شهر', () => {
+  const ex = [{ date: '2026-01-10', amount: 990 * 31 / 31, category: 'platform', recurring: 'yearly' }];
+  assert.equal(Math.round(expensesForDay(ex, '2026-12-05').platform * 31 * 12), 990);
+  assert.deepEqual(expensesForDay(ex, '2025-12-05'), {});
+});
