@@ -97,9 +97,12 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
   const seen = { payments: {}, couriers: {} };
   const days = Object.fromEntries(daysBetween(from, to).map(d => [d, { date: d, ...ZERO(), expByCat: {} }]));
   const missing = new Map();
-  let noItems = 0;
+  let noItems = 0, excluded = 0;
+  // منتجات وهمية (زي منتج بيتعمل بيه طلب بريال عشان البوليصة): الطلب اللي كل منتجاته منها مابيدخلش الحسابات خالص
+  const skip = new Set(String(settings.excludeProducts || '').split(/[,،\n]/).map(nameKey).filter(Boolean));
   for (const o of orders) {
     if (!o.createdAt) continue;
+    if (skip.size && o.items?.length && o.items.every(i => skip.has(nameKey(i.name)))) { excluded++; continue; }
     const row = days[riyadhDay(o.createdAt)];
     if (!row) continue;
     if (o.status === 'refunded') { row.refunds += +o.total || 0; row.refundOrders++; continue; }
@@ -135,7 +138,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     for (const k in row.expByCat) row.expByCat[k] = r2(row.expByCat[k]);
   }
   const list = Object.values(days);
-  return { days: list, totals: totalsOf(list), seen, noItems, missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+  return { days: list, totals: totalsOf(list), seen, noItems, excluded, missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
 }
 
 export function totalsOf(days) {

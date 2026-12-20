@@ -28,6 +28,7 @@ export const MODULES = [
       { id: 'pricingSkuCol', label: 'عمود كود المنتج (حرف زي B أو اسم العنوان)' },
       { id: 'pricingCostCol', label: 'عمود التكلفة (حرف أو اسم العنوان)' },
       { id: 'pricingNameCol', label: 'عمود اسم المنتج (اختياري)' },
+      { id: 'excludeProducts', label: 'منتجات وهمية تتشال من الحسابات (أسماء بفاصلة، زي: أمازون)' },
       { id: 'shipCostPerOrder', label: 'تكلفة الشحن علينا للطلب اللي شحنه مجاني (تقريبي، بالعملة)' },
       { id: 'payFeePct', label: 'عمولة الدفع والمنصة % من إجمالي الطلب (تقريبي)' },
     ],
