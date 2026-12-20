@@ -111,3 +111,24 @@ test('نظام المنتجات: التكلفة بالكود، والمصدر ب
   assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 45, source: 'sheet' }, { cost: 30, source: 'products' }), { cost: 30, source: 'products' });
   assert.deepEqual(mergeCost({ cost: 50, source: 'salla' }, { cost: 9, source: 'manual' }, { cost: 30, source: 'products' }), { cost: 9, source: 'manual' });
 });
+
+test('الشحن: المدفوع من العميل مش إيراد، والمجاني تكلفته علينا', () => {
+  const o = (id, ship) => ({ id, channel: 'salla', status: 'new', createdAt: '2026-12-03T09:00:00Z', total: 115 + ship, tax: 15, shippingCharged: ship, items: [] });
+  const s = summarize({ orders: [o('a', 0), o('b', 25)], settings: { shipCostPerOrder: 25 }, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(s.totals.revenue, 200);
+  assert.equal(s.totals.shipping, 25);
+  assert.equal(s.totals.freeShip, 1);
+  const all = summarize({ orders: [o('a', 0), o('b', 25)], settings: { shipCostPerOrder: 25, shipMode: 'all' }, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(all.totals.revenue, 225);
+  assert.equal(all.totals.shipping, 50);
+});
+
+test('عمولة كل طريقة دفع وتكلفة كل شركة شحن من الإعدادات', () => {
+  const o = (id, pm, courier, ship = 0) => ({ id, channel: 'salla', status: 'new', createdAt: '2026-12-03T09:00:00Z', total: 115 + ship, tax: 15, shippingCharged: ship, items: [], checks: { paymentMethod: pm }, shipping: { provider: courier } });
+  const fees = { payments: { tabby: { pct: 6, fixed: 1 }, mada: { pct: 1 } }, couriers: { 'سحاب': 18 } };
+  const s = summarize({ orders: [o('a', 'tabby', 'سحاب'), o('b', 'mada', 'أرامكس'), o('c', 'cod', 'سحاب', 25)], settings: { shipCostPerOrder: 25, payFeePct: 2 }, fees, from: '2026-12-03', to: '2026-12-03' });
+  assert.equal(s.totals.fees, r2(115 * 0.06 + 1 + 1.15 + 140 * 0.02));
+  assert.equal(s.totals.shipping, 18 + 25);
+  assert.deepEqual(s.seen.payments, { tabby: 1, mada: 1, cod: 1 });
+  assert.deepEqual(s.seen.couriers, { 'سحاب': 2, 'أرامكس': 1 });
+});

@@ -531,17 +531,18 @@ async function brandSummary(brandId, from, to) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses] = await Promise.all([
+  const [orders, costs, ads, expenses, fees] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items').get(),
+      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
     db.collection(`${B}/m/ads/daily`).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get(),
     db.collection(`${B}/m/accounting/expenses`).get(),
+    db.doc(`${B}/m/accounting/config/fees`).get(),
   ]);
   const s = acc.summarize({
     orders: orders.docs.map(d => d.data()), costs: costs.docs.map(d => d.data()),
     adsDays: Object.fromEntries(ads.docs.map(d => [d.id, d.data()])), expenses: expenses.docs.map(d => d.data()),
-    settings: brand.modules?.accounting || {}, from, to,
+    settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
   });
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s };
 }
