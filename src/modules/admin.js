@@ -498,7 +498,7 @@ async function boards({ store, user }) {
   const { byPersonDay } = await import('./sessions-view.js');
   const days = byPersonDay(sessions);
   const openAs = m => {
-    sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); location.hash = '#/'; location.reload();
+    sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); history.replaceState(null, '', location.pathname + location.search + '#/all/mytasks'); location.reload(); // من غير hashchange: كان بيعلّق على «بيحمّل…»
   };
   const mood = (d, on) => on ? '🟢 فاتح المنصة دلوقتي' : !d.length ? '😴 مادخلش الأسبوع ده' : d.length >= 5 ? '🔥 حاضر طول الأسبوع' : '🙂 بيدخل';
   return card('لوحات الفريق',
