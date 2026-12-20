@@ -502,7 +502,7 @@ async function fulfillmentRole(auth, brandId) {
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const role = modRole(m, brandId, 'fulfillment');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على تجهيز الطلبات.');
-  return { email, name: m?.name || email, role, isAdmin: !!(m?.isAdmin || m?.isOwner) };
+  return { email, name: m?.name || email, role, isAdmin: !!(m?.isAdmin || m?.isOwner), sysAdmin: !!m?.isAdmin };
 }
 
 export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
@@ -565,7 +565,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const who = await fulfillmentRole(req.auth, brandId);
   const rules = await loadRules(db, WS, brandId);
   // المعاينة (قايمة المستني الإصدار) لأي حد في القسم؛ الإصدار نفسه بقواعد البراند
-  if (dryRun === false && !canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
+  if (dryRun === false && !canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : rules.issueWho === 'prep' ? 'الإصدار لموظف التجهيز ومدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
   if (dryRun === false && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد البراند: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
   // الطلبات من المنصة نفسها (سلة متوصلة وبتتسحب كل ربع ساعة)، مش من لوحة الطلبات القديمة. «حدّث» بيسحب الجديد الأول.
   if (fresh) {

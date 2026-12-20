@@ -38,7 +38,8 @@ export const isFridayRiyadh = (now = new Date()) => new Date(now.getTime() + 3 *
 // نفس الدالة في المتصفح (src/core/rules.js) عشان الزراير تستخبى عند اللي مالوش.
 export const canIssue = (rules, who) => {
   const w = rules?.issueWho || RULE_DEFAULTS.issueWho;
-  return !!who && (w === 'admin' ? !!who.isAdmin : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) || !!who.isAdmin : who.role === 'manager' || !!who.isAdmin);
+  const sys = who?.sysAdmin ?? who?.isAdmin; // مدير النظام نفسه (من غير المالك)
+  return !!who && (w === 'admin' ? !!sys : w === 'prep' ? who.role === 'fulfillment' || !!sys : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) || !!who.isAdmin : who.role === 'manager' || !!who.isAdmin);
 };
 // أوامر لوحة التجهيز اللي بتعمل إصدار (لازم تعدّي على نفس القاعدة)
 export const ISSUE_COMMANDS = ['أصدر', 'وافق على الإصدار', 'إصدار استثنائي'];
