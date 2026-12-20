@@ -1,7 +1,7 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
 import { store } from './core/store.js';
-import { h, applyTheme, empty, brandMark } from './core/ui.js';
+import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById } from './modules/index.js';
 import { APP_NAME } from './core/config.js';
@@ -131,12 +131,13 @@ function renderShell(brand, mods, main, active) {
   const brandSel = ctx.brands.length > 1
     ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' ? active.id : 'home'}`) },
       h('option', { value: 'all', selected: here === 'all' }, '🗂️ كل البراندات'),
-      ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, `${brandMark(b)} ${b.name}`)))
-    : h('div', { class: 'brand-name' }, brand ? `${brandMark(brand)} ${brand.name}` : '');
+      ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, brandLabel(b))))
+    : h('div', { class: 'brand-name' }, brand ? brand.name : '');
+  const brandBox = h('div', { class: 'brand-box' }, brand ? brandLogo(brand, 34) : h('span', { class: 'blogo blogo-t all' }, '🗂️'), brandSel);
 
   const nav = h('nav', { class: 'side' },
     h('div', { class: 'logo' }, APP_NAME),
-    brandSel,
+    brandBox,
     mods.map(m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
       h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
       m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
@@ -149,7 +150,7 @@ function renderShell(brand, mods, main, active) {
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
-      h('header', { class: 'top' }, menuBtn, h('h1', {}, active ? `${active.icon} ${active.name}` : '')),
+      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : '')),
       main)));
 }
 

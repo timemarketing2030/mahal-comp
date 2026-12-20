@@ -1,5 +1,5 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
-import { h, card, applyTheme, brandMark, LOGO_CHOICES } from '../core/ui.js';
+import { h, card, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { MODULES, ROLE_LABELS } from './index.js';
 
@@ -48,7 +48,7 @@ async function brands({ store, refresh }, redraw) {
   };
 
   const rows = h('ul', { class: 'list brand-list' }, active.map(b => h('li', { class: b.id === ui.open ? 'on' : '' },
-    h('span', {}, h('b', {}, brandMark(b), ' ', b.name), ' ',
+    h('span', {}, h('b', {}, brandLogo(b, 24), ' ', b.name), ' ',
       h('small', { class: 'muted' }, `${(b.channels || []).length} قناة · ${Object.values(b.modules || {}).filter(m => m.enabled).length} قسم`)),
     h('button', { class: 'link', onclick: () => { ui.open = ui.open === b.id ? null : b.id; redraw(); } }, b.id === ui.open ? 'قفل' : 'إعدادات'))));
 
@@ -168,9 +168,14 @@ function brandEditor(b, store, refresh, redraw) {
       : field(`${m.icon} ${f.label}`, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
       onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } })))));
 
-  return card(`${brandMark(b)} إعدادات ${b.name}`,
+  return card([brandLogo(b, 28), ` إعدادات ${b.name}`],
     h('h4', {}, 'الهوية'), identity,
-    h('h4', {}, 'الرمز'), pick, h('p', { class: 'muted small' }, 'لو مفيش رمز، بيظهر أول حرف من اسم البراند.'),
+    h('h4', {}, 'اللوجو'),
+    h('div', { class: 'row', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, brandLogo(b, 56),
+      h('input', { value: b.identity.logoUrl || '', placeholder: brandLogoUrl(b) ? 'اللوجو الافتراضي شغال — حط رابط صورة تانية لو عايز تغيّره' : 'رابط صورة اللوجو (https://…png)', dir: 'ltr', style: 'flex:1;min-width:220px',
+        onchange: e => { const v = e.target.value.trim(); if (v && !/^https:\/\//.test(v)) { e.target.value = b.identity.logoUrl || ''; return alert('الرابط لازم يبدأ بـ https://'); } b.identity.logoUrl = v; save(true, 'غيّر اللوجو'); } })),
+    h('p', { class: 'muted small' }, 'اللوجو بيظهر في القايمة وفوق كل صفحة. لو الصورة ماحملتش بيظهر الرمز اللي تحت.'),
+    h('h4', {}, 'الرمز (احتياطي)'), pick, h('p', { class: 'muted small' }, 'لو مفيش رمز، بيظهر أول حرف من اسم البراند.'),
     h('h4', {}, 'الملفات والباك أب'), storageBox(b, redraw, store),
     h('h4', {}, 'المنصات والقنوات'), channels,
     h('p', { class: 'muted small' }, 'اضغط «ربط» وحط بيانات الـ API، والسيرفر بيجرّبها: لو نجحت الحالة بتبقى «متوصلة» لوحدها. «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),

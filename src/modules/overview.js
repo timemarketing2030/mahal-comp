@@ -1,5 +1,5 @@
 // «كل البراندات»: كل براند في كارت لوحده، بأرقامه وقنواته، وتدخل عليه بضغطة.
-import { h, card, money, brandMark } from '../core/ui.js';
+import { h, card, money, brandMark, brandLogo } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { roleIn, modulesFor } from '../core/permissions.js';
 
@@ -11,7 +11,7 @@ export async function render({ store, member, brands }) {
     const todays = orders.filter(o => o.createdAt?.slice(0, 10) === today);
     const mods = modulesFor(member, b).filter(m => m.scope === 'brand' && !m.always);
     return h('section', { class: 'card brand-card', style: `border-top:4px solid ${b.identity?.primary || '#2b2f36'}` },
-      h('h3', {}, h('span', { class: 'mark', style: `background:${b.identity?.primary || '#2b2f36'}` }, brandMark(b)), ' ', b.name),
+      h('h3', {}, brandLogo(b, 36), ' ', b.name),
       b.tagline ? h('p', { class: 'muted small' }, b.tagline) : null,
       canOrders ? h('div', { class: 'kpis' },
         h('div', { class: 'kpi' }, h('b', {}, todays.length), h('span', {}, 'طلبات النهارده')),

@@ -35,5 +35,19 @@ export function applyTheme(brand) {
 
 // رمز البراند: الإيموجي اللي اختاره، ولو مفيش يبقى أول حرف من اسمه.
 export const brandMark = b => b?.identity?.logo || (b?.name || '?').trim().charAt(0);
+// لوجو البراند الحقيقي (صورة). البراند يقدر يحط رابط لوجو من إعداداته (identity.logoUrl)،
+// ولأرض الأجداد وبروق فيه لوجو افتراضي: لوجو متجر سلة، ولوجو موقع بروق.
+const KNOWN_LOGOS = { ajdad: 'https://cdn.salla.sa/xQAQo/msGLWGJRwmWMhNmz7RNwn0aqpy70FNOvonPSChL6.png', broaq: 'assets/brands/broaq.png' };
+export const brandLogoUrl = b => b?.identity?.logoUrl || KNOWN_LOGOS[b?.id] || '';
+export function brandLogo(b, size = 28) {
+  const txt = () => h('span', { class: 'blogo blogo-t', style: { width: size + 'px', height: size + 'px', fontSize: Math.round(size * .55) + 'px', background: b?.identity?.primary || '#2b2f36' } }, brandMark(b));
+  const u = brandLogoUrl(b);
+  if (!u) return txt();
+  const img = h('img', { class: 'blogo', src: u, alt: b?.name || '', width: size, height: size, loading: 'lazy' });
+  img.addEventListener('error', () => img.replaceWith(txt()), { once: true });
+  return img;
+}
+// اسم البراند في القوايم النصية (من غير صور): الرمز بس لو مفيش لوجو
+export const brandLabel = b => brandLogoUrl(b) ? b.name : `${brandMark(b)} ${b.name}`;
 // رموز بتظهر على كل الأجهزة (ويندوز وأندرويد وآيفون القديم)
 export const LOGO_CHOICES = ['🏺','🌙','⭐','🌿','🌹','🌸','🍃','🔥','💎','👑','🕌','🐪','🌴','☕','🍯','🧴','💐','🎁','🛍️','📦','🏷️','🦅','🐎','🌾','🍂','🌺','✨','💫','🌟','⚜️','🔱','🎯'];

@@ -9,6 +9,12 @@ button, select, input { font:inherit; }
 .side { width:250px; background:var(--brand); color:#fff; display:flex; flex-direction:column; padding:18px 12px; gap:4px; position:sticky; top:0; height:100vh; overflow:auto; transition:background .3s; }
 .side .logo { font-weight:700; font-size:1.25em; padding:4px 10px 14px; letter-spacing:.5px; }
 .side .logo::first-letter { color:var(--accent); }
+.blogo { display:inline-grid; place-items:center; vertical-align:middle; border-radius:10px; object-fit:contain; background:#fff; padding:3px; box-sizing:border-box; flex:none; box-shadow:0 1px 3px rgba(0,0,0,.12); }
+.blogo-t { color:#fff; padding:0; font-weight:700; }
+.blogo-t.all { width:34px; height:34px; background:rgba(255,255,255,.15); font-size:18px; }
+.brand-box { display:flex; align-items:center; gap:8px; margin:0 4px 14px; }
+.brand-box .brand-switch, .brand-box .brand-name { margin:0; flex:1; min-width:0; }
+header.top .blogo { margin-inline-end:8px; }
 .brand-switch, .brand-name { margin:0 4px 14px; padding:9px 10px; border-radius:10px; border:0; background:rgba(255,255,255,.12); color:#fff; font-weight:600; }
 .brand-switch option { color:#000; }
 .side a { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; color:#fff; text-decoration:none; opacity:.85; }
