@@ -18,7 +18,7 @@ export const SEED = {
         orders: { enabled: true },
         products: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-products/' },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
-        influencers: { enabled: true },
+        influencers: { enabled: true }, series: { enabled: true },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
         fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
         ads: { enabled: true },

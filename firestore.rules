@@ -21,6 +21,9 @@ service cloud.firestore {
       // البلوجرز: المنسق ومدير القسم يكتبوا، والدفع (paid/paidAt) والمسح والإحصائيات لمدير القسم بس
       function infMgr(b) { return boss() || (member() && role(b, 'influencers') == 'manager'); }
       function infEdit(b) { return infMgr(b) || (member() && role(b, 'influencers') == 'coordinator'); }
+      // السلاسل: الكاتب ومدير القسم يكتبوا الحلقات، والسلسلة نفسها لمدير القسم
+      function serMgr(b) { return boss() || (member() && role(b, 'series') == 'manager'); }
+      function serEdit(b) { return serMgr(b) || (member() && role(b, 'series') == 'writer'); }
       function accEdit(b) { return boss() || (member() && role(b, 'accounting') in ['accountant', 'manager']); }
 
       allow read: if member();
@@ -39,7 +42,7 @@ service cloud.firestore {
         match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
         match /expenses/{id}     { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
-        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers']); }
+        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'series']); }
         // المنتجات: الكتالوج للي ليه دور يقرا، والكاتب فأعلى يعدّل. التكلفة لمدير القسم والحسابات بس.
         // نسخة المنصة (remote) السيرفر بس اللي يكتبها، والإعدادات لمدير القسم.
         match /m/products/{coll}/{id} {
@@ -54,6 +57,10 @@ service cloud.firestore {
           allow create: if coll in ['people', 'collabs'] && (infMgr(b) || (infEdit(b) && request.resource.data.get('paid', false) == false));
           allow update: if coll in ['people', 'collabs'] && (infMgr(b) || (infEdit(b) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paid', 'paidAt'])));
           allow delete: if false;
+        }
+        match /m/series/{coll}/{id} {
+          allow read: if canSee(b, 'series');
+          allow write: if (coll == 'episodes' && serEdit(b)) || (coll == 'shows' && serMgr(b));
         }
         // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
         match /m/star/{coll}/{id} {
