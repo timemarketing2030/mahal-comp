@@ -24,3 +24,8 @@ test('SKU مكرر: المنشور يكسب', () => {
 });
 
 test('صف من غير رقم سلة يتجاهل', () => { assert.deepEqual(statusRows({ sku: 'Z_1', status: 'live' }), []); });
+
+test('rawStatus من سلة يكسب: sale حتى لو خلصان = منشور', () => {
+  const m = statusMap([{ ref: 3, sku: 'B_1', status: 'out', rawStatus: 'sale' }, { ref: 4, sku: 'B_2', status: 'out', rawStatus: 'out' }]);
+  assert.equal(m.B_1.status, 'منشور'); assert.equal(m.B_2.status, 'مسودة');
+});

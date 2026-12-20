@@ -780,3 +780,4 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
 });
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
+export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات

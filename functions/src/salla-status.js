@@ -6,7 +6,7 @@
 export function statusRows(p) {
   if (!p || !p.ref) return [];
   const id = Number(p.ref) || p.ref;
-  const row = { id, status: p.status === 'live' ? 'منشور' : 'مسودة', url: p.url || '', img: (p.images && p.images[0]) || '' };
+  const row = { id, status: (p.rawStatus ? p.rawStatus === 'sale' : p.status === 'live') ? 'منشور' : 'مسودة', url: p.url || '', img: (p.images && p.images[0]) || '' };
   const skus = [p.sku, ...(p.variants || []).map(v => v && v.sku)].map(s => String(s || '').trim()).filter(Boolean);
   return [...new Set(skus)].map(sku => [sku, row]);
 }
