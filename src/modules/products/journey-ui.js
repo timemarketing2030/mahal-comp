@@ -4,7 +4,7 @@ import { h, money, empty } from '../../core/ui.js';
 import * as J from './journey.js';
 import { hasRoleIn } from '../../core/permissions.js';
 
-const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
+const toast = msg => { const t = h('div', { class: 'ff-toast', style: 'white-space:pre-line' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
 const days = iso => iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : null;
 const ago = iso => { const d = days(iso); return d == null ? '' : d <= 0 ? 'النهارده' : d === 1 ? 'من امبارح' : `من ${d} يوم`; };
 const fmt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '';
@@ -21,6 +21,12 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr-form .ro { background:#f7f5f0; border-radius:10px; padding:8px 10px; margin:6px 0; font-size:.92em; }
 .jr-form .ro b { font-weight:600; } .jr-form .ret { background:#fff3e6; border:1px solid #f0b46c; border-radius:10px; padding:8px 10px; margin:8px 0; }
 .jr-form table.rows input { width:100%; padding:5px; } .jr-form .sec { margin:6px 0; } .jr-form .sec small { display:block; }
+.jr-form .chk { position:sticky; bottom:0; max-height:40vh; overflow:auto; box-shadow:0 -2px 8px rgba(0,0,0,.06); border-radius:10px; padding:8px 10px; margin:8px 0; border:1px solid #e6d28a; background:#fff8dc; }
+.jr-form .chk.ok { border-color:#9fd3a8; background:#eaf6ec; } .jr-form .chk .r { font-size:.9em; margin:2px 0; white-space:pre-line; }
+.jr-form .chk .r.bad { color:#b45309; font-weight:600; } .jr-form .chk .r.good { color:#1e7a34; } .jr-form .chk .r.info { color:#5a4e42; }
+.jr-form .cnt { font-size:.8em; margin-inline-start:6px; padding:1px 6px; border-radius:8px; background:#f1efe9; font-weight:600; } .jr-form .cnt.bad { background:#fde3e1; color:#b3261e; } .jr-form .cnt.good { background:#e5f3e8; color:#1e7a34; }
+.jr-form .kws span { display:inline-block; margin:2px; padding:1px 8px; border-radius:12px; background:#ede4d6; font-size:.85em; } .jr-form .kws span.used { background:#d9ead3; color:#1e8449; text-decoration:line-through; font-weight:600; }
+.jr-form .prefix { color:#8a8178; font-size:.88em; } .jr-form details.rules { font-size:.88em; margin:6px 0; } .jr-form details.rules li { margin:2px 0; }
 .jr-lines input { width:100%; min-width:70px; padding:5px; } .jr-lines td { padding:2px 3px; vertical-align:top; }
 `));
 
@@ -189,6 +195,46 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const vals = {};
   const req = isItem ? (state.requests || []).find(r => r.code === doc.journey?.req) : null;
   const ret = (isItem ? doc.journey?.steps : doc.steps)?.[step.id]?.returned;
+  // 📏 العدّاد والتشيك: بيتحسبوا وانت بتكتب بنفس قواعد السيرفر
+  const rules = cfg.rules || J.rulesOf({});
+  const COUNT = { seoTitle: [rules.seo.titleMin, rules.seo.titleMax], seoSlug: [0, rules.seo.urlMax], seoDesc: [rules.seo.descMin, rules.seo.descMax] };
+  const counters = {};
+  const counter = key => (counters[key] = h('span', { class: 'cnt' }));
+  const chkBox = h('div', { class: 'chk' });
+  const kwBox = h('div', { class: 'kws' });
+  const prevDiv = h('div', { style: 'margin-top:8px' });
+  const prevBox = h('details', { class: 'ro' }, h('summary', {}, '👁️ معاينة الوصف النهائي (زي ما هيترفع على المتجر)'), prevDiv);
+  const keywords = req?.data?.keywords || [];
+  const refresh = () => {
+    if (!step.checks) return;
+    let after = doc;
+    try { after = J.applyPatch(doc, J.fieldsPatch(step, doc, vals, isItem, cfg)); } catch {}
+    const rows = J.stepChecks(cfg, step, after, { req });
+    const bad = rows.filter(r => !r[2]);
+    chkBox.className = 'chk' + (bad.length ? '' : ' ok');
+    chkBox.replaceChildren(h('b', {}, bad.length ? `📏 التشيك: فاضل ${bad.length}` : '📏 التشيك: ✅ كله تمام، تقدر تدوس «خلصت»'),
+      ...[...bad, ...rows.filter(r => r[2])].map(r => h('div', { class: 'r ' + (!r[2] ? 'bad' : r[3] === 'info' ? 'info' : 'good') }, r[1])));
+    const d = after.journey?.data || after.data || {};
+    // الوصف بيتبني عندنا بنفس دالة السيرفر (النصوص متأمّنة واللينكات https بس)
+    prevDiv.innerHTML = typeof after.description === 'string' ? after.description : '';
+    const len = k => String((k === 'seoTitle' || k === 'seoDesc' ? String(after[k] || '').replace(/\s+/g, ' ') : after[k]) || '').trim().length;
+    for (const [k, [lo, hi]] of Object.entries(COUNT)) if (counters[k]) { const n = len(k); counters[k].textContent = `${n}/${hi}`; counters[k].className = 'cnt ' + (!n ? '' : n < lo || n > hi ? 'bad' : 'good'); }
+    if (counters.sentence) {
+      const tpl = J.templateFor(cfg, doc.category);
+      const sc = tpl ? J.sentenceChecks(rules, tpl, d.sections || {}, { name: doc.name, qty: d.size, keywords }) : null;
+      const n = sc?.len || 0;
+      counters.sentence.textContent = `${n}/${rules.sentence.max} حرف` + (sc?.prefix ? ` (جملتك ${sc.bodyLen} من ${sc.lo}–${sc.hi})` : '');
+      counters.sentence.className = 'cnt ' + (!n ? '' : n < rules.sentence.min || n > rules.sentence.max ? 'bad' : 'good');
+      if (sc) kwBox.replaceChildren(sc.kws.length ? h('small', { class: 'muted' }, '🔑 الكلمات المفتاحية (المشطوبة اتستخدمت): ') : null, ...sc.kws.map(k => h('span', { class: k.used ? 'used' : '' }, k.k, k.name ? ' (في الاسم)' : '')));
+    }
+    if (step.checks === 'seo' && !counters.sentence) {
+      const used = t => J.normAr(t);
+      const all = [after.seoTitle, after.seoDesc].map(x => used(x || '')).join(' ');
+      const kws = J.keywordsOf(keywords);
+      kwBox.replaceChildren(kws.length ? h('small', { class: 'muted' }, '🔑 الكلمات المفتاحية (المشطوبة موجودة في العنوان أو الوصف): ') : null, ...kws.map(k => h('span', { class: all.includes(used(k)) ? 'used' : '' }, k)));
+    }
+  };
+  const rulesList = step.checks ? h('details', { class: 'rules' }, h('summary', {}, '📋 قواعد المرحلة دي'), h('ul', {}, J.rulesText(rules, step.checks).map(t => h('li', {}, t)))) : null;
   const fieldEl = f => {
     const cur = J.getVal(doc, f.key);
     const set = v => { vals[f.key] = v; };
@@ -205,13 +251,32 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
       if (tpl?.length) {
         const secs = { ...(isItem ? doc.journey?.data?.sections : doc.data?.sections) || {} };
         return h('div', {}, lab, h('small', { class: 'muted' }, 'كل قسم في الوصف لوحده؛ الوصف النهائي بيتبني منهم بالترتيب.'),
-          tpl.map(s => h('div', { class: 'sec' }, h('b', {}, s.label), s.hint ? h('small', { class: 'muted' }, s.hint) : null,
-            h('textarea', { rows: 3, readonly: !editable, onchange: e => { secs[s.n] = e.target.value; set({ sections: secs }); } }, secs[s.n] || ''))));
+          tpl.map(s => {
+            const isSent = String(s.label).trim() === rules.sentence.labels.sentence;
+            const prefix = isSent ? J.withWeight(doc.name, doc.journey?.data?.size) : '';
+            return h('div', { class: 'sec' }, h('b', {}, s.label), isSent ? counter('sentence') : null, s.hint ? h('small', { class: 'muted' }, s.hint) : null,
+              isSent && prefix ? h('div', { class: 'prefix' }, '🔒 بيتحط في أول الجملة لوحده: «', prefix, '» (مايتكتبش تاني)') : null,
+              h('textarea', { rows: isSent ? 4 : 3, readonly: !editable, onchange: e => { secs[s.n] = e.target.value; set({ sections: secs }); } }, secs[s.n] || ''));
+          }));
       }
       return h('div', {}, lab, h('textarea', { rows: 8, readonly: !editable, onchange: e => set({ html: e.target.value }) }, cur || ''));
     }
     if (f.type === 'images') return imagesField(env, doc, editable, set, lab);
+    if (f.type === 'links') {
+      const rows = structuredClone(Array.isArray(cur) ? cur : []); if (editable) rows.push({ w: '', u: '' });
+      const tb = h('tbody');
+      const fill = () => tb.replaceChildren(...rows.map((r, i) => h('tr', {},
+        h('td', {}, h('input', { value: r.w || '', placeholder: 'الكلمة زي ما هي في الوصف', readonly: !editable, onchange: e => { r.w = e.target.value; set(rows.filter(x => x.w || x.u)); } })),
+        h('td', {}, h('input', { value: r.u || '', placeholder: 'https://…', dir: 'ltr', readonly: !editable, onchange: e => { r.u = e.target.value; set(rows.filter(x => x.w || x.u)); } })),
+        editable ? h('td', {}, h('button', { class: 'link small', title: 'شيل', onclick: () => { rows.splice(i, 1); set(rows.filter(x => x.w || x.u)); fill(); refresh(); } }, '✕')) : null)));
+      fill();
+      return h('div', {}, lab, h('small', { class: 'muted' }, ' اللينك بيتحط على أول مكان للكلمة في الوصف.'),
+        h('table', { class: 'rows' }, h('thead', {}, h('tr', {}, h('th', {}, 'الكلمة'), h('th', {}, 'اللينك'), editable ? h('th', {}, '') : null)), tb),
+        editable ? h('button', { class: 'btn small', onclick: () => { rows.push({ w: '', u: '' }); fill(); } }, '➕ لينك') : null);
+    }
+    if (COUNT[f.key]) lab.append(counter(f.key));
     if (f.type === 'area' || f.type === 'html' || f.type === 'list') return h('div', {}, lab, h('textarea', { rows: f.type === 'list' ? 4 : 4, readonly: !editable, placeholder: f.type === 'list' ? 'كل واحدة في سطر' : '', onchange: e => set(e.target.value) }, Array.isArray(cur) ? cur.join('\n') : cur || ''));
+    if (COUNT[f.key]) lab.append(counter(f.key));
     return h('div', {}, lab, h('input', { value: cur ?? '', readonly: !editable, dir: f.type === 'url' || f.key === 'seoSlug' ? 'ltr' : 'auto', onchange: e => set(e.target.value) }));
   };
   const send = async (op, extra = {}, btn) => {
@@ -235,7 +300,10 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     ? h('div', { class: 'ro' }, h('b', { dir: 'ltr' }, doc.sku), ' · ', doc.name, doc.category ? ' · ' + doc.category : '',
         doc.price ? [' · ', money(doc.salePrice || doc.price, brand.currency || 'SAR')] : '', doc.journey?.data?.size ? ' · ' + doc.journey.data.size : '',
         doc.journey?.data?.notes ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), doc.journey.data.notes) : null,
-        doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · ')) : null)
+        doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · ')) : null,
+        who.isMgr && (doc.journey?.files || doc.journey?.filesError) ? h('div', { class: 'small' }, '📁 ملفات الدرايف: ',
+          [['desc', '✍️ الوصف'], ['seo', '🔍 السيو'], ['final', '📋 جاهز للرفع']].filter(([k]) => doc.journey.files?.[k]).map(([k, l]) => h('a', { href: doc.journey.files[k], target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, l)),
+          doc.journey.filesError ? h('span', { class: 'muted' }, ' ⚠️ ', doc.journey.filesError) : null) : null)
     : h('div', { class: 'ro' }, h('b', {}, doc.code), ' · ', doc.name, doc.category ? ' · ' + doc.category : '', doc.notes ? h('div', {}, doc.notes) : null);
   const prevSummary = isItem ? h('div', {},
     req ? readOnlyRequest(cfg, req) : null,
@@ -246,13 +314,23 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     head,
     ret && st !== 'done' ? h('div', { class: 'ret' }, '↩️ ', h('b', {}, 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
     prevSummary,
+    rulesList,
+    step.checks ? kwBox : null,
     step.fields.map(fieldEl),
+    step.checks ? prevBox : null,
+    step.checks ? chkBox : null,
     !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
     retBox,
     h('div', { class: 'bar' },
       editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
       editable && st !== 'done' ? h('button', { class: 'primary', onclick: e => send('done', {}, e.target) }, step.kind === 'approve' ? '✅ اعتمد (جاهز للرفع)' : step.kind === 'review' ? '✅ تمام، اتراجع' : '✅ خلصت') : null,
       h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق'))));
+  if (step.checks) {
+    const form = box.querySelector?.('.jr-form') || box;
+    let tm = null;
+    form.addEventListener('input', e => { if (e.target.matches('input,textarea')) { e.target.dispatchEvent(new Event('change')); clearTimeout(tm); tm = setTimeout(refresh, 120); } });
+    refresh();
+  }
   return box;
 }
 // معاينة الوصف من غير ما نحط HTML جاي من بيانات: نصوص بس بعناوين
@@ -322,6 +400,19 @@ function boardView(env, cfg, who, allOpen) {
 }
 
 // ─────────── إعدادات الرحلة (مدير القسم) ───────────
+// 📏 أرقام القواعد للبراند (اللي مايتكتبش بياخد القيمة الافتراضية)
+const RULE_KEYS = [['seo.titleMin', 'عنوان السيو: أقل حروف'], ['seo.titleMax', 'عنوان السيو: أكتر حروف'], ['seo.descMin', 'وصف السيو: أقل حروف'], ['seo.descMax', 'وصف السيو: أكتر حروف'],
+  ['seo.urlMax', 'الرابط: أكتر حروف'], ['seo.tagsMin', 'الوسوم: أقل عدد'], ['seo.tagsMax', 'الوسوم: أكتر عدد'], ['seo.altsMin', 'Alt: أقل عدد'], ['seo.altMax', 'Alt: أكتر حروف'],
+  ['sentence.min', 'الجملة: أقل حروف'], ['sentence.max', 'الجملة: أكتر حروف'], ['sentence.keywords', 'الجملة: كام كلمة مفتاحية'], ['minLinks', 'الهيبرة: أقل عدد لينكات']];
+function rulesCard(s, save) {
+  const R = J.rulesOf(s);
+  const get = k => k.split('.').reduce((o, x) => o?.[x], R);
+  const put = (k, v) => { const ks = k.split('.'); s.rules ||= {}; let o = s.rules; for (const x of ks.slice(0, -1)) o = (o[x] ||= {}); if (v === '' || v == null) delete o[ks[ks.length - 1]]; else o[ks[ks.length - 1]] = +v; };
+  return h('div', { class: 'card' }, h('h3', {}, '📏 قواعد الوصف والسيو'),
+    h('p', { class: 'muted small' }, 'الأرقام دي بتظهر للفريق جوه فورم الوصف والسيو (العدّاد والتشيك)، و«خلصت» مابتشتغلش غير لما كله يبقى ✅.'),
+    h('table', {}, h('tbody', {}, RULE_KEYS.map(([k, l]) => h('tr', {}, h('td', {}, l), h('td', {}, h('input', { type: 'number', min: 0, value: get(k), style: 'width:80px', onchange: e => put(k, e.target.value) })))))),
+    h('button', { class: 'primary', onclick: e => save('عدّل قواعد الوصف والسيو', e.target) }, '💾 احفظ'));
+}
 function settingsView(env, cfg) {
   const { store, brand, state } = env;
   const s = structuredClone(state.journey || {});
@@ -357,6 +448,7 @@ function settingsView(env, cfg) {
         h('p', { class: 'muted small' }, 'سطر «# القسم» وتحته أقسام الوصف: «رقم|العنوان|توضيح للكاتب (اختياري)». القسم اللي مالوش قالب بيتكتب وصفه في خانة واحدة.'),
         h('textarea', { rows: 10, dir: 'auto', style: 'width:100%', onchange: e => { s.templates = parseTpl(e.target.value); } }, tplText),
         h('button', { class: 'primary', onclick: e => save('عدّل قوالب الوصف', e.target) }, '💾 احفظ'))),
+    rulesCard(s, save),
     h('div', { class: 'card' }, h('h3', {}, '📦 النقل من النظام القديم'),
       h('p', { class: 'muted small' }, 'بيقرا الطلبات والمنتجات من تطبيق المنتجات القديم (من غير ما يغيّر فيه حاجة) ويكتبها هنا بنفس المرحلة اللي كل منتج واقف فيها. المنتجات اللي اتبدأت هنا مابتتلمسش.'),
       h('div', { class: 'bar' },

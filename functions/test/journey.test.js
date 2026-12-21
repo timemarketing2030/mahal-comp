@@ -45,19 +45,21 @@ test('بداية منتج: كود جديد بالبادئة، والتكلفة �
   assert.equal(J.nextReqCode(['REQ-009', 'REQ-010', 'X']), 'REQ-011');
 });
 
+const SEO_OK = { seoTitle: 'دهن عود كمبودي فاخر أصلي بثبات عالي للرجال والنساء', seoSlug: 'دهن-عود-كمبودي', seoDesc: 'و'.repeat(130), tags: 'أ، ب، ج', 'j:alt': 'صورة 1\nصورة 2\nصورة 3', 'j:schema': '{"@type":"Product"}', 'j:links': [{ w: 'أول', u: 'https://x.com/a' }] };
 test('المنتج: الوصف والصور والمتجر والسيو مع بعض، والمراجعة بعد الوصف والسيو، والاعتماد في الآخر', () => {
   let it = J.startProduct(cfg, { code: 'R', category: 'دهن العود' }, { id: 'L', name: 'دهن', price: 100 }, { skus: [], cost: 10 }).item;
   assert.deepEqual(J.openSteps(cfg, it, 'product').map(s => s.id), ['desc', 'images', 'store', 'seo']);
   // الوصف بيتبني من القالب على السيرفر
   const d = J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: { description: { sections: { 1: 'أول\n\nتاني', 2: '<b>عود</b>' }, html: '<script>x</script>' } } }, it);
-  assert.match(d.patch.description, /<h3>المقدمة<\/h3><p>أول<\/p><p>تاني<\/p>/);
+  assert.match(d.patch.description, /المقدمة<\/td><td[^>]*>أول<br><br>تاني/);
   assert.match(d.patch.description, /&lt;b&gt;عود/);
   assert.doesNotMatch(d.patch.description, /script/);
   it = J.applyPatch(it, d.patch);
   assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'save', values: { subtitle: 'x' } }, it), /خلصت/);
-  for (const [who, step, values] of [['d@x.com', 'images', { images: ['https://i/1.jpg'] }], ['st@x.com', 'store', {}], ['seo@x.com', 'seo', { seoTitle: 'ع', seoDesc: 'و', tags: 'أ، ب' }]])
+  for (const [who, step, values] of [['d@x.com', 'images', { images: ['https://i/1.jpg'] }], ['st@x.com', 'store', {}], ['seo@x.com', 'seo', SEO_OK]])
     it = J.applyPatch(it, J.act(cfg, W(who), { kind: 'item', step, op: 'done', values }, it).patch);
-  assert.deepEqual(it.tags, ['أ', 'ب']);
+  assert.deepEqual(it.tags, ['أ', 'ب', 'ج']);
+  assert.match(it.description, /<a href="https:\/\/x\.com\/a" style="[^"]*">أول<\/a>/);
   assert.deepEqual(J.openSteps(cfg, it, 'product').map(s => s.id), ['review']);
   // المراجع يرجّع السيو بملاحظة
   assert.throws(() => J.act(cfg, W('sug@x.com'), { kind: 'item', step: 'review', op: 'return', to: 'seo', note: '' }, it), /الملاحظة/);
@@ -65,7 +67,7 @@ test('المنتج: الوصف والصور والمتجر والسيو مع ب�
   assert.equal(it.journey.steps.seo.returned.note, 'العنوان طويل');
   assert.deepEqual(J.openSteps(cfg, it, 'product').map(s => s.id), ['seo']);
   assert.match(J.whereIs(cfg, it).label, /السيو \(seo\)/);
-  it = J.applyPatch(it, J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'seo', op: 'done', values: { seoTitle: 'أقصر' } }, it).patch);
+  it = J.applyPatch(it, J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'seo', op: 'done', values: { seoTitle: 'عنوان أقصر شوية بس لسه في الحدود المظبوطة' } }, it).patch);
   it = J.applyPatch(it, J.act(cfg, W('sug@x.com'), { kind: 'item', step: 'review', op: 'done', values: {} }, it).patch);
   assert.throws(() => J.act(cfg, W('sug@x.com'), { kind: 'item', step: 'approve', op: 'done' }, it), /مش دورك/);
   const ap = J.act(cfg, W('boss@x.com'), { kind: 'item', step: 'approve', op: 'done' }, it);
@@ -102,7 +104,7 @@ test('النظام القديم ← الرحلة الجديدة', () => {
   assert.equal(item.status, 'journey');
   assert.equal(item.journey.steps.seo.done, false);
   assert.equal(item.journey.steps.seo.returned.note, 'قصّر');
-  assert.match(item.description, /<h3>الرائحة<\/h3><p>ريحة<\/p>/);
+  assert.match(item.description, /الرائحة<\/td><td[^>]*>ريحة/);
   assert.deepEqual(item.tags, ['أ', 'ب']);
   assert.equal(item.journey.data.size, '3 مل');
   assert.deepEqual(J.openSteps(cfg, item, 'product').map(s => s.id), ['images', 'seo']);
@@ -114,4 +116,64 @@ test('النظام القديم ← الرحلة الجديدة', () => {
   assert.equal(doc.steps.suggest.done, true); assert.equal(doc.steps.research, undefined);
   assert.deepEqual(doc.data.keywords, ['دهن', 'عود']);
   assert.equal(doc.lines[0].salePrice, 150); assert.deepEqual(rc, { L1: 50 });
+});
+
+test('قواعد الوصف والسيو (زي القديم): الجملة 150–160 حرف بالاسم والوزن، والسيو بالحدود، والهيبرة', async () => {
+  const C = await import('../src/checks.js');
+  const R = C.rulesOf({});
+  const tpl = [{ n: '5', label: 'الميزة' }, { n: '6', label: 'مناسب لـ (الجملة)' }, { n: '7', label: 'الضمان (الجملة)' }, { n: '8', label: '✍️ الجملة' }, { n: '19', label: 'مناسب لـ' }, { n: '20', label: 'مناسب لـ' }];
+  const ctx = { name: 'دهن عود كمبودي', qty: '3 جرام', keywords: ['دهن عود — الأساسية', 'عود كمبودي'] };
+  // لسه مكتبش: الحساب بيظهر كتنبيه، والعدد ناقص
+  let r = C.descChecks(R, tpl, { 5: 'ثبات طويل', 6: 'المناسبات', 7: 'ضمان الأصالة' }, ctx);
+  assert.ok(r.rows.some(x => x[0] === 'حساب الحروف' && x[2]));
+  assert.ok(r.rows.some(x => x[0] === 'عدد الحروف' && !x[2]));
+  const body = 'برائحة خشبية دافئة وثبات طويل يدوم معك طوال اليوم، مثالي للمناسبات والسهرات الراقية والهدايا الفاخرة، مع ضمان الأصالة الكاملة لكل عبوة';
+  r = C.descChecks(R, tpl, { 5: 'ثبات طويل', 6: 'المناسبات', 7: 'ضمان الأصالة', 8: body }, ctx);
+  const s = r.sentence;
+  assert.ok(s.sentence.startsWith('دهن عود كمبودي 3 جرام برائحة'));
+  assert.ok(s.sentence.endsWith('.'));
+  assert.equal(s.len, s.sentence.length);
+  const cnt = r.rows.find(x => x[0] === 'عدد الحروف');
+  assert.equal(cnt[2], s.len >= 150 && s.len <= 160, cnt[1]);
+  // نقطة وسط الجملة مرفوضة
+  r = C.descChecks(R, tpl, { 5: 'ثبات طويل', 6: 'المناسبات', 7: 'ضمان الأصالة', 8: 'جملة أولى. وجملة تانية فيها ثبات طويل للمناسبات وضمان الأصالة' }, ctx);
+  assert.ok(r.rows.some(x => x[0] === 'نقط وسط الجملة' && !x[2]));
+  // الوصف: خانات (الجملة) مابتظهرش، والجملة بالاسم، ونفس العنوان ورا بعض قايمة
+  const J2 = await import('../src/journey.js');
+  const html = J2.composeSections(tpl, { 5: 'ثبات طويل', 6: 'x', 7: 'y', 8: body, 19: 'الرجال', 20: 'النساء' }, { rules: R, ...ctx, links: [{ w: 'السهرات', u: 'https://s.sa/a' }] });
+  assert.match(html, /^<div[^>]*><h2[^>]*>دهن عود كمبودي<\/h2><p[^>]*>دهن عود كمبودي 3 جرام/);
+  assert.doesNotMatch(html, /الميزة|\(الجملة\)/);
+  assert.match(html, /🎯 مناسب لـ<\/h3><ul[^>]*><li>✅ الرجال<\/li><li>✅ النساء<\/li><\/ul>/);
+  assert.match(html, /<a href="https:\/\/s\.sa\/a" style="[^"]*">السهرات<\/a>/);
+  // السيو
+  const seo = C.seoChecks(R, { title: 'دهن عود كمبودي فاخر أصلي بثبات عالي جداً', slug: 'دهن عود', desc: 'قصير', tags: ['أ'], alt: 'a\nb\nc', schema: 'x' }, ctx.keywords);
+  const by = k => seo.find(x => x[0] === k);
+  assert.ok(by('عنوان الصفحة')[2]);
+  assert.match(by('الرابط')[1], /مسافات/);
+  assert.match(by('وصف الصفحة')[1], /زوّد/);
+  assert.ok(!by('الوسوم')[2]);
+  assert.ok(by('Alt الصور')[2]);
+  assert.ok(!C.seoChecks(R, { title: 'عنوان طويل كفاية بس مافيهوش ولا كلمة من المطلوب' }, ctx.keywords)[0][2]);
+  // الهيبرة: الكلمة لازم تبقى في الوصف واللينك https
+  assert.ok(!C.linkChecks(R, [], 'نص')[0][2]);
+  assert.ok(C.linkChecks(R, [{ w: 'نص', u: 'https://a.b' }], 'نص الوصف').every(x => x[2]));
+  assert.ok(!C.linkChecks(R, [{ w: 'مش موجود', u: 'https://a.b' }], 'نص الوصف')[0][2]);
+  // إعداد البراند بيغيّر الأرقام
+  assert.equal(C.rulesOf({ rules: { seo: { titleMax: 70 } } }).seo.titleMax, 70);
+  assert.equal(C.rulesOf({ rules: { seo: { titleMax: 70 } } }).seo.titleMin, 30);
+});
+
+test('checks.js نفس الملف في الواجهة والسيرفر', () => {
+  assert.equal(readFileSync(new URL('../src/checks.js', import.meta.url), 'utf8'), readFileSync(new URL('../../src/modules/products/checks.js', import.meta.url), 'utf8'));
+});
+
+test('ملفات الدرايف بعد كل مرحلة', () => {
+  const doc = { sku: 'Oud_099', name: 'عود تجربة', subtitle: 'فرعي', description: '<p>وصف</p>', seoTitle: 'عنوان', seoSlug: 'oud', seoDesc: 'وصف <صفحة>', tags: ['a', 'b'],
+    journey: { data: { alt: 'صورة 1', schema: '{"@type":"Product"}', links: [{ w: 'عود', u: 'https://x.com' }] } } };
+  assert.equal(J.driveFiles('desc', doc)[0].title, 'Oud_099 — ✍️ الوصف');
+  assert.match(J.driveFiles('desc', doc)[0].html, /<p>وصف<\/p>/);
+  assert.match(J.driveFiles('seo', doc)[0].html, /وصف &lt;صفحة&gt;/);
+  const fin = J.driveFiles('approve', doc)[0];
+  assert.equal(fin.key, 'final'); assert.match(fin.html, /📋|السيو/); assert.match(fin.html, /https:\/\/x.com/);
+  assert.deepEqual(J.driveFiles('images', doc), []);
 });
