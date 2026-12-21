@@ -54,6 +54,7 @@ function demoStore() {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
     async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
+    async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
     async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...data, at: new Date().toISOString(), by: user?.email }; save(); },
@@ -66,6 +67,7 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'backupNow') { const at = new Date().toISOString(); db.backup ||= {}; if (data.action === 'provision') { db.backup._platform = { ...(db.backup._platform || {}), sheet: { url: 'https://drive.google.com/' } }; save(); return db.backup._platform; } for (const id of data.id ? [data.id] : [...db.brands.map(b => b.id), '_platform']) db.backup[id] = { ...(db.backup[id] || {}), at, ok: true, tabs: 3, rows: 42, error: null, failed: [] }; save(); return db.backup; }
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
       if (name === 'teamTask') {
@@ -290,6 +292,7 @@ async function firebaseStore() {
       return all(ws('brands', brandId, 'orders'), fs.where('createdAt', '>=', since), fs.orderBy('createdAt', 'desc'), fs.limit(5000));
     },
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
+    async backupStatus() { return all(ws('backup')); },
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
     // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
     async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
