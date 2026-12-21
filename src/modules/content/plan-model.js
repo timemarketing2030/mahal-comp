@@ -199,3 +199,7 @@ export function autoPlan(rows, month, { events = [], friday = false, dailyStory 
   rows.sort((a, b) => (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
   return add.length;
 }
+
+// صف scoreMonth بمفاتيح مقاييس دور «المحتوى» في الموظف المثالي
+export const starRow = r => ({ name: r.name, onTimePct: r.onTimePct ?? null, delivered: r.done || 0, stars: r.avgStars ?? null, ideas: r.ideasOk || 0,
+  replyMin: r.replied ? r.replyMin : null, returned: r.returned || 0 });
