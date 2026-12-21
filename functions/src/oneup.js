@@ -103,8 +103,12 @@ export function buildSchedule(input, owned, { now = new Date() } = {}) {
 // حالة المنشورات من getscheduledpostsbyid → { postId: 'Scheduled' | 'Published' | … }
 export function statusMap(rows) {
   const out = {};
-  for (const r of rows || []) if (r?.post_id != null) out[String(r.post_id)] = String(r.isPublished || r.status || 'Scheduled');
+  // المسودات والمنشورات الممسوحة بترجع Unknown/NA: بنسيب الحالة القديمة زي ما هي
+  for (const r of rows || []) {
+    const s = String(r?.isPublished || r?.status || 'Scheduled');
+    if (r?.post_id != null && !/^(unknown|na)$/i.test(s)) out[String(r.post_id)] = s;
+  }
   return out;
 }
-export const STATUS_AR = { scheduled: 'متجدول', published: 'اتنشر', failed: 'فشل', draft: 'مسودة', na: 'مش موجود' };
+export const STATUS_AR = { scheduled: 'متجدول', published: 'اتنشر', failed: 'فشل', draft: 'مسودة', na: 'مش موجود', unknown: 'مسودة أو اتمسح' };
 export const statusAr = s => STATUS_AR[String(s || '').toLowerCase()] || String(s || '');
