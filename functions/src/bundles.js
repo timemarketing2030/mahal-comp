@@ -3,7 +3,9 @@
 // الملفات بتتعمل من السيرفر وقت الطلب: البوليصات PDF واحد بنفس ترتيب الطلبات، والفواتير بيانات بتتطبع في المتصفح.
 import { PDFDocument } from 'pdf-lib';
 import { FieldValue } from 'firebase-admin/firestore';
-import { relay, salla } from './salla-issue.js';
+import { relay, salla, isTarget } from './salla-issue.js';
+import { spGet, AMAZON } from './marketplaces.js';
+import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
@@ -27,6 +29,23 @@ export function trackingFromHistory(list) {
     const m = String(h?.note || '').match(/(?:رقم شحنة|رقم الشحنة|رقم البوليصة|tracking)[^\d]{0,6}(\d{6,})/i);
     if (m) return { tracking: m[1], courier: String(h?.created_by?.name || '').trim() };
   }
+  return null;
+}
+
+
+// ليه بوليصة الطلب ماطلعتش أو طلعت غلط؟ (خبرة الإصدار بالمتصفح: الكود الجغرافي، والشركة الغلط)
+const GEO_RE = /الكود الجغرافي|كود جغرافي|geo.?code|العنوان الوطني|short.?address|national.?address/i;
+const FAIL_RE = /فشل|تعذر|تعذّر|خطأ|رفض|مرفوض|error|failed|invalid/i;
+export function diagnose(histories, courier, rules = {}) {
+  if (courier && !isTarget(courier, rules) && rules.convertMatch) {
+    let re = null; try { re = new RegExp(rules.convertMatch, 'i'); } catch { /* قاعدة غلط */ }
+    if (re && re.test(courier)) return { kind: 'wrong', msg: `البوليصة طلعت على «${courier}» والمفروض ${rules.convertToName || 'الشركة البديلة'}. ${rules.wrongLabelSteps || WRONG_DEF}` };
+  }
+  const notes = (histories || []).map(h => String(h?.note || h?.comment || '')).filter(Boolean);
+  const geo = notes.find(n => GEO_RE.test(n));
+  if (geo) return { kind: 'geo', msg: `شركة الشحن رفضت العنوان (الكود الجغرافي / العنوان الوطني). ${rules.geoFixSteps || GEO_DEF}` };
+  const fail = notes.find(n => FAIL_RE.test(n) && /بوليص|شحن|shipping|policy/i.test(n));
+  if (fail) return { kind: 'fail', msg: 'المتجر رفض إصدار البوليصة: ' + fail.slice(0, 160) };
   return null;
 }
 
@@ -64,13 +83,18 @@ async function sallaCtx(db, WS, brandId) {
 }
 
 // رقم البوليصة وشركتها لكل طلب في التجميعة (وبيتحفظوا عشان المرة الجاية ماتسألش سلة تاني)
-async function fillTracking(db, WS, brandId, b, ctx) {
+async function fillTracking(db, WS, brandId, b, ctx, rules = {}) {
   let changed = false;
   for (const o of b.orders) {
-    if (o.tracking || !o.id) continue;
+    if (!o.id || (o.tracking && o.checked)) continue;
     const h = await salla(ctx.r, ctx.token, 'get', `orders/${o.id}/histories`).catch(() => null);
-    const t = trackingFromHistory(h?.body?.data);
-    if (t) { o.tracking = t.tracking; if (t.courier) o.courier = t.courier; changed = true; }
+    const list = h?.body?.data || [];
+    const t = trackingFromHistory(list);
+    if (t) { o.tracking = t.tracking; if (t.courier) o.courier = t.courier; }
+    const d = diagnose(t ? [] : list, t ? o.courier : null, rules);
+    o.problem = d ? d.msg : null; o.problemKind = d ? d.kind : null; o.checked = !!t && !d;
+    if (!o.admin) { const x = await salla(ctx.r, ctx.token, 'get', `orders/${o.id}`).catch(() => null); o.admin = x?.body?.data?.urls?.admin || null; }
+    changed = true;
   }
   if (changed) await db.doc(`${WS}/brands/${brandId}/bundles/${b.id}`).update({ orders: b.orders });
 }
@@ -79,9 +103,10 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
   if (!b) throw new Error('التجميعة مش موجودة');
   b.id = id;
-  if (b.channel === 'salla') await fillTracking(db, WS, brandId, b, await sallaCtx(db, WS, brandId));
+  if (b.channel === 'salla') await fillTracking(db, WS, brandId, b, await sallaCtx(db, WS, brandId), rules);
   const out = await PDFDocument.create(), missing = [];
   for (const o of b.orders) {
+    if (o.problem) { missing.push(`${o.ref}: ${o.problem}`); if (o.problemKind !== 'wrong') continue; }
     const url = labelUrlFor(o.courier, o.tracking, rules.labelUrls);
     if (!url) { missing.push(`${o.ref}: ${o.tracking ? 'مش عارف رابط بوليصة «' + (o.courier || 'الشركة') + '»' : 'البوليصة لسه ماطلعتش'}`); continue; }
     try {
@@ -138,4 +163,100 @@ export async function collectIssued(db, WS, brandId, by, days = 3) {
   }
   const id = await addToBundle(db, WS, brandId, 'salla', items, by);
   return { added: items.length, id };
+}
+
+// صورة من رابط ← data URL (عشان المتصفح يرسمها من غير مشاكل CORS). الصور الكبيرة بتتساب.
+async function imgData(url, max = 1.5e6) {
+  if (!url || !/^https:\/\//.test(url)) return null;
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > max) return null;
+    return `data:${r.headers.get('content-type') || 'image/jpeg'};base64,${buf.toString('base64')}`;
+  } catch { return null; }
+}
+
+// بيانات الإهداء من تفاصيل الطلب: المتجر بيحطها في أماكن مختلفة (الهدية، المستلم، خيارات المنتج، الملاحظات)، فبندوّر في الكل
+export function giftOf(od = {}) {
+  const texts = [], images = [];
+  const pushT = v => { const t = String(v ?? '').trim(); if (t && !texts.includes(t) && !/^https?:\/\//.test(t)) texts.push(t); };
+  const pushI = v => { const t = String(v ?? '').trim(); if (/^https:\/\/.+/.test(t) && !images.includes(t)) images.push(t); };
+  const walk = (x, gifty, depth = 0) => {
+    if (x == null || depth > 5) return;
+    if (Array.isArray(x)) return x.forEach(y => walk(y, gifty, depth + 1));
+    if (typeof x === 'object') {
+      for (const [k, v] of Object.entries(x)) {
+        const g = gifty || /gift|هدي|إهدا|اهدا|بطاق/i.test(k) || (typeof x.name === 'string' && /هدي|إهدا|اهدا|بطاق|عبار/i.test(x.name));
+        if ((/url|link|thumbnail/i.test(k) && !/image/i.test(k)) || (k === 'name' && 'value' in x)) continue;
+        walk(v, g, depth + 1);
+        if (g && typeof v === 'string') { /image|img|photo|صور/i.test(k) || /\.(png|jpe?g|webp)(\?|$)/i.test(v) ? pushI(v) : /text|message|note|value|msg|عبار|نص|name/i.test(k) && pushT(v); }
+      }
+    }
+  };
+  walk({ gift: od.gift, is_gift: od.is_gift, gift_message: od.gift_message, items: (od.items || []).map(i => ({ options: i.options, notes: i.notes })) }, false);
+  const rc = od.receiver || od.gift?.receiver || null;
+  const receiver = rc ? { name: rc.name || [rc.first_name, rc.last_name].filter(Boolean).join(' ') || '', phone: String((rc.mobile_code || rc.country_code || '') + (rc.mobile || rc.phone || '')) } : null;
+  if (od.notes && /هدي|إهدا|اهدا|بطاق/.test(String(od.notes))) pushT(od.notes);
+  return { texts: texts.slice(0, 6), images: images.slice(0, 2), receiver };
+}
+
+export async function bundleGifts(db, WS, brandId, id) {
+  const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
+  if (!b) throw new Error('التجميعة مش موجودة');
+  const gifts = b.orders.filter(o => o.gift);
+  if (!gifts.length || b.channel !== 'salla') return { gifts: [], missing: [] };
+  const ctx = await sallaCtx(db, WS, brandId), out = [], missing = [];
+  for (const o of gifts) {
+    const od = o.id ? (await salla(ctx.r, ctx.token, 'get', `orders/${o.id}`).catch(() => null))?.body?.data : null;
+    if (!od) { missing.push(o.ref + ': تفاصيل الطلب ماوصلتش'); continue; }
+    const g = giftOf(od), c = od.customer || {};
+    const imgs = (await Promise.all(g.images.map(u => imgData(u)))).filter(Boolean);
+    if (!g.texts.length && !imgs.length) missing.push(o.ref + ': مالقيتش نص الإهداء في الطلب (اتأكد من صفحة الطلب)');
+    out.push({ ref: o.ref, from: c.full_name || [c.first_name, c.last_name].filter(Boolean).join(' ') || o.customer || '', to: g.receiver, texts: g.texts, images: imgs, city: c.city || o.city || '' });
+  }
+  return { gifts: out, missing };
+}
+
+// ملف تجهيز أمازون: طلبات أمازون اللي البراند بيشحنها بنفسه ولسه ماتشحنتش، بصورة كل منتج (من كتالوج أمازون، وإلا من المتجر بالـ SKU)
+export async function amazonPrep(db, WS, brandId) {
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+  const ch = (brand.channels || []).find(c => c.type === 'amazon' && c.status === 'live' && c.secretKey);
+  if (!ch) throw new Error('أمازون مش متوصلة للبراند ده');
+  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'amazon').where('status', 'in', ['new', 'preparing']).limit(60).get();
+  const orders = q.docs.map(d => d.data()).filter(o => o.ext?.amazon?.fulfillment !== 'AFN').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  if (!orders.length) return { orders: [], missing: [] };
+  const sec = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
+  const cache = db.doc(`${WS}/brands/${brandId}/m/amazonImages`), known = (await cache.get()).data() || {};
+  let sctx = null; const missing = [], fresh = {};
+  const urlFor = async it => {
+    const key = String(it.productRef || it.sku || '').replace(/[./]/g, '_');
+    if (key && known[key]) return known[key];
+    let url = null;
+    if (it.productRef) {
+      try { const p = await spGet(sec, sec, `/catalog/2022-04-01/items/${encodeURIComponent(it.productRef)}`, { marketplaceIds: AMAZON.marketplaces.SA, includedData: 'images' });
+        const imgs = (p.images || []).flatMap(x => x.images || []).filter(x => x.variant === 'MAIN' || !x.variant).sort((a, b) => Math.abs((a.width || 0) - 600) - Math.abs((b.width || 0) - 600));
+        url = imgs[0]?.link || null; } catch { /* الكتالوج مش في صلاحيات التطبيق */ }
+    }
+    if (!url && it.sku) {
+      try { sctx = sctx || await sallaCtx(db, WS, brandId);
+        const r = await salla(sctx.r, sctx.token, 'get', `products/sku/${encodeURIComponent(it.sku)}`);
+        const p = r.body?.data || {}; url = p.main_image || p.thumbnail || p.images?.[0]?.url || null; } catch { /* مش لاقيه */ }
+    }
+    if (key && url) fresh[key] = url;
+    return url;
+  };
+  const out = [];
+  for (const o of orders) {
+    const items = [];
+    for (const it of o.items || []) {
+      const url = await urlFor(it);
+      const img = await imgData(url);
+      if (!img) missing.push(`${o.number}: مالقيتش صورة «${String(it.name || it.sku).slice(0, 40)}»`);
+      items.push({ name: it.name || it.sku || it.productRef, sku: it.sku || '', asin: it.productRef || '', qty: it.qty || 1, img });
+    }
+    out.push({ number: o.number, at: o.createdAt, city: o.customer?.city || '', items });
+  }
+  if (Object.keys(fresh).length) await cache.set(fresh, { merge: true });
+  return { orders: out, missing };
 }
