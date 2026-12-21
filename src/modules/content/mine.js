@@ -43,7 +43,7 @@ const days = s => { const t = Date.parse(s); return isNaN(t) ? null : Math.floor
 
 // مصدر الفكرة: الفريق كتبها بإيده (كود F)، ولا مقترح جاي لوحده (P)، ولا من الخطة الشهرية (M)
 export const origin = p => /^F\d+$/.test(String(p.id)) && !['حملة', 'خطة'].includes(p.kind) ? 'team' : /^P/.test(String(p.id)) ? 'auto' : 'plan';
-export const OFF_STAGES = { archived: 'مؤرشفة', published: 'اتنشرت ✓', rejected: 'مرفوضة', merged: 'اتدمجت مع فكرة تانية', camp_done: 'خلصت في الإعلانات ✓' };
+export const OFF_STAGES = { archived: 'مؤرشفة', published: 'اتنشرت ✓', rejected: 'مرفوضة', merged: 'اتدمجت مع فكرة تانية', camp_done: 'خلصت في الإعلانات ✓', camp_hold: '⏸ موقوفة (ملاحظات)' };
 const teamChip = p => origin(p) === 'team' ? h('span', { class: 'chip team-idea' }, '💡 فكرة ' + String(p.created_by_name || 'الفريق')) : null;
 // مين يقدر يشتغل على القطعة دي دلوقتي (نفس قاعدة الاستوديو): صاحب دور المرحلة، أو المدير البديل بعد 48 ساعة على الفكرة الجديدة
 export const canDoWith = roles => {
@@ -61,6 +61,20 @@ export async function myCount(store, email) {
   if (!me) return null;
   const mine = livePieces(piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')))).filter(canDoWith(rolesOf(me)));
   return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length };
+}
+
+// تفاصيل القطعة وسجلها (قراية)
+export function pieceInfo(p) {
+  const log = Array.isArray(p.log) ? p.log : (() => { try { return JSON.parse(p.log || '[]'); } catch { return []; } })();
+  let assets = []; try { assets = JSON.parse(p.assets || '[]'); } catch {}
+  return h('div', { class: 'small', style: 'line-height:1.8' },
+    h('b', { style: 'font-size:1.1em' }, `${p.id} — ${p.final_idea || p.summary}`),
+    p.final_idea && p.summary && p.final_idea !== p.summary ? h('div', { class: 'muted' }, 'الفكرة الأصلية: ', p.summary) : null,
+    p.how_to_apply ? h('div', {}, '🛠 إزاي نطبقها: ', p.how_to_apply) : null,
+    p.link ? h('div', {}, String(p.link).split('\n').map(l => { const u = l.split(/\s+—/)[0].trim(); return /^https?:/.test(u) ? h('a', { href: u, target: '_blank', rel: 'noopener', style: 'display:block' }, '🔗 ', l) : h('div', {}, l); })) : null,
+    h('div', { class: 'muted' }, [p.kind, p.content_type, p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
+    assets.length ? h('div', {}, '📎 ', assets.map(a => h('a', { href: a.url, target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, (a.sub === 'raw' ? 'خام: ' : 'نهائي: ') + a.name.slice(0, 40)))) : null,
+    log.length ? h('details', {}, h('summary', {}, 'السجل'), log.slice(-8).reverse().map(x => h('div', { class: 'muted' }, `${String(x.at).slice(0, 10)} · ${x.by}: ${x.text}`))) : null);
 }
 
 // سيرفر الاستوديو: نفس الطلب اللي التطبيق القديم بيبعته (action + payload + idToken)
@@ -109,7 +123,7 @@ export async function render(ctx) {
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
         h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${mine.length}`), mine.filter(late).length ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${mine.filter(late).length} متأخر`) : null,
-          h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية من تاب «الخطة الشهرية». الكامبينات والشات لسه من تاب «الاستوديو».')),
+          h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية والكامبينات ليهم تابات لوحدهم. الشات لسه من تاب «الاستوديو».')),
         ...(byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
           l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
@@ -138,7 +152,7 @@ export async function render(ctx) {
             h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), h('span', { class: 'chip', style: tone(p) }, label(p))),
             h('div', { class: 'small muted' }, [p.id, p.kind, String(p.created_at).slice(0, 10), p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
             p.decision_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '💬 ', String(p.decision_note)) : null,
-            h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: () => dialog(info(p)) }, '👁️ التفاصيل والسجل'),
+            h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل والسجل'),
               /^https?:\/\//.test(String(p.post_link || '')) ? h('a', { class: 'btn small', href: String(p.post_link), target: '_blank', rel: 'noopener' }, '🔗 المنشور') : null))))
             : h('div', { class: 'card' }, empty('لسه ماكتبتش أفكار. أي ترند أو فكرة تشوفها ضيفها من فوق.')));
       };
@@ -155,7 +169,7 @@ export async function render(ctx) {
           late(p) ? h('div', { class: 'small', style: 'color:#b3261e' }, '⏰ متأخر عن ' + String(p.deadlines[p.stage]).slice(0, 10)) : null,
           h('div', { class: 'ff-files' },
             canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
-              : h('button', { class: 'btn small', onclick: () => dialog(info(p)) }, '👁️ التفاصيل'),
+              : h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل'),
             p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁') : null));
         const cols = h('div', { class: 'kb' });
         const fill = () => {
@@ -185,18 +199,6 @@ export async function render(ctx) {
         try { await api(action, payload); done(); toast('اتحفظ ✓'); await draw(); }
         catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; }
       };
-      function info(p) {
-        const log = Array.isArray(p.log) ? p.log : (() => { try { return JSON.parse(p.log || '[]'); } catch { return []; } })();
-        let assets = []; try { assets = JSON.parse(p.assets || '[]'); } catch {}
-        return h('div', { class: 'small', style: 'line-height:1.8' },
-          h('b', { style: 'font-size:1.1em' }, `${p.id} — ${p.final_idea || p.summary}`),
-          p.final_idea && p.summary && p.final_idea !== p.summary ? h('div', { class: 'muted' }, 'الفكرة الأصلية: ', p.summary) : null,
-          p.how_to_apply ? h('div', {}, '🛠 إزاي نطبقها: ', p.how_to_apply) : null,
-          p.link ? h('div', {}, String(p.link).split('\n').map(l => { const u = l.split(/\s+—/)[0].trim(); return /^https?:/.test(u) ? h('a', { href: u, target: '_blank', rel: 'noopener', style: 'display:block' }, '🔗 ', l) : h('div', {}, l); })) : null,
-          h('div', { class: 'muted' }, [p.kind, p.content_type, p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
-          assets.length ? h('div', {}, '📎 ', assets.map(a => h('a', { href: a.url, target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, (a.sub === 'raw' ? 'خام: ' : 'نهائي: ') + a.name.slice(0, 40)))) : null,
-          log.length ? h('details', {}, h('summary', {}, 'السجل'), log.slice(-8).reverse().map(x => h('div', { class: 'muted' }, `${String(x.at).slice(0, 10)} · ${x.by}: ${x.text}`))) : null);
-      }
       function open(p) {
         const msg = h('p', { class: 'small', style: 'color:#b3261e' });
         let close;
@@ -211,7 +213,7 @@ export async function render(ctx) {
           dec.onchange = () => { finF.style.display = dec.value === 'modify' ? '' : 'none'; rest.style.display = dec.value === 'reject' ? 'none' : ''; };
           const go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'احفظ القرار');
           go.onclick = () => run(go, msg, 'decide', { id: p.id, decision: dec.value, final_idea: fin.value.trim(), product: prod.value.trim(), publish_date: pub.value, content_type: type.value, note: note.value.trim() }, () => close());
-          close = dialog(info(p), prodList(), field('القرار', dec), finF, rest, field('ملاحظة', note), go, msg);
+          close = dialog(pieceInfo(p), prodList(), field('القرار', dec), finF, rest, field('ملاحظة', note), go, msg);
           return;
         }
         const keys = EDITABLE[p.stage] || [], inputs = {};
@@ -249,7 +251,7 @@ export async function render(ctx) {
           };
           up = h('div', { class: 'card' }, h('b', {}, UPLOAD[p.stage] === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, ub);
         }
-        close = dialog(info(p), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+        close = dialog(pieceInfo(p), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
       }
       await draw();
     } catch (e) { root.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا الاستوديو: ', e.message)); }

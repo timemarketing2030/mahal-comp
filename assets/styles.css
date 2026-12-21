@@ -418,3 +418,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pl-fields label.f > span { font-size:.85em; color:var(--muted,#6b5b4b); }
 .pl-fields textarea, .pl-fields input { width:100%; box-sizing:border-box; font:inherit; }
 .pre { white-space:pre-wrap; }
+.camp-card { display:flex; flex-direction:column; gap:6px; }
+.camp-card .card { box-shadow:none; }
+.camp-bar { height:8px; background:var(--line); border-radius:6px; overflow:hidden; }
+.camp-bar i { display:block; height:100%; background:#1b7a3d; }

@@ -94,3 +94,15 @@ export function spread(rows, month) {
   list.forEach((r, j) => { r.date = days[Math.min(days.length - 1, Math.floor(j * days.length / list.length))]; });
   return list.length;
 }
+
+// ───── الكامبينات: تقدّم الكامبين من قطعها ─────
+export function campProgress(pieces, today) {
+  const done = pieces.filter(p => p.stage === 'camp_done').length, held = pieces.filter(p => p.stage === 'camp_hold').length;
+  const dead = pieces.filter(p => ['rejected', 'archived', 'merged'].includes(p.stage)).length;
+  const total = pieces.length - dead, working = total - done - held;
+  const late = pieces.filter(p => !['camp_done', 'camp_hold', 'rejected', 'archived', 'merged'].includes(p.stage) && p.deadlines?.[p.stage] && day(p.deadlines[p.stage]) < today).length;
+  return { total, done, held, working, late, pct: total ? Math.round(done * 100 / total) : 0 };
+}
+// الكامبينات مرتبة: الشغالة الأول بالأقرب ميعاد، وبعدها المقفولة بالأحدث
+export const sortCamps = camps => camps.slice().sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1)
+  || (a.status === 'active' ? day(a.due).localeCompare(day(b.due)) : String(b.created_at).localeCompare(String(a.created_at))));
