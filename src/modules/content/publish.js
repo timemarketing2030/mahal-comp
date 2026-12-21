@@ -4,8 +4,6 @@ import { h, card, empty } from '../../core/ui.js';
 
 const ICON = { يوتيوب: '▶️', فيسبوك: '📘', إنستجرام: '📸', 'تيك توك': '🎵', سناب: '👻' };
 const pad = n => String(n).padStart(2, '0');
-// ساعة من دلوقتي بتوقيت الجهاز، بالصيغة اللي datetime-local عايزها
-const soon = () => { const d = new Date(Date.now() + 36e5); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; };
 
 // كل نوع بينزل افتراضيًا على أنهي منصات (قرار مركزي): الفيديو والريلز على الكل، والبوست (صورة أو نص) على فيسبوك وإنستجرام بس.
 // الباقي بيتعلّم باليد وقت الجدولة. البراند يقدر يغيّرها من brand.modules.content.publishNets = { video: [...], image: [...], text: [...] } (فاضي = الكل).
@@ -58,7 +56,10 @@ export async function render({ store, brand }) {
   const title = h('input', { type: 'text', maxlength: 100, placeholder: 'العنوان (لازم ليوتيوب)' });
   const text = h('textarea', { rows: 5, placeholder: 'نص المنشور / الوصف' });
   const first = h('input', { type: 'text', placeholder: 'أول تعليق (اختياري: فيسبوك وإنستجرام ويوتيوب)' });
-  const at = h('input', { type: 'datetime-local', value: soon() });
+  // ساعة النشر الافتراضية (قرار مركزي): 8 بالليل بتوقيت الرياض، أقرب مرة جاية. البراند يغيّرها من modules.content.publishOpts.hour
+  const prime = () => { const hr = Number(brand.modules?.content?.publishOpts?.hour ?? 20), r = new Date(Date.now() + 3 * 36e5);
+    if (r.getUTCHours() >= hr) r.setUTCDate(r.getUTCDate() + 1); return `${r.toISOString().slice(0, 10)}T${pad(hr)}:00`; };
+  const at = h('input', { type: 'datetime-local', value: prime() });
   const privacy = h('select', {}, h('option', { value: 'public' }, 'عام'), h('option', { value: 'unlisted' }, 'غير مدرج'), h('option', { value: 'private' }, 'خاص'));
   const short = h('input', { type: 'checkbox', checked: true });
   const ai = h('input', { type: 'checkbox' });
