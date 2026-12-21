@@ -325,3 +325,19 @@ export function suggestProducts(personId, collabs, catalog, stats, limit = 5) {
     return { ...x, why: v ? (v.revenue > 0 ? `باع ${round(v.revenue)} مع بلوجرز تانيين` : `اتروّج ${v.count} مرة قبل كده`) : 'محدش روّج له لسه', rank: v ? v.revenue + v.rating * 50 : 1 };
   }).sort((a, b) => b.rank - a.rank).slice(0, limit);
 }
+
+// ربط التعاون بحملة إعلانات (اختياري): c.adCampaign = { id, name, platform }. بيجمّع تكلفة البلوجرز ومبيعات أكوادهم لكل حملة
+// عشان تتشاف جنب صرف الإعلان. c.adUsable = محتوى البلوجر ينفع يتعمل عليه إعلان.
+export function byAdCampaign(collabs, stats) {
+  const out = {};
+  for (const c of collabs || []) {
+    const id = c?.adCampaign?.id;
+    if (!id || c.deleted || c.stage === 'cancelled') continue;
+    const g = out[id] ||= { id, name: c.adCampaign.name || id, platform: c.adCampaign.platform || '', count: 0, cost: 0, revenue: 0, orders: 0, people: [], usable: 0 };
+    const r = couponResult(c, stats);
+    g.count++; g.cost = round(g.cost + collabCost(c, stats)); g.revenue = round(g.revenue + r.revenue); g.orders += r.orders;
+    if (c.personName && !g.people.includes(c.personName)) g.people.push(c.personName);
+    if (c.adUsable) g.usable++;
+  }
+  return Object.values(out).sort((a, b) => b.cost - a.cost);
+}

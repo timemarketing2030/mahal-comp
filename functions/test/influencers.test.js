@@ -128,3 +128,16 @@ test('الترشيح: اللي نجح معانا ومن نفس المنطقة ف
     [{ sku: 'OUD1', name: 'عود' }, { sku: 'NEW', name: 'جديد' }, { sku: 'DHN', name: 'دهن' }], st);
   assert.deepEqual(sug.map(x => x.sku), ['DHN', 'NEW']);
 });
+
+test('ربط التعاون بحملة إعلانات: تجميع التكلفة ومبيعات الأكواد لكل حملة', () => {
+  const stats = { codes: { LULU10: { orders: 3, revenue: 900 } } };
+  const rows = M.byAdCampaign([
+    { personName: 'لولو', fee: 500, couponCode: 'lulu10', adCampaign: { id: 'c1', name: 'رمضان', platform: 'meta' }, adUsable: true },
+    { personName: 'سارة', fee: 300, adCampaign: { id: 'c1', name: 'رمضان', platform: 'meta' } },
+    { personName: 'ملغي', fee: 999, stage: 'cancelled', adCampaign: { id: 'c1' } },
+    { personName: 'لوحده', fee: 100 },
+  ], stats);
+  assert.equal(rows.length, 1);
+  assert.deepEqual({ count: rows[0].count, cost: rows[0].cost, revenue: rows[0].revenue, orders: rows[0].orders, usable: rows[0].usable }, { count: 2, cost: 800, revenue: 900, orders: 3, usable: 1 });
+  assert.deepEqual(rows[0].people, ['لولو', 'سارة']);
+});

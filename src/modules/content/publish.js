@@ -7,7 +7,7 @@ const pad = n => String(n).padStart(2, '0');
 
 // كل نوع بينزل افتراضيًا على أنهي منصات (قرار مركزي): الفيديو والريلز على الكل، والبوست (صورة أو نص) على فيسبوك وإنستجرام بس.
 // الباقي بيتعلّم باليد وقت الجدولة. البراند يقدر يغيّرها من brand.modules.content.publishNets = { video: [...], image: [...], text: [...] } (فاضي = الكل).
-const NETS = { video: [], image: ['فيسبوك', 'إنستجرام'], text: ['فيسبوك', 'إنستجرام'], 'story-image': ['فيسبوك', 'إنستجرام'], 'story-video': ['فيسبوك', 'إنستجرام'] };
+const NETS = { video: [], image: ['فيسبوك', 'إنستجرام'], carousel: ['فيسبوك', 'إنستجرام', 'تيك توك'], text: ['فيسبوك', 'إنستجرام'], 'story-image': ['فيسبوك', 'إنستجرام'], 'story-video': ['فيسبوك', 'إنستجرام'] };
 export const defaultNets = (brand, kind) => { const own = brand?.modules?.content?.publishNets?.[kind]; return Array.isArray(own) ? own : NETS[kind] || []; };
 
 export async function render({ store, brand }) {
@@ -44,7 +44,7 @@ export async function render({ store, brand }) {
     igFeedRow.style.display = v ? '' : 'none'; snapRow.style.display = snapOn ? '' : 'none';
     netHint.textContent = off.length ? `النوع ده بينزل على ${want.join(' و')} بس. عايزه على ${[...new Set(off)].join(' أو ')} كمان؟ علّم عليهم.` : '';
   };
-  const kind = h('select', { onchange: () => applyNets() }, h('option', { value: 'video' }, '🎬 فيديو / ريل'), h('option', { value: 'image' }, '🖼️ بوست (صورة) أو كاروسيل (كذا صورة)'),
+  const kind = h('select', { onchange: () => applyNets() }, h('option', { value: 'video' }, '🎬 فيديو / ريل'), h('option', { value: 'image' }, '🖼️ بوست (صورة)'), h('option', { value: 'carousel' }, '🎠 كاروسيل (كذا صورة)'),
     h('option', { value: 'story-image' }, '📱 ستوري صورة'), h('option', { value: 'story-video' }, '📱 ستوري فيديو'), h('option', { value: 'text' }, '📝 نص بس'));
   // الافتراضي من إعداد البراند (modules.content.publishOpts) وإلا القاعدة العامة: ريل إنستجرام من غير شبكة البروفايل، وسناب سبوتلايت + ستوري
   const po = brand.modules?.content?.publishOpts || {};
@@ -74,7 +74,7 @@ export async function render({ store, brand }) {
     if (!draft.checked && !confirm(`المنشور هينزل فعلًا على: ${names}\nفي ${at.value.replace('T', ' ')}.\nمتأكد؟`)) return;
     go.disabled = true; msg.className = 'small'; msg.textContent = 'بيبعت لـ OneUp…';
     try {
-      const r = await store.call('oneup', { action: 'schedule', brandId: brand.id, accountIds, kind: kind.value.replace('story-', ''), story: kind.value.startsWith('story-'), igFeed: igGrid.checked, snap: snapSel.value,
+      const r = await store.call('oneup', { action: 'schedule', brandId: brand.id, accountIds, kind: kind.value.replace('story-', '').replace('carousel', 'image'), story: kind.value.startsWith('story-'), igFeed: igGrid.checked, snap: kind.value === 'video' ? snapSel.value : 'story',
         media: media.value.split(/\s+/).filter(Boolean), title: title.value, text: text.value, firstComment: first.value,
         when: at.value, youtubePrivacy: privacy.value, short: short.checked, aiGenerated: ai.checked, draft: draft.checked });
       msg.className = 'small ok';
