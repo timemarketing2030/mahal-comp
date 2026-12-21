@@ -269,7 +269,7 @@ async function requestDialog(env, cfg, who, r) {
       const save = async () => {
         if (!dirty) return;
         const x = await call(env, { act: 'line', id: r.code, line: { id: L.id, name: v.name, size: v.size, price: v.price, salePrice: v.salePrice, cost: v.cost, weight: v.weight, notes: v.notes, skuWanted: v.skuWanted, category: v.category, props: v.props, sizeOf: v.sizeOf } });
-        const isNew = !L.id; Object.assign(L, x.line); dirty = false;
+        const isNew = !L.id; Object.assign(L, x.line); dirty = false; box.touched = false;
         r.lines = isNew ? [...(r.lines || []), L] : (r.lines || []).map(l => l.id === L.id ? L : l);
       };
       const prof = v.cost != null && (v.salePrice || v.price) ? ((+(v.salePrice || v.price)) / 1.15 - +v.cost) : null;
@@ -303,7 +303,7 @@ async function requestDialog(env, cfg, who, r) {
       made.length ? h('div', {}, h('h4', {}, 'المنتجات اللي اتبدأت'), h('ul', {}, made.map(i => h('li', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name, ' — ', J.whereIs(cfg, i).label)))) : null,
       h('div', { class: 'bar' },
         canPrice ? h('button', { class: 'btn', onclick: async () => { if (!confirm(r.closed ? 'تفتح الطلب تاني؟' : 'تقفل الطلب؟ (مش هيظهر في المفتوح)')) return; await call(env, { act: 'reqClose', id: r.code, open: !!r.closed }); box.close(); env.redraw(); } }, r.closed ? '🔓 افتح الطلب' : '🔒 اقفل الطلب') : null,
-        h('button', { class: 'btn', onclick: () => { box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
+        h('button', { class: 'btn', onclick: () => { if (box.touched && canPrice && !confirm('فيه سطر مكتوب وماتحفظش (زرار 💾 جنب السطر). تقفل من غير حفظ؟')) return; box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
   };
   await draw();
 }
@@ -436,7 +436,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
     try {
       const r = await call(env, { act: 'step', kind, id: isItem ? doc.id : doc.code, step: step.id, op, values: vals, ...extra });
       toast(op === 'save' ? '✅ اتحفظ' : op === 'return' ? '↩️ رجعت' : r.status === 'ready' ? '✅ اتعتمد وبقى جاهز للرفع في الكتالوج' : '✅ خلصت · ' + r.where);
-      clearTimeout(dTm); draftDel(dKey); dirty = false;
+      clearTimeout(dTm); draftDel(dKey); dirty = false; box.touched = false;
       if (op !== 'save') { box.close(); env.redraw(); }
       else { saved = true; try { await env.reload?.(); } catch {} }   // عشان لو قفل وفتح تاني يلاقي اللي اتحفظ
     } catch (err) {
@@ -688,7 +688,11 @@ function modal(...children) {
   const inner = h('div', {}, ...children);
   // القفل بالضغط برّه: لازم الضغطة تبدأ وتخلص برّه (تحديد نص بالماوس مايقفلش)، ومايقفلش لو فيه كتابة ماتحفظتش
   let downOut = false;
-  const m = h('div', { class: 'prd-modal', onmousedown: e => { downOut = e.target === m; }, onclick: e => { if (e.target === m && downOut && !m.guard?.()) close(); } }, inner);
+  const m = h('div', { class: 'prd-modal', onmousedown: e => { downOut = e.target === m; }, onclick: e => { if (e.target === m && downOut && !m.guard?.() && !m.touched) close(); } }, inner);
+  // أي كتابة جوه الحوار: الضغط برّه مايقفلوش (القفل بزرار صريح بس)، عشان المكتوب مايضيعش بالغلط
+  m.touched = false;
+  m.addEventListener('input', () => { m.touched = true; });
+  m.addEventListener('change', () => { m.touched = true; });
   const close = () => m.remove();
   document.body.append(m);
   m.close = close;
