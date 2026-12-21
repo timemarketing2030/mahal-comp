@@ -26,6 +26,7 @@ import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, sall
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
+import { stripHtml as prodStrip } from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
@@ -1385,6 +1386,26 @@ export const productsPull = onCall({ region: 'europe-west1', timeoutSeconds: 300
     await db.collection(`${WS}/events`).add({ type: 'products', text: `سحب منتجات ${channel} (${r.count})`, brandId, by: who.email, byName: who.name, at: new Date() });
     return { channel: r.channel, count: r.count, removed: r.removed };
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
+});
+
+// «ربع الرحلة»: صياغة مختلفة لوصف المنتج على منصة غير المتجر الأساسي (عشان جوجل مايعتبرهاش محتوى مكرر)
+export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const { brandId, id, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const B = `${WS}/brands/${brandId}`;
+  const [brand, it, set] = await Promise.all([db.doc(B).get(), db.doc(`${B}/m/products/items/${String(id || '').replace(/\//g, '')}`).get(), db.doc(`${B}/m/products/config/settings`).get()]);
+  if (!it.exists) throw new HttpsError('not-found', 'المنتج مش موجود.');
+  const d = it.data(), opts = set.data()?.channels?.[channel] || {};
+  const src = d.description || '';
+  if (!prodStrip(src)) throw new HttpsError('failed-precondition', 'المنتج مالوش وصف في الكتالوج عشان يتعاد صياغته.');
+  const cfg = await aiConfig();
+  const system = 'إنت كاتب محتوى منتجات للمتاجر الإلكترونية. بتعيد صياغة وصف المنتج لمنصة بيع تانية بنفس المعلومات والمعنى بالظبط (من غير ما تخترع مواصفات أو ادعاءات)، بلغة الوصف الأصلي، وبكلام وترتيب مختلفين كفاية إن جوجل مايعتبرهوش محتوى مكرر. رجّع الوصف الجديد بس بـ HTML بسيط (p و ul و li و strong) من غير أي كلام قبله أو بعده.';
+  const prompt = [`المنصة: ${channel}`, `البراند: ${brand.data()?.name || ''}`, `اسم المنتج: ${d.name || ''}`, opts.contentRule ? `قواعد المنصة دي: ${opts.contentRule}` : '', `الوصف الأصلي:\n${src.slice(0, 8000)}`].filter(Boolean).join('\n\n');
+  try {
+    const text = (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim();
+    return { text };
+  } catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
 });
 
 // «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
