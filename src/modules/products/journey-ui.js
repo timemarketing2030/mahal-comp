@@ -329,6 +329,8 @@ const draftDel = k => { try { localStorage.removeItem(k); } catch {} };
 export function stepDialog(env, cfg, who, kind, doc0, step) {
   const { state, brand } = env;
   const isItem = kind === 'item';
+  // القايمة اللي اتفتح منها الفورم ممكن تكون مرسومة قبل آخر حفظ: خد أحدث نسخة من المستند عشان المحفوظ مايبانش ممسوح
+  doc0 = (isItem ? state.items : state.requests)?.find(x => (x.id && x.id === doc0.id) || (!isItem && x.code && x.code === doc0.code)) || doc0;
   let doc = doc0;
   const st = J.stepState(cfg, doc, step);
   const mineStep = J.canStep(cfg, who, step.id);
@@ -340,7 +342,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
   const dKey = draftKey(env, who, kind, doc0, step);
   let draft = editable && step.fields.length ? draftGet(dKey) : null;
   if (draft) { try { doc = J.applyPatch(doc0, J.fieldsPatch(step, doc0, draft.vals, isItem, cfg)); Object.assign(vals, draft.vals); } catch { draft = null; draftDel(dKey); } }
-  let dirty = !!draft, dTm = null;
+  let dirty = !!draft, dTm = null, saved = false;
   const touch = () => { dirty = true; clearTimeout(dTm); dTm = setTimeout(() => draftSet(dKey, vals), 400); };
   const req = isItem ? (state.requests || []).find(r => r.code === doc.journey?.req) : null;
   const ret = (isItem ? doc.journey?.steps : doc.steps)?.[step.id]?.returned;
@@ -436,7 +438,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
       toast(op === 'save' ? '✅ اتحفظ' : op === 'return' ? '↩️ رجعت' : r.status === 'ready' ? '✅ اتعتمد وبقى جاهز للرفع في الكتالوج' : '✅ خلصت · ' + r.where);
       clearTimeout(dTm); draftDel(dKey); dirty = false;
       if (op !== 'save') { box.close(); env.redraw(); }
-      else env.reload?.().catch(() => {});   // عشان لو قفل وفتح تاني يلاقي اللي اتحفظ
+      else { saved = true; try { await env.reload?.(); } catch {} }   // عشان لو قفل وفتح تاني يلاقي اللي اتحفظ
     } catch (err) { toast('⚠️ ' + err.message); }
     if (btn) btn.disabled = false;
   };
@@ -496,7 +498,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
     h('div', { class: 'bar' },
       editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
       editable && st !== 'done' ? h('button', { class: 'primary', onclick: e => send('done', {}, e.target) }, step.kind === 'approve' ? '✅ اعتمد (جاهز للرفع)' : step.kind === 'review' ? '✅ تمام، اتراجع' : '✅ خلصت') : null,
-      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته متشال مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); } }, 'إغلاق'))));
+      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته متشال مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); if (saved) env.redraw(false); } }, 'إغلاق'))));
   // الضغط برّه الفورم مايقفلوش وفيه كتابة ماتحفظتش
   box.guard = () => dirty;
   {
