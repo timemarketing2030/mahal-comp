@@ -285,3 +285,32 @@ test('مبيعات السيلز: «اشترى» برقم الطلب أو كوب�
   assert.equal(r.byRep['ali@x.com'].revenue, 200);
   assert.equal(r.totals.orders, 3);
 });
+
+test('أرباح الأقسام: سيلز متأكد ← بلوجر ← إعلانات ← سيو (أول مرة وأورجانيك) ← المتجر، وتكلفة كل قسم', () => {
+  const base = { status: 'completed', channel: 'salla', tax: 0, items: [] };
+  const at = d => `2026-12-${String(d).padStart(2, "0")}T10:00:00Z`;
+  const orders = [
+    { ...base, createdAt: at(10), number: '1', total: 100, customer: { phoneHash: 'A' } },              // سيلز: بعد التواصل ونفس العميل
+    { ...base, createdAt: at(5), number: '2', total: 100, customer: { phoneHash: 'B' } },               // اتعلّم «اشترى» بس الطلب قبل التواصل ← مش سيلز
+    { ...base, createdAt: at(10), number: '3', total: 100, customer: { phoneHash: 'X' } },              // رقم عميل مختلف ← مش سيلز
+    { ...base, createdAt: at(11), number: '4', total: 200, coupons: ['NOURA'], customer: { phoneHash: 'C' } },
+    { ...base, createdAt: at(12), number: '5', total: 300, attribution: { source: 'Google Ads', medium: 'G ads search', campaign: 'x' }, customer: { phoneHash: 'D' } },
+    { ...base, createdAt: at(13), number: '6', total: 50, attribution: { source: 'chatgpt com' }, customer: { phoneHash: 'E' } },   // سيو
+    { ...base, createdAt: at(14), number: '7', total: 60, attribution: { source: 'google' }, customer: { phoneHash: 'OLD' } },      // أورجانيك بس عميل قديم ← المتجر
+  ];
+  const attrib = [
+    { id: 'o_1', by: 's@x', name: 'سارة', orderAt: '2026-12-09', phoneHash: 'A' },
+    { id: 'o_2', by: 's@x', name: 'سارة', orderAt: '2026-12-08', phoneHash: 'B' },
+    { id: 'o_3', by: 's@x', name: 'سارة', orderAt: '2026-12-09', phoneHash: 'A' },
+  ];
+  const expenses = [{ amount: 90, date: '2026-12-11', category: 'marketing', by: 'influencers' }];
+  const r = acc.summarize({ orders, attrib, expenses, infCoupons: [{ code: 'noura', personId: 'p1', name: 'نورة' }], priorCustomers: ['OLD'],
+    adsDays: { '2026-12-12': { plat: { meta: { spend: 120 } } } }, from: '2026-12-01', to: '2026-12-31' });
+  const S = r.bySource;
+  assert.equal(S.sales.orders, 1);
+  assert.equal(S.influencers.orders, 1); assert.equal(S.influencers.cost, 90); assert.equal(S.influencers.net, 110);
+  assert.equal(S.ads.orders, 1); assert.equal(S.ads.cost, 120); assert.equal(S.ads.net, 180);
+  assert.equal(S.seo.orders, 1);
+  assert.equal(S.store.orders, 3);
+  assert.equal(r.byInf.p1.revenue, 200);
+});
