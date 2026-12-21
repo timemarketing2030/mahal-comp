@@ -85,8 +85,8 @@ export async function render(ctx) {
       root.replaceChildren(
         h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${mine.length}`), mine.filter(late).length ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${mine.filter(late).length} متأخر`) : null,
           h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية والكامبينات والشات لسه من تاب «الاستوديو».')),
-        byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
-          l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓')),
+        ...(byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
+          l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
       };
       // ───── حوار القطعة: الإجراءات حسب المرحلة ─────
