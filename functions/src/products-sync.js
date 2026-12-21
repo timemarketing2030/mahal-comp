@@ -215,3 +215,14 @@ export async function uploadDriveImage(db, WS, brandId, id, fileName, data) {
   await db.doc(`${B}/m/products/items/${id}`).set({ images, imagesFolder: r.folder || it.imagesFolder || null, imageFiles: [...(it.imageFiles || []), { id: r.file.id, name: r.file.name }] }, { merge: true });
   return { url, images, folder: r.folder || null };
 }
+
+// ملف Google Doc في فولدر المنتج (الوصف / السيو / جاهز للرفع). بيرجّع {url} أو بيرمي خطأ.
+export async function writeDriveDoc(db, WS, brandId, it, title, html) {
+  const B = `${WS}/brands/${brandId}`;
+  const brand = (await db.doc(B).get()).data();
+  const root = await imagesRoot(db, B, brand);
+  if (!root) throw new Error('مفيش فولدر منتجات للبراند على الدرايف.');
+  const r = await relayCall({ action: 'driveDoc', root, sku: it.sku || it.id, name: it.name || '', title, html });
+  if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
+  return { url: r.url, folder: r.folder || null };
+}

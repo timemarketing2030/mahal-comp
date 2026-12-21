@@ -429,7 +429,8 @@ async function demoJourney(db, user, a, save) {
   const put = (coll, id, patch) => { M[coll][id] = { ...J.applyPatch(M[coll][id] || {}, patch), at: now, by: who.email }; save(); };
   if (a.act === 'step') {
     const coll = a.kind === 'item' ? 'items' : 'requests';
-    const r = J.act(cfg, who, a, M[coll][a.id] || null);
+    const cur = M[coll][a.id] || null;
+    const r = J.act(cfg, who, a, cur, { req: a.kind === 'item' && cur?.journey?.req ? M.requests?.[cur.journey.req] || null : null });
     put(coll, a.id, r.patch);
     return { ok: true, where: J.whereIs(cfg, M[coll][a.id]).label, status: M[coll][a.id].status || null };
   }

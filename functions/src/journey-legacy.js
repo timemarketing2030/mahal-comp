@@ -1,7 +1,7 @@
 // نقل رحلة المنتج من «تطبيق المنتجات v2» القديم (نفس مشروع Firebase، القاعدة الافتراضية: v2_products و v2_requests و v2_config)
 // للرحلة الجديدة جوه المنصة. ده تحويل بيانات بس (مفيش كتابة في القديم). بيتفعّل للبراند من إعدادات الرحلة (legacyV2).
 // كل الدوال هنا من غير IO عشان تتختبر.
-import { composeSections } from './journey.js';
+import { composeSections, rulesOf } from './journey.js';
 
 const t = s => String(s ?? '').trim();
 const num = v => { const n = parseFloat(String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : null; };
@@ -54,7 +54,7 @@ export function mapRequest(q) {
 }
 
 // existing = المنتج لو موجود في الكتالوج (مثلاً اتسحب من المتجر)؛ بنحافظ على روابطه وحالته على المتجر
-export function mapProduct(p, { templates = {}, existing = null } = {}) {
+export function mapProduct(p, { templates = {}, existing = null, design: designFor = undefined } = {}) {
   const a = p.aly || {}, c = p.chr || {}, b = p.abd || {}, d = p.din || {}, h = p.ahm || {}, s = c.seo || {};
   const approved = /معتمد/.test(t(p.approve));
   const steps = {};
@@ -69,7 +69,8 @@ export function mapProduct(p, { templates = {}, existing = null } = {}) {
   const before = num(p.before), after = num(p.after);
   const tpl = templates[t(p.cat)] || [];
   const secs = Object.fromEntries(Object.entries(a.fields || {}).map(([k, v]) => [String(k), t(v)]).filter(([, v]) => v));
-  const desc = tpl.length && Object.keys(secs).length ? composeSections(tpl, secs) : null;
+  const links = (c.links || []).map(l => ({ w: t(l?.w), u: t(l?.u) })).filter(l => l.w && l.u);
+  const desc = tpl.length && Object.keys(secs).length ? composeSections(tpl, secs, { rules: rulesOf({}), design: designFor, name: t(p.pname || p.name), qty: t(p.weight), links }) : null;
   const notes = p.notes || {};
   const live = existing && ['live', 'hidden', 'out', 'paused'].includes(existing.status);
   const item = {
@@ -85,7 +86,7 @@ export function mapProduct(p, { templates = {}, existing = null } = {}) {
         size: t(p.weight) || null, ship: t(p.ship) || null, gender: t(p.gender) || null,
         fragNotes: notes.top || notes.heart || notes.base ? { top: t(notes.top), heart: t(notes.heart), base: t(notes.base) } : null,
         sections: secs, exists: t(d.exists) || null, storeLink: t(d.link) || null, rating: t(d.rating) || null, decision: t(d.decision) || null,
-        alt: t(s['5']) || null, schema: t(s['6']) || null, reviewNote: t(b.note) || null,
+        alt: t(s['5']) || null, schema: t(s['6']) || null, links, reviewNote: t(b.note) || null,
         legacyFiles: { desc: a.doc || null, seo: c.doc || null, final: c.finalDoc || null },
       },
     },
