@@ -1052,7 +1052,7 @@ async function brandSummary(brandId, from, to, light = false) {
   if (!light) await adsFromSheet(brand, brandId, adsDays, from, to);
   const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
-    orders: orderList, costs: costs.docs.map(d => d.data()),
+    orders: orderList, costs: costs.docs.map(d => ({ id: d.id, ...d.data() })),
     adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId)],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),

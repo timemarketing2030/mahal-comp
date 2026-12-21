@@ -99,8 +99,9 @@ function demoStore() {
           const orders = (await this.orders(id, { limit: 1000 })).filter(o => o.createdAt >= data.from && o.createdAt.slice(0, 10) <= data.to).map(o => ({ ...o, items: Array.isArray(o.items) ? o.items : [] }));
           const costs = await this.mdocs(id, 'accounting', 'costs').catch(() => []);
           const expenses = await this.mdocs(id, 'accounting', 'expenses').catch(() => []);
+          const fees = (await this.mdocs(id, 'accounting', 'config').catch(() => [])).find(d => d.id === 'fees') || {};
           const adsDays = db.m?.[id]?.ads?.daily || {};
-          const s = A.summarize({ orders, costs, adsDays, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id)], settings: b.modules?.accounting || {}, fees: {}, from: data.from, to: data.to });
+          const s = A.summarize({ orders, costs, adsDays, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id)], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
           return { brandId: id, name: b.name, currency: b.currency || 'SAR', costCount: costs.length, ...s };
         }));
         return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
