@@ -239,7 +239,8 @@ async function firebaseStore() {
         cb({ email: u.email.toLowerCase(), name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
       });
     },
-    async signIn() { await authM.signInWithPopup(auth, new authM.GoogleAuthProvider()); },
+    // select_account: جوجل يسأل كل مرة بأنهي حساب (عشان اللي على جهازه أكتر من حساب يقدر يبدّل)
+    async signIn() { const p = new authM.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); await authM.signInWithPopup(auth, p); },
     // الإيميل والباسورد: مفيش تسجيل جديد من هنا. الباسورد بيتعمل من لينك على الإيميل (passwordLink).
     async signInPassword(email, password) {
       try { await authM.signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password); }
