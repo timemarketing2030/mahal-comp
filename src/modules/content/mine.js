@@ -53,6 +53,11 @@ export const canDoWith = roles => {
 const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 export const livePieces = (ideas, today = ryToday()) => ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
 export const isLate = (p, today = ryToday()) => { const d = p.deadlines?.[p.stage]; return !!d && String(d).slice(0, 10) < today; };
+// صفوف شيت الكامبينات ← كامبينات (أول صف هو العناوين)
+export function campRows(rows) {
+  const sorted = rows.slice().sort((a, b) => (+a.o || 0) - (+b.o || 0)), head = sorted.shift()?.v || [];
+  return sorted.map(r => Object.fromEntries(head.map((k, i) => [k, r.v?.[i] ?? ''])));
+}
 // عدّاد «صفحتي»: كام قطعة مستنية الشخص ده وكام منهم متأخر
 export async function myCount(store, email) {
   const R = await remoteDb(store, 'studio');
@@ -60,7 +65,11 @@ export async function myCount(store, email) {
   const me = await R.one('rows', 'team__' + em);
   if (!me) return null;
   const mine = livePieces(piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')))).filter(canDoWith(rolesOf(me)));
-  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length };
+  const roles = rolesOf(me);
+  // مسؤول الإعلانات في الاستوديو: كام كامبين شغالة (حتى لو صفر، عشان دوره يبان في صفحته)
+  let camps = null;
+  if (roles.includes('ads')) { const rows = await R.list('rows', R.F.where('s', '==', 'الكامبينات')).catch(() => null); if (rows) camps = { active: campRows(rows).filter(c => c.id && c.status === 'active').length }; }
+  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps };
 }
 
 // تفاصيل القطعة وسجلها (قراية)

@@ -136,7 +136,11 @@ async function productTasks({ store, brand, em, pr, out }) {
   const cfg = J.normalize(raw), live = items.filter(x => !x.deleted), rq = reqs.map(r => ({ ...r, code: r.code || r.id }));
   const href = `#/${brand.id}/products`;
   const mine = J.myTasks(cfg, { email: em }, rq, live);
-  if (mine.length) out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك أو شغلك' : 'منتجات مستنية شغلك', count: mine.length, href });
+  // المنتج اللي في الرحلة حاجة، واقتراح منتج جديد لسه مابدأش حاجة تانية: كل واحد بسطره وباسم المرحلة اللي واقف عندها
+  const its = mine.filter(t => t.kind === 'item'), rqs = mine.filter(t => t.kind !== 'item');
+  if (its.length) { const st = [...new Set(its.map(t => t.step.name))]; out.push({ icon: '🏷️', text: st.length === 1 ? `منتجات مستنياك في «${st[0]}»` : 'منتجات مستنية شغلك', count: its.length, href, warn: true }); }
+  const byStep = new Map(); for (const t of rqs) byStep.set(t.step.id, [...(byStep.get(t.step.id) || []), t]);
+  for (const l of byStep.values()) out.push({ icon: '💡', text: `اقتراحات منتجات جديدة مستنية «${l[0].step.name}»`, count: l.length, href });
   if (pr !== 'manager') return;
   const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
   const by = {};
@@ -145,15 +149,16 @@ async function productTasks({ store, brand, em, pr, out }) {
   if (!top || top.n < 3) return;
   const names = J.peopleOf(cfg, top.step.id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
   const d = daysSince(top.oldest);
-  out.push({ icon: '🚧', text: `${top.step.icon || ''} ${top.n} منتج واقفين عند «${top.step.name}»${names ? ' (' + names + ')' : ''}${d ? ' من ' + d + ' يوم' : ''}`, count: top.n, href, warn: d >= 3, kind: 'team' });
+  out.push({ icon: top.step.icon || '🚧', text: `منتجات واقفة عند «${top.step.name}»${names ? ' (' + names + ')' : ''}${d ? ' من ' + d + ' يوم' : ''}`, count: top.n, href, warn: d >= 3, kind: 'team' });
 }
 
 // ===== لوحة الشخص في براند: أقسامه (اختصارات بعدّاد) + شغله مقسّم حسب القسم + متابعة فريقه لو مدير =====
 // كل سطر لينك بيودّي على مكانه بالظبط (القسم والتاب). الترتيب: اللي عليه تنبيه الأول.
+const TILES_MAX = 6;
 const modOf = t => t.mod || (t.task ? t.task.module : null) || String(t.href || '').split('/')[2] || 'home';
 const jump = t => () => t.tab && sessionStorage.setItem('mahal_tab', t.tab);
 const rowOf = (store, t) => t.task ? taskRow(store, t) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
-  h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
+  h('span', {}, t.icon, ' ', t.text), t.count != null && t.count !== 0 ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
 export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false } = {}) {
   const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home');
   const team = items.filter(t => t.kind === 'team');
@@ -169,8 +174,14 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
     const role = m => roleIn(member, brand.id, m.id) || (m.follows && roleIn(member, brand.id, m.follows));
     const watch = m => role(m) === 'viewer' || !role(m);
     const sorted = [...mods].sort((a, b) => watch(a) - watch(b) || num(b.id) - num(a.id));
-    el.append(h('div', { class: 'my-tiles' }, sorted.map(m => h('a', { class: 'my-tile' + (watch(m) ? ' watch' : '') + (hot(m.id) ? ' hot' : ''), href: `#/${brand.id}/${m.id}`, title: watch(m) ? 'متابعة (قراية بس)' : 'قسم شغلك' },
-      h('span', { class: 'ic' }, m.icon), h('span', { class: 'nm' }, m.name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null))));
+    const tile = m => h('a', { class: 'my-tile' + (watch(m) ? ' watch' : '') + (hot(m.id) ? ' hot' : ''), href: `#/${brand.id}/${m.id}`, title: watch(m) ? 'متابعة (قراية بس)' : 'قسم شغلك' },
+      h('span', { class: 'ic' }, m.icon), h('span', { class: 'nm' }, m.name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null);
+    // اللي عنده أقسام كتير (مدير براند مثلًا): الأقسام اللي فيها حاجة مستنياه بس تبان، والباقي مطوي تحت «باقي الأقسام»
+    const busy = sorted.filter(m => num(m.id)), rest = sorted.filter(m => !num(m.id));
+    if (sorted.length > TILES_MAX && !loading) {
+      if (busy.length) el.append(h('div', { class: 'my-tiles' }, busy.map(tile)));
+      el.append(h('details', { class: 'my-more', open: !busy.length || null }, h('summary', {}, busy.length ? `باقي الأقسام (${rest.length})` : `أقسامك (${rest.length})`), h('div', { class: 'my-tiles' }, rest.map(tile))));
+    } else el.append(h('div', { class: 'my-tiles' }, sorted.map(tile)));
   }
   const group = (title, href, rows) => h('section', { class: 'my-group' },
     h('h4', {}, href ? h('a', { href }, title, h('span', { class: 'muted small' }, ' ←')) : title), h('ul', { class: 'list tasks' }, rows));
@@ -198,10 +209,11 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       const open = (p.value.plan || []).filter(x => !ISSUED.test(x.msg || ''));
       const ready = open.filter(x => x.id && !x.skip && x.ok !== false), held = open.length - ready.length;
       if (ready.length && iss) out.push({ icon: '🧾', text: 'طلبات جاهزة للإصدار', count: ready.length, href, warn: true });
-      if (held && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: 'طلبات محتاجة قرار قبل الإصدار', count: held, href, warn: true });
+      // المدير اللي مش هو اللي بيصدر: بيتابعها بس (مع «متابعة فريقك») مش شغله هو
+      if (held && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: iss ? 'طلبات محتاجة قرار قبل الإصدار' : 'طلبات واقفة قبل الإصدار (عند اللي بيصدر)', count: held, href, warn: true, ...(iss ? {} : { kind: 'team' }) });
     }
     const bundles = bb.status === 'fulfilled' ? (bb.value.bundles || []).filter(b => b.status === 'open' && b.n > 0).length : 0;
-    if (bundles) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: bundles, href, warn: true });
+    if (bundles) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: bundles, href, warn: true, ...(fr === 'manager' && !iss ? { kind: 'team' } : {}) });
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
@@ -249,7 +261,10 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     if (!brand.modules?.content?.legacyUrl) { out.push(generic); return; }
     const c = await import('./content/mine.js').then(M => M.myCount(store, em)).catch(() => undefined);
     if (c === undefined) { out.push(generic); return; }
-    if (!c || !c.n) return;
+    if (!c) return;
+    // مسؤول الكامبينات في الاستوديو: شغله بيبدأ من الكامبين نفسها، فلازم تبان له حتى لو مفيش قطعة عنده دلوقتي
+    if (c.camps) out.push({ icon: '📣', text: c.camps.active ? 'كامبينات شغالة تتابعها' : 'مفيش كامبين مفتوح دلوقتي — افتح كامبين جديدة', count: c.camps.active, href, tab: 'content:content-camps' });
+    if (!c.n) return;
     if (c.late) out.push({ icon: '⏰', text: 'قطع محتوى متأخرة عن ميعادها عندك', count: c.late, href, warn: true });
     out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late });
   })().catch(() => {}));
