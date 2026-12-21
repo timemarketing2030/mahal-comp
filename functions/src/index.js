@@ -21,7 +21,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, bundleOriginalInvoices } from './bundles.js';
+import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
 import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
@@ -648,6 +648,10 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const r = await aramexShip(db, WS, brandId, req.data || {}, await loadRules(db, WS, brandId), who.email);
       await db.collection(`${WS}/events`).add({ type: 'aramex_ship', brandId, by: who.email, at: new Date(), text: `بوليصة أرامكس ${r.awb} لطلب ${req.data?.channel} ${req.data?.number}` });
       return r;
+    }
+    if (action === 'amazonConfirm') { // إعادة تأكيد الشحن على أمازون برقم تتبع البوليصة (لو فشل وقت الإصدار)
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      return await amazonConfirm(db, WS, brandId, String(req.data?.number || ''), who.email);
     }
     if (action === 'addChannel') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');

@@ -60,6 +60,8 @@ export const RULE_GROUPS = [
         ['image', 'صورة لكل طلب إهداء باسم رقمه (نص الإهداء والمستلم وصورة الإهداء لو فيه)'], ['off', 'من غير ملف'] ] },
       { id: 'amazonPrep', label: 'ملف تجهيز طلبات المنصات (أمازون ونون وترينديول…)', def: 'images', enforced: true, options: [
         ['images', 'صفحة لكل طلب فيها صورة المنتج واسمه والكمية (من غير «طلب X من N»)'], ['off', 'من غير ملف'] ] },
+      { id: 'amazonConfirm', label: 'تأكيد الشحن على أمازون بعد بوليصة أرامكس المباشر', def: 'auto', enforced: true, options: [
+        ['auto', 'أوتوماتيك: المنصة تبعت رقم التتبع لأمازون أول ما البوليصة تطلع (ولو فشل يظهر زرار إعادة في التجميعة)'], ['off', 'يدوي من Seller Central'] ] },
       { id: 'channelSteps', type: 'text', label: 'خطوات تجهيز وشحن كل منصة (سطر لكل منصة: amazon => الخطوات)', def: CHANNEL_STEPS_DEF, enforced: true,
         placeholder: 'amazon => …\nnoon => …\ntrendyol => …' },
       { id: 'parcel', type: 'text', label: 'بيانات الطرد وقت إصدار البوليصة يدوي من المتجر', def: PARCEL_DEF, enforced: true },
