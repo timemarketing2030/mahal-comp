@@ -145,7 +145,7 @@ const modOf = t => t.mod || (t.task ? t.task.module : null) || String(t.href || 
 const jump = t => () => t.tab && sessionStorage.setItem('mahal_tab', t.tab);
 const rowOf = (store, t) => t.task ? taskRow(store, t) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
   h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
-export function taskBoard(store, brand, member, items, { tiles = true, links = false } = {}) {
+export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false } = {}) {
   const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home');
   const team = items.filter(t => t.kind === 'team');
   const work = items.filter(t => t.kind !== 'team' && (t.task || t.count != null));
@@ -167,7 +167,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
     h('h4', {}, href ? h('a', { href }, title, h('span', { class: 'muted small' }, ' ←')) : title), h('ul', { class: 'list tasks' }, rows));
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
   if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m?.icon || '📌'} ${m?.name || 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
-  else if (tiles) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
+  else if (tiles && !loading) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
   if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t))));
   if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t))));
   return el;
