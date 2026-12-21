@@ -172,6 +172,11 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
+    if (item.convert && item.ok !== false && !item.skip) { // التحويل محتاج عنوان الشحن؛ لو سلة مابتديهوش لتطبيقنا نقول من المعاينة
+      const dd = det || (await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data || null;
+      if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || dd?.urls?.admin || null;
+        item.msg = `محتاج يتحول لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (سلة مابتديش عنوان الشحن لتطبيقنا)، وبعدها يتصدر من هنا`; }
+    }
     plan.push(item);
   }
   if (dryRun) return { dryRun: true, plan };
@@ -186,7 +191,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const d = (await salla(r, token, 'get', 'orders/' + p.id).catch(() => null))?.body?.data || null;
     body.shipping_cost = Number(d?.amounts?.shipping_cost?.amount ?? d?.amounts?.shipping_cost ?? 0) || 0;
     const to = await resolveShipTo(r, token, d);
-    if (to) body.ship_to = to;
+    if (!to) { // تطبيقنا مالوش صلاحية الشحن فسلة مابتديناش عنوان الشحن، والتحويل من غيره بيترفض
+      p.ok = false; p.step = 'convert'; p.manual = d?.urls?.admin || null;
+      p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} محتاج عنوان الشحن، وسلة مابتديهوش لتطبيقنا. حوّله من صفحة الطلب في سلة (قلم «شركة التوصيل») وبعدين صدّره من هنا`;
+      continue;
+    }
+    body.ship_to = to;
     const u = await salla(r, token, 'put', 'orders/' + p.id, body);
     p.convertStatus = u.status;
     if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); continue; }
