@@ -17,6 +17,8 @@ const wa = p => p ? `https://wa.me/${String(p).replace(/\D/g, '')}` : null;
 export async function render(ctx) {
   const { store, brand, role } = ctx;
   const legacy = brand.modules?.sales?.legacyUrl;
+  // داتا المبيعات جاية من تطبيق المبيعات المربوط بالبراند (legacyUrl)؛ براند من غيره مايقراش داتا براند تاني
+  if (!legacy) return empty('قسم المبيعات محتاج تطبيق مبيعات مربوط بالبراند ده (لينك التطبيق في الإدارة ← إعدادات المبيعات).');
   const tabs = [
     ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء']] : []),
     ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', '📋 شغلي']] : []),
@@ -37,7 +39,7 @@ export async function render(ctx) {
     try {
       const R = await remoteDb(store, 'sales');
       const team = (await R.one('config', 'team')) || {};
-      if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork(R, team, brand, draw, ctx.viewAs?.email || null)); return; }
+      if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork({ ...R, brandId: brand.id }, team, brand, draw, ctx.viewAs?.email || null)); return; }
       const view = { team: teamView, carts: cartsView, sat: satView }[ui.tab];
       body.replaceChildren(await view(R, team, draw, brand));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
