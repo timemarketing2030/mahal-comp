@@ -42,6 +42,15 @@ export function costIndex(docs) {
     if (d.sku) bySku.set(String(d.sku).trim().toLowerCase(), cost);
     if (d.name && !byName.has(nameKey(d.name))) byName.set(nameKey(d.name), cost);
   }
+  // ربط منتج قناة بمنتج تاني (زي منتج أمازون = نفس منتج سلة): { linkTo: '<id مستند التكلفة>' } بياخد تكلفته
+  const byId = new Map(docs.filter(d => d.id).map(d => [d.id, d]));
+  for (const d of docs) {
+    if (!d.linkTo || (d.cost != null && d.cost !== '')) continue;
+    const t = byId.get(d.linkTo), cost = t && t.cost != null && t.cost !== '' ? Number(t.cost) : null;
+    if (cost == null || !isFinite(cost) || cost < 0) continue;
+    if (d.channel && d.ref) byKey.set(`${d.channel}_${d.ref}`, cost);
+    if (d.sku && !bySku.has(String(d.sku).trim().toLowerCase())) bySku.set(String(d.sku).trim().toLowerCase(), cost);
+  }
   return { byKey, bySku, byName };
 }
 
@@ -86,6 +95,27 @@ const SUM_KEYS = Object.keys(ZERO());
 export const payKey = o => String(o.checks?.paymentMethod || o.payment?.method || o.payment?.provider || 'unknown').trim().toLowerCase();
 export const shipKey = o => String(o.shipping?.provider || o.checks?.courier || 'unknown').trim();
 // fees: { payments: { <method>: { pct, fixed } }, couriers: { <name>: cost } } من m/accounting/config/fees
+// قواعد القنوات (أمازون، نون، ترينديول…): عمولة المنصة على كل بيعة + تكلفة شحن ثابتة للطلب.
+// fees.channels.<channel> = { pct, fixed, min, ship }. لو القناة ليها قاعدة: عمولتها بدل عمولة بوابة الدفع،
+// ولو ليها ship: الشحن اللي العميل دفعه إيراد لينا (المنصة بتحوّله) والتكلفة ship على كل طلب.
+// الافتراضي لأي قناة من غير قاعدة محفوظة من CHANNEL_DEFAULTS (أرقام منشورة بمصدرها).
+export const CHANNEL_DEFAULTS = {
+  amazon: { pct: 15, fixed: 0, min: 1, label: 'أمازون — العطور 15% (أقل عمولة 1 ر.س)',
+    src: 'https://m.media-amazon.com/images/G/41/SA_Referral_Fee_Campaign/Amazonsa_NewSellersFeeReductionTermsandConditionsEnglish.pdf' },
+};
+export const MARKETPLACES = ['amazon', 'noon', 'trendyol', 'tiktok'];
+export function channelRule(o, fees) {
+  const r = fees?.channels?.[o?.channel];
+  const d = CHANNEL_DEFAULTS[o?.channel];
+  if (!r && !d) return null;
+  const pick = k => (r && r[k] != null && r[k] !== '' ? +r[k] : d?.[k] != null ? +d[k] : null);
+  return { pct: pick('pct'), fixed: pick('fixed'), min: pick('min'), ship: pick('ship') };
+}
+export function channelFee(o, rule) {
+  if (!rule || (rule.pct == null && rule.fixed == null)) return null;
+  const total = +o.total || 0;
+  return Math.max(total * (rule.pct || 0) / 100 + (rule.fixed || 0), rule.min || 0);
+}
 export function orderFee(o, settings, fees) {
   const p = fees?.payments?.[payKey(o)];
   const total = +o.total || 0;
@@ -107,6 +137,8 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
   const days = Object.fromEntries(daysBetween(from, to).map(d => [d, { date: d, ...ZERO(), expByCat: {} }]));
   const missing = new Map();
   let noItems = 0, excluded = 0;
+  // صافي كل قناة قبل الإعلانات والمصاريف (دول على البراند كله)
+  const byChannel = {};
   // منتجات وهمية (زي منتج بيتعمل بيه طلب بريال عشان البوليصة): الطلب اللي كل منتجاته منها مابيدخلش الحسابات خالص
   const skip = skipSet(settings);
   for (const o of orders) {
@@ -121,13 +153,19 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     row.orders++;
     // الشحن اللي العميل دفعه بيعدّي لشركة الشحن (مش إيراد)، والطلب اللي شحنه مجاني الشحن علينا (shipCostPerOrder).
     // shipMode: 'all' = تكلفة الشحن على كل طلب والشحن المدفوع داخل في الإيراد.
-    const passThrough = settings.shipMode !== 'all';
-    row.revenue += total - tax - refunded - (passThrough ? shipPaid : 0);
+    const rule = channelRule(o, fees);
+    const chShip = rule?.ship != null;
+    const passThrough = settings.shipMode !== 'all' && !chShip;
+    const rev = total - tax - refunded - (passThrough ? shipPaid : 0);
+    row.revenue += rev;
     row.refunds += refunded;
     row.shippingCharged += shipPaid;
     const realShip = act.ship(o), realFee = act.fee(o);
-    if (!passThrough || !shipPaid) { row.shipping += realShip ? realShip.cost : shipCost(o, settings, fees); row.freeShip++; }
-    row.fees += realFee != null ? realFee : orderFee(o, settings, fees);
+    const onUs = chShip || !passThrough || !shipPaid;
+    const shipC = !onUs ? 0 : realShip ? realShip.cost : chShip ? rule.ship : shipCost(o, settings, fees);
+    if (onUs) { row.shipping += shipC; if (!chShip) row.freeShip++; }
+    const feeC = realFee != null ? realFee : channelFee(o, rule) ?? orderFee(o, settings, fees);
+    row.fees += feeC;
     if (realFee != null) seen.actual.fees++;
     if (realShip) seen.actual.shipping++;
     seen.payments[payKey(o)] = (seen.payments[payKey(o)] || 0) + 1;
@@ -136,6 +174,9 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     if (!o.items?.length) noItems++;
     const c = orderCogs(o, idx);
     row.cogs += c.cogs;
+    const ch = byChannel[o.channel || 'unknown'] ||= { orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0, missingItems: 0 };
+    ch.orders++; ch.revenue += rev; ch.cogs += c.cogs; ch.shipping += shipC; ch.fees += feeC;
+    ch.missingItems += c.missing.reduce((a, m) => a + m.qty, 0);
     for (const m of c.missing) {
       row.missingItems += m.qty;
       const x = missing.get(m.key) || { ...m, qty: 0, orders: 0 };
@@ -151,7 +192,8 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     for (const k in row.expByCat) row.expByCat[k] = r2(row.expByCat[k]);
   }
   const list = Object.values(days);
-  return { days: list, totals: totalsOf(list), seen, noItems, excluded, excludeList: [...skip], missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+  for (const x of Object.values(byChannel)) { for (const k of ['revenue', 'cogs', 'shipping', 'fees']) x[k] = r2(x[k]); x.gross = r2(x.revenue - x.cogs - x.shipping - x.fees); }
+  return { days: list, totals: totalsOf(list), byChannel, seen, noItems, excluded, excludeList: [...skip], missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
 }
 
 export function totalsOf(days) {

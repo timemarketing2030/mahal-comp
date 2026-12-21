@@ -9,6 +9,8 @@ const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغلي�
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
 const SRC = { manual: '✍️ متعدّل في المنصة', catalog: '🏷️ كتالوج المنتجات', products: '🗂️ نظام المنتجات القديم', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
 
+const CH_NAMES = { salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', unknown: 'مش معروفة' };
+const chName = k => CH_NAMES[k] || k;
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
 const prevYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
@@ -128,6 +130,15 @@ async function profitTab({ store, brand }, accBrands, redraw) {
       h('td', {}, money(x.expenses, b.currency)), h('td', { class: x.net >= 0 ? 'pos' : 'neg' }, money(x.net, b.currency)),
       h('td', {}, x.margin == null ? '—' : x.margin + '%')); })))) : null;
 
+  // صافي كل قناة (قبل الإعلانات والمصاريف، دول على البراند كله)
+  const chs = !all ? Object.entries(view.byChannel || {}).sort((a, b) => b[1].revenue - a[1].revenue) : [];
+  const byChannel = chs.length > 1 ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['القناة', 'الطلبات', 'الإيراد', 'تكلفة المنتجات', 'الشحن', 'العمولات', 'الربح قبل الإعلانات والمصاريف', 'الهامش'].map(x => h('th', {}, x)))),
+    h('tbody', {}, chs.map(([k, x]) => h('tr', {},
+      h('td', {}, chName(k), x.missingItems ? h('span', { title: `${x.missingItems} قطعة من غير تكلفة` }, ' ⚠️') : null), h('td', {}, x.orders),
+      h('td', {}, m(x.revenue)), h('td', {}, m(x.cogs)), h('td', {}, m(x.shipping)), h('td', {}, m(x.fees)),
+      h('td', { class: x.gross >= 0 ? 'pos' : 'neg' }, m(x.gross)), h('td', {}, x.revenue ? Math.round(x.gross / x.revenue * 100) + '%' : '—')))))) : null;
+
   const daily = h('div', { class: 'table-wrap' }, h('table', { class: 'acc-days' },
     h('thead', {}, h('tr', {}, ['اليوم', 'الطلبات', 'الإيراد', 'تكلفة المنتجات', 'شحن وعمولات', 'الإعلانات', 'المصاريف', 'صافي الربح'].map(x => h('th', {}, x)))),
     h('tbody', {}, [...view.days].reverse().map(d => h('tr', { class: d.date === today ? 'today' : '' },
@@ -141,6 +152,7 @@ async function profitTab({ store, brand }, accBrands, redraw) {
     info.length ? h('p', { class: 'muted small' }, info.join(' · ')) : null,
     kpis, h('h4', {}, 'تفصيل الشهر'), breakdown,
     byBrand ? [h('h4', {}, 'كل براند لوحده'), byBrand] : null,
+    byChannel ? [h('h4', {}, '🛒 حسب القناة'), byChannel, h('p', { class: 'muted small' }, 'الإعلانات والمصاريف على البراند كله، فمش متقسمة على القنوات. عمولة وشحن كل قناة من «الدفع والشحن».')] : null,
     h('h4', {}, 'يوم بيوم'), daily,
     h('p', { class: 'muted small' }, 'الإيراد = إجمالي الطلبات المدفوعة (مش الملغية ولا المرتجعة) من غير الضريبة ومن غير الشحن اللي العميل دفعه (ده بيروح لشركة الشحن). الطلب اللي شحنه مجاني بيتخصم منه تكلفة الشحن. المصاريف الشهرية بتتوزّع على أيام الشهر.'));
 }
@@ -292,7 +304,7 @@ async function costsTab({ store, brand }, canEdit, redraw) {
   const cfg = brand.modules?.accounting || {};
   const list = await store.mdocs(brand.id, 'accounting', 'costs');
   const cur = brand.currency || 'SAR';
-  const missing = list.filter(c => c.cost == null);
+  const missing = list.filter(c => c.cost == null && !c.linkTo);
   const msg = h('div', { class: 'small' });
   const sync = canEdit ? h('button', { class: 'primary', onclick: async () => {
     sync.disabled = true; sync.textContent = 'بيحدّث… (ممكن ياخد دقيقة)';
@@ -362,7 +374,39 @@ async function costsTab({ store, brand }, canEdit, redraw) {
         } }, 'أضف')));
   })() : null;
 
-  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), filt, q,
+  // ربط منتجات القنوات (أمازون، نون…) بمنتج من نفس البراند عشان ياخد تكلفته
+  const linkBox = canEdit ? h('div', { class: 'card' }, h('p', { class: 'muted small' }, 'بيدوّر على منتجات القنوات اللي من غير تكلفة…')) : null;
+  if (linkBox) (async () => {
+    let miss = [];
+    try {
+      const to = riyadh(), from = new Date(Date.parse(to) - 89 * 864e5).toISOString().slice(0, 10);
+      miss = ((await store.call('accountingSummary', { brandIds: [brand.id], from, to, light: true })).brands[0].missing || []).filter(x => !x.key.startsWith('name:'));
+    } catch (e) { return linkBox.replaceChildren(h('p', { class: 'err small' }, '⚠️ ' + e.message)); }
+    const linked = list.filter(c => c.linkTo);
+    const targets = list.filter(c => c.cost != null && !c.linkTo).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+    const label = c => `${c.name || c.sku}${c.sku ? ' · ' + c.sku : ''} — ${money(c.cost, cur)}`;
+    const dl = h('datalist', { id: 'acc-link-targets' }, targets.map(c => h('option', { value: label(c) })));
+    const link = async (x, val) => {
+      const t = targets.find(c => label(c) === val); if (!t) return toast('⚠️ اختار منتج من القايمة');
+      const [channel, ...ref] = x.key.split('_');
+      await store.setMdoc(brand.id, 'accounting', 'costs', x.key, { id: x.key, channel, ref: ref.join('_'), sku: x.sku || null, name: x.name || '', price: null, cost: null, linkTo: t.id, source: 'link' });
+      store.log('accounting', `ربط ${x.name || x.sku} (${chName(channel)}) بـ ${t.name || t.sku}`, { brandId: brand.id });
+      toast('✅ اتربط'); redraw();
+    };
+    const row = x => { let v = ''; return h('tr', {}, h('td', {}, chName(x.key.split('_')[0])), h('td', { dir: 'auto' }, x.name || '—'), h('td', { dir: 'ltr' }, x.sku || '—'), h('td', {}, x.qty),
+      h('td', {}, h('input', { list: 'acc-link-targets', placeholder: 'اكتب اسم المنتج أو كوده', style: 'min-width:260px', oninput: e => { v = e.target.value; } }), ' ', h('button', { class: 'btn small', onclick: () => link(x, v) }, 'اربط'))); };
+    const byId = new Map(list.map(c => [c.id, c]));
+    linkBox.replaceChildren(dl,
+      h('h4', {}, '🔗 ربط منتجات القنوات'),
+      h('p', { class: 'muted small' }, 'منتج القناة (زي أمازون) اللي هو نفس منتج المتجر: اربطه بيه وهياخد تكلفته، ولو التكلفة اتغيرت هناك بتتغير هنا.'),
+      miss.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['القناة', 'المنتج', 'الكود', 'قطع آخر 3 شهور', 'هو نفس'].map(x => h('th', {}, x)))), h('tbody', {}, miss.map(row))))
+        : h('p', { class: 'ok small' }, '✓ كل منتجات القنوات اللي اتباعت آخر 3 شهور ليها تكلفة.'),
+      linked.length ? h('details', {}, h('summary', {}, `المربوط (${linked.length})`), h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, linked.map(c => h('tr', {},
+        h('td', {}, chName(c.channel)), h('td', { dir: 'auto' }, c.name), h('td', {}, '← ', byId.get(c.linkTo)?.name || c.linkTo), h('td', {}, byId.get(c.linkTo)?.cost != null ? money(byId.get(c.linkTo).cost, cur) : '—'),
+        h('td', {}, h('button', { class: 'btn small', onclick: async () => { await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { linkTo: null }); toast('اتشال الربط'); redraw(); } }, 'شيل الربط')))))))) : null);
+  })();
+
+  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), linkBox, filt, q,
     list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'acc-costs' },
       h('thead', {}, h('tr', {}, ['المنتج', 'الكود', 'سعر البيع', 'التكلفة', 'الهامش', 'المصدر'].map(x => h('th', {}, x)))), tbody))
       : empty(canEdit ? 'لسه مفيش منتجات. دوس «حدّث من الشيت والمنصات».' : 'لسه محدش حدّث التكلفة.'),
@@ -378,13 +422,29 @@ const KNOWN_PAY = ['mada', 'credit_card', 'apple_pay', 'tabby_installment', 'tam
 async function feesTab({ store, brand }, canEdit, redraw) {
   const cfg = brand.modules?.accounting || {};
   const saved = (await store.mdocs(brand.id, 'accounting', 'config')).find(d => d.id === 'fees') || {};
-  const fees = { payments: structuredClone(saved.payments || {}), couriers: structuredClone(saved.couriers || {}) };
-  // الطرق والشركات اللي ظهرت في طلبات آخر 3 شهور
-  let seen = { payments: {}, couriers: {} };
+  const fees = { payments: structuredClone(saved.payments || {}), couriers: structuredClone(saved.couriers || {}), channels: structuredClone(saved.channels || {}) };
+  // الطرق والشركات والقنوات اللي ظهرت في طلبات آخر 3 شهور
+  let seen = { payments: {}, couriers: {} }, chSeen = {};
   try {
     const to = riyadh(), from = new Date(Date.parse(to) - 89 * 864e5).toISOString().slice(0, 10);
-    seen = (await store.call('accountingSummary', { brandIds: [brand.id], from, to, light: true })).brands[0].seen || seen;
+    const b0 = (await store.call('accountingSummary', { brandIds: [brand.id], from, to, light: true })).brands[0];
+    seen = b0.seen || seen; chSeen = b0.byChannel || {};
   } catch {}
+  const inp = (val, on, ph) => h('input', { inputmode: 'decimal', dir: 'ltr', size: 7, value: val ?? '', placeholder: ph, disabled: !canEdit,
+    oninput: e => on(e.target.value.trim() === '' ? null : num(e.target.value)) });
+  const { CHANNEL_DEFAULTS, MARKETPLACES } = await import('../../../functions/src/accounting.js');
+  // كل قناة البراند عليها أو ظهرت في الطلبات، والمنصات الوسيطة (أمازون، نون…) قواعدها بتتطبق على أي براند يتربط بيها
+  const chList = [...new Set([...Object.keys(chSeen), ...(brand.channels || []).map(c => c.type), ...Object.keys(fees.channels)])].filter(k => k && k !== 'unknown' && (CH_NAMES[k] || chSeen[k]));
+  const chTable = chList.length ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['القناة', 'طلبات آخر 3 شهور', 'عمولة المنصة %', 'ثابت لكل طلب', 'أقل عمولة', 'شحن علينا لكل طلب', 'الافتراضي'].map(x => h('th', {}, x)))),
+    h('tbody', {}, chList.map(k => {
+      const r = fees.channels[k] ||= {}, d = CHANNEL_DEFAULTS[k];
+      const f = (key, ph) => inp(r[key], v => { r[key] = v; }, d?.[key] != null ? String(d[key]) : ph);
+      return h('tr', {}, h('td', {}, chName(k)), h('td', {}, chSeen[k]?.orders || 0),
+        h('td', {}, f('pct', MARKETPLACES.includes(k) ? '⚠️ اكتبها' : 'بوابة الدفع')), h('td', {}, f('fixed', '0')), h('td', {}, f('min', '0')),
+        h('td', {}, f('ship', 'حسب شركة الشحن')),
+        h('td', { class: 'small muted' }, d ? h('a', { href: d.src, target: '_blank', rel: 'noopener' }, d.label) : MARKETPLACES.includes(k) ? '⚠️ مفيش رقم منشور، اكتب عقدك' : '—'));
+    })))) : null;
   const pays = [...new Set([...Object.keys(seen.payments).sort((a, b) => seen.payments[b] - seen.payments[a]), ...Object.keys(fees.payments), ...KNOWN_PAY])];
   const couriers = [...new Set([...Object.keys(seen.couriers).sort((a, b) => seen.couriers[b] - seen.couriers[a]), ...Object.keys(fees.couriers)])];
   const refs = new Map();
@@ -401,8 +461,6 @@ async function feesTab({ store, brand }, canEdit, redraw) {
       list.map((x, i) => h('option', { value: i, selected: i === cur, title: x.src || '' }, x.label)));
     return sel;
   };
-  const inp = (val, on, ph) => h('input', { inputmode: 'decimal', dir: 'ltr', size: 7, value: val ?? '', placeholder: ph, disabled: !canEdit,
-    oninput: e => on(e.target.value.trim() === '' ? null : num(e.target.value)) });
   const payTable = h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['طريقة الدفع', 'طلبات آخر 3 شهور', 'اختيار جاهز', 'العمولة %', 'مبلغ ثابت لكل طلب'].map(x => h('th', {}, x)))),
     h('tbody', {}, pays.map(k => { const p = fees.payments[k] ||= { pct: null, fixed: null }; return h('tr', {},
@@ -424,6 +482,9 @@ async function feesTab({ store, brand }, canEdit, redraw) {
   return h('div', {},
     h('p', { class: 'muted small' }, 'اختار من الأرقام الجاهزة أو اكتب رقم عقدك. الجاهز ليه مصدر (حط الماوس على الاختيار)، وتابي وتمارا وميسّر مش بينشروا أسعارهم فأرقامهم «تقديري»، فالأحسن تكتب اللي في عقدك. أي خانة فاضية بتاخد الرقم العام من إعدادات البراند. تكلفة الشحن بتتخصم بس من الطلب اللي شحنه مجاني.'),
     seen.actual && (seen.actual.fees || seen.actual.shipping) ? h('p', { class: 'small ok' }, `🔗 من الربط المباشر (آخر 3 شهور): ${seen.actual.fees} طلب عمولته فعلية من بوابة الدفع، و${seen.actual.shipping} طلب تكلفة شحنه فعلية من شركة الشحن. الأرقام دي بتغلب الجدول تحت، والجدول للباقي.`) : null,
+    chTable ? [h('h4', {}, '🛒 القنوات (أمازون، نون، …)'),
+      h('p', { class: 'muted small' }, 'القناة اللي ليها عمولة هنا بتتحسب عليها عمولة المنصة بدل عمولة الدفع. ولو ليها «شحن علينا»: الشحن اللي العميل دفعه بيبقى إيراد (المنصة بتحوّله لينا) والتكلفة الرقم ده على كل طلب. الخانة الفاضية بتاخد الافتراضي اللي جنبها. أي قناة تتربط بعد كده بتظهر هنا لوحدها.'),
+      chTable] : null,
     h('h4', {}, '💳 عمولات الدفع'), payTable,
     h('h4', {}, '🚚 تكلفة الشحن علينا'), shipTable, add,
     canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => save(false) }, 'احفظ')) : null,
