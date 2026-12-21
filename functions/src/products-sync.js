@@ -96,22 +96,48 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   // قاعدة الربح بتاعة البراند (شحن + عمولة + تسويق) عشان «ربح بالسالب» يتحسب صح
   const rule = P.profitRule(brand);
   const pulled = await pullChannel(db, WS, brandId, type);
-  const items = await loadCatalog(db, B, ids);
+  const all = await loadCatalog(db, B);
+  const want = new Set(ids);
+  const items = all.filter(x => want.has(x.id));
   const { rows } = P.match(items, pulled.list, type);
+  // «وزن تاني»: محتاج المنتج الأساسي ونسخته على المنصة
+  const bySku = new Map(all.map(x => [P.skuKey(x.sku), x]));
+  const parentOf = item => {
+    if (!P.isVariant(item, type)) return null;
+    const pi = bySku.get(P.skuKey(item.variantOf)) || null;
+    return { item: pi, remote: pi ? P.match([pi], pulled.list, type).rows[0].remote : null };
+  };
   const cats = P.categoryIndex(pulled.list, opts.categoryMap);
   const plan = rows.map(({ item, remote }) => {
     const categoryId = item.category ? P.categoryIdOf(cats, item.category) : null;
     // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
     const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
-    const p = P.planPush(type, item, remote, { ...opts, categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule });
+    const p = P.planPush(type, item, remote, { ...opts, categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule, parent: parentOf(item), optionName: opts.optionName });
     if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = [p.warn, `القسم «${item.category}» مش لاقيه على المنصة`].filter(Boolean).join(' · ');
     return { id: item.id, sku: item.sku, name: item.name, ...p };
   });
-  if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, ...x }) => x) };
+  if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
 
   const { s } = await channelOf(db, WS, brand, type);
   const send = type === 'salla' ? await sallaSender(s) : wooSender(s);
   for (const p of plan) {
+    if (p.action === 'variant') {
+      // خيار جوه المنتج الأساسي: الخيار ← قيمته ← كود وسعر الـ variant
+      try {
+        if (!send.variant) throw new Error('المنصة دي مافيهاش خيارات.');
+        const v = await send.variant(p.ref, p.variant, p.payload);
+        if (v.warn) p.warn = [p.warn, v.warn].filter(Boolean).join(' · ');
+        p.ok = true;
+        const res = await send.get(p.ref).catch(() => null);
+        if (res?.id != null) {
+          const d = P.fromChannel[type](res, opts);
+          const { cost: rc, ...rd } = d;
+          await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...rd, pulledAt: new Date().toISOString() });
+        }
+        await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: String(p.ref), variant: v.id, pushedAt: new Date().toISOString(), by } } }, { merge: true });
+      } catch (e) { p.ok = false; p.error = e.message; }
+      continue;
+    }
     if (!['create', 'update'].includes(p.action)) continue;
     try {
       // الوسوم: الأسماء ← أرقامها على المنصة (والناقص يتعمل). اللي ماتضافش بيطلع تنبيه ومابيوقفش الرفع
@@ -146,7 +172,40 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
       await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by, imagesSig: P.imagesSig(item.images) } } }, { merge: true });
     } catch (e) { p.ok = false; p.error = e.message; }
   }
-  return { dryRun: false, channel: type, plan: plan.map(({ payload, ...x }) => x) };
+  return { dryRun: false, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
+}
+
+const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
+// io = { call(method, path, body), get(ref), variants() }. بيرجّع { id, warn? }
+export async function pushVariant(io, ref, v, payload) {
+  let id = v.id, warn = '';
+  if (!id) {
+    const optOf = async () => ((await io.get(ref)).options || []).find(o => same(o.name, v.option));
+    let opt = await optOf();
+    if (!opt) await io.call('POST', `products/${ref}/options`, { name: v.option, display_type: 'text', values: [{ name: v.baseValue, is_default: true }, { name: v.value }] });
+    else {
+      // خيار موجود: نكمّل القيم الناقصة بس
+      for (const name of [v.baseValue, v.value]) if (!(opt.values || []).some(x => same(x.name, name))) await io.call('POST', `products/options/${opt.id}`, { name });
+    }
+    opt = await optOf();
+    const valId = name => (opt?.values || []).find(x => same(x.name, name))?.id;
+    const mine = valId(v.value), base = valId(v.baseValue);
+    if (mine == null) throw new Error('الخيار اتعمل بس قيمته مش راجعة من المنصة. راجعه من لوحة المنصة.');
+    const list = await io.variants();
+    const has = (x, val) => (x.related_option_values || []).map(String).includes(String(val));
+    const target = list.find(x => has(x, mine));
+    if (!target) throw new Error('المنصة ماعملتش variant للقيمة الجديدة.');
+    id = String(target.id);
+    // الـ variant بتاع الحجم الأساسي: كوده وسعره زي المنتج الأساسي (لو لسه من غير كود)
+    const b = base != null ? list.find(x => has(x, base)) : null;
+    if (b && !b.sku) {
+      await io.call('PUT', `products/variants/${b.id}`, { ...v.basePayload, sku: v.baseSku })
+        .catch(() => io.call('PUT', `products/variants/${b.id}`, (({ sku, ...rest }) => rest)(v.basePayload)))
+        .catch(e => { warn = `خيار الحجم الأساسي (${v.baseValue}) سعره ماتحطش: ${e.message}. راجعه من لوحة المنصة.`; });
+    }
+  }
+  await io.call('PUT', `products/variants/${id}`, payload);
+  return { id: String(id), ...(warn ? { warn } : {}) };
 }
 
 async function sallaSender(s) {
@@ -173,6 +232,9 @@ async function sallaSender(s) {
     return { ids, bad };
   };
   send.get = async ref => { const g = await sallaGet(`https://api.salla.dev/admin/v2/products/${ref}`, s.accessToken); return g.status === 200 ? g.body?.data || {} : {}; };
+  // «وزن تاني» كخيار: يتأكد إن الخيار موجود وفيه القيمتين (الأساسي + الجديد)، وبعدين يحط الكود والسعر على الـ variant.
+  // سلة بتعمل variant لكل قيمة لوحدها؛ السعر لازم يتحط بعد الخيارات (docs.salla.dev/product-options/create).
+  send.variant = (ref, v, payload) => pushVariant({ call, get: send.get, variants: async () => { const g = await sallaGet(`https://api.salla.dev/admin/v2/products/${ref}/variants`, s.accessToken); return g.body?.data || []; } }, ref, v, payload);
   // الرفع بالملف (multipart) لازم من الوسيط: هو اللي بيجيب الصورة من الدرايف أو من الرابط ويبعتها لسلة
   send.images = async (ref, { add = [], remove = [] }, alt) => {
     let ok = 0, failed = 0, error = '';

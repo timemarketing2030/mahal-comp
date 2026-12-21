@@ -250,7 +250,7 @@ test('خصائص التسعير، وزن تاني، تعديل المراجع، 
   assert.deepEqual(J.propsMissing(c, 'العطور', {}), ['الجنس']);
   const c2 = { ...c, prefixes: { '*': 'Gen_' }, requireCost: false };
   assert.throws(() => J.startProduct(c2, { code: 'R1', category: 'العطور' }, { id: 'L1', name: 'عطر', price: 100 }, { skus: [], by: 'a@x' }), /حدد: الجنس/);
-  const st = J.startProduct(c2, { code: 'R1', category: 'العطور' }, { id: 'L1', name: 'عطر', price: 100, props: { 'الجنس': 'رجالي' }, sizeOf: 'Prf_001' }, { skus: [], by: 'a@x' });
+  const st = J.startProduct(c2, { code: 'R1', category: 'العطور' }, { id: 'L1', name: 'عطر', price: 100, props: { 'الجنس': 'رجالي' }, size: '100 مل', sizeOf: 'Prf_001' }, { skus: [], by: 'a@x' });
   assert.deepEqual(st.item.journey.data.props, { 'الجنس': 'رجالي' });
   assert.equal(st.item.journey.data.sizeOf, 'Prf_001');
 
@@ -276,4 +276,16 @@ test('خصائص التسعير، وزن تاني، تعديل المراجع، 
   assert.equal(J.digestPlan(J.normalize({ rules: { staleDays: 0 } }), [], items), null);
   assert.equal(J.digestPlan(cD, [], []), null);
   assert.deepEqual(J.digestTo([{ email: 'o@x', isOwner: true }, { email: 'A@x', isAdmin: true }, { email: 'm@x', brands: { b: { manager: true } } }, { email: 'pm@x', brands: { b: { modules: { products: 'manager' } } } }, { email: 'v@x', brands: { b: { modules: { products: 'viewer' } } } }], 'b'), ['a@x', 'm@x', 'pm@x']);
+});
+
+test('وزن تاني: خيار جوه المنتج الأساسي، رحلته اعتماد بس', () => {
+  const req = { code: 'R', category: 'دهن العود', lines: [{ id: 'L1', sku: 'Dhn_001', size: 'ربع تولة' }] };
+  assert.throws(() => J.startProduct(cfg, req, { id: 'L2', name: 'دهن', price: 100, sizeOf: 'Dhn_001' }, { skus: ['Dhn_001'], cost: 10 }), /اكتب الحجم/);
+  const { item } = J.startProduct(cfg, req, { id: 'L2', name: 'دهن', price: 100, size: 'نص تولة', sizeOf: 'Dhn_001' }, { skus: ['Dhn_001'], cost: 10 });
+  assert.equal(item.variantOf, 'Dhn_001');
+  assert.equal(item.baseSize, 'ربع تولة');
+  assert.equal(item.size, 'نص تولة');
+  assert.deepEqual(J.openSteps(cfg, item, 'product').map(s => s.id), ['approve']);
+  const r = J.act(cfg, W('boss@x.com'), { kind: 'item', step: 'approve', op: 'done', values: {} }, item);
+  assert.equal(r.patch.status, 'ready');
 });

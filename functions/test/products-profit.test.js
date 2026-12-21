@@ -44,3 +44,38 @@ test('ربح بالسالب: الموجود على المنصة بيتحدّث �
   assert.equal(planPush('salla', { ...it, allowLoss: true }, remote, { taxPct: 15, rule }).warn, undefined);
   assert.equal(planPush('salla', { ...it, name: '' }, remote, { taxPct: 15, rule }).action, 'blocked');
 });
+
+test('وزن تاني: خيار جوه المنتج الأساسي على سلة', async () => {
+  const P = await import('../src/products.js');
+  const { pushVariant } = await import('../src/products-sync.js');
+  const base = { id: 'Oud_050', sku: 'Oud_050', name: 'عود كمبودي', size: 'ربع تولة', price: 200, cost: 50, status: 'live' };
+  const it = { id: 'Oud_051', sku: 'Oud_051', name: 'عود كمبودي', size: 'نص تولة', variantOf: 'Oud_050', baseSize: 'ربع تولة', price: 380, cost: 90, status: 'ready' };
+  const remote = { ref: '77', channel: 'salla', sku: 'Oud_050', name: 'عود كمبودي', price: 200, variants: [] };
+  // من غير الأساسي على المنصة = مقفول
+  assert.match(P.planPush('salla', it, null, { taxPct: 15, parent: { item: base, remote: null } }).problems.join(), /ارفع المنتج الأساسي/);
+  const p = P.planPush('salla', it, null, { taxPct: 15, parent: { item: base, remote } });
+  assert.equal(p.action, 'variant');
+  assert.equal(p.ref, '77');
+  assert.deepEqual([p.variant.option, p.variant.baseValue, p.variant.value], ['الحجم', 'ربع تولة', 'نص تولة']);
+  assert.equal(p.payload.sku, 'Oud_051');
+  // منصة تانية: منتج لوحده زي الأول
+  assert.equal(P.planPush('woocommerce', { ...it, images: ['a'] }, null, {}).action, 'create');
+  // اتعمل قبل كده وسعره زي ما هو = مفيش حاجة؛ السعر اتغير = تحديث الخيار
+  const r2 = { ...remote, variants: [{ id: '9', sku: 'Oud_051', price: 380, salePrice: null }] };
+  assert.equal(P.planPush('salla', it, null, { taxPct: 15, parent: { item: base, remote: r2 } }).action, 'same');
+  const up = P.planPush('salla', { ...it, price: 400 }, null, { taxPct: 15, parent: { item: base, remote: r2 } });
+  assert.equal(up.action, 'variant'); assert.equal(up.variant.id, '9');
+  assert.equal(P.match([it], [r2], 'salla').rows[0].remote.ref, '77');
+  // التنفيذ: خيار جديد بقيمتين، وبعدين كود وسعر كل variant
+  const calls = []; let made = false;
+  const io = {
+    call: async (m, path, body) => { calls.push([m, path, body]); if (/options$/.test(path)) made = true; return {}; },
+    get: async () => ({ id: 77, options: made ? [{ id: 5, name: 'الحجم', values: [{ id: 51, name: 'ربع تولة' }, { id: 52, name: 'نص تولة' }] }] : [] }),
+    variants: async () => [{ id: 901, sku: null, related_option_values: [51] }, { id: 902, sku: null, related_option_values: [52] }],
+  };
+  const out = await pushVariant(io, '77', p.variant, p.payload);
+  assert.equal(out.id, '902');
+  assert.deepEqual(calls.map(c => `${c[0]} ${c[1]}`), ['POST products/77/options', 'PUT products/variants/901', 'PUT products/variants/902']);
+  assert.equal(calls[1][2].sku, 'Oud_050');
+  assert.equal(calls[2][2].sku, 'Oud_051');
+});

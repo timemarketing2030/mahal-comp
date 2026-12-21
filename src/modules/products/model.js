@@ -61,7 +61,10 @@ export const fromChannel = {
       imageIds: [...(p.images || [])].sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || (a.sort || 0) - (b.sort || 0)).map(i => i.id != null ? String(i.id) : null),
       brandRef: p.brand?.id ? String(p.brand.id) : null,
       // الخيارات (مقاسات/أحجام): كود كل خيار تحت المنتج الأب
-      variants: (p.skus || []).map(x => ({ id: String(x.id), sku: x.sku || null })),
+      variants: (p.skus || []).map(x => {
+        const reg = amount(x.regular_price) || amount(x.price), sl = amount(x.sale_price);
+        return { id: String(x.id), sku: x.sku || null, price: withTax(reg, taxPct), salePrice: sl && sl < reg ? withTax(sl, taxPct) : null };
+      }),
       status: st, rawStatus: p.status || null, url: p.urls?.customer || p.url || null, adminUrl: p.urls?.admin || null,
     };
   },
@@ -227,12 +230,61 @@ export function match(items, remotes, channel) {
   const rows = [];
   for (const it of items) {
     const ref = it.links?.[channel]?.ref;
-    const r = (ref && byRef.get(String(ref))) || (it.sku && bySku.get(skuKey(it.sku))) || null;
+    // «وزن تاني»: نسخته على المنصة = المنتج الأساسي اللي فيه الخيار ده
+    const vr = isVariant(it, channel) ? remotes.find(x => variantOn(x, it)) || null : null;
+    const r = isVariant(it, channel) ? vr : (ref && byRef.get(String(ref))) || (it.sku && bySku.get(skuKey(it.sku))) || null;
     if (r) used.add(String(r.ref));
-    rows.push({ item: it, remote: r, diffs: r ? diff(it, r) : [] });
+    rows.push({ item: it, remote: r, diffs: !r ? [] : vr ? variantDiff(it, vr) : diff(it, r) });
   }
   const onlyRemote = remotes.filter(r => !used.has(String(r.ref)));
   return { rows, onlyRemote };
+}
+
+// ─────────── «وزن تاني» = خيار جوه المنتج الأساسي ───────────
+// المنصات اللي الوزن التاني بيبقى فيها خيار جوه المنتج الأساسي (الباقي بيترفع منتج لوحده)
+export const VARIANT_CHANNELS = ['salla'];
+export const isVariant = (it, channel) => !!text(it?.variantOf) && VARIANT_CHANNELS.includes(channel);
+export const variantOn = (remote, it) => (remote?.variants || []).find(v => v.sku && skuKey(v.sku) === skuKey(it.sku)) || null;
+const SIZE_RE = /(\d+(?:[.,]\d+)?)\s*(كيلو|كجم|kg|جرام|جم|غرام|مل|ml|تولة|توله|أونصة|اونصة|g)(?![a-z])/i;
+// اسم الخيار اللي العميل بيختاره: الحجم المكتوب، ولو مش مكتوب من الاسم أو الوزن
+export function sizeLabel(it) {
+  if (text(it?.size)) return text(it.size);
+  const m = String(it?.name || '').replace(/[٠-٩]/g, d => AR.indexOf(d)).match(SIZE_RE);
+  if (m) return text(m[0]);
+  const w = toNum(it?.weight);
+  return w == null ? '' : w >= 1 ? `${w} كجم` : `${r2(w * 1000)} جرام`;
+}
+const variantDiff = (it, remote) => {
+  const v = variantOn(remote, it);
+  return ['price', 'salePrice'].filter(f => it[f] != null && it[f] !== '' && !sameValue(f, it[f], v?.[f])).map(f => ({ field: f, local: it[f], remote: v?.[f] ?? null }));
+};
+const variantPayload = (it, taxPct) => clean({
+  sku: it.sku, price: noTax(it.price, taxPct),
+  sale_price: it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(it.salePrice, taxPct) : undefined,
+  cost_price: it.cost ?? undefined, weight: it.weight ?? weightFromName(it.name) ?? undefined,
+  stock_quantity: it.qty == null || it.qty === '' ? undefined : Math.max(0, Math.round(+it.qty)),
+});
+// خطة رفع «وزن تاني»: خيار جديد (أو تحديث سعره) جوه المنتج الأساسي. parent = { item, remote }
+function planVariant(type, it, { parent = null, taxPct = 0, optionName = '', allowLoss = false, rule = null } = {}) {
+  const base = text(it.variantOf);
+  const pr = problems(it, { allowLoss: true });
+  if (!parent?.item) pr.push(`المنتج الأساسي ${base} مش في الكتالوج`);
+  else if (!parent.remote) pr.push(`ارفع المنتج الأساسي ${base} الأول`);
+  const value = sizeLabel(it), baseValue = text(it.baseSize) || (parent?.item ? sizeLabel(parent.item) : '');
+  if (!value) pr.push('مفيش حجم/وزن للخيار');
+  if (parent?.item && !baseValue) pr.push(`مفيش حجم/وزن للمنتج الأساسي ${base}`);
+  if (value && baseValue && value === baseValue) pr.push('الحجم زي حجم المنتج الأساسي');
+  const on = parent?.remote ? variantOn(parent.remote, it) : null;
+  const loss = !(allowLoss || it.allowLoss) && it.cost != null && profit(it, 15, rule) < 0;
+  if (loss && !on) pr.push('ربح بالسالب');
+  if (pr.length) return { action: 'blocked', problems: pr, ...(parent?.remote ? { ref: parent.remote.ref } : {}) };
+  const changes = on ? variantDiff(it, parent.remote) : [{ field: 'variant', local: `${optionName || 'الحجم'}: ${value}`, remote: null }];
+  if (on && !changes.length) return { action: 'same', ref: parent.remote.ref };
+  return {
+    action: 'variant', ref: parent.remote.ref, changes,
+    variant: { option: optionName || 'الحجم', value, baseValue, id: on?.id || null, baseSku: parent.item.sku, basePayload: variantPayload(parent.item, taxPct) },
+    payload: variantPayload(it, taxPct), ...(loss ? { warn: `ربح بالسالب (${profit(it, 15, rule)})` } : {}),
+  };
 }
 
 // ─────────── قبل الرفع ───────────
@@ -270,6 +322,7 @@ export const breakEven = (it, taxPct = 15, rule = null) => {
 export function planPush(type, it, remote, opts = {}) {
   const to = toChannel[type];
   if (!to) return { action: 'skip', reason: 'المنصة دي لسه مش مدعومة للرفع' };
+  if (isVariant(it, type)) return planVariant(type, it, opts);
   if (!remote) {
     const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
     if (pr.length) return { action: 'blocked', problems: pr };

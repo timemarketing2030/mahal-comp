@@ -8,8 +8,11 @@
  *      POST   products/{id}/status     (إظهار/إخفاء)
  *      DELETE products/images/{id}     (مسح صورة قديمة بعد ما الجديدة اترفعت)
  *      POST   products/tags            (وسم جديد بالاسم لو مش موجود على سلة)
+ *      POST   products/{id}/options    (خيار «الحجم» للوزن التاني جوه المنتج الأساسي)
+ *      POST   products/options/{id}    (قيمة جديدة في خيار موجود)
+ *      PUT    products/variants/{id}   (كود وسعر كل حجم)
  *    مثال لو الفحص بـ regex:
- *      /^(POST products|PUT products\/\d+|POST products\/\d+\/status|DELETE products\/images\/\d+|POST products\/tags)$/
+ *      /^(POST products|PUT products\/\d+|POST products\/\d+\/status|DELETE products\/images\/\d+|POST products\/tags|POST products\/\d+\/options|POST products\/options\/\d+|PUT products\/variants\/\d+)$/
  *
  * 2) في doPost بعد التأكد من المفتاح (req.key) ضيف التوزيع ده قبل سطر طلب سلة العادي:
  *      if (req.action === 'driveImages') return json_(relayDriveImages_(req));

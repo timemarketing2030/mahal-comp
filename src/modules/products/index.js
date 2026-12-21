@@ -398,16 +398,16 @@ async function pushDialog(env, ids) {
   const out = h('div', {}, h('p', { class: 'muted' }, 'بيجهّز المعاينة (بيسحب منتجات المنصة الأول عشان يقارن)…'));
   const pick = live.length > 1 ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
   const box = modal(h('h3', {}, `🚀 الرفع على ${CONNECTORS[channel]?.name}`), pick, out);
-  const ACT = { create: '🆕 هيتعمل جديد', update: '✏️ هيتحدّث', same: '✔️ زي ما هو', blocked: '⛔ ناقص', skip: '—' };
+  const ACT = { create: '🆕 هيتعمل جديد', update: '✏️ هيتحدّث', variant: '🧩 خيار جوه المنتج الأساسي', same: '✔️ زي ما هو', blocked: '⛔ ناقص', skip: '—' };
   const table = plan => h('div', { class: 'table-wrap' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['المنتج', 'اللي هيحصل', 'التفاصيل', ''].map(x => h('th', {}, x)))),
     h('tbody', {}, plan.map(p => h('tr', {}, h('td', {}, h('b', {}, p.sku), ' ', p.name || ''), h('td', {}, ACT[p.action] || p.action),
-      h('td', { class: 'small' }, p.problems?.join('، ') || (p.changes || []).map(c => `${P.FIELD_LABEL[c.field] || c.field}: ${show(c.remote)} ← ${show(c.local)}`).join(' · ') || '', p.warn ? h('div', { class: 'neg' }, '⚠️ ' + p.warn) : null, p.error ? h('div', { class: 'neg' }, '⚠️ ' + p.error) : null),
+      h('td', { class: 'small' }, p.problems?.join('، ') || (p.changes || []).map(c => c.field === 'variant' ? `خيار جديد «${c.local}»` : `${P.FIELD_LABEL[c.field] || c.field}: ${show(c.remote)} ← ${show(c.local)}`).join(' · ') || '', p.warn ? h('div', { class: 'neg' }, '⚠️ ' + p.warn) : null, p.error ? h('div', { class: 'neg' }, '⚠️ ' + p.error) : null),
       h('td', {}, p.ok === true ? '✅' : p.ok === false ? '❌' : ''))))));
   try {
     const r = await store.call('productsPush', { brandId: brand.id, channel, ids, dryRun: true });
     const n = a => r.plan.filter(p => p.action === a).length;
-    const go = n('create') + n('update');
-    out.replaceChildren(h('p', {}, h('b', {}, `${n('create')} جديد · ${n('update')} هيتحدّث (الحقول اللي اتغيرت بس) · ${n('same')} زي ما هو · ${n('blocked')} ناقص`)),
+    const go = n('create') + n('update') + n('variant');
+    out.replaceChildren(h('p', {}, h('b', {}, `${n('create')} جديد · ${n('update')} هيتحدّث (الحقول اللي اتغيرت بس)${n('variant') ? ` · ${n('variant')} خيار جوه منتج` : ''} · ${n('same')} زي ما هو · ${n('blocked')} ناقص`)),
       table(r.plan),
       h('div', { class: 'bar' }, go ? h('button', { class: 'primary', onclick: async e => {
         e.target.disabled = true; e.target.textContent = 'بيرفع… (ممكن ياخد دقايق)';
