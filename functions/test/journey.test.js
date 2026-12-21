@@ -200,6 +200,31 @@ test('الوصف اتعدّل بعد ما السيو خلص ← السيو ير�
   assert.deepEqual(J.openSteps(cfg, it, 'product').map(s => s.id), ['seo']);
 });
 
+test('السيو قبل الوصف: الهيبرة ماتوقفش «خلصت»، وبترجع لصاحبها لما الوصف يخلص من غير الكلمة', () => {
+  const start = () => J.startProduct(cfg, { code: 'R', category: 'دهن العود' }, { id: 'L', name: 'دهن', price: 100 }, { skus: [], cost: 10 }).item;
+  const desc = s => ({ description: { sections: { 1: s, 2: 'عود' } } });
+  const seo = w => ({ ...SEO_OK, 'j:links': [{ w, u: 'https://x.com/a' }] });
+  let it = start();
+  // الوصف لسه ماتكتبش: الكلمة مش فيه، والتشيك تنبيه مش قفل
+  const rows = J.stepChecks(cfg, J.stepById(cfg, 'seo'), J.applyPatch(it, J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'seo', op: 'save', values: seo('كلمة مش موجودة') }, it).patch));
+  assert.ok(rows.every(r => r[2]) && rows.some(r => /لسه ماخلصش/.test(r[1])));
+  it = J.applyPatch(it, J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'save', values: desc('أول جملة') }, it).patch);
+  it = J.applyPatch(it, J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'seo', op: 'done', values: seo('كلمة مش موجودة') }, it).patch);
+  assert.ok(it.journey.steps.seo.done);
+  // الكاتب يخلّص من غير ما يغيّر حاجة ← السيو يرجع عشان اللينك مالوش مكان
+  const fin = J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: desc('أول جملة') }, it);
+  assert.equal(fin.patch['journey.steps.seo'].done, false);
+  assert.match(fin.patch['journey.steps.seo'].returned.note, /الوصف خلص/);
+  it = J.applyPatch(it, fin.patch);
+  // بعد ما الوصف خلص: الكلمة اللي مش فيه بتقفل برسالة بتقول «وصف المنتج»
+  assert.throws(() => J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'seo', op: 'done', values: seo('كلمة مش موجودة') }, it), /وصف المنتج/);
+  // لو الكلمة موجودة في الوصف من الأول، السيو يفضل خلصان
+  let ok = start();
+  ok = J.applyPatch(ok, J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'save', values: desc('أول جملة') }, ok).patch);
+  ok = J.applyPatch(ok, J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'seo', op: 'done', values: seo('أول جملة') }, ok).patch);
+  assert.equal(J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: desc('أول جملة') }, ok).patch['journey.steps.seo'], undefined);
+});
+
 test('الهيبرة بتتخطى العناوين، والاعتماد بيعيد التشيك، وملفات المنتجات اللي خلصت', async () => {
   const C = await import('../src/checks.js');
   const out = C.linkify('<h2>عود مروكي</h2><p>أفضل عود مروكي</p>', [{ w: 'عود مروكي', u: 'https://x.com/a' }]);

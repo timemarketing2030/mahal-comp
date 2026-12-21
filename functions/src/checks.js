@@ -174,17 +174,23 @@ export function seoChecks(R, v, keywords) {
 
 // ─────────── الهيبرة ───────────
 // links: [{ w: الكلمة, u: الرابط }] · النص: نص الوصف من غير HTML
-export function linkChecks(R, links, plain) {
-  const ok = [], bad = [];
+export function linkChecks(R, links, plain, { pending = false } = {}) {
+  // pending: وصف المنتج لسه ماخلصش، فالكلمة اللي مش موجودة فيه مش غلطة صاحب الهيبرة (المرحلة بترجعله بعد الوصف)
+  const ok = [], bad = [], wait = [];
   const p = normAr(plain);
   for (const l of links || []) {
     const w = text(l?.w), u = text(l?.u);
     if (!w && !u) continue;
     if (!/^https?:\/\/\S+$/.test(u)) bad.push(`اللينك بتاع «${w.slice(0, 40)}» مش صح (لازم يبدأ بـ https://)`);
-    else if (!w || !p.includes(normAr(w))) bad.push(`مش لاقي «${w.slice(0, 40)}» في الوصف`);
+    else if (!w) bad.push('اكتب الكلمة اللي هيتحط عليها اللينك');
+    else if (!p.includes(normAr(w))) (pending ? wait : bad).push(`مش لاقي «${w.slice(0, 40)}» في وصف المنتج (الوصف الطويل بتاع مرحلة الوصف، مش «وصف الصفحة»). اللينك بيتحط على كلمة مكتوبة فيه بنفس الحروف`);
     else ok.push(l);
   }
   const rows = bad.map(b => ['الهيبرة', '⛔ ' + b, false]);
+  if (pending && (wait.length || ok.length < (R.minLinks || 0))) {
+    rows.push(['الهيبرة', '⏳ وصف المنتج لسه ماخلصش، فالهيبرة مش هتوقفك دلوقتي' + (wait.length ? ` («${wait.length === 1 ? text(links.find(l => !ok.includes(l) && text(l?.w))?.w).slice(0, 40) : wait.length + ' كلمات'}» لسه مش في الوصف)` : '') + '. أول ما الوصف يخلص المرحلة هترجعلك تحط اللينكات على كلماته', true, 'info']);
+    return rows;
+  }
   rows.push(ok.length < (R.minLinks || 0) ? ['الهيبرة', R.minLinks > 1 ? `⛔ لازم ${R.minLinks} لينكات على الأقل في الوصف (حط كلمة من الوصف ولينكها)` : '⛔ لسه الوصف مااتهيبرش (مفيش ولا لينك). حط كلمة من الوصف ولينكها', false]
     : ['الهيبرة', `✅ ${ok.length} لينك في الوصف`, true]);
   return rows;
