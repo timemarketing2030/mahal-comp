@@ -11,8 +11,8 @@ const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {},
 const table = (heads, rows) => h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
 const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4500); };
 const errTx = e => e?.code === 'permission-denied' ? 'مالكش صلاحية على ده في تطبيق المبيعات' : (e?.message || e?.code || 'حصلت مشكلة');
-const timeTx = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : '';
-const whenTx = ms => ms ? new Date(ms).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh' }) : '';
+const timeTx = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : '';
+const whenTx = ms => ms ? new Date(ms).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh' }) : '';
 const ago = t => { if (!t) return 'ولا مرة'; const m = Math.round((Date.now() - Date.parse(t)) / 6e4); return m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const bar = (d, a) => h('div', { class: 'goal-bar' }, h('i', { style: `width:${a ? Math.min(100, Math.round(100 * d / a)) : 0}%` }));
 const repsOf = team => Object.entries(team.reps || {});
