@@ -5,6 +5,7 @@ import { h, money, dateShort, empty } from '../core/ui.js';
 import { CONNECTORS, CAPABILITY_LABELS } from '../connectors/index.js';
 import { roleIn } from '../core/permissions.js';
 import { STATUS } from './orders.js';
+import { skipSet, isMirror } from '../core/mirror.js';
 
 // الخصائص اللي المنصة بتسحبها فعلاً لكل نوع (الباقي متاح من المنصة نفسها ولسه مش متوصل)
 const WORKING = { orders: () => true, products: t => ['salla', 'woocommerce'].includes(t), abandoned_carts: t => t === 'salla',
@@ -34,7 +35,8 @@ export async function render({ store, brand, member, user }) {
     bar.replaceChildren(...chans.map(c => h('button', { class: key(c) === ui.tab ? 'on' : '', onclick: () => { ui.tab = key(c); draw(); } },
       `${CONNECTORS[c.type].icon} ${CONNECTORS[c.type].name}${chans.filter(x => x.type === c.type).length > 1 ? ' · ' + (c.label || '') : ''}`)));
     const ch = chans.find(c => key(c) === ui.tab);
-    body.replaceChildren(...channelView(ch, orders.filter(o => o.channel === ch.type), items, brand, nameOf));
+    const skip = skipSet(brand); // طلبات «نسخة» (منتج وهمي عشان بوليصة منصة تانية) مابتتحسبش
+    body.replaceChildren(...channelView(ch, orders.filter(o => o.channel === ch.type && !isMirror(o, skip)), items, brand, nameOf));
   };
   draw();
   return h('div', { class: 'channels' }, bar, body);
@@ -49,7 +51,7 @@ export function channelStats(os, today = ry(Date.now())) {
   const month = inR(m0, today), last = inR(prev, new Date(Date.parse(m0) - 864e5).toISOString().slice(0, 10));
   const by = (a, f) => a.reduce((r, o) => { const k = f(o) || '—'; r[k] = (r[k] || 0) + 1; return r; }, {});
   const prods = {};
-  for (const o of month.filter(live)) for (const i of o.items || []) { const k = i.sku || i.name; if (!k) continue; (prods[k] ||= { name: i.name || k, qty: 0, total: 0 }); prods[k].qty += +i.qty || 0; prods[k].total += +i.total || 0; }
+  for (const o of month.filter(live)) for (const i of o.items || []) { const k = i.sku || i.name; if (!k) continue; (prods[k] ||= { name: i.name || k, qty: 0, total: 0 }); prods[k].qty += +i.qty || 0; prods[k].total += +i.total || (+i.price || 0) * (+i.qty || 0); }
   return {
     today: inR(today, today).length, week: inR(w0, today).length, month: month.length, monthRev: sum(month), lastMonth: last.length, lastRev: sum(last),
     avg: month.filter(live).length ? Math.round(sum(month) / month.filter(live).length) : 0,
@@ -66,8 +68,10 @@ function channelView(ch, os, items, brand, nameOf) {
   const c = CONNECTORS[ch.type], s = channelStats(os), cur = os[0]?.currency || 'SAR';
   const st = CH_ST[ch.status === 'on' ? 'live' : ch.status] || CH_ST.pending;
   const kpi = (label, v, sub) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, label), sub ? h('small', { class: 'muted' }, sub) : null);
-  const pending = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]);
-  const listed = items.filter(i => !i.deleted && i.listed?.[ch.type]);
+  // مترفوع = متعلّم يدوي (listed) أو مربوط بمنتج على المنصة نفسها (links من السحب/الرفع)
+  const on = i => !!(i.listed?.[ch.type] || i.links?.[ch.type]?.ref);
+  const pending = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !on(i));
+  const listed = items.filter(i => !i.deleted && on(i));
   const caps = ch.capabilities || c.capabilities || [];
   const fulfil = Object.entries(s.fulfil).filter(([k]) => k !== '—');
   return [
@@ -87,7 +91,7 @@ function channelView(ch, os, items, brand, nameOf) {
       fulfil.length ? [h('b', { style: 'display:block;margin-top:10px' }, 'طريقة الشحن'), h('div', { class: 'chips', style: 'margin-top:6px' }, fulfil.map(([k, n]) => h('span', { class: 'chip' }, `${FULFIL[k] || k}: ${n}`)))] : null),
     s.top.length ? h('div', { class: 'card' }, h('b', {}, 'أكتر المنتجات مبيعًا الشهر ده'),
       h('div', { class: 'table-wrap' }, h('table', {}, h('tr', {}, h('th', {}, 'المنتج'), h('th', {}, 'الكمية'), h('th', {}, 'المبيعات')),
-        s.top.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, p.qty), h('td', {}, money(p.total, cur))))))) : null,
+        s.top.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, p.qty), h('td', {}, p.total ? money(p.total, cur) : '—')))))) : null,
     items.length ? h('div', { class: 'card' }, h('b', {}, `المنتجات على ${c.name}`),
       h('div', { class: 'small', style: 'margin-top:6px' }, `✓ متعلّم إنه مترفوع: ${listed.length} · ⏳ جاهز ولسه مااترفعش: ${pending.length}`),
       pending.length ? h('div', { class: 'chips', style: 'margin-top:6px' }, pending.slice(0, 12).map(i => h('span', { class: 'chip' }, i.sku || i.id, i.name ? ' · ' + String(i.name).slice(0, 30) : '')), pending.length > 12 ? h('span', { class: 'muted' }, `+${pending.length - 12}`) : null) : null,
