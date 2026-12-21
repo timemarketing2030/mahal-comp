@@ -817,6 +817,8 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       }
       const out = await sallaTool(db, WS, brandId, 'coupon', { amount: +args.amount, days: Math.min(+args.days || 3, 7), customerId: args.customerId || undefined }, rules);
       if (counter) await counter.set({ n: FieldValue.increment(1), at: new Date() }, { merge: true });
+      if (out?.code) await db.doc(`${WS}/brands/${brandId}/m/accounting/attrib/c_${String(out.code).toUpperCase().replace(/[^\w-]/g, '').slice(0, 60)}`)
+        .set({ by: email, name: m.name || email, via: 'coupon', at: new Date() }, { merge: true }).catch(() => {});
       await db.collection(`${WS}/events`).add({ type: 'salla_coupon', brandId, by: email, at: new Date(), text: `عمل كوبون ${out.code} (${+args.amount}%) من تطبيق المبيعات${args.phone ? ' لعميل ' + String(args.phone).slice(-4) : ''}` });
       return res.json(out);
     }
@@ -1067,9 +1069,9 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId').get(),
+      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId', 'coupons').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
     db.collection(`${B}/m/ads/daily`).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get(),
     db.collection(`${B}/m/accounting/expenses`).get(),
@@ -1080,6 +1082,8 @@ async function brandSummary(brandId, from, to, light = false) {
     // الرواتب على مستوى المنصة، وكل براند بياخد نصيبه (الأرقام لكل موظف مابترجعش هنا، المجموع بس)
     db.collection(`${WS}/payroll`).get().catch(() => ({ docs: [] })),
     db.doc(`${WS}/payrollMeta/settings`).get().catch(() => null),
+    // مبيعات السيلز: الطلبات اللي موظف علّمها «اشترى» والكوبونات اللي عملها (salesAttr و salesSalla coupon)
+    db.collection(`${B}/m/accounting/attrib`).get().catch(() => ({ docs: [] })),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1092,6 +1096,7 @@ async function brandSummary(brandId, from, to, light = false) {
     adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
+    attrib: attrib.docs.map(d => ({ id: d.id, ...d.data() })),
   });
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
     adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };
@@ -1535,6 +1540,39 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
   await db.doc(`${WS}/brands/${brandId}`).update({ 'modules.ads.sources': clean });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `حدّد حملات الإعلانات اللي تتحسب على البراند (${clean.length} حساب)`, brandId, by: who.email, at: new Date() });
   return { ok: true, count: clean.length };
+});
+
+// ─────────── مبيعات السيلز في الحسابات ───────────
+// تطبيق المبيعات على مشروع Firebase تاني، فمدير المبيعات (أو المالك/مدير النظام) لما يفتح المنصة بيبعت هنا الطلبات اللي
+// الموظفين علّموها «اشترى» برقم الطلب (followups src=rep)، والسيرفر بيسجلها باسم الموظف. وكوبونات الموظفين القديمة من السجل.
+export const salesAttr = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const { brandId, rows = [] } = req.data || {};
+  if (!/^[\w-]{1,40}$/.test(brandId || '')) throw new HttpsError('invalid-argument', 'البراند غلط.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  if (modRole(m, brandId, 'sales') !== 'manager') throw new HttpsError('permission-denied', 'لمدير المبيعات بس.');
+  const names = Object.fromEntries((await db.collection(`${WS}/members`).get()).docs.map(d => [d.id, d.data().name || d.id]));
+  const col = db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`);
+  const clean = (Array.isArray(rows) ? rows : []).slice(0, 3000)
+    .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null }))
+    .filter(r => r.order.length >= 5 && r.by.includes('@'));
+  let n = 0, batch = db.batch();
+  for (const r of clean) {
+    batch.set(col.doc('o_' + r.order), { by: r.by, name: names[r.by] || r.by, via: 'sold', orderAt: r.at, at: new Date() }, { merge: true });
+    if (++n % 400 === 0) { await batch.commit(); batch = db.batch(); }
+  }
+  // كوبونات الموظفين اللي اتعملت قبل التسجيل ده (من سجل الحركات)
+  const ev = await db.collection(`${WS}/events`).where('type', '==', 'salla_coupon').where('brandId', '==', brandId).get().catch(() => ({ docs: [] }));
+  let c = 0;
+  for (const d of ev.docs) {
+    const e = d.data(), code = String(e.text || '').match(/كوبون\s+(\S+)\s+\(/)?.[1];
+    if (!code || !e.by) continue;
+    batch.set(col.doc('c_' + code.toUpperCase().replace(/[^\w-]/g, '').slice(0, 60)), { by: e.by, name: names[e.by] || e.by, via: 'coupon', at: e.at || new Date() }, { merge: true });
+    c++; if ((n + c) % 400 === 0) { await batch.commit(); batch = db.batch(); }
+  }
+  await batch.commit();
+  return { ok: true, orders: clean.length, coupons: c };
 });
 
 // ─────────── الرواتب ───────────

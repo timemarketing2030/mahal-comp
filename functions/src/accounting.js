@@ -129,7 +129,29 @@ export function shipCost(o, settings, fees) {
   return c != null && c !== '' && isFinite(+c) ? +c : (+settings.shipCostPerOrder || 0);
 }
 
-export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, actuals = [], from, to }) {
+// مبيعات فريق السيلز (قاعدة اسلام 2026-12-21): الطلب بيتحسب «سيلز» لو موظف علّم العميل «اشترى» برقم الطلب،
+// أو الطلب عليه كوبون عمله موظف من تطبيق المبيعات. السلة اللي اتكملت من غير تواصل بتفضل على المنصة.
+// attrib: [{ id: 'o_<رقم الطلب>' | 'c_<الكوبون>', by, name, via }]
+export function attribIndex(attrib = []) {
+  const orders = new Map(), coupons = new Map();
+  for (const a of attrib || []) {
+    if (!a?.id || !a.by) continue;
+    if (a.id.startsWith('o_')) orders.set(a.id.slice(2), a);
+    else if (a.id.startsWith('c_')) coupons.set(a.id.slice(2).toUpperCase(), a);
+  }
+  return { orders, coupons };
+}
+export function salesRep(o, att) {
+  if (!att) return null;
+  const byOrder = att.orders.get(String(o.number || '')) || att.orders.get(String(o.externalId || ''));
+  if (byOrder) return { by: byOrder.by, name: byOrder.name || byOrder.by, via: 'sold' };
+  for (const c of o.coupons || []) { const x = att.coupons.get(String(c).toUpperCase()); if (x) return { by: x.by, name: x.name || x.by, via: 'coupon' }; }
+  return null;
+}
+
+export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, actuals = [], attrib = [], from, to }) {
+  const att = attribIndex(attrib);
+  const byRep = {};
   const idx = costIndex(costs);
   // الأرقام الفعلية من موصّلات الدفع والشحن (ميسر، OTO، تيك توك) بتغلب التقدير لما الطلب يتطابق
   const act = actualsIndex(actuals);
@@ -174,8 +196,13 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     if (!o.items?.length) noItems++;
     const c = orderCogs(o, idx);
     row.cogs += c.cogs;
-    const ch = byChannel[o.channel || 'unknown'] ||= { orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0, missingItems: 0 };
+    const sr = salesRep(o, att);
+    const ch = byChannel[sr ? 'sales' : o.channel || 'unknown'] ||= { orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0, missingItems: 0 };
     ch.orders++; ch.revenue += rev; ch.cogs += c.cogs; ch.shipping += shipC; ch.fees += feeC;
+    if (sr) {
+      const r = byRep[sr.by] ||= { name: sr.name, orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0, sold: 0, coupon: 0 };
+      r.orders++; r.revenue += rev; r.cogs += c.cogs; r.shipping += shipC; r.fees += feeC; r[sr.via]++;
+    }
     ch.missingItems += c.missing.reduce((a, m) => a + m.qty, 0);
     for (const m of c.missing) {
       row.missingItems += m.qty;
@@ -192,8 +219,8 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     for (const k in row.expByCat) row.expByCat[k] = r2(row.expByCat[k]);
   }
   const list = Object.values(days);
-  for (const x of Object.values(byChannel)) { for (const k of ['revenue', 'cogs', 'shipping', 'fees']) x[k] = r2(x[k]); x.gross = r2(x.revenue - x.cogs - x.shipping - x.fees); }
-  return { days: list, totals: totalsOf(list), byChannel, seen, noItems, excluded, excludeList: [...skip], missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+  for (const x of [...Object.values(byChannel), ...Object.values(byRep)]) { for (const k of ['revenue', 'cogs', 'shipping', 'fees']) x[k] = r2(x[k]); x.gross = r2(x.revenue - x.cogs - x.shipping - x.fees); }
+  return { days: list, totals: totalsOf(list), byChannel, byRep, seen, noItems, excluded, excludeList: [...skip], missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
 }
 
 export function totalsOf(days) {

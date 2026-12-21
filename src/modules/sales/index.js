@@ -50,6 +50,8 @@ export async function render(ctx) {
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
   };
   await draw();
+  // مبيعات السيلز في الحسابات: مدير المبيعات بيحدّث الطلبات اللي اتعلّمت «اشترى» (مرة في الساعة، في الخلفية)
+  if (!ctx.viewAs) import('./attrib.js').then(A => A.canSyncAttrib(brand, ctx.member) && A.syncSalesAttrib(store, brand)).catch(e => console.warn('salesAttr', e));
   // الفريق من المنصة: مدير النظام بيتأكد إن فريق التطبيق زي فريق المنصة، وأول مرة بيوافق على الفرق
   const sync = h('div');
   if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
