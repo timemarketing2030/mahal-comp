@@ -148,3 +148,11 @@ test('رفع سلة: الوسوم والرابط والوزن من الاسم و
   // قايمة المنصة مافيهاش وسوم خالص ← مش فرق
   assert.equal(P.planPush('salla', it, { ...remote, tags: null }, { taxPct: 15 }).action, 'same');
 });
+
+test('القسم بمسار «الأب › الابن» بيتعرف بآخر جزء', () => {
+  const idx = P.categoryIndex([{ categories: [{ id: '7', name: 'العود' }] }]);
+  assert.equal(P.categoryIdOf(idx, 'العود › العود'), '7');
+  assert.equal(P.categoryIdOf(idx, 'غريب'), null);
+  assert.equal(P.sameValue('category', 'العود › العود', 'العود', { categories: [{ id: '7', name: 'العود' }] }), true);
+  assert.equal(P.sameValue('category', 'دهن › كمبودي', 'العود'), false);
+});

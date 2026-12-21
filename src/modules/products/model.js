@@ -194,7 +194,8 @@ export function sameValue(field, a, b, ctx = null) {
   if (field === 'images') return (a || []).length === (b || []).length;
   if (field === 'tags') return [...tagList(a)].sort().join('|') === [...tagList(b)].sort().join('|');
   if (field === 'seoSlug') return slugOf(a) === slugOf(b);
-  if (field === 'category' && Array.isArray(ctx?.categories) && ctx.categories.some(c => text(c.name) === text(a))) return true;
+  if (field === 'category' && Array.isArray(ctx?.categories) && ctx.categories.some(c => catNames(a).includes(text(c.name)))) return true;
+  if (field === 'category') return catNames(a).includes(text(b));
   if (field === 'status') return (a || 'live') === (b || 'live') || (a === 'draft' && b === 'hidden') || (a === 'ready' && b === 'live');
   return text(a) === text(b);
 }
@@ -309,6 +310,9 @@ export function skuCategories(manual = '', sku = '') {
   return out;
 }
 
+// اسم القسم ممكن يبقى مسار «الأب › الابن»: الاسم كامل، وبعده آخر جزء (القسم نفسه)
+export const catNames = name => { const full = text(name), parts = full.split(/\s*[›>]\s*/).map(text).filter(Boolean); return [...new Set([full, parts[parts.length - 1]].filter(Boolean))]; };
+export const categoryIdOf = (index, name) => { for (const n of catNames(name)) if (index.get(n)) return index.get(n); return null; };
 // القسم بالاسم ← رقمه على المنصة: من الإعدادات (اسم=رقم) الأول، وبعده من أقسام المنتجات اللي اتسحبت.
 export function categoryIndex(remotes, manual = '') {
   const m = new Map();
