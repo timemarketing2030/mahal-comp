@@ -299,7 +299,9 @@ export async function render(ctx) {
         h('div', { class: 'ff-files' },
           h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل'),
           h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF'),
-          h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 الفواتير'),
+          b.channel === 'salla' && b.orders.some(o => o.id) ? h('a', { class: 'btn small', target: '_blank', rel: 'noopener', title: 'محتاج تكون داخل لوحة سلة في نفس المتصفح',
+            href: 'https://s.salla.sa/orders/print-invoices?lng=ar&' + b.orders.filter(o => o.id).map((o, k) => `list_order_id%5B${k}%5D=${o.id}`).join('&') }, '🧾 فواتير سلة الأصلية ↗') : null,
+          h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 فواتير المنصة'),
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
           b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
   }
