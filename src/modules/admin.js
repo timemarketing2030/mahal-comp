@@ -288,7 +288,7 @@ function brandEditor(b, store, refresh, redraw, go) {
     };
     const info = ch.info ? [ch.info.account, ch.info.orders != null ? `${ch.info.orders} طلب` : null, ch.info.payments != null ? `${ch.info.payments} عملية دفع` : null,
       ch.info.shipments30d != null ? `${ch.info.shipments30d} شحنة آخر 30 يوم` : null, ch.info.carriers?.length ? ch.info.carriers.join('، ') : null,
-      ch.info.version ? `نسخة ${ch.info.version}` : null].filter(Boolean).join(' · ') : '';
+      ch.info.version ? `نسخة ${ch.info.version}` : null, ch.info.products || null].filter(Boolean).join(' · ') : '';
     const unit = c?.kind === 'payment' ? 'عملية' : c?.kind === 'shipping' ? 'شحنة' : 'طلب';
     return h('li', { class: 'channel' },
       h('div', { class: 'channel-head' },

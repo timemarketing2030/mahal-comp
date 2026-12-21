@@ -152,14 +152,17 @@ export const CONNECT_FIELDS = {
     fields: [{ id: 'refreshToken', label: 'Refresh token', placeholder: '', secret: true }],
   },
   aramex: {
-    help: 'عقد أرامكس المباشر: اطلب من مدير حسابك في أرامكس «بيانات Shipping API»: اسم المستخدم (إيميل) والباسورد بتوعه، رقم الحساب (Account Number)، الـ PIN، وكود الفرع (Account Entity زي RUH أو JED). بعد الربط زرار «🚚 أرامكس» بيظهر في تجهيز طلبات المنصات.',
+    help: 'عقد أرامكس المباشر: اطلب من مدير حسابك في أرامكس «بيانات Shipping API»: إيميل وباسورد حسابك على aramex.com، رقم الحساب (Account Number)، الـ PIN، وكود الفرع (Account Entity زي RUH أو JED). بعد الربط زرار «🚚 أرامكس» بيظهر في تجهيز طلبات المنصات.',
     fields: [
-      { id: 'username', label: 'اسم المستخدم (إيميل API)', placeholder: 'api@…' },
-      { id: 'password', label: 'الباسورد', placeholder: '', secret: true },
+      { id: 'username', label: 'إيميل حسابك على aramex.com', placeholder: '' },
+      { id: 'password', label: 'باسورد حسابك على aramex.com', placeholder: '', secret: true },
       { id: 'accountNumber', label: 'رقم الحساب (Account Number)', placeholder: '' },
       { id: 'accountPin', label: 'الـ PIN', placeholder: '', secret: true },
       { id: 'accountEntity', label: 'كود الفرع (Account Entity)', placeholder: 'RUH' },
       { id: 'accountCountryCode', label: 'الدولة', placeholder: 'SA' },
+      { id: 'domType', label: 'نوع الشحن المحلي (Product Type من العقد)', placeholder: 'CDS' },
+      { id: 'intlType', label: 'نوع الشحن الدولي (Product Type من العقد)', placeholder: 'EPX' },
+      { id: 'reportId', label: 'Report ID للبوليصة', placeholder: '9729' },
     ],
   },
   fastlo: {

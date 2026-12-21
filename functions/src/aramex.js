@@ -43,11 +43,11 @@ const jsonDate = d => `/Date(${d.getTime()})/`;
 export function shipmentBody(s, { ref, shipper, consignee, pieces = 1, weight = 0.5, desc = 'Goods', cod = 0, value = 0, currency = 'SAR', dims, product }) {
   const ci = clientInfo(s);
   const intl = (consignee.country || 'SA').toUpperCase() !== (shipper.country || ci.AccountCountryCode).toUpperCase();
-  const pg = intl ? (product?.intlGroup || 'EXP') : (product?.domGroup || 'DOM');
-  const pt = intl ? (product?.intlType || 'PPX') : (product?.domType || 'CDS');
+  const pg = intl ? (product?.intlGroup || s.intlGroup || 'EXP') : (product?.domGroup || s.domGroup || 'DOM');
+  const pt = intl ? (product?.intlType || s.intlType || 'EPX') : (product?.domType || s.domType || 'CDS');
   const now = new Date();
   return {
-    ClientInfo: ci, LabelInfo: { ReportID: 9729, ReportType: 'URL' }, Transaction: { Reference1: String(ref || '') },
+    ClientInfo: ci, LabelInfo: { ReportID: Number(s.reportId) || 9729, ReportType: 'URL' }, Transaction: { Reference1: String(ref || '') },
     Shipments: [{
       Reference1: String(ref || ''), Reference2: '', Reference3: '', ForeignHAWB: '', TransportType: 0, PickupLocation: '', PickupGUID: '', Comments: '', AccountingInstrcutions: '', OperationsInstructions: '',
       Shipper: party(shipper, ci.AccountNumber), Consignee: party(consignee), ThirdParty: party({}),

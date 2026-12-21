@@ -44,13 +44,15 @@ test('channel prep: platform-shipped orders are excluded, order link per platfor
 
 import { shipmentBody, notes } from '../src/aramex.js';
 test('aramex: domestic vs international product, COD, notifications', () => {
-  const s = { username: 'u', password: 'p', accountNumber: '1', accountPin: '2', accountEntity: 'ruh' };
+  const s = { username: 'u', password: 'p', accountNumber: '1', accountPin: '2', accountEntity: 'ruh', domType: 'CDS', intlType: 'EPX' };
   const d = shipmentBody(s, { ref: 'A1', shipper: { city: 'Unayzah', country: 'SA' }, consignee: { city: 'Riyadh', country: 'SA' }, cod: 50 });
   assert.equal(d.ClientInfo.AccountEntity, 'RUH');
   assert.equal(d.Shipments[0].Details.ProductGroup, 'DOM');
   assert.equal(d.Shipments[0].Details.Services, 'CODS');
   const i = shipmentBody(s, { ref: 'A2', shipper: { country: 'SA' }, consignee: { country: 'AE' }, value: 100 });
   assert.equal(i.Shipments[0].Details.ProductGroup, 'EXP');
+  assert.equal(i.Shipments[0].Details.ProductType, 'EPX');
+  assert.equal(d.Shipments[0].Details.ProductType, 'CDS');
   assert.equal(i.Shipments[0].Details.CustomsValueAmount.Value, 100);
   assert.equal(notes({ Notifications: [{ Code: 'ERR01', Message: 'bad' }] }), 'ERR01: bad');
 });

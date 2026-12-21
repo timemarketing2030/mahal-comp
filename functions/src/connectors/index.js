@@ -141,9 +141,10 @@ export const TESTERS = {
   // أرامكس المباشر (عقد البراند): بيانات Shipping API من مدير الحساب في أرامكس
   async aramex(f) {
     const s = { username: String(f.username || '').trim(), password: String(f.password || ''), accountNumber: String(f.accountNumber || '').trim(), accountPin: String(f.accountPin || '').trim(),
-      accountEntity: String(f.accountEntity || '').trim().toUpperCase(), accountCountryCode: String(f.accountCountryCode || 'SA').trim().toUpperCase() };
+      accountEntity: String(f.accountEntity || '').trim().toUpperCase(), accountCountryCode: String(f.accountCountryCode || 'SA').trim().toUpperCase(),
+      domType: String(f.domType || 'CDS').trim().toUpperCase(), intlType: String(f.intlType || 'EPX').trim().toUpperCase(), reportId: Number(f.reportId) || 9729 };
     const t = await aramexTest(s);
-    return { secret: s, info: { account: `أرامكس ${s.accountNumber} (${s.accountEntity})`, cities: t.cities } };
+    return { secret: s, info: { account: `أرامكس (${s.accountEntity})`, products: `محلي DOM/${s.domType} · دولي EXP/${s.intlType}`, cities: t.cities } };
   },
   // Fastlo: مالهاش API عام للتجار. الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO نفسه، فالربط هنا «عن طريق OTO».
   async fastlo(_fields, { brand } = {}) {
