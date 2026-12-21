@@ -1,5 +1,5 @@
 // المبيعات وخدمة العملاء جوه المنصة: بيقرا نفس داتا تطبيق المبيعات (Firebase بتاعه) بدخول الشخص نفسه، فمفيش نقل داتا
-// والتطبيق القديم شغال جنبه. المرحلة الأولى: شاشات المتابعة (الفريق النهارده، السلات المتروكة، رضا العملاء).
+// والتطبيق القديم شغال جنبه. شاشات المتابعة هنا (السلات المتروكة، رضا العملاء)، وشاشات المدير في manage.js.
 // شغل الموظف اليومي اتنقل كله في «📋 شغلي» (mywork.js)، والتطبيق القديم تاب احتياطي.
 import { h, money, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
@@ -20,13 +20,16 @@ export async function render(ctx) {
   // داتا المبيعات جاية من تطبيق المبيعات المربوط بالبراند (legacyUrl)؛ براند من غيره مايقراش داتا براند تاني
   if (!legacy) return empty('قسم المبيعات محتاج تطبيق مبيعات مربوط بالبراند ده (لينك التطبيق في الإدارة ← إعدادات المبيعات).');
   const tabs = [
-    ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء']] : []),
+    ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['week', '📅 الأسبوع والشهر'], ['report', '📑 تقارير التواصل'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء'], ['manage', '🛠️ إدارة'], ['lib', '📚 المكتبة']] : []),
     ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', '📋 شغلي']] : []),
     ...(legacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
   if (!tabs.some(([k]) => k === ui.tab)) ui.tab = AGENT.has(role) && tabs.some(([k]) => k === 'mine') ? 'mine' : tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
-  const draw = async () => {
+  // التعديل لمدير القسم بنفسه: «شوف بعينه» والمالك المراقب والمتابع قراية بس
+  const canWrite = role === 'manager' && !ctx.viewAs && !(ctx.member?.isOwner && !ctx.member?.isAdmin);
+  const draw = async to => {
+    if (typeof to === 'string' && tabs.some(([k]) => k === to)) ui.tab = to;
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     document.body.classList.toggle('legacy-on', ui.tab === 'app' && tabs.length === 1);
     if (ui.tab === 'app') {
@@ -40,7 +43,9 @@ export async function render(ctx) {
       const R = await remoteDb(store, 'sales');
       const team = (await R.one('config', 'team')) || {};
       if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork({ ...R, brandId: brand.id }, team, brand, draw, ctx.viewAs?.email || null)); return; }
-      const view = { team: teamView, carts: cartsView, sat: satView }[ui.tab];
+      const MG = { team: 'dayView', week: 'weekView', report: 'reportView', manage: 'manageView', lib: 'libView' }[ui.tab];
+      if (MG) { const tab = ui.tab, el = await (await import('./manage.js'))[MG]({ R, team, draw, brand, canWrite }); if (ui.tab === tab) body.replaceChildren(el); return; }
+      const view = { carts: cartsView, sat: satView }[ui.tab];
       body.replaceChildren(await view(R, team, draw, brand));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
   };
@@ -69,30 +74,6 @@ const repChips = (team, draw) => {
   if (reps.length < 2) return null;
   return h('div', { class: 'chips' }, [['', 'الكل'], ...reps].map(([e, n]) => h('button', { class: ui.rep === e ? 'on primary' : '', onclick: () => { ui.rep = e; draw(); } }, n)));
 };
-
-// ───── الفريق النهارده: كل موظف اتواصل مع كام وباع كام ─────
-async function teamView(R, team, draw) {
-  const { F } = R, today = ymd();
-  const [cs, sn, won, fu] = await Promise.all([
-    R.list('contacts', F.where('day', '==', today)), R.list('sends', F.where('day', '==', today)).catch(() => []),
-    R.list('carts', F.where('outcome', '==', 'won')).catch(() => []), R.list('followups', F.where('status', '==', 'done')).catch(() => [])]);
-  const reps = Object.entries(team.reps || {});
-  const isToday = s => String(s || '').slice(0, 10) === today || (s && ymd() === new Date(Date.parse(s) + 3 * 36e5).toISOString().slice(0, 10));
-  const rows = reps.map(([e, n]) => {
-    const c = cs.filter(x => x.rep === e), sold = c.filter(x => x.st === 'sold');
-    return { n, contacts: c.length, sends: sn.filter(x => x.rep === e).length, sold: sold.length,
-      cartsWon: won.filter(k => k.rep === e && isToday(k.wonAt)).length, sat: fu.filter(f => f.rep === e && isToday(f.doneAt)).length };
-  });
-  const T = k => rows.reduce((a, r) => a + r[k], 0);
-  const dl = team.shiftEnd ? `الدوام لحد ${team.shiftEnd}` : '';
-  return h('div', {},
-    h('div', { class: 'kpis ads-kpis' }, kpi('تواصل النهارده', T('contacts')), kpi('اتباع من التواصل', T('sold')), kpi('سلات رجعت اشترت', T('cartsWon')), kpi('تقييمات اتعملت', T('sat'))),
-    dl ? h('p', { class: 'muted small' }, '⏰ ', dl) : null,
-    rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['الموظف', 'تواصل', 'رسايل اتبعتت', 'باع', 'سلات اشترت', 'تقييمات'].map(x => h('th', {}, x)))),
-      h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, r.n), h('td', {}, r.contacts), h('td', {}, r.sends), h('td', {}, r.sold), h('td', {}, r.cartsWon), h('td', {}, r.sat)))))) : empty('مفيش موظفين في فريق المبيعات.'),
-    h('p', { class: 'muted small' }, 'الأرقام من تطبيق المبيعات نفسه لحظة ما فتحت الشاشة.'));
-}
 
 // ───── السلات المتروكة (آخر 14 يوم) ─────
 async function cartsView(R, team, draw) {
