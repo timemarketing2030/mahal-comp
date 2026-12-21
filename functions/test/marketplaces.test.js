@@ -89,7 +89,8 @@ test('ترينديول: منتج معتمد (variant) ← المنتج المو�
   assert.equal(p.action, 'update');
   assert.deepEqual(p.payload, { listPrice: 220, salePrice: 220, quantity: 7 });
   assert.equal(P.planPush('trendyol', { ...it, images: ['a'] }, null).action, 'blocked');
-  assert.equal(P.planPush('noon', it, null).action, 'skip');
+  // نون: من غير تجهيز ولا تصنيف = ناقص
+  assert.equal(P.planPush('noon', it, null).action, 'blocked');
 });
 
 test('نون: صف تقرير الكتالوج ← المنتج الموحّد، وparams التقرير من وصفه', async () => {
@@ -126,7 +127,7 @@ test('أمازون: صف التقرير ← المنتج الموحّد، FBA م
   const patches = amazonOfferPatches({ price: 150, quantity: 9 }, 'A17E79C6D8DWNP', 'SAR');
   assert.equal(patches[0].path, '/attributes/purchasable_offer'); assert.equal(patches[0].value[0].our_price[0].schedule[0].value_with_tax, 150);
   assert.deepEqual(patches[1].value, [{ fulfillment_channel_code: 'DEFAULT', quantity: 9 }]);
-  assert.ok(P.PUSH_CHANNELS.includes('amazon') && !P.PUSH_CHANNELS.includes('noon'));
+  assert.ok(P.PUSH_CHANNELS.includes('amazon') && P.PUSH_CHANNELS.includes('noon'));
 });
 
 test('قاعدة سعر المنصة والتعديل الخاص بالمنتج عليها', async () => {
@@ -155,4 +156,62 @@ test('ربع الرحلة: قالب العنوان والصور والصياغة
   assert.deepEqual(P.prepProblems(done, 'amazon', { ...o, maxTitle: 0 }), ['الصور 2 (محتاج 3 على الأقل)']);
   assert.ok(P.prepDone(done, 'amazon') && !P.prepDone(it, 'amazon'));
   assert.ok(P.isPrimary('salla') && !P.isPrimary('amazon') && P.isPrimary('amazon', { primary: true }));
+});
+
+test('إضافة منتج جديد على ترينديول وأمازون ونون: التجهيز + التصنيف والماركة والخصائص', async () => {
+  const P = await import('../src/products.js');
+  const base = { sku: 'Oud_009', name: 'عود كمبودي', price: 230, salePrice: 200, qty: 5, cost: 50, description: '<p>عود طبيعي</p>', images: ['https://i/1.jpg', 'https://i/2.jpg'] };
+  // من غير تجهيز ولا تصنيف: ناقص، وبيقول إيه الناقص
+  const b = P.planPush('trendyol', base, null, {});
+  assert.equal(b.action, 'blocked');
+  assert.ok(b.problems.some(x => x.includes('تجهيز')) && b.problems.includes('التصنيف على المنصة') && b.problems.includes('الماركة'));
+  // خاصية إجبارية ناقصة
+  const fields = [{ id: '47', name: 'اللون', required: true }, { id: '12', name: 'الحجم', required: false }];
+  const it = { ...base, perChannel: { trendyol: { prep: { done: true }, listing: { category: '555', brand: '77', fields, attrs: {} } } } };
+  assert.deepEqual(P.planPush('trendyol', it, null, {}).problems, ['خاصية «اللون»']);
+  // كامل ← إنشاء (السعر من غير ضريبة لو المنصة عليها ضريبة)
+  it.perChannel.trendyol.listing.attrs = { 47: { id: '9', name: 'بني' }, 12: '3 تولة' };
+  const p = P.planPush('trendyol', it, null, { taxPct: 15, deliveryDuration: 2 });
+  assert.equal(p.action, 'create');
+  assert.equal(p.payload.barcode, 'Oud_009'); assert.equal(p.payload.categoryId, 555); assert.equal(p.payload.brandId, 77); assert.equal(p.payload.vatRate, 15);
+  assert.equal(p.payload.listPrice, 200); assert.equal(p.payload.salePrice, 173.91);
+  assert.deepEqual(p.payload.attributes, [{ attributeId: 12, customAttributeValue: '3 تولة' }, { attributeId: 47, attributeValueId: 9 }]);
+  assert.deepEqual(p.payload.deliveryOption, { deliveryDuration: 2 });
+  // الإعداد الافتراضي للمنصة بيكمّل الناقص في المنتج
+  const it2 = { ...base, perChannel: { trendyol: { prep: { done: true } } } };
+  assert.equal(P.planPush('trendyol', it2, null, { listing: { category: '555', brand: '77' } }).action, 'create');
+
+  // أمازون: ASIN موجود ← عرض بس
+  const az = { ...base, perChannel: { amazon: { prep: { done: true }, listing: { asin: 'B0TEST1234' } } } };
+  const pa = P.planPush('amazon', az, null, { marketplaceId: 'M1', currency: 'SAR' });
+  assert.equal(pa.action, 'create'); assert.equal(pa.payload.requirements, 'LISTING_OFFER_ONLY'); assert.equal(pa.payload._sku, 'Oud_009');
+  assert.equal(pa.payload.attributes.merchant_suggested_asin[0].value, 'B0TEST1234');
+  assert.equal(pa.payload.attributes.purchasable_offer[0].our_price[0].schedule[0].value_with_tax, 200);
+  // أمازون منتج جديد: نوع المنتج + الماركة + الخصائص
+  const az2 = { ...base, perChannel: { amazon: { prep: { done: true }, listing: { category: 'PERFUME', brandName: 'أرض الأجداد', fields: [{ id: 'item_name', required: true }, { id: 'item_form', name: 'الشكل', required: true, lang: true }], attrs: { item_form: 'oil' } } } } };
+  const pb = P.planPush('amazon', az2, null, { marketplaceId: 'M1' });
+  assert.equal(pb.action, 'create'); assert.equal(pb.payload.productType, 'PERFUME');
+  assert.equal(pb.payload.attributes.item_name[0].value, 'عود كمبودي');
+  assert.deepEqual(pb.payload.attributes.item_form, [{ value: 'oil', language_tag: 'ar_AE', marketplace_id: 'M1' }]);
+  assert.equal(pb.payload.attributes.main_product_image_locator[0].media_location, 'https://i/1.jpg');
+  assert.ok(pb.payload.attributes.supplier_declared_has_product_identifier_exemption);
+
+  // نون: المحتوى + السعر (price بعد الخصم وmsrp قبله)
+  const nn = { ...base, perChannel: { noon: { prep: { done: true }, listing: { category: 'beauty-fragrance-oud', brandName: 'Ajdad', fields: [{ id: 'long_description', lang: true }] } } } };
+  const pn = P.planPush('noon', nn, null, {});
+  assert.equal(pn.action, 'create');
+  assert.equal(pn.payload.product.skus[0].partner_sku, 'Oud_009'); assert.equal(pn.payload.product.category, 'beauty-fragrance-oud');
+  assert.equal(pn.payload.product.attributes.long_description.values[0].value, 'عود طبيعي');
+  assert.deepEqual(pn.payload.price, { price: 200, msrp: 230, quantity: 5 });
+});
+
+test('نون: تحديث السعر للموجود، والمخزون بس لو فيه كود مستودع (غير كده FBN)', async () => {
+  const P = await import('../src/products.js');
+  const fbn = P.fromChannel.noon({ partner_sku: 'Oud_002', msrp: '300', price: '250', stock: '3', is_live: 'true' }, {});
+  assert.equal(fbn.managedStock, true);
+  const it = { sku: 'Oud_002', name: 'x', price: 320, salePrice: 250, qty: 9 };
+  const p = P.planPush('noon', it, fbn, {});
+  assert.equal(p.action, 'update'); assert.deepEqual(p.payload, { price: 250, msrp: 320 });
+  const own = P.fromChannel.noon({ partner_sku: 'Oud_002', msrp: '300', price: '250', stock: '3' }, { warehouseCode: 'W1' });
+  assert.deepEqual(P.planPush('noon', it, own, {}).payload, { price: 250, msrp: 320, quantity: 9 });
 });

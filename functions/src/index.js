@@ -36,6 +36,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import { canImages } from './journey-fn.js';
+import { channelMeta } from './channel-meta.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
@@ -1406,6 +1407,14 @@ export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 
     const text = (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim();
     return { text };
   } catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+});
+
+// تصنيفات/ماركات/خصائص المنصة لتجهيز المنتج (قراية من المنصة بس)
+export const productsChannelMeta = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const { brandId, channel, op, q, id } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  try { return { list: await channelMeta(db, WS, brandId, prodChannel(channel), String(op || ''), q, id) }; }
+  catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.userMessage || e.message); }
 });
 
 // «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
