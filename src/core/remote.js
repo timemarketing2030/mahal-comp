@@ -3,6 +3,7 @@
 const FBV = 'https://www.gstatic.com/firebasejs/12.9.0';
 // إعدادات Firebase العامة (مش سرية) لكل نظام بيتفتح بالدخول الموحّد
 export const REMOTE_APPS = {
+  studio: { apiKey: 'AIzaSyAaeIPPorFgWsJOwf_k_79ZqwNg1h63f0o', authDomain: 'ajdad-studio.firebaseapp.com', projectId: 'ajdad-studio', appId: '1:732816416159:web:aa6a33dc401ab8bc2e31aa' },
   sales: { apiKey: 'AIzaSyDpEz0dfxRKBYGbPKUKIQUPDqaJZzg2P50', authDomain: 'ajdad-sales.firebaseapp.com', projectId: 'ajdad-sales', appId: '1:176114274142:web:bdc38922cb08f0a01ec9cf' },
 };
 const conns = {};
