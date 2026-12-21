@@ -109,7 +109,8 @@ export async function render({ store, member, brands = [] }) {
   ui.ym ||= ymOf(today);
   const box = h('div', { class: 'fin' }, h('p', { class: 'muted' }, 'بيحمّل…'));
   // الرواتب قسم عام هنا (مش جوه حسابات البراند): للمالك ومدير النظام والمحاسب/مدير الحسابات بس، والسيرفر بيتأكد تاني
-  const canPay = mine.some(b => ['accountant', 'manager'].includes(roleIn(member, b.id, 'accounting')));
+  // قاعدة اسلام: المالك ومدير النظام والمحاسب بس (مدير الحسابات أو مشاهدها لأ)
+  const canPay = !!(member?.isOwner || member?.isAdmin) || mine.some(b => member?.brands?.[b.id]?.modules?.accounting === 'accountant');
   if (!canPay) ui.view = 'report';
   const outer = h('div', {});
   const viewBar = h('div', { class: 'tabs fin-noprint' });

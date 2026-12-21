@@ -101,7 +101,7 @@ function demoStore() {
           const expenses = await this.mdocs(id, 'accounting', 'expenses').catch(() => []);
           const fees = (await this.mdocs(id, 'accounting', 'config').catch(() => [])).find(d => d.id === 'fees') || {};
           const adsDays = db.m?.[id]?.ads?.daily || {};
-          const s = A.summarize({ orders, costs, adsDays, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id)], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
+          const s = A.summarize({ orders, costs, adsDays, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id, { currency: b.currency || 'SAR', perSar: db.payrollSet?.perSar || {} })], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
           return { brandId: id, name: b.name, currency: b.currency || 'SAR', costCount: costs.length, ...s };
         }));
         return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
@@ -124,8 +124,12 @@ function demoStore() {
       }
       if (name === 'payroll') {
         const P = (db.payroll ||= []);
-        if (data.action === 'list') return { rows: P.filter(r => !r.deleted).map(r => ({ ...r, editable: true })), brands: null, team: db.members.map(m => ({ email: m.email, name: m.name || m.email, boss: !!(m.isOwner || m.isAdmin), brands: Object.keys(m.brands || {}) })) };
-        if (data.action === 'save') { const r = { ...data.row, amount: +data.row.amount, currency: 'SAR', deleted: false }; const i = P.findIndex(x => x.id === data.id); if (i >= 0) P[i] = { ...P[i], ...r }; else P.push({ id: 'p' + Date.now().toString(36), ...r }); save(); return { ok: true }; }
+        const PS = (db.payrollSet ||= { perSar: {}, hidden: [] });
+        if (data.action === 'list') { const t = db.members.filter(m => !m.isOwner).map(m => ({ email: m.email, name: m.name || m.email, boss: !!m.isAdmin, brands: Object.keys(m.brands || {}) }));
+          return { rows: P.filter(r => !r.deleted).map(r => ({ ...r, editable: true })), brands: null, team: t.filter(m => !PS.hidden.includes(m.email)), hiddenTeam: t.filter(m => PS.hidden.includes(m.email)), perSar: PS.perSar }; }
+        if (data.action === 'settings') { PS.perSar = { EGP: +data.perSar.EGP }; save(); return { ok: true }; }
+        if (data.action === 'hide' || data.action === 'unhide') { PS.hidden = PS.hidden.filter(e => e !== data.email); if (data.action === 'hide') PS.hidden.push(data.email); save(); return { ok: true }; }
+        if (data.action === 'save') { const r = { ...data.row, amount: +data.row.amount, currency: data.row.currency === 'EGP' ? 'EGP' : 'SAR', deleted: false }; const i = P.findIndex(x => x.id === data.id); if (i >= 0) P[i] = { ...P[i], ...r }; else P.push({ id: 'p' + Date.now().toString(36), ...r }); save(); return { ok: true }; }
         const x = P.find(r => r.id === data.id); if (x) { if (data.action === 'stop') x.until = data.row.until; else x.deleted = true; save(); } return { ok: true };
       }
       if (name === 'saveAdSources') { const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.modules.ads = { ...(bb.modules.ads || {}), sources: data.sources }; save(); } return { ok: true, count: data.sources.length }; }

@@ -261,3 +261,10 @@ test('قواعد القنوات: عمولة أمازون وشحنه، وربط �
   // أقل عمولة
   assert.equal(acc.channelFee({ total: 3 }, acc.channelRule({ channel: 'amazon' }, {})), 1);
 });
+
+test('الرواتب بالجنيه: بتتحوّل لعملة البراند بسعر الجنيه، ومن غير سعر مابتدخلش', () => {
+  const pr = [{ name: 'م', amount: 13500, currency: 'EGP', from: '2026-12', split: { a: 100 } }, { name: 'س', amount: 2000, from: '2026-12', split: { a: 100 } }];
+  assert.deepEqual(acc.payrollExpenses(pr, 'a', { currency: 'SAR', perSar: { EGP: 13.5 } }).map(e => e.amount), [1000, 2000]);
+  assert.deepEqual(acc.payrollExpenses(pr, 'a', { currency: 'SAR' }).map(e => e.amount), [2000]);
+  assert.equal(acc.payrollConvert(100, 'SAR', 'EGP', { EGP: 13.5 }), 1350);
+});
