@@ -38,7 +38,8 @@ export async function render(ctx) {
         const ideas = piecesFrom(ideaDocs);
         const months = [...new Set([...ideas.map(i => String(i.plan || '')).filter(x => /^\d{4}-\d{2}$/.test(x)), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)])].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
-        month ||= months.find(m => M.planState(ideas, m).state.startsWith('plan_')) || (M.planState(ideas, M.addMonth(today.slice(0, 7), 1)).state === 'none' && M.planState(ideas, today.slice(0, 7)).state === 'live' ? M.addMonth(today.slice(0, 7), 1) : today.slice(0, 7));
+        const cur = today.slice(0, 7), nxt = M.addMonth(cur, 1);
+        month ||= months.find(m => M.planState(ideas, m).state.startsWith('plan_')) || (M.planState(ideas, cur).state === 'live' && M.planState(ideas, nxt).state === 'none' && today.slice(8) <= '15' ? cur : nxt);
         const { state, items } = M.planState(ideas, month);
         const draft = M.sheetRows(draftDocs, month);
         const pick = h('select', { onchange: async e => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); } month = e.target.value; rows = null; draw(); } },
