@@ -4,6 +4,10 @@ import { moduleById } from './index.js';
 import { roleIn, hasRoleIn } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
+import { canIssue } from '../core/rules.js';
+
+// طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
+const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر/;
 
 // قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
 const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
@@ -142,17 +146,19 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   const jobs = [];
   const fr = roleIn(member, brand.id, 'fulfillment');
   if (on('fulfillment') && fr && fr !== 'viewer') jobs.push((async () => {
-    const d = await store.call('fulfillment', { brandId: brand.id, action: 'getData', args: [] });
-    const O = d.orders || [], by = s => O.filter(o => o['المرحلة'] === s).length;
-    const href = `#/${brand.id}/fulfillment`;
-    const tr = by('بانتظار تأكيد التحويل'), wait = by('بانتظار الإصدار');
-    const bundles = (d.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || '')) && (b['رابط البوليصات'] || b['رابط الفواتير'])).length;
-    if (wait && fr === 'manager') out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href }); // لمين يقدر يصدر بس
-    if (tr && fr === 'manager') out.push({ icon: '🏦', text: 'تحويلات مستنية تأكيد', count: tr, href, warn: true });
-    if (bundles) out.push({ icon: '📤', text: 'تجميعات جاهزة تتبعت للمندوب', count: bundles, href, warn: true });
-    // موظف التجهيز: الطلبات اللي اتصدرت ومستنية تتجهّز وتتجمع
-    const prep = by('اتصدر') + by('اتصدرت');
-    if (prep && fr !== 'manager') out.push({ icon: '📦', text: 'طلبات اتصدرت مستنية تجهيز', count: prep, href, warn: true });
+    // نفس مصدر شاشة التجهيز (معاينة الإصدار من سلة + تجميعات المنصة) عشان الأرقام تبقى زيها، ونفس قاعدة «مين يقدر يصدر»
+    const [p, bb] = await Promise.allSettled([
+      store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true }),
+      store.call('bundles', { brandId: brand.id, action: 'list' })]);
+    const href = `#/${brand.id}/fulfillment`, iss = canIssue(brand, member, fr);
+    if (p.status === 'fulfilled') {
+      const open = (p.value.plan || []).filter(x => !ISSUED.test(x.msg || ''));
+      const ready = open.filter(x => x.id && !x.skip && x.ok !== false), held = open.length - ready.length;
+      if (ready.length && iss) out.push({ icon: '🧾', text: 'طلبات جاهزة للإصدار', count: ready.length, href, warn: true });
+      if (held && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: 'طلبات محتاجة قرار قبل الإصدار', count: held, href, warn: true });
+    }
+    const bundles = bb.status === 'fulfilled' ? (bb.value.bundles || []).filter(b => b.status === 'open' && b.n > 0).length : 0;
+    if (bundles) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: bundles, href, warn: true });
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
