@@ -24,7 +24,7 @@ export const MODULES = [
   {
     // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) بخصائصها. مالهوش تفعيل: بيظهر لأي براند عنده منصة بيع،
     // لأي حد بيشوف الطلبات (نفس صلاحية قراية الطلبات)، ومسؤول القناة بيلاقي قناته الأول.
-    id: 'channels', ownerMain: true, name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
+    id: 'channels', name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
     roles: ['viewer'], load: () => import('./channels.js'),
   },
   {
