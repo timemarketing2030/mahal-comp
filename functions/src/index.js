@@ -1033,7 +1033,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals, payroll] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
       .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
@@ -1045,6 +1045,7 @@ async function brandSummary(brandId, from, to, light = false) {
       .where('at', '<', new Date(Date.parse(end) + 30 * 864e5).toISOString()).get().catch(() => ({ docs: [] })),
     // الرواتب على مستوى المنصة، وكل براند بياخد نصيبه (الأرقام لكل موظف مابترجعش هنا، المجموع بس)
     db.collection(`${WS}/payroll`).get().catch(() => ({ docs: [] })),
+    db.doc(`${WS}/payrollMeta/settings`).get().catch(() => null),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1054,7 +1055,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => ({ id: d.id, ...d.data() })),
-    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId)],
+    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
   });
@@ -1407,7 +1408,7 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
 });
 
 // ─────────── الرواتب ───────────
-// بتظهر للمالك ومدير النظام والمحاسب (دور accountant/manager في الحسابات) بس، مش لمشاهد الحسابات.
+// قاعدة اسلام: بتظهر للمالك ومدير النظام والمحاسب (دور accountant في الحسابات) بس. مدير الحسابات ومشاهدها لأ.
 // المحاسب بيشوف الموظفين اللي على براند من براندات صلاحيته، ويعدّل اللي كل براندته من صلاحيته.
 // البيانات workspaces/<ws>/payroll (القواعد قافلاها؛ السيرفر بس).
 async function payrollAccess(auth) {
@@ -1415,7 +1416,7 @@ async function payrollAccess(auth) {
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const boss = !!(m?.isAdmin || m?.isOwner);
-  const brands = boss ? [] : Object.entries(m?.brands || {}).filter(([, b]) => ACC_EDIT.includes(b?.modules?.accounting)).map(([id]) => id);
+  const brands = boss ? [] : Object.entries(m?.brands || {}).filter(([, b]) => b?.modules?.accounting === 'accountant').map(([id]) => id);
   if (!boss && !brands.length) throw new HttpsError('permission-denied', 'الرواتب للمالك ومدير النظام والمحاسب بس.');
   return { email, name: m?.name || email, boss, brands };
 }
@@ -1423,17 +1424,37 @@ export const payroll = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
   const who = await payrollAccess(req.auth);
   const { action, id, row } = req.data || {};
   const col = db.collection(`${WS}/payroll`);
+  const setRef = db.doc(`${WS}/payrollMeta/settings`);
+  const CURS = ['SAR', 'EGP'];
   const sees = p => who.boss || Object.keys(p.split || {}).some(b => who.brands.includes(b));
   const owns = p => who.boss || (Object.keys(p.split || {}).length > 0 && Object.keys(p.split || {}).every(b => who.brands.includes(b)));
   if (action === 'list') {
     const rows = (await col.get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.deleted && sees(p));
+    const set = (await setRef.get()).data() || {};
+    const hidden = (set.hidden || []).map(e => String(e).toLowerCase());
     // فريق المنصة: كل عضو بالبراندات اللي ليه فيها دور، عشان يظهر جاهز ويتكتب راتبه بس
     const team = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }))
-      .filter(m => !m.disabled && !m.removed)
+      .filter(m => !m.disabled && !m.removed && !m.isOwner) // المالك مش موظف
       .map(m => ({ email: m.email, name: m.name || m.email, boss: !!(m.isOwner || m.isAdmin),
         brands: Object.entries(m.brands || {}).filter(([, b]) => b && (b.manager || Object.keys(b.modules || {}).length)).map(([id]) => id) }))
       .filter(m => who.boss || m.brands.some(b => who.brands.includes(b)));
-    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands, team };
+    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands,
+      team: team.filter(m => !hidden.includes(m.email.toLowerCase())), hiddenTeam: team.filter(m => hidden.includes(m.email.toLowerCase())),
+      perSar: set.perSar || {}, currencies: CURS };
+  }
+  // سعر الجنيه بالريال (كام جنيه = ريال)، وإخفاء عضو من «الفريق من غير راتب» لو مالوش راتب
+  if (action === 'settings') {
+    const egp = Math.round((+req.data?.perSar?.EGP || 0) * 10000) / 10000;
+    if (!(egp > 0 && egp < 1000)) throw new HttpsError('invalid-argument', 'سعر الجنيه غلط.');
+    await setRef.set({ perSar: { EGP: egp }, by: who.email, at: new Date() }, { merge: true });
+    await db.collection(`${WS}/events`).add({ type: 'accounting', text: `حدّث سعر الجنيه في الرواتب (${egp} جنيه = 1 ريال)`, by: who.email, at: new Date() });
+    return { ok: true };
+  }
+  if (action === 'hide' || action === 'unhide') {
+    const email = String(req.data?.email || '').trim().toLowerCase();
+    if (!email) throw new HttpsError('invalid-argument', 'مين؟');
+    await setRef.set({ hidden: action === 'hide' ? FieldValue.arrayUnion(email) : FieldValue.arrayRemove(email), by: who.email, at: new Date() }, { merge: true });
+    return { ok: true };
   }
   const ym = v => /^\d{4}-(0[1-9]|1[0-2])$/.test(v || '');
   const cleanId = v => String(v || '').replace(/[^\w-]/g, '').slice(0, 40);
@@ -1449,7 +1470,7 @@ export const payroll = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
     const split = Object.fromEntries(Object.entries(r.split || {}).map(([b, v]) => [b, Math.round(Math.min(100, Math.max(0, +v || 0)) * 100) / 100]).filter(([b, v]) => known.has(b) && v > 0));
     if (!Object.keys(split).length) throw new HttpsError('invalid-argument', 'اختار براند واحد على الأقل.');
     const doc = { name, email: String(r.email || '').trim().toLowerCase().slice(0, 120) || null, amount, from: r.from, until: r.until || null,
-      split, note: String(r.note || '').trim().slice(0, 200), currency: 'SAR', deleted: false, by: who.email, at: new Date() };
+      split, note: String(r.note || '').trim().slice(0, 200), currency: CURS.includes(r.currency) ? r.currency : 'SAR', deleted: false, by: who.email, at: new Date() };
     if (!owns(doc)) throw new HttpsError('permission-denied', 'فيه براند مش من صلاحيتك.');
     const ref = id ? col.doc(cleanId(id)) : col.doc();
     if (id) { const old = (await ref.get()).data(); if (!old || !owns(old)) throw new HttpsError('permission-denied', 'مش من صلاحيتك.'); }

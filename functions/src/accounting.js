@@ -362,10 +362,19 @@ export function payrollShare(p, brandId) {
   const tot = Object.values(s).reduce((a, v) => a + Math.max(0, +v || 0), 0);
   return tot > 0 ? Math.max(0, +s[brandId] || 0) / tot : 0;
 }
-export function payrollExpenses(payroll, brandId) {
+// الراتب ممكن يبقى بعملة غير عملة البراند (ريال أو جنيه): perSar = كام وحدة من العملة تساوي ريال واحد (SAR = 1).
+// لو سعر العملة مش متسجّل، الراتب ده مابيدخلش (بدل ما يتحسب غلط) والشاشة بتنبّه.
+export function payrollConvert(amount, from = 'SAR', to = 'SAR', perSar = {}) {
+  if (from === to) return amount;
+  const rate = c => c === 'SAR' ? 1 : +perSar?.[c] > 0 ? +perSar[c] : null;
+  const a = rate(from), b = rate(to);
+  return a && b ? amount / a * b : null;
+}
+export function payrollExpenses(payroll, brandId, { currency = 'SAR', perSar = {} } = {}) {
   return (payroll || []).filter(p => p && !p.deleted && +p.amount > 0 && /^\d{4}-\d{2}$/.test(p.from || ''))
-    .map(p => ({ amount: r2(+p.amount * payrollShare(p, brandId)), date: p.from + '-01', category: 'salaries', recurring: 'monthly', until: p.until || null }))
-    .filter(e => e.amount > 0);
+    .map(p => { const v = payrollConvert(+p.amount * payrollShare(p, brandId), p.currency || 'SAR', currency, perSar);
+      return v == null ? null : { amount: r2(v), date: p.from + '-01', category: 'salaries', recurring: 'monthly', until: p.until || null }; })
+    .filter(e => e && e.amount > 0);
 }
 // نصيب كل براند من رواتب شهر معيّن (للعرض)
 export function payrollByBrand(payroll, ym) {
