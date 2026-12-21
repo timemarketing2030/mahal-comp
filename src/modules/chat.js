@@ -16,13 +16,29 @@ const STICKERS = ['1f602', '1f923', '1f62d', '1f60d', '1f970', '1f618', '1f929',
 const stickerUrl = c => `https://fonts.gstatic.com/s/e/notoemoji/latest/${c}/512.webp`;
 const emojiOnly = t => t && t.length <= 12 && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s|\u200d|\ufe0f)+$/u.test(t);
 const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// النص مع إبراز المنشن (@اسم)
+const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '✅'];
+// صورة الشخص: أول حرف من اسمه على لون ثابت ليه
+const COLORS = ['#b45309', '#0f766e', '#7c3aed', '#be123c', '#1d4ed8', '#4d7c0f', '#c2410c', '#0e7490', '#a21caf', '#475569'];
+const colorOf = k => { let n = 0; for (const c of String(k)) n = (n * 31 + c.codePointAt(0)) >>> 0; return COLORS[n % COLORS.length]; };
+const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || (String(name || '?').trim()[0] || '?'));
+// اللينكات تبقى قابلة للضغط
+const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
+const linkify = t => String(t).split(URL_RE).map((p, i) => i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener' }, p) : p);
+// النص مع إبراز المنشن (@اسم) واللينكات
 function msgBody(m, people) {
   const names = (m.mentions || []).map(e => people[e]).filter(Boolean);
-  if (!names.length) return m.text;
+  if (!names.length) return linkify(m.text);
   const re = new RegExp('(@(?:' + names.map(esc).join('|') + '))', 'g');
-  return m.text.split(re).map((part, i) => i % 2 ? h('b', { class: 'mention' }, part) : part);
+  return m.text.split(re).map((part, i) => i % 2 ? h('b', { class: 'mention' }, part) : linkify(part));
 }
+const shortTime = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG', { timeStyle: 'short' }) : '';
+const listTime = iso => {
+  if (!iso) return '';
+  const d = new Date(iso), now = new Date();
+  if (d.toDateString() === now.toDateString()) return shortTime(iso);
+  if ((now - d) < 6 * 86400000) return d.toLocaleDateString('ar-EG', { weekday: 'short' });
+  return d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+};
 
 const currentId = () => decodeURIComponent(location.hash.split('/')[3] || '');
 
@@ -32,6 +48,8 @@ export async function render({ store, member, user }) {
   let active = currentId(), offMsgs = null;
 
   const side = h('div', { class: 'chat-side' });
+  const listBox = h('div', { class: 'chat-list' });
+  const q = h('input', { class: 'chat-search', type: 'search', placeholder: '🔍 دوّر على محادثة…', oninput: () => paintList() });
   const pane = h('div', { class: 'chat-pane' });
   const wrap = h('div', { class: 'chat' + (active ? ' open' : '') }, side, pane);
 
@@ -39,31 +57,39 @@ export async function render({ store, member, user }) {
     const s = chatState();
     const ch = s.channels.map(c => ({ ...c, doc: s.chats[c.id] }));
     const mine = s.mine.map(c => c.kind === 'dm'
-      ? { id: c.id, name: dmName(c.id, s.email, people), icon: '👤', group: 'رسايل خاصة', doc: c }
+      ? { id: c.id, name: dmName(c.id, s.email, people), dm: c.id.split('~').slice(1).find(x => x !== s.email), group: 'رسايل خاصة', doc: c }
       : { id: c.id, name: c.name || 'جروب', icon: '👥', group: 'جروبات', doc: c });
     return [...ch, ...mine];
   };
-  const find = id => entries().find(e => e.id === id) || (id.startsWith('dm~') ? { id, name: dmName(id, chatState().email, people), icon: '👤', group: 'رسايل خاصة' } : null);
+  const find = id => entries().find(e => e.id === id) || (id.startsWith('dm~') ? { id, name: dmName(id, chatState().email, people), dm: id.split('~').slice(1).find(x => x !== chatState().email), group: 'رسايل خاصة' } : null);
 
   function paintList() {
     if (!side.isConnected && side.childNodes.length) return;
-    const s = chatState(), list = entries();
+    const s = chatState(), term = q.value.trim().toLowerCase();
+    const list = entries().filter(e => !term || e.name.toLowerCase().includes(term));
     const groups = ['القنوات', 'الأقسام', 'جروبات', 'رسايل خاصة'];
     const sortKey = e => e.doc?.lastAt || '';
-    side.replaceChildren(
-      h('div', { class: 'chips chat-actions' },
-        h('button', { onclick: () => newDm() }, '+ رسالة خاصة'),
-        isLeader(member) ? h('button', { onclick: () => groupForm() }, '+ جروب') : null),
-      ...groups.map(g => {
-        const items = list.filter(e => e.group === g).sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
-        if (!items.length) return null;
-        return h('div', { class: 'chat-group' }, h('small', { class: 'muted' }, g), items.map(e => h('a', {
-          class: 'chat-item' + (e.id === active ? ' on' : '') + (isUnread(e.id, e.doc, s) ? ' unread' : ''),
-          onclick: () => openChat(e.id),
-        }, h('span', { class: 'ic' }, e.icon), h('span', { class: 'chat-name' }, h('b', {}, e.name),
-          e.doc?.lastText ? h('small', { class: 'muted' }, (e.doc.lastName && e.doc.kind !== 'dm' ? e.doc.lastName.split(' ')[0] + ': ' : '') + e.doc.lastText) : null),
-        (s.prefs.muted || []).includes(e.id) ? h('small', {}, '🔕') : null)));
-      }).filter(Boolean));
+    if (!side.childNodes.length) side.append(
+      h('div', { class: 'chat-side-head' }, h('b', {}, '💬 الشات'),
+        h('span', { class: 'chips' },
+          h('button', { class: 'pill', title: 'رسالة خاصة', onclick: () => newDm() }, '✉️ خاص'),
+          isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null)),
+      q, listBox);
+    listBox.replaceChildren(...groups.map(g => {
+      const items = list.filter(e => e.group === g).sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
+      if (!items.length) return null;
+      return h('div', { class: 'chat-group' }, h('small', { class: 'chat-group-t' }, g), items.map(e => {
+        const unread = isUnread(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
+        const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
+        return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread ? ' unread' : ''), onclick: () => openChat(e.id) },
+          e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
+          h('span', { class: 'chat-name' },
+            h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
+            h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : ' '),
+              mutedC ? h('small', {}, '🔕') : null, unread ? h('i', { class: 'dot' }) : null)));
+      }));
+    }).filter(Boolean));
+    if (!listBox.childNodes.length) listBox.append(h('p', { class: 'muted small', style: 'padding:10px' }, 'مفيش محادثة بالاسم ده.'));
   }
 
   function openChat(id) {
@@ -71,31 +97,51 @@ export async function render({ store, member, user }) {
     history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();
-    if (!id) return pane.replaceChildren(empty('اختار محادثة من القايمة.'));
+    if (!id) return pane.replaceChildren(h('div', { class: 'chat-blank' }, h('div', { class: 'big' }, '💬'), h('b', {}, 'اختار محادثة'), h('small', { class: 'muted' }, 'أو ابدأ رسالة خاصة مع حد من الفريق.')));
     const e = find(id);
     if (!e) return pane.replaceChildren(empty('المحادثة دي مش متاحة ليك.'));
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
+    const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
+    let last = [], replyTo = null, editing = null, filter = '';
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
-    const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة… (Enter يبعت، Shift+Enter سطر جديد)', maxlength: 4000 });
-    const sendBtn = h('button', { class: 'primary' }, 'ابعت');
+    const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة…', maxlength: 4000 });
+    const sendBtn = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
     const picked = new Map(); // اسم → إيميل (المنشن اللي اختارهم من القايمة)
-    const errText = err => /internal|not-found|unavailable/i.test(err.code || err.message) ? 'السيرفر مش جاهز للشات لسه (بيتنشر). جرّب كمان شوية.' : err.message;
+    const alertBox = h('small', { class: 'chat-alert' });
+    const errText = err => /internal|not-found|unavailable/i.test(err.code || err.message) && !/الرسالة/.test(err.message) ? 'السيرفر مش جاهز للخاصية دي لسه (بيتنشر). جرّب كمان شوية.' : err.message;
+    const fail = err => { alertBox.textContent = '⚠️ ' + errText(err); setTimeout(() => { alertBox.textContent = ''; }, 6000); };
+    const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; };
+    // شريط «بترد على…» / «بتعدّل…» فوق مكان الكتابة
+    const ctxBar = h('div', { class: 'chat-ctx', hidden: true });
+    const setCtx = () => {
+      const m = editing || replyTo;
+      ctxBar.hidden = !m;
+      if (!m) return ctxBar.replaceChildren();
+      ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, editing ? '✏️ بتعدّل رسالتك' : '↩️ بترد على ' + (m.from === s.email ? 'نفسك' : m.name)), h('small', {}, m.sticker ? '🎭 ستيكر' : m.text)),
+        h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
+    };
+    const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); };
     const post = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
-      try { await store.chatSend(id, text, e.name, extra); return true; }
-      catch (err) { alertBox.textContent = '⚠️ ' + errText(err); return false; }
+      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}) }); replyTo = null; setCtx(); return true; }
+      catch (err) { fail(err); return false; }
       finally { sendBtn.disabled = false; }
     };
+    const act = (m, a, data = {}) => store.chatAct(id, m.id, a, data).catch(fail);
     const send = async () => {
       const text = input.value.trim(); if (!text) return;
+      if (editing) {
+        const m = editing; editing = null; setCtx(); input.value = ''; grow();
+        if (text !== m.text) await act(m, 'edit', { text });
+        return;
+      }
       const mentions = [...picked].filter(([n]) => text.includes('@' + n)).map(([, em]) => em);
-      input.value = ''; panel.replaceChildren(); panel.hidden = true;
-      if (!await post(text, mentions.length ? { mentions } : {})) input.value = text; else picked.clear();
+      input.value = ''; grow(); panel.replaceChildren(); panel.hidden = true;
+      if (!await post(text, mentions.length ? { mentions } : {})) { input.value = text; grow(); } else picked.clear();
       input.focus();
     };
     sendBtn.onclick = send;
-    const alertBox = h('small', { class: 'muted' });
     // لوحة الإيموجي/الستيكرات/المنشن (تحت الرسايل)
     const panel = h('div', { class: 'chat-panel', hidden: true });
     const showPanel = (kind) => {
@@ -108,15 +154,15 @@ export async function render({ store, member, user }) {
     const insert = x => {
       const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
       input.value = input.value.slice(0, a) + x + input.value.slice(b);
-      input.selectionStart = input.selectionEnd = a + x.length; input.focus();
+      input.selectionStart = input.selectionEnd = a + x.length; input.focus(); grow();
     };
     // @: قايمة بالأسماء وانت بتكتب
     const mentionAt = () => {
       const pos = input.selectionStart ?? 0, before = input.value.slice(0, pos);
       const m = before.match(/(^|\s)@([^\s@]{0,20})$/);
       if (!m) { if (panel.dataset.kind === 'mention') panel.hidden = true; return; }
-      const q = m[2].toLowerCase();
-      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(q)).slice(0, 8);
+      const qq = m[2].toLowerCase();
+      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).slice(0, 8);
       if (!list.length) { panel.hidden = true; return; }
       panel.dataset.kind = 'mention'; panel.hidden = false;
       panel.replaceChildren(...list.map(([em, n]) => h('button', { class: 'men', onclick: () => {
@@ -124,46 +170,92 @@ export async function render({ store, member, user }) {
         input.value = input.value.slice(0, start) + '@' + n + ' ' + input.value.slice(pos);
         picked.set(n, em); panel.hidden = true;
         input.selectionStart = input.selectionEnd = start + n.length + 2; input.focus();
-      } }, '@' + n)));
+      } }, avatar(n, em), n)));
     };
-    input.addEventListener('input', mentionAt);
+    input.addEventListener('input', () => { mentionAt(); grow(); });
     input.addEventListener('keydown', ev => {
+      if (ev.key === 'Escape') { if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
+      if (ev.key === 'ArrowUp' && !input.value && !editing) { // سهم لفوق = عدّل آخر رسالة ليك
+        const mine = [...last].reverse().find(m => m.from === s.email && !m.deleted && !m.sticker);
+        if (mine) { ev.preventDefault(); startEdit(mine); } return;
+      }
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
         if (panel.dataset.kind === 'mention' && !panel.hidden) { ev.preventDefault(); panel.querySelector('button')?.click(); return; }
         ev.preventDefault(); send();
       }
     });
+    const startEdit = m => { replyTo = null; editing = m; input.value = m.text; setCtx(); grow(); input.focus(); };
+    const startReply = m => { editing = null; replyTo = m; setCtx(); input.focus(); };
     const tools = h('span', { class: 'chat-tools' },
       h('button', { class: 'link', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
       h('button', { class: 'link', title: 'ستيكرات', onclick: () => showPanel('sticker') }, '🎭'),
       h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
-    const mute = h('button', { class: 'link', onclick: async () => {
+    const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
       await store.setChatPrefs(s.email, { muted: muted ? cur.filter(x => x !== id) : [...cur, id] });
       openChat(id);
-    } }, muted ? '🔔 شغّل الإشعارات' : '🔕 اكتم');
-    const edit = e.group === 'جروبات' && (e.doc?.createdBy === s.email || member.isOwner || member.isAdmin)
-      ? h('button', { class: 'link', onclick: () => groupForm(e) }, '✏️ الأعضاء') : null;
+    } }, muted ? '🔕' : '🔔');
+    const edit = e.group === 'جروبات' && (e.doc?.createdBy === s.email || boss)
+      ? h('button', { class: 'link', title: 'الأعضاء', onclick: () => groupForm(e) }, '✏️') : null;
+    // بحث جوه المحادثة
+    const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
+    const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
+    const sub = isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم' : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
+    const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
+    msgs.addEventListener('scroll', () => { toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
     pane.replaceChildren(
       h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
-        h('b', {}, e.icon, ' ', e.name), e.doc?.members && e.group === 'جروبات' ? h('small', { class: 'muted' }, ` · ${e.doc.members.length} عضو`) : null,
-        h('span', { class: 'chips', style: 'margin-inline-start:auto' }, edit, mute)),
-      msgs, panel, h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
+        e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
+        h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
+        h('span', { class: 'chat-head-tools' }, findBtn, edit, mute)),
+      findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
+      h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
+
+    // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
+    const bubble = (m, first, lastOfRun) => {
+      const mine = m.from === s.email;
+      const reacts = Object.entries(m.reactions || {}).filter(([, l]) => l?.length);
+      const bar = m.deleted ? null : h('div', { class: 'msg-acts' },
+        REACTIONS.slice(0, 6).map(r => h('button', { title: 'تفاعل', onclick: ev => { ev.stopPropagation(); act(m, 'react', { emoji: r }); } }, r)),
+        h('button', { title: 'رد', onclick: ev => { ev.stopPropagation(); startReply(m); } }, '↩️'),
+        !m.sticker ? h('button', { title: 'نسخ', onclick: ev => { ev.stopPropagation(); navigator.clipboard?.writeText(m.text); } }, '📋') : null,
+        mine && !m.sticker && Date.now() - new Date(m.at) < 86400000 ? h('button', { title: 'تعديل', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
+        mine || boss ? h('button', { title: 'مسح', onclick: ev => { ev.stopPropagation(); if (confirm('تمسح الرسالة دي عند الكل؟')) act(m, 'delete'); } }, '🗑️') : null);
+      const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
+        : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
+        : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
+      const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); const t = msgs.querySelector(`[data-id="${CSS.escape(m.reply.id)}"]`); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); } } },
+        h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
+      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : ''), 'data-id': m.id },
+        !mine && !isDm ? (first ? avatar(m.name || m.from, m.from) : h('span', { class: 'av ghost' })) : null,
+        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); } },
+          !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
+          quote, body,
+          h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at)),
+          bar),
+        );
+      return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
+        h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
+    };
+    function paint() {
+      const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
+      const list = filter ? last.filter(m => !m.deleted && ((m.text || '').toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter))) : last;
+      let lastDay = '', prev = null;
+      const out = list.flatMap((m, i) => {
+        const day = m.at ? new Date(m.at).toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
+        const sep = day && day !== lastDay ? h('div', { class: 'chat-day' }, (lastDay = day)) : null;
+        const first = !prev || sep || prev.from !== m.from || (new Date(m.at) - new Date(prev.at)) > 5 * 60000;
+        const nx = list[i + 1];
+        const lastOfRun = !nx || nx.from !== m.from || (new Date(nx.at) - new Date(m.at)) > 5 * 60000 || (nx.at && new Date(nx.at).toDateString() !== new Date(m.at).toDateString());
+        prev = m;
+        return [sep, ...bubble(m, first, lastOfRun)].filter(Boolean);
+      });
+      msgs.replaceChildren(...(out.length ? out : [h('div', { class: 'chat-blank' }, h('div', { class: 'big' }, filter ? '🔍' : '👋'), h('small', { class: 'muted' }, filter ? 'مفيش رسايل فيها الكلام ده.' : 'مفيش رسايل لسه. ابدأ انت.'))]));
+      if (!filter && (atBottom || list.at(-1)?.from === s.email)) msgs.scrollTop = msgs.scrollHeight;
+    }
     offMsgs = store.watchMessages(id, list => {
       if (!msgs.isConnected) return offMsgs?.();
-      const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
-      let lastDay = '';
-      msgs.replaceChildren(...(list.length ? list.flatMap(m => {
-        const day = m.at ? new Date(m.at).toLocaleDateString('ar-EG', { dateStyle: 'medium' }) : '';
-        const sep = day && day !== lastDay ? h('div', { class: 'chat-day' }, (lastDay = day)) : null;
-        const mine = m.from === s.email;
-        return [sep, h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker ? ' sticker' : '') },
-          !mine && e.group !== 'رسايل خاصة' ? h('small', { class: 'msg-from' }, m.name || m.from) : null,
-          m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
-            : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people)),
-          h('small', { class: 'muted' }, when(m.at)))].filter(Boolean);
-      }) : [empty('مفيش رسايل لسه. ابدأ انت.')]));
-      if (atBottom || list.at(-1)?.from === s.email) msgs.scrollTop = msgs.scrollHeight;
+      last = list; paint();
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
     });
     setTimeout(() => { msgs.scrollTop = msgs.scrollHeight; if (matchMedia('(min-width: 800px)').matches) input.focus(); }, 50);
@@ -175,7 +267,7 @@ export async function render({ store, member, user }) {
     const q = h('input', { placeholder: 'دوّر بالاسم…' });
     const ul = h('ul', { class: 'list' });
     const draw = () => ul.replaceChildren(...list.filter(p => p.email !== me && (p.name + p.email).toLowerCase().includes(q.value.toLowerCase()))
-      .map(p => h('li', { style: 'cursor:pointer', onclick: () => openChat('dm~' + [me, p.email].sort().join('~')) }, h('span', {}, '👤 ', h('b', {}, p.name), h('br'), h('small', { class: 'muted' }, p.email)))));
+      .map(p => h('li', { style: 'cursor:pointer', onclick: () => openChat('dm~' + [me, p.email].sort().join('~')) }, h('span', { class: 'chat-person' }, avatar(p.name, p.email), h('span', {}, h('b', {}, p.name), h('br'), h('small', { class: 'muted' }, p.email))))));
     q.addEventListener('input', draw); draw();
     active = ''; wrap.classList.add('open'); paintList();
     pane.replaceChildren(card('رسالة خاصة لمين؟', h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→ رجوع'), q, ul));

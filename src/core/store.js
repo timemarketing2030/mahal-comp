@@ -194,13 +194,21 @@ function demoStore() {
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
-      ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user.email, name, text, ...extra, at });
+      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, ...rest } = extra; const r = replyTo && list.find(x => x.id === replyTo);
+      list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
       if (extra.sticker) text = '🎭 ستيكر';
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
+    async chatAct(chatId, msgId, act, data = {}) {
+      const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (!m) return;
+      if (act === 'react') { const r = (m.reactions ||= {}); const l = r[data.emoji] || []; r[data.emoji] = l.includes(user.email) ? l.filter(e => e !== user.email) : [...l, user.email]; if (!r[data.emoji].length) delete r[data.emoji]; }
+      if (act === 'edit') Object.assign(m, { text: data.text, edited: new Date().toISOString() });
+      if (act === 'delete') { Object.assign(m, { deleted: true, text: '' }); delete m.sticker; delete m.reactions; }
+      save();
+    },
     async sendNoticeLocal({ title, body, target }) { // في التجريبي الإشعار بيوصل على طول
       const to = target.to?.length ? target.to : db.members.filter(m => target.all || m.isAdmin || m.isOwner || (target.brandId && m.brands?.[target.brandId])).map(m => m.email);
       for (const e of to) (db.notifications ||= []).push({ id: 'n' + Math.random().toString(36).slice(2), to: e, title, body, type: 'notice', read: false, at: new Date().toISOString(), from: { email: user.email, name: user.name } });
@@ -423,7 +431,7 @@ async function firebaseStore() {
     },
     watchMessages(id, cb) {
       return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.orderBy('at', 'desc'), fs.limit(150)),
-        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).reverse()), e => { console.warn('messages', e); cb([]); });
+        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '', edited: !!d.data().edited })).reverse()), e => { console.warn('messages', e); cb([]); });
     },
     watchChatPrefs(email, cb) {
       return fs.onSnapshot(fs.doc(db, ws('chatPrefs', email)), d => {
@@ -440,6 +448,7 @@ async function firebaseStore() {
     async chatSend(chatId, text, title, extra = {}) { return this.call('chatSend', { chatId, text, title, ...extra }); },
     async chatGroup(data) { return this.call('chatGroup', data); },
     async chatPeople() { return this.call('chatPeople', {}); },
+    async chatAct(chatId, msgId, act, data = {}) { return this.call('chatAct', { chatId, msgId, act, ...data }); },
 
     // ── البصمة ──
     async myPasskeys(email) { return (await all(ws('passkeys'), fs.where('email', '==', email))).map(p => ({ ...p, createdAt: p.createdAt?.toDate?.().toISOString() || '', lastUsed: p.lastUsed?.toDate?.().toISOString() || '' })); },

@@ -45,3 +45,32 @@ test('cleanSticker', () => {
   assert.equal(cleanSticker('1f44d_1f3fb'), '1f44d_1f3fb');
   assert.equal(cleanSticker('../x'), '');
 });
+
+import { toggleReaction, replyOf, canEditMsg, canDeleteMsg } from '../src/chat.js';
+test('toggleReaction: يزوّد ويشيل ويرفض الغريب', () => {
+  let r = toggleReaction({}, '👍', 'a@x.com');
+  assert.deepEqual(r, { '👍': ['a@x.com'] });
+  r = toggleReaction(r, '👍', 'b@x.com');
+  assert.deepEqual(r['👍'], ['a@x.com', 'b@x.com']);
+  r = toggleReaction(r, '👍', 'a@x.com');
+  assert.deepEqual(r, { '👍': ['b@x.com'] });
+  assert.deepEqual(toggleReaction(r, '👍', 'b@x.com'), {});
+  assert.equal(toggleReaction({}, '🍕', 'a@x.com'), null);
+  assert.deepEqual(toggleReaction({ hack: ['x'] }, '🔥', 'a@x.com'), { '🔥': ['a@x.com'] });
+});
+test('replyOf: نسخة قصيرة ومفيش رد على رسالة ممسوحة', () => {
+  assert.deepEqual(replyOf('m1', { name: 'سارة', text: 'x'.repeat(200) }), { id: 'm1', name: 'سارة', text: 'x'.repeat(120) });
+  assert.equal(replyOf('m1', { deleted: true, text: '' }), null);
+  assert.equal(replyOf('m1', { name: 'a', sticker: '1f602', text: '' }).text, '🎭 ستيكر');
+});
+test('تعديل ومسح الرسايل', () => {
+  const me = { email: 'a@x.com' }, boss = { email: 'o@x.com', isOwner: true };
+  const now = Date.now(), m = { from: 'a@x.com', text: 'hi', at: new Date(now - 1000).toISOString() };
+  assert.equal(canEditMsg(me, m, now), true);
+  assert.equal(canEditMsg(boss, m, now), false);
+  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 2 * 86400000).toISOString() }, now), false);
+  assert.equal(canDeleteMsg(me, m), true);
+  assert.equal(canDeleteMsg(boss, m), true);
+  assert.equal(canDeleteMsg({ email: 'z@x.com' }, m), false);
+  assert.equal(canDeleteMsg(me, { ...m, deleted: true }), false);
+});
