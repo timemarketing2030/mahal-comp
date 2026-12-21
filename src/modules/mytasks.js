@@ -1,8 +1,8 @@
 // صفحتي: أول صفحة لكل واحد. ترحيب باسمه + جملة تحفيزية + مهامه من كل البراندات.
 // المالك مراقب (مالوش مهام): بيشوف نظرة على البراندات بدل المهام. مدير النظام: مهامه وتحتها النظرة.
 // وتحتها مهام الأنظمة نفسها (التجهيز، المبيعات…) من كل براند، زي رئيسية البراند.
-import { h, card, empty } from '../core/ui.js';
-import { taskRow, taskList, collectTasks } from './home.js';
+import { h, card, empty, brandLogo } from '../core/ui.js';
+import { taskRow, taskBoard, collectTasks } from './home.js';
 import { moduleById } from './index.js';
 import { isSaudi } from '../core/dialect.js';
 
@@ -53,23 +53,19 @@ export async function render(ctx) {
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
   const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
-  const name = id => brands.find(b => b.id === id)?.name || id;
-  const groups = new Map();
-  for (const t of open) { const k = t.brandId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
-  if (!open.length) wrap.append(card('📋 مهام من مديرك', empty('مفيش مهام مفتوحة عليك دلوقتي 👌')));
-  for (const [b, ts] of groups) {
-    wrap.append(card(`${b ? name(b) : 'عامة'} · ${ts.length}`,
-      h('ul', { class: 'list' }, ts.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' })))));
-  }
-  // مهام الأنظمة (التجهيز، المبيعات، المنتجات، البلوجرز…): نفس اللي في رئيسية كل براند، عشان «صفحتي» ماتبقاش فاضية
+  // مهام عامة (من غير براند) في كارت لوحدها، ومهام كل براند جوه لوحته
+  const general = open.filter(t => !t.brandId);
+  if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,
+    h('ul', { class: 'list tasks' }, general.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' })))));
+  // لوحة لكل براند: أقسامك بعدّاد، وشغلك مقسّم حسب القسم، وكل سطر بيودّي على مكانه
   for (const b of brands) {
-    const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك…'));
-    const c = card(`${b.name} · المستني منك في الأنظمة`, box);
+    const mine = open.filter(t => t.brandId === b.id);
+    const box = h('div', {}, taskBoard(store, b, member, [], {}), h('div', { class: 'muted small' }, 'بيجمع المستني منك…'));
+    const c = card(null, h('h3', { class: 'my-brand' }, h('a', { href: `#/${b.id}/home` }, brandLogo(b, 28), ' ', b.name), brands.length > 1 ? null : h('span', { class: 'muted small' }, ' · شغلك النهارده')), box);
+    c.style.gridColumn = '1 / -1';
     wrap.append(c);
-    collectTasks({ store, brand: b, member, user, mine: [] }).then(items => {
-      if (!items.length) return c.remove();
-      box.replaceChildren(taskList(store, items));
-    }).catch(() => c.remove());
+    collectTasks({ store, brand: b, member, user, mine }).then(items => box.replaceChildren(taskBoard(store, b, member, items)))
+      .catch(() => box.lastChild?.remove());
   }
   // مدير النظام: تحت مهامه نظرة على البراندات
   if (member?.isAdmin && brands.length > 1) { const ov = await import('./overview.js'); wrap.append(...(await ov.render(ctx)).children); }
