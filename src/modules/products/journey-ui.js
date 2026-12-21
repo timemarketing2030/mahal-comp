@@ -302,8 +302,8 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
         doc.journey?.data?.notes ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), doc.journey.data.notes) : null,
         doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · '), doc.journey.data.notesFrom ? h('span', { class: 'muted small' }, ` (تلقائي من ${doc.journey.data.notesFrom}، راجعها)`) : null) : null,
         who.isMgr && doc.journey?.log?.length ? h('details', { class: 'small' }, h('summary', {}, `🕓 سجل المنتج (${doc.journey.log.length})`), h('ul', {}, [...doc.journey.log].reverse().slice(0, 60).map(l => h('li', {}, fmt(l.at), ' · ', l.byName || l.by || '', ': ', l.text)))) : null,
-        who.isMgr && (doc.journey?.files || doc.journey?.filesError) ? h('div', { class: 'small' }, '📁 ملفات الدرايف: ',
-          [['desc', '✍️ الوصف'], ['seo', '🔍 السيو'], ['final', '📋 جاهز للرفع']].filter(([k]) => doc.journey.files?.[k]).map(([k, l]) => h('a', { href: doc.journey.files[k], target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, l)),
+        who.isMgr && (doc.journey?.files || doc.journey?.filesError || Object.keys(J.legacyFileLinks(doc)).length) ? h('div', { class: 'small' }, '📁 ملفات الدرايف: ',
+          [['desc', '✍️ الوصف'], ['seo', '🔍 السيو'], ['final', '📋 جاهز للرفع']].map(([k, l]) => [l, doc.journey.files?.[k] || J.legacyFileLinks(doc)[k], !doc.journey.files?.[k]]).filter(x => x[1]).map(([l, u, old]) => h('a', { href: u, target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, l + (old ? ' (القديم)' : ''))),
           doc.journey.filesError ? h('span', { class: 'muted' }, ' ⚠️ ', doc.journey.filesError) : null) : null)
     : h('div', { class: 'ro' }, h('b', {}, doc.code), ' · ', doc.name, doc.category ? ' · ' + doc.category : '', doc.notes ? h('div', {}, doc.notes) : null);
   const prevSummary = isItem ? h('div', {},
@@ -421,11 +421,11 @@ function rulesCard(s, save) {
 // ملفات الدرايف للمنتجات اللي خلصت مراحلها قبل ما الملفات تتعمل (أو ملف ناقص منها)
 function filesCard(env) {
   const { store, brand, state } = env;
-  const due = () => state.items.filter(i => i.journey && !i.deleted).map(i => [i, J.driveFilesDue(i).filter(f => !i.journey.files?.[f.key])]).filter(([, f]) => f.length);
+  const due = () => state.items.filter(i => i.journey && !i.deleted).map(i => [i, J.driveFilesDue(i).filter(f => !i.journey.files?.[f.key] && !J.legacyFileLinks(i)[f.key])]).filter(([, f]) => f.length);
   const out = h('p', { class: 'muted small' });
   const n = due().length;
   return h('div', { class: 'card' }, h('h3', {}, '📁 ملفات الدرايف'),
-    h('p', { class: 'muted small' }, 'بعد ما الوصف أو السيو أو الاعتماد يخلص، المنصة بتكتب ملف في فولدر المنتج على الدرايف لوحدها. الزرار ده للمنتجات اللي خلصت قبل كده أو ملفها ماتعملش.'),
+    h('p', { class: 'muted small' }, 'بعد ما الوصف أو السيو أو الاعتماد يخلص، المنصة بتكتب ملف في فولدر المنتج على الدرايف لوحدها. الزرار ده للمنتجات اللي خلصت قبل كده أو ملفها ماتعملش. المنتجات المنقولة من النظام القديم ملفاتها القديمة موجودة ومش بتتعمل تاني.'),
     h('p', {}, n ? `${n} منتج ناقصه ملفات.` : '✅ كل المنتجات ملفاتها موجودة.'),
     n ? h('button', { class: 'btn', onclick: async e => {
       e.target.disabled = true; const list = due(); let ok = 0; const bad = [];

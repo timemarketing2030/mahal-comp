@@ -230,3 +230,11 @@ test('إشعار الشغل الجديد، تذكير الواقف، والنو�
   assert.equal(J.notesMatch(pc, { name: 'مجموعة سوفاج', category: 'عود' }, src), null);
   assert.equal(J.notesMatch(pc, { name: 'عطر جديد خالص', category: 'عطور' }, src), null);
 });
+
+test('المواصفات جدول واحد، وملفات القديم مابتتكررش', () => {
+  const tpl = [{ n: '1', label: 'النوع' }, { n: '2', label: 'المقدمة' }, { n: '3', label: 'القلب' }, { n: '4', label: 'الثبات' }];
+  const html = J.composeSections(tpl, { 1: 'دو بارفيوم', 2: 'برغموت', 3: 'ورد', 4: 'عالي' }, {});
+  assert.equal((html.match(/المواصفات/g) || []).length, 1);
+  assert.match(html, /النوع[\s\S]*الثبات[\s\S]*النوتات العطرية/);
+  assert.deepEqual(J.legacyFileLinks({ journey: { data: { legacyFiles: { desc: 'abc', seo: null } } } }), { desc: 'https://docs.google.com/document/d/abc/edit' });
+});
