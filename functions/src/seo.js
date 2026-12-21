@@ -68,3 +68,58 @@ export async function seoReport({ site, days, token, today, fetchFn = fetch }) {
     queries: rowsOf(queries), pages: rowsOf(pages), devices: rowsOf(devices, 5), countries: rowsOf(countries, 8),
   };
 }
+
+// ─────────── Google Analytics 4 ───────────
+// نفس الفكرة: إيميل المنصة بيتضاف «قارئ» (Viewer) على خاصية GA4، ورقم الخاصية إعداد في البراند (modules.seo.gaProperty)
+export const GA_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly';
+const GA_API = 'https://analyticsdata.googleapis.com/v1beta/';
+
+// «123456789» أو «properties/123456789» أو لينك فيه p123456789 ← properties/123456789
+export function gaPropertyOf(v) {
+  const s = String(v || '').trim();
+  const m = s.match(/^(?:properties\/)?(\d{5,15})$/) || s.match(/[/?&#]p(\d{5,15})(?:\b|\/)/);
+  return m ? 'properties/' + m[1] : '';
+}
+
+export async function gaRun(token, property, body, fetchFn = fetch) {
+  const r = await fetchFn(GA_API + property + ':runReport', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(25000),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error?.message || 'جوجل أناليتكس رد ' + r.status); e.status = r.status; throw e; }
+  return j;
+}
+
+export function gaErrorText(e, property, email) {
+  const m = String(e?.message || '');
+  if (/has not been used|is disabled|SERVICE_DISABLED/i.test(m)) return 'Google Analytics Data API مش متفعّل في مشروع المنصة على جوجل كلاود.';
+  if (e?.status === 403) return `المنصة مش شايفة ${property}. ضيف ${email} «قارئ» (Viewer) على الخاصية دي في أناليتكس (الإدارة ← إدارة الوصول إلى الموقع).`;
+  if (e?.status === 404 || e?.status === 400) return `رقم الخاصية ${property} غلط. خده من أناليتكس: الإدارة ← تفاصيل الخاصية (رقم بس، زي 123456789).`;
+  return 'أناليتكس: ' + m;
+}
+
+const num = v => +v || 0;
+// صفوف GA ← [{key, …metrics}] بنفس ترتيب المقاييس
+export function gaRows(res, names) {
+  return (res?.rows || []).map(r => ({ key: r.dimensionValues?.[0]?.value ?? '', ...Object.fromEntries(names.map((n, i) => [n, num(r.metricValues?.[i]?.value)])) }));
+}
+const GA_M = ['sessions', 'totalUsers', 'keyEvents', 'purchaseRevenue'];
+export async function gaReport({ property, days, token, today, fetchFn = fetch }) {
+  const p = periods(days, today);
+  // أناليتكس مابيتأخرش زي سيرش كونسول: الفترة لحد امبارح
+  const to = day(today, -1), from = day(to, -(p.days - 1)), pTo = day(from, -1), pFrom = day(pTo, -(p.days - 1));
+  const q = body => gaRun(token, property, body, fetchFn);
+  const metrics = GA_M.map(name => ({ name }));
+  const organic = { filter: { fieldName: 'sessionDefaultChannelGroup', stringFilter: { value: 'Organic Search' } } };
+  const [ch, pch, pages] = await Promise.all([
+    q({ dateRanges: [{ startDate: from, endDate: to }], dimensions: [{ name: 'sessionDefaultChannelGroup' }], metrics, limit: 20 }),
+    q({ dateRanges: [{ startDate: pFrom, endDate: pTo }], dimensions: [{ name: 'sessionDefaultChannelGroup' }], metrics, limit: 20 }),
+    q({ dateRanges: [{ startDate: from, endDate: to }], dimensions: [{ name: 'landingPage' }], metrics, dimensionFilter: organic,
+      orderBys: [{ metric: { metricName: 'sessions' }, desc: true }], limit: 20 }),
+  ]);
+  const channels = gaRows(ch, GA_M).sort((a, b) => b.sessions - a.sessions), prevCh = gaRows(pch, GA_M);
+  const sum = rows => Object.fromEntries(GA_M.map(m => [m, rows.reduce((t, r) => t + r[m], 0)]));
+  const org = rows => rows.find(r => r.key === 'Organic Search') || Object.fromEntries(GA_M.map(m => [m, 0]));
+  return { property, from, to, total: sum(channels), prevTotal: sum(prevCh), organic: org(channels), prevOrganic: org(prevCh), channels, pages: gaRows(pages, GA_M) };
+}
