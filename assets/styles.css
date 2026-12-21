@@ -381,3 +381,16 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .sw-dlg input, .sw-dlg select, .sw-dlg textarea { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; }
 .sw-dlg .chip { cursor:pointer; font:inherit; font-size:.85em; } .sw-dlg .chip.on { background:var(--brand); color:#fff; border-color:var(--brand); }
 .sw-shot { display:flex; flex-direction:column; align-items:center; gap:4px; border:2px dashed var(--line); border-radius:12px; padding:14px; margin-top:10px; cursor:pointer; text-align:center; }
+/* «صفحتي»: لوحة الشخص في البراند — كبسولات أقسامه بعدّاد (زي «النهارده» في التطبيقات القديمة) + شغله مقسّم حسب القسم */
+.my-brand { display:flex; align-items:center; gap:8px; margin:0 0 10px; } .my-brand a { color:inherit; text-decoration:none; display:flex; align-items:center; gap:8px; }
+.my-tiles { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+.my-tile { display:flex; align-items:center; gap:7px; padding:9px 13px; border:1px solid var(--line); border-radius:12px; background:#fff; color:inherit; text-decoration:none; font-weight:600; transition:border-color .15s, transform .15s; }
+.my-tile:hover { border-color:var(--brand); transform:translateY(-1px); } .my-tile .ic { font-size:1.15em; }
+.my-tile.hot { border-color:#f0b35a; background:#fffaf2; } .my-tile.watch { font-weight:400; background:#faf9f6; color:var(--muted); }
+.ff-count.warn { background:#fff3e0; border-color:#f0b35a; color:#b26a00; }
+.my-groups { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:12px; }
+.my-group { border:1px solid var(--line); border-radius:12px; padding:10px 14px; background:#fff; margin-top:0; }
+.my-board > .my-group { margin-top:12px; background:#f7f9fc; }
+.my-group h4 { margin:0 0 4px; font-size:.95em; } .my-group h4 a { color:inherit; text-decoration:none; } .my-group h4 a:hover { color:var(--brand); }
+.my-group .list { margin:0; } .task-title { color:inherit; font-weight:700; text-decoration:none; } .task-title:hover { color:var(--brand); }
+@media (max-width:640px) { .my-tile { padding:8px 10px; font-size:.92em; } }
