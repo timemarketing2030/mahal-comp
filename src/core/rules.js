@@ -32,9 +32,14 @@ export const RULE_GROUPS = [
       { id: 'gift', label: 'طلبات الإهداء', def: 'issue', enforced: true, options: [
         ['issue', 'تتصدر عادي، ومع التجميعة ملف إهداءات منفصل (صورة لكل طلب باسم رقمه)'],
         ['hold', 'تستنى رسالة الدعم الأول'] ] },
+      { id: 'address', label: 'طلب عنوانه ناقص (من غير حي/شارع/عنوان وطني)', def: 'hold', enforced: true, options: [
+        ['hold', 'يستنى العميل يكمّل العنوان (رسالة الدعم جاهزة في التجهيز)'],
+        ['issue', 'يتصدر عادي (غالبًا شركة الشحن هترفضه)'] ] },
       { id: 'afterStatus', label: 'حالة الطلب في المتجر بعد الإصدار', def: 'keep', enforced: true, options: [
         ['keep', 'تفضل «تم التنفيذ» زي ما المتجر بيعملها'],
         ['in_progress', 'ترجع «قيد التنفيذ»'] ] },
+      { id: 'supportPhone', type: 'text', label: 'رقم واتساب الدعم اللي بيتكتب في رسايل العملاء', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
+      { id: 'lateHours', type: 'number', label: 'الطلب يتعلّم «متأخر» لو فضل من غير بوليصة أكتر من (ساعة)', def: 24, enforced: true },
     ],
   },
   {

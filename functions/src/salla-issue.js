@@ -38,6 +38,7 @@ export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   if (rules.international === 'hold' && ((intl && intl.test(courier)) || /شحن دولي/.test(flags))) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
   if (rules.fraud === 'hold' && /احتيال/.test(flags)) return 'عليه «تنبيه احتيال» — مستني قرار مدير النظام';
   if (rules.gift === 'hold' && /إهداء|اهداء|🎁/.test(flags)) return 'إهداء — مستني رسالة الدعم';
+  if (rules.address === 'hold' && /عنوان ناقص/.test(flags)) return 'عنوان ناقص — مستني العميل يكمّل العنوان الوطني (رسالة الدعم جاهزة)';
   return null;
 }
 
@@ -103,7 +104,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const status = found.status?.slug || '';
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
-      city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null };
+      city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || '') };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
     const hold = ISSUABLE.has(status) ? holdReason(found, o, rules, bankSet.has(ref)) : null;
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }

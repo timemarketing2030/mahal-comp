@@ -1,9 +1,9 @@
 // قواعد الشغل لكل براند على السيرفر. الشرح والاختيارات في src/core/rules.js، والقيم الافتراضية هنا لازم تبقى زيها (الاختبار بيتأكد).
 export const RULE_DEFAULTS = {
-  issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', afterStatus: 'keep',
+  issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', afterStatus: 'keep',
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '',
   mirrorPrice: 'one', mirrorStatusId: '',
-  couponWho: 'agent', couponMax: 10, couponPerDay: 0,
+  couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', lateHours: 24,
   uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
   campaignApprovers: ['admin', 'projectManager', 'ads'],
 };

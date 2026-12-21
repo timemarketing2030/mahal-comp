@@ -3,7 +3,7 @@
 // وكل طلب بيتفحص بحالته الحقيقية في سلة وقواعد البراند. الإصدار مباشر على سلة من السيرفر، مفيش Claude ولا متصفح.
 // التجميعات المفتوحة (ملفات البوليصات والفواتير) لسه من لوحة الطلبات القديمة لحد ما الملفات تتعمل من السيرفر.
 import { h, empty } from '../core/ui.js';
-import { canIssue } from '../core/rules.js';
+import { canIssue, rulesOf } from '../core/rules.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
@@ -14,6 +14,8 @@ export async function render(ctx) {
   const isMgr = role === 'manager';
   // الإصدار حسب «قواعد الشغل» في البراند (مثلًا مدير النظام بس)، مش أي مدير قسم
   const canIss = canIssue(brand, member, role);
+  const R = rulesOf(brand), lateMs = (Number(R.lateHours) || 24) * 3600e3;
+  const isLate = p => p.at && Date.now() - new Date(p.at) > lateMs;
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
   let plan = null, board = null, err = '', at = null, full = false, busy = false, showDone = false;
@@ -93,7 +95,7 @@ export async function render(ctx) {
   }
 
   function bundles() {
-    const open = (board?.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || ''))).slice(-4).reverse();
+    const open = (board?.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || ''))).slice(-10).reverse();
     if (!open.length) return null;
     const file = (u, label) => u ? h('a', { class: 'btn small', href: '#', 'data-label': label, onclick: e => { e.preventDefault(); openFile(u, e.currentTarget); } }, label) : null;
     return h('div', { class: 'card' }, h('strong', {}, 'التجميعات المفتوحة'), h('div', { class: 'muted small' }, 'ملفات البوليصات والفواتير من لوحة الطلبات القديمة.'),
@@ -124,6 +126,19 @@ export async function render(ctx) {
       isMgr || canIss ? h('div', { class: 'ff-files' },
         canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره') : null,
         h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(p) }, '❌ اتلغى')) : null);
+  }
+  // رسايل الدعم الجاهزة للإهداء والعنوان الناقص (زي اللوحة القديمة): واتساب العميل مباشرة أو نسخ.
+  const support = R.supportPhone ? `\nولو حاب تكلمنا مباشرة: واتساب ${R.supportPhone}` : '';
+  function supportBox(p) {
+    const ref = String(p.ref), flags = String(p.flags || '') + ' ' + String(p.msg || '');
+    const out = [];
+    if (/عنوان ناقص/.test(flags)) out.push(['💬 رسالة العنوان للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. طلبك رقم ${ref} جاهز للشحن، بس العنوان ناقص (الحي/الشارع/العنوان الوطني المختصر). ممكن ترسل لنا العنوان الوطني أو موقعك على الخريطة عشان نشحن لك على طول؟ شكرًا لك 🤍${support}`]);
+    if (/إهداء|اهداء|🎁/.test(flags)) out.push(['💬 رسالة الإهداء للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref} كإهداء 🎁 ممكن تأكد لنا اسم المُهدى إليه ورقمه، والعبارة اللي تحب نكتبها في كرت الإهداء؟ شكرًا لك 🤍${support}`]);
+    if (!out.length) return null;
+    return h('div', { class: 'ff-transfer' }, out.map(([label, text]) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
+      h('div', { class: 'ff-msg-text' }, text),
+      h('div', { class: 'ff-files' }, p.phone ? h('a', { class: 'btn small primary', href: wa(p.phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب') : null,
+        h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ')))));
   }
   async function cancelOrder(p) {
     const ref = String(p.ref);
@@ -156,11 +171,15 @@ export async function render(ctx) {
         p.pay ? h('span', { class: 'chip' }, '💳 ' + p.pay) : null,
         p.total ? h('span', { class: 'chip' }, p.total + ' ر.س') : null,
         p.statusName ? h('span', { class: 'chip' }, p.statusName) : null,
-        p.at ? h('span', { class: 'muted' }, ago(p.at)) : null),
+        p.at ? h('span', { class: 'muted' }, ago(p.at)) : null,
+        /عنوان ناقص/.test(p.flags || '') ? h('span', { class: 'chip', style: 'background:#fdecea' }, '📍 عنوان ناقص') : null,
+        /إهداء|اهداء/.test(p.flags || '') ? h('span', { class: 'chip' }, '🎁 إهداء') : null,
+        isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
       p.items?.length ? h('div', { class: 'small' }, p.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
       ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       bank && role !== 'viewer' ? transferBox(p) : null,
+      role !== 'viewer' ? supportBox(p) : null,
       canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, 'صدّره دلوقتي') : null);
   }
 
@@ -168,11 +187,14 @@ export async function render(ctx) {
     if (err) return h('div', { class: 'card' }, empty('⚠️ ' + err));
     if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
     const done = (plan || []).filter(p => DONE.test(p.msg || ''));
+    const late = open_().filter(isLate);
     return h('div', {},
+      late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${late.length} طلب متأخر — محتاج تدخلك`),
+        h('div', { class: 'muted small' }, `فاتوا ${Number(R.lateHours) || 24} ساعة من غير بوليصة: `, late.map(p => `${p.ref} (${p.msg ? p.msg.split('—')[0].trim() : 'جاهز'})`).join(' · '))) : null,
       h('div', { class: 'card' }, h('strong', {}, `🟢 جاهز للإصدار (${readyList().length})`),
         readyList().length ? readyList().map(orderCard) : empty('مفيش طلبات جاهزة دلوقتي ✓')),
       held().length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⚠️ محتاج قرار (${held().length})`),
-        h('div', { class: 'muted small' }, 'مستنيين حاجة قبل الإصدار حسب قواعد البراند (تحويل بنكي، احتيال، إهداء، دولي…).'), held().map(orderCard)) : null,
+        h('div', { class: 'muted small' }, 'مستنيين حاجة قبل الإصدار حسب قواعد البراند (تحويل بنكي، احتيال، إهداء، عنوان ناقص، دولي…).'), held().map(orderCard)) : null,
       done.length ? h('div', { class: 'card' }, h('button', { class: 'link small', onclick: () => { showDone = !showDone; draw(); } }, showDone ? 'اخفي اللي اتصدر' : `✓ ${done.length} اتصدروا أو اتقفلوا في سلة — اعرضهم`),
         showDone ? done.map(p => h('div', { class: 'ff-line muted' }, `${p.ref} — ${p.customer || ''} — ${p.statusName || p.msg}`)) : null) : null);
   }
