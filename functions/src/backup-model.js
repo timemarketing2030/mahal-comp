@@ -73,7 +73,7 @@ export function toTable(docs, { withPath = false } = {}) {
 // مسار المجموعة جوه البراند ← اسم التاب: «m/products/items» ← «products · items»، و«m/star/people/*/months» ← «star · people · months»
 export function tabName(relPath) {
   const parts = String(relPath).split('/').filter(p => p && p !== '*');
-  if (parts[0] === 'm') parts.shift();
+  if (parts[0] === 'm') { parts.shift(); if (!parts.length) return 'إعدادات الأقسام'; }
   return parts.join(' · ').slice(0, 95) || 'بيانات';
 }
 

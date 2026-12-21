@@ -151,7 +151,7 @@ export const backupNow = onCall({ region: 'europe-west1', timeoutSeconds: 1800, 
   const { action = 'run', id } = req.data || {};
   if (action === 'provision') {
     let r;
-    try { r = await relayCall({ action: 'provisionBrand', brandId: PLATFORM, name: 'المنصة' }); }
+    try { r = await relayCall({ action: 'provisionBrand', brandId: 'platform', name: 'المنصة' }); }
     catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
     if (!r?.ok || !r.sheet?.id) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أعمل الشيت.');
     await db().doc(`${WS}/backup/${PLATFORM}`).set({ sheet: r.sheet, folder: r.folder || null, provisionedBy: email }, { merge: true });

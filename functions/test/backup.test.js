@@ -44,6 +44,7 @@ test('الحد الأقصى للصفوف بيتسجّل', () => {
 
 test('اسم التاب من المسار (عام لأي قسم)', () => {
   assert.equal(B.tabName('orders'), 'orders');
+  assert.equal(B.tabName('m'), 'إعدادات الأقسام');
   assert.equal(B.tabName('m/products/items'), 'products · items');
   assert.equal(B.tabName('m/star/people/*/months'), 'star · people · months');
 });
