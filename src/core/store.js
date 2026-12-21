@@ -53,6 +53,7 @@ function demoStore() {
     async orders(brandId, { limit = 100 } = {}) {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
+    async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
     async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...data, at: new Date().toISOString(), by: user?.email }; save(); },
@@ -280,6 +281,10 @@ async function firebaseStore() {
     },
     async orders(brandId, { limit = 100 } = {}) {
       return all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit));
+    },
+    // طلبات فترة (كل المنصات) — شرط على حقل واحد فمش محتاج فهرس مركّب، والقناة بتتفلتر في الصفحة
+    async ordersSince(brandId, since) {
+      return all(ws('brands', brandId, 'orders'), fs.where('createdAt', '>=', since), fs.orderBy('createdAt', 'desc'), fs.limit(5000));
     },
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },

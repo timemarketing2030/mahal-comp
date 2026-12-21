@@ -96,7 +96,7 @@ async function guides() {
     h('div', { style: 'margin-top:12px' }, await connectors())));
 }
 
-const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always);
+const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always && !m.follows);
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
 const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
 // فريق تطبيق المبيعات بييجي من هنا: أي تغيير في أدوار المبيعات بيتنقل للتطبيق (لو البراند وافق إن المنصة هي الأساس)
