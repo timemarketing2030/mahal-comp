@@ -43,6 +43,7 @@ function demoStore() {
     resetDemo() { localStorage.removeItem(KEY); db = load(); },
 
     async workspace() { return db.workspace; },
+    async saveWorkspace(patch, what) { db.workspace = { ...(db.workspace || {}), ...patch }; save(); this.log('workspace', what || 'عدّل إعدادات المنصة'); },
     async brands() { return db.brands; },
     async saveBrand(b, what) { const i = db.brands.findIndex(x => x.id === b.id); i < 0 ? db.brands.push(b) : (db.brands[i] = b); save(); this.log('brand', what || 'عدّل إعدادات البراند', { brandId: b.id }); },
     async member(email) { return db.members.find(m => m.email === email) || null; },
@@ -269,6 +270,8 @@ async function firebaseStore() {
     async signOut() { await authM.signOut(auth); },
 
     async workspace() { const s = await fs.getDoc(fs.doc(db, ws())); return s.exists() ? { id: s.id, ...s.data() } : { id: WORKSPACE_ID }; },
+    // إعدادات عامة على مستوى المنصة (مدير النظام بس، حسب القواعد): بتتدمج مع الموجود
+    async saveWorkspace(patch, what) { await fs.setDoc(fs.doc(db, ws()), patch, { merge: true }); this.log('workspace', what || 'عدّل إعدادات المنصة'); },
     async brands() { const list = await all(ws('brands')); for (const b of list) brandBase.set(b.id, clone(b)); return list; },
     // الحفظ بيكتب اللي اتغير بس من ساعة ما الصفحة قرت البراند (واللي اتشال بيتشال فعلًا)، عشان صفحة مفتوحة بنسخة قديمة
     // ماتمسحش إعدادات حد تاني حفظها في نفس الوقت. البراند الجديد بيتكتب كله.
