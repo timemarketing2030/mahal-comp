@@ -317,16 +317,23 @@ function brandEditor(b, store, refresh, redraw, go) {
       panel);
   };
   // القنوات متقسمة حسب نوعها (بيع، دفع، شحن، إعلانات…) والترقيم الأصلي محفوظ للسيرفر
-  const kindsUsed = Object.entries(CONNECTOR_KINDS).filter(([k]) => b.channels.some(ch => (CONNECTORS[ch.type]?.kind || 'other') === k));
+  // الإعلانات مش هنا: بتتربط مرة واحدة لكل البراندات من «حسابات الإعلانات» وكل حساب بيتنسب لبراند هناك.
+  // هنا سطر واحد بيقول البراند ده ليه إيه، ولينك للصفحة. شيت الصرف اليدوي القديم مابيظهرش خالص.
+  const adCh = b.channels.filter(ch => CONNECTORS[ch.type]?.kind === 'ads' && ch.type !== 'ads_sheet');
+  const adsLine = h('div', {}, h('h4', {}, CONNECTOR_KINDS.ads || 'الإعلانات'),
+    h('p', { class: 'small' }, adCh.length ? adCh.map(ch => `${CONNECTORS[ch.type]?.icon || ''} ${CONNECTORS[ch.type]?.name || ch.type}`).join(' · ') : 'لسه مفيش حساب إعلاني متنسب للبراند ده.',
+      ' ', h('button', { class: 'link', onclick: () => go('ads') }, 'ربط الإعلانات وتوزيع الحسابات على البراندات ←')));
+  const kindsUsed = Object.entries(CONNECTOR_KINDS).filter(([k]) => k !== 'ads' && b.channels.some(ch => (CONNECTORS[ch.type]?.kind || 'other') === k));
   const others = b.channels.map((ch, i) => [ch, i]).filter(([ch]) => !CONNECTOR_KINDS[CONNECTORS[ch.type]?.kind]);
   const channels = h('div', {}, channelReturnNotice(),
     b.channels.length ? [...kindsUsed.map(([k, l]) => h('div', {}, h('h4', {}, l),
       h('ul', { class: 'list' }, b.channels.map((ch, i) => [ch, i]).filter(([ch]) => CONNECTORS[ch.type]?.kind === k).map(([ch, i]) => channelRow(ch, i))))),
       others.length ? h('ul', { class: 'list' }, others.map(([ch, i]) => channelRow(ch, i))) : null] : h('p', { class: 'muted small' }, 'البراند ده لسه مش على أي منصة.'),
+    adsLine,
     h('select', {
       onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
     }, h('option', { value: '' }, '+ إضافة منصة / قناة'),
-      Object.entries(CONNECTOR_KINDS).map(([k, l]) => h('optgroup', { label: l },
+      Object.entries(CONNECTOR_KINDS).filter(([k]) => k !== 'ads').map(([k, l]) => h('optgroup', { label: l },
         Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([id, c]) => h('option', { value: id }, c.name))))),
     // شركات الشحن ظاهرة بزراير (عشان ماتضيعش جوه القايمة): أي شركة مش مضافة للبراند تتضاف بضغطة وبعدين «ربط»
     (() => { const add = Object.entries(CONNECTORS).filter(([id, c]) => c.kind === 'shipping' && !c.hidden && !b.channels.some(ch => ch.type === id));
@@ -401,6 +408,32 @@ async function recentSessions(store, days) {
 }
 
 // الفريق: سطر لكل عضو، ودوسة على السطر بتفتح كارته (الجنسية، مدير النظام، الشيل). الأدوار في «الصلاحيات».
+// أدوار عضو في براند واحد (جوه كارت العضو في «الفريق»): مدير البراند + دور لكل قسم مفعّل. نفس منطق «الصلاحيات».
+function memberRoles(m, B, store) {
+  const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
+  const touch = () => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
+  const tidy = () => { const x = m.brands?.[B.id]; if (x && !x.manager && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
+  const sels = enabled.map(mod => h('label', { class: 'field small' }, `${mod.icon} ${mod.name}`, h('select', { onchange: async e => {
+    const v = e.target.value, x = touch();
+    if (v) x.modules[mod.id] = v; else delete x.modules[mod.id]; tidy();
+    await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${v ? ROLE_LABELS[v] || v : 'مالوش دور'}`);
+    if (mod.id === 'sales') syncSales(store, B.id);
+  } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, title: ROLE_HELP[mod.id]?.[r] || '', selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))));
+  const mgr = h('label', { class: 'check', title: BRAND_MANAGER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.manager, onchange: async e => {
+    const x = touch();
+    if (e.target.checked) { x.manager = true; enabled.filter(mod => mod.id !== 'accounting').forEach(mod => { x.modules[mod.id] = 'manager'; }); }
+    else delete x.manager;
+    tidy();
+    await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
+    if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B.id);
+    box.replaceWith(memberRoles(m, B, store));
+  } }), ' 👑 مدير البراند');
+  const box = h('details', { class: 'rules-group', open: !!m.brands?.[B.id] }, h('summary', {}, `${B.name}: `, h('small', { class: 'muted' }, hasRole(m, B) ? 'ليه أدوار' : 'مالوش دور')),
+    mgr, h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, sels));
+  return box;
+}
+const hasRole = (m, B) => !!(m.brands?.[B.id]?.manager || Object.values(m.brands?.[B.id]?.modules || {}).some(Boolean));
+
 async function team({ store, user }, redraw, go) {
   const [members, allBrands, sessions] = await Promise.all([store.members(), store.brands(), recentSessions(store, 30)]);
   const brandList = allBrands.filter(b => !b.archived);
@@ -418,13 +451,29 @@ async function team({ store, user }, redraw, go) {
       h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), h('small', { class: 'muted' }, ' ', m.email),
         h('button', { class: 'link', style: 'margin-inline-start:auto', onclick: () => { ui.member = null; redraw(); } }, 'قفل')),
       h('div', { class: 'row' },
+        field('الاسم', h('input', { value: m.name || '', onchange: async e => {
+          const v = e.target.value.trim(); if (!v || v === m.name) return; const was = m.name || m.email; m.name = v;
+          await store.saveMember(m, `غيّر اسم ${was} لـ ${v}`); redraw();
+        } })),
+        field('إيميل جوجل', h('input', { value: m.email, dir: 'ltr', disabled: self || m.isOwner, title: self || m.isOwner ? 'إيميلك انت أو المالك مايتغيرش من هنا' : '', onchange: async e => {
+          const v = e.target.value.trim().toLowerCase();
+          if (v === m.email) return;
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { alert('الإيميل مش صح.'); e.target.value = m.email; return; }
+          if (members.some(x => x.email === v)) { alert('الإيميل ده لعضو تاني موجود.'); e.target.value = m.email; return; }
+          if (!confirm(`تغيّر إيميل ${m.name || m.email} لـ ${v}؟ هيدخل بالإيميل الجديد بنفس أدواره، والقديم مش هيدخل تاني. مهامه وسجله القديم بيفضلوا على الإيميل القديم.`)) { e.target.value = m.email; return; }
+          const old = m.email, { id, ...rest } = m;
+          await store.saveMember({ ...rest, email: v }, `غيّر إيميل ${m.name || old} من ${old} لـ ${v}`);
+          await store.deleteMember(old);
+          brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id));
+          ui.member = v; redraw();
+        } })),
         field('الجنسية (المنصة والمساعد بيكلّموه باللهجة السعودية لو سعودي)', nat),
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
             if (e.target.checked && !confirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`)) { e.target.checked = false; return; }
             m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id)); redraw();
           } }), ' مدير نظام كامل')),
-      h('p', { class: 'small' }, rolesLine(m, brandList), ' ', m.isOwner || m.isAdmin ? null : h('button', { class: 'link', onclick: () => go('perms') }, 'عدّل الأدوار ←')),
+      m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : brandList.map(B => memberRoles(m, B, store)),
       m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
         if (!confirm(`تشيل ${m.name || m.email} من الفريق؟ مش هيقدر يدخل المنصة تاني.`)) return;
         await store.deleteMember(m.email); ui.member = null; redraw();
@@ -438,7 +487,7 @@ async function team({ store, user }, redraw, go) {
     h('td', { class: 'small' }, online(m.email) ? '🟢 دلوقتي' : ago(last(m.email)))));
   return h('div', { class: 'star-stack' },
     card(`الفريق (${members.length})`,
-      h('p', { class: 'muted small' }, 'دوس على أي حد تفتح كارته. الأدوار بتتعدّل من «الصلاحيات»، ولوحة كل واحد من «لوحات الفريق».'),
+      h('p', { class: 'muted small' }, 'دوس على أي حد تفتح كارته وتعدّل اسمه وإيميله وأدواره في كل براند. ولوحة كل واحد من «لوحات الفريق».'),
       h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'شغله فين', 'الجنسية', 'آخر ظهور'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
       h('button', { class: 'primary', style: 'margin-top:12px', onclick: async () => {
         const email = prompt('إيميل جوجل بتاعه؟'); if (!email) return;
