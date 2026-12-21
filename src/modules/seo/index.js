@@ -1,0 +1,81 @@
+// السيو: «بحث جوجل» من سيرش كونسول (النقرات، الظهور، نسبة النقر، الترتيب، الكلمات والصفحات).
+// القراية من السيرفر (seoSearch) بحساب المنصة، والخاصية إعداد في البراند: modules.seo.gscSite. أساس داشبورد السيو.
+import { h, empty } from '../../core/ui.js';
+
+const ui = { days: 28 };
+const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
+const pct = v => (v ?? 0).toFixed(1) + '%';
+
+// التغيير عن الفترة اللي قبلها (في الترتيب: الرقم الأقل أحسن)
+function delta(cur, prev, goodUp = true) {
+  if (!prev) return null;
+  const p = Math.round(((cur - prev) / Math.abs(prev)) * 100);
+  if (!p) return h('small', { class: 'muted' }, ' ثابت');
+  return h('small', { class: (p > 0) === goodUp ? 'pos' : 'neg' }, ` ${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%`);
+}
+
+// أعمدة النقرات يوم بيوم + خط الظهور (كل واحد على مقياسه)
+function trend(days) {
+  if (days.length < 2) return null;
+  const W = 640, H = 150, pad = 16, bw = (W - pad * 2) / days.length;
+  const mc = Math.max(1, ...days.map(d => d.clicks)), mi = Math.max(1, ...days.map(d => d.impressions));
+  const y = (v, m) => H - pad - (v / m) * (H - pad * 2);
+  const pts = days.map((d, i) => `${pad + i * bw + bw / 2},${y(d.impressions, mi)}`).join(' ');
+  const box = h('div', { class: 'card' });
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="ads-trend" role="img" aria-label="النقرات والظهور يوم بيوم">
+    ${days.map((d, i) => `<rect x="${pad + i * bw + bw * 0.15}" y="${y(d.clicks, mc)}" width="${bw * 0.7}" height="${Math.max(0, H - pad - y(d.clicks, mc))}" rx="2" fill="var(--accent,#c9a227)" opacity=".8"><title>${d.date}: ${d.clicks} نقرة</title></rect>`).join('')}
+    <polyline points="${pts}" fill="none" stroke="var(--primary,#2b2f36)" stroke-width="2" opacity=".7"/>
+    ${days.map((d, i) => `<circle cx="${pad + i * bw + bw / 2}" cy="${y(d.impressions, mi)}" r="2.5" fill="var(--primary,#2b2f36)"><title>${d.date}: ${d.impressions} ظهور</title></circle>`).join('')}
+  </svg>`;
+  box.append(h('p', { class: 'muted small' }, '▮ النقرات · ━ مرات الظهور'));
+  return box;
+}
+
+function table(title, rows, label, link = false) {
+  if (!rows?.length) return null;
+  const cell = k => link && /^https?:\/\//.test(k)
+    ? h('a', { href: k, target: '_blank', rel: 'noopener' }, decodeURI(k.replace(/^https?:\/\/[^/]+/, '')) || '/')
+    : k;
+  return h('div', { class: 'card' }, h('h4', {}, title), h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, h('th', {}, label), h('th', {}, 'النقرات'), h('th', {}, 'الظهور'), h('th', {}, 'نسبة النقر'), h('th', {}, 'الترتيب'))),
+    h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, cell(r.key)), h('td', {}, n0(r.clicks)), h('td', {}, n0(r.impressions)), h('td', {}, pct(r.ctr)), h('td', {}, r.position.toFixed(1))))))));
+}
+
+const DEVICES = { MOBILE: 'موبايل', DESKTOP: 'كمبيوتر', TABLET: 'تابلت' };
+
+export async function render({ store, brand }) {
+  const wrap = h('div', { class: 'seo' });
+  const show = (...xs) => wrap.replaceChildren(...xs.flat(Infinity).filter(x => x != null && x !== false && x !== ''));
+  const load = async (fresh = false) => {
+    const bar = h('div', { class: 'chips' },
+      [[7, '7 أيام'], [28, '28 يوم'], [90, '3 شهور']].map(([d, l]) => h('button', { class: d === ui.days ? 'on' : '', onclick: () => { ui.days = d; load(); } }, l)),
+      h('button', { onclick: () => load(true), title: 'هات أحدث أرقام من جوجل' }, '🔄'));
+    show(bar, h('p', { class: 'muted' }, 'بيحمّل من سيرش كونسول…'));
+    let r;
+    try { r = await store.call('seoSearch', { brandId: brand.id, days: ui.days, fresh }); }
+    catch (e) { show(bar, h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
+    if (!r.linked) {
+      show(empty('سيرش كونسول مش متربط بالبراند ده لسه.'), h('div', { class: 'card' }, h('ol', {},
+        h('li', {}, 'في سيرش كونسول افتح خاصية الموقع ← الإعدادات ← المستخدمون والأذونات ← إضافة مستخدم.'),
+        h('li', {}, 'ضيف ', h('code', {}, r.serverEmail), ' بإذن «محدود» (قراية بس).'),
+        h('li', {}, 'في المنصة: الإدارة ← البراند ← إعدادات «السيو» اكتب الخاصية زي ما هي في سيرش كونسول (مثلًا sc-domain:example.com أو اسم الدومين بس).'))));
+      return;
+    }
+    const t = r.totals, p = r.prev;
+    const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));
+    show(bar,
+      h('p', { class: 'muted small' }, `${r.site} · من ${r.from} لـ ${r.to} (جوجل بيتأخر يومين تلاتة) · المقارنة بالفترة اللي قبلها`),
+      h('div', { class: 'kpis' },
+        kpi('النقرات', n0(t.clicks), delta(t.clicks, p.clicks)),
+        kpi('مرات الظهور', n0(t.impressions), delta(t.impressions, p.impressions)),
+        kpi('نسبة النقر', pct(t.ctr), delta(t.ctr, p.ctr)),
+        kpi('متوسط الترتيب', t.position.toFixed(1), delta(t.position, p.position, false))),
+      trend(r.byDate),
+      table('🔑 أهم كلمات البحث', r.queries, 'الكلمة'),
+      table('📄 أهم الصفحات', r.pages, 'الصفحة', true),
+      table('📱 الأجهزة', r.devices.map(x => ({ ...x, key: DEVICES[x.key] || x.key })), 'الجهاز'),
+      table('🌍 الدول', r.countries.map(x => ({ ...x, key: String(x.key).toUpperCase() })), 'الدولة'));
+  };
+  await load();
+  return wrap;
+}
