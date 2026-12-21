@@ -55,6 +55,35 @@ async function boot(user) {
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route();
   pendingLink();
+  watchAccess(user.email, va && as ? as.email : null);
+}
+
+// الصلاحيات بتتقري من مستند العضو وقت الفتح، وبتتحدث لوحدها لو مدير النظام عدّلها والشخص فاتح:
+// اتضاف لبراند أو قسم، اتشال منه، أو براند جديد اتعمل وهو فيه. مفيش أي قايمة ثابتة لأسماء أو براندات.
+let unwatchMe = null, lastAccess = '';
+const accessKey = m => m ? JSON.stringify([!!m.isAdmin, !!m.isOwner, m.brands || {}, m.dialect || '']) : 'gone';
+function watchAccess(email, viewAsEmail) {
+  unwatchMe?.(); lastAccess = accessKey(ctx.member);
+  if (!store.watchMember) return;
+  const target = viewAsEmail || email; // «شوف بعينه»: نتابع صلاحيات الشخص اللي بنشوف بعينه
+  unwatchMe = store.watchMember(target, async m => {
+    const k = accessKey(m);
+    if (k === lastAccess) return;
+    lastAccess = k;
+    if (!m) { if (!viewAsEmail) return renderNoAccess(ctx.user); sessionStorage.removeItem('mahal_viewas'); return location.reload(); }
+    ctx.member = m;
+    ctx.brands = brandsFor(m, (await store.brands().catch(() => null)) || await store.brands(m).catch(() => ctx.brands));
+    startDialect(m.dialect);
+    // لو بيكتب في خانة دلوقتي مانقلبش الصفحة عليه: نظهر شريط صغير ونحدّث لما يدوس
+    const a = document.activeElement;
+    if (a && (a.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value))) {
+      if (document.getElementById('accessBar')) return;
+      const bar = h('div', { id: 'accessBar', class: 'notice' }, 'صلاحياتك اتحدثت. ',
+        h('button', { class: 'primary', onclick: () => { bar.remove(); route(); } }, 'حدّث الصفحة'));
+      bar.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:9999;padding:10px 14px;border-radius:12px;background:#fff;box-shadow:0 4px 14px #0003';
+      document.body.append(bar);
+    } else route();
+  });
 }
 window.addEventListener('hashchange', () => ctx && route());
 
@@ -275,7 +304,7 @@ function pushBar() {
   return bar;
 }
 
-async function signOut() { stopChat(); sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
+async function signOut() { unwatchMe?.(); unwatchMe = null; stopChat(); sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
 
 // شاشة القفل: البصمة أو خروج. بترجع true لما تتفتح.
 function renderLock(user) {

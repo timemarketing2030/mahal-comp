@@ -47,6 +47,7 @@ function demoStore() {
     async brands() { return db.brands; },
     async saveBrand(b, what) { const i = db.brands.findIndex(x => x.id === b.id); i < 0 ? db.brands.push(b) : (db.brands[i] = b); save(); this.log('brand', what || 'عدّل إعدادات البراند', { brandId: b.id }); },
     async member(email) { return db.members.find(m => m.email === email) || null; },
+    watchMember() { return () => {}; },
     async members() { return db.members; },
     async saveMember(m, what) { const i = db.members.findIndex(x => x.email === m.email); i < 0 ? db.members.push(m) : (db.members[i] = m); save(); this.log('team', what || 'عدّل صلاحيات ' + (m.name || m.email), { target: m.email }); },
     async deleteMember(email) { db.members = db.members.filter(m => m.email !== email); save(); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); },
@@ -297,6 +298,8 @@ async function firebaseStore() {
       this.log('brand', what || 'عدّل إعدادات البراند', { brandId: id });
     },
     async member(email) { const s = await fs.getDoc(fs.doc(db, ws('members', email))); return s.exists() ? { email, ...s.data() } : null; },
+    // تعديل صلاحيات الشخص من الإدارة يوصل للصفحة المفتوحة على طول (من غير ما يعمل تحديث)
+    watchMember(email, cb) { return fs.onSnapshot(fs.doc(db, ws('members', email)), d => cb(d.exists() ? { email, ...d.data() } : null), e => { console.warn('member', e.code); if (e.code === 'permission-denied') cb(null); }); },
     async members() { return (await all(ws('members'))).map(m => ({ email: m.id, ...m })); },
     async saveMember(m, what) { const { email, id, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); this.call('syncShares', {}).catch(() => {}); },
     async deleteMember(email) { await fs.deleteDoc(fs.doc(db, ws('members', email))); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); this.call('syncShares', {}).catch(() => {}); },
