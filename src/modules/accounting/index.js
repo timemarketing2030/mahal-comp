@@ -11,6 +11,30 @@ const SRC = { manual: '✍️ متعدّل في المنصة', catalog: '🏷️
 
 const CH_NAMES = { sales: '👥 فريق السيلز', salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', unknown: 'مش معروفة' };
 const chName = k => CH_NAMES[k] || k;
+
+// أرباح الأقسام (قاعدة اسلام): كل طلب لقسم واحد بالترتيب سيلز ← كوبون بلوجر ← حملة إعلانات ← سيو (عميل أول مرة جاي أورجانيك) ← المتجر،
+// وكل قسم بيتخصم منه تكلفته هو (صرف الإعلانات، فلوس البلوجرز). بيتعرض هنا وفي الحسابات المجمّعة.
+const DEPTS = [['sales', '👥 فريق السيلز'], ['influencers', '🤳 البلوجرز'], ['ads', '📣 الإعلانات'], ['seo', '🔎 السيو'], ['store', '🏪 المتجر (مباشر ومتكرر)']];
+export function mergeDepts(list) {
+  const out = {}, owners = {};
+  for (const b of list) {
+    for (const [k, x] of Object.entries(b.bySource || {})) { const o = out[k] ||= { orders: 0, revenue: 0, gross: 0, cost: 0, net: 0 }; for (const f of Object.keys(o)) o[f] += +x[f] || 0; }
+    for (const [k, v] of Object.entries(b.owners || {})) owners[k] = [...new Set([...(owners[k] || []), ...v])];
+  }
+  return { bySource: out, owners };
+}
+export function deptTable({ bySource = {}, owners = {} }, cur) {
+  const rows = DEPTS.filter(([k]) => bySource[k]);
+  if (!rows.length) return null;
+  const m = v => money(v, cur);
+  return h('div', {}, h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['القسم', 'المسؤول', 'الطلبات', 'الإيراد', 'الربح قبل تكلفة القسم', 'تكلفة القسم', 'صافي القسم'].map(x => h('th', {}, x)))),
+    h('tbody', {}, rows.map(([k, l]) => { const x = bySource[k]; return h('tr', {},
+      h('td', {}, l), h('td', {}, (owners[k] || []).join('، ') || (k === 'store' ? '—' : h('span', { class: 'muted small' }, 'مالوش مسؤول'))),
+      h('td', {}, x.orders), h('td', {}, m(x.revenue)), h('td', {}, m(x.gross)), h('td', {}, x.cost ? m(x.cost) : '—'),
+      h('td', { class: x.net >= 0 ? 'pos' : 'neg' }, m(x.net))); })))),
+    h('p', { class: 'muted small' }, 'كل طلب بيتحسب لقسم واحد بالترتيب: السيلز (الموظف علّمه «اشترى» والعميل اشترى فعلًا بعد التواصل، أو بكوبونه) ← كوبون بلوجر ← حملة إعلانات ← السيو (عميل بيشتري أول مرة وجاي من بحث جوجل أو الذكاء الاصطناعي من غير إعلان) ← المتجر. الربح قبل تكلفة القسم = الإيراد − تكلفة المنتجات والشحن والعمولات. تكلفة القسم: صرف الإعلانات على الإعلانات، وفلوس البلوجرز على البلوجرز. المسؤول = «مدير القسم» في الفريق. الرواتب والمصاريف العامة مش متوزّعة على الأقسام.'));
+}
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
 const prevYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
@@ -165,6 +189,7 @@ async function profitTab({ store, brand, member }, accBrands, redraw) {
     kpis, h('h4', {}, 'تفصيل الشهر'), breakdown,
     byBrand ? [h('h4', {}, 'كل براند لوحده'), byBrand] : null,
     byChannel ? [h('h4', {}, '🛒 حسب القناة'), byChannel, h('p', { class: 'muted small' }, 'الإعلانات والمصاريف على البراند كله، فمش متقسمة على القنوات. عمولة وشحن كل قناة من «الدفع والشحن».')] : null,
+    !all && view.bySource ? [h('h4', {}, '🏢 أرباح الأقسام'), deptTable({ bySource: view.bySource, owners: view.owners }, cur)] : null,
     byRep ? [h('h4', {}, '👥 فريق السيلز'), byRep, h('p', { class: 'muted small' }, 'الطلب بيتحسب للسيلز لو الموظف علّم العميل «اشترى» برقم الطلب في تطبيق المبيعات، أو الطلب عليه كوبون عمله الموظف. السلة اللي اتكملت من غير تواصل بتفضل على المنصة.')] : null,
     h('h4', {}, 'يوم بيوم'), daily,
     h('p', { class: 'muted small' }, 'الإيراد = إجمالي الطلبات المدفوعة (مش الملغية ولا المرتجعة) من غير الضريبة ومن غير الشحن اللي العميل دفعه (ده بيروح لشركة الشحن). الطلب اللي شحنه مجاني بيتخصم منه تكلفة الشحن. المصاريف الشهرية بتتوزّع على أيام الشهر.'));
