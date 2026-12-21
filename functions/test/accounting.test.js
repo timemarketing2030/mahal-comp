@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { summarize, combine, expensesForDay, orderCogs, costIndex, productCostDoc, riyadhDay } from '../src/accounting.js';
+import * as acc from '../src/accounting.js';
 
 const costs = [
   { channel: 'salla', ref: '1', sku: 'A1', cost: 40 },
@@ -215,4 +216,20 @@ test('mergeAds keeps a manual override over the API number', () => {
   assert.equal(m['2026-12-01'].plat.snap.spend, 40);
   const n = mergeAds({ '2026-12-01': { plat: { snap: { spend: 40 } } } }, { '2026-12-01': { snap: 70 } }, ['snap']);
   assert.equal(n['2026-12-01'].plat.snap.spend, 70);
+});
+
+test('الرواتب: الموظف على براندين بيتوزّع بالنسب، والشهري بيتوزّع على أيام الشهر', () => {
+  const pr = [
+    { name: 'أ', amount: 3000, from: '2026-11', split: { a: 50, b: 50 } },
+    { name: 'ب', amount: 1000, from: '2026-12', split: { a: 1, b: 3 } }, // نسب مش 100 → بالتناسب
+    { name: 'ج', amount: 900, from: '2026-10', until: '2026-11', split: { a: 100 } }, // وقف قبل ديسمبر
+    { name: 'د', amount: 500, from: '2026-12', split: { a: 100 }, deleted: true },
+  ];
+  assert.deepEqual(acc.payrollByBrand(pr, '2026-12'), { a: 1750, b: 2250 });
+  assert.deepEqual(acc.payrollByBrand(pr, '2026-11'), { a: 2400, b: 1500 });
+  const ex = acc.payrollExpenses(pr, 'a');
+  assert.equal(ex.length, 3);
+  const day = acc.expensesForDay(ex, '2026-12-05');
+  assert.ok(Math.abs(day.salaries * 31 - 1750) < 0.01);
+  assert.equal(acc.payrollShare({ split: {} }, 'a'), 0);
 });

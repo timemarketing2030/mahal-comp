@@ -98,7 +98,7 @@ function demoStore() {
           const costs = await this.mdocs(id, 'accounting', 'costs').catch(() => []);
           const expenses = await this.mdocs(id, 'accounting', 'expenses').catch(() => []);
           const adsDays = db.m?.[id]?.ads?.daily || {};
-          const s = A.summarize({ orders, costs, adsDays, expenses, settings: b.modules?.accounting || {}, fees: {}, from: data.from, to: data.to });
+          const s = A.summarize({ orders, costs, adsDays, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id)], settings: b.modules?.accounting || {}, fees: {}, from: data.from, to: data.to });
           return { brandId: id, name: b.name, currency: b.currency || 'SAR', costCount: costs.length, ...s };
         }));
         return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
@@ -118,6 +118,12 @@ function demoStore() {
           platforms: [{ platform: 'meta', spend: sp * 0.7, purchases: pu * 0.6, value: va * 0.65, roas: 1.95, cpa: 95 }, { platform: 'snap', spend: sp * 0.3, purchases: pu * 0.4, value: va * 0.35, roas: 2.45, cpa: 60 }],
           campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
           channels: [{ channel: 'salla', orders: od - 5, revenue: rv * 0.85 }, { channel: 'amazon', orders: 5, revenue: rv * 0.15 }], currencies: [], lastSync: new Date().toISOString(), errors: [] };
+      }
+      if (name === 'payroll') {
+        const P = (db.payroll ||= []);
+        if (data.action === 'list') return { rows: P.filter(r => !r.deleted).map(r => ({ ...r, editable: true })), brands: null };
+        if (data.action === 'save') { const r = { ...data.row, amount: +data.row.amount, currency: 'SAR', deleted: false }; const i = P.findIndex(x => x.id === data.id); if (i >= 0) P[i] = { ...P[i], ...r }; else P.push({ id: 'p' + Date.now().toString(36), ...r }); save(); return { ok: true }; }
+        const x = P.find(r => r.id === data.id); if (x) { if (data.action === 'stop') x.until = data.row.until; else x.deleted = true; save(); } return { ok: true };
       }
       if (name === 'saveAdSources') { const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.modules.ads = { ...(bb.modules.ads || {}), sources: data.sources }; save(); } return { ok: true, count: data.sources.length }; }
       if (name === 'fulfillment') throw new Error('تجهيز الطلبات مش متاح في الوضع التجريبي.');
