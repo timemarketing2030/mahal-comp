@@ -101,11 +101,17 @@ export async function render(ctx) {
       const pick = chTabs.find(x => x[0] === `ch:${t}`) || chTabs[0];
       if (pick) { ui.tab = pick[0]; ui.cmp = want === 'market' || sub === 'ready' ? 'ready' : 'all'; }
     }
-    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], ['catalog', '📋 الكتالوج'], ...chTabs, ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean)
+    // الكتالوج (الأصل) جوه المتجر الأساسي (سلة أو ووكومرس). لو البراند مالوش متجر أساسي متربط، بيفضل تاب لوحده
+    const home = live.find(t => P.isPrimary(t, state.settings?.channels?.[t] || {}));
+    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], !home && ['catalog', '📋 الكتالوج'], ...chTabs, ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean)
       : chTabs.length ? [['journey', '🧭 رحلة المنتج'], ...chTabs] : [];
-    if (!ui.tab || !tabs.some(x => x[0] === ui.tab) && !(ui.tab === 'journey')) ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : 'catalog';
+    if (ui.tab === 'catalog' && home) { ui.tab = `ch:${home}`; ui.cmp = 'catalog'; }
+    if (!ui.tab || !tabs.some(x => x[0] === ui.tab) && !(ui.tab === 'journey')) {
+      ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : home ? `ch:${home}` : 'catalog';
+      if (ui.tab === `ch:${home}`) ui.cmp = 'catalog';
+    }
     if (ui.tab.startsWith('ch:')) ui.channel = ui.tab.slice(3);
-    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
+    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; if (home && k === `ch:${home}`) ui.cmp = 'catalog'; draw(false); } }, l)));
     if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
       h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: للقراية بس من يوم التحويل (الشغل كله في «رحلة المنتج»). ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
       h('iframe', { src: legacy, title: 'نظام المنتجات', style: 'width:100%;height:100%;border:0' })));
@@ -250,7 +256,7 @@ function catalogTab(env) {
   })() : null;
   return h('div', {}, summary,
     !items.length ? h('div', { class: 'card small' }, h('p', {}, 'الكتالوج فاضي. تقدر تبدأ بـ:'), h('ul', {},
-      h('li', {}, '🔄 «المنصات والمقارنة» ← اسحب منتجات المتجر وبعدين «استورد» الكل.'),
+      h('li', {}, '🔄 «📦 منتجاتها» ← اسحب منتجات المتجر، وبعدين «🔗 مش مربوطة بالكتالوج» ← «استورد».'),
       h('li', {}, '📥 الصق صفوف من إكسل أو جوجل شيت (أول سطر عناوين الأعمدة).'),
       h('li', {}, '➕ ضيف منتج بإيدك.'))) : null,
     h('div', { class: 'bar' }, addBtn, pasteBtn, csvBtn, selAll, driveBtn, pushBtn, delBtn, selInfo),
@@ -481,9 +487,11 @@ function channelSpace(env, channel) {
   const ready = pendingOn(state.items || [], channel).filter(i => !onIt.has(i.id) && (primary || P.prepDone(i, channel)));
   const toPrep = primary ? [] : pendingOn(state.items || [], channel).filter(i => !onIt.has(i.id) && !P.prepDone(i, channel));
   const nm = CONNECTORS[channel]?.name || channel;
-  const views = can.edit ? [['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length})`], ['ready', `🛒 جاهز ومستني يتضاف (${ready.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
-    : [['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length})`], ['ready', `🛒 جاهز ومستني يتضاف (${ready.length})`]].filter(Boolean);
-  if (!views.some(v => v[0] === ui.cmp)) ui.cmp = 'all';
+  // المتجر الأساسي: الكتالوج (الأصل) هو أول حاجة جواه
+  const homeCat = primary && can.full;
+  const views = can.edit ? [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length})`], ['ready', `🛒 جاهز ومستني يتضاف (${ready.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
+    : [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length})`], ['ready', `🛒 جاهز ومستني يتضاف (${ready.length})`]].filter(Boolean);
+  if (!views.some(v => v[0] === ui.cmp)) ui.cmp = homeCat ? 'catalog' : 'all';
   const take = async (it, remote, fields) => {
     const n = P.importRow(remote, it, fields);
     await saveItem(env, { ...n, id: it?.id }, it ? `خد ${fields ? fields.map(f => P.FIELD_LABEL[f]).join('، ') : 'كل الحقول'} لـ ${n.sku} من ${CONNECTORS[channel]?.name}` : null);
@@ -494,7 +502,8 @@ function channelSpace(env, channel) {
   const statBar = list => h('div', { class: 'tabs small-tabs' }, [['live', '🟢 ظاهر'], ['out', '⛔ خلص'], ['hidden', '🙈 مخفي/مسودة'], ['all', 'الكل']]
     .map(([k, l]) => h('button', { class: ui.rstat === k ? 'on' : '', onclick: () => { ui.rstat = k; redraw(false); } }, `${l} (${rCount(k)(list)})`)));
   let content;
-  if (ui.cmp === 'diff') {
+  if (ui.cmp === 'catalog' && homeCat) content = catalogTab(env);
+  else if (ui.cmp === 'diff') {
     content = withDiff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'diff' },
       h('thead', {}, h('tr', {}, ['المنتج', 'الحقل', 'في الكتالوج', `على ${CONNECTORS[channel]?.name}`, ''].map(x => h('th', {}, x)))),
       h('tbody', {}, withDiff.flatMap(({ item, remote, diffs }) => diffs.map((d, i) => h('tr', {},
