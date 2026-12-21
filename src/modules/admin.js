@@ -331,7 +331,7 @@ function brandEditor(b, store, refresh, redraw, go) {
     const cfg = b.modules[m.id] || {};
     const noLegacy = m.status === 'legacy' && !cfg.legacyUrl;
     const missing = (m.requires || []).filter(cap => !brandHas(b, cap));
-    const note = noLegacy ? 'النظام الحالي خاص بأرض الأجداد، هيتاح للبراند ده لما القسم ينتقل للمنصة'
+    const note = noLegacy ? 'النظام القديم للقسم ده مش متحط للبراند ده (لينك النظام في إعدادات القسم)، وهيتاح لكل البراندات لما القسم يبقى جوه المنصة'
       : missing.length ? 'محتاج قناة فيها: ' + missing.map(x => CAPABILITY_LABELS[x] || x).join('، ')
       : m.status === 'planned' ? 'قريبًا' : '';
     return h('label', { title: note },
