@@ -269,7 +269,17 @@ async function firebaseStore() {
     async signOut() { await authM.signOut(auth); },
 
     async workspace() { const s = await fs.getDoc(fs.doc(db, ws())); return s.exists() ? { id: s.id, ...s.data() } : { id: WORKSPACE_ID }; },
-    async brands() { const list = await all(ws('brands')); for (const b of list) brandBase.set(b.id, clone(b)); return list; },
+    // القواعد مابتسمحش بقراية مجموعة البراندات كلها غير للمدير/المالك (inBrand لكل براند)، فلو اتبعت العضو
+    // ومش مدير: بنقرا براندات العضو واحد واحد بالـ ID. من غير ده الموظف اللي في براند واحد كان بيفضل على «بيحمّل…».
+    async brands(member) {
+      let list;
+      if (member && !member.isAdmin && !member.isOwner) {
+        const ids = Object.keys(member.brands || {});
+        list = (await Promise.all(ids.map(id => fs.getDoc(fs.doc(db, ws('brands', id))).catch(() => null))))
+          .filter(s => s?.exists()).map(s => ({ id: s.id, ...s.data() }));
+      } else list = await all(ws('brands'));
+      for (const b of list) brandBase.set(b.id, clone(b)); return list;
+    },
     // الحفظ بيكتب اللي اتغير بس من ساعة ما الصفحة قرت البراند (واللي اتشال بيتشال فعلًا)، عشان صفحة مفتوحة بنسخة قديمة
     // ماتمسحش إعدادات حد تاني حفظها في نفس الوقت. البراند الجديد بيتكتب كله.
     async saveBrand(b, what) {

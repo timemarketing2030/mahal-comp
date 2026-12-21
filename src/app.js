@@ -13,12 +13,19 @@ import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } 
 const root = document.getElementById('app');
 let ctx = null; // { user, member, brands, brand }
 
-store.onAuth(async user => {
+// أي خطأ وقت الفتح يبان للشخص برسالة وزرار «جرّب تاني» بدل ما الشاشة تفضل على «بيحمّل…» من غير ما حد يعرف ليه
+store.onAuth(user => boot(user).catch(e => {
+  console.error(e);
+  root.replaceChildren(h('div', { class: 'planned' }, h('div', { class: 'big' }, '⚠️'), h('h2', {}, 'المنصة ماعرفتش تفتح'),
+    h('p', {}, e?.message || String(e)), h('button', { class: 'primary', onclick: () => location.reload() }, 'جرّب تاني'),
+    h('button', { class: 'link', onclick: () => signOut().finally(() => location.reload()) }, 'خروج')));
+}));
+async function boot(user) {
   if (!user) return renderLogin();
   // حساب باسورد اتعمل من برّه ومش متأكد: مالوش دخول (القواعد كمان رافضاه)
   if (user.provider === 'password' && !user.verified) return renderNoAccess(user);
   // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
-  const brandsP = store.brands().catch(() => null);
+  const brandsP = store.brands().catch(() => null); // بيفشل للموظف (مش مدير)، وساعتها بنقرا برانداته بالـ ID تحت
   const member = await store.member(user.email);
   if (!member) return renderNoAccess(user);
   // دخول واحد في السجل لكل جلسة متصفح
@@ -42,13 +49,13 @@ store.onAuth(async user => {
     const other = await store.member(va);
     if (other) { me = other; as = { email: va, name: other.name || va }; } else sessionStorage.removeItem('mahal_viewas');
   } else if (va) sessionStorage.removeItem('mahal_viewas');
-  const brands = brandsFor(me, (await brandsP) || await store.brands());
+  const brands = brandsFor(me, (await brandsP) || await store.brands(me));
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route();
   pendingLink();
-});
+}
 window.addEventListener('hashchange', () => ctx && route());
 
 // الضغط على إشعار الموبايل (sw.js): نروح للمكان اللي بيتكلم عنه
