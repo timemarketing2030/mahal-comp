@@ -143,6 +143,9 @@ export const TESTERS = {
     const s = { username: String(f.username || '').trim(), password: String(f.password || ''), accountNumber: String(f.accountNumber || '').trim(), accountPin: String(f.accountPin || '').trim(),
       accountEntity: String(f.accountEntity || '').trim().toUpperCase(), accountCountryCode: String(f.accountCountryCode || 'SA').trim().toUpperCase(),
       domType: String(f.domType || 'CDS').trim().toUpperCase(), intlType: String(f.intlType || 'EPX').trim().toUpperCase(), reportId: Number(f.reportId) || 9729 };
+    const groups = { DOM: 'المحلي', EXP: 'الدولي', DOMESTIC: 'المحلي', EXPRESS: 'الدولي' };
+    for (const [k, l] of [['domType', 'نوع الشحن المحلي'], ['intlType', 'نوع الشحن الدولي']])
+      if (groups[s[k]]) fail(`«${l}»: ${s[k]} ده اسم المجموعة (Product Group) مش النوع. اكتب النوع من العقد (زي ${k === 'domType' ? 'CDS' : 'EPX'}) أو سيبها فاضية.`);
     const t = await aramexTest(s);
     return { secret: s, info: { account: `أرامكس (${s.accountEntity})`, products: `محلي DOM/${s.domType} · دولي EXP/${s.intlType}`, cities: t.cities } };
   },

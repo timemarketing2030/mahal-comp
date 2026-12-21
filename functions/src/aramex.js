@@ -10,12 +10,18 @@ export const clientInfo = s => ({
   AccountEntity: String(s.accountEntity || '').trim().toUpperCase(), AccountCountryCode: String(s.accountCountryCode || 'SA').trim().toUpperCase(), Source: 24,
 });
 
+// أرامكس بترفض الطلب كله (400 صفحة HTML) لو Transaction ناقص أي Reference من الخمسة
+const tx = ref => ({ Reference1: String(ref || ''), Reference2: '', Reference3: '', Reference4: '', Reference5: '' });
+
 async function call(path, body) {
   let r;
   try { r = await fetch(`${BASE}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000) }); }
   catch (e) { fail('مقدرتش أوصل لأرامكس: ' + (e.message || e)); }
   const text = await r.text();
-  let j; try { j = JSON.parse(text); } catch { fail(`أرامكس ردت برد مش مفهوم (${r.status}): ${text.slice(0, 160)}`); }
+  let j; try { j = JSON.parse(text); } catch {
+    const why = (text.match(/exception message is '([^']{0,200})/i) || [])[1] || text.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    fail(`أرامكس رفضت شكل الطلب نفسه (${r.status})، مش بيانات حسابك. التفاصيل: ${why}`);
+  }
   return j;
 }
 // رسايل أرامكس (Notifications) في سطر واحد
@@ -25,8 +31,10 @@ export const notes = j => [...(j?.Notifications || []), ...((j?.Shipments || [])
 // اختبار الربط: قايمة مدن الدولة بنفس بيانات الحساب (بيرفض لو اليوزر/الباسورد/رقم الحساب غلط)
 export async function aramexTest(s) {
   const ci = clientInfo(s);
-  if (!ci.UserName || !ci.Password || !ci.AccountNumber || !ci.AccountPin || !ci.AccountEntity) fail('محتاج: اسم المستخدم، الباسورد، رقم الحساب، الـ PIN، وكود الفرع (Entity).');
-  const j = await call('Location/Service_1_0.svc/json/FetchCities', { ClientInfo: ci, CountryCode: ci.AccountCountryCode, State: null, NameStartsWith: null, Transaction: { Reference1: 'mahal-test' } });
+  const miss = [['UserName', 'الإيميل'], ['Password', 'الباسورد'], ['AccountNumber', 'رقم الحساب'], ['AccountPin', 'الـ PIN'], ['AccountEntity', 'كود الفرع (Account Entity)']]
+    .filter(([k]) => !ci[k]).map(([, l]) => l);
+  if (miss.length) fail('لسه فاضي: ' + miss.join('، ') + '.');
+  const j = await call('Location/Service_1_0.svc/json/FetchCities', { ClientInfo: ci, CountryCode: ci.AccountCountryCode, State: null, NameStartsWith: null, Transaction: tx('mahal-test') });
   if (j.HasErrors) fail('أرامكس رفضت بيانات الحساب: ' + (notes(j) || 'من غير تفاصيل'));
   return { cities: (j.Cities || []).length };
 }
@@ -47,7 +55,7 @@ export function shipmentBody(s, { ref, shipper, consignee, pieces = 1, weight = 
   const pt = intl ? (product?.intlType || s.intlType || 'EPX') : (product?.domType || s.domType || 'CDS');
   const now = new Date();
   return {
-    ClientInfo: ci, LabelInfo: { ReportID: Number(s.reportId) || 9729, ReportType: 'URL' }, Transaction: { Reference1: String(ref || '') },
+    ClientInfo: ci, LabelInfo: { ReportID: Number(s.reportId) || 9729, ReportType: 'URL' }, Transaction: tx(ref),
     Shipments: [{
       Reference1: String(ref || ''), Reference2: '', Reference3: '', ForeignHAWB: '', TransportType: 0, PickupLocation: '', PickupGUID: '', Comments: '', AccountingInstrcutions: '', OperationsInstructions: '',
       Shipper: party(shipper, ci.AccountNumber), Consignee: party(consignee), ThirdParty: party({}),
@@ -73,7 +81,7 @@ export async function aramexCreate(s, args) {
 }
 // رابط البوليصة من جديد (لو الرابط القديم خلص)
 export async function aramexLabel(s, awb) {
-  const j = await call('Shipping/Service_1_0.svc/json/PrintLabel', { ClientInfo: clientInfo(s), ShipmentNumber: String(awb), ProductGroup: null, OriginEntity: clientInfo(s).AccountEntity, LabelInfo: { ReportID: 9729, ReportType: 'URL' }, Transaction: { Reference1: '' } });
+  const j = await call('Shipping/Service_1_0.svc/json/PrintLabel', { ClientInfo: clientInfo(s), ShipmentNumber: String(awb), ProductGroup: null, OriginEntity: clientInfo(s).AccountEntity, LabelInfo: { ReportID: Number(s.reportId) || 9729, ReportType: 'URL' }, Transaction: tx('') });
   if (j.HasErrors) fail('أرامكس مارجعتش البوليصة: ' + (notes(j) || ''));
   return j.ShipmentLabel?.LabelURL || null;
 }

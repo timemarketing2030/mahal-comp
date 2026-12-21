@@ -226,6 +226,10 @@ function brandEditor(b, store, refresh, redraw, go) {
       const vals = {};
       const msg = h('p', { class: 'small' });
       const go = h('button', { class: 'primary', onclick: async () => {
+        const missing = vals.shared ? [] : (spec?.fields || []).filter(f => f.required && !vals[f.id]).map(f => '«' + f.label + '»');
+        const bad = vals.shared ? null : (spec?.fields || []).find(f => f.reject && f.reject[String(vals[f.id] || '').toUpperCase()]);
+        if (bad) { msg.className = 'small err'; msg.textContent = `⚠️ «${bad.label}»: ${bad.reject[String(vals[bad.id]).toUpperCase()]}.`; return; }
+        if (missing.length) { msg.className = 'small err'; msg.textContent = '⚠️ لسه فاضي: ' + missing.join('، ') + '. الكلام الرمادي جوه الخانة مثال بس، لازم تكتب القيمة بإيدك.'; return; }
         go.disabled = true; go.textContent = 'بيجرّب الربط…'; msg.textContent = ''; msg.className = 'small';
         try {
           const r = await store.call('connectChannel', { brandId: b.id, index: i, fields: vals });
