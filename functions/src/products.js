@@ -325,6 +325,8 @@ export function planPush(type, it, remote, opts = {}) {
   if (isVariant(it, type)) return planVariant(type, it, opts);
   if (!remote) {
     const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
+    // سلة بترفض المنتج الجديد من غير وزن (422 weight)
+    if (type === 'salla' && toNum(it.weight) == null && weightFromName(it.name) == null) pr.push('مفيش وزن (سلة بتشترطه للمنتج الجديد)');
     if (pr.length) return { action: 'blocked', problems: pr };
     return { action: 'create', payload: clean(to(it, { ...opts, create: true })), ...(type === 'salla' && it.images?.length ? { images: { add: it.images, remove: [] } } : {}) };
   }

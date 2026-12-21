@@ -4,6 +4,7 @@
 import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
+import { weeksCard } from './score.js';
 import * as M from './plan-model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
@@ -42,6 +43,7 @@ export async function render(ctx) {
       const draw = async () => {
         const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
         const ideas = piecesFrom(ideaDocs);
+        const wkCard = weeksCard(ideas, today, Math.max(1, parseInt((await R.one('settings', 'studio').catch(() => null))?.postsPerWeek, 10) || 4));
         const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), ...mine.map(d => d.id), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
         const cur = today.slice(0, 7), nxt = M.addMonth(cur, 1);
@@ -62,7 +64,7 @@ export async function render(ctx) {
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id })))];
           return root.replaceChildren(head, editor(items, arch));
         }
-        if (state === 'live') return root.replaceChildren(head, liveView(items));
+        if (state === 'live') return root.replaceChildren(head, wkCard, liveView(items));
         root.replaceChildren(head, reviewView(state, items, draft));
       };
 
