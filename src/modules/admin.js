@@ -5,6 +5,7 @@ import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js'
 import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
+import { socialConnectView } from './social-connect.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 
@@ -15,7 +16,7 @@ const ui = { sec: 'team', btab: 'identity', member: null, permBrand: null, q: ''
 const NAV = [
   ['الناس', [['team', '👥', 'الفريق'], ['perms', '🔐', 'الصلاحيات'], ['boards', '🪟', 'لوحات الفريق']]],
   ['البراندات', 'brands'],
-  ['الربط والمفاتيح', [['ads', '📊', 'حسابات الإعلانات'], ['ai', '🤖', 'المساعد الذكي'], ['guides', '📘', 'دليل الربط والمنصات']]],
+  ['الربط والمفاتيح', [['ads', '📊', 'حسابات الإعلانات'], ['social', '🗓️', 'النشر على السوشيال'], ['ai', '🤖', 'المساعد الذكي'], ['guides', '📘', 'دليل الربط والمنصات']]],
   ['المتابعة', [['sessions', '🟢', 'الحضور والجلسات'], ['log', '📜', 'سجل النشاط']]],
 ];
 const BRAND_TABS = [['identity', 'الهوية واللوجو'], ['channels', 'القنوات والربط'], ['modules', 'الأقسام وإعداداتها'], ['rules', 'قواعد الشغل'], ['files', 'الملفات والباك أب'], ['more', 'متقدم']];
@@ -25,6 +26,7 @@ const SEARCH = [
   ['مدير البراند 👑', 'perms'], ['أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'perms'], ['اقتراح فريق لبراند جديد', 'perms'],
   ['شوف بعينه / افتح لوحته', 'boards'], ['ملخص كل واحد في الفريق', 'boards'],
   ['ربط ميتا وجوجل وتيك توك وسناب', 'ads'], ['حسابات الإعلانات لكل براند', 'ads'],
+  ['ربط OneUp / النشر والجدولة على السوشيال', 'social'], ['حسابات السوشيال لكل براند', 'social'],
   ['مفتاح Gemini', 'ai'], ['مفتاح Claude', 'ai'], ['تعليمات المساعد', 'ai'], ['استهلاك المساعد', 'ai'],
   ['دليل الربط', 'guides'], ['المنصات المدعومة (الموصّلات)', 'guides'],
   ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'],
@@ -78,7 +80,7 @@ export async function render(ctx) {
         ? [...brandList.map(b => btn('brand:' + b.id, brandLogo(b, 20), b.name)), btn('newbrand', '＋', 'براند جديد')]
         : items.map(([s, i, l]) => btn(s, i, l)))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, perms, boards, sessions: sessionsView, log, ads: adsConnectView, ai: aiSettings, guides, newbrand: brands };
+    const views = { team, perms, boards, sessions: sessionsView, log, ads: adsConnectView, social: socialConnectView, ai: aiSettings, guides, newbrand: brands };
     main.replaceChildren(ui.sec.startsWith('brand:')
       ? brandEditor(brandList.find(b => 'brand:' + b.id === ui.sec), ctx.store, ctx.refresh, draw, go)
       : await views[ui.sec](ctx, draw, go));

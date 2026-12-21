@@ -35,6 +35,7 @@ import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } f
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import { canImages } from './journey-fn.js';
 import * as adsApi from './ads-oauth.js';
+import * as oneupApi from './oneup.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -2173,4 +2174,148 @@ async function csSyncBrand(brandId) {
 
 export const csbotSync = onSchedule({ region: 'europe-west1', schedule: 'every 10 minutes', timeoutSeconds: 300 }, async () => {
   for (const b of await allBrands()) if (b.modules?.[CS]?.enabled) console.log('csbot', b.id, JSON.stringify(await csSyncBrand(b.id)));
+});
+
+// ─────────── OneUp: النشر والجدولة على السوشيال ───────────
+// مفتاح واحد للشركة (secrets/_oneup). كل حساب في oneupAccounts/<id> متعلّم عليه البراند بتاعه (أو «مش محتاجه»)،
+// والمجموعة في oneupCats/<id> (البراند الافتراضي لأي حساب جديد يتضاف لها). الجدولة بتتسجل في oneupPosts.
+const oneupKeyRef = db.doc(`${WS}/secrets/_oneup`);
+const oneupStatRef = db.doc(`${WS}/adPlatforms/_oneup`);
+async function oneupKey() {
+  const k = (await oneupKeyRef.get()).data()?.apiKey;
+  if (!k) throw new HttpsError('failed-precondition', 'مفتاح OneUp مش متحفوظ. مدير النظام يلزقه من الإدارة ← النشر على السوشيال.');
+  return k;
+}
+async function oneupRefresh(apiKey) {
+  const cats = await oneupApi.listAll(apiKey);
+  const catSnap = await db.collection(`${WS}/oneupCats`).get();
+  const catPrev = Object.fromEntries(catSnap.docs.map(d => [d.id, d.data()]));
+  const accSnap = await db.collection(`${WS}/oneupAccounts`).get();
+  const accPrev = Object.fromEntries(accSnap.docs.map(d => [d.id, d.data()]));
+  const batch = db.batch(), seen = new Set();
+  for (const c of cats) {
+    batch.set(db.doc(`${WS}/oneupCats/${c.id}`), { name: c.name, paused: c.paused, gone: false }, { merge: true });
+    for (const a of c.accounts) {
+      seen.add(a.id);
+      const prev = accPrev[a.id];
+      // حساب جديد بياخد براند المجموعة لو متحدد
+      const extra = prev ? {} : { brandId: catPrev[c.id]?.brandId || null, off: !!catPrev[c.id]?.off };
+      batch.set(db.doc(`${WS}/oneupAccounts/${a.id}`), { name: a.name, type: a.type, categoryId: c.id, categoryName: c.name, gone: false, ...extra }, { merge: true });
+    }
+  }
+  for (const id of Object.keys(accPrev)) if (!seen.has(id)) batch.set(db.doc(`${WS}/oneupAccounts/${id}`), { gone: true }, { merge: true });
+  for (const id of Object.keys(catPrev)) if (!cats.some(c => c.id === id)) batch.set(db.doc(`${WS}/oneupCats/${id}`), { gone: true }, { merge: true });
+  batch.set(oneupStatRef, { status: 'live', lastSync: new Date().toISOString(), lastError: null, accounts: seen.size }, { merge: true });
+  await batch.commit();
+  return { categories: cats.length, accounts: seen.size };
+}
+async function oneupOwned(brandId) {
+  return (await db.collection(`${WS}/oneupAccounts`).where('brandId', '==', brandId).get()).docs
+    .map(d => ({ id: d.id, ...d.data() })).filter(a => !a.off && !a.gone)
+    .map(a => ({ id: a.id, name: a.name, type: a.type, network: oneupApi.netName(a.type), categoryId: a.categoryId }));
+}
+async function contentRole(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(String(brandId || ''))) throw new HttpsError('invalid-argument', 'البراند مش مظبوط.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = modRole(m, brandId, 'content');
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على استوديو المحتوى في البراند ده.');
+  return { email, name: m?.name || email, role };
+}
+
+export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
+  const d = req.data || {}, act = String(d.action || '');
+  try {
+    // ─── الإدارة (مدير النظام) ───
+    if (['status', 'saveKey', 'refresh', 'assign'].includes(act)) {
+      const email = await requireAdmin(req.auth);
+      if (act === 'saveKey') {
+        const k = String(d.apiKey || '').trim();
+        if (k.length < 10 || k.length > 200 || /\s/.test(k)) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط.');
+        const r = await oneupRefresh(k); // بيجرّبه الأول، ولو غلط مابيتحفظش
+        await oneupKeyRef.set({ apiKey: k, by: email, at: new Date() });
+        await oneupStatRef.set({ hasKey: true }, { merge: true });
+        await db.collection(`${WS}/events`).add({ type: 'brand', text: `OneUp: اتربط (${r.accounts} حساب في ${r.categories} مجموعة)`, by: email, at: new Date() });
+        return r;
+      }
+      if (act === 'refresh') return await oneupRefresh(await oneupKey());
+      if (act === 'assign') {
+        const off = !!d.off, brandId = off ? null : (String(d.brandId || '').slice(0, 40) || null);
+        if (brandId && !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+        const batch = db.batch();
+        let label;
+        if (d.categoryId) {
+          const cid = String(d.categoryId).replace(/[^\w-]/g, '').slice(0, 40);
+          const c = await db.doc(`${WS}/oneupCats/${cid}`).get();
+          if (!c.exists) throw new HttpsError('not-found', 'المجموعة مش موجودة.');
+          batch.set(c.ref, { brandId, off }, { merge: true });
+          for (const a of (await db.collection(`${WS}/oneupAccounts`).where('categoryId', '==', cid).get()).docs) batch.set(a.ref, { brandId, off }, { merge: true });
+          label = 'مجموعة ' + c.data().name;
+        } else {
+          const aid = String(d.accountId || '').replace(/[^\w.-]/g, '').slice(0, 80);
+          const a = aid && await db.doc(`${WS}/oneupAccounts/${aid}`).get();
+          if (!a?.exists) throw new HttpsError('not-found', 'الحساب مش موجود.');
+          batch.set(a.ref, { brandId, off }, { merge: true });
+          label = `${oneupApi.netName(a.data().type)} ${a.data().name}`;
+        }
+        await batch.commit();
+        await db.collection(`${WS}/events`).add({ type: 'brand', text: `OneUp ${label}: ${off ? 'مش محتاجه' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, by: email, at: new Date() });
+        return { ok: true };
+      }
+      // status
+      const s = (await oneupStatRef.get()).data() || {};
+      const cats = (await db.collection(`${WS}/oneupCats`).get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(c => !c.gone);
+      const accts = (await db.collection(`${WS}/oneupAccounts`).get()).docs.map(x => ({ id: x.id, ...x.data(), network: oneupApi.netName(x.data().type) })).filter(a => !a.gone);
+      return { hasKey: !!s.hasKey, lastSync: s.lastSync || null, lastError: s.lastError || null,
+        categories: cats.map(c => ({ id: c.id, name: c.name, paused: !!c.paused, brandId: c.brandId || null, off: !!c.off, accounts: accts.filter(a => a.categoryId === c.id) })) };
+    }
+
+    // ─── الاستوديو (لكل براند لوحده) ───
+    const who = await contentRole(req.auth, d.brandId);
+    if (act === 'accounts') return { accounts: await oneupOwned(d.brandId), canSchedule: ['approver', 'manager'].includes(who.role) };
+    if (act === 'schedule') {
+      if (!['approver', 'manager'].includes(who.role)) throw new HttpsError('permission-denied', 'الجدولة للمعتمد أو مدير الاستوديو.');
+      const owned = await oneupOwned(d.brandId);
+      let jobs;
+      try { jobs = oneupApi.buildSchedule(d, owned); } catch (e) { throw new HttpsError('invalid-argument', e.message); }
+      const key = await oneupKey(), postIds = [], errors = [];
+      for (const j of jobs) {
+        try { postIds.push(...((await oneupApi.call(j.path, { apiKey: key, ...j.params }, { method: 'POST' })).post_ids || []).map(String)); }
+        catch (e) { errors.push(e.message); }
+      }
+      const names = owned.filter(a => (d.accountIds || []).map(String).includes(a.id)).map(a => `${a.network} ${a.name}`);
+      const rec = { brandId: d.brandId, by: who.email, byName: who.name, at: new Date().toISOString(), when: jobs[0].params.scheduled_date_time,
+        draft: !!d.draft, kind: d.kind || 'text', title: String(d.title || '').slice(0, 100), text: String(d.text || '').slice(0, 500),
+        accounts: names, postIds, status: Object.fromEntries(postIds.map(p => [p, d.draft ? 'Draft' : 'Scheduled'])), errors, ref: String(d.ref || '').slice(0, 120) || null };
+      if (postIds.length) await db.collection(`${WS}/oneupPosts`).add(rec);
+      await db.collection(`${WS}/events`).add({ type: 'brand', brandId: d.brandId, by: who.email, at: new Date(),
+        text: `OneUp: ${d.draft ? 'مسودة' : 'جدولة'} ${rec.when} على ${names.join('، ')}${errors.length ? ' (فيه أخطاء)' : ''}` });
+      if (!postIds.length) throw new HttpsError('failed-precondition', errors.join(' | ') || 'OneUp مارجّعش أرقام منشورات.');
+      return { postIds, errors };
+    }
+    if (act === 'posts') {
+      const snap = await db.collection(`${WS}/oneupPosts`).where('brandId', '==', d.brandId).get();
+      const rows = snap.docs.map(x => ({ id: x.id, ref: x.ref, ...x.data() })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 40);
+      // تحديث حالة اللي لسه متجدول (طلب واحد لكل الأرقام)
+      const open = rows.filter(r => Object.values(r.status || {}).some(s => /^(scheduled|draft)$/i.test(s))).flatMap(r => r.postIds || []);
+      if (open.length) {
+        try {
+          const st = oneupApi.statusMap((await oneupApi.call('getscheduledpostsbyid', { apiKey: await oneupKey(), 'post_ids[]': open.slice(0, 100) })).data);
+          for (const r of rows) {
+            const next = { ...(r.status || {}) };
+            let changed = false;
+            for (const p of r.postIds || []) if (st[p] && st[p] !== next[p]) { next[p] = st[p]; changed = true; }
+            if (changed) { r.status = next; await r.ref.update({ status: next }); }
+          }
+        } catch (e) { console.warn('oneup status', e.message); }
+      }
+      return { posts: rows.map(({ ref, ...r }) => ({ ...r, statusAr: Object.values(r.status || {}).map(oneupApi.statusAr) })) };
+    }
+    throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    if (['saveKey', 'refresh'].includes(act)) await oneupStatRef.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true }).catch(() => {});
+    throw new HttpsError('failed-precondition', e.message);
+  }
 });

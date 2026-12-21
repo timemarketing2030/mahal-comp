@@ -1,0 +1,73 @@
+// تاب «النشر» في استوديو المحتوى: جدولة منشور على حسابات السوشيال بتاعة البراند المفتوح بس (عن طريق OneUp).
+// الحسابات بتتوزع على البراندات من الإدارة ← النشر على السوشيال. المعتمد ومدير الاستوديو بس يجدولوا.
+import { h, card, empty } from '../../core/ui.js';
+
+const ICON = { يوتيوب: '▶️', فيسبوك: '📘', إنستجرام: '📸', 'تيك توك': '🎵', سناب: '👻' };
+const pad = n => String(n).padStart(2, '0');
+// ساعة من دلوقتي بتوقيت الجهاز، بالصيغة اللي datetime-local عايزها
+const soon = () => { const d = new Date(Date.now() + 36e5); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; };
+
+export async function render({ store, brand }) {
+  let info;
+  try { info = await store.call('oneup', { action: 'accounts', brandId: brand.id }); }
+  catch (e) { return card('النشر على السوشيال', h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
+  const list = h('div');
+  const loadPosts = async () => {
+    list.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
+    try {
+      const { posts } = await store.call('oneup', { action: 'posts', brandId: brand.id });
+      list.replaceChildren(posts.length ? h('ul', { class: 'list' }, posts.map(p => h('li', {},
+        h('span', {}, h('b', {}, p.title || p.text.slice(0, 60)), ' ',
+          h('small', { class: 'muted' }, `${p.draft ? 'مسودة · ' : ''}${p.when} · ${p.accounts.join('، ')} · ${p.byName || p.by}`)),
+        ' ', h('span', { class: 'pill' }, [...new Set(p.statusAr)].join(' / ') || '—'),
+        p.errors?.length ? h('small', { class: 'err' }, ' ⚠️ ' + p.errors.join(' | ')) : null))) : empty('لسه مفيش منشورات اتجدولت من هنا.'));
+    } catch (e) { list.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
+  };
+  loadPosts();
+  const log = card('اللي اتجدول من المنصة', h('p', { class: 'muted small' }, 'الحالة بتتحدث من OneUp كل ما تفتح التاب.'), list);
+
+  if (!info.accounts.length) return h('div', {}, card('النشر على السوشيال',
+    h('p', {}, 'مفيش حسابات سوشيال متربوطة بالبراند ده لسه.'),
+    h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط والمفاتيح ← النشر على السوشيال.')), log);
+  if (!info.canSchedule) return h('div', {}, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
+
+  const checks = info.accounts.map(a => ({ a, box: h('input', { type: 'checkbox', checked: true }) }));
+  const kind = h('select', {}, h('option', { value: 'video' }, '🎬 فيديو'), h('option', { value: 'image' }, '🖼️ صورة/صور'), h('option', { value: 'text' }, '📝 نص بس'));
+  const media = h('textarea', { rows: 2, dir: 'ltr', placeholder: 'لينك الفيديو أو الصور (لينك مباشر أو لينك درايف عام)، كل لينك في سطر' });
+  const title = h('input', { type: 'text', maxlength: 100, placeholder: 'العنوان (لازم ليوتيوب)' });
+  const text = h('textarea', { rows: 5, placeholder: 'نص المنشور / الوصف' });
+  const first = h('input', { type: 'text', placeholder: 'أول تعليق (اختياري: فيسبوك وإنستجرام ويوتيوب)' });
+  const at = h('input', { type: 'datetime-local', value: soon() });
+  const privacy = h('select', {}, h('option', { value: 'public' }, 'عام'), h('option', { value: 'unlisted' }, 'غير مدرج'), h('option', { value: 'private' }, 'خاص'));
+  const short = h('input', { type: 'checkbox', checked: true });
+  const ai = h('input', { type: 'checkbox' });
+  const draft = h('input', { type: 'checkbox', checked: true });
+  const msg = h('p', { class: 'small' });
+  const field = (label, el) => h('label', { class: 'field', style: 'display:block;margin:8px 0' }, h('div', { class: 'small muted' }, label), el);
+
+  const go = h('button', { class: 'primary', onclick: async () => {
+    const accountIds = checks.filter(c => c.box.checked).map(c => c.a.id);
+    const names = checks.filter(c => c.box.checked).map(c => `${c.a.network} ${c.a.name}`).join('، ');
+    if (!draft.checked && !confirm(`المنشور هينزل فعلًا على: ${names}\nفي ${at.value.replace('T', ' ')}.\nمتأكد؟`)) return;
+    go.disabled = true; msg.className = 'small'; msg.textContent = 'بيبعت لـ OneUp…';
+    try {
+      const r = await store.call('oneup', { action: 'schedule', brandId: brand.id, accountIds, kind: kind.value,
+        media: media.value.split(/\s+/).filter(Boolean), title: title.value, text: text.value, firstComment: first.value,
+        when: at.value, youtubePrivacy: privacy.value, short: short.checked, aiGenerated: ai.checked, draft: draft.checked });
+      msg.className = 'small ok';
+      msg.textContent = `✅ ${draft.checked ? 'اتحفظ مسودة في OneUp' : 'اتجدول'} (${r.postIds.length} منشور).` + (r.errors?.length ? ' ⚠️ ' + r.errors.join(' | ') : '');
+      loadPosts();
+    } catch (e) { msg.className = 'small err'; msg.textContent = '⚠️ ' + e.message; }
+    go.disabled = false;
+  } }, '🗓️ ابعت لـ OneUp');
+
+  return h('div', {},
+    card('جدولة منشور على السوشيال',
+      h('p', { class: 'muted small' }, 'المنشور بيروح لـ OneUp على حسابات البراند ده بس. «مسودة» بتتحفظ في OneUp من غير ما تنزل، ومن غيرها بيتنشر في الميعاد. الميعاد بتوقيت حساب OneUp.'),
+      field('الحسابات', h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, a.name))))),
+      field('النوع', kind), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
+      field('يوتيوب', h('div', { class: 'chips' }, privacy, h('label', {}, short, ' شورت'))),
+      h('div', { class: 'chips' }, h('label', {}, ai, ' محتوى معمول بالذكاء الاصطناعي'), h('label', {}, draft, ' مسودة بس (مايتنشرش)')),
+      h('div', { class: 'chips' }, go), msg),
+    log);
+}
