@@ -46,3 +46,40 @@ test('errorText: رسالة واضحة لكل سبب', () => {
   assert.match(errorText({ status: 403, message: 'Search Console API has not been used in project' }, 's', 'e'), /مش متفعّل/);
   assert.match(errorText({ status: 404, message: '' }, 'sc-domain:x.com', 'e'), /مش موجودة/);
 });
+
+import { gaPropertyOf, gaReport, gaErrorText } from '../src/seo.js';
+
+test('gaPropertyOf: رقم أو properties/ أو لينك أناليتكس', () => {
+  assert.equal(gaPropertyOf('123456789'), 'properties/123456789');
+  assert.equal(gaPropertyOf('properties/123456789'), 'properties/123456789');
+  assert.equal(gaPropertyOf('https://analytics.google.com/analytics/web/#/p123456789/reports/intelligenthome'), 'properties/123456789');
+  assert.equal(gaPropertyOf('G-ABC123'), '');
+  assert.equal(gaPropertyOf(''), '');
+});
+
+test('gaReport: القنوات والبحث العضوي وصفحات الدخول، والفترة لحد امبارح', async () => {
+  const calls = [];
+  const fetchFn = async (url, opt) => {
+    const b = JSON.parse(opt.body); calls.push({ url, b });
+    const prev = b.dateRanges[0].startDate < '2026-12-10';
+    const rows = b.dimensions[0].name === 'landingPage'
+      ? [{ dimensionValues: [{ value: '/blog/x' }], metricValues: [{ value: '40' }, { value: '30' }, { value: '2' }, { value: '500' }] }]
+      : [{ dimensionValues: [{ value: 'Organic Search' }], metricValues: [{ value: prev ? '50' : '100' }, { value: '80' }, { value: '5' }, { value: '1000' }] },
+         { dimensionValues: [{ value: 'Paid Search' }], metricValues: [{ value: '300' }, { value: '200' }, { value: '9' }, { value: '3000' }] }];
+    return { ok: true, status: 200, json: async () => ({ rows }) };
+  };
+  const r = await gaReport({ property: 'properties/1', days: 7, token: 'T', today: '2026-12-21', fetchFn });
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].url.endsWith('properties/1:runReport'));
+  assert.equal(r.from, '2026-12-14'); assert.equal(r.to, '2026-12-20');
+  assert.equal(r.organic.sessions, 100); assert.equal(r.prevOrganic.sessions, 50);
+  assert.equal(r.total.sessions, 400);
+  assert.equal(r.channels[0].key, 'Paid Search');
+  assert.equal(r.pages[0].key, '/blog/x');
+  assert.equal(calls[2].b.dimensionFilter.filter.stringFilter.value, 'Organic Search');
+});
+
+test('gaErrorText: الصلاحية والرقم الغلط', () => {
+  assert.match(gaErrorText({ status: 403, message: 'no permission' }, 'properties/1', 'a@b.com'), /a@b\.com/);
+  assert.match(gaErrorText({ status: 400, message: '' }, 'properties/1', 'e'), /غلط/);
+});

@@ -37,7 +37,7 @@ import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveIma
 import { canImages } from './journey-fn.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
-import { siteOf, seoReport, errorText as seoError, GSC_SCOPE } from './seo.js';
+import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -1269,31 +1269,73 @@ async function serverEmail() {
 const PROJECT = process.env.GCLOUD_PROJECT || (() => { try { return JSON.parse(process.env.FIREBASE_CONFIG || '{}').projectId; } catch { return ''; } })();
 const SEO_SA = PROJECT ? `firebase-adminsdk-fbsvc@${PROJECT}.iam.gserviceaccount.com` : undefined;
 const seoCache = new Map();
+async function seoMember(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = brandId ? modRole(m, brandId, 'seo') : null;
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على سيو البراند ده.');
+  return { email, name: m?.name || email, role };
+}
+async function seoToken() {
+  const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + GSC_SCOPE + ',' + GA_SCOPE,
+    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(10000) }).then(r => r.json()).catch(() => ({}));
+  if (!t.access_token) throw new HttpsError('unavailable', 'مقدرتش آخد صلاحية قراية جوجل.');
+  return t.access_token;
+}
+
+// أرقام السيو: سيرش كونسول (بحث جوجل) + أناليتكس (الزيارات) لو متربطين. كل واحد خطأه لوحده عشان التاني يفضل يظهر.
 export const seoSearch = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
   const { brandId, days, fresh } = req.data || {};
-  const email = req.auth?.token?.email?.toLowerCase();
-  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
-  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
-  if (!brandId || !modRole(m, brandId, 'seo')) throw new HttpsError('permission-denied', 'مالكش صلاحية على سيو البراند ده.');
+  await seoMember(req.auth, brandId);
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
-  const site = siteOf(brand.modules?.seo?.gscSite);
+  const site = siteOf(brand.modules?.seo?.gscSite), property = gaPropertyOf(brand.modules?.seo?.gaProperty);
   const me = await serverEmail();
-  if (!site) return { linked: false, serverEmail: me };
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
-  const key = `${brandId}|${site}|${days}|${today}`, hit = seoCache.get(key);
+  if (!site && !property) return { linked: false, serverEmail: me };
+  const today = riyadhToday();
+  const key = `${brandId}|${site}|${property}|${days}|${today}`, hit = seoCache.get(key);
   if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
-  const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + GSC_SCOPE,
-    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(10000) }).then(r => r.json()).catch(() => ({}));
-  if (!t.access_token) throw new HttpsError('unavailable', 'مقدرتش آخد صلاحية قراية سيرش كونسول.');
-  try {
-    const data = { linked: true, serverEmail: me, ...(await seoReport({ site, days, token: t.access_token, today })) };
-    seoCache.set(key, { at: Date.now(), data });
-    if (seoCache.size > 50) seoCache.delete(seoCache.keys().next().value);
-    return data;
-  } catch (e) {
-    throw new HttpsError('failed-precondition', seoError(e, site, me));
+  const token = await seoToken();
+  const [g, a] = await Promise.all([
+    site ? seoReport({ site, days, token, today }).catch(e => ({ error: seoError(e, site, me) })) : null,
+    property ? gaReport({ property, days, token, today }).catch(e => ({ error: gaErrorText(e, property, me) })) : null,
+  ]);
+  if (g?.error && (!property || a?.error)) throw new HttpsError('failed-precondition', [g.error, a?.error].filter(Boolean).join('\n'));
+  if (!site && a?.error) throw new HttpsError('failed-precondition', a.error);
+  const data = { linked: true, serverEmail: me, ...(g && !g.error ? g : { site, gscError: g?.error || null }), ga: a && !a.error ? a : null, gaError: a?.error || null };
+  seoCache.set(key, { at: Date.now(), data });
+  if (seoCache.size > 50) seoCache.delete(seoCache.keys().next().value);
+  return data;
+});
+
+// شاشة الربط: {action:'info'|'test'|'save', brandId, gscSite, gaProperty}. الحفظ لمدير القسم بس، وبعد ما الاختبار ينجح.
+export const seoConnect = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
+  const { action, brandId } = req.data || {};
+  const who = await seoMember(req.auth, brandId);
+  const bref = db.doc(`${WS}/brands/${brandId}`), brand = (await bref.get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const me = await serverEmail();
+  const cur = { gscSite: brand.modules?.seo?.gscSite || '', gaProperty: brand.modules?.seo?.gaProperty || '' };
+  if (action === 'info') return { serverEmail: me, ...cur, canSave: who.role === 'manager' };
+  const raw = { gscSite: String(req.data?.gscSite ?? cur.gscSite).trim(), gaProperty: String(req.data?.gaProperty ?? cur.gaProperty).trim() };
+  const site = siteOf(raw.gscSite), property = gaPropertyOf(raw.gaProperty);
+  const res = { serverEmail: me, gsc: null, ga: null };
+  if (raw.gscSite && !site) res.gsc = { ok: false, error: 'اكتب الخاصية زي sc-domain:example.com أو https://example.com/ أو الدومين بس.' };
+  if (raw.gaProperty && !property) res.ga = { ok: false, error: 'رقم خاصية أناليتكس أرقام بس (زي 123456789).' };
+  if (site || property) {
+    const token = await seoToken(), d = riyadhToday(), from = new Date(Date.parse(d) - 7 * 864e5).toISOString().slice(0, 10);
+    if (site) res.gsc = await gscQuery(token, site, { startDate: from, endDate: d }).then(r => ({ ok: true, site, clicks: +r.rows?.[0]?.clicks || 0 })).catch(e => ({ ok: false, site, error: seoError(e, site, me) }));
+    if (property) res.ga = await gaRun(token, property, { dateRanges: [{ startDate: '7daysAgo', endDate: 'yesterday' }], metrics: [{ name: 'sessions' }] })
+      .then(r => ({ ok: true, property, sessions: +r.rows?.[0]?.metricValues?.[0]?.value || 0 })).catch(e => ({ ok: false, property, error: gaErrorText(e, property, me) }));
   }
+  if (action !== 'save') return res;
+  if (who.role !== 'manager') throw new HttpsError('permission-denied', 'حفظ الربط لمدير القسم بس.');
+  if (res.gsc?.ok === false || res.ga?.ok === false) throw new HttpsError('failed-precondition', [res.gsc?.error, res.ga?.error].filter(Boolean).join('\n'));
+  await bref.set({ modules: { seo: { gscSite: site || '', gaProperty: property ? property.split('/')[1] : '' } } }, { merge: true });
+  await db.collection(`${WS}/events`).add({ type: 'brand', brandId, text: `ربط السيو: ${site || 'من غير سيرش كونسول'} · ${property || 'من غير أناليتكس'}`, by: who.email, byName: who.name, at: new Date() });
+  for (const k of [...seoCache.keys()]) if (k.startsWith(brandId + '|')) seoCache.delete(k);
+  return { ...res, saved: true };
 });
 
 export const accountingInfo = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {

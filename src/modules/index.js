@@ -106,11 +106,12 @@ export const MODULES = [
     ],
   },
   {
-    // أول جزء: «بحث جوجل» من سيرش كونسول (functions: seoSearch). باقي داشبورد السيو بيتبني فوقه.
+    // الأداء من سيرش كونسول وأناليتكس (functions: seoSearch, seoConnect) + شغل السيو. باقي داشبورد السيو بيتبني فوقه.
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'live',
     roles: ['viewer', 'seo', 'manager'], load: () => import('./seo/index.js'),
     summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
-    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). إيميل المنصة لازم يتضاف «محدود» عليها' }],
+    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من تاب «🔌 الربط» جوه القسم' },
+      { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من تاب «🔌 الربط» جوه القسم' }],
   },
   {
     id: 'suppliers', name: 'الموردين والمشتريات', icon: '🤝', scope: 'brand', status: 'planned',
