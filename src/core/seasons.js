@@ -44,3 +44,39 @@ export function seasonEvents(seasons, month) {
 }
 // المواسم الشغالة أو اللي تحضيرها بدأ في تاريخ معين (للإعلانات والتنبيهات)
 export const seasonsAt = (seasons, ymd) => seasons.filter(s => ymd >= shift(s.s, -(Number(s.lead) || 14)) && ymd <= (s.e || s.s)).map(s => ({ ...s, phase: ymd < s.s ? 'lead' : 'on', daysTo: Math.round((new Date(s.s + 'T12:00:00Z') - new Date(ymd + 'T12:00:00Z')) / 864e5) }));
+
+// ── المواسم في الإعلانات ──
+// الإعلان بيبدأ قبل الموسم (مش يومه زي المحتوى): تجهيز ← تسخين آخر أسبوع ← القمة ← آخر فرصة ← مراجعة النتيجة.
+// كل نوع موسم ليه طابعه: الديني والوطني إعلان تهنئة يوم المناسبة من غير بيع مباشر، والتخفيضات عرض بمدة واضحة.
+export const AD_PHASES = { soon: ['🗓', 'جاي'], prep: ['🧰', 'تجهيز'], warm: ['🔥', 'تسخين'], peak: ['🚀', 'القمة'], last: ['⏰', 'آخر فرصة'], review: ['📊', 'راجع النتيجة'] };
+const AD_KIND_TIP = {
+  religious: 'يوم المناسبة إعلان تهنئة من غير بيع مباشر، والعرض قبلها وبعدها.',
+  national: 'يوم المناسبة إعلان تهنئة بهوية اليوم، والعرض مربوط بيه ومحدود بمدته.',
+  commerce: 'عرض واضح بمدة محددة وعدّاد، والمنافسة على المزاد بتعلّي التكلفة فابدأ بدري.',
+  school: 'الجمهور وقته أوسع: زوّد الفيديو وإعادة الاستهداف.',
+  weather: 'موسم طويل: حملة مستمرة بتجديد الكرييتف كل أسبوعين.',
+  payday: 'ركّز الصرف على أيام نزول الرواتب.',
+  custom: '',
+};
+const AD_TIP = {
+  soon: () => 'لسه بدري، بس حط ميعاد التجهيز في بالك.',
+  prep: (s, x) => `جهّز الكرييتف والعرض وصفحة الهبوط. التسخين يبدأ ${x.warmFrom}.`,
+  warm: () => 'شغّل حملة التسخين (فيديو ووصول) وكبّر جمهور إعادة الاستهداف قبل البداية.',
+  peak: () => 'الصرف الأساسي دلوقتي: حملات البيع وإعادة الاستهداف، وراقب العائد يوم بيوم.',
+  last: () => 'رسالة «آخر فرصة» لجمهور إعادة الاستهداف واللي ساب السلة.',
+  review: () => 'الموسم خلص: قارن صرفه ومبيعاته وسجّل اللي نفع للسنة الجاية.',
+};
+// مواسم الإعلانات حوالين تاريخ: اللي خلص من أقل من أسبوع، والشغال، واللي جاي خلال ahead يوم. مترتبة بالأقرب.
+export function adSeasons(seasons, today, { ahead = 60, after = 7 } = {}) {
+  const gap = (a, b) => Math.round((new Date(b + 'T12:00:00Z') - new Date(a + 'T12:00:00Z')) / 864e5);
+  return seasons.map(s => {
+    const e = s.e || s.s, lead = Number(s.lead) || 14, len = gap(s.s, e) + 1;
+    const prepFrom = shift(s.s, -lead), warmFrom = shift(s.s, -Math.min(7, lead));
+    const phase = today > e ? (gap(e, today) <= after ? 'review' : null)
+      : today >= s.s ? (len >= 5 && gap(today, e) <= 1 ? 'last' : 'peak')
+      : today >= warmFrom ? 'warm' : today >= prepFrom ? 'prep' : gap(today, prepFrom) <= ahead ? 'soon' : null;
+    if (!phase) return null;
+    const x = { ...s, e, phase, prepFrom, warmFrom, daysTo: gap(today, s.s), daysLeft: gap(today, e), len };
+    return { ...x, tip: [AD_TIP[phase](s, x), phase === 'review' ? '' : AD_KIND_TIP[s.k] || ''].filter(Boolean).join(' ') };
+  }).filter(Boolean).sort((a, b) => a.s.localeCompare(b.s));
+}
