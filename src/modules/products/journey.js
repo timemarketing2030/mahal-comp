@@ -260,6 +260,8 @@ export function fieldsPatch(step, doc, values, isItem, cfg = null) {
   return patch;
 }
 
+// مرحلة كتابة الوصف لسه ماخلصتش؟ (الهيبرة بتتحط على كلمات الوصف، فماينفعش تتطلب قبله)
+export const descPending = (cfg, doc, step) => !!doc?.journey && stepsOn(cfg, 'product').some(s => s.id !== step?.id && s.checks === 'desc' && !isDone(doc, s.id));
 // تشيك المرحلة (القواعد): صفوف [البند، الرسالة، تمام؟]. ctx.req = الطلب (فيه الكلمات المفتاحية)
 export function stepChecks(cfg, step, doc, ctx = {}) {
   const kind = step.checks;
@@ -273,7 +275,7 @@ export function stepChecks(cfg, step, doc, ctx = {}) {
   }
   if (kind === 'seo') return [
     ...seoChecks(R, { title: doc.seoTitle, slug: doc.seoSlug, desc: doc.seoDesc, tags: doc.tags, alt: data.alt, schema: data.schema }, keywords),
-    ...linkChecks(R, data.links || [], plainOf(doc.description)),
+    ...linkChecks(R, data.links || [], plainOf(doc.description), { pending: descPending(cfg, doc, step) }),
   ];
   return [];
 }
@@ -372,6 +374,16 @@ export function act(cfg, who, a, doc, ctx = {}) {
   if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
   if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
   patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at, ...(isItem && step.fields.some(f => f.type === 'links') ? { descSig: descSig(after) } : {}) };
+  // الوصف خلص ومرحلة الهيبرة كانت خلصت قبله من غير لينكات سليمة ← ترجع لصاحبها يحط اللينكات على الوصف النهائي
+  if (isItem && step.checks === 'desc') {
+    const now = applyPatch(after, { [base + step.id]: { done: true } });
+    for (const s2 of stepsOn(cfg, 'product')) {
+      if (s2.id === step.id || !s2.checks || !s2.fields.some(f => f.type === 'links') || !isDone(doc, s2.id) || patch[base + s2.id]) continue;
+      if (!stepChecks(cfg, s2, now, ctx).some(r => !r[2])) continue;
+      patch[base + s2.id] = { done: false, returned: { note: '🔗 الوصف خلص: حط لينكات الهيبرة على كلماته وخلّص تاني', by: 'system', byName: 'المنصة', at } };
+      for (const d of dependents(cfg, s2.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: 'system' };
+    }
+  }
   if (step.kind === 'approve') { patch.status = 'ready'; patch['journey.doneAt'] = at; }
   return { patch, log: step.kind === 'approve' ? 'اعتمد المنتج (جاهز للرفع)' : `خلّص «${step.name}»` };
 }
