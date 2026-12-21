@@ -83,3 +83,27 @@ test('جدول النشر الجاي ومكتبة الميديا', () => {
   assert.equal(m.length, 2); assert.equal(m[0].file_id, 'f2'); assert.equal(m[0].kind, 'image'); assert.equal(m[0].month, '2026-12'); assert.equal(m[0].product, 'منتج');
   assert.equal(m[1].kind, 'video'); assert.equal(m[1].title, 'فكرة'); assert.equal(M.fmtSize(m[1].size), '2.0 ميجا');
 });
+
+test('توزيع شغل الشهر لوحده: يوم بوست ويوم فيديو، المواسم، الجمعة، الستوري اليومي', async () => {
+  const { brandSeasons, seasonEvents, seasonsAt } = await import('../../src/core/seasons.js');
+  const ev = seasonEvents(brandSeasons({}), '2027-01');
+  assert.ok(ev.some(e => e.type === 'start' && e.date === '2027-01-07')); assert.ok(ev.some(e => e.type === 'lead' && e.season.id === 'ramadan27' && e.date === '2027-01-25'));
+  const rows = [{ ...M.blank(), date: '2027-01-03', type: 'كاروسيل', design: 'موجود' }];
+  const n = M.autoPlan(rows, '2027-01', { events: ev });
+  const dated = rows.filter(r => r.date);
+  assert.equal(dated.length, 26); assert.equal(n, 26); // 31 يوم − 5 جمعة = 26 (واحد موجود + 25 جديد) + ستوري يومي
+  assert.ok(dated.every(r => !M.isFriday(r.date))); assert.equal(rows.filter(r => r.date === '2027-01-03').length, 1);
+  assert.deepEqual(dated.slice(0, 4).map(r => r.type), ['بوست', 'كاروسيل', 'بوست', 'ريل']); // 2 بوست، 3 الموجود (مكان فيديو)، 4 بوست، 5 ريل
+  const s = rows.find(r => r.date === '2027-01-07'); assert.equal(s.tag, 'season'); assert.match(s.design, /بداية موسم/);
+  assert.equal(rows.find(r => r.date === '2027-01-25').tag, 'lead');
+  const st = rows.filter(r => r.type === 'ستوري'); assert.equal(st.length, 1); assert.equal(st[0].tag, 'daily'); assert.equal(st[0].date, '');
+  assert.equal(M.autoPlan(rows, '2027-01', { events: ev }), 0); // مرة تانية مابتكررش
+  assert.equal(M.sendError(rows.map(r => ({ ...r, design: r.design || 'فكرة' })), '2027-01'), '');
+  const fr = []; M.autoPlan(fr, '2027-01', { friday: true, dailyStory: false });
+  assert.equal(fr.length, 31); assert.equal(fr.find(r => r.date === '2027-01-01').tag, 'friday'); assert.equal(M.sendError(fr, '2027-01', { friday: true }), '');
+  assert.match(M.sendError(fr, '2027-01'), /جمعة/);
+  assert.equal(M.weekday('2027-01-01'), 'الجمعة');
+  const own = brandSeasons({ seasons: [{ id: 'winter26', off: true }, { n: 'افتتاح فرع', s: '2027-01-10' }] });
+  assert.ok(!own.some(x => x.id === 'winter26')); assert.ok(seasonEvents(own, '2027-01').some(e => e.season.n === 'افتتاح فرع' && e.type === 'start'));
+  assert.equal(seasonsAt(brandSeasons({}), '2027-01-20').find(x => x.id === 'ramadan27').phase, 'lead');
+});

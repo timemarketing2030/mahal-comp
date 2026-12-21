@@ -28,7 +28,7 @@ export function sheetRows(docs, key) {
   return sorted.slice(1).map(d => { const o = {}; head.forEach((k, i) => { o[k] = d.v[i] == null ? '' : String(d.v[i]); }); return o; })
     .filter(o => !key || o.month === key).sort((a, b) => Number(a.n) - Number(b.n));
 }
-export const draftRows = rows => rows.map(r => { const o = blank(); PL_F.forEach(f => { o[f] = r[f] || o[f]; }); o.date = day(o.date); if (r.idea_id) o.idea_id = r.idea_id; return o; });
+export const draftRows = rows => rows.map(r => { const o = blank(); PL_F.forEach(f => { o[f] = r[f] || o[f]; }); o.date = day(o.date); ['idea_id', 'noProduct', 'tag', 'auto'].forEach(f => { if (r[f]) o[f] = r[f]; }); return o; });
 
 // حالة خطة الشهر من قطع الاستوديو: none | plan_draft | plan_review | plan_ok | live (اتعتمدت واتوزعت)
 export function planState(ideas, month) {
@@ -45,17 +45,17 @@ export function itemsAsRows(items, draft = []) {
 }
 
 const norm = s => String(s || '').replace(/[ً-ٟـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase().replace(/\s+/g, ' ').trim();
-// تنبيهات السطر: [نوع، نص] — bad بيوقف الإرسال، warn اقتراح
-export function hints(rows, k, month, today) {
+// تنبيهات السطر: [نوع، نص] — bad بيوقف الإرسال، warn اقتراح. friday: هل الجمعة مسموحة (محتوى ديني) ولا ممنوعة
+export function hints(rows, k, month, today, { friday = false } = {}) {
   const r = rows[k], out = [];
   if (!r.type && filled(r)) out.push(['bad', '🧩 اختار النوع']);
   const d = day(r.date);
   if (d) {
     if (d.slice(0, 7) !== month) out.push(['bad', '📅 التاريخ مش في ' + monthName(month)]);
-    else if (isFriday(d)) out.push(['bad', '📅 يوم جمعة: اختار يوم تاني']);
+    else if (isFriday(d) && !friday) out.push(['bad', '📅 يوم جمعة: اختار يوم تاني']);
     else if (today && d < today) out.push(['warn', '📅 التاريخ ده فات']);
-    const same = rows.filter((x, j) => j !== k && day(x.date) === d).length;
-    if (same >= 2) out.push(['warn', `📅 فيه ${same + 1} منشورات في نفس اليوم`]);
+    const same = rows.filter((x, j) => j !== k && day(x.date) === d && x.type !== 'ستوري').length;
+    if (same >= 2 && r.type !== 'ستوري') out.push(['warn', `📅 فيه ${same + 1} منشورات في نفس اليوم`]);
   } else if (r.type && r.type !== 'ستوري') out.push(['bad', '📅 لسه مفيش تاريخ']);
   const pk = norm(r.product);
   if (pk) { const dup = rows.map((x, j) => j).filter(j => j !== k && norm(rows[j].product) === pk);
@@ -67,22 +67,25 @@ export function counts(rows) { const c = Object.fromEntries(PL_TYPES.map(t => [t
 // سطور المسودة ← شكل الرفع (زي قراية الشيت بالظبط في الاستوديو)
 export function toUpload(rows) {
   const first = t => String(t).split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
-  return rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product)).map(r0 => {
+  return rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product)).map(r0 => { // نفس شرط uploadable
     const r = { ...r0 }; ['design', 'tov', 'caption', 'subtitle'].forEach(f => { if (!hasF(r.type, f)) r[f] = ''; });
     const extra = [r.tov && ('الكلام على التصميم (Tov):\n' + r.tov), r.subtitle && ('عنوان الريل: ' + r.subtitle), r.design && ('فكرة التصميم: ' + r.design), r.ref && ('المرجع: ' + r.ref)].filter(Boolean).join('\n\n');
     return { date: day(r.date), type: r.type, product: r.product, idea: r.design || first(r.tov) || r.subtitle || first(r.caption), caption: r.caption, script: extra, ref: r.ref, shoot: r.shoot, notes: r.notes };
   });
 }
+// السطور اللي هتتبعت فعلاً (بنفس ترتيب أرقام القطع M…-01، 02…)
+export const uploadable = rows => rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product));
 // ليه الخطة ماينفعش تتبعت دلوقتي ('' = تمام)
-export function sendError(rows, month) {
+export function sendError(rows, month, { friday = false } = {}) {
   if (!toUpload(rows).length) return 'الخطة فاضية';
   const at = f => rows.map((r, k) => [r, k]).filter(([r]) => f(r)).map(([, k]) => k + 1).join('، ');
+  const fri = d => isFriday(d) && !friday;
   const noT = at(r => !r.type && filled(r));
   if (noT) return 'اختار النوع في سطر ' + noT;
-  const bad = at(r => r.type && r.type !== 'ستوري' && (!day(r.date) || day(r.date).slice(0, 7) !== month || isFriday(day(r.date))));
-  if (bad) return 'صلّح التاريخ في سطر ' + bad + ' (فاضي أو برّه الشهر أو جمعة)';
-  const st = at(r => r.type === 'ستوري' && day(r.date) && (day(r.date).slice(0, 7) !== month || isFriday(day(r.date))));
-  if (st) return 'صلّح تاريخ الستوري في سطر ' + st + ' (برّه الشهر أو جمعة)';
+  const bad = at(r => r.type && r.type !== 'ستوري' && (!day(r.date) || day(r.date).slice(0, 7) !== month || fri(day(r.date))));
+  if (bad) return 'صلّح التاريخ في سطر ' + bad + ' (فاضي أو برّه الشهر' + (friday ? '' : ' أو جمعة') + ')';
+  const st = at(r => r.type === 'ستوري' && day(r.date) && (day(r.date).slice(0, 7) !== month || fri(day(r.date))));
+  if (st) return 'صلّح تاريخ الستوري في سطر ' + st + ' (برّه الشهر' + (friday ? '' : ' أو جمعة') + ')';
   const noIdea = at(r => r.type && filled(r) && !toUpload([r]).some(u => u.idea));
   return noIdea ? 'اكتب الفكرة أو الكابشن في سطر ' + noIdea : '';
 }
@@ -157,7 +160,7 @@ export function weeksAhead(ideas, today, k = 4) {
 // ───── مكتبة الميديا: ملفات شيت المكتبة + ملفات القطع اللي مش متسجلة فيه، من غير تكرار ─────
 export function mediaItems(libRows, ideas) {
   const kindOf = mime => /^video\//.test(String(mime)) ? 'video' : /^image\//.test(String(mime)) ? 'image' : 'file';
-  const out = libRows.filter(r => r.file_id || r.url).map(r => ({ ...r, kind: r.kind || kindOf(r.mime), sub: r.sub === 'raw' ? 'raw' : 'final', size: Number(r.size) || 0 }));
+  const out = libRows.filter(r => r.file_id || r.url).map(r => ({ ...r, by: r.byName || r.by, kind: r.kind || kindOf(r.mime), sub: r.sub === 'raw' ? 'raw' : 'final', size: Number(r.size) || 0 }));
   const have = new Set(out.map(r => String(r.file_id)).filter(Boolean)), byId = Object.fromEntries(ideas.map(i => [i.id, i]));
   out.forEach(r => { const i = byId[r.idea_id]; if (i) { r.title = i.final_idea || i.summary; r.stage = i.stage; } });
   ideas.forEach(i => { let a = []; try { a = JSON.parse(i.assets || '[]'); } catch {}
@@ -167,3 +170,32 @@ export function mediaItems(libRows, ideas) {
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 export const fmtSize = n => !n ? '' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' ك.ب' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' ميجا' : (n / 1073741824).toFixed(2) + ' جيجا';
+
+// ───── توزيع شغل الشهر لوحده ─────
+// يوم بوست ويوم فيديو (ريل) بالتبادل، الجمعة محتوى ديني (لو مسموحة)، تهنئة أو محتوى في أول يوم كل موسم، وتمهيد قبله،
+// وسطر واحد للستوري اليومي (من غير تاريخ: بيمشي طول الشهر وبيتراجع آخره من التحليلات). الأيام اللي فيها سطور بتفضل زي ما هي.
+export const WEEKDAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
+export const weekday = d => day(d) ? WEEKDAYS[new Date(day(d) + 'T12:00:00Z').getUTCDay()] : '';
+export function autoPlan(rows, month, { events = [], friday = false, dailyStory = true } = {}) {
+  const [y, m] = month.split('-').map(Number), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const taken = new Set(rows.filter(r => r.type !== 'ستوري').map(r => day(r.date)).filter(Boolean)), add = [];
+  let video = false; // أول يوم بوست، واللي بعده فيديو
+  for (let d = 1; d <= last; d++) {
+    const s = month + '-' + String(d).padStart(2, '0'), ev = events.filter(e => e.date === s), fri = isFriday(s);
+    if (fri && !friday) continue;
+    if (taken.has(s)) { if (!fri) video = !video; continue; }
+    const r = blank(); r.date = s; r.auto = true;
+    const start = ev.find(e => e.type === 'start'), lead = ev.find(e => e.type === 'lead');
+    if (start) { const greet = ['religious', 'national'].includes(start.season.k);
+      r.type = 'بوست'; r.noProduct = greet; r.tag = 'season'; r.design = (greet ? 'تهنئة: ' : 'بداية موسم: ') + start.season.n; r.notes = 'موسم: ' + start.season.n + (start.season.ap ? ' (التاريخ تقريبي لحد الإعلان الرسمي)' : ''); }
+    else if (fri) { r.type = 'بوست'; r.noProduct = true; r.tag = 'friday'; r.design = 'محتوى الجمعة (ديني): دعاء أو ذكر أو تهنئة بالجمعة'; }
+    else { r.type = video ? 'ريل' : 'بوست'; r.shoot = video ? 'تصوير' : 'تصميم'; video = !video;
+      if (lead) { r.tag = 'lead'; r.notes = 'تمهيد لموسم: ' + lead.season.n + ' (بيبدأ ' + lead.season.s + ')'; } }
+    add.push(r);
+  }
+  if (dailyStory && !rows.some(r => r.type === 'ستوري' && r.tag === 'daily')) { const r = blank(); r.type = 'ستوري'; r.noProduct = true; r.tag = 'daily'; r.auto = true;
+    r.design = 'ستوري يومي: أسئلة وتفاعل مع المتابعين'; r.notes = 'يومي طول الشهر. نوعه بيتراجع آخر كل شهر من التحليلات.'; add.push(r); }
+  rows.push(...add);
+  rows.sort((a, b) => (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
+  return add.length;
+}
