@@ -5,6 +5,7 @@
 // كل الكتابات هي نفس كتابات التطبيق القديم (contacts/proofs/customers/carts/followups/leads/plans/sends/stats/pace/replies/dayreports).
 import { h, empty } from '../../core/ui.js';
 import { DEF_TPL, CART_TPL, SAT_TPL, REMIND_TPL } from './templates.js';
+import { FIREBASE } from '../../core/config.js';
 
 const ST = { talked: 'تواصلت معاه', interested: 'مهتم', noanswer: 'ما رد', later: 'يتواصل لاحقاً', sold: 'اشترى ✓', notint: 'غير مهتم', wrong: 'رقم غلط', nowa: 'مفيهوش واتساب', dnc: 'لا تتواصل معه' };
 const OBJ = ['', 'السعر غالي', 'تكلفة/مدة الشحن', 'مش محتاج دلوقتي', 'جرّب قبل كده ومعجبوش', 'بيقارن بمكان تاني', 'مشكلة في الدفع', 'تاني'];
@@ -15,7 +16,7 @@ const FST = [['talked', 'اتكلمنا — لسه بيفكر'], ['interested', 
 const QUICK = [['noanswer', '📵 بعتله ولسه ما ردّش — هتابع معاه تاني'], ['noanswer', '👀 شاف الرسالة وما ردّش'], ['talked', '💭 رد وقال هيشوف المنتجات ويرجعلي'], ['talked', '💰 سأل عن السعر/الشحن ولسه بيفكر'], ['interested', '👍 مهتم — بعتله لينك المنتج/الصور'], ['interested', '🎁 طلب كود خصم أو عرض'], ['later', '📅 قال هيطلب بعد الراتب / آخر الشهر'], ['later', '⏰ مشغول — قال كلّمني وقت تاني'], ['notint', '🙅 قال مش محتاج دلوقتي'], ['notint', '📦 بيدوّر على منتج مش عندنا']];
 const GREET = ['هلا', 'مساء الخير', 'السلام عليكم', 'أهلين', 'حيّاك الله'];
 const ALL_SCOPE = ['cust', 'carts', 'sat', 'leads'];
-const SALLA_API = 'https://europe-west1-ajdad-products.cloudfunctions.net/salesSalla';
+const SALLA_API = `https://europe-west1-${FIREBASE.projectId}.cloudfunctions.net/salesSalla`; // دالة المنصة نفسها، والبراند بيتبعت معاها
 const KIND = { cust: 'عميل', cart: 'سلة متروكة', sat: 'رضا العملاء', lead: 'متابعة' };
 
 // التاريخ بتوقيت الرياض
@@ -81,7 +82,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4500); };
   const sallaApi = async (action, args) => {
     const t = await R.token();
-    const r = await fetch(SALLA_API, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ action, args }) });
+    const r = await fetch(SALLA_API, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ action, args, brandId: brand.id }) });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j;
   };
 
