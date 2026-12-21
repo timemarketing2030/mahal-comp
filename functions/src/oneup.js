@@ -86,6 +86,14 @@ export function buildSchedule(input, owned, { now = new Date() } = {}) {
   if (types.includes('youtube') && kind !== 'text')
     base.youtube = { privacy: ['public', 'private', 'unlisted'].includes(input.youtubePrivacy) ? input.youtubePrivacy : 'public', is_short: input.short !== false, made_for_kids: false };
   if (input.aiGenerated) { base.instagram = { is_ai_generated: true }; base.tiktok = { is_ai_generated: true }; }
+  // خصائص النشر: ستوري (فيسبوك وإنستجرام)، ريل إنستجرام من غير ما يظهر في شبكة البروفايل، ومكان الفيديو على سناب (سبوتلايت/ستوري/الاتنين)
+  const story = !!input.story && kind !== 'text';
+  if (story) { base.instagram = { ...base.instagram, isStory: true }; base.facebook = { isStory: true }; }
+  else if (kind === 'video' && input.igFeed === false) base.instagram = { ...base.instagram, addToFeed: 0 };
+  if (types.includes('snapchat') && kind !== 'text') {
+    const sn = story ? 'story' : ['both', 'spot', 'story'].includes(input.snap) ? input.snap : 'story';
+    base.snapchat = { isStory: sn !== 'spot', isSpotLight: sn !== 'story' };
+  }
   const path = kind === 'video' ? 'schedulevideopost' : kind === 'image' ? 'scheduleimagepost' : 'scheduletextpost';
   const byCat = {};
   for (const i of ids) (byCat[map.get(i).categoryId] ||= []).push(i);

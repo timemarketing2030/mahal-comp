@@ -9,7 +9,7 @@ const soon = () => { const d = new Date(Date.now() + 36e5); return `${d.getFullY
 
 // كل نوع بينزل افتراضيًا على أنهي منصات (قرار مركزي): الفيديو والريلز على الكل، والبوست (صورة أو نص) على فيسبوك وإنستجرام بس.
 // الباقي بيتعلّم باليد وقت الجدولة. البراند يقدر يغيّرها من brand.modules.content.publishNets = { video: [...], image: [...], text: [...] } (فاضي = الكل).
-const NETS = { video: [], image: ['فيسبوك', 'إنستجرام'], text: ['فيسبوك', 'إنستجرام'] };
+const NETS = { video: [], image: ['فيسبوك', 'إنستجرام'], text: ['فيسبوك', 'إنستجرام'], 'story-image': ['فيسبوك', 'إنستجرام'], 'story-video': ['فيسبوك', 'إنستجرام'] };
 export const defaultNets = (brand, kind) => { const own = brand?.modules?.content?.publishNets?.[kind]; return Array.isArray(own) ? own : NETS[kind] || []; };
 
 export async function render({ store, brand }) {
@@ -42,9 +42,18 @@ export async function render({ store, brand }) {
     const want = defaultNets(brand, kind.value);
     checks.forEach(c => { c.box.checked = !want.length || want.includes(c.a.network); });
     const off = checks.filter(c => !c.box.checked).map(c => c.a.network);
-    netHint.textContent = off.length ? `البوست بينزل على ${want.join(' و')} بس. عايزه على ${[...new Set(off)].join(' أو ')} كمان؟ علّم عليهم.` : '';
+    const v = kind.value === 'video', snapOn = v && checks.some(c => c.a.network === 'سناب');
+    igFeedRow.style.display = v ? '' : 'none'; snapRow.style.display = snapOn ? '' : 'none';
+    netHint.textContent = off.length ? `النوع ده بينزل على ${want.join(' و')} بس. عايزه على ${[...new Set(off)].join(' أو ')} كمان؟ علّم عليهم.` : '';
   };
-  const kind = h('select', { onchange: () => applyNets() }, h('option', { value: 'video' }, '🎬 فيديو'), h('option', { value: 'image' }, '🖼️ صورة/صور'), h('option', { value: 'text' }, '📝 نص بس'));
+  const kind = h('select', { onchange: () => applyNets() }, h('option', { value: 'video' }, '🎬 فيديو / ريل'), h('option', { value: 'image' }, '🖼️ بوست (صورة) أو كاروسيل (كذا صورة)'),
+    h('option', { value: 'story-image' }, '📱 ستوري صورة'), h('option', { value: 'story-video' }, '📱 ستوري فيديو'), h('option', { value: 'text' }, '📝 نص بس'));
+  // الافتراضي من إعداد البراند (modules.content.publishOpts) وإلا القاعدة العامة: ريل إنستجرام من غير شبكة البروفايل، وسناب سبوتلايت + ستوري
+  const po = brand.modules?.content?.publishOpts || {};
+  const igGrid = h('input', { type: 'checkbox', checked: po.igFeed === true });
+  const igFeedRow = h('label', { class: 'chip' }, igGrid, ' ريل إنستجرام يظهر في شبكة البروفايل كمان');
+  const snapSel = h('select', {}, [['both', 'سبوتلايت + ستوري'], ['spot', 'سبوتلايت بس'], ['story', 'ستوري بس']].map(([v, l]) => h('option', { value: v, selected: (po.snap || 'both') === v }, l)));
+  const snapRow = h('label', { class: 'chip' }, '👻 سناب: ', snapSel);
   const media = h('textarea', { rows: 2, dir: 'ltr', placeholder: 'لينك الفيديو أو الصور (لينك مباشر أو لينك درايف عام)، كل لينك في سطر' });
   const title = h('input', { type: 'text', maxlength: 100, placeholder: 'العنوان (لازم ليوتيوب)' });
   const text = h('textarea', { rows: 5, placeholder: 'نص المنشور / الوصف' });
@@ -57,13 +66,14 @@ export async function render({ store, brand }) {
   const msg = h('p', { class: 'small' });
   const field = (label, el) => h('label', { class: 'field', style: 'display:block;margin:8px 0' }, h('div', { class: 'small muted' }, label), el);
 
+  applyNets();
   const go = h('button', { class: 'primary', onclick: async () => {
     const accountIds = checks.filter(c => c.box.checked).map(c => c.a.id);
     const names = checks.filter(c => c.box.checked).map(c => `${c.a.network} ${c.a.name}`).join('، ');
     if (!draft.checked && !confirm(`المنشور هينزل فعلًا على: ${names}\nفي ${at.value.replace('T', ' ')}.\nمتأكد؟`)) return;
     go.disabled = true; msg.className = 'small'; msg.textContent = 'بيبعت لـ OneUp…';
     try {
-      const r = await store.call('oneup', { action: 'schedule', brandId: brand.id, accountIds, kind: kind.value,
+      const r = await store.call('oneup', { action: 'schedule', brandId: brand.id, accountIds, kind: kind.value.replace('story-', ''), story: kind.value.startsWith('story-'), igFeed: igGrid.checked, snap: snapSel.value,
         media: media.value.split(/\s+/).filter(Boolean), title: title.value, text: text.value, firstComment: first.value,
         when: at.value, youtubePrivacy: privacy.value, short: short.checked, aiGenerated: ai.checked, draft: draft.checked });
       msg.className = 'small ok';
@@ -77,7 +87,7 @@ export async function render({ store, brand }) {
     card('جدولة منشور على السوشيال',
       h('p', { class: 'muted small' }, 'المنشور بيروح لـ OneUp على حسابات البراند ده بس. «مسودة» بتتحفظ في OneUp من غير ما تنزل، ومن غيرها بيتنشر في الميعاد. الميعاد بتوقيت حساب OneUp.'),
       field('الحسابات', h('div', {}, h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, a.name)))), netHint)),
-      field('النوع', kind), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
+      field('النوع', kind), h('div', { class: 'chips' }, igFeedRow, snapRow), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
       field('يوتيوب', h('div', { class: 'chips' }, privacy, h('label', {}, short, ' شورت'))),
       h('div', { class: 'chips' }, h('label', {}, ai, ' محتوى معمول بالذكاء الاصطناعي'), h('label', {}, draft, ' مسودة بس (مايتنشرش)')),
       h('div', { class: 'chips' }, go), msg),
