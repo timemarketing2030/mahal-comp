@@ -2406,7 +2406,7 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
       const snap = await db.collection(`${WS}/oneupPosts`).where('brandId', '==', d.brandId).get();
       const rows = snap.docs.map(x => ({ id: x.id, ref: x.ref, ...x.data() })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 40);
       // تحديث حالة اللي لسه متجدول (طلب واحد لكل الأرقام)
-      const open = rows.filter(r => Object.values(r.status || {}).some(s => /^(scheduled|draft)$/i.test(s))).flatMap(r => r.postIds || []);
+      const open = rows.filter(r => Object.values(r.status || {}).some(s => /^scheduled$/i.test(s))).flatMap(r => r.postIds || []);
       if (open.length) {
         try {
           const st = oneupApi.statusMap((await oneupApi.call('getscheduledpostsbyid', { apiKey: await oneupKey(), 'post_ids[]': open.slice(0, 100) })).data);
