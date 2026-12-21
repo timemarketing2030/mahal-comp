@@ -107,3 +107,18 @@ test('توزيع شغل الشهر لوحده: يوم بوست ويوم فيدي
   assert.ok(!own.some(x => x.id === 'winter26')); assert.ok(seasonEvents(own, '2027-01').some(e => e.season.n === 'افتتاح فرع' && e.type === 'start'));
   assert.equal(seasonsAt(brandSeasons({}), '2027-01-20').find(x => x.id === 'ramadan27').phase, 'lead');
 });
+
+test('مواسم الإعلانات: المراحل حسب التاريخ', async () => {
+  const { brandSeasons, adSeasons } = await import('../../src/core/seasons.js');
+  const all = brandSeasons({}), at = (d, id) => adSeasons(all, d).find(x => x.id === id)?.phase;
+  assert.equal(at('2026-11-20', 'ramadan27'), 'soon');
+  assert.equal(at('2027-01-10', 'ramadan27'), 'prep');
+  assert.equal(at('2027-02-03', 'ramadan27'), 'warm');
+  assert.equal(at('2027-02-15', 'ramadan27'), 'peak');
+  assert.equal(at('2027-03-08', 'ramadan27'), 'last');
+  assert.equal(at('2027-03-12', 'ramadan27'), 'review');
+  assert.equal(at('2027-03-20', 'ramadan27'), undefined);
+  assert.equal(at('2027-02-22', 'founding27'), 'peak');
+  const r = adSeasons(all, '2027-01-10').find(x => x.id === 'ramadan27');
+  assert.equal(r.warmFrom, '2027-02-01'); assert.match(r.tip, /تهنئة/);
+});

@@ -2,6 +2,7 @@
 // كل الأرقام من Firebase (adsDashboard على السيرفر)، مفيش شيت ولا سكريبت.
 import { h, empty, money } from '../../core/ui.js';
 import { goalsCfg, settledTo, settledRoas, monthPlan, yearRows } from './goals-model.js';
+import { brandSeasons, adSeasons, AD_PHASES, SEASON_KINDS } from '../../core/seasons.js';
 
 const PLAT = { meta: '📘 ميتا', snap: '👻 سناب', tiktok: '🎬 تيك توك', google: '🔍 جوجل' };
 const CH = { salla: '🟢 سلة', woocommerce: '🟣 ووكومرس', amazon: '🟠 أمازون', noon: '🟡 نون', trendyol: '🔶 ترينديول' };
@@ -132,7 +133,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      settle, kpis, goals, trend(days, r.currency, r.notes || {}), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
+      settle, kpis, goals, seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
       notesList,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       year,
@@ -145,6 +146,23 @@ export async function nativeDashboard({ store, brand }, legacy) {
   };
   await load();
   return wrap;
+}
+
+// كارت المواسم: مواسم سوق البراند بمراحل الإعلان (تجهيز ← تسخين ← قمة ← آخر فرصة ← مراجعة)، والضغط على موسم بدأ بيعرض أرقام فترته
+function seasonsCard(brand, load) {
+  const today = riyadh(), list = adSeasons(brandSeasons(brand), today);
+  if (!list.length) return null;
+  const dm = d => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(d));
+  const when = s => s.phase === 'review' ? `خلص ${dm(s.e)}` : s.daysTo > 0 ? `بعد ${s.daysTo} يوم (${dm(s.s)})` : s.len > 1 ? `شغال، فاضل ${s.daysLeft + 1} يوم` : 'النهارده';
+  const live = list.filter(s => s.phase !== 'soon'), soon = list.filter(s => s.phase === 'soon');
+  const row = s => h('div', { class: 'ads-season ' + s.phase },
+    h('div', {}, h('b', {}, (SEASON_KINDS[s.k] || SEASON_KINDS.custom)[0], ' ', s.n), ' ', h('span', { class: 'chip' }, AD_PHASES[s.phase].join(' ')), h('small', { class: 'muted' }, ' · ', when(s), s.ap ? ' · التاريخ تقريبي' : '')),
+    h('small', { class: 'muted' }, s.tip),
+    s.daysTo <= 0 ? h('button', { class: 'small', onclick: () => { ui.preset = null; ui.from = s.s; ui.to = s.e > today ? today : s.e; load(); } }, '📊 أرقام فترة الموسم') : null);
+  return h('details', { class: 'card ads-seasons', open: live.length ? '' : null },
+    h('summary', {}, `🗓 المواسم (${live.length} دلوقتي`, soon.length ? ` · ${soon.length} جاي` : '', ')'),
+    live.map(row), soon.length ? h('p', { class: 'muted small' }, 'جاي: ', soon.map(s => `${s.n} (التجهيز يبدأ ${dm(s.prepFrom)})`).join(' · ')) : null,
+    h('p', { class: 'muted small' }, 'نفس تقويم خطة المحتوى، حسب سوق البراند. الإعلان بيبدأ قبل الموسم بمدة التجهيز.'));
 }
 
 // كارت تارجت الشهر والميزانية: بيقرا الشهر الحالي لوحده (مهما كانت الفترة المختارة)
