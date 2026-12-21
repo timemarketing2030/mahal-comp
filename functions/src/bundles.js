@@ -311,7 +311,7 @@ export async function bundleOriginalInvoices(db, WS, brandId, id) {
     if (!o.id) { missing.push(o.ref + ': مالوش رقم في سلة'); continue; }
     const r = await salla(ctx.r, ctx.token, 'post', `orders/${o.id}/print-invoice`, {}).catch(e => ({ status: 599, body: { message: e.message } }));
     let url = r.body?.data?.url || r.body?.data?.link || '';
-    if (r.status >= 300 || !url) { missing.push(`${o.ref}: سلة ماطلعتش الفاتورة (${r.status}) ${String(r.body?.error?.message || r.body?.message || '').slice(0, 120)}`); continue; }
+    if (r.status >= 300 || !url) { missing.push(`${o.ref}: سلة ماطلعتش الفاتورة (${r.status}) ${String(r.body?.error?.message || (typeof r.body?.error === 'string' ? r.body.error : '') || r.body?.message || JSON.stringify(r.body || '')).slice(0, 160)}`); continue; }
     if (!/^https?:/.test(url)) url = 'https://cdn.salla.sa/' + url.replace(/^\/+/, '');
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
