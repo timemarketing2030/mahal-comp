@@ -36,7 +36,7 @@ export async function render(ctx) {
       const draw = async () => {
         const [ideaDocs, draftDocs, archDocs] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH)]);
         const ideas = piecesFrom(ideaDocs);
-        const months = [...new Set([...ideas.map(i => String(i.plan || '')).filter(x => /^\d{4}-\d{2}$/.test(x)), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)])].sort().reverse();
+        const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
         const cur = today.slice(0, 7), nxt = M.addMonth(cur, 1);
         month ||= months.find(m => M.planState(ideas, m).state.startsWith('plan_')) || (M.planState(ideas, cur).state === 'live' && M.planState(ideas, nxt).state === 'none' && today.slice(8) <= '15' ? cur : nxt);

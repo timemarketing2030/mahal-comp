@@ -95,7 +95,7 @@ export async function render(ctx) {
             canCamp && !ro ? h('button', { class: 'btn primary', onclick: newCamp }, '➕ كامبين جديدة') : null,
             h('span', { class: 'small muted' }, 'الشغل على كل قطعة (كتابة، تصوير، اعتماد الإعلانات) من «مطلوب مني».')),
           ...(act.length ? act.map(campCard) : [h('div', { class: 'card' }, empty('مفيش كامبينات شغالة دلوقتي.'))]),
-          old.length ? h('details', { class: 'card', open: showDone, ontoggle: e => { showDone = e.target.open; } }, h('summary', {}, h('strong', {}, `الكامبينات المقفولة (${old.length})`)), old.map(campCard)) : null);
+          ...(old.length ? [h('details', { class: 'card', open: showDone, ontoggle: e => { showDone = e.target.open; } }, h('summary', {}, h('strong', {}, `الكامبينات المقفولة (${old.length})`)), old.map(campCard))] : []));
       };
       await draw();
     } catch (e) { root.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا الاستوديو: ', e.message)); }

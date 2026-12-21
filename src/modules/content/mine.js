@@ -143,7 +143,7 @@ export async function render(ctx) {
         go.onclick = () => { if (!idea.value.trim()) { msg.textContent = 'اكتب شرح الفكرة'; return; }
           run(go, msg, 'addIdea', { summary: idea.value.trim(), how_to_apply: how.value.trim(), kind: kind.value, source_platform: plat.value.trim(), link: link.value.trim() }, () => {}); };
         root.replaceChildren(
-          ctx.viewAs ? null : h('details', { class: 'card st-form', open: !my.length }, h('summary', {}, h('strong', {}, '➕ فكرة جديدة')),
+          ctx.viewAs ? '' : h('details', { class: 'card st-form', open: !my.length }, h('summary', {}, h('strong', {}, '➕ فكرة جديدة')),
             field('الفكرة', idea), field('إزاي نطبقها', how), field('النوع', kind), field('المصدر', plat), field('اللينك', link), go, msg),
           h('div', { class: 'card' }, h('strong', {}, `أفكاري: ${my.length}`), h('div', { class: 'chips' },
             h('span', { class: 'chip' }, `مستنية قرار: ${n(p => p.stage === 'new')}`), h('span', { class: 'chip' }, `شغالة: ${n(p => STAGES[p.stage] && p.stage !== 'new')}`),
