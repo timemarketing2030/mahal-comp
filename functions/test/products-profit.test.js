@@ -19,7 +19,7 @@ test('profitRule: الفاضي بياخد من إعدادات الحسابات',
 });
 
 test('ربح بالسالب بالقاعدة بيمنع الرفع', () => {
-  const it = { sku: 'Oud_001', name: 'x', price: 150, cost: 100, images: ['a'], journey: { data: { ship: 'نعم' } } };
+  const it = { sku: 'Oud_001', name: 'x', price: 150, cost: 100, weight: 0.1, images: ['a'], journey: { data: { ship: 'نعم' } } };
   assert.equal(planPush('salla', it, null, { taxPct: 15 }).action, 'create');
   assert.deepEqual(planPush('salla', it, null, { taxPct: 15, rule }).problems, ['ربح بالسالب']);
 });
@@ -30,7 +30,7 @@ test('skuCategories: قسم من رقم الكود', () => {
   assert.deepEqual(skuCategories(map, 'Oud_010'), ['222']);
   assert.deepEqual(skuCategories(map, 'Oud_011'), []);
   assert.deepEqual(skuCategories(map, 'Dhn_004'), ['333']);
-  const p = planPush('salla', { sku: 'Oud_003', name: 'x', price: 300, cost: 10, images: ['a'] }, null, { taxPct: 15, categoryId: ['900', '111'] });
+  const p = planPush('salla', { sku: 'Oud_003', name: 'x', price: 300, cost: 10, weight: 0.1, images: ['a'] }, null, { taxPct: 15, categoryId: ['900', '111'] });
   assert.deepEqual(p.payload.categories, [900, 111]);
 });
 
@@ -78,4 +78,13 @@ test('وزن تاني: خيار جوه المنتج الأساسي على سلة
   assert.deepEqual(calls.map(c => `${c[0]} ${c[1]}`), ['POST products/77/options', 'PUT products/variants/901', 'PUT products/variants/902']);
   assert.equal(calls[1][2].sku, 'Oud_050');
   assert.equal(calls[2][2].sku, 'Oud_051');
+});
+
+test('سلة: المنتج الجديد من غير وزن مقفول، والوزن من الاسم بيكفي', async () => {
+  const P = await import('../src/products.js');
+  const it = { sku: 'N1', name: 'منتج', price: 100, images: ['a'], status: 'ready' };
+  assert.match(P.planPush('salla', it, null, { taxPct: 15 }).problems.join(), /مفيش وزن/);
+  assert.equal(P.planPush('salla', { ...it, weight: 0.2 }, null, { taxPct: 15 }).action, 'create');
+  assert.equal(P.planPush('salla', { ...it, name: 'منتج 250 جرام' }, null, { taxPct: 15 }).action, 'create');
+  assert.equal(P.planPush('woocommerce', it, null, {}).action, 'create');
 });

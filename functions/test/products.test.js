@@ -32,7 +32,7 @@ test('المنتج الموحّد ← سلة: السعر من غير ضريبة 
   assert.deepEqual(b.categories, [5]);
   assert.equal(b.status, 'sale');
   assert.equal(b.images, undefined); // الصور بتترفع بعد الإنشاء من الوسيط
-  assert.deepEqual(P.planPush('salla', it, null, { taxPct: 15 }).images, { add: ['https://x/1.jpg'], remove: [] });
+  assert.deepEqual(P.planPush('salla', { ...it, weight: 0.1 }, null, { taxPct: 15 }).images, { add: ['https://x/1.jpg'], remove: [] });
   assert.equal(P.toChannel.salla(it, { create: true, hidden: true }).status, 'hidden');
 });
 
@@ -68,7 +68,7 @@ test('خطة الرفع: إنشاء، تحديث الحقول المتغيرة �
   assert.equal(up.action, 'update');
   assert.deepEqual(Object.keys(up.payload).sort(), ['cost_price', 'name', 'price']);
   assert.equal(up.payload.cost_price, 45);
-  const cr = P.planPush('salla', { ...base, sku: 'NEW' }, null, { taxPct: 15 });
+  const cr = P.planPush('salla', { ...base, sku: 'NEW', weight: 0.1 }, null, { taxPct: 15 });
   assert.equal(cr.action, 'create');
   const bad = P.planPush('salla', { sku: 'N', name: 'x', price: 50, cost: 60 }, null, {});
   assert.equal(bad.action, 'blocked');
