@@ -56,3 +56,30 @@ test('الكامبينات: التقدّم من القطع (المرفوضة ب�
   const c = M.sortCamps([{ id: 'a', status: 'done', created_at: '1' }, { id: 'b', status: 'active', due: '2027-02-01' }, { id: 'c', status: 'active', due: '2027-01-01' }, { id: 'd', status: 'done', created_at: '2' }]);
   assert.deepEqual(c.map(x => x.id), ['c', 'b', 'd', 'a']);
 });
+
+test('تقييم الفريق الشهري: التسليم في الميعاد، الإرجاع، النجوم، الأفكار، سرعة الرد', () => {
+  const stages = { brief: ['البريف والسيناريو', 'writer'], review: ['مراجعة واعتماد السيناريو', 'reviewer'], edit: ['التصميم والمونتاج', 'designer'], new: ['فكرة جديدة', 'approver'] };
+  const team = [{ email: 'w@x', name: 'كاتب', roles: ['writer'] }, { email: 'r@x', name: 'مراجع', roles: ['reviewer'] }, { email: 'd@x', name: 'مصمم', roles: ['designer'] }];
+  const ideas = [{ id: 'F1', stage: 'edit', created_by_email: 'W@x', created_at: '2026-12-02T08:00:00Z', deadlines: { brief: '2026-12-05', review: '2026-12-06' },
+    log: JSON.stringify([{ by: 'كاتب', at: '2026-12-05T20:00:00Z', text: 'البريف والسيناريو ← مراجعة واعتماد السيناريو' }, { by: 'مراجع', at: '2026-12-08T09:00:00Z', text: 'رجّعها لـ البريف والسيناريو — ناقص' },
+      { by: 'كاتب', at: '2026-12-09T09:00:00Z', text: 'البريف والسيناريو ← مراجعة واعتماد السيناريو' }, { by: 'مراجع', at: '2026-11-30T09:00:00Z', text: 'مراجعة واعتماد السيناريو ← التصميم والمونتاج' }]) },
+    { id: 'F2', stage: 'rejected', created_by_email: 'w@x', created_at: '2026-12-10T08:00:00Z', log: '' }];
+  const chat = [{ room: 'a', by: 'r@x', at: '2026-12-03T10:00:00Z', mentions: ['w@x'] }, { room: 'a', by: 'w@x', at: '2026-12-03T10:30:00Z', mentions: [] }, { room: 'a', by: 'x', at: '2026-12-04T10:00:00Z', mentions: ['d@x'] }];
+  const r = M.scoreMonth(ideas, team, chat, { F1: { stars: 4, at: '2026-12-20T00:00:00Z' } }, ...M.monthRange('2026-12'), stages);
+  const w = r.find(x => x.email === 'w@x'), rv = r.find(x => x.email === 'r@x'), d = r.find(x => x.email === 'd@x');
+  assert.equal(w.done, 2); assert.equal(w.onTime, 1); assert.equal(w.onTimePct, 50); assert.equal(w.returned, 1); assert.equal(w.ideas, 2); assert.equal(w.ideasOk, 1);
+  assert.equal(w.avgStars, 4); assert.equal(w.replyMin, 30); assert.equal(M.fmtMin(w.replyMin), '30 دقيقة');
+  assert.equal(rv.done, 0); assert.equal(rv.avgStars, 4); // سلّم الشهر اللي فات بس اشتغل على القطعة
+  assert.equal(d.ment, 1); assert.equal(d.replied, 0);
+  assert.deepEqual(M.monthRange('2026-12'), ['2026-12-01', '2027-01-01']);
+});
+
+test('جدول النشر الجاي ومكتبة الميديا', () => {
+  const ideas = [{ id: 'A', publish_date: '2026-12-21', stage: 'ready' }, { id: 'B', publish_date: '2026-12-27', stage: 'rejected' }, { id: 'C', publish_date: '2026-12-28', stage: 'edit', campaign: 'C1' }, { id: 'D', publish_date: '2026-12-29', stage: 'edit' }];
+  const w = M.weeksAhead(ideas, '2026-12-21', 2); // 21-12-2026 يوم اتنين، الأسبوع بيبدأ الأحد 20
+  assert.deepEqual(w.map(x => [x.from, x.to, x.n]), [['2026-12-20', '2026-12-26', 1], ['2026-12-27', '2027-01-02', 1]]);
+  const m = M.mediaItems([{ id: 'L1', file_id: 'f1', name: 'a.mp4', mime: 'video/mp4', size: '2097152', sub: 'raw', idea_id: 'A', at: '2026-12-02' }],
+    [{ id: 'A', final_idea: 'فكرة', stage: 'ready', product: 'منتج', publish_date: '2026-12-21', assets: JSON.stringify([{ id: 'f1', name: 'a.mp4' }, { id: 'f2', name: 'b.png', mime: 'image/png', sub: 'final', at: '2026-12-05', by: 'مصمم' }]) }, { id: 'Z', assets: 'خربان' }]);
+  assert.equal(m.length, 2); assert.equal(m[0].file_id, 'f2'); assert.equal(m[0].kind, 'image'); assert.equal(m[0].month, '2026-12'); assert.equal(m[0].product, 'منتج');
+  assert.equal(m[1].kind, 'video'); assert.equal(m[1].title, 'فكرة'); assert.equal(M.fmtSize(m[1].size), '2.0 ميجا');
+});
