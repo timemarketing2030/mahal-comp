@@ -264,6 +264,23 @@ export function stepChecks(cfg, step, doc, ctx = {}) {
   ];
   return [];
 }
+export const descSig = d => { let h = 0; for (const c of plainOf(d?.description || '') + '|' + JSON.stringify(d?.journey?.data?.sections || {})) h = (h * 31 + c.codePointAt(0)) >>> 0; return h.toString(36); };
+// الوصف اتغير (نصه أو أقسامه)؟ المراحل اللي فيها هيبرة (لينكات جوه الوصف) وخلصت بترجع، ومعاها اللي بعدها.
+export function descReopen(cfg, doc, step, patch, at = nowIso()) {
+  if (!step.fields.some(f => f.type === 'sections')) return {};
+  const after = applyPatch(doc, patch), now = descSig(after);
+  if (now === descSig(doc)) return {};
+  const out = {};
+  for (const s of cfg.steps) {
+    if (s.id === step.id || s.on !== 'product' || !s.fields.some(f => f.type === 'links') || !isDone(doc, s.id)) continue;
+    // لو اتسجّل الوصف اللي اتراجع عليه: يرجع بس لو الجديد مختلف عنه
+    const seen = doc.journey?.steps?.[s.id]?.descSig;
+    if (seen && seen === now) continue;
+    out['journey.steps.' + s.id] = { done: false, returned: { note: '🔁 الوصف اتعدّل بعد ما خلصت: راجع اللينكات وخلّص تاني', by: 'system', byName: 'المنصة', at } };
+    for (const d of dependents(cfg, s.id)) if (isDone(doc, d)) out['journey.steps.' + d] = { done: false, reopened: at, by: 'system' };
+  }
+  return out;
+}
 // نفس الـ patch بس متطبّق على نسخة من المستند (عشان نتأكد من الناقص قبل ما نكتب)
 export function applyPatch(doc, patch) {
   const d = structuredClone(doc || {});
@@ -306,6 +323,9 @@ export function act(cfg, who, a, doc, ctx = {}) {
   const patch = fieldsPatch(step, doc, a.values, isItem, cfg);
   // تعديل المدير على مرحلة خلصت بيرجّع اللي بعدها (عشان يتراجع تاني)
   if (st === 'done' && Object.keys(patch).length) for (const d of dependents(cfg, step.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: who.email };
+  // الوصف اتغير بعد ما مرحلة الهيبرة (السيو) خلصت ← ترجع لصاحبها يراجع اللينكات (زي «🔁 الوصف اتعدّل» في القديم)
+  const reDesc = isItem ? descReopen(cfg, doc, step, patch, at) : {};
+  if (Object.keys(reDesc).length) Object.assign(patch, reDesc);
   if (a.op === 'save') return { patch, log: `حفظ «${step.name}»` };
   if (a.op !== 'done') throw new Error('الخطوة دي مش مفهومة.');
   const after = applyPatch(doc, patch);
@@ -313,7 +333,7 @@ export function act(cfg, who, a, doc, ctx = {}) {
   const bad = stepChecks(cfg, step, after, ctx).filter(r => !r[2]);
   if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
   if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
-  patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at };
+  patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at, ...(isItem && step.fields.some(f => f.type === 'links') ? { descSig: descSig(after) } : {}) };
   if (step.kind === 'approve') { patch.status = 'ready'; patch['journey.doneAt'] = at; }
   return { patch, log: step.kind === 'approve' ? 'اعتمد المنتج (جاهز للرفع)' : `خلّص «${step.name}»` };
 }

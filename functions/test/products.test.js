@@ -127,3 +127,24 @@ test('الصور: بصمة لكل منصة، ووكومرس بيبعت الرو�
   assert.equal(w.payload.images[0].src, changed.images[0] + '#image.jpg');
   assert.equal(w.payload.images[1].src, 'https://cdn/1.png');
 });
+
+test('رفع سلة: الوسوم والرابط والوزن من الاسم والحقول الثابتة وعنوان الشحن المجاني', () => {
+  const it = { sku: 'Oud_003', name: 'عود كمبودي 250 جرام', price: 115, tags: 'عود، #بخور, عود', seoSlug: 'https://s.com/%D8%B9%D9%88%D8%AF/', images: ['https://i/1.jpg'], freeShip: 'نعم', status: 'live' };
+  const p = P.planPush('salla', it, null, { taxPct: 15, defaults: 'mahly_category_id=814202285\nbad key=1\nname=x', freeShipTitle: 'توصيل مجاني' });
+  assert.equal(p.action, 'create');
+  assert.deepEqual(p.payload.tags, ['عود', 'بخور']);
+  assert.equal(p.payload.metadata_url, 'عود');
+  assert.equal(p.payload.weight, 0.25);
+  assert.equal(p.payload.mahly_category_id, 814202285);
+  assert.equal(p.payload.name, 'عود كمبودي 250 جرام');
+  assert.equal(p.payload.promotion_title, 'توصيل مجاني');
+  assert.equal(P.weightFromName('دهن ١ كيلو'), 1);
+  // تحديث: الوسوم بس اللي اتغيرت
+  const remote = P.fromChannel.salla({ id: 9, sku: 'Oud_003', name: it.name, price: { amount: 100 }, regular_price: { amount: 100 }, sale_price: { amount: 0 }, unlimited_quantity: true, status: 'sale', tags: [{ id: 1, name: 'عود' }], metadata: { url: 'عود' }, images: [{ url: 'https://i/1.jpg' }] }, { taxPct: 15 });
+  const u = P.planPush('salla', { ...it, freeShip: null }, remote, { taxPct: 15 });
+  assert.equal(u.action, 'update');
+  assert.deepEqual(u.changes.map(c => c.field), ['tags']);
+  assert.deepEqual(Object.keys(u.payload).sort(), ['name', 'price', 'tags']);
+  // قايمة المنصة مافيهاش وسوم خالص ← مش فرق
+  assert.equal(P.planPush('salla', it, { ...remote, tags: null }, { taxPct: 15 }).action, 'same');
+});

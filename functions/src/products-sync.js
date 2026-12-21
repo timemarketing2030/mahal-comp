@@ -114,7 +114,20 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   for (const p of plan) {
     if (!['create', 'update'].includes(p.action)) continue;
     try {
+      // الوسوم: الأسماء ← أرقامها على المنصة (والناقص يتعمل). اللي ماتضافش بيطلع تنبيه ومابيوقفش الرفع
+      let tagIds = null;
+      if (Array.isArray(p.payload.tags) && send.tagIds) {
+        const t = await send.tagIds(p.payload.tags);
+        tagIds = t.ids.length ? t.ids : null;
+        if (t.bad.length) p.warn = [p.warn, 'وسوم ماتضافتش (ضيفها بإيدك): ' + t.bad.join('، ')].filter(Boolean).join(' · ');
+      }
+      delete p.payload.tags;
+      if (tagIds && p.action === 'update') p.payload.tags = tagIds;
       let res = await send(p.action, p.ref, p.payload);
+      if (tagIds && p.action === 'create' && res.id != null) {
+        res = await send('update', res.id, { name: p.payload.name, price: p.payload.price, tags: tagIds })
+          .catch(e => { p.warn = [p.warn, 'الوسوم ماتحطتش: ' + e.message].filter(Boolean).join(' · '); return res; });
+      }
       const ref = String(res.id ?? p.ref);
       const item = rows.find(r => r.item.id === p.id).item;
       // سلة: الصور واحدة واحدة من الوسيط (من الدرايف أو من الرابط)، وبعدها القديمة تتمسح، وبعدها الحالة
@@ -146,6 +159,19 @@ async function sallaSender(s) {
   };
   const send = (action, ref, payload) => call(action === 'create' ? 'POST' : 'PUT', action === 'create' ? 'products' : `products/${ref}`, payload);
   send.status = (ref, status) => call('POST', `products/${ref}/status`, { status });
+  // وسم بالاسم: يدوّر عليه، ولو مش موجود يعمله (POST products/tags لازم يبقى مسموح في الوسيط)
+  send.tagIds = async names => {
+    const ids = [], bad = [];
+    for (const name of names.slice(0, 20)) {
+      try {
+        const g = await sallaGet(`https://api.salla.dev/admin/v2/products/tags?keyword=${encodeURIComponent(name)}`, s.accessToken);
+        let hit = (g.body?.data || []).find(t => String(t.name).trim() === name);
+        if (!hit) hit = await call('POST', 'products/tags', { name });
+        if (hit?.id != null) ids.push(hit.id); else bad.push(name);
+      } catch { bad.push(name); }
+    }
+    return { ids, bad };
+  };
   send.get = async ref => { const g = await sallaGet(`https://api.salla.dev/admin/v2/products/${ref}`, s.accessToken); return g.status === 200 ? g.body?.data || {} : {}; };
   // الرفع بالملف (multipart) لازم من الوسيط: هو اللي بيجيب الصورة من الدرايف أو من الرابط ويبعتها لسلة
   send.images = async (ref, { add = [], remove = [] }, alt) => {
