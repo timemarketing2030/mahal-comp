@@ -3,7 +3,7 @@
 // الملفات بتتعمل من السيرفر وقت الطلب: البوليصات PDF واحد بنفس ترتيب الطلبات، والفواتير بيانات بتتطبع في المتصفح.
 import { PDFDocument } from 'pdf-lib';
 import { FieldValue } from 'firebase-admin/firestore';
-import { relay, salla, isTarget, addrOf } from './salla-issue.js';
+import { relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
 import { spGet, AMAZON } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
@@ -158,7 +158,7 @@ export async function bundleInvoices(db, WS, brandId, id) {
     const [iv, d] = await Promise.all([
       salla(ctx.r, ctx.token, 'get', `orders/invoices?order_id=${o.id}`).catch(() => null),
       salla(ctx.r, ctx.token, 'get', `orders/${o.id}`).catch(() => null)]);
-    const inv = (iv?.body?.data || [])[0], od = d?.body?.data || {};
+    const inv = (iv?.body?.data || [])[0], od = (await withShipments(ctx.r, ctx.token, d?.body?.data)) || {};
     if (!inv) { missing.push(o.ref + ': سلة لسه ماعملتش الفاتورة'); continue; }
     const full = (await salla(ctx.r, ctx.token, 'get', `orders/invoices/${inv.id}`).catch(() => null))?.body?.data || {};
     const c = od.customer || {};

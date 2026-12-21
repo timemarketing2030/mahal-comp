@@ -101,7 +101,14 @@ async function defaultBranch(r, token) {
 }
 
 // عنوان الطلب بالشكل اللي سلة عايزاه: لو التفاصيل فيها أسامي الدولة والمدينة بس، بنجيب أرقامهم من سلة
-async function resolveShipTo(r, token, det) {
+// تفاصيل الطلب اللي سلة بتديها لتطبيقنا مافيهاش العنوان، بس orders/{id}/shipments (صلاحية الطلبات) فيها ship_to
+export async function withShipments(r, token, det) {
+  if (!det?.id || addrOf(det)) return det;
+  const s = (await salla(r, token, 'get', `orders/${det.id}/shipments`).catch(() => null))?.body?.data;
+  return Array.isArray(s) && s.length ? { ...det, shipments: s } : det;
+}
+async function resolveShipTo(r, token, det0) {
+  const det = await withShipments(r, token, det0);
   const direct = shipToOf(det);
   if (direct) return direct;
   const a = addrOf(det);
@@ -177,7 +184,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (item.convert && item.ok !== false && !item.skip) { // التحويل محتاج عنوان الشحن؛ لو سلة مابتديهوش لتطبيقنا نقول من المعاينة
       const dd = det || (await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data || null;
       if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || dd?.urls?.admin || null;
-        item.msg = `محتاج يتحول لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (سلة مابتديش عنوان الشحن لتطبيقنا)، وبعدها يتصدر من هنا`; }
+        item.msg = `محتاج يتحول لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (عنوان الشحن ناقص أو مش متعرّف في سلة)، وبعدها يتصدر من هنا`; }
     }
     plan.push(item);
   }
@@ -195,7 +202,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const to = await resolveShipTo(r, token, d);
     if (!to) { // تطبيقنا مالوش صلاحية الشحن فسلة مابتديناش عنوان الشحن، والتحويل من غيره بيترفض
       p.ok = false; p.step = 'convert'; p.manual = d?.urls?.admin || null;
-      p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} محتاج عنوان الشحن، وسلة مابتديهوش لتطبيقنا. حوّله من صفحة الطلب في سلة (قلم «شركة التوصيل») وبعدين صدّره من هنا`;
+      p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} محتاج عنوان الشحن، وماعرفناش نقراه من شحنة الطلب في سلة. حوّله من صفحة الطلب في سلة (قلم «شركة التوصيل») وبعدين صدّره من هنا`;
       continue;
     }
     body.ship_to = to;
