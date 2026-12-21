@@ -1,8 +1,9 @@
 // السيو: «بحث جوجل» من سيرش كونسول (النقرات، الظهور، نسبة النقر، الترتيب، الكلمات والصفحات).
 // القراية من السيرفر (seoSearch) بحساب المنصة، والخاصية إعداد في البراند: modules.seo.gscSite. أساس داشبورد السيو.
 import { h, empty } from '../../core/ui.js';
+import { workTab } from './work.js';
 
-const ui = { days: 28 };
+const ui = { days: 28, tab: 'gsc' };
 const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
 const pct = v => (v ?? 0).toFixed(1) + '%';
 
@@ -43,8 +44,20 @@ function table(title, rows, label, link = false) {
 
 const DEVICES = { MOBILE: 'موبايل', DESKTOP: 'كمبيوتر', TABLET: 'تابلت' };
 
-export async function render({ store, brand }) {
-  const wrap = h('div', { class: 'seo' });
+export async function render(ctx) {
+  const tabs = h('div', { class: 'tabs' }), body = h('div', {});
+  const draw = async () => {
+    tabs.replaceChildren(...[['gsc', '📈 بحث جوجل'], ['work', '🧹 شغل السيو']].map(([k, l]) =>
+      h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
+    body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
+    body.replaceChildren(ui.tab === 'work' ? await workTab(ctx) : await gscTab(ctx));
+  };
+  await draw();
+  return h('div', { class: 'seo' }, tabs, body);
+}
+
+async function gscTab({ store, brand }) {
+  const wrap = h('div', {});
   const show = (...xs) => wrap.replaceChildren(...xs.flat(Infinity).filter(x => x != null && x !== false && x !== ''));
   const load = async (fresh = false) => {
     const bar = h('div', { class: 'chips' },
