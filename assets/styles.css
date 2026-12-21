@@ -416,5 +416,5 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pl-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
 .pl-fields label.f { display:flex; flex-direction:column; gap:4px; }
 .pl-fields label.f > span { font-size:.85em; color:var(--muted,#6b5b4b); }
-.pl-fields textarea, .pl-fields input { width:100%; box-sizing:border-box; }
+.pl-fields textarea, .pl-fields input { width:100%; box-sizing:border-box; font:inherit; }
 .pre { white-space:pre-wrap; }
