@@ -53,6 +53,7 @@ export const canDoWith = roles => {
 const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 export const livePieces = (ideas, today = ryToday()) => ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
 export const isLate = (p, today = ryToday()) => { const d = p.deadlines?.[p.stage]; return !!d && String(d).slice(0, 10) < today; };
+export const CAMP_ROLES = ['admin', 'approver', 'manager', 'ads', 'owner'];
 // صفوف شيت الكامبينات ← كامبينات (أول صف هو العناوين)
 export function campRows(rows) {
   const sorted = rows.slice().sort((a, b) => (+a.o || 0) - (+b.o || 0)), head = sorted.shift()?.v || [];
@@ -66,9 +67,9 @@ export async function myCount(store, email) {
   if (!me) return null;
   const mine = livePieces(piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')))).filter(canDoWith(rolesOf(me)));
   const roles = rolesOf(me);
-  // مسؤول الإعلانات في الاستوديو: كام كامبين شغالة (حتى لو صفر، عشان دوره يبان في صفحته)
+  // اللي يقدر يفتح كامبين (الميديا باير، المعتمد، المدير، المالك، مدير النظام): كام كامبين شغالة، حتى لو صفر، عشان فتح الكامبين يبان في صفحته
   let camps = null;
-  if (roles.includes('ads')) { const rows = await R.list('rows', R.F.where('s', '==', 'الكامبينات')).catch(() => null); if (rows) camps = { active: campRows(rows).filter(c => c.id && c.status === 'active').length }; }
+  if (CAMP_ROLES.some(r => roles.includes(r))) { const rows = await R.list('rows', R.F.where('s', '==', 'الكامبينات')).catch(() => null); if (rows) camps = { active: campRows(rows).filter(c => c.id && c.status === 'active').length }; }
   return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps };
 }
 
