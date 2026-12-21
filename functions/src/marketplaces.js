@@ -60,8 +60,10 @@ export async function noonSession(k) {
   if (r.status >= 300) fail(`نون ردت بخطأ وقت الدخول (${r.status}): ${String(r.body?.message || '').slice(0, 150)}`);
   const cookie = (r.headers.getSetCookie?.() || [r.headers.get('set-cookie')]).filter(Boolean).map(c => c.split(';')[0]).join('; ');
   if (!cookie) fail('نون مارجّعتش جلسة دخول.');
-  return { cookie, get: (p) => call(NOON_BASE + p, { headers: { Cookie: cookie, 'User-Agent': UA } }),
-    post: (p, b) => call(NOON_BASE + p, { method: 'POST', headers: { Cookie: cookie, 'User-Agent': UA, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }) };
+  // نون بتطلب X-Project (كود المشروع) في كل طلب بعد الدخول (الكتالوج بيرفض من غيره)
+  const hd = { Cookie: cookie, 'User-Agent': UA, 'X-Project': k.projectCode };
+  return { cookie, get: (p) => call(NOON_BASE + p, { headers: hd }),
+    post: (p, b) => call(NOON_BASE + p, { method: 'POST', headers: { ...hd, 'Content-Type': 'application/json' }, body: JSON.stringify(b) }) };
 }
 
 // ─── أمازون SP-API ───
@@ -124,6 +126,14 @@ export function amazonShipmentBody({ marketplaceId, items, tracking, carrier = '
 // نون FBN (نون هي اللي بتشحن): مافيش قايمة طلبات في الـ API، فبنطلب تقرير الطلبات (Impex) ونستنى الملف.
 // نون بتسمح بحوالي 20 تقرير كل نص ساعة، فبنطلب تقرير واحد في كل سحب.
 export const NOON_ORDERS_EXPORT = 'noon_noonoms_ordersexport';
+// وقت الربط: نتأكد إن الحساب يقدر يطلب تقرير الطلبات (FBN) قبل ما نقول «اتربط»
+export async function noonCanExportOrders(ses) {
+  const r = await ses.get('/impex/v1/export/category/list');
+  if (r.status === 403) fail('مستخدم الـ API في نون مالوش صلاحية التقارير. من User Access ← Manage Role ادّيله Project Viewer على الأقل.');
+  if (r.status !== 200) return null; // مش هنوقف الربط عشان قايمة التقارير بس
+  const list = r.body?.export_categories || r.body?.categories || [];
+  return list.some(c => (c.export_category_code || c.code) === NOON_ORDERS_EXPORT);
+}
 export async function noonOrdersCsv(ses, from, to, deadline) {
   const day = d => d.toISOString().slice(0, 10);
   const c = await ses.post('/impex/v1/export/create', { export_category_code: NOON_ORDERS_EXPORT, params: { from_date: day(from), to_date: day(to) } });

@@ -115,7 +115,7 @@ export const CONNECT_FIELDS = {
     shared: { label: 'استخدم مفتاح تطبيق لوحة الطلبات المتثبّت', note: 'لو المتجر متثبّت عليه تطبيق لوحة طلبات خاص بالبراند، السيرفر بياخد نفس مفتاحه المحفوظ (وبيتجدد لوحده) من غير ما نغيّر حاجة في سلة.' },
   },
   trendyol: {
-    help: 'من لوحة بائع ترينديول (بحساب صاحب الحساب الرئيسي): Account Details ← Integration Details. هتلاقي Seller ID و API Key و API Secret. ترينديول مابتدّيش ربط بضغطة، فدول بيتلزقوا مرة واحدة.',
+    help: 'من لوحة بائع ترينديول (بحساب صاحب الحساب الرئيسي): Account Details ← Integration Details. هتلاقي Seller ID و API Key و API Secret. لو الصفحة مش ظاهرة عندك (بائعين الخليج أحيانًا)، اطلبهم من دعم ترينديول. ترينديول مابتدّيش ربط بضغطة، فدول بيتلزقوا مرة واحدة.',
     fields: [
       { id: 'sellerId', label: 'Seller ID', placeholder: '123456' },
       { id: 'apiKey', label: 'API Key', placeholder: '' },
@@ -124,7 +124,7 @@ export const CONNECT_FIELDS = {
     ],
   },
   noon: {
-    help: 'من noon partners: User & Access ← Project users ← اعمل API user ← نزّل ملف المفاتيح (JSON) والزق محتواه كله هنا. لو نون هي اللي بتشحن (FBN) سيب كود المستودع فاضي، والطلبات هتيجي من تقرير الطلبات كل ربع ساعة. كود مستودع FBPI بس لو انت اللي بتشحن.',
+    help: 'من noon partners: User & Access (أو Access) ← API Users ← Add Service Account، اختار دور Project Viewer (كفاية للقراءة) ← Add، هينزل ملف المفاتيح (JSON) مرة واحدة بس؛ الزق محتواه كله هنا. لو نون هي اللي بتشحن (FBN) سيب كود المستودع فاضي، والطلبات هتيجي من تقرير الطلبات كل ربع ساعة. كود مستودع FBPI بس لو انت اللي بتشحن.',
     fields: [
       { id: 'keyJson', label: 'محتوى ملف المفاتيح (JSON)', placeholder: '{"key_id": …}', secret: true },
       { id: 'warehouseCode', label: 'كود مستودع FBPI (فاضي لو FBN)', placeholder: '' },

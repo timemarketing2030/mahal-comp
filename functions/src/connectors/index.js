@@ -2,7 +2,7 @@
 // لو المفاتيح غلط بيرمي خطأ برسالة عربي واضحة. المفاتيح نفسها مابترجعش للمتصفح أبدًا.
 
 import { sallaGet } from '../salla-http.js';
-import { trendyolOrders, parseNoonKey, noonSession, spGet, AMAZON } from '../marketplaces.js';
+import { trendyolOrders, parseNoonKey, noonSession, noonCanExportOrders, spGet, AMAZON } from '../marketplaces.js';
 import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
 import { aramexTest } from '../aramex.js';
 
@@ -88,6 +88,7 @@ export const TESTERS = {
       orders = (r.body?.orders || []).length;
     }
     if (who.status !== 200) fail(`نون رفضت الجلسة (${who.status}).`);
+    if (!wh && (await noonCanExportOrders(ses)) === false) fail('حساب نون ده مافيهوش تقرير الطلبات (FBN). لو انت اللي بتشحن اكتب كود مستودع FBPI.');
     return { secret: { ...k, warehouseCode: wh || null }, info: { account: `نون · ${who.body?.username || who.body?.email || k.projectCode}`, orders, mode: wh ? 'FBPI' : 'FBN' } };
   },
   // أمازون: تطبيق «Mahal Comp» ← LWA credentials (Client ID + Secret) + «Authorize» من نفس الصفحة (Refresh token)
