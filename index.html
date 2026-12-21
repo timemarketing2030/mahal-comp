@@ -10,6 +10,23 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="assets/styles.css">
+  <!-- بنبدأ تحميل ملفات الفتح كلها مع بعض بدل ما كل ملف يستنى اللي قبله (كانت حوالي 6 أدوار ورا بعض).
+       لو رقم نسخة Firebase اتغيّر في store.js غيّره هنا كمان. -->
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.9.0/firebase-app.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.9.0/firebase-auth.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.9.0/firebase-firestore.js">
+  <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/12.9.0/firebase-functions.js">
+  <link rel="modulepreload" href="src/core/store.js">
+  <link rel="modulepreload" href="src/modules/index.js">
+  <link rel="modulepreload" href="src/modules/products/model.js">
+  <link rel="modulepreload" href="src/connectors/index.js">
+  <link rel="modulepreload" href="src/demo/seed.js">
+  <link rel="modulepreload" href="src/core/sound.js">
+  <link rel="modulepreload" href="src/modules/mytasks.js">
+  <link rel="modulepreload" href="src/modules/home.js">
+  <link rel="modulepreload" href="src/core/mirror.js">
+  <link rel="modulepreload" href="src/core/remote.js">
+  <link rel="modulepreload" href="src/core/rules.js">
 </head>
 <body>
   <div id="app"><div class="loading">بيحمّل…</div></div>
