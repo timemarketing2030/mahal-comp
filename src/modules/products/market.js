@@ -12,11 +12,11 @@ export const pendingOn = (items, type) => items.filter(i => !i.deleted && ['read
 
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
-export function marketTab(env) {
+// «مستني يتضاف» لمنصة واحدة: اللي خلص الرحلة ولسه مااتعلّمش إنه اترفع عليها
+export function readyOn(env, type) {
   const { brand, store, state, user, member } = env;
   const email = (user?.email || member?.email || '').toLowerCase();
-  const chs = myChannels(brand, email);
-  if (!chs.length) return empty('مفيش قناة بيع متسجلة باسمك في البراند ده.');
+  const chs = [type];
   const items = state.items || [];
   const mark = async (it, type, on) => {
     const url = on ? (prompt(`لينك المنتج على ${CONNECTORS[type]?.name || type} (اختياري):`, '') ?? null) : null;
