@@ -1393,7 +1393,13 @@ export const payroll = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
   const owns = p => who.boss || (Object.keys(p.split || {}).length > 0 && Object.keys(p.split || {}).every(b => who.brands.includes(b)));
   if (action === 'list') {
     const rows = (await col.get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.deleted && sees(p));
-    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands };
+    // فريق المنصة: كل عضو بالبراندات اللي ليه فيها دور، عشان يظهر جاهز ويتكتب راتبه بس
+    const team = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }))
+      .filter(m => !m.disabled && !m.removed)
+      .map(m => ({ email: m.email, name: m.name || m.email, boss: !!(m.isOwner || m.isAdmin),
+        brands: Object.entries(m.brands || {}).filter(([, b]) => b && (b.manager || Object.keys(b.modules || {}).length)).map(([id]) => id) }))
+      .filter(m => who.boss || m.brands.some(b => who.brands.includes(b)));
+    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands, team };
   }
   const ym = v => /^\d{4}-(0[1-9]|1[0-2])$/.test(v || '');
   const cleanId = v => String(v || '').replace(/[^\w-]/g, '').slice(0, 40);

@@ -124,7 +124,7 @@ function demoStore() {
       }
       if (name === 'payroll') {
         const P = (db.payroll ||= []);
-        if (data.action === 'list') return { rows: P.filter(r => !r.deleted).map(r => ({ ...r, editable: true })), brands: null };
+        if (data.action === 'list') return { rows: P.filter(r => !r.deleted).map(r => ({ ...r, editable: true })), brands: null, team: db.members.map(m => ({ email: m.email, name: m.name || m.email, boss: !!(m.isOwner || m.isAdmin), brands: Object.keys(m.brands || {}) })) };
         if (data.action === 'save') { const r = { ...data.row, amount: +data.row.amount, currency: 'SAR', deleted: false }; const i = P.findIndex(x => x.id === data.id); if (i >= 0) P[i] = { ...P[i], ...r }; else P.push({ id: 'p' + Date.now().toString(36), ...r }); save(); return { ok: true }; }
         const x = P.find(r => r.id === data.id); if (x) { if (data.action === 'stop') x.until = data.row.until; else x.deleted = true; save(); } return { ok: true };
       }
