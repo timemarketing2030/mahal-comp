@@ -710,6 +710,22 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
     for (const p of PROBE) { try { const x = await sallaCall(r, sec.accessToken, 'get', p); out.push({ path: p, status: x.status, body: JSON.stringify(x.body ?? '').slice(0, 600) }); } catch (e) { out.push({ path: p, error: String(e.message || e).slice(0, 200) }); } }
     return { scope: sec.scope || null, results: out };
   }
+  if (action === 'probeProduct') { // تشخيص لمدير النظام بس: تجربة حقول على منتج تجربة (اسمه بيبدأ بـ 🧪) وقراية اللي اتقبل منها. مابيلمسش أي منتج تاني.
+    if (!m?.isAdmin) throw new HttpsError('permission-denied', 'لمدير النظام بس.');
+    const ref = String(req.data?.ref || ''); const body = req.data?.body;
+    if (!/^\d+$/.test(ref)) throw new HttpsError('invalid-argument', 'رقم المنتج.');
+    const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
+    if (!sec?.accessToken) throw new HttpsError('failed-precondition', 'سلة مش متوصلة');
+    const r = await sallaRelay();
+    const pick = d => ({ name: d?.name, status: d?.status, show_in_mahly_app: d?.show_in_mahly_app, mahly_category_id: d?.mahly_category_id, google_taxonomy: d?.google_taxonomy ?? null, salla_taxonomy: d?.salla_taxonomy ?? null, manufacture_country: d?.manufacture_country ?? null, channels: d?.channels, mpn: d?.mpn, gtin: d?.gtin });
+    const before = await sallaCall(r, sec.accessToken, 'get', `products/${ref}`);
+    const cur = before.body?.data;
+    if (!String(cur?.name || '').startsWith('🧪')) throw new HttpsError('failed-precondition', 'ده مش منتج تجربة (اسمه لازم يبدأ بـ 🧪).');
+    if (!body || typeof body !== 'object') return { before: pick(cur) };
+    const put = await sallaCall(r, sec.accessToken, 'put', `products/${ref}`, { name: cur.name, price: cur.price?.amount, ...body });
+    const after = await sallaCall(r, sec.accessToken, 'get', `products/${ref}`);
+    return { status: put.status, error: put.status >= 300 ? JSON.stringify(put.body?.error || put.body || '').slice(0, 600) : null, before: pick(cur), after: pick(after.body?.data) };
+  }
   const need = TOOL_NEEDS[action]; if (!need) throw new HttpsError('invalid-argument', 'أمر مش معروف');
   const ok = admin || need.some(n => { const [mod, role] = n.split(':'); const r = roleOf(mod); return r && r !== 'viewer' && (!role || r === role); });
   if (!ok) throw new HttpsError('permission-denied', 'مالكش صلاحية على الحركة دي.');
