@@ -2,6 +2,7 @@
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
 import { salesSyncData } from './sales-sync.js';
 import { cleanReport, formatReport } from './sales-reports.js';
+import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
@@ -806,6 +807,23 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       const out = await notifyUsers(to, { type: 'report', title: f.title, body: f.body, long: true, link: `#/${brandId}/sales`, brandId }, { email, name: 'تطبيق المبيعات' });
       await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body }, { merge: true });
       return res.json(out);
+    }
+    if (action === 'libUpload') { // مكتبة آراء العملاء على الدرايف (بدل مهمة Claude المجدولة): رأي واحد في كل طلب، ومرة واحدة لكل رأي
+      if (role !== 'manager') return res.status(403).json({ error: 'رفع المكتبة للإدارة بس' });
+      const it = args.item || {}, id = String(it.id || '').replace(/[^\w-]/g, '').slice(0, 60);
+      if (!id) return res.status(400).json({ error: 'ناقص رقم الرأي' });
+      const folderId = folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder);
+      if (!folderId) return res.status(412).json({ error: 'فولدر مكتبة الآراء مش متحدد في قواعد البراند.' });
+      const lock = db.doc(`${WS}/counters/lib_${brandId}_${id}`), prev = (await lock.get()).data();
+      if (prev?.link) return res.json({ link: prev.link, dup: true });
+      const links = [];
+      for (const f of libFiles(it)) {
+        const r = await relayCall({ action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
+        if (!r?.ok) return res.status(502).json({ error: r?.error || 'الوسيط مارفعش الملف (محتاج نسخة الوسيط الجديدة؟)' });
+        links.push(r.url);
+      }
+      await lock.set({ link: links[0], files: links.length, at: new Date(), by: email });
+      return res.json({ link: links[0], files: links.length });
     }
     if (action === 'order') {
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
