@@ -126,6 +126,10 @@ export async function bundleInvoices(db, WS, brandId, id) {
   if (!b) throw new Error('التجميعة مش موجودة');
   if (b.channel !== 'salla') return { invoices: [], missing: ['فواتير القناة دي لسه مش من المنصة'] };
   const ctx = await sallaCtx(db, WS, brandId), invoices = [], missing = [];
+  // بيانات البائع من المتجر نفسه (الاسم واللوجو والرقم الضريبي) عشان الفاتورة تبقى شبه فاتورة المتجر
+  const st = (await salla(ctx.r, ctx.token, 'get', 'store/info').catch(() => null))?.body?.data || {};
+  const seller = { name: st.name || '', vat: String(st.tax_number || st.licenses?.tax_number || st.vat_number || ''), cr: String(st.commercial_number || st.licenses?.commercial_number || ''),
+    logo: await imgData(st.avatar || st.logo || ''), domain: st.domain || '' };
   for (const o of b.orders) {
     if (!o.id) { missing.push(o.ref + ': مالوش رقم في سلة'); continue; }
     const [iv, d] = await Promise.all([
@@ -133,16 +137,19 @@ export async function bundleInvoices(db, WS, brandId, id) {
       salla(ctx.r, ctx.token, 'get', `orders/${o.id}`).catch(() => null)]);
     const inv = (iv?.body?.data || [])[0], od = d?.body?.data || {};
     if (!inv) { missing.push(o.ref + ': سلة لسه ماعملتش الفاتورة'); continue; }
+    const full = (await salla(ctx.r, ctx.token, 'get', `orders/invoices/${inv.id}`).catch(() => null))?.body?.data || {};
     const c = od.customer || {};
     invoices.push({
       ref: o.ref, number: inv.invoice_number, type: inv.type || 'فاتورة ضريبية', date: inv.date, payment: inv.payment_method,
       customer: { name: c.full_name || [c.first_name, c.last_name].filter(Boolean).join(' '), phone: String((c.mobile_code || '') + (c.mobile || '')), city: c.city || o.city || '' },
-      items: (od.items || o.items || []).map(i => ({ name: i.name, qty: i.quantity ?? i.qty ?? 1, price: i.amounts?.total?.amount ?? i.price?.amount ?? null })),
+      items: full.items?.length ? full.items.map(i => ({ name: i.name, desc: String(i.description || '').trim().slice(0, 240), sku: i.sku || '', qty: i.quantity ?? 1, price: i.price?.amount ?? null, tax: i.tax?.amount?.amount ?? null, total: i.total?.amount ?? null }))
+        : (od.items || o.items || []).map(i => ({ name: i.name, qty: i.quantity ?? i.qty ?? 1, price: i.amounts?.total?.amount ?? i.price?.amount ?? null })),
+      issuedAt: full.created_at?.date || od.date?.date || inv.date || null,
       subTotal: inv.sub_total?.amount, shipping: inv.shipping_cost?.amount, discount: inv.discount?.amount, taxPct: inv.tax?.percent, tax: inv.tax?.amount?.amount, total: Math.round((inv.total?.amount || 0) * 100) / 100,
       at: od.date?.date || null,
     });
   }
-  return { invoices, missing };
+  return { invoices, missing, seller };
 }
 
 // الطلبات اللي اتصدرت من المنصة (سجل salla_issue) في آخر أيام ومش في أي تجميعة بتدخل التجميعة المفتوحة

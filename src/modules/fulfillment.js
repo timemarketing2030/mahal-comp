@@ -3,6 +3,7 @@
 // وكل طلب بيتفحص بحالته الحقيقية في سلة وقواعد البراند. الإصدار مباشر على سلة من السيرفر، مفيش Claude ولا متصفح.
 // التجميعات من المنصة: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته، والبوليصات PDF من السيرفر والفواتير بتتطبع من هنا.
 // تجميعات لوحة الطلبات القديمة بتفضل ظاهرة تحتها لحد ما تخلص.
+import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
@@ -114,13 +115,11 @@ export async function render(ctx) {
     } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
   async function invoices(b, btn) {
-    const w = window.open('', '_blank'); if (!w) return toast('⚠️ المتصفح قفل الصفحة الجديدة — اسمح بالنوافذ المنبثقة');
-    w.document.write('<p style="font-family:sans-serif">بيجهّز الفواتير…</p>');
-    btn.disabled = true;
+    btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز الفواتير…';
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id });
-      w.document.open(); w.document.write(invoiceHtml(r.invoices || [], b)); w.document.close();
+      if (r.invoices?.length) saveAll([await invoicesPdf(r.invoices, b, r.seller)]);
       if (r.missing?.length) toast('ناقص: ' + r.missing.join(' · '));
-    } catch (e) { w.close(); toast('⚠️ ' + e.message); } finally { btn.disabled = false; }
+    } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
   // «📤 ابعت الكل» للتجميعة: البوليصات PDF + الفواتير (ملف يتفتح ويتطبع) في مشاركة واحدة (واتساب للمجهز).
   // المشاركة لازم تبقى في نفس الضغطة، فأول ضغطة بتجهّز الملفات والتانية بتبعت.
@@ -137,7 +136,7 @@ export async function render(ctx) {
       const [l, inv] = await Promise.all([store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id })]);
       const fs = [];
       if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
-      if (inv.invoices?.length) fs.push(await invoicesPdf(inv.invoices, b));
+      if (inv.invoices?.length) fs.push(await invoicesPdf(inv.invoices, b, inv.seller));
       const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
       if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
       const miss = [...(l.missing || []), ...(inv.missing || []), ...gf.missing]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
@@ -184,31 +183,58 @@ export async function render(ctx) {
   }
 
   // الفواتير PDF من غير مكتبات: كل فاتورة بتترسم على صفحة A4 (الكانفاس بيكتب العربي صح) وبتتحط JPEG في ملف PDF
-  async function invoicePage(i) {
+  // QR الزكاة (المرحلة الأولى): TLV للبائع والرقم الضريبي والوقت والإجمالي والضريبة، base64
+  function zatcaQr(sellerName, vat, when, total, tax) {
+    const enc = new TextEncoder(), parts = [];
+    [sellerName, vat, when, Number(total || 0).toFixed(2), Number(tax || 0).toFixed(2)].forEach((v, k) => { const b = enc.encode(String(v)); parts.push(k + 1, b.length, ...b); });
+    return btoa(String.fromCharCode(...parts));
+  }
+  async function invoicePage(i, seller = {}) {
     const W = 1240, H = 1754, c = document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.direction = 'rtl'; x.fillStyle = '#222';
-    const R0 = W - 90, L0 = 90; let y = 110;
-    const txt = (t, xx, font, align = 'right') => { x.font = font; x.textAlign = align; x.fillText(String(t ?? ''), xx, y); };
-    txt(R.invoiceSeller || brand.name, R0, 'bold 46px Tahoma, sans-serif'); txt(i.type || 'فاتورة ضريبية', L0, 'bold 36px Tahoma, sans-serif', 'left'); y += 52;
-    if (R.invoiceVat) txt('الرقم الضريبي: ' + R.invoiceVat, R0, '28px Tahoma, sans-serif');
-    txt('رقم الفاتورة: ' + (i.number || ''), L0, '28px Tahoma, sans-serif', 'left'); y += 42;
-    txt('رقم الطلب: ' + i.ref, L0, '28px Tahoma, sans-serif', 'left'); y += 42;
-    txt('التاريخ: ' + (i.date || ''), L0, '28px Tahoma, sans-serif', 'left'); y += 30;
-    x.fillRect(L0, y, W - 180, 3); y += 60;
-    txt('العميل: ' + (i.customer?.name || '') + ' · ' + (i.customer?.city || '') + ' · ' + (i.customer?.phone || ''), R0, '30px Tahoma, sans-serif'); y += 60;
-    x.fillStyle = '#f0f0f0'; x.fillRect(L0, y - 38, W - 180, 54); x.fillStyle = '#222';
-    txt('المنتج', R0 - 10, 'bold 28px Tahoma, sans-serif'); txt('الكمية', 330, 'bold 28px Tahoma, sans-serif', 'center'); txt('السعر', L0 + 10, 'bold 28px Tahoma, sans-serif', 'left'); y += 60;
-    for (const it of (i.items || []).slice(0, 18)) {
-      const lines = wrap((x.font = '28px Tahoma, sans-serif', x), it.name || '', 700);
-      lines.slice(0, 2).forEach((l, k) => { txt(l, R0 - 10, '28px Tahoma, sans-serif'); if (!k) { txt(it.qty, 330, '28px Tahoma, sans-serif', 'center'); txt(money(it.price), L0 + 10, '28px Tahoma, sans-serif', 'left'); } y += 40; });
-      x.fillStyle = '#ddd'; x.fillRect(L0, y - 24, W - 180, 1); x.fillStyle = '#222'; y += 14;
+    const R0 = W - 80, L0 = 80; let y = 80;
+    const F = (sz, b) => `${b ? 'bold ' : ''}${sz}px Tahoma, sans-serif`;
+    const txt = (t, xx, font, align = 'right', yy = y) => { x.font = font; x.textAlign = align; x.fillText(String(t ?? ''), xx, yy); };
+    const name = R.invoiceSeller || seller.name || brand.name, vat = R.invoiceVat || seller.vat || '';
+    // الراس: اللوجو يمين، ونوع الفاتورة والـ QR شمال
+    let top = y;
+    if (seller.logo) { const im = await loadImg(seller.logo); if (im) { const s2 = Math.min(160 / im.width, 160 / im.height); x.drawImage(im, R0 - im.width * s2, top, im.width * s2, im.height * s2); } }
+    txt(name, R0 - (seller.logo ? 190 : 0), F(40, 1), 'right', top + 60);
+    if (vat) txt('الرقم الضريبي: ' + vat, R0 - (seller.logo ? 190 : 0), F(26), 'right', top + 105);
+    if (seller.cr) txt('السجل التجاري: ' + seller.cr, R0 - (seller.logo ? 190 : 0), F(26), 'right', top + 145);
+    const when = i.issuedAt ? new Date(String(i.issuedAt).replace(' ', 'T') + (/[zZ+]/.test(String(i.issuedAt).slice(10)) ? '' : '+03:00')) : new Date();
+    if (vat) {
+      const q = qrcode(0, 'M'); q.addData(zatcaQr(name, vat, when.toISOString().replace(/\.\d+Z$/, 'Z'), i.total, i.tax)); q.make();
+      const n = q.getModuleCount(), cell = Math.floor(190 / n);
+      x.fillStyle = '#000'; for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(L0 + k * cell, top + r * cell, cell, cell);
+      x.fillStyle = '#222';
     }
-    y += 30;
-    const tot = [['المجموع قبل الضريبة', money(i.subTotal)], ['الشحن', money(i.shipping)], ...(Number(i.discount) ? [['الخصم', '-' + money(i.discount)]] : []), [`الضريبة ${i.taxPct ?? ''}%`, money(i.tax)], ['الإجمالي', money(i.total) + ' ر.س']];
-    for (const [k, v] of tot) { const g = k === 'الإجمالي'; txt(k, 560, (g ? 'bold 34px' : '30px') + ' Tahoma, sans-serif'); txt(v, L0 + 10, (g ? 'bold 34px' : '30px') + ' Tahoma, sans-serif', 'left'); y += 48; }
-    y += 20; txt('الدفع: ' + (i.payment || ''), R0, '28px Tahoma, sans-serif');
-    return new Promise(ok => c.toBlob(b => b.arrayBuffer().then(a => ok({ jpg: new Uint8Array(a), w: W, h: H })), 'image/jpeg', 0.85));
+    y = top + 230;
+    x.fillStyle = '#f5f5f5'; x.fillRect(L0, y - 10, W - 160, 150); x.fillStyle = '#222'; y += 40;
+    txt(i.type || 'فاتورة ضريبية مبسطة', R0 - 20, F(34, 1)); txt('رقم الفاتورة: ' + (i.number || ''), L0 + 20, F(28), 'left'); y += 48;
+    txt('رقم الطلب: ' + i.ref, R0 - 20, F(28)); txt('التاريخ: ' + when.toLocaleString('ar-SA-u-nu-latn', { timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short' }), L0 + 20, F(28), 'left'); y += 48;
+    txt('العميل: ' + [i.customer?.name, i.customer?.city, i.customer?.phone].filter(Boolean).join(' · '), R0 - 20, F(28)); y += 70;
+    // الأصناف
+    const cols = { name: R0 - 10, qty: 520, price: 380, tax: 240, total: L0 + 10 };
+    x.fillStyle = '#333'; x.fillRect(L0, y - 36, W - 160, 52); x.fillStyle = '#fff';
+    txt('المنتج', cols.name, F(26, 1)); txt('الكمية', cols.qty, F(26, 1), 'center'); txt('السعر', cols.price, F(26, 1), 'center'); txt('الضريبة', cols.tax, F(26, 1), 'center'); txt('الإجمالي', cols.total, F(26, 1), 'left');
+    x.fillStyle = '#222'; y += 56;
+    for (const it of (i.items || []).slice(0, 12)) {
+      if (y > H - 520) break;
+      x.font = F(28, 1); const nl = wrap(x, it.name || '', 560).slice(0, 2);
+      nl.forEach((l, k) => { txt(l, cols.name, F(28, 1)); if (!k) { txt(it.qty, cols.qty, F(28), 'center'); txt(money(it.price), cols.price, F(28), 'center'); txt(money(it.tax), cols.tax, F(28), 'center'); txt(money(it.total ?? it.price), cols.total, F(28), 'left'); } y += 38; });
+      if (it.desc) { x.font = F(22); x.fillStyle = '#666'; wrap(x, it.desc, 560).slice(0, 3).forEach(l => { txt(l, cols.name, F(22)); y += 30; }); x.fillStyle = '#222'; }
+      x.fillStyle = '#ddd'; x.fillRect(L0, y - 14, W - 160, 1); x.fillStyle = '#222'; y += 22;
+    }
+    y += 20;
+    const tot = [['المجموع (بدون الضريبة)', money(i.subTotal)], ['الشحن', money(i.shipping)], ...(Number(i.discount) ? [['الخصم', '-' + money(i.discount)]] : []), [`ضريبة القيمة المضافة ${i.taxPct ?? 15}%`, money(i.tax)]];
+    for (const [k, v] of tot) { txt(k, 600, F(28)); txt(v + ' ر.س', L0 + 10, F(28), 'left'); y += 46; }
+    x.fillStyle = '#333'; x.fillRect(L0, y - 34, 560, 58); x.fillStyle = '#fff'; txt('الإجمالي شامل الضريبة', 600, F(30, 1)); txt(money(i.total) + ' ر.س', L0 + 14, F(30, 1), 'left'); x.fillStyle = '#222'; y += 80;
+    txt('طريقة الدفع: ' + (PAY[i.payment] || i.payment || ''), R0, F(26));
+    if (seller.domain) txt(seller.domain, W / 2, F(22), 'center', H - 60);
+    return new Promise(ok => c.toBlob(b => b.arrayBuffer().then(a => ok({ jpg: new Uint8Array(a), w: W, h: H })), 'image/jpeg', 0.88));
   }
+  const PAY = { tabby_installment: 'تابي', tamara_installment: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمانية', apple_pay: 'Apple Pay', bank: 'تحويل بنكي', cod: 'الدفع عند الاستلام', stc_pay: 'STC Pay' };
   function jpegsToPdf(pages) {
     const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
     const push = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); len += u.length; };
@@ -228,9 +254,9 @@ export async function render(ctx) {
     push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
     return new Blob(parts, { type: 'application/pdf' });
   }
-  async function invoicesPdf(list, b) {
+  async function invoicesPdf(list, b, seller) {
     const copies = Math.max(1, Number(R.invoiceCopies) || 1), pages = [];
-    for (const i of list) { const p = await invoicePage(i); for (let k = 0; k < copies; k++) pages.push(p); }
+    for (const i of list) { const p = await invoicePage(i, seller); for (let k = 0; k < copies; k++) pages.push(p); }
     return new File([jpegsToPdf(pages)], `${list.length} فواتير ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, { type: 'application/pdf' });
   }
 
