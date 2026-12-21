@@ -334,7 +334,11 @@ function gallery(env, d, isNew) {
 
 function modal(...children) {
   const inner = h('div', {}, ...children);
-  const m = h('div', { class: 'prd-modal', onclick: e => { if (e.target === m) close(); } }, inner);
+  // الضغط برّه بيقفل بس لو مفيش كتابة جوه الحوار، ولازم الضغطة تبدأ وتخلص برّه (تحديد نص بالماوس مايقفلش)
+  let downOut = false, touched = false;
+  const m = h('div', { class: 'prd-modal', onmousedown: e => { downOut = e.target === m; }, onclick: e => { if (e.target === m && downOut && !touched) close(); } }, inner);
+  m.addEventListener('input', () => { touched = true; });
+  m.addEventListener('change', () => { touched = true; });
   const close = () => m.remove();
   document.body.append(m);
   m.close = close;
