@@ -63,6 +63,18 @@ export async function pendingOnSalla(db, WS, brandId, days = 30) {
   return out;
 }
 
+export function isTarget(courier, rules) {
+  const c = String(courier || ''), n = String(rules?.convertToName || '').trim();
+  return !!c && ((!!n && c.includes(n)) || (!!rules?.convertToId && c.includes(String(rules.convertToId))));
+}
+
+async function defaultBranch(r, token) {
+  const b = await salla(r, token, 'get', 'branches?per_page=50').catch(() => null);
+  const list = b?.body?.data || [];
+  const d = list.find(x => x.is_default) || list.find(x => x.status === 'active') || list[0];
+  return d?.id || null;
+}
+
 // orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
 export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [] } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
@@ -100,7 +112,9 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (!o.courier && !courierOf(found)) { const d = await salla(r, token, 'get', 'orders/' + found.id).catch(() => null); det = d?.body?.data || null; }
     o = { ...o, courier: o.courier || courierOf(found) || courierOf(det) };
     const cu = found.customer || det?.customer || {};
-    const convert = !!CONVERT && CONVERT.test(o.courier || '') && !(KEEP && KEEP.test(o.courier || ''));
+    // اسم الشركة البديلة نفسها ممكن يطابق قاعدة التحويل (سحاب اسمها «سحاب للحلول اللوجستية» و«لوجست» في القاعدة)، فاللي عليها أصلًا مابيتحولش
+    const already = isTarget(o.courier, rules);
+    const convert = !!CONVERT && !already && CONVERT.test(o.courier || '') && !(KEEP && KEEP.test(o.courier || ''));
     const status = found.status?.slug || '';
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
@@ -117,10 +131,20 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   }
   if (dryRun) return { dryRun: true, plan };
 
-  for (const p of plan.filter(p => p.id && p.convert && !p.skip)) {
-    const u = await salla(r, token, 'put', 'orders/' + p.id, { courier_id: TARGET });
+  const toConvert = plan.filter(p => p.id && p.convert && !p.skip);
+  // سلة بترفض تغيير الشركة من غير الفرع اللي بيشحن منه («لا يوجد إعدادات لشركة الشحن!»)، فبنبعت الفرع الافتراضي معاها
+  const branch = toConvert.length ? await defaultBranch(r, token) : null;
+  for (const p of toConvert) {
+    const body = { delivery_method: 'shipping', courier_id: TARGET };
+    if (branch) body.branch_id = branch;
+    const u = await salla(r, token, 'put', 'orders/' + p.id, body);
     p.convertStatus = u.status;
-    if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); }
+    if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); continue; }
+    // القاعدة إن الإجمالي مايتغيرش بالتحويل: لو سلة حسبت سعر شحن جديد، الطلب مايتصدرش لحد ما حد يراجعه
+    const after = Number(u.body?.data?.amounts?.total?.amount ?? u.body?.data?.total?.amount ?? NaN);
+    if (p.total && Number.isFinite(after) && Math.abs(after - p.total) > 0.01) {
+      p.ok = false; p.step = 'convert'; p.msg = `اتحول لـ${rules.convertToName || 'الشركة البديلة'} بس الإجمالي اتغير من ${p.total} لـ ${after} — مايتصدرش، راجع سعر الشحن في سلة`;
+    }
   }
   const ids = plan.filter(p => p.id && p.ok !== false).map(p => p.id);
   if (!ids.length) return { plan, issued: 0 };
