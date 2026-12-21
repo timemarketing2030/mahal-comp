@@ -66,3 +66,16 @@ test('الميعاد والحالة والأسماء', () => {
   assert.equal(netName('SnapChat'), 'سناب');
   assert.equal(statusAr('Published'), 'اتنشر');
 });
+
+test('خصائص النشر: ستوري، ريل من غير شبكة البروفايل، ومكان سناب', () => {
+  const own = [...owned, { id: 'sn1', type: 'Snapchat', categoryId: '1' }];
+  const v = { text: 'x', kind: 'video', media: ['https://x/v.mp4'], when: '2026-12-24T19:30' };
+  const reel = buildSchedule({ ...v, accountIds: ['178', 'sn1'], igFeed: false, snap: 'both' }, own)[0].params;
+  assert.deepEqual(reel.instagram, { addToFeed: 0 });
+  assert.deepEqual(reel.snapchat, { isStory: true, isSpotLight: true });
+  assert.equal(buildSchedule({ ...v, accountIds: ['178'], igFeed: true }, own)[0].params.instagram, undefined);
+  assert.deepEqual(buildSchedule({ ...v, accountIds: ['sn1'], snap: 'spot' }, own)[0].params.snapchat, { isStory: false, isSpotLight: true });
+  const st = buildSchedule({ ...v, accountIds: ['178', '785'], story: true, igFeed: false, aiGenerated: true }, own)[0].params;
+  assert.deepEqual(st.instagram, { is_ai_generated: true, isStory: true });
+  assert.deepEqual(st.facebook, { isStory: true });
+});
