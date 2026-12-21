@@ -236,7 +236,10 @@ function brandEditor(b, store, refresh, redraw, go) {
           Object.assign(ch, { status: 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
           if (r.sync && !r.sync.error) alert(`اتربطت ✅ واتسحب ${r.sync.count} طلب.`);
           await redraw(); refresh();
-        } catch (e) { msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط'; }
+        } catch (e) {
+          msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط';
+          ch.lastError = e.message; const old = panel.closest('li')?.querySelector('.ch-err'); if (old) old.textContent = ' ⚠️ ' + e.message;
+        }
       } }, 'جرّب واربط');
       // ووكومرس: ربط بضغطة. ووردبريس بيسألك توافق، ومفاتيح القراية والكتابة بتتبعت للسيرفر لوحدها.
       const oneClick = ch.type === 'woocommerce' ? (() => {
@@ -317,7 +320,7 @@ function brandEditor(b, store, refresh, redraw, go) {
       h('small', { class: 'muted' }, info || caps),
       ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} ${unit})`) : null,
       ch.syncError ? h('small', { class: 'err' }, ' ⚠️ ', ch.syncError) : null,
-      ch.lastError ? h('small', { class: 'err' }, ' ⚠️ ', ch.lastError) : null,
+      ch.lastError ? h('small', { class: 'err ch-err' }, ' ⚠️ ', ch.lastError) : null,
       panel);
   };
   // القنوات متقسمة حسب نوعها (بيع، دفع، شحن، إعلانات…) والترقيم الأصلي محفوظ للسيرفر

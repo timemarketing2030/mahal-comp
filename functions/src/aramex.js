@@ -25,8 +25,12 @@ async function call(path, body) {
   return j;
 }
 // رسايل أرامكس (Notifications) في سطر واحد
+// شرح بالعربي لأشهر أكواد أرامكس، والكود الأصلي جنبه
+const AR = {
+  ERR75: 'أرامكس مقبلتش الدخول بالإيميل والباسورد دول. اتأكد إنهم نفس اللي بتدخل بيهم aramex.com، ولو داخلين عادي يبقى الحساب لسه مش متفعّل للـ API: اطلب من مدير حسابك في أرامكس يفعّل «Shipping API» للإيميل ده على رقم الحساب',
+};
 export const notes = j => [...(j?.Notifications || []), ...((j?.Shipments || []).flatMap(s => s.Notifications || []))]
-  .map(n => [n.Code, n.Message].filter(Boolean).join(': ')).filter(Boolean).join(' · ');
+  .map(n => (AR[n.Code] ? AR[n.Code] + ` (${n.Code})` : [n.Code, n.Message].filter(Boolean).join(': '))).filter(Boolean).join(' · ');
 
 // اختبار الربط: قايمة مدن الدولة بنفس بيانات الحساب (بيرفض لو اليوزر/الباسورد/رقم الحساب غلط)
 export async function aramexTest(s) {
@@ -35,7 +39,7 @@ export async function aramexTest(s) {
     .filter(([k]) => !ci[k]).map(([, l]) => l);
   if (miss.length) fail('لسه فاضي: ' + miss.join('، ') + '.');
   const j = await call('Location/Service_1_0.svc/json/FetchCities', { ClientInfo: ci, CountryCode: ci.AccountCountryCode, State: null, NameStartsWith: null, Transaction: tx('mahal-test') });
-  if (j.HasErrors) fail('أرامكس رفضت بيانات الحساب: ' + (notes(j) || 'من غير تفاصيل'));
+  if (j.HasErrors) fail('أرامكس رفضت: ' + (notes(j) || 'من غير تفاصيل'));
   return { cities: (j.Cities || []).length };
 }
 

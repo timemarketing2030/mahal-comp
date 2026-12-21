@@ -56,3 +56,8 @@ test('aramex: domestic vs international product, COD, notifications', () => {
   assert.equal(i.Shipments[0].Details.CustomsValueAmount.Value, 100);
   assert.equal(notes({ Notifications: [{ Code: 'ERR01', Message: 'bad' }] }), 'ERR01: bad');
 });
+
+test('aramex notes: ERR75 explained in Arabic with code', () => {
+  const t = notes({ Notifications: [{ Code: 'ERR75', Message: 'ClientInfo - Failed to login using Portal Service' }] });
+  assert.match(t, /aramex\.com/); assert.match(t, /\(ERR75\)$/);
+});
