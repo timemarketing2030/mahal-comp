@@ -26,3 +26,5 @@ for (const p of [`orders/${o.id}`, `orders/${o.id}?format=light`, `orders/${o.id
 for (const p of [`orders/items?order_id=${o.id}`, `shipments?order_id=${o.id}`, `orders/${o.id}/shipments`, `customers/${o.customer?.id}`, `customers/${o.customer?.id}/addresses`]) {
   const r = await get(p); console.log('\n==', p, r.status, r.body?.data ? shape(r.body.data).slice(0, 1200) : err(r));
 }
+{ const r = await get(`orders/${o.id}/shipments`); const s = r.body?.data?.[0];
+  console.log('\n== ship_to', s ? shape(s.ship_to) : err(r), '\n== keys', s ? Object.keys(s).join(',') : ''); }
