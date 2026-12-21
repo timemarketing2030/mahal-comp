@@ -15,7 +15,7 @@ export async function render(ctx) {
     { id: 'content-plan', name: 'الخطة الشهرية', icon: '📅', local: true, load: () => import('./plan.js') },
     { id: 'content-camps', name: 'الكامبينات', icon: '📣', local: true, load: () => import('./camps.js') },
     { id: 'content-media', name: 'مكتبة الميديا', icon: '📚', local: true, load: () => import('./media.js') },
-    ...(ctx.role === 'manager' ? [{ id: 'content-score', name: 'التقييم', icon: '📊', local: true, load: () => import('./score.js') }] : [])] : [];
+    ...(['manager', 'viewer'].includes(ctx.role) ? [{ id: 'content-score', name: 'التقييم', icon: '📊', local: true, load: () => import('./score.js') }] : [])] : [];
   // «النشر» (جدولة على حسابات البراند في OneUp): لأي حد ليه دور في الاستوديو، والجدولة نفسها للمعتمد والمدير
   const publish = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? [{ id: 'content-publish', name: 'النشر', icon: '🗓️', local: true, load: () => import('./publish.js') }] : [];
   const tabs = [...(studioUrl ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...mine, ...publish, ...kids];
