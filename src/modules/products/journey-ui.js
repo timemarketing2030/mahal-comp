@@ -439,7 +439,14 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
       clearTimeout(dTm); draftDel(dKey); dirty = false;
       if (op !== 'save') { box.close(); env.redraw(); }
       else { saved = true; try { await env.reload?.(); } catch {} }   // عشان لو قفل وفتح تاني يلاقي اللي اتحفظ
-    } catch (err) { toast('⚠️ ' + err.message); }
+    } catch (err) {
+      // «خلصت» اترفضت (قواعد ناقصة مثلاً): اللي اتكتب يتحفظ برضه عشان مايضيعش، والمرحلة تفضل مفتوحة
+      let kept = false;
+      if (op === 'done' && editable && step.fields.length && Object.keys(vals).length) {
+        try { await call(env, { act: 'step', kind, id: isItem ? doc.id : doc.code, step: step.id, op: 'save', values: vals }); kept = true; clearTimeout(dTm); draftDel(dKey); dirty = false; saved = true; try { await env.reload?.(); } catch {} } catch {}
+      }
+      toast('⚠️ ' + err.message + (kept ? '\n\n💾 اللي كتبته اتحفظ. كمّل الناقص ودوس «خلصت» تاني.' : ''));
+    }
     if (btn) btn.disabled = false;
   };
   const others = J.stepsOn(cfg, step.on).filter(s => s.id !== step.id && s.kind !== 'pricing' && s.kind !== 'approve' && (step.kind === 'approve' || step.after.includes(s.id)));
