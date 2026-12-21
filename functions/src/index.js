@@ -13,7 +13,7 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
-import { syncChannel, syncAll, canSync, readShared, resolveSecret } from './sync.js';
+import { syncChannel, syncAll, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -212,6 +212,12 @@ export const syncOrders = onSchedule({ region: 'europe-west1', schedule: 'every 
       if (c.type === 'woocommerce' && c.status === 'live' && !c.webhooks?.ok) await ensureWooHooks(d.id, i).catch(e => console.warn('wooHooks', d.id, e.message));
   const r = await syncAll(db, WS);
   console.log(JSON.stringify(r));
+});
+
+// طلبات سلة الجديدة وتغيّر حالتها كل دقيقتين (من غير تنبيهات سلة)
+export const sallaFast = onSchedule({ region: 'europe-west1', schedule: 'every 2 minutes', timeoutSeconds: 110 }, async () => {
+  const r = await sallaQuick(db, WS);
+  if (r.some(x => x.n || x.error)) console.log(JSON.stringify(r));
 });
 
 // «اسحب دلوقتي» من المنصة: لمدير النظام أو مدير قسم الطلبات في البراند

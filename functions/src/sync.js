@@ -242,3 +242,39 @@ export async function syncAll(db, WS) {
   }
   return out;
 }
+
+// سلة «شبه لحظي»: كل دقيقتين بنقرا أول صفحة طلبات من سلة (طلب واحد للوسيط)، وأي طلب جديد أو حالته اتغيّرت
+// بنجيب تفاصيله ونحفظه. سلة بتبعت تنبيهاتها لرابط واحد بس (لوحة الطلبات القديمة)، فده البديل من غير ما نلمس إعداداتها.
+export async function sallaQuick(db, WS) {
+  const out = [];
+  for (const b of (await db.collection(`${WS}/brands`).get()).docs) {
+    const d = b.data(); if (d.archived) continue;
+    for (const [i, ch] of (d.channels || []).entries()) {
+      if (ch.type !== 'salla' || ch.status !== 'live' || !ch.secretKey) continue;
+      try {
+        const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
+        if (!s?.accessToken) continue;
+        const r = await sallaGet('https://api.salla.dev/admin/v2/orders?per_page=30&page=1', s.accessToken);
+        if (r.status !== 200) throw new Error('HTTP ' + r.status);
+        const list = r.body?.data || [];
+        const refs = list.map(o => db.doc(`${WS}/brands/${b.id}/orders/salla_${o.id}`));
+        const have = refs.length ? await db.getAll(...refs) : [];
+        const changed = list.filter((o, k) => !have[k].exists || have[k].data().rawStatus !== (o.status?.slug || o.status?.customized?.slug || null));
+        if (!changed.length) { out.push({ brandId: b.id, n: 0 }); continue; }
+        const batch = db.batch();
+        for (const o of changed) {
+          const det = (await sallaGet(`https://api.salla.dev/admin/v2/orders/${o.id}`, s.accessToken)).body?.data;
+          if (!det) continue;
+          if (!det.items?.length && o.items?.length) det.items = o.items;
+          const n = await normalizeSallaOrder(det, { brandId: b.id, metaMap: ch.metaMap || {} });
+          n.syncedAt = new Date().toISOString();
+          batch.set(db.doc(`${WS}/brands/${b.id}/orders/${n.id}`), n, { merge: true });
+          for (const t of transactionsFor(n)) batch.set(db.doc(`${WS}/brands/${b.id}/transactions/${t.id}`), t, { merge: true });
+        }
+        await batch.commit();
+        out.push({ brandId: b.id, n: changed.length });
+      } catch (e) { out.push({ brandId: b.id, error: e.message }); }
+    }
+  }
+  return out;
+}
