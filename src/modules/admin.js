@@ -327,7 +327,11 @@ function brandEditor(b, store, refresh, redraw, go) {
       onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
     }, h('option', { value: '' }, '+ إضافة منصة / قناة'),
       Object.entries(CONNECTOR_KINDS).map(([k, l]) => h('optgroup', { label: l },
-        Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([id, c]) => h('option', { value: id }, c.name))))));
+        Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([id, c]) => h('option', { value: id }, c.name))))),
+    // شركات الشحن ظاهرة بزراير (عشان ماتضيعش جوه القايمة): أي شركة مش مضافة للبراند تتضاف بضغطة وبعدين «ربط»
+    (() => { const add = Object.entries(CONNECTORS).filter(([id, c]) => c.kind === 'shipping' && !c.hidden && !b.channels.some(ch => ch.type === id));
+      return add.length ? h('div', { class: 'chips', style: 'margin-top:8px' }, h('b', { class: 'small' }, '🚚 شركات الشحن: '),
+        add.map(([id, c]) => h('button', { class: 'btn small', onclick: () => { b.channels.push({ type: id, status: 'pending' }); save(true, `ضاف قناة ${c.name}`); } }, `+ ${c.icon || ''} ${c.name}`))) : null; })());
 
   const mods = h('div', { class: 'checks' }, brandModules.map(m => {
     const cfg = b.modules[m.id] || {};
