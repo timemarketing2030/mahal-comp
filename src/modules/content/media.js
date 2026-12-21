@@ -1,5 +1,6 @@
 // «مكتبة الميديا» في استوديو المحتوى: كل الملفات اللي اترفعت (خام ونهائي) من القطع ومن الرفع العام، بفلترة ولينك الدرايف،
-// ورفع ملف عام على الدرايف بأي حجم (أجزاء ٨ ميجا) بنفس سيرفر الاستوديو (libUploadStart / libUploadChunk / libAdd / libMark).
+// ورفع ملف عام على الدرايف بأي حجم (أجزاء ٨ ميجا) بسيرفر الاستوديو (libUploadStart / libUploadChunk).
+// سجل الملفات العامة على المنصة نفسها: brands/<b>/m/content/media/<id> (سيرفر الاستوديو القديم مافيهوش libAdd).
 import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
@@ -27,7 +28,7 @@ async function send(api, file, meta, onp) {
     off = q.next || end; onp(off / file.size);
   }
   onp(1);
-  return api('libAdd', { ...meta, file_id: res.id, name: res.name || s.name, orig: file.name, mime: res.mimeType || file.type, size: +res.size || file.size, url: res.webViewLink || `https://drive.google.com/file/d/${res.id}/view` });
+  return { file_id: res.id, name: res.name || s.name, mime: res.mimeType || file.type, size: +res.size || file.size, url: res.webViewLink || `https://drive.google.com/file/d/${res.id}/view` };
 }
 
 export async function render(ctx) {
@@ -48,14 +49,14 @@ export async function render(ctx) {
       let shown = 60;
 
       const draw = async () => {
-        const [ideaDocs, libDocs] = await Promise.all([sheet('الأفكار'), sheet('مكتبة الميديا')]);
-        const items = M.mediaItems(M.sheetRows(libDocs), piecesFrom(ideaDocs));
+        const [ideaDocs, libDocs, own] = await Promise.all([sheet('الأفكار'), sheet('مكتبة الميديا'), store.mdocs(ctx.brand.id, 'content', 'media').catch(() => [])]);
+        const items = M.mediaItems([...own.map(d => ({ ...d, own: true })), ...M.sheetRows(libDocs)], piecesFrom(ideaDocs));
         const months = [...new Set(items.map(i => i.month).filter(Boolean))].sort().reverse(), prodsIn = [...new Set(items.map(i => i.product).filter(Boolean))].sort();
         const grid = h('div', { class: 'md-grid' }), sum = h('span', { class: 'small muted' }), more = h('div', { style: 'text-align:center;margin-top:10px' });
-        const mark = (it, btn) => { btn.disabled = true; api('libMark', { id: it.id, status: it.status === 'published' ? '' : 'published' }).then(() => { toast('اتحفظ ✓'); draw(); }).catch(e => { btn.disabled = false; toast('⚠️ ' + e.message); }); };
+        const mark = (it, btn) => { btn.disabled = true; store.setMdoc(ctx.brand.id, 'content', 'media', it.id, { status: it.status === 'published' ? '' : 'published' }).then(() => { toast('اتحفظ ✓'); draw(); }).catch(e => { btn.disabled = false; toast('⚠️ ' + e.message); }); };
         const card = it => { const thumb = it.file_id && it.kind !== 'file' ? h('img', { src: `https://drive.google.com/thumbnail?id=${encodeURIComponent(it.file_id)}&sz=w400`, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, ICON[it.kind])) }) : h('span', {}, ICON[it.kind]);
           const st = it.idea_id ? (STAGES[it.stage]?.[0] || OFF_STAGES[it.stage] || '') : it.status === 'published' ? 'اتنشر ✓' : '';
-          const mine = !it.idea_id && it.id && !ro && (String(it.by_email).toLowerCase() === em || can('publisher') || can('approver'));
+          const mine = !it.idea_id && it.own && !ro && (String(it.by_email).toLowerCase() === em || can('publisher') || can('approver'));
           return h('div', { class: 'md-card' }, h('div', { class: 'md-thumb' }, thumb),
             h('b', { class: 'small' }, String(it.title || it.name).slice(0, 70)),
             h('div', { class: 'chips' }, h('span', { class: 'chip' }, it.sub === 'raw' ? 'خام' : 'نهائي'), st ? h('span', { class: 'chip', style: /✓/.test(st) || it.stage === 'published' ? 'color:#1b7a3d' : '' }, st) : null),
@@ -77,7 +78,9 @@ export async function render(ctx) {
         up.onclick = async () => { const files = [...file.files]; if (!files.length) { toast('اختار ملف الأول'); return; }
           up.disabled = true; let ok = 0;
           for (const x of files) { const bar = h('i', { style: 'width:0' }), line = h('div', { class: 'small' }, `⏳ ${x.name} (${M.fmtSize(x.size)})`, h('div', { class: 'camp-bar' }, bar)); log.append(line);
-            try { await send(api, x, { sub: sub.value, product: prod.value.trim(), note: note.value.trim() }, p => { bar.style.width = Math.round(p * 100) + '%'; }); line.firstChild.textContent = `✅ ${x.name}`; ok++; }
+            try { const meta = { sub: sub.value, product: prod.value.trim(), note: note.value.trim() }; const fl = await send(api, x, meta, p => { bar.style.width = Math.round(p * 100) + '%'; });
+              await store.setMdoc(ctx.brand.id, 'content', 'media', 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), { ...fl, ...meta, idea_id: '', month: new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 7), status: '', by_email: em, byName: String(me.v?.[1] || '') });
+              line.firstChild.textContent = `✅ ${x.name}`; ok++; }
             catch (e) { line.firstChild.textContent = `❌ ${x.name}: ${e.message}`; } }
           up.disabled = false; file.value = ''; if (ok) { toast(`اترفع ${ok} ملف ✓`); await draw(); } };
 

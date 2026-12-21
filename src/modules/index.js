@@ -55,8 +55,8 @@ export const MODULES = [
       { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' }],
   },
   {
-    // تاب جوه استوديو المحتوى (parent)، بس صلاحياته وبياناته لوحدها: brands/<b>/m/influencers/…
-    id: 'influencers', name: 'البلوجرز والمؤثرين', icon: '🤳', scope: 'brand', status: 'live', parent: 'content',
+    // قسم لوحده في القايمة (قرار اسلام 21-12: منفصل عن المحتوى، وهيترْبط بحملات الإعلانات). بياناته: brands/<b>/m/influencers/…
+    id: 'influencers', name: 'البلوجرز والمؤثرين', icon: '🤳', scope: 'brand', status: 'live',
     roles: ['viewer', 'coordinator', 'manager'], load: () => import('./influencers/index.js'),
     config: [{ id: 'noAccounting', type: 'bool', label: 'ماتنزّلش تكلفة التعاونات المدفوعة في الحسابات (الافتراضي إنها بتنزل كمصروف تسويق)' }],
   },

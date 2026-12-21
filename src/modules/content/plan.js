@@ -5,6 +5,7 @@ import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import * as M from './plan-model.js';
+import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
 const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 const STATE = { none: 'لسه ماتبعتتش', plan_draft: 'رجعت للكتابة', plan_review: 'عند المراجعة', plan_ok: 'مستنية الاعتماد', live: 'اتعتمدت واتوزعت ✓' };
@@ -26,22 +27,29 @@ export async function render(ctx) {
       const team = (await sheet('الفريق')).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
       const who = role => team.filter(t => t.roles.includes(role)).map(t => t.name).join('، ') || '—';
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
+      // المنتجات بأقسامها (من كتالوج المنصة) لاختيار المنتج
       let prods = [];
-      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
-
+      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { const seen = new Set();
+        prods = l.filter(i => !i.deleted && i.name && !seen.has(i.name) && seen.add(i.name)).map(i => ({ name: String(i.name), cat: String(i.category || 'من غير قسم').split('›').pop().trim() })).slice(0, 1500); }).catch(() => {});
+      const fridayOk = !!ctx.brand?.modules?.content?.planFriday; // سيرفر الاستوديو بيقبل الجمعة؟ (إعداد)
+      const events = m => seasonEvents(brandSeasons(ctx.brand), m);
+      const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
       const today = ryToday();
       let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '';
-      const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; const r = await api('planDraftSave', { month: rowsFor, rows }); savedAt = r.at; };
+      // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
+      const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
       const draw = async () => {
-        const [ideaDocs, draftDocs, archDocs] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH)]);
+        const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
         const ideas = piecesFrom(ideaDocs);
-        const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
+        const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), ...mine.map(d => d.id), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
         const cur = today.slice(0, 7), nxt = M.addMonth(cur, 1);
         month ||= months.find(m => M.planState(ideas, m).state.startsWith('plan_')) || (M.planState(ideas, cur).state === 'live' && M.planState(ideas, nxt).state === 'none' && today.slice(8) <= '15' ? cur : nxt);
         const { state, items } = M.planState(ideas, month);
-        const draft = M.sheetRows(draftDocs, month);
+        const own = mine.find(d => d.id === month), legacy = M.sheetRows(draftDocs, month);
+        // المسودة: بتاعة المنصة أولاً، ولو مفيش يبقى اللي اتكتب في الاستوديو القديم. n = ترتيب السطر بين اللي اتبعتوا (رقم القطعة)
+        const draft = own?.rows?.length ? M.uploadable(M.draftRows(own.rows)).map((r, k) => ({ ...r, n: k + 1 })) : legacy;
         const pick = h('select', { onchange: async e => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); } month = e.target.value; rows = null; draw(); } },
           months.map(m => h('option', { value: m, selected: m === month }, `${M.monthName(m)} · ${STATE[M.planState(ideas, m).state]}`)));
         const head = h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, '📅 خطة'), pick,
@@ -50,74 +58,107 @@ export async function render(ctx) {
 
         if (state === 'none' || state === 'plan_draft') {
           if (!can('writer')) return root.replaceChildren(head, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
-          if (!rows || rowsFor !== month) { rows = draft.length ? M.draftRows(draft) : M.itemsAsRows(items); rowsFor = month; dirty = false; savedAt = draft[0]?.at || ''; }
-          return root.replaceChildren(head, editor(items, M.sheetRows(archDocs)));
+          if (!rows || rowsFor !== month) { rows = own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = month; dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
+          const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id })))];
+          return root.replaceChildren(head, editor(items, arch));
         }
         if (state === 'live') return root.replaceChildren(head, liveView(items));
         root.replaceChildren(head, reviewView(state, items, draft));
       };
 
+      // ───── اختيار المنتج: بالقسم أو بالبحث، أو «بدون منتج» ─────
+      const pickProduct = (r, done) => {
+        const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
+        const cats = [...new Set(prods.map(p => p.cat))].sort(); let cat = '', q = '';
+        const list = h('div', { class: 'pl-plist' }), chips = h('div', { class: 'chips' });
+        const choose = (name, none) => { r.product = name; r.noProduct = !!none; close(); done(); };
+        const fill = () => { const l = prods.filter(p => (!cat || p.cat === cat) && (!q || p.name.toLowerCase().includes(q)));
+          chips.replaceChildren(h('button', { class: 'chip' + (!cat ? ' on' : ''), onclick: () => { cat = ''; fill(); } }, 'كل الأقسام'), ...cats.map(c => h('button', { class: 'chip' + (cat === c ? ' on' : ''), onclick: () => { cat = c; fill(); } }, `${c} (${prods.filter(p => p.cat === c).length})`)));
+          list.replaceChildren(...(l.length ? l.slice(0, 80).map(p => h('button', { class: 'pl-pitem' + (r.product === p.name ? ' on' : ''), onclick: () => choose(p.name) }, p.name, h('span', { class: 'small muted' }, ' · ' + p.cat))) : [empty('مفيش منتج بالاسم ده.')]),
+            ...(l.length > 80 ? [h('div', { class: 'small muted' }, `و${l.length - 80} كمان: اكتب في البحث أو اختار قسم.`)] : [])); };
+        const free = h('input', { placeholder: 'أو اكتب اسم تاني (لو مش في القايمة)', value: prods.some(p => p.name === r.product) ? '' : r.product || '' });
+        d.append(h('div', { style: 'display:flex;gap:8px;justify-content:space-between;align-items:center' }, h('b', {}, 'اختار المنتج'), h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')),
+          h('button', { class: 'btn', style: 'width:100%;margin:10px 0', onclick: () => choose('', true) }, '🚫 بدون منتج (محتوى عام)'),
+          h('input', { placeholder: '🔍 دوّر باسم المنتج', oninput: e => { q = e.target.value.trim().toLowerCase(); fill(); } }), chips, list,
+          h('div', { style: 'display:flex;gap:6px;margin-top:10px' }, free, h('button', { class: 'btn', onclick: () => { if (free.value.trim()) choose(free.value.trim()); } }, 'تمام')));
+        document.body.append(d); d.showModal(); fill();
+      };
+
       // ───── كتابة الخطة ─────
+      const openRows = new Set();
       const editor = (items, arch) => {
         const mk = month, list = h('div', {}), cnt = h('div', { class: 'chips' }), saved = h('span', { class: 'small muted' });
         const msg = h('p', { class: 'small', style: 'color:#b3261e' });
         const note = items.find(i => i.review_note)?.review_note;
-        const hintEls = [];
+        const ev = events(mk), parts = [];
+        const hintsOf = k => M.hints(rows, k, mk, today, { friday: fridayOk });
         const paintCounts = () => { const c = M.counts(rows);
           cnt.replaceChildren(...M.PL_TYPES.map(t => h('span', { class: 'chip', style: targets[t] ? (c[t] >= targets[t] ? 'color:#1b7a3d' : 'color:#b26a00') : '' }, `${t}: ${c[t]}${targets[t] ? ' / ' + targets[t] : ''}`)));
           saved.textContent = dirty ? '✏️ فيه تعديلات لسه ماتحفظتش…' : savedAt ? '💾 اتحفظت ' + new Date(savedAt).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
-        const paintHints = () => hintEls.forEach((el, k) => el.replaceChildren(...M.hints(rows, k, mk, today).map(([t, x]) => h('span', { class: 'chip', style: t === 'bad' ? 'background:#fdecea;color:#b3261e' : 'color:#b26a00' }, x))));
-        const touch = () => { dirty = true; paintCounts(); paintHints(); clearTimeout(saveT);
-          saveT = setTimeout(() => flush().then(paintCounts).catch(e => { dirty = true; msg.textContent = '⚠️ ' + e.message; }), 4000); };
+        const paint = () => parts.forEach(p => p());
+        const touch = () => { dirty = true; paintCounts(); paint(); clearTimeout(saveT);
+          saveT = setTimeout(() => flush().then(paintCounts).catch(e => { msg.textContent = '⚠️ ' + e.message; }), 3000); };
+        const TAG = { season: '🎉 موسم', lead: '⏳ تمهيد موسم', friday: '🕌 الجمعة', daily: '🔁 يومي' };
         const fill = () => {
-          hintEls.length = 0;
-          list.replaceChildren(h('datalist', { id: 'plProds' }, prods.map(n => h('option', { value: n }))), ...(rows.length ? rows.map((r, k) => {
-            const set = (f, re) => e => { r[f] = e.target.value; if (f === 'type' && r.type === 'ريل' && r.shoot === 'تصميم' && !r.design) r.shoot = 'تصوير'; touch(); if (re) fill(); };
+          parts.length = 0;
+          list.replaceChildren(...(rows.length ? rows.map((r, k) => {
+            const set = (f, re) => e => { r[f] = e.target.value; touch(); if (re) fill(); };
             const ta = (f, l) => { const el = h('textarea', { rows: 2, placeholder: l, disabled: ro, oninput: set(f) }); el.value = r[f] || ''; return h('label', { class: 'f' }, h('span', {}, l), el); };
-            const hints = h('div', { class: 'chips' }); hintEls.push(hints);
-            return h('div', { class: 'card pl-row' },
-              h('div', { class: 'pl-top' }, h('b', {}, String(k + 1)),
-                h('input', { type: 'date', value: M.day(r.date), min: mk + '-01', max: mk + '-31', disabled: ro, onchange: set('date') }),
-                h('select', { disabled: ro, onchange: set('type', true) }, h('option', { value: '' }, '— النوع —'), M.PL_TYPES.map(t => h('option', { value: t, selected: r.type === t }, t))),
-                r.type ? h('select', { disabled: ro, onchange: set('shoot') }, ['تصميم', 'تصوير'].map(x => h('option', { value: x, selected: r.shoot === x }, x))) : null,
-                h('input', { list: 'plProds', value: r.product || '', placeholder: 'المنتج', disabled: ro, oninput: set('product'), style: 'flex:1;min-width:140px' }),
+            const hints = h('div', { class: 'chips' }), sum = h('span', { class: 'pl-sum' }), badge = h('span', {});
+            parts.push(() => { const hs = hintsOf(k);
+              hints.replaceChildren(...hs.map(([t, x]) => h('span', { class: 'chip', style: t === 'bad' ? 'background:#fdecea;color:#b3261e' : 'color:#b26a00' }, x)));
+              badge.textContent = hs.some(x => x[0] === 'bad') ? '⛔' : hs.length ? '⚠️' : ''; 
+              sum.textContent = String(r.design || r.tov || r.caption || '').split('\n')[0].slice(0, 70) || (r.type ? 'لسه من غير فكرة' : 'اختار النوع'); });
+            const types = h('div', { class: 'pl-seg' }, M.PL_TYPES.map(t => h('button', { class: r.type === t ? 'on' : '', disabled: ro, onclick: () => { r.type = t; if (t === 'ريل' && !r.design) r.shoot = 'تصوير'; touch(); fill(); } }, t)));
+            const prodB = h('button', { class: 'btn small', disabled: ro, onclick: () => pickProduct(r, () => { touch(); fill(); }) }, r.product ? '🏷️ ' + r.product.slice(0, 40) : r.noProduct ? '🚫 بدون منتج' : '🏷️ اختار المنتج');
+            const det = h('details', { class: 'card pl-row' + (r.tag ? ' pl-' + r.tag : ''), open: openRows.has(r), ontoggle: e => { e.target.open ? openRows.add(r) : openRows.delete(r); } },
+              h('summary', {}, h('b', { class: 'pl-n' }, String(k + 1)),
+                h('span', { class: 'pl-date' }, M.day(r.date) ? `${M.weekday(r.date)} ${+M.day(r.date).slice(8)}` : r.type === 'ستوري' ? 'طول الشهر' : 'من غير تاريخ'),
+                r.type ? h('span', { class: 'chip' }, r.type + (r.type !== 'ستوري' ? ' · ' + r.shoot : '')) : null, r.tag ? h('span', { class: 'chip pl-tagc' }, TAG[r.tag]) : null,
+                r.product ? h('span', { class: 'chip' }, '🏷️ ' + r.product.slice(0, 28)) : null, sum, badge),
+              h('div', { class: 'pl-top' }, h('input', { type: 'date', value: M.day(r.date), min: mk + '-01', max: mk + '-31', disabled: ro, onchange: set('date', true) }), types,
+                r.type && r.type !== 'ستوري' ? h('div', { class: 'pl-seg' }, ['تصميم', 'تصوير'].map(x => h('button', { class: r.shoot === x ? 'on' : '', disabled: ro, onclick: () => { r.shoot = x; touch(); fill(); } }, x))) : null, prodB,
                 M.batchOf(r.date) ? h('span', { class: 'small muted' }, 'دفعة ' + M.batchOf(r.date)) : null,
-                ro ? null : h('button', { class: 'btn small', title: 'نسخ السطر', onclick: () => { rows.splice(k + 1, 0, { ...r, date: '' }); touch(); fill(); } }, '⧉'),
-                ro ? null : h('button', { class: 'btn small', title: 'مسح السطر', onclick: () => { if (M.filled(r) && !confirm(`تمسح سطر ${k + 1}؟`)) return; rows.splice(k, 1); touch(); fill(); } }, '✕')),
+                ro ? null : h('button', { class: 'btn small', title: 'نسخ السطر', onclick: () => { const c = { ...r, date: '' }; delete c.tag; rows.splice(k + 1, 0, c); openRows.add(c); touch(); fill(); } }, '⧉ نسخ'),
+                ro ? null : h('button', { class: 'btn small', title: 'مسح السطر', onclick: () => { if (M.filled(r) && !r.auto && !confirm(`تمسح سطر ${k + 1}؟`)) return; rows.splice(k, 1); touch(); fill(); } }, '✕ مسح')),
               r.type ? h('div', { class: 'pl-fields' }, M.PL_TF[r.type].map(([f, l]) => ta(f, l))) : h('div', { class: 'small muted' }, 'اختار النوع الأول، وخاناته هتظهر هنا.'),
               h('div', { class: 'pl-fields' }, h('label', { class: 'f' }, h('span', {}, 'لينك مرجع'), h('input', { value: r.ref || '', dir: 'ltr', placeholder: 'https://', disabled: ro, oninput: set('ref') })), ta('notes', 'ملاحظات')),
               hints);
-          }) : [h('div', { class: 'card' }, empty('لسه مفيش سطور. دوس «➕ سطر» أو ابدأ من خطة شهر فات.'))]));
-          paintCounts(); paintHints();
+            return det;
+          }) : [h('div', { class: 'card' }, empty('لسه مفيش سطور. دوس «⚡ وزّع شغل الشهر» والمنصة تجهّز هيكل الشهر، أو «➕ سطر».'))]));
+          paintCounts(); paint();
         };
         const archMonths = [...new Set(arch.map(r => r.month))].filter(m => m !== mk && /^\d{4}-\d{2}$/.test(m)).sort().reverse();
         const send = h('button', { class: 'btn primary' }, `📤 ابعت الخطة للمراجعة (${who('reviewer')})`);
         send.onclick = async () => {
-          const err = M.sendError(rows, mk); if (err) { msg.textContent = '⚠️ ' + err; return; }
+          const err = M.sendError(rows, mk, { friday: fridayOk }); if (err) { msg.textContent = '⚠️ ' + err; return; }
           const up = M.toUpload(rows);
           if (!confirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`)) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
           try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up }); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; await draw(); }
           catch (e) { send.disabled = false; msg.textContent = '⚠️ ' + e.message; }
         };
+        const auto = () => { const n0 = rows.length;
+          if (n0 && !confirm('هيتضاف سطر لكل يوم فاضي في الشهر (يوم بوست ويوم فيديو)، والسطور الموجودة بتفضل زي ما هي. تكمل؟')) return;
+          const n = M.autoPlan(rows, mk, { events: ev, friday: fridayOk }); touch(); fill(); toast(n ? `اتضاف ${n} سطر. اكتب الأفكار واختار المنتجات.` : 'كل أيام الشهر فيها سطور خلاص'); };
         fill();
         return h('div', { class: 'st-plan' },
           note ? h('div', { class: 'card', style: 'border-color:#e9c46a;background:#fffaf0' }, h('b', {}, '↩️ الخطة رجعت بملاحظات: '), String(note)) : null,
+          ev.length ? h('div', { class: 'card' }, h('strong', {}, `🎉 مواسم ${M.monthName(mk)}`), h('div', { class: 'chips' }, ev.map(e => h('span', { class: 'chip' }, `${SEASON_KINDS[e.season.k]?.[0] || '📌'} ${+e.date.slice(8)}: ${e.type === 'start' ? '' : 'تمهيد '}${e.season.n}`)))) : null,
           ro ? null : h('div', { class: 'card', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
-            h('button', { class: 'btn', onclick: () => { const r = M.blank(); if (rows.length) r.shoot = rows[rows.length - 1].shoot; rows.push(r); touch(); fill(); } }, '➕ سطر'),
-            h('button', { class: 'btn', title: 'يوزّع التواريخ على أيام الشهر من غير الجمعة', onclick: () => {
-              if (!rows.some(r => r.type !== 'ستوري')) return toast('مفيش سطور');
-              if (rows.some(r => r.date) && !confirm('هيتغيّر تاريخ السطور (غير الستوري) ويتوزعوا بالتساوي على الشهر من غير الجمعة. تكمل؟')) return;
-              M.spread(rows, mk); touch(); fill(); } }, '📅 وزّع التواريخ'),
+            h('button', { class: 'btn primary', title: 'يوم بوست ويوم فيديو، والمواسم والستوري اليومي', onclick: auto }, '⚡ وزّع شغل الشهر'),
+            h('button', { class: 'btn', onclick: () => { const r = M.blank(); if (rows.length) r.shoot = rows[rows.length - 1].shoot; rows.push(r); openRows.add(r); touch(); fill(); } }, '➕ سطر'),
             archMonths.length ? h('select', { onchange: e => { const src = e.target.value; e.target.value = ''; if (!src) return; const a = arch.filter(r => r.month === src);
               if (!confirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية (من غير التواريخ)؟`)) return;
               M.draftRows(a).forEach(o => { o.date = ''; delete o.idea_id; rows.push(o); }); touch(); fill(); } },
               h('option', { value: '' }, '⤵ ابدأ من خطة شهر فات…'), archMonths.map(m => h('option', { value: m }, M.monthName(m)))) : null,
+            rows.length ? h('button', { class: 'btn small', onclick: () => { const all = rows.every(r => openRows.has(r)); rows.forEach(r => all ? openRows.delete(r) : openRows.add(r)); fill(); } }, '↕ افتح/اقفل الكل') : null,
             cnt, saved),
+          fridayOk ? null : h('div', { class: 'small muted', style: 'margin:0 6px 8px' }, 'الجمعة لسه برّه التوزيع لحد ما سيرفر الاستوديو يقبلها.'),
           list,
           ro ? null : h('div', { class: 'card', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
             h('button', { class: 'btn', onclick: () => { dirty = true; flush().then(() => { paintCounts(); toast('اتحفظت ✓'); }).catch(e => { msg.textContent = '⚠️ ' + e.message; }); } }, '💾 حفظ'), send,
-            h('span', { class: 'small muted' }, 'التنبيهات الصفرا اقتراحات. الحمرا (الجمعة، تاريخ برّه الشهر، سطر من غير نوع) بتوقف الإرسال.'), msg));
+            h('span', { class: 'small muted' }, '⚠️ اقتراح، و⛔ بيوقف الإرسال (تاريخ ناقص أو برّه الشهر، سطر من غير نوع).'), msg));
       };
 
       // ───── قطع الخطة (قراية): للمراجعة والاعتماد وبعد التوزيع ─────
