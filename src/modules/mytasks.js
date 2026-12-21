@@ -60,7 +60,7 @@ export async function render(ctx) {
   // لوحة لكل براند: أقسامك بعدّاد، وشغلك مقسّم حسب القسم، وكل سطر بيودّي على مكانه
   for (const b of brands) {
     const mine = open.filter(t => t.brandId === b.id);
-    const box = h('div', {}, taskBoard(store, b, member, [], {}), h('div', { class: 'muted small' }, 'بيجمع المستني منك…'));
+    const box = h('div', {}, taskBoard(store, b, member, [], { loading: true }), h('div', { class: 'muted small' }, '⏳ بيجمع المستني منك من الأقسام…'));
     const c = card(null, h('h3', { class: 'my-brand' }, h('a', { href: `#/${b.id}/home` }, brandLogo(b, 28), ' ', b.name), brands.length > 1 ? null : h('span', { class: 'muted small' }, ' · شغلك النهارده')), box);
     c.style.gridColumn = '1 / -1';
     wrap.append(c);
