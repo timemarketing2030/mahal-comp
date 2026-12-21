@@ -2,7 +2,14 @@
 // القواعد في rules.js (افتراضي) + brands/<b>/m/star/config/rules (تعديلات البراند).
 // أرقام الشهر: m/star/inputs/<ym> (المدير بس) · النتيجة المنشورة: m/star/months/<ym> (للكل) + m/star/people/<email>/months/<ym> (لصاحبها).
 import { h, card, empty } from '../../core/ui.js';
-import { mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, localParts, rewardText, DEFAULT_RULES } from './rules.js';
+import { mergeRules, starRolesOf, scoreMonth, combineCentral, winners, attendanceFromSessions, workDaysIn, localParts, rewardText, DEFAULT_RULES } from './rules.js';
+import { roleIn } from '../../core/permissions.js';
+
+// الإعدادات العامة (الأوزان والسقف وأيام الشغل والدوام والمكافأة) واحدة للمنصة كلها ومدير النظام بيظبطها،
+// ومتخزنة في مستند المنصة (starRules). أرقام كل دور وتارجته وحجم شغله بتفضل لكل براند.
+const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward'];
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] !== undefined).map(k => [k, o[k]]));
+const parse = j => { try { return JSON.parse(j || '{}'); } catch { return {}; } };
 
 const ui = { tab: 'rank', ym: null };
 const ymOf = (d = new Date(), tz = DEFAULT_RULES.tz) => localParts(d, tz).ymd.slice(0, 7);
@@ -16,6 +23,7 @@ const color = s => s == null ? '' : s >= 85 ? 'good' : s >= 65 ? 'mid' : 'low';
 export async function render(ctx) {
   const { store, brand, member, role } = ctx;
   const canEdit = !!(member.isAdmin || (!member.isOwner && role === 'manager'));
+  const canGeneral = !!member.isAdmin; // الإعدادات العامة والنشر المركزي: مدير النظام
   const canReward = !!(member.isAdmin || member.isOwner); // المكافأة: مدير النظام والمالك
   const isBoss = !!(member.isAdmin || member.isOwner || role === 'manager');
   // المالك (صاحب الشغل) مابيشوفش القواعد والأوزان وأرقام الشهر: بيشوف ملخص بسيط لكل واحد بس.
@@ -27,28 +35,52 @@ export async function render(ctx) {
   const getDoc = async (coll, id) => (await store.mdocs(brand.id, 'star', coll).catch(() => [])).find(d => d.id === id) || null;
   const saved0 = (await getDoc('config', 'rules')) || {};
   // القواعد بتتحفظ نص JSON (الحفظ بيدمج، فالمسح والرجوع للافتراضي مايشتغلوش على خريطة)
-  const over = (() => { try { return JSON.parse((saved0).json || '{}'); } catch { return {}; } })();
-  let rules = mergeRules(over);
+  const over = parse(saved0.json);
+  const ws = await store.workspace().catch(() => ({}));
+  const central = parse(ws?.starRules);
+  const rulesFor = o => mergeRules({ ...o, ...pick(central, GENERAL) });
+  let rules = rulesFor(over);
+  const centralRules = () => mergeRules(pick({ ...pick(over, GENERAL), ...central }, GENERAL));
+  // البراندات اللي الشخص ده يشوف ترتيبها (المركزي = كلهم لمدير النظام والمالك، ومدير البراند براندات فريقه)
+  const myBrands = () => (ctx.brands || [brand]).filter(b => member.isAdmin || member.isOwner || roleIn(member, b.id, 'star') === 'manager');
 
-  async function people() {
-    const all = await store.members().catch(() => []);
-    return all.map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(rules, m, brand) })).filter(p => p.roles.length);
+  let membersP = null;
+  const members = () => (membersP ||= store.members().catch(() => []));
+  async function people(R = rules, B = brand) {
+    return (await members()).map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(R, m, B) })).filter(p => p.roles.length);
   }
-  async function attendance(ym) {
-    if (!store.sessions) return null;
-    try {
-      const from = ym + '-01T00:00:00Z', to = nextYm(ym) + '-01T00:00:00Z';
-      return attendanceFromSessions(rules, await store.sessions({ since: from, from, to }), ym);
-    } catch { return null; }
+  const attCache = {};
+  function attendance(ym) {
+    if (!store.sessions) return Promise.resolve(null);
+    return (attCache[ym] ||= (async () => {
+      try {
+        const from = ym + '-01T00:00:00Z', to = nextYm(ym) + '-01T00:00:00Z';
+        return attendanceFromSessions(rules, await store.sessions({ since: from, from, to }), ym);
+      } catch { return null; }
+    })());
   }
-  async function compute(ym) {
-    const [ppl, inputDoc, auto] = await Promise.all([people(), getDoc('inputs', ym), attendance(ym)]);
+  // أرقام براند واحد للشهر (R/B: قواعد وبراند تاني غير المفتوح، للترتيب المركزي)
+  async function compute(ym, B = brand, R = rules) {
+    const get = async (coll, id) => (await store.mdocs(B.id, 'star', coll).catch(() => [])).find(d => d.id === id) || null;
+    const [ppl, inputDoc, auto] = await Promise.all([people(R, B), get('inputs', ym), attendance(ym)]);
     const input = structuredClone(inputDoc || {});
     // الحضور من سجل الدخول، ولو المدير كتب رقم بإيده بيغلب
     if (auto) for (const [e, a] of Object.entries(auto)) input.attendance = { ...input.attendance, [e]: { ...a, ...(input.attendance?.[e] || {}) } };
-    const wd = workDaysIn(rules, ym);
+    const wd = workDaysIn(R, ym);
     const final = ym < ymOf();
-    return { ppl, input, rows: scoreMonth(rules, ppl, input, { workDays: wd, final }), wd, final, autoAttendance: !!auto };
+    return { ppl, input, rows: scoreMonth(R, ppl, input, { workDays: wd, final }), wd, final, autoAttendance: !!auto };
+  }
+  // الترتيب المركزي: كل براند بقواعد أدواره، وبعدين كل واحد درجة واحدة على المطلوب منه في كل أدواره
+  async function computeCentral(ym) {
+    const bs = myBrands();
+    const parts = await Promise.all(bs.map(async B => {
+      const R = B.id === brand.id ? rules : rulesFor(parse((await store.mdocs(B.id, 'star', 'config').catch(() => [])).find(d => d.id === 'rules')?.json));
+      const c = await compute(ym, B, R);
+      return { brand: { id: B.id, name: B.name }, rules: R, rows: c.rows, loads: c.input.loads || {}, c };
+    }));
+    const CR = centralRules();
+    const final = ym < ymOf();
+    return { rows: combineCentral(CR, parts, { final }), parts, final, wd: workDaysIn(CR, ym), autoAttendance: parts.some(p => p.c.autoAttendance), brands: bs };
   }
 
   const bar = h('div', { class: 'tabs' });
@@ -71,11 +103,13 @@ export async function render(ctx) {
 
   // ─────────── الترتيب (المدير) ───────────
   async function rankBoss() {
-    const { rows, final, wd, autoAttendance } = await compute(ui.ym);
+    const { rows, final, wd, autoAttendance, brands: bs, parts } = await computeCentral(ui.ym);
     const pub = await getDoc('months', ui.ym);
     const w = winners(rows);
     const wrap = h('div', { class: 'star-stack' });
     wrap.append(card(null, monthNav(),
+      h('p', {}, '🌍 ترتيب واحد ', bs.length > 1 ? `لكل البراندات (${bs.map(b => b.name).join('، ')})` : `لفريق ${bs[0]?.name || brand.name}`,
+        '. كل واحد بيتقيّم على المطلوب منه هو بس: نسبة إنجازه في كل دور ليه، موزونة بحجم الشغل.'),
       h('p', { class: 'muted' }, `أيام الشغل ${final ? 'في الشهر' : 'لحد النهارده'}: ${wd} · الحضور ${autoAttendance ? 'من سجل الدخول' : 'بيتكتب في «أرقام الشهر» لحد ما سجل الدخول يشتغل'} · ${final ? 'الشهر خلص' : 'الترتيب بيتحدث لحظيًا'}`),
       pub ? h('p', {}, `✅ النتيجة اتنشرت ${new Date(pub.publishedAt).toLocaleDateString('ar-EG-u-nu-latn')}`) : null));
     if (!rows.length) { wrap.append(empty('مفيش موظفين ليهم أدوار في أقسام البراند ده لسه. الأدوار بتيجي من صلاحيات الفريق في الإدارة.')); return wrap; }
@@ -87,9 +121,10 @@ export async function render(ctx) {
     const tbody = h('tbody', {});
     for (const r of rows) {
       const det = h('tr', { class: 'star-det', hidden: true }, h('td', { colspan: 8 }, detail(r)));
+      const multi = bs.length > 1;
       tbody.append(h('tr', { class: 'star-row', onclick: () => { det.hidden = !det.hidden; } },
         h('td', {}, r.rank ? ['🥇', '🥈', '🥉'][r.rank - 1] || r.rank : '—'),
-        h('td', {}, h('b', {}, r.name), h('div', { class: 'muted' }, r.roles.map(x => x.label).join(' · '))),
+        h('td', {}, h('b', {}, r.name), h('div', { class: 'muted' }, r.roles.map(x => `${x.label}${multi ? ' (' + x.brandName + ')' : ''} ${pct(x.done)}`).join(' · '))),
         h('td', {}, h('span', { class: 'star-score ' + color(r.score) }, fmt(r.score)), r.partial ? h('small', { class: 'muted' }, ' ناقص') : null),
         h('td', {}, fmt(r.rolePart), h('small', { class: 'muted' }, '/' + rules.weights.role)),
         h('td', {}, fmt(r.attendancePart), h('small', { class: 'muted' }, '/' + rules.weights.attendance)),
@@ -101,15 +136,16 @@ export async function render(ctx) {
       h('thead', {}, h('tr', {}, ['', 'الموظف', 'الدرجة', 'أرقام الدور', 'الحضور', 'تقييم المدير', 'خصومات', ''].map(x => h('th', {}, x)))), tbody)));
     wrap.append(h('p', { class: 'muted' }, 'دوس على أي موظف تشوف تفاصيل درجته.'));
 
-    if (canEdit) wrap.append(card('نشر النتيجة',
-      h('p', { class: 'muted' }, final ? 'النشر بيقفل نتيجة الشهر: كل موظف يشوف درجته وتفاصيلها، والكل يشوف الفايزين' + (rules.visibility === 'all' ? ' والترتيب كامل' : '') + '، ويوصلهم إشعار.' : 'الشهر لسه ماخلصش. تقدر تنشر بعد ما يخلص (يوم 1).'),
-      h('button', { class: 'btn primary', disabled: !final, onclick: () => publish(rows, w) }, pub ? 'انشر تاني (تحديث)' : 'انشر نتيجة الشهر')));
+    if (canGeneral) wrap.append(card('نشر النتيجة',
+      h('p', { class: 'muted' }, final ? 'النشر بيقفل نتيجة الشهر لكل البراندات: كل موظف يشوف درجته وتفاصيلها، والكل يشوف الفايزين' + (rules.visibility === 'all' ? ' والترتيب كامل' : '') + '، ويوصلهم إشعار.' : 'الشهر لسه ماخلصش. تقدر تنشر بعد ما يخلص (يوم 1).'),
+      h('button', { class: 'btn primary', disabled: !final, onclick: () => publish(rows, w, parts) }, pub ? 'انشر تاني (تحديث)' : 'انشر نتيجة الشهر')));
+    else if (canEdit) wrap.append(h('p', { class: 'muted' }, 'النتيجة بينشرها مدير النظام أول الشهر للكل مرة واحدة.'));
     return wrap;
   }
 
   // ─────────── ملخص ظريف (مدير النظام): من غير أوزان ولا نقط ───────────
   async function rankFriendly() {
-    const { rows, final } = await compute(ui.ym);
+    const { rows, final } = await computeCentral(ui.ym);
     const w = winners(rows);
     const wrap = h('div', { class: 'star-stack' });
     wrap.append(card(null, monthNav(), w.star ? h('p', {}, `🌟 ${final ? 'الموظف المثالي' : 'ماشي في الأول لحد دلوقتي'}: `, h('b', {}, w.star.name)) : null));
@@ -132,21 +168,27 @@ export async function render(ctx) {
       h('td', {}, m.target == null ? '—' : fmt(m.target)), h('td', {}, pct(m.ratio)), h('td', {}, m.weight));
     const head = h('tr', {}, ['المقياس', 'الرقم', 'التارجت', 'الإنجاز', 'الوزن'].map(x => h('th', {}, x)));
     return h('div', { class: 'star-detail' },
-      ...r.roles.map(x => h('div', {}, h('b', {}, x.label), h('table', {}, head.cloneNode(true), ...x.metrics.map(line)),
+      ...r.roles.map(x => h('div', {}, h('b', {}, x.label), x.brandName ? h('small', { class: 'muted' }, ` · ${x.brandName} · إنجاز ${pct(x.done)} · حجم الشغل ${fmt(x.load)}`) : null, h('table', {}, head.cloneNode(true), ...x.metrics.map(line)),
         x.penalties.filter(p => p.count).map(p => h('div', { class: 'muted' }, `${p.label}: ${p.count} × −${p.points}`)))),
       h('div', {}, h('b', {}, 'الحضور والالتزام'), h('table', {}, head.cloneNode(true), ...r.attendance.map(line))),
       r.managerNote ? h('p', {}, '💬 المدير: ' + r.managerNote) : null);
   }
 
-  async function publish(rows, w) {
-    if (!confirm(`تنشر نتيجة ${ymLabel(ui.ym)}؟ كل موظف هيشوف درجته ويوصله إشعار.`)) return;
+  // النشر مركزي: نفس النتيجة بتتكتب في كل براند (عشان القواعد بتقفل بيانات القسم على البراند)، ودرجة كل واحد في البراندات اللي ليه فيها دور
+  async function publish(rows, w, parts) {
+    if (!confirm(`تنشر نتيجة ${ymLabel(ui.ym)} لكل البراندات؟ كل موظف هيشوف درجته ويوصله إشعار.`)) return;
     try {
       const strip = r => ({ email: r.email, name: r.name, rank: r.rank, score: r.score, eligible: r.eligible, why: r.why, rolePart: r.rolePart, attendancePart: r.attendancePart, managerPart: r.managerPart, penaltyPoints: r.penaltyPoints, roles: r.roles, attendance: r.attendance, managerStars: r.managerStars, managerNote: r.managerNote });
-      await store.setMdoc(brand.id, 'star', 'months', ui.ym, {
-        ym: ui.ym, publishedAt: new Date().toISOString(), star: w.star, roles: w.roles, reward: rewardText(rules.reward), count: rows.length,
+      const of = rows.filter(x => x.rank).length;
+      const doc = {
+        ym: ui.ym, publishedAt: new Date().toISOString(), central: true, star: w.star, roles: w.roles, reward: rewardText(rules.reward), count: rows.length,
         table: rules.visibility === 'all' ? rows.map(r => ({ name: r.name, rank: r.rank, score: r.score, roles: r.roles.map(x => x.label) })) : null,
-      });
-      await Promise.all(rows.map(r => store.setMdoc(brand.id, 'star', `people/${r.email}/months`, ui.ym, { ...strip(r), of: rows.filter(x => x.rank).length })));
+      };
+      for (const p of parts) {
+        await store.setMdoc(p.brand.id, 'star', 'months', ui.ym, doc);
+        const mine = new Set(p.rows.map(r => r.email));
+        await Promise.all(rows.filter(r => mine.has(r.email)).map(r => store.setMdoc(p.brand.id, 'star', `people/${r.email}/months`, ui.ym, { ...strip(r), of })));
+      }
       try {
         await store.call('sendNotice', { to: rows.map(r => r.email), brandId: brand.id, type: 'star',
           title: '🏆 نتيجة الموظف المثالي — ' + ymLabel(ui.ym), body: w.star ? `الموظف المثالي: ${w.star.name}. افتح القسم وشوف درجتك.` : 'افتح القسم وشوف درجتك.', link: `#/${brand.id}/star` });
@@ -196,8 +238,8 @@ export async function render(ctx) {
       const list = ppl.filter(p => p.roles.includes(rid));
       if (!list.length) continue;
       const ms = r.metrics.filter(m => !m.auto);
-      const head = h('tr', {}, h('th', {}, 'الموظف'), ...ms.map(m => h('th', {}, m.label, h('div', { class: 'muted' }, m.target === 'person' ? 'الرقم / التارجت' : m.unit || ''))), ...(r.penalties || []).map(p => h('th', {}, p.label, h('div', { class: 'muted' }, '−' + p.points))));
-      const rows = list.map(p => h('tr', {}, h('td', {}, p.name),
+      const head = h('tr', {}, h('th', {}, 'الموظف'), h('th', {}, 'حجم الشغل', h('div', { class: 'muted' }, `1 عادي · 2 ضعف (افتراضي ${r.load ?? 1})`)), ...ms.map(m => h('th', {}, m.label, h('div', { class: 'muted' }, m.target === 'person' ? 'الرقم / التارجت' : m.unit || ''))), ...(r.penalties || []).map(p => h('th', {}, p.label, h('div', { class: 'muted' }, '−' + p.points))));
+      const rows = list.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, inp(['loads', p.email, rid], get(['loads', p.email, rid]), 60)),
         ...ms.map(m => h('td', {}, inp(['numbers', p.email, rid, m.id], get(['numbers', p.email, rid, m.id])),
           m.target === 'person' ? [' / ', inp(['targets', p.email, rid, m.id], get(['targets', p.email, rid, m.id]))] : null)),
         ...(r.penalties || []).map(x => h('td', {}, inp(['penalties', p.email, rid, x.id], get(['penalties', p.email, rid, x.id]), 60)))));
@@ -231,38 +273,43 @@ export async function render(ctx) {
       m[key] = v;
     };
     const ro = !canEdit;
+    const roG = !canGeneral; // الإعدادات العامة لمدير النظام بس
+    const gen = structuredClone(central);
+    const setG = (path, v) => { let o = gen; for (const k of path.slice(0, -1)) o = (o[k] ||= {}); o[path.at(-1)] = v; };
+    const g = (val, on, w = 70) => roG ? h('b', {}, val ?? '—') : h('input', { type: 'number', step: 'any', value: val ?? '', style: { width: w + 'px' }, onchange: e => on(e.target.value === '' ? null : +e.target.value) });
     const n = (val, on, w = 70) => ro ? h('b', {}, val ?? '—') : h('input', { type: 'number', step: 'any', value: val ?? '', style: { width: w + 'px' }, onchange: e => on(e.target.value === '' ? null : +e.target.value) });
     const targetTxt = m => m.target === 'person' ? 'تارجت الموظف' : m.target === 'team' ? 'متوسط الفريق' : m.target === 'workdays' ? 'كل أيام الشغل' : null;
     const sum = rules.weights.role + rules.weights.attendance + rules.weights.manager;
 
     const wrap = h('div', { class: 'star-stack' });
     wrap.append(card('الفكرة',
-      h('p', {}, `كل موظف ياخد درجة من 100 كل شهر: ${rules.weights.role} من أرقام دوره قدام التارجت، و${rules.weights.attendance} من الحضور والالتزام، و${rules.weights.manager} تقييم مدير البراند. أي مقياس إنجازه بيتحسب لحد ${Math.round(rules.cap * 100)}% بس. الخصومات بتتطرح من الدرجة. اللي يدخل المسابقة يكون اشتغل ${rules.minDays} يوم على الأقل ومفيش عليه مخالفة جسيمة.`),
+      h('p', {}, `ترتيب واحد مركزي لكل البراندات. كل موظف بيتقيّم على المطلوب منه هو بس: كل دور ليه (في أي براند) بيدّي نسبة إنجاز من أرقامه قدام التارجت، ولو عنده أكتر من دور بيتحسب متوسطهم موزون بحجم الشغل في كل دور. الدرجة من 100: ${rules.weights.role} من إنجاز أدواره، و${rules.weights.attendance} من الحضور والالتزام، و${rules.weights.manager} تقييم مدير البراند. أي مقياس إنجازه بيتحسب لحد ${Math.round(rules.cap * 100)}% بس. الخصومات بتتطرح من الدرجة. اللي يدخل المسابقة يكون اشتغل ${rules.minDays} يوم على الأقل ومفيش عليه مخالفة جسيمة.`),
       sum !== 100 ? h('p', { class: 'danger' }, `⚠️ مجموع الأوزان ${sum} مش 100.`) : null));
-    wrap.append(card('الإعدادات العامة', h('div', { class: 'row' },
-      h('label', { class: 'field' }, 'وزن أرقام الدور', n(rules.weights.role, v => set(['weights', 'role'], v))),
-      h('label', { class: 'field' }, 'وزن الحضور', n(rules.weights.attendance, v => set(['weights', 'attendance'], v))),
-      h('label', { class: 'field' }, 'وزن تقييم المدير', n(rules.weights.manager, v => set(['weights', 'manager'], v))),
-      h('label', { class: 'field' }, 'أقصى إنجاز للمقياس %', n(Math.round(rules.cap * 100), v => set(['cap'], v / 100))),
-      h('label', { class: 'field' }, 'أقل أيام شغل', n(rules.minDays, v => set(['minDays'], v))),
-      h('label', { class: 'field' }, 'بداية الدوام', ro ? h('b', {}, rules.shiftStart) : h('input', { type: 'time', value: rules.shiftStart, onchange: e => set(['shiftStart'], e.target.value) })),
-      h('label', { class: 'field' }, 'نهاية الدوام', ro ? h('b', {}, rules.shiftEnd) : h('input', { type: 'time', value: rules.shiftEnd, onchange: e => set(['shiftEnd'], e.target.value) })),
-      h('label', { class: 'field' }, 'مين يشوف الترتيب', ro ? h('b', {}, rules.visibility === 'all' ? 'الفريق كله' : 'كل واحد درجته + الفايزين') :
-        h('select', { onchange: e => set(['visibility'], e.target.value) },
+    wrap.append(card('الإعدادات العامة (لكل البراندات)', roG ? h('p', { class: 'muted' }, 'بيظبطها مدير النظام.') : null, h('div', { class: 'row' },
+      h('label', { class: 'field' }, 'وزن إنجاز الأدوار', g(rules.weights.role, v => setG(['weights', 'role'], v))),
+      h('label', { class: 'field' }, 'وزن الحضور', g(rules.weights.attendance, v => setG(['weights', 'attendance'], v))),
+      h('label', { class: 'field' }, 'وزن تقييم المدير', g(rules.weights.manager, v => setG(['weights', 'manager'], v))),
+      h('label', { class: 'field' }, 'أقصى إنجاز للمقياس %', g(Math.round(rules.cap * 100), v => setG(['cap'], v / 100))),
+      h('label', { class: 'field' }, 'أقل أيام شغل', g(rules.minDays, v => setG(['minDays'], v))),
+      h('label', { class: 'field' }, 'بداية الدوام', roG ? h('b', {}, rules.shiftStart) : h('input', { type: 'time', value: rules.shiftStart, onchange: e => setG(['shiftStart'], e.target.value) })),
+      h('label', { class: 'field' }, 'نهاية الدوام', roG ? h('b', {}, rules.shiftEnd) : h('input', { type: 'time', value: rules.shiftEnd, onchange: e => setG(['shiftEnd'], e.target.value) })),
+      h('label', { class: 'field' }, 'مين يشوف الترتيب', roG ? h('b', {}, rules.visibility === 'all' ? 'الفريق كله' : 'كل واحد درجته + الفايزين') :
+        h('select', { onchange: e => setG(['visibility'], e.target.value) },
           h('option', { value: 'self', selected: rules.visibility !== 'all' }, 'كل واحد درجته + الفايزين'),
           h('option', { value: 'all', selected: rules.visibility === 'all' }, 'الترتيب كامل للفريق'))),
       )));
     const rw = typeof rules.reward === 'object' && rules.reward ? rules.reward : { note: rules.reward || '' };
-    const setR = (k, v) => set(['reward', k], v);
+    const setR = (k, v) => setG(['reward', k], v);
     wrap.append(card('🎁 المكافأة', h('p', { class: 'muted' }, 'بيحددها مدير النظام والمالك. اختار واحدة أو أكتر.'),
-      !canReward ? h('p', {}, rewardText(rules.reward) || '—') : h('div', { class: 'row' },
+      !canGeneral ? h('p', {}, rewardText(rules.reward) || '—') : h('div', { class: 'row' },
         h('label', { class: 'field' }, 'مبلغ (ر.س)', h('input', { type: 'number', min: 0, value: rw.money ?? '', style: { width: '110px' }, onchange: e => setR('money', e.target.value === '' ? null : +e.target.value) })),
         h('label', { class: 'field' }, 'أيام إجازة', h('input', { type: 'number', min: 0, value: rw.leaveDays ?? '', style: { width: '90px' }, onchange: e => setR('leaveDays', e.target.value === '' ? null : +e.target.value) })),
         h('label', { class: 'field' }, 'شهادة', h('input', { type: 'checkbox', checked: !!rw.certificate, onchange: e => setR('certificate', e.target.checked) })),
         h('label', { class: 'field', style: { flex: '1 1 200px' } }, 'ملاحظة', h('input', { value: rw.note || '', onchange: e => setR('note', e.target.value) })))));
 
     for (const [rid, r] of Object.entries(rules.roles)) {
-      wrap.append(card(r.label, h('div', { class: 'table-wrap' }, h('table', {},
+      wrap.append(card(r.label, h('p', { class: 'muted small' }, 'حجم الشغل الافتراضي للدور ده (1 عادي، 2 ضعف، 0.5 نص): ',
+        n(r.load ?? 1, v => set(['roles', rid, 'load'], v), 60), ' · بيتغيّر لكل موظف في «أرقام الشهر».'), h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, ['المقياس', 'الوزن', 'التارجت'].map(x => h('th', {}, x)))),
         h('tbody', {}, r.metrics.map(m => h('tr', {}, h('td', {}, m.label, m.lower ? h('small', { class: 'muted' }, ' (الأقل أحسن)') : null),
           h('td', {}, n(m.weight, v => setMetric(rid, m.id, 'weight', v), 60)),
@@ -271,16 +318,22 @@ export async function render(ctx) {
     }
     wrap.append(card('الحضور والالتزام', h('ul', { class: 'list' }, rules.attendance.map(a => h('li', {}, h('span', {}, a.label), h('b', {}, a.weight))))));
 
-    if (canEdit || canReward) wrap.append(h('div', { class: 'row' },
-      h('button', { class: 'btn primary', onclick: () => saveRules(edit) }, canEdit ? 'احفظ القواعد' : 'احفظ المكافأة'),
-      canEdit ? h('button', { class: 'btn', onclick: () => confirm('ترجع كل القواعد للقيم الافتراضية؟') && saveRules({}) }, 'رجّع الافتراضي') : null));
+    if (canEdit || canGeneral) wrap.append(h('div', { class: 'row' },
+      h('button', { class: 'btn primary', onclick: () => saveRules(edit, canGeneral ? gen : null) }, 'احفظ القواعد'),
+      canEdit ? h('button', { class: 'btn', onclick: () => confirm('ترجع قواعد أدوار البراند ده للقيم الافتراضية؟') && saveRules({}, null) }, 'رجّع الافتراضي') : null));
     return wrap;
   }
-  async function saveRules(edit) {
+  async function saveRules(edit, gen) {
     try {
-      await store.setMdoc(brand.id, 'star', 'config', 'rules', { json: JSON.stringify(edit) });
-      Object.keys(over).forEach(k => delete over[k]); Object.assign(over, edit);
-      rules = mergeRules(over);
+      if (canEdit) {
+        await store.setMdoc(brand.id, 'star', 'config', 'rules', { json: JSON.stringify(edit) });
+        Object.keys(over).forEach(k => delete over[k]); Object.assign(over, edit);
+      }
+      if (gen) {
+        await store.saveWorkspace({ starRules: JSON.stringify(pick(gen, GENERAL)) }, 'عدّل الإعدادات العامة للموظف المثالي');
+        Object.keys(central).forEach(k => delete central[k]); Object.assign(central, pick(gen, GENERAL));
+      }
+      rules = rulesFor(over);
       store.log('star', 'عدّل قواعد الموظف المثالي', { brandId: brand.id });
       toast('✅ القواعد اتحفظت'); draw();
     } catch (e) { toast('⚠️ ' + e.message); }

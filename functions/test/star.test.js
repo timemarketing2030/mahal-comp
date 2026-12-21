@@ -1,7 +1,7 @@
 // «الموظف المثالي»: حساب الدرجة بأرقام وهمية بالكامل
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn } from '../../src/modules/star/rules.js';
+import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, combineCentral } from '../../src/modules/star/rules.js';
 
 const R = mergeRules({});
 
@@ -120,4 +120,30 @@ test('اللي مالوش دور في البراند (أو دوره في قسم 
   assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: {} } } }, brand), []);
   assert.deepEqual(starRolesOf(R, { brands: { b2: { modules: { sales: 'agent' } } } }, brand), []);
   assert.deepEqual(starRolesOf(R, { brands: { b1: { modules: { sales: 'agent', content: 'member' } } } }, brand), ['sales']);
+});
+
+test('الترتيب المركزي: كل واحد على المطلوب منه بنسبة الإنجاز، وأدواره موزونة بحجم الشغل', () => {
+  const R = mergeRules({});
+  const a = { id: 'a', name: 'أ' }, b = { id: 'b', name: 'ب' };
+  // س: تجهيز في البراند أ (مطلوب 10 وخلّصهم) · ص: تجهيز في أ (100 من 100) ومحتوى في ب (50%)
+  const pa = [{ email: 's', name: 'س', roles: ['fulfillment'] }, { email: 'p', name: 'ص', roles: ['fulfillment'] }];
+  const pb = [{ email: 'p', name: 'ص', roles: ['content'] }];
+  const inA = { numbers: { s: { fulfillment: { orders: 10, sameDayPct: 95, accuracyPct: 100 } }, p: { fulfillment: { orders: 10, sameDayPct: 95, accuracyPct: 100 } } } };
+  const inB = { numbers: { p: { content: { onTimePct: 45, stars: 2, ideas: 2, replyMin: 240 } } } };
+  const rowsA = scoreMonth(R, pa, inA), rowsB = scoreMonth(R, pb, inB);
+  let rows = combineCentral(R, [{ brand: a, rules: R, rows: rowsA }, { brand: b, rules: R, rows: rowsB }]);
+  const s = rows.find(r => r.email === 's'), p = rows.find(r => r.email === 'p');
+  assert.equal(s.score, 100); // خلّص المطلوب منه = 100% مهما كان العدد صغير
+  assert.equal(p.roles.length, 2);
+  assert.deepEqual(p.roles.map(r => r.brandName), ['أ', 'ب']);
+  assert.equal(Math.round(p.score), 75); // (100% + 50%) / 2
+  assert.equal(rows[0].email, 's');
+  // حجم الشغل: التجهيز ضعف المحتوى ← (2×100 + 1×50)/3
+  rows = combineCentral(R, [{ brand: a, rules: R, rows: rowsA, loads: { p: { fulfillment: 2 } } }, { brand: b, rules: R, rows: rowsB }]);
+  assert.equal(Math.round(rows.find(r => r.email === 'p').score), 83);
+  // مخالفة في أي براند تخرجه، وأيام الشغل من القواعد العامة
+  const rowsV = scoreMonth(R, pb, { ...inB, violations: { p: 'غياب' } });
+  rows = combineCentral({ ...R, minDays: 18 }, [{ brand: a, rules: R, rows: rowsA }, { brand: b, rules: R, rows: rowsV }], { final: true });
+  assert.equal(rows.find(r => r.email === 'p').eligible, false);
+  assert.equal(rows.find(r => r.email === 's').eligible, true);
 });

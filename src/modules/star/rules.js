@@ -164,6 +164,13 @@ export function attendanceFromSessions(rules, sessions, ym) {
 
 const num = v => (v === '' || v == null || isNaN(+v) ? null : +v);
 
+// جزء بيتحسب من مقاييسه المتاحة بس (اللي رقمها ناقص بيتشال وباقي الأوزان بتتظبط لوحدها)
+const part = (items, max) => {
+  const ok = items.filter(i => i.ratio != null && i.weight > 0);
+  const w = ok.reduce((a, i) => a + i.weight, 0);
+  return w ? Math.min(max, max * ok.reduce((a, i) => a + i.weight * i.ratio, 0) / w) : null;
+};
+
 // نسبة الإنجاز لمقياس: الرقم قدام التارجت، ومقفولة عند cap
 function ratio(metric, value, target, cap) {
   if (value == null || !target) return null;
@@ -207,12 +214,6 @@ export function scoreMonth(rules, people, input = {}, { workDays = 22, final = f
     return { email: p.email, name: p.name || p.email, roles, attendance, managerStars: num(M[p.email]?.stars), managerNote: M[p.email]?.note || '', violation: (input.violations || {})[p.email] || '' };
   });
 
-  // جزء بيتحسب من مقاييسه المتاحة بس (اللي رقمها ناقص بيتشال وباقي الأوزان بتتظبط لوحدها)
-  const part = (items, max) => {
-    const ok = items.filter(i => i.ratio != null && i.weight > 0);
-    const w = ok.reduce((a, i) => a + i.weight, 0);
-    return w ? Math.min(max, max * ok.reduce((a, i) => a + i.weight * i.ratio, 0) / w) : null;
-  };
   const finish = row => {
     const rp = row.roles.map(r => part(r.metrics, rules.weights.role)).filter(x => x != null);
     row.rolePart = rp.length ? rp.reduce((a, b) => a + b, 0) / rp.length : null;
@@ -241,6 +242,55 @@ export function scoreMonth(rules, people, input = {}, { workDays = 22, final = f
     }
     finish(row);
   }
+  return rank(rows);
+}
+
+// ─────────── الترتيب المركزي (كل البراندات) ───────────
+// كل واحد بيتقيّم على المطلوب منه هو بس: كل دور ليه في أي براند بيدّي «نسبة إنجاز» (0–100%) من مقاييسه قدام التارجت،
+// ودرجة الشغل = متوسط أدواره موزون بحجم الشغل في كل دور (load: 1 عادي، 2 ضعف…). اللي عنده أدوار كتير مابياخدش ميزة
+// ولا بيتظلم: الإنجاز نسبة مش عدد. الحضور واحد للشخص، وتقييم المدير متوسط تقييمات مديري البراندات.
+// central: القواعد العامة (weights/minDays) · parts: [{brand:{id,name}, rules, rows (من scoreMonth), loads: {email: {roleId: n}}}]
+export function combineCentral(central, parts, { final = false } = {}) {
+  const W = central.weights;
+  const by = new Map();
+  for (const { brand, rules, rows, loads = {} } of parts) for (const r of rows) {
+    const x = by.get(r.email) || { email: r.email, name: r.name, roles: [], att: [], stars: [], notes: [], violations: [], penaltyPoints: 0 };
+    for (const role of r.roles) {
+      const p = part(role.metrics, 1);
+      const load = num(loads[r.email]?.[role.id]) ?? num(rules.roles[role.id]?.load) ?? 1;
+      x.roles.push({ ...role, brandId: brand.id, brandName: brand.name, done: p, load: load > 0 ? load : 0 });
+    }
+    x.att.push(r.attendance);
+    if (r.managerStars != null) x.stars.push(r.managerStars);
+    if (r.managerNote) x.notes.push(brand.name + ': ' + r.managerNote);
+    if (r.violation) x.violations.push(r.violation);
+    x.penaltyPoints += r.penaltyPoints || 0;
+    by.set(r.email, x);
+  }
+  const rows = [...by.values()].map(x => {
+    const ok = x.roles.filter(r => r.done != null && r.load > 0);
+    const L = ok.reduce((a, r) => a + r.load, 0);
+    const rolePart = L ? W.role * ok.reduce((a, r) => a + r.load * r.done, 0) / L : null;
+    // الحضور: من البراند اللي فيه أرقام أكتر (سجل الدخول واحد للمنصة كلها)
+    const attendance = x.att.slice().sort((a, b) => b.filter(i => i.ratio != null).length - a.filter(i => i.ratio != null).length)[0] || [];
+    const attendancePart = part(attendance, W.attendance);
+    const managerStars = x.stars.length ? x.stars.reduce((a, b) => a + b, 0) / x.stars.length : null;
+    const managerPart = managerStars == null ? null : W.manager * Math.max(0, Math.min(5, managerStars)) / 5;
+    const ps = [[rolePart, W.role], [attendancePart, W.attendance], [managerPart, W.manager]].filter(([v]) => v != null);
+    const w = ps.reduce((a, [, k]) => a + k, 0);
+    const base = w ? 100 * ps.reduce((a, [v]) => a + v, 0) / w : null;
+    const score = base == null ? null : Math.max(0, Math.round((base - x.penaltyPoints) * 10) / 10);
+    const present = attendance.find(a => a.id === 'presentDays')?.value;
+    const violation = x.violations.join('، ');
+    const short = final && present != null && present < central.minDays;
+    return {
+      email: x.email, name: x.name, roles: x.roles, attendance, rolePart, attendancePart, managerPart, managerStars: managerStars == null ? null : Math.round(managerStars * 10) / 10,
+      managerNote: x.notes.join(' · '), penaltyPoints: x.penaltyPoints, violation, base, score,
+      partial: w < W.role + W.attendance + W.manager,
+      eligible: !violation && score != null && !short,
+      why: violation ? 'مخالفة: ' + violation : score == null ? 'مفيش أرقام' : short ? `أيام الشغل ${present} أقل من ${central.minDays}` : '',
+    };
+  });
   return rank(rows);
 }
 
