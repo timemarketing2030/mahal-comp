@@ -102,7 +102,23 @@ function mineView(env, cfg, who, mine) {
   const back = mine.filter(isRet), rest = mine.filter(t => !isRet(t));
   return h('div', {}, hello,
     back.length ? [h('div', { class: 'sec' }, h('h4', {}, '↩️ رجع لك بملاحظة'), h('span', { class: 'c' }, back.length)), back.map(t => taskCard(env, cfg, who, t))] : null,
-    bySteps(cfg, rest).map(G => [h('div', { class: 'sec' }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length)), G.map(t => taskCard(env, cfg, who, t))]));
+    bySteps(cfg, rest).map(G => [h('div', { class: 'sec' }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length), bulkBtn(env, G)), G.map(t => taskCard(env, cfg, who, t))]));
+}
+// ⚡ خلّص الكل: للمراحل اللي بتتقفل بضغطة (من غير خانات إجبارية ولا قواعد ولا مراجعة/اعتماد)
+const oneTap = s => !s.kind && !s.checks && !s.fields.some(f => f.required);
+function bulkBtn(env, G) {
+  if (G.length < 2 || !oneTap(G[0].step)) return null;
+  return h('button', { class: 'btn', onclick: async e => {
+    if (!confirm(`تخلّص «${G[0].step.name}» لـ ${G.length} مرة واحدة؟\nلو فيه حاجة عايز تكتب عنها ملاحظة افتحها لوحدها الأول.`)) return;
+    const b = e.target; b.disabled = true; let ok = 0; const bad = [];
+    for (const t of G) {
+      b.textContent = `⏳ ${ok + bad.length + 1} من ${G.length}`;
+      try { await call(env, { act: 'step', kind: t.kind, id: t.kind === 'item' ? t.doc.id : t.doc.code, step: t.step.id, op: 'done', values: {} }); ok++; }
+      catch (err) { bad.push(`${t.doc.sku || t.doc.code}: ${err.message}`); }
+    }
+    toast(`✅ خلص ${ok}` + (bad.length ? `\n⚠️ ماخلصش ${bad.length}:\n` + bad.slice(0, 4).join('\n') : ''));
+    await env.reload?.(); env.redraw();
+  } }, `⚡ خلّص الكل (${G.length})`);
 }
 
 // ─────────── ✏️ قبل الاعتماد: شغلي اللي خلصته ولسه المنتج مااتعتمدش (أقدر أعدّله، والمراجعة بترجع تتراجع) ───────────
@@ -157,10 +173,20 @@ function teamView(env, cfg, who, allOpen) {
   for (const t of allOpen) for (const e of J.peopleOf(cfg, t.step.id)) by[e]?.tasks.push(t);
   const rows = Object.entries(by).sort((a, b) => b[1].tasks.length - a[1].tasks.length);
   if (!rows.length) return empty('لسه مفيش حد على مراحل الرحلة. حدّدهم من «إعدادات الرحلة».');
+  // آخر حاجة خلّصها كل واحد (من المراحل نفسها، مش من السجل)
+  const last = {};
+  for (const d of [...env.state.items, ...(env.state.requests || [])]) for (const [sid, st] of Object.entries((d.journey ? d.journey.steps : d.steps) || {})) {
+    const e = String(st?.by || '').toLowerCase(); if (!e || !st.done || !st.at) continue;
+    if (!last[e] || st.at > last[e].at) last[e] = { at: st.at, text: `${J.stepById(cfg, sid)?.name || sid} · ${d.sku || d.code || ''}` };
+  }
+  // آخر دخول للمنصة (من السيرفر)
+  const seenEls = {};
+  call(env, { act: 'team' }).then(r => { for (const [e, el] of Object.entries(seenEls)) el.textContent = r.seen?.[e] ? 'آخر دخول: ' + ago(r.seen[e]) + ' (' + fmt(r.seen[e]) + ')' : 'مادخلش المنصة آخر 30 يوم'; }).catch(() => { for (const el of Object.values(seenEls)) el.textContent = ''; });
   return h('div', {}, rows.map(([e, x]) => {
     const old = x.tasks.reduce((m, t) => Math.max(m, days(t.since) || 0), 0), isLate = stale > 0 && old >= stale;
     return h('div', { class: 'person' + (isLate ? ' late' : '') },
       h('div', {}, h('b', {}, names[e] || e.split('@')[0]), ' · ', h('span', { class: 'small muted' }, x.duties.map(s => s.icon + ' ' + s.name).join(' · '))),
+      h('div', { class: 'small muted' }, (seenEls[e] = h('span', {}, 'آخر دخول: …')), last[e] ? ` · آخر حاجة خلّصها: ${last[e].text} (${ago(last[e].at)})` : ' · لسه ماخلّصش حاجة'),
       x.tasks.length ? h('div', {}, `عليه ${x.tasks.length} حاجة`, old ? ` · أقدمهم ${old} يوم` : '', isLate ? h('b', { style: 'color:#c0392b' }, ' ⚠️') : null) : h('div', { class: 'small', style: 'color:#1e7a34' }, '👌 مفيش عليه حاجة'),
       x.tasks.length ? h('details', { class: 'small' }, h('summary', {}, 'شوف اللي عليه'), h('ul', {}, x.tasks.slice(0, 40).map(t => h('li', {}, t.step.icon, ' ', t.step.name, ' · ', h('b', { dir: 'ltr' }, t.doc.sku || t.doc.code), ' ', t.doc.name || '', ' · ', ago(t.since))))) : null);
   }));

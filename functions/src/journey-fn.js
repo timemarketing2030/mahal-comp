@@ -191,6 +191,16 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         { const it = (await ref.get()).data(); await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, it, 'product'), it, who.email)); }
         return { ok: true };
       }
+      // 👥 الفريق: آخر مرة كل واحد على مراحل الرحلة فتح المنصة (للمتابعة: مدير القسم أو المشاهد اللي مالوش مرحلة)
+      case 'team': {
+        if (!who.isMgr && !(who.role === 'viewer' && !J.dutiesOf(cfg, who.email).length)) throw new HttpsError('permission-denied', 'متابعة الفريق للإدارة والمتابعين.');
+        const emails = [...new Set([J.REQUEST_DUTY, ...cfg.steps].flatMap(s => J.peopleOf(cfg, s.id)))].slice(0, 60);
+        // استعلام واحد على آخر 30 يوم (من غير فهرس مركّب)
+        const want = new Set(emails), seen = Object.fromEntries(emails.map(e => [e, null]));
+        const ss = await D.collection(`${WS}/sessions`).where('start', '>=', new Date(Date.now() - 30 * 864e5)).select('email', 'lastSeen', 'start').get();
+        for (const d of ss.docs) { const x = d.data(); if (!want.has(x.email)) continue; const t = (x.lastSeen || x.start)?.toDate?.().toISOString(); if (t && (!seen[x.email] || t > seen[x.email])) seen[x.email] = t; }
+        return { seen };
+      }
       // ملفات الدرايف لمنتج خلص مراحله قبل كده (مدير القسم)
       case 'files': {
         if (!who.isMgr) throw new HttpsError('permission-denied', 'ملفات الدرايف لمدير القسم.');
