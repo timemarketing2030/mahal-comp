@@ -448,6 +448,9 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pl-plist { max-height:44vh; overflow:auto; display:flex; flex-direction:column; gap:4px; margin-top:8px; }
 .pl-pitem { text-align:start; border:1px solid var(--line); background:#fff; border-radius:8px; padding:8px; cursor:pointer; font:inherit; } .pl-pitem.on { border-color:var(--brand); background:#faf5ea; }
 .ads-season { display:flex; flex-direction:column; gap:2px; padding:8px 10px; margin:6px 0; border-inline-start:3px solid var(--accent,#c9a227); background:var(--soft,#faf7f0); border-radius:6px; } .ads-season.peak, .ads-season.last { border-color:#1a7f37; } .ads-season.review { border-color:#999; } .ads-season button { align-self:flex-start; margin-top:4px; }
+/* شاشات مدير المبيعات */
+.sales-native .neg { color:#c62828; } .sales-native .pos { color:#1a7f37; }
+.sales-native h3 { margin:18px 0 8px; } .sales-native .table-wrap { margin:8px 0; }
 
 /* أدوار العضو في كارته (الإدارة ← الفريق) */
 .mr-brand { border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:10px 0; background:var(--card); }
