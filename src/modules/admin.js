@@ -1,7 +1,7 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
 import { h, card, empty, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
-import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
+import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
 import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
@@ -364,7 +364,7 @@ function brandEditor(b, store, refresh, redraw, go) {
     h('div', { class: 'row' }, m.config.map(f => f.type === 'bool'
       ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: b.modules[m.id][f.id] ?? !!f.def,
           onchange: e => { b.modules[m.id][f.id] = e.target.checked; save(true, `${e.target.checked ? 'شغّل' : 'وقّف'} ${f.label}`); } }), ` ${f.label}`)
-      : field(f.label, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
+      : field(f.label, h('input', { value: b.modules[m.id][f.id] || '', dir: f.dir || 'ltr', size: 50,
       onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } }))))));
 
   const pages = {
@@ -563,14 +563,14 @@ async function perms({ store }, redraw) {
     h('p', { class: 'small' }, '👑 ', BRAND_MANAGER_HELP),
     h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
       h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), h('th', {}, 'الأدوار'))),
-      h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', mod.name),
+      h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', modLabel(B, mod)),
         h('td', { class: 'small' }, mod.roles.map(r => h('div', {}, h('b', {}, ROLE_LABELS[r] || r), ': ', ROLE_HELP[mod.id]?.[r] || '—')))))))));
   return card('الصلاحيات',
     h('div', { class: 'tabs' }, brandList.map(b => h('button', { class: b.id === B.id ? 'on' : '', onclick: () => { ui.permBrand = b.id; redraw(); } }, b.name))),
     help,
     suggest,
     staff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'العضو'), h('th', {}, '👑 مدير البراند'), enabled.map(mod => h('th', {}, mod.icon, ' ', mod.name)))),
+      h('thead', {}, h('tr', {}, h('th', {}, 'العضو'), h('th', {}, '👑 مدير البراند'), enabled.map(mod => h('th', {}, mod.icon, ' ', modLabel(B, mod))))),
       h('tbody', {}, rows))) : empty('مفيش أعضاء غير المالك ومديرين النظام.'),
     h('p', { class: 'muted small' }, `بيظهر هنا الأقسام المفعّلة في ${B.name} بس. المالك ومدير النظام بيشوفوا كل حاجة فمش في الجدول.`));
 }

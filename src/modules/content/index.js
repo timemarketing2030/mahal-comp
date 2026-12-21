@@ -2,13 +2,13 @@
 // لحد ما ينتقل، و«البلوجرز» = قسم influencers (صلاحياته وبياناته لوحدهم، بس بيظهر هنا جوه المحتوى).
 // أي قسم في index.js عنده parent: 'content' بيبقى تاب هنا.
 import { h } from '../../core/ui.js';
-import { MODULES } from '../index.js';
+import { MODULES, modLabel } from '../index.js';
 import { roleIn } from '../../core/permissions.js';
 
 export async function render(ctx) {
   const { brand, member } = ctx;
   const studioUrl = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? brand.modules?.content?.legacyUrl : null;
-  const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id));
+  const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id)).map(m => ({ ...m, name: modLabel(brand, m) }));
   const mine = studioUrl && brand.modules?.content?.betaNative ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') },
     { id: 'content-ideas', name: 'أفكاري', icon: '💡', local: true, load: () => import('./ideas.js') },
     { id: 'content-board', name: 'خط الإنتاج', icon: '🗂️', local: true, load: () => import('./board.js') },
