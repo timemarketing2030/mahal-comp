@@ -28,6 +28,15 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr-form .cnt { font-size:.8em; margin-inline-start:6px; padding:1px 6px; border-radius:8px; background:#f1efe9; font-weight:600; } .jr-form .cnt.bad { background:#fde3e1; color:#b3261e; } .jr-form .cnt.good { background:#e5f3e8; color:#1e7a34; }
 .jr-form .kws span { display:inline-block; margin:2px; padding:1px 8px; border-radius:12px; background:#ede4d6; font-size:.85em; } .jr-form .kws span.used { background:#d9ead3; color:#1e8449; text-decoration:line-through; font-weight:600; }
 .jr-form .prefix { color:#8a8178; font-size:.88em; } .jr-form details.rules { font-size:.88em; margin:6px 0; } .jr-form details.rules li { margin:2px 0; }
+.jr .sec { display:flex; align-items:center; gap:8px; margin:14px 0 2px; } .jr .sec h4 { margin:0; } .jr .sec .c { background:#ede4d6; border-radius:20px; padding:0 9px; font-weight:700; font-size:.85em; }
+.jr .hero { display:flex; flex-wrap:wrap; gap:18px; align-items:center; margin:8px 0; } .jr .ringw { position:relative; width:150px; height:150px; } .jr .ringw .num { position:absolute; inset:0; display:grid; place-content:center; text-align:center; } .jr .ringw .num b { font-size:2em; line-height:1; }
+.jr .kpis { display:flex; gap:10px; flex-wrap:wrap; } .jr .kpis div { background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px 14px; text-align:center; min-width:86px; } .jr .kpis b { display:block; font-size:1.5em; }
+.jr .flow { display:flex; flex-wrap:wrap; gap:6px; align-items:stretch; margin:6px 0; } .jr .flow button { border:1px solid var(--line); background:#fff; border-radius:12px; padding:8px 12px; text-align:center; cursor:pointer; font:inherit; min-width:84px; } .jr .flow button b { display:block; font-size:1.3em; }
+.jr .flow button.on { border-color:#d9a441; background:#fff8e6; } .jr .flow button.sel { outline:2px solid #8a5a00; } .jr .flow button.fin { border-color:#9fd3a8; background:#eaf6ec; }
+.jr .late div { display:flex; gap:8px; justify-content:space-between; border-bottom:1px solid var(--line); padding:5px 0; font-size:.92em; } .jr .late em { color:#b3261e; font-style:normal; font-weight:700; white-space:nowrap; }
+.jr .cats { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; } .jr .cats button { display:flex; gap:8px; align-items:center; border:1px solid var(--line); background:#fff; border-radius:12px; padding:8px; cursor:pointer; font:inherit; text-align:start; } .jr .cats button.sel { outline:2px solid #8a5a00; }
+.jr .gal { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px; margin:6px 0 12px; } .jr .gal .pc { border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#fff; font-size:.85em; text-align:center; } .jr .gal .ph { aspect-ratio:1; background:#f4f1ea; display:grid; place-content:center; font-size:1.8em; } .jr .gal .ph img { width:100%; height:100%; object-fit:cover; } .jr .gal .pn { padding:5px; }
+.jr .person { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:8px 0; background:#fff; } .jr .person.late { border-inline-start:4px solid #c0392b; }
 .jr-lines input { width:100%; min-width:70px; padding:5px; } .jr-lines td { padding:2px 3px; vertical-align:top; }
 `));
 
@@ -46,17 +55,25 @@ export function journeyTab(env) {
   const openReqs = reqs.filter(r => !r.closed);
   // الإدارة بتشوف كله. المشاهد: المتابعة بس. الكاتب والمعتمد: «مطلوب مني»، و«الطلبات» لو دوره يعمل طلبات أو يسعّر.
   const reqDuty = duties.some(d => d === 'request' || d === 'pricing' || d?.id === 'request' || d?.id === 'pricing');
+  // نفس تقسيمة التطبيق القديم: الموظف «مطلوب مني ← قبل الاعتماد ← كل الطلبات ← اللي خلصت»،
+  // والمتابعة (المشاهد والإدارة) «الإنجاز ← المتابعة ← الفريق ← اللي خلصت». المشاهد مالوش سجل ولا أسعار.
+  const editable = can.full ? [] : editList(cfg, who, items);
+  const finished = items.filter(i => i.journey && !i.deleted && !i.journey.pending && i.status !== 'journey');
+  const worker = duties.length > 0;
+  const follow = [['progress', '📊 الإنجاز'], ['board', `📋 المتابعة (${inJ.length})`], ['team', '👥 الفريق']];
   const views = (can.full
-    ? [['mine', `📥 مطلوب مني (${mine.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`], ['board', `🗂️ المتابعة (${inJ.length})`], ['cfg', '⚙️ إعدادات الرحلة']]
-    : can.viewOnly ? [['board', `🗂️ المتابعة (${inJ.length})`]]
-    : [['mine', `📥 مطلوب مني (${mine.length})`], reqDuty && ['reqs', `📝 الطلبات (${openReqs.length})`]]).filter(Boolean);
-  if (!views.some(([k]) => k === ui.view)) ui.view = can.full ? (mine.length ? 'mine' : 'board') : views[0][0];
-  const body = ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg) : mineView(env, cfg, who, mine);
+    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], ['done', `✨ اللي خلصت (${finished.length})`], ['cfg', '⚙️ إعدادات الرحلة']]
+    : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
+    : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
+  if (!views.some(([k]) => k === ui.view)) ui.view = can.full ? (mine.length ? 'mine' : 'progress') : views[0][0];
+  const body = ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
+    : ui.view === 'progress' ? progressView(env, cfg, who, allOpen) : ui.view === 'team' ? teamView(env, cfg, who, allOpen) : ui.view === 'done' ? doneView(env, finished)
+    : ui.view === 'edit' ? editView(env, cfg, who, editable) : mineView(env, cfg, who, mine);
   const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد، أو انقل الشغل الحالي من النظام القديم.') : null;
   return h('div', { class: 'jr' },
     h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.view === k ? 'on' : '', onclick: () => { ui.view = k; env.redraw(false); } }, l))),
     noCfg,
-    !duties.length && !who.isMgr ? h('p', { class: 'muted small' }, 'اسمك مش على أي مرحلة في الرحلة؛ بتشوف المتابعة بس.') : null,
+    !duties.length && !who.isMgr ? h('p', { class: 'muted small' }, 'اسمك مش على أي مرحلة في الرحلة؛ بتتابع الشغل بس.') : null,
     body);
 }
 
@@ -66,17 +83,123 @@ const stepChip = (cfg, doc, s) => {
 };
 
 // ─────────── مطلوب مني ───────────
+// زي القديم: ترحيب وعدد، والشغل مقسّم حسب المرحلة، والراجع بملاحظة فوق
+const taskCard = (env, cfg, who, t, label = 'افتح') => {
+  const ret = (t.doc.journey ? t.doc.journey.steps : t.doc.steps)?.[t.step.id]?.returned;
+  const d = days(t.since), stale = cfg.rules?.staleDays ?? 3;
+  return h('div', { class: 'task' + (ret ? ' ret' : '') },
+    h('div', {},
+      h('div', { class: 't1' }, t.kind === 'item' ? h('span', { dir: 'ltr' }, t.doc.sku) : t.doc.code, ' · ', t.doc.name || ''),
+      h('div', { class: 't2' }, t.kind === 'item' && t.doc.category ? t.doc.category.split('›').pop().trim() + ' · ' : '', t.done ? 'خلصتها ' + ago(t.since) : ['مستني ', ago(t.since), !t.done && stale > 0 && d >= stale ? h('b', { style: 'color:#b3261e' }, ' ⚠️ متأخر') : null]),
+      ret ? h('div', { class: 'small', style: 'color:#b3261e' }, '↩️ رجعت لك: ', ret.note, ' — ', ret.byName || '') : null),
+    h('button', { class: t.done ? 'btn' : 'primary', onclick: () => stepDialog(env, cfg, who, t.kind, t.doc, t.step) }, label));
+};
+const bySteps = (cfg, list) => { const g = new Map(); for (const t of list) { if (!g.has(t.step.id)) g.set(t.step.id, []); g.get(t.step.id).push(t); } return [...g.values()]; };
 function mineView(env, cfg, who, mine) {
-  if (!mine.length) return empty('مفيش حاجة مستنياك دلوقتي 👌');
-  return h('div', {}, mine.map(t => {
-    const ret = (t.doc.journey ? t.doc.journey.steps : t.doc.steps)?.[t.step.id]?.returned;
-    return h('div', { class: 'task' + (ret ? ' ret' : '') },
-      h('div', {},
-        h('div', { class: 't1' }, t.step.icon, ' ', t.step.name, ' · ', t.kind === 'item' ? h('span', { dir: 'ltr' }, t.doc.sku) : t.doc.code, ' ', t.doc.name || ''),
-        h('div', { class: 't2' }, t.kind === 'item' && t.doc.category ? t.doc.category + ' · ' : '', 'مستني ', ago(t.since)),
-        ret ? h('div', { class: 'small', style: 'color:#b3261e' }, '↩️ رجعت لك: ', ret.note, ' — ', ret.byName || '') : null),
-      h('button', { class: 'primary', onclick: () => stepDialog(env, cfg, who, t.kind, t.doc, t.step) }, 'افتح'));
+  const hello = h('div', {}, h('h3', { style: 'margin:6px 0 0' }, 'أهلاً ', who.name || '', ' 👋'), h('p', { class: 'muted small', style: 'margin:2px 0' }, mine.length ? `عليك ${mine.length} حاجة` : ''));
+  if (!mine.length) return h('div', {}, hello, empty('مفيش عليك حاجة دلوقتي 👌 أول ما يجيلك شغل هيظهر هنا.'));
+  const isRet = t => !!(t.doc.journey ? t.doc.journey.steps : t.doc.steps)?.[t.step.id]?.returned;
+  const back = mine.filter(isRet), rest = mine.filter(t => !isRet(t));
+  return h('div', {}, hello,
+    back.length ? [h('div', { class: 'sec' }, h('h4', {}, '↩️ رجع لك بملاحظة'), h('span', { class: 'c' }, back.length)), back.map(t => taskCard(env, cfg, who, t))] : null,
+    bySteps(cfg, rest).map(G => [h('div', { class: 'sec' }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length), bulkBtn(env, G)), G.map(t => taskCard(env, cfg, who, t))]));
+}
+// ⚡ خلّص الكل: للمراحل اللي بتتقفل بضغطة (من غير خانات إجبارية ولا قواعد ولا مراجعة/اعتماد)
+const oneTap = s => !s.kind && !s.checks && !s.fields.some(f => f.required);
+function bulkBtn(env, G) {
+  if (G.length < 2 || !oneTap(G[0].step)) return null;
+  return h('button', { class: 'btn', onclick: async e => {
+    if (!confirm(`تخلّص «${G[0].step.name}» لـ ${G.length} مرة واحدة؟\nلو فيه حاجة عايز تكتب عنها ملاحظة افتحها لوحدها الأول.`)) return;
+    const b = e.target; b.disabled = true; let ok = 0; const bad = [];
+    for (const t of G) {
+      b.textContent = `⏳ ${ok + bad.length + 1} من ${G.length}`;
+      try { await call(env, { act: 'step', kind: t.kind, id: t.kind === 'item' ? t.doc.id : t.doc.code, step: t.step.id, op: 'done', values: {} }); ok++; }
+      catch (err) { bad.push(`${t.doc.sku || t.doc.code}: ${err.message}`); }
+    }
+    toast(`✅ خلص ${ok}` + (bad.length ? `\n⚠️ ماخلصش ${bad.length}:\n` + bad.slice(0, 4).join('\n') : ''));
+    await env.reload?.(); env.redraw();
+  } }, `⚡ خلّص الكل (${G.length})`);
+}
+
+// ─────────── ✏️ قبل الاعتماد: شغلي اللي خلصته ولسه المنتج مااتعتمدش (أقدر أعدّله، والمراجعة بترجع تتراجع) ───────────
+function editList(cfg, who, items) {
+  const out = [];
+  for (const it of items) if (it.status === 'journey' && !it.deleted && !it.journey?.pending)
+    for (const s of J.stepsOn(cfg, 'product')) if (s.fields.length && !s.kind && J.isDone(it, s.id) && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
+  return out.sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')));
+}
+function editView(env, cfg, who, list) {
+  return h('div', {}, h('p', { class: 'muted small' }, 'شغلك اللي خلصته ولسه المنتج مااتعتمدش. لو عدّلت حاجة، المراجعة بترجع تتراجع تاني.'),
+    bySteps(cfg, list).map(G => [h('div', { class: 'sec' }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length)), G.map(t => taskCard(env, cfg, who, t, '✏️ عدّل'))]));
+}
+
+// ─────────── 📊 الإنجاز (للمتابعة: المالك ومدير البراند والمشاهد) ───────────
+const ring = (pc, size, w) => { const r = (size - w) / 2, c = 2 * Math.PI * r, v = Math.max(0, Math.min(1, pc)); const col = v >= .8 ? '#1e7a34' : v >= .4 ? '#d9a441' : '#c0392b';
+  const el = h('span', {}); el.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#ece6da" stroke-width="${w}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`; return el.firstChild; };
+const catName = c => String(c || 'من غير قسم').split('›').pop().trim();
+function progressView(env, cfg, who, allOpen) {
+  const steps = J.stepsOn(cfg, 'product'), stale = cfg.rules?.staleDays ?? 3;
+  const P = env.state.items.filter(i => i.journey && !i.deleted && !i.journey.pending);
+  if (!P.length) return empty('لسه مفيش منتجات في الرحلة.');
+  const pct = i => i.status !== 'journey' ? 1 : steps.length ? steps.filter(s => J.isDone(i, s.id)).length / steps.length : 0;
+  const all = P.reduce((a, i) => a + pct(i), 0) / P.length, fin = P.filter(i => i.status !== 'journey'), way = P.filter(i => i.status === 'journey');
+  const at = steps.map(s => allOpen.filter(t => t.kind === 'item' && t.step.id === s.id).map(t => t.doc));
+  const late = way.filter(i => stale > 0 && (days(J.since(i)) || 0) >= stale).sort((a, b) => String(J.since(a)).localeCompare(String(J.since(b))));
+  const by = {}; P.forEach(i => (by[i.category || ''] ||= []).push(i));
+  const sel = ui.psel || '';
+  const pick = k => { ui.psel = sel === k ? '' : k; env.redraw(false); };
+  const L = sel === 'fin' ? fin : /^s:/.test(sel) ? at[steps.findIndex(s => s.id === sel.slice(2))] || [] : /^c:/.test(sel) ? by[sel.slice(2)] || [] : null;
+  const list = L ? h('div', { class: 'card' }, h('b', {}, sel === 'fin' ? '✓ اللي خلص' : /^s:/.test(sel) ? 'واقف عند: ' + (J.stepById(cfg, sel.slice(2))?.name || '') : '📁 ' + catName(sel.slice(2))), ` · ${L.length} منتج`,
+    h('div', { class: 'late' }, L.slice(0, 80).map(i => h('div', {}, h('span', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name), h('span', { class: 'small muted' }, i.status === 'journey' ? J.whereIs(cfg, i).label : i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'), h('span', { class: 'small' }, Math.round(pct(i) * 100) + '%'))))) : null;
+  return h('div', {},
+    h('div', { class: 'hero' }, h('div', { class: 'ringw' }, ring(all, 150, 14), h('div', { class: 'num' }, h('b', {}, Math.round(all * 100) + '%'), h('span', { class: 'small muted' }, 'الإنجاز'))),
+      h('div', { class: 'kpis' }, h('div', {}, h('b', {}, P.length), 'منتج في الشغل'), h('div', {}, h('b', { style: 'color:#1e7a34' }, fin.length), 'خلص'), h('div', {}, h('b', { style: 'color:#8a5a00' }, way.length), 'في الطريق'), h('div', {}, h('b', { style: late.length ? 'color:#c0392b' : '' }, late.length), 'متأخر'))),
+    h('h4', {}, 'المنتجات اللي في الطريق واقفة فين'),
+    h('div', { class: 'flow' }, steps.map((s, i) => h('button', { class: (at[i].length ? 'on' : '') + (sel === 's:' + s.id ? ' sel' : ''), onclick: () => pick('s:' + s.id) }, h('b', {}, at[i].length), s.icon + ' ' + s.name)),
+      h('button', { class: 'fin' + (sel === 'fin' ? ' sel' : ''), onclick: () => pick('fin') }, h('b', {}, fin.length), '✓ خلص')),
+    /^c:/.test(sel) ? null : list,
+    h('h4', {}, late.length ? `⏰ متأخر: واقف ${stale} أيام أو أكتر (${late.length})` : '⏰ المتأخر'),
+    late.length ? h('div', { class: 'late' }, late.slice(0, 12).map(i => h('div', {}, h('span', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name), h('span', { class: 'small muted' }, J.whereIs(cfg, i).label), h('em', {}, days(J.since(i)) + ' يوم'))), late.length > 12 ? h('div', { class: 'small muted' }, `… و${late.length - 12} كمان في «المتابعة»`) : null) : h('p', { class: 'muted small' }, `👌 مفيش منتج واقف ${stale} أيام.`),
+    h('h4', {}, 'الأقسام ', h('span', { class: 'muted small' }, '(اضغط على قسم أو مرحلة تشوف منتجاتها)')),
+    h('div', { class: 'cats' }, Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => { const G = by[c], pc = G.reduce((a, i) => a + pct(i), 0) / G.length;
+      return h('button', { class: sel === 'c:' + c ? 'sel' : '', onclick: () => pick('c:' + c) }, ring(pc, 46, 6), h('span', {}, h('b', {}, catName(c)), h('div', { class: 'small muted' }, `${Math.round(pc * 100)}% · ${G.filter(i => i.status !== 'journey').length} من ${G.length} خلص`))); })),
+    /^c:/.test(sel) ? list : null);
+}
+
+// ─────────── 👥 الفريق: كل واحد عليه إيه وأقدم حاجة عنده ───────────
+function teamView(env, cfg, who, allOpen) {
+  const stale = cfg.rules?.staleDays ?? 3, names = cfg.names || {}, by = {};
+  for (const s of [J.REQUEST_DUTY, ...cfg.steps]) for (const e of J.peopleOf(cfg, s.id)) (by[e] ||= { duties: [], tasks: [] }).duties.push(s);
+  for (const t of allOpen) for (const e of J.peopleOf(cfg, t.step.id)) by[e]?.tasks.push(t);
+  const rows = Object.entries(by).sort((a, b) => b[1].tasks.length - a[1].tasks.length);
+  if (!rows.length) return empty('لسه مفيش حد على مراحل الرحلة. حدّدهم من «إعدادات الرحلة».');
+  // آخر حاجة خلّصها كل واحد (من المراحل نفسها، مش من السجل)
+  const last = {};
+  for (const d of [...env.state.items, ...(env.state.requests || [])]) for (const [sid, st] of Object.entries((d.journey ? d.journey.steps : d.steps) || {})) {
+    const e = String(st?.by || '').toLowerCase(); if (!e || !st.done || !st.at) continue;
+    if (!last[e] || st.at > last[e].at) last[e] = { at: st.at, text: `${J.stepById(cfg, sid)?.name || sid} · ${d.sku || d.code || ''}` };
+  }
+  // آخر دخول للمنصة (من السيرفر)
+  const seenEls = {};
+  call(env, { act: 'team' }).then(r => { for (const [e, el] of Object.entries(seenEls)) el.textContent = r.seen?.[e] ? 'آخر دخول: ' + ago(r.seen[e]) + ' (' + fmt(r.seen[e]) + ')' : 'مادخلش المنصة آخر 30 يوم'; }).catch(() => { for (const el of Object.values(seenEls)) el.textContent = ''; });
+  return h('div', {}, rows.map(([e, x]) => {
+    const old = x.tasks.reduce((m, t) => Math.max(m, days(t.since) || 0), 0), isLate = stale > 0 && old >= stale;
+    return h('div', { class: 'person' + (isLate ? ' late' : '') },
+      h('div', {}, h('b', {}, names[e] || e.split('@')[0]), ' · ', h('span', { class: 'small muted' }, x.duties.map(s => s.icon + ' ' + s.name).join(' · '))),
+      h('div', { class: 'small muted' }, (seenEls[e] = h('span', {}, 'آخر دخول: …')), last[e] ? ` · آخر حاجة خلّصها: ${last[e].text} (${ago(last[e].at)})` : ' · لسه ماخلّصش حاجة'),
+      x.tasks.length ? h('div', {}, `عليه ${x.tasks.length} حاجة`, old ? ` · أقدمهم ${old} يوم` : '', isLate ? h('b', { style: 'color:#c0392b' }, ' ⚠️') : null) : h('div', { class: 'small', style: 'color:#1e7a34' }, '👌 مفيش عليه حاجة'),
+      x.tasks.length ? h('details', { class: 'small' }, h('summary', {}, 'شوف اللي عليه'), h('ul', {}, x.tasks.slice(0, 40).map(t => h('li', {}, t.step.icon, ' ', t.step.name, ' · ', h('b', { dir: 'ltr' }, t.doc.sku || t.doc.code), ' ', t.doc.name || '', ' · ', ago(t.since))))) : null);
   }));
+}
+
+// ─────────── ✨ اللي خلصت: المنتجات اللي عدّت الرحلة بصورها، حسب القسم ───────────
+function doneView(env, fin) {
+  if (!fin.length) return empty('لسه مفيش منتج خلص الرحلة.');
+  const by = {}; fin.forEach(i => (by[i.category || ''] ||= []).push(i));
+  return h('div', {}, Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
+    h('div', { class: 'sec' }, h('h4', {}, '📁 ', catName(c)), h('span', { class: 'c' }, by[c].length)),
+    h('div', { class: 'gal' }, by[c].map(i => { const img = (i.images || [])[0], src = typeof img === 'string' ? img : img?.url;
+      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name, h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
 }
 
 // ─────────── الطلبات ───────────
@@ -196,7 +319,9 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const isItem = kind === 'item';
   const st = J.stepState(cfg, doc, step);
   const mineStep = J.canStep(cfg, who, step.id);
-  const editable = mineStep && (st === 'open' || (who.isMgr && step.kind !== 'pricing'));
+  // زي «قبل الاعتماد» في القديم: صاحب المرحلة يعدّل شغله اللي خلص طول ما المنتج مااتعتمدش
+  const ownDone = isItem && st === 'done' && !step.kind && doc.status === 'journey' && J.peopleOf(cfg, step.id).includes(who.email);
+  const editable = mineStep && (st === 'open' || ownDone || (who.isMgr && step.kind !== 'pricing'));
   const vals = {};
   const req = isItem ? (state.requests || []).find(r => r.code === doc.journey?.req) : null;
   const ret = (isItem ? doc.journey?.steps : doc.steps)?.[step.id]?.returned;
@@ -341,7 +466,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     step.fields.map(fieldEl),
     step.checks ? prevBox : null,
     step.checks ? chkBox : null,
-    !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
+    !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
     fixBoxes,
     retBox,
     h('div', { class: 'bar' },

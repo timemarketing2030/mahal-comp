@@ -55,7 +55,10 @@ test('المنتج: الوصف والصور والمتجر والسيو مع ب�
   assert.match(d.patch.description, /&lt;b&gt;عود/);
   assert.doesNotMatch(d.patch.description, /script/);
   it = J.applyPatch(it, d.patch);
-  assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'save', values: { subtitle: 'x' } }, it), /خلصت/);
+  // «قبل الاعتماد»: صاحب المرحلة يعدّل شغله اللي خلص (حفظ بس)، وغيره لأ
+  assert.equal(J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'save', values: { subtitle: 'x' } }, it).patch.subtitle, 'x');
+  assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: {} }, it), /خلصت/);
+  assert.throws(() => J.act(cfg, W('d@x.com'), { kind: 'item', step: 'desc', op: 'save', values: { subtitle: 'x' } }, it), /مش دورك/);
   for (const [who, step, values] of [['d@x.com', 'images', { images: ['https://i/1.jpg'] }], ['st@x.com', 'store', {}], ['seo@x.com', 'seo', SEO_OK]])
     it = J.applyPatch(it, J.act(cfg, W(who), { kind: 'item', step, op: 'done', values }, it).patch);
   assert.deepEqual(it.tags, ['أ', 'ب', 'ج']);
