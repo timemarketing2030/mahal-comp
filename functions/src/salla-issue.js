@@ -23,7 +23,30 @@ export async function salla(r, token, method, path, payload) {
   if (!out) throw new Error('الوسيط ماردّش صح (' + res.status + ')');
   return out; // {status, body}
 }
-const errMsg = b => (b && (b.error?.message || b.message || JSON.stringify(b.error || b).slice(0, 200))) || '';
+// رسالة سلة + الحقول اللي رفضتها (alert.invalid_fields لوحدها مابتقولش الناقص إيه)
+export const errMsg = b => {
+  if (!b) return '';
+  const base = b.error?.message || b.message || JSON.stringify(b.error || b).slice(0, 200);
+  const f = b.error?.fields || b.fields;
+  const det = f && typeof f === 'object' ? Object.entries(f).map(([k, v]) => k + ': ' + (Array.isArray(v) ? v.join('، ') : String(v))).join(' · ') : '';
+  return det ? base + ' — ' + det.slice(0, 300) : base;
+};
+// عنوان الشحن بالشكل اللي «تعديل الطلب» في سلة بيطلبه، من تفاصيل الطلب (لو فيها أرقام الدولة والمدينة)
+export function shipToOf(det) {
+  const a = det?.shipping?.address || det?.ship_to || null;
+  if (!a) return null;
+  const num = v => (v && typeof v === 'object' ? v.id : v);
+  const country = num(a.country_id ?? a.country), city = num(a.city_id ?? a.city);
+  if (!Number(country) || !Number(city)) return null;
+  const out = { country: Number(country), city: Number(city) };
+  const d = num(a.district_id ?? a.district); if (Number(d)) out.district = Number(d);
+  for (const k of ['block', 'street_number', 'postal_code', 'short_address', 'building_number', 'additional_number']) if (a[k]) out[k] = String(a[k]);
+  const line = a.address_line || a.shipping_address || a.address;
+  if (line) { out.address = String(line); out.address_line = String(line); }
+  const g = a.geo_coordinates || (a.latitude ? { lat: a.latitude, lng: a.longitude } : null);
+  if (g?.lat) out.geo_coordinates = { lat: Number(g.lat), lng: Number(g.lng) };
+  return out;
+}
 
 // ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
 export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
@@ -137,7 +160,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   for (const p of toConvert) {
     const body = { delivery_method: 'shipping', courier_id: TARGET };
     if (branch) body.branch_id = branch;
-    const u = await salla(r, token, 'put', 'orders/' + p.id, body);
+    let u = await salla(r, token, 'put', 'orders/' + p.id, body);
+    if (u.status === 422 || /invalid_fields/.test(JSON.stringify(u.body || ''))) { // سلة عايزة عنوان الشحن كامل مع الشركة
+      const d = await salla(r, token, 'get', 'orders/' + p.id).catch(() => null);
+      const to = shipToOf(d?.body?.data);
+      if (to) u = await salla(r, token, 'put', 'orders/' + p.id, { ...body, ship_to: to });
+    }
     p.convertStatus = u.status;
     if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); continue; }
     // القاعدة إن الإجمالي مايتغيرش بالتحويل: لو سلة حسبت سعر شحن جديد، الطلب مايتصدرش لحد ما حد يراجعه
