@@ -207,3 +207,26 @@ test('الهيبرة بتتخطى العناوين، والاعتماد بيعي
   assert.deepEqual(J.driveFilesDue(it).map(f => f.key), ['desc', 'seo']);
   assert.deepEqual(J.driveFilesDue({ ...it, status: 'ready' }).map(f => f.key), ['desc', 'seo', 'final']);
 });
+
+test('إشعار الشغل الجديد، تذكير الواقف، والنوتات التلقائي', () => {
+  const it0 = { sku: 'X_2', name: 'منتج', status: 'journey', category: 'غير', journey: { steps: {}, data: {} } };
+  const opened = J.newlyOpen(cfg, null, it0, 'product').map(s => s.id);
+  assert.ok(opened.includes('desc') && opened.includes('images'));
+  const plan = J.notifyPlan(cfg, J.newlyOpen(cfg, null, it0, 'product'), it0, 'w@x.com');
+  assert.ok(plan.every(p => !p.to.includes('w@x.com')) && plan.some(p => p.to.includes('d@x.com') && /جالك شغل/.test(p.title)));
+  const it1 = { ...it0, journey: { steps: { desc: { done: true }, seo: { done: true } }, data: {} } };
+  assert.deepEqual(J.newlyOpen(cfg, it0, it1, 'product').map(s => s.id), ['review']);
+  const back = { ...it1, journey: { steps: { desc: { done: false, returned: { note: 'عدّل' } }, seo: { done: true } }, data: {} } };
+  const rp = J.notifyPlan(cfg, J.newlyOpen(cfg, it1, back, 'product'), back, 'sug@x.com');
+  assert.match(rp[0].title, /رجع لك/); assert.match(rp[0].body, /عدّل/);
+  assert.deepEqual(J.newlyOpen(cfg, it0, { ...it0, journey: { ...it0.journey, pending: true } }, 'product'), []);
+  const old = { ...it0, journey: { steps: {}, data: {}, startedAt: new Date(Date.now() - 5 * 864e5).toISOString() } };
+  const rem = J.remindPlan(cfg, [], [old]);
+  assert.ok(rem.some(r => r.to[0] === 'w@x.com' && /واقفة/.test(r.title)));
+  assert.deepEqual(J.remindPlan({ ...cfg, rules: { ...cfg.rules, staleDays: 0 } }, [], [old]), []);
+  const pc = J.normalize({ templates: { 'عطور': [{ n: '1', label: 'المقدمة' }, { n: '2', label: 'القلب' }, { n: '3', label: 'القاعدة' }], 'عود': [{ n: '1', label: 'الوصف' }] } });
+  const src = [{ sku: 'P_1', name: 'عطر مستوحى من سوفاج 50مل', journey: { req: 'R1', data: { fragNotes: { top: 'برغموت', heart: 'فلفل', base: 'عنبر' } } } }, { sku: 'P_2', name: 'عطر كوكو', journey: { data: { fragNotes: { top: 'ياسمين' } } } }];
+  assert.equal(J.notesMatch(pc, { name: 'مجموعة سوفاج 100مل', category: 'عطور' }, src).from, 'P_1');
+  assert.equal(J.notesMatch(pc, { name: 'مجموعة سوفاج', category: 'عود' }, src), null);
+  assert.equal(J.notesMatch(pc, { name: 'عطر جديد خالص', category: 'عطور' }, src), null);
+});
