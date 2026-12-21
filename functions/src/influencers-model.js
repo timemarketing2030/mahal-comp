@@ -3,10 +3,11 @@
 //
 // البيانات: brands/<b>/m/influencers/
 //   people/<id>   البلوجر: { name, platforms: { instagram: { user, followers }, … }, niche, city, country,
-//                  contactVia, contact (جوال/واتساب للتواصل الشغل), agent, region, engagement (%), rates: { story, reel, snap, post, visit }, status, verify, tags, notes, deleted }
+//                  contactVia, contact (جوال/واتساب للتواصل الشغل), agent, region, engagement (%), videos: [فيديو] (عينات من محتواه), rates: { story, reel, snap, post, visit }, status, verify, tags, notes, deleted }
 //   collabs/<id>  التعاون: { personId, personName, title, type, stage, platform, deliverables, products: [{ sku, name, qty, cost }],
-//                  fee, shipCost, couponCode, commissionPct, dueDate, publishedAt, contentUrl,
+//                  fee, shipCost, couponCode, commissionPct, dueDate, publishedAt, contentUrl (قديم), videos: [فيديو],
 //                  results: { views, likes, comments, clicks, orders, revenue }, paid, paidAt, rating, review, notes, deleted }
+//   فيديو = { url, platform, views, likes, comments, shares, saves (مكتوبة بالإيد، بتغلب), auto: { …نفس الأرقام من السحب, fetchedAt, error } }
 //   stats/coupons السيرفر بيكتبها: { codes: { <CODE>: { orders, revenue, first, last } }, at }
 
 export const PLATFORMS = {
@@ -162,20 +163,20 @@ export function backupTabs(people, collabs, stats) {
   return [
     {
       tab: 'البلوجرز',
-      header: ['المعرّف', 'الاسم', 'الحالة', 'التحقق', 'الحجم', ...Object.values(PLATFORMS).map(x => x.label), 'المجال', 'المدينة', 'المنطقة', 'الدولة', 'التفاعل %', 'التواصل عن طريق', 'التواصل', 'الوكيل',
+      header: ['المعرّف', 'الاسم', 'الحالة', 'التحقق', 'الحجم', ...Object.values(PLATFORMS).map(x => x.label), 'المجال', 'المدينة', 'المنطقة', 'الدولة', 'التفاعل %', 'وسيط المشاهدات', 'القوة', 'التواصل عن طريق', 'التواصل', 'الوكيل',
         ...Object.values(RATE_KINDS).map(l => 'سعر ' + l), 'وسوم', 'عدد التعاونات', 'إجمالي التكلفة', 'مبيعات الأكواد', 'التقييم', 'ملاحظات'],
       rows: P.map(p => { const s = personSummary(p.id, C, stats); return [p.id, p.name || '', PERSON_STATUS[p.status] || p.status || '', VERIFY[p.verify] || '', tierOf(p)?.label || '',
-        ...Object.keys(PLATFORMS).map(k => plat(p, k)), p.niche || '', p.city || '', regionOf(p), p.country || '', engagementOf(p, C) ?? '', p.contactVia || '', p.contact || '', p.agent || '',
+        ...Object.keys(PLATFORMS).map(k => plat(p, k)), p.niche || '', p.city || '', regionOf(p), p.country || '', engagementOf(p, C) ?? '', strengthOf(p, C).medianViews ?? '', strengthOf(p, C).level?.label || '', p.contactVia || '', p.contact || '', p.agent || '',
         ...Object.keys(RATE_KINDS).map(k => p.rates?.[k] ?? ''), (p.tags || []).join('، '), s.count, s.cost, s.revenue, s.rating ?? '', p.notes || '']; }),
     },
     {
       tab: 'التعاونات',
       header: ['المعرّف', 'البلوجر', 'العنوان', 'النوع', 'المرحلة', 'المنصة', 'المطلوب', 'المنتجات', 'الأجر', 'تكلفة المنتجات', 'الشحن', 'العمولة %', 'التكلفة الكاملة',
-        'كود الخصم', 'طلبات الكود', 'مبيعات الكود', 'العائد', 'ميعاد النشر', 'اتنشر يوم', 'لينك المحتوى', 'مشاهدات', 'لايكات', 'تعليقات', 'اتدفع', 'يوم الدفع', 'التقييم', 'ملاحظات'],
+        'كود الخصم', 'طلبات الكود', 'مبيعات الكود', 'العائد', 'ميعاد النشر', 'اتنشر يوم', 'لينكات الفيديوهات', 'مشاهدات', 'لايكات', 'تعليقات', 'اتدفع', 'يوم الدفع', 'التقييم', 'ملاحظات'],
       rows: C.map(c => { const r = couponResult(c, stats); return [c.id, c.personName || '', c.title || '', COLLAB_TYPES[c.type] || c.type || '', STAGE_LABEL[c.stage] || c.stage || '',
         PLATFORMS[c.platform]?.label || c.platform || '', c.deliverables || '', (c.products || []).map(x => `${x.name || x.sku} × ${n(x.qty) || 1}`).join('، '),
         n(c.fee), productsCost(c), n(c.shipCost), n(c.commissionPct), collabCost(c, stats), c.couponCode || '', r.orders, r.revenue, roi(c, stats) ?? '',
-        c.dueDate || '', c.publishedAt || '', c.contentUrl || '', n(c.results?.views) || '', n(c.results?.likes) || '', n(c.results?.comments) || '',
+        c.dueDate || '', c.publishedAt || '', videosOf(c).map(v => v.url).join(' '), collabMetrics(c).views ?? '', collabMetrics(c).likes ?? '', collabMetrics(c).comments ?? '',
         c.paid ? 'آه' : 'لأ', c.paidAt || '', n(c.rating) || '', c.notes || '']; }),
     },
   ];
@@ -257,11 +258,68 @@ export function regionOf(p) {
 const LIVE_STAGES = ['agreed', 'shipped', 'waiting', 'published', 'done'];
 const mineOf = (personId, collabs) => collabs.filter(c => c.personId === personId && !c.deleted && LIVE_STAGES.includes(c.stage));
 
-// نسبة التفاعل %: من نتايج تعاوناته (لايكات+تعليقات ÷ مشاهدات)، ولو مفيش بالرقم المكتوب في ملفه
+// ─────────── الفيديوهات وأرقامها ───────────
+export const VIDEO_KEYS = ['views', 'likes', 'comments', 'shares', 'saves'];
+export const VIDEO_LABELS = { views: 'مشاهدات', likes: 'لايكات', comments: 'تعليقات', shares: 'مشاركات', saves: 'حفظ' };
+const has = v => v !== '' && v != null;
+// رقم في فيديو: المكتوب بالإيد بيغلب السحب التلقائي
+export const vval = (v, k) => has(v?.[k]) ? n(v[k]) : has(v?.auto?.[k]) ? n(v.auto[k]) : null;
+// فيديوهات التعاون (اللينك القديم contentUrl بيتعامل كفيديو)
+export const videosOf = c => (c?.videos?.length ? c.videos : c?.contentUrl ? [{ url: c.contentUrl }] : []).filter(v => v?.url);
+const rateOf = v => { const views = vval(v, 'views'); if (!views) return null; return ['likes', 'comments', 'shares', 'saves'].reduce((s, k) => s + (vval(v, k) || 0), 0) / views * 100; };
+
+// أرقام التعاون: مجموع فيديوهاته، والمكتوب بالإيد في results بيغلب
+export function collabMetrics(c) {
+  const vs = videosOf(c), r = c?.results || {}, out = { videos: vs.length };
+  for (const k of VIDEO_KEYS) {
+    const sum = vs.reduce((s, v) => s + (vval(v, k) || 0), 0), any = vs.some(v => vval(v, k) != null);
+    out[k] = has(r[k]) ? n(r[k]) : any ? sum : null;
+  }
+  return out;
+}
+
+// كل فيديوهات البلوجر: عيناته + فيديوهات تعاوناته معانا
+export function allVideos(p, collabs) {
+  return [...(p?.videos || []).filter(v => v?.url).map(v => ({ ...v, source: 'sample' })),
+    ...mineOf(p?.id, collabs || []).flatMap(c => videosOf(c).map(v => ({ ...v, source: 'collab', collabId: c.id })))];
+}
+
+// نسبة التفاعل %: (لايكات + تعليقات + مشاركات + حفظ) ÷ مشاهدات، متوسط فيديوهاته. لو مفيش، نتايج التعاونات المكتوبة، وبعدين الرقم اللي في ملفه
 export function engagementOf(p, collabs) {
+  const rates = allVideos(p, collabs).map(rateOf).filter(x => x != null);
+  if (rates.length) return round(rates.reduce((s, x) => s + x, 0) / rates.length, 1);
   const rs = mineOf(p.id, collabs).map(c => c.results || {}).filter(r => n(r.views) > 0);
   if (rs.length) return round(rs.reduce((s, r) => s + (n(r.likes) + n(r.comments)) / n(r.views) * 100, 0) / rs.length, 1);
-  return n(p.engagement) || null;
+  if (n(p.engagement)) return n(p.engagement);
+  // من أرقام الحساب: متوسط لايكات الفيديو ÷ المتابعين
+  const a = profileAvg(p);
+  return a ? round(a.avgLikes / a.followers * 100, 1) : null;
+}
+// متوسط لايكات الفيديو من صفحة الحساب (تيك توك)، على أكبر منصة فيها الرقم ده
+export function profileAvg(p) {
+  const xs = Object.values(p?.platforms || {}).filter(x => n(x?.avgLikes) > 0 && n(x?.followers) > 0).sort((a, b) => n(b.followers) - n(a.followers));
+  return xs[0] ? { avgLikes: n(xs[0].avgLikes), followers: n(xs[0].followers), videos: n(xs[0].videos) || null } : null;
+}
+
+// قوة البلوجر من فيديوهاته: متوسط ووسيط المشاهدات، التفاعل، والمشاهدات ÷ المتابعين
+export function strengthOf(p, collabs) {
+  const views = allVideos(p, collabs).map(v => vval(v, 'views')).filter(x => x != null).sort((a, b) => a - b);
+  const eng = engagementOf(p, collabs), f = followers(p).max;
+  if (!views.length) {
+    // مفيش فيديوهات متسجلة: نحكم من أرقام الحساب (متوسط اللايكات للفيديو)
+    const a = profileAvg(p);
+    if (!a) return { videos: 0, avgViews: null, medianViews: null, avgLikes: null, engagement: eng, reach: null, level: null };
+    const pts = (a.avgLikes >= 5e3 ? 3 : a.avgLikes >= 800 ? 2 : a.avgLikes >= 150 ? 1 : 0) + ((eng ?? 0) >= 8 ? 2 : (eng ?? 0) >= 4 ? 1 : 0);
+    return { videos: 0, avgViews: null, medianViews: null, avgLikes: a.avgLikes, engagement: eng, reach: null, fromProfile: true,
+      level: pts >= 4 ? { id: 'strong', label: 'قوي' } : pts >= 2 ? { id: 'mid', label: 'متوسط' } : { id: 'weak', label: 'ضعيف' } };
+  }
+  const avg = views.reduce((s, x) => s + x, 0) / views.length;
+  const med = views.length % 2 ? views[(views.length - 1) / 2] : (views[views.length / 2 - 1] + views[views.length / 2]) / 2;
+  const reach = f ? round(med / f * 100, 1) : null; // كام % من متابعينه بيشوفوا الفيديو
+  // المستوى: الوسيط (مش المتوسط عشان فيديو واحد ضارب مايخدعش) + التفاعل
+  const pts = (med >= 100e3 ? 3 : med >= 20e3 ? 2 : med >= 3e3 ? 1 : 0) + ((eng ?? 0) >= 8 ? 2 : (eng ?? 0) >= 4 ? 1 : 0) + ((reach ?? 0) >= 30 ? 1 : 0);
+  const level = pts >= 4 ? { id: 'strong', label: 'قوي' } : pts >= 2 ? { id: 'mid', label: 'متوسط' } : { id: 'weak', label: 'ضعيف' };
+  return { videos: views.length, avgViews: Math.round(avg), medianViews: Math.round(med), avgLikes: profileAvg(p)?.avgLikes ?? null, engagement: eng, reach, level };
 }
 
 // النجاح معانا: من التقييم والعائد
@@ -293,6 +351,8 @@ export function recommend(people, collabs, stats, { product = null, region = '',
     if (s.rating != null) { score += (s.rating - 3) * 10; why.push(`تقييمه معانا ${s.rating}/5`); }
     if (s.roi != null) { score += Math.min(20, s.roi * 6); why.push(`عائده ×${s.roi}`); }
     if (eng != null) { score += Math.min(15, eng * 2); if (eng >= 3) why.push(`تفاعل ${eng}%`); }
+    const st = strengthOf(p, collabs);
+    if (st.level) { score += st.level.id === 'strong' ? 10 : st.level.id === 'mid' ? 4 : -4; why.push(st.medianViews != null ? `فيديوهاته بتجيب ~${st.medianViews.toLocaleString('en')} مشاهدة` : `متوسط ~${st.avgLikes.toLocaleString('en')} لايك للفيديو`); }
     if (p.verify === 'ok') { score += 5; } else warn.push('حسابه لسه مااتحققش');
     const reg = regionOf(p);
     if (region) { if (reg === region) { score += 15; why.push('من نفس المنطقة'); } else score -= 10; }
@@ -307,7 +367,7 @@ export function recommend(people, collabs, stats, { product = null, region = '',
     }
     const open = collabs.some(c => c.personId === p.id && !c.deleted && ['contacted', 'negotiating', 'agreed', 'shipped', 'waiting'].includes(c.stage));
     if (open) { score -= 5; warn.push('عنده تعاون مفتوح دلوقتي'); }
-    out.push({ p, score: Math.max(0, Math.min(100, Math.round(score))), why, warn, summary: s, engagement: eng, region: reg });
+    out.push({ p, score: Math.max(0, Math.min(100, Math.round(score))), why, warn, summary: s, engagement: eng, region: reg, strength: st });
   }
   return out.sort((a, b) => b.score - a.score);
 }

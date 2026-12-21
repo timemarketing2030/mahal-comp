@@ -1500,7 +1500,7 @@ export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات س�
 export { pullSallaProducts } from './salla-status-sched.js';
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
-export { influencersRefresh, influencersDaily, influencersCatalog } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
+export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
 
 // «📂 هات الصور من الدرايف»: صور كل منتج من فولدره (للكاتب فأعلى)
 export const productImages = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
