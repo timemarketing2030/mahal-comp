@@ -51,7 +51,8 @@ export const MODULES = [
     // تابات: «الاستوديو» (النظام الحالي جوه إطار، لينكه legacyUrl لكل براند) + أي قسم parent: 'content' (زي البلوجرز)
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
-    config: [{ id: 'betaNative', type: 'bool', label: '🧪 «مطلوب مني» جوه المنصة (تجريبي، قراية بس من الاستوديو)' }],
+    config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
+      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' }],
   },
   {
     // تاب جوه استوديو المحتوى (parent)، بس صلاحياته وبياناته لوحدها: brands/<b>/m/influencers/…

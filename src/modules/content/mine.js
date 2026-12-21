@@ -1,6 +1,6 @@
-// «🧪 مطلوب مني» في استوديو المحتوى (تجريبي، المرحلة الأولى من النقل): قراية بس من داتا الاستوديو القديم
-// (Firestore بتاعه، مستندات rows بشكل الشيت {s, o, v}) بالدخول الموحّد وبصلاحيات الشخص نفسه هناك.
-// بيعرض القطع اللي مستنية دوري حسب مرحلتها، والمتأخر، وخط الإنتاج كله. أي إجراء لسه من «الاستوديو».
+// «مطلوب مني» في استوديو المحتوى: القطع اللي مستنية دوري من داتا الاستوديو القديم (Firestore بتاعه، rows {s, o, v})
+// بالدخول الموحّد، والإجراءات (فلترة الفكرة، حفظ، تسليم للمرحلة الجاية، إرجاع بسبب، رفع ملف خام/نهائي، لينك المنشور)
+// بتروح لسيرفر الاستوديو نفسه (brand.modules.content.studioApi) بنفس منطقه بالظبط: الصلاحيات، فولدرات الدرايف، فحص الملفات، السجل.
 import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 
@@ -28,6 +28,17 @@ export function piecesFrom(rows) {
   });
 }
 export const rolesOf = teamRow => String(teamRow?.v?.[2] || '').split(/[,،]/).map(x => x.trim()).filter(Boolean);
+const BACK = { review: 'brief', script_ok: 'brief', shoot: 'review', final_ok: 'edit', ready: 'edit', camp_ok: 'edit' };
+// الحقول اللي كل مرحلة تعدّلها (logic.js EDITABLE)
+const EDITABLE = { brief: ['brief', 'script', 'caption', 'content_type', 'needs_shoot'], review: ['script', 'caption', 'review_note', 'needs_shoot'],
+  script_ok: ['decision_note', 'needs_shoot', 'product'], shoot: ['files_link'], edit: ['files_link'], final_ok: ['decision_note', 'publish_date', 'product', 'caption'],
+  ready: ['publish_date', 'post_link', 'caption'], camp_ok: ['decision_note', 'caption'], camp_ready: ['post_link', 'decision_note'] };
+const LABEL = { brief: 'البريف', script: 'السيناريو', caption: 'الكابشن', content_type: 'نوع المحتوى', needs_shoot: 'محتاج تصوير؟', review_note: 'ملاحظات المراجعة',
+  decision_note: 'ملاحظة', product: 'المنتج', files_link: 'لينك الملفات (درايف)', publish_date: 'ميعاد النشر', post_link: 'لينك المنشور' };
+const NEXT = { brief: 'سلّم للمراجعة', review: 'اعتمد السيناريو', script_ok: 'اعتمد', shoot: 'سلّم التصوير', edit: 'سلّم التصميم', final_ok: 'اعتمد التنفيذ',
+  ready: 'اتنشر ✓', camp_ok: 'اعتمد للإعلانات', camp_ready: 'اترفعت على الإعلانات' };
+const TYPES = ['ريل', 'بوست', 'ستوري', 'كاروسيل', 'تصميم مفرد', 'فيديو'];
+const UPLOAD = { shoot: 'raw', edit: 'final', final_ok: 'final', ready: 'final' };
 const days = s => { const t = Date.parse(s); return isNaN(t) ? null : Math.floor((Date.now() - t) / 864e5); };
 
 export async function render(ctx) {
@@ -36,28 +47,125 @@ export async function render(ctx) {
   (async () => {
     try {
       const R = await remoteDb(store, 'studio');
+      const apiUrl = ctx.brand?.modules?.content?.studioApi;
+      // سيرفر الاستوديو: نفس الطلب اللي التطبيق القديم بيبعته (action + payload + idToken)
+      const api = async (action, payload) => {
+        if (ctx.viewAs) throw new Error('👁️ إنت بتشوف بعين حد تاني — مفيش إجراءات هنا');
+        if (!apiUrl) throw new Error('لينك سيرفر الاستوديو مش متحط في إعدادات المحتوى');
+        const r = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, idToken: await R.token() }) });
+        const j = await r.json().catch(() => ({ ok: false, error: 'رد غريب من سيرفر الاستوديو' }));
+        if (!j.ok) throw new Error(j.error || 'ماتحفظش'); return j.data;
+      };
+      let prods = [];
+      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase(); // «شوف بعينه»: الشاشة قراية بس أصلاً
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
       const roles = rolesOf(me), admin = roles.includes('admin');
+      const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
+      const isBackup = roles.includes('manager') && !roles.includes('owner') && !roles.includes('approver');
+      const canDo = p => admin || roles.includes(STAGES[p.stage][1]) || (p.stage === 'new' && isBackup && (Date.now() - Date.parse(p.stage_since || p.created_at)) / 36e5 >= 48);
+      const draw = async () => {
       const ideas = piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')));
       const today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
       const live = ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
-      const mine = live.filter(p => admin || roles.includes(STAGES[p.stage][1]));
+      const mine = live.filter(canDo);
       const late = p => { const d = p.deadlines?.[p.stage]; return d && String(d).slice(0, 10) < today; };
       const card = p => h('div', { class: 'ff-order' },
         h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), late(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
-        h('div', { class: 'small muted' }, [STAGES[p.stage][0], p.content_type, p.product, days(p.stage_since) != null ? `في المرحلة من ${days(p.stage_since)} يوم` : '',
+        h('div', { class: 'small muted' }, [p.id, STAGES[p.stage][0], p.content_type, p.product, days(p.stage_since) != null ? `في المرحلة من ${days(p.stage_since)} يوم` : '',
           p.deadlines?.[p.stage] ? 'الموعد ' + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ')),
-        p.files_link ? h('a', { class: 'small', href: String(p.files_link), target: '_blank', rel: 'noopener' }, '📁 الملفات') : null);
+        p.review_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '↩️ ', String(p.review_note)) : null,
+        h('div', { class: 'ff-files' },
+          ctx.viewAs ? null : h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها'),
+          p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁 الفولدر') : null,
+          p.files_link && p.files_link !== p.folder ? h('a', { class: 'btn small', href: String(p.files_link), target: '_blank', rel: 'noopener' }, '🔗 الملفات') : null));
       const byStage = Object.keys(STAGES).map(k => [k, mine.filter(p => p.stage === k)]).filter(([, l]) => l.length);
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
         h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${mine.length}`), mine.filter(late).length ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${mine.filter(late).length} متأخر`) : null,
-          h('div', { class: 'muted small' }, '🧪 تجريبي وقراية بس: الإجراءات (اعتماد، إرجاع، رفع ملفات) لسه من تاب «الاستوديو».')),
+          h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية والكامبينات والشات لسه من تاب «الاستوديو».')),
         byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
           l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓')),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
+      };
+      // ───── حوار القطعة: الإجراءات حسب المرحلة ─────
+      const dialog = (...kids) => { const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
+        d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), ...kids); document.body.append(d); d.showModal(); return close; };
+      const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
+      const prodList = () => h('datalist', { id: 'stProds' }, prods.map(n => h('option', { value: n })));
+      const run = async (btn, msg, action, payload, done) => {
+        btn.disabled = true; msg.textContent = 'بيحفظ في الاستوديو…';
+        try { await api(action, payload); done(); toast('اتحفظ ✓'); await draw(); }
+        catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; }
+      };
+      function info(p) {
+        const log = Array.isArray(p.log) ? p.log : (() => { try { return JSON.parse(p.log || '[]'); } catch { return []; } })();
+        let assets = []; try { assets = JSON.parse(p.assets || '[]'); } catch {}
+        return h('div', { class: 'small', style: 'line-height:1.8' },
+          h('b', { style: 'font-size:1.1em' }, `${p.id} — ${p.final_idea || p.summary}`),
+          p.final_idea && p.summary && p.final_idea !== p.summary ? h('div', { class: 'muted' }, 'الفكرة الأصلية: ', p.summary) : null,
+          p.how_to_apply ? h('div', {}, '🛠 إزاي نطبقها: ', p.how_to_apply) : null,
+          p.link ? h('div', {}, String(p.link).split('\n').map(l => { const u = l.split(/\s+—/)[0].trim(); return /^https?:/.test(u) ? h('a', { href: u, target: '_blank', rel: 'noopener', style: 'display:block' }, '🔗 ', l) : h('div', {}, l); })) : null,
+          h('div', { class: 'muted' }, [p.kind, p.content_type, p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
+          assets.length ? h('div', {}, '📎 ', assets.map(a => h('a', { href: a.url, target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, (a.sub === 'raw' ? 'خام: ' : 'نهائي: ') + a.name.slice(0, 40)))) : null,
+          log.length ? h('details', {}, h('summary', {}, 'السجل'), log.slice(-8).reverse().map(x => h('div', { class: 'muted' }, `${String(x.at).slice(0, 10)} · ${x.by}: ${x.text}`))) : null);
+      }
+      function open(p) {
+        const msg = h('p', { class: 'small', style: 'color:#b3261e' });
+        let close;
+        if (p.stage === 'new') {
+          const dec = h('select', {}, h('option', { value: 'approve' }, 'معتمدة زي ما هي'), h('option', { value: 'modify' }, 'معدّلة على شغلنا'), h('option', { value: 'reject' }, 'مرفوضة'));
+          const fin = h('textarea', { rows: 3, placeholder: 'الفكرة بعد التعديل' }), prod = h('input', { list: 'stProds', value: p.product || '', placeholder: 'اسم المنتج' });
+          const def = new Date(Date.now() + (p.kind === 'ترند' ? 3 : 7) * 864e5 + 3 * 36e5).toISOString().slice(0, 10);
+          const pub = h('input', { type: 'date', value: def }), type = h('select', {}, h('option', { value: '' }, '— من غير —'), TYPES.map(t => h('option', { value: t, selected: p.content_type === t }, t)));
+          const note = h('textarea', { rows: 2, placeholder: 'ملاحظة (اختياري، وإجباري تقريبًا مع الرفض)' });
+          const finF = field('الفكرة بعد التعديل', fin); finF.style.display = 'none';
+          const rest = h('div', {}, field('المنتج', prod), field('ميعاد النشر', pub), field('نوع المحتوى', type));
+          dec.onchange = () => { finF.style.display = dec.value === 'modify' ? '' : 'none'; rest.style.display = dec.value === 'reject' ? 'none' : ''; };
+          const go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'احفظ القرار');
+          go.onclick = () => run(go, msg, 'decide', { id: p.id, decision: dec.value, final_idea: fin.value.trim(), product: prod.value.trim(), publish_date: pub.value, content_type: type.value, note: note.value.trim() }, () => close());
+          close = dialog(info(p), prodList(), field('القرار', dec), finF, rest, field('ملاحظة', note), go, msg);
+          return;
+        }
+        const keys = EDITABLE[p.stage] || [], inputs = {};
+        const fields = keys.map(k => {
+          const v = String(p[k] ?? '');
+          const el = k === 'needs_shoot' ? h('select', {}, ['', 'نعم', 'لا'].map(x => h('option', { value: x, selected: v === x }, x || '—')))
+            : k === 'content_type' ? h('select', {}, h('option', { value: '' }, '—'), TYPES.map(t => h('option', { value: t, selected: v === t }, t)))
+            : k === 'publish_date' ? h('input', { type: 'date', value: v.slice(0, 10) })
+            : k === 'product' ? h('input', { list: 'stProds', value: v })
+            : ['brief', 'script', 'caption', 'review_note', 'decision_note'].includes(k) ? h('textarea', { rows: k === 'script' || k === 'brief' ? 6 : 3, value: v })
+            : h('input', { value: v, dir: 'ltr', placeholder: 'https://' });
+          if (el.tagName === 'TEXTAREA') el.value = v;
+          inputs[k] = el; return field(LABEL[k] || k, el);
+        });
+        const vals = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
+        const save = h('button', { class: 'btn' }, '💾 احفظ من غير تسليم'), next = h('button', { class: 'btn primary' }, '➡️ ' + (NEXT[p.stage] || 'سلّم'));
+        save.onclick = () => run(save, msg, 'save', { id: p.id, fields: vals() }, () => {});
+        next.onclick = () => run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close());
+        // إرجاع بسبب
+        let back = null;
+        if (BACK[p.stage]) {
+          const why = h('textarea', { rows: 2, placeholder: 'سبب الإرجاع (إجباري)' }), b = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${STAGES[BACK[p.stage]][0]}`);
+          b.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب سبب الإرجاع'; return; } run(b, msg, 'sendBack', { id: p.id, note: why.value.trim() }, () => close()); };
+          back = h('details', { class: 'card' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, b);
+        }
+        // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
+        let up = null;
+        if (UPLOAD[p.stage]) {
+          const f = h('input', { type: 'file' }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر');
+          ub.onclick = async () => {
+            const file = f.files[0]; if (!file) { msg.textContent = 'اختار ملف الأول'; return; }
+            if (file.size > 40e6) { msg.textContent = 'الملف أكبر من 40 ميجا — ارفعه على الفولدر من الدرايف وحط اللينك.'; return; }
+            const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+            run(ub, msg, 'uploadAsset', { id: p.id, sub: UPLOAD[p.stage], name: file.name, mime: file.type, data }, () => { f.value = ''; });
+          };
+          up = h('div', { class: 'card' }, h('b', {}, UPLOAD[p.stage] === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, ub);
+        }
+        close = dialog(info(p), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+      }
+      await draw();
     } catch (e) { root.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا الاستوديو: ', e.message)); }
   })();
   return root;
