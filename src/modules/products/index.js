@@ -522,7 +522,9 @@ function settingsTab(env) {
       c === 'salla' ? h('div', {}, h('label', {}, 'عنوان العرض للمنتج اللي شحنه مجاني (بيتحط على المنتج الجديد، زي «توصيل مجاني»)'),
         h('input', { value: o.freeShipTitle || '', dir: 'auto', onchange: e => { o.freeShipTitle = e.target.value.trim(); } })) : null,
       h('label', {}, 'حقول ثابتة لأي منتج جديد على المنصة: سطر «المفتاح=القيمة» بنفس أسماء الـ API (زي mahly_category_id=…)'),
-      h('textarea', { rows: 2, dir: 'ltr', onchange: e => { o.defaults = e.target.value; } }, o.defaults || ''));
+      h('textarea', { rows: 2, dir: 'ltr', onchange: e => { o.defaults = e.target.value; } }, o.defaults || ''),
+      h('label', {}, 'حقول ثابتة حسب القسم (زي تصنيف جوجل): سطر «القسم: المفتاح=القيمة». القسم بالاسم كله أو أوله'),
+      h('textarea', { rows: 2, dir: 'auto', onchange: e => { o.catDefaults = e.target.value; } }, o.catDefaults || ''));
   };
   return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },
     h('div', { class: 'card' }, h('h3', {}, '🧩 أعمدة خاصة بـ ' + brand.name),
