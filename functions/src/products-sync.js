@@ -167,6 +167,8 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
         if (r.failed) p.warn = [p.warn, `${r.failed} صورة ماترفعتش${r.error ? ': ' + r.error : ''}`].filter(Boolean).join(' · ');
         if (p.action === 'create' && !hidden && item.status !== 'hidden') p.statusTo = 'sale';
       }
+      // سلة بتتجاهل «مخفي» وقت الإنشاء وبتنزّل المنتج ظاهر، فالإخفاء لازم يتبعت بأمر لوحده بعد الإنشاء
+      if (p.action === 'create' && send.status && (hidden || item.status === 'hidden')) p.statusTo = 'hidden';
       if (p.statusTo && send.status) await send.status(ref, p.statusTo);
       if ((p.images || p.statusTo) && send.get) res = await send.get(ref).catch(() => res);
       const d = P.fromChannel[type](res, opts);
