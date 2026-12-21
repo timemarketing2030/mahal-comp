@@ -100,7 +100,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   const { rows } = P.match(items, pulled.list, type);
   const cats = P.categoryIndex(pulled.list, opts.categoryMap);
   const plan = rows.map(({ item, remote }) => {
-    const categoryId = item.category ? cats.get(String(item.category).trim().replace(/\s+/g, ' ')) || null : null;
+    const categoryId = item.category ? P.categoryIdOf(cats, item.category) : null;
     // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
     const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
     const p = P.planPush(type, item, remote, { ...opts, categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule });
