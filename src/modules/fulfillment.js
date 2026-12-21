@@ -74,11 +74,14 @@ export async function render(ctx) {
   };
   const prefetch = us => us.forEach(u => fetchFile(u).then(f => ready.set(u, f)).catch(() => {}));
   const saveAll = fs => fs.forEach(f => { const url = URL.createObjectURL(f), l = document.createElement('a'); l.href = url; l.download = f.name; l.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); });
+  // المشاركة على الموبايل بس: ويندوز بيفتح المشاركة بس واتساب الديسكتوب بيرفض («لا يمكن إرسال الرد»)، فهناك بننزّل الملفات ونفتح واتساب ويب
+  const isMobile = navigator.userAgentData?.mobile ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const canShareFiles = fs => isMobile && !!navigator.canShare?.({ files: fs });
   async function shareAll(us, btn) {
     const have = us.map(u => ready.get(u));
     if (have.every(Boolean)) { // جاهزين: المشاركة لازم تتنادى في نفس الضغطة
-      if (navigator.canShare?.({ files: have })) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
-      toast('⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها'); return saveAll(have);
+      if (canShareFiles(have)) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
+      toast(isMobile ? '⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها' : '⬇️ نزّلت الملفات — ابعتها من واتساب ويب أو الديسكتوب'); if (!isMobile) window.open('https://web.whatsapp.com/', '_blank'); return saveAll(have);
     }
     const t = btn.textContent; btn.textContent = '… بيجهّز الملفات'; btn.disabled = true;
     try { await Promise.all(us.map(fetchFile)); us.forEach(u => files.get(u).then(f => ready.set(u, f))); await Promise.all(us.map(u => files.get(u))); }
@@ -126,15 +129,15 @@ export async function render(ctx) {
   async function shareBundle(b, btn) {
     const have = bundleFiles.get(b.id);
     if (have) {
-      if (navigator.canShare?.({ files: have })) return navigator.share({ files: have, title: b.id }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
-      toast('⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها'); return saveAll(have);
+      if (canShareFiles(have)) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
+      toast(isMobile ? '⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها' : '⬇️ نزّلت الملفات — ابعتها من واتساب ويب أو الديسكتوب'); if (!isMobile) window.open('https://web.whatsapp.com/', '_blank'); return saveAll(have);
     }
     const t = btn.textContent; btn.disabled = true; btn.textContent = '⏳ بيجهّز الملفات…';
     try {
       const [l, inv] = await Promise.all([store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id })]);
       const fs = [];
       if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
-      if (inv.invoices?.length) { const html = invoiceHtml(inv.invoices, b), u8 = new TextEncoder().encode(html); fs.push(new File([u8], `${inv.invoices.length} فواتير ${b.id}.html`, { type: 'text/html' })); }
+      if (inv.invoices?.length) fs.push(await invoicesPdf(inv.invoices, b));
       const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
       if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
       const miss = [...(l.missing || []), ...(inv.missing || []), ...gf.missing]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
@@ -180,6 +183,57 @@ export async function render(ctx) {
     catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
 
+  // الفواتير PDF من غير مكتبات: كل فاتورة بتترسم على صفحة A4 (الكانفاس بيكتب العربي صح) وبتتحط JPEG في ملف PDF
+  async function invoicePage(i) {
+    const W = 1240, H = 1754, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.direction = 'rtl'; x.fillStyle = '#222';
+    const R0 = W - 90, L0 = 90; let y = 110;
+    const txt = (t, xx, font, align = 'right') => { x.font = font; x.textAlign = align; x.fillText(String(t ?? ''), xx, y); };
+    txt(R.invoiceSeller || brand.name, R0, 'bold 46px Tahoma, sans-serif'); txt(i.type || 'فاتورة ضريبية', L0, 'bold 36px Tahoma, sans-serif', 'left'); y += 52;
+    if (R.invoiceVat) txt('الرقم الضريبي: ' + R.invoiceVat, R0, '28px Tahoma, sans-serif');
+    txt('رقم الفاتورة: ' + (i.number || ''), L0, '28px Tahoma, sans-serif', 'left'); y += 42;
+    txt('رقم الطلب: ' + i.ref, L0, '28px Tahoma, sans-serif', 'left'); y += 42;
+    txt('التاريخ: ' + (i.date || ''), L0, '28px Tahoma, sans-serif', 'left'); y += 30;
+    x.fillRect(L0, y, W - 180, 3); y += 60;
+    txt('العميل: ' + (i.customer?.name || '') + ' · ' + (i.customer?.city || '') + ' · ' + (i.customer?.phone || ''), R0, '30px Tahoma, sans-serif'); y += 60;
+    x.fillStyle = '#f0f0f0'; x.fillRect(L0, y - 38, W - 180, 54); x.fillStyle = '#222';
+    txt('المنتج', R0 - 10, 'bold 28px Tahoma, sans-serif'); txt('الكمية', 330, 'bold 28px Tahoma, sans-serif', 'center'); txt('السعر', L0 + 10, 'bold 28px Tahoma, sans-serif', 'left'); y += 60;
+    for (const it of (i.items || []).slice(0, 18)) {
+      const lines = wrap((x.font = '28px Tahoma, sans-serif', x), it.name || '', 700);
+      lines.slice(0, 2).forEach((l, k) => { txt(l, R0 - 10, '28px Tahoma, sans-serif'); if (!k) { txt(it.qty, 330, '28px Tahoma, sans-serif', 'center'); txt(money(it.price), L0 + 10, '28px Tahoma, sans-serif', 'left'); } y += 40; });
+      x.fillStyle = '#ddd'; x.fillRect(L0, y - 24, W - 180, 1); x.fillStyle = '#222'; y += 14;
+    }
+    y += 30;
+    const tot = [['المجموع قبل الضريبة', money(i.subTotal)], ['الشحن', money(i.shipping)], ...(Number(i.discount) ? [['الخصم', '-' + money(i.discount)]] : []), [`الضريبة ${i.taxPct ?? ''}%`, money(i.tax)], ['الإجمالي', money(i.total) + ' ر.س']];
+    for (const [k, v] of tot) { const g = k === 'الإجمالي'; txt(k, 560, (g ? 'bold 34px' : '30px') + ' Tahoma, sans-serif'); txt(v, L0 + 10, (g ? 'bold 34px' : '30px') + ' Tahoma, sans-serif', 'left'); y += 48; }
+    y += 20; txt('الدفع: ' + (i.payment || ''), R0, '28px Tahoma, sans-serif');
+    return new Promise(ok => c.toBlob(b => b.arrayBuffer().then(a => ok({ jpg: new Uint8Array(a), w: W, h: H })), 'image/jpeg', 0.85));
+  }
+  function jpegsToPdf(pages) {
+    const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
+    const push = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); len += u.length; };
+    const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); body.forEach(push); push('\nendobj\n'); };
+    push('%PDF-1.4\n');
+    const n = pages.length, kids = pages.map((_, k) => `${3 + k * 3} 0 R`).join(' ');
+    obj(1, ['<< /Type /Catalog /Pages 2 0 R >>']);
+    obj(2, [`<< /Type /Pages /Count ${n} /Kids [${kids}] >>`]);
+    pages.forEach((p, k) => {
+      const pg = 3 + k * 3, im = pg + 1, ct = pg + 2, cs = `q 595 0 0 842 0 0 cm /Im0 Do Q`;
+      obj(pg, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`]);
+      obj(im, [`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`, p.jpg, '\nendstream']);
+      obj(ct, [`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`]);
+    });
+    const xref = len, total = 3 + n * 3;
+    push(`xref\n0 ${total}\n0000000000 65535 f \n` + Array.from({ length: total - 1 }, (_, k) => String(offs[k + 1]).padStart(10, '0') + ' 00000 n \n').join(''));
+    push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
+    return new Blob(parts, { type: 'application/pdf' });
+  }
+  async function invoicesPdf(list, b) {
+    const copies = Math.max(1, Number(R.invoiceCopies) || 1), pages = [];
+    for (const i of list) { const p = await invoicePage(i); for (let k = 0; k < copies; k++) pages.push(p); }
+    return new File([jpegsToPdf(pages)], `${list.length} فواتير ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, { type: 'application/pdf' });
+  }
+
   // ملف تجهيز أمازون: صفحة لكل طلب فيها صورة المنتج واسمه والكمية (من غير «طلب X من N») — قاعدة amazonPrep
   const hasAmazon = () => R.amazonPrep !== 'off' && (brand.channels || []).some(c => c.type === 'amazon' && c.status === 'live');
   function prepHtml(list) {
@@ -195,7 +249,7 @@ export async function render(ctx) {
   let prepFile = null;
   async function amazonPrepBtn(btn) {
     if (prepFile) { const fs = [prepFile]; prepFile = null; btn.textContent = '📦 ملف تجهيز أمازون';
-      if (navigator.canShare?.({ files: fs })) return navigator.share({ files: fs }).catch(e => { if (e.name !== 'AbortError') saveAll(fs); });
+      if (canShareFiles(fs)) return navigator.share({ files: fs }).catch(e => { if (e.name !== 'AbortError') saveAll(fs); });
       return saveAll(fs); }
     btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز صور المنتجات…';
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'amazonPrep' });
