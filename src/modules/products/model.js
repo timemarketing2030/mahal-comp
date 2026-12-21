@@ -404,9 +404,11 @@ export const breakEven = (it, taxPct = 15, rule = null) => {
 // pull: سحب المنتجات والمخزون · push: تحديث الموجود · create: إضافة منتج جديد · auto: السحب المجدول كل 6 ساعات
 // singlePrice: المنصة ليها سعر واحد بس (اللي العميل بيدفعه)، فالكتالوج بيتقارن بالسعر بعد الخصم
 // fields: إعدادات زيادة للمنصة دي في «الإعدادات» (مش أسرار)
+// primary: المتجر الأساسي (المنتج بيروحله زي ما هو من الكتالوج). أي منصة تانية ليها «ربع رحلة»: تجهيز المنتج ليها
+//          (العنوان والوصف بصياغة مختلفة والصور والسعر) قبل ما يتضاف. البراند يقدر يغيّر ده من إعدادات المنصة.
 export const CAPS = {
-  salla: { pull: true, push: true, create: true, auto: true },
-  woocommerce: { pull: true, push: true, create: true },
+  salla: { pull: true, push: true, create: true, auto: true, primary: true },
+  woocommerce: { pull: true, push: true, create: true, primary: true },
   trendyol: { pull: true, push: true, create: false, auto: true },
   noon: { pull: true, push: false, create: false, auto: true },
   amazon: { pull: true, push: true, create: false, auto: true, singlePrice: true,
@@ -427,9 +429,41 @@ export function forChannel(it, channel, opts = {}) {
   const ov = it.perChannel?.[channel] || {};
   for (const k of ['price', 'salePrice', 'qty']) if (ov[k] != null && ov[k] !== '') out[k] = toNum(ov[k]);
   if (ov.off) out.status = 'hidden';
+  // المنصة غير الأساسية: العنوان والوصف والصور من تجهيزها (لو اتجهزت أو ليها قالب عنوان)
+  if (!isPrimary(channel, opts) && (ov.name || ov.description || ov.images?.length || opts.titleTpl || toNum(opts.maxImages))) {
+    const d = channelDraft(it, channel, opts);
+    out.name = d.name; out.description = d.description; out.images = d.images;
+  }
   if (CAPS[channel]?.singlePrice) { out.price = out.salePrice != null && out.price != null && +out.salePrice < +out.price ? out.salePrice : out.price; out.salePrice = null; }
   return out;
 }
+// ─────────── «ربع الرحلة»: تجهيز المنتج لمنصة غير المتجر الأساسي ───────────
+// إعدادات المنصة: titleTpl (زي «{name} - {brand}»، وأي عمود في الكتالوج أو أعمدة البراند)، maxTitle، minImages، maxImages،
+// imageNote (قاعدة الصور للمراجع)، rewrite (الوصف لازم صياغة مختلفة عشان جوجل) + contentRule (تعليمات الصياغة).
+// المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by } }
+export const isPrimary = (channel, opts = {}) => opts.primary === true || opts.primary === false ? opts.primary : !!CAPS[channel]?.primary;
+const fillTpl = (tpl, it, brandName = '') => String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => k === 'brand' ? brandName : text(it[k] ?? it.custom?.[k] ?? ''))
+  .replace(/\s+([-|،,])\s*(?=$|[-|،,])/g, '').replace(/^[\s\-|،,]+|[\s\-|،,]+$/g, '').replace(/\s+/g, ' ').trim();
+export function channelDraft(it, channel, opts = {}) {
+  const ov = it.perChannel?.[channel] || {};
+  const name = text(ov.name) || (opts.titleTpl && !isPrimary(channel, opts) ? fillTpl(opts.titleTpl, it, opts.brandName || '') : '') || it.name || '';
+  const max = toNum(opts.maxImages);
+  const imgs = Array.isArray(ov.images) && ov.images.length ? ov.images : (it.images || []);
+  return { name, description: ov.description || it.description || '', images: max ? imgs.slice(0, max) : imgs, rewritten: !!ov.description };
+}
+// اللي ناقص عشان المنتج يبقى جاهز للمنصة دي
+export function prepProblems(it, channel, opts = {}) {
+  const d = channelDraft(it, channel, opts), out = [];
+  const min = toNum(opts.minImages) || 0, maxT = toNum(opts.maxTitle);
+  if (!d.name) out.push('مفيش عنوان');
+  if (maxT && d.name.length > maxT) out.push(`العنوان ${d.name.length} حرف (الحد ${maxT})`);
+  if (d.images.length < Math.max(1, min)) out.push(`الصور ${d.images.length} (محتاج ${Math.max(1, min)} على الأقل)`);
+  if (opts.rewrite && !d.rewritten) out.push('الوصف لسه نفس وصف المتجر (محتاج صياغة مختلفة)');
+  if (toNum(it.price) == null && toNum(it.perChannel?.[channel]?.price) == null) out.push('مفيش سعر');
+  return out;
+}
+export const prepDone = (it, channel) => !!it?.perChannel?.[channel]?.prep?.done;
+
 // السعر على المنصة دي مختلف عن الكتالوج (قاعدة أو تعديل خاص)؟ ساعتها «خد السعر من المنصة» يبوّظ الكتالوج
 export const priceAdjusted = (it, channel, opts = {}) => !!(toNum(opts.markupPct) || toNum(opts.markupAdd) || toNum(opts.roundTo) || CAPS[channel]?.singlePrice
   || ['price', 'salePrice'].some(k => it?.perChannel?.[channel]?.[k] != null && it.perChannel[channel][k] !== ''));

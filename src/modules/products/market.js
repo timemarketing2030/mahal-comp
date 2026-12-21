@@ -13,7 +13,7 @@ export const pendingOn = (items, type) => items.filter(i => !i.deleted && ['read
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
 // «مستني يتضاف» لمنصة واحدة: اللي خلص الرحلة ولسه مااتعلّمش إنه اترفع عليها
-export function readyOn(env, type) {
+export function readyOn(env, type, only = null) {
   const { brand, store, state, user, member } = env;
   const email = (user?.email || member?.email || '').toLowerCase();
   const chs = [type];
@@ -27,7 +27,7 @@ export function readyOn(env, type) {
     catch (e) { toast('⚠️ ' + e.message); }
   };
   return h('div', {}, chs.map(type => {
-    const c = CONNECTORS[type], left = pendingOn(items, type);
+    const c = CONNECTORS[type], left = pendingOn(items, type).filter(i => !only || only(i));
     const done = items.filter(i => !i.deleted && i.listed?.[type]);
     return h('section', { class: 'card' },
       h('h3', {}, c?.icon || '🛒', ' ', c?.name || type, ' · ', left.length ? `${left.length} منتج مستني يترفع` : 'كله مترفع 👌'),
