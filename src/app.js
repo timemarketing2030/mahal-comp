@@ -100,7 +100,7 @@ async function route() {
         return;
       }
       const m = await mod.load();
-      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, refresh: route }));
+      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route }));
     } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
     return;
   }
@@ -201,7 +201,7 @@ async function renderModule(mod, brand, tab = null) {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
   }
   const m = await mod.load();
-  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, refresh: route });
+  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route });
 }
 
 
