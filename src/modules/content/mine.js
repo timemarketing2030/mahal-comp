@@ -97,6 +97,7 @@ export async function render(ctx) {
           ctx.viewAs ? null : h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها'),
           p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁 الفولدر') : null,
           p.files_link && p.files_link !== p.folder ? h('a', { class: 'btn small', href: String(p.files_link), target: '_blank', rel: 'noopener' }, '🔗 الملفات') : null));
+      if (ctx.board) return drawBoard(live, late);
       const byStage = Object.keys(STAGES).map(k => [k, mine.filter(p => p.stage === k)]).filter(([, l]) => l.length);
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
@@ -105,6 +106,37 @@ export async function render(ctx) {
         ...(byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
           l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
+      };
+      // ───── لوحة خط الإنتاج (الكانبان): كل القطع بمراحلها، عند مين، والمتأخر ─────
+      let team = null, q = '', onlyLate = false, who = '';
+      const drawBoard = async (live, late) => {
+        team ||= (await R.list('rows', R.F.where('s', '==', 'الفريق')).catch(() => [])).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
+        const owners = k => team.filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name);
+        const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!who || owners(p.stage).includes(who));
+        const mini = p => h('div', { class: 'kb-card' + (late(p) ? ' late' : '') },
+          h('b', {}, String(p.final_idea || p.summary || p.id).slice(0, 110)),
+          h('div', { class: 'small muted' }, [p.id, p.content_type, p.product, days(p.stage_since) != null ? days(p.stage_since) + ' يوم' : '', p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
+          late(p) ? h('div', { class: 'small', style: 'color:#b3261e' }, '⏰ متأخر عن ' + String(p.deadlines[p.stage]).slice(0, 10)) : null,
+          h('div', { class: 'ff-files' },
+            canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
+              : h('button', { class: 'btn small', onclick: () => dialog(info(p)) }, '👁️ التفاصيل'),
+            p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁') : null));
+        const cols = h('div', { class: 'kb' });
+        const fill = () => {
+          const shown = live.filter(hit);
+          cols.replaceChildren(...Object.keys(STAGES).map(k => [k, shown.filter(p => p.stage === k)]).filter(([k, l]) => l.length || !k.startsWith('plan_') && !k.startsWith('camp_')).map(([k, l]) =>
+            h('div', { class: 'kb-col' }, h('div', { class: 'kb-head' }, h('b', {}, STAGES[k][0]), h('span', { class: 'chip' }, String(l.length))),
+              h('div', { class: 'small muted', style: 'margin-bottom:6px' }, owners(k).join('، ') || '—'),
+              ...l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(mini))));
+          sum.textContent = `${shown.length} قطعة شغالة · ${shown.filter(late).length} متأخرة`;
+        };
+        const sum = h('span', { class: 'muted small' });
+        const names = [...new Set(team.filter(t => Object.values(STAGES).some(x => t.roles.includes(x[1]))).map(t => t.name))];
+        root.replaceChildren(h('div', { class: 'card', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
+          h('input', { placeholder: '🔍 دوّر بالفكرة أو المنتج أو الرقم', value: q, style: 'flex:1;min-width:180px', oninput: e => { q = e.target.value.trim().toLowerCase(); fill(); } }),
+          h('select', { onchange: e => { who = e.target.value; fill(); } }, h('option', { value: '' }, 'عند أي حد'), names.map(n => h('option', { value: n, selected: who === n }, 'عند ' + n))),
+          h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: onlyLate, onchange: e => { onlyLate = e.target.checked; fill(); } }), ' المتأخر بس'), sum), cols);
+        fill();
       };
       // ───── حوار القطعة: الإجراءات حسب المرحلة ─────
       const dialog = (...kids) => { const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
