@@ -7,6 +7,11 @@ const pad = n => String(n).padStart(2, '0');
 // ساعة من دلوقتي بتوقيت الجهاز، بالصيغة اللي datetime-local عايزها
 const soon = () => { const d = new Date(Date.now() + 36e5); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; };
 
+// كل نوع بينزل افتراضيًا على أنهي منصات (قرار مركزي): الفيديو والريلز على الكل، والبوست (صورة أو نص) على فيسبوك وإنستجرام بس.
+// الباقي بيتعلّم باليد وقت الجدولة. البراند يقدر يغيّرها من brand.modules.content.publishNets = { video: [...], image: [...], text: [...] } (فاضي = الكل).
+const NETS = { video: [], image: ['فيسبوك', 'إنستجرام'], text: ['فيسبوك', 'إنستجرام'] };
+export const defaultNets = (brand, kind) => { const own = brand?.modules?.content?.publishNets?.[kind]; return Array.isArray(own) ? own : NETS[kind] || []; };
+
 export async function render({ store, brand }) {
   let info;
   try { info = await store.call('oneup', { action: 'accounts', brandId: brand.id }); }
@@ -32,7 +37,14 @@ export async function render({ store, brand }) {
   if (!info.canSchedule) return h('div', {}, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
 
   const checks = info.accounts.map(a => ({ a, box: h('input', { type: 'checkbox', checked: true }) }));
-  const kind = h('select', {}, h('option', { value: 'video' }, '🎬 فيديو'), h('option', { value: 'image' }, '🖼️ صورة/صور'), h('option', { value: 'text' }, '📝 نص بس'));
+  const netHint = h('p', { class: 'muted small' });
+  const applyNets = () => {
+    const want = defaultNets(brand, kind.value);
+    checks.forEach(c => { c.box.checked = !want.length || want.includes(c.a.network); });
+    const off = checks.filter(c => !c.box.checked).map(c => c.a.network);
+    netHint.textContent = off.length ? `البوست بينزل على ${want.join(' و')} بس. عايزه على ${[...new Set(off)].join(' أو ')} كمان؟ علّم عليهم.` : '';
+  };
+  const kind = h('select', { onchange: () => applyNets() }, h('option', { value: 'video' }, '🎬 فيديو'), h('option', { value: 'image' }, '🖼️ صورة/صور'), h('option', { value: 'text' }, '📝 نص بس'));
   const media = h('textarea', { rows: 2, dir: 'ltr', placeholder: 'لينك الفيديو أو الصور (لينك مباشر أو لينك درايف عام)، كل لينك في سطر' });
   const title = h('input', { type: 'text', maxlength: 100, placeholder: 'العنوان (لازم ليوتيوب)' });
   const text = h('textarea', { rows: 5, placeholder: 'نص المنشور / الوصف' });
@@ -64,7 +76,7 @@ export async function render({ store, brand }) {
   return h('div', {},
     card('جدولة منشور على السوشيال',
       h('p', { class: 'muted small' }, 'المنشور بيروح لـ OneUp على حسابات البراند ده بس. «مسودة» بتتحفظ في OneUp من غير ما تنزل، ومن غيرها بيتنشر في الميعاد. الميعاد بتوقيت حساب OneUp.'),
-      field('الحسابات', h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, a.name))))),
+      field('الحسابات', h('div', {}, h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, a.name)))), netHint)),
       field('النوع', kind), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
       field('يوتيوب', h('div', { class: 'chips' }, privacy, h('label', {}, short, ' شورت'))),
       h('div', { class: 'chips' }, h('label', {}, ai, ' محتوى معمول بالذكاء الاصطناعي'), h('label', {}, draft, ' مسودة بس (مايتنشرش)')),
