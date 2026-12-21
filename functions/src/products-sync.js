@@ -10,7 +10,12 @@ import { loadRules } from './rules.js';
 export const SUPPORTED = ['salla', 'woocommerce'];
 // تكلفة نسخة المنصة بتتحفظ مع تكاليف الكتالوج (مقفولة على مدير القسم والحسابات) مش في نسخة المنصة اللي أي حد في القسم يقراها
 export const REMOTE_COST = 'remote__';
-const errMsg = b => (b && (b.error?.message || b.message || (b.error?.fields && JSON.stringify(b.error.fields)) || JSON.stringify(b.error || b).slice(0, 240))) || '';
+// رسالة الخطأ + الحقول اللي المنصة رفضتها (من غيرها «invalid_fields» مابتقولش إيه الغلط)
+const errMsg = b => {
+  if (!b) return '';
+  const f = b.error?.fields ? Object.entries(b.error.fields).map(([k, v]) => `${k}: ${[].concat(v).join(' ')}`).join(' · ').slice(0, 400) : '';
+  return [b.error?.message || b.message, f].filter(Boolean).join(' — ') || JSON.stringify(b.error || b).slice(0, 240);
+};
 
 export async function loadSettings(db, B) {
   return (await db.doc(`${B}/m/products/config/settings`).get()).data() || {};
