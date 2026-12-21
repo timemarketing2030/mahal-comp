@@ -196,3 +196,14 @@ test('الوصف اتعدّل بعد ما السيو خلص ← السيو ير�
   it = J.applyPatch(it, ch.patch);
   assert.deepEqual(J.openSteps(cfg, it, 'product').map(s => s.id), ['seo']);
 });
+
+test('الهيبرة بتتخطى العناوين، والاعتماد بيعيد التشيك، وملفات المنتجات اللي خلصت', async () => {
+  const C = await import('../src/checks.js');
+  const out = C.linkify('<h2>عود مروكي</h2><p>أفضل عود مروكي</p>', [{ w: 'عود مروكي', u: 'https://x.com/a' }]);
+  assert.match(out, /<h2>عود مروكي<\/h2><p>أفضل <a href="https:\/\/x.com\/a">عود مروكي<\/a>/);
+  const steps = Object.fromEntries(['desc', 'images', 'store', 'seo', 'review'].map(k => [k, { done: true }]));
+  const it = { sku: 'X_1', name: 'منتج', status: 'journey', category: 'غير', description: '<p>وصف</p>', images: ['a'], journey: { steps, data: {} } };
+  assert.throws(() => J.act(cfg, W('boss@x.com'), { kind: 'item', step: 'approve', op: 'done' }, it), /السيو: /);
+  assert.deepEqual(J.driveFilesDue(it).map(f => f.key), ['desc', 'seo']);
+  assert.deepEqual(J.driveFilesDue({ ...it, status: 'ready' }).map(f => f.key), ['desc', 'seo', 'final']);
+});

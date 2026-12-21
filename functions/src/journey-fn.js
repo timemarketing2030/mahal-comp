@@ -160,6 +160,23 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         await ref.update({ 'journey.pending': false, 'journey.startedAt': nowIso(), 'journey.startedBy': who.email, at: nowIso(), by: who.email });
         return { ok: true };
       }
+      // ملفات الدرايف لمنتج خلص مراحله قبل كده (مدير القسم)
+      case 'files': {
+        if (!who.isMgr) throw new HttpsError('permission-denied', 'ملفات الدرايف لمدير القسم.');
+        const ref = D.doc(`${base}/items/${str(a.id, 150)}`);
+        const doc = (await ref.get()).data();
+        if (!doc?.journey) throw new HttpsError('not-found', 'المنتج مش في الرحلة.');
+        const files = {}; let error = null;
+        for (const f of J.driveFilesDue({ ...doc, id: a.id })) {
+          try { files[f.key] = (await writeDriveDoc(D, WS, a.brandId, { ...doc, id: a.id }, f.title, f.html)).url; }
+          catch (e) { error = String(e.message || e).slice(0, 300); break; }
+        }
+        const patch = Object.fromEntries(Object.entries(files).map(([k, u]) => [`journey.files.${k}`, u]));
+        patch['journey.filesError'] = error;
+        await ref.update(patch);
+        if (error) throw new HttpsError('failed-precondition', error);
+        return { ok: true, files };
+      }
       default: throw new HttpsError('invalid-argument', 'الخطوة دي مش مفهومة.');
     }
   } catch (e) { fail(e); }

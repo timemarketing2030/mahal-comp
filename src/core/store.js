@@ -463,5 +463,6 @@ async function demoJourney(db, user, a, save) {
     return { ok: true, sku, id };
   }
   if (a.act === 'launch') { put('items', a.id, { 'journey.pending': false, 'journey.startedAt': now }); return { ok: true }; }
+  if (a.act === 'files') { const files = Object.fromEntries(J.driveFilesDue(M.items[a.id]).map(f => [f.key, 'https://docs.google.com/'])); put('items', a.id, Object.fromEntries(Object.entries(files).map(([k, u]) => ['journey.files.' + k, u]))); return { ok: true, files }; }
   throw new Error('الخطوة دي مش مفهومة.');
 }

@@ -15,6 +15,8 @@ export const RULES_DEFAULT = {
   requiredSections: ['المقدمة', 'القلب', 'القاعدة'],
   // الهيبرة: أقل عدد لينكات في الوصف قبل ما السيو يخلص
   minLinks: 1,
+  // المتابعة: المرحلة اللي أقدم منتج فيها واقف أكتر من كده بتتعلّم ⚠️
+  staleDays: 3,
 };
 
 const isObj = x => x && typeof x === 'object' && !Array.isArray(x);
@@ -198,11 +200,12 @@ export function linkify(html, links, style = '') {
     if (!w || !/^https?:\/\/\S+$/.test(u)) continue;
     const needle = escT(w);
     const parts = out.split(/(<[^>]+>)/);
-    let inA = false, done = false;
+    // مش جوه لينك تاني ولا جوه عنوان (اسم المنتج وعناوين الأقسام مابيتهيبروش)
+    let inA = false, inH = false, done = false;
     for (let i = 0; i < parts.length && !done; i++) {
       const p = parts[i];
-      if (p.startsWith('<')) { if (/^<a[\s>]/i.test(p)) inA = true; else if (/^<\/a>/i.test(p)) inA = false; continue; }
-      const at = inA ? -1 : p.indexOf(needle);
+      if (p.startsWith('<')) { if (/^<a[\s>]/i.test(p)) inA = true; else if (/^<\/a>/i.test(p)) inA = false; else if (/^<h[1-6][\s>]/i.test(p)) inH = true; else if (/^<\/h[1-6]>/i.test(p)) inH = false; continue; }
+      const at = inA || inH ? -1 : p.indexOf(needle);
       if (at >= 0) { parts[i] = p.slice(0, at) + `<a href="${escA(u)}"${style ? ` style="${escA(style)}"` : ''}>${needle}</a>` + p.slice(at + needle.length); done = true; }
     }
     out = parts.join('');

@@ -330,7 +330,10 @@ export function act(cfg, who, a, doc, ctx = {}) {
   if (a.op !== 'done') throw new Error('الخطوة دي مش مفهومة.');
   const after = applyPatch(doc, patch);
   const miss = missing(step, after);
-  const bad = stepChecks(cfg, step, after, ctx).filter(r => !r[2]);
+  // الاعتماد النهائي بيعيد تشيك كل المراحل اللي ليها قواعد (الوصف والسيو)، عشان مايتعتمدش منتج ناقص
+  const bad = (step.kind === 'approve'
+    ? stepsOn(cfg, 'product').filter(s => s.checks).flatMap(s => stepChecks(cfg, s, after, ctx).filter(r => !r[2]).map(r => [r[0], `⛔ ${s.name}: ${r[1].replace(/^⛔\s*/, '')}`, false]))
+    : stepChecks(cfg, step, after, ctx).filter(r => !r[2]));
   if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
   if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
   patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at, ...(isItem && step.fields.some(f => f.type === 'links') ? { descSig: descSig(after) } : {}) };
@@ -374,6 +377,14 @@ function seoHtml(doc) {
   return '<h2>🔍 السيو</h2>' + row('عنوان الصفحة', doc.seoTitle) + row('رابط الصفحة', doc.seoSlug) + row('وصف الصفحة', doc.seoDesc) +
     row('الوسوم', (doc.tags || []).join('، ')) + `<p><b>وصف الصور (Alt):</b></p><pre>${escH(d.alt || '—')}</pre>` +
     `<p><b>Schema:</b></p><pre>${escH(d.schema || '—')}</pre>` + (links ? `<p><b>🔗 الهيبرة:</b></p><ul>${links}</ul>` : '');
+}
+// كل الملفات اللي المنتج يستحقها دلوقتي (للمنتجات اللي خلصت مراحلها قبل ما الملفات تتعمل)
+export function driveFilesDue(doc) {
+  const out = [];
+  if (isDone(doc, 'desc')) out.push(...driveFiles('desc', doc));
+  if (isDone(doc, 'seo')) out.push(...driveFiles('seo', doc));
+  if (isDone(doc, 'approve') || (doc?.journey && doc.status && doc.status !== 'journey')) out.push(...driveFiles('approve', doc));
+  return out;
 }
 export function driveFiles(stepId, doc) {
   if (!doc) return [];
