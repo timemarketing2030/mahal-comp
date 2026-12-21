@@ -37,6 +37,12 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr .cats { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:8px; } .jr .cats button { display:flex; gap:8px; align-items:center; border:1px solid var(--line); background:#fff; border-radius:12px; padding:8px; cursor:pointer; font:inherit; text-align:start; } .jr .cats button.sel { outline:2px solid #8a5a00; }
 .jr .gal { display:grid; grid-template-columns:repeat(auto-fill,minmax(120px,1fr)); gap:8px; margin:6px 0 12px; } .jr .gal .pc { border:1px solid var(--line); border-radius:12px; overflow:hidden; background:#fff; font-size:.85em; text-align:center; } .jr .gal .ph { aspect-ratio:1; background:#f4f1ea; display:grid; place-content:center; font-size:1.8em; } .jr .gal .ph img { width:100%; height:100%; object-fit:cover; } .jr .gal .pn { padding:5px; }
 .jr .person { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:8px 0; background:#fff; } .jr .person.late { border-inline-start:4px solid #c0392b; }
+.jr textarea, .jr input, .jr select, .jr-form textarea, .jr-form input { font:inherit; max-width:100%; box-sizing:border-box; }
+.jr .cfg-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:16px; align-items:start; } .jr .cfg-grid > * { min-width:0; } .jr .cfg-grid .card { min-width:0; overflow-wrap:anywhere; }
+.jr .cfg-grid textarea { width:100%; line-height:1.7; padding:8px; border:1px solid var(--line); border-radius:10px; resize:vertical; }
+.jr table.duty { width:100%; table-layout:fixed; border-collapse:collapse; } .jr table.duty td { padding:6px 4px; vertical-align:middle; border-bottom:1px solid var(--line); } .jr table.duty td:first-child { width:42%; }
+.jr table.duty textarea { direction:ltr; text-align:left; font-size:.9em; min-height:38px; line-height:1.4; padding:6px 8px; }
+.jr table.rules { width:100%; min-width:0; table-layout:fixed; } .jr table.rules td { white-space:normal; padding:5px 4px; } .jr table.rules td:last-child { width:92px; text-align:end; } .jr table.duty { min-width:0; } .jr table.duty td { white-space:normal; }
 .jr-lines input { width:100%; min-width:70px; padding:5px; } .jr-lines td { padding:2px 3px; vertical-align:top; }
 `));
 
@@ -560,7 +566,7 @@ function rulesCard(s, save) {
   const put = (k, v) => { const ks = k.split('.'); s.rules ||= {}; let o = s.rules; for (const x of ks.slice(0, -1)) o = (o[x] ||= {}); if (v === '' || v == null) delete o[ks[ks.length - 1]]; else o[ks[ks.length - 1]] = +v; };
   return h('div', { class: 'card' }, h('h3', {}, '📏 قواعد الوصف والسيو'),
     h('p', { class: 'muted small' }, 'الأرقام دي بتظهر للفريق جوه فورم الوصف والسيو (العدّاد والتشيك)، و«خلصت» مابتشتغلش غير لما كله يبقى ✅.'),
-    h('table', {}, h('tbody', {}, RULE_KEYS.map(([k, l]) => h('tr', {}, h('td', {}, l), h('td', {}, h('input', { type: 'number', min: 0, value: get(k), style: 'width:80px', onchange: e => put(k, e.target.value) })))))),
+    h('table', { class: 'rules' }, h('tbody', {}, RULE_KEYS.map(([k, l]) => h('tr', {}, h('td', {}, l), h('td', {}, h('input', { type: 'number', min: 0, value: get(k), style: 'width:80px', onchange: e => put(k, e.target.value) })))))),
     h('label', { class: 'small', style: 'display:block;margin-top:8px' }, 'ختم آخر الوصف (اسم البراند أو جملة الضمان، فاضي = من غير ختم)',
       h('input', { type: 'text', value: s.design?.seal || '', style: 'width:100%', onchange: e => { s.design = { ...(s.design || {}), seal: e.target.value.trim() }; } })),
     h('button', { class: 'primary', onclick: e => save('عدّل قواعد الوصف والسيو', e.target) }, '💾 احفظ'));
@@ -606,17 +612,17 @@ function settingsView(env, cfg) {
     // الأسماء بتتحفظ مع الإعدادات عشان «عند مين» تظهر بالاسم للفريق كله (الفريق مايقدرش يقرا قايمة الأعضاء)
     s.names = Object.fromEntries(mine.filter(m => m.name).map(m => [m.email.toLowerCase(), m.name]));
   }).catch(() => {});
-  const duty = d => h('tr', {}, h('td', {}, d.icon, ' ', d.name), h('td', {}, h('textarea', { rows: 1, dir: 'ltr', placeholder: 'إيميل، إيميل', style: 'width:100%;min-width:260px', onchange: e => { s.people[d.id] = e.target.value.split(/[\s,،]+/).map(x => x.trim().toLowerCase()).filter(x => x.includes('@')); } }, (s.people[d.id] || []).join(', '))));
+  const duty = d => h('tr', {}, h('td', {}, d.icon, ' ', d.name), h('td', {}, h('textarea', { rows: 2, dir: 'ltr', placeholder: 'إيميل، إيميل', onchange: e => { s.people[d.id] = e.target.value.split(/[\s,،]+/).map(x => x.trim().toLowerCase()).filter(x => x.includes('@')); } }, (s.people[d.id] || []).join(', '))));
   const kv = (obj, sep = '=') => Object.entries(obj || {}).map(([k, v]) => k + sep + v).join('\n');
   const parseKv = txt => Object.fromEntries(String(txt).split('\n').map(l => l.split('=')).filter(x => x.length >= 2 && x[0].trim() && x[1].trim()).map(([k, ...v]) => [k.trim(), v.join('=').trim()]));
   const tplText = Object.entries(s.templates).map(([c, t]) => `# ${c}\n` + t.map(x => `${x.n}|${x.label}${x.hint ? '|' + x.hint : ''}`).join('\n')).join('\n\n');
   const parseTpl = txt => { const out = {}; let cur = null; for (const l of String(txt).split('\n')) { const t = l.trim(); if (!t) continue; if (t.startsWith('#')) { cur = t.slice(1).trim(); out[cur] = []; continue; } if (!cur) continue; const [n, label, hint] = t.split('|').map(x => x?.trim()); if (n && label) out[cur].push({ n, label, ...(hint ? { hint } : {}) }); } return out; };
   const legacyOut = h('div', { class: 'small' });
   const sync = brand.modules?.products?.legacyV2?.sync === true;
-  return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;align-items:start' }, membersList,
+  return h('div', { class: 'cfg-grid' }, membersList,
     h('div', { class: 'card' }, h('h3', {}, '👥 مين على كل مرحلة'),
       h('p', { class: 'muted small' }, 'اكتب إيميل الشخص (أو أكتر) قدام كل مرحلة. الفريق دوره في قسم المنتجات «مشاهد» ويكفي يبقى اسمه هنا عشان يشتغل على مرحلته. مدير القسم بيقدر على كل المراحل.'),
-      h('table', {}, h('tbody', {}, [J.REQUEST_DUTY, ...steps].map(duty)), h('tfoot', {}, h('tr', {}, h('td', { colspan: 2 }, h('input', { list: 'jr-members', placeholder: '🔎 دوّر على إيميل عضو وانسخه', dir: 'ltr', style: 'width:100%' }))))),
+      h('table', { class: 'duty' }, h('tbody', {}, [J.REQUEST_DUTY, ...steps].map(duty)), h('tfoot', {}, h('tr', {}, h('td', { colspan: 2 }, h('input', { list: 'jr-members', placeholder: '🔎 دوّر على إيميل عضو وانسخه', dir: 'ltr', style: 'width:100%' }))))),
       h('button', { class: 'primary', onclick: e => save('عدّل مين على مراحل رحلة المنتج', e.target) }, '💾 احفظ')),
     h('div', {},
       h('div', { class: 'card' }, h('h3', {}, '🔢 الأقسام وبادئات الأكواد'),
