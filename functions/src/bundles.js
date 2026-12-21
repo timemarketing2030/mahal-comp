@@ -119,3 +119,23 @@ export async function bundleInvoices(db, WS, brandId, id) {
   }
   return { invoices, missing };
 }
+
+// الطلبات اللي اتصدرت من المنصة (سجل salla_issue) في آخر أيام ومش في أي تجميعة بتدخل التجميعة المفتوحة
+export async function collectIssued(db, WS, brandId, by, days = 3) {
+  const since = new Date(Date.now() - days * 864e5);
+  const ev = await db.collection(`${WS}/events`).where('at', '>=', since).limit(3000).get(); // فلتر النوع هنا عشان مانحتاجش فهرس مركّب
+  const refs = new Set();
+  for (const d of ev.docs) { const e = d.data(); if (e.type !== 'salla_issue' || e.brandId !== brandId) continue; for (const r of e.result || []) if (r.ok) refs.add(String(r.ref)); }
+  const bs = await db.collection(`${WS}/brands/${brandId}/bundles`).where('createdAt', '>=', new Date(since.getTime() - 864e5)).get();
+  for (const d of bs.docs) for (const o of d.data().orders || []) refs.delete(String(o.ref));
+  if (!refs.size) return { added: 0 };
+  const items = [];
+  for (const ref of refs) {
+    const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('number', '==', ref).limit(1).get();
+    const o = q.docs[0]?.data() || {};
+    const id = o.externalId || String(q.docs[0]?.id || '').replace(/^salla_/, '');
+    items.push({ ref, id: id || null, customer: o.customer?.name || '', city: o.customer?.city || '', total: o.total || 0, items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })), gift: !!o.checks?.gift });
+  }
+  const id = await addToBundle(db, WS, brandId, 'salla', items, by);
+  return { added: items.length, id };
+}

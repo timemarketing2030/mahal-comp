@@ -20,7 +20,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices } from './bundles.js';
+import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued } from './bundles.js';
 import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
@@ -637,6 +637,10 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'list') return { bundles: await listBundles(db, WS, brandId) };
     if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
     if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
+    if (action === 'collect') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      return await collectIssued(db, WS, brandId, who.email);
+    }
     if (action === 'close') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       const r = await closeBundle(db, WS, brandId, String(id), who.email);

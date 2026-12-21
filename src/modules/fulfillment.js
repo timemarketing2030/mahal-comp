@@ -142,6 +142,10 @@ export async function render(ctx) {
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
       h('div', { class: 'muted small' }, 'كل طلب بيتصدر من هنا بيدخل التجميعة المفتوحة، والتجميعة بتتقفل لما تدوس «اتبعتت».'),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
+      role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
+        e.currentTarget.disabled = true;
+        try { const r = await store.call('bundles', { brandId: brand.id, action: 'collect' }); toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'مفيش طلبات متصدرة برّه التجميعات (آخر 3 أيام)'); await load(); }
+        catch (x) { toast('⚠️ ' + x.message); } } }, '➕ جمّع الطلبات اللي اتصدرت ومش في تجميعة') : null,
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${b.n} طلب · ${b.status === 'open' ? 'مفتوحة' : 'اتبعتت ' + ago(b.sentAt)}`)),
         h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
