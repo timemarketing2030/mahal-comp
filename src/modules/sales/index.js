@@ -37,7 +37,7 @@ export async function render(ctx) {
     try {
       const R = await remoteDb(store, 'sales');
       const team = (await R.one('config', 'team')) || {};
-      if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork(R, team, brand, draw)); return; }
+      if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork(R, team, brand, draw, ctx.viewAs?.email || null)); return; }
       const view = { team: teamView, carts: cartsView, sat: satView }[ui.tab];
       body.replaceChildren(await view(R, team, draw, brand));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
