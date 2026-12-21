@@ -406,3 +406,6 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 /* أفكار الفريق متميزة عن المقترحات اللي جاية لوحدها */
 .chip.team-idea { background:#fff4d6; color:#7a5200; border-color:#e9c46a; font-weight:600; }
 .team-idea-card { border-inline-start:4px solid #e9c46a !important; padding-inline-start:10px; }
+.st-form label.f { display:flex; flex-direction:column; gap:4px; margin:10px 0; max-width:640px; }
+.st-form label.f > span { font-size:.9em; color:var(--muted,#6b5b4b); }
+.st-form textarea, .st-form input, .st-form select { width:100%; box-sizing:border-box; }
