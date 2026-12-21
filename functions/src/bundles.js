@@ -4,7 +4,7 @@
 import { PDFDocument } from 'pdf-lib';
 import { FieldValue } from 'firebase-admin/firestore';
 import { relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
-import { spGet, AMAZON } from './marketplaces.js';
+import { spGet, spPost, AMAZON, amazonShipmentBody } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate } from './aramex.js';
@@ -404,5 +404,37 @@ export async function aramexShip(db, WS, brandId, { channel, number, to = {}, co
   if (open) { const list = (open.data().orders || []).filter(x => String(x.ref) !== String(number)); list.push(row); await open.ref.update({ orders: list, updatedAt: new Date() }); id = open.id; }
   else id = await addToBundle(db, WS, brandId, channel, [row], by);
   if (!open) { const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`); const b = (await ref.get()).data(); await ref.update({ orders: (b.orders || []).map(x => String(x.ref) === String(number) ? { ...x, ...row } : x) }); }
-  return { ok: true, awb: r.awb, labelUrl: r.labelUrl, bundle: id };
+  // أمازون: نأكد الشحن برقم التتبع على طول (لو فشل، البوليصة فاضلة والزرار في التجميعة يعيد)
+  let confirm = null;
+  if (channel === 'amazon' && rules.amazonConfirm !== 'off') confirm = await amazonConfirm(db, WS, brandId, number, by).catch(e => ({ ok: false, error: e.userMessage || e.message }));
+  return { ok: true, awb: r.awb, labelUrl: r.labelUrl, bundle: id, confirm };
+}
+
+// تأكيد شحن طلب أمازون (Self-Ship) برقم تتبع البوليصة اللي في التجميعة. النتيجة بتتسجل على سطر الطلب (confirmed / confirmError).
+export async function amazonConfirm(db, WS, brandId, number, by) {
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+  const ch = (brand.channels || []).find(c => c.type === 'amazon' && c.status === 'live' && c.secretKey);
+  const docs = (await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(80).get()).docs.filter(d => d.data().channel === 'amazon');
+  const hit = docs.find(d => (d.data().orders || []).some(o => String(o.ref) === String(number) && o.tracking));
+  if (!hit) throw new Error(`الطلب ${number} مالوش بوليصة في تجميعات أمازون`);
+  const row = hit.data().orders.find(o => String(o.ref) === String(number));
+  const mark = async patch => { const fresh = (await hit.ref.get()).data(); await hit.ref.update({ orders: (fresh.orders || []).map(o => String(o.ref) === String(number) ? { ...o, ...patch } : o), updatedAt: new Date() }); };
+  if (row.confirmed) return { ok: true, already: true };
+  try {
+    if (!ch) throw new Error('أمازون مش متوصلة للبراند ده (الإدارة ← البراند ← القنوات)');
+    const sec = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
+    const id = encodeURIComponent(String(number));
+    const items = (await spGet(sec, sec, `/orders/v0/orders/${id}/orderItems`)).OrderItems || [];
+    const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'amazon').where('number', '==', String(number)).limit(1).get();
+    const marketplaceId = q.docs[0]?.data()?.ext?.amazon?.marketplaceId || AMAZON.marketplaces.SA;
+    const body = amazonShipmentBody({ marketplaceId, items, tracking: row.tracking, carrier: /أرامكس|aramex/i.test(row.courier || '') ? 'Aramex' : (row.courier || 'Aramex'), shipDate: row.at || new Date() });
+    await spPost(sec, sec, `/orders/v0/orders/${id}/shipmentConfirmation`, body);
+    await mark({ confirmed: new Date().toISOString(), confirmError: null });
+    await db.collection(`${WS}/events`).add({ type: 'amazon_confirm', brandId, by: by || null, at: new Date(), text: `تأكيد شحن أمازون ${number} برقم ${row.tracking}` });
+    return { ok: true };
+  } catch (e) {
+    const msg = String(e.userMessage || e.message).slice(0, 300);
+    await mark({ confirmError: msg });
+    return { ok: false, error: msg };
+  }
 }

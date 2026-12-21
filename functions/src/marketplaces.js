@@ -97,6 +97,30 @@ export async function spGet(s, app, path, q = {}) {
   fail('أمازون بتقول «براحة» (429). هيكمّل في السحب الجاي.');
 }
 
+// POST على SP-API (تأكيد الشحن): أمازون بترد 204 من غير body لما تنجح
+export async function spPost(s, app, path, body) {
+  for (let i = 0; i < 4; i++) {
+    const token = await amazonAccess(s, app);
+    const r = await call(`${AMAZON.endpoint}${path}`, { method: 'POST', headers: { 'x-amz-access-token': token, 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status === 429) { await sleep(2000 * (i + 1)); continue; }
+    if (r.status >= 200 && r.status < 300) return r.body || {};
+    const msg = String(r.body?.errors?.map(e => [e.message, e.details].filter(Boolean).join(' ')).join(' | ') || r.body || '').slice(0, 220);
+    if (r.status === 403) fail('أمازون رفضت تأكيد الشحن (403): غالبًا تطبيق SP-API ناقصه صلاحية «Inventory and Order Tracking». ' + msg);
+    fail(`أمازون رفضت تأكيد الشحن (${r.status}): ${msg}`);
+  }
+  fail('أمازون بتقول «براحة» (429). جرّب تأكيد الشحن كمان شوية.');
+}
+// جسم confirmShipment (Orders v0): كل منتجات الطلب في طرد واحد برقم تتبع الناقل.
+// أرامكس مش مضمونة في قايمة CarrierCode بتاعة أمازون، فبنبعت Other + الاسم (أمازون بتقبل ده في كل الأسواق).
+export function amazonShipmentBody({ marketplaceId, items, tracking, carrier = 'Aramex', method = 'Standard', shipDate = new Date() }) {
+  const list = (items || []).filter(i => i.OrderItemId && Number(i.QuantityOrdered) - Number(i.QuantityShipped || 0) > 0)
+    .map(i => ({ orderItemId: String(i.OrderItemId), quantity: Number(i.QuantityOrdered) - Number(i.QuantityShipped || 0) }));
+  if (!list.length) fail('مفيش منتجات في الطلب لسه ماتشحنتش (يمكن اتأكد قبل كده).');
+  if (!tracking) fail('ناقص رقم التتبع');
+  return { marketplaceId, packageDetail: { packageReferenceId: '1', carrierCode: 'Other', carrierName: carrier, shippingMethod: method,
+    trackingNumber: String(tracking), shipDate: new Date(shipDate).toISOString(), orderItems: list } };
+}
+
 // نون FBN (نون هي اللي بتشحن): مافيش قايمة طلبات في الـ API، فبنطلب تقرير الطلبات (Impex) ونستنى الملف.
 // نون بتسمح بحوالي 20 تقرير كل نص ساعة، فبنطلب تقرير واحد في كل سحب.
 export const NOON_ORDERS_EXPORT = 'noon_noonoms_ordersexport';
