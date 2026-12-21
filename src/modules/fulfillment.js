@@ -135,12 +135,77 @@ export async function render(ctx) {
       const fs = [];
       if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
       if (inv.invoices?.length) { const html = invoiceHtml(inv.invoices, b), u8 = new TextEncoder().encode(html); fs.push(new File([u8], `${inv.invoices.length} فواتير ${b.id}.html`, { type: 'text/html' })); }
+      const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
       if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
-      const miss = [...(l.missing || []), ...(inv.missing || [])]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
+      const miss = [...(l.missing || []), ...(inv.missing || []), ...gf.missing]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
       bundleFiles.set(b.id, fs); btn.textContent = '📤 جاهزين — دوس ابعت';
     } catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; }
     finally { btn.disabled = false; }
   }
+  // ملف الإهداءات: صورة PNG لكل طلب إهداء باسم رقمه (النص والمستلم وصورة الإهداء لو فيه) — قاعدة giftFile
+  const loadImg = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+  function wrap(ctx, text, maxW) {
+    const out = [];
+    for (const para of String(text).split(/\n+/)) { let line = '';
+      for (const w of para.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }
+      if (line) out.push(line); }
+    return out;
+  }
+  async function giftCard(g) {
+    const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.direction = 'rtl'; x.textAlign = 'right'; x.fillStyle = '#222';
+    let y = 90; const R0 = W - 70;
+    x.font = 'bold 52px Tahoma, sans-serif'; x.fillText('🎁 إهداء — طلب ' + g.ref, R0, y); y += 70;
+    x.font = '36px Tahoma, sans-serif'; x.fillStyle = '#555';
+    if (g.to?.name || g.to?.phone) { x.fillText('إلى: ' + [g.to.name, g.to.phone].filter(Boolean).join(' · '), R0, y); y += 52; }
+    if (g.from) { x.fillText('من: ' + g.from + (g.city ? ' · ' + g.city : ''), R0, y); y += 52; }
+    x.fillStyle = '#ddd'; x.fillRect(70, y, W - 140, 3); y += 60; x.fillStyle = '#222';
+    x.font = '44px Tahoma, sans-serif';
+    const lines = g.texts.length ? g.texts.flatMap(t => wrap(x, t, W - 140)) : ['(مالقيتش نص الإهداء في الطلب — راجع صفحة الطلب)'];
+    for (const l of lines.slice(0, 14)) { x.fillText(l, R0, y); y += 62; }
+    for (const src of g.images) { const im = await loadImg(src); if (!im) continue;
+      const room = H - y - 40; if (room < 150) break; const sc = Math.min((W - 140) / im.width, room / im.height, 1);
+      const w = im.width * sc, h = im.height * sc; x.drawImage(im, (W - w) / 2, y + 10, w, h); y += h + 30; }
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+    return new File([blob], g.ref + '.png', { type: 'image/png' });
+  }
+  async function giftFiles(b) {
+    if (R.giftFile === 'off' || !b.orders.some(o => o.gift)) return { files: [], missing: [] };
+    const r = await store.call('bundles', { brandId: brand.id, action: 'gifts', id: b.id });
+    return { files: await Promise.all((r.gifts || []).map(giftCard)), missing: r.missing || [] };
+  }
+  async function gifts(b, btn) {
+    btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز الإهداءات…';
+    try { const r = await giftFiles(b); if (r.files.length) saveAll(r.files); if (r.missing.length) alert('ناقص:\n' + r.missing.join('\n')); }
+    catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
+  }
+
+  // ملف تجهيز أمازون: صفحة لكل طلب فيها صورة المنتج واسمه والكمية (من غير «طلب X من N») — قاعدة amazonPrep
+  const hasAmazon = () => R.amazonPrep !== 'off' && (brand.channels || []).some(c => c.type === 'amazon' && c.status === 'live');
+  function prepHtml(list) {
+    const one = o => `<section class="o"><h2>أمازون ${esc(o.number)}</h2><div class="m">${esc(o.city)}${o.at ? ' · ' + esc(String(o.at).slice(0, 10)) : ''}</div>
+      ${o.items.map(i => `<div class="it">${i.img ? `<img src="${i.img}">` : '<div class="no">مفيش صورة</div>'}<div><b>${esc(i.name)}</b><div class="q">الكمية: ${esc(i.qty)}</div><div class="m">${esc(i.sku)} ${esc(i.asin)}</div></div></div>`).join('')}</section>`;
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تجهيز أمازون ${list.length}</title><style>
+      body{font-family:system-ui,Tahoma,sans-serif;margin:0;color:#222}.o{page-break-after:always;padding:24px 28px;max-width:720px;margin:auto}
+      h2{margin:0 0 4px}.m{color:#666;font-size:.9em}.it{display:flex;gap:16px;align-items:center;border:1px solid #ddd;border-radius:8px;padding:10px;margin-top:12px}
+      .it img{width:220px;height:220px;object-fit:contain}.no{width:220px;height:220px;display:flex;align-items:center;justify-content:center;background:#f3f3f3;color:#999}
+      .q{font-size:1.6em;font-weight:700;margin-top:6px}.bar{position:sticky;top:0;background:#fff;padding:8px;text-align:center;border-bottom:1px solid #ddd}@media print{.bar{display:none}}</style></head>
+      <body><div class="bar"><button onclick="print()">🖨️ اطبع / احفظ PDF</button></div>${list.map(one).join('')}</body></html>`;
+  }
+  let prepFile = null;
+  async function amazonPrepBtn(btn) {
+    if (prepFile) { const fs = [prepFile]; prepFile = null; btn.textContent = '📦 ملف تجهيز أمازون';
+      if (navigator.canShare?.({ files: fs })) return navigator.share({ files: fs }).catch(e => { if (e.name !== 'AbortError') saveAll(fs); });
+      return saveAll(fs); }
+    btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز صور المنتجات…';
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'amazonPrep' });
+      if (!r.orders?.length) { toast('مفيش طلبات أمازون مستنية تجهيز'); btn.textContent = t; return; }
+      if (r.missing?.length) toast('ناقص: ' + r.missing.join(' · '));
+      prepFile = new File([new TextEncoder().encode(prepHtml(r.orders))], `تجهيز أمازون ${r.orders.length}.html`, { type: 'text/html' });
+      btn.textContent = `📤 ${r.orders.length} طلب جاهزين — دوس ابعت`;
+    } catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; } finally { btn.disabled = false; }
+  }
+
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const money = v => v == null || v === '' ? '' : Number(v).toFixed(2);
   function invoiceHtml(list, b) {
@@ -165,6 +230,9 @@ export async function render(ctx) {
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
       h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. «📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.'),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
+      hasAmazon() ? h('div', {}, h('button', { class: 'btn small', onclick: e => amazonPrepBtn(e.currentTarget) }, '📦 ملف تجهيز أمازون'),
+        h('span', { class: 'muted small' }, ' طلبات أمازون اللي لسه ماتشحنتش، بصورة كل منتج') ) : null,
+      R.parcel ? h('div', { class: 'muted small' }, '📐 لو هتصدر بوليصة يدوي من المتجر: ' + R.parcel) : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
         e.currentTarget.disabled = true;
         try { const r = await store.call('bundles', { brandId: brand.id, action: 'collect' }); toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'مفيش طلبات متصدرة برّه التجميعات (آخر 3 أيام)'); await load(); }
@@ -172,11 +240,13 @@ export async function render(ctx) {
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${b.n} طلب · ${b.status === 'open' ? 'مفتوحة' : 'اتبعتت ' + ago(b.sentAt)}`)),
         h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
+        b.orders.filter(o => o.problem).map(o => h('div', { class: 'small', style: 'background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0' },
+          h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
         h('div', { class: 'ff-files' },
           h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل'),
           h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF'),
           h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 الفواتير'),
-          b.orders.some(o => o.gift) ? h('span', { class: 'chip' }, '🎁 فيها إهداء: ' + b.orders.filter(o => o.gift).map(o => o.ref).join('، ')) : null,
+          b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
           b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
   }
 

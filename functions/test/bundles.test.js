@@ -13,3 +13,21 @@ test('رابط البوليصة حسب الشركة', () => {
   assert.equal(labelUrlFor('سمسا - شحن عادي', '29', 'سمسا => https://x.test/{tracking}.pdf'), 'https://x.test/29.pdf');
   assert.equal(labelUrlFor('سحاب', ''), null);
 });
+
+import { diagnose, giftOf } from '../src/bundles.js';
+test('diagnose: الكود الجغرافي والشركة الغلط', () => {
+  const R = { convertMatch: 'أرامكس|لوجست', convertToName: 'سحاب', convertToId: '2135451995' };
+  assert.equal(diagnose([{ note: 'فشل إصدار بوليصة الشحن: حقل الكود الجغرافي للشحن مطلوب' }], null, R).kind, 'geo');
+  assert.equal(diagnose([], 'أرامكس', R).kind, 'wrong');
+  assert.equal(diagnose([], 'سحاب للحلول اللوجستية (مبرد)', R), null);
+  assert.equal(diagnose([{ note: 'تم تغيير الحالة' }], null, R), null);
+});
+test('giftOf: نص الإهداء والمستلم من أماكن مختلفة', () => {
+  const g = giftOf({ receiver: { name: 'سارة', mobile: '500000000', mobile_code: '966' }, gift: { text: 'كل عام وانتي بخير', image: 'https://cdn.x/a.png' },
+    items: [{ options: [{ name: 'عبارة الإهداء', value: 'مبروك' }] }] });
+  assert.equal(g.receiver.name, 'سارة');
+  assert.ok(g.texts.includes('كل عام وانتي بخير'));
+  assert.ok(g.texts.includes('مبروك'));
+  assert.ok(!g.texts.includes('عبارة الإهداء'));
+  assert.deepEqual(g.images, ['https://cdn.x/a.png']);
+});

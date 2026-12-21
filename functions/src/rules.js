@@ -1,9 +1,15 @@
 // قواعد الشغل لكل براند على السيرفر. الشرح والاختيارات في src/core/rules.js، والقيم الافتراضية هنا لازم تبقى زيها (الاختبار بيتأكد).
+// خبرة الإصدار بالمتصفح مكتوبة كقواعد (البراند يعدّلها من «قواعد الشغل»). نفس النصوص في src/core/rules.js.
+export const PARCEL_DEF = 'كرتونة 1 · الأبعاد 5×5×5 · نوع الشحنة: قابل للكسر · التغليف: صناديق';
+export const GEO_DEF = 'افتح الطلب في المتجر ← «تعديل عنوان التوصيل» ← دوّر في الخريطة بالعنوان الوطني المختصر (أو الحي + المدينة)، واتأكد إن المدينة طالعة صح قبل ما تختار الحي ← كمّل الشارع ورقم المبنى ← احفظ ← اختار الشركة البديلة تاني ← احفظ التعديلات ← ارجع صدّره من هنا. لو العنوان مش لاقيه: ابعت للعميل «رسالة العنوان» من كارت الطلب.';
+export const WRONG_DEF = 'افتح الطلب في المتجر ← السهم جنب «طباعة بوليصة الشحن» ← «إلغاء بوليصة الشحن» ← غيّر الحالة لـ«قيد التنفيذ» (من غير رسالة للعميل) لأن المتجر مابيسمحش بتعديل الشحن في «تم التنفيذ» ← حوّل الشركة للبديلة بنفس سعر الشحن ← ارجع صدّره من هنا (الحالة بترجع «تم التنفيذ» لوحدها).';
+
 export const RULE_DEFAULTS = {
   issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', afterStatus: 'keep',
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '',
   mirrorPrice: 'one', mirrorStatusId: '',
   bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,
+  parcel: PARCEL_DEF, geoFixSteps: GEO_DEF, wrongLabelSteps: WRONG_DEF, giftFile: 'image', amazonPrep: 'images',
   couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', lateHours: 24,
   uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
   campaignApprovers: ['admin', 'projectManager', 'ads'],
