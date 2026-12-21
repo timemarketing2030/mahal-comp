@@ -1,8 +1,8 @@
 // صفحتي: أول صفحة لكل واحد. ترحيب باسمه + جملة تحفيزية + مهامه من كل البراندات.
 // المالك مراقب (مالوش مهام): بيشوف نظرة على البراندات بدل المهام. مدير النظام: مهامه وتحتها النظرة.
-// مهام الأنظمة نفسها (التجهيز، المبيعات…) لسه في رئيسية كل براند، وفيه لينك ليها تحت.
+// وتحتها مهام الأنظمة نفسها (التجهيز، المبيعات…) من كل براند، زي رئيسية البراند.
 import { h, card, empty } from '../core/ui.js';
-import { taskRow } from './home.js';
+import { taskRow, taskList, collectTasks } from './home.js';
 import { moduleById } from './index.js';
 import { isSaudi } from '../core/dialect.js';
 
@@ -56,13 +56,21 @@ export async function render(ctx) {
   const name = id => brands.find(b => b.id === id)?.name || id;
   const groups = new Map();
   for (const t of open) { const k = t.brandId || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
-  if (!open.length) wrap.append(card('📋 مهامك', empty('مفيش مهام مفتوحة عليك دلوقتي 👌')));
+  if (!open.length) wrap.append(card('📋 مهام من مديرك', empty('مفيش مهام مفتوحة عليك دلوقتي 👌')));
   for (const [b, ts] of groups) {
     wrap.append(card(`${b ? name(b) : 'عامة'} · ${ts.length}`,
       h('ul', { class: 'list' }, ts.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' })))));
   }
-  if (brands.length) wrap.append(card('مهام الأنظمة', h('p', { class: 'muted small' }, 'المستني منك في التجهيز والمبيعات وغيرهم بيظهر في رئيسية كل براند:'),
-    h('div', { class: 'chips' }, brands.map(b => h('a', { class: 'btn', href: `#/${b.id}/home` }, b.name)))));
+  // مهام الأنظمة (التجهيز، المبيعات، المنتجات، البلوجرز…): نفس اللي في رئيسية كل براند، عشان «صفحتي» ماتبقاش فاضية
+  for (const b of brands) {
+    const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك…'));
+    const c = card(`${b.name} · المستني منك في الأنظمة`, box);
+    wrap.append(c);
+    collectTasks({ store, brand: b, member, user, mine: [] }).then(items => {
+      if (!items.length) return c.remove();
+      box.replaceChildren(taskList(store, items));
+    }).catch(() => c.remove());
+  }
   // مدير النظام: تحت مهامه نظرة على البراندات
   if (member?.isAdmin && brands.length > 1) { const ov = await import('./overview.js'); wrap.append(...(await ov.render(ctx)).children); }
   return wrap;

@@ -9,15 +9,17 @@ export async function render(ctx) {
   const { brand, member } = ctx;
   const studioUrl = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? brand.modules?.content?.legacyUrl : null;
   const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id));
-  const tabs = [...(studioUrl ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...kids];
+  const mine = studioUrl && brand.modules?.content?.betaNative ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') }] : [];
+  const tabs = [...(studioUrl ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...mine, ...kids];
   if (!tabs.length) return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🎬'), h('h2', {}, 'استوديو المحتوى'), h('p', {}, 'القسم ده لسه مش متاح للبراند ده.'), h('span', { class: 'pill' }, 'قريبًا'));
-  let active = tabs.find(t => t.id === ctx.tab) || tabs[0];
+  // الموظف بيبدأ من «مطلوب مني» (شغله هو)، والمدير من الاستوديو
+  let active = tabs.find(t => t.id === ctx.tab) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
 
   const bar = h('div', { class: 'tabs' });
   const body = h('div', { class: 'content-body' });
   async function show(t) {
     active = t;
-    if (location.hash !== `#/${brand.id}/${t.id}`) history.replaceState(null, '', `#/${brand.id}/${t.id}`);
+    if (!t.local && location.hash !== `#/${brand.id}/${t.id}`) history.replaceState(null, '', `#/${brand.id}/${t.id}`);
     bar.replaceChildren(...(tabs.length > 1 ? tabs.map(x => h('button', { class: x === t ? 'on' : '', onclick: () => show(x) }, x.icon, ' ', x.name)) : []));
     // الاستوديو لوحده على الموبايل بياخد الشاشة كلها زي أي نظام قديم
     document.body.classList.toggle('legacy-on', t.id === 'content' && tabs.length === 1);

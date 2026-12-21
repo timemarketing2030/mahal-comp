@@ -53,7 +53,9 @@ function demoStore() {
     async orders(brandId, { limit = 100 } = {}) {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
+    async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
+    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async aiChats() { return []; },
@@ -132,7 +134,7 @@ function demoStore() {
       if (name === 'productsPush') {
         const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
         const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);
-        const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15 }) }));
+        const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15, rule: PM.profitRule(data.brand) }) }));
         if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
           const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
           const { cost: c0, links: l0, id: i0, ...rest0 } = it; P0.remote['salla_' + ref] = { ...rest0, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; (P0.costs ||= {})['remote__salla_' + ref] = { cost: c0 };
@@ -171,6 +173,21 @@ function demoStore() {
     async signInWithToken() { throw new Error('البصمة مش متاحة في الوضع التجريبي.'); },
     async signInPassword() { throw new Error('الدخول بالباسورد مش متاح في الوضع التجريبي.'); },
     async passwordLink() { throw new Error('مش متاح في الوضع التجريبي.'); },
+    // الشات في التجريبي: محلي في المتصفح (من غير push)
+    watchChat(id, cb) { const send = () => cb((db.chats || {})[id] || null); send(); const t = setInterval(() => { db = load(); send(); }, 3000); return () => clearInterval(t); },
+    watchMyChats(email, cb) { const send = () => cb(Object.entries(db.chats || {}).filter(([, c]) => c.members?.includes(email)).map(([id, c]) => ({ id, ...c }))); send(); const t = setInterval(send, 3000); return () => clearInterval(t); },
+    watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
+    watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
+    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
+    async chatSend(id, text, title, extra = {}) {
+      const at = new Date().toISOString(); const name = user.name || user.email;
+      ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user.email, name, text, ...extra, at });
+      if (extra.sticker) text = '🎭 ستيكر';
+      const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
+      Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
+    },
+    async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
+    async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
     async sendNoticeLocal({ title, body, target }) { // في التجريبي الإشعار بيوصل على طول
       const to = target.to?.length ? target.to : db.members.filter(m => target.all || m.isAdmin || m.isOwner || (target.brandId && m.brands?.[target.brandId])).map(m => m.email);
       for (const e of to) (db.notifications ||= []).push({ id: 'n' + Math.random().toString(36).slice(2), to: e, title, body, type: 'notice', read: false, at: new Date().toISOString(), from: { email: user.email, name: user.name } });
@@ -202,6 +219,7 @@ function authError(e) {
   if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
   return e?.message || String(e);
 }
+const chatIso = c => ({ ...c, lastAt: c.lastAt?.toDate?.().toISOString() || c.lastAt || '' });
 async function firebaseStore() {
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
@@ -223,7 +241,8 @@ async function firebaseStore() {
         cb({ email: u.email.toLowerCase(), name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
       });
     },
-    async signIn() { await authM.signInWithPopup(auth, new authM.GoogleAuthProvider()); },
+    // select_account: جوجل يسأل كل مرة بأنهي حساب (عشان اللي على جهازه أكتر من حساب يقدر يبدّل)
+    async signIn() { const p = new authM.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); await authM.signInWithPopup(auth, p); },
     // الإيميل والباسورد: مفيش تسجيل جديد من هنا. الباسورد بيتعمل من لينك على الإيميل (passwordLink).
     async signInPassword(email, password) {
       try { await authM.signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password); }
@@ -264,14 +283,23 @@ async function firebaseStore() {
     async orders(brandId, { limit = 100 } = {}) {
       return all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit));
     },
+    // طلبات فترة (كل المنصات) — شرط على حقل واحد فمش محتاج فهرس مركّب، والقناة بتتفلتر في الصفحة
+    async ordersSince(brandId, since) {
+      return all(ws('brands', brandId, 'orders'), fs.where('createdAt', '>=', since), fs.orderBy('createdAt', 'desc'), fs.limit(5000));
+    },
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
+    // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
+    async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)
     async aiChats(email) {
       const iso = d => d?.toDate?.().toISOString() || '';
-      return (await all(ws('aiChats'), fs.where('by', '==', email), fs.limit(100)))
+      // الأحدث الأول (محتاج فهرس by+updated في firestore.indexes.json)، ولو الفهرس لسه ماتنشرش نرجع للطريقة القديمة
+      const list = await all(ws('aiChats'), fs.where('by', '==', email), fs.orderBy('updated', 'desc'), fs.limit(100))
+        .catch(() => all(ws('aiChats'), fs.where('by', '==', email), fs.limit(100)));
+      return list
         .map(c => ({ id: c.id, title: c.title, updated: iso(c.updated) || iso(c.at) })).sort((a, b) => b.updated.localeCompare(a.updated));
     },
     async aiChat(id) { const s = await fs.getDoc(fs.doc(db, ws('aiChats', id))); return s.exists() ? { id, ...s.data() } : null; },
@@ -304,10 +332,16 @@ async function firebaseStore() {
     },
 
     // ── الإشعارات ──
+    // آخر 150 إشعار بالترتيب (محتاج فهرس to+at في firestore.indexes.json). من غير orderBy كان Firestore بيرجّع 150 بترتيب
+    // الـ ID العشوائي، فبعد 150 إشعار الجديد ممكن مايظهرش. لو الفهرس لسه ماتنشرش: نرجع للطريقة القديمة لحد ما يتنشر.
     watchNotifications(email, cb) {
-      return fs.onSnapshot(fs.query(fs.collection(db, ws('notifications')), fs.where('to', '==', email), fs.limit(150)),
-        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).sort((a, b) => b.at.localeCompare(a.at))),
-        e => console.warn('notifications', e));
+      const col = fs.collection(db, ws('notifications'));
+      const map = s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).sort((a, b) => b.at.localeCompare(a.at)));
+      let un = fs.onSnapshot(fs.query(col, fs.where('to', '==', email), fs.orderBy('at', 'desc'), fs.limit(150)), map, e => {
+        console.warn('notifications', e);
+        if (e.code === 'failed-precondition') un = fs.onSnapshot(fs.query(col, fs.where('to', '==', email), fs.limit(150)), map, e2 => console.warn('notifications', e2));
+      });
+      return () => un();
     },
     async readNotification(id) { await fs.updateDoc(fs.doc(db, ws('notifications', id)), { read: true, readAt: fs.serverTimestamp() }); },
     async deleteNotification(id) { await fs.deleteDoc(fs.doc(db, ws('notifications', id))); },
@@ -351,6 +385,34 @@ async function firebaseStore() {
       await msgM?.deleteToken(msgM.getMessaging(app)).catch(() => {});
     },
 
+    // ── الشات الداخلي ── القراية لحظية من Firestore، والإرسال عن طريق السيرفر (chatSend) عشان الـ push
+    watchChat(id, cb) {
+      return fs.onSnapshot(fs.doc(db, ws('chats', id)), d => cb(d.exists() ? chatIso({ id, ...d.data() }) : null), () => cb(null));
+    },
+    watchMyChats(email, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('chats')), fs.where('members', 'array-contains', email)),
+        s => cb(s.docs.map(d => chatIso({ id: d.id, ...d.data() }))), e => console.warn('chats', e));
+    },
+    watchMessages(id, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.orderBy('at', 'desc'), fs.limit(150)),
+        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '' })).reverse()), e => { console.warn('messages', e); cb([]); });
+    },
+    watchChatPrefs(email, cb) {
+      return fs.onSnapshot(fs.doc(db, ws('chatPrefs', email)), d => {
+        const x = d.data() || {}; cb({ muted: x.muted || [], reads: Object.fromEntries(Object.entries(x.reads || {}).map(([k, v]) => [k, v?.toDate?.().toISOString() || v])) });
+      }, () => cb({}));
+    },
+    // reads: { [chatId]: true } = اتقرت دلوقتي
+    async setChatPrefs(email, { reads, muted }) {
+      const data = {};
+      if (reads) data.reads = Object.fromEntries(Object.keys(reads).map(k => [k, fs.serverTimestamp()]));
+      if (muted) data.muted = muted;
+      await fs.setDoc(fs.doc(db, ws('chatPrefs', email)), data, { merge: true });
+    },
+    async chatSend(chatId, text, title, extra = {}) { return this.call('chatSend', { chatId, text, title, ...extra }); },
+    async chatGroup(data) { return this.call('chatGroup', data); },
+    async chatPeople() { return this.call('chatPeople', {}); },
+
     // ── البصمة ──
     async myPasskeys(email) { return (await all(ws('passkeys'), fs.where('email', '==', email))).map(p => ({ ...p, createdAt: p.createdAt?.toDate?.().toISOString() || '', lastUsed: p.lastUsed?.toDate?.().toISOString() || '' })); },
     async deletePasskey(id) { await fs.deleteDoc(fs.doc(db, ws('passkeys', id))); },
@@ -374,7 +436,8 @@ async function demoJourney(db, user, a, save) {
   const put = (coll, id, patch) => { M[coll][id] = { ...J.applyPatch(M[coll][id] || {}, patch), at: now, by: who.email }; save(); };
   if (a.act === 'step') {
     const coll = a.kind === 'item' ? 'items' : 'requests';
-    const r = J.act(cfg, who, a, M[coll][a.id] || null);
+    const cur = M[coll][a.id] || null;
+    const r = J.act(cfg, who, a, cur, { req: a.kind === 'item' && cur?.journey?.req ? M.requests?.[cur.journey.req] || null : null });
     put(coll, a.id, r.patch);
     return { ok: true, where: J.whereIs(cfg, M[coll][a.id]).label, status: M[coll][a.id].status || null };
   }

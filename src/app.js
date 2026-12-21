@@ -7,6 +7,7 @@ import { moduleById, MODULES } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { APP_NAME } from './core/config.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
+import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
@@ -16,6 +17,8 @@ store.onAuth(async user => {
   if (!user) return renderLogin();
   // حساب باسورد اتعمل من برّه ومش متأكد: مالوش دخول (القواعد كمان رافضاه)
   if (user.provider === 'password' && !user.verified) return renderNoAccess(user);
+  // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
+  const brandsP = store.brands().catch(() => null);
   const member = await store.member(user.email);
   if (!member) return renderNoAccess(user);
   // دخول واحد في السجل لكل جلسة متصفح
@@ -39,12 +42,32 @@ store.onAuth(async user => {
     const other = await store.member(va);
     if (other) { me = other; as = { email: va, name: other.name || va }; } else sessionStorage.removeItem('mahal_viewas');
   } else if (va) sessionStorage.removeItem('mahal_viewas');
-  const brands = brandsFor(me, await store.brands());
+  const brands = brandsFor(me, (await brandsP) || await store.brands());
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
+  if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route();
+  pendingLink();
 });
 window.addEventListener('hashchange', () => ctx && route());
+
+// الضغط على إشعار الموبايل (sw.js): نروح للمكان اللي بيتكلم عنه
+function openLink(link) {
+  if (!link) return;
+  caches.open('mahal-pending').then(c => c.delete('pending-link')).catch(() => {});
+  const h = link.startsWith('#') ? link : '#' + link;
+  if (location.hash === h) { if (ctx) route(); } else location.hash = h;
+}
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'mahal-open') openLink(e.data.link); });
+// التطبيق اتفتح من إشعار (لو الجهاز تجاهل اللينك وفتح الرئيسية): اللينك متحفظ لمدة دقيقتين
+async function pendingLink() {
+  try {
+    const r = await (await caches.open('mahal-pending')).match('pending-link');
+    const p = r && await r.json();
+    if (p && Date.now() - p.at < 120e3) openLink(p.link);
+    else if (r) (await caches.open('mahal-pending')).delete('pending-link');
+  } catch {}
+}
 
 function parseHash() {
   const [, brandId, moduleId] = location.hash.split('/');
@@ -77,7 +100,7 @@ async function route() {
         return;
       }
       const m = await mod.load();
-      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, refresh: route }));
+      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route }));
     } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
     return;
   }
@@ -156,6 +179,8 @@ addEventListener('message', async e => {
     e.source.postMessage({ type: 'mahal-sso-token', token, email: ctx.user?.realEmail || ctx.user?.email || '', viewAs: ctx.viewAs?.email || '' }, SSO_ORIGIN);
   } catch (err) { console.warn('sso', err); }
 });
+// الإطار حمّل ← نشيل رسالة «بيفتح النظام…» (حدث load مابيطلعش لفوق، فبنسمعه في الـ capture)
+document.addEventListener('load', e => { if (e.target?.tagName === 'IFRAME') e.target.closest('.legacy')?.classList.add('loaded'); }, true);
 async function renderModule(mod, brand, tab = null) {
   const role = roleIn(ctx.member, brand.id, mod.id);
   const key = brand.id + '/' + mod.id;
@@ -176,7 +201,7 @@ async function renderModule(mod, brand, tab = null) {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
   }
   const m = await mod.load();
-  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, refresh: route });
+  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route });
 }
 
 
@@ -194,6 +219,7 @@ function renderShell(brand, mods, main, active) {
     brandBox,
     mods.map(m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
       h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
+      m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
       m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
       m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'))),
     // جوه البراند (لو الشخص ليه أكتر من براند): الاسم والخروج والإدارة مكانهم «صفحتي» بس
@@ -205,6 +231,9 @@ function renderShell(brand, mods, main, active) {
   const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات' }, '🔔', h('b', { class: 'badge' }));
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
+  const chatB = nav.querySelector('.chat-badge');
+  const paintChat = () => { if (!chatB) return; const c = unreadChats(); chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; };
+  paintChat(); offChatBadge?.(); offChatBadge = onChat(paintChat);
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
@@ -214,7 +243,7 @@ function renderShell(brand, mods, main, active) {
       ctx.viewAs ? null : pushBar(),
       main)));
 }
-let offBell = null;
+let offBell = null, offChatBadge = null;
 
 // شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل (أو الشخص يقول «بعدين» = يختفي 3 أيام)
 function pushBar() {
@@ -239,7 +268,7 @@ function pushBar() {
   return bar;
 }
 
-async function signOut() { sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
+async function signOut() { stopChat(); sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
 
 // شاشة القفل: البصمة أو خروج. بترجع true لما تتفتح.
 function renderLock(user) {

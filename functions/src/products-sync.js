@@ -93,13 +93,17 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   const opts = chOpts(settings, type);
   // قاعدة البراند: المنتج الجديد يترفع ظاهر للعملاء ولا مخفي (قواعد الشغل ← المنتجات)
   const hidden = (await loadRules(db, WS, brandId)).uploadVisible === 'hidden';
+  // قاعدة الربح بتاعة البراند (شحن + عمولة + تسويق) عشان «ربح بالسالب» يتحسب صح
+  const rule = P.profitRule(brand);
   const pulled = await pullChannel(db, WS, brandId, type);
   const items = await loadCatalog(db, B, ids);
   const { rows } = P.match(items, pulled.list, type);
   const cats = P.categoryIndex(pulled.list, opts.categoryMap);
   const plan = rows.map(({ item, remote }) => {
     const categoryId = item.category ? cats.get(String(item.category).trim().replace(/\s+/g, ' ')) || null : null;
-    const p = P.planPush(type, item, remote, { ...opts, categoryId, brandRef: opts.brandRef, hidden });
+    // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
+    const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
+    const p = P.planPush(type, item, remote, { ...opts, categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule });
     if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = `القسم «${item.category}» مش لاقيه على المنصة`;
     return { id: item.id, sku: item.sku, name: item.name, ...p };
   });
@@ -110,7 +114,20 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   for (const p of plan) {
     if (!['create', 'update'].includes(p.action)) continue;
     try {
+      // الوسوم: الأسماء ← أرقامها على المنصة (والناقص يتعمل). اللي ماتضافش بيطلع تنبيه ومابيوقفش الرفع
+      let tagIds = null;
+      if (Array.isArray(p.payload.tags) && send.tagIds) {
+        const t = await send.tagIds(p.payload.tags);
+        tagIds = t.ids.length ? t.ids : null;
+        if (t.bad.length) p.warn = [p.warn, 'وسوم ماتضافتش (ضيفها بإيدك): ' + t.bad.join('، ')].filter(Boolean).join(' · ');
+      }
+      delete p.payload.tags;
+      if (tagIds && p.action === 'update') p.payload.tags = tagIds;
       let res = await send(p.action, p.ref, p.payload);
+      if (tagIds && p.action === 'create' && res.id != null) {
+        res = await send('update', res.id, { name: p.payload.name, price: p.payload.price, tags: tagIds })
+          .catch(e => { p.warn = [p.warn, 'الوسوم ماتحطتش: ' + e.message].filter(Boolean).join(' · '); return res; });
+      }
       const ref = String(res.id ?? p.ref);
       const item = rows.find(r => r.item.id === p.id).item;
       // سلة: الصور واحدة واحدة من الوسيط (من الدرايف أو من الرابط)، وبعدها القديمة تتمسح، وبعدها الحالة
@@ -142,6 +159,19 @@ async function sallaSender(s) {
   };
   const send = (action, ref, payload) => call(action === 'create' ? 'POST' : 'PUT', action === 'create' ? 'products' : `products/${ref}`, payload);
   send.status = (ref, status) => call('POST', `products/${ref}/status`, { status });
+  // وسم بالاسم: يدوّر عليه، ولو مش موجود يعمله (POST products/tags لازم يبقى مسموح في الوسيط)
+  send.tagIds = async names => {
+    const ids = [], bad = [];
+    for (const name of names.slice(0, 20)) {
+      try {
+        const g = await sallaGet(`https://api.salla.dev/admin/v2/products/tags?keyword=${encodeURIComponent(name)}`, s.accessToken);
+        let hit = (g.body?.data || []).find(t => String(t.name).trim() === name);
+        if (!hit) hit = await call('POST', 'products/tags', { name });
+        if (hit?.id != null) ids.push(hit.id); else bad.push(name);
+      } catch { bad.push(name); }
+    }
+    return { ids, bad };
+  };
   send.get = async ref => { const g = await sallaGet(`https://api.salla.dev/admin/v2/products/${ref}`, s.accessToken); return g.status === 200 ? g.body?.data || {} : {}; };
   // الرفع بالملف (multipart) لازم من الوسيط: هو اللي بيجيب الصورة من الدرايف أو من الرابط ويبعتها لسلة
   send.images = async (ref, { add = [], remove = [] }, alt) => {
@@ -210,4 +240,15 @@ export async function uploadDriveImage(db, WS, brandId, id, fileName, data) {
   const images = [...(it.images || []), url];
   await db.doc(`${B}/m/products/items/${id}`).set({ images, imagesFolder: r.folder || it.imagesFolder || null, imageFiles: [...(it.imageFiles || []), { id: r.file.id, name: r.file.name }] }, { merge: true });
   return { url, images, folder: r.folder || null };
+}
+
+// ملف Google Doc في فولدر المنتج (الوصف / السيو / جاهز للرفع). بيرجّع {url} أو بيرمي خطأ.
+export async function writeDriveDoc(db, WS, brandId, it, title, html) {
+  const B = `${WS}/brands/${brandId}`;
+  const brand = (await db.doc(B).get()).data();
+  const root = await imagesRoot(db, B, brand);
+  if (!root) throw new Error('مفيش فولدر منتجات للبراند على الدرايف.');
+  const r = await relayCall({ action: 'driveDoc', root, sku: it.sku || it.id, name: it.name || '', title, html });
+  if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
+  return { url: r.url, folder: r.folder || null };
 }

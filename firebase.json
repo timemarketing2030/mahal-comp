@@ -1,5 +1,5 @@
 {
-  "firestore": [{ "database": "mahal", "rules": "firestore.rules" }],
+  "firestore": [{ "database": "mahal", "rules": "firestore.rules", "indexes": "firestore.indexes.json" }],
   "functions": [{ "source": "functions", "codebase": "default" }],
   "hosting": {
     "public": ".",

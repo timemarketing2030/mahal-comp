@@ -17,7 +17,8 @@ export const FIELDS = [
   ['description', 'الوصف', 'html', true],
   ['seoTitle', 'عنوان السيو', 'text', true],
   ['seoDesc', 'وصف السيو', 'text', true],
-  ['tags', 'الوسوم', 'list'],
+  ['seoSlug', 'رابط الصفحة', 'text', true],
+  ['tags', 'الوسوم', 'list', true],
   ['images', 'الصور', 'list', true],
   ['status', 'الحالة', 'status', true],
 ];
@@ -55,7 +56,7 @@ export const fromChannel = {
       qty: p.unlimited_quantity ? null : (toNum(p.quantity) ?? 0),
       weight: p.weight_type === 'g' ? r2(p.weight / 1000) : r2(p.weight), subtitle: text(p.subtitle ?? p.promotion?.sub_title) || null, description: p.description || '',
       seoTitle: p.metadata?.title || null, seoDesc: p.metadata?.description || null, seoSlug: p.metadata?.url || null,
-      tags: (p.tags || []).map(t => t.name || t).filter(x => typeof x === 'string'),
+      tags: Array.isArray(p.tags) ? p.tags.map(t => t.name || t).filter(x => typeof x === 'string') : null,
       images: [...(p.images || [])].sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || (a.sort || 0) - (b.sort || 0)).map(i => i.url || i.original || i.image?.original).filter(Boolean),
       imageIds: [...(p.images || [])].sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0) || (a.sort || 0) - (b.sort || 0)).map(i => i.id != null ? String(i.id) : null),
       brandRef: p.brand?.id ? String(p.brand.id) : null,
@@ -84,10 +85,44 @@ export const fromChannel = {
   },
 };
 
+// الوزن من الاسم لو مش مكتوب (زي «عود ... 250 جرام» ← 0.25 كجم)
+export function weightFromName(name) {
+  const m = String(name || '').replace(/[٠-٩]/g, d => AR.indexOf(d)).match(/(\d+(?:\.\d+)?)\s*(كيلو|كجم|kg|جرام|جم|غرام|g)(?![a-z])/i);
+  if (!m) return null;
+  return /كيلو|كجم|kg/i.test(m[2]) ? +m[1] : r2(+m[1] / 1000);
+}
+// حقول ثابتة بتتحط على أي منتج جديد على المنصة (إعداد البراند): سطر «المفتاح=القيمة»
+export function createDefaults(txt) {
+  const out = {};
+  for (const line of String(txt || '').split(/\n/)) {
+    const i = line.indexOf('='); if (i < 1) continue;
+    const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
+    if (!/^[a-z_][a-z0-9_]*$/i.test(k) || v === '') continue;
+    out[k] = /^-?\d+(\.\d+)?$/.test(v) ? +v : v === 'true' ? true : v === 'false' ? false : v;
+  }
+  return out;
+}
+const slugOf = s => { let x = String(s ?? '').trim(); try { x = decodeURIComponent(x); } catch {} return x.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '').split('/').pop().toLowerCase(); };
+export const tagList = v => (Array.isArray(v) ? v : String(v ?? '').split(/[،,\n]/)).map(t => text(String(t?.name ?? t).trim().replace(/^#+/, ''))).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+
+// القسم ممكن يبقى رقم واحد أو أكتر (القسم الأساسي + قسم من رقم الكود، زي نوع العود)
+const catIds = c => (Array.isArray(c) ? c : [c]).filter(x => x != null && x !== '').map(String).filter((x, i, a) => a.indexOf(x) === i);
+
+// ─────────── قاعدة الربح ───────────
+// الربح = السعر من غير الضريبة − التكلفة − الشحن علينا (لو الشحن مجاني) − عمولة الدفع % من السعر − التسويق % من السعر من غير ضريبة.
+// القيم من قواعد البراند (المنتجات)، ولو فاضية: الشحن والعمولة من إعدادات الحسابات، والتسويق 0.
+const numOr = v => { const n = toNum(v); return n == null ? null : n; };
+export function profitRule(brand) {
+  const r = brand?.rules || {}, a = brand?.modules?.accounting || {};
+  return { ship: numOr(r.profitShip) ?? numOr(a.shipCostPerOrder) ?? 0, pay: numOr(r.profitPayPct) ?? numOr(a.payFeePct) ?? 0, mkt: numOr(r.profitMktPct) ?? 0 };
+}
+// الشحن مجاني للعميل؟ (من الكتالوج أو من رحلة المنتج: «نعم»)
+export const freeShip = it => /^(نعم|اه|أيوه|ايوه|yes|true|free|مجاني)/i.test(String(it?.freeShip ?? it?.journey?.data?.ship ?? '').trim());
+
 // ─────────── من المنتج الموحّد للمنصة ───────────
 // بيرجّع الجسم كامل، والتحديث بياخد منه الحقول اللي اتغيرت بس (PAYLOAD_KEYS).
 export const toChannel = {
-  salla(it, { taxPct = 0, categoryId = null, brandRef = null, create = false, hidden = false } = {}) {
+  salla(it, { taxPct = 0, categoryId = null, brandRef = null, create = false, hidden = false, defaults = '', freeShipTitle = '' } = {}) {
     const unlimited = it.qty == null || it.qty === '';
     const sale = it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(it.salePrice, taxPct) : 0;
     const out = {
@@ -95,10 +130,16 @@ export const toChannel = {
       sku: it.sku, quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)), unlimited_quantity: unlimited,
       weight: it.weight ?? undefined, weight_type: it.weight != null ? 'kg' : undefined,
       subtitle: it.subtitle ? String(it.subtitle).slice(0, 35) : undefined, description: it.description || undefined,
-      metadata_title: it.seoTitle || undefined, metadata_description: it.seoDesc || undefined,
-      categories: categoryId ? [+categoryId] : undefined,
+      metadata_title: it.seoTitle || undefined, metadata_description: it.seoDesc || undefined, metadata_url: it.seoSlug ? slugOf(it.seoSlug) : undefined,
+      categories: catIds(categoryId).length ? catIds(categoryId).map(Number) : undefined,
+      // الوسوم بالأسماء؛ الرفع بيحوّلها لأرقامها على سلة (ويعمل الناقص) قبل ما يبعت
+      tags: tagList(it.tags).length ? tagList(it.tags) : undefined,
     };
     if (create) {
+      const w = it.weight ?? weightFromName(it.name);
+      if (w != null) { out.weight = w; out.weight_type = 'kg'; }
+      if (freeShipTitle && freeShip(it)) out.promotion_title = String(freeShipTitle).slice(0, 35);
+      for (const [k, v] of Object.entries(createDefaults(defaults))) if (out[k] === undefined) out[k] = v;
       out.product_type = 'product';
       out.require_shipping = true;
       if (brandRef) out.brand_id = +brandRef;
@@ -115,8 +156,8 @@ export const toChannel = {
       sale_price: it.salePrice != null && it.price != null && +it.salePrice < +it.price ? s(noTax(it.salePrice, taxPct)) : '',
       manage_stock: !unlimited, stock_quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)),
       weight: it.weight != null ? String(it.weight) : undefined,
-      short_description: it.subtitle || undefined, description: it.description || undefined,
-      categories: categoryId ? [{ id: +categoryId }] : undefined,
+      short_description: it.subtitle || undefined, description: it.description || undefined, slug: it.seoSlug ? slugOf(it.seoSlug) : undefined,
+      categories: catIds(categoryId).length ? catIds(categoryId).map(id => ({ id: +id })) : undefined,
     };
     if (it.images?.length) out.images = it.images.map(u => ({ src: wooSrc(u) }));
     if (create) {
@@ -138,9 +179,9 @@ export const driveIdOf = u => (String(u).match(/lh3\.googleusercontent\.com\/d\/
 export const PAYLOAD_KEYS = {
   salla: { name: ['name'], price: ['price', 'sale_price'], salePrice: ['price', 'sale_price'], cost: ['cost_price'], qty: ['quantity', 'unlimited_quantity'],
     weight: ['weight', 'weight_type'], subtitle: ['subtitle'], description: ['description'], seoTitle: ['metadata_title'], seoDesc: ['metadata_description'],
-    category: ['categories'] },
+    seoSlug: ['metadata_url'], tags: ['tags'], category: ['categories'] },
   woocommerce: { name: ['name'], price: ['regular_price', 'sale_price'], salePrice: ['regular_price', 'sale_price'], qty: ['manage_stock', 'stock_quantity'],
-    weight: ['weight'], subtitle: ['short_description'], description: ['description'], category: ['categories'], status: ['status'], images: ['images'] },
+    weight: ['weight'], subtitle: ['short_description'], description: ['description'], seoSlug: ['slug'], category: ['categories'], status: ['status'], images: ['images'] },
 };
 // سلة بتحتاج الاسم والسعر في أي تحديث
 const ALWAYS = { salla: ['name', 'price'], woocommerce: [] };
@@ -151,7 +192,8 @@ export function sameValue(field, a, b, ctx = null) {
   if (['price', 'salePrice', 'cost', 'weight', 'qty'].includes(field)) return numEq(toNum(a), toNum(b));
   if (field === 'description') return stripHtml(a) === stripHtml(b);
   if (field === 'images') return (a || []).length === (b || []).length;
-  if (field === 'tags') return [...(a || [])].sort().join('|') === [...(b || [])].sort().join('|');
+  if (field === 'tags') return [...tagList(a)].sort().join('|') === [...tagList(b)].sort().join('|');
+  if (field === 'seoSlug') return slugOf(a) === slugOf(b);
   if (field === 'category' && Array.isArray(ctx?.categories) && ctx.categories.some(c => text(c.name) === text(a))) return true;
   if (field === 'status') return (a || 'live') === (b || 'live') || (a === 'draft' && b === 'hidden') || (a === 'ready' && b === 'live');
   return text(a) === text(b);
@@ -163,6 +205,8 @@ export function diff(local, remote, fields = COMPARE) {
     const l = local?.[f], r = remote?.[f];
     if (f === 'status' && !['live', 'hidden'].includes(l)) continue;
     if (l == null || l === '' || (Array.isArray(l) && !l.length)) continue;
+    // نسخة المنصة اللي مافيهاش الحقل خالص (القايمة مابترجعهوش) مش فرق
+    if (f === 'tags' && remote && remote.tags == null) continue;
     if (f === 'images') {
       const sig = local.links?.[remote?.channel]?.imagesSig;
       if (sig ? sig !== imagesSig(l) : (l || []).length !== (r || []).length) out.push({ field: f, local: l, remote: r ?? [] });
@@ -192,7 +236,7 @@ export function match(items, remotes, channel) {
 
 // ─────────── قبل الرفع ───────────
 // الناقص اللي يمنع الرفع (رسايل عربي)
-export function problems(it, { create = false, allowLoss = false } = {}) {
+export function problems(it, { create = false, allowLoss = false, rule = null } = {}) {
   const p = [];
   if (it.status === 'journey') p.push('لسه في رحلة المنتج (مااتعتمدش)');
   if (!text(it.sku)) p.push('مفيش كود');
@@ -200,14 +244,24 @@ export function problems(it, { create = false, allowLoss = false } = {}) {
   if (toNum(it.price) == null || toNum(it.price) <= 0) p.push('مفيش سعر');
   if (it.salePrice != null && toNum(it.salePrice) > toNum(it.price)) p.push('سعر الخصم أعلى من السعر');
   const sell = toNum(it.salePrice) ?? toNum(it.price);
-  if (!allowLoss && it.cost != null && sell != null && sell / 1.15 - toNum(it.cost) < 0) p.push('ربح بالسالب');
+  if (!allowLoss && it.cost != null && sell != null && profit(it, 15, rule) < 0) p.push('ربح بالسالب');
   if (create && !it.images?.length) p.push('مفيش صور');
   return p;
 }
-// الربح التقريبي للقطعة (السعر من غير ضريبة 15% − التكلفة)
-export const profit = (it, taxPct = 15) => {
+// صافي ربح القطعة بقاعدة البراند (rule من profitRule). من غير rule = السعر من غير الضريبة − التكلفة بس.
+export const profit = (it, taxPct = 15, rule = null) => {
   const sell = toNum(it.salePrice) ?? toNum(it.price), c = toNum(it.cost);
-  return sell == null || c == null ? null : r2(sell / (1 + taxPct / 100) - c);
+  if (sell == null || c == null) return null;
+  const net = sell / (1 + taxPct / 100);
+  if (!rule) return r2(net - c);
+  return r2(net - c - (freeShip(it) ? rule.ship || 0 : 0) - sell * (rule.pay || 0) / 100 - net * (rule.mkt || 0) / 100);
+};
+// أقل سعر (شامل الضريبة) مايخسرش بنفس القاعدة
+export const breakEven = (it, taxPct = 15, rule = null) => {
+  const c = toNum(it.cost); if (c == null) return null;
+  const R = rule || { ship: 0, pay: 0, mkt: 0 };
+  const k = (1 - (R.mkt || 0) / 100) / (1 + taxPct / 100) - (R.pay || 0) / 100;
+  return k > 0 ? r2((c + (freeShip(it) ? R.ship || 0 : 0)) / k) : null;
 };
 
 // خطة الرفع لمنتج واحد على منصة: إنشاء ولا تحديث الحقول اللي اتغيرت ولا مفيش حاجة.
@@ -216,11 +270,11 @@ export function planPush(type, it, remote, opts = {}) {
   const to = toChannel[type];
   if (!to) return { action: 'skip', reason: 'المنصة دي لسه مش مدعومة للرفع' };
   if (!remote) {
-    const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss });
+    const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
     if (pr.length) return { action: 'blocked', problems: pr };
     return { action: 'create', payload: clean(to(it, { ...opts, create: true })), ...(type === 'salla' && it.images?.length ? { images: { add: it.images, remove: [] } } : {}) };
   }
-  const pr = problems(it, { allowLoss: opts.allowLoss || it.allowLoss });
+  const pr = problems(it, { allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
   if (pr.length) return { action: 'blocked', problems: pr, ref: remote.ref };
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
@@ -234,13 +288,26 @@ export function planPush(type, it, remote, opts = {}) {
   const payload = Object.fromEntries(Object.entries(full).filter(([k]) => keys.has(k)));
   // القسم: بنضيف القسم الجديد على أقسام المنتج اللي على المنصة (مش بنشيلها)
   if (payload.categories && remote.categories?.length) {
-    const ids = [...new Set([...remote.categories.map(c => String(c.id)), String(opts.categoryId)])];
+    const ids = [...new Set([...remote.categories.map(c => String(c.id)), ...catIds(opts.categoryId)])];
     payload.categories = type === 'salla' ? ids.map(Number) : ids.map(id => ({ id: +id }));
   }
   if (!payload.categories && keys.has('categories')) delete payload.categories;
   return { action: 'update', ref: remote.ref, changes, payload, ...(statusTo ? { statusTo } : {}), ...(images ? { images } : {}) };
 }
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+
+// أقسام من رقم الكود: سطر في إعداد الأقسام زي «Oud_001-005=1550780995» (الكود من 1 لـ 5 بياخد القسم ده كمان)
+export function skuCategories(manual = '', sku = '') {
+  const m = String(sku || '').trim().match(/^([A-Za-z]+)[_-]?0*(\d+)$/);
+  if (!m) return [];
+  const out = [];
+  for (const line of String(manual || '').split(/\n|،|,/)) {
+    const [k, v] = line.split('=').map(x => text(x));
+    const r = k && v && k.match(/^([A-Za-z]+)[_-]?0*(\d+)\s*-\s*(?:[A-Za-z]+[_-]?)?0*(\d+)$/);
+    if (r && r[1].toLowerCase() === m[1].toLowerCase() && +m[2] >= +r[2] && +m[2] <= +r[3]) out.push(v);
+  }
+  return out;
+}
 
 // القسم بالاسم ← رقمه على المنصة: من الإعدادات (اسم=رقم) الأول، وبعده من أقسام المنتجات اللي اتسحبت.
 export function categoryIndex(remotes, manual = '') {
@@ -256,7 +323,7 @@ export function categoryIndex(remotes, manual = '') {
 // ─────────── الاستيراد من المنصة للكتالوج ───────────
 // منتج المنصة ← صف كتالوج. لو المنتج موجود في الكتالوج، الحقول المختارة بس هي اللي بتتاخد من المنصة.
 export function importRow(remote, existing = null, fields = null) {
-  const take = fields || COMPARE.concat(['sku', 'tags', 'seoSlug']);
+  const take = fields || [...new Set(COMPARE.concat(['sku', 'tags', 'seoSlug']))];
   const base = existing ? { ...existing } : { sku: remote.sku || `${remote.channel}_${remote.ref}`, status: remote.status === 'hidden' ? 'hidden' : 'live', custom: {} };
   // الفاضي على المنصة مابيمسحش اللي في الكتالوج، إلا لو الحقل اتختار بالاسم
   for (const f of take) if (remote[f] !== undefined && (remote[f] != null || (existing && fields))) base[f] = remote[f];

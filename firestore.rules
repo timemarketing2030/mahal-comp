@@ -12,9 +12,13 @@ service cloud.firestore {
       function boss() { return member() && (me().get('isOwner', false) == true || me().get('isAdmin', false) == true); }
       function admin() { return member() && me().get('isAdmin', false) == true; }
       function inBrand(b) { return boss() || (member() && me().get('brands', {}).get(b, null) != null); }
-      function role(b, m) { return me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
+      // مدير البراند (brands[b].manager) = مدير كل الأقسام ما عدا الحسابات، حتى الأقسام اللي اتفعّلت بعد ما اتعلّم
+      function brandMgr(b) { return me().get('brands', {}).get(b, {}).get('manager', false) == true; }
+      function role(b, m) { return m != 'accounting' && brandMgr(b) ? 'manager' : me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
       function starMgr(b) { return boss() || (member() && role(b, 'star') == 'manager'); }
       function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
+      // الكتابة في بيانات قسم: أي دور فيه غير «مشاهد»
+      function canWrite(b, m) { return boss() || (member() && role(b, m) != null && role(b, m) != 'viewer'); }
       // الحسابات: أي حد ليه دور يقرا، والمحاسب ومدير القسم بس يكتبوا (تكلفة المنتجات والمصاريف)
       function prodEdit(b) { return boss() || (member() && role(b, 'products') in ['writer', 'approver', 'manager']); }
       function prodMgr(b) { return boss() || (member() && role(b, 'products') == 'manager'); }
@@ -42,12 +46,28 @@ service cloud.firestore {
         match /transactions/{id} { allow read: if canSee(b, 'accounting'); allow write: if false; }
         match /expenses/{id}     { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
-        match /m/{moduleId}/{rest=**} { allow read, write: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series']); }
+        // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
+        match /m/{moduleId}/{rest=**} {
+          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series']);
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads']);
+        }
+        match /m/ads/{rest=**} { allow read: if canSee(b, 'ads'); allow write: if false; }
         // المنتجات: الكتالوج للي ليه دور يقرا، والكاتب فأعلى يعدّل. التكلفة لمدير القسم والحسابات بس.
         // نسخة المنصة (remote) السيرفر بس اللي يكتبها، والإعدادات لمدير القسم.
+        // الكاتب/المعتمد مايلمسش رحلة المنتج ولا لينكات المنصات (السيرفر بس)، ومايحطش «جاهز للرفع» إلا المعتمد، ومايمسحش
+        function prodSafe() {
+          let before = resource == null ? {} : resource.data;
+          let after = request.resource.data;
+          let s0 = before.get('status', 'draft');
+          let s1 = after.get('status', 'draft');
+          return after.get('journey', null) == before.get('journey', null)
+            && after.get('links', null) == before.get('links', null)
+            && (s1 == s0 || (s0 != 'journey' && s1 != 'journey' && (s1 != 'ready' || role(b, 'products') == 'approver')));
+        }
         match /m/products/{coll}/{id} {
           allow read: if canSee(b, 'products') && coll != 'costs';
-          allow write: if prodEdit(b) && coll == 'items';
+          allow create, update: if coll == 'items' && (prodMgr(b) || (prodEdit(b) && prodSafe()));
+          allow delete: if coll == 'items' && prodMgr(b);
         }
         match /m/products/config/{id} { allow write: if prodMgr(b); }
         match /m/products/costs/{id} { allow read: if prodMgr(b) || canSee(b, 'accounting'); allow write: if prodMgr(b) || accEdit(b); }
@@ -62,8 +82,16 @@ service cloud.firestore {
           allow read: if canSee(b, 'series');
           allow write: if (coll == 'episodes' && serEdit(b)) || (coll == 'shows' && serMgr(b));
         }
-        // مساعد خدمة العملاء: الفريق بيقرا، والكتابة كلها من السيرفر (الجسر وقرارات المدير عن طريق csbotAct)
-        match /m/csbot/{coll}/{id} { allow read: if canSee(b, 'csbot') || canSee(b, 'sales'); allow write: if false; }
+        // المساعد: المدير (مدير البراند/القسم/المبيعات) بيشوف كله؛ خدمة العملاء التصعيدات المتعينة له بس، والسيلز المهتمين اللي محدش أخدهم أو اللي معاه
+        match /m/csbot/{coll}/{id} {
+          function csMgr() { return boss() || (member() && (me().get('brands', {}).get(b, {}).get('manager', false) == true || role(b, 'csbot') == 'manager' || role(b, 'sales') == 'manager')); }
+          function csService() { return member() && (role(b, 'csbot') == 'agent' || role(b, 'sales') in ['service_agent', 'agent']); }
+          function csSales() { return member() && (role(b, 'csbot') == 'agent' || role(b, 'sales') in ['sales_agent', 'agent']); }
+          allow read: if csMgr()
+            || (coll == 'escalations' && csService() && resource.data.get('assignee', '') == email())
+            || (coll == 'leads' && csSales() && (resource.data.get('status', '') == 'new' || resource.data.get('claimedBy', '') == email()));
+          allow write: if false;
+        }
         // الموظف المثالي: القواعد والنتيجة المنشورة لأي حد في البراند، الأرقام لمدير القسم بس، ودرجة كل موظف ليه هو
         match /m/star/{coll}/{id} {
           allow read: if starMgr(b) || (inBrand(b) && coll in ['config', 'months']);
@@ -76,15 +104,25 @@ service cloud.firestore {
         allow update: if member() && resource.data.assignee == email()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'doneAt']);
       }
-      match /events/{id} { allow read: if boss(); allow create: if member() && request.resource.data.by == email(); }
+      // سجل النشاط: المتصفح يكتب باسمه وبوقت السيرفر، والأنواع اللي السيرفر بيكتبها (طلبات/إصدار/كوبونات) مايتزوّروش
+      match /events/{id} {
+        allow read: if boss();
+        allow create: if member() && request.resource.data.by == email() && request.resource.data.at == request.time
+          && request.resource.data.type is string && !request.resource.data.type.matches('^(salla_|order\\.|notice$|ads$|fulfillment$).*');
+      }
       // الجلسات: كل فتحة للمنصة. الشخص بيكتب جلسته هو بس (بداية، آخر ظهور، وقت النشاط)، والمديرين بيقروا.
       match /sessions/{id} {
         allow read: if boss() || (member() && resource.data.email == email());
-        allow create: if member() && request.resource.data.email == email() && request.resource.data.activeSec == 0;
+        // البداية وآخر ظهور بوقت السيرفر، ووقت النشاط مايزيدش عن الوقت اللي فات فعلًا من آخر نبضة (+30 ث سماحية)،
+        // عشان حضور «الموظف المثالي» مايتزوّرش من المتصفح
+        allow create: if member() && request.resource.data.email == email() && request.resource.data.activeSec == 0
+          && request.resource.data.start == request.time && request.resource.data.lastSeen == request.time;
         allow update: if member() && resource.data.email == email()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen', 'activeSec', 'end'])
+          && request.resource.data.lastSeen == request.time
           && request.resource.data.activeSec >= resource.data.activeSec
-          && request.resource.data.activeSec <= resource.data.activeSec + 180;
+          && request.resource.data.activeSec <= resource.data.activeSec + 180
+          && request.resource.data.activeSec - resource.data.activeSec <= (request.time.toMillis() - resource.data.lastSeen.toMillis()) / 1000 + 30;
       }
       // الإشعارات: السيرفر بيبعتها (sendNotice / notifyUsers)، وكل واحد يقرا ويعلّم ويمسح بتاعته.
       match /notifications/{id} {
@@ -92,6 +130,24 @@ service cloud.firestore {
         allow update: if member() && resource.data.to == email()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt']);
       }
+      // الشات الداخلي (functions/src/chat.js): القراية حسب الصلاحية، والكتابة من السيرفر بس (chatSend) عشان الـ push.
+      // all = كل الفريق · b~<براند> = فريق البراند · bm~<براند>~<قسم> = فريق القسم (+ مدير البراند) · dm~<a>~<b> · g~<id> = جروب
+      function chatOk(c) {
+        let p = c.split('~');
+        return c == 'all' ? member()
+          : p[0] == 'b' && p.size() == 2 ? inBrand(p[1])
+          : p[0] == 'bm' && p.size() == 3 ? (boss() || (member() && (role(p[1], p[2]) != null || me().get('brands', {}).get(p[1], {}).get('manager', false) == true)))
+          : p[0] == 'dm' && p.size() == 3 ? member() && (p[1] == email() || p[2] == email())
+          : p[0] == 'g' ? member() && email() in get(/databases/$(database)/documents/workspaces/$(ws)/chats/$(c)).data.get('members', [])
+          : false;
+      }
+      match /chats/{c} {
+        allow read: if chatOk(c) || (member() && email() in resource.data.get('members', []));
+        allow write: if false;
+        match /messages/{id} { allow read: if chatOk(c); allow write: if false; }
+      }
+      // آخر قراية وكتم الشات: كل واحد بتاعه
+      match /chatPrefs/{e} { allow read, write: if member() && e == email(); }
       // أجهزة الإشعارات (push): كل واحد يسجّل جهازه هو. القراية للسيرفر بس.
       match /pushTokens/{token} {
         allow create, update: if member() && request.resource.data.email == email();

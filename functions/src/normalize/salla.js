@@ -38,6 +38,15 @@ export async function normalizeSallaOrder(o, { brandId }) {
   };
 }
 
+// العنوان ناقص = سلة قالت كده، أو عنوان داخل السعودية من غير حي ولا شارع ولا عنوان وطني مختصر (البوليصة بتترفض بـ«الكود الجغرافي مطلوب»).
+export function addressIncomplete(o, to = {}) {
+  if (o.address_incomplete) return true;
+  if (!to || typeof to !== 'object' || !Object.keys(to).length) return false;
+  if (to.country_code && to.country_code !== 'SA') return false;
+  const has = k => String(to[k] ?? '').trim().length > 0;
+  return !['district', 'street', 'street_number', 'short_address', 'address_line', 'block', 'geo_coordinates'].some(has);
+}
+
 // علامات الفرز للتجهيز (نفس قواعد لوحة الطلبات القديمة). مابنخزنش العنوان نفسه، بس النتيجة.
 const OK_COURIERS = /سحاب|لوجستيك|سمسا|smsa|sahab|logistic/i;
 function sallaChecks(o, ship) {
@@ -52,7 +61,7 @@ function sallaChecks(o, ship) {
     pickup: !!(o.features?.pickable || o.shipping?.type === 'pickup' || o.delivery_method === 'pickup' || o.order_branches?.length),
     gift: !!(o.receiver || o.urls?.gift_confirmation || o.is_gift),
     courier: courier && !OK_COURIERS.test(String(courier)) ? String(courier) : null,
-    addressIncomplete: !!o.address_incomplete,
+    addressIncomplete: addressIncomplete(o, to),
     paymentMethod: pm || null,
   };
 }

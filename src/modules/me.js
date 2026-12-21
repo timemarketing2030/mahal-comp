@@ -3,6 +3,7 @@ import { h, card, empty } from '../core/ui.js';
 import { passkeySupported, platformAvailable, registerPasskey, forgetPasskey, knownPasskeys } from '../core/passkey.js';
 import { dur } from './sessions-view.js';
 import { iosNotInstalled } from '../core/store.js';
+import { soundOn, setSound, chime } from '../core/sound.js';
 
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
 
@@ -83,7 +84,10 @@ async function push({ store }) {
   return card('📱 إشعارات الموبايل والكمبيوتر',
     h('p', {}, label),
     h('p', { class: 'muted small' }, 'فعّلها على كل جهاز بتستخدمه (الموبايل والكمبيوتر كل واحد لوحده). بعدها المهام والتنبيهات بتوصلك حتى والمنصة مقفولة.'),
-    h('div', { class: 'chips' }, btn, st === 'on' ? test : null, msg));
+    h('div', { class: 'chips' }, btn, st === 'on' ? test : null, msg),
+    h('label', { class: 'check', style: 'margin-top:8px' }, h('input', { type: 'checkbox', checked: soundOn(), onchange: e => { setSound(e.target.checked); if (e.target.checked) chime(); } }),
+      ' 🔊 صوت للإشعارات والرسايل وانا فاتح المنصة'),
+    h('p', { class: 'muted small' }, 'صوت الإشعار والمنصة مقفولة بيبقى صوت الموبايل نفسه. لو مش بيرن: إعدادات الموبايل ← الإشعارات ← المتصفح أو Mahal ← شغّل الصوت.'));
 }
 
 async function mySessions(store, user) {

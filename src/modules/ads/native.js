@@ -1,6 +1,7 @@
 // داشبورد الإعلانات من الربط المباشر (ميتا، سناب، تيك توك، جوجل) + مبيعات البراند الفعلية من المنصة.
 // كل الأرقام من Firebase (adsDashboard على السيرفر)، مفيش شيت ولا سكريبت.
 import { h, empty, money } from '../../core/ui.js';
+import { goalsCfg, settledTo, settledRoas, monthPlan, yearRows } from './goals-model.js';
 
 const PLAT = { meta: '📘 ميتا', snap: '👻 سناب', tiktok: '🎬 تيك توك', google: '🔍 جوجل' };
 const CH = { salla: '🟢 سلة', woocommerce: '🟣 ووكومرس', amazon: '🟠 أمازون', noon: '🟡 نون', trendyol: '🔶 ترينديول' };
@@ -30,7 +31,7 @@ function delta(cur, prev, goodUp = true) {
 }
 
 // أعمدة صرف بسيطة + خط مبيعات لكل يوم (SVG من غير مكتبات)
-function trend(days, cur) {
+function trend(days, cur, notes = {}) {
   if (days.length < 2) return null;
   const W = 640, H = 160, pad = 18, bw = (W - pad * 2) / days.length;
   const max = Math.max(1, ...days.map(d => Math.max(d.spend, d.revenue)));
@@ -41,8 +42,10 @@ function trend(days, cur) {
     <polyline points="${pts}" fill="none" stroke="var(--primary,#2b2f36)" stroke-width="2"/>
     ${days.map((d, i) => `<circle cx="${pad + i * bw + bw / 2}" cy="${y(d.revenue)}" r="2.5" fill="var(--primary,#2b2f36)"><title>${d.date}: مبيعات ${Math.round(d.revenue)}</title></circle>`).join('')}
   </svg>`;
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const marks = days.map((d, i) => notes[d.date] ? `<text x="${pad + i * bw + bw / 2}" y="${pad - 4}" text-anchor="middle" font-size="11" fill="#b26a00">◆<title>${esc(d.date + ': ' + notes[d.date])}</title></text>` : '').join('');
   const box = h('div', { class: 'card' });
-  box.innerHTML = svg;
+  box.innerHTML = svg.replace('</svg>', marks + '</svg>');
   box.append(h('p', { class: 'muted small' }, '▮ الصرف · ━ مبيعات المتجر (', cur, ')'));
   return box;
 }
@@ -79,13 +82,25 @@ export async function nativeDashboard({ store, brand }, legacy) {
       h('tbody', {}, r.platforms.map(x => h('tr', {}, h('td', {}, PLAT[x.platform] || x.platform), h('td', {}, m(x.spend)),
         h('td', {}, t.spend ? Math.round((x.spend / t.spend) * 100) + '%' : '—'), h('td', {}, n0(x.purchases)),
         h('td', {}, x.cpa == null ? '—' : m(x.cpa)), h('td', {}, m(x.value)), h('td', {}, fx(x.roas)))))));
+    // قاعدة الثبات: آخر N يوم (الافتراضي 2) لسه مبيعاتهم وصرفهم بيتعدّلوا، فالعائد «الثابت» من غيرهم
+    const cfg = goalsCfg(brand.modules?.ads, riyadh().slice(0, 7)), cut = settledTo(riyadh(), cfg.settle);
+    const st = settledRoas(r.byDay, r.salesByDay, r.from, r.to, cut);
+    const settle = st.unsettled && cfg.settle ? h('div', { class: 'acc-warn' }, h('p', {},
+      `⏳ آخر ${st.unsettled} يوم في الفترة لسه مش نهائي (المبيعات والصرف بيثبتوا بعد ${cfg.settle} يوم). `,
+      st.days ? h('b', {}, `العائد على الأيام الثابتة (${st.days} يوم): ${fx(st.roas)}`) : 'مفيش أيام ثابتة في الفترة دي لسه.')) : null;
+    const goals = h('div', {});
+    goalsCard(goals, store, brand, cfg, m);
+    const notesList = r.notes && Object.keys(r.notes).length ? h('details', { class: 'card' }, h('summary', {}, `📝 ملاحظات الأيام (${Object.keys(r.notes).length})`),
+      h('ul', { class: 'small' }, Object.entries(r.notes).sort((a, b) => a[0] < b[0] ? 1 : -1).map(([d, t]) => h('li', {}, h('b', {}, dayLabel(d)), ' — ', t)))) : null;
+    const year = h('details', { class: 'card', ontoggle: e => { if (e.target.open && !e.target.dataset.done) { e.target.dataset.done = 1; yearSummary(e.target, store, brand, m); } } },
+      h('summary', {}, `📅 ملخص السنة ${riyadh().slice(0, 4)}`), h('p', { class: 'muted small' }, 'بيحمّل لما تفتحه…'));
     const dates = [];
     for (let d = r.from; d <= r.to; d = new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10)) dates.push(d);
     const days = dates.map(d => ({ date: d, spend: r.byDay[d]?.spend || 0, revenue: r.salesByDay[d]?.revenue || 0, orders: r.salesByDay[d]?.orders || 0, purchases: r.byDay[d]?.purchases || 0, plat: r.byDay[d]?.plat || {} }));
     const used = r.platforms.map(x => x.platform);
     const daily = dates.length > 1 ? h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, ['اليوم', 'الصرف', ...used.map(p => PLAT[p] || p), 'الطلبات', 'المبيعات', 'العائد'].map(x => h('th', {}, x)))),
-      h('tbody', {}, [...days].reverse().map(d => h('tr', {}, h('td', {}, dayLabel(d.date)), h('td', {}, m(d.spend)),
+      h('tbody', {}, [...days].reverse().map(d => h('tr', { class: d.date > cut ? 'muted' : null, title: r.notes?.[d.date] || '' }, h('td', {}, dayLabel(d.date), d.date > cut ? h('small', {}, ' · لسه مش نهائي') : null, r.notes?.[d.date] ? h('span', { style: 'color:#b26a00' }, ' ◆') : null), h('td', {}, m(d.spend)),
         ...used.map(p => h('td', {}, d.plat[p] ? m(d.plat[p].spend) : '—')), h('td', {}, d.orders), h('td', {}, m(d.revenue)),
         h('td', {}, d.spend ? fx(Math.round((d.revenue / d.spend) * 100) / 100) : '—')))))) : null;
     const camps = r.campaigns.length ? h('div', { class: 'table-wrap' }, h('table', {},
@@ -117,8 +132,10 @@ export async function nativeDashboard({ store, brand }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      kpis, trend(days, r.currency), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
+      settle, kpis, goals, trend(days, r.currency, r.notes || {}), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
+      notesList,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
+      year,
       camps ? [h('h4', {}, 'الحملات'), camps] : null,
       r.edits?.length ? [h('h4', {}, '✏️ تعديلات يدوية فوق الربط'), h('ul', { class: 'small' }, r.edits.map(e =>
         h('li', {}, `${e.date} · ${PLAT[e.platform] || e.platform}: ${m(e.spend)} بدل ${m(e.api)} من الربط`, e.by ? ` — ${e.by}` : '')))] : null,
@@ -128,4 +145,63 @@ export async function nativeDashboard({ store, brand }, legacy) {
   };
   await load();
   return wrap;
+}
+
+// كارت تارجت الشهر والميزانية: بيقرا الشهر الحالي لوحده (مهما كانت الفترة المختارة)
+async function goalsCard(box, store, brand, cfg, m) {
+  if (!cfg.target && !cfg.troas && !cfg.scen.length) {
+    box.replaceChildren(h('p', { class: 'muted small' }, '🎯 تارجت الشهر والميزانية: حددهم من الإدارة ← البراند ← إعدادات الإعلانات (تارجت المبيعات، تارجت العائد، والميزانية بالسيناريوهات).'));
+    return;
+  }
+  const today = riyadh(), first = today.slice(0, 8) + '01';
+  let r;
+  try { r = await store.call('adsDashboard', { brandId: brand.id, from: first, to: today }); }
+  catch (e) { box.replaceChildren(h('p', { class: 'err small' }, '⚠️ تارجت الشهر: ' + e.message)); return; }
+  const p = monthPlan(r, cfg, today);
+  const bar = (pct, cls) => h('div', { class: 'goal-bar' }, h('i', { class: cls, style: `width:${Math.max(0, Math.min(100, pct))}%` }));
+  const ST = { done: ['✅ اتحقق', 'pos'], on: ['🟢 ماشي على الهدف', 'pos'], behind: ['🔴 متأخر', 'neg'] };
+  const cards = [];
+  if (p.target) cards.push(h('div', { class: 'kpi goal' },
+    h('span', {}, '🎯 مبيعات الشهر'), h('b', {}, m(p.target.sales), h('small', { class: 'muted' }, ` من ${m(p.target.goal)} (${p.target.pct}%)`)),
+    bar(p.target.pct, ST[p.target.status][1]), h('small', { class: ST[p.target.status][1] }, ST[p.target.status][0]),
+    h('small', { class: 'muted' }, ` · المفروض لحد النهارده ${m(p.target.expected)}`, p.target.status !== 'done' ? ` · محتاج ${m(p.target.need)} في اليوم` : '')));
+  if (p.roas) cards.push(h('div', { class: 'kpi goal' },
+    h('span', {}, '📈 العائد الثابت للشهر'), h('b', {}, fx(p.roas.value), h('small', { class: 'muted' }, ` من ${fx(p.roas.goal)}`)),
+    p.roas.value != null ? bar((p.roas.value / p.roas.goal) * 100, p.roas.status === 'on' ? 'pos' : 'neg') : null,
+    h('small', { class: 'muted' }, `محسوب لحد ${p.cut} (الأحدث لسه مش نهائي)`)));
+  if (p.budget) {
+    const b = p.budget;
+    cards.push(h('div', { class: 'kpi goal' },
+      h('span', {}, `💰 ميزانية الشهر — «${b.name}» (من عائد ${fx(b.roas)})`),
+      h('b', {}, m(b.spent), h('small', { class: 'muted' }, ` من ${m(b.budget)}`)), bar((b.spent / b.budget) * 100, b.over ? 'neg' : 'pos'),
+      h('small', { class: b.over ? 'neg' : 'muted' }, b.over ? `⚠️ عدّت الميزانية بـ ${m(-b.left)}` : `المتبقي ${m(b.left)} · المسموح في اليوم ${m(b.perDay)} · صرف النهارده ${m(b.today)}`),
+      p.scen.length > 1 ? h('small', { class: 'muted' }, ' · السيناريوهات: ', p.scen.map(s => `${s.name} ${fx(s.roas)} = ${m(s.budget)}`).join(' · ')) : null));
+  }
+  const W = 640, H = 120, pad = 14;
+  const chart = p.budget ? (() => {
+    const pts = p.budget.plan, max = Math.max(p.budget.budget, ...pts.map(x => x.cum || 0)), bw = (W - pad * 2) / pts.length;
+    const y = v => H - pad - (v / max) * (H - pad * 2);
+    const line = (k, col, dash) => `<polyline points="${pts.filter(x => x[k] != null).map((x, i) => `${pad + i * bw + bw / 2},${y(x[k])}`).join(' ')}" fill="none" stroke="${col}" stroke-width="2" ${dash ? 'stroke-dasharray="4 4"' : ''}/>`;
+    const c = h('div', {}); c.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="ads-trend" role="img" aria-label="الصرف التراكمي مقابل الخطة">${line('plan', '#999', true)}${line('cum', 'var(--accent,#c9a227)')}</svg>`;
+    c.append(h('p', { class: 'muted small' }, '━ الصرف التراكمي · ┅ الخطة (الميزانية موزّعة على أيام الشهر)'));
+    return c;
+  })() : null;
+  box.replaceChildren(h('div', { class: 'card' }, h('h4', {}, `🎯 الشهر ده (${p.day} من ${p.dim} يوم)`), h('div', { class: 'kpis ads-kpis' }, cards), chart));
+}
+
+// ملخص السنة: كل شهر صرفه ومبيعاته وعائده (طلبين لأن أقصى فترة 6 شهور)
+async function yearSummary(box, store, brand, m) {
+  const today = riyadh(), y = today.slice(0, 4);
+  const ranges = [[`${y}-01-01`, `${y}-06-30`], [`${y}-07-01`, `${y}-12-31`]].map(([a, b]) => [a, b > today ? today : b]).filter(([a, b]) => a <= b);
+  let parts;
+  try { parts = await Promise.all(ranges.map(([from, to]) => store.call('adsDashboard', { brandId: brand.id, from, to }))); }
+  catch (e) { box.replaceChildren(box.firstChild, h('p', { class: 'err small' }, '⚠️ ' + e.message)); return; }
+  const rows = yearRows(parts);
+  const tot = rows.reduce((t, x) => ({ spend: t.spend + x.spend, revenue: t.revenue + x.revenue, orders: t.orders + x.orders }), { spend: 0, revenue: 0, orders: 0 });
+  const mn = k => new Intl.DateTimeFormat('ar-EG', { month: 'long', timeZone: 'UTC' }).format(new Date(k + '-01'));
+  box.replaceChildren(box.firstChild, h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['الشهر', 'الصرف', 'الطلبات', 'المبيعات', 'العائد'].map(x => h('th', {}, x)))),
+    h('tbody', {}, rows.map(x => h('tr', {}, h('td', {}, mn(x.month)), h('td', {}, m(x.spend)), h('td', {}, n0(x.orders)), h('td', {}, m(x.revenue)), h('td', {}, fx(x.roas)))),
+      h('tr', {}, h('th', {}, 'الإجمالي'), h('th', {}, m(tot.spend)), h('th', {}, n0(tot.orders)), h('th', {}, m(tot.revenue)), h('th', {}, fx(tot.spend ? Math.round((tot.revenue / tot.spend) * 100) / 100 : null)))))),
+    h('p', { class: 'muted small' }, 'الصرف من الربط المباشر والتسجيل اليدوي في المنصة بس (الشهور اللي قبل الربط ممكن تبان ناقصة).'));
 }

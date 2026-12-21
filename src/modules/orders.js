@@ -12,6 +12,8 @@ export const STATUS = {
 export async function render({ store, brand, member }) {
   const orders = await store.orders(brand.id, { limit: 300 });
   const state = { channel: '', status: '', q: '' };
+  const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: طلبات قناة معيّنة
+  if (want?.startsWith('orders:')) { sessionStorage.removeItem('mahal_tab'); state.channel = want.slice(7); }
   // تغيير حالة طلب سلة من هنا: مدير النظام أو مدير التجهيز (نفس صلاحية السيرفر)
   const canSet = !!(member?.isAdmin || member?.isOwner || member?.brands?.[brand.id]?.modules?.fulfillment === 'manager');
   let statuses = null;
@@ -47,14 +49,15 @@ export async function render({ store, brand, member }) {
 
   const sel = (key, opts) => h('select', { onchange: e => { state[key] = e.target.value; draw(); } },
     h('option', { value: '' }, key === 'channel' ? 'كل المنصات' : 'كل الحالات'),
-    opts.map(([v, l]) => h('option', { value: v }, l)));
+    opts.map(([v, l]) => h('option', { value: v, selected: state[key] === v }, l)));
 
   const el = h('div', {},
     h('div', { class: 'filters' },
       sel('channel', channels.map(c => [c, CONNECTORS[c]?.name || c])),
       sel('status', Object.entries(STATUS).map(([k, [l]]) => [k, l])),
       h('input', { type: 'search', placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; draw(); } }),
-      h('span', { class: 'muted' }, `${orders.filter(o => !isMirror(o, skip)).length} طلب`)),
+      h('span', { class: 'muted' }, `${orders.filter(o => !isMirror(o, skip)).length} طلب`),
+      h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, '🏪 كل منصة بخصائصها')),
     h('div', { class: 'table-wrap orders-table' }, h('table', {},
       h('thead', {}, h('tr', {}, ['المنصة', 'رقم', 'التاريخ', 'العميل', 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
       tbody)));

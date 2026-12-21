@@ -5,12 +5,19 @@
 // type: choice (اختيار من options) · text · number · multi (أكتر من اختيار)
 // enforced: السيرفر بيطبّقها دلوقتي. الباقي محفوظ للأقسام اللي لسه على النظام القديم لحد ما تتنقل.
 
+
+// خبرة الإصدار (نفس النصوص في functions/src/rules.js)
+const PARCEL_DEF = 'كرتونة 1 · الأبعاد 5×5×5 · نوع الشحنة: قابل للكسر · التغليف: صناديق';
+const GEO_DEF = 'افتح الطلب في المتجر ← «تعديل عنوان التوصيل» ← دوّر في الخريطة بالعنوان الوطني المختصر (أو الحي + المدينة)، واتأكد إن المدينة طالعة صح قبل ما تختار الحي ← كمّل الشارع ورقم المبنى ← احفظ ← اختار الشركة البديلة تاني ← احفظ التعديلات ← ارجع صدّره من هنا. لو العنوان مش لاقيه: ابعت للعميل «رسالة العنوان» من كارت الطلب.';
+const WRONG_DEF = 'افتح الطلب في المتجر ← السهم جنب «طباعة بوليصة الشحن» ← «إلغاء بوليصة الشحن» ← غيّر الحالة لـ«قيد التنفيذ» (من غير رسالة للعميل) لأن المتجر مابيسمحش بتعديل الشحن في «تم التنفيذ» ← حوّل الشركة للبديلة بنفس سعر الشحن ← ارجع صدّره من هنا (الحالة بترجع «تم التنفيذ» لوحدها).';
+
 export const RULE_GROUPS = [
   {
     id: 'issue', title: '🧾 إصدار البوليصات',
     rules: [
       { id: 'issueWho', label: 'مين يقدر يصدر', def: 'manager', enforced: true, options: [
         ['admin', 'مدير النظام بس'],
+        ['prep', 'موظف التجهيز ومدير النظام بس (مش المديرين)'],
         ['manager', 'مدير قسم التجهيز ومدير النظام'],
         ['fulfillment', 'أي موظف تجهيز'] ] },
       { id: 'issueDays', label: 'أيام الإصدار', def: 'any', enforced: true, options: [
@@ -31,9 +38,30 @@ export const RULE_GROUPS = [
       { id: 'gift', label: 'طلبات الإهداء', def: 'issue', enforced: true, options: [
         ['issue', 'تتصدر عادي، ومع التجميعة ملف إهداءات منفصل (صورة لكل طلب باسم رقمه)'],
         ['hold', 'تستنى رسالة الدعم الأول'] ] },
+      { id: 'address', label: 'طلب عنوانه ناقص (من غير حي/شارع/عنوان وطني)', def: 'hold', enforced: true, options: [
+        ['hold', 'يستنى العميل يكمّل العنوان (رسالة الدعم جاهزة في التجهيز)'],
+        ['issue', 'يتصدر عادي (غالبًا شركة الشحن هترفضه)'] ] },
       { id: 'afterStatus', label: 'حالة الطلب في المتجر بعد الإصدار', def: 'keep', enforced: true, options: [
         ['keep', 'تفضل «تم التنفيذ» زي ما المتجر بيعملها'],
         ['in_progress', 'ترجع «قيد التنفيذ»'] ] },
+      { id: 'ownerPhone', type: 'text', label: 'رقم واتساب المالك اللي بيأكد التحويلات البنكية', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
+      { id: 'supportPhone', type: 'text', label: 'رقم واتساب الدعم اللي بيتكتب في رسايل العملاء', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
+      { id: 'lateHours', type: 'number', label: 'الطلب يتعلّم «متأخر» لو فضل من غير بوليصة أكتر من (ساعة)', def: 24, enforced: true },
+      // التجميعة جزء من الإصدار: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته لحد ما حد يدوس «اتبعتت»
+      { id: 'bundleBy', label: 'التجميعة', def: 'channel', enforced: true, options: [
+        ['channel', 'تجميعة مفتوحة لكل قناة (المتجر لوحده وأمازون لوحده)، وتتقفل لما تدوس «اتبعتت»'] ] },
+      { id: 'labelUrls', type: 'text', label: 'روابط بوليصات شركات تانية (سطر لكل شركة: كلمة من اسمها => رابط فيه {tracking})', def: '', enforced: true,
+        placeholder: 'سحاب معروفة لوحدها. مثلاً: سمسا => https://…/{tracking}.pdf' },
+      { id: 'invoiceSeller', type: 'text', label: 'اسم البائع على الفاتورة المطبوعة', def: '', enforced: true, placeholder: 'فاضي = اسم البراند' },
+      { id: 'invoiceVat', type: 'text', label: 'الرقم الضريبي على الفاتورة المطبوعة', def: '', enforced: true },
+      { id: 'invoiceCopies', type: 'number', label: 'نسخ الفاتورة لكل طلب', def: 1, enforced: true },
+      { id: 'giftFile', label: 'ملف الإهداءات في التجميعة', def: 'image', enforced: true, options: [
+        ['image', 'صورة لكل طلب إهداء باسم رقمه (نص الإهداء والمستلم وصورة الإهداء لو فيه)'], ['off', 'من غير ملف'] ] },
+      { id: 'amazonPrep', label: 'ملف تجهيز أمازون', def: 'images', enforced: true, options: [
+        ['images', 'صفحة لكل طلب فيها صورة المنتج واسمه والكمية (من غير «طلب X من N»)'], ['off', 'من غير ملف'] ] },
+      { id: 'parcel', type: 'text', label: 'بيانات الطرد وقت إصدار البوليصة يدوي من المتجر', def: PARCEL_DEF, enforced: true },
+      { id: 'geoFixSteps', type: 'text', label: 'خطوات حل «الكود الجغرافي / العنوان الوطني» لما شركة الشحن ترفض العنوان', def: GEO_DEF, enforced: true },
+      { id: 'wrongLabelSteps', type: 'text', label: 'خطوات إلغاء بوليصة طلعت على شركة غلط وإعادة إصدارها', def: WRONG_DEF, enforced: true },
     ],
   },
   {
@@ -75,6 +103,9 @@ export const RULE_GROUPS = [
       { id: 'uploadVisible', label: 'المنتج لما يترفع على المتجر', def: 'visible', options: [
         ['visible', 'ظاهر للعملاء على طول'],
         ['hidden', 'مخفي لحد موافقة مدير النظام'] ] },
+      { id: 'profitShip', type: 'text', placeholder: 'مثلاً 25', label: 'قاعدة الربح: تكلفة الشحن علينا للمنتج اللي شحنه مجاني (فاضي = من إعدادات الحسابات)', def: '', enforced: true },
+      { id: 'profitPayPct', type: 'text', placeholder: 'مثلاً 4', label: 'قاعدة الربح: عمولة الدفع % من السعر (فاضي = من إعدادات الحسابات)', def: '', enforced: true },
+      { id: 'profitMktPct', type: 'text', placeholder: 'مثلاً 20', label: 'قاعدة الربح: التسويق % من السعر من غير الضريبة', def: '', enforced: true },
     ],
   },
   {
@@ -93,3 +124,9 @@ export const RULE_DEFAULTS = Object.fromEntries(RULE_GROUPS.flatMap(g => g.rules
 
 // قواعد البراند = الافتراضي + اللي اتحفظ في مستنده
 export const rulesOf = brand => ({ ...RULE_DEFAULTS, ...(brand?.rules || {}) });
+
+// مين يقدر يصدر بوليصات — نفس canIssue في functions/src/rules.js (السيرفر هو اللي بيمنع فعلًا، هنا الزراير بس)
+export const canIssue = (brand, member, role) => {
+  const w = rulesOf(brand).issueWho, admin = !!(member?.isAdmin || member?.isOwner), sys = !!member?.isAdmin;
+  return w === 'admin' ? sys : w === 'prep' ? role === 'fulfillment' || sys : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(role) || admin : role === 'manager' || admin;
+};

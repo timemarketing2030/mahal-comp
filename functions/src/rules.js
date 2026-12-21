@@ -1,10 +1,17 @@
 // قواعد الشغل لكل براند على السيرفر. الشرح والاختيارات في src/core/rules.js، والقيم الافتراضية هنا لازم تبقى زيها (الاختبار بيتأكد).
+// خبرة الإصدار بالمتصفح مكتوبة كقواعد (البراند يعدّلها من «قواعد الشغل»). نفس النصوص في src/core/rules.js.
+export const PARCEL_DEF = 'كرتونة 1 · الأبعاد 5×5×5 · نوع الشحنة: قابل للكسر · التغليف: صناديق';
+export const GEO_DEF = 'افتح الطلب في المتجر ← «تعديل عنوان التوصيل» ← دوّر في الخريطة بالعنوان الوطني المختصر (أو الحي + المدينة)، واتأكد إن المدينة طالعة صح قبل ما تختار الحي ← كمّل الشارع ورقم المبنى ← احفظ ← اختار الشركة البديلة تاني ← احفظ التعديلات ← ارجع صدّره من هنا. لو العنوان مش لاقيه: ابعت للعميل «رسالة العنوان» من كارت الطلب.';
+export const WRONG_DEF = 'افتح الطلب في المتجر ← السهم جنب «طباعة بوليصة الشحن» ← «إلغاء بوليصة الشحن» ← غيّر الحالة لـ«قيد التنفيذ» (من غير رسالة للعميل) لأن المتجر مابيسمحش بتعديل الشحن في «تم التنفيذ» ← حوّل الشركة للبديلة بنفس سعر الشحن ← ارجع صدّره من هنا (الحالة بترجع «تم التنفيذ» لوحدها).';
+
 export const RULE_DEFAULTS = {
-  issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', afterStatus: 'keep',
+  issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', afterStatus: 'keep',
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '',
   mirrorPrice: 'one', mirrorStatusId: '',
-  couponWho: 'agent', couponMax: 10, couponPerDay: 0,
-  uploadVisible: 'visible',
+  bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,
+  parcel: PARCEL_DEF, geoFixSteps: GEO_DEF, wrongLabelSteps: WRONG_DEF, giftFile: 'image', amazonPrep: 'images',
+  couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', ownerPhone: '', lateHours: 24,
+  uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
   campaignApprovers: ['admin', 'projectManager', 'ads'],
 };
 
@@ -33,3 +40,13 @@ export function matcher(text) {
 
 // يوم الجمعة بتوقيت الرياض
 export const isFridayRiyadh = (now = new Date()) => new Date(now.getTime() + 3 * 36e5).getUTCDay() === 5;
+
+// مين يقدر يصدر بوليصات (قاعدة issueWho). who = { role: دوره في التجهيز, isAdmin: مدير نظام أو مالك }.
+// نفس الدالة في المتصفح (src/core/rules.js) عشان الزراير تستخبى عند اللي مالوش.
+export const canIssue = (rules, who) => {
+  const w = rules?.issueWho || RULE_DEFAULTS.issueWho;
+  const sys = who?.sysAdmin ?? who?.isAdmin; // مدير النظام نفسه (من غير المالك)
+  return !!who && (w === 'admin' ? !!sys : w === 'prep' ? who.role === 'fulfillment' || !!sys : w === 'fulfillment' ? ['manager', 'fulfillment'].includes(who.role) || !!who.isAdmin : who.role === 'manager' || !!who.isAdmin);
+};
+// أوامر لوحة التجهيز اللي بتعمل إصدار (لازم تعدّي على نفس القاعدة)
+export const ISSUE_COMMANDS = ['أصدر', 'وافق على الإصدار', 'إصدار استثنائي'];

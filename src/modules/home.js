@@ -1,12 +1,13 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById } from './index.js';
-import { roleIn } from '../core/permissions.js';
+import { roleIn, hasRoleIn } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 
 // قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
 const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
+const SLOT_NAMES = { google: 'جوجل', fbnew: 'ميتا', fbre: 'ميتا', snap: 'سناب', tiktok: 'تيك توك' };
 const AD_SLOTS = { meta_ads: ['fbnew', 'fbre'], google_ads: ['google'], tiktok_ads: ['tiktok'], snap_ads: ['snap'] };
 
 export async function render({ store, brand, member, user }) {
@@ -31,17 +32,17 @@ export async function render({ store, brand, member, user }) {
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك من الأنظمة…'));
   wrap.append(card('مهامي', box));
   collectTasks({ store, brand, member, user, mine }).then(items => {
-    box.replaceChildren(items.length ? h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
-      h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))))
-      : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
+    box.replaceChildren(items.length ? taskList(store, items) : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
   });
 
-  if (roleIn(member, brand.id, 'orders')) {
+  // الفلوس للإدارة بس (مدير الطلبات، مدير البراند، المالك، مدير النظام). المتابع بيشوف العدد.
+  const or = roleIn(member, brand.id, 'orders');
+  if (or) {
     wrap.append(card('ملخص الطلبات',
       h('div', { class: 'kpis' },
         kpi('طلبات النهارده', todays.length),
-        kpi('مبيعات النهارده', money(todays.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)),
-        kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)))));
+        or === 'manager' ? kpi('مبيعات النهارده', money(todays.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null,
+        or === 'manager' ? kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null)));
   }
 
   // لوحة الصبح للمدير: مبيعات امبارح + مين من الفريق دخل النهارده
@@ -52,7 +53,7 @@ export async function render({ store, brand, member, user }) {
       kpi('طلبات امبارح', yo.length), kpi('مبيعات امبارح', money(yo.reduce((s, o) => s + (+o.total || 0), 0), brand.currency))), teamBox));
     const since = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
     Promise.all([store.members(), store.sessions({ since })]).then(([mem, ses]) => {
-      const team = mem.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[brand.id]);
+      const team = mem.filter(m => !m.isOwner && !m.isAdmin && hasRoleIn(m, brand));
       const sec = {}; ses.forEach(x => { const e = String(x.email || '').toLowerCase(); sec[e] = (sec[e] || 0) + (+x.activeSec || 0); });
       const inn = team.filter(m => sec[m.email.toLowerCase()] != null), out = team.filter(m => sec[m.email.toLowerCase()] == null);
       teamBox.replaceChildren(
@@ -87,6 +88,10 @@ const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('s
 const salesDb = store => remoteDb(store, 'sales');
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 // مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
+// قايمة المستني منك (مهام المدير + مهام الأنظمة)، نفس الشكل في الرئيسية وفي «صفحتي»
+export const taskList = (store, items) => h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
+  h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))));
+
 export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
@@ -98,14 +103,39 @@ export function taskRow(store, { task: t, icon }) {
     catch (e) { done.disabled = false; alert(e.message); }
   } }, '✓ خلصت');
   li.append(h('div', {},
-    h('b', {}, icon, ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
+    h('b', {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, done));
   return li;
 }
 
-async function collectTasks({ store, brand, member, user, mine }) {
+// تصعيد متأخر: عدّى ميعاده، أو من غير ميعاد وفاتله يوم
+const overdue = e => e.dueAt ? Date.parse(e.dueAt) < Date.now() : Date.now() - Date.parse(e.createdAt || e.firstSeen || Date.now()) > 864e5;
+const daysSince = iso => iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 864e5)) : 0;
+
+// المنتجات: عدد اللي مستني الشخص ده في رحلة المنتج (نفس «مطلوب مني»)، ولمدير القسم: أكتر مرحلة واقف عندها شغل
+async function productTasks({ store, brand, em, pr, out }) {
+  const [J, items, cfgs, reqs] = await Promise.all([import('./products/journey.js'),
+    store.mdocs(brand.id, 'products', 'items'), store.mdocs(brand.id, 'products', 'config').catch(() => []), store.mdocs(brand.id, 'products', 'requests').catch(() => [])]);
+  const raw = cfgs.find(x => x.id === 'journey');
+  if (!raw) return;
+  const cfg = J.normalize(raw), live = items.filter(x => !x.deleted), rq = reqs.map(r => ({ ...r, code: r.code || r.id }));
+  const href = `#/${brand.id}/products`;
+  const mine = J.myTasks(cfg, { email: em }, rq, live);
+  if (mine.length) out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك أو شغلك' : 'منتجات مستنية شغلك', count: mine.length, href });
+  if (pr !== 'manager') return;
+  const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
+  const by = {};
+  for (const t of all) (by[t.step.id] ||= { step: t.step, n: 0, oldest: t.since }).n++, by[t.step.id].oldest = [by[t.step.id].oldest, t.since].filter(Boolean).sort()[0];
+  const top = Object.values(by).sort((a, b) => b.n - a.n)[0];
+  if (!top || top.n < 3) return;
+  const names = J.peopleOf(cfg, top.step.id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
+  const d = daysSince(top.oldest);
+  out.push({ icon: '🚧', text: `${top.step.icon || ''} ${top.n} منتج واقفين عند «${top.step.name}»${names ? ' (' + names + ')' : ''}${d ? ' من ' + d + ' يوم' : ''}`, count: top.n, href, warn: d >= 3 });
+}
+
+export async function collectTasks({ store, brand, member, user, mine }) {
   // مهام نزّلها مدير (بنفسه أو عن طريق المساعد): ليها تفاصيل وميعاد وزرار «خلصت»
   const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '📌', text: t.title, href: `#/${brand.id}/${t.module || 'home'}`, task: t }));
   const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true;
@@ -117,9 +147,12 @@ async function collectTasks({ store, brand, member, user, mine }) {
     const href = `#/${brand.id}/fulfillment`;
     const tr = by('بانتظار تأكيد التحويل'), wait = by('بانتظار الإصدار');
     const bundles = (d.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || '')) && (b['رابط البوليصات'] || b['رابط الفواتير'])).length;
-    if (wait) out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href });
+    if (wait && fr === 'manager') out.push({ icon: '🧾', text: 'طلبات مستنية إصدار', count: wait, href }); // لمين يقدر يصدر بس
     if (tr && fr === 'manager') out.push({ icon: '🏦', text: 'تحويلات مستنية تأكيد', count: tr, href, warn: true });
     if (bundles) out.push({ icon: '📤', text: 'تجميعات جاهزة تتبعت للمندوب', count: bundles, href, warn: true });
+    // موظف التجهيز: الطلبات اللي اتصدرت ومستنية تتجهّز وتتجمع
+    const prep = by('اتصدر') + by('اتصدرت');
+    if (prep && fr !== 'manager') out.push({ icon: '📦', text: 'طلبات اتصدرت مستنية تجهيز', count: prep, href, warn: true });
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
@@ -138,23 +171,64 @@ async function collectTasks({ store, brand, member, user, mine }) {
     if (l) out.push({ icon: '🔁', text: 'متابعات مفتوحة', count: l, href });
     if (!c && !f && !l) out.push({ icon: '👥', text: 'عملاء النهارده في المبيعات', href });
   })().catch(() => {}));
+  const ir = roleIn(member, brand.id, 'influencers');
+  if (on('influencers') && ir && ir !== 'viewer') jobs.push((async () => { // البلوجرز: المتأخر والشغال والمستني دفع
+    const M = await import('./influencers/model.js');
+    const cs = (await store.mdocs(brand.id, 'influencers', 'collabs').catch(() => [])).filter(c => !c.deleted);
+    const href = `#/${brand.id}/influencers`, day = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+    const late = cs.filter(c => M.isOverdue(c, day)).length;
+    const going = cs.filter(c => !['done', 'cancelled'].includes(c.stage)).length;
+    const unpaid = ir === 'manager' ? cs.filter(c => !c.paid && (M.n(c.fee) || M.n(c.commissionPct)) && ['published', 'done'].includes(c.stage)).length : 0;
+    if (late) out.push({ icon: '⏰', text: 'تعاونات بلوجرز متأخرة عن ميعاد النشر', count: late, href, warn: true });
+    if (unpaid) out.push({ icon: '💳', text: 'تعاونات اتنشرت ومستنية الدفع', count: unpaid, href, warn: true });
+    out.push({ icon: '🤳', text: going ? 'تعاونات البلوجرز الشغالة' : 'البلوجرز: ابدأ أول تعاون', count: going || null, href });
+  })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
-  if (on('products') && pr && pr !== 'viewer') out.push({ icon: '🏷️', text: pr === 'approver' || pr === 'manager' ? 'منتجات مستنية اعتمادك' : 'منتجات مستنية شغلك', href: `#/${brand.id}/products` });
+  if (on('products') && pr && pr !== 'viewer') jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
+  // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
+  if (on('csbot') && roleIn(member, brand.id, 'csbot') === 'manager') jobs.push((async () => {
+    const es = await store.mdocs(brand.id, 'csbot', 'escalations');
+    const late = es.filter(e => e.status !== 'resolved' && overdue(e));
+    if (!late.length) return;
+    const who = [...new Set(late.map(e => e.assigneeName).filter(Boolean))].join('، ');
+    out.push({ icon: '⏰', text: `تصعيدات عملاء متأخرة${who ? ' (عند ' + who + ')' : ''}`, count: late.length, href: `#/${brand.id}/csbot`, warn: true });
+  })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
+  // مسؤول قناة بيع (أمازون، نون، ترينديول…): الطلبات المفتوحة عليها والمنتجات اللي لسه مااترفعتش
+  const myCh = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');
+  if (myCh.length) jobs.push((async () => {
+    const OPEN = ['new', 'on_hold', 'preparing'];
+    const [orders, items] = await Promise.all([
+      on('orders') && roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 300 }).catch(() => []) : [],
+      on('products') && roleIn(member, brand.id, 'products') ? store.mdocs(brand.id, 'products', 'items').catch(() => []) : []]);
+    const today = ryDay(), ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10);
+    for (const ch of myCh) {
+      const c = CONNECTORS[ch.type], os = orders.filter(o => o.channel === ch.type);
+      const open = os.filter(o => OPEN.includes(o.status)).length, td = os.filter(o => o.createdAt && ry(o.createdAt) === today).length;
+      if (open) out.push({ icon: c.icon, text: `طلبات ${c.name} مفتوحة`, count: open, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type, warn: true });
+      else if (roleIn(member, brand.id, 'orders')) out.push({ icon: c.icon, text: `طلبات ${c.name} النهارده`, count: td, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type });
+      const left = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]).length;
+      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/products`, tab: 'market' });
+    }
+  })().catch(() => {}));
   const ar = roleIn(member, brand.id, 'ads');
   if (on('ads') && ar && ar !== 'viewer') jobs.push((async () => { // تنبيه لو صرف امبارح لسه ماتسجلش
     const y = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(Date.now() - 864e5));
-    let missing = true, manual = true;
+    let missing = true, manual = true, which = '';
     try {
       const r = await store.call('getAdsDay', { brandId: brand.id, date: y }); const d = r.saved || (r.sheet?.ok ? r.sheet.day : null);
       // المنصات اللي متربطة صرفها بييجي لوحده؛ التنبيه بس لو فيه منصة لسه بتتسجل باليد
       const api = new Set(r.apiSlots || []), left = MANUAL_SLOTS.filter(p => !api.has(p));
-      manual = left.length > 0;
+      // براند مالوش أي حساب إعلانات (لا قناة ولا سحب ولا صرف متسجل) مالوش تنبيه
+      const hasAds = (brand.channels || []).some(ch => CONNECTORS[ch.type]?.kind === 'ads' && ch.status !== 'off') || api.size || d;
+      manual = !!hasAds && left.length > 0;
+      // اسم المنصات اللي لسه بتتسجل باليد (عشان يبقى واضح إن التانيين بييجوا لوحدهم)
+      which = [...new Set(left.map(p => SLOT_NAMES[p]))].join(' و');
       missing = !left.some(p => parseFloat(d?.plat?.[p]?.spend) > 0);
     } catch { }
     if (!manual) return;
-    out.push(missing ? { icon: '📊', text: 'صرف الإعلانات بتاع امبارح لسه ماتسجلش', count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
+    out.push(missing ? { icon: '📊', text: `صرف ${which || 'الإعلانات'} بتاع امبارح لسه ماتسجلش`, count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
   })());
   await Promise.all(jobs);
   return out.sort((a, b) => (b.count != null) - (a.count != null));

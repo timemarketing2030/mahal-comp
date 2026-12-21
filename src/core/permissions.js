@@ -9,12 +9,28 @@ export function brandsFor(member, brands) {
   if (!member) return [];
   brands = brands.filter(b => !b.archived);
   if (member.isOwner || member.isAdmin) return brands;
-  return brands.filter(b => member.brands?.[b.id]);
+  return brands.filter(b => hasRoleIn(member, b));
+}
+
+// أدوار الشخص في أقسام البراند المفعّلة بس: دور في قسم مقفول في البراند ده مالوش لازمة
+export function liveRoles(member, brand) {
+  const mods = member?.brands?.[brand?.id]?.modules || {};
+  return Object.fromEntries(Object.entries(mods).filter(([id, r]) => r && brand.modules?.[id]?.enabled === true));
+}
+
+// ليه دور فعلي في البراند ده؟ (مدير البراند أو دور في قسم مفعّل). غير كده = مالوش دور:
+// البراند مايظهرلوش خالص في لوحته، ومش بيتحسب عليه في الموظف المثالي.
+export function hasRoleIn(member, brand) {
+  if (!member || !brand) return false;
+  if (member.isOwner || member.isAdmin) return true;
+  return !!(member.brands?.[brand.id]?.manager || Object.keys(liveRoles(member, brand)).length);
 }
 
 export function roleIn(member, brandId, moduleId) {
   if (!member) return null;
   if (member.isOwner || member.isAdmin) return 'manager';
+  // مدير البراند = مدير كل الأقسام ما عدا الحسابات (نفس firestore.rules و functions/src/roles.js)
+  if (member.brands?.[brandId]?.manager && moduleId !== 'accounting') return 'manager';
   const mods = member.brands?.[brandId]?.modules || {};
   if (mods[moduleId]) return mods[moduleId];
   const inh = MODULES.find(m => m.id === moduleId)?.inherit;
@@ -31,6 +47,8 @@ export function modulesFor(member, brand) {
       if (m.leaders) return isLeader(member);
       return true;
     }
+    // follows: القسم بيظهر لكل اللي بيشوف قسم تاني (من غير تفعيل لوحده)، زي «المنصات» ورا «الطلبات»
+    if (m.follows) { const f = MODULES.find(x => x.id === m.follows); return !!f && brand.modules?.[f.id]?.enabled === true && (!f.requires || f.requires.every(c => brandHas(brand, c))) && !!roleIn(member, brand.id, f.id); }
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
     return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);

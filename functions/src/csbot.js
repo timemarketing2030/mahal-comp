@@ -171,6 +171,13 @@ export function escalationTask(e, { brandId, bot, agent }) {
   };
 }
 
+// تصعيد لسه مفتوح وعدّى ميعاده (أو يوم من غير ميعاد) ومحدش من المديرين اتبلّغ بيه: نبلّغهم مرة واحدة
+export function overdueAlert(e, old = {}, now = new Date()) {
+  if (e.status === 'resolved' || old.overdueNotified) return false;
+  const due = Date.parse(e.dueAt || old.dueAt || ''), born = Date.parse(e.createdAt || old.createdAt || old.firstSeen || '');
+  return Number.isFinite(due) ? due < +now : Number.isFinite(born) && +now - born > 864e5;
+}
+
 // سؤال جديد فوق القديم: العدد والتاريخ يتحدثوا، والحالة (اتجاوب/اتجاهل) والرد يفضلوا
 export function mergeQuestion(old, q) {
   if (!old) return { ...q, status: 'open' };

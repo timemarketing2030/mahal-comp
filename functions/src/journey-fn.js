@@ -4,7 +4,9 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import * as J from './journey.js';
+import { modRole } from './roles.js';
 import { itemId } from './products.js';
+import { writeDriveDoc } from './products-sync.js';
 import { prefixesFrom, templatesFrom, mapRequest, mapProduct } from './journey-legacy.js';
 
 const WS = 'workspaces/mahal';
@@ -19,7 +21,7 @@ export async function whoIn(auth, brandId) {
   if (!brandId || /[/]/.test(brandId)) throw new HttpsError('invalid-argument', 'البراند مش معروف.');
   const m = (await db().doc(`${WS}/members/${email}`).get()).data();
   const boss = !!(m?.isAdmin || m?.isOwner);
-  const role = boss ? 'manager' : m?.brands?.[brandId]?.modules?.products;
+  const role = modRole(m, brandId, 'products');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على منتجات البراند ده.');
   return { email, name: m?.name || email, role, isMgr: role === 'manager', costAccess: role === 'manager' || !!m?.brands?.[brandId]?.modules?.accounting, admin: !!m?.isAdmin };
 }
@@ -52,12 +54,25 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         const ref = D.doc(`${base}/${a.kind === 'item' ? 'items' : 'requests'}/${str(a.id, 150)}`);
         const res = await D.runTransaction(async tx => {
           const snap = await tx.get(ref);
-          const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note }, snap.exists ? snap.data() : null);
+          const cur = snap.exists ? snap.data() : null;
+          // الطلب (فيه الكلمات المفتاحية) للقواعد
+          const reqCode = a.kind === 'item' && cur?.journey?.req;
+          const req = reqCode ? (await tx.get(D.doc(`${base}/requests/${String(reqCode).slice(0, 150)}`))).data() || null : null;
+          const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note }, cur, { req });
           tx.update(ref, { ...r.patch, at: nowIso(), by: who.email });
           return r;
         });
         const doc = (await ref.get()).data();
         if (a.op !== 'save') await event(a.brandId, who, `${doc?.sku || doc?.code || a.id}: ${res.log}`);
+        // ملفات الدرايف (best-effort): الوصف / السيو / «📋 جاهز للرفع»
+        if (a.kind === 'item' && a.op === 'done') {
+          for (const f of J.driveFiles(a.step, { ...doc, id: a.id })) {
+            try {
+              const w = await writeDriveDoc(D, WS, a.brandId, { ...doc, id: a.id }, f.title, f.html);
+              await ref.update({ [`journey.files.${f.key}`]: w.url, ...(w.folder ? { imagesFolder: doc.imagesFolder || w.folder } : {}) });
+            } catch (e) { await ref.update({ 'journey.filesError': String(e.message || e).slice(0, 300) }).catch(() => {}); }
+          }
+        }
         return { ok: true, where: J.whereIs(cfg, doc).label, status: doc?.status || null };
       }
       // طلب جديد
@@ -183,7 +198,7 @@ export async function importLegacy(brandId, { dryRun = true, by = 'sync' } = {})
     if (!p.sku) continue;
     const id = itemId(p.sku), ex = items.get(id);
     if (ex?.journey && ex.journey.source !== 'legacy') { stats.skippedMahal++; continue; }
-    const { item, cost } = mapProduct(p, { templates, existing: ex && !ex.deleted ? ex : null });
+    const { item, cost } = mapProduct(p, { templates, design: cfg.design, existing: ex && !ex.deleted ? ex : null });
     stats.products++; if (!ex || ex.deleted) stats.newInCatalog++;
     if (item.status === 'journey') { stats.inJourney++; if (item.journey.pending) stats.pending++; } else stats.ready++;
     writes.push([`${base}/items/${id}`, { ...item, at: nowIso(), by }, 'fields']); // الحقول دي بتتبدّل كاملة (journey كله)، والباقي (روابط المنصات) بيفضل

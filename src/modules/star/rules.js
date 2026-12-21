@@ -114,10 +114,14 @@ export function mergeRules(over = {}, base = DEFAULT_RULES) {
   return out;
 }
 
-// أدوار الموظف في المسابقة من صلاحياته في الأقسام (member.brands[b].modules)
-export function starRolesOf(rules, member, brandId) {
+// أدوار الموظف في المسابقة من صلاحياته في الأقسام (member.brands[b].modules).
+// لو اتبعت البراند نفسه (مش الـid بس): أدوار الأقسام المقفولة في البراند ده مابتتحسبش،
+// فاللي مالوش دور فعلي في البراند مابيتقيّمش عليه.
+export function starRolesOf(rules, member, brand) {
   if (!member || member.isAdmin || member.isOwner) return [];
-  const mods = member.brands?.[brandId]?.modules || {};
+  const brandId = typeof brand === 'string' ? brand : brand?.id;
+  let mods = member.brands?.[brandId]?.modules || {};
+  if (typeof brand === 'object' && brand?.modules) mods = Object.fromEntries(Object.entries(mods).filter(([id]) => brand.modules[id]?.enabled === true));
   const out = [];
   for (const [rid, r] of Object.entries(rules.roles)) {
     const hit = Object.entries(r.from || {}).some(([mod, roles]) =>

@@ -21,6 +21,12 @@ export const MODULES = [
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
   },
   {
+    // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) بخصائصها. مالهوش تفعيل: بيظهر لأي براند عنده منصة بيع،
+    // لأي حد بيشوف الطلبات (نفس صلاحية قراية الطلبات)، ومسؤول القناة بيلاقي قناته الأول.
+    id: 'channels', name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
+    roles: ['viewer'], load: () => import('./channels.js'),
+  },
+  {
     id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'live',
     roles: ['viewer', 'accountant', 'manager'], load: () => import('./accounting/index.js'),
     config: [
@@ -45,6 +51,8 @@ export const MODULES = [
     // تابات: «الاستوديو» (النظام الحالي جوه إطار، لينكه legacyUrl لكل براند) + أي قسم parent: 'content' (زي البلوجرز)
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
+    config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
+      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' }],
   },
   {
     // تاب جوه استوديو المحتوى (parent)، بس صلاحياته وبياناته لوحدها: brands/<b>/m/influencers/…
@@ -61,6 +69,10 @@ export const MODULES = [
     // شاشات المتابعة جوه المنصة من داتا تطبيق المبيعات، وشغل الموظف لسه من التطبيق (تاب جوه القسم، legacyUrl لكل براند)
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
+    config: [
+      { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
+    ],
   },
   {
     // مساعد الشات في المتجر (زي رفد): التصعيدات بتنزل مهام، الأسئلة اللي ماعرفش يرد عليها، الكوبونات، المهتمين، وتقرير أسبوعي.
@@ -68,7 +80,7 @@ export const MODULES = [
     id: 'csbot', name: 'مساعد خدمة العملاء', icon: '💬', scope: 'brand', status: 'live',
     roles: ['viewer', 'agent', 'manager'], load: () => import('./csbot.js'),
     // فريق المبيعات وخدمة العملاء بيشوف القسم ويشتغل فيه بدوره هناك من غير دور منفصل
-    inherit: { from: 'sales', map: { viewer: 'viewer', sales_agent: 'agent', service_agent: 'agent', agent: 'agent', manager: 'manager' } },
+    inherit: { from: 'sales', map: { sales_agent: 'agent', service_agent: 'agent', agent: 'agent', manager: 'manager' } },
     config: [
       { id: 'botName', label: 'اسم المساعد اللي العملاء بيشوفوه' },
       { id: 'mcpUrl', label: 'لينك موصّل المساعد MCP (للربط المباشر، زي https://…/mcp)' },
@@ -83,7 +95,13 @@ export const MODULES = [
   {
     id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
-    config: [{ id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' }],
+    config: [
+      { id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' },
+      { id: 'monthTarget', label: 'تارجت مبيعات الشهر — رقم واحد (80000) أو لكل شهر: 2026-12=80000|2027-01=95000 (الشهر اللي مش مكتوب بياخد اللي قبله)' },
+      { id: 'targetRoas', label: 'تارجت العائد (المبيعات ÷ الصرف، زي 3.5)' },
+      { id: 'budgets', label: 'ميزانية الشهر بالسيناريوهات: اسم=عائد:ميزانية بفاصلة | (زي: عادي=2:20000|أداء عالي=3:30000)' },
+      { id: 'settleDays', label: 'أيام لحد ما المبيعات والصرف يثبتوا (الافتراضي 2): الأحدث منها «لسه مش نهائي» ومابيدخلش في العائد والميزانية' },
+    ],
   },
   {
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',
@@ -122,6 +140,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {
+    // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، البراند، القسم) + رسايل خاصة + جروبات. اللينك #/all/chat/<المحادثة>
+    id: 'chat', name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true,
+    roles: ['viewer'], load: () => import('./chat.js'),
+  },
+  {
     id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./notifications.js'),
   },
@@ -142,3 +165,22 @@ export const ROLE_LABELS = {
 };
 
 export const moduleById = id => MODULES.find(m => m.id === id);
+
+// كل دور بيشوف إيه في كل قسم (بيظهر في «الإدارة ← الصلاحيات» عشان اللي بيوزّع الأدوار مايتلخبطش).
+// القاعدة: الموظف يشوف شغله وتخصصه بس، والإدارة (مدير القسم، مدير البراند، المالك، مدير النظام) تشوف القسم كله.
+export const BRAND_MANAGER_HELP = 'مدير البراند: مدير في كل أقسام البراند ما عدا الحسابات، ويستخدم المساعد الذكي وينزّل مهام لفريق البراند.';
+export const ROLE_HELP = {
+  orders: { viewer: 'متابعة: يشوف الطلبات وحالتها من غير ما يغيّر', fulfillment: 'تجهيز: يشوف الطلبات اللي هيجهزها', manager: 'كل الطلبات + تغيير الحالة' },
+  accounting: { viewer: 'يشوف الأرباح والمصاريف قراية بس', accountant: 'يسجّل المصاريف والتكلفة', manager: 'كل الحسابات وإعداداتها' },
+  products: { viewer: 'متابعة: المنتجات وصلت فين وواقفة عند مين (رحلة المنتج ← المتابعة)', writer: 'كاتب: المنتجات اللي مستنياه بس (مطلوب مني)', approver: 'معتمد: المنتجات اللي مستنية اعتماده بس (مطلوب مني)', manager: 'الكتالوج والرفع على المنصات والمقارنة والإعدادات والتكلفة' },
+  content: { viewer: 'متابعة: الشغل واقف فين في الاستوديو', member: 'شغله هو في الاستوديو حسب تخصصه', approver: 'يعتمد الأفكار والمحتوى', manager: 'الاستوديو كله + لوحة المتابعة' },
+  influencers: { viewer: 'يشوف البلوجرز والتعاونات قراية بس', coordinator: 'يضيف ويتابع التعاونات', manager: 'كله + الدفع والاستيراد والباك أب' },
+  series: { viewer: 'يشوف السلاسل والحلقات', writer: 'يكتب الحلقات', manager: 'يضيف سلاسل ويظبط إعداداتها' },
+  sales: { viewer: 'متابعة: يشوف فريق المبيعات النهارده قراية بس', sales_agent: 'سيلز: شغله هو بس (عملاؤه والسلات والمتابعات)', service_agent: 'خدمة عملاء: شغله هو بس (الرضا والمشاكل)', agent: 'سيلز + خدمة عملاء: شغله هو بس', manager: 'الفريق كله والسلات والرضا وشغل كل موظف' },
+  csbot: { viewer: 'يشوف اللوحة قراية بس', agent: 'التصعيدات (خدمة العملاء) أو المهتمين (السيلز) اللي عليه بس', manager: 'اللوحة وكل التصعيدات والمهتمين والكوبونات والتقارير' },
+  fulfillment: { viewer: 'متابعة: يشوف لوحة التجهيز قراية بس', fulfillment: 'تجهيز: يجهّز ويأكد التجميعات (من غير إصدار)', manager: 'الإصدار والملفات وأوامر Claude' },
+  ads: { viewer: 'يشوف داشبورد الإعلانات', media_buyer: 'ميديا باير: يسجّل الصرف + داشبورد حملاته', manager: 'كل الحسابات الإعلانية وإعداداتها' },
+  seo: { viewer: 'يشوف تقارير السيو', seo: 'شغل السيو', manager: 'السيو كله' },
+  suppliers: { viewer: 'يشوف الموردين والمشتريات', buyer: 'يسجّل المشتريات', manager: 'كله' },
+  star: { viewer: 'يشوف درجته هو', manager: 'يشوف ترتيب الفريق ويكتب تقييم المدير' },
+};

@@ -1,0 +1,23 @@
+// صوت تنبيه جوه التطبيق (لما المنصة مفتوحة ويوصل إشعار أو رسالة). صوت مولّد، من غير ملفات.
+// المتصفح بيسمح بالصوت بعد أول لمسة/ضغطة في الصفحة، فبنجهّزه وقتها. الكتم من «حسابي» (localStorage).
+let ctx = null;
+const unlock = () => { try { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.(); } catch {} };
+['pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, unlock, { passive: true, capture: true }));
+
+export const soundOn = () => localStorage.getItem('mahal_sound') !== 'off';
+export const setSound = on => on ? localStorage.removeItem('mahal_sound') : localStorage.setItem('mahal_sound', 'off');
+
+let last = 0;
+// kind: note (إشعار) نغمتين طالعين · chat (رسالة) نقرة خفيفة
+export function chime(kind = 'note') {
+  if (!soundOn() || !ctx || Date.now() - last < 1500) return;
+  last = Date.now();
+  const notes = kind === 'chat' ? [[880, 0, .09]] : [[660, 0, .12], [990, .13, .18]];
+  for (const [f, t, d] of notes) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + t;
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.25, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + d);
+    o.connect(g).connect(ctx.destination); o.start(at); o.stop(at + d + 0.02);
+  }
+  navigator.vibrate?.(kind === 'chat' ? 60 : [120, 60, 120]);
+}

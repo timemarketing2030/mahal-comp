@@ -7,7 +7,10 @@
 // المنتج: سطر في الكتالوج items/<id> بحالة status:'journey' و journey:{ req, line, steps:{…}, data:{…}, startedAt }
 //         ولما يتعتمد بيبقى status:'ready' (جاهز للرفع) ويفضل معاه journey للتاريخ.
 
-export const FIELD_TYPES = ['text', 'area', 'html', 'list', 'url', 'money', 'num', 'rows', 'images', 'sections'];
+import { rulesOf, descChecks, seoChecks, linkChecks, linkify, plainOf } from './checks.js';
+export { rulesOf, rulesText, withWeight, sentenceChecks, normAr, keywordsOf } from './checks.js';
+
+export const FIELD_TYPES = ['text', 'area', 'html', 'list', 'url', 'money', 'num', 'rows', 'images', 'sections', 'links'];
 
 // القالب الافتراضي (البراند يعدّله من «إعدادات الرحلة»)
 export const DEFAULT_STEPS = [
@@ -19,7 +22,7 @@ export const DEFAULT_STEPS = [
     { key: 'j:competitors', label: 'لينكات المنافسين', type: 'list' },
     { key: 'j:keywords', label: 'الكلمات المفتاحية', type: 'list', required: true }] },
   { id: 'pricing', on: 'request', name: 'التسعير وبدء المنتجات', icon: '💰', kind: 'pricing', after: ['suggest', 'research'], fields: [] },
-  { id: 'desc', on: 'product', name: 'الوصف', icon: '✍️', after: [], fields: [
+  { id: 'desc', on: 'product', name: 'الوصف', icon: '✍️', after: [], checks: 'desc', fields: [
     { key: 'subtitle', label: 'العنوان الفرعي', type: 'text' },
     { key: 'description', label: 'الوصف', type: 'sections', required: true }] },
   { id: 'images', on: 'product', name: 'الصور', icon: '📸', after: [], fields: [
@@ -29,13 +32,14 @@ export const DEFAULT_STEPS = [
     { key: 'j:storeLink', label: 'اللينك', type: 'url' },
     { key: 'j:rating', label: 'التقييم', type: 'text' },
     { key: 'j:decision', label: 'القرار', type: 'text' }] },
-  { id: 'seo', on: 'product', name: 'السيو', icon: '🔍', after: [], fields: [
+  { id: 'seo', on: 'product', name: 'السيو', icon: '🔍', after: [], checks: 'seo', fields: [
     { key: 'seoTitle', label: 'عنوان الصفحة', type: 'text', required: true },
     { key: 'seoSlug', label: 'رابط الصفحة', type: 'text' },
     { key: 'seoDesc', label: 'وصف الصفحة', type: 'area', required: true },
     { key: 'tags', label: 'الوسوم', type: 'list' },
-    { key: 'j:alt', label: 'وصف الصور (Alt)', type: 'text' },
-    { key: 'j:schema', label: 'Schema', type: 'area' }] },
+    { key: 'j:alt', label: 'وصف الصور (Alt)، كل صورة في سطر', type: 'area' },
+    { key: 'j:schema', label: 'Schema', type: 'area' },
+    { key: 'j:links', label: '🔗 الهيبرة: كلمة من الوصف ولينكها', type: 'links' }] },
   { id: 'review', on: 'product', name: 'مراجعة الوصف والسيو', icon: '🧐', kind: 'review', after: ['desc', 'seo'], fields: [
     { key: 'j:reviewNote', label: 'ملاحظات المراجعة', type: 'area' }] },
   { id: 'approve', on: 'product', name: 'الاعتماد النهائي', icon: '✅', kind: 'approve', after: ['desc', 'images', 'store', 'seo', 'review'], fields: [] },
@@ -58,6 +62,8 @@ export function normalize(cfg = {}) {
     requireCost: cfg.requireCost !== false,
     digits: +cfg.digits || 3,
     names: cfg.names || {},
+    rules: rulesOf(cfg),
+    design: designOf(cfg),
   };
 }
 
@@ -93,15 +99,71 @@ export function clean(field, v) {
   if (t === 'money' || t === 'num') { const n = v === '' || v == null ? null : +String(v).replace(/[^\d.\-]/g, ''); return n == null || !isFinite(n) ? null : n; }
   if (t === 'list' || t === 'images') return (Array.isArray(v) ? v : String(v ?? '').split(/\n|،|,/)).map(text).filter(Boolean).slice(0, 200);
   if (t === 'rows') return (Array.isArray(v) ? v : []).slice(0, 100).map(r => Object.fromEntries((field.cols || []).map(([k]) => [k, text(r?.[k]).slice(0, 1000)]))).filter(r => Object.values(r).some(Boolean));
+  if (t === 'links') return (Array.isArray(v) ? v : []).slice(0, 50).map(r => ({ w: text(r?.w).slice(0, 200), u: text(r?.u).slice(0, 1000) })).filter(r => r.w || r.u);
   if (t === 'url') { const s = text(v); return /^https?:\/\//i.test(s) ? s.slice(0, 1000) : s ? 'https://' + s.replace(/^\/+/, '').slice(0, 990) : ''; }
   return String(v ?? '').slice(0, 20000);
 }
 
 // الوصف بالأقسام: قالب القسم [{n,label}] + القيم {n: نص} ← HTML
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-export function composeSections(tpl, vals) {
-  return (tpl || []).map(s => [s.label, text(vals?.[s.n])]).filter(([, v]) => v)
-    .map(([l, v]) => (l ? `<h3>${esc(l)}</h3>` : '') + v.split(/\n{2,}/).map(p => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('')).join('\n');
+// ─────────── الوصف النهائي (اللي بيترفع على المتجر) ───────────
+// نفس تنسيق «جاهز للرفع» القديم: إطار، اسم المنتج، الجملة، جدول مواصفات، وأقسام بأيقونات، وختم البراند (إعداد design.seal).
+// الألوان والأيقونات إعداد للبراند في config/journey.design (اللي مش مكتوب بياخد دول).
+export const DESIGN_DEFAULT = {
+  seal: '',
+  styles: { box: 'direction: rtl; text-align: right; border: 1.5px solid #8b7355; border-radius: 10px; padding: 18px; background: #ffffff', h2: 'color: #3d2e1f; font-size: 22px; margin: 0 0 10px',
+    p: 'color: #1f1f1f; font-size: 16px; line-height: 1.9; margin: 0 0 14px', h3: 'color: #b08d57; font-size: 18px; margin: 18px 0 10px', tb: 'width: 100%; border-collapse: collapse; font-size: 15px',
+    th: 'background: #f6f1ea; border: 1px solid #d9cfc1; padding: 8px; color: #5a4e42; font-weight: bold', td: 'border: 1px solid #d9cfc1; padding: 8px', ul: 'line-height: 2; font-size: 15px; margin: 0',
+    g: 'background: #f6f1ea; padding: 10px 12px; font-size: 15px; margin: 0', a: 'color: #1155cc; text-decoration: underline', end: 'text-align: center; color: #b08d57; margin: 18px 0 0; font-weight: bold; border-top: 1px dashed #d9cfc1' },
+  specTitle: 'المواصفات',
+  // [نمط عنوان القسم، أيقونة، شكل (ul/ol/box)، علامة قبل كل سطر، العنوان اللي يظهر]
+  sections: [['^مناسب', '🎯', 'ul', '✅ ', 'مناسب لـ'], ['^الضمان', '🛡️', 'box', '', 'الضمان'], ['^ميز|^مميزات', '✨', 'ul', '🌿 ', 'المميزات'], ['^طريقة', '🔥', 'ol', '', 'طريقة الاستخدام'],
+    ['^محتويات', '📦', 'ul', '• ', 'محتويات البوكس'], ['^المقدمة|^القلب|^القاعدة', '🌸', 'spec', '', 'النوتات العطرية']],
+  specIcon: '🪵',
+};
+const designOf = cfg => ({ ...DESIGN_DEFAULT, ...(cfg?.design || {}), styles: { ...DESIGN_DEFAULT.styles, ...(cfg?.design?.styles || {}) } });
+
+// opts: { rules, name, qty, links, design } ← الجملة بتتبني بالاسم والوزن، خانات «(الجملة)» مابتظهرش في الوصف،
+// الأقسام بنفس العنوان ورا بعض بتبقى قايمة، والأقسام الفردية العادية بتبقى صفوف في جدول المواصفات، واللينكات بتتحط على كلماتها.
+export function composeSections(tpl, vals, opts = {}) {
+  const R = opts.rules, L = R?.sentence?.labels || {};
+  const D = opts.design || DESIGN_DEFAULT, S = D.styles;
+  const hidden = new Set([L.feature, L.suit, L.guarantee].filter(Boolean).map(text));
+  const sent = R ? descChecks(R, tpl, vals, opts).sentence : null;
+  const kindOf = lab => D.sections.find(x => new RegExp(x[0]).test(lab));
+  // 1) قراية الأقسام بالترتيب
+  const items = [];
+  for (const s of tpl || []) {
+    const lab = text(s.label);
+    if (hidden.has(lab)) continue;
+    const isSent = lab === text(L.sentence);
+    const v = isSent && sent ? sent.sentence : text(vals?.[s.n]);
+    if (v) items.push({ lab, v, isSent });
+  }
+  // 2) تجميع: الجملة/النص الأول ← lead · قسم معروف ← بلوكه · نفس العنوان مكرر ← قايمة · فردي ← صف مواصفات
+  const blocks = [];
+  const count = {}; for (const it of items) count[it.lab] = (count[it.lab] || 0) + 1;
+  for (const it of items) {
+    const last = blocks[blocks.length - 1];
+    if (it.isSent) { blocks.push({ k: 'lead', items: [it.v] }); continue; }
+    const sec = kindOf(it.lab);
+    const key = sec ? 'sec:' + sec[4] : count[it.lab] > 1 ? 'list:' + it.lab : 'spec';
+    if (last && last.key === key) { last.items.push(sec?.[2] === 'spec' || key === 'spec' ? [it.lab, it.v] : it.v); continue; }
+    if (sec) blocks.push({ key, k: sec[2], icon: sec[1], pre: sec[3], title: sec[4], items: [sec[2] === 'spec' ? [it.lab, it.v] : it.v] });
+    else if (key === 'spec') blocks.push({ key, k: 'spec', icon: D.specIcon, title: D.specTitle, items: [[it.lab, it.v]] });
+    else blocks.push({ key, k: 'ul', icon: '', pre: '• ', title: it.lab, items: [it.v] });
+  }
+  const br = v => esc(v).replace(/\n/g, '<br>');
+  let h = `<div style="${S.box}">` + (opts.name ? `<h2 style="${S.h2}">${esc(opts.name)}</h2>` : '');
+  for (const b of blocks) {
+    if (b.k === 'lead') { h += b.items.map(v => v.split(/\n{2,}/).map(p => `<p style="${S.p}">${br(p)}</p>`).join('')).join(''); continue; }
+    h += `<h3 style="${S.h3}">${b.icon ? b.icon + ' ' : ''}${esc(b.title)}</h3>`;
+    if (b.k === 'spec') h += `<table style="${S.tb}"><tbody>` + b.items.map(([l, v], i) => `<tr><td style="${S.th}${i ? '' : '; width: 35%'}">${esc(l)}</td><td style="${S.td}">${br(v)}</td></tr>`).join('') + '</tbody></table>';
+    else if (b.k === 'box') h += b.items.map(v => `<p style="${S.g}">${br(v)}</p>`).join('');
+    else { const tg = b.k === 'ol' ? 'ol' : 'ul'; h += `<${tg} style="${S.ul}">` + b.items.map(v => `<li>${b.pre || ''}${br(v)}</li>`).join('') + `</${tg}>`; }
+  }
+  h += (D.seal ? `<p style="${S.end}">${esc(D.seal)}</p>` : '') + '</div>';
+  return opts.links?.length ? linkify(h, opts.links, S.a) : h;
 }
 export const templateFor = (cfg, category) => cfg.templates[text(category)] || cfg.templates['*'] || null;
 
@@ -157,23 +219,67 @@ export function myTasks(cfg, who, requests, items, { all = false } = {}) {
 const nowIso = () => new Date().toISOString();
 export function fieldsPatch(step, doc, values, isItem, cfg = null) {
   const patch = {};
+  const dataP = isItem ? 'journey.data.' : 'data.';
+  const keyPath = k => k.startsWith('j:') ? dataP + k.slice(2) : k;
+  let secs = null, links = null, descKey = null;
   for (const f of step.fields) {
     if (!(f.key in (values || {}))) continue;
     if (f.type === 'sections') {
       const v = values[f.key];
       if (v && typeof v === 'object' && !Array.isArray(v)) {
-        const secs = Object.fromEntries(Object.entries(v.sections || {}).map(([k, x]) => [String(k).slice(0, 20), String(x ?? '').slice(0, 8000)]));
-        patch[(isItem ? 'journey.data.' : 'data.') + 'sections'] = secs;
-        // الوصف بيتبني من القالب على السيرفر (مش من اللي المتصفح بعته) لو للقسم قالب
-        const tpl = cfg ? templateFor(cfg, doc?.category) : null;
-        patch[f.key.startsWith('j:') ? (isItem ? 'journey.data.' : 'data.') + f.key.slice(2) : f.key] = (tpl ? composeSections(tpl, secs) : String(v.html ?? '')).slice(0, 60000);
-      } else patch[f.key.startsWith('j:') ? (isItem ? 'journey.data.' : 'data.') + f.key.slice(2) : f.key] = String(v ?? '').slice(0, 60000);
+        secs = Object.fromEntries(Object.entries(v.sections || {}).map(([k, x]) => [String(k).slice(0, 20), String(x ?? '').slice(0, 8000)]));
+        patch[dataP + 'sections'] = secs;
+        descKey = f.key;
+        if (!(cfg && templateFor(cfg, doc?.category))) patch[keyPath(f.key)] = String(v.html ?? '').slice(0, 60000);
+      } else patch[keyPath(f.key)] = String(v ?? '').slice(0, 60000);
       continue;
     }
-    const path = f.key.startsWith('j:') ? (isItem ? 'journey.data.' : 'data.') + f.key.slice(2) : f.key;
-    patch[path] = clean(f, values[f.key]);
+    patch[keyPath(f.key)] = clean(f, values[f.key]);
+    if (f.type === 'links') links = patch[keyPath(f.key)];
+  }
+  // الوصف بيتبني من القالب على السيرفر (مش من اللي المتصفح بعته): لما الأقسام أو الهيبرة تتغير
+  const tpl = cfg ? templateFor(cfg, doc?.category) : null;
+  if (tpl && (secs || links)) {
+    const cur = (isItem ? doc?.journey?.data : doc?.data) || {};
+    const key = descKey || 'description';
+    patch[keyPath(key)] = composeSections(tpl, secs || cur.sections || {}, { rules: cfg.rules, design: cfg.design, name: doc?.name, qty: cur.size, links: links || cur.links || [] }).slice(0, 60000);
   }
   return patch;
+}
+
+// تشيك المرحلة (القواعد): صفوف [البند، الرسالة، تمام؟]. ctx.req = الطلب (فيه الكلمات المفتاحية)
+export function stepChecks(cfg, step, doc, ctx = {}) {
+  const kind = step.checks;
+  if (!kind || !doc) return [];
+  const R = cfg.rules || rulesOf({});
+  const data = doc.journey?.data || doc.data || {};
+  const keywords = ctx.req?.data?.keywords || data.keywords || [];
+  if (kind === 'desc') {
+    const tpl = templateFor(cfg, doc.category);
+    return tpl ? descChecks(R, tpl, data.sections || {}, { name: doc.name, qty: data.size, keywords, fragNotes: data.fragNotes }).rows : [];
+  }
+  if (kind === 'seo') return [
+    ...seoChecks(R, { title: doc.seoTitle, slug: doc.seoSlug, desc: doc.seoDesc, tags: doc.tags, alt: data.alt, schema: data.schema }, keywords),
+    ...linkChecks(R, data.links || [], plainOf(doc.description)),
+  ];
+  return [];
+}
+export const descSig = d => { let h = 0; for (const c of plainOf(d?.description || '') + '|' + JSON.stringify(d?.journey?.data?.sections || {})) h = (h * 31 + c.codePointAt(0)) >>> 0; return h.toString(36); };
+// الوصف اتغير (نصه أو أقسامه)؟ المراحل اللي فيها هيبرة (لينكات جوه الوصف) وخلصت بترجع، ومعاها اللي بعدها.
+export function descReopen(cfg, doc, step, patch, at = nowIso()) {
+  if (!step.fields.some(f => f.type === 'sections')) return {};
+  const after = applyPatch(doc, patch), now = descSig(after);
+  if (now === descSig(doc)) return {};
+  const out = {};
+  for (const s of cfg.steps) {
+    if (s.id === step.id || s.on !== 'product' || !s.fields.some(f => f.type === 'links') || !isDone(doc, s.id)) continue;
+    // لو اتسجّل الوصف اللي اتراجع عليه: يرجع بس لو الجديد مختلف عنه
+    const seen = doc.journey?.steps?.[s.id]?.descSig;
+    if (seen && seen === now) continue;
+    out['journey.steps.' + s.id] = { done: false, returned: { note: '🔁 الوصف اتعدّل بعد ما خلصت: راجع اللينكات وخلّص تاني', by: 'system', byName: 'المنصة', at } };
+    for (const d of dependents(cfg, s.id)) if (isDone(doc, d)) out['journey.steps.' + d] = { done: false, reopened: at, by: 'system' };
+  }
+  return out;
 }
 // نفس الـ patch بس متطبّق على نسخة من المستند (عشان نتأكد من الناقص قبل ما نكتب)
 export function applyPatch(doc, patch) {
@@ -186,7 +292,7 @@ export function applyPatch(doc, patch) {
   return d;
 }
 
-export function act(cfg, who, a, doc) {
+export function act(cfg, who, a, doc, ctx = {}) {
   const isItem = a.kind === 'item';
   const step = stepById(cfg, a.step);
   if (!step) throw new Error('المرحلة دي مش موجودة.');
@@ -217,12 +323,17 @@ export function act(cfg, who, a, doc) {
   const patch = fieldsPatch(step, doc, a.values, isItem, cfg);
   // تعديل المدير على مرحلة خلصت بيرجّع اللي بعدها (عشان يتراجع تاني)
   if (st === 'done' && Object.keys(patch).length) for (const d of dependents(cfg, step.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: who.email };
+  // الوصف اتغير بعد ما مرحلة الهيبرة (السيو) خلصت ← ترجع لصاحبها يراجع اللينكات (زي «🔁 الوصف اتعدّل» في القديم)
+  const reDesc = isItem ? descReopen(cfg, doc, step, patch, at) : {};
+  if (Object.keys(reDesc).length) Object.assign(patch, reDesc);
   if (a.op === 'save') return { patch, log: `حفظ «${step.name}»` };
   if (a.op !== 'done') throw new Error('الخطوة دي مش مفهومة.');
   const after = applyPatch(doc, patch);
   const miss = missing(step, after);
-  if (miss.length) throw new Error('ناقص: ' + miss.join('، '));
-  patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at };
+  const bad = stepChecks(cfg, step, after, ctx).filter(r => !r[2]);
+  if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
+  if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
+  patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at, ...(isItem && step.fields.some(f => f.type === 'links') ? { descSig: descSig(after) } : {}) };
   if (step.kind === 'approve') { patch.status = 'ready'; patch['journey.doneAt'] = at; }
   return { patch, log: step.kind === 'approve' ? 'اعتمد المنتج (جاهز للرفع)' : `خلّص «${step.name}»` };
 }
@@ -252,3 +363,26 @@ export const reqProgress = (cfg, req, items) => {
   return { lines: lines.length, started: lines.filter(l => l.sku).length, products: made.length, ready: made.filter(i => i.status !== 'journey').length };
 };
 export { uniq };
+
+// ─────────── ملفات الدرايف (نفس ملفات النظام القديم: الوصف، السيو، «📋 جاهز للرفع») ───────────
+// بترجع الملفات اللي تتكتب في فولدر المنتج بعد ما المرحلة تخلص. السيرفر بيكتبها بالوسيط (driveDoc) ولو فشل مابيوقفش الرحلة.
+const escH = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function seoHtml(doc) {
+  const d = doc?.journey?.data || {};
+  const row = (k, v) => `<p><b>${escH(k)}:</b> ${escH(v || '—')}</p>`;
+  const links = (d.links || []).map(l => `<li>${escH(l.w)} ← ${escH(l.u)}</li>`).join('');
+  return '<h2>🔍 السيو</h2>' + row('عنوان الصفحة', doc.seoTitle) + row('رابط الصفحة', doc.seoSlug) + row('وصف الصفحة', doc.seoDesc) +
+    row('الوسوم', (doc.tags || []).join('، ')) + `<p><b>وصف الصور (Alt):</b></p><pre>${escH(d.alt || '—')}</pre>` +
+    `<p><b>Schema:</b></p><pre>${escH(d.schema || '—')}</pre>` + (links ? `<p><b>🔗 الهيبرة:</b></p><ul>${links}</ul>` : '');
+}
+export function driveFiles(stepId, doc) {
+  if (!doc) return [];
+  const sku = doc.sku || doc.id || '', name = doc.name || '';
+  const head = `<h1>${escH(sku)} — ${escH(name)}</h1>`;
+  const desc = () => (doc.subtitle ? `<p><b>العنوان الفرعي:</b> ${escH(doc.subtitle)}</p>` : '') + (doc.description || '');
+  if (stepId === 'desc') return [{ key: 'desc', title: `${sku} — ✍️ الوصف`, html: head + desc() }];
+  if (stepId === 'seo') return [{ key: 'seo', title: `${sku} — 🔍 السيو`, html: head + seoHtml(doc) }];
+  if (stepId === 'approve') return [{ key: 'final', title: `${sku} — 📋 جاهز للرفع`,
+    html: head + '<h2>📝 الوصف</h2>' + desc() + '<hr>' + seoHtml(doc) }];
+  return [];
+}

@@ -60,6 +60,9 @@ table.roles select { padding:4px 6px; }
 .legacy { display:flex; flex-direction:column; height:calc(100vh - 90px); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:#fff; }
 .legacy-bar { display:flex; justify-content:space-between; gap:10px; padding:8px 14px; background:#faf9f6; border-bottom:1px solid var(--line); font-size:.85em; color:var(--muted); }
 .legacy iframe { flex:1; border:0; width:100%; }
+/* لحد ما النظام القديم يحمّل (الاستوديو بياخد لحد 20 ثانية): رسالة فوق الإطار بدل شاشة بيضا */
+.legacy { position:relative; }
+.legacy:not(.loaded)::after { content:'⏳ بيفتح النظام… أول مرة ممكن تاخد لحد 20 ثانية'; position:absolute; inset:auto 0 0 0; top:40%; text-align:center; color:var(--muted); font-size:.95em; pointer-events:none; }
 .planned { text-align:center; padding:60px 20px; max-width:560px; margin:0 auto; } .planned .big { font-size:3em; }
 .login { max-width:440px; margin:10vh auto; background:#fff; border:1px solid var(--line); border-radius:20px; padding:32px; text-align:center; }
 .login h1 { margin:0; } .login h1::first-letter { color:var(--accent); }
@@ -318,3 +321,63 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .tk-side { flex:none; }
 .tk-empty { text-align:center; color:var(--muted); padding:28px 8px; } .tk-empty .big { font-size:2.2em; margin-bottom:6px; }
 .tk-tag { font-size:.72em; background:#fff4d6; color:#8a6400; border-radius:10px; padding:1px 6px; } .tk-person.on .tk-tag { background:rgba(255,255,255,.2); color:#fff; }
+/* الشات الداخلي */
+.nav-badge { margin-inline-start:auto; min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:#dc2626; color:#fff; font:700 11px/18px system-ui; text-align:center; }
+.chat { display:grid; grid-template-columns:280px 1fr; gap:12px; height:calc(100vh - 120px); min-height:420px; }
+.chat-side { overflow:auto; background:var(--card, #fff); border-radius:12px; padding:10px; border:1px solid #e5e1d8; }
+.chat-actions { margin-bottom:8px; }
+.chat-group { margin:10px 0 4px; }
+.chat-item { display:flex; align-items:center; gap:8px; padding:7px 8px; border-radius:10px; cursor:pointer; color:inherit; text-decoration:none; }
+.chat-item:hover, .chat-item.on { background:#f1ede4; }
+.chat-item .chat-name { display:flex; flex-direction:column; min-width:0; flex:1; }
+.chat-item .chat-name small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.chat-item.unread b::after { content:''; display:inline-block; width:8px; height:8px; border-radius:50%; background:#dc2626; margin-inline-start:6px; vertical-align:middle; }
+.chat-pane { display:flex; flex-direction:column; min-height:0; background:var(--card, #fff); border-radius:12px; border:1px solid #e5e1d8; padding:10px; }
+.chat-head { display:flex; align-items:center; gap:8px; padding-bottom:8px; border-bottom:1px solid #eee; }
+.chat-msgs { flex:1; overflow:auto; padding:10px 4px; display:flex; flex-direction:column; gap:6px; }
+.chat-day { align-self:center; font-size:.75em; color:#888; background:#f4f1ea; padding:2px 10px; border-radius:10px; margin:6px 0; }
+.msg { max-width:78%; align-self:flex-start; background:#f1ede4; padding:6px 10px; border-radius:12px; display:flex; flex-direction:column; }
+.msg.mine { align-self:flex-end; background:#dcefe2; }
+.msg-text { white-space:pre-wrap; word-break:break-word; }
+.msg-from { font-weight:700; color:var(--brand, #444); }
+.msg small.muted { font-size:.7em; align-self:flex-end; }
+.chat-input { display:flex; gap:8px; align-items:flex-end; padding-top:8px; border-top:1px solid #eee; }
+.chat-input textarea { flex:1; resize:none; max-height:140px; font:inherit; padding:8px; border-radius:10px; border:1px solid #ddd; }
+.chat-pick { display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:4px; max-height:260px; overflow:auto; }
+.chat-back { display:none; }
+@media (max-width: 799px) {
+  .chat { grid-template-columns:1fr; height:calc(100vh - 100px); }
+  .chat.open .chat-side { display:none; }
+  .chat:not(.open) .chat-pane { display:none; }
+  .chat-back { display:inline-block; font-size:1.2em; }
+}
+.chat-tools { display:flex; gap:2px; }
+.chat-tools button { font-size:1.25em; padding:4px; text-decoration:none; }
+.chat-panel { display:flex; flex-wrap:wrap; gap:4px; max-height:190px; overflow:auto; padding:6px; border-top:1px solid #eee; }
+.chat-panel[hidden] { display:none; }
+.chat-panel .emo { font-size:1.5em; background:none; border:0; cursor:pointer; padding:2px 4px; border-radius:8px; }
+.chat-panel .stk { background:none; border:0; cursor:pointer; padding:2px; border-radius:10px; }
+.chat-panel .stk img { width:56px; height:56px; }
+.chat-panel .emo:hover, .chat-panel .stk:hover, .chat-panel .men:hover { background:#f1ede4; }
+.chat-panel .men { background:#fff; border:1px solid #ddd; border-radius:14px; padding:4px 10px; cursor:pointer; font:inherit; }
+.msg.sticker { background:none; padding:0; }
+.msg-sticker { width:120px; height:120px; }
+.msg-text.big { font-size:2.2em; line-height:1.2; }
+.msg-text .mention { color:#1d4ed8; }
+.msg-text.me-mentioned { background:#fff7cc; border-radius:6px; padding:0 4px; }
+.goal-bar { height:6px; background:var(--line,#e5e0d6); border-radius:4px; overflow:hidden; margin:4px 0; } .goal-bar i { display:block; height:100%; background:#1a7f37; } .goal-bar i.neg { background:#c62828; }
+.kpi.goal small { display:block; }
+/* «شغلي» موظف المبيعات */
+.sw { display:flex; flex-direction:column; gap:8px; max-width:760px; }
+.sw .ff-order { background:var(--card,#fff); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.sw .ff-order.muted { opacity:.65; }
+.sw-caps { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; }
+.sw-cap { display:flex; flex-direction:column; gap:3px; align-items:flex-start; text-align:start; background:var(--card,#fff); border:1px solid var(--line); border-radius:14px; padding:12px; cursor:pointer; font:inherit; color:inherit; }
+.sw-cap.wide { width:100%; } .sw-cap.red { border-color:#b3261e; background:#fdf3f2; } .sw-cap.gold { border-color:#b8862f; background:#fbf5ea; } .sw-cap.ok { border-color:#2e7d32; }
+.sw-cap .goal-bar { width:100%; }
+.sw-dlg { border:0; border-radius:16px; padding:14px; width:min(560px,94vw); max-height:92vh; overflow:auto; }
+.sw-dlg::backdrop { background:rgba(0,0,0,.45); }
+.sw-dlg .f { display:flex; flex-direction:column; gap:4px; margin-top:10px; }
+.sw-dlg input, .sw-dlg select, .sw-dlg textarea { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; }
+.sw-dlg .chip { cursor:pointer; font:inherit; font-size:.85em; } .sw-dlg .chip.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+.sw-shot { display:flex; flex-direction:column; align-items:center; gap:4px; border:2px dashed var(--line); border-radius:12px; padding:14px; margin-top:10px; cursor:pointer; text-align:center; }

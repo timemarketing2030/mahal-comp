@@ -5,6 +5,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
 import * as M from './influencers-model.js';
+import { modRole } from './roles.js';
 
 const WS = 'workspaces/mahal';
 const db = () => getFirestore('mahal');
@@ -14,7 +15,7 @@ async function roleOf(auth, brandId) {
   const email = auth?.token?.email?.toLowerCase();
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db().doc(`${WS}/members/${email}`).get()).data();
-  const role = (m?.isAdmin || m?.isOwner) ? 'manager' : m?.brands?.[brandId]?.modules?.influencers;
+  const role = modRole(m, brandId, 'influencers');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على البلوجرز.');
   return role;
 }

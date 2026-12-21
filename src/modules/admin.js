@@ -1,7 +1,8 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
 import { h, card, empty, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
-import { MODULES, ROLE_LABELS } from './index.js';
+import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
+import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
@@ -41,6 +42,18 @@ export async function render(ctx) {
   if (q.get('ch') && ctx.brand) { ui.sec = 'brand:' + ctx.brand.id; ui.btab = 'channels'; }
   const nav = h('nav', { class: 'adm-nav' });
   const main = h('div', { class: 'adm-main' });
+  // المالك بيشوف الإدارة قراية بس (التعديل لمدير النظام): أي زرار أو خانة بيتقفل، ما عدا التنقل و«افتح لوحته»
+  const ro = !!(ctx.member?.isOwner && !ctx.member?.isAdmin);
+  if (ro) {
+    main.classList.add('adm-ro');
+    main.addEventListener('click', e => {
+      const el = e.target.closest('button, input, select, textarea, label');
+      if (!el || el.closest('.tabs, .adm-subtabs, [data-ro="ok"]')) return;
+      e.preventDefault(); e.stopPropagation();
+      alert('الإدارة عندك قراية بس. أي تعديل بيعمله مدير النظام.');
+    }, true);
+    if (!document.getElementById('adm-ro-css')) document.head.append(h('style', { id: 'adm-ro-css' }, '.adm-ro input, .adm-ro select, .adm-ro textarea { pointer-events:none; background:#f6f5f1; }'));
+  }
   const results = h('div', { class: 'adm-results', hidden: true });
   let brandList = [];
   const go = (sec, btab) => { ui.sec = sec; if (btab) ui.btab = btab; ui.q = ''; search.value = ''; results.hidden = true; draw(); };
@@ -72,6 +85,7 @@ export async function render(ctx) {
   }
   await draw();
   return h('div', { class: 'adm' },
+    ro ? h('div', { class: 'card small', style: 'background:#fff8e6' }, '👀 الإدارة عندك قراية بس: تشوف الفريق والإعدادات والسجل ولوحة أي حد، والتعديل من مدير النظام.') : null,
     h('div', { class: 'adm-top' }, h('div', { class: 'adm-search-wrap' }, search, results)),
     h('div', { class: 'adm-body' }, nav, main));
 }
@@ -82,7 +96,7 @@ async function guides() {
     h('div', { style: 'margin-top:12px' }, await connectors())));
 }
 
-const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always);
+const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always && !m.follows);
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
 const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
 // فريق تطبيق المبيعات بييجي من هنا: أي تغيير في أدوار المبيعات بيتنقل للتطبيق (لو البراند وافق إن المنصة هي الأساس)
@@ -191,6 +205,14 @@ function brandEditor(b, store, refresh, redraw, go) {
           h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       note);
   };
+  // مسؤول قناة البيع (زي أمازون/نون): بيظهرله طلباتها ومنتجاتها اللي لسه مااترفعتش في «صفحتي» وتاب «منصاتي»
+  const teamP = store.members().then(ms => ms.filter(m => m.isAdmin || m.isOwner || m.brands?.[b.id])).catch(() => []);
+  const ownerSel = ch => {
+    const sel = h('select', { title: 'مسؤول القناة', onchange: e => { ch.owner = e.target.value || null; save(false, `مسؤول ${CONNECTORS[ch.type]?.name || ch.type}: ${e.target.selectedOptions[0]?.textContent || 'محدش'}`); } },
+      h('option', { value: '' }, '👤 مسؤولها: محدش'));
+    teamP.then(ms => sel.append(...ms.map(m => h('option', { value: m.email, selected: String(ch.owner || '').toLowerCase() === m.email.toLowerCase() }, '👤 ' + (m.name || m.email)))));
+    return sel;
+  };
   const channelRow = (ch, i) => {
     const c = CONNECTORS[ch.type];
     if (c?.kind === 'ads') return adRow(ch, i, c);
@@ -270,7 +292,8 @@ function brandEditor(b, store, refresh, redraw, go) {
       h('div', { class: 'channel-head' },
         h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
           h('span', { class: 'pill ' + STATUS_PILL[st] }, CHANNEL_STATUS[st]), ' ',
-          h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } })),
+          h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } }),
+          c?.kind === 'sales' ? [' ', ownerSel(ch)] : null),
         h('span', { class: 'chips' },
           spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
             h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
@@ -308,7 +331,7 @@ function brandEditor(b, store, refresh, redraw, go) {
     const cfg = b.modules[m.id] || {};
     const noLegacy = m.status === 'legacy' && !cfg.legacyUrl;
     const missing = (m.requires || []).filter(cap => !brandHas(b, cap));
-    const note = noLegacy ? 'النظام الحالي خاص بأرض الأجداد، هيتاح للبراند ده لما القسم ينتقل للمنصة'
+    const note = noLegacy ? 'النظام القديم للقسم ده مش متحط للبراند ده (لينك النظام في إعدادات القسم)، وهيتاح لكل البراندات لما القسم يبقى جوه المنصة'
       : missing.length ? 'محتاج قناة فيها: ' + missing.map(x => CAPABILITY_LABELS[x] || x).join('، ')
       : m.status === 'planned' ? 'قريبًا' : '';
     return h('label', { title: note },
@@ -319,7 +342,7 @@ function brandEditor(b, store, refresh, redraw, go) {
   const modConfig = brandModules.filter(m => m.config && b.modules[m.id]?.enabled).map(m => h('details', { class: 'rules-group' },
     h('summary', {}, `⚙️ إعدادات ${m.icon} ${m.name}`),
     h('div', { class: 'row' }, m.config.map(f => f.type === 'bool'
-      ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!b.modules[m.id][f.id],
+      ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: b.modules[m.id][f.id] ?? !!f.def,
           onchange: e => { b.modules[m.id][f.id] = e.target.checked; save(true, `${e.target.checked ? 'شغّل' : 'وقّف'} ${f.label}`); } }), ` ${f.label}`)
       : field(f.label, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
       onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } }))))));
@@ -458,7 +481,11 @@ async function perms({ store }, redraw) {
     h('th', { scope: 'row' }, m.name || m.email),
     h('td', {}, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.manager, 'aria-label': `مدير براند ${B.name}`, title: 'ينزّل مهام ويبعت تنبيهات لكل فريق البراند، والمساعد الذكي بيوريه كل أقسامه',
       onchange: async e => {
-        const x = touch(m); if (e.target.checked) x.manager = true; else delete x.manager; tidy(m);
+        const x = touch(m);
+        // مدير البراند = مدير في كل الأقسام المفعّلة ما عدا الحسابات (الحسابات للمالك ومدير النظام والمحاسب)
+        if (e.target.checked) { x.manager = true; enabled.filter(mod => mod.id !== 'accounting').forEach(mod => { x.modules[mod.id] = 'manager'; }); }
+        else delete x.manager;
+        tidy(m);
         await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
       } })),
     enabled.map(mod => h('td', {}, h('select', { 'aria-label': `${m.name || m.email}: ${mod.name}`, onchange: async e => {
@@ -466,9 +493,19 @@ async function perms({ store }, redraw) {
       if (v) x.modules[mod.id] = v; else delete x.modules[mod.id]; tidy(m);
       await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${v ? ROLE_LABELS[v] || v : 'مالوش دور'}`);
       if (mod.id === 'sales') syncSales(store, B.id);
-    } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))))));
+    } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, title: ROLE_HELP[mod.id]?.[r] || '', selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))))));
+  // ملخص كل دور بيشوف إيه، عشان اللي بيوزّع الأدوار (خصوصًا في براند جديد) يفتكر
+  const help = h('details', { class: 'rules-group', open: !staff.some(m => m.brands?.[B.id]) },
+    h('summary', {}, '📖 كل دور بيشوف إيه'),
+    h('p', { class: 'small' }, 'القاعدة: الموظف يشوف شغله وتخصصه بس. الإدارة (مدير القسم في قسمه، مدير البراند، المالك، مدير النظام) تشوف القسم كله. واحد ممكن ياخد أكتر من دور في أقسام مختلفة.'),
+    h('p', { class: 'small' }, '👑 ', BRAND_MANAGER_HELP),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), h('th', {}, 'الأدوار'))),
+      h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', mod.name),
+        h('td', { class: 'small' }, mod.roles.map(r => h('div', {}, h('b', {}, ROLE_LABELS[r] || r), ': ', ROLE_HELP[mod.id]?.[r] || '—')))))))));
   return card('الصلاحيات',
     h('div', { class: 'tabs' }, brandList.map(b => h('button', { class: b.id === B.id ? 'on' : '', onclick: () => { ui.permBrand = b.id; redraw(); } }, b.name))),
+    help,
     suggest,
     staff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
       h('thead', {}, h('tr', {}, h('th', {}, 'العضو'), h('th', {}, '👑 مدير البراند'), enabled.map(mod => h('th', {}, mod.icon, ' ', mod.name)))),
@@ -484,7 +521,7 @@ async function boards({ store, user }) {
   const { byPersonDay } = await import('./sessions-view.js');
   const days = byPersonDay(sessions);
   const openAs = m => {
-    sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); location.hash = '#/'; location.reload();
+    sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); history.replaceState(null, '', location.pathname + location.search + '#/all/mytasks'); location.reload(); // من غير hashchange: كان بيعلّق على «بيحمّل…»
   };
   const mood = (d, on) => on ? '🟢 فاتح المنصة دلوقتي' : !d.length ? '😴 مادخلش الأسبوع ده' : d.length >= 5 ? '🔥 حاضر طول الأسبوع' : '🙂 بيدخل';
   return card('لوحات الفريق',
@@ -498,8 +535,29 @@ async function boards({ store, user }) {
         h('p', { class: 'small' }, rolesLine(m, brandList)),
         h('p', {}, mood(d, on)),
         h('p', { class: 'muted small' }, d.length ? `اشتغل ${d.length} يوم من آخر 7 · ${dur(act)} شغل فعلي` : 'مفيش دخول في آخر 7 أيام'),
-        h('button', { class: 'primary', onclick: () => openAs(m) }, '👁️ افتح لوحته'));
+        h('div', { class: 'chips' },
+          h('button', { class: 'primary', 'data-ro': 'ok', onclick: () => openAs(m) }, '👁️ افتح لوحته'),
+          d.length ? null : h('button', { 'data-ro': 'ok', onclick: async e => {
+            const t = inviteText(m, brandList);
+            try { await navigator.clipboard.writeText(t); e.target.textContent = '✓ اتنسخت — ابعتها له'; }
+            catch { prompt('انسخ الرسالة دي وابعتها له:', t); }
+          } }, '📋 انسخ رسالة الدخول')));
     })) : empty('مفيش حد في الفريق غيرك لسه.'));
+}
+
+// رسالة دخول جاهزة للي لسه مادخلش: اللينك، يدخل بإيميله، يفعّل الإشعارات، وأقسامه فين
+function inviteText(m, brandList) {
+  const first = String(m.name || '').split(' ')[0];
+  const mods = brandList.flatMap(b => modulesFor(m, b).filter(x => x.scope === 'brand' && !x.always && x.id !== 'home').map(x => x.name + (brandList.length > 1 ? ` (${b.name})` : '')));
+  return [
+    `السلام عليكم${first ? ' ' + first : ''} 🌿`,
+    'الشغل بقى من المنصة الجديدة، لينك واحد لكل حاجة:',
+    location.origin + location.pathname,
+    `1) ادخل بزرار جوجل بإيميلك ${m.email}`,
+    '2) أول ما تدخل دوس «🔔 فعّل الإشعارات» عشان المهام توصلك على الموبايل.',
+    '3) افتح «صفحتي»: هتلاقي فيها كل اللي مستنيك' + (mods.length ? '، وأقسامك: ' + [...new Set(mods)].join('، ') : '') + '.',
+    'لو حاجة مش ظاهرة لك ابعتلي 🙏',
+  ].join('\n');
 }
 
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.

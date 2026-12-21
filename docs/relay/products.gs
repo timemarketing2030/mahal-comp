@@ -7,13 +7,15 @@
  *      PUT    products/{id}            (تحديث الحقول اللي اتغيرت)
  *      POST   products/{id}/status     (إظهار/إخفاء)
  *      DELETE products/images/{id}     (مسح صورة قديمة بعد ما الجديدة اترفعت)
+ *      POST   products/tags            (وسم جديد بالاسم لو مش موجود على سلة)
  *    مثال لو الفحص بـ regex:
- *      /^(POST products|PUT products\/\d+|POST products\/\d+\/status|DELETE products\/images\/\d+)$/
+ *      /^(POST products|PUT products\/\d+|POST products\/\d+\/status|DELETE products\/images\/\d+|POST products\/tags)$/
  *
  * 2) في doPost بعد التأكد من المفتاح (req.key) ضيف التوزيع ده قبل سطر طلب سلة العادي:
  *      if (req.action === 'driveImages') return json_(relayDriveImages_(req));
  *      if (req.action === 'driveUpload') return json_(relayDriveUpload_(req));
  *      if (req.action === 'sallaImage')  return json_({ body: relaySallaImage_(req) });
+ *      if (req.action === 'driveDoc')    return json_(relayDriveDoc_(req));   // ملفات الوصف والسيو و«جاهز للرفع» (Google Docs)
  *    (json_ = الدالة اللي الوسيط بيرجّع بيها JSON. relayCall في السيرفر بياخد out.body،
  *     فلو الوسيط بيلف الرد في {body: ...} يبقى driveImages/driveUpload كمان يتلفوا زي sallaImage.)
  */
@@ -75,5 +77,25 @@ function relaySallaImage_(req) {
       payload: { photo: blob, default: req.isDefault ? '1' : '0', alt: String(req.alt || ''), sort: String(req.sort || 1) } });
     var c = r.getResponseCode(), j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
     return { ok: c < 300, status: c, error: c < 300 ? '' : ((j.error && j.error.message) || r.getContentText().slice(0, 200)) };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+
+// ملف Google Doc جوه فولدر المنتج من HTML (الوصف / السيو / جاهز للرفع). لو فيه ملف بنفس الاسم بيتحدّث مكانه (نفس اللينك).
+function relayDriveDoc_(req) {
+  try {
+    var pf = relayProductFolder_(req.root, req.sku, req.name, true);
+    var title = String(req.title || (req.sku + ' — ملف')).slice(0, 200);
+    var old = pf.getFilesByName(title), id = old.hasNext() ? old.next().getId() : null;
+    var html = '<html><head><meta charset="utf-8"></head><body dir="rtl">' + String(req.html || '') + '</body></html>';
+    var boundary = 'mahal' + Date.now();
+    var meta = id ? {} : { name: title, mimeType: 'application/vnd.google-apps.document', parents: [pf.getId()] };
+    var body = '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify(meta) +
+      '\r\n--' + boundary + '\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n' + html + '\r\n--' + boundary + '--';
+    var url = 'https://www.googleapis.com/upload/drive/v3/files' + (id ? '/' + id : '') + '?uploadType=multipart&fields=id,webViewLink';
+    var r = UrlFetchApp.fetch(url, { method: id ? 'patch' : 'post', contentType: 'multipart/related; boundary=' + boundary, payload: Utilities.newBlob(body).getBytes(),
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    var j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+    if (r.getResponseCode() >= 300) return { ok: false, error: (j.error && j.error.message) || r.getContentText().slice(0, 200) };
+    return { ok: true, id: j.id, url: j.webViewLink || ('https://docs.google.com/document/d/' + j.id + '/edit'), folder: pf.getUrl() };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
