@@ -122,3 +122,9 @@ test('مواسم الإعلانات: المراحل حسب التاريخ', asyn
   const r = adSeasons(all, '2027-01-10').find(x => x.id === 'ramadan27');
   assert.equal(r.warmFrom, '2027-02-01'); assert.match(r.tip, /تهنئة/);
 });
+
+test('أرقام المحتوى للموظف المثالي: مفاتيح مقاييس الدور', () => {
+  assert.deepEqual(M.starRow({ name: 'س', onTimePct: 80, done: 5, avgStars: 4.5, ideasOk: 2, replied: 3, replyMin: 40, returned: 1 }),
+    { name: 'س', onTimePct: 80, delivered: 5, stars: 4.5, ideas: 2, replyMin: 40, returned: 1 });
+  assert.equal(M.starRow({ name: 'ص', done: 0, replied: 0, replyMin: 0 }).replyMin, null);
+});
