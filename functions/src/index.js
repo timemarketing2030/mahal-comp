@@ -1001,7 +1001,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
       .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
@@ -1011,6 +1011,8 @@ async function brandSummary(brandId, from, to, light = false) {
     // الأرقام الفعلية من ميسر/OTO/تيك توك (العملية ممكن تتسجل قبل الطلب بشوية والشحنة بعده بأيام)
     db.collection(`${B}/m/accounting/actuals`).where('at', '>=', new Date(Date.parse(start) - 3 * 864e5).toISOString())
       .where('at', '<', new Date(Date.parse(end) + 30 * 864e5).toISOString()).get().catch(() => ({ docs: [] })),
+    // الرواتب على مستوى المنصة، وكل براند بياخد نصيبه (الأرقام لكل موظف مابترجعش هنا، المجموع بس)
+    db.collection(`${WS}/payroll`).get().catch(() => ({ docs: [] })),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1020,7 +1022,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => d.data()),
-    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: expenses.docs.map(d => d.data()),
+    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId)],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
   });
@@ -1336,6 +1338,65 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
   await db.doc(`${WS}/brands/${brandId}`).update({ 'modules.ads.sources': clean });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `حدّد حملات الإعلانات اللي تتحسب على البراند (${clean.length} حساب)`, brandId, by: who.email, at: new Date() });
   return { ok: true, count: clean.length };
+});
+
+// ─────────── الرواتب ───────────
+// بتظهر للمالك ومدير النظام والمحاسب (دور accountant/manager في الحسابات) بس، مش لمشاهد الحسابات.
+// المحاسب بيشوف الموظفين اللي على براند من براندات صلاحيته، ويعدّل اللي كل براندته من صلاحيته.
+// البيانات workspaces/<ws>/payroll (القواعد قافلاها؛ السيرفر بس).
+async function payrollAccess(auth) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const boss = !!(m?.isAdmin || m?.isOwner);
+  const brands = boss ? [] : Object.entries(m?.brands || {}).filter(([, b]) => ACC_EDIT.includes(b?.modules?.accounting)).map(([id]) => id);
+  if (!boss && !brands.length) throw new HttpsError('permission-denied', 'الرواتب للمالك ومدير النظام والمحاسب بس.');
+  return { email, name: m?.name || email, boss, brands };
+}
+export const payroll = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  const who = await payrollAccess(req.auth);
+  const { action, id, row } = req.data || {};
+  const col = db.collection(`${WS}/payroll`);
+  const sees = p => who.boss || Object.keys(p.split || {}).some(b => who.brands.includes(b));
+  const owns = p => who.boss || (Object.keys(p.split || {}).length > 0 && Object.keys(p.split || {}).every(b => who.brands.includes(b)));
+  if (action === 'list') {
+    const rows = (await col.get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.deleted && sees(p));
+    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands };
+  }
+  const ym = v => /^\d{4}-(0[1-9]|1[0-2])$/.test(v || '');
+  const cleanId = v => String(v || '').replace(/[^\w-]/g, '').slice(0, 40);
+  if (action === 'save') {
+    const r = row || {};
+    const name = String(r.name || '').trim().slice(0, 80);
+    const amount = Math.round((+r.amount || 0) * 100) / 100;
+    if (!name) throw new HttpsError('invalid-argument', 'اكتب اسم الموظف.');
+    if (!(amount > 0 && amount < 1e6)) throw new HttpsError('invalid-argument', 'الراتب غلط.');
+    if (!ym(r.from)) throw new HttpsError('invalid-argument', 'شهر البداية غلط.');
+    if (r.until && (!ym(r.until) || r.until < r.from)) throw new HttpsError('invalid-argument', 'شهر النهاية غلط.');
+    const known = new Set((await db.collection(`${WS}/brands`).get()).docs.map(d => d.id));
+    const split = Object.fromEntries(Object.entries(r.split || {}).map(([b, v]) => [b, Math.round(Math.min(100, Math.max(0, +v || 0)) * 100) / 100]).filter(([b, v]) => known.has(b) && v > 0));
+    if (!Object.keys(split).length) throw new HttpsError('invalid-argument', 'اختار براند واحد على الأقل.');
+    const doc = { name, email: String(r.email || '').trim().toLowerCase().slice(0, 120) || null, amount, from: r.from, until: r.until || null,
+      split, note: String(r.note || '').trim().slice(0, 200), currency: 'SAR', deleted: false, by: who.email, at: new Date() };
+    if (!owns(doc)) throw new HttpsError('permission-denied', 'فيه براند مش من صلاحيتك.');
+    const ref = id ? col.doc(cleanId(id)) : col.doc();
+    if (id) { const old = (await ref.get()).data(); if (!old || !owns(old)) throw new HttpsError('permission-denied', 'مش من صلاحيتك.'); }
+    await ref.set(doc, { merge: true });
+    // السجل من غير المبلغ
+    await db.collection(`${WS}/events`).add({ type: 'accounting', text: `${id ? 'عدّل' : 'سجّل'} راتب ${name}`, by: who.email, at: new Date() });
+    return { ok: true, id: ref.id };
+  }
+  if (action === 'stop' || action === 'delete') {
+    const ref = col.doc(cleanId(id)), old = (await ref.get()).data();
+    if (!old || !owns(old)) throw new HttpsError('permission-denied', 'مش من صلاحيتك.');
+    if (action === 'stop') {
+      if (!ym(row?.until) || row.until < old.from) throw new HttpsError('invalid-argument', 'الشهر غلط.');
+      await ref.update({ until: row.until, by: who.email, at: new Date() });
+    } else await ref.update({ deleted: true, by: who.email, at: new Date() });
+    await db.collection(`${WS}/events`).add({ type: 'accounting', text: `${action === 'stop' ? 'وقّف' : 'مسح'} راتب ${old.name}`, by: who.email, at: new Date() });
+    return { ok: true };
+  }
+  throw new HttpsError('invalid-argument', 'حركة مش معروفة.');
 });
 
 // ─────────── داشبورد الإعلانات (من الـ API، بدل ملف الشهر) ───────────

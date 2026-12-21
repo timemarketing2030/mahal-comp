@@ -310,3 +310,27 @@ export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = []) {
   }
   return out;
 }
+
+// ─────────── الرواتب ───────────
+// workspaces/<ws>/payroll/<id> { name, email, amount, from: 'YYYY-MM', until: 'YYYY-MM'|null, split: { <brandId>: نسبة }, note, deleted }
+// الموظف اللي شغال على أكتر من براند راتبه بيتوزّع بالنسب (لو مجموعها مش 100 بتتظبط بالتناسب).
+// كل براند بياخد نصيبه كمصروف شهري «رواتب» بيتوزّع على أيام الشهر زي أي مصروف ثابت.
+export function payrollShare(p, brandId) {
+  const s = p?.split || {};
+  const tot = Object.values(s).reduce((a, v) => a + Math.max(0, +v || 0), 0);
+  return tot > 0 ? Math.max(0, +s[brandId] || 0) / tot : 0;
+}
+export function payrollExpenses(payroll, brandId) {
+  return (payroll || []).filter(p => p && !p.deleted && +p.amount > 0 && /^\d{4}-\d{2}$/.test(p.from || ''))
+    .map(p => ({ amount: r2(+p.amount * payrollShare(p, brandId)), date: p.from + '-01', category: 'salaries', recurring: 'monthly', until: p.until || null }))
+    .filter(e => e.amount > 0);
+}
+// نصيب كل براند من رواتب شهر معيّن (للعرض)
+export function payrollByBrand(payroll, ym) {
+  const out = {};
+  for (const p of payroll || []) {
+    if (!p || p.deleted || !(+p.amount > 0) || !p.from || ym < p.from || (p.until && ym > p.until)) continue;
+    for (const b of Object.keys(p.split || {})) { const v = +p.amount * payrollShare(p, b); if (v) out[b] = r2((out[b] || 0) + v); }
+  }
+  return out;
+}
