@@ -100,7 +100,8 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `الفلوس راحت فين في ${mon}؟`, h('a', { href: moneyHref }, 'التفاصيل ←')), where));
 
   const team = h('div', { class: 'dash-team' }, h('div', { class: 'dash-dim' }, 'بيجيب الفريق…'));
-  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `مين داوم النهارده وأداؤه في ${mon}`, h('a', { href: '#/all/star' }, 'الموظف المثالي ←')), team));
+  const teamNote = h('div', { class: 'dash-dim', style: 'margin-top:10px' });
+  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `مين داوم النهارده وأداؤه في ${mon}`, h('a', { href: '#/all/star' }, 'الموظف المثالي ←')), team, teamNote));
 
   const brandRows = brands.length > 1 ? h('div', { class: 'dash-brands' }) : null;
   if (brandRows) dash.append(h('section', { class: 'dash-box' }, h('h3', {}, 'كل براند'), brandRows));
@@ -154,7 +155,11 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
     const score = Object.fromEntries((perf || []).map(r => [String(r.email).toLowerCase(), r]));
     const on = m => !!first[m.email.toLowerCase()], sc = m => score[m.email.toLowerCase()]?.score ?? -1;
     tTeam.v.textContent = `${staff.filter(on).length}/${staff.length}`; tTeam.s.textContent = 'دخلوا المنصة النهارده';
-    const color = s => s >= 85 ? '#5fd3b0' : s >= 65 ? '#e7c86a' : '#ff8a80';
+    // أول أيام الشغل على المنصة الأرقام بتبقى قليلة (الحضور من سجل الدخول): نوضّح ده بدل ما الدرجة تبان وحشة
+    const days = Math.max(0, ...(perf || []).map(r => r.attendance?.find(a => a.id === 'presentDays')?.value || 0));
+    const early = days < 5;
+    const color = s => early ? '#6b7d92' : s >= 85 ? '#5fd3b0' : s >= 65 ? '#e7c86a' : '#ff8a80';
+    teamNote.textContent = early ? 'الأداء بيتحسب من أول ما الفريق بدأ يدخل المنصة، والدرجات هتتظبط مع أيام الشغل.' : 'الأداء من 100: الشغل المطلوب من كل واحد + الحضور + تقييم المدير.';
     team.replaceChildren(...staff.slice().sort((a, b) => on(b) - on(a) || sc(b) - sc(a)).map(m => {
       const e = m.email.toLowerCase(), p = score[e];
       return h('div', { class: 'dash-p' + (on(m) ? '' : ' off') },
