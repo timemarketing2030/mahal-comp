@@ -83,7 +83,13 @@ export const MODULES = [
   {
     id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
-    config: [{ id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' }],
+    config: [
+      { id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' },
+      { id: 'monthTarget', label: 'تارجت مبيعات الشهر (رقم بعملة البراند، زي 80000)' },
+      { id: 'targetRoas', label: 'تارجت العائد (المبيعات ÷ الصرف، زي 3.5)' },
+      { id: 'budgets', label: 'ميزانية الشهر بالسيناريوهات: اسم=عائد:ميزانية بفاصلة | (زي: عادي=2:20000|أداء عالي=3:30000)' },
+      { id: 'settleDays', label: 'أيام لحد ما المبيعات والصرف يثبتوا (الافتراضي 2): الأحدث منها «لسه مش نهائي» ومابيدخلش في العائد والميزانية' },
+    ],
   },
   {
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',

@@ -580,7 +580,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   }
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
   const snap = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', ['under_review', 'in_progress']).get();
-  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي'].filter(Boolean).join(' ');
+  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
@@ -1307,7 +1307,9 @@ async function adsReport(brandId, from, to) {
   const attr = attribute(ads.campaigns, orders, firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
   return { currency, from, to, picked, attribution: { ...attr, from: firstAd > from ? firstAd : from }, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
-    campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5) };
+    campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5),
+    // ملاحظات اليوم (من «تسجيل الصرف») عشان تظهر على الرسم والجدول
+    notes: Object.fromEntries(Object.entries(manual).filter(([d, x]) => d >= from && d <= to && String(x?.notes || '').trim()).map(([d, x]) => [d, String(x.notes).slice(0, 300)])) };
 }
 
 // ربط اسم حملة في الـ UTM (من طلبات المتجر) بحملة إعلانية، لما الاسمين مختلفين. campaignId فاضي = شيل الربط.

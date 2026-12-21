@@ -93,13 +93,17 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   const opts = chOpts(settings, type);
   // قاعدة البراند: المنتج الجديد يترفع ظاهر للعملاء ولا مخفي (قواعد الشغل ← المنتجات)
   const hidden = (await loadRules(db, WS, brandId)).uploadVisible === 'hidden';
+  // قاعدة الربح بتاعة البراند (شحن + عمولة + تسويق) عشان «ربح بالسالب» يتحسب صح
+  const rule = P.profitRule(brand);
   const pulled = await pullChannel(db, WS, brandId, type);
   const items = await loadCatalog(db, B, ids);
   const { rows } = P.match(items, pulled.list, type);
   const cats = P.categoryIndex(pulled.list, opts.categoryMap);
   const plan = rows.map(({ item, remote }) => {
     const categoryId = item.category ? cats.get(String(item.category).trim().replace(/\s+/g, ' ')) || null : null;
-    const p = P.planPush(type, item, remote, { ...opts, categoryId, brandRef: opts.brandRef, hidden });
+    // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
+    const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
+    const p = P.planPush(type, item, remote, { ...opts, categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule });
     if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = `القسم «${item.category}» مش لاقيه على المنصة`;
     return { id: item.id, sku: item.sku, name: item.name, ...p };
   });

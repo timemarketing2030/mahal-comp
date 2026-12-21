@@ -33,6 +33,7 @@ export const SEED = {
         mirrorPrice: 'one', mirrorStatusId: '338109418',
         couponWho: 'agent', couponMax: 10, couponPerDay: 0,
         uploadVisible: 'visible', campaignApprovers: ['admin', 'projectManager', 'ads'],
+        profitShip: '25', profitPayPct: '4', profitMktPct: '20',
       },
     },
     {
