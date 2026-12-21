@@ -60,3 +60,17 @@ test('noon FBN csv rows → orders', async () => {
   const b = normalizeNoonFbnOrder(orders[1], { brandId: 'ajdad' });
   assert.equal(b.status, 'delivered'); assert.equal(b.customer.city, 'Jeddah, KSA');
 });
+
+import { amazonShipmentBody } from '../src/marketplaces.js';
+test('amazon: confirmShipment body — remaining qty only, Other + Aramex, fails without items/tracking', () => {
+  const b = amazonShipmentBody({ marketplaceId: 'A17E79C6D8DWNP', tracking: 47123456789, shipDate: '2026-12-21T10:00:00Z', items: [
+    { OrderItemId: '111', QuantityOrdered: 2, QuantityShipped: 0 }, { OrderItemId: '222', QuantityOrdered: 1, QuantityShipped: 1 }, { QuantityOrdered: 1 }] });
+  assert.equal(b.marketplaceId, 'A17E79C6D8DWNP');
+  assert.deepEqual(b.packageDetail.orderItems, [{ orderItemId: '111', quantity: 2 }]);
+  assert.equal(b.packageDetail.carrierCode, 'Other');
+  assert.equal(b.packageDetail.carrierName, 'Aramex');
+  assert.equal(b.packageDetail.trackingNumber, '47123456789');
+  assert.equal(b.packageDetail.shipDate, '2026-12-21T10:00:00.000Z');
+  assert.throws(() => amazonShipmentBody({ items: [{ OrderItemId: '1', QuantityOrdered: 1, QuantityShipped: 1 }], tracking: 'x' }), /ماتشحنتش/);
+  assert.throws(() => amazonShipmentBody({ items: [{ OrderItemId: '1', QuantityOrdered: 1 }] }), /رقم التتبع/);
+});

@@ -373,6 +373,12 @@ export async function render(ctx) {
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
         h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
+        b.channel === 'amazon' ? b.orders.filter(o => o.tracking && !o.confirmed).map(o => h('div', { class: 'small', style: 'background:#fff4e0;border-radius:6px;padding:6px 8px;margin:4px 0' },
+          h('b', {}, '📮 ' + o.ref + ': '), o.confirmError ? 'تأكيد الشحن على أمازون ماتمش: ' + o.confirmError : 'الشحن لسه ماتأكدش على أمازون',
+          role !== 'viewer' ? h('button', { class: 'btn small', style: 'margin-inline-start:6px', onclick: async e => { const bt = e.currentTarget; bt.disabled = true;
+            try { const r = await store.call('bundles', { brandId: brand.id, action: 'amazonConfirm', number: o.ref }); toast(r.ok ? `✓ اتأكد شحن ${o.ref} على أمازون` : '⚠️ ' + r.error); await load(); }
+            catch (x) { toast('⚠️ ' + x.message); bt.disabled = false; } } }, '📮 أكّد على أمازون') : null,
+          o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح في Seller Central ↗') : null)) : null,
         b.orders.filter(o => o.problem).map(o => h('div', { class: 'small', style: 'background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
         h('div', { class: 'ff-files' },
@@ -541,7 +547,8 @@ export async function render(ctx) {
       h('button', { class: 'btn small primary', onclick: () => confirmRun(`إصدار بوليصة أرامكس للطلب ${o.number} باسم ${f.name.value || '…'} (${f.city.value})؟ دي هتتحسب على حساب أرامكس.`, async () => {
         const r = await store.call('bundles', { brandId: brand.id, action: 'aramexShip', channel: ch, number: String(o.number),
           to: { name: f.name.value.trim(), phone: f.phone.value.trim(), city: f.city.value.trim(), line: f.line.value.trim() }, cod: Number(f.cod.value) || 0 });
-        axOpen = null; toast(`✓ أرامكس ${r.awb} — دخلت تجميعة ${r.bundle}`);
+        axOpen = null;
+        toast(`✓ أرامكس ${r.awb} — دخلت تجميعة ${r.bundle}` + (r.confirm ? (r.confirm.ok ? ' · ✓ اتأكد الشحن على أمازون' : ' · ⚠️ تأكيد أمازون ماتمش: ' + r.confirm.error) : ''));
         if (r.labelUrl) window.open(r.labelUrl, '_blank', 'noopener'); }) }, '🚚 أصدر البوليصة'));
   }
 
