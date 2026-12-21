@@ -106,9 +106,11 @@ export const MODULES = [
     ],
   },
   {
-    id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',
-    roles: ['viewer', 'seo', 'manager'],
+    // أول جزء: «بحث جوجل» من سيرش كونسول (functions: seoSearch). باقي داشبورد السيو بيتبني فوقه.
+    id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'live',
+    roles: ['viewer', 'seo', 'manager'], load: () => import('./seo/index.js'),
     summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
+    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). إيميل المنصة لازم يتضاف «محدود» عليها' }],
   },
   {
     id: 'suppliers', name: 'الموردين والمشتريات', icon: '🤝', scope: 'brand', status: 'planned',

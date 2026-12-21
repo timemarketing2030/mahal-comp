@@ -37,6 +37,7 @@ import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveIma
 import { canImages } from './journey-fn.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
+import { siteOf, seoReport, errorText as seoError, GSC_SCOPE } from './seo.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -1261,6 +1262,39 @@ async function serverEmail() {
   try { return await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email', { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(5000) }).then(r => r.text()); }
   catch { return 'حساب السيرفر'; }
 }
+// ─────────── السيو: بيانات «بحث جوجل» من سيرش كونسول ───────────
+// الدالة دي بتشتغل بحساب أدمن Firebase بتاع المشروع (سيرش كونسول مابيقبلش حساب السيرفر الافتراضي *-compute@developer)،
+// والإيميل ده بيتضاف «محدود» على خاصية البراند. الخاصية نفسها إعداد في البراند: modules.seo.gscSite
+const PROJECT = process.env.GCLOUD_PROJECT || (() => { try { return JSON.parse(process.env.FIREBASE_CONFIG || '{}').projectId; } catch { return ''; } })();
+const SEO_SA = PROJECT ? `firebase-adminsdk-fbsvc@${PROJECT}.iam.gserviceaccount.com` : undefined;
+const seoCache = new Map();
+export const seoSearch = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
+  const { brandId, days, fresh } = req.data || {};
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  if (!brandId || !modRole(m, brandId, 'seo')) throw new HttpsError('permission-denied', 'مالكش صلاحية على سيو البراند ده.');
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const site = siteOf(brand.modules?.seo?.gscSite);
+  const me = await serverEmail();
+  if (!site) return { linked: false, serverEmail: me };
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
+  const key = `${brandId}|${site}|${days}|${today}`, hit = seoCache.get(key);
+  if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
+  const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + GSC_SCOPE,
+    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(10000) }).then(r => r.json()).catch(() => ({}));
+  if (!t.access_token) throw new HttpsError('unavailable', 'مقدرتش آخد صلاحية قراية سيرش كونسول.');
+  try {
+    const data = { linked: true, serverEmail: me, ...(await seoReport({ site, days, token: t.access_token, today })) };
+    seoCache.set(key, { at: Date.now(), data });
+    if (seoCache.size > 50) seoCache.delete(seoCache.keys().next().value);
+    return data;
+  } catch (e) {
+    throw new HttpsError('failed-precondition', seoError(e, site, me));
+  }
+});
+
 export const accountingInfo = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
   await accRole(req.auth, req.data?.brandId);
   return { serverEmail: await serverEmail() };
