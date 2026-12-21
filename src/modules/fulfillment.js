@@ -327,16 +327,23 @@ export async function render(ctx) {
     const ref = String(p.ref), amt = p.total ? `${p.total} ر.س` : '';
     const owner = ['السلام عليكم 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${p.customer || ''}${amt ? ' — ' + amt : ''}`, 'وصل؟ 🙏'].join('\n');
     const cust = `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
-    const msg = (label, text, phone) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
+    const msg = (label, text, phone, kind) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
-      h('div', { class: 'ff-files' }, h('a', { class: 'btn small primary', href: wa(phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب'), h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ')));
+      h('div', { class: 'ff-files' }, h('a', { class: 'btn small primary', href: wa(phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب'), h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ'),
+        kind ? handoffBtn(p, kind, text) : null));
     return h('div', { class: 'ff-transfer' },
-      msg('💬 رسالة أبو فهد', owner, ''),
-      msg('💬 رسالة الدعم للعميل', cust, p.phone),
+      msg('💬 رسالة المالك (تأكيد التحويل)' + (R.ownerPhone ? '' : ' — رقمه مش متسجل في القواعد'), owner, R.ownerPhone || ''),
+      msg('💬 رسالة الدعم للعميل', cust, p.phone, 'transfer'),
       isMgr || canIss ? h('div', { class: 'ff-files' },
         canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره') : null,
         h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(p) }, '❌ اتلغى')) : null);
   }
+  // «حوّلها لخدمة العملاء»: مهمة عاجلة في «مهامي» لأقل حد عنده شغل بدور خدمة العملاء في البراند + تنبيه
+  const handoffBtn = (p, kind, text) => h('button', { class: 'btn small', onclick: async e => {
+    const b = e.currentTarget; b.disabled = true;
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'handoff', ref: String(p.ref), kind, text, phone: p.phone || '', customer: p.customer || '' });
+      b.textContent = r.already ? `✓ عند ${r.assigneeName} من قبل` : `✓ اتحولت لـ ${r.assigneeName}`; toast(b.textContent); }
+    catch (x) { b.disabled = false; toast('⚠️ ' + x.message); } } }, '📌 حوّلها لخدمة العملاء (عاجل)');
   // رسايل الدعم الجاهزة للإهداء والعنوان الناقص (زي اللوحة القديمة): واتساب العميل مباشرة أو نسخ.
   const support = R.supportPhone ? `\nولو حاب تكلمنا مباشرة: واتساب ${R.supportPhone}` : '';
   function supportBox(p) {
@@ -348,7 +355,7 @@ export async function render(ctx) {
     return h('div', { class: 'ff-transfer' }, out.map(([label, text]) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
       h('div', { class: 'ff-files' }, p.phone ? h('a', { class: 'btn small primary', href: wa(p.phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب') : null,
-        h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ')))));
+        h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ'), handoffBtn(p, /العنوان/.test(label) ? 'address' : 'gift', text)))));
   }
   async function cancelOrder(p) {
     const ref = String(p.ref);
