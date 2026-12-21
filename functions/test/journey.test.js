@@ -289,3 +289,12 @@ test('وزن تاني: خيار جوه المنتج الأساسي، رحلته 
   const r = J.act(cfg, W('boss@x.com'), { kind: 'item', step: 'approve', op: 'done', values: {} }, item);
   assert.equal(r.patch.status, 'ready');
 });
+
+test('الطلب: صاحب البحث يعدّل الكلمات المفتاحية بعد ما المرحلة خلصت، من غير ما التسعير يتفتح تاني', () => {
+  const q = { code: 'REQ-9', steps: { suggest: { done: true }, research: { done: true }, pricing: { done: true } }, data: { keywords: ['عود'] } };
+  const r = J.act(cfg, W('seo@x.com'), { kind: 'req', step: 'research', op: 'save', values: { 'j:keywords': ['عود', 'عود كمبودي'] } }, q);
+  assert.deepEqual(r.patch['data.keywords'], ['عود', 'عود كمبودي']);
+  assert.equal(r.patch['steps.pricing'], undefined);
+  assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'req', step: 'research', op: 'save', values: {} }, q), /مش دورك/);
+  assert.throws(() => J.act(cfg, W('seo@x.com'), { kind: 'req', step: 'research', op: 'save', values: {} }, { ...q, closed: true }), /اتقفل/);
+});

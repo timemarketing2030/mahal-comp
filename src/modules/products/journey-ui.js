@@ -326,7 +326,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const st = J.stepState(cfg, doc, step);
   const mineStep = J.canStep(cfg, who, step.id);
   // زي «قبل الاعتماد» في القديم: صاحب المرحلة يعدّل شغله اللي خلص طول ما المنتج مااتعتمدش
-  const ownDone = isItem && st === 'done' && !step.kind && doc.status === 'journey' && J.peopleOf(cfg, step.id).includes(who.email);
+  const ownDone = st === 'done' && !step.kind && (isItem ? doc.status === 'journey' : !doc.closed) && J.peopleOf(cfg, step.id).includes(who.email);
   const editable = mineStep && (st === 'open' || ownDone || (who.isMgr && step.kind !== 'pricing'));
   const vals = {};
   const req = isItem ? (state.requests || []).find(r => r.code === doc.journey?.req) : null;
@@ -472,7 +472,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     step.fields.map(fieldEl),
     step.checks ? prevBox : null,
     step.checks ? chkBox : null,
-    !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
+    !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, isItem ? 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.' : 'خلصت. تقدر تعدّل وتحفظ طول ما الطلب مفتوح.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
     fixBoxes,
     retBox,
     h('div', { class: 'bar' },
