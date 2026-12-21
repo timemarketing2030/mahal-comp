@@ -98,6 +98,28 @@ async function defaultBranch(r, token) {
   return d?.id || null;
 }
 
+// عنوان الطلب بالشكل اللي سلة عايزاه: لو التفاصيل فيها أسامي الدولة والمدينة بس، بنجيب أرقامهم من سلة
+async function resolveShipTo(r, token, det) {
+  const direct = shipToOf(det);
+  if (direct) return direct;
+  const a = det?.shipping?.address || det?.ship_to || null;
+  if (!a) return null;
+  const nm = v => String((v && typeof v === 'object' ? v.name : v) || '').trim();
+  const same = (x, n) => !!n && [x.name, x.name_en, x.code, x.name_ar].some(v => String(v || '').trim().toLowerCase() === n.toLowerCase());
+  const cn = nm(a.country), code = String(a.country_code || '').toUpperCase(), cityN = nm(a.city);
+  const cs = (await salla(r, token, 'get', 'countries?per_page=300').catch(() => null))?.body?.data || [];
+  const country = cs.find(x => (code && String(x.code || x.iso_code || '').toUpperCase() === code) || same(x, cn));
+  if (!country || !cityN) return null;
+  let city = null;
+  for (let page = 1; page <= 10 && !city; page++) {
+    const l = (await salla(r, token, 'get', `countries/${country.id}/cities?per_page=100&page=${page}`).catch(() => null))?.body?.data || [];
+    city = l.find(x => same(x, cityN));
+    if (l.length < 100) break;
+  }
+  if (!city) return null;
+  return shipToOf({ ship_to: { ...a, country_id: country.id, city_id: city.id, district: typeof a.district === 'object' ? a.district : undefined } });
+}
+
 // orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
 export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [] } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
@@ -160,12 +182,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   for (const p of toConvert) {
     const body = { delivery_method: 'shipping', courier_id: TARGET };
     if (branch) body.branch_id = branch;
-    let u = await salla(r, token, 'put', 'orders/' + p.id, body);
-    if (u.status === 422 || /invalid_fields/.test(JSON.stringify(u.body || ''))) { // سلة عايزة عنوان الشحن كامل مع الشركة
-      const d = await salla(r, token, 'get', 'orders/' + p.id).catch(() => null);
-      const to = shipToOf(d?.body?.data);
-      if (to) u = await salla(r, token, 'put', 'orders/' + p.id, { ...body, ship_to: to });
-    }
+    // سلة بتطلب مع الشركة: تكلفة الشحن (نفس اللي العميل دفعها، والمجاني 0) وعنوان الشحن بأرقام الدولة والمدينة
+    const d = (await salla(r, token, 'get', 'orders/' + p.id).catch(() => null))?.body?.data || null;
+    body.shipping_cost = Number(d?.amounts?.shipping_cost?.amount ?? d?.amounts?.shipping_cost ?? 0) || 0;
+    const to = await resolveShipTo(r, token, d);
+    if (to) body.ship_to = to;
+    const u = await salla(r, token, 'put', 'orders/' + p.id, body);
     p.convertStatus = u.status;
     if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); continue; }
     // القاعدة إن الإجمالي مايتغيرش بالتحويل: لو سلة حسبت سعر شحن جديد، الطلب مايتصدرش لحد ما حد يراجعه
