@@ -19,6 +19,8 @@ header.top .blogo { margin-inline-end:8px; }
 .brand-switch option { color:#000; }
 .side a { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; color:#fff; text-decoration:none; opacity:.85; }
 .side a:hover { background:rgba(255,255,255,.08); opacity:1; }
+.side .nav-more summary { cursor:pointer; padding:10px 12px; color:#fff; opacity:.7; font-size:.9em; list-style-position:inside; }
+.side .nav-more summary:hover { opacity:1; }
 .side a.on { background:rgba(255,255,255,.16); opacity:1; box-shadow:inset -3px 0 0 var(--accent); }
 .side .ic { width:22px; text-align:center; }
 .side .tag { margin-inline-start:auto; }

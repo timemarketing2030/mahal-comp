@@ -6,6 +6,7 @@
 // hubPick   قسم براند بيفتح من مستوى المنصة باختيار البراند (زي الموظف المثالي)
 // roles     الأدوار المتاحة في القسم، بالترتيب من الأقل للأعلى
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
+// ownerMain القسم بيظهر في القايمة الأساسية للمالك (مراقب)؛ الباقي تحت «باقي الأقسام» عشان القايمة ماتتوهوش
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
 // status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
@@ -13,21 +14,21 @@
 
 export const MODULES = [
   {
-    id: 'home', name: 'الرئيسية', icon: '🏠', scope: 'brand', status: 'live', always: true,
+    id: 'home', ownerMain: true, name: 'الرئيسية', icon: '🏠', scope: 'brand', status: 'live', always: true,
     roles: ['viewer'], load: () => import('./home.js'),
   },
   {
-    id: 'orders', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
+    id: 'orders', ownerMain: true, name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
   },
   {
     // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) بخصائصها. مالهوش تفعيل: بيظهر لأي براند عنده منصة بيع،
     // لأي حد بيشوف الطلبات (نفس صلاحية قراية الطلبات)، ومسؤول القناة بيلاقي قناته الأول.
-    id: 'channels', name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
+    id: 'channels', ownerMain: true, name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
     roles: ['viewer'], load: () => import('./channels.js'),
   },
   {
-    id: 'accounting', name: 'الحسابات', icon: '💰', scope: 'brand', status: 'live',
+    id: 'accounting', ownerMain: true, name: 'الحسابات', icon: '💰', scope: 'brand', status: 'live',
     roles: ['viewer', 'accountant', 'manager'], load: () => import('./accounting/index.js'),
     config: [
       { id: 'productsCollection', label: 'تكلفة من نظام المنتجات القديم (بعد كتالوج المنتجات): اسم المجموعة في Firebase (زي v2_products)' },
@@ -95,7 +96,7 @@ export const MODULES = [
     roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./fulfillment.js'),
   },
   {
-    id: 'ads', name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
+    id: 'ads', ownerMain: true, name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
     config: [
       { id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' },
@@ -121,7 +122,7 @@ export const MODULES = [
   {
     // everyone: يظهر لأي حد في البراند (الدور اللي في القسم نفسه للمدير بس: «مدير القسم» يكتب الأرقام والقواعد)
     // hubPick: بياناته لكل براند، بس بيفتح من «صفحتي» (مستوى المنصة) باختيار البراند، مش من قايمة البراند
-    id: 'star', name: 'الموظف المثالي', icon: '🏆', scope: 'brand', status: 'live', everyone: true, hubPick: true, always: true, central: true,
+    id: 'star', ownerMain: true, name: 'الموظف المثالي', icon: '🏆', scope: 'brand', status: 'live', everyone: true, hubPick: true, always: true, central: true,
     roles: ['viewer', 'manager'], load: () => import('./star/index.js'),
   },
   {
@@ -131,7 +132,7 @@ export const MODULES = [
   },
   {
     // مهامي: المهام اللي عليّا من كل البراندات (أول حاجة في «كل البراندات»). hub: بيفتح من «كل البراندات» مش جوه براند
-    id: 'mytasks', name: 'صفحتي', icon: '👋', scope: 'workspace', status: 'live', hub: true,
+    id: 'mytasks', ownerMain: true, name: 'صفحتي', icon: '👋', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./mytasks.js'),
   },
   {
@@ -141,7 +142,7 @@ export const MODULES = [
   },
   {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
-    id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
+    id: 'finance', ownerMain: true, name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {
@@ -151,11 +152,11 @@ export const MODULES = [
   },
   {
     // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، البراند، القسم) + رسايل خاصة + جروبات. اللينك #/all/chat/<المحادثة>
-    id: 'chat', name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true,
+    id: 'chat', ownerMain: true, name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./chat.js'),
   },
   {
-    id: 'notifications', name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live', hub: true,
+    id: 'notifications', ownerMain: true, name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./notifications.js'),
   },
   {
