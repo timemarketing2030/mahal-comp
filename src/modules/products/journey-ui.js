@@ -320,15 +320,28 @@ function readOnlyRequest(cfg, r) {
 }
 
 // ─────────── فورم مرحلة ───────────
-export function stepDialog(env, cfg, who, kind, doc, step) {
+// مسودة على الجهاز: اللي اتكتب في فورم المرحلة وماتحفظش بيفضل لحد ما يتحفظ (قفل الفورم أو الصفحة مايضيعوش)
+const draftKey = (env, who, kind, doc, step) => `mahal_jdraft:${env.brand.id}:${kind}:${doc.id || doc.code}:${step.id}:${who.email || ''}`;
+const draftGet = k => { try { const d = JSON.parse(localStorage.getItem(k) || 'null'); return d && d.vals && Object.keys(d.vals).length ? d : null; } catch { return null; } };
+const draftSet = (k, vals) => { try { Object.keys(vals).length ? localStorage.setItem(k, JSON.stringify({ vals, at: new Date().toISOString() })) : localStorage.removeItem(k); } catch {} };
+const draftDel = k => { try { localStorage.removeItem(k); } catch {} };
+
+export function stepDialog(env, cfg, who, kind, doc0, step) {
   const { state, brand } = env;
   const isItem = kind === 'item';
+  let doc = doc0;
   const st = J.stepState(cfg, doc, step);
   const mineStep = J.canStep(cfg, who, step.id);
   // زي «قبل الاعتماد» في القديم: صاحب المرحلة يعدّل شغله اللي خلص طول ما المنتج مااتعتمدش
   const ownDone = st === 'done' && !step.kind && (isItem ? doc.status === 'journey' : !doc.closed) && J.peopleOf(cfg, step.id).includes(who.email);
   const editable = mineStep && (st === 'open' || ownDone || (who.isMgr && step.kind !== 'pricing'));
   const vals = {};
+  // رجّع المسودة اللي ماتحفظتش (لو فيه) فوق بيانات المستند
+  const dKey = draftKey(env, who, kind, doc0, step);
+  let draft = editable && step.fields.length ? draftGet(dKey) : null;
+  if (draft) { try { doc = J.applyPatch(doc0, J.fieldsPatch(step, doc0, draft.vals, isItem, cfg)); Object.assign(vals, draft.vals); } catch { draft = null; draftDel(dKey); } }
+  let dirty = !!draft, dTm = null;
+  const touch = () => { dirty = true; clearTimeout(dTm); dTm = setTimeout(() => draftSet(dKey, vals), 400); };
   const req = isItem ? (state.requests || []).find(r => r.code === doc.journey?.req) : null;
   const ret = (isItem ? doc.journey?.steps : doc.steps)?.[step.id]?.returned;
   // 📏 العدّاد والتشيك: بيتحسبوا وانت بتكتب بنفس قواعد السيرفر
@@ -373,13 +386,14 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const rulesList = step.checks ? h('details', { class: 'rules' }, h('summary', {}, '📋 قواعد المرحلة دي'), h('ul', {}, J.rulesText(rules, step.checks).map(t => h('li', {}, t)))) : null;
   const fieldEl = f => {
     const cur = J.getVal(doc, f.key);
-    const set = v => { vals[f.key] = v; };
+    const set = v => { vals[f.key] = v; if (editable) touch(); };
     const lab = h('label', {}, f.label, f.required ? ' *' : '');
     if (f.type === 'rows') {
       const rows = structuredClone(Array.isArray(cur) ? cur : []); if (editable) rows.push({});
       const tb = h('tbody');
-      const fill = () => tb.replaceChildren(...rows.map((r, i) => h('tr', {}, f.cols.map(([k, l]) => h('td', {}, h('input', { value: r[k] || '', placeholder: l, readonly: !editable, dir: k === 'link' ? 'ltr' : 'auto', onchange: e => { r[k] = e.target.value; set(rows); if (i === rows.length - 1 && editable) { rows.push({}); fill(); } } }))))));
-      fill();
+      // السطر الجديد بيتضاف تحت من غير ما الجدول يتعاد رسمه (عشان المؤشر مايطيرش وانت بتكتب)
+      const rowEl = r => h('tr', {}, f.cols.map(([k, l]) => h('td', {}, h('input', { value: r[k] || '', placeholder: l, readonly: !editable, dir: k === 'link' ? 'ltr' : 'auto', onchange: e => { r[k] = e.target.value; set(rows); if (r === rows[rows.length - 1] && editable && e.target.value) { rows.push({}); tb.append(rowEl(rows[rows.length - 1])); } } }))));
+      tb.replaceChildren(...rows.map(rowEl));
       return h('div', {}, lab, h('table', { class: 'rows' }, h('thead', {}, h('tr', {}, f.cols.map(([, l]) => h('th', {}, l)))), tb));
     }
     if (f.type === 'sections') {
@@ -420,7 +434,9 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     try {
       const r = await call(env, { act: 'step', kind, id: isItem ? doc.id : doc.code, step: step.id, op, values: vals, ...extra });
       toast(op === 'save' ? '✅ اتحفظ' : op === 'return' ? '↩️ رجعت' : r.status === 'ready' ? '✅ اتعتمد وبقى جاهز للرفع في الكتالوج' : '✅ خلصت · ' + r.where);
+      clearTimeout(dTm); draftDel(dKey); dirty = false;
       if (op !== 'save') { box.close(); env.redraw(); }
+      else env.reload?.().catch(() => {});   // عشان لو قفل وفتح تاني يلاقي اللي اتحفظ
     } catch (err) { toast('⚠️ ' + err.message); }
     if (btn) btn.disabled = false;
   };
@@ -464,6 +480,8 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const box = modal(h('div', { class: 'jr-form' },
     h('h3', {}, step.icon, ' ', step.name, st === 'done' ? ' ✓' : ''),
     head,
+    draft ? h('div', { class: 'ret' }, '📝 رجّعنا اللي كنت كاتبه وماتحفظش (', fmt(draft.at), '). دوس «💾 احفظ» عشان يتسجّل. ',
+      h('button', { class: 'link small', onclick: () => { clearTimeout(dTm); draftDel(dKey); dirty = false; box.close(); stepDialog(env, cfg, who, kind, doc0, step); } }, 'تجاهله وارجع للمحفوظ')) : null,
     ret && st !== 'done' ? h('div', { class: 'ret' }, '↩️ ', h('b', {}, 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
     prevSummary,
     workNotes({ store: env.store, member: env.member, user: env.user, brand, module: 'products', ref: { id: doc.id, label: (isItem ? doc.sku : doc.code) + ' · ' + doc.name }, suggest: J.peopleOf(cfg, step.id) }),
@@ -478,12 +496,15 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     h('div', { class: 'bar' },
       editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
       editable && st !== 'done' ? h('button', { class: 'primary', onclick: e => send('done', {}, e.target) }, step.kind === 'approve' ? '✅ اعتمد (جاهز للرفع)' : step.kind === 'review' ? '✅ تمام، اتراجع' : '✅ خلصت') : null,
-      h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق'))));
-  if (step.checks) {
+      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته متشال مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); } }, 'إغلاق'))));
+  // الضغط برّه الفورم مايقفلوش وفيه كتابة ماتحفظتش
+  box.guard = () => dirty;
+  {
     const form = box.querySelector?.('.jr-form') || box;
     let tm = null;
-    form.addEventListener('input', e => { if (e.target.matches('input,textarea')) { e.target.dispatchEvent(new Event('change')); clearTimeout(tm); tm = setTimeout(refresh, 120); } });
-    refresh();
+    // كل حرف بيتسجّل في المسودة على طول (مش لما تسيب الخانة بس)
+    form.addEventListener('input', e => { if (e.target.matches('input,textarea') && !e.target.readOnly) { e.target.dispatchEvent(new Event('change')); if (step.checks) { clearTimeout(tm); tm = setTimeout(refresh, 120); } } });
+    if (step.checks) refresh();
   }
   return box;
 }
@@ -656,7 +677,9 @@ const stats = r => h('ul', {}, [
 
 function modal(...children) {
   const inner = h('div', {}, ...children);
-  const m = h('div', { class: 'prd-modal', onclick: e => { if (e.target === m) close(); } }, inner);
+  // القفل بالضغط برّه: لازم الضغطة تبدأ وتخلص برّه (تحديد نص بالماوس مايقفلش)، ومايقفلش لو فيه كتابة ماتحفظتش
+  let downOut = false;
+  const m = h('div', { class: 'prd-modal', onmousedown: e => { downOut = e.target === m; }, onclick: e => { if (e.target === m && downOut && !m.guard?.()) close(); } }, inner);
   const close = () => m.remove();
   document.body.append(m);
   m.close = close;
