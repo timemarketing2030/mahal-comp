@@ -411,6 +411,8 @@ function rulesCard(s, save) {
   return h('div', { class: 'card' }, h('h3', {}, '📏 قواعد الوصف والسيو'),
     h('p', { class: 'muted small' }, 'الأرقام دي بتظهر للفريق جوه فورم الوصف والسيو (العدّاد والتشيك)، و«خلصت» مابتشتغلش غير لما كله يبقى ✅.'),
     h('table', {}, h('tbody', {}, RULE_KEYS.map(([k, l]) => h('tr', {}, h('td', {}, l), h('td', {}, h('input', { type: 'number', min: 0, value: get(k), style: 'width:80px', onchange: e => put(k, e.target.value) })))))),
+    h('label', { class: 'small', style: 'display:block;margin-top:8px' }, 'ختم آخر الوصف (اسم البراند أو جملة الضمان، فاضي = من غير ختم)',
+      h('input', { type: 'text', value: s.design?.seal || '', style: 'width:100%', onchange: e => { s.design = { ...(s.design || {}), seal: e.target.value.trim() }; } })),
     h('button', { class: 'primary', onclick: e => save('عدّل قواعد الوصف والسيو', e.target) }, '💾 احفظ'));
 }
 function settingsView(env, cfg) {
