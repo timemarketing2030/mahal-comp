@@ -644,7 +644,7 @@ function inviteText(m, brandList) {
 }
 
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.
-const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق', security: '🔐 البصمة', notice: '📣 إشعارات' };
+const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق', security: '🔐 البصمة', notice: '📣 إشعارات', perf: '🐢 فتح بطيء' };
 // الباك أب الموحّد: كل يوم 2 الفجر (الرياض) كل بيانات المنصة بتتنسخ في شيتات الباك أب:
 // شيت لكل براند (تاب لكل مجموعة بيانات في كل قسم) + شيت «المنصة» للبيانات العامة. السيرفر: functions/src/backup.js
 async function backupView({ store }, draw) {

@@ -1,6 +1,6 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
-import { store, iosNotInstalled } from './core/store.js';
+import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById, MODULES } from './modules/index.js';
@@ -11,6 +11,10 @@ import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
+// قياس سرعة الفتح على جهاز كل واحد: لو الفتح خد أكتر من 4 ثواني بيتسجل في سجل النشاط («🐢 فتح بطيء») بالمراحل،
+// عشان نعرف البطء من فين (تحميل الملفات، الدخول، قراية العضو، البراندات، ولا القسم نفسه) من غير ما نسأل حد.
+const T = { mods: Math.round(performance.now()) };
+const mark = k => { T[k] ??= Math.round(performance.now()); };
 let ctx = null; // { user, member, brands, brand }
 
 // أي خطأ وقت الفتح يبان للشخص برسالة وزرار «جرّب تاني» بدل ما الشاشة تفضل على «بيحمّل…» من غير ما حد يعرف ليه
@@ -21,12 +25,14 @@ store.onAuth(user => boot(user).catch(e => {
     h('button', { class: 'link', onclick: () => signOut().finally(() => location.reload()) }, 'خروج')));
 }));
 async function boot(user) {
-  if (!user) return renderLogin();
+  mark('auth');
+  if (!user) { T.login = true; return renderLogin(); }
   // حساب باسورد اتعمل من برّه ومش متأكد: مالوش دخول (القواعد كمان رافضاه)
   if (user.provider === 'password' && !user.verified) return renderNoAccess(user);
   // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
   const brandsP = store.brands().catch(() => null); // بيفشل للموظف (مش مدير)، وساعتها بنقرا برانداته بالـ ID تحت
   const member = await store.member(user.email);
+  mark('member');
   if (!member) return renderNoAccess(user);
   // دخول واحد في السجل لكل جلسة متصفح
   // قفل بالبصمة على الجهاز ده (اختياري من «حسابي»): كل ما التطبيق يتفتح من جديد
@@ -50,10 +56,16 @@ async function boot(user) {
     if (other) { me = other; as = { email: va, name: other.name || va }; } else sessionStorage.removeItem('mahal_viewas');
   } else if (va) sessionStorage.removeItem('mahal_viewas');
   const brands = brandsFor(me, (await brandsP) || await store.brands(me));
+  mark('brands');
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
-  route();
+  route().finally(() => {
+    if (T.ready || T.login) return; // أول فتحة بس، ومش لو كان على شاشة الدخول (وقت كتابة الباسورد مش بطء)
+    mark('ready');
+    if (T.ready > 4000) store.log('perf', `فتح المنصة في ${(T.ready / 1000).toFixed(1)} ث`, { t: T, device: deviceName(),
+      net: navigator.connection?.effectiveType || '', app: matchMedia('(display-mode: standalone)').matches, sw: !!navigator.serviceWorker?.controller });
+  });
   pendingLink();
   watchAccess(user.email, va && as ? as.email : null);
 }
