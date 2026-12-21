@@ -233,3 +233,31 @@ test('الرواتب: الموظف على براندين بيتوزّع بالن
   assert.ok(Math.abs(day.salaries * 31 - 1750) < 0.01);
   assert.equal(acc.payrollShare({ split: {} }, 'a'), 0);
 });
+
+test('قواعد القنوات: عمولة أمازون وشحنه، وربط منتج القناة بمنتج سلة، والصافي حسب القناة', () => {
+  const day = '2026-12-10', at = '2026-12-10T10:00:00+03:00';
+  const orders = [
+    { channel: 'salla', status: 'completed', createdAt: at, total: 115, tax: 15, shippingCharged: 0, payment: { method: 'mada' }, items: [{ productRef: '1', qty: 1, name: 'دهن عود' }] },
+    { channel: 'amazon', status: 'shipped', createdAt: at, total: 110, tax: 0, shippingCharged: 10, payment: { provider: 'amazon', method: 'Other' }, checks: { paymentMethod: 'Other' },
+      items: [{ productRef: 'B0X', sku: 'BM-1', qty: 1, name: 'Dehn Oud' }] },
+  ];
+  const costs = [
+    { id: 'salla_1', channel: 'salla', ref: '1', cost: 40, name: 'دهن عود' },
+    { id: 'amazon_B0X', channel: 'amazon', ref: 'B0X', sku: 'BM-1', name: 'Dehn Oud', linkTo: 'salla_1' },
+  ];
+  const fees = { payments: { mada: { pct: 1, fixed: 1 } }, channels: { amazon: { ship: 18 } } };
+  const s = summarize({ orders, costs, fees, settings: { payFeePct: 4, shipCostPerOrder: 25 }, from: day, to: day });
+  const a = s.byChannel.amazon, sa = s.byChannel.salla;
+  assert.equal(a.revenue, 110);          // الشحن اللي العميل دفعه لأمازون إيراد لينا
+  assert.equal(a.cogs, 40);              // من ربط منتج سلة
+  assert.equal(a.shipping, 18);          // أرامكس على كل طلب
+  assert.equal(a.fees, 16.5);            // 15% افتراضي أمازون
+  assert.equal(a.gross, 35.5);
+  assert.equal(sa.revenue, 100); assert.equal(sa.fees, 2.15); assert.equal(sa.shipping, 25);
+  assert.equal(s.totals.revenue, 210);
+  // من غير قاعدة شحن: الشحن المدفوع بيعدّي زي الأول
+  const s2 = summarize({ orders: [orders[1]], costs, fees: {}, settings: { payFeePct: 4 }, from: day, to: day });
+  assert.equal(s2.byChannel.amazon.revenue, 100); assert.equal(s2.byChannel.amazon.shipping, 0);
+  // أقل عمولة
+  assert.equal(acc.channelFee({ total: 3 }, acc.channelRule({ channel: 'amazon' }, {})), 1);
+});
