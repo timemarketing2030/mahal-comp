@@ -14,7 +14,10 @@ const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
 const SLOT_NAMES = { google: 'جوجل', fbnew: 'ميتا', fbre: 'ميتا', snap: 'سناب', tiktok: 'تيك توك' };
 const AD_SLOTS = { meta_ads: ['fbnew', 'fbre'], google_ads: ['google'], tiktok_ads: ['tiktok'], snap_ads: ['snap'] };
 
-export async function render({ store, brand, member, user }) {
+export async function render(ctx) {
+  const { store, brand, member, user } = ctx;
+  // المالك مراقب: رئيسية البراند عنده إجابات أسئلته بس (لوحة المالك)، مش مهام وتفاصيل تشغيل
+  if (member?.isOwner && !member?.isAdmin) return (await import('./owner.js')).renderBrand(ctx);
   const [tasks, orders] = await Promise.all([
     store.tasks(user.email),
     roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 200 }) : Promise.resolve([]),

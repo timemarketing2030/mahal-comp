@@ -43,10 +43,10 @@ export async function render(ctx) {
   const hello = card(`${greeting()}${first ? ' يا ' + first : ''} 👋`, h('p', { class: 'motto' }, lineOfDay()));
   hello.style.gridColumn = '1 / -1';
   wrap.append(hello);
-  // المالك مراقب: نظرة على البراندات بس
-  if (member?.isOwner) {
-    const ov = await import('./overview.js');
-    wrap.append(...(await ov.render(ctx)).children);
+  // المالك مراقب: لوحة المالك (بعنا كام، كسبنا كام، فيه حاجة واقفة، الفريق) بدل المهام
+  if (member?.isOwner && !member?.isAdmin) {
+    const own = await import('./owner.js');
+    wrap.append(await own.renderHome(ctx));
     return wrap;
   }
   const tasks = await store.tasks(user.email).catch(() => []);
