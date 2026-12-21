@@ -9,7 +9,8 @@ export async function render(ctx) {
   const { brand, member } = ctx;
   const studioUrl = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? brand.modules?.content?.legacyUrl : null;
   const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id));
-  const mine = studioUrl && brand.modules?.content?.betaNative ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') }] : [];
+  const mine = studioUrl && brand.modules?.content?.betaNative ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') },
+    { id: 'content-board', name: 'خط الإنتاج', icon: '🗂️', local: true, load: () => import('./board.js') }] : [];
   // «النشر» (جدولة على حسابات البراند في OneUp): لأي حد ليه دور في الاستوديو، والجدولة نفسها للمعتمد والمدير
   const publish = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? [{ id: 'content-publish', name: 'النشر', icon: '🗓️', local: true, load: () => import('./publish.js') }] : [];
   const tabs = [...(studioUrl ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...mine, ...publish, ...kids];
