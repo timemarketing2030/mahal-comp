@@ -7,7 +7,7 @@
 // المنتج: سطر في الكتالوج items/<id> بحالة status:'journey' و journey:{ req, line, steps:{…}, data:{…}, startedAt }
 //         ولما يتعتمد بيبقى status:'ready' (جاهز للرفع) ويفضل معاه journey للتاريخ.
 
-import { rulesOf, descChecks, seoChecks, linkChecks, linkify, plainOf } from './checks.js';
+import { rulesOf, descChecks, seoChecks, linkChecks, linkify, plainOf, normAr, secN } from './checks.js';
 export { rulesOf, rulesText, withWeight, sentenceChecks, normAr, keywordsOf } from './checks.js';
 
 export const FIELD_TYPES = ['text', 'area', 'html', 'list', 'url', 'money', 'num', 'rows', 'images', 'sections', 'links'];
@@ -396,4 +396,54 @@ export function driveFiles(stepId, doc) {
   if (stepId === 'approve') return [{ key: 'final', title: `${sku} — 📋 جاهز للرفع`,
     html: head + '<h2>📝 الوصف</h2>' + desc() + '<hr>' + seoHtml(doc) }];
   return [];
+}
+
+// ─────────── الإشعارات والتذكير (السيرفر بيبعتهم من نظام إشعارات المنصة) ───────────
+// المراحل اللي اتفتحت بالخطوة دي (ماكانتش مفتوحة قبلها): أصحابها بييجي لهم «جالك شغل»
+export function newlyOpen(cfg, before, after, on) {
+  if (!after || after.journey?.pending || after.closed || (on === 'product' && after.status !== 'journey')) return [];
+  const was = new Set(before && !before.journey?.pending ? openSteps(cfg, before, on).map(s => s.id) : []);
+  return openSteps(cfg, after, on).filter(s => !was.has(s.id) || (stepsOf(after)[s.id]?.returned && !stepsOf(before)[s.id]?.returned));
+}
+// رسايل الإشعار لكل شخص: [{ to:[emails], title, body }]
+export function notifyPlan(cfg, steps, doc, actor) {
+  const label = [doc?.sku || doc?.code, doc?.name].filter(Boolean).join(' · ');
+  return steps.map(s => {
+    const ret = stepsOf(doc)[s.id]?.returned;
+    return { to: peopleOf(cfg, s.id).filter(e => e !== String(actor || '').toLowerCase()), title: ret ? `↩️ رجع لك: ${s.name}` : `📦 جالك شغل: ${s.name}`, body: label + (ret?.note ? `\n${ret.note}` : '') };
+  }).filter(x => x.to.length);
+}
+// تذكير الواقف: لكل شخص الحاجات اللي دوره فيها بقالها أكتر من rules.staleDays يوم (0 = من غير تذكير)
+export function remindPlan(cfg, requests, items, now = Date.now()) {
+  const limit = +(cfg.rules?.staleDays ?? 3); if (!(limit > 0)) return [];
+  const by = {};
+  for (const t of myTasks(cfg, null, requests, items.filter(i => !i.journey?.pending), { all: true })) {
+    const d = t.since ? Math.floor((now - Date.parse(t.since)) / 864e5) : 0;
+    if (d < limit) continue;
+    for (const e of peopleOf(cfg, t.step.id)) (by[e] ||= []).push({ d, text: `${t.doc.sku || t.doc.code || t.id}: ${t.step.name} (${d} يوم)` });
+  }
+  return Object.entries(by).map(([e, l]) => ({ to: [e], title: `⏰ عندك ${l.length} حاجة واقفة في رحلة المنتج`, body: l.sort((a, b) => b.d - a.d).slice(0, 6).map(x => x.text).join('\n') + (l.length > 6 ? `\n… و${l.length - 6} كمان` : '') }));
+}
+
+// ─────────── 🌸 النوتات تلقائي (زي القديم) ───────────
+// منتج جديد قسمه قالبه فيه أقسام النوتات (rules.requiredSections) ومالوش نوتات ← ياخد نوتات منتج تاني مستوحى من نفس العطر.
+// المقارنة بكلمات الاسم + اسم الطلب من غير الكلمات العامة (cfg.notesStop بيزوّد على دول).
+const NOTES_STOP = ['مجموعة', 'مجموعه', 'مستوحاة', 'مستوحاه', 'مستوحى', 'من', 'عطر', 'عطور', 'مخمرية', 'مخمريه', 'بديل', 'مل', 'de', 'the', 'eau', 'parfums', 'parfum', 'perfume', 'for', 'men', 'women'];
+const noteTokens = (s, stop) => new Set(String(s || '').toLowerCase().replace(/\d+/g, ' ').split(/[^a-z\u0600-\u06FF']+/).map(w => normAr(w.replace(/^ال/, '').replace(/'/g, ''))).filter(w => w.length >= 3 && !stop.has(w)));
+export function notesMatch(cfg, target, items, reqs = {}) {
+  const tpl = templateFor(cfg, target.category);
+  if (!tpl || !(cfg.rules?.requiredSections || []).some(l => secN(tpl, l) != null)) return null;
+  const stop = new Set([...NOTES_STOP, ...(cfg.notesStop || [])].map(w => normAr(String(w).toLowerCase())));
+  const tq = noteTokens(`${target.name || ''} ${target.reqName || ''}`, stop);
+  let best = null, bs = 0, tie = false;
+  for (const p of items) {
+    const n = p.journey?.data?.fragNotes; if (!n || !(n.top || n.heart || n.base) || p.deleted) continue;
+    const tp = noteTokens(`${p.name || ''} ${reqs[p.journey?.req]?.name || ''}`, stop);
+    let sc = 0; for (const w of tq) if (tp.has(w)) sc++;
+    if (sc > bs) { bs = sc; best = p; tie = false; }
+    else if (sc && sc === bs && best && JSON.stringify(best.journey.data.fragNotes) !== JSON.stringify(n)) tie = true;
+  }
+  if (!best || !bs || tie) return null;
+  const n = best.journey.data.fragNotes;
+  return { top: n.top || '', heart: n.heart || '', base: n.base || '', from: best.sku };
 }
