@@ -101,7 +101,8 @@ function demoStore() {
           const expenses = await this.mdocs(id, 'accounting', 'expenses').catch(() => []);
           const fees = (await this.mdocs(id, 'accounting', 'config').catch(() => [])).find(d => d.id === 'fees') || {};
           const adsDays = db.m?.[id]?.ads?.daily || {};
-          const s = A.summarize({ orders, costs, adsDays, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id, { currency: b.currency || 'SAR', perSar: db.payrollSet?.perSar || {} })], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
+          const attrib = await this.mdocs(id, 'accounting', 'attrib').catch(() => []);
+          const s = A.summarize({ orders, costs, adsDays, attrib, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id, { currency: b.currency || 'SAR', perSar: db.payrollSet?.perSar || {} })], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
           return { brandId: id, name: b.name, currency: b.currency || 'SAR', costCount: costs.length, ...s };
         }));
         return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
@@ -122,6 +123,7 @@ function demoStore() {
           campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
           channels: [{ channel: 'salla', orders: od - 5, revenue: rv * 0.85 }, { channel: 'amazon', orders: 5, revenue: rv * 0.15 }], currencies: [], lastSync: new Date().toISOString(), errors: [] };
       }
+      if (name === 'salesAttr') return { ok: true, orders: 0, coupons: 0 };
       if (name === 'payroll') {
         const P = (db.payroll ||= []);
         const PS = (db.payrollSet ||= { perSar: {}, hidden: [] });

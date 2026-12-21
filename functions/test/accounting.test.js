@@ -268,3 +268,20 @@ test('الرواتب بالجنيه: بتتحوّل لعملة البراند ب
   assert.deepEqual(acc.payrollExpenses(pr, 'a', { currency: 'SAR' }).map(e => e.amount), [2000]);
   assert.equal(acc.payrollConvert(100, 'SAR', 'EGP', { EGP: 13.5 }), 1350);
 });
+
+test('مبيعات السيلز: «اشترى» برقم الطلب أو كوبون موظف بيروح سطر «sales» باسم الموظف، والباقي على المنصة', () => {
+  const base = { createdAt: '2026-12-10T10:00:00Z', status: 'completed', channel: 'salla', tax: 0, items: [] };
+  const orders = [
+    { ...base, number: '111111', total: 100 },
+    { ...base, number: '222222', total: 200, coupons: ['ali10'] },
+    { ...base, number: '333333', total: 300 },
+  ];
+  const attrib = [{ id: 'o_111111', by: 'sara@x.com', name: 'سارة' }, { id: 'c_ALI10', by: 'ali@x.com', name: 'علي' }];
+  const r = acc.summarize({ orders, attrib, from: '2026-12-10', to: '2026-12-10' });
+  assert.equal(r.byChannel.sales.orders, 2);
+  assert.equal(r.byChannel.salla.orders, 1);
+  assert.equal(r.byRep['sara@x.com'].sold, 1);
+  assert.equal(r.byRep['ali@x.com'].coupon, 1);
+  assert.equal(r.byRep['ali@x.com'].revenue, 200);
+  assert.equal(r.totals.orders, 3);
+});

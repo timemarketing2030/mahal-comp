@@ -9,7 +9,7 @@ const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغلي�
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
 const SRC = { manual: '✍️ متعدّل في المنصة', catalog: '🏷️ كتالوج المنتجات', products: '🗂️ نظام المنتجات القديم', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
 
-const CH_NAMES = { salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', unknown: 'مش معروفة' };
+const CH_NAMES = { sales: '👥 فريق السيلز', salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', unknown: 'مش معروفة' };
 const chName = k => CH_NAMES[k] || k;
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
@@ -61,7 +61,7 @@ export async function render(ctx) {
 }
 
 // ─────────── الأرباح ───────────
-async function profitTab({ store, brand }, accBrands, redraw) {
+async function profitTab({ store, brand, member }, accBrands, redraw) {
   const today = riyadh();
   const from = ui.ym + '-01';
   const to = ui.ym === ymOf(today) ? today : lastDay(ui.ym);
@@ -78,6 +78,11 @@ async function profitTab({ store, brand }, accBrands, redraw) {
 
   if (ui.ym > ymOf(today)) return h('div', {}, head, empty('الشهر ده لسه مابدأش.'));
   let r;
+  // مبيعات السيلز: لو الشخص مدير مبيعات البراند، نحدّث الطلبات اللي الموظفين علّموها «اشترى» (مرة في الساعة)
+  if (!all) try {
+    const { canSyncAttrib, syncSalesAttrib } = await import('../sales/attrib.js');
+    if (canSyncAttrib(brand, member)) await Promise.race([syncSalesAttrib(store, brand), new Promise(r => setTimeout(r, 8000))]);
+  } catch (e) { console.warn('salesAttr', e); }
   try { r = await store.call('accountingSummary', { brandIds: ids, from, to }); }
   catch (e) { return h('div', {}, head, h('p', { class: 'err' }, '⚠️ ' + e.message)); }
 
@@ -139,6 +144,13 @@ async function profitTab({ store, brand }, accBrands, redraw) {
       h('td', {}, m(x.revenue)), h('td', {}, m(x.cogs)), h('td', {}, m(x.shipping)), h('td', {}, m(x.fees)),
       h('td', { class: x.gross >= 0 ? 'pos' : 'neg' }, m(x.gross)), h('td', {}, x.revenue ? Math.round(x.gross / x.revenue * 100) + '%' : '—')))))) : null;
 
+  // فريق السيلز: كل موظف وطلباته (اللي علّمها «اشترى» برقم الطلب أو بكوبونه)
+  const reps = !all ? Object.values(view.byRep || {}).sort((a, b) => b.revenue - a.revenue) : [];
+  const byRep = reps.length ? h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['الموظف', 'الطلبات', 'منهم «اشترى»', 'منهم بكوبونه', 'الإيراد', 'الربح قبل الإعلانات والمصاريف'].map(x => h('th', {}, x)))),
+    h('tbody', {}, reps.map(x => h('tr', {}, h('td', {}, x.name), h('td', {}, x.orders), h('td', {}, x.sold), h('td', {}, x.coupon),
+      h('td', {}, m(x.revenue)), h('td', { class: x.gross >= 0 ? 'pos' : 'neg' }, m(x.gross))))))) : null;
+
   const daily = h('div', { class: 'table-wrap' }, h('table', { class: 'acc-days' },
     h('thead', {}, h('tr', {}, ['اليوم', 'الطلبات', 'الإيراد', 'تكلفة المنتجات', 'شحن وعمولات', 'الإعلانات', 'المصاريف', 'صافي الربح'].map(x => h('th', {}, x)))),
     h('tbody', {}, [...view.days].reverse().map(d => h('tr', { class: d.date === today ? 'today' : '' },
@@ -153,6 +165,7 @@ async function profitTab({ store, brand }, accBrands, redraw) {
     kpis, h('h4', {}, 'تفصيل الشهر'), breakdown,
     byBrand ? [h('h4', {}, 'كل براند لوحده'), byBrand] : null,
     byChannel ? [h('h4', {}, '🛒 حسب القناة'), byChannel, h('p', { class: 'muted small' }, 'الإعلانات والمصاريف على البراند كله، فمش متقسمة على القنوات. عمولة وشحن كل قناة من «الدفع والشحن».')] : null,
+    byRep ? [h('h4', {}, '👥 فريق السيلز'), byRep, h('p', { class: 'muted small' }, 'الطلب بيتحسب للسيلز لو الموظف علّم العميل «اشترى» برقم الطلب في تطبيق المبيعات، أو الطلب عليه كوبون عمله الموظف. السلة اللي اتكملت من غير تواصل بتفضل على المنصة.')] : null,
     h('h4', {}, 'يوم بيوم'), daily,
     h('p', { class: 'muted small' }, 'الإيراد = إجمالي الطلبات المدفوعة (مش الملغية ولا المرتجعة) من غير الضريبة ومن غير الشحن اللي العميل دفعه (ده بيروح لشركة الشحن). الطلب اللي شحنه مجاني بيتخصم منه تكلفة الشحن. المصاريف الشهرية بتتوزّع على أيام الشهر.'));
 }
@@ -538,7 +551,7 @@ async function feesTab({ store, brand }, canEdit, redraw) {
     oninput: e => on(e.target.value.trim() === '' ? null : num(e.target.value)) });
   const { CHANNEL_DEFAULTS, MARKETPLACES } = await import('../../../functions/src/accounting.js');
   // كل قناة البراند عليها أو ظهرت في الطلبات، والمنصات الوسيطة (أمازون، نون…) قواعدها بتتطبق على أي براند يتربط بيها
-  const chList = [...new Set([...Object.keys(chSeen), ...(brand.channels || []).map(c => c.type), ...Object.keys(fees.channels)])].filter(k => k && k !== 'unknown' && (CH_NAMES[k] || chSeen[k]));
+  const chList = [...new Set([...Object.keys(chSeen), ...(brand.channels || []).map(c => c.type), ...Object.keys(fees.channels)])].filter(k => k && k !== 'unknown' && k !== 'sales' && (CH_NAMES[k] || chSeen[k]));
   const chTable = chList.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['القناة', 'طلبات آخر 3 شهور', 'عمولة المنصة %', 'ثابت لكل طلب', 'أقل عمولة', 'شحن علينا لكل طلب', 'الافتراضي'].map(x => h('th', {}, x)))),
     h('tbody', {}, chList.map(k => {
