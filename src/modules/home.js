@@ -262,7 +262,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     const c = await import('./content/mine.js').then(M => M.myCount(store, em)).catch(() => undefined);
     if (c === undefined) { out.push(generic); return; }
     if (!c) return;
-    // مسؤول الكامبينات في الاستوديو: شغله بيبدأ من الكامبين نفسها، فلازم تبان له حتى لو مفيش قطعة عنده دلوقتي
+    // اللي يقدر يفتح كامبين (الميديا باير ومديري البراند ومدير النظام): فتح الكامبين لازم يبان له حتى لو مفيش قطعة عنده دلوقتي
     if (c.camps) out.push({ icon: '📣', text: c.camps.active ? 'كامبينات شغالة تتابعها' : 'مفيش كامبين مفتوح دلوقتي — افتح كامبين جديدة', count: c.camps.active, href, tab: 'content:content-camps' });
     if (!c.n) return;
     if (c.late) out.push({ icon: '⏰', text: 'قطع محتوى متأخرة عن ميعادها عندك', count: c.late, href, warn: true });
