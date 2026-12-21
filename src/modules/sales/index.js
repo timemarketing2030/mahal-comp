@@ -19,7 +19,8 @@ export async function render(ctx) {
   const legacy = brand.modules?.sales?.legacyUrl;
   const tabs = [
     ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء']] : []),
-    ...(legacy ? [['app', AGENT.has(role) ? '📱 شغلي' : '📱 شغل الموظف']] : [])];
+    ...(legacy ? [['app', AGENT.has(role) ? '📱 شغلي' : '📱 شغل الموظف']] : []),
+    ...(betaOn(brand, ctx.member, ctx.user?.email) ? [['mine', '🧪 شغلي (تجريبي)']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
   if (!tabs.some(([k]) => k === ui.tab)) ui.tab = tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
@@ -36,6 +37,7 @@ export async function render(ctx) {
     try {
       const R = await remoteDb(store, 'sales');
       const team = (await R.one('config', 'team')) || {};
+      if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork(R, team, brand, draw)); return; }
       const view = { team: teamView, carts: cartsView, sat: satView }[ui.tab];
       body.replaceChildren(await view(R, team, draw, brand));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
@@ -45,6 +47,15 @@ export async function render(ctx) {
   const sync = h('div');
   if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
   return h('div', { class: 'sales-native' }, sync, bar, body);
+}
+
+// «شغلي» التجريبي بيظهر لما مدير النظام يفعّله من إعدادات القسم، ولو فيه قايمة موظفين يبقى ليهم بس (والمدير يشوفه للتجربة)
+function betaOn(brand, member, email) {
+  const c = brand.modules?.sales || {};
+  if (!c.betaMyWork) return false;
+  if (member?.isAdmin || member?.isOwner) return true;
+  const list = String(c.betaReps || '').split(/[,\s،]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+  return !list.length || list.includes(String(email || member?.email || '').toLowerCase());
 }
 
 const repName = (team, e) => team.reps?.[e] || (e ? e.split('@')[0] : '—');

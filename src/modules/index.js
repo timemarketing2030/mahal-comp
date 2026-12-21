@@ -61,6 +61,10 @@ export const MODULES = [
     // شاشات المتابعة جوه المنصة من داتا تطبيق المبيعات، وشغل الموظف لسه من التطبيق (تاب جوه القسم، legacyUrl لكل براند)
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
+    config: [
+      { id: 'betaMyWork', type: 'bool', label: '🧪 «شغلي» جوه المنصة (تجريبي، جنب شغل الموظف القديم)' },
+      { id: 'betaReps', type: 'text', label: 'الموظفين اللي يجربوه (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
+    ],
   },
   {
     // مساعد الشات في المتجر (زي رفد): التصعيدات بتنزل مهام، الأسئلة اللي ماعرفش يرد عليها، الكوبونات، المهتمين، وتقرير أسبوعي.
