@@ -144,7 +144,15 @@ export async function bundleInvoices(db, WS, brandId, id) {
     }
   } catch { /* الفرع مش متاح */ }
   const thumbs = new Map();
-  const thumb = async u => { if (!u) return null; if (!thumbs.has(u)) thumbs.set(u, await imgData(u, 4e5)); return thumbs.get(u); };
+  // صورة المنتج: تفاصيل الطلب الجديدة (light) مافيهاش الأصناف، فبنجيبها من المنتج نفسه بالـ product_id
+  const pthumbs = new Map();
+  const productThumb = async pid => {
+    if (!pid) return '';
+    if (!pthumbs.has(pid)) { const p = (await salla(ctx.r, ctx.token, 'get', `products/${pid}`).catch(() => null))?.body?.data || {};
+      pthumbs.set(pid, p.thumbnail || p.main_image || p.images?.[0]?.url || p.images?.[0]?.image || ''); }
+    return pthumbs.get(pid);
+  };
+  const thumb = async u => { if (!u) return null; if (!thumbs.has(u)) thumbs.set(u, await imgData(u, 1.5e6)); return thumbs.get(u); };
   for (const o of b.orders) {
     if (!o.id) { missing.push(o.ref + ': مالوش رقم في سلة'); continue; }
     const [iv, d] = await Promise.all([
@@ -167,7 +175,7 @@ export async function bundleInvoices(db, WS, brandId, id) {
         const oi = (od.items || [])[k] || {};
         return { name: i.name, qty: i.quantity ?? i.qty ?? 1, price: i.price?.amount ?? oi.amounts?.price_without_tax?.amount ?? null,
           tax: i.tax?.amount?.amount ?? oi.amounts?.tax?.amount?.amount ?? null, taxPct: i.tax?.percent ?? 15, total: i.sub_total?.amount ?? i.price?.amount ?? null, withTax: i.total?.amount ?? null,
-          img: await thumb(oi.product_thumbnail || oi.thumbnail || oi.product?.thumbnail || oi.images?.[0]?.image || '') };
+          img: await thumb(oi.product_thumbnail || oi.thumbnail || oi.product?.thumbnail || oi.images?.[0]?.image || await productThumb(i.product_id || oi.product_id || oi.product?.id)) };
       })),
       issuedAt: full.created_at?.date || od.date?.date || inv.date || null,
       subTotal: inv.sub_total?.amount, shipping: inv.shipping_cost?.amount, discount: inv.discount?.amount, taxPct: inv.tax?.percent, tax: inv.tax?.amount?.amount, total: Math.round((inv.total?.amount || 0) * 100) / 100,
