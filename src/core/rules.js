@@ -44,6 +44,7 @@ export const RULE_GROUPS = [
       { id: 'afterStatus', label: 'حالة الطلب في المتجر بعد الإصدار', def: 'keep', enforced: true, options: [
         ['keep', 'تفضل «تم التنفيذ» زي ما المتجر بيعملها'],
         ['in_progress', 'ترجع «قيد التنفيذ»'] ] },
+      { id: 'ownerPhone', type: 'text', label: 'رقم واتساب المالك اللي بيأكد التحويلات البنكية', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
       { id: 'supportPhone', type: 'text', label: 'رقم واتساب الدعم اللي بيتكتب في رسايل العملاء', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
       { id: 'lateHours', type: 'number', label: 'الطلب يتعلّم «متأخر» لو فضل من غير بوليصة أكتر من (ساعة)', def: 24, enforced: true },
       // التجميعة جزء من الإصدار: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته لحد ما حد يدوس «اتبعتت»

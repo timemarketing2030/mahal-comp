@@ -643,6 +643,30 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       return await collectIssued(db, WS, brandId, who.email);
     }
+    if (action === 'handoff') { // رسالة دعم ← مهمة عاجلة لخدمة العملاء في «مهامي» + تنبيه (بالأدوار، لأي براند)
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const { ref, kind = 'support', text = '', phone = '', customer = '' } = req.data || {};
+      if (!ref || !text) throw new HttpsError('invalid-argument', 'ناقص رقم الطلب أو الرسالة');
+      const open = (await db.collection(`${WS}/tasks`).where('done', '==', false).where('brandId', '==', brandId).get()).docs.map(d => d.data());
+      const dup = open.find(t => t.ref?.kind === 'handoff' && String(t.ref.order) === String(ref) && t.ref.what === kind);
+      if (dup) return { already: true, assigneeName: dup.assigneeName };
+      const members = await allMembers();
+      const agents = cs.agentsFor(members, brandId, {}, 'service');
+      const load = {}; open.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
+      const agent = cs.pickAgent(agents, load);
+      if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
+      const label = { transfer: 'تأكيد تحويل بنكي', address: 'عنوان ناقص', gift: 'بيانات الإهداء' }[kind] || 'متابعة طلب';
+      const wa = phone ? `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}` : '';
+      const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
+        title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
+        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, wa && ('واتساب جاهز: ' + wa), 'لما العميل يرد بلّغ التجهيز، وبعدين دوس «✓ خلصت».'].filter(Boolean).join('\n'),
+        due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high',
+        ref: { kind: 'handoff', order: String(ref), what: kind }, by: who.email, byName: who.name || who.email, done: false, at: new Date() };
+      await db.collection(`${WS}/tasks`).add(t);
+      await notifyUsers([t.assignee], { type: 'task', title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
+      await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `حوّل ${label} للطلب ${ref} لـ ${t.assigneeName}` });
+      return { ok: true, assigneeName: t.assigneeName };
+    }
     if (action === 'close') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       const r = await closeBundle(db, WS, brandId, String(id), who.email);
