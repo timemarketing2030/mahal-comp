@@ -105,6 +105,13 @@ export function createDefaults(txt) {
   }
   return out;
 }
+// حقول ثابتة حسب قسم المنتج (زي تصنيف جوجل): سطر «القسم: المفتاح=القيمة». القسم بيتطابق بالاسم كله أو بأوله.
+export function categoryDefaults(txt, category) {
+  const cat = text(category);
+  if (!cat) return '';
+  return String(txt || '').split(/\n/).map(line => { const i = line.indexOf(':'); return i < 1 ? null : [text(line.slice(0, i)), line.slice(i + 1).trim()]; })
+    .filter(x => x && x[0] && (cat === x[0] || cat.startsWith(x[0]))).map(x => x[1]).join('\n');
+}
 const slugOf = s => { let x = String(s ?? '').trim(); try { x = decodeURIComponent(x); } catch {} return x.replace(/^https?:\/\/[^/]+/i, '').replace(/^\/+|\/+$/g, '').split('/').pop().toLowerCase(); };
 export const tagList = v => (Array.isArray(v) ? v : String(v ?? '').split(/[،,\n]/)).map(t => text(String(t?.name ?? t).trim().replace(/^#+/, ''))).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
 

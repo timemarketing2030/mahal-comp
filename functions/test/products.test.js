@@ -156,3 +156,13 @@ test('القسم بمسار «الأب › الابن» بيتعرف بآخر ج
   assert.equal(P.sameValue('category', 'العود › العود', 'العود', { categories: [{ id: '7', name: 'العود' }] }), true);
   assert.equal(P.sameValue('category', 'دهن › كمبودي', 'العود'), false);
 });
+
+test('حقول ثابتة حسب القسم (تصنيف جوجل): بالاسم كله أو أوله', () => {
+  const txt = 'العود: google_taxonomy_id=1881351659\nعطور: google_taxonomy_id=5\nسطر غلط';
+  assert.equal(P.categoryDefaults(txt, 'العود › عود مروكي'), 'google_taxonomy_id=1881351659');
+  assert.equal(P.categoryDefaults(txt, 'دهن العود'), '');
+  assert.equal(P.categoryDefaults(txt, ''), '');
+  const it = { sku: 'A_1', name: 'عود 50 جرام', price: 115, cost: 10, category: 'العود', images: ['a'], description: 'x' };
+  const p = P.planPush('salla', it, null, { taxPct: 15, defaults: ['manufacture_country_id=1', P.categoryDefaults(txt, it.category)].join('\n') });
+  assert.equal(p.payload.google_taxonomy_id, 1881351659); assert.equal(p.payload.manufacture_country_id, 1);
+});
