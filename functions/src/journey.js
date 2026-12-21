@@ -349,13 +349,14 @@ export function act(cfg, who, a, doc, ctx = {}) {
   const st = stepState(cfg, doc, step);
   if (st === 'waiting' && !who.isMgr) throw new Error('المرحلة دي لسه مستنية مراحل قبلها.');
   // صاحب المرحلة يعدّل شغله اللي خلص قبل الاعتماد النهائي (مراحل الشغل بس، مش المراجعة والاعتماد)، واللي بعدها بيرجع يتراجع
-  const ownDone = isItem && st === 'done' && !step.kind && a.op === 'save' && peopleOf(cfg, step.id).includes(String(who.email || '').toLowerCase());
+  const ownDone = st === 'done' && !step.kind && a.op === 'save' && peopleOf(cfg, step.id).includes(String(who.email || '').toLowerCase());
   if (st === 'done' && !who.isMgr && !ownDone) throw new Error('المرحلة دي خلصت. لو محتاجة تعديل، اطلب من المراجع يرجّعها.');
   if (step.kind === 'pricing') throw new Error('التسعير بيتعمل من سطور الطلب.');
 
   const patch = fieldsPatch(step, doc, a.values, isItem, cfg);
   // تعديل المدير على مرحلة خلصت بيرجّع اللي بعدها (عشان يتراجع تاني)
-  if (st === 'done' && Object.keys(patch).length) for (const d of dependents(cfg, step.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: who.email };
+  // صاحب مرحلة في الطلب (زي الكلمات المفتاحية) بيعدّل من غير ما التسعير يرجع يتفتح
+  if (st === 'done' && Object.keys(patch).length && !(ownDone && !isItem)) for (const d of dependents(cfg, step.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: who.email };
   // الوصف اتغير بعد ما مرحلة الهيبرة (السيو) خلصت ← ترجع لصاحبها يراجع اللينكات (زي «🔁 الوصف اتعدّل» في القديم)
   const reDesc = isItem ? descReopen(cfg, doc, step, patch, at) : {};
   if (Object.keys(reDesc).length) Object.assign(patch, reDesc);
