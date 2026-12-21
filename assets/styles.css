@@ -409,3 +409,12 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .st-form label.f { display:flex; flex-direction:column; gap:4px; margin:10px 0; max-width:640px; }
 .st-form label.f > span { font-size:.9em; color:var(--muted,#6b5b4b); }
 .st-form textarea, .st-form input, .st-form select { width:100%; box-sizing:border-box; }
+
+/* الخطة الشهرية في الاستوديو */
+.pl-row { display:flex; flex-direction:column; gap:8px; }
+.pl-top { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+.pl-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
+.pl-fields label.f { display:flex; flex-direction:column; gap:4px; }
+.pl-fields label.f > span { font-size:.85em; color:var(--muted,#6b5b4b); }
+.pl-fields textarea, .pl-fields input { width:100%; box-sizing:border-box; }
+.pre { white-space:pre-wrap; }
