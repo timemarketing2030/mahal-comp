@@ -47,6 +47,8 @@ export function modulesFor(member, brand) {
       if (m.leaders) return isLeader(member);
       return true;
     }
+    // follows: القسم بيظهر لكل اللي بيشوف قسم تاني (من غير تفعيل لوحده)، زي «المنصات» ورا «الطلبات»
+    if (m.follows) { const f = MODULES.find(x => x.id === m.follows); return !!f && brand.modules?.[f.id]?.enabled === true && (!f.requires || f.requires.every(c => brandHas(brand, c))) && !!roleIn(member, brand.id, f.id); }
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
     return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);

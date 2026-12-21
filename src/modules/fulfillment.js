@@ -5,6 +5,7 @@
 // تجميعات لوحة الطلبات القديمة بتفضل ظاهرة تحتها لحد ما تخلص.
 import { h, empty } from '../core/ui.js';
 import { canIssue, rulesOf } from '../core/rules.js';
+import { CONNECTORS } from '../connectors/index.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
@@ -285,10 +286,26 @@ export async function render(ctx) {
         showDone ? done.map(p => h('div', { class: 'ff-line muted' }, `${p.ref} — ${p.customer || ''} — ${p.statusName || p.msg}`)) : null) : null);
   }
 
+  // طلبات المنصات التانية (أمازون، نون، ترينديول…) اللي بتتشحن من عندنا ولسه مفتوحة. اللي المنصة بتشحنه بنفسها (FBA/FBN) مش هنا.
+  let others = null;
+  const OPEN = ['new', 'on_hold', 'preparing'], SELF = ['AFN', 'FBN'];
+  store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
+    others = os.filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment)); draw();
+  }).catch(() => {});
+  function otherChannels() {
+    if (!others?.length) return null;
+    const by = others.reduce((r, o) => ((r[o.channel] ||= []).push(o), r), {});
+    return h('div', { class: 'card' }, h('b', {}, `🏪 طلبات منصات تانية بتتشحن من عندنا: ${others.length}`),
+      h('div', { class: 'small muted' }, 'البوليصة بتطلع من لوحة المنصة نفسها لحد ما ربطها يكمل هنا.'),
+      Object.entries(by).map(([ch, os]) => h('div', { class: 'ff-order' }, h('div', { class: 'ff-o-head' }, h('b', {}, `${CONNECTORS[ch]?.icon || ''} ${CONNECTORS[ch]?.name || ch}`), h('span', { class: 'chip' }, os.length)),
+        h('div', { class: 'small', dir: 'auto', style: 'white-space:pre-line' }, os.slice(0, 10).map(o => `#${o.number} · ${(o.items || []).map(i => (i.name || i.sku) + ' ×' + i.qty).join('، ').slice(0, 80)}`).join('\n')),
+        h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, 'تفاصيل المنصة ←'))));
+  }
+
   function draw() {
     if (full) return;
     root.replaceChildren(...[
-      actions(), orders(), myBundles(), bundles(),
+      actions(), orders(), otherChannels(), myBundles(), bundles(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
   }
 
