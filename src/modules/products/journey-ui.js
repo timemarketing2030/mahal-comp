@@ -300,7 +300,8 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     ? h('div', { class: 'ro' }, h('b', { dir: 'ltr' }, doc.sku), ' · ', doc.name, doc.category ? ' · ' + doc.category : '',
         doc.price ? [' · ', money(doc.salePrice || doc.price, brand.currency || 'SAR')] : '', doc.journey?.data?.size ? ' · ' + doc.journey.data.size : '',
         doc.journey?.data?.notes ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), doc.journey.data.notes) : null,
-        doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · ')) : null,
+        doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · '), doc.journey.data.notesFrom ? h('span', { class: 'muted small' }, ` (تلقائي من ${doc.journey.data.notesFrom}، راجعها)`) : null) : null,
+        who.isMgr && doc.journey?.log?.length ? h('details', { class: 'small' }, h('summary', {}, `🕓 سجل المنتج (${doc.journey.log.length})`), h('ul', {}, [...doc.journey.log].reverse().slice(0, 60).map(l => h('li', {}, fmt(l.at), ' · ', l.byName || l.by || '', ': ', l.text)))) : null,
         who.isMgr && (doc.journey?.files || doc.journey?.filesError) ? h('div', { class: 'small' }, '📁 ملفات الدرايف: ',
           [['desc', '✍️ الوصف'], ['seo', '🔍 السيو'], ['final', '📋 جاهز للرفع']].filter(([k]) => doc.journey.files?.[k]).map(([k, l]) => h('a', { href: doc.journey.files[k], target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, l)),
           doc.journey.filesError ? h('span', { class: 'muted' }, ' ⚠️ ', doc.journey.filesError) : null) : null)
@@ -405,7 +406,7 @@ function boardView(env, cfg, who, allOpen) {
 // 📏 أرقام القواعد للبراند (اللي مايتكتبش بياخد القيمة الافتراضية)
 const RULE_KEYS = [['seo.titleMin', 'عنوان السيو: أقل حروف'], ['seo.titleMax', 'عنوان السيو: أكتر حروف'], ['seo.descMin', 'وصف السيو: أقل حروف'], ['seo.descMax', 'وصف السيو: أكتر حروف'],
   ['seo.urlMax', 'الرابط: أكتر حروف'], ['seo.tagsMin', 'الوسوم: أقل عدد'], ['seo.tagsMax', 'الوسوم: أكتر عدد'], ['seo.altsMin', 'Alt: أقل عدد'], ['seo.altMax', 'Alt: أكتر حروف'],
-  ['sentence.min', 'الجملة: أقل حروف'], ['sentence.max', 'الجملة: أكتر حروف'], ['sentence.keywords', 'الجملة: كام كلمة مفتاحية'], ['minLinks', 'الهيبرة: أقل عدد لينكات'], ['staleDays', 'تنبيه التأخير: بعد كام يوم']];
+  ['sentence.min', 'الجملة: أقل حروف'], ['sentence.max', 'الجملة: أكتر حروف'], ['sentence.keywords', 'الجملة: كام كلمة مفتاحية'], ['minLinks', 'الهيبرة: أقل عدد لينكات'], ['staleDays', 'تنبيه وتذكير التأخير: بعد كام يوم (0 = من غير تذكير)']];
 function rulesCard(s, save) {
   const R = J.rulesOf(s);
   const get = k => k.split('.').reduce((o, x) => o?.[x], R);

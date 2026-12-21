@@ -2,7 +2,8 @@
 // القواعد (firestore.rules) مانعة الكتابة في requests من المتصفح، والفريق دوره «مشاهد» في القسم + اسمه على مراحله.
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
+import { makeNotifier } from './notify.js';
 import * as J from './journey.js';
 import { modRole } from './roles.js';
 import { itemId } from './products.js';
@@ -39,6 +40,12 @@ export async function canImages(auth, brandId) {
 const fail = e => { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); };
 const event = (brandId, who, text) => db().collection(`${WS}/events`).add({ type: 'products', text, brandId, by: who.email, byName: who.name, at: new Date() }).catch(() => {});
 const nowIso = () => new Date().toISOString();
+// إشعار «جالك شغل» من نظام إشعارات المنصة (الجرس + الموبايل). مابيوقفش الخطوة لو فشل.
+async function tell(brandId, who, plan) {
+  if (!plan.length) return;
+  const notifyUsers = makeNotifier(db(), WS);
+  for (const n of plan) await notifyUsers(n.to, { type: 'products', title: n.title, body: n.body, link: `#/${brandId}/products`, brandId }, who ? { email: who.email, name: who.name || '' } : null).catch(e => console.warn('journey notify', e.message));
+}
 const str = (v, n = 500) => String(v ?? '').trim().slice(0, n);
 const numOrNull = v => v === '' || v == null ? null : (isFinite(+v) ? +v : null);
 
@@ -59,11 +66,14 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           const reqCode = a.kind === 'item' && cur?.journey?.req;
           const req = reqCode ? (await tx.get(D.doc(`${base}/requests/${String(reqCode).slice(0, 150)}`))).data() || null : null;
           const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note }, cur, { req });
-          tx.update(ref, { ...r.patch, at: nowIso(), by: who.email });
-          return r;
+          // سجل المنتج/الطلب (مين عمل إيه) على المستند نفسه، غير سجل نشاط المنصة
+          const logKey = a.kind === 'item' ? 'journey.log' : 'log';
+          tx.update(ref, { ...r.patch, at: nowIso(), by: who.email, ...(a.op !== 'save' ? { [logKey]: FieldValue.arrayUnion({ at: nowIso(), by: who.email, byName: who.name, text: r.log }) } : {}) });
+          return { ...r, before: cur };
         });
         const doc = (await ref.get()).data();
         if (a.op !== 'save') await event(a.brandId, who, `${doc?.sku || doc?.code || a.id}: ${res.log}`);
+        if (a.op !== 'save') { const on = a.kind === 'item' ? 'product' : 'request'; await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, res.before, doc, on), doc, who.email)); }
         // ملفات الدرايف (best-effort): الوصف / السيو / «📋 جاهز للرفع»
         if (a.kind === 'item' && a.op === 'done') {
           for (const f of J.driveFiles(a.step, { ...doc, id: a.id })) {
@@ -87,6 +97,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           return c;
         });
         await event(a.brandId, who, `طلب منتج جديد ${code}: ${str(a.name, 80)}`);
+        { const q = (await D.doc(`${base}/requests/${code}`).get()).data(); await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, q, 'request'), q, who.email)); }
         return { ok: true, code };
       }
       case 'reqEdit': case 'reqClose': {
@@ -134,6 +145,12 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
       case 'start': {
         if (!J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'التسعير مش دورك.');
         const code = str(a.id, 60), ref = D.doc(`${base}/requests/${code}`), cref = D.doc(`${base}/costs/req__${code}`);
+        // مصدر النوتات: المنتجات اللي نوتاتها مكتوبة (برا الترانزاكشن، قراية بس)
+        let noteSrc = null;
+        try {
+          const [its, rqs] = await Promise.all([D.collection(`${base}/items`).select('sku', 'name', 'deleted', 'journey.req', 'journey.data.fragNotes').get(), D.collection(`${base}/requests`).select('name').get()]);
+          noteSrc = { items: its.docs.map(d => d.data()), reqs: Object.fromEntries(rqs.docs.map(d => [d.id, d.data()])) };
+        } catch (e) { console.warn('notes', e.message); }
         const out = await D.runTransaction(async tx => {
           const [qs, cs, all] = await Promise.all([tx.get(ref), tx.get(cref), tx.get(D.collection(`${base}/items`).select('sku', 'deleted'))]);
           const q = qs.data(); if (!q) throw new HttpsError('not-found', 'الطلب مش موجود.');
@@ -143,6 +160,12 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           const cost = cs.data()?.lines?.[lines[i].id] ?? null;
           const { sku, item } = J.startProduct(cfg, q, lines[i], { skus, cost, by: who.email });
           const id = itemId(sku);
+          // 🌸 النوتات تلقائي من منتج مستوحى من نفس العطر (لو القسم قالبه فيه نوتات)
+          if (!item.journey.data.fragNotes && noteSrc) {
+            const m = J.notesMatch(cfg, { name: item.name, category: item.category, reqName: q.name }, noteSrc.items, noteSrc.reqs);
+            if (m) { item.journey.data.fragNotes = { top: m.top, heart: m.heart, base: m.base }; item.journey.data.notesFrom = m.from; }
+          }
+          item.journey.log = [{ at: nowIso(), by: who.email, byName: who.name, text: `بدأ المنتج من ${code}` }];
           if (all.docs.some(d => d.id === id && !d.data().deleted)) throw new HttpsError('already-exists', `الكود ${sku} موجود.`);
           tx.set(D.doc(`${base}/items/${id}`), { ...item, at: nowIso(), by: who.email });
           if (cost != null) tx.set(D.doc(`${base}/costs/${id}`), { cost, sku });
@@ -151,6 +174,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           return { sku, id };
         });
         await event(a.brandId, who, `بدأ منتج ${out.sku} من ${code}`);
+        { const it = (await D.doc(`${base}/items/${out.id}`).get()).data(); await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, it, 'product'), it, who.email)); }
         return { ok: true, ...out };
       }
       // منتج متسجّل بس لسه مابدأش (جاي من النظام القديم من غير 🚀)
@@ -158,6 +182,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         if (!J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'التسعير مش دورك.');
         const ref = D.doc(`${base}/items/${str(a.id, 150)}`);
         await ref.update({ 'journey.pending': false, 'journey.startedAt': nowIso(), 'journey.startedBy': who.email, at: nowIso(), by: who.email });
+        { const it = (await ref.get()).data(); await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, it, 'product'), it, who.email)); }
         return { ok: true };
       }
       // ملفات الدرايف لمنتج خلص مراحله قبل كده (مدير القسم)
@@ -259,5 +284,19 @@ export const journeyLegacySync = onSchedule({ region: 'europe-west1', schedule: 
     if (b.data()?.modules?.products?.legacyV2?.sync !== true) continue;
     try { await importLegacy(b.id, { dryRun: false, by: 'sync' }); }
     catch (e) { console.error('journeyLegacySync', b.id, e.message); await db().doc(`${P(b.id)}/config/legacy_sync`).set({ error: e.message, errorAt: nowIso() }, { merge: true }); }
+  }
+});
+
+// ⏰ تذكير الواقف: كل يوم الصبح، لكل شخص الحاجات اللي دوره فيها بقالها أكتر من rules.staleDays (0 = مقفول)
+export const journeyRemind = onSchedule({ region: 'europe-west1', schedule: 'every day 09:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 300 }, async () => {
+  const brands = await db().collection(`${WS}/brands`).get();
+  for (const b of brands.docs) {
+    if (!b.data().modules?.products) continue;
+    try {
+      const cfg = await loadCfg(b.id);
+      const [its, rqs] = await Promise.all([db().collection(`${P(b.id)}/items`).where('status', '==', 'journey').get(), db().collection(`${P(b.id)}/requests`).get()]);
+      const items = its.docs.map(d => ({ id: d.id, ...d.data() })), reqs = rqs.docs.map(d => ({ id: d.id, ...d.data() }));
+      await tell(b.id, null, J.remindPlan(cfg, reqs, items));
+    } catch (e) { console.warn('journeyRemind', b.id, e.message); }
   }
 });
