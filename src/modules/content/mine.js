@@ -41,6 +41,10 @@ const TYPES = ['ريل', 'بوست', 'ستوري', 'كاروسيل', 'تصميم
 const UPLOAD = { shoot: 'raw', edit: 'final', final_ok: 'final', ready: 'final' };
 const days = s => { const t = Date.parse(s); return isNaN(t) ? null : Math.floor((Date.now() - t) / 864e5); };
 
+// مصدر الفكرة: الفريق كتبها بإيده (كود F)، ولا مقترح جاي لوحده (P)، ولا من الخطة الشهرية (M)
+export const origin = p => /^F\d+$/.test(String(p.id)) && !['حملة', 'خطة'].includes(p.kind) ? 'team' : /^P/.test(String(p.id)) ? 'auto' : 'plan';
+export const OFF_STAGES = { archived: 'مؤرشفة', published: 'اتنشرت ✓', rejected: 'مرفوضة', merged: 'اتدمجت مع فكرة تانية', camp_done: 'خلصت في الإعلانات ✓' };
+const teamChip = p => origin(p) === 'team' ? h('span', { class: 'chip team-idea' }, '💡 فكرة ' + String(p.created_by_name || 'الفريق')) : null;
 // مين يقدر يشتغل على القطعة دي دلوقتي (نفس قاعدة الاستوديو): صاحب دور المرحلة، أو المدير البديل بعد 48 ساعة على الفكرة الجديدة
 export const canDoWith = roles => {
   const admin = roles.includes('admin'), isBackup = roles.includes('manager') && !roles.includes('owner') && !roles.includes('approver');
@@ -88,8 +92,8 @@ export async function render(ctx) {
       const live = ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
       const mine = live.filter(canDo);
       const late = p => { const d = p.deadlines?.[p.stage]; return d && String(d).slice(0, 10) < today; };
-      const card = p => h('div', { class: 'ff-order' },
-        h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), late(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
+      const card = p => h('div', { class: 'ff-order' + (origin(p) === 'team' ? ' team-idea-card' : '') },
+        h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), teamChip(p), late(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
         h('div', { class: 'small muted' }, [p.id, STAGES[p.stage][0], p.content_type, p.product, days(p.stage_since) != null ? `في المرحلة من ${days(p.stage_since)} يوم` : '',
           p.deadlines?.[p.stage] ? 'الموعد ' + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ')),
         p.review_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '↩️ ', String(p.review_note)) : null,
@@ -98,6 +102,7 @@ export async function render(ctx) {
           p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁 الفولدر') : null,
           p.files_link && p.files_link !== p.folder ? h('a', { class: 'btn small', href: String(p.files_link), target: '_blank', rel: 'noopener' }, '🔗 الملفات') : null));
       if (ctx.board) return drawBoard(live, late);
+      if (ctx.myIdeas) return drawMyIdeas(ideas);
       const byStage = Object.keys(STAGES).map(k => [k, mine.filter(p => p.stage === k)]).filter(([, l]) => l.length);
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
@@ -107,13 +112,42 @@ export async function render(ctx) {
           l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
       };
+      // ───── «أفكاري»: الأفكار اللي الشخص كتبها، وصلت فين، وإضافة فكرة جديدة ─────
+      const drawMyIdeas = ideas => {
+        const my = ideas.filter(p => String(p.created_by_email || '').toLowerCase().split(',').map(x => x.trim()).includes(em))
+          .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+        const label = p => STAGES[p.stage]?.[0] || OFF_STAGES[p.stage] || p.stage;
+        const tone = p => p.stage === 'rejected' ? 'color:#b3261e' : ['published', 'camp_done'].includes(p.stage) ? 'color:#1b7a3d' : p.stage === 'new' ? 'color:#b26a00' : '';
+        const n = f => my.filter(f).length;
+        const sum = e => h('textarea', { rows: 3, placeholder: e });
+        const idea = sum('اشرح الفكرة: شفت إيه وليه ممكن تنجح عندنا'), how = sum('إزاي نطبقها (اختياري)');
+        const kind = h('select', {}, ['ترند', 'ثابت', 'حملة'].map(k => h('option', { value: k }, k)));
+        const plat = h('input', { placeholder: 'شفتها فين؟ (تيك توك، إنستجرام…)' }), link = h('input', { placeholder: 'لينك (اختياري)', dir: 'ltr' });
+        const msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary' }, '➕ ابعت الفكرة للفلترة');
+        go.onclick = () => { if (!idea.value.trim()) { msg.textContent = 'اكتب شرح الفكرة'; return; }
+          run(go, msg, 'addIdea', { summary: idea.value.trim(), how_to_apply: how.value.trim(), kind: kind.value, source_platform: plat.value.trim(), link: link.value.trim() }, () => {}); };
+        root.replaceChildren(
+          ctx.viewAs ? null : h('details', { class: 'card', open: !my.length }, h('summary', {}, h('strong', {}, '➕ فكرة جديدة')),
+            field('الفكرة', idea), field('إزاي نطبقها', how), field('النوع', kind), field('المصدر', plat), field('اللينك', link), go, msg),
+          h('div', { class: 'card' }, h('strong', {}, `أفكاري: ${my.length}`), h('div', { class: 'chips' },
+            h('span', { class: 'chip' }, `مستنية قرار: ${n(p => p.stage === 'new')}`), h('span', { class: 'chip' }, `شغالة: ${n(p => STAGES[p.stage] && p.stage !== 'new')}`),
+            h('span', { class: 'chip' }, `اتنشرت: ${n(p => ['published', 'camp_done'].includes(p.stage))}`), h('span', { class: 'chip' }, `مرفوضة: ${n(p => p.stage === 'rejected')}`))),
+          my.length ? h('div', { class: 'card' }, my.map(p => h('div', { class: 'ff-order' },
+            h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), h('span', { class: 'chip', style: tone(p) }, label(p))),
+            h('div', { class: 'small muted' }, [p.id, p.kind, String(p.created_at).slice(0, 10), p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
+            p.decision_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '💬 ', String(p.decision_note)) : null,
+            h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: () => dialog(info(p)) }, '👁️ التفاصيل والسجل'),
+              /^https?:\/\//.test(String(p.post_link || '')) ? h('a', { class: 'btn small', href: String(p.post_link), target: '_blank', rel: 'noopener' }, '🔗 المنشور') : null))))
+            : h('div', { class: 'card' }, empty('لسه ماكتبتش أفكار. أي ترند أو فكرة تشوفها ضيفها من فوق.')));
+      };
       // ───── لوحة خط الإنتاج (الكانبان): كل القطع بمراحلها، عند مين، والمتأخر ─────
-      let team = null, q = '', onlyLate = false, who = '';
+      let team = null, q = '', onlyLate = false, onlyTeam = false, who = '';
       const drawBoard = async (live, late) => {
         team ||= (await R.list('rows', R.F.where('s', '==', 'الفريق')).catch(() => [])).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
         const owners = k => team.filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name);
-        const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!who || owners(p.stage).includes(who));
-        const mini = p => h('div', { class: 'kb-card' + (late(p) ? ' late' : '') },
+        const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!onlyTeam || origin(p) === 'team') && (!who || owners(p.stage).includes(who));
+        const mini = p => h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
+          teamChip(p),
           h('b', {}, String(p.final_idea || p.summary || p.id).slice(0, 110)),
           h('div', { class: 'small muted' }, [p.id, p.content_type, p.product, days(p.stage_since) != null ? days(p.stage_since) + ' يوم' : '', p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
           late(p) ? h('div', { class: 'small', style: 'color:#b3261e' }, '⏰ متأخر عن ' + String(p.deadlines[p.stage]).slice(0, 10)) : null,
@@ -135,7 +169,8 @@ export async function render(ctx) {
         root.replaceChildren(h('div', { class: 'card', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
           h('input', { placeholder: '🔍 دوّر بالفكرة أو المنتج أو الرقم', value: q, style: 'flex:1;min-width:180px', oninput: e => { q = e.target.value.trim().toLowerCase(); fill(); } }),
           h('select', { onchange: e => { who = e.target.value; fill(); } }, h('option', { value: '' }, 'عند أي حد'), names.map(n => h('option', { value: n, selected: who === n }, 'عند ' + n))),
-          h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: onlyLate, onchange: e => { onlyLate = e.target.checked; fill(); } }), ' المتأخر بس'), sum), cols);
+          h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: onlyLate, onchange: e => { onlyLate = e.target.checked; fill(); } }), ' المتأخر بس'),
+          h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: onlyTeam, onchange: e => { onlyTeam = e.target.checked; fill(); } }), ' 💡 أفكار الفريق بس'), sum), cols);
         fill();
       };
       // ───── حوار القطعة: الإجراءات حسب المرحلة ─────

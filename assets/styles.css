@@ -402,3 +402,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .kb-card { border:1px solid var(--line); border-radius:10px; padding:8px; margin-top:8px; display:flex; flex-direction:column; gap:4px; font-size:.92em; }
 .kb-card.late { border-color:#e6a09a; background:#fff7f6; }
 @media (max-width:700px) { .kb-col { flex-basis:82vw; } }
+
+/* أفكار الفريق متميزة عن المقترحات اللي جاية لوحدها */
+.chip.team-idea { background:#fff4d6; color:#7a5200; border-color:#e9c46a; font-weight:600; }
+.team-idea-card { border-inline-start:4px solid #e9c46a !important; padding-inline-start:10px; }
