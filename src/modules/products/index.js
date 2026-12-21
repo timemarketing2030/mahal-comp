@@ -172,10 +172,12 @@ function catalogTab(env) {
     try { await saveItem(env, it); fillRowProfit(it); } catch (e) { toast('⚠️ ' + e.message); }
   };
   const profitCell = new Map();
+  const rule = P.profitRule(brand); // قاعدة الربح بتاعة البراند (قواعد الشغل ← المنتجات)
   const fillRowProfit = it => {
     const td = profitCell.get(it); if (!td) return;
-    const pr = P.profit(it);
+    const pr = P.profit(it, 15, rule), be = P.breakEven(it, 15, rule);
     td.className = pr == null ? 'num' : pr < 0 ? 'num neg' : 'num pos'; td.textContent = pr == null ? '—' : money(pr, cur);
+    td.title = be == null ? '' : `أقل سعر مايخسرش (شامل الضريبة): ${money(be, cur)}${P.freeShip(it) ? ' · شحنه مجاني' : ''}`;
   };
   const fill = () => {
     const rows = rowsNow();
@@ -220,12 +222,13 @@ function catalogTab(env) {
     env.store.log('products', `مسح ${ui.sel.size} منتج من الكتالوج`, { brandId: brand.id }); ui.sel.clear(); redraw();
   } }, '🗑️') : null;
 
-  const head = h('tr', {}, can.edit ? h('th', {}, '') : null, h('th', {}, '🖼️'), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'السعر بعد الخصم من غير ضريبة 15% − التكلفة' }, 'الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
+  const head = h('tr', {}, can.edit ? h('th', {}, '') : null, h('th', {}, '🖼️'), cols.map(c => h('th', {}, c[1])), can.cost ? h('th', { title: 'صافي الربح بقاعدة البراند: السعر من غير الضريبة − التكلفة − الشحن علينا لو مجاني − عمولة الدفع − التسويق (قواعد الشغل ← المنتجات)' }, 'صافي الربح') : null, h('th', {}, 'الحالة'), h('th', {}, 'على'), h('th', {}, ''));
   const summary = can.summary ? (() => {
-    const withCost = items.filter(i => i.cost != null && P.profit(i) != null);
-    const margins = withCost.map(i => P.profit(i) / ((P.toNum(i.salePrice) ?? P.toNum(i.price)) / 1.15));
+    const rule = P.profitRule(brand);
+    const withCost = items.filter(i => i.cost != null && P.profit(i, 15, rule) != null);
+    const margins = withCost.map(i => P.profit(i, 15, rule) / ((P.toNum(i.salePrice) ?? P.toNum(i.price)) / 1.15));
     const avg = margins.length ? Math.round(margins.reduce((a, b) => a + b, 0) / margins.length * 100) : null;
-    const loss = withCost.filter(i => P.profit(i) < 0);
+    const loss = withCost.filter(i => P.profit(i, 15, rule) < 0);
     const kpi = (v, l, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, l));
     return h('div', {},
       h('div', { class: 'kpis', style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:8px 0' },
@@ -514,7 +517,7 @@ function settingsTab(env) {
       h('label', {}, 'الأسعار على المنصة دي من غير ضريبة بنسبة (%) — 0 لو السعر عليها شامل الضريبة'),
       h('input', { value: o.taxPct ?? def, dir: 'ltr', inputmode: 'decimal', onchange: e => { o.taxPct = P.toNum(e.target.value) ?? def; } }),
       c === 'salla' ? h('div', {}, h('label', {}, 'رقم الماركة على سلة (بتتحط على المنتج الجديد)'), h('input', { value: o.brandRef || '', dir: 'ltr', onchange: e => { o.brandRef = e.target.value.trim(); } })) : null,
-      h('label', {}, 'أرقام الأقسام: سطر لكل قسم «الاسم=الرقم» (اللي مش مكتوب بيتعرف لوحده من أسماء الأقسام على المنصة)'),
+      h('label', {}, 'أرقام الأقسام: سطر لكل قسم «الاسم=الرقم» (اللي مش مكتوب بيتعرف لوحده من أسماء الأقسام على المنصة). وقسم من رقم الكود: «Oud_001-005=الرقم» يعني الأكواد من 1 لـ 5 بتاخد القسم ده كمان'),
       h('textarea', { rows: 3, dir: 'auto', onchange: e => { o.categoryMap = e.target.value; } }, o.categoryMap || ''));
   };
   return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },

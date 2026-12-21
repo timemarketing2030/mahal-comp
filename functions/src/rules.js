@@ -4,7 +4,7 @@ export const RULE_DEFAULTS = {
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '',
   mirrorPrice: 'one', mirrorStatusId: '',
   couponWho: 'agent', couponMax: 10, couponPerDay: 0,
-  uploadVisible: 'visible',
+  uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
   campaignApprovers: ['admin', 'projectManager', 'ads'],
 };
 

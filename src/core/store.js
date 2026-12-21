@@ -132,7 +132,7 @@ function demoStore() {
       if (name === 'productsPush') {
         const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
         const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);
-        const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15 }) }));
+        const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15, rule: PM.profitRule(data.brand) }) }));
         if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
           const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
           const { cost: c0, links: l0, id: i0, ...rest0 } = it; P0.remote['salla_' + ref] = { ...rest0, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; (P0.costs ||= {})['remote__salla_' + ref] = { cost: c0 };

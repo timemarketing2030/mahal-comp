@@ -76,6 +76,9 @@ export const RULE_GROUPS = [
       { id: 'uploadVisible', label: 'المنتج لما يترفع على المتجر', def: 'visible', options: [
         ['visible', 'ظاهر للعملاء على طول'],
         ['hidden', 'مخفي لحد موافقة مدير النظام'] ] },
+      { id: 'profitShip', type: 'text', placeholder: 'مثلاً 25', label: 'قاعدة الربح: تكلفة الشحن علينا للمنتج اللي شحنه مجاني (فاضي = من إعدادات الحسابات)', def: '', enforced: true },
+      { id: 'profitPayPct', type: 'text', placeholder: 'مثلاً 4', label: 'قاعدة الربح: عمولة الدفع % من السعر (فاضي = من إعدادات الحسابات)', def: '', enforced: true },
+      { id: 'profitMktPct', type: 'text', placeholder: 'مثلاً 20', label: 'قاعدة الربح: التسويق % من السعر من غير الضريبة', def: '', enforced: true },
     ],
   },
   {

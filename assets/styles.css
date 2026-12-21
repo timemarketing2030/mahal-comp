@@ -329,3 +329,5 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .msg-text.big { font-size:2.2em; line-height:1.2; }
 .msg-text .mention { color:#1d4ed8; }
 .msg-text.me-mentioned { background:#fff7cc; border-radius:6px; padding:0 4px; }
+.goal-bar { height:6px; background:var(--line,#e5e0d6); border-radius:4px; overflow:hidden; margin:4px 0; } .goal-bar i { display:block; height:100%; background:#1a7f37; } .goal-bar i.neg { background:#c62828; }
+.kpi.goal small { display:block; }
