@@ -98,6 +98,8 @@ test('الجمع من رفد بيطلع دفعة نضيفة', async () => {
   assert.match(e1.summary, /\[رقم\]/);
   assert.equal(p.escalations.find(e => e.id === 'e0').status, 'resolved');
   assert.deepEqual(p.questions.map(q => q.id), ['k1']); // «أكلم خدمة العملاء» مش سؤال
+  assert.equal(p.questionsFull, true); // اللي مش في القايمة اتجاوب من لوحة رفد
+  assert.equal(cleanPush({ questions: [] }).questionsFull, false); // جسر مابيقولش إنها كاملة ← مانقفلش حاجة
   assert.equal(p.coupons[0].proposal.amount, 15);
   assert.deepEqual(p.leads.map(l => l.id), ['c2']); // المجهول والقديم لأ
   assert.deepEqual(p.leads[0].products, ['دهن عود']);
