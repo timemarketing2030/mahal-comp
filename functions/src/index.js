@@ -20,6 +20,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
+import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices } from './bundles.js';
 import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
@@ -620,8 +621,30 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
       await notifyUsers(admins, { type: 'order', title: '💳 رصيد محفظة الشحن في سلة مش كفاية', body: `الإصدار اترفض لـ ${low.length} طلب (${low.slice(0, 10).join('، ')}). اشحن المحفظة من لوحة سلة وبعدين أصدر تاني.${why ? '\nرد سلة: ' + why : ''}`, link: `#/${brandId}/fulfillment`, brandId }, { email: who.email, name: 'إصدار سلة' }).catch(e => console.warn('lowBalance notify', e.message));
     }
   }
+  if (!out.dryRun) { // كل اللي اتبعت للإصدار بيدخل تجميعة سلة المفتوحة
+    const sent = out.plan.filter(p => p.ok && p.step === 'issue').map(p => ({ ...p, courier: p.convert ? (p.convertTo || p.courier) : p.courier, gift: /إهداء/.test(p.flags || '') }));
+    out.bundle = await addToBundle(db, WS, brandId, 'salla', sent, who.email).catch(e => { console.warn('bundle', e.message); return null; });
+  }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
+});
+
+// ===== التجميعات: قايمة، ملف البوليصات، بيانات الفواتير، «اتبعتت» =====
+export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const { brandId, action = 'list', id } = req.data || {};
+  const who = await fulfillmentRole(req.auth, brandId);
+  try {
+    if (action === 'list') return { bundles: await listBundles(db, WS, brandId) };
+    if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
+    if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
+    if (action === 'close') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const r = await closeBundle(db, WS, brandId, String(id), who.email);
+      await db.collection(`${WS}/events`).add({ type: 'bundle_sent', brandId, by: who.email, at: new Date(), text: `التجميعة ${id} اتبعتت` });
+      return r;
+    }
+  } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', String(e.message || e)); }
+  throw new HttpsError('invalid-argument', 'أمر مش معروف');
 });
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====

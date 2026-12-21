@@ -1,7 +1,8 @@
 // تجهيز الطلبات — شاشة المنصة نفسها (مناسبة للموبايل).
 // الطلبات المستنية الإصدار جاية من المنصة نفسها: سلة متوصلة وبتتسحب كل ربع ساعة (و«حدّث» بيسحب الجديد دلوقتي)،
 // وكل طلب بيتفحص بحالته الحقيقية في سلة وقواعد البراند. الإصدار مباشر على سلة من السيرفر، مفيش Claude ولا متصفح.
-// التجميعات المفتوحة (ملفات البوليصات والفواتير) لسه من لوحة الطلبات القديمة لحد ما الملفات تتعمل من السيرفر.
+// التجميعات من المنصة: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته، والبوليصات PDF من السيرفر والفواتير بتتطبع من هنا.
+// تجميعات لوحة الطلبات القديمة بتفضل ظاهرة تحتها لحد ما تخلص.
 import { h, empty } from '../core/ui.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 
@@ -19,15 +20,16 @@ export async function render(ctx) {
   const isLate = p => p.at && Date.now() - new Date(p.at) > lateMs;
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
-  let plan = null, board = null, err = '', at = null, full = false, busy = false, showDone = false;
+  let plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
 
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
   const confirmRun = async (text, fn) => { if (!confirm(text)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
 
   async function load(fresh = false) {
-    const [p, b] = await Promise.allSettled([
+    const [p, b, bb] = await Promise.allSettled([
       store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true, fresh }),
-      call('getData')]);
+      call('getData'), store.call('bundles', { brandId: brand.id, action: 'list' })]);
+    mine = bb.status === 'fulfilled' ? bb.value.bundles || [] : mine;
     if (p.status === 'fulfilled') { plan = p.value.plan || []; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
     board = b.status === 'fulfilled' ? b.value : null;
     draw();
@@ -95,11 +97,66 @@ export async function render(ctx) {
     a.textContent = a.dataset.label;
   }
 
+  // ===== التجميعات من المنصة =====
+  const download = (b64, name, type = 'application/pdf') => {
+    const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([u8], { type })), a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  };
+  async function labels(b, btn) {
+    btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز البوليصات…';
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id });
+      if (r.pdf) download(r.pdf, r.name);
+      if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'));
+    } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
+  }
+  async function invoices(b, btn) {
+    const w = window.open('', '_blank'); if (!w) return toast('⚠️ المتصفح قفل الصفحة الجديدة — اسمح بالنوافذ المنبثقة');
+    w.document.write('<p style="font-family:sans-serif">بيجهّز الفواتير…</p>');
+    btn.disabled = true;
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id });
+      w.document.open(); w.document.write(invoiceHtml(r.invoices || [], b)); w.document.close();
+      if (r.missing?.length) toast('ناقص: ' + r.missing.join(' · '));
+    } catch (e) { w.close(); toast('⚠️ ' + e.message); } finally { btn.disabled = false; }
+  }
+  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const money = v => v == null || v === '' ? '' : Number(v).toFixed(2);
+  function invoiceHtml(list, b) {
+    const seller = R.invoiceSeller || brand.name, vat = R.invoiceVat || '', copies = Math.max(1, Number(R.invoiceCopies) || 1);
+    const one = i => `<section class="inv"><header><div><h2>${esc(seller)}</h2>${vat ? `<div>الرقم الضريبي: ${esc(vat)}</div>` : ''}</div>
+      <div class="meta"><b>${esc(i.type)}</b><div>رقم الفاتورة: ${esc(i.number)}</div><div>رقم الطلب: ${esc(i.ref)}</div><div>التاريخ: ${esc(i.date)}</div></div></header>
+      <div class="cust">العميل: <b>${esc(i.customer.name)}</b> · ${esc(i.customer.city)} · <span dir="ltr">${esc(i.customer.phone)}</span></div>
+      <table><thead><tr><th>المنتج</th><th>الكمية</th><th>السعر</th></tr></thead><tbody>${(i.items || []).map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.qty)}</td><td>${money(x.price)}</td></tr>`).join('')}</tbody></table>
+      <table class="tot"><tr><td>المجموع قبل الضريبة</td><td>${money(i.subTotal)}</td></tr><tr><td>الشحن</td><td>${money(i.shipping)}</td></tr>${Number(i.discount) ? `<tr><td>الخصم</td><td>-${money(i.discount)}</td></tr>` : ''}
+      <tr><td>الضريبة ${esc(i.taxPct)}%</td><td>${money(i.tax)}</td></tr><tr class="g"><td>الإجمالي</td><td>${money(i.total)} ر.س</td></tr></table>
+      <footer>الدفع: ${esc(i.payment)}</footer></section>`;
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${list.length} فواتير ${esc(b.id)}</title><style>
+      body{font-family:system-ui,Tahoma,sans-serif;margin:0;color:#222}.inv{page-break-after:always;padding:24px 28px;max-width:720px;margin:auto}
+      header{display:flex;justify-content:space-between;gap:16px;border-bottom:2px solid #333;padding-bottom:8px}h2{margin:0 0 4px}.meta{text-align:left}
+      .cust{margin:12px 0}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ccc;padding:6px;text-align:right}
+      .tot{width:50%;margin-right:auto}.tot .g td{font-weight:700;font-size:1.1em}footer{margin-top:12px;color:#555}
+      .bar{position:sticky;top:0;background:#fff;padding:8px;text-align:center;border-bottom:1px solid #ddd}@media print{.bar{display:none}}</style></head>
+      <body><div class="bar"><button onclick="print()">🖨️ اطبع / احفظ PDF</button></div>${list.map(i => Array.from({ length: copies }, () => one(i)).join('')).join('')}</body></html>`;
+  }
+  function myBundles() {
+    const list = (mine || []).filter(b => b.status === 'open' || (b.sentAt && Date.now() - new Date(b.sentAt) < 2 * 864e5));
+    return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
+      h('div', { class: 'muted small' }, 'كل طلب بيتصدر من هنا بيدخل التجميعة المفتوحة، والتجميعة بتتقفل لما تدوس «اتبعتت».'),
+      !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
+      list.map(b => h('div', { class: 'ff-bundle' },
+        h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${b.n} طلب · ${b.status === 'open' ? 'مفتوحة' : 'اتبعتت ' + ago(b.sentAt)}`)),
+        h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
+        h('div', { class: 'ff-files' },
+          h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF'),
+          h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 الفواتير'),
+          b.orders.some(o => o.gift) ? h('span', { class: 'chip' }, '🎁 فيها إهداء: ' + b.orders.filter(o => o.gift).map(o => o.ref).join('، ')) : null,
+          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
+  }
+
   function bundles() {
     const open = (board?.bundles || []).filter(b => !/اتبعت/.test(String(b['الحالة'] || ''))).slice(-10).reverse();
     if (!open.length) return null;
     const file = (u, label) => u ? h('a', { class: 'btn small', href: '#', 'data-label': label, onclick: e => { e.preventDefault(); openFile(u, e.currentTarget); } }, label) : null;
-    return h('div', { class: 'card' }, h('strong', {}, 'التجميعات المفتوحة'), h('div', { class: 'muted small' }, 'ملفات البوليصات والفواتير من لوحة الطلبات القديمة.'),
+    return h('div', { class: 'card' }, h('strong', {}, 'تجميعات اللوحة القديمة'), h('div', { class: 'muted small' }, 'تجميعات لوحة الطلبات القديمة (اللي اتعملت قبل الإصدار من المنصة).'),
       open.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b['رقم التجميعة']), h('span', { class: 'muted small' }, ` · ${b['عدد الطلبات'] || 0} طلب · ${b['التكلفة'] || 0} ر.س · ${b['الحالة'] || ''}`)),
         h('div', { class: 'ff-files' }, (() => { const us = [b['رابط البوليصات'], b['رابط الفواتير'], b['رابط التجهيز']].filter(Boolean); if (!us.length) return null; prefetch(us);
@@ -204,7 +261,7 @@ export async function render(ctx) {
   function draw() {
     if (full) return;
     root.replaceChildren(...[
-      actions(), orders(), bundles(),
+      actions(), orders(), myBundles(), bundles(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
   }
 

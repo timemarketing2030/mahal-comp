@@ -3,6 +3,7 @@ export const RULE_DEFAULTS = {
   issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', afterStatus: 'keep',
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '',
   mirrorPrice: 'one', mirrorStatusId: '',
+  bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,
   couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', lateHours: 24,
   uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
   campaignApprovers: ['admin', 'projectManager', 'ads'],

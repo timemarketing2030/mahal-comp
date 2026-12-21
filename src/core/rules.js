@@ -40,6 +40,14 @@ export const RULE_GROUPS = [
         ['in_progress', 'ترجع «قيد التنفيذ»'] ] },
       { id: 'supportPhone', type: 'text', label: 'رقم واتساب الدعم اللي بيتكتب في رسايل العملاء', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
       { id: 'lateHours', type: 'number', label: 'الطلب يتعلّم «متأخر» لو فضل من غير بوليصة أكتر من (ساعة)', def: 24, enforced: true },
+      // التجميعة جزء من الإصدار: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته لحد ما حد يدوس «اتبعتت»
+      { id: 'bundleBy', label: 'التجميعة', def: 'channel', enforced: true, options: [
+        ['channel', 'تجميعة مفتوحة لكل قناة (المتجر لوحده وأمازون لوحده)، وتتقفل لما تدوس «اتبعتت»'] ] },
+      { id: 'labelUrls', type: 'text', label: 'روابط بوليصات شركات تانية (سطر لكل شركة: كلمة من اسمها => رابط فيه {tracking})', def: '', enforced: true,
+        placeholder: 'سحاب معروفة لوحدها. مثلاً: سمسا => https://…/{tracking}.pdf' },
+      { id: 'invoiceSeller', type: 'text', label: 'اسم البائع على الفاتورة المطبوعة', def: '', enforced: true, placeholder: 'فاضي = اسم البراند' },
+      { id: 'invoiceVat', type: 'text', label: 'الرقم الضريبي على الفاتورة المطبوعة', def: '', enforced: true },
+      { id: 'invoiceCopies', type: 'number', label: 'نسخ الفاتورة لكل طلب', def: 1, enforced: true },
     ],
   },
   {
