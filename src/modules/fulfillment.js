@@ -133,13 +133,13 @@ export async function render(ctx) {
     }
     const t = btn.textContent; btn.disabled = true; btn.textContent = '⏳ بيجهّز الملفات…';
     try {
-      const [l, inv] = await Promise.all([store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id })]);
+      const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), inv = {};
       const fs = [];
       if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
       // فواتير سلة الأصلية الأول؛ لو سلة ماطلعتهاش نبعت نسخة المنصة
       const orig = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }).catch(e => ({ missing: [e.message] }));
-      if (orig.pdf && !orig.missing?.length) fs.push(toFile(orig.pdf, orig.name, 'application/pdf'));
-      else { if (orig.missing?.length) toast('فواتير سلة الأصلية: ' + orig.missing[0] + ' — بعتّ نسخة المنصة'); if (inv.invoices?.length) fs.push(await invoicesPdf(inv.invoices, b, inv.seller)); }
+      if (!orig.pdf || orig.missing?.length) throw new Error('فواتير سلة الأصلية ماطلعتش كلها: ' + (orig.missing || []).join(' · '));
+      fs.push(toFile(orig.pdf, orig.name, 'application/pdf'));
       const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
       if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
       const miss = [...(l.missing || []), ...(inv.missing || []), ...gf.missing]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
@@ -378,7 +378,6 @@ export async function render(ctx) {
           b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
             try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
             catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
-          h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 فواتير المنصة'),
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
           b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
   }
