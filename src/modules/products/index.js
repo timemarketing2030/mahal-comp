@@ -518,7 +518,11 @@ function settingsTab(env) {
       h('input', { value: o.taxPct ?? def, dir: 'ltr', inputmode: 'decimal', onchange: e => { o.taxPct = P.toNum(e.target.value) ?? def; } }),
       c === 'salla' ? h('div', {}, h('label', {}, 'رقم الماركة على سلة (بتتحط على المنتج الجديد)'), h('input', { value: o.brandRef || '', dir: 'ltr', onchange: e => { o.brandRef = e.target.value.trim(); } })) : null,
       h('label', {}, 'أرقام الأقسام: سطر لكل قسم «الاسم=الرقم» (اللي مش مكتوب بيتعرف لوحده من أسماء الأقسام على المنصة). وقسم من رقم الكود: «Oud_001-005=الرقم» يعني الأكواد من 1 لـ 5 بتاخد القسم ده كمان'),
-      h('textarea', { rows: 3, dir: 'auto', onchange: e => { o.categoryMap = e.target.value; } }, o.categoryMap || ''));
+      h('textarea', { rows: 3, dir: 'auto', onchange: e => { o.categoryMap = e.target.value; } }, o.categoryMap || ''),
+      c === 'salla' ? h('div', {}, h('label', {}, 'عنوان العرض للمنتج اللي شحنه مجاني (بيتحط على المنتج الجديد، زي «توصيل مجاني»)'),
+        h('input', { value: o.freeShipTitle || '', dir: 'auto', onchange: e => { o.freeShipTitle = e.target.value.trim(); } })) : null,
+      h('label', {}, 'حقول ثابتة لأي منتج جديد على المنصة: سطر «المفتاح=القيمة» بنفس أسماء الـ API (زي mahly_category_id=…)'),
+      h('textarea', { rows: 2, dir: 'ltr', onchange: e => { o.defaults = e.target.value; } }, o.defaults || ''));
   };
   return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },
     h('div', { class: 'card' }, h('h3', {}, '🧩 أعمدة خاصة بـ ' + brand.name),

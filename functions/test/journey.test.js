@@ -177,3 +177,22 @@ test('ملفات الدرايف بعد كل مرحلة', () => {
   assert.equal(fin.key, 'final'); assert.match(fin.html, /📋|السيو/); assert.match(fin.html, /https:\/\/x.com/);
   assert.deepEqual(J.driveFiles('images', doc), []);
 });
+
+test('الوصف اتعدّل بعد ما السيو خلص ← السيو يرجع لصاحبه والاعتماد يستنى (زي «🔁 الوصف اتعدّل» في القديم)', () => {
+  let it = J.startProduct(cfg, { code: 'R', category: 'دهن العود' }, { id: 'L', name: 'دهن', price: 100 }, { skus: [], cost: 10 }).item;
+  const desc = s => ({ description: { sections: { 1: s, 2: 'عود' } } });
+  it = J.applyPatch(it, J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: desc('أول جملة') }, it).patch);
+  for (const [who, step, values] of [['d@x.com', 'images', { images: ['https://i/1.jpg'] }], ['st@x.com', 'store', {}], ['seo@x.com', 'seo', SEO_OK]])
+    it = J.applyPatch(it, J.act(cfg, W(who), { kind: 'item', step, op: 'done', values }, it).patch);
+  assert.ok(it.journey.steps.seo.descSig);
+  // المراجع يرجّع الوصف؛ الكاتب يحفظ من غير تغيير ← السيو فاضل خلصان
+  it = J.applyPatch(it, J.act(cfg, W('sug@x.com'), { kind: 'item', step: 'review', op: 'return', to: 'desc', note: 'راجع' }, it).patch);
+  const same = J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: desc('أول جملة') }, it);
+  assert.equal(same.patch['journey.steps.seo'], undefined);
+  // يغيّر الوصف ← السيو يرجع بملاحظة
+  const ch = J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'done', values: desc('أول جملة جديدة') }, it);
+  assert.equal(ch.patch['journey.steps.seo'].done, false);
+  assert.match(ch.patch['journey.steps.seo'].returned.note, /الوصف اتعدّل/);
+  it = J.applyPatch(it, ch.patch);
+  assert.deepEqual(J.openSteps(cfg, it, 'product').map(s => s.id), ['seo']);
+});
