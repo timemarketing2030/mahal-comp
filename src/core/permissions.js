@@ -32,6 +32,11 @@ export function roleIn(member, brandId, moduleId) {
   // مدير البراند = مدير كل الأقسام ما عدا الحسابات (نفس firestore.rules و functions/src/roles.js)
   if (member.brands?.[brandId]?.manager && moduleId !== 'accounting') return 'manager';
   const mods = member.brands?.[brandId]?.modules || {};
+  // قسم مركزي (الموظف المثالي): مالوش دور بيتوزّع في البراند. مدير البراند = مديره، وأي حد ليه دور في البراند = مشاهد
+  if (MODULES.find(m => m.id === moduleId)?.central) {
+    const x = member.brands?.[brandId];
+    return x?.manager || mods[moduleId] === 'manager' ? 'manager' : Object.values(mods).some(Boolean) ? 'viewer' : null;
+  }
   if (mods[moduleId]) return mods[moduleId];
   const inh = MODULES.find(m => m.id === moduleId)?.inherit;
   return (inh && inh.map[mods[inh.from]]) || null;
