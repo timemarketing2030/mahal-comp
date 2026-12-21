@@ -89,6 +89,7 @@ export const RULE_GROUPS = [
   {
     id: 'sales', title: '📞 المبيعات وخدمة العملاء',
     rules: [
+      { id: 'reviewsFolder', type: 'text', label: 'فولدر مكتبة آراء العملاء على الدرايف (لينك الفولدر؛ آراء الرضا من تطبيق المبيعات بتترفع فيه كل يوم)', def: '', enforced: true, placeholder: 'https://drive.google.com/drive/folders/…' },
       { id: 'couponWho', label: 'مين يعمل كوبون للعميل', def: 'agent', enforced: true, options: [
         ['agent', 'موظف المبيعات وخدمة العملاء ومدير القسم'],
         ['manager', 'مدير القسم بس'],
