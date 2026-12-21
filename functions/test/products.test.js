@@ -105,7 +105,7 @@ test('سلة الحقيقية: السعر قبل الخصم من regular_price،
     categories: [{ id: 1, name: 'العود' }, { id: 2, name: 'عود كينام صيني' }] };
   const d = P.fromChannel.salla(real, { taxPct: 15 });
   assert.equal(d.price, 153.4); assert.equal(d.salePrice, 115); assert.equal(d.weight, 0.03); assert.equal(d.subtitle, '30 جرام');
-  assert.deepEqual(d.images, ['a', 'b']); assert.deepEqual(d.variants, [{ id: '9', sku: 'Oud_027_30' }]);
+  assert.deepEqual(d.images, ['a', 'b']); assert.deepEqual(d.variants, [{ id: '9', sku: 'Oud_027_30', price: null, salePrice: null }]);
   assert.equal(P.fromChannel.salla({ ...real, sale_price: { amount: 0 }, price: { amount: 133.39 } }, { taxPct: 15 }).salePrice, null);
   assert.deepEqual(P.diff({ category: 'عود كينام صيني' }, d), []);
   // تغيير القسم بيضيف على أقسامه، والإخفاء أمر لوحده

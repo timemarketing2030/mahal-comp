@@ -364,7 +364,8 @@ export function act(cfg, who, a, doc, ctx = {}) {
   const after = applyPatch(doc, patch);
   const miss = missing(step, after);
   // الاعتماد النهائي بيعيد تشيك كل المراحل اللي ليها قواعد (الوصف والسيو)، عشان مايتعتمدش منتج ناقص
-  const bad = (step.kind === 'approve'
+  const bad = (step.kind === 'approve' && doc.variantOf ? []
+    : step.kind === 'approve'
     ? stepsOn(cfg, 'product').filter(s => s.checks).flatMap(s => stepChecks(cfg, s, after, ctx).filter(r => !r[2]).map(r => [r[0], `⛔ ${s.name}: ${r[1].replace(/^⛔\s*/, '')}`, false]))
     : stepChecks(cfg, step, after, ctx).filter(r => !r[2]));
   if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
@@ -389,10 +390,16 @@ export function startProduct(cfg, req, line, { skus, cost, at = nowIso(), by }) 
   if (!sku) throw new Error(`مفيش بادئة كود للقسم «${category || '—'}». ضيفها من إعدادات الرحلة أو اكتب الكود بإيدك.`);
   if (skus.some(s => text(s).toLowerCase() === sku.toLowerCase())) throw new Error(`الكود ${sku} موجود.`);
   const sale = line.salePrice != null && +line.salePrice > 0 && +line.salePrice < +line.price ? +line.salePrice : null;
+  // «وزن تاني»: خيار جوه المنتج الأساسي على المنصة (مش منتج لوحده). بياخد وصف وصور وسيو الأساسي، فرحلته = الاعتماد بس.
+  const baseSku = text(line.sizeOf);
+  const variantSteps = baseSku ? Object.fromEntries(stepsOn(cfg, 'product').filter(s => s.kind !== 'approve').map(s => [s.id, { done: true, auto: 'variant', at }])) : {};
+  if (baseSku && !text(line.size)) throw new Error('اكتب الحجم/الوزن للوزن التاني (ده اللي العميل هيختاره).');
   const item = {
+    ...(baseSku ? { variantOf: baseSku, baseSize: text((req.lines || []).find(l => text(l.sku) === baseSku)?.size) || null } : {}),
+    ...(text(line.size) ? { size: text(line.size) } : {}),
     sku, name: text(line.name), category: category || null, price: +line.price, salePrice: sale, weight: line.weight == null || line.weight === '' ? null : +line.weight,
     status: 'journey', custom: { ...(line.custom || {}) }, images: [], tags: [], deleted: false,
-    journey: { req: req.code, line: line.id, steps: {}, data: { notes: text(line.notes) || null, ship: text(line.ship) || null, ...(Object.keys(props).length ? { props } : {}), ...(text(line.sizeOf) ? { sizeOf: text(line.sizeOf) } : {}) }, startedAt: at, startedBy: by },
+    journey: { req: req.code, line: line.id, steps: variantSteps, data: { notes: text(line.notes) || null, ship: text(line.ship) || null, ...(Object.keys(props).length ? { props } : {}), ...(text(line.sizeOf) ? { sizeOf: text(line.sizeOf) } : {}) }, startedAt: at, startedBy: by },
   };
   return { sku, item };
 }

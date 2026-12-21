@@ -274,11 +274,11 @@ async function requestDialog(env, cfg, who, r) {
       };
       const prof = v.cost != null && (v.salePrice || v.price) ? ((+(v.salePrice || v.price)) / 1.15 - +v.cost) : null;
       return h('tr', {},
-        h('td', {}, inp('name', 'اسم المنتج', 180), propEls.some(Boolean) ? h('div', { class: 'chips', style: 'margin-top:4px' }, propEls) : null, v.sizeOf ? h('div', { class: 'small muted' }, 'وزن تاني من ', h('b', { dir: 'ltr' }, v.sizeOf)) : null), h('td', {}, inp('size', 'الحجم/الوزن')), h('td', {}, inp('price', 'قبل الخصم')), h('td', {}, inp('salePrice', 'بعد الخصم')),
+        h('td', {}, inp('name', 'اسم المنتج', 180), propEls.some(Boolean) ? h('div', { class: 'chips', style: 'margin-top:4px' }, propEls) : null, v.sizeOf ? h('div', { class: 'small muted' }, '🧩 خيار جوه ', h('b', { dir: 'ltr' }, v.sizeOf), ' (اكتب الحجم)') : null), h('td', {}, inp('size', 'الحجم/الوزن')), h('td', {}, inp('price', 'قبل الخصم')), h('td', {}, inp('salePrice', 'بعد الخصم')),
         canPrice || env.can.costAccess ? h('td', {}, inp('cost', 'التكلفة')) : null,
         h('td', { class: 'small ' + (prof == null ? '' : prof < 0 ? 'neg' : 'pos') }, prof == null ? '' : money(prof, cur)),
         h('td', {}, h('textarea', { rows: 1, readonly: started || !canPrice, placeholder: 'ملاحظات (نوتات…)', onchange: e => { v.notes = e.target.value; dirty = true; } }, v.notes || '')),
-        h('td', {}, started ? h('div', {}, h('b', { dir: 'ltr' }, '✅ ', L.sku), canPrice && !r.closed ? h('button', { class: 'link', title: 'سطر جديد بنفس الاسم والخصائص والملاحظات لحجم تاني، والنوتات بتتاخد من المنتج ده', onclick: () => { lines.append(row({ name: L.name, category: L.category, props: L.props, notes: L.notes, sizeOf: L.sku })); } }, ' ➕ وزن تاني') : null) : canPrice ? h('div', { class: 'bar', style: 'margin:0' },
+        h('td', {}, started ? h('div', {}, h('b', { dir: 'ltr' }, '✅ ', L.sku), canPrice && !r.closed ? h('button', { class: 'link', title: 'حجم تاني لنفس المنتج: بيبقى خيار جوه المنتج ده على المتجر (مش منتج لوحده)، وبياخد وصفه وصوره، فمحتاج تسعير واعتماد بس', onclick: () => { lines.append(row({ name: L.name, category: L.category, props: L.props, notes: L.notes, sizeOf: L.sku })); } }, ' ➕ وزن تاني') : null) : canPrice ? h('div', { class: 'bar', style: 'margin:0' },
           h('button', { class: 'btn', title: 'احفظ السطر', onclick: async e => { e.target.disabled = true; try { await save(); toast('✅ اتحفظ'); await draw(); } catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; } } }, '💾'),
           L.id ? h('button', { class: 'primary', title: 'يتعمل منتج بكود جديد في الكتالوج ويبدأ رحلته', disabled: prState === 'waiting' && !who.isMgr, onclick: async e => {
             e.target.disabled = true;
@@ -435,7 +435,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const head = isItem
     ? h('div', { class: 'ro' }, h('b', { dir: 'ltr' }, doc.sku), ' · ', doc.name, doc.category ? ' · ' + doc.category : '',
         doc.price ? [' · ', money(doc.salePrice || doc.price, brand.currency || 'SAR')] : '', doc.journey?.data?.size ? ' · ' + doc.journey.data.size : '',
-        Object.entries(doc.journey?.data?.props || {}).map(([k, x]) => ` · ${k}: ${x}`), doc.journey?.data?.sizeOf ? [' · وزن تاني من ', h('b', { dir: 'ltr' }, doc.journey.data.sizeOf)] : null,
+        Object.entries(doc.journey?.data?.props || {}).map(([k, x]) => ` · ${k}: ${x}`), doc.journey?.data?.sizeOf ? [' · 🧩 خيار جوه ', h('b', { dir: 'ltr' }, doc.journey.data.sizeOf), doc.size ? ` (${doc.size})` : ''] : null,
         doc.journey?.data?.notes ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), doc.journey.data.notes) : null,
         doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · '), doc.journey.data.notesFrom ? h('span', { class: 'muted small' }, ` (تلقائي من ${doc.journey.data.notesFrom}، راجعها)`) : null) : null,
         who.isMgr && doc.journey?.log?.length ? h('details', { class: 'small' }, h('summary', {}, `🕓 سجل المنتج (${doc.journey.log.length})`), h('ul', {}, [...doc.journey.log].reverse().slice(0, 60).map(l => h('li', {}, fmt(l.at), ' · ', l.byName || l.by || '', ': ', l.text)))) : null,
