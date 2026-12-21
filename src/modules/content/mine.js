@@ -63,21 +63,23 @@ export async function myCount(store, email) {
   return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length };
 }
 
+// سيرفر الاستوديو: نفس الطلب اللي التطبيق القديم بيبعته (action + payload + idToken)
+export const studioApi = (ctx, R) => async (action, payload) => {
+  const apiUrl = ctx.brand?.modules?.content?.studioApi;
+  if (ctx.viewAs) throw new Error('👁️ إنت بتشوف بعين حد تاني — مفيش إجراءات هنا');
+  if (!apiUrl) throw new Error('لينك سيرفر الاستوديو مش متحط في إعدادات المحتوى');
+  const r = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, idToken: await R.token() }) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'رد غريب من سيرفر الاستوديو' }));
+  if (!j.ok) throw new Error(j.error || 'ماتحفظش'); return j.data;
+};
+
 export async function render(ctx) {
   const { store } = ctx;
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
   (async () => {
     try {
       const R = await remoteDb(store, 'studio');
-      const apiUrl = ctx.brand?.modules?.content?.studioApi;
-      // سيرفر الاستوديو: نفس الطلب اللي التطبيق القديم بيبعته (action + payload + idToken)
-      const api = async (action, payload) => {
-        if (ctx.viewAs) throw new Error('👁️ إنت بتشوف بعين حد تاني — مفيش إجراءات هنا');
-        if (!apiUrl) throw new Error('لينك سيرفر الاستوديو مش متحط في إعدادات المحتوى');
-        const r = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, idToken: await R.token() }) });
-        const j = await r.json().catch(() => ({ ok: false, error: 'رد غريب من سيرفر الاستوديو' }));
-        if (!j.ok) throw new Error(j.error || 'ماتحفظش'); return j.data;
-      };
+      const api = studioApi(ctx, R);
       let prods = [];
       if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase(); // «شوف بعينه»: الشاشة قراية بس أصلاً
@@ -107,7 +109,7 @@ export async function render(ctx) {
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
         h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${mine.length}`), mine.filter(late).length ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${mine.filter(late).length} متأخر`) : null,
-          h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية والكامبينات والشات لسه من تاب «الاستوديو».')),
+          h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية من تاب «الخطة الشهرية». الكامبينات والشات لسه من تاب «الاستوديو».')),
         ...(byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
           l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
