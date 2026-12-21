@@ -312,3 +312,138 @@ export function parseCsv(text) {
   const head = (rows.shift() || []).map(h => h.trim().toLowerCase());
   return rows.map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
 }
+
+// ─────────── إضافة منتج جديد + تصنيفات وخصائص كل منصة ───────────
+const tyErr = r => String(r.body?.errors?.map?.(e => e.message).join(' | ') || r.body?.message || (typeof r.body === 'string' ? r.body : JSON.stringify(r.body || ''))).slice(0, 220);
+async function tyGet(s, path) {
+  const r = await call(`${TRENDYOL_BASE}${path}`, { headers: { ...trendyolHeaders(s), 'Accept-Language': 'ar' } });
+  if (r.status === 401) fail('ترينديول رفضت المفاتيح.');
+  if (r.status !== 200) fail(`ترينديول ردت بخطأ (${r.status}): ${tyErr(r)}`);
+  return r.body;
+}
+// شجرة التصنيفات ← الأوراق بس (اللي ينفع المنتج يتحط فيها) بمسارها. بتتحفظ في الذاكرة ساعة.
+const tyCats = { at: 0, list: null };
+export async function trendyolCategories(s) {
+  if (tyCats.list && Date.now() - tyCats.at < 3600e3) return tyCats.list;
+  const b = await tyGet(s, '/product/product-categories');
+  const out = [];
+  const walk = (list, path) => { for (const c of list || []) { const p = [...path, c.name]; if (c.subCategories?.length) walk(c.subCategories, p); else out.push({ id: String(c.id), name: p.join(' › ') }); } };
+  walk(b.categories || b, []);
+  tyCats.list = out; tyCats.at = Date.now();
+  return out;
+}
+export async function trendyolAttributes(s, categoryId) {
+  const b = await tyGet(s, `/product/product-categories/${encodeURIComponent(categoryId)}/attributes`);
+  return (b.categoryAttributes || []).map(a => ({ id: String(a.attribute?.id ?? a.attributeId), name: a.attribute?.name || a.attributeName || '', required: !!a.required,
+    custom: !!a.allowCustom, multi: !!a.allowMultipleAttributeValues, options: (a.attributeValues || []).map(v => ({ id: String(v.id), name: v.name })) }));
+}
+export async function trendyolBrands(s, q) {
+  const r = await call(`${TRENDYOL_BASE}/product/brands/by-name?name=${encodeURIComponent(q)}`, { headers: trendyolHeaders(s) });
+  const list = r.status === 200 ? (Array.isArray(r.body) ? r.body : r.body?.brands || []) : (await tyGet(s, `/product/brands?name=${encodeURIComponent(q)}&size=50`)).brands || [];
+  return list.slice(0, 50).map(b => ({ id: String(b.id), name: b.name }));
+}
+export async function trendyolAddresses(s) {
+  const b = await tyGet(s, `/sellers/${s.sellerId}/addresses`);
+  return (b.supplierAddresses || []).map(a => ({ id: String(a.id), name: [a.addressType, a.city, a.district, a.address].filter(Boolean).join(' · '), shipment: !!a.shipmentAddress, returning: !!a.returningAddress, isDefault: !!a.default }));
+}
+// منتج جديد على ترينديول: بيروح طابور عند ترينديول، وبعده «تحت المراجعة» لحد ما يتوافق عليه
+export async function trendyolCreate(s, item) {
+  const r = await call(`${TRENDYOL_BASE}/product/sellers/${s.sellerId}/v2/products`, {
+    method: 'POST', headers: { ...trendyolHeaders(s), 'Accept-Language': 'ar', 'Content-Type': 'application/json' }, body: JSON.stringify({ items: [item] }),
+  });
+  if (r.status === 401 || r.status === 403) fail('ترينديول رفضت الإضافة (المفاتيح أو الصلاحية).');
+  if (r.status >= 300 || !r.body?.batchRequestId) fail(`ترينديول رفضت المنتج (${r.status}): ${tyErr(r)}`);
+  const id = r.body.batchRequestId;
+  for (let i = 0; i < 8; i++) {
+    await sleep(4000);
+    const b = await call(`${TRENDYOL_BASE}/product/sellers/${s.sellerId}/products/batch-requests/${id}`, { headers: trendyolHeaders(s) });
+    if (b.status !== 200) continue;
+    const bad = (b.body?.items || []).filter(x => String(x.status).toUpperCase() === 'FAILED');
+    if (bad.length) fail('ترينديول رفضت المنتج: ' + bad.map(x => [].concat(x.failureReasons || []).map(f => f?.message || f).join(' ')).join(' | ').slice(0, 300));
+    if (String(b.body?.status).toUpperCase() === 'COMPLETED') return { batchRequestId: id, done: true };
+  }
+  return { batchRequestId: id, done: false };
+}
+
+// أمازون: أنواع المنتجات (بالكلمة) وخصائص النوع المطلوبة من الـ JSON Schema بتاعه
+export async function amazonProductTypes(s, q) {
+  const mk = amazonMarket(s);
+  const b = await spCall(s, s, 'GET', '/definitions/2020-09-01/productTypes', { marketplaceIds: mk, keywords: q, locale: 'ar_AE' }, null, 'البحث في أنواع المنتجات');
+  return (b.productTypes || []).slice(0, 40).map(t => ({ id: t.name, name: t.displayName ? `${t.displayName} (${t.name})` : t.name }));
+}
+export async function amazonProductTypeFields(s, productType) {
+  const mk = amazonMarket(s);
+  const b = await spCall(s, s, 'GET', `/definitions/2020-09-01/productTypes/${encodeURIComponent(productType)}`,
+    { marketplaceIds: mk, requirements: 'LISTING', locale: 'ar_AE' }, null, 'خصائص نوع المنتج');
+  const link = b.schema?.link?.resource;
+  if (!link) fail('أمازون مارجّعتش وصف نوع المنتج.');
+  const r = await fetch(link, { signal: AbortSignal.timeout(30000) });
+  if (!r.ok) fail(`تنزيل وصف نوع المنتج من أمازون فشل (${r.status})`);
+  const sch = await r.json();
+  const req = new Set(sch.required || []);
+  return Object.entries(sch.properties || {}).filter(([k]) => req.has(k)).map(([k, p]) => {
+    const v = p.items?.properties?.value || {};
+    const opts = (v.enum || []).map((e, i) => ({ id: String(e), name: String(v.enumNames?.[i] ?? e) }));
+    return { id: k, name: p.title || k, required: true, lang: !!p.items?.properties?.language_tag, options: opts.slice(0, 300), hint: String(p.description || '').slice(0, 200) };
+  });
+}
+// منتج موجود على أمازون (من بائع تاني أو من نفس الماركة): بالباركود أو بالاسم ← ASIN
+export async function amazonCatalogSearch(s, q) {
+  const mk = amazonMarket(s);
+  const code = String(q || '').trim();
+  const by = /^\d{8,14}$/.test(code) ? { identifiers: code, identifiersType: 'EAN' } : /^B0[A-Z0-9]{8}$/i.test(code) ? { identifiers: code.toUpperCase(), identifiersType: 'ASIN' } : { keywords: code };
+  const b = await spCall(s, s, 'GET', '/catalog/2022-04-01/items', { marketplaceIds: mk, includedData: 'summaries,productTypes', pageSize: 20, ...by }, null, 'البحث في كتالوج أمازون');
+  return (b.items || []).map(i => { const sm = (i.summaries || [])[0] || {}; return { id: i.asin, name: `${sm.itemName || ''}${sm.brand ? ' — ' + sm.brand : ''}`, productType: (i.productTypes || [])[0]?.productType || null }; });
+}
+// إضافة (أو معاينة لو preview) منتج على أمازون بـ putListingsItem
+export async function amazonPutListing(s, sellerId, sku, body, preview = false) {
+  const mk = amazonMarket(s);
+  const b = await spCall(s, s, 'PUT', `/listings/2021-08-01/items/${encodeURIComponent(sellerId)}/${encodeURIComponent(sku)}`,
+    { marketplaceIds: mk, issueLocale: 'ar_AE', ...(preview ? { mode: 'VALIDATION_PREVIEW' } : {}) }, body, preview ? 'المعاينة' : 'إضافة المنتج');
+  const errs = (b.issues || []).filter(x => x.severity === 'ERROR');
+  return { status: b.status, errors: errs.map(x => [x.message, (x.attributeNames || []).join(', ')].filter(Boolean).join(' ← ')), warnings: (b.issues || []).filter(x => x.severity !== 'ERROR').map(x => x.message) };
+}
+export const amazonMarketOf = s => ({ marketplaceId: amazonMarket(s), currency: AMAZON_CURRENCY[(s.marketplaces || ['SA'])[0]] || 'SAR' });
+
+// نون: التصنيفات والخصائص (Content API) + المحتوى + السعر والمخزون
+const noonErr = r => String(r.body?.rpcStatus?.message || r.body?.message || r.body?.error?.message || (typeof r.body === 'string' ? r.body : JSON.stringify(r.body || ''))).slice(0, 220);
+const noonDenied = r => r.status === 403 || r.status === 401 ? fail('مفتاح نون مالوش صلاحية كتابة. من لوحة نون (Access ← API Users) ادّي مستخدم الـ API دور فيه كتابة الكتالوج والأسعار.') : null;
+export async function noonCategories(ses) {
+  const r = await ses.post('/content/v1/categories/list', {});
+  noonDenied(r);
+  if (r.status !== 200) fail(`نون ردت بخطأ في التصنيفات (${r.status}): ${noonErr(r)}`);
+  return (r.body?.categories || []).map(c => typeof c === 'string' ? { id: c, name: c } : { id: c.code || c.category_code, name: c.name || c.code || c.category_code });
+}
+export async function noonCategoryAttributes(ses, code) {
+  const r = await ses.post('/content/v1/categories/attributes/list', { category_code: code });
+  noonDenied(r);
+  if (r.status !== 200) fail(`نون ردت بخطأ في الخصائص (${r.status}): ${noonErr(r)}`);
+  const list = r.body?.attributes || r.body?.category_attributes || [];
+  return list.map(a => ({ id: a.attribute_code || a.code, name: a.attribute_name || a.name || a.label || a.attribute_code, required: !!(a.is_mandatory ?? a.mandatory),
+    lang: !!(a.is_localizable ?? a.localizable), multi: !!(a.is_multivalued ?? a.multivalued),
+    options: (a.attribute_options || a.options || []).map(o => typeof o === 'string' ? { id: o, name: o } : { id: o.value || o.code || o.name, name: o.label || o.name || o.value }).slice(0, 300),
+    units: a.attribute_metric_units || [] }));
+}
+export async function noonUpsertProduct(ses, product) {
+  const r = await ses.post('/content/v1/product/upsert', product);
+  noonDenied(r);
+  if (r.status !== 200) fail(`نون رفضت المنتج (${r.status}): ${noonErr(r)}`);
+  const st = r.body?.status || {};
+  return { skuParent: r.body?.sku_parent || null, ok: !st.status_id, warn: st.status_id ? `نون استلمت المنتج بس فيه نواقص في المحتوى: ${st.message || st.status_code || ''}` : null };
+}
+export async function noonUpsertPrice(ses, items, country = 'sa') {
+  const r = await ses.post('/pricing/v1/pricing/upsert', { items: items.map(i => ({ partner_sku: i.sku, country_code: String(country).toLowerCase(), price: i.price, ...(i.msrp != null ? { msrp: i.msrp } : {}), is_active: i.active !== false })) });
+  noonDenied(r);
+  if (r.status !== 200) fail(`نون رفضت السعر (${r.status}): ${noonErr(r)}`);
+  const bad = (r.body?.items || []).filter(x => x.status?.status_code && !/^OK$/i.test(x.status.status_code));
+  if (bad.length) fail('نون رفضت السعر: ' + bad.map(x => x.status.message || x.status.status_code).join(' | ').slice(0, 200));
+  return r.body;
+}
+export async function noonUpdateStock(ses, items, warehouseCode) {
+  const r = await ses.post('/stock/v1/stock-update', { items: items.map(i => ({ warehouse_code: warehouseCode, partner_sku: i.sku, qty: i.qty })) });
+  noonDenied(r);
+  if (r.status !== 200) fail(`نون رفضت المخزون (${r.status}): ${noonErr(r)}`);
+  const bad = (r.body?.items || []).filter(x => x.status?.status_code && !/^OK$/i.test(x.status.status_code));
+  if (bad.length) fail('نون رفضت المخزون: ' + bad.map(x => x.status.message || x.status.status_code).join(' | ').slice(0, 200));
+  return r.body;
+}
