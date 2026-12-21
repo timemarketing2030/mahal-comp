@@ -58,14 +58,15 @@ export async function render(ctx) {
           h('span', { class: 'chip', style: state === 'live' ? 'color:#1b7a3d' : state === 'none' ? '' : 'color:#b26a00' }, STATE[state]),
           NEED[state] ? h('span', { class: 'small muted' }, 'عند: ' + who(NEED[state])) : null);
 
+        // «جدول النشر الجاي» بيظهر للمتابع في كل حالات الخطة (مش بس لما تبقى شغالة)؛ اللي بيكتب الخطة بيشوف المحرر بس
         if (state === 'none' || state === 'plan_draft') {
-          if (!can('writer')) return root.replaceChildren(head, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
+          if (!can('writer')) return root.replaceChildren(head, wkCard, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
           if (!rows || rowsFor !== month) { rows = own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = month; dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id })))];
           return root.replaceChildren(head, editor(items, arch));
         }
         if (state === 'live') return root.replaceChildren(head, wkCard, liveView(items));
-        root.replaceChildren(head, reviewView(state, items, draft));
+        root.replaceChildren(head, wkCard, reviewView(state, items, draft));
       };
 
       // ───── اختيار المنتج: بالقسم أو بالبحث، أو «بدون منتج» ─────
