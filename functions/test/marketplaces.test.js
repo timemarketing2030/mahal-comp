@@ -74,3 +74,31 @@ test('amazon: confirmShipment body — remaining qty only, Other + Aramex, fails
   assert.throws(() => amazonShipmentBody({ items: [{ OrderItemId: '1', QuantityOrdered: 1, QuantityShipped: 1 }], tracking: 'x' }), /ماتشحنتش/);
   assert.throws(() => amazonShipmentBody({ items: [{ OrderItemId: '1', QuantityOrdered: 1 }] }), /رقم التتبع/);
 });
+
+test('ترينديول: منتج معتمد (variant) ← المنتج الموحّد، وتحديث السعر والمخزون للموجود بس', async () => {
+  const P = await import('../src/products.js');
+  const c = { contentId: 9, title: 'عود  مروكي', category: { id: 3, name: 'عود' }, images: [{ url: '/ty/1.jpg' }],
+    _v: { barcode: 'B1', stockCode: 'Oud_001', onSale: true, stock: { quantity: 4 }, price: { listPrice: 200, salePrice: 150 }, productUrl: 'https://x/p' } };
+  const r = P.fromChannel.trendyol(c);
+  assert.equal(r.ref, 'B1'); assert.equal(r.sku, 'Oud_001'); assert.equal(r.name, 'عود مروكي');
+  assert.equal(r.price, 200); assert.equal(r.salePrice, 150); assert.equal(r.qty, 4); assert.equal(r.status, 'live');
+  assert.equal(r.images[0], 'https://cdn.dsmcdn.com/ty/1.jpg');
+  assert.equal(P.fromChannel.trendyol({ ...c, _v: { ...c._v, onSale: false } }).status, 'hidden');
+  const it = { sku: 'Oud_001', name: 'عود مروكي', price: 220, salePrice: null, qty: 7 };
+  const p = P.planPush('trendyol', it, r);
+  assert.equal(p.action, 'update');
+  assert.deepEqual(p.payload, { listPrice: 220, salePrice: 220, quantity: 7 });
+  assert.equal(P.planPush('trendyol', { ...it, images: ['a'] }, null).action, 'blocked');
+  assert.equal(P.planPush('noon', it, null).action, 'skip');
+});
+
+test('نون: صف تقرير الكتالوج ← المنتج الموحّد، وparams التقرير من وصفه', async () => {
+  const P = await import('../src/products.js');
+  const { noonCatalogParams } = await import('../src/marketplaces.js');
+  const r = P.fromChannel.noon({ partner_sku: 'Oud_002', title: 'دهن عود', msrp: '300', price: '250', stock: '0', is_live: 'true', image_url_1: 'https://i/1.jpg' });
+  assert.equal(r.ref, 'Oud_002'); assert.equal(r.price, 300); assert.equal(r.salePrice, 250); assert.equal(r.qty, 0); assert.equal(r.status, 'out');
+  assert.deepEqual(r.images, ['https://i/1.jpg']);
+  assert.equal(P.fromChannel.noon({ partner_sku: 'X', price: '10', is_live: 'false' }).status, 'hidden');
+  assert.deepEqual(noonCatalogParams({ country_code: { type: 'string' } }, 'SA'), { country_code: 'sa' });
+  assert.deepEqual(noonCatalogParams(null), { country_code: 'sa' });
+});
