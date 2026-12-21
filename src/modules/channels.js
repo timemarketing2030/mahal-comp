@@ -166,7 +166,7 @@ function channelView(ch, os, items, brand, nameOf) {
             ch.info?.markets?.length ? h('span', {}, '🌍 ', ch.info.markets.join('، ')) : null))),
       h('div', { class: 'ch-actions' },
         h('a', { class: 'btn primary small', href: `#/${brand.id}/orders`, onclick: goOrders() }, '📦 الطلبات'),
-        items.length ? h('a', { class: 'btn small', href: `#/${brand.id}/products`, onclick: () => sessionStorage.setItem('mahal_tab', 'market') }, '🏷️ المنتجات') : null,
+        items.length ? h('a', { class: 'btn small', href: `#/${brand.id}/products`, onclick: () => sessionStorage.setItem('mahal_tab', 'products:' + ch.type) }, '🏷️ المنتجات') : null,
         hasAds ? h('a', { class: 'btn small', href: `#/${brand.id}/ads` }, '📣 الإعلانات') : null),
       ch.syncError || ch.lastError ? h('div', { class: 'err', style: 'flex-basis:100%' }, '⚠️ ', ch.syncError || ch.lastError) : null),
 
@@ -201,7 +201,7 @@ function channelView(ch, os, items, brand, nameOf) {
         h('div', { class: 'chips', style: 'margin-top:6px' }, pending.slice(0, 12).map(i => h('span', { class: 'chip', title: i.name || '' }, i.sku || i.id, i.name ? ' · ' + String(i.name).slice(0, 30) : '')),
           pending.length > 12 ? h('span', { class: 'muted' }, `+${pending.length - 12}`) : null)]
         : h('div', { class: 'small muted', style: 'margin-top:8px' }, '✓ كل المنتجات الجاهزة مترفوعة.'),
-      h('a', { class: 'btn small', href: `#/${brand.id}/products`, onclick: () => sessionStorage.setItem('mahal_tab', 'market'), style: 'margin-top:10px;display:inline-block' }, '🛒 علّم المترفوع من المنتجات')) : null,
+      h('a', { class: 'btn small', href: `#/${brand.id}/products`, onclick: () => sessionStorage.setItem('mahal_tab', 'products:' + ch.type + ':ready'), style: 'margin-top:10px;display:inline-block' }, '🛒 علّم المترفوع من المنتجات')) : null,
 
     h('div', { class: 'card' }, h('div', { class: 'ch-title' }, h('b', {}, `آخر طلبات ${c.name}`), h('span', { class: 'muted small' }, `${os.length} في آخر شهرين`)),
       os.length ? ordersBox : empty('مفيش طلبات اتسحبت من المنصة دي في آخر شهرين.')),

@@ -264,7 +264,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       if (open) out.push({ icon: c.icon, text: `طلبات ${c.name} مفتوحة`, count: open, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type, warn: true });
       else if (roleIn(member, brand.id, 'orders')) out.push({ icon: c.icon, text: `طلبات ${c.name} النهارده`, count: td, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type });
       const left = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]).length;
-      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/products`, tab: 'market' });
+      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/products`, tab: 'products:' + ch.type + ':ready' });
     }
   })().catch(() => {}));
   const ar = roleIn(member, brand.id, 'ads');

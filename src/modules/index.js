@@ -145,6 +145,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./finance.js'),
   },
   {
+    // المنتجات المجمّعة: كل براند ومنصاته وحالة منتجات كل منصة، وبتفتح مساحة المنصة جوه البراند
+    id: 'productsHub', name: 'المنتجات المجمّعة', icon: '🏷️', scope: 'workspace', status: 'live', anyRole: 'products', hub: true,
+    roles: ['viewer'], load: () => import('./products-hub.js'),
+  },
+  {
     // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، البراند، القسم) + رسايل خاصة + جروبات. اللينك #/all/chat/<المحادثة>
     id: 'chat', name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./chat.js'),
