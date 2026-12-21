@@ -134,6 +134,16 @@ export function checkRange(from, to, maxDays) {
   if ((Date.parse(to) - Date.parse(from)) / 864e5 > maxDays) throw new Error(`أقصى فترة ${maxDays} يوم.`);
 }
 
+// الشغل اللي الملاحظة عليه: { id, label } جوه قسم في براند. المفتاح واحد لأي قسم عشان القسم يعرض ملاحظاته.
+export function taskRef(r, brandId, module) {
+  const id = String(r?.id || '').trim();
+  if (!brandId || !module || !/^[\w.\-]{1,80}$/.test(id)) return null;
+  return { id, label: String(r.label || id).trim().slice(0, 120), key: `${brandId}/${module}/${id}` };
+}
+// مين يشوف كل ملاحظات شغل معيّن: الإدارة ومدير البراند ومدير القسم. غيرهم بيشوف اللي منه أو ليه بس.
+export const seesAllNotes = (me, brandId, module) => isBoss(me) || brandManagerOf(me, brandId) || me?.brands?.[brandId]?.modules?.[module] === 'manager';
+export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
+
 // تجهيز مهام assign_tasks: بيرجّع المهام النضيفة أو يرمي خطأ بالسبب
 export function prepareTasks(me, members, brands, input) {
   const list = Array.isArray(input?.tasks) ? input.tasks.slice(0, 30) : [];
@@ -148,12 +158,16 @@ export function prepareTasks(me, members, brands, input) {
     if (!brand) throw new Error(t.brandId ? `المهمة ${i + 1}: البراند ${t.brandId} مش موجود.` : `المهمة ${i + 1}: اختار البراند.`);
     const module = brand.id && t.module ? String(t.module) : null;
     if (!canDirect(me, who, brand.id, module)) throw new Error(`المهمة ${i + 1}: مالكش صلاحية تنزّل مهام لـ ${who.name || email}${module ? ` في قسم ${module}` : ''} في ${brand.name}.`);
-    if (isBrandManager(who)) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
+    // ملاحظة مربوطة بشغل معيّن (منتج، قطعة محتوى…): بتروح لأي حد ليه دور في القسم، حتى مدير البراند
+    const ref = taskRef(t.ref, brand.id, module);
+    if (t.ref && !ref) throw new Error(`المهمة ${i + 1}: الملاحظة لازم تتربط بقسم وبشغل معروف.`);
+    if (isBrandManager(who) && !ref) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
     return {
       assignee: email, assigneeName: who.name || email, title: String(t.title).trim().slice(0, 140), details: String(t.details || '').slice(0, 1500),
       brandId: brand.id, brandName: brand.name || null, module, due: t.due || null, priority: ['low', 'high'].includes(t.priority) ? t.priority : 'normal',
+      ...(ref ? { ref } : {}),
     };
   });
 }

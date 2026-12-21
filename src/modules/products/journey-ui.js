@@ -1,6 +1,7 @@
 // شاشات رحلة المنتج جوه قسم المنتجات: مطلوب مني · الطلبات · المتابعة · إعدادات الرحلة.
 // كل خطوة بتتبعت للسيرفر (journeyAct) وهو اللي بيتأكد إنها دور الشخص ومرحلته. المنطق في journey.js.
 import { h, money, empty } from '../../core/ui.js';
+import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
 import { hasRoleIn } from '../../core/permissions.js';
 
@@ -315,6 +316,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     head,
     ret && st !== 'done' ? h('div', { class: 'ret' }, '↩️ ', h('b', {}, 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
     prevSummary,
+    workNotes({ store: env.store, member: env.member, user: env.user, brand, module: 'products', ref: { id: doc.id, label: (isItem ? doc.sku : doc.code) + ' · ' + doc.name }, suggest: J.peopleOf(cfg, step.id) }),
     rulesList,
     step.checks ? kwBox : null,
     step.fields.map(fieldEl),
