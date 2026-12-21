@@ -59,6 +59,13 @@ export async function render(ctx) {
       } catch { return null; }
     })());
   }
+  const dropNull = o => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v != null));
+  // الاستوديو (لو البراند ليه استوديو شغال): مرة واحدة لكل شهر، ولو الشخص مش داخل الاستوديو بيرجع null من غير ما يوقف الحساب
+  const studioCache = {};
+  function contentNumbers(ym, B) {
+    if (!(B.modules?.content?.enabled && B.modules?.content?.legacyUrl)) return Promise.resolve(null);
+    return (studioCache[B.id + ym] ||= import('../content/score.js').then(m => m.starInputs(store, ym)).catch(() => null));
+  }
   // أرقام براند واحد للشهر (R/B: قواعد وبراند تاني غير المفتوح، للترتيب المركزي)
   async function compute(ym, B = brand, R = rules) {
     const get = async (coll, id) => (await store.mdocs(B.id, 'star', coll).catch(() => [])).find(d => d.id === id) || null;
@@ -66,6 +73,17 @@ export async function render(ctx) {
     const input = structuredClone(inputDoc || {});
     // الحضور من سجل الدخول، ولو المدير كتب رقم بإيده بيغلب
     if (auto) for (const [e, a] of Object.entries(auto)) input.attendance = { ...input.attendance, [e]: { ...a, ...(input.attendance?.[e] || {}) } };
+    // أرقام المحتوى من استوديو البراند (سلّم كام، في الميعاد، الجودة، الأفكار، سرعة الرد، رجعله كام): تلقائي، والمدير لو كتب رقم بإيده بيغلب
+    const studio = await contentNumbers(ym, B);
+    if (studio) for (const p of ppl.filter(x => x.roles.includes('content'))) {
+      const c = studio[p.email.toLowerCase()]; if (!c) continue;
+      const { name, returned, ...nums } = c;
+      const auto = Object.fromEntries(Object.entries(nums).filter(([, v]) => v != null));
+      input.numbers = { ...input.numbers, [p.email]: { ...input.numbers?.[p.email], content: { ...auto, ...dropNull(input.numbers?.[p.email]?.content) } } };
+      if (returned != null && input.penalties?.[p.email]?.content?.returned == null)
+        input.penalties = { ...input.penalties, [p.email]: { ...input.penalties?.[p.email], content: { ...input.penalties?.[p.email]?.content, returned } } };
+      (input.autoNumbers ||= {})[p.email] = auto;
+    }
     const wd = workDaysIn(R, ym);
     const final = ym < ymOf();
     return { ppl, input, rows: scoreMonth(R, ppl, input, { workDays: wd, final }), wd, final, autoAttendance: !!auto };
@@ -231,7 +249,7 @@ export async function render(ctx) {
     const inp = (path, val, w = 80) => h('input', { type: 'number', step: 'any', value: val ?? '', style: { width: w + 'px' }, onchange: e => set(path, e.target.value) });
     const get = (path, from = saved) => path.reduce((o, k) => o?.[k], from);
     const wrap = h('div', { class: 'star-stack' });
-    wrap.append(card(null, monthNav(), h('p', { class: 'muted' }, 'اكتب أرقام كل موظف في الشهر. الأرقام اللي هتيجي أوتوماتيك من الأقسام (زي سجل الدخول) بتظهر هنا لوحدها، ولو كتبت رقم بإيدك بيغلب.')));
+    wrap.append(card(null, monthNav(), h('p', { class: 'muted' }, 'اكتب أرقام كل موظف في الشهر. الأرقام اللي بتيجي لوحدها (الحضور من سجل الدخول، وأرقام المحتوى من الاستوديو) بتظهر جنب كل خانة «تلقائي»، ولو كتبت رقم بإيدك بيغلب.')));
     if (!ppl.length) { wrap.append(empty('مفيش موظفين ليهم أدوار في البراند ده.')); return wrap; }
 
     for (const [rid, r] of Object.entries(rules.roles)) {
@@ -241,8 +259,10 @@ export async function render(ctx) {
       const head = h('tr', {}, h('th', {}, 'الموظف'), h('th', {}, 'حجم الشغل', h('div', { class: 'muted' }, `1 عادي · 2 ضعف (افتراضي ${r.load ?? 1})`)), ...ms.map(m => h('th', {}, m.label, h('div', { class: 'muted' }, m.target === 'person' ? 'الرقم / التارجت' : m.unit || ''))), ...(r.penalties || []).map(p => h('th', {}, p.label, h('div', { class: 'muted' }, '−' + p.points))));
       const rows = list.map(p => h('tr', {}, h('td', {}, p.name), h('td', {}, inp(['loads', p.email, rid], get(['loads', p.email, rid]), 60)),
         ...ms.map(m => h('td', {}, inp(['numbers', p.email, rid, m.id], get(['numbers', p.email, rid, m.id])),
+          get(['numbers', p.email, rid, m.id]) == null && get(['numbers', p.email, rid, m.id], input) != null ? h('small', { class: 'muted' }, ' تلقائي: ' + fmt(get(['numbers', p.email, rid, m.id], input))) : null,
           m.target === 'person' ? [' / ', inp(['targets', p.email, rid, m.id], get(['targets', p.email, rid, m.id]))] : null)),
-        ...(r.penalties || []).map(x => h('td', {}, inp(['penalties', p.email, rid, x.id], get(['penalties', p.email, rid, x.id]), 60)))));
+        ...(r.penalties || []).map(x => h('td', {}, inp(['penalties', p.email, rid, x.id], get(['penalties', p.email, rid, x.id]), 60),
+          get(['penalties', p.email, rid, x.id]) == null && get(['penalties', p.email, rid, x.id], input) != null ? h('small', { class: 'muted' }, ' تلقائي: ' + get(['penalties', p.email, rid, x.id], input)) : null))));
       wrap.append(card(r.label, h('div', { class: 'table-wrap' }, h('table', { class: 'star-input' }, h('thead', {}, head), h('tbody', {}, rows)))));
     }
 
