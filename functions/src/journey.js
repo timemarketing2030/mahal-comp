@@ -348,7 +348,9 @@ export function act(cfg, who, a, doc, ctx = {}) {
   if (!canStep(cfg, who, step.id)) throw new Error('مش دورك في المرحلة دي.');
   const st = stepState(cfg, doc, step);
   if (st === 'waiting' && !who.isMgr) throw new Error('المرحلة دي لسه مستنية مراحل قبلها.');
-  if (st === 'done' && !who.isMgr) throw new Error('المرحلة دي خلصت. لو محتاجة تعديل، اطلب من المراجع يرجّعها.');
+  // صاحب المرحلة يعدّل شغله اللي خلص قبل الاعتماد النهائي (مراحل الشغل بس، مش المراجعة والاعتماد)، واللي بعدها بيرجع يتراجع
+  const ownDone = isItem && st === 'done' && !step.kind && a.op === 'save' && peopleOf(cfg, step.id).includes(String(who.email || '').toLowerCase());
+  if (st === 'done' && !who.isMgr && !ownDone) throw new Error('المرحلة دي خلصت. لو محتاجة تعديل، اطلب من المراجع يرجّعها.');
   if (step.kind === 'pricing') throw new Error('التسعير بيتعمل من سطور الطلب.');
 
   const patch = fieldsPatch(step, doc, a.values, isItem, cfg);
