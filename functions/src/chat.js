@@ -45,3 +45,30 @@ export const cleanText = t => String(t || '').replace(/\r/g, '').trim().slice(0,
 
 // ستيكر = كود إيموجي متحرك من Noto (زي 1f602 أو 1f44d_1f3fb)
 export const cleanSticker = s => (/^[0-9a-f]{4,6}(_[0-9a-f]{4,6}){0,4}$/.test(String(s || '')) ? String(s) : '');
+
+// تفاعلات سريعة على الرسالة (زي واتساب): كل إيموجي = قايمة إيميلات اللي داسوا عليه
+export const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '✅'];
+export function toggleReaction(reactions, emoji, email) {
+  if (!REACTIONS.includes(emoji)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(reactions || {})) if (REACTIONS.includes(k) && Array.isArray(v)) out[k] = v.filter(Boolean);
+  const list = out[emoji] || [];
+  out[emoji] = list.includes(email) ? list.filter(e => e !== email) : [...list, email];
+  if (!out[emoji].length) delete out[emoji];
+  return out;
+}
+
+// الرد على رسالة: نسخة صغيرة من الرسالة الأصلية تتخزن مع الرد (عشان تفضل ظاهرة لو اتعدلت)
+export function replyOf(id, m) {
+  if (!m || m.deleted) return null;
+  return { id: String(id), name: String(m.name || m.from || '').slice(0, 60), text: m.sticker ? '🎭 ستيكر' : String(m.text || '').slice(0, 120) };
+}
+
+// تعديل/مسح: صاحب الرسالة بس، والمسح كمان للمدير. التعديل خلال يوم.
+export const EDIT_WINDOW_MS = 24 * 3600 * 1000;
+export function canEditMsg(me, m, now = Date.now()) {
+  if (!m || m.deleted || m.sticker || m.from !== me?.email) return false;
+  const at = m.at?.toMillis?.() ?? new Date(m.at).getTime();
+  return now - at <= EDIT_WINDOW_MS;
+}
+export const canDeleteMsg = (me, m) => !!(m && !m.deleted && (m.from === me?.email || boss(me)));

@@ -957,7 +957,10 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // المنشن: @اسم → إشعار في الجرس وعلى الموبايل حتى لو كاتم المحادثة (للي يقدر يشوفها بس)
   const mentions = [...new Set([].concat(req.data?.mentions || []).map(e => String(e).toLowerCase()))]
     .filter(e => e !== me.email && members.some(m => m.email === e && chat.canChat(m, id, doc))).slice(0, 30);
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(mentions.length ? { mentions } : {}), at: now };
+  // رد على رسالة: بناخد نسخة صغيرة منها من السيرفر (مش من المتصفح)
+  const rid = String(req.data?.replyTo || '');
+  const reply = /^[\w-]{1,40}$/.test(rid) ? chat.replyOf(rid, (await ref.collection('messages').doc(rid).get()).data()) : null;
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
@@ -971,6 +974,34 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (mentions.length) await notifyUsers(mentions, { type: 'chat', tag: 'chat-' + id.slice(0, 50), title: `📣 ${me.name || me.email} عملك منشن${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
     .catch(e => console.warn('mention push', e.message));
   return { id: mref.id };
+});
+// تفاعل/تعديل/مسح رسالة: react (أي حد في الشات) · edit (صاحبها خلال يوم) · delete (صاحبها أو المدير)
+export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  const me = await chatMember(req);
+  const id = String(req.data?.chatId || ''), mid = String(req.data?.msgId || ''), act = req.data?.act;
+  if (!chat.parseChatId(id) || !/^[\w-]{1,40}$/.test(mid)) throw new HttpsError('invalid-argument', 'رسالة مش معروفة.');
+  const ref = db.doc(`${WS}/chats/${id}`);
+  if (!chat.canChat(me, id, (await ref.get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
+  const mref = ref.collection('messages').doc(mid);
+  return db.runTransaction(async tx => {
+    const m = (await tx.get(mref)).data();
+    if (!m) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
+    if (act === 'react') {
+      if (m.deleted) throw new HttpsError('failed-precondition', 'الرسالة اتمسحت.');
+      const reactions = chat.toggleReaction(m.reactions, String(req.data?.emoji || ''), me.email);
+      if (!reactions) throw new HttpsError('invalid-argument', 'التفاعل ده مش متاح.');
+      tx.update(mref, { reactions });
+    } else if (act === 'edit') {
+      if (!chat.canEditMsg(me, { ...m, at: m.at?.toDate?.() || m.at })) throw new HttpsError('permission-denied', 'تقدر تعدّل رسايلك بس، وخلال يوم من بعتها.');
+      const text = chat.cleanText(req.data?.text);
+      if (!text) throw new HttpsError('invalid-argument', 'اكتب الرسالة.');
+      tx.update(mref, { text, edited: new Date() });
+    } else if (act === 'delete') {
+      if (!chat.canDeleteMsg(me, m)) throw new HttpsError('permission-denied', 'تقدر تمسح رسايلك بس.');
+      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), deletedBy: me.email });
+    } else throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+    return { ok: true };
+  });
 });
 // جروب: القائد يعمله أو يعدّل اسمه وأعضاؤه (اللي عمله أو المدير)
 export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
