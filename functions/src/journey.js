@@ -150,7 +150,8 @@ export function composeSections(tpl, vals, opts = {}) {
     const key = sec ? 'sec:' + sec[4] : count[it.lab] > 1 ? 'list:' + it.lab : 'spec';
     if (last && last.key === key) { last.items.push(sec?.[2] === 'spec' || key === 'spec' ? [it.lab, it.v] : it.v); continue; }
     if (sec) blocks.push({ key, k: sec[2], icon: sec[1], pre: sec[3], title: sec[4], items: [sec[2] === 'spec' ? [it.lab, it.v] : it.v] });
-    else if (key === 'spec') blocks.push({ key, k: 'spec', icon: D.specIcon, title: D.specTitle, items: [[it.lab, it.v]] });
+    // المواصفات جدول واحد حتى لو اتقطعت بقسم تاني في النص (زي النوتات)
+    else if (key === 'spec') { const prev = blocks.find(b => b.key === 'spec'); if (prev) prev.items.push([it.lab, it.v]); else blocks.push({ key, k: 'spec', icon: D.specIcon, title: D.specTitle, items: [[it.lab, it.v]] }); }
     else blocks.push({ key, k: 'ul', icon: '', pre: '• ', title: it.lab, items: [it.v] });
   }
   const br = v => esc(v).replace(/\n/g, '<br>');
@@ -379,6 +380,8 @@ function seoHtml(doc) {
     `<p><b>Schema:</b></p><pre>${escH(d.schema || '—')}</pre>` + (links ? `<p><b>🔗 الهيبرة:</b></p><ul>${links}</ul>` : '');
 }
 // كل الملفات اللي المنتج يستحقها دلوقتي (للمنتجات اللي خلصت مراحلها قبل ما الملفات تتعمل)
+// ملفات النظام القديم (لو المنتج منقول): { desc, seo, final } لينكات
+export const legacyFileLinks = doc => Object.fromEntries(Object.entries(doc?.journey?.data?.legacyFiles || {}).filter(([, v]) => v).map(([k, v]) => [k, /^https?:/.test(v) ? v : `https://docs.google.com/document/d/${v}/edit`]));
 export function driveFilesDue(doc) {
   const out = [];
   if (isDone(doc, 'desc')) out.push(...driveFiles('desc', doc));
