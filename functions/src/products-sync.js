@@ -122,7 +122,7 @@ export async function loadCatalog(db, B, ids = null) {
 }
 
 // الرفع: dryRun يرجّع الخطة بس. بيسحب منتجات المنصة الأول عشان المقارنة تبقى على آخر حاجة.
-export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, by = null } = {}) {
+export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, by = null, only = null, noPull = false } = {}) {
   if (!PUSH.includes(type)) throw new Error(P.NO_PUSH[type] || 'الرفع على المنصة دي لسه مش مدعوم.');
   const B = `${WS}/brands/${brandId}`;
   const brand = (await db.doc(B).get()).data();
@@ -133,7 +133,8 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   const hidden = (await loadRules(db, WS, brandId)).uploadVisible === 'hidden';
   // قاعدة الربح بتاعة البراند (شحن + عمولة + تسويق) عشان «ربح بالسالب» يتحسب صح
   const rule = P.profitRule(brand);
-  const pulled = await pullChannel(db, WS, brandId, type);
+  // noPull: من آخر نسخة اتسحبت (للتحديثات السريعة زي المخزون) بدل سحب المنصة كلها
+  const pulled = noPull ? { list: (await db.collection(`${B}/m/products/remote`).where('channel', '==', type).get()).docs.map(d => d.data()) } : await pullChannel(db, WS, brandId, type);
   const all = await loadCatalog(db, B);
   const want = new Set(ids);
   const items = all.filter(x => want.has(x.id));
@@ -150,7 +151,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
     const categoryId = item.category ? P.categoryIdOf(cats, item.category) : null;
     // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
     const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
-    const p = P.planPush(type, item, remote, { ...opts, defaults: [opts.defaults, P.categoryDefaults(opts.catDefaults, item.category)].filter(Boolean).join('\n'), categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule, parent: parentOf(item), optionName: opts.optionName });
+    const p = P.planPush(type, item, remote, { ...opts, defaults: [opts.defaults, P.categoryDefaults(opts.catDefaults, item.category)].filter(Boolean).join('\n'), categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule, parent: parentOf(item), optionName: opts.optionName, only });
     if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = [p.warn, `القسم «${item.category}» مش لاقيه على المنصة`].filter(Boolean).join(' · ');
     return { id: item.id, sku: item.sku, name: item.name, ...p };
   });

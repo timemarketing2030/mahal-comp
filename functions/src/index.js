@@ -27,6 +27,7 @@ import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
+import * as P from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
@@ -1417,6 +1418,31 @@ export const productsChannelMeta = onCall({ region: 'europe-west1', timeoutSecon
   catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.userMessage || e.message); }
 });
 
+// ربط بالجملة: المساعد بيقترح منتج الكتالوج لكل منتج على المنصة مش مربوط (مفيش حاجة بتتحفظ هنا)
+export const productsMatch = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const { brandId, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const B = `${WS}/brands/${brandId}`;
+  const [itemsSnap, remSnap] = await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).where('channel', '==', channel).get()]);
+  const items = itemsSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted);
+  const remotes = remSnap.docs.map(d => d.data());
+  const { onlyRemote } = P.match(items, remotes, channel);
+  const free = items.filter(i => !i.links?.[channel]);
+  if (!onlyRemote.length) return { list: [] };
+  if (!free.length) throw new HttpsError('failed-precondition', 'كل منتجات الكتالوج مربوطة بالمنصة دي.');
+  const cfg = await aiConfig();
+  const out = [];
+  try {
+    for (let i = 0; i < onlyRemote.length; i += 50) {
+      const part = onlyRemote.slice(i, i + 50);
+      const text = await ai.aiOnce({ cfg, system: P.MATCH_SYSTEM, prompt: P.matchPrompt(part, free) });
+      out.push(...P.parseMatches(text, part, free).map(m => ({ ...m, name: part.find(r => String(r.ref) === m.ref)?.name || '', remoteSku: part.find(r => String(r.ref) === m.ref)?.sku || '' })));
+    }
+  } catch (e) { throw new HttpsError('unavailable', 'المطابقة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+  return { list: out };
+});
+
 // «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
 export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
   const { brandId, channel, ids, dryRun = true } = req.data || {};
@@ -1435,7 +1461,8 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 });
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
-export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات
+export { pullSallaProducts } from './salla-status-sched.js';
+export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
 

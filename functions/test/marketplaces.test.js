@@ -215,3 +215,14 @@ test('نون: تحديث السعر للموجود، والمخزون بس لو 
   const own = P.fromChannel.noon({ partner_sku: 'Oud_002', msrp: '300', price: '250', stock: '3' }, { warehouseCode: 'W1' });
   assert.deepEqual(P.planPush('noon', it, own, {}).payload, { price: 250, msrp: 320, quantity: 9 });
 });
+
+test('ربط بالجملة: قراية اقتراحات المساعد', async () => {
+  const P = await import('../src/products.js');
+  const remotes = [{ ref: '0D-XJSI-4SUT', name: 'Natural Tiger Oud 3 Tola', price: 350 }, { ref: 'AA-1', name: 'Bakhoor' }, { ref: 'BB-2', name: 'x' }];
+  const items = [{ id: 'oud_009', sku: 'Oud_009', name: 'عود تايقر 3 تولة', price: 350 }];
+  assert.ok(P.matchPrompt(remotes, items).includes('0D-XJSI-4SUT | Natural Tiger Oud 3 Tola | 350'));
+  const out = '- 0D-XJSI-4SUT | oud_009 | 92 | نفس الاسم والحجم\nAA-1 | - | 0 | مش موجود\nكلام زيادة\nZZ | Oud_009 | 99 | رقم مش موجود';
+  const m = P.parseMatches(out, remotes, items);
+  assert.deepEqual(m[0], { ref: '0D-XJSI-4SUT', sku: 'Oud_009', id: 'oud_009', confidence: 92, why: 'نفس الاسم والحجم' });
+  assert.equal(m[1].id, null); assert.equal(m[2].id, null); assert.equal(m.length, 3);
+});

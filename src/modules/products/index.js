@@ -527,6 +527,8 @@ function channelSpace(env, channel) {
           store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
         } }, `📥 استورد المختار (أو الـ ${shown.length} اللي ظاهرين هنا لو مفيش اختيار)`)) : null,
       h('p', { class: 'muted small' }, 'لو المنتج موجود في الكتالوج بكود تاني (زي أكواد أمازون التلقائية)، اربطه بدل ما تستورده عشان مايتكررش.'),
+      can.edit ? h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: () => bulkLink(env, channel) }, `🤖 اقترح الربط بالجملة (${onlyRemote.length})`),
+        h('span', { class: 'small muted' }, 'المساعد بيطابق بالاسم والحجم والسعر، وانت بتراجع وتوافق مرة واحدة. مفيش حاجة بتتحفظ قبل موافقتك')) : null,
       remoteTable(shown, sel, brand, can.cost, can.edit ? linkPicker(env, channel) : null)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
   } else if (ui.cmp === 'local') {
     content = notThere.length ? h('div', {},
@@ -713,6 +715,59 @@ function listingEditor(env, channel, L, { itemId = null, isDefault = false, onCh
   return wrap;
 }
 
+// ربط بالجملة: اقتراحات المساعد في جدول، كل سطر تقدر تغيّر منتجه أو تشيل علامته، وبعدين «اربط» مرة واحدة
+async function bulkLink(env, channel) {
+  const { store, brand, state } = env;
+  const nm = CONNECTORS[channel]?.name || channel;
+  const out = h('div', {}, h('p', { class: 'muted' }, 'المساعد بيطابق… (ممكن ياخد دقيقة)'));
+  const box = modal(h('h3', {}, `🤖 ربط منتجات ${nm} بالكتالوج`), out);
+  let list;
+  try { list = (await store.call('productsMatch', { brandId: brand.id, channel })).list || []; }
+  catch (e) { return out.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message), h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')); }
+  if (!list.length) return out.replaceChildren(h('p', {}, 'مفيش منتجات مش مربوطة.'), h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق'));
+  const free = state.items.filter(i => !i.deleted && !i.links?.[channel]).sort((a, b) => String(a.sku).localeCompare(String(b.sku), 'en', { numeric: true }));
+  const byId = new Map(free.map(i => [i.id, i]));
+  const rem = new Map((state.remote || []).filter(r => r.channel === channel).map(r => [String(r.ref), r]));
+  const pick = new Map(list.filter(m => m.id && m.confidence >= 70).map(m => [m.ref, m.id]));
+  const choice = new Map(list.filter(m => m.id).map(m => [m.ref, m.id]));
+  const info = h('b', {});
+  const dupes = () => { const c = new Map(); for (const [, id] of pick) c.set(id, (c.get(id) || 0) + 1); return new Set([...c].filter(([, n]) => n > 1).map(([id]) => id)); };
+  const rows = h('tbody');
+  const draw = () => {
+    const d = dupes();
+    info.textContent = `${pick.size} مختار للربط${d.size ? ` · ⚠️ ${d.size} منتج كتالوج متختار لأكتر من منتج` : ''}`;
+    rows.replaceChildren(...list.map(m => {
+      const id = choice.get(m.ref) || '';
+      return h('tr', { class: pick.has(m.ref) ? 'sel' : '' },
+        h('td', {}, h('input', { type: 'checkbox', checked: pick.has(m.ref), disabled: !id, onchange: e => { e.target.checked && choice.get(m.ref) ? pick.set(m.ref, choice.get(m.ref)) : pick.delete(m.ref); draw(); } })),
+        h('td', {}, h('div', {}, m.name || rem.get(m.ref)?.name || ''), h('div', { class: 'small muted', dir: 'ltr' }, m.remoteSku || m.ref, rem.get(m.ref)?.price != null ? ` · ${rem.get(m.ref).price}` : '')),
+        h('td', {}, h('select', { class: id && d.has(id) && pick.has(m.ref) ? 'neg' : '', onchange: e => { const v = e.target.value; if (v) { choice.set(m.ref, v); pick.set(m.ref, v); } else { choice.delete(m.ref); pick.delete(m.ref); } draw(); } },
+          h('option', { value: '' }, '— مش موجود في الكتالوج —'), free.map(i => h('option', { value: i.id, selected: i.id === id }, `${i.sku} — ${i.name || ''}${i.price != null ? ' · ' + i.price : ''}`)))),
+        h('td', { class: 'num ' + (m.confidence >= 80 ? 'pos' : m.confidence >= 50 ? '' : 'neg') }, m.id ? m.confidence + '%' : '—'),
+        h('td', { class: 'small muted' }, m.why || ''));
+    }));
+  };
+  draw();
+  out.replaceChildren(
+    h('p', { class: 'small muted' }, 'المتعلّم ✓ هو اللي ثقته 70% أو أكتر. راجع، غيّر المنتج من القايمة لو غلط، وشيل العلامة عن اللي مش متأكد منه.'),
+    h('div', { class: 'bar' }, info, h('button', { class: 'link small', onclick: () => { for (const [ref, id] of choice) pick.set(ref, id); draw(); } }, 'علّم كل المقترح'), h('button', { class: 'link small', onclick: () => { pick.clear(); draw(); } }, 'شيل الكل')),
+    h('div', { class: 'table-wrap', style: 'max-height:60vh' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['', `على ${nm}`, 'في الكتالوج', 'الثقة', 'ليه'].map(x => h('th', {}, x)))), rows)),
+    h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async e => {
+      if (!pick.size) return toast('مفيش حاجة متختارة');
+      if (dupes().size && !confirm('فيه منتج كتالوج متختار لأكتر من منتج على المنصة (آخر واحد هو اللي هيتربط). تكمّل؟')) return;
+      e.target.disabled = true; e.target.textContent = 'بيربط…';
+      let ok = 0;
+      for (const [ref, id] of pick) {
+        const it = byId.get(id); if (!it) continue;
+        const r = rem.get(ref) || { ref };
+        try { await saveItem(env, { ...it, links: { ...(it.links || {}), [channel]: { ref: String(ref), url: r.url || null, linkedAt: new Date().toISOString() } } }); it.links = { ...(it.links || {}), [channel]: { ref: String(ref) } }; ok++; }
+        catch (err) { toast('⚠️ ' + err.message); }
+      }
+      store.log('products', `ربط بالجملة: ${ok} منتج على ${nm}`, { brandId: brand.id });
+      toast(`✅ اتربط ${ok} منتج`); box.close(); env.redraw();
+    } }, '✅ اربط المختار'), h('button', { class: 'btn', onclick: () => box.close() }, 'إلغاء')));
+}
+
 // ربط منتج على المنصة بمنتج موجود في الكتالوج (لما الكود على المنصة مختلف، زي أكواد أمازون التلقائية)
 function linkPicker(env, channel) {
   const { state, brand } = env;
@@ -778,6 +833,37 @@ function channelSettings(env, c) {
     h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async () => { const { id, at, by, ...rest } = s; await store.setMdoc(brand.id, 'products', 'config', 'settings', rest); store.log('products', `عدّل إعدادات ${CONNECTORS[c]?.name} في المنتجات`, { brandId: brand.id }); toast('✅ اتحفظ'); redraw(); } }, '💾 احفظ')));
   
 }
+// «مخزون واحد لكل المنصات» + تنبيه الفروق
+function stockCard(env, s, save) {
+  const { state, live, redraw, brand } = env;
+  s.stock ||= {}; s.alerts ||= {};
+  const home = live.find(t => P.isPrimary(t, s.channels?.[t] || {}));
+  const homeName = CONNECTORS[home]?.name || '';
+  const baseline = home ? h('button', { class: 'btn', onclick: async e => {
+    const rem = new Map((state.remote || []).filter(r => r.channel === home).map(r => [String(r.ref), r]));
+    const { rows } = P.match(state.items, [...rem.values()], home);
+    const list = rows.filter(r => r.remote && r.remote.qty != null && P.toNum(r.item.qty) !== P.toNum(r.remote.qty));
+    if (!list.length) return toast(`كميات الكتالوج زي ${homeName} بالظبط`);
+    if (!confirm(`تاخد الكمية من ${homeName} لـ ${list.length} منتج في الكتالوج؟`)) return;
+    e.target.disabled = true;
+    for (const { item, remote } of list) await saveItem(env, { ...item, qty: remote.qty });
+    env.store.log('products', `خد الكميات من ${homeName} (${list.length} منتج)`, { brandId: brand.id });
+    toast(`✅ ${list.length}`); redraw();
+  } }, `⬅️ خد كميات الكتالوج من ${homeName} (نقطة البداية)`) : null;
+  return h('div', { class: 'card' }, h('h4', {}, '📦 مخزون واحد لكل المنصات'),
+    h('p', { class: 'muted small' }, 'الكمية في الكتالوج هي الأصل: أي بيعة على أي منصة بتخصم منها، والإلغاء بيرجّعها، وكل 10 دقايق الكمية الجديدة بتتبعت لكل المنصات المربوطة. مخزون FBA (أمازون) وFBN (نون) مش داخل لأنه في مخازنهم. المنتج اللي كميته «∞» مابيتخصمش.'),
+    h('ol', { class: 'small' }, h('li', {}, 'خد الكميات من المتجر الأساسي مرة (عشان البداية تبقى صح).'), h('li', {}, 'شغّل المخزون الواحد. الطلبات اللي قبل التشغيل مابتتحسبش.')),
+    baseline,
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.stock.shared, onchange: async e => {
+      s.stock.shared = e.target.checked;
+      if (e.target.checked && !s.stock.since) s.stock.since = new Date().toISOString();
+      if (!e.target.checked) delete s.stock.since;
+      await save(e.target.checked ? 'شغّل المخزون الواحد لكل المنصات' : 'وقّف المخزون الواحد'); redraw();
+    } }), ' شغّال', s.stock.since ? h('span', { class: 'small muted' }, ` (من ${new Date(s.stock.since).toLocaleString('ar-EG')})`) : null),
+    h('h4', {}, '🔔 تنبيه الفروق'),
+    h('p', { class: 'muted small' }, 'بعد كل سحب (كل 6 ساعات): لو سعر أو كمية على منصة غير الكتالوج، أو منتج خلص عليها، بيوصل إشعار لمسؤول المنصة ومدير قسم المنتجات. الجديد بس.'),
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !s.alerts.off, onchange: async e => { s.alerts.off = !e.target.checked; await save(e.target.checked ? 'شغّل تنبيه فروق المنصات' : 'وقّف تنبيه فروق المنصات'); } }), ' شغّال'));
+}
 // ─────────── الإعدادات: أعمدة البراند الخاصة (إعدادات كل منصة جوه تابها) ───────────
 function settingsTab(env) {
   const { brand, store, state, redraw, live } = env;
@@ -801,5 +887,6 @@ function settingsTab(env) {
         h('p', { class: 'muted small' }, 'جواه فولدر لكل منتج اسمه بيبدأ بالكود (زي «Oud_001 — عود مروكي»)، ولو جواه فولدر «صور» أو pic بياخد منه. فاضي = فولدر «صور المنتجات» بتاع البراند.'),
         h('input', { value: s.imagesRoot || '', dir: 'ltr', placeholder: brand.storage?.products?.url || 'لينك الفولدر', style: 'width:100%', onchange: e => { s.imagesRoot = e.target.value.trim(); } }),
         h('button', { class: 'primary', style: 'margin-top:8px', onclick: async () => { await save('غيّر فولدر صور المنتجات'); redraw(); } }, '💾 احفظ')),
+      stockCard(env, s, save),
       h('p', { class: 'muted small' }, 'المنتج الجديد بيترفع ظاهر ولا مخفي حسب «قواعد الشغل ← المنتجات» في إعدادات البراند.')));
 }

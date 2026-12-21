@@ -588,8 +588,10 @@ export const toCreate = {
 export function planPush(type, it, remote, opts = {}) {
   const to = toChannel[type];
   if (!to) return { action: 'skip', reason: NO_PUSH[type] || 'المنصة دي لسه مش مدعومة للرفع' };
+  if (opts.only && isVariant(it, type)) return { action: 'skip', reason: 'خيار جوه منتج' };
   if (isVariant(it, type)) return planVariant(type, it, opts);
   it = forChannel(it, type, opts); // قاعدة سعر المنصة + التعديل الخاص بالمنتج عليها
+  if (!remote && opts.only) return { action: 'skip', reason: 'مش على المنصة' };
   if (!remote && !CAPS[type]?.create) return { action: 'blocked', problems: ['الإضافة الجديدة على المنصة دي لسه مش متاحة من هنا (التحديث للموجود بس)'] };
   if (!remote && toCreate[type]) {
     const pr = [...(isPrimary(type, opts) || prepDone(it, type) ? [] : [`لسه ماتجهّزش للمنصة دي (من «🧩 تجهيز»)`]), ...listingProblems(it, type, opts), ...problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule })];
@@ -609,10 +611,11 @@ export function planPush(type, it, remote, opts = {}) {
   const lossWarn = !(opts.allowLoss || it.allowLoss) && problems(it, { rule: opts.rule }).includes('ربح بالسالب') ? `ربح بالسالب (${profit(it, 15, opts.rule)})` : null;
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
-  const statusTo = type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
+  const statusTo = !opts.only && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
   // سلة: الصور الجديدة بتترفع واحدة واحدة وبعدين القديمة بتتمسح (عشان المنتج مايفضلش من غير صور)
-  const images = type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
-  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status') || (images && d.field === 'images'));
+  const images = !opts.only && type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
+  // only: تحديث حقول معيّنة بس (زي الكمية من «مخزون واحد»)
+  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status') || (images && d.field === 'images')).filter(d => !opts.only || opts.only.includes(d.field));
   if (!changes.length) return { action: 'same', ref: remote.ref };
   const full = clean(to(it, { ...opts, create: false }));
   const keys = new Set([...changes.flatMap(d => PAYLOAD_KEYS[type][d.field] || []), ...ALWAYS[type]]);
@@ -665,4 +668,26 @@ export function importRow(remote, existing = null, fields = null) {
   base.links = { ...(existing?.links || {}), [remote.channel]: { ...(existing?.links?.[remote.channel] || {}), ref: String(remote.ref), url: remote.url || null,
     ...(take.includes('images') ? { imagesSig: imagesSig(base.images) } : {}) } };
   return base;
+}
+
+// ─────────── ربط بالجملة: منتجات المنصة اللي أكوادها غير الكتالوج (زي أكواد أمازون التلقائية) ───────────
+// المساعد بيقترح لكل منتج على المنصة منتج من الكتالوج (بالاسم والحجم والسعر)، والمسؤول بيراجع ويوافق مرة واحدة.
+// سطر الرد: «رقم المنصة | كود الكتالوج أو - | الثقة 0-100 | السبب»
+export function matchPrompt(remotes, items) {
+  const r = remotes.map(x => `${x.ref} | ${text(x.name)} | ${x.price ?? ''}`).join('\n');
+  const c = items.map(x => `${x.sku} | ${text(x.name)} | ${x.price ?? ''}${x.salePrice != null ? '/' + x.salePrice : ''}${x.weight ? ' | ' + x.weight : ''}`).join('\n');
+  return `منتجات المنصة (رقم | الاسم | السعر):\n${r}\n\nمنتجات الكتالوج (الكود | الاسم | السعر/بعد الخصم | الوزن):\n${c}`;
+}
+export const MATCH_SYSTEM = 'إنت بتطابق منتجات متجر على منصة بيع (أساميها ممكن تكون إنجليزي أو عربي أو مكتوبة بشكل تاني) مع كتالوج نفس المتجر. لكل منتج منصة رجّع سطر واحد بالشكل ده بالظبط: رقم المنصة | كود الكتالوج | الثقة من 0 لـ 100 | سبب قصير. لو مفيش منتج مطابق اكتب - مكان الكود. خلي بالك من الحجم والوزن (3 تولة غير 6 تولة، 12 مل غير 50 مل) والنوع (عود غير دهن غير بخور). ماتستخدمش نفس كود الكتالوج لمنتجين إلا لو هما فعلاً نفس المنتج. رجّع السطور بس من غير أي كلام تاني.';
+export function parseMatches(out, remotes, items) {
+  const refs = new Set(remotes.map(r => String(r.ref)));
+  const bySku = new Map(items.map(i => [skuKey(i.sku), i]));
+  const res = new Map();
+  for (const line of String(out || '').split(/\n/)) {
+    const parts = line.split('|').map(x => x.trim().replace(/^[-*•\s]+(?=\S)/, ''));
+    if (parts.length < 2 || !refs.has(parts[0])) continue;
+    const it = parts[1] && parts[1] !== '-' ? bySku.get(skuKey(parts[1])) : null;
+    res.set(parts[0], { ref: parts[0], sku: it?.sku || null, id: it?.id || null, confidence: it ? Math.max(0, Math.min(100, Math.round(toNum(parts[2]) ?? 50))) : 0, why: parts[3] || '' });
+  }
+  return remotes.map(r => res.get(String(r.ref)) || { ref: String(r.ref), sku: null, id: null, confidence: 0, why: '' });
 }
