@@ -231,7 +231,7 @@ async function expensesTab({ store, brand }, canEdit, redraw) {
 // على مستوى المنصة (مش البراند ده بس): الموظف اللي شغال على أكتر من براند راتبه بيتوزّع بالنسب،
 // وكل براند بياخد نصيبه في الأرباح كمصروف «رواتب». بيظهر للمالك ومدير النظام والمحاسب بس (السيرفر بيتأكد).
 async function payrollTab({ store, brand, brands = [] }, redraw) {
-  const { rows, brands: mineIds } = await store.call('payroll', { action: 'list' });
+  const { rows, brands: mineIds, team = [] } = await store.call('payroll', { action: 'list' });
   const editBrands = brands.filter(b => !mineIds || mineIds.includes(b.id));
   const nameOf = id => brands.find(b => b.id === id)?.name || id;
   const cur = brand.currency || 'SAR';
@@ -277,6 +277,28 @@ async function payrollTab({ store, brand, brands = [] }, redraw) {
       splitBox, h('div', { class: 'chips' }, go, msg));
   };
   const holder = h('div', {}, form());
+  // الفريق اللي لسه مالوش راتب: بيتسحبوا من أعضاء المنصة لوحدهم، تكتب الراتب وتحفظ
+  const has = new Set(rows.map(r => (r.email || '').toLowerCase()).filter(Boolean));
+  const editIds = new Set(editBrands.map(b => b.id));
+  const pending = team.filter(m => !has.has(m.email.toLowerCase()));
+  const pendingBox = pending.length ? h('div', { class: 'card' }, h('h4', {}, `👤 الفريق من غير راتب (${pending.length})`),
+    h('p', { class: 'muted small' }, 'بيتسحبوا لوحدهم من فريق المنصة. اكتب الراتب الشهري ودوس احفظ، وبيتوزّع بالتساوي على البراندات اللي ليه فيها دور (تقدر تغيّر النسب بعدين من «عدّل»). أي حد يتضاف للفريق بيظهر هنا.'),
+    h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'البراندات', 'الراتب الشهري', ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, pending.map(m => {
+        const bs = m.brands.length ? m.brands.filter(b => editIds.has(b)) : [...editIds]; // المالك/المدير من غير دور في براند: على كل البراندات
+        let amt = '';
+        const msg = h('span', { class: 'small' });
+        const save = h('button', { class: 'btn small primary', disabled: !bs.length, onclick: async () => {
+          const amount = num(amt); if (!amount || amount <= 0) { msg.textContent = '⚠️ اكتب الراتب'; msg.className = 'small err'; return; }
+          save.disabled = true;
+          try { await store.call('payroll', { action: 'save', row: { name: m.name, email: m.email, amount, from: ym, note: '', split: Object.fromEntries(bs.map(b => [b, Math.round(10000 / bs.length) / 100])) } }); toast('✅ اتحفظ'); redraw(); }
+          catch (e) { save.disabled = false; msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; }
+        } }, 'احفظ');
+        return h('tr', {}, h('td', {}, m.name, h('div', { class: 'muted small', dir: 'ltr' }, m.email)),
+          h('td', {}, bs.map(nameOf).join(' · ') || '—'),
+          h('td', {}, h('input', { inputmode: 'decimal', dir: 'ltr', size: 9, placeholder: 'الراتب', oninput: e => { amt = e.target.value; } })),
+          h('td', {}, save, ' ', msg));
+      }))))) : null;
   const act = (label, fn) => h('button', { class: 'btn small', onclick: fn }, label);
   const table = rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['الموظف', 'الراتب', 'البراندات', 'الفترة', 'ملاحظة', ''].map(x => h('th', {}, x)))),
@@ -295,7 +317,7 @@ async function payrollTab({ store, brand, brands = [] }, redraw) {
   return h('div', {},
     h('p', { class: 'muted small' }, '🔒 الرواتب بتظهر للمالك ومدير النظام والمحاسب بس. في الأرباح وتقرير الحسابات المجمّعة بيظهر مجموع «رواتب» لكل براند من غير أسماء.'),
     h('div', { class: 'grid acc-kpis' }, Object.entries(byBrand).map(([b, v]) => h('div', { class: 'kpi' }, h('b', {}, money(v, cur)), h('span', {}, `رواتب ${nameOf(b)} — ${ymLabel(ym)}`)))),
-    holder, h('h4', {}, '👥 الموظفين'), table,
+    pendingBox, h('h4', {}, '👥 الموظفين'), table, h('details', {}, h('summary', {}, '➕ موظف من بره فريق المنصة'), holder),
     h('p', { class: 'muted small' }, 'لو كنت مسجّل الرواتب قبل كده في «المصاريف» كمصروف شهري، وقّفه هناك عشان ماتتحسبش مرتين.'));
 }
 
