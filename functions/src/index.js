@@ -12,7 +12,7 @@ import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
-import { transactionsFor } from './normalize/order.js';
+import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
@@ -24,7 +24,7 @@ import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js'
 import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
 import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
-import { makeNotifier, recipients, pushErrorText } from './notify.js';
+import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
 import * as P from './products.js';
@@ -684,8 +684,8 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
         details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, wa && ('واتساب جاهز: ' + wa), 'لما العميل يرد بلّغ التجهيز، وبعدين دوس «✓ خلصت».'].filter(Boolean).join('\n'),
         due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high',
         ref: { kind: 'handoff', order: String(ref), what: kind }, by: who.email, byName: who.name || who.email, done: false, at: new Date() };
-      await db.collection(`${WS}/tasks`).add(t);
-      await notifyUsers([t.assignee], { type: 'task', title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
+      const tref = await db.collection(`${WS}/tasks`).add(t);
+      await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
       await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `حوّل ${label} للطلب ${ref} لـ ${t.assigneeName}` });
       return { ok: true, assigneeName: t.assigneeName };
     }
@@ -875,6 +875,8 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
 // ===== الإشعارات =====
 // notifyUsers لأي دالة هنا. ملف قسم تاني: import { makeNotifier } from './notify.js' ثم makeNotifier(db, WS)(emails, { type, title, body, link, brandId })
 const notifyUsers = makeNotifier(db, WS);
+// إشعار حاجة اتحلت يتشال من الجرس: clearNotices('task:' + id) وهكذا (شوف key في notify.js)
+const clearNotices = makeClearer(db, WS);
 const memberOf = async email => { const s = await db.doc(`${WS}/members/${email}`).get(); return s.exists ? { email, ...s.data() } : null; };
 
 // إشعار من المنصة: المالك/مدير النظام لأي حد، ومدير القسم لفريق قسمه في البراند بس.
@@ -1069,9 +1071,9 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib, collabs, prior, members] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId', 'coupons').get(),
+      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId', 'coupons', 'attribution', 'customer.phoneHash').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
     db.collection(`${B}/m/ads/daily`).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get(),
     db.collection(`${B}/m/accounting/expenses`).get(),
@@ -1084,6 +1086,10 @@ async function brandSummary(brandId, from, to, light = false) {
     db.doc(`${WS}/payrollMeta/settings`).get().catch(() => null),
     // مبيعات السيلز: الطلبات اللي موظف علّمها «اشترى» والكوبونات اللي عملها (salesAttr و salesSalla coupon)
     db.collection(`${B}/m/accounting/attrib`).get().catch(() => ({ docs: [] })),
+    // أرباح الأقسام: كوبونات البلوجرز، والعملاء اللي اشتروا قبل الفترة (عشان «أول مرة» في السيو)، ومسؤولين الأقسام
+    db.collection(`${B}/m/influencers/collabs`).get().catch(() => ({ docs: [] })),
+    light ? null : db.collection(`${B}/orders`).where('createdAt', '<', start).select('customer.phoneHash').get().catch(() => ({ docs: [] })),
+    light ? null : db.collection(`${WS}/members`).get().catch(() => ({ docs: [] })),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1097,7 +1103,16 @@ async function brandSummary(brandId, from, to, light = false) {
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
     attrib: attrib.docs.map(d => ({ id: d.id, ...d.data() })),
+    infCoupons: collabs.docs.map(d => d.data()).filter(c => c.couponCode && !c.deleted).map(c => ({ code: String(c.couponCode).trim(), personId: c.personId || null, name: c.personName || c.couponCode })),
+    priorCustomers: prior ? [...new Set(prior.docs.map(d => d.get('customer.phoneHash')).filter(Boolean))] : [],
   });
+  // مسؤول كل قسم (مدير القسم في البراند، من غير المالك ومدير النظام)
+  s.owners = {};
+  if (members) for (const d of members.docs) {
+    const m = d.data();
+    if (m.isOwner || m.isAdmin || m.disabled || m.removed) continue;
+    for (const mod of ['sales', 'influencers', 'ads', 'seo']) if (m.brands?.[brandId]?.modules?.[mod] === 'manager') (s.owners[mod] ||= []).push(m.name || d.id);
+  }
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
     adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };
 }
@@ -1555,11 +1570,13 @@ export const salesAttr = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   const names = Object.fromEntries((await db.collection(`${WS}/members`).get()).docs.map(d => [d.id, d.data().name || d.id]));
   const col = db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`);
   const clean = (Array.isArray(rows) ? rows : []).slice(0, 3000)
-    .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null }))
+    .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
     .filter(r => r.order.length >= 5 && r.by.includes('@'));
   let n = 0, batch = db.batch();
   for (const r of clean) {
-    batch.set(col.doc('o_' + r.order), { by: r.by, name: names[r.by] || r.by, via: 'sold', orderAt: r.at, at: new Date() }, { merge: true });
+    // رقم العميل مابيتخزنش، بس بصمته (نفس اللي في الطلب الموحّد) عشان نتأكد إن الطلب لنفس العميل اللي اتواصلنا معاه
+    const phoneHash = r.phone ? await hashPhone(r.phone) : null;
+    batch.set(col.doc('o_' + r.order), { by: r.by, name: names[r.by] || r.by, via: 'sold', orderAt: r.at, phoneHash, at: new Date() }, { merge: true });
     if (++n % 400 === 0) { await batch.commit(); batch = db.batch(); }
   }
   // كوبونات الموظفين اللي اتعملت قبل التسجيل ده (من سجل الحركات)
@@ -1968,7 +1985,7 @@ async function executeAction(me, kind, p) {
     const batch = db.batch(), ids = [];
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
-    if (p.notify) for (const t of p.tasks) await notifyUsers([t.assignee], { type: 'task', title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    if (p.notify) for (const [i, t] of p.tasks.entries()) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ids[i], title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
     return { done: `اتنزّلت ${p.tasks.length} مهمة${p.notify ? ' ووصل لكل واحد تنبيه' : ''}.`, ids };
   }
@@ -1987,8 +2004,9 @@ async function executeAction(me, kind, p) {
     if (p.due) up.due = p.due;
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
     await ref.update(up);
-    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
-    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
+    if (p.done || p.cancel || p.assignee) await clearNotices('task:' + p.taskId);
+    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
     return { done: 'المهمة اتعدّلت.' };
   }
 }
@@ -2120,6 +2138,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (t.done) return { ok: true };
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
+    await clearNotices('task:' + ref.id);
     if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
@@ -2250,6 +2269,20 @@ async function csAck({ brandId, bot, stateRef }, list) {
   return { done, failed };
 }
 
+// الأسئلة المفتوحة (لسه ماحدش رد عليها ولا اتجاهلت) ← إشعار واحد بعددها للمديرين.
+// notifyTo: مين يتبلّغ لو فيه جديد (null = مفيش جديد، بس لو العدد بقى صفر الإشعار يتشال).
+async function csQuestionsNotice(brandId, bot, notifyTo = null) {
+  const key = `csq:${brandId}`;
+  const open = (await db.collection(`${csBase(brandId)}/questions`).where('status', '==', 'open').count().get()).data().count;
+  if (!open) return clearNotices(key, { legacy: { brandId, fromEmail: `bot:${CS}`, prefix: '❓' } });
+  if (notifyTo?.length) await notifyUsers(notifyTo, { type: 'info', key, title: `❓ ${bot}: ${open} سؤال ماعرفش يرد عليه`, body: 'اكتب الرد مرة واحدة ويتحفظ في معلوماته.', link: csLink(brandId), brandId }, { email: `bot:${CS}`, name: bot });
+}
+// تصعيد اتقفل ← مهمته وإشعار التأخير بتاعه يتشالوا من الجرس
+async function csClearEscalation(brandId, id, taskId) {
+  await clearNotices(`cso:${brandId}:${id}`);
+  if (taskId) await clearNotices('task:' + taskId);
+}
+
 async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
   const now = new Date();
   const p = cs.cleanPush(body);
@@ -2274,7 +2307,7 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
           await tref.set({ ...t, done: false, at: now });
           load[t.assignee] = (load[t.assignee] || 0) + 1;
           Object.assign(doc, { taskId: tref.id, assignee: t.assignee, assigneeName: t.assigneeName });
-          await notifyUsers([t.assignee], { type: 'task', title: t.title, body: t.details, long: true, link: csLink(brandId), brandId }, from);
+          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: t.details, long: true, link: csLink(brandId), brandId }, from);
         }
         counts.newEscalations++;
       }
@@ -2283,6 +2316,7 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     }
     const patch = { ...e, summary: e.summary || old.summary || null };
     if (e.status === 'resolved' && old.taskId) await db.doc(`${WS}/tasks/${old.taskId}`).set({ done: true, doneAt: now, note: `اتقفلت في لوحة ${bot}` }, { merge: true });
+    if (e.status === 'resolved' && old.status !== 'resolved') await csClearEscalation(brandId, e.id, old.taskId);
     // الموظف علّم المهمة «خلصت» والتصعيد لسه مفتوح هناك ← نطلب من الجسر يقفله
     if (e.status !== 'resolved' && old.taskId && !old.resolveQueued) {
       const t = (await db.doc(`${WS}/tasks/${old.taskId}`).get()).data();
@@ -2295,7 +2329,7 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     // متأخر ← مدير المبيعات/خدمة العملاء/البراند يتبلّغ (مش اللي ماسكه بس). المالك مشاهد فمش بيتبلّغ.
     if (cs.overdueAlert(e, old, now)) {
       const to = managers.filter(m => m.isAdmin || !m.isOwner).map(m => String(m.email).toLowerCase()).filter(x => x !== old.assignee);
-      if (to.length) await notifyUsers(to, { type: 'task', title: `⏰ عميل مستني رد من ${old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
+      if (to.length) await notifyUsers(to, { type: 'task', key: `cso:${brandId}:${e.id}`, title: `⏰ عميل مستني رد من ${old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
       patch.overdueNotified = now.toISOString();
     }
     await ref.set(patch, { merge: true });
@@ -2307,7 +2341,14 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     if (!oldQ.has(q.id)) counts.newQuestions++;
     await db.doc(`${csBase(brandId)}/questions/${q.id}`).set(cs.mergeQuestion(oldQ.get(q.id), q), { merge: true });
   }
-  if (counts.newQuestions && managers.length) await notifyUsers(managers.map(m => m.email), { type: 'info', title: `❓ ${bot}: ${counts.newQuestions} سؤال جديد ماعرفش يرد عليه`, body: 'اكتب الرد مرة واحدة ويتحفظ في معلوماته.', link: csLink(brandId), brandId }, from);
+  // سؤال اتجاوب من لوحة البوت نفسها (مش من المنصة) بيختفي من قايمته ← يتقفل هنا كمان بدل ما يفضل «مستني رد»
+  if (p.questionsFull) {
+    const still = new Set(p.questions.map(q => q.id));
+    const stale = (await db.collection(`${csBase(brandId)}/questions`).where('status', '==', 'open').get()).docs.filter(d => !still.has(d.id));
+    for (const d of stale) await d.ref.set({ status: 'answered', answeredBy: `من لوحة ${bot}`, answeredAt: now }, { merge: true });
+  }
+  // إشعار واحد بعدد الأسئلة المفتوحة كلها، وبيتشال لوحده أول ما مايفضلش ولا سؤال (csQuestionsNotice)
+  await csQuestionsNotice(brandId, bot, counts.newQuestions ? managers.map(m => m.email) : null);
 
   // اقتراحات الكوبونات
   const oldC = await csDocs(brandId, 'coupons', p.coupons.map(c => c.id));
@@ -2318,8 +2359,9 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
       counts.newCoupons++;
       doc.notified = true;
       const pr = c.proposal;
-      await notifyUsers(managers.map(m => m.email), { type: 'task', title: `🎟️ ${bot} بيقترح كوبون ${pr.amount}${pr.type === 'percentage' ? '%' : ''} لعميل`, body: `${pr.reason || ''}\nوافق أو ارفض من قسم المساعد.`, link: csLink(brandId), brandId }, from);
+      await notifyUsers(managers.map(m => m.email), { type: 'task', key: `csc:${brandId}:${c.id}`, title: `🎟️ ${bot} بيقترح كوبون ${pr.amount}${pr.type === 'percentage' ? '%' : ''} لعميل`, body: `${pr.reason || ''}\nوافق أو ارفض من قسم المساعد.`, link: csLink(brandId), brandId }, from);
     }
+    if (!waiting && old?.notified) await clearNotices(`csc:${brandId}:${c.id}`);
     await db.doc(`${csBase(brandId)}/coupons/${c.id}`).set(doc, { merge: true });
   }
 
@@ -2332,7 +2374,7 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     if (!old && !l.ordered) counts.newLeads++;
     await db.doc(`${csBase(brandId)}/leads/${l.id}`).set(old ? { ...l, ...closed } : { ...l, status: l.ordered ? 'done' : 'new', ...(l.ordered ? { outcome: 'bought_self' } : {}), firstSeen: now.toISOString() }, { merge: true });
   }
-  if (counts.newLeads && sellers.length) await notifyUsers(sellers.map(a => a.email), { type: 'task', title: `🛍️ ${counts.newLeads} عميل سأل ${bot} عن منتجات ومااشتراش`, body: 'خد واحد وتابعه من قسم المساعد.', link: csLink(brandId), brandId }, from);
+  if (counts.newLeads && sellers.length) await notifyUsers(sellers.map(a => a.email), { type: 'task', key: `csl:${brandId}`, title: `🛍️ ${counts.newLeads} عميل سأل ${bot} عن منتجات ومااشتراش`, body: 'خد واحد وتابعه من قسم المساعد.', link: csLink(brandId), brandId }, from);
 
   // التقرير الأسبوعي
   if (p.report) {
@@ -2396,11 +2438,13 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       a = cs.actionFor('answer', req.data);
       await queue(a);
       await db.doc(`${base}/questions/${id}`).set({ status: 'answering', answer: a.payload.answer_ar, category: a.payload.category, answeredBy: me.name || me.email, answeredAt: now }, { merge: true });
+      await csQuestionsNotice(brandId, bot);
       return { ok: true, msg: `اتسجّل، والرد هيتحفظ في معلومات ${bot} في السحبة الجاية (خلال ساعة).` };
     }
     if (action === 'ignore') {
       need(cs.canManage(me, brandId));
       await db.doc(`${base}/questions/${id}`).set({ status: 'ignored', ignoredBy: me.name || me.email }, { merge: true });
+      await csQuestionsNotice(brandId, bot);
       return { ok: true };
     }
     if (action === 'coupon') {
@@ -2409,6 +2453,7 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       if (!c || c.status !== 'awaiting_confirmation') throw new Error('الكوبون ده مش مستني قرار.');
       a = cs.actionFor('coupon', req.data);
       await queue(a);
+      await clearNotices(`csc:${brandId}:${id}`);
       await db.doc(`${base}/coupons/${id}`).set({ pending: a.payload.decision, decidedBy: me.name || me.email, decidedAt: now, rejectReason: a.payload.reason || null }, { merge: true });
       await db.collection(`${WS}/events`).add({ type: 'csbot', text: `${a.payload.decision === 'approve' ? 'وافق على' : 'رفض'} كوبون ${bot} (${c.proposal?.amount}${c.proposal?.type === 'percentage' ? '%' : ''})`, brandId, by: me.email, at: now });
       return { ok: true, msg: 'اتسجّل، والقرار هيتنفذ في السحبة الجاية (خلال ساعة).' };
@@ -2421,6 +2466,7 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       await queue(cs.actionFor('resolve', { id, note: req.data?.note ? `${me.name || me.email}: ${req.data.note}` : `اتحلت من المنصة (${me.name || me.email})` }));
       await db.doc(`${base}/escalations/${id}`).set({ resolveQueued: true }, { merge: true });
       if (e.taskId) await db.doc(`${WS}/tasks/${e.taskId}`).set({ done: true, doneAt: now }, { merge: true });
+      await csClearEscalation(brandId, id, e.taskId);
       return { ok: true };
     }
     if (action === 'claim' || action === 'leadDone') {
@@ -2434,6 +2480,8 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
         const outcome = ['bought', 'no', 'later'].includes(req.data?.outcome) ? req.data.outcome : 'no';
         await ref.set({ status: outcome === 'later' ? 'claimed' : 'done', outcome, note: String(req.data?.note || '').slice(0, 300) || null, doneBy: me.email, doneAt: now }, { merge: true });
       }
+      // مفيش عميل جديد مستني حد ياخده ← إشعار «عميل سأل ومااشتراش» يتشال
+      if (!(await db.collection(`${base}/leads`).where('status', '==', 'new').limit(1).get()).size) await clearNotices(`csl:${brandId}`);
       return { ok: true };
     }
   } catch (e) {

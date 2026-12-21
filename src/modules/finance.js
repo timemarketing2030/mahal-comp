@@ -3,7 +3,7 @@
 // الأرقام من نفس حساب السيرفر (accountingSummary)، فالتقرير والقسم الداخلي دايمًا متطابقين.
 import { h, money, empty, brandLogo } from '../core/ui.js';
 import { roleIn } from '../core/permissions.js';
-import { payrollTab } from './accounting/index.js';
+import { payrollTab, deptTable, mergeDepts } from './accounting/index.js';
 
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
@@ -190,6 +190,7 @@ export async function render({ store, member, brands = [] }) {
     box.replaceChildren(h('div', {}, head, hero,
       cards ? [h('h4', {}, 'كل براند لوحده'), cards] : null,
       h('h4', {}, 'قايمة الدخل'), pl,
+      (() => { const d = deptTable(mergeDepts(r.brands), cur); return d ? [h('h4', {}, multi ? '🏢 أرباح الأقسام (كل البراندات)' : '🏢 أرباح الأقسام'), d] : null; })(),
       h('h4', {}, 'صافي الربح يوم بيوم'), dailyChart(total.days, cur, today),
       h('p', { class: 'fin-note' },
         'الأرقام من قسم الحسابات بنفس طريقة الحساب: الإيراد من غير الضريبة ومن غير الشحن اللي العميل دفعه، والشحن علينا للطلبات اللي شحنها مجاني بس، والمصاريف الشهرية والسنوية متوزّعة على أيام الشهر.',
