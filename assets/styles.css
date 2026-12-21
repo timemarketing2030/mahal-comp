@@ -451,3 +451,18 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 /* شاشات مدير المبيعات */
 .sales-native .neg { color:#c62828; } .sales-native .pos { color:#1a7f37; }
 .sales-native h3 { margin:18px 0 8px; } .sales-native .table-wrap { margin:8px 0; }
+
+/* أدوار العضو في كارته (الإدارة ← الفريق) */
+.mr-brand { border:1px solid var(--line); border-radius:12px; padding:10px 14px; margin:10px 0; background:var(--card); }
+.mr-brand > summary { cursor:pointer; padding:4px 0; }
+.mr-brand > summary small { margin-inline-start:6px; }
+.mr-mgr { display:inline-flex; margin:8px 0 4px; }
+.mr-grid { display:grid; grid-template-columns:minmax(150px,max-content) 1fr; gap:6px 14px; align-items:center; margin-top:6px; }
+.mr-mod { font-size:.92em; white-space:nowrap; }
+.mr-chips { display:flex; flex-wrap:wrap; gap:4px; }
+.mr-chips button { border:1px solid var(--line); background:transparent; color:inherit; border-radius:999px; padding:3px 11px; font:inherit; font-size:.85em; cursor:pointer; }
+.mr-chips button:hover { border-color:var(--muted); }
+.mr-chips button.on { background:var(--brand); border-color:var(--brand); color:#fff; }
+.mr-chips button:first-child.on { background:var(--line); border-color:var(--line); color:var(--muted); }
+.mr-help { margin:8px 0 0; min-height:1.4em; }
+@media (max-width:640px) { .mr-grid { grid-template-columns:1fr; } .mr-mod { margin-top:6px; } }

@@ -420,23 +420,44 @@ function memberRoles(m, B, store) {
   const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
   const touch = () => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
   const tidy = () => { const x = m.brands?.[B.id]; if (x && !x.manager && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
-  const sels = enabled.map(mod => h('label', { class: 'field small' }, `${mod.icon} ${mod.name}`, h('select', { onchange: async e => {
-    const v = e.target.value, x = touch();
-    if (v) x.modules[mod.id] = v; else delete x.modules[mod.id]; tidy();
-    await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${v ? ROLE_LABELS[v] || v : 'مالوش دور'}`);
-    if (mod.id === 'sales') syncSales(store, B.id);
-  } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, title: ROLE_HELP[mod.id]?.[r] || '', selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))));
-  const mgr = h('label', { class: 'check', title: BRAND_MANAGER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.manager, onchange: async e => {
+  const cur = id => m.brands?.[B.id]?.modules?.[id] || '';
+  const summary = () => {
+    const x = m.brands?.[B.id];
+    if (!hasRole(m, B)) return 'مالوش دور';
+    if (x?.manager) return '👑 مدير البراند';
+    return enabled.filter(mod => x?.modules?.[mod.id]).map(mod => `${mod.icon} ${ROLE_LABELS[x.modules[mod.id]] || x.modules[mod.id]}`).join(' · ');
+  };
+  const sum = h('small', { class: 'muted' }, summary());
+  const help = h('p', { class: 'small muted mr-help' }, 'وقّف على أي دور تشوف بيشوف إيه.');
+  // كل قسم سطر: اسمه + أزرار الأدوار (واحد بس شغال). أوضح من قوايم منسدلة متكسّرة.
+  const row = mod => {
+    const chips = h('div', { class: 'mr-chips', role: 'radiogroup', 'aria-label': `${mod.name} في ${B.name}` });
+    const paint = () => chips.replaceChildren(...[['', 'مالوش'], ...mod.roles.map(r => [r, ROLE_LABELS[r] || r])].map(([r, l]) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(cur(mod.id) === r), class: cur(mod.id) === r ? 'on' : '', title: r ? ROLE_HELP[mod.id]?.[r] || '' : 'مالوش دور في القسم ده',
+        onmouseenter: () => { help.textContent = r ? `${mod.name} ← ${l}: ${ROLE_HELP[mod.id]?.[r] || ''}` : `${mod.name}: مش هيشوف القسم ده خالص`; },
+        onclick: async () => {
+          if (cur(mod.id) === r) return;
+          const x = touch(); if (r) x.modules[mod.id] = r; else delete x.modules[mod.id]; tidy(); paint(); sum.textContent = summary();
+          await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${r ? l : 'مالوش دور'}`);
+          if (mod.id === 'sales') syncSales(store, B.id);
+        } }, l)));
+    paint();
+    return [h('div', { class: 'mr-mod' }, mod.icon, ' ', mod.name), chips];
+  };
+  const mgr = h('label', { class: 'check mr-mgr', title: BRAND_MANAGER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.manager, onchange: async e => {
     const x = touch();
     if (e.target.checked) { x.manager = true; enabled.filter(mod => mod.id !== 'accounting').forEach(mod => { x.modules[mod.id] = 'manager'; }); }
     else delete x.manager;
     tidy();
     await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
     if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B.id);
-    box.replaceWith(memberRoles(m, B, store));
-  } }), ' 👑 مدير البراند');
-  const box = h('details', { class: 'rules-group', open: !!m.brands?.[B.id] }, h('summary', {}, `${B.name}: `, h('small', { class: 'muted' }, hasRole(m, B) ? 'ليه أدوار' : 'مالوش دور')),
-    mgr, h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, sels));
+    const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
+  } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
+  const box = h('details', { class: 'mr-brand', open: hasRole(m, B) },
+    h('summary', {}, h('b', {}, B.name), ' ', sum),
+    mgr,
+    enabled.length ? h('div', { class: 'mr-grid' }, enabled.map(row)) : h('p', { class: 'muted small' }, 'مفيش أقسام مفعّلة في البراند ده.'),
+    help);
   return box;
 }
 const hasRole = (m, B) => !!(m.brands?.[B.id]?.manager || Object.values(m.brands?.[B.id]?.modules || {}).some(Boolean));
