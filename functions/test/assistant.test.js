@@ -68,6 +68,14 @@ test('تجهيز المهام بيرفض اللي برّه الصلاحية', ()
   assert.equal(ok[0].priority, 'normal');
   assert.throws(() => ai.prepareTasks(salesMgr, members, brands, { tasks: [{ assignee: 'w@x.com', title: 'x', brandId: 'a', module: 'content' }] }), /صلاحية/);
   assert.throws(() => ai.prepareTasks(owner, members, brands, { tasks: [{ assignee: 'zz@x.com', title: 'x', brandId: 'a' }] }), /مش في الفريق/);
+  // ملاحظة مربوطة بشغل: لازم قسم ومعرّف، والمفتاح واحد للقسم
+  const n = ai.prepareTasks(salesMgr, members, brands, { tasks: [{ assignee: 'ag1@x.com', title: 'راجع العميل ده', brandId: 'a', module: 'sales', ref: { id: 'C_12', label: 'عميل 12' } }] });
+  assert.deepEqual(n[0].ref, { id: 'C_12', label: 'عميل 12', key: 'a/sales/C_12' });
+  assert.throws(() => ai.prepareTasks(owner, members, brands, { tasks: [{ assignee: 'ag1@x.com', title: 'x', brandId: 'a', ref: { id: 'C_12' } }] }), /تتربط/);
+  assert.throws(() => ai.prepareTasks(owner, members, brands, { tasks: [{ assignee: 'ag1@x.com', title: 'x', brandId: 'a', module: 'sales', ref: { id: 'a/b' } }] }), /تتربط/);
+  const ts = [{ assignee: 'ag1@x.com', by: 'o@x.com' }, { assignee: 'zz@x.com', by: 'o@x.com' }];
+  assert.equal(ai.notesFor(salesMgr, 'a', 'sales', ts).length, 2);
+  assert.equal(ai.notesFor({ email: 'ag1@x.com', brands: { a: { modules: { sales: 'editor' } } } }, 'a', 'sales', ts).length, 1);
   assert.throws(() => ai.prepareTasks(owner, members, brands, { tasks: [{ assignee: 'w@x.com', title: 'x', brandId: 'a', due: 'بكرة' }] }), /YYYY/);
 });
 

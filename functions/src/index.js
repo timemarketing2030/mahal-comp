@@ -1646,7 +1646,7 @@ async function executeAction(me, kind, p) {
     const batch = db.batch(), ids = [];
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
-    if (p.notify) for (const t of p.tasks) await notifyUsers([t.assignee], { type: 'task', title: `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    if (p.notify) for (const t of p.tasks) await notifyUsers([t.assignee], { type: 'task', title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
     return { done: `اتنزّلت ${p.tasks.length} مهمة${p.notify ? ' ووصل لكل واحد تنبيه' : ''}.`, ids };
   }
@@ -1800,6 +1800,23 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
     if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
+  }
+  // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
+  if (action === 'seen') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+    if (!t.seenAt) await ref.update({ seenAt: new Date() });
+    return { ok: true };
+  }
+  // ملاحظات شغل معيّن في قسم (منتج، قطعة محتوى…)
+  if (action === 'ref') {
+    const r = ai.taskRef({ id: req.data?.id }, String(req.data?.brandId || ''), String(req.data?.module || ''));
+    if (!r) throw new HttpsError('invalid-argument', 'الشغل مش معروف.');
+    const s = await db.collection(`${WS}/tasks`).where('ref.key', '==', r.key).limit(100).get();
+    const iso = v => v?.toDate?.().toISOString() || null;
+    return ai.notesFor(me, req.data.brandId, req.data.module, s.docs.map(d => ({ id: d.id, ...d.data() })))
+      .map(t => ({ id: t.id, title: t.title, details: t.details || '', assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, note: t.note || null, at: iso(t.at), seenAt: iso(t.seenAt), doneAt: iso(t.doneAt) }))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   }
   if (action === 'people') {
     if (!ai.canUseAssistant(me)) return [];

@@ -106,11 +106,17 @@ export function taskRow(store, { task: t, icon }) {
     try { await store.call('teamTask', { action: 'done', id: t.id, note }); li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت')); }
     catch (e) { done.disabled = false; alert(e.message); }
   } }, '✓ خلصت');
+  // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
+  const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
+    seen.disabled = true;
+    try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; alert(e.message); }
+  } }, '👁️ استلمت') : null;
   li.append(h('div', {},
     h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
+    t.ref ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
-    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, done));
+    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, done));
   return li;
 }
 
