@@ -14,9 +14,22 @@ export function parseBudgets(txt) {
   }).filter(Boolean).sort((a, b) => a.roas - b.roas);
 }
 
-export function goalsCfg(ads = {}) {
+// التارجت بيتغيّر كل شهر: «80000» رقم واحد لكل الشهور، أو «2026-12=80000|2027-01=95000».
+// الشهر اللي مش مكتوب بياخد آخر شهر قبله، ولو مفيش قبله ياخد الرقم من غير شهر (لو موجود).
+export function targetFor(txt, ym) {
+  let base = null, best = null;
+  for (const x of String(txt ?? '').split(/[|\n،;]/).map(v => v.trim()).filter(Boolean)) {
+    const m = x.match(/^(\d{4})-(\d{1,2})\s*[=:]\s*(.+)$/);
+    if (!m) { base = num(x) ?? base; continue; }
+    const k = `${m[1]}-${m[2].padStart(2, '0')}`, v = num(m[3]);
+    if (v && k <= ym && (!best || k > best.k)) best = { k, v };
+  }
+  return best ? best.v : base;
+}
+
+export function goalsCfg(ads = {}, ym = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 7)) {
   const settle = ads.settleDays === '' || ads.settleDays == null ? 2 : Math.max(0, Math.min(7, Math.round(Number(ads.settleDays) || 0)));
-  return { target: num(ads.monthTarget), troas: num(ads.targetRoas), scen: parseBudgets(ads.budgets), settle };
+  return { target: targetFor(ads.monthTarget, ym), troas: num(ads.targetRoas), scen: parseBudgets(ads.budgets), settle };
 }
 
 // آخر يوم «ثابت»: النهارده − أيام الثبات. أي يوم بعده لسه مش نهائي.

@@ -1,6 +1,6 @@
 // المبيعات وخدمة العملاء جوه المنصة: بيقرا نفس داتا تطبيق المبيعات (Firebase بتاعه) بدخول الشخص نفسه، فمفيش نقل داتا
 // والتطبيق القديم شغال جنبه. المرحلة الأولى: شاشات المتابعة (الفريق النهارده، السلات المتروكة، رضا العملاء).
-// شغل الموظف اليومي (المهام والمتابعات والتقرير والإثباتات) لسه في تاب «شغل الموظف» لحد ما يتنقل.
+// شغل الموظف اليومي اتنقل كله في «📋 شغلي» (mywork.js)، والتطبيق القديم تاب احتياطي.
 import { h, money, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { syncSalesTeam } from './team-sync.js';
@@ -19,10 +19,10 @@ export async function render(ctx) {
   const legacy = brand.modules?.sales?.legacyUrl;
   const tabs = [
     ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء']] : []),
-    ...(legacy ? [['app', AGENT.has(role) ? '📱 شغلي' : '📱 شغل الموظف']] : []),
-    ...(betaOn(brand, ctx.member, ctx.user?.email) ? [['mine', '🧪 شغلي (تجريبي)']] : [])];
+    ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', '📋 شغلي']] : []),
+    ...(legacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
-  if (!tabs.some(([k]) => k === ui.tab)) ui.tab = tabs[0][0];
+  if (!tabs.some(([k]) => k === ui.tab)) ui.tab = AGENT.has(role) && tabs.some(([k]) => k === 'mine') ? 'mine' : tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
   const draw = async () => {
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
@@ -49,10 +49,13 @@ export async function render(ctx) {
   return h('div', { class: 'sales-native' }, sync, bar, body);
 }
 
-// «شغلي» التجريبي بيظهر لما مدير النظام يفعّله من إعدادات القسم، ولو فيه قايمة موظفين يبقى ليهم بس (والمدير يشوفه للتجربة)
-function betaOn(brand, member, email) {
+// «شغلي» جوه المنصة: أساسي للموظفين لما البراند عنده تطبيق مبيعات، والقديم بيفضل تاب احتياطي.
+// nativeMyWork=false بيرجّع القديم بس؛ betaReps (لو مكتوبة) بتقصره على موظفين معينين. المدير والمالك بيشوفوه دايمًا.
+function nativeOn(brand, member, email) {
   const c = brand.modules?.sales || {};
-  if (!c.betaMyWork) return false;
+  if (!c.legacyUrl && !c.betaMyWork) return false;
+  if (member?.isAdmin || member?.isOwner) return true;
+  if (c.nativeMyWork === false) return false;
   if (member?.isAdmin || member?.isOwner) return true;
   const list = String(c.betaReps || '').split(/[,\s،]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
   return !list.length || list.includes(String(email || member?.email || '').toLowerCase());

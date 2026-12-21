@@ -17,7 +17,7 @@ export function remoteDb(store, app) {
     const db = F.getFirestore(fb);
     const list = async (col, ...w) => (await F.getDocs(w.length ? F.query(F.collection(db, col), ...w) : F.collection(db, col))).docs.map(d => ({ id: d.id, ...d.data() }));
     const one = async (col, id) => { const s = await F.getDoc(F.doc(db, col, id)); return s.exists() ? { id: s.id, ...s.data() } : null; };
-    return { F, db, list, one, email: auth.currentUser?.email };
+    return { F, db, list, one, email: auth.currentUser?.email, token: () => auth.currentUser.getIdToken() };
   })().catch(e => { delete conns[app]; throw e; });
   return conns[app];
 }
