@@ -41,6 +41,24 @@ const TYPES = ['ريل', 'بوست', 'ستوري', 'كاروسيل', 'تصميم
 const UPLOAD = { shoot: 'raw', edit: 'final', final_ok: 'final', ready: 'final' };
 const days = s => { const t = Date.parse(s); return isNaN(t) ? null : Math.floor((Date.now() - t) / 864e5); };
 
+// مين يقدر يشتغل على القطعة دي دلوقتي (نفس قاعدة الاستوديو): صاحب دور المرحلة، أو المدير البديل بعد 48 ساعة على الفكرة الجديدة
+export const canDoWith = roles => {
+  const admin = roles.includes('admin'), isBackup = roles.includes('manager') && !roles.includes('owner') && !roles.includes('approver');
+  return p => admin || roles.includes(STAGES[p.stage]?.[1]) || (p.stage === 'new' && isBackup && (Date.now() - Date.parse(p.stage_since || p.created_at)) / 36e5 >= 48);
+};
+const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+export const livePieces = (ideas, today = ryToday()) => ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
+export const isLate = (p, today = ryToday()) => { const d = p.deadlines?.[p.stage]; return !!d && String(d).slice(0, 10) < today; };
+// عدّاد «صفحتي»: كام قطعة مستنية الشخص ده وكام منهم متأخر
+export async function myCount(store, email) {
+  const R = await remoteDb(store, 'studio');
+  const em = String(email || R.email || '').toLowerCase();
+  const me = await R.one('rows', 'team__' + em);
+  if (!me) return null;
+  const mine = livePieces(piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')))).filter(canDoWith(rolesOf(me)));
+  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length };
+}
+
 export async function render(ctx) {
   const { store } = ctx;
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
@@ -63,8 +81,7 @@ export async function render(ctx) {
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
       const roles = rolesOf(me), admin = roles.includes('admin');
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
-      const isBackup = roles.includes('manager') && !roles.includes('owner') && !roles.includes('approver');
-      const canDo = p => admin || roles.includes(STAGES[p.stage][1]) || (p.stage === 'new' && isBackup && (Date.now() - Date.parse(p.stage_since || p.created_at)) / 36e5 >= 48);
+      const canDo = canDoWith(roles);
       const draw = async () => {
       const ideas = piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')));
       const today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
