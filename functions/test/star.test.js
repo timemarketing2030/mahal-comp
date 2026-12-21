@@ -147,3 +147,15 @@ test('الترتيب المركزي: كل واحد على المطلوب منه 
   assert.equal(rows.find(r => r.email === 'p').eligible, false);
   assert.equal(rows.find(r => r.email === 's').eligible, true);
 });
+
+test('الأيام قبل بداية تسجيل الدخول بتتحسب التزام للكل (لما الفريق يتبعت)', () => {
+  const R = mergeRules({ tz: 'Africa/Cairo', shiftStart: '09:00', workDays: [6, 0, 1, 2, 3, 4] });
+  // أول دخول في الشهر يوم 21 (الاتنين)، والنهارده 21
+  const ses = [{ email: 'a@x', start: '2026-12-21T12:00:00Z' }];
+  const a = attendanceFromSessions(R, ses, '2026-12', { people: ['a@x', 'b@x'], today: new Date('2026-12-21T15:00:00Z') });
+  // أيام الشغل من 1 لـ 20 ديسمبر (من غير الجمعة) = 17
+  assert.deepEqual(a['b@x'], { presentDays: 17, onTimeDays: 17 });
+  assert.deepEqual(a['a@x'], { presentDays: 18, onTimeDays: 17 });
+  // من غير people الحساب زي ما هو
+  assert.deepEqual(attendanceFromSessions(R, ses, '2026-12'), { 'a@x': { presentDays: 1, onTimeDays: 0 } });
+});
