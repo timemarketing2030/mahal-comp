@@ -118,6 +118,28 @@ export async function render(ctx) {
       if (r.missing?.length) toast('ناقص: ' + r.missing.join(' · '));
     } catch (e) { w.close(); toast('⚠️ ' + e.message); } finally { btn.disabled = false; }
   }
+  // «📤 ابعت الكل» للتجميعة: البوليصات PDF + الفواتير (ملف يتفتح ويتطبع) في مشاركة واحدة (واتساب للمجهز).
+  // المشاركة لازم تبقى في نفس الضغطة، فأول ضغطة بتجهّز الملفات والتانية بتبعت.
+  const bundleFiles = new Map(); // id -> File[]
+  const toFile = (b64, name, type) => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], name, { type }); };
+  async function shareBundle(b, btn) {
+    const have = bundleFiles.get(b.id);
+    if (have) {
+      if (navigator.canShare?.({ files: have })) return navigator.share({ files: have, title: b.id }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
+      toast('⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها'); return saveAll(have);
+    }
+    const t = btn.textContent; btn.disabled = true; btn.textContent = '⏳ بيجهّز الملفات…';
+    try {
+      const [l, inv] = await Promise.all([store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id })]);
+      const fs = [];
+      if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
+      if (inv.invoices?.length) { const html = invoiceHtml(inv.invoices, b), u8 = new TextEncoder().encode(html); fs.push(new File([u8], `${inv.invoices.length} فواتير ${b.id}.html`, { type: 'text/html' })); }
+      if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
+      const miss = [...(l.missing || []), ...(inv.missing || [])]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
+      bundleFiles.set(b.id, fs); btn.textContent = '📤 جاهزين — دوس ابعت';
+    } catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; }
+    finally { btn.disabled = false; }
+  }
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const money = v => v == null || v === '' ? '' : Number(v).toFixed(2);
   function invoiceHtml(list, b) {
@@ -140,7 +162,7 @@ export async function render(ctx) {
   function myBundles() {
     const list = (mine || []).filter(b => b.status === 'open' || (b.sentAt && Date.now() - new Date(b.sentAt) < 2 * 864e5));
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
-      h('div', { class: 'muted small' }, 'كل طلب بيتصدر من هنا بيدخل التجميعة المفتوحة، والتجميعة بتتقفل لما تدوس «اتبعتت».'),
+      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. «📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.'),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
         e.currentTarget.disabled = true;
@@ -150,6 +172,7 @@ export async function render(ctx) {
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${b.n} طلب · ${b.status === 'open' ? 'مفتوحة' : 'اتبعتت ' + ago(b.sentAt)}`)),
         h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
         h('div', { class: 'ff-files' },
+          h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل'),
           h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF'),
           h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 الفواتير'),
           b.orders.some(o => o.gift) ? h('span', { class: 'chip' }, '🎁 فيها إهداء: ' + b.orders.filter(o => o.gift).map(o => o.ref).join('، ')) : null,
