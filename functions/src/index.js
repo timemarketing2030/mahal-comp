@@ -26,6 +26,8 @@ import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, sall
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
+import { stripHtml as prodStrip } from './products.js';
+import * as P from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
@@ -35,8 +37,10 @@ import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import { canImages } from './journey-fn.js';
+import { channelMeta } from './channel-meta.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
+import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -1063,7 +1067,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals, payroll] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
       .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
@@ -1075,6 +1079,7 @@ async function brandSummary(brandId, from, to, light = false) {
       .where('at', '<', new Date(Date.parse(end) + 30 * 864e5).toISOString()).get().catch(() => ({ docs: [] })),
     // الرواتب على مستوى المنصة، وكل براند بياخد نصيبه (الأرقام لكل موظف مابترجعش هنا، المجموع بس)
     db.collection(`${WS}/payroll`).get().catch(() => ({ docs: [] })),
+    db.doc(`${WS}/payrollMeta/settings`).get().catch(() => null),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1084,7 +1089,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => ({ id: d.id, ...d.data() })),
-    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId)],
+    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
   });
@@ -1292,6 +1297,81 @@ async function serverEmail() {
   try { return await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email', { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(5000) }).then(r => r.text()); }
   catch { return 'حساب السيرفر'; }
 }
+// ─────────── السيو: بيانات «بحث جوجل» من سيرش كونسول ───────────
+// الدالة دي بتشتغل بحساب أدمن Firebase بتاع المشروع (سيرش كونسول مابيقبلش حساب السيرفر الافتراضي *-compute@developer)،
+// والإيميل ده بيتضاف «محدود» على خاصية البراند. الخاصية نفسها إعداد في البراند: modules.seo.gscSite
+const PROJECT = process.env.GCLOUD_PROJECT || (() => { try { return JSON.parse(process.env.FIREBASE_CONFIG || '{}').projectId; } catch { return ''; } })();
+const SEO_SA = PROJECT ? `firebase-adminsdk-fbsvc@${PROJECT}.iam.gserviceaccount.com` : undefined;
+const seoCache = new Map();
+async function seoMember(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  const role = brandId ? modRole(m, brandId, 'seo') : null;
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على سيو البراند ده.');
+  return { email, name: m?.name || email, role };
+}
+async function seoToken() {
+  const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + GSC_SCOPE + ',' + GA_SCOPE,
+    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(10000) }).then(r => r.json()).catch(() => ({}));
+  if (!t.access_token) throw new HttpsError('unavailable', 'مقدرتش آخد صلاحية قراية جوجل.');
+  return t.access_token;
+}
+
+// أرقام السيو: سيرش كونسول (بحث جوجل) + أناليتكس (الزيارات) لو متربطين. كل واحد خطأه لوحده عشان التاني يفضل يظهر.
+export const seoSearch = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
+  const { brandId, days, fresh } = req.data || {};
+  await seoMember(req.auth, brandId);
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const site = siteOf(brand.modules?.seo?.gscSite), property = gaPropertyOf(brand.modules?.seo?.gaProperty);
+  const me = await serverEmail();
+  if (!site && !property) return { linked: false, serverEmail: me };
+  const today = riyadhToday();
+  const key = `${brandId}|${site}|${property}|${days}|${today}`, hit = seoCache.get(key);
+  if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
+  const token = await seoToken();
+  const [g, a] = await Promise.all([
+    site ? seoReport({ site, days, token, today }).catch(e => ({ error: seoError(e, site, me) })) : null,
+    property ? gaReport({ property, days, token, today }).catch(e => ({ error: gaErrorText(e, property, me) })) : null,
+  ]);
+  if (g?.error && (!property || a?.error)) throw new HttpsError('failed-precondition', [g.error, a?.error].filter(Boolean).join('\n'));
+  if (!site && a?.error) throw new HttpsError('failed-precondition', a.error);
+  const data = { linked: true, serverEmail: me, ...(g && !g.error ? g : { site, gscError: g?.error || null }), ga: a && !a.error ? a : null, gaError: a?.error || null };
+  seoCache.set(key, { at: Date.now(), data });
+  if (seoCache.size > 50) seoCache.delete(seoCache.keys().next().value);
+  return data;
+});
+
+// شاشة الربط: {action:'info'|'test'|'save', brandId, gscSite, gaProperty}. الحفظ لمدير القسم بس، وبعد ما الاختبار ينجح.
+export const seoConnect = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
+  const { action, brandId } = req.data || {};
+  const who = await seoMember(req.auth, brandId);
+  const bref = db.doc(`${WS}/brands/${brandId}`), brand = (await bref.get()).data();
+  if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
+  const me = await serverEmail();
+  const cur = { gscSite: brand.modules?.seo?.gscSite || '', gaProperty: brand.modules?.seo?.gaProperty || '' };
+  if (action === 'info') return { serverEmail: me, ...cur, canSave: who.role === 'manager' };
+  const raw = { gscSite: String(req.data?.gscSite ?? cur.gscSite).trim(), gaProperty: String(req.data?.gaProperty ?? cur.gaProperty).trim() };
+  const site = siteOf(raw.gscSite), property = gaPropertyOf(raw.gaProperty);
+  const res = { serverEmail: me, gsc: null, ga: null };
+  if (raw.gscSite && !site) res.gsc = { ok: false, error: 'اكتب الخاصية زي sc-domain:example.com أو https://example.com/ أو الدومين بس.' };
+  if (raw.gaProperty && !property) res.ga = { ok: false, error: 'رقم خاصية أناليتكس أرقام بس (زي 123456789).' };
+  if (site || property) {
+    const token = await seoToken(), d = riyadhToday(), from = new Date(Date.parse(d) - 7 * 864e5).toISOString().slice(0, 10);
+    if (site) res.gsc = await gscQuery(token, site, { startDate: from, endDate: d }).then(r => ({ ok: true, site, clicks: +r.rows?.[0]?.clicks || 0 })).catch(e => ({ ok: false, site, error: seoError(e, site, me) }));
+    if (property) res.ga = await gaRun(token, property, { dateRanges: [{ startDate: '7daysAgo', endDate: 'yesterday' }], metrics: [{ name: 'sessions' }] })
+      .then(r => ({ ok: true, property, sessions: +r.rows?.[0]?.metricValues?.[0]?.value || 0 })).catch(e => ({ ok: false, property, error: gaErrorText(e, property, me) }));
+  }
+  if (action !== 'save') return res;
+  if (who.role !== 'manager') throw new HttpsError('permission-denied', 'حفظ الربط لمدير القسم بس.');
+  if (res.gsc?.ok === false || res.ga?.ok === false) throw new HttpsError('failed-precondition', [res.gsc?.error, res.ga?.error].filter(Boolean).join('\n'));
+  await bref.set({ modules: { seo: { gscSite: site || '', gaProperty: property ? property.split('/')[1] : '' } } }, { merge: true });
+  await db.collection(`${WS}/events`).add({ type: 'brand', brandId, text: `ربط السيو: ${site || 'من غير سيرش كونسول'} · ${property || 'من غير أناليتكس'}`, by: who.email, byName: who.name, at: new Date() });
+  for (const k of [...seoCache.keys()]) if (k.startsWith(brandId + '|')) seoCache.delete(k);
+  return { ...res, saved: true };
+});
+
 export const accountingInfo = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
   await accRole(req.auth, req.data?.brandId);
   return { serverEmail: await serverEmail() };
@@ -1341,6 +1421,59 @@ export const productsPull = onCall({ region: 'europe-west1', timeoutSeconds: 300
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
 });
 
+// «ربع الرحلة»: صياغة مختلفة لوصف المنتج على منصة غير المتجر الأساسي (عشان جوجل مايعتبرهاش محتوى مكرر)
+export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const { brandId, id, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const B = `${WS}/brands/${brandId}`;
+  const [brand, it, set] = await Promise.all([db.doc(B).get(), db.doc(`${B}/m/products/items/${String(id || '').replace(/\//g, '')}`).get(), db.doc(`${B}/m/products/config/settings`).get()]);
+  if (!it.exists) throw new HttpsError('not-found', 'المنتج مش موجود.');
+  const d = it.data(), opts = set.data()?.channels?.[channel] || {};
+  const src = d.description || '';
+  if (!prodStrip(src)) throw new HttpsError('failed-precondition', 'المنتج مالوش وصف في الكتالوج عشان يتعاد صياغته.');
+  const cfg = await aiConfig();
+  const system = 'إنت كاتب محتوى منتجات للمتاجر الإلكترونية. بتعيد صياغة وصف المنتج لمنصة بيع تانية بنفس المعلومات والمعنى بالظبط (من غير ما تخترع مواصفات أو ادعاءات)، بلغة الوصف الأصلي، وبكلام وترتيب مختلفين كفاية إن جوجل مايعتبرهوش محتوى مكرر. رجّع الوصف الجديد بس بـ HTML بسيط (p و ul و li و strong) من غير أي كلام قبله أو بعده.';
+  const prompt = [`المنصة: ${channel}`, `البراند: ${brand.data()?.name || ''}`, `اسم المنتج: ${d.name || ''}`, opts.contentRule ? `قواعد المنصة دي: ${opts.contentRule}` : '', `الوصف الأصلي:\n${src.slice(0, 8000)}`].filter(Boolean).join('\n\n');
+  try {
+    const text = (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim();
+    return { text };
+  } catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+});
+
+// تصنيفات/ماركات/خصائص المنصة لتجهيز المنتج (قراية من المنصة بس)
+export const productsChannelMeta = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const { brandId, channel, op, q, id } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  try { return { list: await channelMeta(db, WS, brandId, prodChannel(channel), String(op || ''), q, id) }; }
+  catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.userMessage || e.message); }
+});
+
+// ربط بالجملة: المساعد بيقترح منتج الكتالوج لكل منتج على المنصة مش مربوط (مفيش حاجة بتتحفظ هنا)
+export const productsMatch = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const { brandId, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const B = `${WS}/brands/${brandId}`;
+  const [itemsSnap, remSnap] = await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).where('channel', '==', channel).get()]);
+  const items = itemsSnap.docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted);
+  const remotes = remSnap.docs.map(d => d.data());
+  const { onlyRemote } = P.match(items, remotes, channel);
+  const free = items.filter(i => !i.links?.[channel]);
+  if (!onlyRemote.length) return { list: [] };
+  if (!free.length) throw new HttpsError('failed-precondition', 'كل منتجات الكتالوج مربوطة بالمنصة دي.');
+  const cfg = await aiConfig();
+  const out = [];
+  try {
+    for (let i = 0; i < onlyRemote.length; i += 50) {
+      const part = onlyRemote.slice(i, i + 50);
+      const text = await ai.aiOnce({ cfg, system: P.MATCH_SYSTEM, prompt: P.matchPrompt(part, free) });
+      out.push(...P.parseMatches(text, part, free).map(m => ({ ...m, name: part.find(r => String(r.ref) === m.ref)?.name || '', remoteSku: part.find(r => String(r.ref) === m.ref)?.sku || '' })));
+    }
+  } catch (e) { throw new HttpsError('unavailable', 'المطابقة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+  return { list: out };
+});
+
 // «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
 export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
   const { brandId, channel, ids, dryRun = true } = req.data || {};
@@ -1359,7 +1492,8 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 });
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
-export { pullSallaProducts } from './salla-status-sched.js'; // سحب منتجات سلة كل 6 ساعات
+export { pullSallaProducts } from './salla-status-sched.js';
+export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
 
@@ -1404,7 +1538,7 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
 });
 
 // ─────────── الرواتب ───────────
-// بتظهر للمالك ومدير النظام والمحاسب (دور accountant/manager في الحسابات) بس، مش لمشاهد الحسابات.
+// قاعدة اسلام: بتظهر للمالك ومدير النظام والمحاسب (دور accountant في الحسابات) بس. مدير الحسابات ومشاهدها لأ.
 // المحاسب بيشوف الموظفين اللي على براند من براندات صلاحيته، ويعدّل اللي كل براندته من صلاحيته.
 // البيانات workspaces/<ws>/payroll (القواعد قافلاها؛ السيرفر بس).
 async function payrollAccess(auth) {
@@ -1412,7 +1546,7 @@ async function payrollAccess(auth) {
   if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const boss = !!(m?.isAdmin || m?.isOwner);
-  const brands = boss ? [] : Object.entries(m?.brands || {}).filter(([, b]) => ACC_EDIT.includes(b?.modules?.accounting)).map(([id]) => id);
+  const brands = boss ? [] : Object.entries(m?.brands || {}).filter(([, b]) => b?.modules?.accounting === 'accountant').map(([id]) => id);
   if (!boss && !brands.length) throw new HttpsError('permission-denied', 'الرواتب للمالك ومدير النظام والمحاسب بس.');
   return { email, name: m?.name || email, boss, brands };
 }
@@ -1420,11 +1554,37 @@ export const payroll = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
   const who = await payrollAccess(req.auth);
   const { action, id, row } = req.data || {};
   const col = db.collection(`${WS}/payroll`);
+  const setRef = db.doc(`${WS}/payrollMeta/settings`);
+  const CURS = ['SAR', 'EGP'];
   const sees = p => who.boss || Object.keys(p.split || {}).some(b => who.brands.includes(b));
   const owns = p => who.boss || (Object.keys(p.split || {}).length > 0 && Object.keys(p.split || {}).every(b => who.brands.includes(b)));
   if (action === 'list') {
     const rows = (await col.get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(p => !p.deleted && sees(p));
-    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands };
+    const set = (await setRef.get()).data() || {};
+    const hidden = (set.hidden || []).map(e => String(e).toLowerCase());
+    // فريق المنصة: كل عضو بالبراندات اللي ليه فيها دور، عشان يظهر جاهز ويتكتب راتبه بس
+    const team = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }))
+      .filter(m => !m.disabled && !m.removed && !m.isOwner) // المالك مش موظف
+      .map(m => ({ email: m.email, name: m.name || m.email, boss: !!(m.isOwner || m.isAdmin),
+        brands: Object.entries(m.brands || {}).filter(([, b]) => b && (b.manager || Object.keys(b.modules || {}).length)).map(([id]) => id) }))
+      .filter(m => who.boss || m.brands.some(b => who.brands.includes(b)));
+    return { rows: rows.map(p => ({ ...p, editable: owns(p) })), brands: who.boss ? null : who.brands,
+      team: team.filter(m => !hidden.includes(m.email.toLowerCase())), hiddenTeam: team.filter(m => hidden.includes(m.email.toLowerCase())),
+      perSar: set.perSar || {}, currencies: CURS };
+  }
+  // سعر الجنيه بالريال (كام جنيه = ريال)، وإخفاء عضو من «الفريق من غير راتب» لو مالوش راتب
+  if (action === 'settings') {
+    const egp = Math.round((+req.data?.perSar?.EGP || 0) * 10000) / 10000;
+    if (!(egp > 0 && egp < 1000)) throw new HttpsError('invalid-argument', 'سعر الجنيه غلط.');
+    await setRef.set({ perSar: { EGP: egp }, by: who.email, at: new Date() }, { merge: true });
+    await db.collection(`${WS}/events`).add({ type: 'accounting', text: `حدّث سعر الجنيه في الرواتب (${egp} جنيه = 1 ريال)`, by: who.email, at: new Date() });
+    return { ok: true };
+  }
+  if (action === 'hide' || action === 'unhide') {
+    const email = String(req.data?.email || '').trim().toLowerCase();
+    if (!email) throw new HttpsError('invalid-argument', 'مين؟');
+    await setRef.set({ hidden: action === 'hide' ? FieldValue.arrayUnion(email) : FieldValue.arrayRemove(email), by: who.email, at: new Date() }, { merge: true });
+    return { ok: true };
   }
   const ym = v => /^\d{4}-(0[1-9]|1[0-2])$/.test(v || '');
   const cleanId = v => String(v || '').replace(/[^\w-]/g, '').slice(0, 40);
@@ -1440,7 +1600,7 @@ export const payroll = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
     const split = Object.fromEntries(Object.entries(r.split || {}).map(([b, v]) => [b, Math.round(Math.min(100, Math.max(0, +v || 0)) * 100) / 100]).filter(([b, v]) => known.has(b) && v > 0));
     if (!Object.keys(split).length) throw new HttpsError('invalid-argument', 'اختار براند واحد على الأقل.');
     const doc = { name, email: String(r.email || '').trim().toLowerCase().slice(0, 120) || null, amount, from: r.from, until: r.until || null,
-      split, note: String(r.note || '').trim().slice(0, 200), currency: 'SAR', deleted: false, by: who.email, at: new Date() };
+      split, note: String(r.note || '').trim().slice(0, 200), currency: CURS.includes(r.currency) ? r.currency : 'SAR', deleted: false, by: who.email, at: new Date() };
     if (!owns(doc)) throw new HttpsError('permission-denied', 'فيه براند مش من صلاحيتك.');
     const ref = id ? col.doc(cleanId(id)) : col.doc();
     if (id) { const old = (await ref.get()).data(); if (!old || !owns(old)) throw new HttpsError('permission-denied', 'مش من صلاحيتك.'); }

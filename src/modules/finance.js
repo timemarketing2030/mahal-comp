@@ -3,6 +3,7 @@
 // الأرقام من نفس حساب السيرفر (accountingSummary)، فالتقرير والقسم الداخلي دايمًا متطابقين.
 import { h, money, empty, brandLogo } from '../core/ui.js';
 import { roleIn } from '../core/permissions.js';
+import { payrollTab } from './accounting/index.js';
 
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
@@ -107,6 +108,20 @@ export async function render({ store, member, brands = [] }) {
   const today = riyadh();
   ui.ym ||= ymOf(today);
   const box = h('div', { class: 'fin' }, h('p', { class: 'muted' }, 'بيحمّل…'));
+  // الرواتب قسم عام هنا (مش جوه حسابات البراند): للمالك ومدير النظام والمحاسب/مدير الحسابات بس، والسيرفر بيتأكد تاني
+  // قاعدة اسلام: المالك ومدير النظام والمحاسب بس (مدير الحسابات أو مشاهدها لأ)
+  const canPay = !!(member?.isOwner || member?.isAdmin) || mine.some(b => member?.brands?.[b.id]?.modules?.accounting === 'accountant');
+  if (!canPay) ui.view = 'report';
+  const outer = h('div', {});
+  const viewBar = h('div', { class: 'tabs fin-noprint' });
+  const show = async () => {
+    viewBar.replaceChildren(...[['report', '📊 التقرير'], ['payroll', '👥 الرواتب']].map(([k, l]) =>
+      h('button', { class: (ui.view || 'report') === k ? 'on' : '', onclick: () => { ui.view = k; show(); } }, l)));
+    if (ui.view !== 'payroll') { outer.replaceChildren(box); return draw(); }
+    outer.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
+    try { outer.replaceChildren(h('div', { class: 'acc' }, await payrollTab({ store, brand: mine[0], brands: mine }, show))); }
+    catch (e) { outer.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
+  };
 
   const draw = async () => {
     const from = ui.ym + '-01', to = ui.ym === ymOf(today) ? today : lastDay(ui.ym);
@@ -181,6 +196,7 @@ export async function render({ store, member, brands = [] }) {
         warn.length ? ` فيه منتجات اتباعت من غير تكلفة في: ${warn.join('، ')}، فالربح هناك أعلى من الحقيقي شوية.` : '',
         ` اتعمل ${new Intl.DateTimeFormat('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Riyadh' }).format(new Date())}.`)));
   };
-  draw();
-  return box;
+  if (!canPay) { draw(); return box; }
+  show();
+  return h('div', {}, viewBar, outer);
 }

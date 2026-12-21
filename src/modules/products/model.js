@@ -85,6 +85,68 @@ export const fromChannel = {
       status: p.status !== 'publish' ? 'hidden' : p.stock_status === 'outofstock' ? 'out' : 'live',
       url: p.permalink || null, adminUrl: null,
     };
+  },  // ترينديول: كل «variant» (باركود) منتج لوحده. الصف = المحتوى + variant واحد (_v). الأسعار شامل الضريبة.
+  trendyol(p, { taxPct = 0 } = {}) {
+    const v = p._v || {};
+    const list = r2(v.price?.listPrice), sale = r2(v.price?.salePrice);
+    const st = v.archived || v.blacklisted || v.locked || v.onSale === false ? 'hidden' : (toNum(v.stock?.quantity) ?? 0) <= 0 ? 'out' : 'live';
+    const img = u => !u ? null : /^https?:/i.test(u) ? u : 'https://cdn.dsmcdn.com' + (u.startsWith('/') ? '' : '/') + u;
+    return {
+      ref: String(v.barcode), channel: 'trendyol', sku: v.stockCode || v.barcode || null, name: text(p.title),
+      category: p.category?.name || null, categories: p.category?.id ? [{ id: String(p.category.id), name: p.category.name || '' }] : [],
+      price: withTax(list ?? sale, taxPct), salePrice: sale != null && list != null && sale < list ? withTax(sale, taxPct) : null,
+      cost: null, qty: toNum(v.stock?.quantity) ?? 0, weight: null, subtitle: null, description: p.description || '',
+      seoTitle: null, seoDesc: null, seoSlug: null, tags: null,
+      images: (p.images || []).map(i => img(i.url)).filter(Boolean),
+      brandRef: p.brand?.id ? String(p.brand.id) : null, contentId: p.contentId != null ? String(p.contentId) : null,
+      status: st, rawStatus: v.locked ? 'locked' : v.archived ? 'archived' : v.blacklisted ? 'blacklisted' : v.onSale ? 'onSale' : 'notOnSale',
+      url: v.productUrl || null, adminUrl: null,
+    };
+  },
+  // نون: صف من تقرير الكتالوج (CSV). أسامي الأعمدة بتختلف شوية، فبناخد أول عمود موجود من كل مجموعة.
+  noon(row, { taxPct = 0, warehouseCode = '' } = {}) {
+    const pick = (...keys) => { for (const k of keys) { const v = row[k]; if (v != null && String(v).trim() !== '') return String(v).trim(); } return null; };
+    const msrp = r2(toNum(pick('msrp', 'was_price', 'list_price'))), price = r2(toNum(pick('price', 'selling_price', 'offer_price', 'sale_price')));
+    const regular = msrp && price && msrp > price ? msrp : price ?? msrp;
+    const qty = toNum(pick('stock', 'quantity', 'stock_qty', 'available_quantity', 'stock_gross', 'fbn_stock'));
+    const liveRaw = String(pick('is_live', 'live', 'is_active', 'active', 'status', 'offer_status') ?? '').toLowerCase();
+    const off = /^(0|false|no|inactive|not ?live|offline|disabled)$/.test(liveRaw);
+    const ps = pick('partner_sku', 'partnersku', 'sku_partner', 'seller_sku');
+    const imgs = Object.keys(row).filter(k => /image/.test(k)).map(k => row[k]).filter(u => /^https?:/i.test(String(u || '')));
+    return {
+      ref: String(ps), channel: 'noon', sku: ps, name: text(pick('title', 'product_title', 'title_en', 'title_ar', 'name', 'product_name') || ''),
+      category: pick('category', 'category_name', 'family', 'product_type'), categories: [],
+      price: withTax(regular, taxPct), salePrice: msrp && price && price < msrp ? withTax(price, taxPct) : null,
+      cost: null, qty: qty == null ? null : qty, weight: null, subtitle: null, description: '',
+      seoTitle: null, seoDesc: null, seoSlug: null, tags: null, images: imgs,
+      noonSku: pick('noon_sku', 'sku', 'nsku', 'sku_child'), pskuCode: pick('psku_code'),
+      // FBN: المخزون في مخازن نون، فمابيتقارنش ولا بيتبعت (إلا لو فيه كود مستودع للبائع في إعدادات المنصة)
+      managedStock: !String(warehouseCode || '').trim(),
+      status: off ? 'hidden' : qty != null && qty <= 0 ? 'out' : 'live', rawStatus: liveRaw || null,
+      url: pick('url', 'product_url', 'pdp_url'), adminUrl: null,
+    };
+  },
+  // أمازون: صف من تقرير «كل منتجاتي» (GET_MERCHANT_LISTINGS_ALL_DATA). سعر واحد بس (اللي العميل بيدفعه).
+  // منتجات FBA مخزونها في مخازن أمازون (_fba من تقرير المخزون)، فمابيتقارنش ولا بيتبعت.
+  amazon(row, { taxPct = 0, country = 'SA' } = {}) {
+    const pick = (...keys) => { for (const k of keys) { const v = row[k]; if (v != null && String(v).trim() !== '') return String(v).trim(); } return null; };
+    const sku = pick('seller-sku', 'sku', 'seller_sku');
+    const fc = String(pick('fulfillment-channel', 'fulfillment_channel') || 'DEFAULT').toUpperCase();
+    const fba = fc !== 'DEFAULT' && fc !== 'MERCHANT';
+    const qty = fba ? toNum(row._fba) : toNum(pick('quantity'));
+    const raw = String(pick('status') || '').toLowerCase();
+    const asin = pick('asin1', 'asin', 'product-id');
+    const host = { SA: 'amazon.sa', AE: 'amazon.ae', EG: 'amazon.eg' }[String(country).toUpperCase()] || 'amazon.sa';
+    return {
+      ref: String(sku), channel: 'amazon', sku, name: text(pick('item-name', 'item_name', 'title') || ''),
+      category: null, categories: [],
+      price: withTax(r2(toNum(pick('price'))), taxPct), salePrice: null,
+      cost: null, qty: qty == null ? null : qty, weight: null, subtitle: null, description: '',
+      seoTitle: null, seoDesc: null, seoSlug: null, tags: null, images: [pick('image-url')].filter(u => /^https?:/i.test(u || '')),
+      asin, fba, managedStock: fba,
+      status: /inactive|incomplete|closed/.test(raw) ? (qty != null && qty <= 0 ? 'out' : 'hidden') : qty != null && qty <= 0 ? 'out' : 'live', rawStatus: raw || null,
+      url: asin ? `https://www.${host}/dp/${asin}` : null, adminUrl: null,
+    };
   },
 };
 
@@ -175,6 +237,24 @@ export const toChannel = {
       out.status = hidden || it.status === 'hidden' ? 'draft' : 'publish';
     } else if (it.status === 'hidden' || it.status === 'live') out.status = it.status === 'hidden' ? 'draft' : 'publish';
     return out;
+  },  // ترينديول: السعر والمخزون بس (الباركود بيتحط وقت الإرسال). salePrice لازم يبقى ≤ listPrice.
+  trendyol(it, { taxPct = 0 } = {}) {
+    const list = noTax(toNum(it.price), taxPct);
+    const sale = it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(toNum(it.salePrice), taxPct) : list;
+    const unlimited = it.qty == null || it.qty === '';
+    return { listPrice: list ?? undefined, salePrice: sale ?? undefined, quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)) };
+  },  // أمازون: سعر واحد (اللي العميل بيدفعه) + الكمية للي بيشحنه البائع بنفسه
+  amazon(it, { taxPct = 0 } = {}) {
+    const eff = it.salePrice != null && it.price != null && +it.salePrice < +it.price ? it.salePrice : it.price;
+    const unlimited = it.qty == null || it.qty === '';
+    return { price: noTax(toNum(eff), taxPct) ?? undefined, quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)) };
+  },
+  // نون: السعر اللي العميل بيدفعه (price) + السعر قبل الخصم (msrp)، والكمية للي بيشحنه البائع بنفسه بس
+  noon(it, { taxPct = 0 } = {}) {
+    const regular = noTax(toNum(it.price), taxPct);
+    const sale = it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(toNum(it.salePrice), taxPct) : regular;
+    const unlimited = it.qty == null || it.qty === '';
+    return { price: sale ?? undefined, msrp: regular ?? undefined, quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)) };
   },
 };
 // ووكومرس بيرفض رابط صورة من غير امتداد (زي صور الدرايف): الامتداد بعد # مابيتبعتش مع الطلب بس بيعدّي الفحص
@@ -192,9 +272,12 @@ export const PAYLOAD_KEYS = {
     seoSlug: ['metadata_url'], tags: ['tags'], category: ['categories'] },
   woocommerce: { name: ['name'], price: ['regular_price', 'sale_price'], salePrice: ['regular_price', 'sale_price'], qty: ['manage_stock', 'stock_quantity'],
     weight: ['weight'], subtitle: ['short_description'], description: ['description'], seoSlug: ['slug'], category: ['categories'], status: ['status'], images: ['images'] },
+  trendyol: { price: ['listPrice', 'salePrice'], salePrice: ['listPrice', 'salePrice'], qty: ['quantity'] },
+  amazon: { price: ['price'], salePrice: ['price'], qty: ['quantity'] },
+  noon: { price: ['price', 'msrp'], salePrice: ['price', 'msrp'], qty: ['quantity'] },
 };
 // سلة بتحتاج الاسم والسعر في أي تحديث
-const ALWAYS = { salla: ['name', 'price'], woocommerce: [] };
+const ALWAYS = { salla: ['name', 'price'], woocommerce: [], trendyol: [], amazon: [], noon: [] };
 
 // ─────────── المقارنة ───────────
 const numEq = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(+a - +b) < 0.011);
@@ -218,6 +301,8 @@ export function diff(local, remote, fields = COMPARE) {
     if (l == null || l === '' || (Array.isArray(l) && !l.length)) continue;
     // نسخة المنصة اللي مافيهاش الحقل خالص (القايمة مابترجعهوش) مش فرق
     if (f === 'tags' && remote && remote.tags == null) continue;
+    // المخزون اللي المنصة نفسها شايلاه (FBA) مابيتقارنش بالكتالوج
+    if (f === 'qty' && remote?.managedStock) continue;
     if (f === 'images') {
       const sig = local.links?.[remote?.channel]?.imagesSig;
       if (sig ? sig !== imagesSig(l) : (l || []).length !== (r || []).length) out.push({ field: f, local: l, remote: r ?? [] });
@@ -229,7 +314,7 @@ export function diff(local, remote, fields = COMPARE) {
 }
 
 // ربط الكتالوج بنسخ المنصة: بالرابط المحفوظ (links[channel].ref) الأول، وبعده بالكود.
-export function match(items, remotes, channel) {
+export function match(items, remotes, channel, opts = null) {
   const byRef = new Map(remotes.map(r => [String(r.ref), r]));
   const bySku = new Map();
   for (const r of remotes) if (r.sku) bySku.set(skuKey(r.sku), r);
@@ -241,7 +326,7 @@ export function match(items, remotes, channel) {
     const vr = isVariant(it, channel) ? remotes.find(x => variantOn(x, it)) || null : null;
     const r = isVariant(it, channel) ? vr : (ref && byRef.get(String(ref))) || (it.sku && bySku.get(skuKey(it.sku))) || null;
     if (r) used.add(String(r.ref));
-    rows.push({ item: it, remote: r, diffs: !r ? [] : vr ? variantDiff(it, vr) : diff(it, r) });
+    rows.push({ item: it, remote: r, diffs: !r ? [] : vr ? variantDiff(it, vr) : diff(opts ? forChannel(it, channel, opts) : it, r) });
   }
   const onlyRemote = remotes.filter(r => !used.has(String(r.ref)));
   return { rows, onlyRemote };
@@ -324,12 +409,195 @@ export const breakEven = (it, taxPct = 15, rule = null) => {
   return k > 0 ? r2((c + (freeShip(it) ? R.ship || 0 : 0)) / k) : null;
 };
 
+// ─────────── المنصات وقدرات كل واحدة في المنتجات ───────────
+// أي منصة بيع جديدة = سطر هنا + fromChannel (السحب) + toChannel وPAYLOAD_KEYS (التحديث) + مصدر سحب ومرسِل في products-sync.
+// pull: سحب المنتجات والمخزون · push: تحديث الموجود · create: إضافة منتج جديد · auto: السحب المجدول كل 6 ساعات
+// singlePrice: المنصة ليها سعر واحد بس (اللي العميل بيدفعه)، فالكتالوج بيتقارن بالسعر بعد الخصم
+// fields: إعدادات زيادة للمنصة دي في «الإعدادات» (مش أسرار)
+// primary: المتجر الأساسي (المنتج بيروحله زي ما هو من الكتالوج). أي منصة تانية ليها «ربع رحلة»: تجهيز المنتج ليها
+//          (العنوان والوصف بصياغة مختلفة والصور والسعر) قبل ما يتضاف. البراند يقدر يغيّر ده من إعدادات المنصة.
+export const CAPS = {
+  salla: { pull: true, push: true, create: true, auto: true, primary: true },
+  woocommerce: { pull: true, push: true, create: true, primary: true },
+  trendyol: { pull: true, push: true, create: true, auto: true,
+    fields: [{ id: 'deliveryDuration', label: 'مدة التجهيز بالأيام للمنتج الجديد (deliveryDuration)', ltr: true },
+      { id: 'cargoProvider', label: 'كود شركة الشحن على ترينديول للمنتج الجديد (اختياري، للسعودية والإمارات)', ltr: true }] },
+  noon: { pull: true, push: true, create: true, auto: true,
+    fields: [{ id: 'warehouseCode', label: 'كود مستودعك على نون (بس لو بتشحن بنفسك؛ سيبه فاضي لو نون شايلة المخزون FBN)', ltr: true }] },
+  amazon: { pull: true, push: true, create: true, auto: true, singlePrice: true,
+    fields: [{ id: 'sellerId', label: 'Merchant Token بتاع أمازون (Seller Central ← Settings ← Account Info ← Your Merchant Token). لازم للتحديث والإضافة، السحب شغال من غيره', ltr: true }] },
+};
+export const PRODUCT_CHANNELS = Object.keys(CAPS);
+export const PUSH_CHANNELS = PRODUCT_CHANNELS.filter(c => CAPS[c].push);
+
+// قاعدة السعر لكل منصة (من الإعدادات): زيادة % + مبلغ ثابت + تقريب لأقرب رقم لفوق، وسقف للكمية المعروضة.
+// وتعديل خاص للمنتج على منصة واحدة (perChannel) بيغلب القاعدة. ده اللي بيتقارن وبيترفع على المنصة.
+export function forChannel(it, channel, opts = {}) {
+  const out = { ...it };
+  const pct = toNum(opts.markupPct) || 0, add = toNum(opts.markupAdd) || 0, rnd = toNum(opts.roundTo) || 0;
+  const adj = v => { const n = toNum(v); if (n == null) return v ?? null; let x = n * (1 + pct / 100) + add; if (rnd > 0) x = Math.ceil(x / rnd - 1e-9) * rnd; return r2(x); };
+  if (pct || add || rnd) { out.price = adj(it.price); out.salePrice = adj(it.salePrice); }
+  const cap = toNum(opts.qtyMax);
+  if (cap != null && out.qty != null && out.qty !== '') out.qty = Math.min(toNum(out.qty) ?? 0, cap);
+  const ov = it.perChannel?.[channel] || {};
+  for (const k of ['price', 'salePrice', 'qty']) if (ov[k] != null && ov[k] !== '') out[k] = toNum(ov[k]);
+  if (ov.off) out.status = 'hidden';
+  // المنصة غير الأساسية: العنوان والوصف والصور من تجهيزها (لو اتجهزت أو ليها قالب عنوان)
+  if (!isPrimary(channel, opts) && (ov.name || ov.description || ov.images?.length || opts.titleTpl || toNum(opts.maxImages))) {
+    const d = channelDraft(it, channel, opts);
+    out.name = d.name; out.description = d.description; out.images = d.images;
+  }
+  if (CAPS[channel]?.singlePrice) { out.price = out.salePrice != null && out.price != null && +out.salePrice < +out.price ? out.salePrice : out.price; out.salePrice = null; }
+  return out;
+}
+// ─────────── «ربع الرحلة»: تجهيز المنتج لمنصة غير المتجر الأساسي ───────────
+// إعدادات المنصة: titleTpl (زي «{name} - {brand}»، وأي عمود في الكتالوج أو أعمدة البراند)، maxTitle، minImages، maxImages،
+// imageNote (قاعدة الصور للمراجع)، rewrite (الوصف لازم صياغة مختلفة عشان جوجل) + contentRule (تعليمات الصياغة).
+// المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by } }
+export const isPrimary = (channel, opts = {}) => opts.primary === true || opts.primary === false ? opts.primary : !!CAPS[channel]?.primary;
+const fillTpl = (tpl, it, brandName = '') => String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => k === 'brand' ? brandName : text(it[k] ?? it.custom?.[k] ?? ''))
+  .replace(/\s+([-|،,])\s*(?=$|[-|،,])/g, '').replace(/^[\s\-|،,]+|[\s\-|،,]+$/g, '').replace(/\s+/g, ' ').trim();
+export function channelDraft(it, channel, opts = {}) {
+  const ov = it.perChannel?.[channel] || {};
+  const name = text(ov.name) || (opts.titleTpl && !isPrimary(channel, opts) ? fillTpl(opts.titleTpl, it, opts.brandName || '') : '') || it.name || '';
+  const max = toNum(opts.maxImages);
+  const imgs = Array.isArray(ov.images) && ov.images.length ? ov.images : (it.images || []);
+  return { name, description: ov.description || it.description || '', images: max ? imgs.slice(0, max) : imgs, rewritten: !!ov.description };
+}
+// اللي ناقص عشان المنتج يبقى جاهز للمنصة دي
+export function prepProblems(it, channel, opts = {}) {
+  const d = channelDraft(it, channel, opts), out = [];
+  const min = toNum(opts.minImages) || 0, maxT = toNum(opts.maxTitle);
+  if (!d.name) out.push('مفيش عنوان');
+  if (maxT && d.name.length > maxT) out.push(`العنوان ${d.name.length} حرف (الحد ${maxT})`);
+  if (d.images.length < Math.max(1, min)) out.push(`الصور ${d.images.length} (محتاج ${Math.max(1, min)} على الأقل)`);
+  if (opts.rewrite && !d.rewritten) out.push('الوصف لسه نفس وصف المتجر (محتاج صياغة مختلفة)');
+  if (toNum(it.price) == null && toNum(it.perChannel?.[channel]?.price) == null) out.push('مفيش سعر');
+  return out;
+}
+export const prepDone = (it, channel) => !!it?.perChannel?.[channel]?.prep?.done;
+
+// السعر على المنصة دي مختلف عن الكتالوج (قاعدة أو تعديل خاص)؟ ساعتها «خد السعر من المنصة» يبوّظ الكتالوج
+export const priceAdjusted = (it, channel, opts = {}) => !!(toNum(opts.markupPct) || toNum(opts.markupAdd) || toNum(opts.roundTo) || CAPS[channel]?.singlePrice
+  || ['price', 'salePrice'].some(k => it?.perChannel?.[channel]?.[k] != null && it.perChannel[channel][k] !== ''));
+
+// منصات بنقرا منها بس لحد دلوقتي، ومنصات التحديث فيها للموجود بس (الإضافة الجديدة محتاجة تصنيف وخصائص المنصة)
+export const NO_PUSH = {};
+
+// ─────────── إضافة منتج جديد على منصة غير المتجر الأساسي ───────────
+// كل منصة ليها تصنيفها وماركتها وخصائصها. بتتختار من «🧩 تجهيز» (لكل منتج) أو من إعدادات المنصة (افتراضي لكل المنتجات):
+// listing = { category, categoryName, brand, brandName, barcode, asin, attrs: { <خاصية>: قيمة | {id,name} | [..] }, fields: [{id,name,required,lang,multi}] }
+// أمازون: category = نوع المنتج (productType)، ولو المنتج موجود على أمازون من بائع تاني يكفي asin (عرض بس من غير محتوى).
+const filled = v => v != null && v !== '' && !(Array.isArray(v) && !v.length);
+export function listingOf(it, channel, opts = {}) {
+  const d = opts.listing || {}, l = it?.perChannel?.[channel]?.listing || {};
+  const out = { ...d };
+  for (const [k, v] of Object.entries(l)) if (filled(v)) out[k] = v;
+  out.attrs = { ...(d.attrs || {}), ...(l.attrs || {}) };
+  for (const k of Object.keys(out.attrs)) if (!filled(out.attrs[k])) delete out.attrs[k];
+  out.fields = l.category && l.category !== d.category ? (l.fields || []) : (l.fields?.length ? l.fields : d.fields || []);
+  return out;
+}
+export const barcodeOf = (it, L = {}) => text(L.barcode || it.barcode || it.custom?.barcode || it.sku || '') || null;
+// الخصايص اللي بنملاها لوحدنا من المنتج نفسه (مش محتاجة تتكتب)
+export const AUTO_ATTRS = { amazon: ['item_name', 'brand', 'product_description', 'condition_type', 'purchasable_offer', 'fulfillment_availability', 'merchant_suggested_asin',
+  'main_product_image_locator', 'other_product_image_locator_1', 'other_product_image_locator_2', 'other_product_image_locator_3', 'other_product_image_locator_4',
+  'other_product_image_locator_5', 'other_product_image_locator_6', 'other_product_image_locator_7', 'other_product_image_locator_8',
+  'externally_assigned_product_identifier', 'supplier_declared_has_product_identifier_exemption', 'list_price', 'skip_offer'],
+  noon: ['product_title', 'brand', 'partner_sku'], trendyol: [] };
+export function listingProblems(it, channel, opts = {}) {
+  const L = listingOf(it, channel, opts), out = [];
+  if (channel === 'amazon') {
+    if (!L.asin && !L.category) out.push('نوع المنتج على أمازون (أو ASIN لو المنتج موجود عليها)');
+    if (!L.asin && !L.brand && !L.brandName) out.push('الماركة');
+  } else {
+    if (!L.category) out.push('التصنيف على المنصة');
+    if (!L.brand && !L.brandName) out.push('الماركة');
+  }
+  if (channel === 'trendyol' && !barcodeOf(it, L)) out.push('الباركود');
+  if (!(channel === 'amazon' && L.asin)) {
+    const auto = new Set(AUTO_ATTRS[channel] || []);
+    for (const f of L.fields || []) if (f.required && !auto.has(f.id) && !filled(L.attrs[f.id])) out.push(`خاصية «${f.name || f.id}»`);
+  }
+  return out;
+}
+const attrVals = v => [].concat(v).filter(filled);
+const valId = v => v && typeof v === 'object' ? v.id : v;
+const valName = v => v && typeof v === 'object' ? (v.name ?? v.id) : v;
+// جسم الإنشاء لكل منصة. it هنا بعد forChannel (السعر بقاعدة المنصة والعنوان والوصف والصور من التجهيز)
+export const toCreate = {
+  trendyol(it, L, opts = {}) {
+    const p = toChannel.trendyol(it, opts);
+    const attributes = Object.entries(L.attrs || {}).flatMap(([k, v]) => attrVals(v).map(x => x && typeof x === 'object'
+      ? { attributeId: +k, attributeValueId: +x.id } : { attributeId: +k, customAttributeValue: String(x) }));
+    return {
+      barcode: barcodeOf(it, L), title: text(it.name).slice(0, 100), productMainId: String(it.sku || barcodeOf(it, L)).slice(0, 40), brandId: +L.brand, categoryId: +L.category,
+      quantity: p.quantity ?? 0, stockCode: String(it.sku || '').slice(0, 100), listPrice: p.listPrice, salePrice: p.salePrice, vatRate: toNum(opts.taxPct) || 0,
+      description: it.description || text(it.name), images: (it.images || []).slice(0, 8).map(url => ({ url })), attributes,
+      ...(toNum(opts.deliveryDuration) ? { deliveryOption: { deliveryDuration: toNum(opts.deliveryDuration) } } : {}),
+      ...(opts.cargoProvider ? { cargoProviders: [String(opts.cargoProvider)] } : {}),
+      ...(toNum(L.shipmentAddressId || opts.shipmentAddressId) ? { shipmentAddressId: toNum(L.shipmentAddressId || opts.shipmentAddressId) } : {}),
+      ...(toNum(L.returningAddressId || opts.returningAddressId) ? { returningAddressId: toNum(L.returningAddressId || opts.returningAddressId) } : {}),
+    };
+  },
+  // أمازون: putListingsItem. marketplaceId/currency/lang من السيرفر
+  amazon(it, L, { taxPct = 0, marketplaceId, currency = 'SAR', lang = 'ar_AE' } = {}) {
+    const p = toChannel.amazon(it, { taxPct });
+    const mk = o => ({ ...o, marketplace_id: marketplaceId });
+    const attrs = {
+      condition_type: [mk({ value: L.condition || 'new_new' })],
+      purchasable_offer: [mk({ currency, audience: 'ALL', our_price: [{ schedule: [{ value_with_tax: p.price }] }] })],
+      fulfillment_availability: [{ fulfillment_channel_code: 'DEFAULT', quantity: p.quantity ?? 0 }],
+    };
+    if (L.asin) {
+      attrs.merchant_suggested_asin = [mk({ value: String(L.asin).trim() })];
+      return { _sku: String(it.sku), productType: L.category || 'PRODUCT', requirements: 'LISTING_OFFER_ONLY', attributes: attrs };
+    }
+    const meta = new Map((L.fields || []).map(f => [f.id, f]));
+    Object.assign(attrs, {
+      item_name: [mk({ value: text(it.name), language_tag: lang })],
+      brand: [mk({ value: text(L.brandName || L.brand), language_tag: lang })],
+      product_description: [mk({ value: stripHtml(it.description || it.name).slice(0, 2000), language_tag: lang })],
+    });
+    const imgs = it.images || [];
+    if (imgs[0]) attrs.main_product_image_locator = [mk({ media_location: imgs[0] })];
+    imgs.slice(1, 9).forEach((u, i) => { attrs[`other_product_image_locator_${i + 1}`] = [mk({ media_location: u })]; });
+    const code = text(L.barcode || it.barcode || it.custom?.barcode || '');
+    if (/^\d{8,14}$/.test(code)) attrs.externally_assigned_product_identifier = [mk({ type: code.length === 12 ? 'upc' : 'ean', value: code })];
+    else attrs.supplier_declared_has_product_identifier_exemption = [mk({ value: true })];
+    for (const [k, v] of Object.entries(L.attrs || {})) {
+      const f = meta.get(k) || {};
+      attrs[k] = attrVals(v).map(x => mk({ value: valId(x), ...(f.lang ? { language_tag: lang } : {}) }));
+    }
+    return { _sku: String(it.sku), productType: L.category, requirements: 'LISTING', attributes: attrs };
+  },
+  // نون: Content API UpsertProduct (المحتوى) وبعده السعر (pricing) بيتبعت لوحده
+  noon(it, L, { taxPct = 0 } = {}) {
+    const meta = new Map((L.fields || []).map(f => [f.id, f]));
+    const loc = (v, f) => f?.lang ? [{ value: v, language: 'LANGUAGE_AR' }] : [{ value: v }];
+    const attributes = { product_title: { values: [{ value: text(it.name), language: 'LANGUAGE_AR' }] } };
+    const descKey = (L.fields || []).find(f => /description/i.test(f.id) && !filled(L.attrs?.[f.id]))?.id;
+    if (descKey && it.description) attributes[descKey] = { values: loc(stripHtml(it.description).slice(0, 4000), meta.get(descKey)) };
+    for (const [k, v] of Object.entries(L.attrs || {})) attributes[k] = { values: attrVals(v).flatMap((x, i) => loc(valName(x), meta.get(k)).map(o => ({ ...o, ...(attrVals(v).length > 1 ? { sort: i + 1 } : {}) }))) };
+    return { product: { skus: [{ partner_sku: String(it.sku) }], brand: text(L.brandName || L.brand), category: L.category,
+      images: (it.images || []).slice(0, 8).map((url, i) => ({ url, sort: i + 1 })), attributes }, price: toChannel.noon(it, { taxPct }) };
+  },
+};
 // خطة الرفع لمنتج واحد على منصة: إنشاء ولا تحديث الحقول اللي اتغيرت ولا مفيش حاجة.
 // remote = نسخته على المنصة لو موجود. opts: taxPct, categoryId, brandRef, hidden, allowLoss
 export function planPush(type, it, remote, opts = {}) {
   const to = toChannel[type];
-  if (!to) return { action: 'skip', reason: 'المنصة دي لسه مش مدعومة للرفع' };
+  if (!to) return { action: 'skip', reason: NO_PUSH[type] || 'المنصة دي لسه مش مدعومة للرفع' };
+  if (opts.only && isVariant(it, type)) return { action: 'skip', reason: 'خيار جوه منتج' };
   if (isVariant(it, type)) return planVariant(type, it, opts);
+  it = forChannel(it, type, opts); // قاعدة سعر المنصة + التعديل الخاص بالمنتج عليها
+  if (!remote && opts.only) return { action: 'skip', reason: 'مش على المنصة' };
+  if (!remote && !CAPS[type]?.create) return { action: 'blocked', problems: ['الإضافة الجديدة على المنصة دي لسه مش متاحة من هنا (التحديث للموجود بس)'] };
+  if (!remote && toCreate[type]) {
+    const pr = [...(isPrimary(type, opts) || prepDone(it, type) ? [] : [`لسه ماتجهّزش للمنصة دي (من «🧩 تجهيز»)`]), ...listingProblems(it, type, opts), ...problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule })];
+    if (pr.length) return { action: 'blocked', problems: [...new Set(pr)] };
+    return { action: 'create', payload: toCreate[type](it, listingOf(it, type, opts), opts) };
+  }
   if (!remote) {
     const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
     // سلة بترفض المنتج الجديد من غير وزن (422 weight)
@@ -343,10 +611,11 @@ export function planPush(type, it, remote, opts = {}) {
   const lossWarn = !(opts.allowLoss || it.allowLoss) && problems(it, { rule: opts.rule }).includes('ربح بالسالب') ? `ربح بالسالب (${profit(it, 15, opts.rule)})` : null;
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
-  const statusTo = type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
+  const statusTo = !opts.only && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
   // سلة: الصور الجديدة بتترفع واحدة واحدة وبعدين القديمة بتتمسح (عشان المنتج مايفضلش من غير صور)
-  const images = type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
-  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status') || (images && d.field === 'images'));
+  const images = !opts.only && type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
+  // only: تحديث حقول معيّنة بس (زي الكمية من «مخزون واحد»)
+  const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status') || (images && d.field === 'images')).filter(d => !opts.only || opts.only.includes(d.field));
   if (!changes.length) return { action: 'same', ref: remote.ref };
   const full = clean(to(it, { ...opts, create: false }));
   const keys = new Set([...changes.flatMap(d => PAYLOAD_KEYS[type][d.field] || []), ...ALWAYS[type]]);
@@ -399,4 +668,26 @@ export function importRow(remote, existing = null, fields = null) {
   base.links = { ...(existing?.links || {}), [remote.channel]: { ...(existing?.links?.[remote.channel] || {}), ref: String(remote.ref), url: remote.url || null,
     ...(take.includes('images') ? { imagesSig: imagesSig(base.images) } : {}) } };
   return base;
+}
+
+// ─────────── ربط بالجملة: منتجات المنصة اللي أكوادها غير الكتالوج (زي أكواد أمازون التلقائية) ───────────
+// المساعد بيقترح لكل منتج على المنصة منتج من الكتالوج (بالاسم والحجم والسعر)، والمسؤول بيراجع ويوافق مرة واحدة.
+// سطر الرد: «رقم المنصة | كود الكتالوج أو - | الثقة 0-100 | السبب»
+export function matchPrompt(remotes, items) {
+  const r = remotes.map(x => `${x.ref} | ${text(x.name)} | ${x.price ?? ''}`).join('\n');
+  const c = items.map(x => `${x.sku} | ${text(x.name)} | ${x.price ?? ''}${x.salePrice != null ? '/' + x.salePrice : ''}${x.weight ? ' | ' + x.weight : ''}`).join('\n');
+  return `منتجات المنصة (رقم | الاسم | السعر):\n${r}\n\nمنتجات الكتالوج (الكود | الاسم | السعر/بعد الخصم | الوزن):\n${c}`;
+}
+export const MATCH_SYSTEM = 'إنت بتطابق منتجات متجر على منصة بيع (أساميها ممكن تكون إنجليزي أو عربي أو مكتوبة بشكل تاني) مع كتالوج نفس المتجر. لكل منتج منصة رجّع سطر واحد بالشكل ده بالظبط: رقم المنصة | كود الكتالوج | الثقة من 0 لـ 100 | سبب قصير. لو مفيش منتج مطابق اكتب - مكان الكود. خلي بالك من الحجم والوزن (3 تولة غير 6 تولة، 12 مل غير 50 مل) والنوع (عود غير دهن غير بخور). ماتستخدمش نفس كود الكتالوج لمنتجين إلا لو هما فعلاً نفس المنتج. رجّع السطور بس من غير أي كلام تاني.';
+export function parseMatches(out, remotes, items) {
+  const refs = new Set(remotes.map(r => String(r.ref)));
+  const bySku = new Map(items.map(i => [skuKey(i.sku), i]));
+  const res = new Map();
+  for (const line of String(out || '').split(/\n/)) {
+    const parts = line.split('|').map(x => x.trim().replace(/^[-*•\s]+(?=\S)/, ''));
+    if (parts.length < 2 || !refs.has(parts[0])) continue;
+    const it = parts[1] && parts[1] !== '-' ? bySku.get(skuKey(parts[1])) : null;
+    res.set(parts[0], { ref: parts[0], sku: it?.sku || null, id: it?.id || null, confidence: it ? Math.max(0, Math.min(100, Math.round(toNum(parts[2]) ?? 50))) : 0, why: parts[3] || '' });
+  }
+  return remotes.map(r => res.get(String(r.ref)) || { ref: String(r.ref), sku: null, id: null, confidence: 0, why: '' });
 }

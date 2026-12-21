@@ -48,12 +48,12 @@ export async function render(ctx) {
   const bar = h('div', { class: 'tabs' });
   const body = h('div', {});
   const draw = async () => {
-    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ...(canEdit ? [['payroll', '👥 الرواتب']] : []), ['costs', '🏷️ تكلفة المنتجات'], ['fees', '💳 الدفع والشحن'], ['ads', '📣 حملات الإعلانات']];
-    if (ui.tab === 'payroll' && !canEdit) ui.tab = 'profit';
+    const tabs = [['profit', '📈 الأرباح'], ['expenses', '🧾 المصاريف'], ['costs', '🏷️ تكلفة المنتجات'], ['fees', '💳 الدفع والشحن'], ['ads', '📣 حملات الإعلانات']];
+    if (ui.tab === 'payroll') ui.tab = 'profit'; // الرواتب بقت في «الحسابات المجمّعة» (قسم عام)
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
-      body.replaceChildren(ui.tab === 'payroll' ? await payrollTab(ctx, draw) : ui.tab === 'ads' ? await adsTab(ctx, canEdit, draw) : ui.tab === 'fees' ? await feesTab(ctx, canEdit, draw) : ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
+      body.replaceChildren(ui.tab === 'ads' ? await adsTab(ctx, canEdit, draw) : ui.tab === 'fees' ? await feesTab(ctx, canEdit, draw) : ui.tab === 'expenses' ? await expensesTab(ctx, canEdit, draw) : ui.tab === 'costs' ? await costsTab(ctx, canEdit, draw) : await profitTab(ctx, accBrands, draw));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
   await draw();
@@ -230,19 +230,35 @@ async function expensesTab({ store, brand }, canEdit, redraw) {
 // ─────────── الرواتب ───────────
 // على مستوى المنصة (مش البراند ده بس): الموظف اللي شغال على أكتر من براند راتبه بيتوزّع بالنسب،
 // وكل براند بياخد نصيبه في الأرباح كمصروف «رواتب». بيظهر للمالك ومدير النظام والمحاسب بس (السيرفر بيتأكد).
-async function payrollTab({ store, brand, brands = [] }, redraw) {
-  const { rows, brands: mineIds } = await store.call('payroll', { action: 'list' });
+// الرواتب قسم عام: بيتعرض في «💼 الحسابات المجمّعة» (finance.js)، وجوه البراند بيظهر مجموع «رواتب» بس في الأرباح
+export async function payrollTab({ store, brand, brands = [] }, redraw) {
+  const { rows, brands: mineIds, team = [], hiddenTeam = [], perSar = {} } = await store.call('payroll', { action: 'list' });
+  const CUR_NAMES = { SAR: 'ريال', EGP: 'جنيه' };
+  const curSel = (val, set) => h('select', { onchange: e => set(e.target.value) }, Object.entries(CUR_NAMES).map(([k, l]) => h('option', { value: k, selected: k === val }, l)));
+  // كل راتب بعملته، والمجموع على البراند بعملة البراند (الجنيه بيتحوّل بالسعر اللي تحت)
+  const toSar = (v, c) => !c || c === 'SAR' ? v : +perSar[c] > 0 ? v / perSar[c] : null;
   const editBrands = brands.filter(b => !mineIds || mineIds.includes(b.id));
   const nameOf = id => brands.find(b => b.id === id)?.name || id;
-  const cur = brand.currency || 'SAR';
+  const cur = 'SAR';
   const ym = ymOf(riyadh());
   const active = r => r.from <= ym && (!r.until || r.until >= ym);
   const pct = (r, b) => { const t = Object.values(r.split || {}).reduce((a, v) => a + (+v || 0), 0); return t ? (+r.split[b] || 0) / t : 0; };
   const byBrand = {};
-  for (const r of rows.filter(active)) for (const b of Object.keys(r.split || {})) byBrand[b] = (byBrand[b] || 0) + r.amount * pct(r, b);
+  let noRate = 0;
+  for (const r of rows.filter(active)) for (const b of Object.keys(r.split || {})) { const v = toSar(r.amount * pct(r, b), r.currency); if (v == null) { noRate++; continue; } byBrand[b] = (byBrand[b] || 0) + v; }
+  const rateIn = h('input', { inputmode: 'decimal', dir: 'ltr', size: 6, value: perSar.EGP || '', placeholder: 'مثلاً 13.5' });
+  const rateMsg = h('span', { class: 'small' });
+  const rateBox = h('div', { class: 'card' }, h('h4', {}, '💱 سعر الجنيه'),
+    h('div', { class: 'row' }, h('span', {}, '1 ريال = '), rateIn, h('span', {}, ' جنيه'),
+      h('button', { class: 'btn', onclick: async () => {
+        const v = num(rateIn.value); if (!v || v <= 0) { rateMsg.textContent = '⚠️ رقم غلط'; rateMsg.className = 'small err'; return; }
+        try { await store.call('payroll', { action: 'settings', perSar: { EGP: v } }); toast('✅ اتحفظ'); redraw(); } catch (e) { rateMsg.textContent = '⚠️ ' + e.message; rateMsg.className = 'small err'; }
+      } }, 'احفظ'), rateMsg),
+    h('p', { class: 'muted small' }, 'الرواتب اللي بالجنيه بتتحوّل بالسعر ده وهي داخلة في حسابات البراند (بالريال).'),
+    noRate ? h('p', { class: 'err small' }, '⚠️ فيه رواتب بالجنيه مش داخلة في الحسابات لحد ما تكتب سعر الجنيه.') : null);
 
   const form = (r = null) => {
-    const v = { name: r?.name || '', email: r?.email || '', amount: r?.amount ?? '', from: r?.from || ym, note: r?.note || '',
+    const v = { name: r?.name || '', email: r?.email || '', amount: r?.amount ?? '', currency: r?.currency || 'SAR', from: r?.from || ym, note: r?.note || '',
       split: { ...(r?.split || (editBrands.length === 1 ? { [editBrands[0].id]: 100 } : { [brand.id]: 100 })) } };
     const msg = h('span', { class: 'small' });
     const splitBox = h('div', { class: 'row' });
@@ -272,17 +288,41 @@ async function payrollTab({ store, brand, brands = [] }, redraw) {
         h('input', { placeholder: 'الاسم', value: v.name, oninput: e => { v.name = e.target.value; } }),
         h('input', { placeholder: 'الإيميل (اختياري)', dir: 'ltr', value: v.email, oninput: e => { v.email = e.target.value; } }),
         h('input', { inputmode: 'decimal', dir: 'ltr', placeholder: 'الراتب الشهري', value: v.amount, oninput: e => { v.amount = e.target.value; } }),
+        curSel(v.currency, c => { v.currency = c; }),
         h('label', { class: 'small' }, 'من شهر ', h('input', { type: 'month', value: v.from, onchange: e => { v.from = e.target.value; } })),
         h('input', { placeholder: 'ملاحظة (اختياري)', value: v.note, oninput: e => { v.note = e.target.value; } })),
       splitBox, h('div', { class: 'chips' }, go, msg));
   };
   const holder = h('div', {}, form());
+  // الفريق اللي لسه مالوش راتب: بيتسحبوا من أعضاء المنصة لوحدهم، تكتب الراتب وتحفظ
+  const has = new Set(rows.map(r => (r.email || '').toLowerCase()).filter(Boolean));
+  const editIds = new Set(editBrands.map(b => b.id));
+  const pending = team.filter(m => !has.has(m.email.toLowerCase()));
+  const pendingBox = pending.length ? h('div', { class: 'card' }, h('h4', {}, `👤 الفريق من غير راتب (${pending.length})`),
+    h('p', { class: 'muted small' }, 'بيتسحبوا لوحدهم من فريق المنصة. اكتب الراتب الشهري ودوس احفظ، وبيتوزّع بالتساوي على البراندات اللي ليه فيها دور (تقدر تغيّر النسب بعدين من «عدّل»). أي حد يتضاف للفريق بيظهر هنا.'),
+    h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'البراندات', 'الراتب الشهري', ''].map(x => h('th', {}, x)))),
+      h('tbody', {}, pending.map(m => {
+        const bs = m.brands.length ? m.brands.filter(b => editIds.has(b)) : [...editIds]; // المالك/المدير من غير دور في براند: على كل البراندات
+        let amt = '', c = 'SAR';
+        const msg = h('span', { class: 'small' });
+        const save = h('button', { class: 'btn small primary', disabled: !bs.length, onclick: async () => {
+          const amount = num(amt); if (!amount || amount <= 0) { msg.textContent = '⚠️ اكتب الراتب'; msg.className = 'small err'; return; }
+          save.disabled = true;
+          try { await store.call('payroll', { action: 'save', row: { name: m.name, email: m.email, amount, currency: c, from: ym, note: '', split: Object.fromEntries(bs.map(b => [b, Math.round(10000 / bs.length) / 100])) } }); toast('✅ اتحفظ'); redraw(); }
+          catch (e) { save.disabled = false; msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; }
+        } }, 'احفظ');
+        const skip = h('button', { class: 'btn small', title: 'يتشال من القايمة دي (تقدر ترجّعه من تحت)', onclick: async () => { skip.disabled = true; await store.call('payroll', { action: 'hide', email: m.email }); redraw(); } }, 'مالوش راتب');
+        return h('tr', {}, h('td', {}, m.name, h('div', { class: 'muted small', dir: 'ltr' }, m.email)),
+          h('td', {}, bs.map(nameOf).join(' · ') || '—'),
+          h('td', {}, h('input', { inputmode: 'decimal', dir: 'ltr', size: 9, placeholder: 'الراتب', oninput: e => { amt = e.target.value; } }), ' ', curSel(c, x => { c = x; })),
+          h('td', {}, save, ' ', skip, ' ', msg));
+      }))))) : null;
   const act = (label, fn) => h('button', { class: 'btn small', onclick: fn }, label);
   const table = rows.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['الموظف', 'الراتب', 'البراندات', 'الفترة', 'ملاحظة', ''].map(x => h('th', {}, x)))),
     h('tbody', {}, rows.sort((a, b) => (active(b) - active(a)) || a.name.localeCompare(b.name, 'ar')).map(r => h('tr', { class: active(r) ? '' : 'muted' },
       h('td', {}, r.name, r.email ? h('div', { class: 'muted small', dir: 'ltr' }, r.email) : null),
-      h('td', {}, money(r.amount, r.currency || cur)),
+      h('td', {}, money(r.amount, r.currency || 'SAR')),
       h('td', {}, Object.keys(r.split || {}).map(b => `${nameOf(b)} ${Math.round(pct(r, b) * 100)}%`).join(' · ')),
       h('td', {}, 'من ' + ymLabel(r.from) + (r.until ? ' لحد ' + ymLabel(r.until) : '')),
       h('td', {}, r.note || ''),
@@ -293,9 +333,12 @@ async function payrollTab({ store, brand, brands = [] }, redraw) {
       ] : h('span', { class: 'muted small' }, 'فيه براند مش من صلاحيتك'))))))) : h('p', { class: 'muted' }, 'لسه مفيش رواتب متسجلة.');
 
   return h('div', {},
-    h('p', { class: 'muted small' }, '🔒 الرواتب بتظهر للمالك ومدير النظام والمحاسب بس. في الأرباح وتقرير الحسابات المجمّعة بيظهر مجموع «رواتب» لكل براند من غير أسماء.'),
+    h('p', { class: 'muted small' }, '🔒 الرواتب بتظهر للمالك ومدير النظام والمحاسب بس. المالك مش بيظهر كموظف. جوه حسابات كل براند بيظهر نصيبه كرقم «رواتب» في المصاريف من غير أسماء.'),
     h('div', { class: 'grid acc-kpis' }, Object.entries(byBrand).map(([b, v]) => h('div', { class: 'kpi' }, h('b', {}, money(v, cur)), h('span', {}, `رواتب ${nameOf(b)} — ${ymLabel(ym)}`)))),
-    holder, h('h4', {}, '👥 الموظفين'), table,
+    pendingBox, h('h4', {}, '👥 الموظفين'), table,
+    hiddenTeam.length ? h('details', {}, h('summary', { class: 'small' }, `🙈 اللي اتعلّموا «مالوش راتب» (${hiddenTeam.length})`),
+      h('ul', {}, hiddenTeam.map(m => h('li', {}, m.name, ' ', h('button', { class: 'btn small', onclick: async () => { await store.call('payroll', { action: 'unhide', email: m.email }); redraw(); } }, '↩ رجّعه'))))) : null,
+    rateBox, h('details', {}, h('summary', {}, '➕ موظف من بره فريق المنصة'), holder),
     h('p', { class: 'muted small' }, 'لو كنت مسجّل الرواتب قبل كده في «المصاريف» كمصروف شهري، وقّفه هناك عشان ماتتحسبش مرتين.'));
 }
 
@@ -406,7 +449,68 @@ async function costsTab({ store, brand }, canEdit, redraw) {
         h('td', {}, h('button', { class: 'btn small', onclick: async () => { await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { linkTo: null }); toast('اتشال الربط'); redraw(); } }, 'شيل الربط')))))))) : null);
   })();
 
-  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), linkBox, filt, q,
+  // شيت: تنزّل المنتجات (اللي من غير تكلفة أو الكل) في ملف يتفتح في إكسل/جوجل شيت، تملا عمود التكلفة، وترفعه
+  const csvCell = v => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const sheetBox = canEdit ? (() => {
+    const out = h('div', { class: 'small' });
+    const down = h('button', { class: 'btn', onclick: () => {
+      const rows = (ui.costFilter === 'missing' ? missing : list).slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+      const csv = '\ufeff' + [['id', 'المنتج', 'الكود', 'سعر البيع', 'التكلفة'], ...rows.map(c => [c.id, c.name || '', c.sku || '', c.price ?? '', c.cost ?? ''])]
+        .map(r => r.map(csvCell).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = h('a', { href: url, download: `costs-${brand.id}-${ui.costFilter === 'missing' ? 'missing' : 'all'}-${riyadh()}.csv` });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } }, `⬇️ نزّل ${ui.costFilter === 'missing' ? 'اللي من غير تكلفة' : 'الكل'} في شيت`);
+    const parse = text => {
+      const rows = []; let row = [], cell = '', q = false;
+      text = text.replace(/^\ufeff/, '');
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+        if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t') { row.push(cell); cell = ''; }
+        else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+        else cell += ch;
+      }
+      if (cell || row.length) { row.push(cell); rows.push(row); }
+      return rows.filter(r => r.some(x => x.trim()));
+    };
+    const file = h('input', { type: 'file', accept: '.csv,text/csv', style: 'display:none', onchange: async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      const rows = parse(await f.text());
+      const head = (rows.shift() || []).map(x => x.trim());
+      const iId = head.indexOf('id'), iCost = head.findIndex(x => /التكلفة|cost/i.test(x)), iSku = head.findIndex(x => /الكود|sku/i.test(x));
+      if (iCost < 0 || (iId < 0 && iSku < 0)) { out.className = 'small err'; out.textContent = '⚠️ الملف لازم يبقى فيه عمود «التكلفة» وعمود «id» أو «الكود» (نزّل الشيت من هنا الأول).'; return; }
+      const byId = new Map(list.map(c => [c.id, c])), bySku = new Map(list.filter(c => c.sku).map(c => [String(c.sku).trim().toLowerCase(), c]));
+      const changes = [], bad = [];
+      for (const r of rows) {
+        const raw = (r[iCost] || '').trim(); if (!raw) continue;
+        const v = num(raw);
+        const c = (iId >= 0 && byId.get((r[iId] || '').trim())) || (iSku >= 0 && bySku.get((r[iSku] || '').trim().toLowerCase()));
+        if (!c) { bad.push(r[iSku] || r[iId] || '؟'); continue; }
+        if (v == null || v < 0) { bad.push((c.name || c.sku) + ' (رقم غلط)'); continue; }
+        if (c.cost != null && Math.abs(+c.cost - v) < 0.005 && c.source === 'manual') continue;
+        changes.push([c, v]);
+      }
+      out.className = 'small';
+      if (!changes.length) { out.textContent = `مفيش تكلفة جديدة في الملف.${bad.length ? ' ⚠️ مش لاقيين: ' + bad.slice(0, 10).join('، ') : ''}`; return; }
+      const go = h('button', { class: 'primary', onclick: async () => {
+        go.disabled = true; go.textContent = 'بيحفظ…';
+        for (const [c, v] of changes) await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { cost: v, source: 'manual' });
+        store.log('accounting', `حدّث تكلفة ${changes.length} منتج من شيت`, { brandId: brand.id });
+        toast(`✅ اتحدّث ${changes.length} منتج`); redraw();
+      } }, `احفظ ${changes.length} تكلفة`);
+      out.replaceChildren(h('p', {}, `هيتحدّث ${changes.length} منتج:`),
+        h('div', { class: 'table-wrap', style: 'max-height:260px;overflow:auto' }, h('table', {}, h('tbody', {}, changes.slice(0, 200).map(([c, v]) => h('tr', {},
+          h('td', {}, c.name || '—'), h('td', { dir: 'ltr' }, c.sku || ''), h('td', { class: 'muted' }, c.cost != null ? money(c.cost, cur) : '—'), h('td', {}, '← ', h('b', {}, money(v, cur)))))))),
+        bad.length ? h('p', { class: 'err' }, `⚠️ ${bad.length} سطر مش لاقيين منتجه أو الرقم غلط: ${bad.slice(0, 10).join('، ')}`) : null,
+        h('div', { class: 'chips' }, go, h('button', { class: 'btn', onclick: () => out.replaceChildren() }, 'إلغاء')));
+    } });
+    return h('div', { class: 'card' }, h('h4', {}, '📄 املا التكلفة من شيت'),
+      h('p', { class: 'muted small' }, 'نزّل الشيت، افتحه في إكسل أو جوجل شيت، اكتب التكلفة في عمودها، واحفظه CSV وارفعه. بيتطابق بالـ id أو الكود، والسطر اللي التكلفة فيه فاضية بيتساب زي ما هو. هتشوف اللي هيتغير قبل الحفظ.'),
+      h('div', { class: 'chips' }, down, h('button', { class: 'btn', onclick: () => file.click() }, '⬆️ ارفع الشيت بعد ما تملاه'), file), out);
+  })() : null;
+
+  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), sheetBox, linkBox, filt, q,
     list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'acc-costs' },
       h('thead', {}, h('tr', {}, ['المنتج', 'الكود', 'سعر البيع', 'التكلفة', 'الهامش', 'المصدر'].map(x => h('th', {}, x)))), tbody))
       : empty(canEdit ? 'لسه مفيش منتجات. دوس «حدّث من الشيت والمنصات».' : 'لسه محدش حدّث التكلفة.'),

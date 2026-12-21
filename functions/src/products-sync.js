@@ -6,8 +6,13 @@ import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
 import { loadRules } from './rules.js';
+import { trendyolProducts, trendyolProduct, trendyolPriceStock, trendyolCreate, noonSession, noonCatalogCsv, parseCsv, amazonListingsTsv, parseTsv, amazonFbaStock, amazonListing, amazonPatchOffer, amazonPutListing, amazonMarketOf, noonUpsertProduct, noonUpsertPrice, noonUpdateStock } from './marketplaces.js';
 
-export const SUPPORTED = ['salla', 'woocommerce'];
+// السحب (المقارنة والمخزون) من كل دول، والرفع على اللي ليها toChannel (نون قراءة بس لحد دلوقتي)
+// المنصات وقدراتها من مكان واحد (P.CAPS): منصة جديدة = سطر هناك + مصدر سحب ومرسِل هنا
+export const SUPPORTED = P.PRODUCT_CHANNELS;
+export const PUSH = P.PUSH_CHANNELS;
+export const AUTO_PULL = P.PRODUCT_CHANNELS.filter(c => P.CAPS[c].auto);
 // تكلفة نسخة المنصة بتتحفظ مع تكاليف الكتالوج (مقفولة على مدير القسم والحسابات) مش في نسخة المنصة اللي أي حد في القسم يقراها
 export const REMOTE_COST = 'remote__';
 // رسالة الخطأ + الحقول اللي المنصة رفضتها (من غيرها «invalid_fields» مابتقولش إيه الغلط)
@@ -20,9 +25,9 @@ const errMsg = b => {
 export async function loadSettings(db, B) {
   return (await db.doc(`${B}/m/products/config/settings`).get()).data() || {};
 }
-const chOpts = (settings, type) => ({ taxPct: 0, ...(type === 'salla' ? { taxPct: 15 } : {}), ...(settings.channels?.[type] || {}) });
+export const chOpts = (settings, type, s = null) => ({ taxPct: 0, ...(type === 'salla' ? { taxPct: 15 } : {}), ...(type === 'amazon' && s ? { country: (s.marketplaces || ['SA'])[0], ...amazonMarketOf(s) } : {}), ...(settings.channels?.[type] || {}) });
 
-async function channelOf(db, WS, brand, type) {
+export async function channelOf(db, WS, brand, type) {
   const ch = (brand.channels || []).find(c => c.type === type && c.status === 'live' && c.secretKey);
   if (!ch) throw new Error('البراند مش متربط بالمنصة دي.');
   const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
@@ -49,6 +54,32 @@ async function* pages(type, s) {
     }
   }
 }
+// ترينديول: كل محتوى ممكن يبقى فيه كذا باركود، وكل باركود منتج لوحده في المقارنة
+async function* trendyolPages(s) {
+  for (let page = 0; page < 100; page++) {
+    const b = await trendyolProducts(s, page, 100);
+    const list = (b.content || []).flatMap(c => (c.variants || []).map(v => ({ ...c, variants: undefined, _v: v })));
+    if (list.length) yield list;
+    if (!(b.content || []).length || page + 1 >= (b.totalPages || 1)) return;
+  }
+}
+// نون: مفيش قايمة منتجات في الـ API، فبنطلب تقرير الكتالوج (بياخد دقيقة أو اتنين)
+async function* noonPages(s, opts) {
+  const ses = await noonSession(s);
+  const rows = parseCsv(await noonCatalogCsv(ses, opts.country || 'sa', Date.now() + 220e3));
+  const list = rows.filter(r => r.partner_sku || r.partnersku || r.sku_partner || r.seller_sku);
+  for (let i = 0; i < list.length; i += 500) yield list.slice(i, i + 500);
+}
+// أمازون: تقرير كل المنتجات + مخزون FBA للي أمازون شايلاه
+async function* amazonPages(s) {
+  const rows = parseTsv(await amazonListingsTsv(s, Date.now() + 200e3)).filter(r => r['seller-sku']);
+  if (rows.some(r => !/^(default|merchant)?$/i.test(r['fulfillment-channel'] || ''))) {
+    const fba = await amazonFbaStock(s).catch(e => { console.warn('amazon fba', e.message); return new Map(); });
+    for (const r of rows) if (fba.has(r['seller-sku'])) r._fba = fba.get(r['seller-sku']);
+  }
+  for (let i = 0; i < rows.length; i += 500) yield rows.slice(i, i + 500);
+}
+const SOURCES = { trendyol: s => trendyolPages(s), noon: (s, o) => noonPages(s, o), amazon: s => amazonPages(s) };
 const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'Content-Type': 'application/json' });
 
 // سحب منتجات منصة واحدة لنسخة المنصة. اللي اتشال من المنصة بيتشال من النسخة.
@@ -57,11 +88,12 @@ export async function pullChannel(db, WS, brandId, type) {
   const brand = (await db.doc(B).get()).data();
   const settings = await loadSettings(db, B);
   const { s } = await channelOf(db, WS, brand, type);
-  const opts = chOpts(settings, type);
+  const opts = chOpts(settings, type, s);
   const C = `${B}/m/products/remote`;
   const seen = new Set();
   const list = [];
-  for await (const page of pages(type, s)) for (const p of page) {
+  const src = SOURCES[type] ? SOURCES[type](s, opts) : pages(type, s);
+  for await (const page of src) for (const p of page) {
     const d = P.fromChannel[type](p, opts);
     const id = `${type}_${d.ref}`;
     seen.add(id); list.push({ id, ...d });
@@ -90,17 +122,19 @@ export async function loadCatalog(db, B, ids = null) {
 }
 
 // الرفع: dryRun يرجّع الخطة بس. بيسحب منتجات المنصة الأول عشان المقارنة تبقى على آخر حاجة.
-export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, by = null } = {}) {
-  if (!SUPPORTED.includes(type)) throw new Error('الرفع على المنصة دي لسه مش مدعوم.');
+export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, by = null, only = null, noPull = false } = {}) {
+  if (!PUSH.includes(type)) throw new Error(P.NO_PUSH[type] || 'الرفع على المنصة دي لسه مش مدعوم.');
   const B = `${WS}/brands/${brandId}`;
   const brand = (await db.doc(B).get()).data();
   const settings = await loadSettings(db, B);
-  const opts = chOpts(settings, type);
+  const { s } = await channelOf(db, WS, brand, type);
+  const opts = { ...chOpts(settings, type, s), brandName: brand.name };
   // قاعدة البراند: المنتج الجديد يترفع ظاهر للعملاء ولا مخفي (قواعد الشغل ← المنتجات)
   const hidden = (await loadRules(db, WS, brandId)).uploadVisible === 'hidden';
   // قاعدة الربح بتاعة البراند (شحن + عمولة + تسويق) عشان «ربح بالسالب» يتحسب صح
   const rule = P.profitRule(brand);
-  const pulled = await pullChannel(db, WS, brandId, type);
+  // noPull: من آخر نسخة اتسحبت (للتحديثات السريعة زي المخزون) بدل سحب المنصة كلها
+  const pulled = noPull ? { list: (await db.collection(`${B}/m/products/remote`).where('channel', '==', type).get()).docs.map(d => d.data()) } : await pullChannel(db, WS, brandId, type);
   const all = await loadCatalog(db, B);
   const want = new Set(ids);
   const items = all.filter(x => want.has(x.id));
@@ -117,14 +151,14 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
     const categoryId = item.category ? P.categoryIdOf(cats, item.category) : null;
     // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
     const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
-    const p = P.planPush(type, item, remote, { ...opts, defaults: [opts.defaults, P.categoryDefaults(opts.catDefaults, item.category)].filter(Boolean).join('\n'), categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule, parent: parentOf(item), optionName: opts.optionName });
+    const p = P.planPush(type, item, remote, { ...opts, defaults: [opts.defaults, P.categoryDefaults(opts.catDefaults, item.category)].filter(Boolean).join('\n'), categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule, parent: parentOf(item), optionName: opts.optionName, only });
     if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = [p.warn, `القسم «${item.category}» مش لاقيه على المنصة`].filter(Boolean).join(' · ');
     return { id: item.id, sku: item.sku, name: item.name, ...p };
   });
   if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
 
-  const { s } = await channelOf(db, WS, brand, type);
-  const send = type === 'salla' ? await sallaSender(s) : wooSender(s);
+  if (type === 'noon') opts._remote = new Map(pulled.list.map(r => [String(r.ref), r]));
+  const send = type === 'salla' ? await sallaSender(s) : type === 'trendyol' ? trendyolSender(s) : type === 'amazon' ? amazonSender(s, opts) : type === 'noon' ? await noonSender(s, opts) : wooSender(s);
   for (const p of plan) {
     if (p.action === 'variant') {
       // خيار جوه المنتج الأساسي: الخيار ← قيمته ← كود وسعر الـ variant
@@ -171,7 +205,9 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
       if (p.action === 'create' && send.status && (hidden || item.status === 'hidden')) p.statusTo = 'hidden';
       if (p.statusTo && send.status) await send.status(ref, p.statusTo);
       if ((p.images || p.statusTo) && send.get) res = await send.get(ref).catch(() => res);
-      const d = P.fromChannel[type](res, opts);
+      // المنصات اللي الإضافة فيها بتاخد وقت (مراجعة/طابور) بترجّع النسخة الموحّدة على طول (_unified)
+      const d = res?._unified || P.fromChannel[type](res, opts);
+      if (res?._warn) p.warn = [p.warn, res._warn].filter(Boolean).join(' · ');
       p.ok = true; p.ref = d.ref;
       const { cost: rc, ...rd } = d;
       await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...rd, pulledAt: new Date().toISOString() });
@@ -256,6 +292,76 @@ async function sallaSender(s) {
     if (!failed && ok) for (const id of remove) await call('DELETE', `products/images/${id}`).catch(e => { error = e.message; });
     return { ok, failed, error };
   };
+  return send;
+}
+// نسخة المنصة لمنتج لسه متضاف (تحت المراجعة) لحد السحب الجاي
+const pendingRow = (type, ref, it, extra = {}) => ({ ref: String(ref), channel: type, sku: it.sku || null, name: it.name || '', category: null, categories: [], price: it.price ?? null, salePrice: it.salePrice ?? null,
+  cost: null, qty: it.qty ?? null, weight: null, subtitle: null, description: it.description || '', seoTitle: null, seoDesc: null, seoSlug: null, tags: null, images: it.images || [],
+  status: 'hidden', rawStatus: 'pending', url: null, adminUrl: null, ...extra });
+const imgUrl = u => P.wooSrc(u);
+// ترينديول: تحديث السعر والمخزون للموجود (الباركود = ref)، والإضافة الجديدة بالتصنيف والماركة والخصائص (بتروح للمراجعة عند ترينديول)
+function trendyolSender(s) {
+  const send = async (action, ref, payload) => {
+    if (action === 'create') {
+      const item = { ...payload, images: (payload.images || []).map(i => ({ url: imgUrl(i.url) })) };
+      const r = await trendyolCreate(s, item);
+      return { _unified: pendingRow('trendyol', item.barcode, { sku: item.stockCode, name: item.title, qty: item.quantity, description: item.description, images: payload.images.map(i => i.url) }, { rawStatus: r.done ? 'pending approval' : 'queued' }),
+        _warn: r.done ? 'اتبعت لترينديول وتحت المراجعة عندهم (بيظهر بعد الموافقة)' : 'ترينديول لسه بتعالج الطلب؛ هيبان في السحب الجاي' };
+    }
+    const r = await trendyolPriceStock(s, [{ barcode: String(ref), ...payload }]);
+    const p = await trendyolProduct(s, ref).catch(() => null);
+    if (!p) throw new Error('ترينديول استلمت التحديث بس المنتج مارجعش في القراية.');
+    if (!r.done) p._pending = true;
+    return p;
+  };
+  send.get = ref => trendyolProduct(s, ref);
+  return send;
+}
+// أمازون: تحديث السعر والكمية للموجود بس (الكود = ref). محتاج Merchant Token من إعدادات المنتجات.
+// أمازون بتطبّق التحديث خلال دقايق، فبنرجّع اللي اتبعت فوق آخر قراية لحد السحب الجاي.
+function amazonSender(s, opts) {
+  const seller = String(opts.sellerId || '').trim();
+  const send = async (action, ref, payload) => {
+    if (!seller) throw new Error('اكتب Merchant Token بتاع أمازون في المنتجات ← أمازون ← ⚙️ إعداداتها الأول.');
+    if (action === 'create') {
+      const sku = String(payload._sku);
+      const { _sku, ...body } = payload;
+      const r = await amazonPutListing(s, seller, sku, body);
+      if (r.status === 'INVALID' || r.errors.length) throw new Error('أمازون رفضت: ' + r.errors.join(' | ').slice(0, 400));
+      const at = body.attributes;
+      return { _unified: pendingRow('amazon', sku, { sku, name: at.item_name?.[0]?.value || '', price: at.purchasable_offer?.[0]?.our_price?.[0]?.schedule?.[0]?.value_with_tax ?? null, qty: at.fulfillment_availability?.[0]?.quantity ?? null },
+        { asin: at.merchant_suggested_asin?.[0]?.value || null, fba: false, managedStock: false, rawStatus: 'submitted' }),
+        _warn: ['أمازون استلمت المنتج وبتعالجه (بياخد من دقايق لساعات)', ...r.warnings.slice(0, 2)].join(' · ') };
+    }
+    await amazonPatchOffer(s, seller, ref, payload);
+    const row = await amazonListing(s, seller, ref).catch(() => ({ 'seller-sku': ref }));
+    if (payload.price != null) row.price = payload.price;
+    if (payload.quantity != null && /^(default|merchant)?$/i.test(row['fulfillment-channel'] || '')) row.quantity = payload.quantity;
+    return row;
+  };
+  send.get = ref => amazonListing(s, seller, ref);
+  return send;
+}
+// نون: السعر (pricing) للموجود، والمخزون لو بتشحن بنفسك (كود مستودع في الإعدادات)، والإضافة = المحتوى وبعده السعر
+async function noonSender(s, opts) {
+  const ses = await noonSession(s);
+  const country = opts.noonCountry || 'sa', wh = String(opts.warehouseCode || '').trim();
+  const send = async (action, ref, payload) => {
+    if (action === 'create') {
+      const prod = { ...payload.product, images: (payload.product.images || []).map(i => ({ ...i, url: imgUrl(i.url) })) };
+      const sku = prod.skus[0].partner_sku;
+      const c = await noonUpsertProduct(ses, prod);
+      if (payload.price?.price != null) await noonUpsertPrice(ses, [{ sku, price: payload.price.price, msrp: payload.price.msrp }], country);
+      if (wh && payload.price?.quantity != null) await noonUpdateStock(ses, [{ sku, qty: payload.price.quantity }], wh);
+      return { _unified: pendingRow('noon', sku, { sku, name: prod.attributes?.product_title?.values?.[0]?.value || '', price: payload.price?.msrp ?? null, salePrice: payload.price?.price ?? null }, { noonSku: c.skuParent, managedStock: !wh }),
+        _warn: [c.warn, 'نون بتراجع المحتوى قبل ما يظهر'].filter(Boolean).join(' · ') };
+    }
+    if (payload.price != null || payload.msrp != null) await noonUpsertPrice(ses, [{ sku: ref, price: payload.price, msrp: payload.msrp }], country);
+    if (payload.quantity != null && wh) await noonUpdateStock(ses, [{ sku: ref, qty: payload.quantity }], wh);
+    return { _unified: { ...(await send.last(ref)), ...(payload.msrp != null ? { price: payload.msrp } : {}), ...(payload.price != null ? { salePrice: payload.msrp != null && payload.price < payload.msrp ? payload.price : null } : {}), ...(payload.quantity != null && wh ? { qty: payload.quantity } : {}) } };
+  };
+  // نون مالهاش قراية لمنتج واحد سريعة، فبناخد آخر نسخة اتسحبت ونحدّث عليها
+  send.last = async ref => (opts._remote?.get?.(String(ref))) || pendingRow('noon', ref, { sku: ref }, { status: 'live', rawStatus: null });
   return send;
 }
 function wooSender(s) {

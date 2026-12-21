@@ -349,3 +349,23 @@ export async function runTurnGemini({ apiKey, model = DEFAULT_GEMINI, system, co
   }
   return { text: text || '…', proposals, usage };
 }
+
+// طلب واحد من غير أدوات (صياغة نص مثلاً): Gemini لو مفتاحه موجود، وإلا Claude. بيرجّع النص بس.
+export async function aiOnce({ cfg, system, prompt, fetchImpl = fetch }) {
+  if (cfg.gemini?.apiKey) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.gemini.model || DEFAULT_GEMINI)}:generateContent`;
+      const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': cfg.gemini.apiKey },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new GeminiError(r.status, j?.error?.message || `Gemini ${r.status}`);
+      const t = (j.candidates?.[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
+      if (t) return t;
+      if (!cfg.claude?.apiKey) throw new GeminiError(500, 'Gemini مارجّعش نص.');
+    } catch (e) { if (!cfg.claude?.apiKey) throw e; }
+  }
+  if (!cfg.claude?.apiKey) throw new Error('المساعد لسه مش متفعّل: مدير النظام يحط مفتاح Gemini أو Claude من الإدارة.');
+  const client = new Anthropic({ apiKey: cfg.claude.apiKey, maxRetries: 2, timeout: 120e3 });
+  const res = await client.messages.create({ model: cfg.claude.model || DEFAULT_MODEL, max_tokens: 4000, system, messages: [{ role: 'user', content: prompt }] });
+  return res.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+}

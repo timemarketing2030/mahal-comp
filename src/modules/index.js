@@ -106,9 +106,12 @@ export const MODULES = [
     ],
   },
   {
-    id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'planned',
-    roles: ['viewer', 'seo', 'manager'],
+    // الأداء من سيرش كونسول وأناليتكس (functions: seoSearch, seoConnect) + شغل السيو. باقي داشبورد السيو بيتبني فوقه.
+    id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'live',
+    roles: ['viewer', 'seo', 'manager'], load: () => import('./seo/index.js'),
     summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
+    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من تاب «🔌 الربط» جوه القسم' },
+      { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من تاب «🔌 الربط» جوه القسم' }],
   },
   {
     id: 'suppliers', name: 'الموردين والمشتريات', icon: '🤝', scope: 'brand', status: 'planned',
@@ -140,6 +143,11 @@ export const MODULES = [
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
     id: 'finance', name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
     roles: ['viewer'], load: () => import('./finance.js'),
+  },
+  {
+    // المنتجات المجمّعة: كل براند ومنصاته وحالة منتجات كل منصة، وبتفتح مساحة المنصة جوه البراند
+    id: 'productsHub', name: 'المنتجات المجمّعة', icon: '🏷️', scope: 'workspace', status: 'live', anyRole: 'products', hub: true,
+    roles: ['viewer'], load: () => import('./products-hub.js'),
   },
   {
     // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، البراند، القسم) + رسايل خاصة + جروبات. اللينك #/all/chat/<المحادثة>
