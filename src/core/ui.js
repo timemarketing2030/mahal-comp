@@ -68,7 +68,7 @@ export const LOGO_CHOICES = ['🏺','🌙','⭐','🌿','🌹','🌸','🍃','�
 
 // حماية المكتوب في أي حوار <dialog>: لو اتكتب فيه حاجة وماتحفظتش، Esc أو زرار «إغلاق» يسألوا الأول.
 // (الحفظ الناجح بيقفل الحوار من الكود مباشرة، فمابيعدّيش من هنا.)
-if (typeof document !== 'undefined' && !globalThis.__mahalDlgGuard) {
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !globalThis.__mahalDlgGuard) {
   globalThis.__mahalDlgGuard = true;
   const ASK = 'فيه كتابة ماتحفظتش. تقفل من غير حفظ؟';
   const dlgOf = t => t?.closest?.('dialog');
