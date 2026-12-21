@@ -275,8 +275,10 @@ export function planPush(type, it, remote, opts = {}) {
     if (pr.length) return { action: 'blocked', problems: pr };
     return { action: 'create', payload: clean(to(it, { ...opts, create: true })), ...(type === 'salla' && it.images?.length ? { images: { add: it.images, remove: [] } } : {}) };
   }
-  const pr = problems(it, { allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
+  // الموجود على المنصة: الربح بالسالب مايقفلش التحديث، بيعدّي بتحذير (الجديد بس هو اللي بيتقفل)
+  const pr = problems(it, { allowLoss: true });
   if (pr.length) return { action: 'blocked', problems: pr, ref: remote.ref };
+  const lossWarn = !(opts.allowLoss || it.allowLoss) && problems(it, { rule: opts.rule }).includes('ربح بالسالب') ? `ربح بالسالب (${profit(it, 15, opts.rule)})` : null;
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
   const statusTo = type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
@@ -293,7 +295,7 @@ export function planPush(type, it, remote, opts = {}) {
     payload.categories = type === 'salla' ? ids.map(Number) : ids.map(id => ({ id: +id }));
   }
   if (!payload.categories && keys.has('categories')) delete payload.categories;
-  return { action: 'update', ref: remote.ref, changes, payload, ...(statusTo ? { statusTo } : {}), ...(images ? { images } : {}) };
+  return { action: 'update', ref: remote.ref, changes, payload, ...(statusTo ? { statusTo } : {}), ...(images ? { images } : {}), ...(lossWarn ? { warn: lossWarn } : {}) };
 }
 const clean = o => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
