@@ -17,7 +17,7 @@ const NAV = [
   ['الناس', [['team', '👥', 'الفريق'], ['perms', '🔐', 'الصلاحيات'], ['boards', '🪟', 'لوحات الفريق']]],
   ['البراندات', 'brands'],
   ['الربط والمفاتيح', [['ads', '📊', 'حسابات الإعلانات'], ['social', '🗓️', 'النشر على السوشيال'], ['ai', '🤖', 'المساعد الذكي'], ['guides', '📘', 'دليل الربط والمنصات']]],
-  ['المتابعة', [['sessions', '🟢', 'الحضور والجلسات'], ['log', '📜', 'سجل النشاط']]],
+  ['المتابعة', [['sessions', '🟢', 'الحضور والجلسات'], ['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
 ];
 const BRAND_TABS = [['identity', 'الهوية واللوجو'], ['channels', 'القنوات والربط'], ['modules', 'الأقسام وإعداداتها'], ['rules', 'قواعد الشغل'], ['files', 'الملفات والباك أب'], ['more', 'متقدم']];
 // البحث: كل إعداد وهو فين. «B» = صفحة البراند المفتوح.
@@ -29,7 +29,7 @@ const SEARCH = [
   ['ربط OneUp / النشر والجدولة على السوشيال', 'social'], ['حسابات السوشيال لكل براند', 'social'],
   ['مفتاح Gemini', 'ai'], ['مفتاح Claude', 'ai'], ['تعليمات المساعد', 'ai'], ['استهلاك المساعد', 'ai'],
   ['دليل الربط', 'guides'], ['المنصات المدعومة (الموصّلات)', 'guides'],
-  ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'],
+  ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'], ['الباك أب / النسخة الاحتياطية في الشيت', 'backup'],
   ['براند جديد / قالب جاهز / الأرشيف', 'newbrand'],
   ['الاسم والوصف والعملة', 'B', 'identity'], ['الألوان واللوجو والرمز', 'B', 'identity'],
   ['ربط سلة / ووكومرس / نون / أمازون / تيك توك شوب', 'B', 'channels'], ['الدفع والشحن (ميسّر، تابي، أوتو)', 'B', 'channels'], ['اسحب الطلبات دلوقتي', 'B', 'channels'],
@@ -80,7 +80,7 @@ export async function render(ctx) {
         ? [...brandList.map(b => btn('brand:' + b.id, brandLogo(b, 20), b.name)), btn('newbrand', '＋', 'براند جديد')]
         : items.map(([s, i, l]) => btn(s, i, l)))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, perms, boards, sessions: sessionsView, log, ads: adsConnectView, social: socialConnectView, ai: aiSettings, guides, newbrand: brands };
+    const views = { team, perms, boards, sessions: sessionsView, log, ads: adsConnectView, social: socialConnectView, ai: aiSettings, guides, newbrand: brands, backup: backupView };
     main.replaceChildren(ui.sec.startsWith('brand:')
       ? brandEditor(brandList.find(b => 'brand:' + b.id === ui.sec), ctx.store, ctx.refresh, draw, go)
       : await views[ui.sec](ctx, draw, go));
@@ -564,6 +564,38 @@ function inviteText(m, brandList) {
 
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.
 const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق', security: '🔐 البصمة', notice: '📣 إشعارات' };
+// الباك أب الموحّد: كل يوم 2 الفجر (الرياض) كل بيانات المنصة بتتنسخ في شيتات الباك أب:
+// شيت لكل براند (تاب لكل مجموعة بيانات في كل قسم) + شيت «المنصة» للبيانات العامة. السيرفر: functions/src/backup.js
+async function backupView({ store }, draw) {
+  const [brands, stat] = await Promise.all([store.brands(), store.backupStatus().catch(() => [])]);
+  const by = new Map(stat.map(x => [x.id, x]));
+  const when = t => t ? new Date(t).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : 'لسه';
+  const line = (id, name, sheet, noSheet) => {
+    const s = by.get(id) || {};
+    const msg = h('span', { class: 'small' });
+    const run = h('button', { onclick: async () => {
+      run.disabled = true; msg.textContent = ' بينسخ… (البراند الكبير بياخد دقايق، والسيرفر بيكمل لوحده لو قفلت الصفحة)';
+      try { const r = (await store.call('backupNow', { id }))[id]; msg.textContent = r?.ok ? ` ✓ ${r.tabs} تاب، ${r.rows} صف` : ' ⚠️ ' + (r?.error || 'ماكملش'); }
+      catch (e) { msg.textContent = ' ⚠️ ' + e.message + ' — حدّث الصفحة بعد شوية وشوف آخر نسخة.'; }
+      run.disabled = false;
+    } }, 'باك أب دلوقتي');
+    return h('li', {},
+      h('div', {}, h('b', {}, name), ' ', s.at ? h('span', { class: s.ok ? 'muted small' : 'small err' }, s.ok ? `✓ آخر نسخة ${when(s.at)} · ${s.tabs || 0} تاب · ${s.rows || 0} صف` : `⚠️ ${when(s.at)}: ${s.error || 'ماكملش'}${s.failed?.length ? ' (التابات: ' + s.failed.join('، ') + ')' : ''}`) : h('span', { class: 'muted small' }, 'لسه مااتعملش باك أب')),
+      h('div', { class: 'chips' }, sheet?.url ? h('a', { href: sheet.url, target: '_blank', rel: 'noopener', class: 'btn' }, '🗂️ افتح الشيت') : noSheet, run, msg),
+      s.index?.length ? h('details', {}, h('summary', { class: 'small' }, 'التابات'), h('ul', { class: 'small' }, s.index.map(e => h('li', {}, `${e.tab}: ${e.rows} صف`, e.truncated ? ` (أول 20000 من ${e.truncated})` : '', e.note ? ` (${e.note})` : '')))) : null);
+  };
+  const p = by.get('_platform') || {};
+  const prov = h('button', { onclick: async () => {
+    prov.disabled = true;
+    try { await store.call('backupNow', { action: 'provision' }); await draw(); } catch (e) { alert(e.message); prov.disabled = false; }
+  } }, '📁 اعمل شيت باك أب المنصة');
+  return card('🗂️ الباك أب',
+    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). كل يوم الساعة 2 الفجر بتوقيت الرياض بتتنسخ كلها في شيتات على الدرايف عشان نرجعلها لو حصل حاجة: شيت لكل براند فيه تاب لكل قسم (الطلبات، المنتجات، الحسابات، البلوجرز…)، وشيت «المنصة» للفريق والمهام والشات. أي قسم جديد بيتنسخ لوحده. الأسرار والمفاتيح ونسخ الطلبات الخام (فيها أرقام العملاء) مابتتنسخش.'),
+    h('ul', { class: 'list' },
+      brands.filter(b => !b.archived).map(b => line(b.id, b.name, b.storage?.sheet, h('span', { class: 'muted small' }, 'لسه مفيش شيت (إعدادات البراند ← الملفات والباك أب)'))),
+      line('_platform', 'المنصة (الفريق، المهام، الشات، آخر الأحداث)', p.sheet, prov)));
+}
+
 async function log({ store }) {
   const [events, brandList, members] = await Promise.all([store.events({ limit: 500 }), store.brands(), store.members()]);
   const nameOf = e => members.find(m => m.email === e)?.name || e;
@@ -612,7 +644,7 @@ function storageBox(b, redraw, store) {
   return h('div', {},
     st ? h('div', { class: 'chips' }, link(st.folder, '📁 فولدر البراند'), link(st.products, '🖼️ صور المنتجات'), link(st.content, '🎬 المحتوى'), link(st.sheet, '🗂️ شيت الباك أب'))
       : h('p', { class: 'muted small' }, 'لسه مفيش فولدر للبراند ده على الدرايف.'),
-    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس.'),
+    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس بتتحدّث كل يوم لوحدها لكل الأقسام (الإدارة ← الباك أب).'),
     st ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.autoShare === true, onchange: async e => {
       const on = e.target.checked; msg.textContent = ' بيحدّث المشاركة…';
       try { await store.call('syncShares', { brandId: b.id, enable: on }); st.autoShare = on; msg.textContent = on ? ' ✓ الفولدرات اتشاركت مع الفريق حسب أدوارهم' : ' ✓ وقفت المشاركة التلقائية'; }

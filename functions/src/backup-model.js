@@ -1,0 +1,105 @@
+// الباك أب الموحّد للمنصة (الحسابات بس، من غير Firebase): أي مجموعة بيانات ← تاب في شيت الباك أب.
+// عام لكل الأقسام وكل البراندات: مفيش قايمة أعمدة لقسم معيّن؛ الأعمدة بتطلع من الحقول نفسها.
+
+export const MAX_ROWS = 20000;     // أقصى صفوف للتاب الواحد (الشيت كله حده 10 مليون خانة)
+export const MAX_COLS = 60;        // الحقول الزيادة بتتجمع في عمود «باقي الحقول»
+export const MAX_CELL = 45000;     // حد الخانة في جوجل شيت 50 ألف حرف
+export const BATCH_BYTES = 4e6;    // حجم الطلب الواحد للوسيط
+
+// مجموعات مابتتنسخش: أسرار، نسخ خام من المنصات (فيها بيانات العميل صريحة)، وحاجات مؤقتة
+export const SKIP_COLLECTIONS = new Set(['secrets', 'orders_raw', 'sessions', 'notifications', 'pushTokens', 'passkeys',
+  'passkeyChallenges', 'pwreq', 'aiUsage', 'aiChats', 'chatPrefs', 'backup']);
+
+// أي حقل اسمه شبه مفتاح/توكن/باسورد بيتشال في أي مستوى
+const SECRET_KEY = /(token|secret|password|passwd|apikey|api_key|private_?key|client_?secret|credential|^key$|refresh)/i;
+
+export function isSecretKey(k) { return SECRET_KEY.test(String(k)); }
+
+// Timestamp بتاع Firestore أو Date ← نص ISO
+function asDate(v) {
+  if (v instanceof Date) return v;
+  if (v && typeof v.toDate === 'function') { try { return v.toDate(); } catch { return null; } }
+  if (v && typeof v === 'object' && Number.isFinite(v._seconds) && Object.keys(v).every(k => k === '_seconds' || k === '_nanoseconds')) return new Date(v._seconds * 1000);
+  return null;
+}
+
+export function clean(v, depth = 0) {
+  const d = asDate(v);
+  if (d) return isNaN(d) ? null : d.toISOString();
+  if (v == null || typeof v !== 'object') return v;
+  if (depth > 12) return '…';
+  if (Array.isArray(v)) return v.map(x => clean(x, depth + 1));
+  if (typeof v.path === 'string' && typeof v.id === 'string' && v.firestore) return v.path; // DocumentReference
+  const out = {};
+  for (const [k, x] of Object.entries(v)) if (!isSecretKey(k)) out[k] = clean(x, depth + 1);
+  return out;
+}
+
+// قيمة الخانة: رقم/نص/صح-غلط زي ما هي، والمصفوفة البسيطة بفاصلة، والباقي JSON
+export function cell(v) {
+  v = clean(v);
+  if (v == null) return '';
+  if (typeof v === 'number') return Number.isFinite(v) ? v : String(v);
+  if (typeof v === 'boolean') return v;
+  let s;
+  if (typeof v === 'string') s = v;
+  else if (Array.isArray(v) && v.every(x => x == null || typeof x !== 'object')) s = v.map(x => x ?? '').join('، ');
+  else s = JSON.stringify(v);
+  if (/^[=+\-@]/.test(s)) s = "'" + s; // الشيت مايفهمهاش معادلة
+  return s.length > MAX_CELL ? s.slice(0, MAX_CELL) + '…' : s;
+}
+
+// docs: [{ id, path?, data }] ← { header, rows, truncated }
+export function toTable(docs, { withPath = false } = {}) {
+  const list = docs.slice(0, MAX_ROWS);
+  const freq = new Map();
+  for (const d of list) for (const k of Object.keys(d.data || {})) if (!isSecretKey(k)) freq.set(k, (freq.get(k) || 0) + 1);
+  const keys = [...freq.keys()].sort((a, b) => freq.get(b) - freq.get(a) || a.localeCompare(b));
+  const cols = keys.slice(0, MAX_COLS), rest = keys.slice(MAX_COLS);
+  const header = ['المعرّف', ...(withPath ? ['المسار'] : []), ...cols, ...(rest.length ? ['باقي الحقول'] : [])];
+  const rows = list.map(d => {
+    const x = d.data || {};
+    const r = [d.id, ...(withPath ? [d.path || ''] : []), ...cols.map(k => cell(x[k]))];
+    if (rest.length) {
+      const extra = {};
+      for (const k of rest) if (x[k] !== undefined) extra[k] = x[k];
+      r.push(Object.keys(extra).length ? cell(extra) : '');
+    }
+    return r;
+  });
+  return { header, rows, truncated: docs.length > MAX_ROWS ? docs.length : 0 };
+}
+
+// مسار المجموعة جوه البراند ← اسم التاب: «m/products/items» ← «products · items»، و«m/star/people/*/months» ← «star · people · months»
+export function tabName(relPath) {
+  const parts = String(relPath).split('/').filter(p => p && p !== '*');
+  if (parts[0] === 'm') parts.shift();
+  return parts.join(' · ').slice(0, 95) || 'بيانات';
+}
+
+// مستند واحد (زي إعدادات البراند) ← تاب «حقل | قيمة»
+export function keyValueTab(tab, data) {
+  const x = clean(data || {});
+  return { tab, header: ['الحقل', 'القيمة'], rows: Object.keys(x).sort().map(k => [k, cell(x[k])]) };
+}
+
+// تقسيم التابات على طلبات للوسيط (التاب الكبير بيروح لوحده)
+export function batches(tabs, limit = BATCH_BYTES) {
+  const out = []; let cur = [], size = 0;
+  for (const t of tabs) {
+    const s = JSON.stringify(t).length;
+    if (cur.length && size + s > limit) { out.push(cur); cur = []; size = 0; }
+    cur.push(t); size += s;
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+// تاب الفهرس: كل تاب فيه كام صف وجاي منين وآخر نسخة إمتى
+export function indexTab(entries, at) {
+  return {
+    tab: '📋 الفهرس',
+    header: ['التاب', 'المصدر', 'الصفوف', 'ملاحظة', 'آخر نسخة'],
+    rows: entries.map(e => [e.tab, e.source || '', e.rows ?? 0, e.truncated ? `اتنسخ أول ${MAX_ROWS} من ${e.truncated}` : (e.note || ''), at]),
+  };
+}
