@@ -18,3 +18,9 @@ test('العنوان الناقص بيستنى حسب القاعدة', () => {
   assert.equal(holdReason(found, { flags: 'عنوان ناقص' }, { ...RULE_DEFAULTS, address: 'issue' }), null);
   assert.equal(holdReason(found, { flags: '' }, RULE_DEFAULTS), null);
 });
+
+test('الطلب المش نضيف بيطلع أسبابه، والنضيف مفيش', async () => {
+  const { uncleanReasons } = await import('../src/sync.js');
+  assert.deepEqual(uncleanReasons({ gift: true, addressIncomplete: true }), ['إهداء', 'عنوان ناقص']);
+  assert.deepEqual(uncleanReasons({ paymentMethod: 'mada' }), []);
+});

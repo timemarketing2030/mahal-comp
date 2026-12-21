@@ -6,6 +6,7 @@ import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { sallaGet } from './salla-http.js';
+import { makeNotifier, recipients } from './notify.js';
 import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeNoonFbnOrder, noonRowsToOrders, normalizeAmazonOrder } from './normalize/marketplaces.js';
 import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } from './marketplaces.js';
 import { LEDGERS } from './ledgers.js';
@@ -245,8 +246,15 @@ export async function syncAll(db, WS) {
 
 // سلة «شبه لحظي»: كل دقيقتين بنقرا أول صفحة طلبات من سلة (طلب واحد للوسيط)، وأي طلب جديد أو حالته اتغيّرت
 // بنجيب تفاصيله ونحفظه. سلة بتبعت تنبيهاتها لرابط واحد بس (لوحة الطلبات القديمة)، فده البديل من غير ما نلمس إعداداتها.
+// الطلب «المش نضيف» اللي محتاج حد يبص عليه قبل الإصدار (زي إشعار لوحة الطلبات القديمة)
+export function uncleanReasons(c = {}) {
+  return [c.fraud && 'تنبيه احتيال', c.bankTransfer && 'تحويل بنكي', c.cod && 'دفع عند الاستلام', c.international && 'شحن دولي',
+    c.pickup && 'استلام من الفرع', c.gift && 'إهداء', c.addressIncomplete && 'عنوان ناقص'].filter(Boolean);
+}
+
 export async function sallaQuick(db, WS) {
   const out = [];
+  let members = null; const notify = makeNotifier(db, WS);
   for (const b of (await db.collection(`${WS}/brands`).get()).docs) {
     const d = b.data(); if (d.archived) continue;
     for (const [i, ch] of (d.channels || []).entries()) {
@@ -261,18 +269,25 @@ export async function sallaQuick(db, WS) {
         const have = refs.length ? await db.getAll(...refs) : [];
         const changed = list.filter((o, k) => !have[k].exists || have[k].data().rawStatus !== (o.status?.slug || o.status?.customized?.slug || null));
         if (!changed.length) { out.push({ brandId: b.id, n: 0 }); continue; }
-        const batch = db.batch();
+        const batch = db.batch(), unclean = [];
         for (const o of changed) {
           const det = (await sallaGet(`https://api.salla.dev/admin/v2/orders/${o.id}`, s.accessToken)).body?.data;
           if (!det) continue;
           if (!det.items?.length && o.items?.length) det.items = o.items;
           const n = await normalizeSallaOrder(det, { brandId: b.id, metaMap: ch.metaMap || {} });
           n.syncedAt = new Date().toISOString();
+          const isNew = !have[list.indexOf(o)]?.exists, why = uncleanReasons(n.checks);
+          if (isNew && why.length && ['new', 'preparing', 'on_hold'].includes(n.status)) unclean.push(`${n.number} (${why.join('، ')})`);
           batch.set(db.doc(`${WS}/brands/${b.id}/orders/${n.id}`), n, { merge: true });
           for (const t of transactionsFor(n)) batch.set(db.doc(`${WS}/brands/${b.id}/transactions/${t.id}`), t, { merge: true });
         }
         await batch.commit();
-        out.push({ brandId: b.id, n: changed.length });
+        if (unclean.length && unclean.length <= 15) {
+          members ??= (await db.collection(`${WS}/members`).get()).docs.map(x => ({ email: x.id, ...x.data() }));
+          const to = recipients(members, { brandId: b.id, module: 'fulfillment' }).filter(e => { const m = members.find(x => x.email === e); return m?.isOwner || m?.isAdmin || (m?.brands?.[b.id]?.modules?.fulfillment || 'viewer') !== 'viewer'; });
+          await notify(to, { type: 'order', title: `⚠️ ${unclean.length === 1 ? 'طلب جديد محتاج' : unclean.length + ' طلبات جديدة محتاجين'} نظرة قبل الإصدار`, body: unclean.join('\n'), link: `#/${b.id}/fulfillment`, brandId: b.id }, { email: 'system', name: 'تجهيز الطلبات' }).catch(e => console.warn('unclean notify', e.message));
+        }
+        out.push({ brandId: b.id, n: changed.length, unclean: unclean.length });
       } catch (e) { out.push({ brandId: b.id, error: e.message }); }
     }
   }
