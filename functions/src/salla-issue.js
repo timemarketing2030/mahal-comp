@@ -32,8 +32,10 @@ export const errMsg = b => {
   return det ? base + ' — ' + det.slice(0, 300) : base;
 };
 // عنوان الشحن بالشكل اللي «تعديل الطلب» في سلة بيطلبه، من تفاصيل الطلب (لو فيها أرقام الدولة والمدينة)
+// العنوان في تفاصيل الطلب: shipments[].ship_to (الشكل الجديد) أو shipping.address/ship_to (القديم)
+export const addrOf = det => det?.shipping?.address || det?.ship_to || det?.shipping?.ship_to || (det?.shipments || []).find(x => x?.ship_to)?.ship_to || null;
 export function shipToOf(det) {
-  const a = det?.shipping?.address || det?.ship_to || null;
+  const a = addrOf(det);
   if (!a) return null;
   const num = v => (v && typeof v === 'object' ? v.id : v);
   const country = num(a.country_id ?? a.country), city = num(a.city_id ?? a.city);
@@ -102,7 +104,7 @@ async function defaultBranch(r, token) {
 async function resolveShipTo(r, token, det) {
   const direct = shipToOf(det);
   if (direct) return direct;
-  const a = det?.shipping?.address || det?.ship_to || null;
+  const a = addrOf(det);
   if (!a) return null;
   const nm = v => String((v && typeof v === 'object' ? v.name : v) || '').trim();
   const same = (x, n) => !!n && [x.name, x.name_en, x.code, x.name_ar].some(v => String(v || '').trim().toLowerCase() === n.toLowerCase());

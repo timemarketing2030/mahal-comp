@@ -3,7 +3,7 @@
 // الملفات بتتعمل من السيرفر وقت الطلب: البوليصات PDF واحد بنفس ترتيب الطلبات، والفواتير بيانات بتتطبع في المتصفح.
 import { PDFDocument } from 'pdf-lib';
 import { FieldValue } from 'firebase-admin/firestore';
-import { relay, salla, isTarget } from './salla-issue.js';
+import { relay, salla, isTarget, addrOf } from './salla-issue.js';
 import { spGet, AMAZON } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
@@ -156,8 +156,12 @@ export async function bundleInvoices(db, WS, brandId, id) {
     const c = od.customer || {};
     invoices.push({
       ref: o.ref, number: inv.invoice_number, type: inv.type || 'فاتورة ضريبية', date: inv.date, payment: inv.payment_method,
-      customer: { name: c.full_name || [c.first_name, c.last_name].filter(Boolean).join(' '), phone: '+' + String((c.mobile_code || '') + (c.mobile || '')).replace(/^\+/, ''), city: c.city || o.city || '', country: c.country || 'السعودية', email: c.email || '' },
-      ship: { courier: String(o.courier || od.shipping?.company?.name || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || od.shipping?.shipment?.tracking_number || '' },
+      customer: (() => { const a = addrOf(od) || {}, nm = v => (v && typeof v === 'object' ? v.name : v) || '';
+        return { name: a.name || c.full_name || [c.first_name, c.last_name].filter(Boolean).join(' '), phone: '+' + String(a.phone || ((c.mobile_code || '') + (c.mobile || ''))).replace(/^\+/, ''),
+          city: nm(a.city) || c.city || o.city || '', country: nm(a.country) || c.country || 'السعودية', email: a.email || c.email || '',
+          address: String(a.address_line || [a.street_number, a.block, a.postal_code, a.short_address].filter(Boolean).join(', ')).trim() }; })(),
+      ship: (() => { const sh = (od.shipments || [])[0] || {};
+        return { courier: String(o.courier || sh.courier_name || od.shipping?.company?.name || od.shipping?.company || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || sh.tracking_number || sh.shipping_number || '' }; })(),
       paid: inv.total?.amount ?? null, orderDate: od.date?.date || null,
       items: await Promise.all((full.items?.length ? full.items : od.items || o.items || []).map(async (i, k) => {
         const oi = (od.items || [])[k] || {};
@@ -287,4 +291,27 @@ export async function amazonPrep(db, WS, brandId) {
   }
   if (Object.keys(fresh).length) await cache.set(fresh, { merge: true });
   return { orders: out, missing };
+}
+
+// فواتير المتجر الأصلية: سلة بتعمل PDF الفاتورة (POST orders/{id}/print-invoice ← رابط الملف) وبندمجهم بنفس ترتيب الطلبات
+export async function bundleOriginalInvoices(db, WS, brandId, id) {
+  const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
+  if (!b) throw new Error('التجميعة مش موجودة');
+  if (b.channel !== 'salla') return { pdf: null, missing: ['القناة دي مالهاش فواتير متجر'] };
+  const ctx = await sallaCtx(db, WS, brandId), out = await PDFDocument.create(), missing = [];
+  for (const o of b.orders) {
+    if (!o.id) { missing.push(o.ref + ': مالوش رقم في سلة'); continue; }
+    const r = await salla(ctx.r, ctx.token, 'post', `orders/${o.id}/print-invoice`, {}).catch(e => ({ status: 599, body: { message: e.message } }));
+    let url = r.body?.data?.url || r.body?.data?.link || '';
+    if (r.status >= 300 || !url) { missing.push(`${o.ref}: سلة ماطلعتش الفاتورة (${r.status}) ${String(r.body?.error?.message || r.body?.message || '').slice(0, 120)}`); continue; }
+    if (!/^https?:/.test(url)) url = 'https://cdn.salla.sa/' + url.replace(/^\/+/, '');
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const src = await PDFDocument.load(Buffer.from(await res.arrayBuffer()), { ignoreEncryption: true });
+      for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
+    } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتحمّلش (${String(e.message || e).slice(0, 60)})`); }
+  }
+  const pages = out.getPageCount();
+  return { name: `${b.orders.length} فواتير سلة.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }

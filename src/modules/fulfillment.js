@@ -136,7 +136,10 @@ export async function render(ctx) {
       const [l, inv] = await Promise.all([store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id })]);
       const fs = [];
       if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
-      if (inv.invoices?.length) fs.push(await invoicesPdf(inv.invoices, b, inv.seller));
+      // فواتير سلة الأصلية الأول؛ لو سلة ماطلعتهاش نبعت نسخة المنصة
+      const orig = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }).catch(e => ({ missing: [e.message] }));
+      if (orig.pdf && !orig.missing?.length) fs.push(toFile(orig.pdf, orig.name, 'application/pdf'));
+      else { if (orig.missing?.length) toast('فواتير سلة الأصلية: ' + orig.missing[0] + ' — بعتّ نسخة المنصة'); if (inv.invoices?.length) fs.push(await invoicesPdf(inv.invoices, b, inv.seller)); }
       const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
       if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
       const miss = [...(l.missing || []), ...(inv.missing || []), ...gf.missing]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
@@ -242,7 +245,7 @@ export async function render(ctx) {
     const from = [name, seller.country, seller.city, seller.address, seller.email, seller.phone].filter(Boolean);
     const isL = t => /^[+\d\sA-Za-z@._/-]+$/.test(t);
     from.forEach((t, k) => T(t, RR, 458 + k * 34, 19, { b: 1, c: '#333', ltr: isL(t) }));
-    const cu = i.customer || {}, to = [cu.name, cu.country, cu.city, cu.phone, cu.email].filter(Boolean);
+    const cu = i.customer || {}, to = [cu.name, cu.country, cu.city, ...(cu.address ? (x.font = F(19, 1), wrap(x, cu.address, 480).slice(0, 3)) : []), cu.phone, cu.email].filter(Boolean);
     to.forEach((t, k) => T(t, 604, 458 + k * 34, 19, { b: 1, c: '#333', ltr: isL(t) }));
     let y = 458 + Math.max(from.length, to.length) * 34 + 8;
     line(y, 105, RR); y += 36;
@@ -372,8 +375,9 @@ export async function render(ctx) {
         h('div', { class: 'ff-files' },
           h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل'),
           h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF'),
-          b.channel === 'salla' && b.orders.some(o => o.id) ? h('a', { class: 'btn small', target: '_blank', rel: 'noopener', title: 'محتاج تكون داخل لوحة سلة في نفس المتصفح',
-            href: 'https://s.salla.sa/orders/print-invoices?lng=ar&' + b.orders.filter(o => o.id).map((o, k) => `list_order_id%5B${k}%5D=${o.id}`).join('&') }, '🧾 فواتير سلة الأصلية ↗') : null,
+          b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
+            try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
+            catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
           h('button', { class: 'btn small', onclick: e => invoices(b, e.currentTarget) }, '📄 فواتير المنصة'),
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
           b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
