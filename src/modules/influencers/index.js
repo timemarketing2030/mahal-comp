@@ -298,6 +298,21 @@ export async function render(ctx) {
         h('div', { class: 'kpi' }, h('small', {}, 'العائد'), h('b', {}, x ? '×' + x : '—')));
     };
     const live = el => { el.addEventListener('input', recalc); el.addEventListener('change', recalc); return el; };
+    // ربط اختياري بحملة إعلانات: القايمة من حملات آخر 60 يوم؛ لو القسم مش متاح للشخص بيكتب اسم الحملة بإيده
+    const adBox = h('div', {}, h('span', { class: 'muted small' }, 'بيحمّل الحملات…'));
+    const adManual = () => adBox.replaceChildren(h('input', { value: v.adCampaign?.name || '', placeholder: 'اسم الحملة (اختياري)', disabled: ro,
+      oninput: e => { const t = e.target.value.trim(); v.adCampaign = t ? { id: 'name:' + t, name: t, platform: '' } : null; } }));
+    (async () => {
+      try {
+        const to = riyadh(), from = new Date(Date.parse(to) - 60 * 864e5).toISOString().slice(0, 10);
+        const r = await store.call('adsDashboard', { brandId: brand.id, from, to });
+        const list = (r.campaigns || []).map(c => ({ id: String(c.campaignId), name: c.name || String(c.campaignId), platform: c.platform }));
+        if (v.adCampaign?.id && !list.some(c => c.id === v.adCampaign.id)) list.unshift(v.adCampaign);
+        if (!list.length) return adManual();
+        adBox.replaceChildren(h('select', { disabled: ro, onchange: e => { v.adCampaign = list.find(c => c.id === e.target.value) || null; } },
+          h('option', { value: '' }, 'من غير ربط'), list.map(c => h('option', { value: c.id, selected: v.adCampaign?.id === c.id }, `${c.platform ? c.platform + ' · ' : ''}${c.name}`))));
+      } catch { adManual(); }
+    })();
     const personSel = h('select', { onchange: e => { v.personId = e.target.value; v.personName = personById(v.personId)?.name || ''; } },
       h('option', { value: '' }, '— اختار البلوجر —'), people.map(p => h('option', { value: p.id, selected: v.personId === p.id }, p.name + (p.city ? ` (${p.city})` : ''))));
     const prodList = h('div', {});
@@ -362,6 +377,10 @@ export async function render(ctx) {
           h('label', { class: 'check' }, inp(v, ['paid'], { type: 'checkbox', checked: !!v.paid }), ' اتدفع'), fld('يوم الدفع', inp(v, ['paidAt'], { type: 'date' })),
           h('p', { class: 'muted small' }, brand.modules?.influencers?.noAccounting ? '' : 'لما يتعلّم «اتدفع» التكلفة الكاملة بتنزل في الحسابات كمصروف تسويق يوم الدفع.'))
           : v.paid ? h('p', {}, `✅ اتدفع ${v.paidAt || ''}`) : null,
+        h('h4', {}, 'الإعلانات (اختياري)'),
+        h('p', { class: 'muted small' }, 'لو التعاون ده تبع حملة إعلانات اربطه بيها: تكلفته ومبيعات كوده هيظهروا جنب صرف الحملة في داشبورد الإعلانات.'),
+        h('div', { class: 'inf-grid' }, fld('حملة الإعلانات', adBox),
+          h('label', { class: 'check' }, inp(v, ['adUsable'], { type: 'checkbox', checked: !!v.adUsable, disabled: ro }), ' المحتوى ينفع يتعمل عليه إعلان')),
         h('h4', {}, 'النتايج'),
         h('fieldset', { class: 'inf-grid', disabled: ro },
           fld('لينك المحتوى', inp(v, ['contentUrl'], { dir: 'ltr', placeholder: 'https://' })),

@@ -2,6 +2,7 @@
 // كل الأرقام من Firebase (adsDashboard على السيرفر)، مفيش شيت ولا سكريبت.
 import { h, empty, money } from '../../core/ui.js';
 import { goalsCfg, settledTo, settledRoas, monthPlan, yearRows } from './goals-model.js';
+import { byAdCampaign } from '../influencers/model.js';
 import { brandSeasons, adSeasons, AD_PHASES, SEASON_KINDS } from '../../core/seasons.js';
 
 const PLAT = { meta: '📘 ميتا', snap: '👻 سناب', tiktok: '🎬 تيك توك', google: '🔍 جوجل' };
@@ -109,6 +110,9 @@ export async function nativeDashboard({ store, brand }, legacy) {
       h('tbody', {}, r.campaigns.slice(0, 30).map(c => h('tr', {}, h('td', { title: c.account }, c.name || c.campaignId), h('td', {}, PLAT[c.platform] || c.platform),
         h('td', {}, m(c.spend)), h('td', {}, n0(c.purchases)), h('td', {}, c.cpa == null ? '—' : m(c.cpa)), h('td', {}, fx(c.roas)),
         h('td', {}, c.orders ? n0(c.orders) : '—'), h('td', {}, c.revenue ? m(c.revenue) : '—'), h('td', { class: c.realRoas == null ? '' : c.realRoas >= 1 ? 'pos' : 'neg' }, c.orders ? fx(c.realRoas) : '—')))))) : null;
+    // البلوجرز المربوطين بحملات: تكلفتهم ومبيعات أكوادهم جنب صرف الحملة (بيتحمّل لوحده ولو القسم مش متاح بيتخطى)
+    const infl = h('div', {});
+    inflCard(infl, store, brand, r.campaigns, m);
     const chans = r.channels.length > 1 ? h('p', { class: 'muted small' }, 'المبيعات حسب المنصة: ', r.channels.map(c => `${CH[c.channel] || c.channel} ${m(c.revenue)} (${c.orders})`).join(' · ')) : null;
     const SRCN = { google: '🔍 جوجل', snap: '👻 سناب', tiktok: '🎬 تيك توك', meta: '📘 ميتا', direct: '↪️ مباشر', ai: '🤖 ذكاء اصطناعي', other: 'تاني' };
     const at = r.attribution;
@@ -138,6 +142,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       year,
       camps ? [h('h4', {}, 'الحملات'), camps] : null,
+      infl,
       r.edits?.length ? [h('h4', {}, '✏️ تعديلات يدوية فوق الربط'), h('ul', { class: 'small' }, r.edits.map(e =>
         h('li', {}, `${e.date} · ${PLAT[e.platform] || e.platform}: ${m(e.spend)} بدل ${m(e.api)} من الربط`, e.by ? ` — ${e.by}` : '')))] : null,
       h('p', { class: 'muted small' }, notes.join(' ')),
@@ -146,6 +151,22 @@ export async function nativeDashboard({ store, brand }, legacy) {
   };
   await load();
   return wrap;
+}
+
+async function inflCard(box, store, brand, campaigns, m) {
+  let rows;
+  try {
+    const [collabs, st] = await Promise.all([store.mdocs(brand.id, 'influencers', 'collabs'), store.mdocs(brand.id, 'influencers', 'stats').catch(() => [])]);
+    rows = byAdCampaign(collabs, st.find(x => x.id === 'coupons') || {});
+  } catch { return; }
+  if (!rows.length) return;
+  const spend = Object.fromEntries(campaigns.map(c => [String(c.campaignId), c]));
+  box.replaceChildren(h('h4', {}, '🤝 بلوجرز مربوطين بحملات'), h('div', { class: 'table-wrap' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['الحملة', 'البلوجرز', 'تكلفة البلوجرز', 'صرف الإعلان (الفترة)', 'الإجمالي', 'مبيعات الأكواد', 'محتوى ينفع إعلان'].map(x => h('th', {}, x)))),
+    h('tbody', {}, rows.map(g => { const ad = spend[g.id]?.spend || 0; return h('tr', {}, h('td', {}, PLAT[g.platform] ? PLAT[g.platform] + ' · ' : '', spend[g.id]?.name || g.name),
+      h('td', { title: g.people.join('، ') }, `${g.count} (${g.people.slice(0, 3).join('، ')}${g.people.length > 3 ? '…' : ''})`), h('td', {}, m(g.cost)), h('td', {}, ad ? m(ad) : '—'), h('td', {}, m(g.cost + ad)),
+      h('td', {}, g.revenue ? `${m(g.revenue)} (${g.orders})` : '—'), h('td', {}, g.usable || '—')); })))),
+    h('p', { class: 'muted small' }, 'تكلفة البلوجرز ومبيعات أكوادهم للتعاون كله (مش للفترة المختارة). الربط من قسم البلوجرز ← التعاون ← «حملة الإعلانات».'));
 }
 
 // كارت المواسم: مواسم سوق البراند بمراحل الإعلان (تجهيز ← تسخين ← قمة ← آخر فرصة ← مراجعة)، والضغط على موسم بدأ بيعرض أرقام فترته
