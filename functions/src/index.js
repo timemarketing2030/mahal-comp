@@ -21,7 +21,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, bundleOriginalInvoices } from './bundles.js';
+import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, bundleOriginalInvoices } from './bundles.js';
 import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, recipients, pushErrorText } from './notify.js';
@@ -642,6 +642,11 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
     if (action === 'gifts') return await bundleGifts(db, WS, brandId, String(id));
     if (action === 'amazonPrep') return await amazonPrep(db, WS, brandId);
+    if (action === 'prep') return await channelPrep(db, WS, brandId, String(req.data?.channel || 'amazon'));
+    if (action === 'addChannel') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      return await addChannelOrders(db, WS, brandId, String(req.data?.channel || ''), req.data?.numbers, who.email);
+    }
     if (action === 'collect') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       return await collectIssued(db, WS, brandId, who.email);

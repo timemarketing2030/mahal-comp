@@ -57,14 +57,14 @@ export async function addToBundle(db, WS, brandId, channel, items, by) {
   const col = db.collection(`${WS}/brands/${brandId}/bundles`);
   const open = (await col.where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
   const ref = open ? open.ref : col.doc(bundleId(channel));
-  const rows = items.map(i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, at: new Date().toISOString() }));
+  const rows = items.map(i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, admin: i.admin || null, at: new Date().toISOString() }));
   if (open) await ref.update({ orders: FieldValue.arrayUnion(...rows), updatedAt: new Date() });
   else await ref.set({ id: ref.id, brandId, channel, status: 'open', orders: rows, createdAt: new Date(), updatedAt: new Date(), by: by || null });
   return ref.id;
 }
 
 export async function listBundles(db, WS, brandId) {
-  const s = await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(15).get();
+  const s = await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(40).get();
   return s.docs.map(d => { const b = d.data(); return { id: d.id, channel: b.channel, status: b.status, n: (b.orders || []).length, orders: b.orders || [], createdAt: b.createdAt?.toDate?.()?.toISOString() || null, sentAt: b.sentAt?.toDate?.()?.toISOString() || null, sentBy: b.sentBy || null }; });
 }
 
@@ -258,22 +258,38 @@ export async function bundleGifts(db, WS, brandId, id) {
   return { gifts: out, missing };
 }
 
-// ملف تجهيز أمازون: طلبات أمازون اللي البراند بيشحنها بنفسه ولسه ماتشحنتش، بصورة كل منتج (من كتالوج أمازون، وإلا من المتجر بالـ SKU)
-export async function amazonPrep(db, WS, brandId) {
+// نظام تجهيز لكل منصة بيع (عام لأي براند): خصائص كل منصة معرفة عن المنصة نفسها، والبراند بيزوّد خطواته من «قواعد الشغل».
+// self = قيم fulfillment اللي المنصة بتشحنها بنفسها (مش عندنا)، orderUrl = صفحة الطلب في لوحة البائع، catalog = صور من كتالوج المنصة.
+export const CHANNEL_PREP = {
+  amazon: { self: ['AFN'], orderUrl: 'https://sellercentral.amazon.sa/orders-v3/order/{number}', catalog: true },
+  noon: { self: ['FBN'], orderUrl: null },
+  trendyol: { self: [], orderUrl: null },
+  tiktok_shop: { self: ['FULFILLMENT_BY_TIKTOK', 'FBT'], orderUrl: null },
+  woocommerce: { self: [], orderUrl: null },
+  zid: { self: [], orderUrl: null },
+  shopify: { self: [], orderUrl: null },
+};
+export const PREP_OPEN = ['new', 'preparing', 'on_hold'];
+export const selfShipped = o => (CHANNEL_PREP[o.channel]?.self || ['AFN', 'FBN']).includes(Object.values(o.ext || {})[0]?.fulfillment);
+export const prepOrderUrl = o => { const u = CHANNEL_PREP[o.channel]?.orderUrl; return u ? u.replace('{number}', encodeURIComponent(o.number)) : null; };
+
+// ملف تجهيز منصة: طلباتها اللي بنشحنها إحنا ولسه ماتشحنتش، بصورة كل منتج (كتالوج المنصة لو متاح، وإلا من متجر البراند بالـ SKU)
+export async function channelPrep(db, WS, brandId, channel = 'amazon') {
+  if (channel === 'salla') throw new Error('طلبات المتجر بتتجهز من الإصدار والتجميعة');
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-  const ch = (brand.channels || []).find(c => c.type === 'amazon' && c.status === 'live' && c.secretKey);
-  if (!ch) throw new Error('أمازون مش متوصلة للبراند ده');
-  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'amazon').where('status', 'in', ['new', 'preparing']).limit(60).get();
-  const orders = q.docs.map(d => d.data()).filter(o => o.ext?.amazon?.fulfillment !== 'AFN').sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const ch = (brand.channels || []).find(c => c.type === channel && c.status === 'live');
+  if (!ch) throw new Error('المنصة دي مش متوصلة للبراند ده');
+  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('status', 'in', PREP_OPEN).limit(80).get();
+  const orders = q.docs.map(d => d.data()).filter(o => !selfShipped(o)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   if (!orders.length) return { orders: [], missing: [] };
-  const sec = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
-  const cache = db.doc(`${WS}/brands/${brandId}/m/amazonImages`), known = (await cache.get()).data() || {};
+  const sec = CHANNEL_PREP[channel]?.catalog && ch.secretKey ? (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data() : null;
+  const cache = db.doc(`${WS}/brands/${brandId}/m/${channel === 'amazon' ? 'amazonImages' : channel + 'Images'}`), known = (await cache.get()).data() || {};
   let sctx = null; const missing = [], fresh = {};
   const urlFor = async it => {
     const key = String(it.productRef || it.sku || '').replace(/[./]/g, '_');
     if (key && known[key]) return known[key];
-    let url = null;
-    if (it.productRef) {
+    let url = it.image || null;
+    if (!url && sec && channel === 'amazon' && it.productRef) {
       try { const p = await spGet(sec, sec, `/catalog/2022-04-01/items/${encodeURIComponent(it.productRef)}`, { marketplaceIds: AMAZON.marketplaces.SA, includedData: 'images' });
         const imgs = (p.images || []).flatMap(x => x.images || []).filter(x => x.variant === 'MAIN' || !x.variant).sort((a, b) => Math.abs((a.width || 0) - 600) - Math.abs((b.width || 0) - 600));
         url = imgs[0]?.link || null; } catch { /* الكتالوج مش في صلاحيات التطبيق */ }
@@ -281,7 +297,7 @@ export async function amazonPrep(db, WS, brandId) {
     if (!url && it.sku) {
       try { sctx = sctx || await sallaCtx(db, WS, brandId);
         const r = await salla(sctx.r, sctx.token, 'get', `products/sku/${encodeURIComponent(it.sku)}`);
-        const p = r.body?.data || {}; url = p.main_image || p.thumbnail || p.images?.[0]?.url || null; } catch { /* مش لاقيه */ }
+        const p = r.body?.data || {}; url = p.main_image || p.thumbnail || p.images?.[0]?.url || null; } catch { /* مش لاقيه أو المتجر مش متوصل */ }
     }
     if (key && url) fresh[key] = url;
     return url;
@@ -295,10 +311,25 @@ export async function amazonPrep(db, WS, brandId) {
       if (!img) missing.push(`${o.number}: مالقيتش صورة «${String(it.name || it.sku).slice(0, 40)}»`);
       items.push({ name: it.name || it.sku || it.productRef, sku: it.sku || '', asin: it.productRef || '', qty: it.qty || 1, img });
     }
-    out.push({ number: o.number, at: o.createdAt, city: o.customer?.city || '', items });
+    out.push({ number: o.number, at: o.createdAt, city: o.customer?.city || '', status: o.status, url: prepOrderUrl(o), items });
   }
   if (Object.keys(fresh).length) await cache.set(fresh, { merge: true });
   return { orders: out, missing };
+}
+export const amazonPrep = (db, WS, brandId) => channelPrep(db, WS, brandId, 'amazon');
+
+// «اتجهزوا»: طلبات منصة بتدخل التجميعة المفتوحة للمنصة دي (زي ما طلبات المتجر بتدخلها وقت الإصدار)
+export async function addChannelOrders(db, WS, brandId, channel, numbers, by) {
+  const want = new Set((numbers || []).map(String));
+  if (!want.size) throw new Error('مفيش طلبات متحددة');
+  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('status', 'in', PREP_OPEN).limit(200).get();
+  const list = q.docs.map(d => d.data()).filter(o => want.has(String(o.number)) && !selfShipped(o));
+  const open = (await db.collection(`${WS}/brands/${brandId}/bundles`).where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
+  const have = new Set((open?.data()?.orders || []).map(o => String(o.ref)));
+  const items = list.filter(o => !have.has(String(o.number))).map(o => ({ ref: String(o.number), id: null, customer: o.customer?.name || '', city: o.customer?.city || '',
+    courier: o.shipping?.provider || '', total: o.total || 0, items: (o.items || []).map(i => ({ name: i.name || i.sku, qty: i.qty || 1 })), admin: prepOrderUrl(o) }));
+  const id = await addToBundle(db, WS, brandId, channel, items, by);
+  return { added: items.length, id };
 }
 
 // فواتير المتجر الأصلية: سلة بتعمل PDF الفاتورة (POST orders/{id}/print-invoice ← رابط الملف) وبندمجهم بنفس ترتيب الطلبات

@@ -310,30 +310,35 @@ export async function render(ctx) {
     return new File([jpegsToPdf(pages)], `${list.length} فواتير ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, { type: 'application/pdf' });
   }
 
-  // ملف تجهيز أمازون: صفحة لكل طلب فيها صورة المنتج واسمه والكمية (من غير «طلب X من N») — قاعدة amazonPrep
-  const hasAmazon = () => R.amazonPrep !== 'off' && (brand.channels || []).some(c => c.type === 'amazon' && c.status === 'live');
-  function prepHtml(list) {
-    const one = o => `<section class="o"><h2>أمازون ${esc(o.number)}</h2><div class="m">${esc(o.city)}${o.at ? ' · ' + esc(String(o.at).slice(0, 10)) : ''}</div>
+  // نظام تجهيز لكل منصة بيع: ملف بصورة كل منتج + الخطوات من قاعدة channelSteps + لينك الطلب في لوحة المنصة (عام لأي براند وأي منصة)
+  const chName = c => `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name || c}`.trim();
+  const live = c => (brand.channels || []).some(x => x.type === c && x.status === 'live');
+  const hasAmazon = () => R.amazonPrep !== 'off' && live('amazon');
+  const stepsFor = c => { const line = String(R.channelSteps || '').split('\n').find(l => l.split('=>')[0].trim().toLowerCase() === c); return line ? line.split('=>').slice(1).join('=>').trim() : ''; };
+  function prepHtml(list, c = 'amazon') {
+    const nm = CONNECTORS[c]?.name || c;
+    const one = o => `<section class="o"><h2>${esc(nm)} ${esc(o.number)}</h2><div class="m">${esc(o.city)}${o.at ? ' · ' + esc(String(o.at).slice(0, 10)) : ''}</div>
       ${o.items.map(i => `<div class="it">${i.img ? `<img src="${i.img}">` : '<div class="no">مفيش صورة</div>'}<div><b>${esc(i.name)}</b><div class="q">الكمية: ${esc(i.qty)}</div><div class="m">${esc(i.sku)} ${esc(i.asin)}</div></div></div>`).join('')}</section>`;
-    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تجهيز أمازون ${list.length}</title><style>
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تجهيز ${esc(nm)} ${list.length}</title><style>
       body{font-family:system-ui,Tahoma,sans-serif;margin:0;color:#222}.o{page-break-after:always;padding:24px 28px;max-width:720px;margin:auto}
       h2{margin:0 0 4px}.m{color:#666;font-size:.9em}.it{display:flex;gap:16px;align-items:center;border:1px solid #ddd;border-radius:8px;padding:10px;margin-top:12px}
       .it img{width:220px;height:220px;object-fit:contain}.no{width:220px;height:220px;display:flex;align-items:center;justify-content:center;background:#f3f3f3;color:#999}
       .q{font-size:1.6em;font-weight:700;margin-top:6px}.bar{position:sticky;top:0;background:#fff;padding:8px;text-align:center;border-bottom:1px solid #ddd}@media print{.bar{display:none}}</style></head>
       <body><div class="bar"><button onclick="print()">🖨️ اطبع / احفظ PDF</button></div>${list.map(one).join('')}</body></html>`;
   }
-  let prepFile = null;
-  async function amazonPrepBtn(btn) {
-    if (prepFile) { const fs = [prepFile]; prepFile = null; btn.textContent = '📦 ملف تجهيز أمازون';
+  const prepFiles = {};
+  async function prepBtn(btn, c = 'amazon') {
+    const label = `📦 ملف تجهيز ${CONNECTORS[c]?.name || c}`;
+    if (prepFiles[c]) { const fs = [prepFiles[c]]; prepFiles[c] = null; btn.textContent = label;
       if (canShareFiles(fs)) return navigator.share({ files: fs }).catch(e => { if (e.name !== 'AbortError') saveAll(fs); });
       return saveAll(fs); }
-    btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز صور المنتجات…';
-    try { const r = await store.call('bundles', { brandId: brand.id, action: 'amazonPrep' });
-      if (!r.orders?.length) { toast('مفيش طلبات أمازون مستنية تجهيز'); btn.textContent = t; return; }
+    btn.disabled = true; btn.textContent = '⏳ بيجهّز صور المنتجات…';
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'prep', channel: c });
+      if (!r.orders?.length) { toast('مفيش طلبات مستنية تجهيز'); btn.textContent = label; return; }
       if (r.missing?.length) toast('ناقص: ' + r.missing.join(' · '));
-      prepFile = new File([new TextEncoder().encode(prepHtml(r.orders))], `تجهيز أمازون ${r.orders.length}.html`, { type: 'text/html' });
+      prepFiles[c] = new File([new TextEncoder().encode(prepHtml(r.orders, c))], `تجهيز ${CONNECTORS[c]?.name || c} ${r.orders.length}.html`, { type: 'text/html' });
       btn.textContent = `📤 ${r.orders.length} طلب جاهزين — دوس ابعت`;
-    } catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; } finally { btn.disabled = false; }
+    } catch (e) { toast('⚠️ ' + e.message); btn.textContent = label; } finally { btn.disabled = false; }
   }
 
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -356,30 +361,53 @@ export async function render(ctx) {
       <body><div class="bar"><button onclick="print()">🖨️ اطبع / احفظ PDF</button></div>${list.map(i => Array.from({ length: copies }, () => one(i)).join('')).join('')}</body></html>`;
   }
   function myBundles() {
-    const list = (mine || []).filter(b => b.status === 'open' || (b.sentAt && Date.now() - new Date(b.sentAt) < 2 * 864e5));
+    const list = (mine || []).filter(b => b.status === 'open');
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
       h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. «📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.'),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
-      hasAmazon() ? h('div', {}, h('button', { class: 'btn small', onclick: e => amazonPrepBtn(e.currentTarget) }, '📦 ملف تجهيز أمازون'),
-        h('span', { class: 'muted small' }, ' طلبات أمازون اللي لسه ماتشحنتش، بصورة كل منتج') ) : null,
       R.parcel ? h('div', { class: 'muted small' }, '📐 لو هتصدر بوليصة يدوي من المتجر: ' + R.parcel) : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
         e.currentTarget.disabled = true;
         try { const r = await store.call('bundles', { brandId: brand.id, action: 'collect' }); toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'مفيش طلبات متصدرة برّه التجميعات (آخر 3 أيام)'); await load(); }
         catch (x) { toast('⚠️ ' + x.message); } } }, '➕ جمّع الطلبات اللي اتصدرت ومش في تجميعة') : null,
       list.map(b => h('div', { class: 'ff-bundle' },
-        h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${b.n} طلب · ${b.status === 'open' ? 'مفتوحة' : 'اتبعتت ' + ago(b.sentAt)}`)),
+        h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
         h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
         b.orders.filter(o => o.problem).map(o => h('div', { class: 'small', style: 'background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
         h('div', { class: 'ff-files' },
-          h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل'),
-          h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF'),
+          b.channel === 'salla' ? h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل') : null,
+          b.channel !== 'salla' && R.amazonPrep !== 'off' ? h('button', { class: 'btn small primary', onclick: e => prepBtn(e.currentTarget, b.channel) }, `📦 ملف تجهيز ${CONNECTORS[b.channel]?.name || b.channel}`) : null,
+          b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
           b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
             try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
             catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
           b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
+  }
+
+  // ✅ تجميعات اتبعتت: تتقفل من «التجميعات» وتيجي هنا، وكل واحدة تتفتح وتعرض الطلبات اللي جواها وملفاتها
+  let openSent = null, showSent = false;
+  function sentBundles() {
+    const list = (mine || []).filter(b => b.status === 'sent').sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
+    if (!list.length) return null;
+    return h('div', { class: 'card' },
+      h('button', { class: 'link', onclick: () => { showSent = !showSent; draw(); } }, h('strong', {}, `✅ تجميعات اتبعتت (${list.length}) ${showSent ? '▴' : '▾'}`)),
+      showSent ? list.map(b => h('div', { class: 'ff-bundle' },
+        h('button', { class: 'link', style: 'text-align:start', onclick: () => { openSent = openSent === b.id ? null : b.id; draw(); } },
+          h('b', {}, (openSent === b.id ? '▾ ' : '▸ ') + b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · اتبعتت ${ago(b.sentAt)}${b.sentBy ? ' · ' + b.sentBy.split('@')[0] : ''}`)),
+        openSent === b.id ? h('div', {},
+          h('div', { class: 'ff-sent-list' }, b.orders.map(o => h('div', { class: 'ff-line small' },
+            h('b', {}, o.ref), o.customer ? ' · ' + o.customer : '', o.city ? ' · ' + o.city : '',
+            o.tracking ? h('span', { class: 'chip', style: 'margin-inline-start:6px' }, '🚚 ' + (o.courier ? o.courier.replace(/\s*\(.*\)$/, '') + ' ' : '') + o.tracking) : null,
+            o.gift ? ' 🎁' : '',
+            Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
+            o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null))),
+          h('div', { class: 'ff-files' },
+            b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
+            b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
+              try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
+              catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null)) : null)) : null);
   }
 
   function bundles() {
@@ -504,17 +532,30 @@ export async function render(ctx) {
   function otherChannels() {
     if (!others?.length) return null;
     const by = others.reduce((r, o) => ((r[o.channel] ||= []).push(o), r), {});
-    return h('div', { class: 'card' }, h('b', {}, `🏪 طلبات منصات تانية بتتشحن من عندنا: ${others.length}`),
-      h('div', { class: 'small muted' }, 'البوليصة بتطلع من لوحة المنصة نفسها لحد ما ربطها يكمل هنا.'),
-      Object.entries(by).map(([ch, os]) => h('div', { class: 'ff-order' }, h('div', { class: 'ff-o-head' }, h('b', {}, `${CONNECTORS[ch]?.icon || ''} ${CONNECTORS[ch]?.name || ch}`), h('span', { class: 'chip' }, os.length)),
-        h('div', { class: 'small', dir: 'auto', style: 'white-space:pre-line' }, os.slice(0, 10).map(o => `#${o.number} · ${(o.items || []).map(i => (i.name || i.sku) + ' ×' + i.qty).join('، ').slice(0, 80)}`).join('\n')),
-        h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, 'تفاصيل المنصة ←'))));
+    const inOpen = new Set((mine || []).filter(b => b.status === 'open').flatMap(b => b.orders.map(o => b.channel + ':' + o.ref)));
+    return Object.entries(by).map(([ch, all]) => {
+      const os = all.filter(o => !inOpen.has(ch + ':' + o.number)), steps = stepsFor(ch);
+      if (!os.length) return null;
+      return h('div', { class: 'card' },
+        h('div', { class: 'ff-o-head' }, h('strong', {}, `${chName(ch)}: تجهيز الطلبات`), h('span', { class: 'chip' }, os.length)),
+        h('div', { class: 'muted small' }, 'طلبات المنصة دي اللي بتتشحن من عندنا ولسه مفتوحة (اللي المنصة بتشحنها بنفسها مش هنا).'),
+        steps ? h('div', { class: 'small', style: 'background:#f6f3ee;border-radius:6px;padding:6px 8px;margin:6px 0' }, '🧭 ' + steps) : null,
+        os.slice(0, 30).map(o => h('div', { class: 'ff-line small' }, h('b', {}, '#' + o.number), ' · ', ago(o.createdAt), o.customer?.city ? ' · ' + o.customer.city : '', ' · ',
+          (o.items || []).map(i => (i.name || i.sku) + (i.qty > 1 ? ' ×' + i.qty : '')).join('، ').slice(0, 90),
+          ch === 'amazon' ? h('a', { href: `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}`, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح في لوحة المنصة ↗') : null)),
+        h('div', { class: 'ff-files' },
+          R.amazonPrep !== 'off' && live(ch) ? h('button', { class: 'btn small', onclick: e => prepBtn(e.currentTarget, ch) }, `📦 ملف تجهيز ${CONNECTORS[ch]?.name || ch}`) : null,
+          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`${os.length} طلب ${CONNECTORS[ch]?.name || ch} اتجهزوا؟ هيدخلوا تجميعة ${CONNECTORS[ch]?.name || ch} المفتوحة، ولما تسلّمها دوس «✅ اتبعتت».`, async () => {
+            const r = await store.call('bundles', { brandId: brand.id, action: 'addChannel', channel: ch, numbers: os.map(o => String(o.number)) });
+            toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'كلهم في التجميعة قبل كده'); }) }, '✅ اتجهزوا ← التجميعة') : null,
+          h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, 'تفاصيل المنصة ←')));
+    });
   }
 
   function draw() {
     if (full) return;
     root.replaceChildren(...[
-      actions(), orders(), otherChannels(), myBundles(), bundles(),
+      actions(), orders(), ...(otherChannels() || []), myBundles(), sentBundles(), bundles(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
   }
 

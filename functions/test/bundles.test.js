@@ -31,3 +31,13 @@ test('giftOf: نص الإهداء والمستلم من أماكن مختلفة'
   assert.ok(!g.texts.includes('عبارة الإهداء'));
   assert.deepEqual(g.images, ['https://cdn.x/a.png']);
 });
+
+import { selfShipped, prepOrderUrl } from '../src/bundles.js';
+test('channel prep: platform-shipped orders are excluded, order link per platform', () => {
+  assert.equal(selfShipped({ channel: 'amazon', ext: { amazon: { fulfillment: 'AFN' } } }), true);
+  assert.equal(selfShipped({ channel: 'amazon', ext: { amazon: { fulfillment: 'MFN' } } }), false);
+  assert.equal(selfShipped({ channel: 'noon', ext: { noon: { fulfillment: 'FBN' } } }), true);
+  assert.equal(selfShipped({ channel: 'trendyol', ext: {} }), false);
+  assert.equal(prepOrderUrl({ channel: 'amazon', number: '405-1' }), 'https://sellercentral.amazon.sa/orders-v3/order/405-1');
+  assert.equal(prepOrderUrl({ channel: 'noon', number: 'N1' }), null);
+});
