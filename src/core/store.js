@@ -459,7 +459,7 @@ async function demoJourney(db, user, a, save) {
     const q = M.requests[a.id]; const lines = [...(q.lines || [])];
     if (a.act === 'lineDel') { put('requests', a.id, { lines: lines.filter(l => l.id !== a.lineId) }); return { ok: true }; }
     const L = a.line; const i = lines.findIndex(l => l.id === L.id);
-    const row = { id: L.id || 'L' + Date.now().toString(36), name: L.name || '', size: L.size || null, price: L.price === '' || L.price == null ? null : +L.price, salePrice: L.salePrice === '' || L.salePrice == null ? null : +L.salePrice, notes: L.notes || null, category: L.category || null, weight: L.weight ? +L.weight : null };
+    const row = { id: L.id || 'L' + Date.now().toString(36), name: L.name || '', size: L.size || null, price: L.price === '' || L.price == null ? null : +L.price, salePrice: L.salePrice === '' || L.salePrice == null ? null : +L.salePrice, notes: L.notes || null, category: L.category || null, weight: L.weight ? +L.weight : null, props: J.lineProps(cfg, L.category || q.category, L.props), sizeOf: L.sizeOf || null };
     if (i >= 0) lines[i] = { ...lines[i], ...row }; else lines.push(row);
     put('requests', a.id, { lines });
     if ('cost' in L) { M.costs['req__' + a.id] = { lines: { ...(M.costs['req__' + a.id]?.lines || {}), [row.id]: L.cost === '' || L.cost == null ? null : +L.cost } }; save(); }

@@ -65,7 +65,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           // الطلب (فيه الكلمات المفتاحية) للقواعد
           const reqCode = a.kind === 'item' && cur?.journey?.req;
           const req = reqCode ? (await tx.get(D.doc(`${base}/requests/${String(reqCode).slice(0, 150)}`))).data() || null : null;
-          const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note }, cur, { req });
+          const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note, target: a.target }, cur, { req });
           // سجل المنتج/الطلب (مين عمل إيه) على المستند نفسه، غير سجل نشاط المنصة
           const logKey = a.kind === 'item' ? 'journey.log' : 'log';
           tx.update(ref, { ...r.patch, at: nowIso(), by: who.email, ...(a.op !== 'save' ? { [logKey]: FieldValue.arrayUnion({ at: nowIso(), by: who.email, byName: who.name, text: r.log }) } : {}) });
@@ -129,7 +129,8 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           }
           if (i >= 0 && lines[i].sku) throw new HttpsError('failed-precondition', `السطر ده اتعمله منتج (${lines[i].sku})، عدّله من الكتالوج.`);
           const row = { id: i >= 0 ? lines[i].id : 'L' + Date.now().toString(36), name: str(L.name, 300), category: str(L.category, 200) || null, size: str(L.size, 100) || null,
-            weight: numOrNull(L.weight), price: numOrNull(L.price), salePrice: numOrNull(L.salePrice), ship: str(L.ship, 100) || null, notes: str(L.notes, 3000) || null, skuWanted: str(L.skuWanted, 60) || null };
+            weight: numOrNull(L.weight), price: numOrNull(L.price), salePrice: numOrNull(L.salePrice), ship: str(L.ship, 100) || null, notes: str(L.notes, 3000) || null, skuWanted: str(L.skuWanted, 60) || null,
+            props: J.lineProps(cfg, str(L.category, 200) || q.category, L.props), sizeOf: str(L.sizeOf, 60) || null };
           if (i >= 0) lines[i] = { ...lines[i], ...row }; else lines.push(row);
           tx.update(ref, { lines, at: nowIso(), by: who.email });
           if ('cost' in L) tx.set(cref, { lines: { [row.id]: numOrNull(L.cost) }, code }, { merge: true });
@@ -160,6 +161,11 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           const cost = cs.data()?.lines?.[lines[i].id] ?? null;
           const { sku, item } = J.startProduct(cfg, q, lines[i], { skus, cost, by: who.email });
           const id = itemId(sku);
+          // ➕ وزن تاني: النوتات بتتاخد من المنتج الأصلي على طول
+          if (!item.journey.data.fragNotes && item.journey.data.sizeOf && noteSrc) {
+            const o = noteSrc.items.find(x => !x.deleted && x.sku === item.journey.data.sizeOf)?.journey?.data?.fragNotes;
+            if (o) { item.journey.data.fragNotes = o; item.journey.data.notesFrom = item.journey.data.sizeOf; }
+          }
           // 🌸 النوتات تلقائي من منتج مستوحى من نفس العطر (لو القسم قالبه فيه نوتات)
           if (!item.journey.data.fragNotes && noteSrc) {
             const m = J.notesMatch(cfg, { name: item.name, category: item.category, reqName: q.name }, noteSrc.items, noteSrc.reqs);
@@ -297,6 +303,10 @@ export const journeyRemind = onSchedule({ region: 'europe-west1', schedule: 'eve
       const [its, rqs] = await Promise.all([db().collection(`${P(b.id)}/items`).where('status', '==', 'journey').get(), db().collection(`${P(b.id)}/requests`).get()]);
       const items = its.docs.map(d => ({ id: d.id, ...d.data() })), reqs = rqs.docs.map(d => ({ id: d.id, ...d.data() }));
       await tell(b.id, null, J.remindPlan(cfg, reqs, items));
+      // 🩺 ملخص الصبح للإدارة: نفس الفحص، رسالة واحدة (بيحتاج الجاهز للرفع كمان)
+      const ready = (await db().collection(`${P(b.id)}/items`).where('status', '==', 'ready').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+      const dg = J.digestPlan(cfg, reqs, [...items, ...ready]);
+      if (dg) { const ms = (await db().collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() })); await tell(b.id, null, [{ to: J.digestTo(ms, b.id), ...dg }]); }
     } catch (e) { console.warn('journeyRemind', b.id, e.message); }
   }
 });
