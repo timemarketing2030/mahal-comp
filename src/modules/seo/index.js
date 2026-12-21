@@ -2,7 +2,6 @@
 // القراية من السيرفر (seoSearch) بحساب المنصة، والربط إعداد في البراند: modules.seo.gscSite و modules.seo.gaProperty.
 import { h, empty } from '../../core/ui.js';
 import { workTab } from './work.js';
-import { connectTab } from './connect.js';
 
 const ui = { days: 28, tab: 'gsc' };
 const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
@@ -48,10 +47,10 @@ const DEVICES = { MOBILE: 'موبايل', DESKTOP: 'كمبيوتر', TABLET: 'ت
 export async function render(ctx) {
   const tabs = h('div', { class: 'tabs' }), body = h('div', {});
   const draw = async () => {
-    tabs.replaceChildren(...[['gsc', '📈 الأداء'], ['work', '🧹 شغل السيو'], ['connect', '🔌 الربط']].map(([k, l]) =>
+    tabs.replaceChildren(...[['gsc', '📈 الأداء'], ['work', '🧹 شغل السيو']].map(([k, l]) =>
       h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
-    body.replaceChildren(ui.tab === 'work' ? await workTab(ctx) : ui.tab === 'connect' ? await connectTab(ctx) : await gscTab(ctx));
+    body.replaceChildren(ui.tab === 'work' ? await workTab(ctx) : await gscTab(ctx));
   };
   await draw();
   return h('div', { class: 'seo' }, tabs, body);
@@ -69,12 +68,12 @@ async function gscTab({ store, brand }) {
     try { r = await store.call('seoSearch', { brandId: brand.id, days: ui.days, fresh }); }
     catch (e) { show(bar, h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
     if (!r.linked) {
-      show(empty('سيرش كونسول وأناليتكس مش متربطين بالبراند ده لسه.'), h('p', {}, 'الربط من تاب «🔌 الربط» فوق: بياخد دقيقتين ومحتاج إيميل المنصة بس.'));
+      show(empty('سيرش كونسول وأناليتكس مش متربطين بالبراند ده لسه.'), h('p', {}, 'الربط من الإدارة ← «🔎 سيرش كونسول وأناليتكس»: بياخد دقيقتين ومحتاج إيميل المنصة بس.'));
       return;
     }
     const gscPart = r.gscError ? h('p', { class: 'err' }, '⚠️ ', r.gscError) : r.totals ? gscBlock(r) : null;
-    show(bar, h('h3', {}, '🔎 بحث جوجل (سيرش كونسول)'), gscPart || h('p', { class: 'muted' }, 'سيرش كونسول مش متربط. اربطه من «🔌 الربط».'),
-      h('h3', {}, '📊 الزيارات (أناليتكس)'), r.ga ? gaBlock(r.ga) : r.gaError ? h('p', { class: 'err' }, '⚠️ ', r.gaError) : h('p', { class: 'muted' }, 'أناليتكس مش متربط. اربطه من «🔌 الربط».'));
+    show(bar, h('h3', {}, '🔎 بحث جوجل (سيرش كونسول)'), gscPart || h('p', { class: 'muted' }, 'سيرش كونسول مش متربط. اربطه من الإدارة ← «🔎 سيرش كونسول وأناليتكس».'),
+      h('h3', {}, '📊 الزيارات (أناليتكس)'), r.ga ? gaBlock(r.ga) : r.gaError ? h('p', { class: 'err' }, '⚠️ ', r.gaError) : h('p', { class: 'muted' }, 'أناليتكس مش متربط. اربطه من الإدارة ← «🔎 سيرش كونسول وأناليتكس».'));
   };
   await load();
   return wrap;
