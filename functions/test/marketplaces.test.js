@@ -102,3 +102,42 @@ test('نون: صف تقرير الكتالوج ← المنتج الموحّد،
   assert.deepEqual(noonCatalogParams({ country_code: { type: 'string' } }, 'SA'), { country_code: 'sa' });
   assert.deepEqual(noonCatalogParams(null), { country_code: 'sa' });
 });
+
+test('أمازون: صف التقرير ← المنتج الموحّد، FBA مابيتقارنش كميته، والتحديث سعر واحد + كمية', async () => {
+  const P = await import('../src/products.js');
+  const { parseTsv, amazonOfferPatches } = await import('../src/marketplaces.js');
+  const rows = parseTsv('item-name\tseller-sku\tprice\tquantity\tasin1\tfulfillment-channel\tstatus\n'
+    + 'عود ملكي\tOud_001\t150.00\t7\tB0AAA\tDEFAULT\tActive\n'
+    + 'دهن\tDhn_001\t90\t\tB0BBB\tAMAZON_EU\tActive\n');
+  rows[1]._fba = 0;
+  const a = P.fromChannel.amazon(rows[0], { country: 'SA' }), b = P.fromChannel.amazon(rows[1]);
+  assert.equal(a.ref, 'Oud_001'); assert.equal(a.price, 150); assert.equal(a.qty, 7); assert.equal(a.status, 'live'); assert.equal(a.url, 'https://www.amazon.sa/dp/B0AAA');
+  assert.equal(b.fba, true); assert.equal(b.qty, 0); assert.equal(b.status, 'out');
+  // FBA: الكمية مش فرق
+  assert.deepEqual(P.diff({ sku: 'Dhn_001', qty: 50 }, b).map(d => d.field), []);
+  // سعر واحد: الكتالوج 200 قبل الخصم و150 بعده = نفس سعر أمازون
+  const it = { sku: 'Oud_001', name: 'عود ملكي', price: 200, salePrice: 150, qty: 9, cost: 50 };
+  const m = P.match([it], [a], 'amazon', {});
+  assert.deepEqual(m.rows[0].diffs.map(d => d.field).filter(f => f !== 'cost'), ['qty']);
+  const plan = P.planPush('amazon', it, a, {});
+  assert.equal(plan.action, 'update'); assert.deepEqual(plan.payload, { quantity: 9 });
+  // منتج مش على أمازون: مايتعملش من هنا
+  assert.equal(P.planPush('amazon', it, null, {}).action, 'blocked');
+  const patches = amazonOfferPatches({ price: 150, quantity: 9 }, 'A17E79C6D8DWNP', 'SAR');
+  assert.equal(patches[0].path, '/attributes/purchasable_offer'); assert.equal(patches[0].value[0].our_price[0].schedule[0].value_with_tax, 150);
+  assert.deepEqual(patches[1].value, [{ fulfillment_channel_code: 'DEFAULT', quantity: 9 }]);
+  assert.ok(P.PUSH_CHANNELS.includes('amazon') && !P.PUSH_CHANNELS.includes('noon'));
+});
+
+test('قاعدة سعر المنصة والتعديل الخاص بالمنتج عليها', async () => {
+  const P = await import('../src/products.js');
+  const it = { sku: 'X1', name: 'x', price: 100, salePrice: 80, qty: 40, cost: 10 };
+  const r = P.forChannel(it, 'trendyol', { markupPct: 10, roundTo: 5, qtyMax: 25 });
+  assert.equal(r.price, 110); assert.equal(r.salePrice, 90); assert.equal(r.qty, 25);
+  const o = P.forChannel({ ...it, perChannel: { trendyol: { price: 130, qty: 3 } } }, 'trendyol', { markupPct: 10 });
+  assert.equal(o.price, 130); assert.equal(o.salePrice, 88); assert.equal(o.qty, 3);
+  assert.equal(P.forChannel(it, 'salla', {}).price, 100);
+  const remote = { ref: 'BC1', channel: 'trendyol', sku: 'X1', price: 110, salePrice: 90, qty: 25, status: 'live' };
+  assert.equal(P.planPush('trendyol', it, remote, { markupPct: 10, roundTo: 5, qtyMax: 25 }).action, 'same');
+  assert.ok(P.priceAdjusted(it, 'trendyol', { markupPct: 10 })); assert.ok(!P.priceAdjusted(it, 'salla', {}));
+});

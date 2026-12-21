@@ -21,7 +21,7 @@ export const GUIDES = {
     'في صف تطبيق «Mahal Comp»: من عمود LWA credentials دوس View، وانسخ Client identifier و Client secret.',
     'من السهم ▾ جنب Edit App دوس Authorize ← Authorize app، وانسخ الـ Refresh token (بيبدأ بـ Atzr|).',
     'في المنصة الزق التلاتة، واكتب السوق (SA أو AE أو EG)، ودوس «جرّب واربط».',
-  ], note: 'أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة، عشان كده المفاتيح بتتلزق مرة واحدة. عنوان العميل والبوليصات محتاجين صلاحية Direct-to-Consumer Shipping (مقيدة) من بروفايل المطوّر.' },
+  ], note: 'أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة، عشان كده المفاتيح بتتلزق مرة واحدة. عنوان العميل والبوليصات محتاجين صلاحية Direct-to-Consumer Shipping (مقيدة) من بروفايل المطوّر. منتجات أمازون ومخزونها في قسم المنتجات محتاجين صلاحيات Product Listing و Pricing و Amazon Fulfillment في التطبيق، وتحديث السعر والكمية محتاج Merchant Token في المنتجات ← الإعدادات.' },
   trendyol: { name: 'ترينديول', where: 'القنوات ← ترينديول ← ربط', steps: [
     ['ادخل ', L('لوحة بائع ترينديول', 'https://partner.trendyol.com/'), ' بحساب صاحب الحساب الرئيسي (المستخدمين الفرعيين مابيشوفوش المفاتيح).'],
     'من اسم الحساب فوق ← Account Details (معلومات الحساب) ← Integration Details (معلومات التكامل).',

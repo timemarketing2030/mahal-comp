@@ -11,9 +11,9 @@ import * as J from './journey.js';
 import { journeyTab } from './journey-ui.js';
 import { marketTab, myChannels } from './market.js';
 
-const CHANNELS = ['salla', 'woocommerce', 'trendyol', 'noon'];
-// المنصات اللي بنرفع عليها من الكتالوج (نون قراءة بس لحد دلوقتي، وترينديول السعر والمخزون للموجود)
-const PUSH_CHANNELS = ['salla', 'woocommerce', 'trendyol'];
+// المنصات وقدراتها من مكان واحد (P.CAPS في model.js): أي منصة بيع جديدة بتظهر هنا لوحدها
+const CHANNELS = P.PRODUCT_CHANNELS;
+const PUSH_CHANNELS = P.PUSH_CHANNELS;
 const STATUS = { journey: '🧭 في الرحلة', draft: '📝 مسودة', ready: '✅ جاهز للرفع', live: '🟢 ظاهر', hidden: '🙈 مخفي', out: '⛔ خلص', paused: '⏸️ موقوف' };
 const FIELD_TYPES = { text: 'نص', num: 'رقم', money: 'مبلغ', list: 'قايمة (بفاصلة)', bool: 'نعم/لا' };
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
@@ -282,6 +282,7 @@ function details(env, it) {
     h('div', {}, h('label', {}, 'الحالة'), h('select', { disabled: !can.edit, onchange: e => { d.status = e.target.value; } }, Object.entries(STATUS).map(([k, l]) => h('option', { value: k, selected: (d.status || 'draft') === k }, l)))),
     can.push ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!d.allowLoss, onchange: e => { d.allowLoss = e.target.checked; } }), ' ارفعه حتى لو الربح بالسالب') : null,
     remotes.length ? h('ul', { class: 'small' }, remotes) : null,
+    perChannelBox(env, d),
     h('div', { class: 'bar' },
       can.edit ? h('button', { class: 'primary', onclick: async () => {
         if (!P.stripHtml(d.sku) || !P.stripHtml(d.name)) return toast('⚠️ الكود والاسم لازم');
@@ -289,6 +290,24 @@ function details(env, it) {
         try { await saveItem(env, d, `${isNew ? 'أضاف' : 'عدّل'} منتج ${d.sku}`); box.close(); toast('✅ اتحفظ'); env.redraw(); } catch (e) { toast('⚠️ ' + e.message); }
       } }, '💾 احفظ') : null,
       h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')));
+}
+// تعديل خاص للمنتج على منصة واحدة (بيغلب قاعدة سعر المنصة): سعر، سعر بعد الخصم، كمية، أو «مايتعرضش عليها»
+function perChannelBox(env, d) {
+  const { can, live, state } = env;
+  const chs = (live || []).filter(c => P.CAPS[c]?.push);
+  if (!chs.length) return null;
+  d.perChannel ||= {};
+  const row = c => {
+    const o = d.perChannel[c] ||= {};
+    const auto = P.forChannel({ ...d, perChannel: {} }, c, state.settings?.channels?.[c] || {});
+    const inp = (k, ph) => h('input', { value: o[k] ?? '', placeholder: ph, dir: 'ltr', inputmode: 'decimal', readonly: !can.edit, onchange: e => { o[k] = P.toNum(e.target.value); } });
+    return h('tr', {}, h('td', {}, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`),
+      h('td', {}, inp('price', auto.price ?? '—')), h('td', {}, P.CAPS[c].singlePrice ? h('span', { class: 'muted small' }, 'سعر واحد') : inp('salePrice', auto.salePrice ?? '—')), h('td', {}, inp('qty', auto.qty ?? '∞')),
+      h('td', {}, h('input', { type: 'checkbox', checked: !!o.off, disabled: !can.edit, onchange: e => { o.off = e.target.checked; } })));
+  };
+  return h('details', { class: 'card' }, h('summary', {}, '🛒 سعر وكمية خاصين بكل منصة'),
+    h('p', { class: 'muted small' }, 'الفاضي بياخد من الكتالوج بقاعدة سعر المنصة (الرقم الباهت هو اللي هيتبعت). اكتب رقم عشان يغلب القاعدة للمنتج ده بس.'),
+    h('table', {}, h('thead', {}, h('tr', {}, ['المنصة', 'السعر', 'بعد الخصم', 'الكمية', 'مخفي عليها'].map(x => h('th', {}, x)))), h('tbody', {}, chs.map(row))));
 }
 // صور المنتج: أول صورة الرئيسية. ترتيب ومسح، وهات من فولدره على الدرايف، وارفع صور جديدة لفولدره، أو حط رابط.
 function gallery(env, d, isNew) {
@@ -435,7 +454,8 @@ function channelsTab(env) {
   const channel = ui.channel;
   const remotes = state.remote.filter(r => r.channel === channel);
   const pull = state.pulls[channel];
-  const { rows, onlyRemote } = P.match(state.items, remotes, channel);
+  const chSet = state.settings?.channels?.[channel] || {};
+  const { rows, onlyRemote } = P.match(state.items, remotes, channel, chSet);
   const withDiff = rows.filter(r => r.remote && r.diffs.length);
   const notThere = rows.filter(r => !r.remote);
   const sameN = rows.filter(r => r.remote && !r.diffs.length).length;
@@ -462,10 +482,10 @@ function channelsTab(env) {
       h('thead', {}, h('tr', {}, ['المنتج', 'الحقل', 'في الكتالوج', `على ${CONNECTORS[channel]?.name}`, ''].map(x => h('th', {}, x)))),
       h('tbody', {}, withDiff.flatMap(({ item, remote, diffs }) => diffs.map((d, i) => h('tr', {},
         i === 0 ? h('td', { rowspan: diffs.length }, h('b', {}, item.sku), h('div', { class: 'small' }, item.name),
-          can.edit ? h('button', { class: 'link small', onclick: async () => { await take(item, remote, diffs.map(x => x.field)); redraw(); } }, '⬅️ خد كله من المنصة') : null,
+          can.edit ? h('button', { class: 'link small', onclick: async () => { await take(item, remote, diffs.map(x => x.field).filter(f => !(['price', 'salePrice'].includes(f) && P.priceAdjusted(item, channel, chSet)))); redraw(); } }, '⬅️ خد كله من المنصة') : null,
           can.push ? h('button', { class: 'link small', onclick: () => pushDialog(env, [item.id]) }, '🚀 ارفع اللي في الكتالوج') : null) : null,
         h('td', {}, P.FIELD_LABEL[d.field] || d.field), h('td', { class: 'l' }, show(d.local)), h('td', { class: 'r' }, show(d.remote)),
-        h('td', {}, can.edit && (d.field !== 'cost' || can.cost) ? h('button', { class: 'link small', onclick: async () => { await take(item, remote, [d.field]); redraw(); } }, '⬅️ خد ده') : null))))))) 
+        h('td', {}, can.edit && (d.field !== 'cost' || can.cost) && !(['price', 'salePrice'].includes(d.field) && P.priceAdjusted(item, channel, chSet)) ? h('button', { class: 'link small', onclick: async () => { await take(item, remote, [d.field]); redraw(); } }, '⬅️ خد ده') : null))))))) 
       : empty(remotes.length ? `مفيش فروق في الحقول المتربطة (${sameN} منتج زي بعض).` : 'دوس «اسحب» الأول.');
   } else if (ui.cmp === 'remote') {
     const sel = new Set();
@@ -506,6 +526,12 @@ function remoteTable(list, sel, brand, showCost) {
       h('td', {}, STATUS[r.status] || r.status), h('td', {}, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, '↗') : null))))));
 }
 
+// إيه اللي بيتعمل من هنا على كل منصة (من P.CAPS)
+function capsNote(c) {
+  const k = P.CAPS[c];
+  if (!k) return 'المنصة دي لسه مالهاش منتجات هنا.';
+  return [k.pull ? 'بنسحب منتجاتها ومخزونها' + (k.auto ? ' كل 6 ساعات' : '') : null, k.push ? (k.create ? 'بنرفع عليها الجديد والتعديلات' : 'بنحدّث الموجود عليها (السعر والكمية)') : 'قراءة بس لحد دلوقتي'].filter(Boolean).join(' · ');
+}
 // ─────────── الإعدادات: أعمدة البراند الخاصة + كل منصة ───────────
 function settingsTab(env) {
   const { brand, store, state, redraw, live } = env;
@@ -522,8 +548,15 @@ function settingsTab(env) {
     const o = s.channels[c] ||= {};
     const def = c === 'salla' ? 15 : 0;
     return h('div', { class: 'card' }, h('h4', {}, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`),
+      h('p', { class: 'muted small' }, capsNote(c)),
       h('label', {}, 'الأسعار على المنصة دي من غير ضريبة بنسبة (%) — 0 لو السعر عليها شامل الضريبة'),
       h('input', { value: o.taxPct ?? def, dir: 'ltr', inputmode: 'decimal', onchange: e => { o.taxPct = P.toNum(e.target.value) ?? def; } }),
+      h('label', {}, 'قاعدة السعر على المنصة دي: سعر الكتالوج + نسبة % + مبلغ ثابت، وبعدين تقريب لفوق لأقرب (مثلاً 5). فاضي = نفس سعر الكتالوج'),
+      h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' },
+        ...[['markupPct', 'زيادة %'], ['markupAdd', 'مبلغ ثابت'], ['roundTo', 'تقريب لأقرب']].map(([k, ph]) => h('input', { value: o[k] ?? '', placeholder: ph, dir: 'ltr', inputmode: 'decimal', onchange: e => { o[k] = P.toNum(e.target.value); } }))),
+      h('label', {}, 'أقصى كمية تتعرض على المنصة دي (فاضي = كل المخزون)'),
+      h('input', { value: o.qtyMax ?? '', dir: 'ltr', inputmode: 'numeric', onchange: e => { o.qtyMax = P.toNum(e.target.value); } }),
+      ...(P.CAPS[c]?.fields || []).map(f => h('div', {}, h('label', {}, f.label), h('input', { value: o[f.id] || '', dir: f.ltr ? 'ltr' : 'auto', onchange: e => { o[f.id] = e.target.value.trim(); } }))),
       c === 'salla' ? h('div', {}, h('label', {}, 'رقم الماركة على سلة (بتتحط على المنتج الجديد)'), h('input', { value: o.brandRef || '', dir: 'ltr', onchange: e => { o.brandRef = e.target.value.trim(); } })) : null,
       h('label', {}, 'أرقام الأقسام: سطر لكل قسم «الاسم=الرقم» (اللي مش مكتوب بيتعرف لوحده من أسماء الأقسام على المنصة). وقسم من رقم الكود: «Oud_001-005=الرقم» يعني الأكواد من 1 لـ 5 بتاخد القسم ده كمان'),
       h('textarea', { rows: 3, dir: 'auto', onchange: e => { o.categoryMap = e.target.value; } }, o.categoryMap || ''),

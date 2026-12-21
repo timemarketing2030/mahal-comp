@@ -6,11 +6,13 @@ import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
 import { loadRules } from './rules.js';
-import { trendyolProducts, trendyolProduct, trendyolPriceStock, noonSession, noonCatalogCsv, parseCsv } from './marketplaces.js';
+import { trendyolProducts, trendyolProduct, trendyolPriceStock, noonSession, noonCatalogCsv, parseCsv, amazonListingsTsv, parseTsv, amazonFbaStock, amazonListing, amazonPatchOffer } from './marketplaces.js';
 
 // السحب (المقارنة والمخزون) من كل دول، والرفع على اللي ليها toChannel (نون قراءة بس لحد دلوقتي)
-export const SUPPORTED = ['salla', 'woocommerce', 'trendyol', 'noon'];
-export const PUSH = ['salla', 'woocommerce', 'trendyol'];
+// المنصات وقدراتها من مكان واحد (P.CAPS): منصة جديدة = سطر هناك + مصدر سحب ومرسِل هنا
+export const SUPPORTED = P.PRODUCT_CHANNELS;
+export const PUSH = P.PUSH_CHANNELS;
+export const AUTO_PULL = P.PRODUCT_CHANNELS.filter(c => P.CAPS[c].auto);
 // تكلفة نسخة المنصة بتتحفظ مع تكاليف الكتالوج (مقفولة على مدير القسم والحسابات) مش في نسخة المنصة اللي أي حد في القسم يقراها
 export const REMOTE_COST = 'remote__';
 // رسالة الخطأ + الحقول اللي المنصة رفضتها (من غيرها «invalid_fields» مابتقولش إيه الغلط)
@@ -23,7 +25,7 @@ const errMsg = b => {
 export async function loadSettings(db, B) {
   return (await db.doc(`${B}/m/products/config/settings`).get()).data() || {};
 }
-const chOpts = (settings, type) => ({ taxPct: 0, ...(type === 'salla' ? { taxPct: 15 } : {}), ...(settings.channels?.[type] || {}) });
+const chOpts = (settings, type, s = null) => ({ taxPct: 0, ...(type === 'salla' ? { taxPct: 15 } : {}), ...(type === 'amazon' && s ? { country: (s.marketplaces || ['SA'])[0] } : {}), ...(settings.channels?.[type] || {}) });
 
 async function channelOf(db, WS, brand, type) {
   const ch = (brand.channels || []).find(c => c.type === type && c.status === 'live' && c.secretKey);
@@ -68,6 +70,16 @@ async function* noonPages(s, opts) {
   const list = rows.filter(r => r.partner_sku || r.partnersku || r.sku_partner || r.seller_sku);
   for (let i = 0; i < list.length; i += 500) yield list.slice(i, i + 500);
 }
+// أمازون: تقرير كل المنتجات + مخزون FBA للي أمازون شايلاه
+async function* amazonPages(s) {
+  const rows = parseTsv(await amazonListingsTsv(s, Date.now() + 200e3)).filter(r => r['seller-sku']);
+  if (rows.some(r => !/^(default|merchant)?$/i.test(r['fulfillment-channel'] || ''))) {
+    const fba = await amazonFbaStock(s).catch(e => { console.warn('amazon fba', e.message); return new Map(); });
+    for (const r of rows) if (fba.has(r['seller-sku'])) r._fba = fba.get(r['seller-sku']);
+  }
+  for (let i = 0; i < rows.length; i += 500) yield rows.slice(i, i + 500);
+}
+const SOURCES = { trendyol: s => trendyolPages(s), noon: (s, o) => noonPages(s, o), amazon: s => amazonPages(s) };
 const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'Content-Type': 'application/json' });
 
 // سحب منتجات منصة واحدة لنسخة المنصة. اللي اتشال من المنصة بيتشال من النسخة.
@@ -76,11 +88,11 @@ export async function pullChannel(db, WS, brandId, type) {
   const brand = (await db.doc(B).get()).data();
   const settings = await loadSettings(db, B);
   const { s } = await channelOf(db, WS, brand, type);
-  const opts = chOpts(settings, type);
+  const opts = chOpts(settings, type, s);
   const C = `${B}/m/products/remote`;
   const seen = new Set();
   const list = [];
-  const src = type === 'trendyol' ? trendyolPages(s) : type === 'noon' ? noonPages(s, opts) : pages(type, s);
+  const src = SOURCES[type] ? SOURCES[type](s, opts) : pages(type, s);
   for await (const page of src) for (const p of page) {
     const d = P.fromChannel[type](p, opts);
     const id = `${type}_${d.ref}`;
@@ -144,7 +156,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
 
   const { s } = await channelOf(db, WS, brand, type);
-  const send = type === 'salla' ? await sallaSender(s) : type === 'trendyol' ? trendyolSender(s) : wooSender(s);
+  const send = type === 'salla' ? await sallaSender(s) : type === 'trendyol' ? trendyolSender(s) : type === 'amazon' ? amazonSender(s, opts) : wooSender(s);
   for (const p of plan) {
     if (p.action === 'variant') {
       // خيار جوه المنتج الأساسي: الخيار ← قيمته ← كود وسعر الـ variant
@@ -289,6 +301,22 @@ function trendyolSender(s) {
     return p;
   };
   send.get = ref => trendyolProduct(s, ref);
+  return send;
+}
+// أمازون: تحديث السعر والكمية للموجود بس (الكود = ref). محتاج Merchant Token من إعدادات المنتجات.
+// أمازون بتطبّق التحديث خلال دقايق، فبنرجّع اللي اتبعت فوق آخر قراية لحد السحب الجاي.
+function amazonSender(s, opts) {
+  const seller = String(opts.sellerId || '').trim();
+  const send = async (action, ref, payload) => {
+    if (action !== 'update') throw new Error('منتج جديد على أمازون لسه مش متاح من هنا.');
+    if (!seller) throw new Error('اكتب Merchant Token بتاع أمازون في المنتجات ← الإعدادات ← أمازون الأول.');
+    await amazonPatchOffer(s, seller, ref, payload);
+    const row = await amazonListing(s, seller, ref).catch(() => ({ 'seller-sku': ref }));
+    if (payload.price != null) row.price = payload.price;
+    if (payload.quantity != null && /^(default|merchant)?$/i.test(row['fulfillment-channel'] || '')) row.quantity = payload.quantity;
+    return row;
+  };
+  send.get = ref => amazonListing(s, seller, ref);
   return send;
 }
 function wooSender(s) {
