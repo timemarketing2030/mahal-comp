@@ -65,3 +65,27 @@ export function brandLogo(b, size = 28) {
 export const brandLabel = b => brandLogoUrl(b) ? b.name : `${brandMark(b)} ${b.name}`;
 // رموز بتظهر على كل الأجهزة (ويندوز وأندرويد وآيفون القديم)
 export const LOGO_CHOICES = ['🏺','🌙','⭐','🌿','🌹','🌸','🍃','🔥','💎','👑','🕌','🐪','🌴','☕','🍯','🧴','💐','🎁','🛍️','📦','🏷️','🦅','🐎','🌾','🍂','🌺','✨','💫','🌟','⚜️','🔱','🎯'];
+
+// حماية المكتوب في أي حوار <dialog>: لو اتكتب فيه حاجة وماتحفظتش، Esc أو زرار «إغلاق» يسألوا الأول.
+// (الحفظ الناجح بيقفل الحوار من الكود مباشرة، فمابيعدّيش من هنا.)
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !globalThis.__mahalDlgGuard) {
+  globalThis.__mahalDlgGuard = true;
+  const ASK = 'فيه كتابة ماتحفظتش. تقفل من غير حفظ؟';
+  const dlgOf = t => t?.closest?.('dialog');
+  const touch = e => { const d = dlgOf(e.target); const t = e.target;
+    // خانات البحث والفلترة مش «كتابة» تتحفظ
+    if (d && !t.readOnly && t.type !== 'file' && t.type !== 'search' && !(t.placeholder || '').includes('🔍')) d.dataset.touched = '1'; };
+  document.addEventListener('input', touch, true);
+  document.addEventListener('change', touch, true);
+  // Esc
+  document.addEventListener('cancel', e => {
+    const d = e.target;
+    if (d?.tagName === 'DIALOG' && d.dataset.touched && !confirm(ASK)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  // زرار «إغلاق» بتاع الحوار
+  document.addEventListener('click', e => {
+    const b = e.target?.closest?.('button'); const d = dlgOf(b);
+    if (!b || !d || !d.dataset.touched || !/^(إغلاق|إلغاء)\s*✕?$/.test(b.textContent.trim())) return;
+    if (!confirm(ASK)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
