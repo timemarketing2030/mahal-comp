@@ -378,7 +378,9 @@ function boardView(env, cfg, who, allOpen) {
   const list = state.items.filter(i => i.status === 'journey' && !i.deleted).sort((a, b) => String(J.since(a) || '').localeCompare(String(J.since(b) || '')));
   const recent = state.items.filter(i => i.journey && i.status !== 'journey' && !i.deleted && i.journey.doneAt && days(i.journey.doneAt) <= 14);
   // عدد اللي مستني عند كل مرحلة
-  const waiting = steps.map(s => [s, allOpen.filter(t => t.kind === 'item' && t.step.id === s.id).length]);
+  // وأقدم واحد واقف بقاله كام يوم (⚠️ لو عدّى حد البراند rules.staleDays)
+  const stale = cfg.rules?.staleDays ?? 3;
+  const waiting = steps.map(s => { const ts = allOpen.filter(t => t.kind === 'item' && t.step.id === s.id); return [s, ts.length, ts.reduce((m, t) => Math.max(m, days(t.since) || 0), 0)]; });
   const cell = (it, s) => {
     const stt = J.stepState(cfg, it, s), r = it.journey?.steps?.[s.id];
     const can = J.canStep(cfg, who, s.id) || who.isMgr;
@@ -387,7 +389,7 @@ function boardView(env, cfg, who, allOpen) {
       can && stt !== 'waiting' ? h('button', { class: 'link', onclick: () => stepDialog(env, cfg, who, 'item', it, s) }, txt) : txt);
   };
   return h('div', {},
-    h('div', { class: 'chips', style: 'margin:6px 0' }, waiting.map(([s, n]) => h('span', { class: 'chip ' + (n ? 'open' : '') }, `${s.icon} ${s.name}: ${n}`))),
+    h('div', { class: 'chips', style: 'margin:6px 0' }, waiting.map(([s, n, d]) => h('span', { class: 'chip ' + (n ? 'open' : ''), style: n && d > stale ? 'border-color:#c0392b;color:#c0392b;font-weight:bold' : '', title: n && d > stale ? `واقف أكتر من ${stale} أيام` : '' }, `${s.icon} ${s.name}: ${n}` + (n && d ? ` · أقدمهم ${d} يوم` + (d > stale ? ' ⚠️' : '') : '')))),
     list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'board' },
       h('thead', {}, h('tr', {}, h('th', {}, 'الكود'), h('th', {}, 'المنتج'), h('th', {}, 'الطلب'), steps.map(s => h('th', { title: s.name }, s.icon)), h('th', {}, 'عند مين'))),
       h('tbody', {}, list.map(it => h('tr', {},
@@ -403,7 +405,7 @@ function boardView(env, cfg, who, allOpen) {
 // 📏 أرقام القواعد للبراند (اللي مايتكتبش بياخد القيمة الافتراضية)
 const RULE_KEYS = [['seo.titleMin', 'عنوان السيو: أقل حروف'], ['seo.titleMax', 'عنوان السيو: أكتر حروف'], ['seo.descMin', 'وصف السيو: أقل حروف'], ['seo.descMax', 'وصف السيو: أكتر حروف'],
   ['seo.urlMax', 'الرابط: أكتر حروف'], ['seo.tagsMin', 'الوسوم: أقل عدد'], ['seo.tagsMax', 'الوسوم: أكتر عدد'], ['seo.altsMin', 'Alt: أقل عدد'], ['seo.altMax', 'Alt: أكتر حروف'],
-  ['sentence.min', 'الجملة: أقل حروف'], ['sentence.max', 'الجملة: أكتر حروف'], ['sentence.keywords', 'الجملة: كام كلمة مفتاحية'], ['minLinks', 'الهيبرة: أقل عدد لينكات']];
+  ['sentence.min', 'الجملة: أقل حروف'], ['sentence.max', 'الجملة: أكتر حروف'], ['sentence.keywords', 'الجملة: كام كلمة مفتاحية'], ['minLinks', 'الهيبرة: أقل عدد لينكات'], ['staleDays', 'تنبيه التأخير: بعد كام يوم']];
 function rulesCard(s, save) {
   const R = J.rulesOf(s);
   const get = k => k.split('.').reduce((o, x) => o?.[x], R);
@@ -414,6 +416,25 @@ function rulesCard(s, save) {
     h('label', { class: 'small', style: 'display:block;margin-top:8px' }, 'ختم آخر الوصف (اسم البراند أو جملة الضمان، فاضي = من غير ختم)',
       h('input', { type: 'text', value: s.design?.seal || '', style: 'width:100%', onchange: e => { s.design = { ...(s.design || {}), seal: e.target.value.trim() }; } })),
     h('button', { class: 'primary', onclick: e => save('عدّل قواعد الوصف والسيو', e.target) }, '💾 احفظ'));
+}
+// ملفات الدرايف للمنتجات اللي خلصت مراحلها قبل ما الملفات تتعمل (أو ملف ناقص منها)
+function filesCard(env) {
+  const { store, brand, state } = env;
+  const due = () => state.items.filter(i => i.journey && !i.deleted).map(i => [i, J.driveFilesDue(i).filter(f => !i.journey.files?.[f.key])]).filter(([, f]) => f.length);
+  const out = h('p', { class: 'muted small' });
+  const n = due().length;
+  return h('div', { class: 'card' }, h('h3', {}, '📁 ملفات الدرايف'),
+    h('p', { class: 'muted small' }, 'بعد ما الوصف أو السيو أو الاعتماد يخلص، المنصة بتكتب ملف في فولدر المنتج على الدرايف لوحدها. الزرار ده للمنتجات اللي خلصت قبل كده أو ملفها ماتعملش.'),
+    h('p', {}, n ? `${n} منتج ناقصه ملفات.` : '✅ كل المنتجات ملفاتها موجودة.'),
+    n ? h('button', { class: 'btn', onclick: async e => {
+      e.target.disabled = true; const list = due(); let ok = 0; const bad = [];
+      for (const [k, [it]] of list.entries()) {
+        out.textContent = `بيعمل ملفات ${it.sku} (${k + 1} من ${list.length})…`;
+        try { await store.call('journeyAct', { brandId: brand.id, act: 'files', id: it.id }); ok++; } catch (err) { bad.push(`${it.sku}: ${err.message}`); if (bad.length >= 3) break; }
+      }
+      out.textContent = `✅ اتعمل ${ok} منتج` + (bad.length ? ` · ⚠️ ${bad.join(' · ')}` : '');
+      if (ok) env.reload ? env.reload() : env.redraw();
+    } }, '📁 اعمل الملفات الناقصة') : null, out);
 }
 function settingsView(env, cfg) {
   const { store, brand, state } = env;
@@ -451,6 +472,7 @@ function settingsView(env, cfg) {
         h('textarea', { rows: 10, dir: 'auto', style: 'width:100%', onchange: e => { s.templates = parseTpl(e.target.value); } }, tplText),
         h('button', { class: 'primary', onclick: e => save('عدّل قوالب الوصف', e.target) }, '💾 احفظ'))),
     rulesCard(s, save),
+    filesCard(env),
     h('div', { class: 'card' }, h('h3', {}, '📦 النقل من النظام القديم'),
       h('p', { class: 'muted small' }, 'بيقرا الطلبات والمنتجات من تطبيق المنتجات القديم (من غير ما يغيّر فيه حاجة) ويكتبها هنا بنفس المرحلة اللي كل منتج واقف فيها. المنتجات اللي اتبدأت هنا مابتتلمسش.'),
       h('div', { class: 'bar' },
