@@ -234,7 +234,16 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     out.push({ icon: '⏰', text: `تصعيدات عملاء متأخرة${who ? ' (عند ' + who + ')' : ''}`, count: late.length, href: `#/${brand.id}/csbot`, warn: true, kind: 'team' });
   })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
-  if (on('content') && cr && cr !== 'viewer') out.push({ icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href: `#/${brand.id}/content` });
+  if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
+    const href = `#/${brand.id}/content`, generic = { icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href };
+    // العدّاد من داتا الاستوديو نفسه (للبراند اللي عنده استوديو متوصل)، ولو ماتقراش يفضل السطر العام
+    if (!brand.modules?.content?.legacyUrl) { out.push(generic); return; }
+    const c = await import('./content/mine.js').then(M => M.myCount(store, em)).catch(() => undefined);
+    if (c === undefined) { out.push(generic); return; }
+    if (!c || !c.n) return;
+    if (c.late) out.push({ icon: '⏰', text: 'قطع محتوى متأخرة عن ميعادها عندك', count: c.late, href, warn: true });
+    out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late });
+  })().catch(() => {}));
   // مسؤول قناة بيع (أمازون، نون، ترينديول…): الطلبات المفتوحة عليها والمنتجات اللي لسه مااترفعتش
   const myCh = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');
   if (myCh.length) jobs.push((async () => {
