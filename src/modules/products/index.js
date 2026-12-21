@@ -11,7 +11,9 @@ import * as J from './journey.js';
 import { journeyTab } from './journey-ui.js';
 import { marketTab, myChannels } from './market.js';
 
-const CHANNELS = ['salla', 'woocommerce'];
+const CHANNELS = ['salla', 'woocommerce', 'trendyol', 'noon'];
+// المنصات اللي بنرفع عليها من الكتالوج (نون قراءة بس لحد دلوقتي، وترينديول السعر والمخزون للموجود)
+const PUSH_CHANNELS = ['salla', 'woocommerce', 'trendyol'];
 const STATUS = { journey: '🧭 في الرحلة', draft: '📝 مسودة', ready: '✅ جاهز للرفع', live: '🟢 ظاهر', hidden: '🙈 مخفي', out: '⛔ خلص', paused: '⏸️ موقوف' };
 const FIELD_TYPES = { text: 'نص', num: 'رقم', money: 'مبلغ', list: 'قايمة (بفاصلة)', bool: 'نعم/لا' };
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
@@ -205,7 +207,7 @@ function catalogTab(env) {
   const pasteBtn = can.edit ? h('button', { class: 'btn', onclick: () => pasteDialog(env) }, '📥 لصق من إكسل / شيت') : null;
   const csvBtn = can.edit && h('button', { class: 'btn', onclick: () => exportCsv(env, cols) }, '⬇️ نزّل CSV');
   const selAll = can.edit && h('button', { class: 'btn', onclick: () => { const r = rowsNow(); const all = r.every(i => ui.sel.has(i.id)); r.forEach(i => all ? ui.sel.delete(i.id) : ui.sel.add(i.id)); fill(); } }, '☑️ اختار الظاهر');
-  const pushBtn = can.push && live.length ? h('button', { class: 'primary', onclick: () => { if (!ui.sel.size) return toast('اختار منتجات الأول'); pushDialog(env, [...ui.sel]); } }, '🚀 ارفع المختارين') : null;
+  const pushBtn = can.push && live.some(c => PUSH_CHANNELS.includes(c)) ? h('button', { class: 'primary', onclick: () => { if (!ui.sel.size) return toast('اختار منتجات الأول'); pushDialog(env, [...ui.sel]); } }, '🚀 ارفع المختارين') : null;
   const driveBtn = can.edit ? h('button', { class: 'btn', title: 'صور كل منتج مختار من فولدره على الدرايف', onclick: async e => {
     if (!ui.sel.size) return toast('اختار منتجات الأول');
     e.target.disabled = true; e.target.textContent = 'بيجيب الصور…';
@@ -397,8 +399,10 @@ function exportCsv({ state, brand }, cols) {
 
 // ─────────── الرفع على المنصة (معاينة ثم تنفيذ) ───────────
 async function pushDialog(env, ids) {
-  const { live, store, brand } = env;
-  let channel = ui.channel || live[0];
+  const { store, brand } = env;
+  const live = env.live.filter(c => PUSH_CHANNELS.includes(c));
+  if (!live.length) return toast('مفيش منصة متربطة نقدر نرفع عليها.');
+  let channel = live.includes(ui.channel) ? ui.channel : live[0];
   const out = h('div', {}, h('p', { class: 'muted' }, 'بيجهّز المعاينة (بيسحب منتجات المنصة الأول عشان يقارن)…'));
   const pick = live.length > 1 ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
   const box = modal(h('h3', {}, `🚀 الرفع على ${CONNECTORS[channel]?.name}`), pick, out);
@@ -427,7 +431,7 @@ async function pushDialog(env, ids) {
 // ─────────── المنصات: نسخة من منتجات كل منصة + المقارنة + الاستيراد ───────────
 function channelsTab(env) {
   const { brand, store, can, state, live, redraw } = env;
-  if (!live.length) return empty('البراند ده مش متربط بسلة أو ووكومرس لسه. اربطه من الإدارة ← إعدادات البراند ← المنصات.');
+  if (!live.length) return empty('البراند ده مش متربط بمنصة بيع لسه. اربطه من الإدارة ← إعدادات البراند ← المنصات.');
   const channel = ui.channel;
   const remotes = state.remote.filter(r => r.channel === channel);
   const pull = state.pulls[channel];

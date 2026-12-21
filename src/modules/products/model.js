@@ -85,6 +85,44 @@ export const fromChannel = {
       status: p.status !== 'publish' ? 'hidden' : p.stock_status === 'outofstock' ? 'out' : 'live',
       url: p.permalink || null, adminUrl: null,
     };
+  },  // ترينديول: كل «variant» (باركود) منتج لوحده. الصف = المحتوى + variant واحد (_v). الأسعار شامل الضريبة.
+  trendyol(p, { taxPct = 0 } = {}) {
+    const v = p._v || {};
+    const list = r2(v.price?.listPrice), sale = r2(v.price?.salePrice);
+    const st = v.archived || v.blacklisted || v.locked || v.onSale === false ? 'hidden' : (toNum(v.stock?.quantity) ?? 0) <= 0 ? 'out' : 'live';
+    const img = u => !u ? null : /^https?:/i.test(u) ? u : 'https://cdn.dsmcdn.com' + (u.startsWith('/') ? '' : '/') + u;
+    return {
+      ref: String(v.barcode), channel: 'trendyol', sku: v.stockCode || v.barcode || null, name: text(p.title),
+      category: p.category?.name || null, categories: p.category?.id ? [{ id: String(p.category.id), name: p.category.name || '' }] : [],
+      price: withTax(list ?? sale, taxPct), salePrice: sale != null && list != null && sale < list ? withTax(sale, taxPct) : null,
+      cost: null, qty: toNum(v.stock?.quantity) ?? 0, weight: null, subtitle: null, description: p.description || '',
+      seoTitle: null, seoDesc: null, seoSlug: null, tags: null,
+      images: (p.images || []).map(i => img(i.url)).filter(Boolean),
+      brandRef: p.brand?.id ? String(p.brand.id) : null, contentId: p.contentId != null ? String(p.contentId) : null,
+      status: st, rawStatus: v.locked ? 'locked' : v.archived ? 'archived' : v.blacklisted ? 'blacklisted' : v.onSale ? 'onSale' : 'notOnSale',
+      url: v.productUrl || null, adminUrl: null,
+    };
+  },
+  // نون: صف من تقرير الكتالوج (CSV). أسامي الأعمدة بتختلف شوية، فبناخد أول عمود موجود من كل مجموعة.
+  noon(row, { taxPct = 0 } = {}) {
+    const pick = (...keys) => { for (const k of keys) { const v = row[k]; if (v != null && String(v).trim() !== '') return String(v).trim(); } return null; };
+    const msrp = r2(toNum(pick('msrp', 'was_price', 'list_price'))), price = r2(toNum(pick('price', 'selling_price', 'offer_price', 'sale_price')));
+    const regular = msrp && price && msrp > price ? msrp : price ?? msrp;
+    const qty = toNum(pick('stock', 'quantity', 'stock_qty', 'available_quantity', 'stock_gross', 'fbn_stock'));
+    const liveRaw = String(pick('is_live', 'live', 'is_active', 'active', 'status', 'offer_status') ?? '').toLowerCase();
+    const off = /^(0|false|no|inactive|not ?live|offline|disabled)$/.test(liveRaw);
+    const ps = pick('partner_sku', 'partnersku', 'sku_partner', 'seller_sku');
+    const imgs = Object.keys(row).filter(k => /image/.test(k)).map(k => row[k]).filter(u => /^https?:/i.test(String(u || '')));
+    return {
+      ref: String(ps), channel: 'noon', sku: ps, name: text(pick('title', 'product_title', 'title_en', 'title_ar', 'name', 'product_name') || ''),
+      category: pick('category', 'category_name', 'family', 'product_type'), categories: [],
+      price: withTax(regular, taxPct), salePrice: msrp && price && price < msrp ? withTax(price, taxPct) : null,
+      cost: null, qty: qty == null ? null : qty, weight: null, subtitle: null, description: '',
+      seoTitle: null, seoDesc: null, seoSlug: null, tags: null, images: imgs,
+      noonSku: pick('noon_sku', 'sku', 'nsku', 'sku_child'), pskuCode: pick('psku_code'),
+      status: off ? 'hidden' : qty != null && qty <= 0 ? 'out' : 'live', rawStatus: liveRaw || null,
+      url: pick('url', 'product_url', 'pdp_url'), adminUrl: null,
+    };
   },
 };
 
@@ -175,6 +213,12 @@ export const toChannel = {
       out.status = hidden || it.status === 'hidden' ? 'draft' : 'publish';
     } else if (it.status === 'hidden' || it.status === 'live') out.status = it.status === 'hidden' ? 'draft' : 'publish';
     return out;
+  },  // ترينديول: السعر والمخزون بس (الباركود بيتحط وقت الإرسال). salePrice لازم يبقى ≤ listPrice.
+  trendyol(it, { taxPct = 0 } = {}) {
+    const list = noTax(toNum(it.price), taxPct);
+    const sale = it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(toNum(it.salePrice), taxPct) : list;
+    const unlimited = it.qty == null || it.qty === '';
+    return { listPrice: list ?? undefined, salePrice: sale ?? undefined, quantity: unlimited ? undefined : Math.max(0, Math.round(+it.qty)) };
   },
 };
 // ووكومرس بيرفض رابط صورة من غير امتداد (زي صور الدرايف): الامتداد بعد # مابيتبعتش مع الطلب بس بيعدّي الفحص
@@ -192,9 +236,10 @@ export const PAYLOAD_KEYS = {
     seoSlug: ['metadata_url'], tags: ['tags'], category: ['categories'] },
   woocommerce: { name: ['name'], price: ['regular_price', 'sale_price'], salePrice: ['regular_price', 'sale_price'], qty: ['manage_stock', 'stock_quantity'],
     weight: ['weight'], subtitle: ['short_description'], description: ['description'], seoSlug: ['slug'], category: ['categories'], status: ['status'], images: ['images'] },
+  trendyol: { price: ['listPrice', 'salePrice'], salePrice: ['listPrice', 'salePrice'], qty: ['quantity'] },
 };
 // سلة بتحتاج الاسم والسعر في أي تحديث
-const ALWAYS = { salla: ['name', 'price'], woocommerce: [] };
+const ALWAYS = { salla: ['name', 'price'], woocommerce: [], trendyol: [] };
 
 // ─────────── المقارنة ───────────
 const numEq = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(+a - +b) < 0.011);
@@ -324,12 +369,16 @@ export const breakEven = (it, taxPct = 15, rule = null) => {
   return k > 0 ? r2((c + (freeShip(it) ? R.ship || 0 : 0)) / k) : null;
 };
 
+// منصات بنقرا منها بس لحد دلوقتي، ومنصات التحديث فيها للموجود بس (الإضافة الجديدة محتاجة تصنيف وخصائص المنصة)
+export const NO_PUSH = { noon: 'نون: بنقرا المنتجات والمخزون بس لحد دلوقتي (مفتاح نون قراءة فقط)' };
+export const CREATE_LATER = { trendyol: 'منتج جديد على ترينديول محتاج تصنيف وخصائص ترينديول: لسه مش متاح من هنا، اتحدّث الموجود بس' };
 // خطة الرفع لمنتج واحد على منصة: إنشاء ولا تحديث الحقول اللي اتغيرت ولا مفيش حاجة.
 // remote = نسخته على المنصة لو موجود. opts: taxPct, categoryId, brandRef, hidden, allowLoss
 export function planPush(type, it, remote, opts = {}) {
   const to = toChannel[type];
-  if (!to) return { action: 'skip', reason: 'المنصة دي لسه مش مدعومة للرفع' };
+  if (!to) return { action: 'skip', reason: NO_PUSH[type] || 'المنصة دي لسه مش مدعومة للرفع' };
   if (isVariant(it, type)) return planVariant(type, it, opts);
+  if (!remote && CREATE_LATER[type]) return { action: 'blocked', problems: [CREATE_LATER[type]] };
   if (!remote) {
     const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
     // سلة بترفض المنتج الجديد من غير وزن (422 weight)

@@ -6,8 +6,11 @@ import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
 import { loadRules } from './rules.js';
+import { trendyolProducts, trendyolProduct, trendyolPriceStock, noonSession, noonCatalogCsv, parseCsv } from './marketplaces.js';
 
-export const SUPPORTED = ['salla', 'woocommerce'];
+// السحب (المقارنة والمخزون) من كل دول، والرفع على اللي ليها toChannel (نون قراءة بس لحد دلوقتي)
+export const SUPPORTED = ['salla', 'woocommerce', 'trendyol', 'noon'];
+export const PUSH = ['salla', 'woocommerce', 'trendyol'];
 // تكلفة نسخة المنصة بتتحفظ مع تكاليف الكتالوج (مقفولة على مدير القسم والحسابات) مش في نسخة المنصة اللي أي حد في القسم يقراها
 export const REMOTE_COST = 'remote__';
 // رسالة الخطأ + الحقول اللي المنصة رفضتها (من غيرها «invalid_fields» مابتقولش إيه الغلط)
@@ -49,6 +52,22 @@ async function* pages(type, s) {
     }
   }
 }
+// ترينديول: كل محتوى ممكن يبقى فيه كذا باركود، وكل باركود منتج لوحده في المقارنة
+async function* trendyolPages(s) {
+  for (let page = 0; page < 100; page++) {
+    const b = await trendyolProducts(s, page, 100);
+    const list = (b.content || []).flatMap(c => (c.variants || []).map(v => ({ ...c, variants: undefined, _v: v })));
+    if (list.length) yield list;
+    if (!(b.content || []).length || page + 1 >= (b.totalPages || 1)) return;
+  }
+}
+// نون: مفيش قايمة منتجات في الـ API، فبنطلب تقرير الكتالوج (بياخد دقيقة أو اتنين)
+async function* noonPages(s, opts) {
+  const ses = await noonSession(s);
+  const rows = parseCsv(await noonCatalogCsv(ses, opts.country || 'sa', Date.now() + 220e3));
+  const list = rows.filter(r => r.partner_sku || r.partnersku || r.sku_partner || r.seller_sku);
+  for (let i = 0; i < list.length; i += 500) yield list.slice(i, i + 500);
+}
 const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'Content-Type': 'application/json' });
 
 // سحب منتجات منصة واحدة لنسخة المنصة. اللي اتشال من المنصة بيتشال من النسخة.
@@ -61,7 +80,8 @@ export async function pullChannel(db, WS, brandId, type) {
   const C = `${B}/m/products/remote`;
   const seen = new Set();
   const list = [];
-  for await (const page of pages(type, s)) for (const p of page) {
+  const src = type === 'trendyol' ? trendyolPages(s) : type === 'noon' ? noonPages(s, opts) : pages(type, s);
+  for await (const page of src) for (const p of page) {
     const d = P.fromChannel[type](p, opts);
     const id = `${type}_${d.ref}`;
     seen.add(id); list.push({ id, ...d });
@@ -91,7 +111,7 @@ export async function loadCatalog(db, B, ids = null) {
 
 // الرفع: dryRun يرجّع الخطة بس. بيسحب منتجات المنصة الأول عشان المقارنة تبقى على آخر حاجة.
 export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, by = null } = {}) {
-  if (!SUPPORTED.includes(type)) throw new Error('الرفع على المنصة دي لسه مش مدعوم.');
+  if (!PUSH.includes(type)) throw new Error(P.NO_PUSH[type] || 'الرفع على المنصة دي لسه مش مدعوم.');
   const B = `${WS}/brands/${brandId}`;
   const brand = (await db.doc(B).get()).data();
   const settings = await loadSettings(db, B);
@@ -124,7 +144,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
 
   const { s } = await channelOf(db, WS, brand, type);
-  const send = type === 'salla' ? await sallaSender(s) : wooSender(s);
+  const send = type === 'salla' ? await sallaSender(s) : type === 'trendyol' ? trendyolSender(s) : wooSender(s);
   for (const p of plan) {
     if (p.action === 'variant') {
       // خيار جوه المنتج الأساسي: الخيار ← قيمته ← كود وسعر الـ variant
@@ -256,6 +276,19 @@ async function sallaSender(s) {
     if (!failed && ok) for (const id of remove) await call('DELETE', `products/images/${id}`).catch(e => { error = e.message; });
     return { ok, failed, error };
   };
+  return send;
+}
+// ترينديول: تحديث السعر والمخزون للموجود بس (الباركود = ref)، وبعدها نقرا المنتج تاني
+function trendyolSender(s) {
+  const send = async (action, ref, payload) => {
+    if (action !== 'update') throw new Error('منتج جديد على ترينديول لسه مش متاح من هنا.');
+    const r = await trendyolPriceStock(s, [{ barcode: String(ref), ...payload }]);
+    const p = await trendyolProduct(s, ref).catch(() => null);
+    if (!p) throw new Error('ترينديول استلمت التحديث بس المنتج مارجعش في القراية.');
+    if (!r.done) p._pending = true;
+    return p;
+  };
+  send.get = ref => trendyolProduct(s, ref);
   return send;
 }
 function wooSender(s) {

@@ -134,23 +134,80 @@ export async function noonCanExportOrders(ses) {
   const list = r.body?.export_categories || r.body?.categories || [];
   return list.some(c => (c.export_category_code || c.code) === NOON_ORDERS_EXPORT);
 }
-export async function noonOrdersCsv(ses, from, to, deadline) {
-  const day = d => d.toISOString().slice(0, 10);
-  const c = await ses.post('/impex/v1/export/create', { export_category_code: NOON_ORDERS_EXPORT, params: { from_date: day(from), to_date: day(to) } });
-  if (c.status !== 200 || !c.body?.export_code) throw new Error(`نون رفضت طلب تقرير الطلبات (${c.status}): ${String(c.body?.message || JSON.stringify(c.body)).slice(0, 160)}`);
-  const code = c.body.export_code;
+// تقرير من نون (Impex): نطلبه ونستنى الملف. params حسب نوع التقرير.
+export async function noonExportCsv(ses, code, params, deadline) {
+  const c = await ses.post('/impex/v1/export/create', { export_category_code: code, params });
+  if (c.status === 403) throw new Error('مستخدم الـ API في نون مالوش صلاحية التقارير (User Access ← Manage Role).');
+  if (c.status !== 200 || !c.body?.export_code) throw new Error(`نون رفضت طلب التقرير ${code} (${c.status}): ${String(c.body?.error?.message || c.body?.message || JSON.stringify(c.body)).slice(0, 160)}`);
+  const exportCode = c.body.export_code;
   while (Date.now() < deadline) {
     await new Promise(r => setTimeout(r, 4000));
-    const st = await ses.post('/impex/v1/export/status', { export_code: code });
-    const s = String(st.body?.export_status || '').toUpperCase();
-    if (['RUNNING', 'QUEUED', 'PENDING', 'REQUESTED', 'EXPORTING', ''].includes(s)) continue;
-    if (!['COMPLETE', 'COMPLETED', 'SUCCESS', 'PROCESSED'].includes(s) || !st.body?.download_url) throw new Error(`تقرير نون ماكملش (${s})`);
+    const st = await ses.post('/impex/v1/export/status', { export_code: exportCode });
+    const s = String(st.body?.export_status || st.body?.status || '').toUpperCase();
+    if (['RUNNING', 'QUEUED', 'PENDING', 'REQUESTED', 'EXPORTING', 'IN_PROGRESS', ''].includes(s)) continue;
+    if (!['COMPLETE', 'COMPLETED', 'SUCCESS', 'PROCESSED', 'DONE'].includes(s) || !st.body?.download_url) throw new Error(`تقرير نون ماكملش (${s})`);
     const r = await fetch(st.body.download_url, { signal: AbortSignal.timeout(60000) });
     if (!r.ok) throw new Error(`تنزيل تقرير نون فشل (${r.status})`);
     return await r.text();
   }
-  throw new Error('تقرير نون اتأخر، هيكمّل في السحب الجاي');
+  throw new Error('تقرير نون اتأخر، جرّب تاني كمان شوية');
 }
+export async function noonOrdersCsv(ses, from, to, deadline) {
+  const day = d => d.toISOString().slice(0, 10);
+  return noonExportCsv(ses, NOON_ORDERS_EXPORT, { from_date: day(from), to_date: day(to) }, deadline);
+}
+// تقرير الكتالوج (المنتجات بأسعارها ومخزونها). بنملا params من وصف التقرير نفسه: الدولة بس.
+export const NOON_CATALOG_EXPORT = 'noon_catalog_catalogexport';
+export function noonCatalogParams(spec, country = 'sa') {
+  const keys = Object.keys(spec && typeof spec === 'object' && !Array.isArray(spec) ? spec : {});
+  const out = {};
+  for (const k of keys) if (/country/i.test(k)) out[k] = String(country).toLowerCase();
+  if (!keys.length) out.country_code = String(country).toLowerCase();
+  return out;
+}
+export async function noonCatalogCsv(ses, country, deadline) {
+  const r = await ses.get('/impex/v1/export/category/list');
+  const list = r.status === 200 ? (r.body?.export_categories || r.body?.categories || []) : [];
+  const cat = list.find(c => (c.export_category_code || c.code) === NOON_CATALOG_EXPORT);
+  if (r.status === 200 && list.length && !cat) throw new Error('تقرير الكتالوج مش متاح في حساب نون ده.');
+  return noonExportCsv(ses, NOON_CATALOG_EXPORT, noonCatalogParams(cat?.params, country), deadline);
+}
+
+// ─── منتجات ترينديول ───
+// المنتجات المعتمدة (v2): كل محتوى جواه variants (باركود، مخزون، سعر). أقصى 100 في الصفحة.
+export async function trendyolProducts(s, page = 0, size = 100) {
+  const q = new URLSearchParams({ page: String(page), size: String(size) });
+  const r = await call(`${TRENDYOL_BASE}/product/sellers/${s.sellerId}/products/approved?${q}`, { headers: { ...trendyolHeaders(s), 'Accept-Language': 'ar' } });
+  if (r.status === 401) fail('ترينديول رفضت المفاتيح.');
+  if (r.status !== 200) fail(`ترينديول ردت بخطأ في المنتجات (${r.status}): ${String(r.body?.errors?.[0]?.message || r.body?.message || '').slice(0, 150)}`);
+  return r.body;
+}
+export async function trendyolProduct(s, barcode) {
+  const q = new URLSearchParams({ barcode: String(barcode), page: '0', size: '1' });
+  const r = await call(`${TRENDYOL_BASE}/product/sellers/${s.sellerId}/products/approved?${q}`, { headers: { ...trendyolHeaders(s), 'Accept-Language': 'ar' } });
+  const c = r.status === 200 ? (r.body?.content || [])[0] : null;
+  const v = c?.variants?.find(x => String(x.barcode) === String(barcode));
+  return c && v ? { ...c, _v: v } : null;
+}
+// تحديث السعر والمخزون (طابور عند ترينديول): بنستنى نتيجة الدفعة لحد 20 ثانية
+export async function trendyolPriceStock(s, items) {
+  const r = await call(`${TRENDYOL_BASE}/inventory/sellers/${s.sellerId}/products/price-and-inventory`, {
+    method: 'POST', headers: { ...trendyolHeaders(s), 'Content-Type': 'application/json' }, body: JSON.stringify({ items }),
+  });
+  if (r.status === 401 || r.status === 403) fail('ترينديول رفضت التحديث (المفاتيح أو الصلاحية).');
+  if (r.status >= 300 || !r.body?.batchRequestId) fail(`ترينديول رفضت التحديث (${r.status}): ${String(r.body?.errors?.[0]?.message || r.body?.message || '').slice(0, 150)}`);
+  const id = r.body.batchRequestId;
+  for (let i = 0; i < 5; i++) {
+    await new Promise(res => setTimeout(res, 4000));
+    const b = await call(`${TRENDYOL_BASE}/product/sellers/${s.sellerId}/products/batch-requests/${id}`, { headers: trendyolHeaders(s) });
+    if (b.status !== 200) continue;
+    const bad = (b.body?.items || []).filter(x => String(x.status).toUpperCase() === 'FAILED');
+    if (bad.length) fail('ترينديول رفضت: ' + bad.map(x => [].concat(x.failureReasons || []).join(' ')).join(' | ').slice(0, 200));
+    if (String(b.body?.status).toUpperCase() === 'COMPLETED') return { batchRequestId: id, done: true };
+  }
+  return { batchRequestId: id, done: false };
+}
+
 // CSV بسيط (فيه علامات تنصيص وفواصل جوه الخانات)
 export function parseCsv(text) {
   const rows = []; let row = [], cell = '', q = false;
