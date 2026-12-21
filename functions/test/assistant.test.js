@@ -186,3 +186,22 @@ test('مهمة عامة من غير براند: للمالك ومدير النظ
   assert.throws(() => ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x' }] }), /اختار البراند/);
   assert.equal(ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x', brandId: 'b1' }] })[0].brandId, 'b1');
 });
+
+test('المالك مايتوجّهلوش مهام، ومدير البراند بياخد تذكير مش مهمة', () => {
+  const owner = { email: 'o@x', isOwner: true }, admin = { email: 'a@x', isAdmin: true };
+  const bm = { email: 'bm@x', brands: { b1: { manager: true } } }, mm = { email: 'mm@x', brands: { b1: { modules: { orders: 'manager' } } } };
+  const brands = [{ id: 'b1', name: 'B1' }];
+  assert.equal(ai.canDirect(admin, owner, 'b1', null), false);
+  assert.equal(ai.canDirect(bm, owner, 'b1', null), false);
+  assert.throws(() => ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'o@x', title: 'x', brandId: 'b1' }] }));
+  assert.throws(() => ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'bm@x', title: 'x', brandId: 'b1' }] }), /تذكير/);
+  assert.equal(ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'mm@x', title: 'x', brandId: 'b1' }] }).length, 1);
+});
+
+test('اللي مالوش دور في البراند مايتوجّهلوش فيه حتى من المدير', () => {
+  const admin = { email: 'a@x', isAdmin: true }, w = { email: 'w@x', brands: { b1: { modules: { orders: 'viewer' } } } };
+  assert.equal(ai.canDirect(admin, w, 'b1', 'orders'), true);
+  assert.equal(ai.canDirect(admin, w, 'b2', null), false);
+  assert.equal(ai.canDirect(admin, w, 'b1', 'content'), false);
+  assert.equal(ai.canDirect(admin, { email: 'a2@x', isAdmin: true }, 'b1', null), false);
+});

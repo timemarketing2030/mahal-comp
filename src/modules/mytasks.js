@@ -50,7 +50,8 @@ export async function render(ctx) {
     return wrap;
   }
   const tasks = await store.tasks(user.email).catch(() => []);
-  const open = tasks.filter(t => !t.done && !t.cancelled)
+  // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
+  const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   const name = id => brands.find(b => b.id === id)?.name || id;
   const groups = new Map();
