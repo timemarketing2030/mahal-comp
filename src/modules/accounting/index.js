@@ -428,7 +428,68 @@ async function costsTab({ store, brand }, canEdit, redraw) {
         h('td', {}, h('button', { class: 'btn small', onclick: async () => { await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { linkTo: null }); toast('اتشال الربط'); redraw(); } }, 'شيل الربط')))))))) : null);
   })();
 
-  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), linkBox, filt, q,
+  // شيت: تنزّل المنتجات (اللي من غير تكلفة أو الكل) في ملف يتفتح في إكسل/جوجل شيت، تملا عمود التكلفة، وترفعه
+  const csvCell = v => { const t = String(v ?? ''); return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const sheetBox = canEdit ? (() => {
+    const out = h('div', { class: 'small' });
+    const down = h('button', { class: 'btn', onclick: () => {
+      const rows = (ui.costFilter === 'missing' ? missing : list).slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
+      const csv = '\ufeff' + [['id', 'المنتج', 'الكود', 'سعر البيع', 'التكلفة'], ...rows.map(c => [c.id, c.name || '', c.sku || '', c.price ?? '', c.cost ?? ''])]
+        .map(r => r.map(csvCell).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = h('a', { href: url, download: `costs-${brand.id}-${ui.costFilter === 'missing' ? 'missing' : 'all'}-${riyadh()}.csv` });
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } }, `⬇️ نزّل ${ui.costFilter === 'missing' ? 'اللي من غير تكلفة' : 'الكل'} في شيت`);
+    const parse = text => {
+      const rows = []; let row = [], cell = '', q = false;
+      text = text.replace(/^\ufeff/, '');
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+        if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t') { row.push(cell); cell = ''; }
+        else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+        else cell += ch;
+      }
+      if (cell || row.length) { row.push(cell); rows.push(row); }
+      return rows.filter(r => r.some(x => x.trim()));
+    };
+    const file = h('input', { type: 'file', accept: '.csv,text/csv', style: 'display:none', onchange: async e => {
+      const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+      const rows = parse(await f.text());
+      const head = (rows.shift() || []).map(x => x.trim());
+      const iId = head.indexOf('id'), iCost = head.findIndex(x => /التكلفة|cost/i.test(x)), iSku = head.findIndex(x => /الكود|sku/i.test(x));
+      if (iCost < 0 || (iId < 0 && iSku < 0)) { out.className = 'small err'; out.textContent = '⚠️ الملف لازم يبقى فيه عمود «التكلفة» وعمود «id» أو «الكود» (نزّل الشيت من هنا الأول).'; return; }
+      const byId = new Map(list.map(c => [c.id, c])), bySku = new Map(list.filter(c => c.sku).map(c => [String(c.sku).trim().toLowerCase(), c]));
+      const changes = [], bad = [];
+      for (const r of rows) {
+        const raw = (r[iCost] || '').trim(); if (!raw) continue;
+        const v = num(raw);
+        const c = (iId >= 0 && byId.get((r[iId] || '').trim())) || (iSku >= 0 && bySku.get((r[iSku] || '').trim().toLowerCase()));
+        if (!c) { bad.push(r[iSku] || r[iId] || '؟'); continue; }
+        if (v == null || v < 0) { bad.push((c.name || c.sku) + ' (رقم غلط)'); continue; }
+        if (c.cost != null && Math.abs(+c.cost - v) < 0.005 && c.source === 'manual') continue;
+        changes.push([c, v]);
+      }
+      out.className = 'small';
+      if (!changes.length) { out.textContent = `مفيش تكلفة جديدة في الملف.${bad.length ? ' ⚠️ مش لاقيين: ' + bad.slice(0, 10).join('، ') : ''}`; return; }
+      const go = h('button', { class: 'primary', onclick: async () => {
+        go.disabled = true; go.textContent = 'بيحفظ…';
+        for (const [c, v] of changes) await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { cost: v, source: 'manual' });
+        store.log('accounting', `حدّث تكلفة ${changes.length} منتج من شيت`, { brandId: brand.id });
+        toast(`✅ اتحدّث ${changes.length} منتج`); redraw();
+      } }, `احفظ ${changes.length} تكلفة`);
+      out.replaceChildren(h('p', {}, `هيتحدّث ${changes.length} منتج:`),
+        h('div', { class: 'table-wrap', style: 'max-height:260px;overflow:auto' }, h('table', {}, h('tbody', {}, changes.slice(0, 200).map(([c, v]) => h('tr', {},
+          h('td', {}, c.name || '—'), h('td', { dir: 'ltr' }, c.sku || ''), h('td', { class: 'muted' }, c.cost != null ? money(c.cost, cur) : '—'), h('td', {}, '← ', h('b', {}, money(v, cur)))))))),
+        bad.length ? h('p', { class: 'err' }, `⚠️ ${bad.length} سطر مش لاقيين منتجه أو الرقم غلط: ${bad.slice(0, 10).join('، ')}`) : null,
+        h('div', { class: 'chips' }, go, h('button', { class: 'btn', onclick: () => out.replaceChildren() }, 'إلغاء')));
+    } });
+    return h('div', { class: 'card' }, h('h4', {}, '📄 املا التكلفة من شيت'),
+      h('p', { class: 'muted small' }, 'نزّل الشيت، افتحه في إكسل أو جوجل شيت، اكتب التكلفة في عمودها، واحفظه CSV وارفعه. بيتطابق بالـ id أو الكود، والسطر اللي التكلفة فيه فاضية بيتساب زي ما هو. هتشوف اللي هيتغير قبل الحفظ.'),
+      h('div', { class: 'chips' }, down, h('button', { class: 'btn', onclick: () => file.click() }, '⬆️ ارفع الشيت بعد ما تملاه'), file), out);
+  })() : null;
+
+  return h('div', {}, help, h('div', { class: 'chips' }, sync, msg), sheetBox, linkBox, filt, q,
     list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'acc-costs' },
       h('thead', {}, h('tr', {}, ['المنتج', 'الكود', 'سعر البيع', 'التكلفة', 'الهامش', 'المصدر'].map(x => h('th', {}, x)))), tbody))
       : empty(canEdit ? 'لسه مفيش منتجات. دوس «حدّث من الشيت والمنصات».' : 'لسه محدش حدّث التكلفة.'),
