@@ -4,6 +4,7 @@
 import { sallaGet } from '../salla-http.js';
 import { trendyolOrders, parseNoonKey, noonSession, spGet, AMAZON } from '../marketplaces.js';
 import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
+import { aramexTest } from '../aramex.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
 
@@ -136,6 +137,13 @@ export const TESTERS = {
     const b = await otoGet(s, '/shipmentTransactions', { perPage: '100', page: '1', minDate: from, maxDate: today });
     const carriers = [...new Set((b.shipments || []).map(x => x.deliveryCompanyName).filter(Boolean))];
     return { secret: s, info: { account: 'OTO', shipments30d: (b.shipments || []).length, carriers: carriers.slice(0, 20) } };
+  },
+  // أرامكس المباشر (عقد البراند): بيانات Shipping API من مدير الحساب في أرامكس
+  async aramex(f) {
+    const s = { username: String(f.username || '').trim(), password: String(f.password || ''), accountNumber: String(f.accountNumber || '').trim(), accountPin: String(f.accountPin || '').trim(),
+      accountEntity: String(f.accountEntity || '').trim().toUpperCase(), accountCountryCode: String(f.accountCountryCode || 'SA').trim().toUpperCase() };
+    const t = await aramexTest(s);
+    return { secret: s, info: { account: `أرامكس ${s.accountNumber} (${s.accountEntity})`, cities: t.cities } };
   },
   // Fastlo: مالهاش API عام للتجار. الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO نفسه، فالربط هنا «عن طريق OTO».
   async fastlo(_fields, { brand } = {}) {

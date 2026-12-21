@@ -1,0 +1,79 @@
+// أرامكس المباشر (عقد البراند نفسه): إنشاء شحنة + رابط البوليصة PDF من Shipping Services API (JSON).
+// البيانات لكل براند في secrets/<brand>_aramex: username, password, accountNumber, accountPin, accountEntity, accountCountryCode.
+// عام لأي براند: مفيش حاجة هنا خاصة ببراند معين؛ عنوان الشحن «من» من قواعد البراند (أو فرع المتجر الافتراضي).
+const BASE = 'https://ws.aramex.net/ShippingAPI.V2';
+const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
+
+export const clientInfo = s => ({
+  UserName: String(s.username || '').trim(), Password: String(s.password || ''), Version: 'v1.0',
+  AccountNumber: String(s.accountNumber || '').trim(), AccountPin: String(s.accountPin || '').trim(),
+  AccountEntity: String(s.accountEntity || '').trim().toUpperCase(), AccountCountryCode: String(s.accountCountryCode || 'SA').trim().toUpperCase(), Source: 24,
+});
+
+async function call(path, body) {
+  let r;
+  try { r = await fetch(`${BASE}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000) }); }
+  catch (e) { fail('مقدرتش أوصل لأرامكس: ' + (e.message || e)); }
+  const text = await r.text();
+  let j; try { j = JSON.parse(text); } catch { fail(`أرامكس ردت برد مش مفهوم (${r.status}): ${text.slice(0, 160)}`); }
+  return j;
+}
+// رسايل أرامكس (Notifications) في سطر واحد
+export const notes = j => [...(j?.Notifications || []), ...((j?.Shipments || []).flatMap(s => s.Notifications || []))]
+  .map(n => [n.Code, n.Message].filter(Boolean).join(': ')).filter(Boolean).join(' · ');
+
+// اختبار الربط: قايمة مدن الدولة بنفس بيانات الحساب (بيرفض لو اليوزر/الباسورد/رقم الحساب غلط)
+export async function aramexTest(s) {
+  const ci = clientInfo(s);
+  if (!ci.UserName || !ci.Password || !ci.AccountNumber || !ci.AccountPin || !ci.AccountEntity) fail('محتاج: اسم المستخدم، الباسورد، رقم الحساب، الـ PIN، وكود الفرع (Entity).');
+  const j = await call('Location/Service_1_0.svc/json/FetchCities', { ClientInfo: ci, CountryCode: ci.AccountCountryCode, State: null, NameStartsWith: null, Transaction: { Reference1: 'mahal-test' } });
+  if (j.HasErrors) fail('أرامكس رفضت بيانات الحساب: ' + (notes(j) || 'من غير تفاصيل'));
+  return { cities: (j.Cities || []).length };
+}
+
+const party = (p, acct) => ({
+  Reference1: '', Reference2: '', AccountNumber: acct || '',
+  PartyAddress: { Line1: String(p.line || p.city || '').slice(0, 100), Line2: String(p.line2 || '').slice(0, 100), Line3: '', City: p.city || '', StateOrProvinceCode: '', PostCode: p.postCode || '', CountryCode: (p.country || 'SA').toUpperCase(),
+    Longitude: Number(p.lng) || 0, Latitude: Number(p.lat) || 0 },
+  Contact: { Department: '', PersonName: p.name || '', Title: '', CompanyName: p.company || p.name || '', PhoneNumber1: p.phone || '', PhoneNumber1Ext: '', PhoneNumber2: '', PhoneNumber2Ext: '', FaxNumber: '', CellPhone: p.phone || '', EmailAddress: p.email || '', Type: '' },
+});
+const jsonDate = d => `/Date(${d.getTime()})/`;
+
+// شحنة واحدة ← { awb, labelUrl }. لو أرامكس رفضت بيرمي رسالتها بالظبط.
+export function shipmentBody(s, { ref, shipper, consignee, pieces = 1, weight = 0.5, desc = 'Goods', cod = 0, value = 0, currency = 'SAR', dims, product }) {
+  const ci = clientInfo(s);
+  const intl = (consignee.country || 'SA').toUpperCase() !== (shipper.country || ci.AccountCountryCode).toUpperCase();
+  const pg = intl ? (product?.intlGroup || 'EXP') : (product?.domGroup || 'DOM');
+  const pt = intl ? (product?.intlType || 'PPX') : (product?.domType || 'CDS');
+  const now = new Date();
+  return {
+    ClientInfo: ci, LabelInfo: { ReportID: 9729, ReportType: 'URL' }, Transaction: { Reference1: String(ref || '') },
+    Shipments: [{
+      Reference1: String(ref || ''), Reference2: '', Reference3: '', ForeignHAWB: '', TransportType: 0, PickupLocation: '', PickupGUID: '', Comments: '', AccountingInstrcutions: '', OperationsInstructions: '',
+      Shipper: party(shipper, ci.AccountNumber), Consignee: party(consignee), ThirdParty: party({}),
+      ShippingDateTime: jsonDate(now), DueDate: jsonDate(new Date(now.getTime() + 3 * 864e5)),
+      Details: {
+        Dimensions: dims ? { Length: dims[0], Width: dims[1], Height: dims[2], Unit: 'CM' } : null,
+        ActualWeight: { Value: Number(weight) || 0.5, Unit: 'KG' }, ChargeableWeight: null,
+        DescriptionOfGoods: String(desc).slice(0, 100), GoodsOriginCountry: (shipper.country || 'SA').toUpperCase(), NumberOfPieces: Number(pieces) || 1,
+        ProductGroup: pg, ProductType: pt, PaymentType: 'P', PaymentOptions: '',
+        CustomsValueAmount: intl ? { Value: Number(value) || 0, CurrencyCode: currency } : null,
+        CashOnDeliveryAmount: Number(cod) > 0 ? { Value: Number(cod), CurrencyCode: currency } : null,
+        InsuranceAmount: null, CashAdditionalAmount: null, CashAdditionalAmountDescription: '', CollectAmount: null,
+        Services: Number(cod) > 0 ? 'CODS' : '', Items: [],
+      },
+    }],
+  };
+}
+export async function aramexCreate(s, args) {
+  const j = await call('Shipping/Service_1_0.svc/json/CreateShipments', shipmentBody(s, args));
+  const sh = (j.Shipments || [])[0];
+  if (j.HasErrors || !sh || sh.HasErrors || !sh.ID) fail('أرامكس رفضت الشحنة: ' + (notes(j) || 'من غير تفاصيل'));
+  return { awb: String(sh.ID), labelUrl: sh.ShipmentLabel?.LabelURL || null };
+}
+// رابط البوليصة من جديد (لو الرابط القديم خلص)
+export async function aramexLabel(s, awb) {
+  const j = await call('Shipping/Service_1_0.svc/json/PrintLabel', { ClientInfo: clientInfo(s), ShipmentNumber: String(awb), ProductGroup: null, OriginEntity: clientInfo(s).AccountEntity, LabelInfo: { ReportID: 9729, ReportType: 'URL' }, Transaction: { Reference1: '' } });
+  if (j.HasErrors) fail('أرامكس مارجعتش البوليصة: ' + (notes(j) || ''));
+  return j.ShipmentLabel?.LabelURL || null;
+}

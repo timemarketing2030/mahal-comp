@@ -7,6 +7,7 @@ import { relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js'
 import { spGet, AMAZON } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
+import { aramexCreate } from './aramex.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
 // السطر: كلمة من اسم الشركة => رابط فيه {tracking}
@@ -107,7 +108,7 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   const out = await PDFDocument.create(), missing = [];
   for (const o of b.orders) {
     if (o.problem) { missing.push(`${o.ref}: ${o.problem}`); if (o.problemKind !== 'wrong') continue; }
-    const url = labelUrlFor(o.courier, o.tracking, rules.labelUrls);
+    const url = o.labelUrl || labelUrlFor(o.courier, o.tracking, rules.labelUrls);
     if (!url) { missing.push(`${o.ref}: ${o.tracking ? 'مش عارف رابط بوليصة «' + (o.courier || 'الشركة') + '»' : 'البوليصة لسه ماطلعتش'}`); continue; }
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
@@ -353,4 +354,55 @@ export async function bundleOriginalInvoices(db, WS, brandId, id) {
   }
   const pages = out.getPageCount();
   return { name: `${b.orders.length} فواتير سلة.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
+}
+
+// ===== أرامكس المباشر (عقد البراند): بوليصة لطلب منصة (أمازون، نون، ترينديول…) أو أي قناة =====
+// العنوان «من»: قواعد البراند (shipFrom*) وإلا فرع المتجر الافتراضي. العنوان «إلى»: من الطلب أو من الفورم (أمازون مابتديش العنوان من غير الصلاحيات المقيدة).
+async function shipFrom(db, WS, brandId, rules = {}) {
+  const f = { name: rules.shipFromName || '', phone: rules.shipFromPhone || '', city: rules.shipFromCity || '', line: rules.shipFromLine || '', country: 'SA' };
+  if (f.name && f.phone && f.city && f.line) return f;
+  try {
+    const ctx = await sallaCtx(db, WS, brandId);
+    const st = (await salla(ctx.r, ctx.token, 'get', 'store/info').catch(() => null))?.body?.data || {};
+    const br = (await salla(ctx.r, ctx.token, 'get', 'branches?per_page=50'))?.body?.data || [];
+    const d0 = br.find(x => x.is_default) || br[0];
+    const bd = d0 ? (await salla(ctx.r, ctx.token, 'get', `branches/${d0.id}`).catch(() => null))?.body?.data || d0 : {};
+    const nm = v => (typeof v === 'object' ? v?.name_en || v?.name : v) || '';
+    const ct = bd.contacts || {};
+    f.name ||= st.name || ''; f.phone ||= String(ct.phone || ct.mobile || bd.phone || '').replace(/\s/g, ''); f.city ||= nm(bd.city);
+    f.line ||= [bd.address_description || bd.address || '', nm(bd.district), bd.street || '', bd.building_number || ''].filter(Boolean).join(', ');
+    f.postCode = bd.postal_code || '';
+  } catch { /* المتجر مش متوصل */ }
+  return f;
+}
+
+export async function aramexShip(db, WS, brandId, { channel, number, to = {}, cod = 0, pieces = 1, weight = 0.5 }, rules = {}, by) {
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+  const ax = (brand.channels || []).find(c => c.type === 'aramex' && c.status === 'live' && c.secretKey);
+  if (!ax) throw new Error('أرامكس مش متوصلة للبراند ده (الإدارة ← البراند ← القنوات ← أرامكس)');
+  if (!channel || !number) throw new Error('ناقص المنصة أو رقم الطلب');
+  // ماتتصدرش مرتين: لو الطلب في أي تجميعة وعليه بوليصة
+  const prev = (await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(80).get()).docs
+    .filter(d => d.data().channel === channel).flatMap(d => d.data().orders || []).find(o => String(o.ref) === String(number) && o.tracking);
+  if (prev) throw new Error(`الطلب ${number} ليه بوليصة قبل كده (${prev.tracking})`);
+  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('number', '==', String(number)).limit(1).get();
+  const o = q.docs[0]?.data();
+  if (!o) throw new Error('الطلب مش موجود في المنصة');
+  if (selfShipped(o)) throw new Error('الطلب ده المنصة نفسها بتشحنه');
+  const consignee = { name: to.name || o.customer?.name || '', phone: String(to.phone || '').replace(/\s/g, ''), city: to.city || o.customer?.city || '', line: to.line || '', country: (to.country || o.customer?.country || 'SA').toUpperCase(), postCode: to.postCode || '' };
+  if (!consignee.name || !consignee.phone || !consignee.city || !consignee.line) throw new Error('ناقص بيانات المستلم: الاسم والجوال والمدينة والعنوان');
+  const shipper = await shipFrom(db, WS, brandId, rules);
+  if (!shipper.phone || !shipper.city || !shipper.line) throw new Error('عنوان الشحن «من» ناقص: اكتبه في قواعد الشغل ← 🚚 شركات الشحن');
+  const sec = (await db.doc(`${WS}/secrets/${ax.secretKey}`).get()).data();
+  const desc = (o.items || []).map(i => `${i.name || i.sku} x${i.qty || 1}`).join(', ').slice(0, 100) || 'Goods';
+  const r = await aramexCreate(sec, { ref: `${channel}-${number}`, shipper, consignee, pieces, weight, desc, cod: Number(cod) || 0, value: o.total || 0, currency: o.currency || 'SAR' });
+  const row = { ref: String(number), id: null, customer: consignee.name, city: consignee.city, courier: 'أرامكس', tracking: r.awb, labelUrl: r.labelUrl, checked: true,
+    total: o.total || 0, items: (o.items || []).map(i => ({ name: i.name || i.sku, qty: i.qty || 1 })), admin: prepOrderUrl(o), at: new Date().toISOString() };
+  const col = db.collection(`${WS}/brands/${brandId}/bundles`);
+  const open = (await col.where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
+  let id;
+  if (open) { const list = (open.data().orders || []).filter(x => String(x.ref) !== String(number)); list.push(row); await open.ref.update({ orders: list, updatedAt: new Date() }); id = open.id; }
+  else id = await addToBundle(db, WS, brandId, channel, [row], by);
+  if (!open) { const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`); const b = (await ref.get()).data(); await ref.update({ orders: (b.orders || []).map(x => String(x.ref) === String(number) ? { ...x, ...row } : x) }); }
+  return { ok: true, awb: r.awb, labelUrl: r.labelUrl, bundle: id };
 }

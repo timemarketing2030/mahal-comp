@@ -151,6 +151,17 @@ export const CONNECT_FIELDS = {
     help: 'من لوحة OTO (app.tryoto.com): Settings ← API Integrations ← Connect، وانسخ الـ Refresh token. ده بيجيب كل شحنة بشركة الشحن وتكلفتها الفعلية (بعد الوزن).',
     fields: [{ id: 'refreshToken', label: 'Refresh token', placeholder: '', secret: true }],
   },
+  aramex: {
+    help: 'عقد أرامكس المباشر: اطلب من مدير حسابك في أرامكس «بيانات Shipping API»: اسم المستخدم (إيميل) والباسورد بتوعه، رقم الحساب (Account Number)، الـ PIN، وكود الفرع (Account Entity زي RUH أو JED). بعد الربط زرار «🚚 أرامكس» بيظهر في تجهيز طلبات المنصات.',
+    fields: [
+      { id: 'username', label: 'اسم المستخدم (إيميل API)', placeholder: 'api@…' },
+      { id: 'password', label: 'الباسورد', placeholder: '', secret: true },
+      { id: 'accountNumber', label: 'رقم الحساب (Account Number)', placeholder: '' },
+      { id: 'accountPin', label: 'الـ PIN', placeholder: '', secret: true },
+      { id: 'accountEntity', label: 'كود الفرع (Account Entity)', placeholder: 'RUH' },
+      { id: 'accountCountryCode', label: 'الدولة', placeholder: 'SA' },
+    ],
+  },
   fastlo: {
     help: 'Fastlo مالهاش API مفتوح للتجار. لو بتشحن معاهم عن طريق OTO، اربط OTO الأول ودوس «جرّب واربط» هنا: تكلفة شحنات Fastlo هتيجي من OTO لوحدها من غير مفاتيح.',
     fields: [],

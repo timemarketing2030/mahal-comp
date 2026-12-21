@@ -7,7 +7,7 @@ export const WRONG_DEF = 'افتح الطلب في المتجر ← السهم �
 
 export const RULE_DEFAULTS = {
   issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', afterStatus: 'keep',
-  convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '',
+  convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '', shipFromName: '', shipFromPhone: '', shipFromCity: '', shipFromLine: '',
   mirrorPrice: 'one', mirrorStatusId: '',
   bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,
   parcel: PARCEL_DEF, geoFixSteps: GEO_DEF, wrongLabelSteps: WRONG_DEF, giftFile: 'image', amazonPrep: 'images', channelSteps: CHANNEL_STEPS_DEF,

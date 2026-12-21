@@ -78,6 +78,10 @@ export const RULE_GROUPS = [
         ['same', 'نفس اللي دفعه العميل (المجاني يفضل مجاني، والإجمالي مايتغيرش)'] ] },
       { id: 'internationalMatch', type: 'text', label: 'كلمات بتعرّف الشحن الدولي', def: 'دولي|international', enforced: true },
       { id: 'shippingNote', type: 'text', label: 'ملاحظة على التحويل', def: '', placeholder: 'مثلاً: مؤقت لحد تفعيل عقد الشركة' },
+      { id: 'shipFromName', type: 'text', label: 'الشحن من: الاسم على البوليصة (للربط المباشر مع شركة الشحن)', def: '', enforced: true, placeholder: 'فاضي = اسم المتجر' },
+      { id: 'shipFromPhone', type: 'text', label: 'الشحن من: الجوال', def: '', enforced: true, placeholder: 'فاضي = جوال الفرع الافتراضي في المتجر' },
+      { id: 'shipFromCity', type: 'text', label: 'الشحن من: المدينة (بالإنجليزي زي ما شركة الشحن عايزاها)', def: '', enforced: true, placeholder: 'مثلاً: Unayzah' },
+      { id: 'shipFromLine', type: 'text', label: 'الشحن من: العنوان', def: '', enforced: true, placeholder: 'الحي، الشارع، رقم المبنى' },
     ],
   },
   {

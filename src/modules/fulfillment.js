@@ -529,6 +529,22 @@ export async function render(ctx) {
   store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
     others = os.filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment)); draw();
   }).catch(() => {});
+  // بوليصة أرامكس مباشر (عقد البراند) لطلب منصة: بيانات المستلم من لوحة المنصة (أمازون مابتديهاش لتطبيقنا)، والضغطة هي الموافقة
+  let axOpen = null;
+  function aramexForm(ch, o) {
+    const f = { name: h('input', { placeholder: 'اسم المستلم' }), phone: h('input', { placeholder: 'الجوال 05…', dir: 'ltr' }),
+      city: h('input', { placeholder: 'المدينة (بالإنجليزي)', value: o.customer?.city || '' }), line: h('input', { placeholder: 'العنوان: الحي، الشارع، رقم المبنى' }),
+      cod: h('input', { type: 'number', placeholder: 'تحصيل عند الاستلام (0 لو مدفوع)', value: o.payment?.method === 'COD' ? (o.total || '') : '' }) };
+    return h('div', { class: 'small', style: 'background:#f6f3ee;border-radius:8px;padding:8px;margin:6px 0;display:grid;gap:6px' },
+      h('div', { class: 'muted' }, `بوليصة أرامكس للطلب #${o.number}. انسخ بيانات المستلم من صفحة الطلب في لوحة المنصة.`),
+      f.name, f.phone, f.city, f.line, f.cod,
+      h('button', { class: 'btn small primary', onclick: () => confirmRun(`إصدار بوليصة أرامكس للطلب ${o.number} باسم ${f.name.value || '…'} (${f.city.value})؟ دي هتتحسب على حساب أرامكس.`, async () => {
+        const r = await store.call('bundles', { brandId: brand.id, action: 'aramexShip', channel: ch, number: String(o.number),
+          to: { name: f.name.value.trim(), phone: f.phone.value.trim(), city: f.city.value.trim(), line: f.line.value.trim() }, cod: Number(f.cod.value) || 0 });
+        axOpen = null; toast(`✓ أرامكس ${r.awb} — دخلت تجميعة ${r.bundle}`);
+        if (r.labelUrl) window.open(r.labelUrl, '_blank', 'noopener'); }) }, '🚚 أصدر البوليصة'));
+  }
+
   function otherChannels() {
     if (!others?.length) return null;
     const by = others.reduce((r, o) => ((r[o.channel] ||= []).push(o), r), {});
@@ -542,7 +558,9 @@ export async function render(ctx) {
         steps ? h('div', { class: 'small', style: 'background:#f6f3ee;border-radius:6px;padding:6px 8px;margin:6px 0' }, '🧭 ' + steps) : null,
         os.slice(0, 30).map(o => h('div', { class: 'ff-line small' }, h('b', {}, '#' + o.number), ' · ', ago(o.createdAt), o.customer?.city ? ' · ' + o.customer.city : '', ' · ',
           (o.items || []).map(i => (i.name || i.sku) + (i.qty > 1 ? ' ×' + i.qty : '')).join('، ').slice(0, 90),
-          ch === 'amazon' ? h('a', { href: `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}`, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح في لوحة المنصة ↗') : null)),
+          ch === 'amazon' ? h('a', { href: `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}`, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح في لوحة المنصة ↗') : null,
+          live('aramex') && canIss ? h('button', { class: 'btn small', style: 'margin-inline-start:6px', onclick: () => { axOpen = axOpen === ch + ':' + o.number ? null : ch + ':' + o.number; draw(); } }, '🚚 أرامكس') : null,
+          axOpen === ch + ':' + o.number ? aramexForm(ch, o) : null)),
         h('div', { class: 'ff-files' },
           R.amazonPrep !== 'off' && live(ch) ? h('button', { class: 'btn small', onclick: e => prepBtn(e.currentTarget, ch) }, `📦 ملف تجهيز ${CONNECTORS[ch]?.name || ch}`) : null,
           role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`${os.length} طلب ${CONNECTORS[ch]?.name || ch} اتجهزوا؟ هيدخلوا تجميعة ${CONNECTORS[ch]?.name || ch} المفتوحة، ولما تسلّمها دوس «✅ اتبعتت».`, async () => {
