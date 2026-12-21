@@ -63,8 +63,8 @@ export const MODULES = [
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
     config: [
-      { id: 'betaMyWork', type: 'bool', label: '🧪 «شغلي» جوه المنصة (تجريبي، جنب شغل الموظف القديم)' },
-      { id: 'betaReps', type: 'text', label: 'الموظفين اللي يجربوه (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
+      { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
   },
   {
@@ -90,7 +90,7 @@ export const MODULES = [
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
     config: [
       { id: 'sheetBackup', type: 'bool', label: 'نسخة احتياطية من الصرف في ملف الشهر (متابعة الإعلانات)' },
-      { id: 'monthTarget', label: 'تارجت مبيعات الشهر (رقم بعملة البراند، زي 80000)' },
+      { id: 'monthTarget', label: 'تارجت مبيعات الشهر — رقم واحد (80000) أو لكل شهر: 2026-12=80000|2027-01=95000 (الشهر اللي مش مكتوب بياخد اللي قبله)' },
       { id: 'targetRoas', label: 'تارجت العائد (المبيعات ÷ الصرف، زي 3.5)' },
       { id: 'budgets', label: 'ميزانية الشهر بالسيناريوهات: اسم=عائد:ميزانية بفاصلة | (زي: عادي=2:20000|أداء عالي=3:30000)' },
       { id: 'settleDays', label: 'أيام لحد ما المبيعات والصرف يثبتوا (الافتراضي 2): الأحدث منها «لسه مش نهائي» ومابيدخلش في العائد والميزانية' },

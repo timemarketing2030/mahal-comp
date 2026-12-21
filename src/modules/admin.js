@@ -342,7 +342,7 @@ function brandEditor(b, store, refresh, redraw, go) {
   const modConfig = brandModules.filter(m => m.config && b.modules[m.id]?.enabled).map(m => h('details', { class: 'rules-group' },
     h('summary', {}, `⚙️ إعدادات ${m.icon} ${m.name}`),
     h('div', { class: 'row' }, m.config.map(f => f.type === 'bool'
-      ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!b.modules[m.id][f.id],
+      ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: b.modules[m.id][f.id] ?? !!f.def,
           onchange: e => { b.modules[m.id][f.id] = e.target.checked; save(true, `${e.target.checked ? 'شغّل' : 'وقّف'} ${f.label}`); } }), ` ${f.label}`)
       : field(f.label, h('input', { value: b.modules[m.id][f.id] || '', dir: 'ltr', size: 50,
       onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } }))))));

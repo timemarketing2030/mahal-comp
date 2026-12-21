@@ -83,7 +83,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
         h('td', {}, t.spend ? Math.round((x.spend / t.spend) * 100) + '%' : '—'), h('td', {}, n0(x.purchases)),
         h('td', {}, x.cpa == null ? '—' : m(x.cpa)), h('td', {}, m(x.value)), h('td', {}, fx(x.roas)))))));
     // قاعدة الثبات: آخر N يوم (الافتراضي 2) لسه مبيعاتهم وصرفهم بيتعدّلوا، فالعائد «الثابت» من غيرهم
-    const cfg = goalsCfg(brand.modules?.ads), cut = settledTo(riyadh(), cfg.settle);
+    const cfg = goalsCfg(brand.modules?.ads, riyadh().slice(0, 7)), cut = settledTo(riyadh(), cfg.settle);
     const st = settledRoas(r.byDay, r.salesByDay, r.from, r.to, cut);
     const settle = st.unsettled && cfg.settle ? h('div', { class: 'acc-warn' }, h('p', {},
       `⏳ آخر ${st.unsettled} يوم في الفترة لسه مش نهائي (المبيعات والصرف بيثبتوا بعد ${cfg.settle} يوم). `,

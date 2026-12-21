@@ -36,3 +36,15 @@ test('yearRows: تجميع بالشهر', () => {
   const rows = yearRows([{ byDay: { '2026-01-05': { spend: 10 } }, salesByDay: { '2026-01-05': { revenue: 40, orders: 2 } } }, { byDay: { '2026-07-01': { spend: 5 } }, salesByDay: {} }]);
   assert.deepEqual(rows.map(r => [r.month, r.roas]), [['2026-01', 4], ['2026-07', 0]]);
 });
+
+test('التارجت لكل شهر: رقم واحد أو شهور، والشهر الناقص ياخد اللي قبله', async () => {
+  const { targetFor } = await import('../../src/modules/ads/goals-model.js');
+  assert.equal(targetFor('80000', '2027-03'), 80000);
+  const t = '2026-12=80000|2027-02=95000';
+  assert.equal(targetFor(t, '2026-12'), 80000);
+  assert.equal(targetFor(t, '2027-01'), 80000);
+  assert.equal(targetFor(t, '2027-02'), 95000);
+  assert.equal(targetFor(t, '2026-11'), null);
+  assert.equal(targetFor('70000|2027-01=90000', '2026-11'), 70000);
+  assert.equal(goalsCfg({ monthTarget: t }, '2027-03').target, 95000);
+});

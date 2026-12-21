@@ -331,3 +331,17 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .msg-text.me-mentioned { background:#fff7cc; border-radius:6px; padding:0 4px; }
 .goal-bar { height:6px; background:var(--line,#e5e0d6); border-radius:4px; overflow:hidden; margin:4px 0; } .goal-bar i { display:block; height:100%; background:#1a7f37; } .goal-bar i.neg { background:#c62828; }
 .kpi.goal small { display:block; }
+/* «شغلي» موظف المبيعات */
+.sw { display:flex; flex-direction:column; gap:8px; max-width:760px; }
+.sw .ff-order { background:var(--card,#fff); border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.sw .ff-order.muted { opacity:.65; }
+.sw-caps { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; }
+.sw-cap { display:flex; flex-direction:column; gap:3px; align-items:flex-start; text-align:start; background:var(--card,#fff); border:1px solid var(--line); border-radius:14px; padding:12px; cursor:pointer; font:inherit; color:inherit; }
+.sw-cap.wide { width:100%; } .sw-cap.red { border-color:#b3261e; background:#fdf3f2; } .sw-cap.gold { border-color:#b8862f; background:#fbf5ea; } .sw-cap.ok { border-color:#2e7d32; }
+.sw-cap .goal-bar { width:100%; }
+.sw-dlg { border:0; border-radius:16px; padding:14px; width:min(560px,94vw); max-height:92vh; overflow:auto; }
+.sw-dlg::backdrop { background:rgba(0,0,0,.45); }
+.sw-dlg .f { display:flex; flex-direction:column; gap:4px; margin-top:10px; }
+.sw-dlg input, .sw-dlg select, .sw-dlg textarea { font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; box-sizing:border-box; }
+.sw-dlg .chip { cursor:pointer; font:inherit; font-size:.85em; } .sw-dlg .chip.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+.sw-shot { display:flex; flex-direction:column; align-items:center; gap:4px; border:2px dashed var(--line); border-radius:12px; padding:14px; margin-top:10px; cursor:pointer; text-align:center; }
