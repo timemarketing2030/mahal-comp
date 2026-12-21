@@ -29,7 +29,7 @@ const agoTx = ls => { if (!ls) return 'ما اشترى'; const d = Math.round((D
 export const normP = v => { let d = String(v || '').replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('05')) d = '966' + d.slice(1); else if (d.startsWith('5') && d.length === 9) d = '966' + d; return d; };
 
 // خطة عملاء اليوم: نفس loadPlan في التطبيق القديم (المتأخر من الأيام اللي فاتت، بعدين المتابعات المستحقة، بعدين الجداد بالأهمية)
-export async function buildPlan(R, team, em, today = ymd()) {
+export async function buildPlan(R, team, em, today = ymd(), dry = false) {
   const { F, db } = R, col = c => F.collection(db, c);
   const get = async q => { try { return (await F.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() })); } catch { return []; } };
   const ex = await get(F.query(col('plans'), F.where('rep', '==', em), F.where('date', '==', today)));
@@ -59,12 +59,17 @@ export async function buildPlan(R, team, em, today = ymd()) {
   fresh = fresh.filter(x => !lateIds.includes(x)).slice(0, Math.max(0, need - lateIds.length));
   const all = [...lateIds, ...dueIds, ...fresh], ids = all.slice(0, quota), queue = all.slice(quota);
   const plan = { rep: em, date: today, ids, queue, due: dueIds.filter(x => ids.includes(x)), late: lateIds.filter(x => ids.includes(x)), lateFrom, done: [], byRep: true };
-  await F.setDoc(F.doc(db, 'plans', `${em}__${today}`), plan);
+  if (!dry) await F.setDoc(F.doc(db, 'plans', `${em}__${today}`), plan);
   return { id: `${em}__${today}`, ...plan };
 }
 
-export async function myWork(R, team, brand, refresh) {
-  const { F, db } = R, em = String(R.email || '').toLowerCase();
+// viewAs: «شوف بعينه» — المدير يشوف شاشة الموظف بداتاه من غير ما يكتب أي حاجة (أي حفظ بيترفض)
+export async function myWork(R, team, brand, refresh, viewAs = null) {
+  if (viewAs) {
+    const no = async () => { throw new Error('👁️ إنت بتشوف بعين الموظف — مفيش حفظ هنا'); };
+    R = { ...R, F: { ...R.F, setDoc: no, updateDoc: no, addDoc: no, writeBatch: () => ({ set() {}, update() {}, commit: no }) }, token: no };
+  }
+  const { F, db } = R, em = String(viewAs || R.email || '').toLowerCase();
   if (!em || !(team.reps || {})[em]) return empty('الشاشة دي لموظفي المبيعات المسجلين في فريق التطبيق. اسأل مدير النظام يضيفك من «الفريق».');
   const name = team.reps[em];
   const scope = Array.isArray(team.scope?.[em]) && team.scope[em].length ? team.scope[em] : ALL_SCOPE;
@@ -100,8 +105,9 @@ export async function myWork(R, team, brand, refresh) {
   // الداتا
   let plan, custs, D, pend, motD, sec = null;
   const root = h('div', { class: 'sw' });
+  const viewBar = viewAs ? h('div', { class: 'card small', style: 'border-color:#b8862f' }, `👁️ دي شاشة ${team.reps[em]} زي ما بيشوفها — للعرض بس، أي حفظ هيترفض.`) : null;
   async function load() {
-    plan = await buildPlan(R, team, em, today);
+    plan = await buildPlan(R, team, em, today, !!viewAs);
     F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { lastOpen: new Date().toISOString(), notif: 'Notification' in window ? Notification.permission : 'none', ...(plan.openedAt ? {} : { openedAt: new Date().toISOString() }) }).catch(() => {});
     const [cs, carts, fus, leads, reps, sends] = await Promise.all([
       Promise.all((plan.ids || []).map(id => R.one('customers', id).catch(() => null))),
@@ -610,12 +616,12 @@ export async function myWork(R, team, brand, refresh) {
     if (k === 'search') return [back('🔎 عميل رد على الواتساب'), ...searchView()];
     return hub();
   }
-  function draw() { root.replaceChildren(...(sec ? section(sec) : hub()).filter(Boolean)); }
+  function draw() { root.replaceChildren(...[viewBar, ...(sec ? section(sec) : hub())].filter(Boolean)); }
   async function reload() { try { await load(); draw(); } catch (e) { toast('⚠️ ' + (e.code || e.message)); } }
 
   await load();
   draw();
   // التعليمات الجديدة بتظهر مرة لكل نسخة
-  try { if (team.notice?.text && localStorage.getItem('mahal_sales_notice_' + em) !== String(team.notice.v)) setTimeout(showNotice, 300); } catch {}
+  try { if (!viewAs && team.notice?.text && localStorage.getItem('mahal_sales_notice_' + em) !== String(team.notice.v)) setTimeout(showNotice, 300); } catch {}
   return root;
 }

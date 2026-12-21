@@ -36,7 +36,7 @@ export async function render(ctx) {
   (async () => {
     try {
       const R = await remoteDb(store, 'studio');
-      const em = String(R.email || '').toLowerCase();
+      const em = String(ctx.viewAs?.email || R.email || '').toLowerCase(); // «شوف بعينه»: الشاشة قراية بس أصلاً
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
       const roles = rolesOf(me), admin = roles.includes('admin');
