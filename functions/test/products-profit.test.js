@@ -33,3 +33,14 @@ test('skuCategories: قسم من رقم الكود', () => {
   const p = planPush('salla', { sku: 'Oud_003', name: 'x', price: 300, cost: 10, images: ['a'] }, null, { taxPct: 15, categoryId: ['900', '111'] });
   assert.deepEqual(p.payload.categories, [900, 111]);
 });
+
+test('ربح بالسالب: الموجود على المنصة بيتحدّث بتحذير، والجديد بيفضل مقفول', () => {
+  const it = { sku: 'Oud_001', name: 'x', price: 150, cost: 100, description: 'جديد', images: ['a'], journey: { data: { ship: 'نعم' } } };
+  const remote = { ref: '9', sku: 'Oud_001', name: 'x', price: 150, description: 'قديم' };
+  const p = planPush('salla', it, remote, { taxPct: 15, rule });
+  assert.equal(p.action, 'update');
+  assert.match(p.warn, /ربح بالسالب/);
+  assert.equal(planPush('salla', it, null, { taxPct: 15, rule }).action, 'blocked');
+  assert.equal(planPush('salla', { ...it, allowLoss: true }, remote, { taxPct: 15, rule }).warn, undefined);
+  assert.equal(planPush('salla', { ...it, name: '' }, remote, { taxPct: 15, rule }).action, 'blocked');
+});

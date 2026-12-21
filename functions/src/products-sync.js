@@ -104,7 +104,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
     // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
     const ids = [categoryId, ...P.skuCategories(opts.categoryMap, item.sku)].filter(Boolean);
     const p = P.planPush(type, item, remote, { ...opts, categoryId: ids.length ? ids : null, brandRef: opts.brandRef, hidden, rule });
-    if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = `القسم «${item.category}» مش لاقيه على المنصة`;
+    if (item.category && !categoryId && ['create', 'update'].includes(p.action)) p.warn = [p.warn, `القسم «${item.category}» مش لاقيه على المنصة`].filter(Boolean).join(' · ');
     return { id: item.id, sku: item.sku, name: item.name, ...p };
   });
   if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, ...x }) => x) };
