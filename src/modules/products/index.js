@@ -500,7 +500,8 @@ function channelsTab(env) {
           for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
           store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
         } }, `📥 استورد المختار (أو الـ ${shown.length} اللي ظاهرين هنا لو مفيش اختيار)`)) : null,
-      remoteTable(shown, sel, brand, can.cost)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
+      h('p', { class: 'muted small' }, 'لو المنتج موجود في الكتالوج بكود تاني (زي أكواد أمازون التلقائية)، اربطه بدل ما تستورده عشان مايتكررش.'),
+      remoteTable(shown, sel, brand, can.cost, can.edit ? linkPicker(env, channel) : null)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
   } else if (ui.cmp === 'local') {
     content = notThere.length ? h('div', {},
       can.push ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, notThere.map(r => r.item.id)) }, `🚀 ارفعهم على ${CONNECTORS[channel]?.name}`)) : null,
@@ -515,7 +516,7 @@ function channelsTab(env) {
     content,
     h('p', { class: 'muted small' }, 'المقارنة بالرابط المحفوظ أو بالكود (SKU). الخانة الفاضية في الكتالوج مش بتتحسب فرق. «⬅️ خد» بيكتب قيمة المنصة في الكتالوج، و«🚀 ارفع» بيكتب قيمة الكتالوج على المنصة.'));
 }
-function remoteTable(list, sel, brand, showCost) {
+function remoteTable(list, sel, brand, showCost, linkCell = null) {
   const cur = brand.currency || 'SAR';
   return h('div', { class: 'table-wrap' }, h('table', { class: 'prd-grid' },
     h('thead', {}, h('tr', {}, sel ? h('th', {}, '') : null, ['الكود', 'الاسم', 'القسم', 'السعر', 'بعد الخصم', showCost && 'التكلفة', 'الكمية', 'الحالة', ''].filter(x => x !== false).map(x => h('th', {}, x)))),
@@ -523,7 +524,24 @@ function remoteTable(list, sel, brand, showCost) {
       sel ? h('td', {}, h('input', { type: 'checkbox', onchange: e => e.target.checked ? sel.add(r.ref) : sel.delete(r.ref) })) : null,
       h('td', { dir: 'ltr' }, r.sku || '—'), h('td', {}, r.name), h('td', {}, r.category || '—'), h('td', {}, r.price != null ? money(r.price, cur) : '—'),
       h('td', {}, r.salePrice != null ? money(r.salePrice, cur) : '—'), showCost ? h('td', {}, r.cost != null ? money(r.cost, cur) : '—') : null, h('td', {}, r.qty ?? '∞'),
-      h('td', {}, STATUS[r.status] || r.status), h('td', {}, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, '↗') : null))))));
+      h('td', {}, STATUS[r.status] || r.status), h('td', {}, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, '↗') : null, linkCell ? linkCell(r) : null))))));
+}
+// ربط منتج على المنصة بمنتج موجود في الكتالوج (لما الكود على المنصة مختلف، زي أكواد أمازون التلقائية)
+function linkPicker(env, channel) {
+  const { state, brand } = env;
+  const free = state.items.filter(i => !i.deleted && !i.links?.[channel]);
+  const listId = `link-${channel}`;
+  const dl = h('datalist', { id: listId }, free.map(i => h('option', { value: `${i.sku} — ${i.name || ''}` })));
+  return r => h('span', {}, dl.isConnected ? null : dl, h('input', { list: listId, placeholder: '🔗 اربط بمنتج في الكتالوج', style: 'min-width:220px', onchange: async e => {
+    const sku = e.target.value.split(' — ')[0].trim();
+    const it = free.find(i => P.skuKey(i.sku) === P.skuKey(sku));
+    if (!it) return toast('⚠️ اختار منتج من القايمة');
+    if (e.target.dataset.busy) return; e.target.dataset.busy = '1';
+    try {
+      await saveItem(env, { ...it, links: { ...(it.links || {}), [channel]: { ref: String(r.ref), url: r.url || null, linkedAt: new Date().toISOString() } } }, `ربط ${it.sku} بـ ${r.sku} على ${CONNECTORS[channel]?.name}`);
+      it.links = { ...(it.links || {}), [channel]: { ref: String(r.ref) } }; toast(`✅ ${it.sku} اتربط`); env.redraw(false);
+    } catch (err) { delete e.target.dataset.busy; toast('⚠️ ' + err.message); }
+  } }));
 }
 
 // إيه اللي بيتعمل من هنا على كل منصة (من P.CAPS)
