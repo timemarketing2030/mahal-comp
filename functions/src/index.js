@@ -12,7 +12,7 @@ import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
-import { transactionsFor } from './normalize/order.js';
+import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
@@ -1069,9 +1069,9 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib, collabs, prior, members] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId', 'coupons').get(),
+      .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId', 'coupons', 'attribution', 'customer.phoneHash').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
     db.collection(`${B}/m/ads/daily`).where(FieldPath.documentId(), '>=', from).where(FieldPath.documentId(), '<=', to).get(),
     db.collection(`${B}/m/accounting/expenses`).get(),
@@ -1084,6 +1084,10 @@ async function brandSummary(brandId, from, to, light = false) {
     db.doc(`${WS}/payrollMeta/settings`).get().catch(() => null),
     // مبيعات السيلز: الطلبات اللي موظف علّمها «اشترى» والكوبونات اللي عملها (salesAttr و salesSalla coupon)
     db.collection(`${B}/m/accounting/attrib`).get().catch(() => ({ docs: [] })),
+    // أرباح الأقسام: كوبونات البلوجرز، والعملاء اللي اشتروا قبل الفترة (عشان «أول مرة» في السيو)، ومسؤولين الأقسام
+    db.collection(`${B}/m/influencers/collabs`).get().catch(() => ({ docs: [] })),
+    light ? null : db.collection(`${B}/orders`).where('createdAt', '<', start).select('customer.phoneHash').get().catch(() => ({ docs: [] })),
+    light ? null : db.collection(`${WS}/members`).get().catch(() => ({ docs: [] })),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1097,7 +1101,16 @@ async function brandSummary(brandId, from, to, light = false) {
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
     attrib: attrib.docs.map(d => ({ id: d.id, ...d.data() })),
+    infCoupons: collabs.docs.map(d => d.data()).filter(c => c.couponCode && !c.deleted).map(c => ({ code: String(c.couponCode).trim(), personId: c.personId || null, name: c.personName || c.couponCode })),
+    priorCustomers: prior ? [...new Set(prior.docs.map(d => d.get('customer.phoneHash')).filter(Boolean))] : [],
   });
+  // مسؤول كل قسم (مدير القسم في البراند، من غير المالك ومدير النظام)
+  s.owners = {};
+  if (members) for (const d of members.docs) {
+    const m = d.data();
+    if (m.isOwner || m.isAdmin || m.disabled || m.removed) continue;
+    for (const mod of ['sales', 'influencers', 'ads', 'seo']) if (m.brands?.[brandId]?.modules?.[mod] === 'manager') (s.owners[mod] ||= []).push(m.name || d.id);
+  }
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
     adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };
 }
@@ -1555,11 +1568,13 @@ export const salesAttr = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   const names = Object.fromEntries((await db.collection(`${WS}/members`).get()).docs.map(d => [d.id, d.data().name || d.id]));
   const col = db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`);
   const clean = (Array.isArray(rows) ? rows : []).slice(0, 3000)
-    .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null }))
+    .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
     .filter(r => r.order.length >= 5 && r.by.includes('@'));
   let n = 0, batch = db.batch();
   for (const r of clean) {
-    batch.set(col.doc('o_' + r.order), { by: r.by, name: names[r.by] || r.by, via: 'sold', orderAt: r.at, at: new Date() }, { merge: true });
+    // رقم العميل مابيتخزنش، بس بصمته (نفس اللي في الطلب الموحّد) عشان نتأكد إن الطلب لنفس العميل اللي اتواصلنا معاه
+    const phoneHash = r.phone ? await hashPhone(r.phone) : null;
+    batch.set(col.doc('o_' + r.order), { by: r.by, name: names[r.by] || r.by, via: 'sold', orderAt: r.at, phoneHash, at: new Date() }, { merge: true });
     if (++n % 400 === 0) { await batch.commit(); batch = db.batch(); }
   }
   // كوبونات الموظفين اللي اتعملت قبل التسجيل ده (من سجل الحركات)

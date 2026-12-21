@@ -13,7 +13,7 @@ export async function syncSalesAttrib(store, brand, { force = false } = {}) {
   if (!force && Date.now() - (+localStorage.getItem(key) || 0) < EVERY) return null;
   const R = await remoteDb(store, 'sales');
   const fus = await R.list('followups', R.F.where('src', '==', 'rep'));
-  const rows = fus.map(f => ({ order: String(f.order || f.id.replace(/^r/, '')), by: f.soldBy || f.rep, at: f.orderAt || null })).filter(r => r.order && r.by);
+  const rows = fus.map(f => ({ order: String(f.order || f.id.replace(/^r/, '')), by: f.soldBy || f.rep, at: f.orderAt || null, phone: f.p || '' })).filter(r => r.order && r.by);
   const out = await store.call('salesAttr', { brandId: brand.id, rows });
   localStorage.setItem(key, String(Date.now()));
   return out;
