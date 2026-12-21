@@ -62,7 +62,7 @@ test('صور متعددة بتتفصل بـ ~~ وبتتبعت POST', async () =>
 test('الميعاد والحالة والأسماء', () => {
   assert.equal(whenFmt('2026-12-24T19:30'), '2026-12-24 19:30');
   assert.throws(() => whenFmt('بكرة'));
-  assert.deepEqual(statusMap([{ post_id: 5, isPublished: 'Published' }, { post_id: 6 }]), { 5: 'Published', 6: 'Scheduled' });
+  assert.deepEqual(statusMap([{ post_id: 5, isPublished: 'Published' }, { post_id: 6 }, { post_id: 7, isPublished: 'Unknown' }]), { 5: 'Published', 6: 'Scheduled' });
   assert.equal(netName('SnapChat'), 'سناب');
   assert.equal(statusAr('Published'), 'اتنشر');
 });
