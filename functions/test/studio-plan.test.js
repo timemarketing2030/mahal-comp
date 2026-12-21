@@ -48,3 +48,11 @@ test('الخطة الشهرية: قراية شيت المسودات (أول صف
   const r = M.itemsAsRows([{ id: 'M2701-02', publish_date: '2027-01-05T00:00', content_type: 'ريل', final_idea: 'من القطعة', needs_shoot: 'لا', caption: 'ك' }], d);
   assert.equal(r[0].design, 'فكرة٢'); assert.equal(r[0].shoot, 'تصميم'); assert.equal(r[0].date, '2027-01-05');
 });
+
+test('الكامبينات: التقدّم من القطع (المرفوضة برّه الحساب) والترتيب', () => {
+  const ps = [{ stage: 'camp_done' }, { stage: 'camp_hold' }, { stage: 'brief', deadlines: { brief: '2026-12-01' } }, { stage: 'edit', deadlines: { edit: '2026-12-30' } }, { stage: 'rejected' }];
+  assert.deepEqual(M.campProgress(ps, '2026-12-21'), { total: 4, done: 1, held: 1, working: 2, late: 1, pct: 25 });
+  assert.equal(M.campProgress([], '2026-12-21').pct, 0);
+  const c = M.sortCamps([{ id: 'a', status: 'done', created_at: '1' }, { id: 'b', status: 'active', due: '2027-02-01' }, { id: 'c', status: 'active', due: '2027-01-01' }, { id: 'd', status: 'done', created_at: '2' }]);
+  assert.deepEqual(c.map(x => x.id), ['c', 'b', 'd', 'a']);
+});
