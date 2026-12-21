@@ -111,6 +111,8 @@ export function cleanPush(body) {
     leads: many(b.leads, cleanLead, 100),
     report: b.report ? cleanReport(b.report) : null,
     cursor: toIso(b.cursor),
+    // القايمة فيها كل الأسئلة اللي لسه ماتجاوبتش عند البوت: اللي مش فيها اتجاوب من لوحته مباشرة
+    questionsFull: b.questionsFull === true && Array.isArray(b.questions) && b.questions.length <= 200,
   };
 }
 
