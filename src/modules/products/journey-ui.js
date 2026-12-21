@@ -129,23 +129,27 @@ async function requestDialog(env, cfg, who, r) {
     if (canPrice || env.can.costAccess) costs = (await call(env, { act: 'costs', id: r.code }).catch(() => ({ lines: {} }))).lines || {};
     const lines = h('tbody');
     const row = (L = {}) => {
-      const v = { ...L, cost: costs[L.id] ?? null };
+      const v = { ...L, cost: costs[L.id] ?? null, props: { ...(L.props || {}) } };
       const started = !!L.sku;
+      // خصائص القسم (زي الجنس للعطور) من إعدادات الرحلة
+      const propEls = J.propsFor(cfg, v.category || r.category).map(p => started || !canPrice ? (v.props[p.label] ? h('span', { class: 'pill gray' }, p.label + ': ' + v.props[p.label]) : null)
+        : p.options.length ? h('select', { title: p.label, onchange: e => { v.props[p.label] = e.target.value; dirty = true; } }, h('option', { value: '' }, p.label + (p.required ? ' *' : '')), p.options.map(o => h('option', { value: o, selected: v.props[p.label] === o }, o)))
+        : h('input', { placeholder: p.label + (p.required ? ' *' : ''), value: v.props[p.label] || '', onchange: e => { v.props[p.label] = e.target.value; dirty = true; } }));
       const inp = (k, ph, w) => h('input', { value: v[k] ?? '', placeholder: ph, readonly: started || !canPrice, dir: ['price', 'salePrice', 'cost', 'weight'].includes(k) ? 'ltr' : 'auto', style: w ? `min-width:${w}px` : null, onchange: e => { v[k] = e.target.value; dirty = true; } });
       let dirty = false;
       const save = async () => {
         if (!dirty) return;
-        const x = await call(env, { act: 'line', id: r.code, line: { id: L.id, name: v.name, size: v.size, price: v.price, salePrice: v.salePrice, cost: v.cost, weight: v.weight, notes: v.notes, skuWanted: v.skuWanted, category: v.category } });
+        const x = await call(env, { act: 'line', id: r.code, line: { id: L.id, name: v.name, size: v.size, price: v.price, salePrice: v.salePrice, cost: v.cost, weight: v.weight, notes: v.notes, skuWanted: v.skuWanted, category: v.category, props: v.props, sizeOf: v.sizeOf } });
         const isNew = !L.id; Object.assign(L, x.line); dirty = false;
         r.lines = isNew ? [...(r.lines || []), L] : (r.lines || []).map(l => l.id === L.id ? L : l);
       };
       const prof = v.cost != null && (v.salePrice || v.price) ? ((+(v.salePrice || v.price)) / 1.15 - +v.cost) : null;
       return h('tr', {},
-        h('td', {}, inp('name', 'اسم المنتج', 180)), h('td', {}, inp('size', 'الحجم/الوزن')), h('td', {}, inp('price', 'قبل الخصم')), h('td', {}, inp('salePrice', 'بعد الخصم')),
+        h('td', {}, inp('name', 'اسم المنتج', 180), propEls.some(Boolean) ? h('div', { class: 'chips', style: 'margin-top:4px' }, propEls) : null, v.sizeOf ? h('div', { class: 'small muted' }, 'وزن تاني من ', h('b', { dir: 'ltr' }, v.sizeOf)) : null), h('td', {}, inp('size', 'الحجم/الوزن')), h('td', {}, inp('price', 'قبل الخصم')), h('td', {}, inp('salePrice', 'بعد الخصم')),
         canPrice || env.can.costAccess ? h('td', {}, inp('cost', 'التكلفة')) : null,
         h('td', { class: 'small ' + (prof == null ? '' : prof < 0 ? 'neg' : 'pos') }, prof == null ? '' : money(prof, cur)),
         h('td', {}, h('textarea', { rows: 1, readonly: started || !canPrice, placeholder: 'ملاحظات (نوتات…)', onchange: e => { v.notes = e.target.value; dirty = true; } }, v.notes || '')),
-        h('td', {}, started ? h('b', { dir: 'ltr' }, '✅ ', L.sku) : canPrice ? h('div', { class: 'bar', style: 'margin:0' },
+        h('td', {}, started ? h('div', {}, h('b', { dir: 'ltr' }, '✅ ', L.sku), canPrice && !r.closed ? h('button', { class: 'link', title: 'سطر جديد بنفس الاسم والخصائص والملاحظات لحجم تاني، والنوتات بتتاخد من المنتج ده', onclick: () => { lines.append(row({ name: L.name, category: L.category, props: L.props, notes: L.notes, sizeOf: L.sku })); } }, ' ➕ وزن تاني') : null) : canPrice ? h('div', { class: 'bar', style: 'margin:0' },
           h('button', { class: 'btn', title: 'احفظ السطر', onclick: async e => { e.target.disabled = true; try { await save(); toast('✅ اتحفظ'); await draw(); } catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; } } }, '💾'),
           L.id ? h('button', { class: 'primary', title: 'يتعمل منتج بكود جديد في الكتالوج ويبدأ رحلته', disabled: prState === 'waiting' && !who.isMgr, onclick: async e => {
             e.target.disabled = true;
@@ -300,6 +304,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
   const head = isItem
     ? h('div', { class: 'ro' }, h('b', { dir: 'ltr' }, doc.sku), ' · ', doc.name, doc.category ? ' · ' + doc.category : '',
         doc.price ? [' · ', money(doc.salePrice || doc.price, brand.currency || 'SAR')] : '', doc.journey?.data?.size ? ' · ' + doc.journey.data.size : '',
+        Object.entries(doc.journey?.data?.props || {}).map(([k, x]) => ` · ${k}: ${x}`), doc.journey?.data?.sizeOf ? [' · وزن تاني من ', h('b', { dir: 'ltr' }, doc.journey.data.sizeOf)] : null,
         doc.journey?.data?.notes ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), doc.journey.data.notes) : null,
         doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · '), doc.journey.data.notesFrom ? h('span', { class: 'muted small' }, ` (تلقائي من ${doc.journey.data.notesFrom}، راجعها)`) : null) : null,
         who.isMgr && doc.journey?.log?.length ? h('details', { class: 'small' }, h('summary', {}, `🕓 سجل المنتج (${doc.journey.log.length})`), h('ul', {}, [...doc.journey.log].reverse().slice(0, 60).map(l => h('li', {}, fmt(l.at), ' · ', l.byName || l.by || '', ': ', l.text)))) : null,
@@ -311,6 +316,20 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     req ? readOnlyRequest(cfg, req) : null,
     J.stepsOn(cfg, 'product').filter(s => s.id !== step.id && (step.kind === 'review' || step.kind === 'approve') && J.isDone(doc, s.id) && s.fields.length).map(s => h('details', { class: 'ro', open: step.after.includes(s.id) }, h('summary', {}, s.icon, ' ', s.name, ' ✓ ', h('span', { class: 'muted small' }, doc.journey.steps[s.id]?.byName || '')),
       s.fields.map(f => { const v = J.getVal(doc, f.key); return v == null || v === '' || (Array.isArray(v) && !v.length) ? null : h('div', {}, h('b', {}, f.label, ': '), f.type === 'images' ? h('span', {}, v.map(u => thumb(u))) : f.key === 'description' ? h('div', { class: 'desc-prev' }, ...htmlPreview(v)) : Array.isArray(v) ? v.map(x => typeof x === 'object' ? Object.values(x).filter(Boolean).join(' · ') : x).join('، ') : String(v)); })))) : null;
+  // «عدّل وأعتمد»: المراجع يصلّح خانة في مرحلة بيراجعها من غير ما يرجّعها (الخانات البسيطة؛ الوصف نفسه بيرجع لصاحبه)
+  const SIMPLE = ['text', 'area', 'list', 'url'];
+  const fixBoxes = isItem && step.kind === 'review' && mineStep && st === 'open' ? step.after.map(id => J.stepById(cfg, id)).filter(s => s && J.isDone(doc, s.id) && s.fields.some(f => SIMPLE.includes(f.type))).map(s => {
+    const fv = {};
+    return h('details', { class: 'ret' }, h('summary', {}, `✏️ عدّل «${s.name}» بنفسك من غير ما ترجّعها`),
+      s.fields.filter(f => SIMPLE.includes(f.type)).map(f => { const cur = J.getVal(doc, f.key); const val = Array.isArray(cur) ? cur.join('\n') : cur ?? '';
+        const set = e => { fv[f.key] = f.type === 'list' ? e.target.value.split('\n').map(x => x.trim()).filter(Boolean) : e.target.value; };
+        return h('label', { style: 'display:block' }, f.label, f.type === 'text' || f.type === 'url' ? h('input', { value: val, style: 'width:100%', onchange: set }) : h('textarea', { rows: f.type === 'list' ? 4 : 3, style: 'width:100%', onchange: set }, val)); }),
+      h('button', { class: 'btn', onclick: async e => {
+        e.target.disabled = true;
+        try { await call(env, { act: 'step', kind, id: doc.id, step: step.id, op: 'fix', target: s.id, values: fv }); toast('✅ اتعدّل. كمّل المراجعة.'); box.close(); await env.reload?.(); env.redraw(); }
+        catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
+      } }, '💾 احفظ التعديل'));
+  }) : null;
   const box = modal(h('div', { class: 'jr-form' },
     h('h3', {}, step.icon, ' ', step.name, st === 'done' ? ' ✓' : ''),
     head,
@@ -323,6 +342,7 @@ export function stepDialog(env, cfg, who, kind, doc, step) {
     step.checks ? prevBox : null,
     step.checks ? chkBox : null,
     !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
+    fixBoxes,
     retBox,
     h('div', { class: 'bar' },
       editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
@@ -421,6 +441,15 @@ function rulesCard(s, save) {
     h('button', { class: 'primary', onclick: e => save('عدّل قواعد الوصف والسيو', e.target) }, '💾 احفظ'));
 }
 // ملفات الدرايف للمنتجات اللي خلصت مراحلها قبل ما الملفات تتعمل (أو ملف ناقص منها)
+// خصائص بتتسأل عند التسعير حسب القسم (زي الجنس للعطور)
+function propsCard(s, save) {
+  const txt = (s.props || []).map(p => [p.label, (p.options || []).join('،'), (p.cats || []).join('،'), p.required ? 'لازم' : ''].join('|').replace(/\|+$/, '')).join('\n');
+  const parse = v => String(v).split('\n').map(l => l.split('|').map(x => x.trim())).filter(x => x[0]).map(([label, o, c, r]) => ({ label, options: (o || '').split(/[,،]/).map(x => x.trim()).filter(Boolean), cats: (c || '').split(/[,،]/).map(x => x.trim()).filter(Boolean), required: !!r }));
+  return h('div', { class: 'card' }, h('h3', {}, '🏷️ خصائص المنتج عند التسعير'),
+    h('p', { class: 'muted small' }, 'سطر لكل خاصية: «الاسم|الاختيارات|الأقسام|لازم». مثال: «الجنس|رجالي،نسائي،للجنسين|العطور،مخمريات|لازم». الأقسام فاضية = كل الأقسام، و«لازم» = «🚀 ابدأ» مايشتغلش من غيرها.'),
+    h('textarea', { rows: 4, dir: 'auto', style: 'width:100%', onchange: e => { s.props = parse(e.target.value); } }, txt),
+    h('button', { class: 'primary', onclick: e => save('عدّل خصائص المنتج عند التسعير', e.target) }, '💾 احفظ'));
+}
 function filesCard(env) {
   const { store, brand, state } = env;
   const due = () => state.items.filter(i => i.journey && !i.deleted).map(i => [i, J.driveFilesDue(i).filter(f => !i.journey.files?.[f.key] && !J.legacyFileLinks(i)[f.key])]).filter(([, f]) => f.length);
@@ -475,6 +504,7 @@ function settingsView(env, cfg) {
         h('textarea', { rows: 10, dir: 'auto', style: 'width:100%', onchange: e => { s.templates = parseTpl(e.target.value); } }, tplText),
         h('button', { class: 'primary', onclick: e => save('عدّل قوالب الوصف', e.target) }, '💾 احفظ'))),
     rulesCard(s, save),
+    propsCard(s, save),
     filesCard(env),
     h('div', { class: 'card' }, h('h3', {}, '📦 النقل من النظام القديم'),
       h('p', { class: 'muted small' }, 'بيقرا الطلبات والمنتجات من تطبيق المنتجات القديم (من غير ما يغيّر فيه حاجة) ويكتبها هنا بنفس المرحلة اللي كل منتج واقف فيها. المنتجات اللي اتبدأت هنا مابتتلمسش.'),

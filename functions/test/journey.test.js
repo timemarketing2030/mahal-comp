@@ -238,3 +238,39 @@ test('المواصفات جدول واحد، وملفات القديم مابت�
   assert.match(html, /النوع[\s\S]*الثبات[\s\S]*النوتات العطرية/);
   assert.deepEqual(J.legacyFileLinks({ journey: { data: { legacyFiles: { desc: 'abc', seo: null } } } }), { desc: 'https://docs.google.com/document/d/abc/edit' });
 });
+
+test('خصائص التسعير، وزن تاني، تعديل المراجع، وملخص الصبح', () => {
+  const c = J.normalize({ ...cfg, props: [{ label: 'الجنس', options: ['رجالي', 'نسائي'], cats: ['العطور'], required: true }, { label: 'x.y', options: [] }] });
+  assert.deepEqual(J.propsFor(c, 'العطور › مستوحى').map(p => p.label), ['الجنس', 'x y']);
+  assert.deepEqual(J.propsFor(c, 'دهن العود').map(p => p.label), ['x y']);
+  assert.deepEqual(J.lineProps(c, 'العطور', { 'الجنس': 'أطفال' }), {});
+  assert.deepEqual(J.propsMissing(c, 'العطور', {}), ['الجنس']);
+  const c2 = { ...c, prefixes: { '*': 'Gen_' }, requireCost: false };
+  assert.throws(() => J.startProduct(c2, { code: 'R1', category: 'العطور' }, { id: 'L1', name: 'عطر', price: 100 }, { skus: [], by: 'a@x' }), /حدد: الجنس/);
+  const st = J.startProduct(c2, { code: 'R1', category: 'العطور' }, { id: 'L1', name: 'عطر', price: 100, props: { 'الجنس': 'رجالي' }, sizeOf: 'Prf_001' }, { skus: [], by: 'a@x' });
+  assert.deepEqual(st.item.journey.data.props, { 'الجنس': 'رجالي' });
+  assert.equal(st.item.journey.data.sizeOf, 'Prf_001');
+
+  // المراجع بيعدّل خانة سيو وقت المراجعة: نفس القواعد، ومن غير ما المرحلة ترجع
+  const d = new Date().toISOString();
+  const doc = { id: 'i1', sku: 'S1', name: 'منتج', status: 'journey', seoTitle: 'عنوان', seoSlug: 'slug', seoDesc: 'وصف', tags: [], journey: { steps: { desc: { done: true, at: d }, seo: { done: true, at: d } }, data: { alt: 'a\nb\nc', schema: 'Product schema' } } };
+  const cR = J.normalize({ people: { review: ['r@x'], seo: ['s@x'] }, rules: { seo: { titleMin: 5, titleMax: 60, descMin: 0, descMax: 500, tagsMin: 0, altMin: 0 }, minLinks: 0 } });
+  const rv = { email: 'r@x', name: 'مراجع' };
+  assert.throws(() => J.act(cR, { email: 's@x' }, { kind: 'item', step: 'review', op: 'fix', target: 'seo', values: { seoTitle: 'عنوان جديد' } }, doc), /مش دورك/);
+  assert.throws(() => J.act(cR, rv, { kind: 'item', step: 'review', op: 'fix', target: 'images', values: {} }, doc), /مش من اللي بتراجعها/);
+  assert.throws(() => J.act(cR, rv, { kind: 'item', step: 'review', op: 'fix', target: 'seo', values: { seoTitle: 'قص' } }, doc), /القواعد/);
+  const fx = J.act(cR, rv, { kind: 'item', step: 'review', op: 'fix', target: 'seo', values: { seoTitle: 'عنوان جديد مظبوط' } }, doc);
+  assert.equal(fx.patch.seoTitle, 'عنوان جديد مظبوط');
+  assert.equal(fx.patch['journey.steps.seo.fixedBy'], 'مراجع');
+  assert.ok(!('journey.steps.seo' in fx.patch));
+
+  // ملخص الصبح
+  const old = new Date(Date.now() - 5 * 864e5).toISOString();
+  const cD = J.normalize({ people: { images: ['p@x'] }, names: { 'p@x': 'أحمد' } });
+  const items = [{ id: 'a', sku: 'A', status: 'journey', journey: { steps: { desc: { done: true, at: old }, seo: { done: true, at: old }, store: { done: true, at: old } }, data: {}, startedAt: old } }, { id: 'b', sku: 'B', status: 'ready' }];
+  const dg = J.digestPlan(cD, [], items);
+  assert.match(dg.title, /واقفة/); assert.match(dg.body, /الصور: 1 واقف.*عند أحمد/); assert.match(dg.body, /1 منتج جاهز للرفع/);
+  assert.equal(J.digestPlan(J.normalize({ rules: { staleDays: 0 } }), [], items), null);
+  assert.equal(J.digestPlan(cD, [], []), null);
+  assert.deepEqual(J.digestTo([{ email: 'o@x', isOwner: true }, { email: 'A@x', isAdmin: true }, { email: 'm@x', brands: { b: { manager: true } } }, { email: 'pm@x', brands: { b: { modules: { products: 'manager' } } } }, { email: 'v@x', brands: { b: { modules: { products: 'viewer' } } } }], 'b'), ['a@x', 'm@x', 'pm@x']);
+});

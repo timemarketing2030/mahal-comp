@@ -64,8 +64,20 @@ export function normalize(cfg = {}) {
     names: cfg.names || {},
     rules: rulesOf(cfg),
     design: designOf(cfg),
+    props: propsOf(cfg),
   };
 }
+
+// خصائص المنتج عند التسعير (زي «الجنس» للعطور): إعداد للقسم مش كود. { label, options[], cats[] (فاضي = كل الأقسام), required }
+const propsOf = cfg => (Array.isArray(cfg?.props) ? cfg.props : []).map(p => ({ label: text(p?.label).replace(/[.\/~*\[\]]/g, ' ').trim().slice(0, 40), options: uniq((p?.options || []).map(text).filter(Boolean)).slice(0, 20), cats: uniq((p?.cats || []).map(text).filter(Boolean)), required: !!p?.required })).filter(p => p.label);
+export const propsFor = (cfg, category) => (cfg.props || []).filter(p => !p.cats.length || p.cats.some(c => text(category).startsWith(c)));
+// قيم السطر النضيفة (اللي تخص قسمه بس، ومن الاختيارات لو فيه اختيارات)
+export function lineProps(cfg, category, vals = {}) {
+  const out = {};
+  for (const p of propsFor(cfg, category)) { const v = text(vals?.[p.label]).slice(0, 100); if (v && (!p.options.length || p.options.includes(v))) out[p.label] = v; }
+  return out;
+}
+export const propsMissing = (cfg, category, vals = {}) => propsFor(cfg, category).filter(p => p.required && !lineProps(cfg, category, vals)[p.label]).map(p => p.label);
 
 export const stepsOn = (cfg, on) => cfg.steps.filter(s => s.on === on);
 export const stepById = (cfg, id) => cfg.steps.find(s => s.id === id);
@@ -315,6 +327,24 @@ export function act(cfg, who, a, doc, ctx = {}) {
     return { patch, log: `رجّع «${to.name}» (${text(a.note).slice(0, 80)})` };
   }
 
+  if (a.op === 'fix') {
+    // «عدّل وأعتمد»: المراجع بيصلّح حاجة صغيرة في مرحلة بيراجعها (الوصف/السيو) من غير ما يرجّعها لصاحبها. نفس القواعد بتتشيك.
+    if (!canStep(cfg, who, step.id)) throw new Error('مش دورك في المرحلة دي.');
+    if (step.kind !== 'review' || stepState(cfg, doc, step) !== 'open') throw new Error('التعديل ده للمراجع وقت المراجعة بس.');
+    const to = stepById(cfg, a.target);
+    if (!to || !step.after.includes(to.id) || !to.fields.length) throw new Error('المرحلة دي مش من اللي بتراجعها.');
+    const patch = fieldsPatch(to, doc, a.values, isItem, cfg);
+    if (!Object.keys(patch).length) throw new Error('مفيش تعديل.');
+    const after = applyPatch(doc, patch);
+    const miss = missing(to, after), bad = stepChecks(cfg, to, after, ctx).filter(r => !r[2]);
+    if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
+    if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
+    patch[`${base}${to.id}.fixedBy`] = who.name || who.email; patch[`${base}${to.id}.fixedAt`] = at;
+    // المراجع شاف الوصف الجديد واللينكات مع بعض، فبصمة الوصف تتحدّث ومرحلة الهيبرة ماترجعش
+    if (isItem) for (const s2 of stepsOn(cfg, 'product')) if (isDone(doc, s2.id) && s2.fields.some(f => f.type === 'links')) patch[`${base}${s2.id}.descSig`] = descSig(after);
+    return { patch, log: `عدّل «${to.name}» وقت المراجعة` };
+  }
+
   if (!canStep(cfg, who, step.id)) throw new Error('مش دورك في المرحلة دي.');
   const st = stepState(cfg, doc, step);
   if (st === 'waiting' && !who.isMgr) throw new Error('المرحلة دي لسه مستنية مراحل قبلها.');
@@ -349,6 +379,9 @@ export function startProduct(cfg, req, line, { skus, cost, at = nowIso(), by }) 
   if (line.price == null || !(+line.price > 0)) throw new Error('اكتب السعر.');
   if (cfg.requireCost && (cost == null || !(+cost > 0))) throw new Error('اكتب التكلفة.');
   const category = text(line.category || req.category);
+  const pm = propsMissing(cfg, category, line.props);
+  if (pm.length) throw new Error('حدد: ' + pm.join('، '));
+  const props = lineProps(cfg, category, line.props);
   const prefix = cfg.prefixes[category] ?? cfg.prefixes['*'];
   const sku = text(line.skuWanted) || nextSku(prefix, skus, cfg.digits);
   if (!sku) throw new Error(`مفيش بادئة كود للقسم «${category || '—'}». ضيفها من إعدادات الرحلة أو اكتب الكود بإيدك.`);
@@ -357,7 +390,7 @@ export function startProduct(cfg, req, line, { skus, cost, at = nowIso(), by }) 
   const item = {
     sku, name: text(line.name), category: category || null, price: +line.price, salePrice: sale, weight: line.weight == null || line.weight === '' ? null : +line.weight,
     status: 'journey', custom: { ...(line.custom || {}) }, images: [], tags: [], deleted: false,
-    journey: { req: req.code, line: line.id, steps: {}, data: { notes: text(line.notes) || null, ship: text(line.ship) || null }, startedAt: at, startedBy: by },
+    journey: { req: req.code, line: line.id, steps: {}, data: { notes: text(line.notes) || null, ship: text(line.ship) || null, ...(Object.keys(props).length ? { props } : {}), ...(text(line.sizeOf) ? { sizeOf: text(line.sizeOf) } : {}) }, startedAt: at, startedBy: by },
   };
   return { sku, item };
 }
@@ -427,6 +460,33 @@ export function remindPlan(cfg, requests, items, now = Date.now()) {
   }
   return Object.entries(by).map(([e, l]) => ({ to: [e], title: `⏰ عندك ${l.length} حاجة واقفة في رحلة المنتج`, body: l.sort((a, b) => b.d - a.d).slice(0, 6).map(x => x.text).join('\n') + (l.length > 6 ? `\n… و${l.length - 6} كمان` : '') }));
 }
+
+// 🩺 الفحص اليومي = ملخص الصبح للإدارة (مدير البراند ومدير القسم ومدير النظام): مين واقف عنده إيه، والجاهز اللي مااترفعش.
+// بيطلع مع نفس تذكير الصبح (rules.staleDays، 0 = مقفول)، ولو مفيش حاجة واقفة ولا جاهزة مابيتبعتش.
+export function digestPlan(cfg, requests, items, now = Date.now()) {
+  const limit = +(cfg.rules?.staleDays ?? 3); if (!(limit > 0)) return null;
+  const live = items.filter(i => !i.deleted && !i.journey?.pending);
+  const by = new Map();
+  for (const t of myTasks(cfg, null, requests, live, { all: true })) {
+    const d = t.since ? Math.floor((now - Date.parse(t.since)) / 864e5) : 0;
+    const x = by.get(t.step.id) || { step: t.step, n: 0, late: 0, oldest: 0 };
+    x.n++; if (d >= limit) x.late++; x.oldest = Math.max(x.oldest, d); by.set(t.step.id, x);
+  }
+  const lateSteps = [...by.values()].filter(x => x.late).sort((a, b) => b.late - a.late || b.oldest - a.oldest);
+  const ready = items.filter(i => !i.deleted && i.status === 'ready').length;
+  const noOwner = [...by.values()].filter(x => !peopleOf(cfg, x.step.id).length);
+  if (!lateSteps.length && !ready && !noOwner.length) return null;
+  const inJ = live.filter(i => i.status === 'journey').length;
+  const names = cfg.names || {};
+  const lines = [
+    ...lateSteps.map(x => `${x.step.icon || '•'} ${x.step.name}: ${x.late} واقف من ${limit} يوم أو أكتر (أقدمهم ${x.oldest} يوم)${peopleOf(cfg, x.step.id).length ? ' عند ' + peopleOf(cfg, x.step.id).map(e => names[e] || e.split('@')[0]).join('، ') : ''}`),
+    ...noOwner.map(x => `⚠️ ${x.step.name}: ${x.n} مستني ومفيش حد على المرحلة`),
+    ready ? `📋 ${ready} منتج جاهز للرفع ومااترفعش` : null].filter(Boolean);
+  const late = lateSteps.reduce((n, x) => n + x.late, 0);
+  return { title: late ? `🩺 رحلة المنتج: ${late} حاجة واقفة` : `🩺 رحلة المنتج: ${ready ? ready + ' جاهز للرفع' : 'مراحل من غير صاحب'}`, body: `في الرحلة ${inJ} منتج.\n` + lines.slice(0, 8).join('\n') };
+}
+// مين ياخد الملخص: مدير النظام ومدير البراند ومدير القسم (المالك مراقب، بيشوفه في لوحته)
+export const digestTo = (members, brandId, moduleId = 'products') => members.filter(m => m.email && !m.isOwner && (m.isAdmin || m.brands?.[brandId]?.manager || m.brands?.[brandId]?.modules?.[moduleId] === 'manager')).map(m => String(m.email).toLowerCase());
 
 // ─────────── 🌸 النوتات تلقائي (زي القديم) ───────────
 // منتج جديد قسمه قالبه فيه أقسام النوتات (rules.requiredSections) ومالوش نوتات ← ياخد نوتات منتج تاني مستوحى من نفس العطر.
