@@ -1,6 +1,7 @@
 // عملاء API لمنصات البيع اللي مالهاش ربط بضغطة جاهز (ترينديول، نون) + أمازون SP-API.
 // المفاتيح بتيجي من secrets على السيرفر بس، ومابترجعش للمتصفح.
 import { createSign, randomUUID } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 
 const UA = 'MahalComp/1.0';
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
@@ -112,6 +113,94 @@ export async function spPost(s, app, path, body) {
   }
   fail('أمازون بتقول «براحة» (429). جرّب تأكيد الشحن كمان شوية.');
 }
+// أي طلب على SP-API (PATCH/PUT/POST/GET) بنفس إعادة المحاولة. بيرجّع الرد كامل والغلطة برسالة أمازون.
+export async function spCall(s, app, method, path, q = null, body = null, what = 'الطلب') {
+  for (let i = 0; i < 4; i++) {
+    const token = await amazonAccess(s, app);
+    const url = `${AMAZON.endpoint}${path}${q ? '?' + new URLSearchParams(q) : ''}`;
+    const r = await call(url, { method, headers: { 'x-amz-access-token': token, 'User-Agent': UA, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    if (r.status === 429) { await sleep(2000 * (i + 1)); continue; }
+    if (r.status >= 200 && r.status < 300) return r.body || {};
+    const msg = String(r.body?.errors?.map(e => [e.message, e.details].filter(Boolean).join(' ')).join(' | ') || r.body || '').slice(0, 220);
+    if (r.status === 403) fail(`أمازون رفضت ${what} (403): غالبًا تطبيق SP-API ناقصه صلاحية (Product Listing / Pricing / Amazon Fulfillment). ${msg}`);
+    fail(`أمازون رفضت ${what} (${r.status}): ${msg}`);
+  }
+  fail('أمازون بتقول «براحة» (429). هيكمّل في المرة الجاية.');
+}
+const amazonMarket = s => AMAZON.marketplaces[(s.marketplaces || ['SA'])[0]] || AMAZON.marketplaces.SA;
+export const AMAZON_CURRENCY = { SA: 'SAR', AE: 'AED', EG: 'EGP' };
+
+// منتجات أمازون: تقرير «كل منتجاتي» (Reports API 2021-06-30). أمازون بتجهزه في دقيقة أو اتنين، والملف ممكن يبقى مضغوط.
+export const AMAZON_LISTINGS_REPORT = 'GET_MERCHANT_LISTINGS_ALL_DATA';
+export async function amazonListingsTsv(s, deadline = Date.now() + 200e3) {
+  const R = '/reports/2021-06-30';
+  const { reportId } = await spCall(s, s, 'POST', `${R}/reports`, null, { reportType: AMAZON_LISTINGS_REPORT, marketplaceIds: [amazonMarket(s)] }, 'طلب تقرير المنتجات');
+  if (!reportId) fail('أمازون مارجّعتش رقم التقرير.');
+  let rep;
+  for (;;) {
+    await sleep(8000);
+    rep = await spCall(s, s, 'GET', `${R}/reports/${reportId}`, null, null, 'حالة تقرير المنتجات');
+    if (rep.processingStatus === 'DONE') break;
+    if (['CANCELLED', 'FATAL'].includes(rep.processingStatus)) {
+      if (rep.processingStatus === 'CANCELLED') return ''; // أمازون بتلغيه لو مفيش منتجات
+      fail('أمازون فشلت تعمل تقرير المنتجات.');
+    }
+    if (Date.now() > deadline) fail('تقرير منتجات أمازون لسه بيتجهز. جرّب السحب كمان دقيقتين.');
+  }
+  const doc = await spCall(s, s, 'GET', `${R}/documents/${rep.reportDocumentId}`, null, null, 'ملف تقرير المنتجات');
+  let res;
+  try { res = await fetch(doc.url, { signal: AbortSignal.timeout(60000) }); } catch (e) { fail('مقدرتش أنزّل ملف تقرير أمازون: ' + (e.cause?.code || e.message)); }
+  if (!res.ok) fail(`ملف تقرير أمازون رد ${res.status}`);
+  let buf = Buffer.from(await res.arrayBuffer());
+  if (String(doc.compressionAlgorithm || '').toUpperCase() === 'GZIP') buf = gunzipSync(buf);
+  return new TextDecoder('utf-8').decode(buf);
+}
+// التقرير بالتاب (TSV): أول سطر أسامي الأعمدة
+export function parseTsv(text) {
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() !== '');
+  const head = (lines.shift() || '').split('\t').map(h => h.trim().toLowerCase());
+  return lines.map(l => { const c = l.split('\t'); return Object.fromEntries(head.map((h, i) => [h, (c[i] ?? '').trim()])); });
+}
+// مخزون FBA (في مخازن أمازون): الكود ← الكمية الجاهزة للبيع
+export async function amazonFbaStock(s) {
+  const out = new Map();
+  const mk = amazonMarket(s);
+  let next = null;
+  for (let i = 0; i < 50; i++) {
+    const q = { granularityType: 'Marketplace', granularityId: mk, marketplaceIds: mk, details: 'true', ...(next ? { nextToken: next } : {}) };
+    const b = await spCall(s, s, 'GET', '/fba/inventory/v1/summaries', q, null, 'مخزون FBA');
+    for (const x of b.payload?.inventorySummaries || []) if (x.sellerSku) out.set(String(x.sellerSku), Number(x.inventoryDetails?.fulfillableQuantity ?? x.totalQuantity ?? 0));
+    next = b.pagination?.nextToken || null;
+    if (!next) break;
+  }
+  return out;
+}
+// منتج واحد من Listings Items API (2021-08-01) في شكل صف التقرير، عشان fromChannel.amazon يقراه
+export async function amazonListing(s, sellerId, sku) {
+  const b = await spCall(s, s, 'GET', `/listings/2021-08-01/items/${encodeURIComponent(sellerId)}/${encodeURIComponent(sku)}`,
+    { marketplaceIds: amazonMarket(s), includedData: 'summaries,offers,fulfillmentAvailability' }, null, 'قراية المنتج');
+  const sm = (b.summaries || [])[0] || {}, of = (b.offers || []).find(o => o.offerType === 'B2C') || (b.offers || [])[0] || {}, fa = (b.fulfillmentAvailability || [])[0] || {};
+  return { 'seller-sku': b.sku || sku, 'item-name': sm.itemName || '', price: of.price?.amount ?? '', quantity: fa.quantity ?? '', asin1: sm.asin || '',
+    'image-url': sm.mainImage?.link || '', status: (sm.status || []).includes('BUYABLE') ? 'Active' : 'Inactive', 'fulfillment-channel': fa.fulfillmentChannelCode || 'DEFAULT' };
+}
+// تحديث السعر والكمية لمنتج موجود (patchListingsItem). أمازون بترد ACCEPTED وبتطبّق خلال دقايق.
+export function amazonOfferPatches({ price, quantity }, marketplaceId, currency) {
+  const out = [];
+  if (price != null) out.push({ op: 'merge', path: '/attributes/purchasable_offer', value: [{ marketplace_id: marketplaceId, currency, audience: 'ALL', our_price: [{ schedule: [{ value_with_tax: +price }] }] }] });
+  if (quantity != null) out.push({ op: 'replace', path: '/attributes/fulfillment_availability', value: [{ fulfillment_channel_code: 'DEFAULT', quantity: Math.max(0, Math.round(+quantity)) }] });
+  return out;
+}
+export async function amazonPatchOffer(s, sellerId, sku, payload) {
+  const mk = amazonMarket(s), cur = AMAZON_CURRENCY[(s.marketplaces || ['SA'])[0]] || 'SAR';
+  const patches = amazonOfferPatches(payload, mk, cur);
+  if (!patches.length) return { status: 'SKIPPED' };
+  const b = await spCall(s, s, 'PATCH', `/listings/2021-08-01/items/${encodeURIComponent(sellerId)}/${encodeURIComponent(sku)}`, { marketplaceIds: mk },
+    { productType: 'PRODUCT', patches }, 'تحديث المنتج');
+  const errs = (b.issues || []).filter(x => x.severity === 'ERROR');
+  if (b.status === 'INVALID' || errs.length) fail('أمازون رفضت التحديث: ' + errs.map(x => x.message).join(' | ').slice(0, 220));
+  return b;
+}
+
 // جسم confirmShipment (Orders v0): كل منتجات الطلب في طرد واحد برقم تتبع الناقل.
 // أرامكس مش مضمونة في قايمة CarrierCode بتاعة أمازون، فبنبعت Other + الاسم (أمازون بتقبل ده في كل الأسواق).
 export function amazonShipmentBody({ marketplaceId, items, tracking, carrier = 'Aramex', method = 'Standard', shipDate = new Date() }) {
