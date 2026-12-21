@@ -48,7 +48,7 @@ export async function render(ctx) {
         const piece = p => h('div', { class: 'ff-order' },
           h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), h('span', { class: 'chip', style: p.stage === 'camp_done' ? 'color:#1b7a3d' : p.stage === 'camp_hold' ? 'color:#b3261e' : '' }, label(p)),
             isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخرة') : null),
-          h('div', { class: 'small muted' }, [p.id, p.content_type, STAGES[p.stage] && owners(p.stage) ? 'عند ' + owners(p.stage) : '', p.publish_date ? 'الميعاد ' + M.day(p.publish_date) : '', 'كتبها ' + (p.created_by_name || '')].filter(Boolean).join(' · ')),
+          h('div', { class: 'small muted' }, [p.id, p.content_type, STAGES[p.stage] && owners(p.stage) ? 'عند ' + owners(p.stage) : '', p.publish_date ? 'الميعاد ' + M.day(p.publish_date) : '', p.created_by_name ? 'كتبها ' + p.created_by_name : ''].filter(Boolean).join(' · ')),
           h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل والسجل'),
             ro ? null : h('button', { class: 'btn small', onclick: () => ask(`ملاحظة على ${p.id}`, 'الملاحظة', '💬 ابعت الملاحظة', 'campNote', { id: p.id }) }, '💬 ملاحظة'),
             ro || !canHold ? null : p.stage === 'camp_hold' ? h('button', { class: 'btn small', onclick: () => ask(`تشغيل ${p.id} تاني`, 'ملاحظة (اختياري)', '▶ شغّلها', 'campHold', { id: p.id, hold: false }, false) }, '▶ شغّلها')

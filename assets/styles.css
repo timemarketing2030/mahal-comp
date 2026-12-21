@@ -422,3 +422,12 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .camp-card .card { box-shadow:none; }
 .camp-bar { height:8px; background:var(--line); border-radius:6px; overflow:hidden; }
 .camp-bar i { display:block; height:100%; background:#1b7a3d; }
+.md-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; }
+.md-card { background:var(--card,#fff); border:1px solid var(--line); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:5px; }
+.md-thumb { height:120px; border-radius:8px; background:#f3efe8; display:flex; align-items:center; justify-content:center; font-size:2.2em; overflow:hidden; }
+.md-thumb img { width:100%; height:100%; object-fit:cover; }
+.sc-table { border-collapse:collapse; width:100%; font-size:.93em; }
+.sc-table th, .sc-table td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:start; white-space:nowrap; }
+.sc-weeks { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:10px; }
+.sc-week { border:1px solid var(--line); border-radius:12px; padding:10px; display:flex; flex-direction:column; gap:4px; }
+.sc-week.ok { border-color:#9bd3ae; background:#f3fbf5; } .sc-week.short { border-color:#e6a09a; background:#fff7f6; }

@@ -106,3 +106,64 @@ export function campProgress(pieces, today) {
 // الكامبينات مرتبة: الشغالة الأول بالأقرب ميعاد، وبعدها المقفولة بالأحدث
 export const sortCamps = camps => camps.slice().sort((a, b) => (a.status === 'active' ? 0 : 1) - (b.status === 'active' ? 0 : 1)
   || (a.status === 'active' ? day(a.due).localeCompare(day(b.due)) : String(b.created_at).localeCompare(String(a.created_at))));
+
+// ───── تقييم الفريق الشهري (نفس حساب الاستوديو score.js) ─────
+// stages: { مفتاح: [اسم المرحلة, الدور] } — التسليم بيتقرا من سجل القطعة «مرحلة ← مرحلة»، والإرجاع من «رجّعها لـ … — سبب»
+const ryDay = iso => new Date(new Date(iso).getTime() + 3 * 36e5).toISOString().slice(0, 10);
+const SCORED = ['brief', 'review', 'shoot', 'edit', 'final_ok', 'ready', 'camp_ok', 'camp_ready', 'script_ok'];
+export const parseLog = l => { if (Array.isArray(l)) return l; try { return JSON.parse(l || '[]'); } catch { return []; } };
+export const monthRange = ym => [ym + '-01', addMonth(ym, 1) + '-01'];
+export function scoreMonth(ideas, team, chat, results, from, to, stages) {
+  const S = Object.fromEntries(Object.entries(stages).map(([k, v]) => [v[0], k])), byName = {}, rows = {}, workers = {};
+  team.forEach(m => { byName[m.name] = m; rows[m.email] = { email: m.email, name: m.name, roles: m.roles, done: 0, withDue: 0, onTime: 0, returned: 0, stars: [], ideas: 0, ideasOk: 0, ment: 0, replied: 0, mins: [] }; });
+  const inM = iso => { const d = ryDay(iso); return d >= from && d < to; };
+  ideas.forEach(i => {
+    const dl = i.deadlines || {};
+    parseLog(i.log).forEach(l => {
+      const m = byName[l.by], t = String(l.text || ''), adv = t.split(' ← ');
+      if (adv.length === 2 && S[adv[0]] !== undefined) {
+        const st = S[adv[0]];
+        if (m && SCORED.includes(st)) { (workers[i.id] ||= {})[m.email] = 1;
+          if (inM(l.at)) { const r = rows[m.email]; r.done++; if (dl[st]) { r.withDue++; if (ryDay(l.at) <= day(dl[st])) r.onTime++; } } }
+        return;
+      }
+      const back = /^رجّعها لـ (.+?) — /.exec(t);
+      if (back && inM(l.at) && S[back[1]]) { const role = stages[S[back[1]]][1]; team.forEach(x => { if (x.roles.includes(role) && rows[x.email]) rows[x.email].returned++; }); }
+    });
+    const by = String(i.created_by_email || '').toLowerCase();
+    if (by !== 'platform' && i.created_at && inM(i.created_at) && rows[by]) { rows[by].ideas++; if (!['new', 'rejected', 'archived', 'merged'].includes(i.stage)) rows[by].ideasOk++; }
+  });
+  Object.keys(results || {}).forEach(id => { const res = results[id]; if (!res || !res.stars || !res.at || !inM(res.at)) return;
+    Object.keys(workers[id] || {}).forEach(e => { if (rows[e]) rows[e].stars.push(Number(res.stars)); }); });
+  const msgs = (chat || []).filter(m => m.kind !== 'sys' && m.at).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  msgs.forEach((m, k) => { if (!inM(m.at)) return;
+    (m.mentions || []).forEach(e => { const r = rows[e]; if (!r) return; r.ment++;
+      for (let j = k + 1; j < msgs.length; j++) { const x = msgs[j]; if (x.room === m.room && x.by === e) { r.replied++; r.mins.push((new Date(x.at) - new Date(m.at)) / 60000); break; } } }); });
+  return team.map(m => { const r = rows[m.email];
+    r.onTimePct = r.withDue ? Math.round(r.onTime / r.withDue * 100) : null;
+    r.avgStars = r.stars.length ? r.stars.reduce((a, b) => a + b, 0) / r.stars.length : null;
+    r.replyMin = r.mins.length ? r.mins.slice().sort((a, b) => a - b)[Math.floor(r.mins.length / 2)] : null;
+    return r; }).filter(r => r.done || r.ideas || r.ment || r.returned || r.stars.length);
+}
+export const fmtMin = x => x == null ? '—' : x < 60 ? Math.round(x) + ' دقيقة' : x < 1440 ? (x / 60).toFixed(1) + ' ساعة' : (x / 1440).toFixed(1) + ' يوم';
+// جدول النشر الجاي: عدد المنشورات المجدولة (من غير قطع الكامبين) في كل أسبوع، الأسبوع من الأحد للسبت
+const addDays = (ymd, n) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export function weeksAhead(ideas, today, k = 4) {
+  const start = addDays(today, -new Date(today + 'T12:00:00Z').getUTCDay());
+  return Array.from({ length: k }, (_, w) => { const from = addDays(start, w * 7), to = addDays(from, 7);
+    return { from, to: addDays(to, -1), n: ideas.filter(i => { const p = day(i.publish_date); return p && p >= from && p < to && !i.campaign && !['rejected', 'archived', 'merged'].includes(i.stage); }).length }; });
+}
+
+// ───── مكتبة الميديا: ملفات شيت المكتبة + ملفات القطع اللي مش متسجلة فيه، من غير تكرار ─────
+export function mediaItems(libRows, ideas) {
+  const kindOf = mime => /^video\//.test(String(mime)) ? 'video' : /^image\//.test(String(mime)) ? 'image' : 'file';
+  const out = libRows.filter(r => r.file_id || r.url).map(r => ({ ...r, kind: r.kind || kindOf(r.mime), sub: r.sub === 'raw' ? 'raw' : 'final', size: Number(r.size) || 0 }));
+  const have = new Set(out.map(r => String(r.file_id)).filter(Boolean)), byId = Object.fromEntries(ideas.map(i => [i.id, i]));
+  out.forEach(r => { const i = byId[r.idea_id]; if (i) { r.title = i.final_idea || i.summary; r.stage = i.stage; } });
+  ideas.forEach(i => { let a = []; try { a = JSON.parse(i.assets || '[]'); } catch {}
+    a.forEach(x => { if (!x || (!x.id && !x.url) || have.has(String(x.id))) return; if (x.id) have.add(String(x.id));
+      out.push({ id: '', file_id: x.id || '', name: x.name || '', mime: x.mime || '', size: Number(x.size) || 0, url: x.url || (x.id ? `https://drive.google.com/file/d/${x.id}/view` : ''), kind: kindOf(x.mime), sub: x.sub === 'raw' ? 'raw' : 'final',
+        idea_id: i.id, product: i.product || '', campaign: i.campaign || '', month: i.plan || day(i.publish_date).slice(0, 7) || day(x.at).slice(0, 7), status: '', note: '', by: x.by || '', by_email: '', at: x.at || '', title: i.final_idea || i.summary, stage: i.stage }); }); });
+  return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+}
+export const fmtSize = n => !n ? '' : n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' ك.ب' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' ميجا' : (n / 1073741824).toFixed(2) + ' جيجا';
