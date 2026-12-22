@@ -67,6 +67,8 @@ export async function render(ctx) {
     wrap.append(await own.renderHome(ctx));
     return wrap;
   }
+  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) فوق مهامه
+  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   const tasks = await store.tasks(user.email).catch(() => []);
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
   const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
