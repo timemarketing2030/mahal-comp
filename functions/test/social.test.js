@@ -66,6 +66,22 @@ test('سناب من البروفايل العام', async () => {
   assert.equal((await S.publicStats('snapchat', 'my.shop', net({ '/add/my.shop': { body: '{"subscriberCount":"1.2K"}' } }))).followers, 1200);
   assert.ok((await S.publicStats('snapchat', 'my.shop', net({ '/add/my.shop': { body: '<html>' } }))).error);
 });
+test('سناب من OneUp: باقة Basic = اللي اتنشر من OneUp بس، والاسم المتكرر مابيتخمّنش', async () => {
+  const now = Date.parse('2026-12-22T12:00:00Z'), plan = { status: 403, body: { success: false, message: 'Analytics isn’t included in the Basic plan. Upgrade your OneUp plan' } };
+  const row = (id, u, at) => ({ post_id: id, social_network_username: u, content: 'عنوان~~~نص', created_at: at, video_url: 'https://x/v.mp4', content_image: 'NA' });
+  const f = net({ '/snapchat/overview': plan, '/snapchat/posts': plan, '/getpublishedposts': { error: false, data: [row(1, '@My.Shop', '2026-12-20 16:30:00'), row(2, 'other', '2026-12-20 16:30:00'), row(3, 'my.shop', '2026-10-01 16:30:00')] } });
+  const r = await S.snapOneup({ id: 's1', name: 'المتجر' }, { apiKey: 'K', user: 'my.shop' }, 30, { ...f, now });
+  assert.deepEqual(r.posts.map(p => [p.id, p.at, p.kind]), [['1', '2026-12-20T13:30:00.000Z', 'video']]); assert.equal(r.error, undefined); assert.match(r.note, /Basic/); assert.equal(M.score(r, 30).value, null);
+  assert.equal((await S.snapOneup({ id: 's1', name: 'my.shop' }, { apiKey: 'K', others: ['My.Shop'] }, 30, { ...f, now })).posts.length, 0);
+});
+test('سناب من OneUp: الباقة اللي فيها التحليلات بترجّع الأرقام', async () => {
+  const m = (key, a, b) => ({ key, value_current_period: a, value_last_period: b });
+  const f = net({ '/snapchat/overview': { success: true, data: { total_followers: 8500, metrics: [m('posts', 1, 2), m('views', 100, 50), m('likes', 5, 4), m('comments', 1, 0), m('shares', 2, 1)] } },
+    '/snapchat/posts': { success: true, data: { posts: [{ id: 'a', media_type: 'VIDEO', text: 'x', permalink: 'https://s/a', timestamp: '2026-12-20 12:00:00', stats: { views: 100, likes: 5, comments: 1, shares: 2 } }] } } });
+  const r = await S.snapOneup({ id: 's1', name: 'my.shop' }, { apiKey: 'K' }, 30, f);
+  assert.equal(r.followers, 8500); assert.deepEqual(r.metrics.engagement, { cur: 8, prev: 5 }); assert.equal(r.posts[0].engagement, 8); assert.equal(r.public, false);
+  const bad = await S.snapOneup({ id: 's1', name: 'my.shop' }, { apiKey: 'K' }, 30, net({ '/snapchat/overview': { status: 500, body: {} }, '/snapchat/posts': { status: 500, body: {} } })); assert.match(bad.error, /OneUp/); assert.ok(!bad.error.includes('K'));
+});
 
 const acc = (o = {}) => ({ net: 'instagram', followers: 1000, posts: [], metrics: { posts: { cur: 13, prev: 10 }, views: { cur: 100, prev: 100 }, engagement: { cur: 10, prev: 10 }, newFollowers: { cur: 30, prev: 5 } }, ...o });
 test('التقييم: موزون ومن غير أرقام كفاية مفيش درجة', () => {

@@ -3257,13 +3257,16 @@ export const socialDash = onCall({ region: 'europe-west1', timeoutSeconds: 180 }
     if (act === 'stats') {
       const days = social.DAYS.includes(+d.days) ? +d.days : 30, ref = db.doc(`${WS}/brands/${brandId}/socialCache/d${days}`);
       const cfg = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.modules?.inbox || {};
-      const pub = [['snapchat', cfg.snapUser], ['tiktok', cfg.tiktokUser], ['instagram', cfg.instagramUser]].filter(([n, u]) => u && !owned.some(a => a.net === n));
-      const ids = [...owned.map(a => a.key + (a.connectedAt || '')), ...pub.flat()].sort().join(), saved = (await ref.get()).data(), age = saved ? Date.now() - Date.parse(saved.at) : Infinity;
+      const up = await oneupOwned(brandId), upKey = up.length ? (await oneupKeyRef.get()).data()?.apiKey : null;
+      const snap = upKey && !owned.some(a => a.net === 'snapchat') ? up.filter(a => oneupApi.netKey(a.type) === 'snapchat') : [];
+      const pub = [['snapchat', cfg.snapUser], ['tiktok', cfg.tiktokUser], ['instagram', cfg.instagramUser]].filter(([n, u]) => u && !owned.some(a => a.net === n) && !(n === 'snapchat' && snap.length));
+      const ids = [...owned.map(a => a.key + (a.connectedAt || '')), ...pub.flat(), ...snap.map(a => 'oneup' + a.id + (cfg.snapUser || ''))].sort().join(), saved = (await ref.get()).data(), age = saved ? Date.now() - Date.parse(saved.at) : Infinity;
       // «حدّث» بيسأل المنصات تاني لو عدّى 10 دقايق على الأقل
       if (saved && saved.ids === ids && age < (d.fresh ? 6e5 : SOCIAL_FRESH)) return { days, at: saved.at, accounts: JSON.parse(saved.json) };
       const list = await Promise.all([
         ...owned.map(a => run(a, t => social.accountStats(a, t, days)).then(r => ({ key: a.key, net: a.net, name: a.name, ...r })).catch(e => ({ key: a.key, net: a.net, name: a.name, followers: null, metrics: {}, posts: [], error: e.message }))),
-        ...pub.map(([n, u]) => social.publicStats(n, u)) ]);
+        ...pub.map(([n, u]) => social.publicStats(n, u)),
+        ...snap.map(a => social.snapOneup(a, { apiKey: upKey, user: snap.length === 1 ? cfg.snapUser : null, others: up.filter(x => x.id !== a.id).map(x => x.name) }, days)) ]);
       const got = list.filter(Boolean), at = new Date().toISOString();
       if (got.length && !got.some(a => a.error && !a.public)) await ref.set({ at, ids, json: JSON.stringify(got) }).catch(e => console.warn('socialCache', e.message));
       return { days, at, accounts: got };
