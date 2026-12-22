@@ -1,117 +1,94 @@
-// السيو: «الأداء» من سيرش كونسول (بحث جوجل) وأناليتكس GA4 (الزيارات)، «شغل السيو»، و«الربط».
-// القراية من السيرفر (seoSearch) بحساب المنصة، والربط إعداد في البراند: modules.seo.gscSite و modules.seo.gaProperty.
+// داش السيو لكل براند: الملخص، الأداء، الفرص، المنتجات في جوجل، الذكاء الاصطناعي، شغل السيو.
+// القراية من السيرفر (seoSearch) بحساب المنصة. الربط من الإدارة: modules.seo.gscSite و modules.seo.gaProperty.
 import { h, empty } from '../../core/ui.js';
 import { workTab } from './work.js';
+import { oppsTab, topActions, asWork } from './opps.js';
+import { productsTab } from './products.js';
+import { aiTab } from './ai.js';
+import { ui, n0, pct, pos, delta, kpi, kpis, table, bars, pageLink, call, loader, toWork, workIds, NOT_LINKED } from './parts.js';
 
-const ui = { days: 28, tab: 'gsc' };
-const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
-const pct = v => (v ?? 0).toFixed(1) + '%';
-
-// التغيير عن الفترة اللي قبلها (في الترتيب: الرقم الأقل أحسن)
-function delta(cur, prev, goodUp = true) {
-  if (!prev) return null;
-  const p = Math.round(((cur - prev) / Math.abs(prev)) * 100);
-  if (!p) return h('small', { class: 'muted' }, ' ثابت');
-  return h('small', { class: (p > 0) === goodUp ? 'pos' : 'neg' }, ` ${p > 0 ? '▲' : '▼'} ${Math.abs(p)}%`);
-}
-
-// أعمدة النقرات يوم بيوم + خط الظهور (كل واحد على مقياسه)
-function trend(days) {
-  if (days.length < 2) return null;
-  const W = 640, H = 150, pad = 16, bw = (W - pad * 2) / days.length;
-  const mc = Math.max(1, ...days.map(d => d.clicks)), mi = Math.max(1, ...days.map(d => d.impressions));
-  const y = (v, m) => H - pad - (v / m) * (H - pad * 2);
-  const pts = days.map((d, i) => `${pad + i * bw + bw / 2},${y(d.impressions, mi)}`).join(' ');
-  const box = h('div', { class: 'card' });
-  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" class="ads-trend" role="img" aria-label="النقرات والظهور يوم بيوم">
-    ${days.map((d, i) => `<rect x="${pad + i * bw + bw * 0.15}" y="${y(d.clicks, mc)}" width="${bw * 0.7}" height="${Math.max(0, H - pad - y(d.clicks, mc))}" rx="2" fill="var(--accent,#c9a227)" opacity=".8"><title>${d.date}: ${d.clicks} نقرة</title></rect>`).join('')}
-    <polyline points="${pts}" fill="none" stroke="var(--primary,#2b2f36)" stroke-width="2" opacity=".7"/>
-    ${days.map((d, i) => `<circle cx="${pad + i * bw + bw / 2}" cy="${y(d.impressions, mi)}" r="2.5" fill="var(--primary,#2b2f36)"><title>${d.date}: ${d.impressions} ظهور</title></circle>`).join('')}
-  </svg>`;
-  box.append(h('p', { class: 'muted small' }, '▮ النقرات · ━ مرات الظهور'));
-  return box;
-}
-
-function table(title, rows, label, link = false) {
-  if (!rows?.length) return null;
-  const cell = k => link && /^https?:\/\//.test(k)
-    ? h('a', { href: k, target: '_blank', rel: 'noopener' }, decodeURI(k.replace(/^https?:\/\/[^/]+/, '')) || '/')
-    : k;
-  return h('div', { class: 'card' }, h('h4', {}, title), h('div', { class: 'table-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, label), h('th', {}, 'النقرات'), h('th', {}, 'الظهور'), h('th', {}, 'نسبة النقر'), h('th', {}, 'الترتيب'))),
-    h('tbody', {}, rows.map(r => h('tr', {}, h('td', {}, cell(r.key)), h('td', {}, n0(r.clicks)), h('td', {}, n0(r.impressions)), h('td', {}, pct(r.ctr)), h('td', {}, r.position.toFixed(1))))))));
-}
-
-const DEVICES = { MOBILE: 'موبايل', DESKTOP: 'كمبيوتر', TABLET: 'تابلت' };
+const TABS = [['home', '🏠 الملخص'], ['gsc', '📈 الأداء'], ['opps', '💡 الفرص'], ['products', '🛍️ المنتجات في جوجل'], ['ai', '🤖 الذكاء الاصطناعي'], ['work', '🧹 شغل السيو']];
 
 export async function render(ctx) {
+  const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»
+  if (want?.startsWith('seo:')) { sessionStorage.removeItem('mahal_tab'); ui.tab = want.slice(4); }
   const tabs = h('div', { class: 'tabs' }), body = h('div', {});
-  const draw = async () => {
-    tabs.replaceChildren(...[['gsc', '📈 الأداء'], ['work', '🧹 شغل السيو']].map(([k, l]) =>
-      h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; draw(); } }, l)));
+  let run = 0;
+  const go = async t => {
+    const me = ++run; ui.tab = t;
+    tabs.replaceChildren(...TABS.map(([k, l]) => h('button', { class: k === t ? 'on' : '', onclick: () => go(k) }, l)));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
-    body.replaceChildren(ui.tab === 'work' ? await workTab(ctx) : await gscTab(ctx));
+    const el = await ({ home: () => homeTab(ctx, go), gsc: () => perfTab(ctx), opps: () => oppsTab(ctx), products: () => productsTab(ctx), ai: () => aiTab(ctx), work: () => workTab(ctx) }[t] || (() => homeTab(ctx, go)))();
+    if (me === run) body.replaceChildren(el);
   };
-  await draw();
+  await go(ui.tab);
   return h('div', { class: 'seo' }, tabs, body);
 }
 
-async function gscTab({ store, brand }) {
-  const wrap = h('div', {});
-  const show = (...xs) => wrap.replaceChildren(...xs.flat(Infinity).filter(x => x != null && x !== false && x !== ''));
-  const load = async (fresh = false) => {
-    const bar = h('div', { class: 'chips' },
-      [[7, '7 أيام'], [28, '28 يوم'], [90, '3 شهور']].map(([d, l]) => h('button', { class: d === ui.days ? 'on' : '', onclick: () => { ui.days = d; load(); } }, l)),
-      h('button', { onclick: () => load(true), title: 'هات أحدث أرقام من جوجل' }, '🔄'));
-    show(bar, h('p', { class: 'muted' }, 'بيحمّل من جوجل…'));
-    let r;
-    try { r = await store.call('seoSearch', { brandId: brand.id, days: ui.days, fresh }); }
-    catch (e) { show(bar, h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
-    if (!r.linked) {
-      show(empty('سيرش كونسول وأناليتكس مش متربطين بالبراند ده لسه.'), h('p', {}, 'الربط من الإدارة ← «🔎 سيرش كونسول وأناليتكس»: بياخد دقيقتين ومحتاج إيميل المنصة بس.'));
-      return;
-    }
-    const gscPart = r.gscError ? h('p', { class: 'err' }, '⚠️ ', r.gscError) : r.totals ? gscBlock(r) : null;
-    show(bar, h('h3', {}, '🔎 بحث جوجل (سيرش كونسول)'), gscPart || h('p', { class: 'muted' }, 'سيرش كونسول مش متربط. اربطه من الإدارة ← «🔎 سيرش كونسول وأناليتكس».'),
-      h('h3', {}, '📊 الزيارات (أناليتكس)'), r.ga ? gaBlock(r.ga) : r.gaError ? h('p', { class: 'err' }, '⚠️ ', r.gaError) : h('p', { class: 'muted' }, 'أناليتكس مش متربط. اربطه من الإدارة ← «🔎 سيرش كونسول وأناليتكس».'));
-  };
-  await load();
-  return wrap;
+// ─────────── الملخص: أهم الأرقام، وأهم 5 حاجات تتعمل ───────────
+function homeTab(ctx, go) {
+  const { store, brand } = ctx;
+  return loader(async fresh => {
+    const part = p => call(store, brand.id, p, { fresh }).catch(e => ({ error: e.message }));
+    const [r, o, ai, ids, work] = await Promise.all([part(''), part('opps'), part('ai'), workIds(ctx), store.mdocs(brand.id, 'seo', 'work').catch(() => [])]);
+    if (r.error) return h('p', { class: 'err' }, '⚠️ ' + r.error);
+    if (!r.linked) return NOT_LINKED();
+    const t = r.totals, p = r.prev, g = r.ga, open = work.filter(w => (w.status || 'open') === 'open'), acts = o.counts ? topActions(o) : [];
+    const bad = (o.sitemaps || []).filter(s => s.errors);
+    const jump = (tab, txt) => h('button', { class: 'btn', onclick: () => go(tab) }, txt);
+    return [
+      r.gscError ? h('p', { class: 'err' }, '⚠️ ' + r.gscError) : null, r.gaError ? h('p', { class: 'err' }, '⚠️ ' + r.gaError) : null,
+      kpis(
+        t ? kpi('نقرات من جوجل', n0(t.clicks), delta(t.clicks, p.clicks)) : null,
+        o.split ? kpi('منها من غير اسم البراند', n0(o.split.other.clicks), delta(o.split.other.clicks, o.split.pOther.clicks), 'ناس ماكانوش يعرفونا (من الكلمات اللي جوجل بيظهرها)') : null,
+        t ? kpi('متوسط الترتيب', pos(t.position), delta(t.position, p.position, false)) : null,
+        g ? kpi('إيراد من البحث المجاني', n0(g.organic.purchaseRevenue), delta(g.organic.purchaseRevenue, g.prevOrganic.purchaseRevenue), `${n0(g.organic.sessions)} زيارة`) : null,
+        ai.total ? kpi('زيارات من أدوات الذكاء', n0(ai.total.sessions), delta(ai.total.sessions, ai.prev.sessions), ai.engines[0] ? `أكترها ${ai.engines[0].name}` : null) : null,
+        kpi('شغل سيو مفتوح', n0(open.length), null, open.filter(w => w.priority === 'high').length ? `${open.filter(w => w.priority === 'high').length} مهم` : null)),
+      r.byDate ? bars('النقرات من جوجل يوم بيوم', r.byDate.map(d => ({ k: d.date, v: d.clicks })), 'نقرة') : null,
+      h('div', { class: 'card' }, h('h4', {}, '✅ ابدأ بدول'),
+        o.error ? h('p', { class: 'err' }, '⚠️ ' + o.error) : o.noGsc ? h('p', { class: 'muted' }, 'محتاج ربط سيرش كونسول.') : acts.length ? h('ol', { class: 'seo-acts' }, acts.map(a => { const w = asWork(a.type, a.x); return h('li', {}, h('div', {}, h('b', {}, w.title), h('p', { class: 'muted small' }, w.detail)), toWork(ctx, w, ids)); })) : h('p', { class: 'muted' }, 'مفيش حاجة مستعجلة في الفترة دي 👌'),
+        h('div', { class: 'row' }, jump('opps', '💡 كل الفرص'), jump('products', '🛍️ المنتجات'), jump('work', `🧹 الشغل (${open.length})`))),
+      o.sitemaps ? h('div', { class: 'card' }, h('h4', {}, '🗺️ السايت ماب'), !o.sitemaps.length ? h('p', { class: 'muted' }, 'مفيش سايت ماب متبعت لجوجل.') : bad.length ? null : h('p', { class: 'pos' }, `✅ ${o.sitemaps.length} شغالين من غير أخطاء`),
+        bad.map(s => h('p', { class: 'err' }, `⚠️ ${s.path}: ${s.errors} خطأ`))) : null,
+    ];
+  });
 }
 
-const CH = { 'Organic Search': 'بحث جوجل (مجاني)', 'Paid Search': 'إعلانات البحث', 'Direct': 'مباشر', 'Organic Social': 'سوشيال (مجاني)', 'Paid Social': 'إعلانات السوشيال',
+// ─────────── الأداء بالتفصيل ───────────
+const DEVICES = { MOBILE: 'موبايل', DESKTOP: 'كمبيوتر', TABLET: 'تابلت' };
+const perf = (title, rows, label, link) => table(title, [label, 'النقرات', 'الظهور', 'نسبة النقر', 'الترتيب'], rows.map(r => [link ? pageLink(r.key) : r.key, n0(r.clicks), n0(r.impressions), pct(r.ctr), pos(r.position)]));
+function perfTab({ store, brand }) {
+  return loader(async fresh => {
+    const r = await call(store, brand.id, '', { fresh });
+    if (!r.linked) return NOT_LINKED();
+    const off = x => h('p', { class: 'muted' }, `${x} مش متربط. اربطه من الإدارة ← «🔎 سيرش كونسول وأناليتكس».`);
+    return [h('h3', {}, '🔎 بحث جوجل (سيرش كونسول)'), r.gscError ? h('p', { class: 'err' }, '⚠️ ', r.gscError) : r.totals ? gscBlock(r) : off('سيرش كونسول'),
+      h('h3', {}, '📊 الزيارات (أناليتكس)'), r.ga ? gaBlock(r.ga) : r.gaError ? h('p', { class: 'err' }, '⚠️ ', r.gaError) : off('أناليتكس')];
+  });
+}
+
+const CH = { 'Organic Search': 'بحث جوجل (مجاني)', 'Paid Search': 'إعلانات البحث', 'Direct': 'مباشر', 'Organic Social': 'سوشيال (مجاني)', 'Paid Social': 'إعلانات السوشيال', 'AI Assistant': 'أدوات الذكاء الاصطناعي',
   'Referral': 'مواقع تانية', 'Email': 'إيميل', 'Unassigned': 'مش معروف', 'Cross-network': 'حملات متعددة', 'Organic Shopping': 'جوجل شوبينج', 'Paid Shopping': 'شوبينج مدفوع', 'Display': 'إعلانات عرض', 'Organic Video': 'فيديو', 'SMS': 'رسايل' };
-const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));
 function gaBlock(a) {
   const o = a.organic, po = a.prevOrganic;
-  const tbl = (title, list, label, lbl = k => k) => !list.length ? null : h('div', { class: 'card' }, h('h4', {}, title), h('div', { class: 'table-wrap' }, h('table', {},
-    h('thead', {}, h('tr', {}, h('th', {}, label), h('th', {}, 'الزيارات'), h('th', {}, 'الزوار'), h('th', {}, 'أحداث مهمة'), h('th', {}, 'إيراد'))),
-    h('tbody', {}, list.map(x => h('tr', {}, h('td', {}, lbl(x.key)), h('td', {}, n0(x.sessions)), h('td', {}, n0(x.totalUsers)), h('td', {}, n0(x.keyEvents)), h('td', {}, n0(x.purchaseRevenue))))))));
+  const tbl = (title, list, label, lbl) => table(title, [label, 'الزيارات', 'الزوار', 'أحداث مهمة', 'إيراد'], list.map(x => [lbl(x.key), n0(x.sessions), n0(x.totalUsers), n0(x.keyEvents), n0(x.purchaseRevenue)]));
   return [
     h('p', { class: 'muted small' }, `من ${a.from} لـ ${a.to} · المقارنة بالفترة اللي قبلها`),
-    h('div', { class: 'kpis' },
-      kpi('زيارات من بحث جوجل', n0(o.sessions), delta(o.sessions, po.sessions)),
-      kpi('أحداث مهمة من البحث', n0(o.keyEvents), delta(o.keyEvents, po.keyEvents)),
-      kpi('إيراد من البحث', n0(o.purchaseRevenue), delta(o.purchaseRevenue, po.purchaseRevenue)),
-      kpi('كل الزيارات', n0(a.total.sessions), delta(a.total.sessions, a.prevTotal.sessions))),
+    kpis(kpi('زيارات من بحث جوجل', n0(o.sessions), delta(o.sessions, po.sessions)), kpi('أحداث مهمة من البحث', n0(o.keyEvents), delta(o.keyEvents, po.keyEvents)),
+      kpi('إيراد من البحث', n0(o.purchaseRevenue), delta(o.purchaseRevenue, po.purchaseRevenue)), kpi('كل الزيارات', n0(a.total.sessions), delta(a.total.sessions, a.prevTotal.sessions))),
     tbl('🚦 الزيارات حسب المصدر', a.channels, 'المصدر', k => CH[k] || k),
-    tbl('📄 صفحات الدخول من بحث جوجل', a.pages, 'الصفحة', k => { try { return decodeURI(k) || '/'; } catch { return k || '/'; } }),
-  ];
+    tbl('📄 صفحات الدخول من بحث جوجل', a.pages, 'الصفحة', pageLink)];
 }
 
 function gscBlock(r) {
-    const t = r.totals, p = r.prev;
-    const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));
-    return [
-      h('p', { class: 'muted small' }, `${r.site} · من ${r.from} لـ ${r.to} (جوجل بيتأخر يومين تلاتة) · المقارنة بالفترة اللي قبلها`),
-      h('div', { class: 'kpis' },
-        kpi('النقرات', n0(t.clicks), delta(t.clicks, p.clicks)),
-        kpi('مرات الظهور', n0(t.impressions), delta(t.impressions, p.impressions)),
-        kpi('نسبة النقر', pct(t.ctr), delta(t.ctr, p.ctr)),
-        kpi('متوسط الترتيب', t.position.toFixed(1), delta(t.position, p.position, false))),
-      trend(r.byDate),
-      table('🔑 أهم كلمات البحث', r.queries, 'الكلمة'),
-      table('📄 أهم الصفحات', r.pages, 'الصفحة', true),
-      table('📱 الأجهزة', r.devices.map(x => ({ ...x, key: DEVICES[x.key] || x.key })), 'الجهاز'),
-      table('🌍 الدول', r.countries.map(x => ({ ...x, key: String(x.key).toUpperCase() })), 'الدولة')];
+  const t = r.totals, p = r.prev;
+  return [
+    h('p', { class: 'muted small' }, `${r.site} · من ${r.from} لـ ${r.to} (جوجل بيتأخر يومين تلاتة) · المقارنة بالفترة اللي قبلها`),
+    kpis(kpi('النقرات', n0(t.clicks), delta(t.clicks, p.clicks)), kpi('مرات الظهور', n0(t.impressions), delta(t.impressions, p.impressions)),
+      kpi('نسبة النقر', pct(t.ctr), delta(t.ctr, p.ctr)), kpi('متوسط الترتيب', pos(t.position), delta(t.position, p.position, false))),
+    r.byDate?.length ? null : empty('مفيش أرقام في الفترة دي.'),
+    bars('النقرات', r.byDate.map(d => ({ k: d.date, v: d.clicks })), 'نقرة'), bars('مرات الظهور', r.byDate.map(d => ({ k: d.date, v: d.impressions })), 'ظهور'),
+    perf('🔑 أهم كلمات البحث', r.queries, 'الكلمة'), perf('📄 أهم الصفحات', r.pages, 'الصفحة', true),
+    perf('📱 الأجهزة', r.devices.map(x => ({ ...x, key: DEVICES[x.key] || x.key })), 'الجهاز'), perf('🌍 الدول', r.countries.map(x => ({ ...x, key: String(x.key).toUpperCase() })), 'الدولة')];
 }

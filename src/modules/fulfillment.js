@@ -5,11 +5,13 @@
 // تجميعات لوحة الطلبات القديمة بتفضل ظاهرة تحتها لحد ما تخلص.
 import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
+import { uiAlert, uiConfirm, uiCopy, uiRows } from '../core/dialog.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
+const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتكتب «لوجستيك ← سحاب» في نفس الخانة
 const now = c => { const m = String(c || '').match(/←\s*(.+)$/); return (m ? m[1] : String(c || '')).trim(); }; // الشركة اللي عليها الطلب دلوقتي
 
@@ -25,7 +27,7 @@ export async function render(ctx) {
   let plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
 
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
-  const confirmRun = async (text, fn) => { if (!confirm(text)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
+  const confirmRun = async (text, opts, fn) => { if (!await uiConfirm(text, opts)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
 
   async function load(fresh = false) {
     const [p, b, bb] = await Promise.allSettled([
@@ -45,18 +47,17 @@ export async function render(ctx) {
     busy = false; draw();
     const go = pre.plan.filter(p => p.id && !p.skip && p.ok !== false), skip = pre.plan.filter(p => !go.includes(p) && !DONE.test(p.msg || ''));
     const conv = go.filter(p => p.convert).length;
-    const lines = [
-      go.length ? `هيتصدر ${go.length} طلب على سلة:` : 'مفيش طلبات جاهزة للإصدار دلوقتي.',
-      ...go.map(p => `• ${p.ref} — ${p.customer || ''} — ${p.convert ? 'يتحول ' + (p.convertTo || 'الشركة البديلة') + ' (من ' + co(p.courier) + ')' : p.courier ? now(p.courier) + ' (من غير تحويل)' : 'شركة سلة'}`),
-      skip.length ? `\nمش هيتصدر (${skip.length}):` : '',
-      ...skip.map(p => `• ${p.ref} — ${p.msg || 'مش جاهز'}`),
-    ].filter(Boolean).join('\n');
-    if (!go.length) { alert(lines); return; }
-    await confirmRun(`${lines}\n\n${conv ? `${conv} طلب هيتحول بنفس سعر الشحن. ` : ''}ضغطتك دي هي الموافقة.`, async () => {
+    const why = [
+      uiRows('هيتصدر', go.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '',
+        tag: p.convert ? `${co(p.courier)} ← ${p.convertTo || 'الشركة البديلة'}` : p.courier ? now(p.courier) : 'شركة سلة' }))),
+      uiRows('مش هيتصدر', skip.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || 'مش جاهز'}` })), 'off'),
+      conv ? h('p', { class: 'mdlg-note' }, `🚚 ${count(conv)} ${conv === 1 ? 'هتتغير شركته' : 'هتتغير شركتهم'} بنفس سعر الشحن.`) : null];
+    if (!go.length) { uiAlert('مفيش طلبات جاهزة للإصدار دلوقتي.', { body: why, tone: 'warn' }); return; }
+    await confirmRun(`تصدر ${count(go.length)} على سلة؟`, { body: why, ok: `أصدر ${count(go.length)}` }, async () => {
       const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed });
       const ok = r.plan.filter(p => p.ok), bad = r.plan.filter(p => p.ok === false && !p.skip);
-      alert([ok.length ? `✅ اتبعت ${ok.length} طلب لسلة يتعملهم بوليصة، وسلة بتنفذها في ثواني.` : '',
-        ...bad.map(p => `⚠️ ${p.ref}: ${p.msg}`)].filter(Boolean).join('\n'));
+      uiAlert(ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : 'مفيش بوليصة اتصدرت.', { tone: bad.length || !ok.length ? 'warn' : 'ok',
+        body: uiRows('ماتصدرش', bad.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || ''}` })), 'off') });
     });
   }
 
@@ -111,7 +112,7 @@ export async function render(ctx) {
     btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز البوليصات…';
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id });
       if (r.pdf) download(r.pdf, r.name);
-      if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'));
+      if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' });
     } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
   async function invoices(b, btn) {
@@ -181,7 +182,7 @@ export async function render(ctx) {
   }
   async function gifts(b, btn) {
     btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز الإهداءات…';
-    try { const r = await giftFiles(b); if (r.files.length) saveAll(r.files); if (r.missing.length) alert('ناقص:\n' + r.missing.join('\n')); }
+    try { const r = await giftFiles(b); if (r.files.length) saveAll(r.files); if (r.missing.length) uiAlert('ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
     catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
 
@@ -386,10 +387,10 @@ export async function render(ctx) {
           b.channel !== 'salla' && R.amazonPrep !== 'off' ? h('button', { class: 'btn small primary', onclick: e => prepBtn(e.currentTarget, b.channel) }, `📦 ملف تجهيز ${CONNECTORS[b.channel]?.name || b.channel}`) : null,
           b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
           b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
-            try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
+            try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
             catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
-          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
+          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, { ok: 'أيوه، اتبعتت' }, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
   }
 
   // ✅ تجميعات اتبعتت: تتقفل من «التجميعات» وتيجي هنا، وكل واحدة تتفتح وتعرض الطلبات اللي جواها وملفاتها
@@ -412,7 +413,7 @@ export async function render(ctx) {
           h('div', { class: 'ff-files' },
             b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
-              try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
+              try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
               catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null)) : null)) : null);
   }
 
@@ -428,13 +429,13 @@ export async function render(ctx) {
             const label = () => { const n = us.filter(u => ready.has(u)).length; btn.textContent = n === us.length ? '📤 ابعت الكل' : `⏳ بيحمّل الملفات ${n}/${us.length}`; };
             label(); us.forEach(u => fetchFile(u).then(label, label)); return btn; })(),
           file(b['رابط البوليصات'], '🧾 البوليصات'), file(b['رابط الفواتير'], '📄 الفواتير'), file(b['رابط التجهيز'], '📦 التجهيز'),
-          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
+          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, { ok: 'أيوه، اتبعتت' }, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
   }
 
   // تحويل بنكي مستني تأكيد: رسالة جاهزة لأبو فهد، ورسالة جاهزة من خدمة العملاء للعميل، و«اتأكد» يصدره على طول و«اتلغى» يلغيه في سلة.
   const first = n => String(n || '').trim().split(/\s+/).find(w => w.length > 1 && !/^(.)\1+$/.test(w)) || '';
   const wa = (phone, text) => `https://wa.me/${String(phone || '').replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}`;
-  const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { prompt('انسخها من هنا:', t); } };
+  const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { uiCopy('انسخها من هنا:', t); } };
   function transferBox(p) {
     const ref = String(p.ref), amt = p.total ? `${p.total} ر.س` : '';
     const owner = ['السلام عليكم 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${p.customer || ''}${amt ? ' — ' + amt : ''}`, 'وصل؟ 🙏'].join('\n');
@@ -442,7 +443,7 @@ export async function render(ctx) {
     const msg = (label, text, phone, kind) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
       h('div', { class: 'ff-files' }, h('a', { class: 'btn small primary', href: wa(phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب'), h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ'),
-        kind ? handoffBtn(p, kind, text) : null));
+        kind && p.handoff?.status !== 'open' ? handoffBtn(p, kind, text) : null));
     return h('div', { class: 'ff-transfer' },
       msg('💬 رسالة المالك (تأكيد التحويل)' + (R.ownerPhone ? '' : ' — رقمه مش متسجل في القواعد'), owner, R.ownerPhone || ''),
       msg('💬 رسالة الدعم للعميل', cust, p.phone, 'transfer'),
@@ -454,20 +455,22 @@ export async function render(ctx) {
   const handoffBtn = (p, kind, text) => h('button', { class: 'btn small', onclick: async e => {
     const b = e.currentTarget; b.disabled = true;
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'handoff', ref: String(p.ref), kind, text, phone: p.phone || '', customer: p.customer || '' });
-      b.textContent = r.already ? `✓ عند ${r.assigneeName} من قبل` : `✓ اتحولت لـ ${r.assigneeName}`; toast(b.textContent); }
+      b.textContent = r.already ? `✓ عند ${r.assigneeName} من قبل` : `✓ اتحولت لـ ${r.assigneeName}`; toast(b.textContent); load(); }
     catch (x) { b.disabled = false; toast('⚠️ ' + x.message); } } }, '📌 حوّلها لخدمة العملاء (عاجل)');
   // رسايل الدعم الجاهزة للإهداء والعنوان الناقص (زي اللوحة القديمة): واتساب العميل مباشرة أو نسخ.
   const support = R.supportPhone ? `\nولو حاب تكلمنا مباشرة: واتساب ${R.supportPhone}` : '';
   function supportBox(p) {
     const ref = String(p.ref), flags = String(p.flags || '') + ' ' + String(p.msg || '');
     const out = [];
-    if (/عنوان ناقص/.test(flags)) out.push(['💬 رسالة العنوان للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. طلبك رقم ${ref} جاهز للشحن، بس العنوان ناقص (الحي/الشارع/العنوان الوطني المختصر). ممكن ترسل لنا العنوان الوطني أو موقعك على الخريطة عشان نشحن لك على طول؟ شكرًا لك 🤍${support}`]);
-    if (/إهداء|اهداء|🎁/.test(flags)) out.push(['💬 رسالة الإهداء للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref} كإهداء 🎁 ممكن تأكد لنا اسم المُهدى إليه ورقمه، والعبارة اللي تحب نكتبها في كرت الإهداء؟ شكرًا لك 🤍${support}`]);
+    const hello = `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. `;
+    if (p.addressIssue || /عنوان ناقص|عنوان الشحن ناقص/.test(flags)) out.push(['address', '💬 رسالة العنوان للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. طلبك رقم ${ref} جاهز للشحن، بس العنوان ناقص (الحي/الشارع/العنوان الوطني المختصر). ممكن ترسل لنا العنوان الوطني أو موقعك على الخريطة عشان نشحن لك على طول؟ شكرًا لك 🤍${support}`]);
+    else if (/استلام من الفرع/.test(flags)) out.push(['delivery', '💬 المفروض يتشحن؟ رسالة عنوان التوصيل', `${hello}بخصوص طلبك رقم ${ref}، ممكن ترسل لنا العنوان الوطني المختصر عشان نأكد التوصيل ونشحن لك على طول؟ شكرًا لك 🤍${support}`]);
+    if (/إهداء|اهداء|🎁/.test(flags)) out.push(['gift', '💬 رسالة الإهداء للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref} كإهداء 🎁 ممكن تأكد لنا اسم المُهدى إليه ورقمه، والعبارة اللي تحب نكتبها في كرت الإهداء؟ شكرًا لك 🤍${support}`]);
     if (!out.length) return null;
-    return h('div', { class: 'ff-transfer' }, out.map(([label, text]) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
+    return h('div', { class: 'ff-transfer' }, out.map(([kind, label, text]) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
       h('div', { class: 'ff-files' }, p.phone ? h('a', { class: 'btn small primary', href: wa(p.phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب') : null,
-        h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ'), handoffBtn(p, /العنوان/.test(label) ? 'address' : 'gift', text)))));
+        h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ'), handoffBtn(p, kind, text)))));
   }
   async function cancelOrder(p) {
     const ref = String(p.ref);
@@ -489,7 +492,15 @@ export async function render(ctx) {
 
   const open_ = () => (plan || []).filter(p => !DONE.test(p.msg || ''));
   const readyList = () => open_().filter(p => p.id && !p.skip && p.ok !== false);
-  const held = () => open_().filter(p => !readyList().includes(p));
+  const atSupport = () => open_().filter(p => p.handoff?.status === 'open');
+  const held = () => open_().filter(p => !readyList().includes(p) && !atSupport().includes(p));
+  // «عند خدمة العملاء» / «خلصت»: مين، من امتى، وملاحظته
+  function handoffLine(p) {
+    const x = p.handoff; if (!x) return null;
+    if (x.status === 'done') return h('div', { class: 'small', style: 'color:#2e7d32' }, `✅ خدمة العملاء خلصت (${x.label}) — ${x.assigneeName} ${ago(x.doneAt)}${x.note ? ' — ' + x.note : ''}`);
+    return h('div', { class: 'ff-files' }, h('span', { class: 'muted small' }, `اتحول ${ago(x.at)}`),
+      role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => confirmRun(`ترجّع الطلب ${p.ref} لقايمة الإصدار من غير ما تستنى خدمة العملاء؟`, () => store.call('bundles', { brandId: brand.id, action: 'handoffBack', ref: String(p.ref) })) }, '↩️ رجّعه للقايمة') : null);
+  }
 
   function orderCard(p) {
     const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '');
@@ -507,9 +518,11 @@ export async function render(ctx) {
       p.items?.length ? h('div', { class: 'small' }, p.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
       ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
+      p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
+      handoffLine(p),
       p.manual ? h('a', { class: 'btn small', href: p.manual, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
       bank && role !== 'viewer' ? transferBox(p) : null,
-      role !== 'viewer' ? supportBox(p) : null,
+      role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
       canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, 'صدّره دلوقتي') : null);
   }
 
@@ -525,6 +538,8 @@ export async function render(ctx) {
         readyList().length ? readyList().map(orderCard) : empty('مفيش طلبات جاهزة دلوقتي ✓')),
       held().length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⚠️ محتاج قرار (${held().length})`),
         h('div', { class: 'muted small' }, 'مستنيين حاجة قبل الإصدار حسب قواعد البراند (تحويل بنكي، احتيال، إهداء، عنوان ناقص، دولي…).'), held().map(orderCard)) : null,
+      atSupport().length ? h('div', { class: 'card ff-sec' }, h('strong', {}, `📌 عند خدمة العملاء (${atSupport().length})`),
+        h('div', { class: 'muted small' }, 'مش هيتصدروا لحد ما خدمة العملاء تدوس «تم»، وبعدها يرجعوا للقايمة لوحدهم.'), atSupport().map(orderCard)) : null,
       done.length ? h('div', { class: 'card' }, h('button', { class: 'link small', onclick: () => { showDone = !showDone; draw(); } }, showDone ? 'اخفي اللي اتصدر' : `✓ ${done.length} اتصدروا أو اتقفلوا في سلة — اعرضهم`),
         showDone ? done.map(p => h('div', { class: 'ff-line muted' }, `${p.ref} — ${p.customer || ''} — ${p.statusName || p.msg}`)) : null) : null);
   }
@@ -573,13 +588,34 @@ export async function render(ctx) {
           role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`${os.length} طلب ${CONNECTORS[ch]?.name || ch} اتجهزوا؟ هيدخلوا تجميعة ${CONNECTORS[ch]?.name || ch} المفتوحة، ولما تسلّمها دوس «✅ اتبعتت».`, async () => {
             const r = await store.call('bundles', { brandId: brand.id, action: 'addChannel', channel: ch, numbers: os.map(o => String(o.number)) });
             toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'كلهم في التجميعة قبل كده'); }) }, '✅ اتجهزوا ← التجميعة') : null,
-          h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, 'تفاصيل المنصة ←')));
+          h('a', { class: 'btn small', href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'channels:' + ch) }, 'تفاصيل المنصة ←')));
     });
+  }
+
+  // المدير اللي مش هو اللي بيصدر (مدير البراند مثلًا): ملخص بالأرقام والمتأخر اللي محتاج تدخله، والتفاصيل ورا زرار
+  const brief = isMgr && !canIss;
+  let details = false;
+  function summary() {
+    if (err) return h('div', { class: 'card' }, empty('⚠️ ' + err));
+    if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
+    const late = open_().filter(isLate), oth = (others || []).length, openB = (mine || []).filter(b => b.status === 'open').length;
+    const tile = (n, label, warn) => h('div', { class: 'ff-sum' + (warn && n ? ' warn' : '') }, h('b', {}, n), h('span', {}, label));
+    return h('div', {},
+      late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${late.length} طلب متأخر — محتاج تدخلك`),
+        h('div', { class: 'muted small' }, `فاتوا ${Number(R.lateHours) || 24} ساعة من غير بوليصة:`),
+        late.map(p => h('div', { class: 'ff-line small' }, h('b', {}, p.ref), ' · ', p.msg ? p.msg.split('—')[0].trim() : 'جاهز ولسه ماتصدرش'))) : null,
+      h('div', { class: 'card' }, h('strong', {}, 'حالة التجهيز دلوقتي'),
+        h('div', { class: 'ff-sums' }, tile(readyList().length, 'جاهز للإصدار'), tile(held().length, 'واقف محتاج قرار', true), tile(atSupport().length, 'عند خدمة العملاء'),
+          oth ? tile(oth, 'طلبات منصات تانية') : null, openB ? tile(openB, 'تجميعات مفتوحة') : null),
+        h('div', { class: 'muted small' }, late.length ? 'الباقي ماشي مع اللي بيصدر، وانت محتاج تبص على المتأخر بس.' : 'مفيش حاجة متأخرة، والشغل ماشي مع اللي بيصدر ✓')),
+      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: () => { details = true; draw(); } }, 'اعرض الطلبات بالتفصيل ←')));
   }
 
   function draw() {
     if (full) return;
+    if (brief && !details) return root.replaceChildren(summary());
     root.replaceChildren(...[
+      brief ? h('button', { class: 'btn small', onclick: () => { details = false; draw(); } }, '← رجوع للملخص') : null,
       actions(), orders(), ...(otherChannels() || []), myBundles(), sentBundles(), bundles(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
   }

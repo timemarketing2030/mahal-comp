@@ -1,10 +1,14 @@
-// «المنصات»: تاب لكل منصة بيع متوصلة بالبراند (سلة، أمازون، نون، ترينديول، ووكومرس…) بخصائصها:
+// «المنصات»: تاب لكل منصة بيع متوصلة بالبراند (سلة، أمازون، نون، ترينديول، ووكومرس…)، جواه «📦 الطلبات» (طلبات المنصة دي بس)،
+// و«🏷️ المنتجات» (الكتالوج، منتجاتها، الفروق، التجهيز، الرفع، إعداداتها — من products/index.js) لمدير المنتجات ومسؤول المنصة،
+// و«📊 نظرة عامة» بخصائصها، وتاب أخير «كل الطلبات» لو البراند على أكتر من منصة. لينك الطلبات القديم (#/<brand>/orders) بيفتح هنا.
+// النظرة العامة:
 // حالة الربط والمزامنة ومسؤول القناة، أرقام الطلبات، الحالات، طريقة الشحن (زي FBA/من عندنا في أمازون)،
-// أكتر المنتجات مبيعًا، المنتجات اللي لسه مااترفعتش عليها، وآخر الطلبات. عام لكل براند: بيتبني من brand.channels.
+// أكتر المنتجات مبيعًا، والمنتجات اللي لسه مااترفعتش عليها. عام لكل براند: بيتبني من brand.channels.
 import { h, money, dateShort, empty } from '../core/ui.js';
 import { CONNECTORS, CAPABILITY_LABELS } from '../connectors/index.js';
-import { roleIn } from '../core/permissions.js';
-import { STATUS } from './orders.js';
+import { roleIn, productChannels, seesOrders } from '../core/permissions.js';
+import { STATUS, ordersTable } from './orders.js';
+import { pendingOn } from './products/model.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 
 // الخصائص اللي المنصة بتسحبها فعلاً لكل نوع (الباقي متاح من المنصة نفسها ولسه مش متوصل)
@@ -12,24 +16,49 @@ const WORKING = { orders: () => true, products: t => ['salla', 'woocommerce'].in
   shipping_labels: t => t === 'salla', order_status_update: t => t === 'salla', fees: t => t === 'tiktok_shop', fba: t => t === 'amazon' };
 const CH_ST = { live: ['متوصلة', 'green'], pending: ['مستنية ربط', 'gray'], error: ['فيها مشكلة', 'red'], off: ['موقوفة', 'gray'] };
 const ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10);
-const ui = { tab: null };
+const ALL = 'all';
+const ui = { tab: null, view: 'orders' };
 
 export const salesChannels = brand => (brand.channels || []).filter(ch => CONNECTORS[ch.type]?.kind === 'sales' && ch.status !== 'off');
 
-export async function render({ store, brand, member, user }) {
-  const chans = salesChannels(brand);
+// يفتح على إيه: want = mahal_tab («orders:<منصة>» أو «channels:<منصة>» أو «products:<منصة>[:ready|prep|diff]»)، tab = 'orders' لما اللينك #/<brand>/orders من غير منصة (كل الطلبات)
+export function openAt(want, tab, types) {
+  const [kind, type, sub] = String(want || '').split(':');
+  if (kind === 'products') return types.includes(type) ? { type, view: 'products', cmp: ['ready', 'prep', 'diff'].includes(sub) ? sub : null } : null;
+  if (['orders', 'channels'].includes(kind) && types.includes(type)) return { type, view: kind === 'orders' ? 'orders' : 'stats' };
+  return kind === 'orders' || tab === 'orders' ? { type: ALL, view: 'orders' } : null;
+}
+
+export async function render(ctx) {
+  const { store, brand, member, user, tab } = ctx;
+  // اللي مالوش دور في الطلبات (مدير منتجات أو مسؤول منصة بس) بيشوف منصات منتجاته من غير طلبات ولا أرقام بيع
+  const withOrders = seesOrders(member, brand), prodOn = productChannels(member, brand);
+  const chans = salesChannels(brand).filter(c => withOrders || prodOn.includes(c.type));
+  const want = sessionStorage.getItem('mahal_tab'), mine = /^(orders|channels|products):/.test(want || '');
+  if (mine) sessionStorage.removeItem('mahal_tab');
+  // آخر شهرين من كل المنصات، ولو البراند طلباته قليلة نكمّل بآخر 300 طلب مهما كان تاريخهم
+  const since = new Date(Date.now() - 62 * 864e5).toISOString();
+  const loadOrders = async () => { if (!withOrders) return []; const a = await store.ordersSince(brand.id, since); return a.length >= 300 ? a : store.orders(brand.id, { limit: 300 }); };
+  const ordersP = loadOrders();
+  if (!chans.length) { const old = await ordersP; if (old.length) return ordersTable({ store, brand, member, orders: old }); }
   if (!chans.length) return empty('مفيش منصة بيع متوصلة بالبراند ده لسه. الربط من الإدارة ← البراند ← القنوات.');
   const em = String(user?.email || '').toLowerCase();
   // مسؤول القناة بتاعته بتظهر الأول
   chans.sort((a, b) => (String(b.owner || '').toLowerCase() === em) - (String(a.owner || '').toLowerCase() === em));
   const key = ch => ch.type + '|' + (ch.label || '');
-  if (!chans.some(c => key(c) === ui.tab)) ui.tab = key(chans[0]);
-  const since = new Date(Date.now() - 62 * 864e5).toISOString();
   const [orders, items, members] = await Promise.all([
-    store.ordersSince(brand.id, since).catch(() => []),
+    ordersP,
     roleIn(member, brand.id, 'products') && brand.modules?.products?.enabled ? store.mdocs(brand.id, 'products', 'items').catch(() => []) : [],
     (member?.isAdmin || member?.isOwner) ? store.members().catch(() => []) : []]);
   const nameOf = e => members.find(m => m.email === e)?.name || (e ? e.split('@')[0] : '');
+  // «كل الطلبات»: لو أكتر من منصة، أو فيه طلبات من منصة اتوقفت أو اتشالت
+  const hasAll = withOrders && (chans.length > 1 || orders.some(o => !chans.some(c => c.type === o.channel)));
+  const at = openAt(mine ? want : '', tab, chans.map(c => c.type));
+  if (at) { ui.view = at.view; ui.tab = at.type === ALL ? ALL : key(chans.find(c => c.type === at.type)); }
+  let cmp = at?.cmp || null; // «مستني يتضاف» من لينك «صفحتي»: لأول فتحة بس
+  const shared = {}; // داتا المنتجات مشتركة بين المنصات
+  let turn = 0;
+  if (!(ui.tab === ALL && hasAll) && !chans.some(c => key(c) === ui.tab)) ui.tab = key(chans[0]);
   const bar = h('div', { class: 'tabs' }), body = h('div');
   const draw = () => {
     const skip = skipSet(brand); // طلبات «نسخة» (منتج وهمي عشان بوليصة منصة تانية) مابتتحسبش
@@ -39,9 +68,23 @@ export async function render({ store, brand, member, user }) {
     bar.replaceChildren(...chans.map(c => { const n = of(c).filter(o => o.createdAt && ry(o.createdAt) === today).length;
       return h('button', { class: key(c) === ui.tab ? 'on' : '', onclick: () => { ui.tab = key(c); draw(); } },
         `${CONNECTORS[c.type].icon} ${CONNECTORS[c.type].name}${chans.filter(x => x.type === c.type).length > 1 ? ' · ' + (c.label || '') : ''}`,
-        n ? h('span', { class: 'ch-badge', title: 'طلبات النهارده' }, n) : null); }));
+        n ? h('span', { class: 'ch-badge', title: 'طلبات النهارده' }, n) : null); }),
+      ...(hasAll ? [h('button', { class: ui.tab === ALL ? 'on' : '', onclick: () => { ui.tab = ALL; draw(); } }, '📦 كل الطلبات')] : []));
+    const my = ++turn; // لو اتنقل قبل ما المنتجات تحمّل، القديم مايكتبش فوق الجديد
+    if (ui.tab === ALL) return body.replaceChildren(ordersTable({ store, brand, member, orders }));
     const ch = chans.find(c => key(c) === ui.tab);
-    body.replaceChildren(...channelView(ch, of(ch), items, brand, nameOf));
+    const show = (v, c = null) => () => { ui.view = v; cmp = c; draw(); };
+    const views = [withOrders && ['orders', '📦 الطلبات'], prodOn.includes(ch.type) && ['products', '🏷️ المنتجات'], withOrders && ['stats', '📊 نظرة عامة']].filter(Boolean);
+    const view = views.some(v => v[0] === ui.view) ? ui.view : views[0][0];
+    const box = h('div', {});
+    body.replaceChildren(h('div', { class: 'tabs ch-sub' }, views.map(([v, l]) => h('button', { class: view === v ? 'on' : '', onclick: show(v) }, l))), box);
+    if (view === 'products') {
+      box.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
+      const open = cmp; cmp = null;
+      import('./products/index.js').then(m => m.render({ ...ctx, role: roleIn(member, brand.id, 'products'), tab: null, channel: ch.type, cmp: open, shared }))
+        .then(el => { if (my === turn) box.replaceChildren(el); }, e => { if (my === turn) box.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); });
+    } else box.replaceChildren(...(view === 'orders' ? [ordersTable({ store, brand, member, orders, channel: ch.type })]
+      : channelView(ch, of(ch), items, brand, nameOf, show('orders'), prodOn.includes(ch.type) ? show : null)));
   };
   draw();
   return h('div', { class: 'channels' }, bar, body);
@@ -126,31 +169,19 @@ function statusBar(statuses) {
   ];
 }
 
-function channelView(ch, os, items, brand, nameOf) {
+function channelView(ch, os, items, brand, nameOf, openOrders, show) {
   const c = CONNECTORS[ch.type], s = channelStats(os), cur = os[0]?.currency || brand.currency || 'SAR';
   const st = CH_ST[ch.status === 'on' ? 'live' : ch.status] || CH_ST.pending;
   // مترفوع = متعلّم يدوي (listed) أو مربوط بمنتج على المنصة نفسها (links من السحب/الرفع)
   const on = i => !!(i.listed?.[ch.type] || i.links?.[ch.type]?.ref);
-  const pending = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !on(i));
+  const pending = pendingOn(items, ch.type, brand); // خلص الرحلة ومتختار للمنصة دي ولسه مش عليها
   const listed = items.filter(i => !i.deleted && on(i));
   const caps = ch.capabilities || c.capabilities || [];
   const fulfil = Object.entries(s.fulfil).filter(([k]) => k !== '—');
   const hasAds = (brand.channels || []).some(x => x.type === ch.type + '_ads' && x.status !== 'off');
-  const goOrders = () => () => sessionStorage.setItem('mahal_tab', 'orders:' + ch.type);
   const kpi = (label, v, sub, cls = '') => h('div', { class: 'ch-kpi ' + cls }, h('span', {}, label), h('b', {}, v), sub || null);
   const sync = ch.lastSync ? new Date(ch.lastSync).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
   const maxQ = Math.max(1, ...s.top.map(p => p.qty));
-  const LIMIT = 12;
-  const ordersBox = h('div');
-  const drawOrders = (n) => ordersBox.replaceChildren(
-    h('div', { class: 'table-wrap ch-orders' }, h('table', {}, h('tr', {}, ['الطلب', 'التاريخ', 'الحالة', 'الإجمالي', 'المدينة', 'المنتجات'].map(x => h('th', {}, x))),
-      os.slice(0, n).map(o => h('tr', {}, h('td', { dir: 'ltr' }, o.number), h('td', {}, dateShort(o.createdAt)),
-        h('td', {}, h('span', { class: 'pill ' + (STATUS[o.status]?.[1] || 'gray') }, STATUS[o.status]?.[0] || o.status)),
-        h('td', {}, money(o.total, o.currency)), h('td', {}, o.customer?.city || ''),
-        h('td', { class: 'small ch-items', title: Array.isArray(o.items) ? o.items.map(i => `${i.name || i.sku} ×${i.qty}`).join('\n') : '' },
-          Array.isArray(o.items) ? o.items.map(i => `${i.name || i.sku} ×${i.qty}`).join('، ') : ''))))),
-    os.length > n ? h('button', { class: 'link', style: 'margin-top:8px', onclick: () => drawOrders(n + 30) }, `اعرض أكتر (${os.length - n} كمان)`) : null);
-  if (os.length) drawOrders(LIMIT);
 
   return [
     // الراس: اسم المنصة وحالتها ومسؤولها والمزامنة + اختصارات
@@ -165,12 +196,12 @@ function channelView(ch, os, items, brand, nameOf) {
             sync ? h('span', { title: `اتسحب ${ch.syncedTotal || 0} طلب لحد دلوقتي` }, '🔄 آخر مزامنة ', sync) : h('span', { class: 'muted' }, '🔄 لسه مااتسحبش طلبات'),
             ch.info?.markets?.length ? h('span', {}, '🌍 ', ch.info.markets.join('، ')) : null))),
       h('div', { class: 'ch-actions' },
-        h('a', { class: 'btn primary small', href: `#/${brand.id}/orders`, onclick: goOrders() }, '📦 الطلبات'),
-        items.length ? h('a', { class: 'btn small', href: `#/${brand.id}/products`, onclick: () => sessionStorage.setItem('mahal_tab', 'products:' + ch.type) }, '🏷️ المنتجات') : null,
+        h('button', { class: 'btn primary small', onclick: openOrders }, '📦 الطلبات'),
+        show ? h('button', { class: 'btn small', onclick: show('products') }, '🏷️ المنتجات') : null,
         hasAds ? h('a', { class: 'btn small', href: `#/${brand.id}/ads` }, '📣 الإعلانات') : null),
       ch.syncError || ch.lastError ? h('div', { class: 'err', style: 'flex-basis:100%' }, '⚠️ ', ch.syncError || ch.lastError) : null),
 
-    s.open ? h('a', { class: 'ch-alert', href: `#/${brand.id}/orders`, onclick: goOrders() },
+    s.open ? h('button', { class: 'ch-alert', onclick: openOrders },
       h('b', {}, `⏳ ${s.open} طلب مفتوح`), h('span', {}, ' محتاج تجهيز أو متابعة'), h('span', { class: 'ch-go' }, 'افتح ←')) : null,
 
     h('div', { class: 'ch-kpis' },
@@ -201,10 +232,7 @@ function channelView(ch, os, items, brand, nameOf) {
         h('div', { class: 'chips', style: 'margin-top:6px' }, pending.slice(0, 12).map(i => h('span', { class: 'chip', title: i.name || '' }, i.sku || i.id, i.name ? ' · ' + String(i.name).slice(0, 30) : '')),
           pending.length > 12 ? h('span', { class: 'muted' }, `+${pending.length - 12}`) : null)]
         : h('div', { class: 'small muted', style: 'margin-top:8px' }, '✓ كل المنتجات الجاهزة مترفوعة.'),
-      h('a', { class: 'btn small', href: `#/${brand.id}/products`, onclick: () => sessionStorage.setItem('mahal_tab', 'products:' + ch.type + ':ready'), style: 'margin-top:10px;display:inline-block' }, '🛒 علّم المترفوع من المنتجات')) : null,
-
-    h('div', { class: 'card' }, h('div', { class: 'ch-title' }, h('b', {}, `آخر طلبات ${c.name}`), h('span', { class: 'muted small' }, `${os.length} في آخر شهرين`)),
-      os.length ? ordersBox : empty('مفيش طلبات اتسحبت من المنصة دي في آخر شهرين.')),
+      show ? h('button', { class: 'btn small', onclick: show('products', 'ready'), style: 'margin-top:10px' }, '🛒 علّم المترفوع من المنتجات') : null) : null,
 
     // تفاصيل ثانوية: مقفولة لحد ما حد يفتحها
     h('details', { class: 'card ch-more' }, h('summary', {}, h('b', {}, `خصائص ${c.name} والإعلانات`)),

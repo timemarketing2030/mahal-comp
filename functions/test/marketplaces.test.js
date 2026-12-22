@@ -149,11 +149,11 @@ test('ربع الرحلة: قالب العنوان والصور والصياغة
   const o = { titleTpl: '{name} {size} - {brand} | {weight}', brandName: 'أرض الأجداد', maxImages: 2, minImages: 3, rewrite: true, maxTitle: 20 };
   assert.equal(P.channelDraft(it, 'amazon', o).name, 'عود ملكي 50 جرام - أرض الأجداد');
   assert.deepEqual(P.channelDraft(it, 'amazon', o).images, ['a', 'b']);
-  assert.equal(P.prepProblems(it, 'amazon', o).length, 3);
+  assert.equal(P.prepProblems(it, 'amazon', o).length, 4); // + الصور لسه ماتجهزتش لمقاس المنصة
   assert.equal(P.forChannel(it, 'salla', o).name, 'عود ملكي'); // المتجر الأساسي زي الكتالوج
   assert.equal(P.forChannel(it, 'amazon', o).name, 'عود ملكي 50 جرام - أرض الأجداد');
   const done = { ...it, perChannel: { amazon: { name: 'Royal Oud', description: '<p>y</p>', images: ['c', 'a', 'b'], prep: { done: true } } } };
-  assert.deepEqual(P.prepProblems(done, 'amazon', { ...o, maxTitle: 0 }), ['الصور 2 (محتاج 3 على الأقل)']);
+  assert.deepEqual(P.prepProblems(done, 'amazon', { ...o, maxTitle: 0 }), ['الصور 2 (محتاج 3 على الأقل)', 'الصور لسه ماتجهزتش لمقاس المنصة (2000×2000)']);
   assert.ok(P.prepDone(done, 'amazon') && !P.prepDone(it, 'amazon'));
   assert.ok(P.isPrimary('salla') && !P.isPrimary('amazon') && P.isPrimary('amazon', { primary: true }));
 });

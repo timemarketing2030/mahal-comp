@@ -16,13 +16,13 @@ export const SEED = {
       ],
       modules: {
         orders: { enabled: true },
-        products: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-products/' },
+        products: { enabled: true },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
         influencers: { enabled: true }, series: { enabled: true, label: 'أصيل' },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
         fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
         ads: { enabled: true },
-        accounting: { enabled: true }, seo: { enabled: true }, star: { enabled: true },
+        accounting: { enabled: true }, seo: { enabled: true }, star: { enabled: true }, inbox: { enabled: true },
       },
       extensions: ['ajdad.pricing', 'ajdad.whitening'],
       // قواعد الشغل (قرارات المالك 2026-12-20). الشرح والاختيارات التانية في src/core/rules.js
@@ -61,7 +61,7 @@ export const SEED = {
   members: [
     { email: 'owner@demo', name: 'أبو فهد', isOwner: true },
     { email: 'admin@demo', name: 'إسلام', isAdmin: true },
-    { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer' } } } },
+    { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer', inbox: 'agent' } } } },
     { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
     { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } } } },

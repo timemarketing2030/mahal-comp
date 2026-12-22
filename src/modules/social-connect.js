@@ -1,6 +1,7 @@
 // ربط OneUp (للمدير): مفتاح واحد للشركة، وجنب كل مجموعة أو حساب تختار البراند بتاعه.
 // الاستوديو في كل براند بيجدول على حسابات البراند ده بس.
 import { h, card } from '../core/ui.js';
+import { uiAlert, uiError } from '../core/dialog.js';
 
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—';
 
@@ -17,7 +18,7 @@ export async function socialConnectView({ store }, redraw) {
     const sel = h('select', { onchange: async () => {
       sel.disabled = true;
       try { await store.call('oneup', { action: 'assign', ...payload, off: sel.value === '_off', brandId: sel.value === '_off' ? '' : sel.value }); await redraw(); }
-      catch (e) { alert('⚠️ ' + e.message); sel.disabled = false; }
+      catch (e) { uiError(e.message); sel.disabled = false; }
     } },
       h('option', { value: '', selected: !cur && !off }, mixed ? '— مختلط / اختار للكل —' : '— اختار البراند —'),
       ...brands.map(b => h('option', { value: b.id, selected: !mixed && cur === b.id }, b.name)),
@@ -30,7 +31,7 @@ export async function socialConnectView({ store }, redraw) {
   const save = h('button', { class: 'primary', onclick: async () => {
     if (!key.value.trim()) return;
     save.disabled = true; save.textContent = 'بيجرّب المفتاح…';
-    try { const r = await store.call('oneup', { action: 'saveKey', apiKey: key.value.trim() }); key.value = ''; alert(`✅ اتربط. لقيت ${r.accounts} حساب في ${r.categories} مجموعة.`); await redraw(); }
+    try { const r = await store.call('oneup', { action: 'saveKey', apiKey: key.value.trim() }); key.value = ''; uiAlert(`✅ اتربط. لقيت ${r.accounts} حساب في ${r.categories} مجموعة.`); await redraw(); }
     catch (e) { fail(e, save, 'احفظ واربط'); }
   } }, 'احفظ واربط');
   const refresh = st.hasKey ? h('button', { onclick: async () => {

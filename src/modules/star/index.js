@@ -2,6 +2,7 @@
 // القواعد في rules.js (افتراضي) + brands/<b>/m/star/config/rules (تعديلات البراند).
 // أرقام الشهر: m/star/inputs/<ym> (المدير بس) · النتيجة المنشورة: m/star/months/<ym> (للكل) + m/star/people/<email>/months/<ym> (لصاحبها).
 import { h, card, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { mergeRules, starRolesOf, scoreMonth, combineCentral, winners, attendanceFromSessions, workDaysIn, localParts, rewardText, DEFAULT_RULES } from './rules.js';
 import { roleIn } from '../../core/permissions.js';
 
@@ -194,7 +195,7 @@ export async function render(ctx) {
 
   // النشر مركزي: نفس النتيجة بتتكتب في كل براند (عشان القواعد بتقفل بيانات القسم على البراند)، ودرجة كل واحد في البراندات اللي ليه فيها دور
   async function publish(rows, w, parts) {
-    if (!confirm(`تنشر نتيجة ${ymLabel(ui.ym)} لكل البراندات؟ كل موظف هيشوف درجته ويوصله إشعار.`)) return;
+    if (!await uiConfirm(`تنشر نتيجة ${ymLabel(ui.ym)} لكل البراندات؟ كل موظف هيشوف درجته ويوصله إشعار.`, { ok: 'انشر النتيجة' })) return;
     try {
       const strip = r => ({ email: r.email, name: r.name, rank: r.rank, score: r.score, eligible: r.eligible, why: r.why, rolePart: r.rolePart, attendancePart: r.attendancePart, managerPart: r.managerPart, penaltyPoints: r.penaltyPoints, roles: r.roles, attendance: r.attendance, managerStars: r.managerStars, managerNote: r.managerNote });
       const of = rows.filter(x => x.rank).length;
@@ -340,7 +341,7 @@ export async function render(ctx) {
 
     if (canEdit || canGeneral) wrap.append(h('div', { class: 'row' },
       h('button', { class: 'btn primary', onclick: () => saveRules(edit, canGeneral ? gen : null) }, 'احفظ القواعد'),
-      canEdit ? h('button', { class: 'btn', onclick: () => confirm('ترجع قواعد أدوار البراند ده للقيم الافتراضية؟') && saveRules({}, null) }, 'رجّع الافتراضي') : null));
+      canEdit ? h('button', { class: 'btn', onclick: async () => await uiConfirm('ترجع قواعد أدوار البراند ده للقيم الافتراضية؟', { ok: 'رجّع الافتراضي', danger: true }) && saveRules({}, null) }, 'رجّع الافتراضي') : null));
     return wrap;
   }
   async function saveRules(edit, gen) {

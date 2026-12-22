@@ -2,8 +2,9 @@
 // اللينك: #/<brandId>/<moduleId>
 import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
+import { uiPrompt } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
-import { moduleById, MODULES } from './modules/index.js';
+import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { APP_NAME } from './core/config.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
@@ -124,6 +125,8 @@ function parseHash() {
 
 async function route() {
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
+  const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
+  if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   if (!brandId) { history.replaceState(null, '', '#/all/mytasks'); return route(); }
@@ -165,12 +168,13 @@ async function route() {
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
   // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
-  const mods = all.filter(m => !m.parent && !((m.hub || m.hubPick) && ctx.brands.length > 0));
+  const mods = all.filter(m => !m.parent && !m.under && !((m.hub || m.hubPick) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
-  const mod = asked?.parent ? moduleById(asked.parent) : asked || mods[0];
-  const tab = asked?.parent ? asked.id : null;
+  const up = asked?.parent || asked?.under;
+  const mod = up ? moduleById(up) : asked || mods[0];
+  const tab = up ? asked.id : null;
   if (location.hash !== `#/${brand.id}/${tab || mod.id}`) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
 
   const main = h('div', { class: 'loading' }, 'بيحمّل…');
@@ -199,10 +203,10 @@ function firstRun() {
       templates.append(btn);
     }
     const blank = h('button', {
-      onclick: () => {
-        const name = prompt('اسم البراند؟'); if (!name) return;
-        const id = (prompt('معرّف إنجليزي قصير (حروف إنجليزي صغيرة وأرقام و-، بيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) || '').trim().toLowerCase();
-        if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(id)) return alert('المعرّف لازم يكون حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.');
+      onclick: async () => {
+        const name = await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }); if (!name) return;
+        const id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : null }) || '').trim().toLowerCase();
+        if (!id) return;
         add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} }, blank);
       },
     }, '+ براند جديد فاضي');
@@ -256,7 +260,7 @@ async function renderModule(mod, brand, tab = null) {
 // المالك مراقب: القايمة الأساسية فيها الأقسام اللي بتجاوب أسئلته بس (ownerMain)، والباقي متطوي تحت «باقي الأقسام»
 function navLinks(mods, here, active) {
   const link = m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
-    h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
+    h('span', { class: 'ic' }, navOf(m).icon), h('span', {}, navOf(m).name),
     m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
     m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
     m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'));
@@ -295,7 +299,7 @@ function renderShell(brand, mods, main, active) {
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
-      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : ''), bell),
+      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${navOf(active).icon} ${navOf(active).name}` : ''), bell),
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       ctx.viewAs ? null : pushBar(),

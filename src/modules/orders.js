@@ -1,5 +1,6 @@
-// الطلبات الموحّدة: كل المنصات في جدول واحد بنفس الحالات.
+// جدول الطلبات الموحّد: بيظهر جوه مساحة كل منصة في «المنصات» (طلباتها بس)، وفي «كل الطلبات» بكل المنصات. شوف channels.js
 import { h, money, dateShort, empty } from '../core/ui.js';
+import { uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 
@@ -9,11 +10,11 @@ export const STATUS = {
   completed: ['مكتمل', 'green'], cancelled: ['ملغي', 'red'], refunded: ['مسترد', 'red'], failed: ['فشل', 'red'],
 };
 
-export async function render({ store, brand, member }) {
-  const orders = await store.orders(brand.id, { limit: 300 });
-  const state = { channel: '', status: '', q: '' };
-  const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: طلبات قناة معيّنة
-  if (want?.startsWith('orders:')) { sessionStorage.removeItem('mahal_tab'); state.channel = want.slice(7); }
+const PAGE = 100;
+// channel: منصة واحدة (فاضي = كل المنصات بفلتر المنصة)
+export function ordersTable({ store, brand, member, orders, channel = '' }) {
+  if (channel) orders = orders.filter(o => o.channel === channel);
+  const state = { channel, status: '', q: '', n: PAGE };
   // تغيير حالة طلب سلة من هنا: مدير النظام أو مدير التجهيز (نفس صلاحية السيرفر)
   const canSet = !!(member?.isAdmin || member?.isOwner || member?.brands?.[brand.id]?.modules?.fulfillment === 'manager');
   let statuses = null;
@@ -24,19 +25,19 @@ export async function render({ store, brand, member }) {
       const note = h('input', { placeholder: 'ملاحظة (اختياري)', style: 'width:100%;margin-top:6px' });
       const go = h('button', { class: 'primary small', onclick: async () => {
         const st = statuses.find(s => String(s.id) === pick.value); if (!st) return;
-        if (!confirm(`تغيّر حالة طلب #${o.number} في سلة لـ «${st.name}»؟ العميل ممكن يوصله إشعار من سلة.`)) return;
+        if (!await uiConfirm(`تغيّر حالة طلب #${o.number} في سلة لـ «${st.name}»؟ العميل ممكن يوصله إشعار من سلة.`, { ok: 'غيّر الحالة' })) return;
         go.disabled = true; go.textContent = 'بيغيّر…';
         try {
           const r = await store.call('sallaTools', { brandId: brand.id, action: 'setStatus', args: { refs: [String(o.number)], statusId: st.id, note: note.value.trim().slice(0, 200) || undefined } });
           const x = (r || [])[0] || r?.[0];
           if (x && x.ok === false) throw new Error(x.msg || 'ماتغيّرتش');
           cell.replaceChildren(h('span', { class: 'pill green' }, st.name), h('small', { class: 'muted' }, ' ✓ اتغيرت'));
-        } catch (e) { go.disabled = false; go.textContent = 'غيّر'; alert('ماتغيّرتش: ' + e.message); }
+        } catch (e) { go.disabled = false; go.textContent = 'غيّر'; uiError(e.message, { title: 'الحالة ماتغيّرتش' }); }
       } }, 'غيّر');
       cell.replaceChildren(h('div', { class: 'st-edit' }, pick, note, h('div', { class: 'chips', style: 'margin-top:6px' }, go, h('button', { class: 'link', onclick: draw }, 'إلغاء'))));
-    } catch (e) { alert(e.message); }
+    } catch (e) { uiError(e.message); }
   };
-  const tbody = h('tbody');
+  const tbody = h('tbody'), more = h('div');
   // طلب «نسخة» (طلب منصة تانية متعمل في المتجر عشان البوليصة) بيفضل ظاهر للتجهيز، بس بعلامة ومابيتعدّش
   const skip = skipSet(brand);
   const channels = [...new Set(orders.map(o => o.channel))];
@@ -44,37 +45,40 @@ export async function render({ store, brand, member }) {
   const draw = () => {
     const q = state.q.trim().toLowerCase();
     const rows = orders.filter(o => (!state.channel || o.channel === state.channel) && (!state.status || o.status === state.status) && (!q || String(o.number).includes(q) || String(o.customer?.name || '').toLowerCase().includes(q)));
-    tbody.replaceChildren(...(rows.length ? rows.map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null, isMirror(o, skip))) : [h('tr', {}, h('td', { colspan: 7 }, empty('مفيش طلبات بالفلتر ده')))]));
+    tbody.replaceChildren(...(rows.length ? rows.slice(0, state.n).map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null, isMirror(o, skip), !!channel)) : [h('tr', {}, h('td', { colspan: 7 }, empty(orders.length ? 'مفيش طلبات بالفلتر ده' : 'مفيش طلبات اتسحبت من المنصة دي لسه.')))]));
+    more.replaceChildren(...(rows.length > state.n ? [h('button', { class: 'link', style: 'margin-top:8px', onclick: () => { state.n += PAGE; draw(); } }, `اعرض أكتر (${rows.length - state.n} كمان)`)] : []));
   };
 
-  const sel = (key, opts) => h('select', { onchange: e => { state[key] = e.target.value; draw(); } },
+  const sel = (key, opts) => h('select', { onchange: e => { state[key] = e.target.value; state.n = PAGE; draw(); } },
     h('option', { value: '' }, key === 'channel' ? 'كل المنصات' : 'كل الحالات'),
     opts.map(([v, l]) => h('option', { value: v, selected: state[key] === v }, l)));
 
   const el = h('div', {},
     h('div', { class: 'filters' },
-      sel('channel', channels.map(c => [c, CONNECTORS[c]?.name || c])),
+      channel ? null : sel('channel', channels.map(c => [c, CONNECTORS[c]?.name || c])),
       sel('status', Object.entries(STATUS).map(([k, [l]]) => [k, l])),
-      h('input', { type: 'search', placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; draw(); } }),
-      h('span', { class: 'muted' }, `${orders.filter(o => !isMirror(o, skip)).length} طلب`),
-      h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, '🏪 كل منصة بخصائصها')),
+      h('input', { type: 'search', placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; state.n = PAGE; draw(); } }),
+      h('span', { class: 'muted' }, `${orders.filter(o => !isMirror(o, skip)).length} طلب`)),
     h('div', { class: 'table-wrap orders-table' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['المنصة', 'رقم', 'التاريخ', 'العميل', 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
-      tbody)));
+      h('thead', {}, h('tr', {}, [...(channel ? [] : ['المنصة']), 'رقم', 'التاريخ', 'العميل', ...(channel ? ['المنتجات'] : []), 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
+      tbody)), more);
   draw();
   return el;
 }
 
-function row(o, onStatus, mirror = false) {
+const itemsText = o => Array.isArray(o.items) ? o.items.map(i => `${i.name || i.sku} ×${i.qty}`).join('، ') : '';
+
+function row(o, onStatus, mirror = false, oneChannel = false) {
   const [label, color] = STATUS[o.status] || [o.status, 'gray'];
   const c = CONNECTORS[o.channel];
   const extra = [o.payment?.provider && (CONNECTORS[o.payment.provider]?.name || o.payment.provider),
     o.shipping?.provider && (CONNECTORS[o.shipping.provider]?.name || o.shipping.provider)].filter(Boolean).join(' · ');
   return h('tr', {},
-    h('td', { class: 'o-ch' }, c?.icon || '', ' ', c?.name || o.channel),
+    oneChannel ? null : h('td', { class: 'o-ch' }, c?.icon || '', ' ', c?.name || o.channel),
     h('td', { class: 'o-no' }, '#', o.number),
     h('td', { class: 'o-dt' }, dateShort(o.createdAt)),
     h('td', { class: 'o-cu' }, o.customer?.name || '', h('small', { class: 'muted' }, ' ', o.customer?.city || '')),
+    oneChannel ? h('td', { class: 'o-it small', title: itemsText(o) }, itemsText(o)) : null,
     (() => { const td = h('td', { class: 'o-st' }, h('span', { class: `pill ${color}` }, label));
       if (onStatus) td.append(' ', h('button', { class: 'link small', title: 'غيّر الحالة في سلة', onclick: () => onStatus(o, td) }, '✏️'));
       return td; })(),

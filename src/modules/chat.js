@@ -1,7 +1,8 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
-import { chatState, onChat, isUnread } from '../core/chat.js';
+import { uiConfirm, uiPrompt } from '../core/dialog.js';
+import { chatState, onChat, isUnread, chatAboutTask } from '../core/chat.js';
 import { isLeader } from '../core/permissions.js';
 
 const when = iso => {
@@ -20,7 +21,7 @@ const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '�
 // صورة الشخص: أول حرف من اسمه على لون ثابت ليه
 const COLORS = ['#b45309', '#0f766e', '#7c3aed', '#be123c', '#1d4ed8', '#4d7c0f', '#c2410c', '#0e7490', '#a21caf', '#475569'];
 const colorOf = k => { let n = 0; for (const c of String(k)) n = (n * 31 + c.codePointAt(0)) >>> 0; return COLORS[n % COLORS.length]; };
-const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || (String(name || '?').trim()[0] || '?'));
+const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || ([...String(name || '?').trim()][0] || '?'));
 // اللينكات تبقى قابلة للضغط
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
 const linkify = t => String(t).split(URL_RE).map((p, i) => i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener' }, p) : p);
@@ -31,6 +32,8 @@ function msgBody(m, people) {
   const re = new RegExp('(@(?:' + names.map(esc).join('|') + '))', 'g');
   return m.text.split(re).map((part, i) => i % 2 ? h('b', { class: 'mention' }, part) : linkify(part));
 }
+const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(n / 1024)) + ' ك.ب';
+const fileIcon = t => /pdf/.test(t) ? '📕' : /sheet|excel|csv/.test(t) ? '📊' : /word|document/.test(t) ? '📝' : /video/.test(t) ? '🎬' : /audio/.test(t) ? '🎵' : /zip|rar|7z/.test(t) ? '🗜️' : '📎';
 const shortTime = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG', { timeStyle: 'short' }) : '';
 const listTime = iso => {
   if (!iso) return '';
@@ -45,7 +48,7 @@ const currentId = () => decodeURIComponent(location.hash.split('/')[3] || '');
 export async function render({ store, member, user }) {
   const people = {};
   store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; }); paintList(); }).catch(() => {});
-  let active = currentId(), offMsgs = null;
+  let active = currentId(), offMsgs = null, onDoc = null;
 
   const side = h('div', { class: 'chat-side' });
   const listBox = h('div', { class: 'chat-list' });
@@ -93,7 +96,7 @@ export async function render({ store, member, user }) {
   }
 
   function openChat(id) {
-    active = id; offMsgs?.(); offMsgs = null;
+    active = id; offMsgs?.(); offMsgs = null; onDoc = null;
     history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();
@@ -103,7 +106,7 @@ export async function render({ store, member, user }) {
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
-    let last = [], replyTo = null, editing = null, filter = '';
+    let last = [], replyTo = null, editing = null, filter = '', aboutTask = null;
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
     const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة…', maxlength: 4000 });
     const sendBtn = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
@@ -116,7 +119,8 @@ export async function render({ store, member, user }) {
     const ctxBar = h('div', { class: 'chat-ctx', hidden: true });
     const setCtx = () => {
       const m = editing || replyTo;
-      ctxBar.hidden = !m;
+      ctxBar.hidden = !m && !aboutTask;
+      if (!m && aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '📋 رسالة عن المهمة'), h('small', {}, aboutTask.title)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutTask = null; setCtx(); } }, '✕'));
       if (!m) return ctxBar.replaceChildren();
       ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, editing ? '✏️ بتعدّل رسالتك' : '↩️ بترد على ' + (m.from === s.email ? 'نفسك' : m.name)), h('small', {}, m.sticker ? '🎭 ستيكر' : m.text)),
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
@@ -124,9 +128,15 @@ export async function render({ store, member, user }) {
     const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); };
     const post = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
-      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}) }); replyTo = null; setCtx(); return true; }
+      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}) }); replyTo = null; if (!extra.sticker) aboutTask = null; setCtx(); return true; }
       catch (err) { fail(err); return false; }
       finally { sendBtn.disabled = false; }
+    };
+    // رسالة ← مهمة: بيفتح «مهمة مباشرة» والمطلوب متكتب
+    const toTask = m => {
+      const t = (m.text || m.file?.name || '').trim();
+      sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ title: t.split('\n')[0].slice(0, 140), details: `من الشات (${e.name}) · ${m.name}:\n${t}${m.file ? '\n' + m.file.url : ''}`.slice(0, 1500) }));
+      location.hash = '#/all/tasks';
     };
     const act = (m, a, data = {}) => store.chatAct(id, m.id, a, data).catch(fail);
     const send = async () => {
@@ -162,7 +172,7 @@ export async function render({ store, member, user }) {
       const m = before.match(/(^|\s)@([^\s@]{0,20})$/);
       if (!m) { if (panel.dataset.kind === 'mention') panel.hidden = true; return; }
       const qq = m[2].toLowerCase();
-      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).slice(0, 8);
+      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).sort((a, b) => a[1].localeCompare(b[1], 'ar'));
       if (!list.length) { panel.hidden = true; return; }
       panel.dataset.kind = 'mention'; panel.hidden = false;
       panel.replaceChildren(...list.map(([em, n]) => h('button', { class: 'men', onclick: () => {
@@ -184,11 +194,26 @@ export async function render({ store, member, user }) {
         ev.preventDefault(); send();
       }
     });
+    // مرفقات: زرار 📎، أو لزق صورة، أو سحبها على المحادثة
+    const fileIn = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { sendFiles([...fileIn.files]); fileIn.value = ''; } });
+    const sendFiles = async files => {
+      for (const f of files.slice(0, 10)) {
+        alertBox.textContent = `⏳ بيرفع ${f.name}…`;
+        try {
+          const file = await store.chatUpload(id, f);
+          const caption = files.length === 1 ? input.value.trim() : '';
+          if (await post(caption, { file }) && caption) { input.value = ''; grow(); }
+          alertBox.textContent = '';
+        } catch (err) { fail(err); break; }
+      }
+    };
+    input.addEventListener('paste', ev => { const fs = [...(ev.clipboardData?.files || [])]; if (fs.length) { ev.preventDefault(); sendFiles(fs); } });
     const startEdit = m => { replyTo = null; editing = m; input.value = m.text; setCtx(); grow(); input.focus(); };
     const startReply = m => { editing = null; replyTo = m; setCtx(); input.focus(); };
     const tools = h('span', { class: 'chat-tools' },
       h('button', { class: 'link', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
       h('button', { class: 'link', title: 'ستيكرات', onclick: () => showPanel('sticker') }, '🎭'),
+      h('button', { class: 'link', title: 'صورة أو ملف', onclick: () => fileIn.click() }, '📎'), fileIn,
       h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
     const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
@@ -200,17 +225,70 @@ export async function render({ store, member, user }) {
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
-    const sub = isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم' : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
+    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم' : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
     const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
     msgs.addEventListener('scroll', () => { toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
+    // 📋 في الخاص: المهام المفتوحة اللي نزّلتها للشخص ده، وزرار «⏰ فكّره» لكل واحدة
+    const tasksPanel = async () => {
+      if (!panel.hidden && panel.dataset.kind === 'tasks') { panel.hidden = true; return; }
+      panel.dataset.kind = 'tasks'; panel.hidden = false; panel.replaceChildren(h('small', { class: 'muted' }, 'بيحمّل…'));
+      try {
+        const list = (await store.call('teamTask', { action: 'mine' })).filter(t => t.assignee === e.dm && !t.done && !t.cancelled);
+        panel.replaceChildren(...(list.length ? list.map(t => { const b = h('button', { class: 'pill' }, '⏰ فكّره'), st = h('small', { class: 'muted' });
+          b.onclick = async () => { b.disabled = true; try { await store.call('teamTask', { action: 'remind', id: t.id }); st.textContent = ' ✓ اتبعت'; } catch (err) { st.textContent = ' ⚠️ ' + errText(err); b.disabled = false; } };
+          return h('div', { class: 'tk-row' }, h('span', {}, '📋 ', t.title, t.due ? h('small', { class: 'muted' }, ` · ${t.due}`) : null), b, st); })
+          : [h('small', { class: 'muted' }, 'مفيش مهام مفتوحة نزّلتهاله.')]));
+      } catch (err) { panel.replaceChildren(h('small', {}, '⚠️ ' + errText(err))); }
+    };
+    const canPinHere = isDm || e.group === 'جروبات' || isLeader(member);
+    const pinBar = h('div', { class: 'chat-pin', hidden: true });
+    const drawPin = () => {
+      const p = find(id)?.doc?.pinned;
+      pinBar.hidden = !p;
+      if (!p) return pinBar.replaceChildren();
+      pinBar.replaceChildren(h('a', { class: 'q', onclick: () => jump(p.id) }, h('b', {}, '📌 مثبّتة · ' + p.name), h('small', {}, p.text)),
+        canPinHere ? h('button', { class: 'link', title: 'شيل التثبيت', onclick: () => store.chatAct(id, p.id, 'unpin').catch(fail) }, '✕') : null);
+    };
+    const jump = mid => { const t = msgs.querySelector(`[data-id="${CSS.escape(mid)}"]`); if (!t) return fail(new Error('الرسالة قديمة ومش ظاهرة هنا.')); t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); };
+    // سحب ملفات على المحادثة
+    pane.ondragover = ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); pane.classList.add('drop'); } };
+    pane.ondragleave = ev => { if (!pane.contains(ev.relatedTarget)) pane.classList.remove('drop'); };
+    pane.ondrop = ev => { ev.preventDefault(); pane.classList.remove('drop'); const fs = [...(ev.dataTransfer?.files || [])]; if (fs.length) sendFiles(fs); };
     pane.replaceChildren(
       h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
-        h('span', { class: 'chat-head-tools' }, findBtn, edit, mute)),
-      findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
+        h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute)),
+      pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
       h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
 
+    // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
+    // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
+    const taskLive = new Map(), taskLast = new Map();
+    const fileEl = f => /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
+      : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name }, h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))), h('span', { class: 'dl' }, '⬇'));
+    const taskCardEl = (m, fileEl) => {
+      const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
+      const st = taskLive.get(t.id) || t.state || 'open', last = taskLast.get(t.id) === m.id;
+      const run = async (btn, data, ok, next) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (next) taskLive.set(t.id, next); btn.parentNode?.querySelectorAll('button').forEach(b => b.disabled = true); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
+      const done = h('button', { class: 'pill', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('تحب تكتب ملاحظة للي نزّلها؟ اختياري، والصور ابعتها هنا في الشات.', '', { long: true, ok: '✓ خلصت' }); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done'); } }, '✓ خلصت');
+      const nudge = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(nudge, { action: 'remind', id: t.id }, '⏰ اتبعتله تذكير.'); } }, '⏰ فكّره');
+      const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved'); } }, '👍 اعتمد');
+      const redo = h('button', { class: 'pill warn', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
+      const judge = !mineT && (t.by === s.email || isLeader(member));
+      return h('div', { class: 'msg-task' },
+        fileEl || null,
+        m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null,
+        h('div', { class: 'tcard st-' + st }, h('b', {}, '📋 ', t.title),
+          h('small', { class: 'muted' }, [st === 'approved' ? '👍 اتعتمدت' : st === 'done' ? '✅ خلصت · مستنية اعتماد' : null, t.due && st === 'open' ? `آخر ميعاد ${t.due}` : null, !mineT && t.assigneeName ? `مع ${t.assigneeName}` : null, t.byName && t.by !== s.email ? `من ${t.byName}` : null].filter(Boolean).join(' · ')),
+          h('span', { class: 'chips' },
+            mineT && st === 'open' && last ? done : null,
+            judge && st === 'done' && last ? [ok, redo] : null,
+            !mineT && st === 'open' && isLeader(member) && last ? nudge : null,
+            (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t); } }, '💬 كلّمه') : null,
+            h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
+          msgEl));
+    };
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
     const bubble = (m, first, lastOfRun) => {
       const mine = m.from === s.email;
@@ -220,27 +298,60 @@ export async function render({ store, member, user }) {
         h('button', { title: 'رد', onclick: ev => { ev.stopPropagation(); startReply(m); } }, '↩️'),
         !m.sticker ? h('button', { title: 'نسخ', onclick: ev => { ev.stopPropagation(); navigator.clipboard?.writeText(m.text); } }, '📋') : null,
         mine && !m.sticker && Date.now() - new Date(m.at) < 86400000 ? h('button', { title: 'تعديل', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
-        mine || boss ? h('button', { title: 'مسح', onclick: ev => { ev.stopPropagation(); if (confirm('تمسح الرسالة دي عند الكل؟')) act(m, 'delete'); } }, '🗑️') : null);
+        canPinHere ? h('button', { title: 'ثبّت فوق المحادثة', onclick: ev => { ev.stopPropagation(); act(m, 'pin'); } }, '📌') : null,
+        isLeader(member) && !m.sticker ? h('button', { title: 'اعملها مهمة', onclick: ev => { ev.stopPropagation(); toTask(m); } }, '✅') : null,
+        mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
+        : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)
+        : m.file ? [
+          /^image\//.test(m.file.type) ? h('a', { class: 'msg-img', href: m.file.url, target: '_blank', rel: 'noopener' }, h('img', { src: m.file.url, alt: m.file.name, loading: 'lazy', style: m.file.w ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : null }))
+            : h('a', { class: 'msg-file', href: m.file.url, target: '_blank', rel: 'noopener', download: m.file.name }, h('span', { class: 'fi' }, fileIcon(m.file.type)), h('span', {}, h('b', {}, m.file.name), h('small', {}, fmtSize(m.file.size || 0))), h('span', { class: 'dl' }, '⬇')),
+          m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null]
         : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
-      const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); const t = msgs.querySelector(`[data-id="${CSS.escape(m.reply.id)}"]`); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); } } },
+      const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },
         h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
       const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : ''), 'data-id': m.id },
-        !mine && !isDm ? (first ? avatar(m.name || m.from, m.from) : h('span', { class: 'av ghost' })) : null,
+        !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
         h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); } },
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           quote, body,
-          h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at)),
+          h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
+            mine && !m.deleted ? ticks(m) : null),
+          mine && !m.deleted && !isDm ? seenLine(m) : null,
           bar),
         );
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
     };
+    const other = e.dm, otherSeen = () => (other && find(id)?.doc?.seen?.[other]) || '';
+    // مين شاف رسالتي: كل اللي وقت قرايته بعد الرسالة (غيري)
+    const seenBy = m => Object.entries(find(id)?.doc?.seen || {}).filter(([em, t]) => em !== s.email && em !== m.from && t && t >= m.at).map(([em]) => people[em] || em.split('@')[0]);
+    const ticks = m => {
+      if (isDm) return otherSeen() >= m.at ? h('span', { class: 'tick seen', title: 'اتقرت' }, ' ✓✓') : h('span', { class: 'tick', title: 'وصلت' }, ' ✓');
+      const n = seenBy(m).length;
+      return n ? h('span', { class: 'tick seen', title: 'شافها ' + n }, ' ✓✓', h('small', { class: 'n' }, n)) : h('span', { class: 'tick', title: 'وصلت ولسه محدش شافها' }, ' ✓');
+    };
+    const seenLine = m => { const l = seenBy(m); return h('small', { class: 'msg-seenby' }, l.length ? '👁 شافها: ' + l.join('، ') : '👁 لسه محدش شافها'); };
+    let lastSeenMark = '';
+    const markSeen = () => { // ✓✓: لو فيه رسالة من الطرف التاني بعد آخر مرة علّمت إني قريت
+      if (document.visibilityState !== 'visible') return;
+      const lastOther = [...last].reverse().find(m => m.from !== s.email)?.at || '';
+      const mine = find(id)?.doc?.seen?.[s.email] || '';
+      if (lastOther && lastOther > mine && lastOther !== lastSeenMark) { lastSeenMark = lastOther; store.chatSeen(id, s.email).catch(() => {}); }
+    };
+    let seenKey = '', pinKey = '';
+    onDoc = () => { // مستند المحادثة اتغير (✓✓ أو التثبيت)
+      if (!msgs.isConnected) return;
+      const d = find(id)?.doc, k = JSON.stringify(d?.seen || {}), pk = JSON.stringify(d?.pinned || null);
+      if (pk !== pinKey) { pinKey = pk; drawPin(); }
+      if (k !== seenKey) { seenKey = k; paint(); }
+    };
     function paint() {
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
       const list = filter ? last.filter(m => !m.deleted && ((m.text || '').toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter))) : last;
       let lastDay = '', prev = null;
+      taskLast.clear(); for (const m of last) if (m.task && !m.deleted) taskLast.set(m.task.id, m.id);
       const out = list.flatMap((m, i) => {
         const day = m.at ? new Date(m.at).toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
         const sep = day && day !== lastDay ? h('div', { class: 'chat-day' }, (lastDay = day)) : null;
@@ -255,9 +366,20 @@ export async function render({ store, member, user }) {
     }
     offMsgs = store.watchMessages(id, list => {
       if (!msgs.isConnected) return offMsgs?.();
-      last = list; paint();
+      last = list; paint(); markSeen();
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
     });
+    // جاية من «💬» في مهمة: منشن للطرف التاني والرسالة مربوطة بالمهمة
+    try {
+      const pf = JSON.parse(sessionStorage.getItem('mahal_chat_task') || 'null');
+      if (pf && isDm && e.dm === pf.to) {
+        sessionStorage.removeItem('mahal_chat_task');
+        aboutTask = pf.task; const nm = people[pf.to] || pf.toName; picked.set(nm, pf.to);
+        input.value = '@' + nm + ' '; setCtx(); grow();
+        setTimeout(() => { input.focus(); input.selectionStart = input.selectionEnd = input.value.length; }, 80);
+      }
+    } catch { }
+    drawPin(); seenKey = JSON.stringify(find(id)?.doc?.seen || {});
     setTimeout(() => { msgs.scrollTop = msgs.scrollHeight; if (matchMedia('(min-width: 800px)').matches) input.focus(); }, 50);
   }
 
@@ -292,7 +414,7 @@ export async function render({ store, member, user }) {
       h('div', { class: 'form' }, name, h('div', { class: 'chat-pick' }, boxes.map(({ p, el }) => h('label', { class: 'check' }, el, ' ', p.name))), h('div', {}, save, msg))));
   }
 
-  const off = onChat(() => { if (!wrap.isConnected) { off(); offMsgs?.(); return; } paintList(); });
+  const off = onChat(() => { if (!wrap.isConnected) { off(); offMsgs?.(); return; } paintList(); onDoc?.(); });
   paintList();
   openChat(active);
   return wrap;

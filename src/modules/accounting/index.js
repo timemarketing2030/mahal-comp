@@ -2,6 +2,7 @@
 // الحساب على السيرفر (functions/src/accounting.js)، والقسم ده بيعرض ويدخّل التكلفة والمصاريف.
 // البيانات: brands/<b>/m/accounting/costs/<id> · brands/<b>/m/accounting/expenses/<id>
 import { h, money, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { roleIn } from '../../core/permissions.js';
 import { PAY_PRESETS, EXPENSE_PRESETS, payFamily } from './presets.js';
 
@@ -242,7 +243,7 @@ async function expensesTab({ store, brand }, canEdit, redraw) {
     h('td', {}, CATS[e.category] || e.category), h('td', {}, money(e.amount, cur)), h('td', {}, e.note || ''), h('td', { class: 'muted small' }, e.by || ''),
     canEdit ? h('td', {}, actions) : null);
   const del = e => h('button', { class: 'btn small', onclick: async () => {
-    if (!confirm('تمسح المصروف ده؟')) return;
+    if (!await uiConfirm('تمسح المصروف ده؟', { ok: 'امسح', danger: true })) return;
     await store.setMdoc(brand.id, 'accounting', 'expenses', e.id, { deleted: true });
     store.log('accounting', `مسح مصروف ${CATS[e.category] || ''} ${e.amount}`, { brandId: brand.id }); redraw();
   } }, 'امسح');
@@ -367,7 +368,7 @@ export async function payrollTab({ store, brand, brands = [] }, redraw) {
       h('td', {}, r.editable ? [
         act('عدّل', () => { holder.replaceChildren(form(r)); holder.scrollIntoView({ behavior: 'smooth' }); }), ' ',
         r.until ? null : act('وقّفه من الشهر ده', async () => { await store.call('payroll', { action: 'stop', id: r.id, row: { until: prevYm(ym) } }); redraw(); }), ' ',
-        act('امسح', async () => { if (!confirm(`تمسح راتب ${r.name}؟`)) return; await store.call('payroll', { action: 'delete', id: r.id }); redraw(); }),
+        act('امسح', async () => { if (!await uiConfirm(`تمسح راتب ${r.name}؟`, { ok: 'امسح الراتب', danger: true })) return; await store.call('payroll', { action: 'delete', id: r.id }); redraw(); }),
       ] : h('span', { class: 'muted small' }, 'فيه براند مش من صلاحيتك'))))))) : h('p', { class: 'muted' }, 'لسه مفيش رواتب متسجلة.');
 
   return h('div', {},

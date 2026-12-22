@@ -166,3 +166,59 @@ test('حقول ثابتة حسب القسم (تصنيف جوجل): بالاسم 
   const p = P.planPush('salla', it, null, { taxPct: 15, defaults: ['manufacture_country_id=1', P.categoryDefaults(txt, it.category)].join('\n') });
   assert.equal(p.payload.google_taxonomy_id, 1881351659); assert.equal(p.payload.manufacture_country_id, 1);
 });
+
+const twoCh = { id: 'b', channels: [{ type: 'salla', status: 'on' }, { type: 'noon', status: 'live' }] };
+test('يترفع فين: المختار بس بيظهر على المنصة، واللي ماتحددش بيروح للمتجر الأساسي', () => {
+  const a = { id: 'a', status: 'ready' }, b = { id: 'b', status: 'ready', targets: { salla: false, noon: true } }, c = { id: 'c', status: 'draft', targets: { noon: true } };
+  const prep = { id: 'p', status: 'live', perChannel: { noon: { prep: { done: true } } } };
+  const ids = ch => P.pendingOn([a, b, c, prep], ch, twoCh).map(x => x.id);
+  assert.deepEqual(ids('salla'), ['a', 'p']); assert.deepEqual(ids('noon'), ['b', 'p']);
+  assert.deepEqual(P.pendingOn([{ ...b, links: { noon: { ref: '1' } } }, { ...b, listed: { noon: 'x' } }], 'noon', twoCh), []);
+  // منصة واحدة بس: مفيش حاجة تتختار
+  assert.equal(P.wantsOn(a, 'noon', { channels: [{ type: 'noon', status: 'on' }] }), true);
+});
+
+test('تعديل بعد التجهيز: الاسم والوصف والصور بيرجّعوا المنتج لرحلة المنصة، والسعر لأ', () => {
+  const it = { name: 'عود', description: '<p>قديم</p>', images: ['a'], price: 10 };
+  const before = P.srcSig(it), pc = P.keepSrc({ ...it, price: 20 }, before, ['noon']);
+  assert.equal(P.keepSrc({ ...it, qty: 3 }, before, ['noon']), undefined);
+  assert.deepEqual(P.editedSince({ ...it, price: 20, perChannel: pc }, 'noon'), []); // السعر مايرجّعش لرحلة المنصة
+  assert.deepEqual(P.editedSince({ ...it, price: 20, perChannel: pc }, 'noon', P.SRC_FIELDS), ['price']);
+  const next = { ...it, description: 'جديد', images: ['a', 'b'] };
+  next.perChannel = P.keepSrc(next, before, ['noon']);
+  assert.deepEqual(P.editedSince(next, 'noon'), ['description', 'images']);
+  assert.deepEqual(P.editedSince(next, 'amazon'), []);
+  // تعديل تاني قبل ما يتظبط: البصمة الأولى تفضل
+  const again = { ...next, name: 'عود فاخر' }; again.perChannel = P.keepSrc(again, P.srcSig(next), ['noon']);
+  assert.deepEqual(P.editedSince(again, 'noon'), ['name', 'description', 'images']);
+  // اتظبط: مفيش تعديل مستني
+  again.perChannel.noon = { ...again.perChannel.noon, src: P.srcSig(again) };
+  assert.deepEqual(P.editedSince(again, 'noon'), []);
+});
+
+test('حالة المنتج على المنصة: مستني، تعديل، فرق، مخفي، ومش متحدد', () => {
+  const base = { id: 'a', sku: 'A_1', name: 'عود', description: 'قديم', images: ['x'], price: 10, status: 'ready' };
+  const st = (it, remote, ch, opts = {}) => P.channelState(P.match([it], remote ? [remote] : [], ch, opts).rows[0], ch, twoCh, opts);
+  const rem = (channel, x = {}) => ({ channel, ref: '1', sku: 'A_1', name: 'عود', description: 'قديم', images: ['x'], price: 10, status: 'live', ...x });
+  assert.equal(st(base, null, 'salla').s, 'wait'); assert.equal(st(base, null, 'noon').s, '');
+  assert.equal(st({ ...base, targets: { noon: true } }, null, 'noon').s, 'prep');
+  assert.equal(st({ ...base, targets: { noon: true }, perChannel: { noon: { prep: { done: true } } } }, null, 'noon').s, 'wait');
+  assert.equal(st({ ...base, status: 'journey' }, null, 'salla').s, '');
+  assert.equal(st(base, rem('salla'), 'salla').s, 'up'); assert.equal(st(base, rem('salla', { status: 'hidden' }), 'salla').s, 'hidden');
+  assert.equal(st(base, rem('salla', { price: 12 }), 'salla').s, 'diff'); // فرق قديم مش من تعديل عندنا
+  const ed = { ...base, price: 15, description: 'جديد', targets: { salla: true, noon: true } }; ed.perChannel = P.keepSrc(ed, P.srcSig(base), ['salla', 'noon']);
+  assert.deepEqual(st(ed, rem('salla'), 'salla'), { s: 'edit', fields: ['description', 'price'] });
+  assert.deepEqual(st(ed, rem('noon'), 'noon'), { s: 'edit', fields: ['description', 'price'], fix: true });
+  assert.equal(st({ ...ed, targets: { salla: false, noon: true } }, rem('salla'), 'salla').s, 'up'); // اتشالت منه: مابنستناش تعديل عليها
+  // اتاخد السعر بس من المنصة: تعديل الوصف يفضل مستني
+  const took = { ...ed, price: 10 }; took.perChannel = P.tookFrom(took, 'salla', ['price'], P.srcSig(base));
+  assert.deepEqual(st(took, rem('salla'), 'salla').fields, ['description']);
+  assert.deepEqual(P.waitingOn([base, ed], [], 'salla', twoCh).length, 2);
+});
+
+test('إخفاء بس: الخطة فيها الحالة لوحدها حتى لو فيه فروق تانية', () => {
+  const it = { sku: 'A_1', name: 'عود', price: 20, status: 'live', images: ['x'], perChannel: { salla: { off: true } } }, r = { channel: 'salla', ref: '1', sku: 'A_1', name: 'عود', price: 10, status: 'live' };
+  const p = P.planPush('salla', it, r, { only: ['status'] });
+  assert.equal(p.statusTo, 'hidden'); assert.deepEqual(p.changes.map(c => c.field), ['status']); assert.equal(p.images, undefined);
+  assert.equal(P.planPush('salla', it, r, { only: ['qty'] }).statusTo, undefined);
+});

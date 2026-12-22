@@ -6,8 +6,9 @@ import { salesReader, readError, attrRows, recordAttr, readNumbers } from './sal
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
+import { getStorage } from 'firebase-admin/storage';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
-import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHmac, timingSafeEqual, randomBytes, randomUUID } from 'node:crypto';
 import * as cs from './csbot.js';
 import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
@@ -23,7 +24,8 @@ import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
-import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
+import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
+import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
@@ -37,11 +39,15 @@ import { passwordHandlers } from './password.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
-import { canImages } from './journey-fn.js';
+import { canImages, loadCfg as journeyCfg } from './journey-fn.js';
+import * as J from './journey.js';
 import { channelMeta } from './channel-meta.js';
+import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
+import * as SI from './seo-insights.js';
+import { rulesOf as seoRulesOf } from './checks.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -614,12 +620,16 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const hand = await brandHandoffs(brandId);
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
   if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment' };
     live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
+  // طلب اتصدر أو اتلغى وهو لسه عند خدمة العملاء: المهمة بتتقفل لوحدها
+  const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && p.step === 'issue' || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
+  if (gone.size) await closeHandoffs(hand.filter(t => !t.done && gone.has(String(t.ref.order))), 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
   if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
     const low = lowBalanceRefs(out);
     if (low.length) {
@@ -635,6 +645,18 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });
+
+// مهام «عند خدمة العملاء» لطلبات البراند
+const brandHandoffs = async brandId => (await db.collection(`${WS}/tasks`).where('brandId', '==', brandId).where('ref.kind', '==', 'handoff').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+// قفل مهام اتحلت من برّه خدمة العملاء (الطلب اتصدر أو اتلغى أو التجهيز سحبه)، وصاحب المهمة بيعرف
+async function closeHandoffs(tasks, note, who) {
+  for (const t of tasks) {
+    await db.doc(`${WS}/tasks/${t.id}`).update({ done: true, cancelled: true, doneAt: new Date(), note });
+    await clearNotices('task:' + t.id);
+    if (t.assignee !== who.email) await notifyUsers([t.assignee], { type: 'task', title: `مش محتاجة متابعة: ${t.title.replace('🔴 عاجل: ', '')}`, body: note, link: '#/all/mytasks', brandId: t.brandId }, { email: who.email, name: who.name || '' });
+  }
+  return tasks.length;
+}
 
 // ===== التجميعات: قايمة، ملف البوليصات، بيانات الفواتير، «اتبعتت» =====
 export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
@@ -668,27 +690,37 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'handoff') { // رسالة دعم ← مهمة عاجلة لخدمة العملاء في «مهامي» + تنبيه (بالأدوار، لأي براند)
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const { ref, kind = 'support', text = '', phone = '', customer = '' } = req.data || {};
+      const { ref, text = '', customer = '' } = req.data || {}, kind = kindOf(req.data?.kind);
       if (!ref || !text) throw new HttpsError('invalid-argument', 'ناقص رقم الطلب أو الرسالة');
       const open = (await db.collection(`${WS}/tasks`).where('done', '==', false).where('brandId', '==', brandId).get()).docs.map(d => d.data());
       const dup = open.find(t => t.ref?.kind === 'handoff' && String(t.ref.order) === String(ref) && t.ref.what === kind);
       if (dup) return { already: true, assigneeName: dup.assigneeName };
       const members = await allMembers();
-      const agents = cs.agentsFor(members, brandId, {}, 'service');
+      const { agents, watchers } = handoffPeople(members, await loadRules(db, WS, brandId), cs.agentsFor(members, brandId, {}, 'service'));
       const load = {}; open.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
       const agent = cs.pickAgent(agents, load);
       if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
-      const label = { transfer: 'تأكيد تحويل بنكي', address: 'عنوان ناقص', gift: 'بيانات الإهداء' }[kind] || 'متابعة طلب';
-      const wa = phone ? `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}` : '';
+      const { label, todo } = HANDOFFS[kind];
+      const so = await sallaOrderByRef(db, WS, brandId, String(ref)).catch(e => { console.warn('handoff link', e.message); return null; });
+      const cu = so?.order?.customer || {}, phone = req.data?.phone || String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '');
       const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
         title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
-        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, wa && ('واتساب جاهز: ' + wa), 'لما العميل يرد بلّغ التجهيز، وبعدين دوس «✓ خلصت».'].filter(Boolean).join('\n'),
-        due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high',
-        ref: { kind: 'handoff', order: String(ref), what: kind }, by: who.email, byName: who.name || who.email, done: false, at: new Date() };
+        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, '', todo].join('\n'),
+        due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high', watchers,
+        ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}` }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null },
+        by: who.email, byName: who.name || who.email, done: false, at: new Date() };
       const tref = await db.collection(`${WS}/tasks`).add(t);
       await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
+      const fyi = watchers.filter(e => e !== t.assignee && e !== who.email);
+      if (fyi.length) await notifyUsers(fyi, { type: 'task', title: `👀 للعلم: ${label} — طلب #${ref} عند ${t.assigneeName}`, body: 'للمتابعة بس، مش مطلوب منك حاجة. هيوصلك لما يخلص.', link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
       await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `حوّل ${label} للطلب ${ref} لـ ${t.assigneeName}` });
       return { ok: true, assigneeName: t.assigneeName };
+    }
+    if (action === 'handoffBack') { // التجهيز بيسحب الطلب من خدمة العملاء (اتحل من غيرهم)، والطلب بيتفحص تاني عادي
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const n = await closeHandoffs((await brandHandoffs(brandId)).filter(t => !t.done && String(t.ref.order) === String(req.data?.ref)), `رجّعه للإصدار ${who.name || who.email}`, who);
+      if (n) await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `رجّع الطلب ${req.data?.ref} من خدمة العملاء لقايمة الإصدار` });
+      return { ok: true, n };
     }
     if (action === 'close') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
@@ -783,11 +815,11 @@ async function sendSalesReport(brandId, kind, report, by) {
   try { await lock.create({ at: new Date(), by: by.email }); } catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return { dup: true }; throw e; }
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
   const f = formatReport(rep, brand.name || '');
-  if (!f) { await lock.set({ skipped: 'all-started' }, { merge: true }); return { sent: 0, skipped: true }; }
+  if (!f) { await lock.set({ skipped: 'all-started', brandId, kind: rep.kind, date: rep.date, rep }, { merge: true }); return { sent: 0, skipped: true }; }
   const mem = await db.collection(`${WS}/members`).get();
   const to = mem.docs.filter(d => d.data().isAdmin).map(d => d.id);
   const out = await notifyUsers(to, { type: 'report', title: f.title, body: f.body, long: true, link: `#/${brandId}/sales`, brandId }, by);
-  await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body }, { merge: true });
+  await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body, brandId, kind: rep.kind, date: rep.date, rep }, { merge: true });
   return out;
 }
 export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
@@ -948,13 +980,30 @@ const chatMember = async req => {
   if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
   return me;
 };
+// رسالة من المنصة في «🤖 تذكيراتي» بتاعة الشخص (كارت مهمة)، وpush لو push=true
+async function postReminder(email, t, text, { push = true, from = null } = {}) {
+  const id = chat.meChat(email), ref = db.doc(`${WS}/chats/${id}`), now = new Date();
+  const fromE = from?.email || 'system', name = from ? `${from.name || from.email}` : '🤖 المنصة';
+  await ref.collection('messages').add({ from: fromE, name, text, task: chat.taskCard(t), at: now });
+  await ref.set({ kind: 'me', members: [email], lastAt: now, lastText: `${text.slice(0, 60)} · ${String(t.title || '').slice(0, 60)}`, lastFrom: fromE, lastName: name }, { merge: true });
+  if (push) await notifyUsers([email], { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: text.slice(0, 80), body: String(t.title || ''), link: '#/all/chat/' + encodeURIComponent(id) }, from || { email: 'system', name: 'المنصة' }).catch(e => console.warn('reminder push', e.message));
+}
+// كارت مهمة في الخاص بين اتنين (خلصت/اتعتمدت/محتاج تعديل): بيظهر للاتنين بأزرار حسب حالتها
+async function postTaskTalk(from, toEmail, t, text, { push = true } = {}) {
+  if (!toEmail || toEmail === 'system' || toEmail === from.email) return;
+  const id = chat.dmId(from.email, toEmail), ref = db.doc(`${WS}/chats/${id}`), now = new Date(), name = from.name || from.email;
+  await ref.collection('messages').add({ from: from.email, name, text, task: chat.taskCard(t), at: now });
+  await ref.set({ kind: 'dm', members: chat.parseChatId(id).members, lastAt: now, lastText: `${text.split('\n')[0].slice(0, 60)} · ${String(t.title || '').slice(0, 60)}`, lastFrom: from.email, lastName: name }, { merge: true });
+  if (push) await notifyUsers([toEmail], { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${name}: ${text.split('\n')[0].slice(0, 60)}`, body: String(t.title || ''), link: '#/all/chat/' + encodeURIComponent(id) }, { email: from.email, name }).catch(e => console.warn('task talk push', e.message));
+}
 export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
   const sticker = chat.cleanSticker(req.data?.sticker);
+  const file = sticker ? null : chat.cleanFile(req.data?.file, id, CHAT_BUCKET);
   const text = sticker ? '' : chat.cleanText(req.data?.text);
-  if (!text && !sticker) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
-  const preview = sticker ? '🎭 ستيكر' : text;
+  if (!text && !sticker && !file) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
+  const preview = sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
   const info = chat.parseChatId(id);
   if (!info) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
   const ref = db.doc(`${WS}/chats/${id}`);
@@ -969,7 +1018,14 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // رد على رسالة: بناخد نسخة صغيرة منها من السيرفر (مش من المتصفح)
   const rid = String(req.data?.replyTo || '');
   const reply = /^[\w-]{1,40}$/.test(rid) ? chat.replyOf(rid, (await ref.collection('messages').doc(rid).get()).data()) : null;
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), at: now };
+  // رسالة عن مهمة (من «💬» في المهمة): بنربطها بكارت المهمة لو ليه علاقة بيها
+  const tid = String(req.data?.taskId || '');
+  let task = null;
+  if (!sticker && /^[\w-]{1,60}$/.test(tid)) {
+    const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
+    if (t && chat.canTalkTask(me.email, t, ai.seesAllNotes(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
+  }
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
@@ -984,6 +1040,22 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     .catch(e => console.warn('mention push', e.message));
   return { id: mref.id };
 });
+// رفع مرفق (صورة/ملف) للشات: بيرجّع {url, name, type, size}، والمتصفح يبعته مع chatSend
+const CHAT_BUCKET = 'ajdad-products.firebasestorage.app';
+export const chatUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const me = await chatMember(req);
+  const id = String(req.data?.chatId || '');
+  if (!chat.parseChatId(id)) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
+  if (!chat.canChat(me, id, (await db.doc(`${WS}/chats/${id}`).get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
+  const buf = Buffer.from(String(req.data?.data || ''), 'base64');
+  const name = chat.cleanFileName(req.data?.name), type = String(req.data?.type || 'application/octet-stream').slice(0, 80);
+  const bad = chat.checkUpload({ name, type, size: buf.length });
+  if (bad) throw new HttpsError('invalid-argument', bad);
+  const path = `chat/${id}/${Date.now()}-${randomBytes(4).toString('hex')}-${name}`, token = randomUUID();
+  await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: type,
+    metadata: { contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(name)}`, metadata: { firebaseStorageDownloadTokens: token, by: me.email } } });
+  return { url: `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, name, type, size: buf.length };
+});
 // تفاعل/تعديل/مسح رسالة: react (أي حد في الشات) · edit (صاحبها خلال يوم) · delete (صاحبها أو المدير)
 export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
   const me = await chatMember(req);
@@ -992,6 +1064,14 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
   const ref = db.doc(`${WS}/chats/${id}`);
   if (!chat.canChat(me, id, (await ref.get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
   const mref = ref.collection('messages').doc(mid);
+  if (act === 'pin' || act === 'unpin') {
+    if (!chat.canPin(me, id)) throw new HttpsError('permission-denied', 'التثبيت في القنوات للمديرين بس.');
+    if (act === 'unpin') { await ref.set({ pinned: FieldValue.delete() }, { merge: true }); return { ok: true }; }
+    const m = (await mref.get()).data();
+    if (!m || m.deleted) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
+    await ref.set({ pinned: { ...chat.replyOf(mid, m), text: m.file && !m.text ? '📎 ' + m.file.name : chat.replyOf(mid, m).text, by: me.email, byName: me.name || me.email, at: new Date() } }, { merge: true });
+    return { ok: true };
+  }
   return db.runTransaction(async tx => {
     const m = (await tx.get(mref)).data();
     if (!m) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
@@ -1007,7 +1087,7 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
       tx.update(mref, { text, edited: new Date() });
     } else if (act === 'delete') {
       if (!chat.canDeleteMsg(me, m)) throw new HttpsError('permission-denied', 'تقدر تمسح رسايلك بس.');
-      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), deletedBy: me.email });
+      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), file: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), deletedBy: me.email });
     } else throw new HttpsError('invalid-argument', 'طلب مش معروف.');
     return { ok: true };
   });
@@ -1343,16 +1423,75 @@ async function seoToken() {
   return t.access_token;
 }
 
+// أجزاء داش السيو (seoSearch بـ part): opps الفرص · products المنتجات في جوجل · track أرقام بنود الشغل · inspect فحص الفهرسة · ai زيارات الذكاء الاصطناعي
+const seoRows = new Map(); // صفوف سيرش كونسول الخام، مشتركة بين الفرص والمنتجات والمتابعة
+async function seoRaw({ brandId, site, days, today, fresh }) {
+  const key = `${brandId}|${site}|${days}|${today}`, hit = seoRows.get(key);
+  if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
+  const data = await SI.searchRows({ site, days, token: await seoToken(), today });
+  seoRows.set(key, { at: Date.now(), data });
+  if (seoRows.size > 6) seoRows.delete(seoRows.keys().next().value);
+  return data;
+}
+async function seoPart({ part, brandId, brand, site, property, days, fresh, today, me, who, refs }) {
+  const B = `${WS}/brands/${brandId}`, base = { part, linked: true };
+  if (part === 'ai') {
+    if (!property) return { ...base, noGa: true };
+    try { return { ...base, ...(await SI.aiReport({ property, days, token: await seoToken(), today })) }; }
+    catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', gaErrorText(e, property, me)); }
+  }
+  if (!site) return { ...base, noGsc: true };
+  const store = (brand.channels || []).map(c => c.type).find(t => ['salla', 'woocommerce'].includes(t)); // المتجر الأساسي: اللي موقعه بيظهر في جوجل
+  try {
+    if (part === 'opps') {
+      const d = await seoRaw({ brandId, site, days, today, fresh }), terms = SI.brandTerms(brand, site);
+      const maps = await SI.sitemaps(await seoToken(), site).catch(() => null);
+      return { ...base, site, days: d.days, from: d.from, to: d.to, terms, sitemaps: maps, ...SI.opportunities(d, terms) };
+    }
+    if (part === 'track') {
+      const items = (await db.collection(`${B}/m/seo/work`).get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.track?.key);
+      if (!items.length) return { ...base, now: {} };
+      const d = await seoRaw({ brandId, site, days: 28, today, fresh });
+      return { ...base, from: d.from, to: d.to, now: SI.trackNow(d, items) };
+    }
+    if (part === 'products') {
+      if (!store) return { ...base, noStore: true };
+      const [rem, cfg, pull, idx, d] = await Promise.all([
+        db.collection(`${B}/m/products/remote`).where('channel', '==', store).get(), db.doc(`${B}/m/products/config/journey`).get(),
+        db.doc(`${B}/m/products/config/pull_${store}`).get(), db.collection(`${B}/m/seo/index`).get(), seoRaw({ brandId, site, days, today, fresh })]);
+      const index = Object.fromEntries(idx.docs.map(x => [x.id, x.data()]));
+      return { ...base, from: d.from, to: d.to, store, pulledAt: pull.data()?.at || null, ...SI.productReport(d, rem.docs.map(x => x.data()), { rules: seoRulesOf(cfg.data()), index }) };
+    }
+    if (part === 'inspect') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'فحص الفهرسة لشغل السيو أو مدير القسم.');
+      const list = [...new Set((Array.isArray(refs) ? refs : []).map(String))].filter(x => /^[\w-]{1,40}$/.test(x)).slice(0, 10);
+      if (!list.length || !store) throw new HttpsError('invalid-argument', 'اختار منتج واحد على الأقل.');
+      const token = await seoToken(), out = {};
+      await Promise.all(list.map(async ref => {
+        const p = (await db.doc(`${B}/m/products/remote/${store}_${ref}`).get()).data();
+        if (!p?.url) { out[ref] = { error: 'مالوش لينك' }; return; }
+        try {
+          const x = { ...(await SI.inspectUrl(token, site, p.url)), at: new Date().toISOString() };
+          await db.doc(`${B}/m/seo/index/${ref}`).set(x); out[ref] = x;
+        } catch (e) { out[ref] = { error: seoError(e, site, me) }; }
+      }));
+      return { ...base, results: out };
+    }
+  } catch (e) { if (e instanceof HttpsError) throw e; console.error('seoPart', part, e); throw new HttpsError('failed-precondition', seoError(e, site, me)); }
+  throw new HttpsError('invalid-argument', 'جزء مش معروف.');
+}
+
 // أرقام السيو: سيرش كونسول (بحث جوجل) + أناليتكس (الزيارات) لو متربطين. كل واحد خطأه لوحده عشان التاني يفضل يظهر.
 export const seoSearch = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
-  const { brandId, days, fresh } = req.data || {};
-  await seoMember(req.auth, brandId);
+  const { brandId, days, fresh, part } = req.data || {};
+  const who = await seoMember(req.auth, brandId);
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
   const site = siteOf(brand.modules?.seo?.gscSite), property = gaPropertyOf(brand.modules?.seo?.gaProperty);
   const me = await serverEmail();
   if (!site && !property) return { linked: false, serverEmail: me };
   const today = riyadhToday();
+  if (part) return seoPart({ part, brandId, brand, site, property, days, fresh, today, me, who, refs: req.data.refs });
   const key = `${brandId}|${site}|${property}|${days}|${today}`, hit = seoCache.get(key);
   if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
   const token = await seoToken();
@@ -1447,10 +1586,7 @@ export const productsPull = onCall({ region: 'europe-west1', timeoutSeconds: 300
 });
 
 // «ربع الرحلة»: صياغة مختلفة لوصف المنتج على منصة غير المتجر الأساسي (عشان جوجل مايعتبرهاش محتوى مكرر)
-export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
-  const { brandId, id, channel } = req.data || {};
-  await prodRole(req.auth, brandId, 'writer');
-  prodChannel(channel);
+async function rewriteFor(brandId, id, channel) {
   const B = `${WS}/brands/${brandId}`;
   const [brand, it, set] = await Promise.all([db.doc(B).get(), db.doc(`${B}/m/products/items/${String(id || '').replace(/\//g, '')}`).get(), db.doc(`${B}/m/products/config/settings`).get()]);
   if (!it.exists) throw new HttpsError('not-found', 'المنتج مش موجود.');
@@ -1460,10 +1596,36 @@ export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 
   const cfg = await aiConfig();
   const system = 'إنت كاتب محتوى منتجات للمتاجر الإلكترونية. بتعيد صياغة وصف المنتج لمنصة بيع تانية بنفس المعلومات والمعنى بالظبط (من غير ما تخترع مواصفات أو ادعاءات)، بلغة الوصف الأصلي، وبكلام وترتيب مختلفين كفاية إن جوجل مايعتبرهوش محتوى مكرر. رجّع الوصف الجديد بس بـ HTML بسيط (p و ul و li و strong) من غير أي كلام قبله أو بعده.';
   const prompt = [`المنصة: ${channel}`, `البراند: ${brand.data()?.name || ''}`, `اسم المنتج: ${d.name || ''}`, opts.contentRule ? `قواعد المنصة دي: ${opts.contentRule}` : '', `الوصف الأصلي:\n${src.slice(0, 8000)}`].filter(Boolean).join('\n\n');
-  try {
-    const text = (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim();
-    return { text };
-  } catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+  try { return (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim(); }
+  catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+}
+export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const { brandId, id, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  return { text: await rewriteFor(brandId, id, prodChannel(channel)) };
+});
+
+// «🪄 جهّز الصور والوصف»: صور على مقاس المنصة (وشيل الخلفية بالذكاء لو مطلوب) + صياغة جديدة للوصف لو مطلوبة.
+// بيحفظ في perChannel.<منصة> ومابيعلّمش «جاهز»: المراجع بيشوف ويوافق من «🧩 جهّزه».
+export const productsPrepMedia = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '1GiB' }, async req => {
+  const { brandId, id, channel, images = true, ai: aiMode = null, rewrite = false } = req.data || {};
+  const who = await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const key = String(id || '').replace(/\//g, '');
+  const out = {};
+  if (images) {
+    const cfg = await aiConfig();
+    try { out.images = await prepImages(db, WS, brandId, key, channel, { ai: aiMode, gemini: { apiKey: cfg.gemini.apiKey, model: cfg.gemini.imageModel } }); }
+    catch (e) { throw new HttpsError('failed-precondition', e.message); }
+  }
+  if (rewrite) {
+    try {
+      out.text = await rewriteFor(brandId, key, channel);
+      await db.doc(`${WS}/brands/${brandId}/m/products/items/${key}`).set({ perChannel: { [channel]: { description: out.text } } }, { merge: true });
+    } catch (e) { out.textError = e.message; }
+  }
+  await db.collection(`${WS}/events`).add({ type: 'products', brandId, text: `جهّز ${images ? 'صور' : ''}${images && rewrite ? ' و' : ''}${rewrite ? 'وصف' : ''} ${key} لـ ${channel}`, by: who.email, byName: who.name, at: new Date() });
+  return out;
 });
 
 // تصنيفات/ماركات/خصائص المنصة لتجهيز المنتج (قراية من المنصة بس)
@@ -1501,12 +1663,12 @@ export const productsMatch = onCall({ region: 'europe-west1', timeoutSeconds: 30
 
 // «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
 export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
-  const { brandId, channel, ids, dryRun = true } = req.data || {};
+  const { brandId, channel, ids, dryRun = true, only } = req.data || {};
   if (!Array.isArray(ids) || !ids.length) throw new HttpsError('invalid-argument', 'اختار منتجات.');
   if (ids.length > 200) throw new HttpsError('invalid-argument', 'أقصى 200 منتج في المرة.');
   const who = await prodRole(req.auth, brandId, 'manager');
   try {
-    const r = await pushChannel(db, WS, brandId, prodChannel(channel), ids.map(String), { dryRun: dryRun !== false, by: who.email });
+    const r = await pushChannel(db, WS, brandId, prodChannel(channel), ids.map(String), { dryRun: dryRun !== false, by: who.email, only: only === 'status' ? ['status'] : null }); // status: إخفاء المنتج على المنصة بس
     if (!r.dryRun) {
       const done = r.plan.filter(p => p.ok);
       await db.collection(`${WS}/events`).add({ type: 'products', text: `رفع على ${channel}: ${done.filter(p => p.action === 'create').length} جديد، ${done.filter(p => p.action === 'update').length} اتحدّث`, brandId, by: who.email, byName: who.name, at: new Date(),
@@ -1518,6 +1680,7 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
+export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
@@ -1873,7 +2036,7 @@ export const adPullAll = onSchedule({ region: 'europe-west1', schedule: 'every 3
 // المحادثات: aiChats/{id} {by, title, raw (JSON للرسايل زي ما هي)، view [{role,text,actions}]}
 // المقترحات: aiActions/{id} {by, chatId, kind, payload, summary, status: pending|done|cancelled|failed}
 // المهام: tasks/{id} {assignee, assigneeName, title, details, brandId, module, due, priority, done, by, byName, at}
-const AI_MODULES = 'orders (الطلبات)، sales (المبيعات وخدمة العملاء)، fulfillment (تجهيز الطلبات)، products (المنتجات)، content (استوديو المحتوى)، influencers (البلوجرز)، ads (الإعلانات)، accounting (الحسابات)، star (الموظف المثالي)';
+const AI_MODULES = 'orders (الطلبات)، sales (المبيعات وخدمة العملاء)، fulfillment (تجهيز الطلبات)، products (المنتجات)، content (استوديو المحتوى)، influencers (البلوجرز)، ads (الإعلانات)، accounting (الحسابات)، star (الموظف المثالي)، csbot (أصيل: خدمة العملاء على المتجر)';
 const riyadhDay = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(t));
 const allMembers = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
 const allBrands = async () => (await db.collection(`${WS}/brands`).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(b => !b.archived);
@@ -1936,6 +2099,32 @@ function aiTools(me, members, brands) {
         .filter(t => t.by === me.email || t.assignee === me.email || ai.isBoss(me) || ai.brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'))
         .slice(0, 80).map(t => ({ id: t.id, title: t.title, assignee: t.assigneeName || t.assignee, brandId: t.brandId, module: t.module, due: t.due, priority: t.priority, done: !!t.done, cancelled: !!t.cancelled, by: t.byName || t.by }));
     },
+    products_status: async ({ brandId }) => {
+      const b = brandOf(brandId); need(b.id, ['products']);
+      const base = `${WS}/brands/${b.id}/m/products`;
+      const [cfg, its, rqs] = await Promise.all([journeyCfg(b.id),
+        db.collection(`${base}/items`).select('name', 'sku', 'status', 'journey', 'deleted', 'qty', 'createdAt').get(),
+        db.collection(`${base}/requests`).select('name', 'code', 'closed', 'steps', 'lines', 'createdAt').get()]);
+      const names = Object.fromEntries(members.map(m => [m.email, m.name || m.email]));
+      return ai.productsDigest(cfg, its.docs.map(d => ({ id: d.id, ...d.data() })), rqs.docs.map(d => ({ id: d.id, ...d.data() })), { where: (c, d) => J.whereIs(c, d, names), since: J.since });
+    },
+    csbot_status: async ({ brandId }) => {
+      const b = brandOf(brandId); need(b.id, ['csbot', 'sales']);
+      const base = csBase(b.id);
+      const [es, qs, rep] = await Promise.all([
+        db.collection(`${base}/escalations`).where('status', 'in', ['open', 'assigned']).limit(60).get(),
+        db.collection(`${base}/questions`).where('status', '==', 'open').limit(200).get(),
+        db.collection(`${base}/reports`).orderBy('at', 'desc').limit(1).get()]);
+      return ai.csbotDigest(es.docs.map(d => ({ id: d.id, ...d.data(), reasonLabel: cs.reasonLabel(d.data().reason) })), qs.docs.map(d => ({ id: d.id, ...d.data() })), rep.docs[0]?.data() || null);
+    },
+    sales_status: async ({ brandId }) => {
+      const b = brandOf(brandId); need(b.id, ['sales']);
+      const pre = `salesreport_${b.id}_`;
+      const docs = (await db.collection(`${WS}/counters`).where(FieldPath.documentId(), '>=', pre).where(FieldPath.documentId(), '<', pre + '\uf8ff').get()).docs
+        .map(d => d.data()).filter(x => x.rep).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+      const last = k => docs.find(x => x.kind === k)?.rep || null;
+      return { note: 'أرقام فريق المبيعات من تقارير تطبيق المبيعات (بتتبعت لما مدير يفتح التطبيق). مفيش تفاصيل عملاء.', lastDay: last('day'), lastWeek: last('week'), lastStart: last('start') };
+    },
     team_activity: async ({ date }) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('التاريخ لازم YYYY-MM-DD.');
       const team = ai.visibleTeam(me, members);
@@ -1995,6 +2184,7 @@ async function executeAction(me, kind, p) {
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
     if (p.notify) for (const [i, t] of p.tasks.entries()) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ids[i], title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    for (const [i, t] of p.tasks.entries()) if (!t.ref && t.assignee !== me.email) await postReminder(t.assignee, { ...t, id: ids[i], by: me.email, byName: me.name || me.email }, `📋 مهمة جديدة من ${me.name || me.email}`, { push: false, from }).catch(e => console.warn('task card', e.message));
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
     return { done: `اتنزّلت ${p.tasks.length} مهمة${p.notify ? ' ووصل لكل واحد تنبيه' : ''}.`, ids };
   }
@@ -2013,7 +2203,7 @@ async function executeAction(me, kind, p) {
     if (p.due) up.due = p.due;
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
     await ref.update(up);
-    if (p.done || p.cancel || p.assignee) await clearNotices('task:' + p.taskId);
+    if (p.done || p.cancel || p.assignee) await Promise.all(['task:', 'taskdue:', 'taskoverdue:'].map(k => clearNotices(k + p.taskId)));
     if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
     else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
     return { done: 'المهمة اتعدّلت.' };
@@ -2025,7 +2215,7 @@ async function aiConfig() {
   const [c, g, x] = await Promise.all(['_anthropic', '_gemini', '_aiconfig'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
   return {
     claude: { apiKey: c.apiKey || process.env.ANTHROPIC_API_KEY || '', model: c.model || ai.DEFAULT_MODEL },
-    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI },
+    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI, imageModel: g.imageModel || DEFAULT_IMAGE_MODEL },
     defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
   };
 }
@@ -2146,9 +2336,19 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (t.done) return { ok: true };
+    const hand = t.ref?.kind === 'handoff';
+    if (hand && ADDRESS_KINDS.includes(t.ref.what)) { // «تم» على العنوان: نتأكد من سلة الأول عشان الطلب مايرجعش للإصدار بنفس المشكلة
+      const so = await sallaOrderByRef(db, WS, t.brandId, t.ref.order).catch(e => { console.warn('handoff check', e.message); return null; });
+      const bad = so?.issuable ? addressProblem(so.order, so.shipments) : null;
+      if (bad) throw new HttpsError('failed-precondition', bad + '، وبعدين دوس «تم» تاني.');
+    }
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
+    await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
-    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
+    if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
+    const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
+    if (tell.length) await notifyUsers(tell, { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
@@ -2171,6 +2371,36 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (action === 'people') {
     if (!ai.canUseAssistant(me)) return [];
     return ai.visibleTeam(me, await allMembers()).map(t => ({ email: t.email, name: t.name || '', isOwner: !!t.isOwner, isAdmin: !!t.isAdmin, brands: ai.isBoss(me) ? (t.brands || {}) : Object.fromEntries(Object.entries(t.brands || {}).filter(([b]) => me.brands?.[b])) }));
+  }
+  // «⏰ فكّره»: اللي نزّل المهمة (أو المدير/مدير البراند/مدير القسم) يفكّر صاحبها في شاته، مرة كل ساعة بالكتير
+  if (action === 'remind') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!t || t.done || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة أو خلصت.');
+    if (t.by !== me.email && !ai.seesAllNotes(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
+    const last = t.nudgedAt?.toMillis?.() || 0;
+    if (Date.now() - last < 3600000) throw new HttpsError('resource-exhausted', 'لسه مفكّره من أقل من ساعة.');
+    await postReminder(t.assignee, { id: ref.id, ...t }, chat.reminderText('nudge', t, { from: me.name || me.email }), { from: { email: me.email, name: me.name || me.email } });
+    await ref.update({ nudgedAt: new Date(), nudgedBy: me.email });
+    return { ok: true };
+  }
+  // «👍 اعتمد» أو «↩️ محتاج تعديل» على مهمة خلصت: اللي نزّلها أو قائد فريقها. التعديل بيرجّعها مفتوحة لصاحبها
+  if (action === 'approve' || action === 'rework') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!t || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+    if (t.by !== me.email && !ai.seesAllNotes(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تعتمد المهام اللي نزّلتها أو اللي في فريقك بس.');
+    if (!t.done) throw new HttpsError('failed-precondition', 'المهمة لسه ماخلصتش (أو رجعت للتعديل).');
+    const note = String(req.data?.note || '').trim().slice(0, 500);
+    if (action === 'approve') {
+      if (t.approvedAt) throw new HttpsError('failed-precondition', 'اتعتمدت قبل كده.');
+      await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email });
+      await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
+      return { ok: true, state: 'approved' };
+    }
+    if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
+    await ref.update({ done: false, doneAt: null, approvedAt: null, reworkNote: note, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
+    await postTaskTalk(me, t.assignee, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
+    await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    return { ok: true, state: 'open' };
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
@@ -2292,11 +2522,15 @@ async function csClearEscalation(brandId, id, taskId) {
   if (taskId) await clearNotices('task:' + taskId);
 }
 
-async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
+async function csIngest({ brandId, brand, cfg, bot, stateRef, state }, body) {
   const now = new Date();
   const p = cs.cleanPush(body);
   const members = await allMembers();
-  const agents = cs.agentsFor(members, brandId, cfg, 'service'), sellers = cs.agentsFor(members, brandId, cfg, 'sales'), managers = cs.managersFor(members, brandId);
+  // المستلم المحدد في قواعد البراند (handoffTo) بيستلم التصعيدات كمان، والمتابع ياخد علم بس. إعداد القسم نفسه (assignees) بيغلب.
+  const own = !!String(cfg.assignees || '').trim(), service = cs.agentsFor(members, brandId, cfg, 'service');
+  const people = handoffPeople(members, await loadRules(db, WS, brandId), service);
+  const agents = own ? service : people.agents, watchers = people.watchers, fixed = own || agents !== service;
+  const sellers = cs.agentsFor(members, brandId, cfg, 'sales'), managers = cs.managersFor(members, brandId);
   const from = { email: `bot:${CS}`, name: bot };
   const counts = { newEscalations: 0, newQuestions: 0, newCoupons: 0, newLeads: 0, report: false };
 
@@ -2311,19 +2545,37 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
       if (e.status !== 'resolved') {
         const agent = cs.pickAgent(agents, load);
         if (agent) {
-          const t = cs.escalationTask(e, { brandId, bot, agent });
+          const t = cs.escalationTask(e, { brandId, bot, agent, brandName: brand.name, watchers });
           const tref = db.collection(`${WS}/tasks`).doc();
           await tref.set({ ...t, done: false, at: now });
           load[t.assignee] = (load[t.assignee] || 0) + 1;
           Object.assign(doc, { taskId: tref.id, assignee: t.assignee, assigneeName: t.assigneeName });
-          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: t.details, long: true, link: csLink(brandId), brandId }, from);
+          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: t.details, long: true, link: '#/all/mytasks', brandId }, from);
+          const fyi = watchers.filter(x => x !== t.assignee);
+          if (fyi.length) await notifyUsers(fyi, { type: 'info', title: `👀 للعلم: عميل محتاج رد، عند ${t.assigneeName}`, body: 'للمتابعة بس، مش مطلوب منك حاجة.', link: csLink(brandId), brandId }, from);
         }
         counts.newEscalations++;
       }
       await ref.set(doc);
       continue;
     }
-    const patch = { ...e, summary: e.summary || old.summary || null };
+    const patch = { ...e, summary: e.summary || old.summary || null, customerName: e.customerName || old.customerName || null, customerPhone: e.customerPhone || old.customerPhone || null };
+    const cur = { ...old, ...patch };
+    if (e.status !== 'resolved' && old.taskId) {
+      const tref = db.doc(`${WS}/tasks/${old.taskId}`), t0 = (await tref.get()).data();
+      const agent = t0 && !t0.done && cs.misplaced(cur, agents, fixed) ? cs.pickAgent(agents, load) : null;
+      const fresh = cur.customerPhone !== (old.customerPhone || null) || cur.customerName !== (old.customerName || null);
+      if (t0 && !t0.done && (agent || fresh)) {
+        const t = cs.escalationTask(cur, { brandId, bot, agent: agent || { email: t0.assignee, name: t0.assigneeName }, brandName: brand.name, watchers });
+        await tref.update({ title: t.title, details: t.details, contact: t.contact, ref: t.ref, watchers, assignee: t.assignee, assigneeName: t.assigneeName });
+        if (agent) {
+          load[t.assignee] = (load[t.assignee] || 0) + 1;
+          Object.assign(patch, { assignee: t.assignee, assigneeName: t.assigneeName });
+          await clearNotices('task:' + old.taskId);
+          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + old.taskId, title: t.title, body: t.details, long: true, link: '#/all/mytasks', brandId }, from);
+        }
+      }
+    }
     if (e.status === 'resolved' && old.taskId) await db.doc(`${WS}/tasks/${old.taskId}`).set({ done: true, doneAt: now, note: `اتقفلت في لوحة ${bot}` }, { merge: true });
     if (e.status === 'resolved' && old.status !== 'resolved') await csClearEscalation(brandId, e.id, old.taskId);
     // الموظف علّم المهمة «خلصت» والتصعيد لسه مفتوح هناك ← نطلب من الجسر يقفله
@@ -2337,8 +2589,8 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     }
     // متأخر ← مدير المبيعات/خدمة العملاء/البراند يتبلّغ (مش اللي ماسكه بس). المالك مشاهد فمش بيتبلّغ.
     if (cs.overdueAlert(e, old, now)) {
-      const to = managers.filter(m => m.isAdmin || !m.isOwner).map(m => String(m.email).toLowerCase()).filter(x => x !== old.assignee);
-      if (to.length) await notifyUsers(to, { type: 'task', key: `cso:${brandId}:${e.id}`, title: `⏰ عميل مستني رد من ${old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
+      const to = managers.filter(m => m.isAdmin || !m.isOwner).map(m => String(m.email).toLowerCase()).filter(x => x !== (patch.assignee || old.assignee));
+      if (to.length) await notifyUsers(to, { type: 'task', key: `cso:${brandId}:${e.id}`, title: `⏰ عميل مستني رد من ${patch.assigneeName || old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
       patch.overdueNotified = now.toISOString();
     }
     await ref.set(patch, { merge: true });
@@ -2732,4 +2984,64 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
     if (['saveKey', 'refresh'].includes(act)) await oneupStatRef.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true }).catch(() => {});
     throw new HttpsError('failed-precondition', e.message);
   }
+});
+
+// ─────────── متابعة المهام وملخص الصبح (من غير AI) ───────────
+export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'every day 09:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 300 }, async () => {
+  const today = riyadhDay();
+  const ts = (await db.collection(`${WS}/tasks`).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+  const { notes, mark } = ai.taskFollowups(ts, today);
+  for (const n of notes) await notifyUsers(n.to, { type: 'task', key: n.key, title: n.title, body: n.body, link: n.boss ? '#/all/tasks' : '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('taskFollowup', e.message));
+  for (const id of mark) await db.doc(`${WS}/tasks/${id}`).set({ overdueNotified: true }, { merge: true });
+  // نفس التذكير في «🤖 تذكيراتي» ككارت مهمة (من غير push تاني)، والمتأخر 3 أيام يتصعّد لمدير البراند
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  for (const t of ts) {
+    if (t.done || t.cancelled || !t.assignee || !/^\d{4}-\d{2}-\d{2}$/.test(t.due || '') || t.due > today) continue;
+    const late = chat.lateDays(t.due, today);
+    try {
+      await postReminder(t.assignee, t, chat.reminderText(late ? 'late' : 'due', t, { late }), { push: false });
+      if (late && mark.includes(t.id) && t.by && t.by !== t.assignee && t.by !== 'system') await postReminder(t.by, t, chat.reminderText('lateBoss', t, { late }), { push: false });
+      if (late >= chat.ESCALATE_AFTER && !t.escalatedAt) {
+        const to = chat.escalationTargets(members, t);
+        for (const e of to) await postReminder(e, t, chat.reminderText('escalate', t, { late }));
+        await db.doc(`${WS}/tasks/${t.id}`).set({ escalatedAt: new Date(), escalatedTo: to }, { merge: true });
+      }
+    } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
+  }
+  console.log('taskFollowup', today, notes.length);
+});
+
+export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'every day 08:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  const today = riyadhDay(), yday = riyadhDay(Date.now() - 864e5);
+  const [members, brands] = await Promise.all([allMembers(), allBrands()]);
+  const leaders = members.filter(m => ai.canUseAssistant(m) && !m.disabled);
+  if (!leaders.length) return;
+  const stats = {};
+  for (const b of brands) {
+    const s = stats[b.id] = { name: b.name || b.id, currency: b.currency || 'SAR' };
+    const on = id => b.modules?.[id]?.enabled === true;
+    try {
+      const st = new Date(Date.parse(yday + 'T00:00:00+03:00')).toISOString(), en = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
+      const os = (await db.collection(`${WS}/brands/${b.id}/orders`).where('createdAt', '>=', st).where('createdAt', '<', en).select('status', 'total').get()).docs.map(d => d.data());
+      const d = ai.ordersDigest(os); s.orders = d.orders; s.sales = d.sales;
+    } catch (e) { console.warn('brief orders', b.id, e.message); }
+    if (on('csbot')) try {
+      const es = (await db.collection(`${csBase(b.id)}/escalations`).where('status', 'in', ['open', 'assigned']).limit(200).get()).docs.map(d => d.data());
+      s.escalations = es.length; s.overdueEscalations = es.filter(e => Date.parse(e.dueAt) < Date.now()).length;
+    } catch (e) { console.warn('brief csbot', b.id, e.message); }
+    if (on('products')) try {
+      const base = `${WS}/brands/${b.id}/m/products`;
+      const [cfg, its] = await Promise.all([journeyCfg(b.id), db.collection(`${base}/items`).select('name', 'sku', 'status', 'journey', 'deleted', 'qty', 'createdAt').get()]);
+      s.stuck = ai.productsDigest(cfg, its.docs.map(d => ({ id: d.id, ...d.data() })), [], { where: (c, x) => J.whereIs(c, x, {}), since: J.since }).stuckCount;
+    } catch (e) { console.warn('brief products', b.id, e.message); }
+  }
+  const tasks = (await db.collection(`${WS}/tasks`).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+  let sent = 0;
+  for (const m of leaders) {
+    const br = ai.morningBrief(m, brands, stats, tasks, today);
+    if (!br) continue;
+    await notifyUsers([m.email], { type: 'report', key: `brief:${m.email}:${today}`, title: br.title, body: br.body, long: true, link: '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('brief', m.email, e.message));
+    sent++;
+  }
+  console.log('morningBrief', today, sent);
 });

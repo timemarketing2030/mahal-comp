@@ -143,3 +143,10 @@ test('وقوع الاتصال: محاولة تانية وبعدين السبب �
   const flaky = async () => { if (++m === 1) throw new TypeError('fetch failed'); return res(200, '{}'); };
   assert.equal((await mcp.net(flaky, `${B}/x`)).status, 200);
 });
+
+test('رفد: اسم ورقم العميل بييجوا من المحادثة المتحوّلة للفريق', async () => {
+  const call = async (n, a) => n === 'list_escalations' && a.status === 'open' ? { items: [{ id: 'e1', conversation_id: 'c1', status: 'open', whatsapp_contact: null, customer_name: null }, { id: 'e2', conversation_id: 'c2', status: 'open' }] }
+    : n === 'list_conversations' && a.view === 'escalated' ? { items: [{ id: 'c1', customer_name: 'سارة', customer_phone: '+966500000001' }, { id: 'c2', customer_name: null, customer_phone: null }] } : { items: [] };
+  const p = cleanPush(await rafd.collect(call, { knownOpen: ['e1', 'e2'] }));
+  assert.deepEqual(p.escalations.map(e => [e.id, e.customerName, e.customerPhone]), [['e1', 'سارة', '966500000001'], ['e2', null, null]]);
+});

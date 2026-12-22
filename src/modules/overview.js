@@ -23,7 +23,7 @@ export async function render({ store, member, brands, refresh }) {
         h('div', { class: 'kpi' }, h('b', {}, todays.length), h('span', {}, 'طلبات النهارده')),
         or === 'manager' ? h('div', { class: 'kpi' }, h('b', {}, money(todays.reduce((s, o) => s + (+o.total || 0), 0), b.currency)), h('span', {}, 'مبيعات النهارده')) : null); // الفلوس للإدارة بس
     });
-    const mods = modulesFor(member, b).filter(m => m.scope === 'brand' && !m.always);
+    const mods = modulesFor(member, b).filter(m => m.scope === 'brand' && !m.always && !m.under);
     return h('section', { class: 'card brand-card', style: `border-top:4px solid ${b.identity?.primary || '#2b2f36'}` },
       h('h3', { style: 'cursor:pointer', onclick: go(`#/${b.id}/home`, refresh) }, brandLogo(b, 36), ' ', b.name),
       b.tagline ? h('p', { class: 'muted small' }, b.tagline) : null,

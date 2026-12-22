@@ -1,8 +1,10 @@
 // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه من غير المساعد، ويتابع مين خلّص اللي نزّله (بإيده أو بالمساعد).
 // على مستوى المنصة: تختار الشخص الأول، وبعدين البراند والقسم اللي ليك صلاحية توجّهه فيهم (والسيرفر بيتأكد تاني).
 import { h, card, empty } from '../core/ui.js';
+import { uiError, uiPrompt } from '../core/dialog.js';
 import { MODULES } from './index.js';
 import { isLeader } from '../core/permissions.js';
+import { chatAboutTask } from '../core/chat.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 // مدير البراند بيوصله «تذكير» (إشعار) مش مهمة؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
@@ -48,15 +50,27 @@ export async function render({ store, member, brands, user }) {
     const open = all.filter(t => !t.done && !t.cancelled), late = open.filter(t => t.due && t.due < t0), done = all.filter(t => t.done);
     const shown = ui.tab === 'open' ? open : ui.tab === 'late' ? late : done.slice(0, 30);
     const stat = (v, n, label, cls) => h('button', { type: 'button', class: 'tk-stat ' + cls + (ui.tab === v ? ' on' : ''), onclick: () => { ui.tab = v; draw(); } }, h('b', {}, n), h('span', {}, label));
+    const judge = async (e, t, action) => {
+      const b = e.currentTarget; // بيفضى بعد أي await
+      const note = action === 'rework' ? await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة وهيوصله في الشات.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }) : '';
+      if (note === null || (action === 'rework' && !note.trim())) return;
+      b.disabled = true;
+      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); } catch (err) { uiError(err.message); b.disabled = false; }
+    };
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
         h('div', { class: 'tk-title' }, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
-        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref ? ' · 📝 ' + t.ref.label + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
+        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
           : t.due ? h('span', { class: 'pill ' + (t.due < t0 ? 'red' : t.due === t0 ? 'orange' : 'blue') }, t.due < t0 ? 'متأخرة · ' + t.due.slice(5) : t.due === t0 ? 'النهارده' : 'لحد ' + t.due.slice(5))
-          : h('span', { class: 'pill gray' }, 'من غير ميعاد')));
+          : h('span', { class: 'pill gray' }, 'من غير ميعاد'),
+        t.done && !t.approvedAt ? [
+          h('button', { type: 'button', class: 'tk-chat', title: 'اعتمد الشغل', onclick: e => judge(e, t, 'approve') }, '👍'),
+          h('button', { type: 'button', class: 'tk-chat', title: 'رجّعها للتعديل', onclick: e => judge(e, t, 'rework') }, '↩️')] : null,
+        t.approvedAt ? h('span', { class: 'pill green', title: 'اتعتمدت' }, '👍') : null,
+        !t.cancelled ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: () => chatAboutTask(t) }, '💬') : null));
     list.replaceChildren(
       h('h3', {}, '📤 مهام نزّلتها'),
       h('div', { class: 'tk-stats' }, stat('open', open.length, 'مفتوحة', 'blue'), stat('late', late.length, 'متأخرة', 'red'), stat('done', done.length, 'خلصت', 'green')),
@@ -81,6 +95,8 @@ function form({ store, member, brands, onDone }) {
   const whereBox = h('div', {});
   const title = h('input', { class: 'tk-input', placeholder: 'المطلوب إيه؟ مثلًا: راجع طلبات النهارده المتأخرة', maxlength: 140 });
   const details = h('textarea', { class: 'tk-input', rows: 3, placeholder: 'تفاصيل أو لينكات (اختياري)', maxlength: 1500 });
+  // جاية من الشات («اعملها مهمة»): المطلوب والتفاصيل متكتبين
+  try { const pf = JSON.parse(sessionStorage.getItem('mahal_task_prefill') || 'null'); if (pf) { title.value = pf.title || ''; details.value = pf.details || ''; sessionStorage.removeItem('mahal_task_prefill'); } } catch { }
   const dueBox = h('div', {}), prioBox = h('div', {});
   const msg = h('div', { class: 'tk-msg' });
   const step = (n, label, ...body) => h('div', { class: 'tk-step' }, h('div', { class: 'tk-step-h' }, h('span', { class: 'tk-n' }, n), label), ...body);

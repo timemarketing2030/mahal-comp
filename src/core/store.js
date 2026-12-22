@@ -76,7 +76,26 @@ function demoStore() {
         if (data.action === 'people') return db.members;
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
-        if (data.action === 'done') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.done = true; save(); return { ok: true }; }
+        if (data.action === 'done') {
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true;
+          if (t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
+            ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
+            Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
+          save(); return { ok: true };
+        }
+        if (data.action === 'remind') { // التجريبي: كارت التذكير بيظهر في «🤖 تذكيراتي» بتاعة صاحب المهمة
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) throw new Error('المهمة مش موجودة.');
+          const id = 'me~' + t.assignee, at = new Date().toISOString(), text = `⏰ ${user?.name || 'المدير'} بيفكّرك بالمهمة دي.`;
+          ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: user?.name }, at });
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'me', members: [t.assignee], lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+        }
+        if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
+          if (data.action === 'approve') t.approvedAt = new Date().toISOString(); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note });
+          const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
+          ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+        }
         if (data.action === 'seen') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.seenAt = new Date().toISOString(); save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);
       }
@@ -144,6 +163,7 @@ function demoStore() {
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
       if (name === 'productImages') return { results: data.ids.map(id => ({ id, sku: db.m?.[data.brandId]?.products?.items?.[id]?.sku, count: 0, folder: null })) };
@@ -156,10 +176,11 @@ function demoStore() {
         const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
         const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);
         const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15, rule: PM.profitRule(data.brand) }) }));
-        if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
+        if (data.dryRun === false && data.only === 'status') { for (const p of plan) { const R = Object.values(P0.remote || {}).find(x => x.channel === data.channel && String(x.ref) === String(p.ref)); if (R) { R.status = 'hidden'; p.ok = true; } } }
+        else if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
           const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
           const { cost: c0, links: l0, id: i0, ...rest0 } = it; P0.remote['salla_' + ref] = { ...rest0, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; (P0.costs ||= {})['remote__salla_' + ref] = { cost: c0 };
-          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; p.ok = true; p.ref = ref;
+          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; P0.items[p.id].perChannel = { ...(P0.items[p.id].perChannel || {}), [data.channel]: { ...(P0.items[p.id].perChannel?.[data.channel] || {}), src: PM.srcSig(it) } }; p.ok = true; p.ref = ref;
         }
         save(); return { dryRun: data.dryRun !== false, channel: data.channel, plan: plan.map(({ payload, ...x }) => x) };
       }
@@ -202,15 +223,19 @@ function demoStore() {
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
-      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, ...rest } = extra; const r = replyTo && list.find(x => x.id === replyTo);
+      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
+      const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
-      if (extra.sticker) text = '🎭 ستيكر';
+      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
+    async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
+    async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
+      if (act === 'pin' || act === 'unpin') { const c = ((db.chats ||= {})[chatId] ||= {}); const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (act === 'unpin' || !m) delete c.pinned; else c.pinned = { id: m.id, name: m.name, text: m.text || (m.file ? '📎 ' + m.file.name : ''), by: user.email, byName: user.name }; save(); return; }
       const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (!m) return;
       if (act === 'react') { const r = (m.reactions ||= {}); const l = r[data.emoji] || []; r[data.emoji] = l.includes(user.email) ? l.filter(e => e !== user.email) : [...l, user.email]; if (!r[data.emoji].length) delete r[data.emoji]; }
       if (act === 'edit') Object.assign(m, { text: data.text, edited: new Date().toISOString() });
@@ -248,7 +273,23 @@ function authError(e) {
   if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
   return e?.message || String(e);
 }
-const chatIso = c => ({ ...c, lastAt: c.lastAt?.toDate?.().toISOString() || c.lastAt || '' });
+const tIso = v => v?.toDate?.().toISOString() || v || '';
+const chatIso = c => ({ ...c, lastAt: tIso(c.lastAt), ...(c.seen ? { seen: Object.fromEntries(Object.entries(c.seen).map(([k, v]) => [k, tIso(v)])) } : {}), ...(c.pinned ? { pinned: { ...c.pinned, at: tIso(c.pinned.at) } } : {}) });
+// مرفق الشات: الصورة بتتصغّر (1600 بكسل، JPEG) قبل الرفع؛ الباقي زي ما هو. بيرجّع {name, type, data(base64), w, h}
+export async function prepChatFile(file) {
+  const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+  if (/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.82));
+      if (blob && blob.size < file.size) return { name: file.name.replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', data: b64(await blob.arrayBuffer()), size: blob.size, w, h };
+      return { name: file.name, type: file.type, data: b64(await file.arrayBuffer()), size: file.size, w: bmp.width, h: bmp.height };
+    } catch { /* المتصفح مش عارف يقرا الصورة: تترفع زي ما هي */ }
+  }
+  return { name: file.name, type: file.type || 'application/octet-stream', data: b64(await file.arrayBuffer()), size: file.size };
+}
 async function firebaseStore() {
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
@@ -458,6 +499,16 @@ async function firebaseStore() {
     async chatGroup(data) { return this.call('chatGroup', data); },
     async chatPeople() { return this.call('chatPeople', {}); },
     async chatAct(chatId, msgId, act, data = {}) { return this.call('chatAct', { chatId, msgId, act, ...data }); },
+    async chatUpload(chatId, file) {
+      const p = await prepChatFile(file);
+      if (p.size > 10 * 1024 * 1024) throw new Error('الملف لازم يكون أقل من 10 ميجا.');
+      const r = await this.call('chatUpload', { chatId, name: p.name, type: p.type, data: p.data });
+      return { ...r, ...(p.w ? { w: p.w, h: p.h } : {}) };
+    },
+    // ✓✓ ومين شاف: وقت قرايتي على مستند المحادثة (أي محادثة)
+    async chatSeen(chatId, email) {
+      await fs.updateDoc(fs.doc(db, ws('chats', chatId)), new fs.FieldPath('seen', email), fs.serverTimestamp());
+    },
 
     // ── البصمة ──
     async myPasskeys(email) { return (await all(ws('passkeys'), fs.where('email', '==', email))).map(p => ({ ...p, createdAt: p.createdAt?.toDate?.().toISOString() || '', lastUsed: p.lastUsed?.toDate?.().toISOString() || '' })); },
