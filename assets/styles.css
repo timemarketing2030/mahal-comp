@@ -648,3 +648,4 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .msg-seenby { display:none; font-size:.7em; color:#0369a1; margin-top:2px; max-width:260px; }
 @media (hover:hover) { .msg:hover .msg-seenby { display:block; } }
 .msg-row.act .msg-seenby { display:block; }
+.chat-panel[data-kind="mention"] { max-height:150px; }

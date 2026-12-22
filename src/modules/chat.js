@@ -170,7 +170,7 @@ export async function render({ store, member, user }) {
       const m = before.match(/(^|\s)@([^\s@]{0,20})$/);
       if (!m) { if (panel.dataset.kind === 'mention') panel.hidden = true; return; }
       const qq = m[2].toLowerCase();
-      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).slice(0, 8);
+      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).sort((a, b) => a[1].localeCompare(b[1], 'ar'));
       if (!list.length) { panel.hidden = true; return; }
       panel.dataset.kind = 'mention'; panel.hidden = false;
       panel.replaceChildren(...list.map(([em, n]) => h('button', { class: 'men', onclick: () => {
