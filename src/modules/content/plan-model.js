@@ -277,8 +277,8 @@ export function toCsv(rows) {
   const line = r => SHEET_COLS.map(([k]) => q(k === 'title' ? (r.subtitle || '') : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : r[k])).join(',');
   return '\ufeff' + [SHEET_COLS.map(c => q(c[1])).join(','), ...rows.map(line)].join('\r\n') + '\r\n';
 }
-// دمج المرفوع مع المسودة: السطور المكتوبة بتفضل، والفاضية بتتشال، والمرفوع بيتضاف مترتب بالتاريخ
+// دمج المرفوع مع المسودة: مفيش سطر بيتشال (قرار المالك: الرفع مايحذفش حاجة)، والمرفوع بيتضاف مترتب بالتاريخ
 export function mergeSheet(rows, incoming) {
-  const keep = rows.filter(filled), out = [...keep, ...incoming];
+  const out = [...rows, ...incoming];
   return out.map((r, i) => [r, i]).sort((a, b) => (a[0].date || '9999').localeCompare(b[0].date || '9999') || a[1] - b[1]).map(x => x[0]);
 }

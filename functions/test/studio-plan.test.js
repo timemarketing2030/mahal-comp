@@ -172,5 +172,5 @@ test('الخطة من شيت: القالب بيتنزّل ويترفع زي ما
   assert.deepEqual([p[0].date, p[0].type, p[0].caption], ['2027-02-12', 'كاروسيل', 'كابشن\nبسطرين']);
   assert.equal(M.sheetDate('٥/٢', '2027-02'), '2027-02-05'); assert.equal(M.sheetDate('غلط', '2027-02'), '');
   const merged = M.mergeSheet([{ ...M.blank(), date: '2027-01-02', type: 'بوست' }, a], [b]);
-  assert.deepEqual(merged.map(r => r.date), ['2027-01-03', '2027-01-04']);
+  assert.deepEqual(merged.map(r => r.date), ['2027-01-02', '2027-01-03', '2027-01-04']); // مفيش سطر بيتشال
 });

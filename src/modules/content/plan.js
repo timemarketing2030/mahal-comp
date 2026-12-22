@@ -154,8 +154,8 @@ export async function render(ctx) {
         const takeSheet = async text => {
           const r = M.fromSheet(M.parseTable(text), mk);
           if (!r.rows.length) { uiError('مالقيتش سطور في الشيت.\nلازم صف عناوين فيه «الكابشن» أو «الفكرة وشرح التصميم»، وتحته سطور المحتوى. نزّل القالب وامشي عليه.'); return; }
-          const c = M.counts(r.rows), kept = rows.filter(M.filled).length, nod = r.rows.filter(x => !x.date && x.type !== 'ستوري').length;
-          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), kept ? `السطور المكتوبة عندك (${kept}) هتفضل، والفاضية هتتشال.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
+          const c = M.counts(r.rows), kept = rows.length, nod = r.rows.filter(x => !x.date && x.type !== 'ستوري').length;
+          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), kept ? `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
           if (!await uiConfirm('نضيف سطور الشيت للخطة؟\n' + lines.join('\n'), { ok: 'ضيف السطور' })) return;
           rows.splice(0, rows.length, ...M.mergeSheet(rows, r.rows)); touch(); fill(); toast(`اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
         const sheetFile = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', style: 'display:none', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
