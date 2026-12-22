@@ -212,7 +212,7 @@ export async function render({ store, brand, role }) {
       catch (e) { go.disabled = false; go.textContent = 'ابعت الاقتراح'; uiError(e.message); }
     } }, 'ابعت الاقتراح');
     const inp = (k, o) => h('input', { type: 'text', value: draft[k], oninput: e => { draft[k] = e.target.value; }, ...o });
-    return h('div', { class: 'stk-form' }, h('h3', {}, '💡 اقترح منتج جديد'), h('p', { class: 'muted small' }, 'اكتب اسمه أو حط صورته. بعد الاعتماد بيدخل رحلة المنتج.'),
+    return h('div', { class: 'stk-form' }, h('h3', {}, '➕ إضافة منتج جديد'), h('p', { class: 'muted small' }, 'اكتب اسمه أو حط صورته. بعد الاعتماد بيدخل رحلة المنتج.'),
       h('div', { class: 'stk-two' }, shot, h('div', { style: 'display:grid;gap:12px;align-content:start' },
         h('label', {}, 'اسم المنتج', inp('name', { placeholder: 'مثلًا: مبخرة خشب صغيرة', maxlength: 300 })),
         h('label', {}, h('span', {}, 'السعر ', h('small', {}, '(اختياري)')), inp('price', { inputmode: 'decimal', placeholder: '0', maxlength: 10 })))),
@@ -260,7 +260,7 @@ export async function render({ store, brand, role }) {
   function draw() {
     const pool = ui.tab === 'pool', go = t => () => { ui.tab = t; ui.n = PAGE; if (t === 'ideas' && ideas == null) loadIdeas(); draw(); };
     const tabs = h('div', { class: 'tabs main' }, h('button', { class: ui.tab === 'shop' ? 'on' : '', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون'),
-      h('button', { class: ui.tab === 'ideas' ? 'on' : '', onclick: go('ideas') }, role === 'manager' ? '💡 اقتراحات' : '💡 اقترح منتج', role === 'manager' && pending() ? h('span', { class: 'stk-n' }, String(pending())) : null));
+      h('button', { class: ui.tab === 'ideas' ? 'on' : '', onclick: go('ideas') }, '➕ إضافة منتج', role === 'manager' && pending() ? h('span', { class: 'stk-n' }, String(pending())) : null));
     if (ui.tab === 'ideas') { top.replaceChildren(tabs); body.replaceChildren(ideasView()); saveBar(); return; }
     const all = cats(); if (ui.cat && !all.some(([c]) => c === ui.cat)) ui.cat = '';
     const R = inCat();
