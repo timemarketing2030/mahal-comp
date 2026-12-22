@@ -1,7 +1,7 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -163,7 +163,7 @@ async function productTasks({ store, brand, member, em, pr, out }) {
     if (lateN) out.push({ icon: '⏰', text: 'منتجات متأخرة (واقفة 3 أيام أو أكتر)', count: lateN, href, warn: true, kind: 'team' });
   } else {
     // اللي خلص رحلته ومستني يتحدد يترفع على أنهي منصات (لمدير القسم، مش للمالك المراقب)
-    const { undecided } = await import('./products/targets.js'), wait = owner ? 0 : undecided(live, productChannels(member, brand)).length;
+    const { undecided } = await import('./products/targets.js'), wait = owner || hasFocus(member, brand.id) ? 0 : undecided(live, productChannels(member, brand)).length;
     if (wait) out.push({ icon: '🎯', text: 'منتجات خلصت رحلتها ومستنية تحدد تترفع فين', count: wait, href, tab: 'journey:where' });
   }
   const by = {};
