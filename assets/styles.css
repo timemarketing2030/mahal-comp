@@ -228,6 +228,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pw-row .link { position:absolute; right:6px; top:50%; transform:translateY(-50%); }
 .pw-login > button.primary { padding:11px; }
 .pw-login > button.link { justify-self:center; }
+.pw-login [hidden] { display:none; } .pw-login .otp { text-align:center; letter-spacing:.5em; font-size:20px; }
 .or { display:flex; align-items:center; gap:10px; max-width:300px; margin:10px auto; color:var(--muted); font-size:.85em; }
 .or::before, .or::after { content:''; flex:1; border-top:1px solid var(--line); }
 .login > button:not(.link) { display:block; width:100%; max-width:300px; margin:6px auto; padding:10px; border-radius:10px; font:inherit; cursor:pointer; }

@@ -3,6 +3,7 @@
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import * as PM from '../modules/products/model.js';
+import { normalizePhone, phoneMemberId } from './phone-model.js';
 
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
@@ -69,6 +70,14 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'memberPhone') {
+        const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
+        if (data.phone && !phone) throw new Error('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
+        if (dup) throw new Error(`الرقم ده متسجل لـ ${dup.name || dup.email}.`);
+        const email = data.action === 'add' ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : data.email;
+        if (data.action === 'add') db.members.push({ email, name: data.name, phone, brands: {} }); else db.members.find(m => m.email === email).phone = phone;
+        save(); return { email, phone };
+      }
       if (name === 'backupNow') { const at = new Date().toISOString(); db.backup ||= {}; if (data.action === 'provision') { db.backup._platform = { ...(db.backup._platform || {}), sheet: { url: 'https://drive.google.com/' } }; save(); return db.backup._platform; } for (const id of data.id ? [data.id] : [...db.brands.map(b => b.id), '_platform']) db.backup[id] = { ...(db.backup[id] || {}), at, ok: true, tabs: 3, rows: 42, error: null, failed: [] }; save(); return db.backup; }
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
@@ -276,6 +285,15 @@ function authError(e) {
   if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
   return e?.message || String(e);
 }
+function phoneError(e) {
+  const c = e?.code || '';
+  if (/invalid-verification-code|missing-verification-code/.test(c)) return 'الكود غلط. راجعه وجرّب تاني.';
+  if (/code-expired|session-expired/.test(c)) return 'الكود انتهى. اطلب كود جديد.';
+  if (/too-many-requests|quota-exceeded/.test(c)) return 'محاولات كتير. استنى شوية أو ادخل بطريقة تانية.';
+  if (/captcha/.test(c)) return 'التحقق من المتصفح مانفعش. حدّث الصفحة وجرّب تاني.';
+  if (/operation-not-allowed|billing-not-enabled/.test(c)) return 'الدخول برقم الموبايل مش متفعّل للرقم ده. كلّم مدير النظام.';
+  return authError(e);
+}
 const tIso = v => v?.toDate?.().toISOString() || v || '';
 const chatIso = c => ({ ...c, lastAt: tIso(c.lastAt), ...(c.seen ? { seen: Object.fromEntries(Object.entries(c.seen).map(([k, v]) => [k, tIso(v)])) } : {}), ...(c.pinned ? { pinned: { ...c.pinned, at: tIso(c.pinned.at) } } : {}) });
 // مرفق الشات: الصورة بتتصغّر (1600 بكسل، JPEG) قبل الرفع؛ الباقي زي ما هو. بيرجّع {name, type, data(base64), w, h}
@@ -311,7 +329,7 @@ async function firebaseStore() {
         if (!u) return cb(null);
         // الطريقة اللي دخل بيها (google.com / password / custom = البصمة) عشان سجل الجلسات حتى لو الدخول محفوظ من قبل
         const provider = await u.getIdTokenResult().then(t => t.signInProvider).catch(() => null);
-        cb({ email: u.email.toLowerCase(), name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
+        cb({ email: (u.email || '').toLowerCase(), phone: u.phoneNumber || '', name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
       });
     },
     // select_account: جوجل يسأل كل مرة بأنهي حساب (عشان اللي على جهازه أكتر من حساب يقدر يبدّل)
@@ -328,6 +346,19 @@ async function firebaseStore() {
       auth.languageCode = 'ar';
       try { await authM.sendPasswordResetEmail(auth, email, { url: location.origin + location.pathname }); }
       catch (e) { if (e?.code !== 'auth/user-not-found') throw new Error(authError(e)); }
+    },
+    // رقم الموبايل: السيرفر يتأكد إن الرقم لعضو ويربطه بحسابه، وبعدين Firebase يبعت الكود. بيرجّع دالة بتاخد الكود وتدخّل.
+    async phoneCode(raw) {
+      const { phone } = await this.call('phoneStart', { phone: raw });
+      auth.languageCode = 'ar';
+      // reCAPTCHA مخفي (شرط Firebase على الويب). صندوق جديد كل مرة عشان مايتستعملش مرتين.
+      const box = document.body.appendChild(document.createElement('div'));
+      const captcha = new authM.RecaptchaVerifier(auth, box, { size: 'invisible' });
+      let sent;
+      try { sent = await authM.signInWithPhoneNumber(auth, phone, captcha); }
+      catch (e) { throw new Error(phoneError(e)); }
+      finally { try { captcha.clear(); } catch { /* ماتحمّلش أصلًا */ } box.remove(); }
+      return async code => { try { await sent.confirm(code); } catch (e) { throw new Error(phoneError(e)); } };
     },
     async signOut() { await authM.signOut(auth); },
 
