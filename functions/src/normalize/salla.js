@@ -12,7 +12,7 @@ const amount = v => num(typeof v === 'object' && v ? v.amount : v);
 
 export async function normalizeSallaOrder(o, { brandId }) {
   const slug = o.status?.slug || o.status?.customized?.slug || o.status;
-  const ship = o.shipments?.[0] || o.shipping || {};
+  const ship = (Array.isArray(o.shipments) ? o.shipments : []).find(s => s?.type !== 'return') || o.shipping || {}; // المرتجع مش هو شحنة التوصيل
   return {
     id: `salla_${o.id}`, brandId, channel: 'salla', externalId: String(o.id), number: String(o.reference_id || o.id),
     status: STATUS[slug] || 'on_hold', rawStatus: slug || null,
@@ -58,10 +58,11 @@ function sallaChecks(o, ship) {
     international: !!(o.features?.is_international || (to.country_code && to.country_code !== 'SA')),
     bankTransfer: pm === 'bank',
     cod: pm === 'cod',
-    pickup: !!(o.features?.pickable || o.shipping?.type === 'pickup' || o.delivery_method === 'pickup' || o.order_branches?.length),
+    pickup: !!(o.features?.pickable || o.shipping?.type === 'pickup' || o.delivery_method === 'pickup' || ship.type === 'pickup' || o.order_branches?.length),
     gift: !!(o.receiver || o.urls?.gift_confirmation || o.is_gift),
-    courier: courier && !OK_COURIERS.test(String(courier)) ? String(courier) : null,
-    addressIncomplete: addressIncomplete(o, to),
+    // مفيش بيانات شحن في الرد ده (السحب الدوري) = مانعرفش، فمانمسحش اللي اتعرف قبل كده من شحنة الطلب
+    courier: courier ? (OK_COURIERS.test(String(courier)) ? null : String(courier)) : undefined,
+    addressIncomplete: addressIncomplete(o, to) || (Object.keys(to).length ? false : undefined),
     paymentMethod: pm || null,
   };
 }

@@ -24,10 +24,13 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
+import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
+import { sallaEvent, sallaVerified, fetchSallaOrder, saveSallaOrder, forwardHook, healthRef } from './salla-live.js';
+import { mirrorToken } from './salla-token.js';
+import { legacyOn, notesCol, forwardRef, linkStatus, saveLink, setLegacy, sallaGuard } from './salla-admin.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
@@ -37,6 +40,8 @@ import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
+import { phoneHandlers } from './phone.js';
+import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
@@ -46,6 +51,7 @@ import { channelMeta } from './channel-meta.js';
 import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
+import * as social from './social.js';
 import { studioHandler } from './studio/fn.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
@@ -65,7 +71,7 @@ const secret = async (brandId, connector) => (await db.doc(`${WS}/secrets/${bran
 
 const NORMALIZERS = {
   woocommerce: { normalize: normalizeWooOrder, verify: (req, s) => sig(req.rawBody, s.webhookSecret, req.get('x-wc-webhook-signature'), 'base64') },
-  salla: { normalize: normalizeSallaOrder, verify: (req, s) => sig(req.rawBody, s.webhookSecret, req.get('x-salla-signature'), 'hex'), unwrap: b => b.data },
+  salla: { normalize: normalizeSallaOrder, verify: (req, s) => sallaVerified(k => req.get(k), s, given => sig(req.rawBody, s.webhookSecret, given, 'hex')), unwrap: b => b.data },
 };
 
 function sig(body, key, given, enc) {
@@ -81,14 +87,15 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   // ووكومرس «اربط بضغطة»: بعد ما المدير يوافق في ووردبريس، ووكومرس بيبعت المفاتيح هنا لوحده
   // منصات الإعلانات بترجع هنا بعد موافقة المدير (OAuth)، بكود بنبدّله بتوكن
   if (parts[0] === 'oauth') {
-    let back = '';
+    let back = '', soc = false;
     try {
       const st = await oauthState(String(req.query.state || ''));
-      back = `#/${st.brandId || ''}/admin`;
+      back = `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:');
       if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
+      if (st.platform.startsWith('social:')) { const n = await socialFinish(st, String(req.query.code)); res.redirect(`${APP_URL}?soc=ok&n=${n}${back}`); return; }
       const r = await adConnect(st.platform, String(req.query.code), st.by);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
-    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?ads=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
   }
   // جسر مساعد خدمة العملاء: /hooks/csbot/<brandId>/<pull|push|ack> بمفتاح البراند في x-mahal-key
@@ -142,7 +149,18 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   // قناة تانية من نفس النوع في البراند: ?i=<رقمها> (السر بتاعها <brand>_<connector>_<i>)
   const idx = Math.max(0, Math.min(20, parseInt(req.query.i, 10) || 0));
   const s = (await db.doc(`${WS}/secrets/${brandId}_${connector}${idx ? '_' + idx : ''}`).get()).data() || {};
-  if (!n.verify(req, s)) return res.status(401).send('bad signature');
+  if (!n.verify(req, s)) {
+    if (connector === 'salla' && (await db.doc(`${WS}/brands/${brandId}`).get()).exists) { // يبان في «الإدارة» وقت التحويل (كتابة كل 5 دقايق بالكتير)
+      const h = healthRef(db, WS, brandId), last = (await h.get()).data()?.hookRejectedAt;
+      if (!last || Date.now() - Date.parse(last) > 5 * 60e3) await h.set({ hookRejectedAt: new Date().toISOString() }, { merge: true });
+    }
+    return res.status(401).send('bad signature');
+  }
+  if (connector === 'salla') {
+    try { await sallaHook(brandId, idx, req); res.send('ok'); }
+    catch (e) { console.error('salla hook', brandId, req.body?.event, e.message); res.status(500).send('retry'); } // سلة بتعيد التنبيه
+    return;
+  }
 
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   const ch = brand?.channels?.[idx]?.type === connector ? brand.channels[idx] : brand?.channels?.find(c => c.type === connector);
@@ -155,6 +173,25 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   await batch.commit();
   res.send('ok');
 });
+
+// تنبيه سلة (متأكد من توقيعه): نسخة للوحة القديمة لو لسه شغالة، والطلب نفسه بيتقري من سلة ويتحفظ. أي حدث مالوش طلب بيتساب.
+async function sallaHook(brandId, idx, req) {
+  const [brand, fwd] = await Promise.all([db.doc(`${WS}/brands/${brandId}`).get().then(d => d.data()), forwardRef(db, WS, brandId).get().then(d => d.data())]);
+  const ch = brand?.channels?.[idx]?.type === 'salla' ? brand.channels[idx] : brand?.channels?.find(c => c.type === 'salla');
+  const save = async () => {
+    const ev = sallaEvent(req.body);
+    if (ev.kind !== 'order' || !ch?.secretKey) return;
+    const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
+    if (!s?.accessToken) throw new Error('no token');
+    const det = await fetchSallaOrder(url => sallaGet(url, s.accessToken), ev.orderId);
+    if (!det) return;
+    const batch = db.batch(); await saveSallaOrder(db, WS, brandId, ch, det, batch); await batch.commit();
+  };
+  const [f, r] = await Promise.all([forwardHook(fwd?.url, req.rawBody, { 'x-salla-signature': req.get('x-salla-signature') || '' }), save().then(() => null, e => e)]);
+  const at = new Date().toISOString();
+  await healthRef(db, WS, brandId).set({ hookAt: at, ...(f ? f.ok ? { forwardAt: at, forwardError: null } : { forwardError: f.error } : {}) }, { merge: true }).catch(e => console.warn('salla health', e.message));
+  if (r) throw r;
+}
 
 // ─────────── ربط منصة لبراند ───────────
 // المتصفح بيبعت المفاتيح مرة واحدة هنا. السيرفر بيجرّبها، يحفظها في secrets (محدش يقراها من المتصفح)،
@@ -179,7 +216,9 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
 
   // «استخدم المفتاح المحفوظ»: نقرا مفتاح المنصة اللي نظام قديم في نفس المشروع بيحفظه ويجدده
   let input = fields || {}, sharedDoc = null, sharedKeys = null;
+  const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`, prev = (await db.doc(`${WS}/secrets/${key}`).get()).data() || {};
   if (input.shared) {
+    if (prev.mirrorDoc) throw new HttpsError('failed-precondition', 'المنصة بقت هي اللي بتستلم مفتاح المتجر وبتجدده، فمفيش داعي للمفتاح المشترك.');
     const sh = await readShared(ch.type);
     if (!sh?.token) throw new HttpsError('failed-precondition', sh?.keys ? `المفتاح المحفوظ مش لاقيه (الحقول: ${sh.keys.join(', ')}).` : 'مفيش مفتاح محفوظ للمنصة دي.');
     input = { accessToken: sh.token }; sharedDoc = sh.path; sharedKeys = sh.keys.join(', ');
@@ -192,8 +231,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     await ref.update({ channels: brand.channels });
     throw new HttpsError('failed-precondition', msg);
   }
-  const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`;
-  await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), connector: ch.type, brandId, by: email, at: new Date() });
+  await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), ...(ch.type === 'salla' && prev.webhookSecret ? { webhookSecret: prev.webhookSecret } : {}), connector: ch.type, brandId, by: email, at: new Date() });
   brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || result.info.account,
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });
@@ -226,6 +264,9 @@ export const syncOrders = onSchedule({ region: 'europe-west1', schedule: 'every 
   for (const d of (await db.collection(`${WS}/brands`).get()).docs)
     for (const [i, c] of (d.data().channels || []).entries())
       if (c.type === 'woocommerce' && c.status === 'live' && !c.webhooks?.ok) await ensureWooHooks(d.id, i).catch(e => console.warn('wooHooks', d.id, e.message));
+  // مفتاح سلة قبل ما يخلص، والسحب لو واقف
+  const g = await sallaGuard(db, WS, { notify: notifyUsers, clear: clearNotices }).catch(e => [{ error: e.message }]);
+  if (g.some(x => x.error || x.token !== 'none' || x.stalled)) console.log('sallaGuard', JSON.stringify(g));
   const r = await syncAll(db, WS);
   console.log(JSON.stringify(r));
 });
@@ -369,13 +410,17 @@ async function sallaAuthorize(brandId, body) {
   // بعد أول ربط المتجر بيتقفل: توكن من متجر تاني مايتقبلش
   if (ch.info?.storeId && String(ch.info.storeId) !== String(r.info.storeId)) throw new Error('different store');
   const key = `${brandId}_salla${index ? '_' + index : ''}`;
-  await db.doc(`${WS}/secrets/${key}`).set({ accessToken: token, refreshToken: body.data.refresh_token || null,
-    expires: body.data.expires || null, merchant: body.merchant || null, connector: 'salla', brandId, by: 'salla', at: new Date() });
+  // المنصة بقت صاحبة المفتاح: سر التنبيهات يفضل زي ما هو، والأنظمة القديمة اللي بتقرا المفتاح المشترك بتاخد نسخة منه
+  const sref = db.doc(`${WS}/secrets/${key}`), prev = (await sref.get()).data() || {};
+  const next = { accessToken: token, refreshToken: body.data.refresh_token || null, expires: body.data.expires || null, merchant: body.merchant || null, connector: 'salla', brandId, by: 'salla', at: new Date(),
+    ...(prev.webhookSecret ? { webhookSecret: prev.webhookSecret } : {}), ...(prev.mirrorDoc || prev.sharedDoc ? { mirrorDoc: prev.mirrorDoc || prev.sharedDoc } : {}) };
+  await sref.set(next);
+  await mirrorToken(next, body.data.scope).catch(e => console.warn('token mirror', e.message));
   brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || r.info.account, info: r.info,
     lastCheck: new Date().toISOString(), lastError: null, connectedBy: 'salla-app' };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: سلة اتربطت من تثبيت التطبيق (${r.info.account})`, brandId, by: 'salla', at: new Date() });
-  await syncChannel(db, WS, brandId, index);
+  await syncChannel(db, WS, brandId, index, 20e3); // الباقي في اللفة الجاية، عشان سلة تاخد الرد بسرعة
 }
 
 // ─────────── الإعلانات: تسجيل صرف اليوم ───────────
@@ -485,7 +530,8 @@ export const provisionBrand = onCall({ region: 'europe-west1', timeoutSeconds: 1
 const SHARE_MAP = { products: 'products', content: 'content' };
 async function syncBrandShares(brandId, storage) {
   if (!storage?.products?.id || storage.autoShare !== true) return { ok: true, skipped: 'autoShare off' };
-  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id.toLowerCase(), ...d.data() }));
+  // اللي داخل برقم الموبايل مالوش إيميل حقيقي يتشارك معاه الدرايف
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id.toLowerCase(), ...d.data() })).filter(m => !isPhoneMember(m.email));
   const folders = {};
   for (const [key, mod] of Object.entries(SHARE_MAP)) {
     const editors = [], viewers = [];
@@ -533,6 +579,7 @@ export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120,
   if (!allowed(who.role, action)) throw new HttpsError('permission-denied', 'الحركة دي لمدير التجهيز بس.');
   if (action === 'sendCommand' && ISSUE_COMMANDS.includes(String(args[0] || '').trim()) && !canIssueRule(await loadRules(db, WS, brandId), who))
     throw new HttpsError('permission-denied', 'الإصدار مش من صلاحيتك (قواعد البراند).');
+  if (!legacyOn((await db.doc(`${WS}/brands/${brandId}`).get()).data())) throw new HttpsError('failed-precondition', 'اللوحة القديمة اتقفلت للبراند ده، والتجهيز كله من المنصة.');
   const cfg = await boardConfig(db, WS, brandId);
   if (!cfg?.url) throw new HttpsError('failed-precondition', 'لوحة التجهيز مش مربوطة بالبراند ده لسه.');
   let out;
@@ -545,10 +592,23 @@ export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120,
   return out;
 });
 
-// ربط لوحة قديمة ببراند (مدير النظام): بيحفظ لينك /exec ويعمل المفتاح
+// وصلة التجهيز في «الإدارة» (مدير النظام): الحالة، الأسرار (كتابة بس)، وتشغيل/قفل اللوحة القديمة.
+// ومن غير action: ربط لوحة قديمة ببراند، بيحفظ لينك /exec ويعمل المفتاح
 export const fulfillmentConnect = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
-  await requireAdmin(req.auth);
-  const { brandId, url } = req.data || {};
+  const email = await requireAdmin(req.auth);
+  const { brandId, url, action = 'connect' } = req.data || {};
+  if (action !== 'connect') {
+    if (!brandId || !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+    const log = text => db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text });
+    try {
+      let extra = {};
+      if (action === 'save') await log('اتسجّل ' + await saveLink(db, WS, brandId, req.data?.fields, email));
+      else if (action === 'forwardOff') { await forwardRef(db, WS, brandId).delete(); await log('وقف نسخة تنبيهات سلة للوحة القديمة'); }
+      else if (action === 'legacy') { const on = req.data?.on === true; extra = await setLegacy(db, WS, brandId, on, email); await log(on ? 'رجّع اللوحة القديمة في تجهيز الطلبات' : 'قفل اللوحة القديمة في تجهيز الطلبات'); }
+      else if (action !== 'status') throw new Error('أمر مش معروف');
+      return { ...await linkStatus(db, WS, brandId, HOOKS_URL), ...extra };
+    } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
+  }
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url || '')) throw new HttpsError('invalid-argument', 'لينك اللوحة لازم يكون لينك سكريبت جوجل /exec.');
   await db.doc(`${WS}/secrets/_fulfillment_${brandId}`).set({ url }, { merge: true });
   const cfg = await boardConfig(db, WS, brandId, true);
@@ -562,6 +622,7 @@ export const fulfillmentSync = onSchedule({ region: 'europe-west1', schedule: 'e
   for (const d of secrets.docs) {
     if (!d.id.startsWith('_fulfillment_')) continue;
     const brandId = d.id.slice('_fulfillment_'.length);
+    if (!d.data().url || !legacyOn((await db.doc(`${WS}/brands/${brandId}`).get()).data())) continue;
     try { const data = await boardCall(d.data(), { role: 'manager', name: 'المنصة' }, 'getData'); await saveSnapshot(db, WS, brandId, data); }
     catch (e) { console.warn('fulfillmentSync', brandId, e.message); }
   }
@@ -589,9 +650,10 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   // المعاينة (قايمة المستني الإصدار) لأي حد في القسم؛ الإصدار نفسه بقواعد البراند
   if (dryRun === false && !canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : rules.issueWho === 'prep' ? 'الإصدار لموظف التجهيز ومدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
   if (dryRun === false && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد البراند: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   // الطلبات من المنصة نفسها (سلة متوصلة وبتتسحب كل ربع ساعة)، مش من لوحة الطلبات القديمة. «حدّث» بيسحب الجديد الأول.
   if (fresh) {
-    const ch = ((await db.doc(`${WS}/brands/${brandId}`).get()).data()?.channels || []).findIndex(c => c.type === 'salla' && c.status === 'live');
+    const ch = (brand?.channels || []).findIndex(c => c.type === 'salla' && c.status === 'live');
     if (ch >= 0) await syncChannel(db, WS, brandId, ch, 60e3).catch(e => console.warn('fresh sync', e.message));
   }
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -599,21 +661,24 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
-    .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
+    .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
       items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
   // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
   try {
     const live = await pendingOnSalla(db, WS, brandId);
     if (live) { const have = new Set(mine.map(o => String(o.ref))); for (const o of live) if (!have.has(o.ref)) mine.push({ ...o, courier: '', tracking: '' }); }
   } catch (e) { console.warn('salla pending', e.message); }
-  // شركة الشحن مش بتيجي لتطبيقنا من سلة (محتاجة صلاحية الشحن)، فبناخدها من لوحة الطلبات (تنبيهات سلة بتوصلها). من غيرها الطلب مابيتصدرش.
+  // شركة الشحن والعنوان من شحنة الطلب في سلة نفسها (issueOnSalla). اللوحة القديمة، طول ما هي مفتوحة للبراند، بنقرا منها ملاحظات الفريق بس،
+  // ولو ماردّتش القايمة بتكمّل من غيرها.
+  const board = { linked: false, on: legacyOn(brand) };
   try {
     const cfg = await boardConfig(db, WS, brandId);
-    if (cfg?.url) {
-      const B = new Map(((await boardCall(cfg, who, 'getData', [])).orders || []).map(o => [String(o['رقم الطلب']), o]));
+    board.linked = !!cfg?.url;
+    if (cfg?.url && board.on) {
+      const B = new Map(((await boardCall(cfg, who, 'getData', [], 20000)).orders || []).map(o => [String(o['رقم الطلب']), o]));
       for (const o of mine) { const b = B.get(String(o.ref)); if (b) { o.courier = o.courier || String(b['شركة الشحن'] || ''); o.phone = String(b['الجوال'] || ''); o.tracking = String(b['رقم البوليصة'] || '').trim(); o.flags = [o.flags, b['ملاحظات'], b['الفرز']].filter(Boolean).join(' '); } }
     }
-  } catch (e) { console.warn('board courier', e.message); }
+  } catch (e) { board.error = e.message; console.warn('board notes', e.message); }
   let orders = mine;
   if (Array.isArray(refs) && refs.length) {
     const want = new Set(refs.map(String));
@@ -622,8 +687,8 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const hand = await brandHandoffs(brandId);
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const [hand, notes, health] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {})]);
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
@@ -645,7 +710,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     out.bundle = await addToBundle(db, WS, brandId, 'salla', sent, who.email).catch(e => { console.warn('bundle', e.message); return null; });
   }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
-  return out;
+  return { ...out, board, health: { okAt: health.okAt || null, hookAt: health.hookAt || null, failSince: health.failSince || null, error: health.error || null, expires: health.expires || null } };
 });
 
 // مهام «عند خدمة العملاء» لطلبات البراند
@@ -669,6 +734,21 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
     if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
+    if (action === 'invoiceOne') { // فاتورة طلب استلام من الفرع: مالوش بوليصة ولا تجميعة
+      const oid = String(req.data?.id || ''), ref = String(req.data?.ref || '');
+      if (!/^\d+$/.test(oid)) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      return await originalInvoices(db, WS, brandId, [{ id: oid, ref }], `فاتورة ${ref || oid}.pdf`);
+    }
+    if (action === 'note') { // ملاحظة على الطلب، وممكن توقفه عن الإصدار لحد ما حد يفكّها
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const ref = String(req.data?.ref || ''), text = String(req.data?.text || '').trim().slice(0, 500), hold = req.data?.hold === true;
+      if (!/^\d{1,20}$/.test(ref)) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      if (hold && !text) throw new HttpsError('invalid-argument', 'اكتب سبب الوقف');
+      const nref = notesCol(db, WS, brandId).doc(ref);
+      if (text) await nref.set({ text, hold, by: who.email, byName: who.name || who.email, at: new Date().toISOString() }); else await nref.delete();
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: !text ? `شال ملاحظة الطلب ${ref}` : `${hold ? 'وقّف' : 'كتب ملاحظة على'} الطلب ${ref}: ${text}` });
+      return { ok: true };
+    }
     if (action === 'gifts') return await bundleGifts(db, WS, brandId, String(id));
     if (action === 'amazonPrep') return await amazonPrep(db, WS, brandId);
     if (action === 'prep') return await channelPrep(db, WS, brandId, String(req.data?.channel || 'amazon'));
@@ -1144,6 +1224,16 @@ export const passwordPrepare = onCall({ region: 'europe-west1', timeoutSeconds: 
   try { return await passwords.prepare(req); }
   catch (e) { if (e instanceof HttpsError) throw e; console.error('passwordPrepare', e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
 });
+
+// الدخول برقم الموبايل: phoneStart قبل إرسال الكود (من غير دخول)، وmemberPhone لمدير النظام يسجّل رقم العضو
+const phones = phoneHandlers({ db, WS, auth: getAuth(), HttpsError, requireAdmin,
+  log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by, target, at: new Date() }) });
+const phoneCall = (name, fn) => onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  try { return await fn(req); }
+  catch (e) { if (e instanceof HttpsError) throw e; console.error(name, e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
+});
+export const phoneStart = phoneCall('phoneStart', phones.start);
+export const memberPhone = phoneCall('memberPhone', phones.manage);
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.
@@ -1688,6 +1778,7 @@ export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './j
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
+export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نفدت الكمية» والزيادة والتقليل على كل المنصات
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
@@ -1906,16 +1997,19 @@ async function adsReport(brandId, from, to) {
   // الطلبات: يوم زيادة من الناحيتين عشان فرق التوقيت (الرياض)
   const start = new Date(Date.parse(pFrom) - 864e5).toISOString(), end = new Date(Date.parse(to) + 2 * 864e5).toISOString();
   const orders = (await db.collection(`${WS}/brands/${brandId}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-    .select('createdAt', 'status', 'total', 'channel', 'items', 'attribution').get()).docs.map(d => d.data());
+    .select('createdAt', 'status', 'total', 'channel', 'items', 'attribution', 'number', 'externalId', 'coupons', 'customer.phoneHash').get()).docs.map(d => d.data());
   const skip = acc.skipSet(brand.modules?.accounting);
+  // مبيعات خدمة العملاء/السيلز بتتخصم من مبيعات الإعلانات (نفس قاعدة التأكيد في الحسابات: acc.salesRep)
+  const att = acc.attribIndex((await db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`).get().catch(() => ({ docs: [] }))).docs.map(d => ({ id: d.id, ...d.data() })));
+  const isCS = o => !!acc.salesRep(o, att);
   const manual = Object.fromEntries((await db.collection(`${WS}/brands/${brandId}/m/ads/daily`).where(FieldPath.documentId(), '>=', pFrom).where(FieldPath.documentId(), '<=', to).get()).docs.map(d => [d.id, d.data()]));
-  const ads = applyOverrides(adsAggregate({ sources, days, accounts, currency, from, to }), manual, from, to), sales = salesAggregate(orders, from, to, skip);
-  const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip);
+  const ads = applyOverrides(adsAggregate({ sources, days, accounts, currency, from, to }), manual, from, to), sales = salesAggregate(orders, from, to, skip, isCS);
+  const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip, isCS);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
   // الطلبات بتتحسب للحملات من أول يوم فيه داتا صرف متسحبة بس، عشان العائد مايطلعش أكبر من الحقيقة
   const firstAd = Object.values(days).flatMap(d => Object.keys(d)).sort()[0] || from;
-  const attr = attribute(ads.campaigns, orders, firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
+  const attr = attribute(ads.campaigns, orders.filter(o => !isCS(o)), firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
   return { currency, from, to, picked, attribution: { ...attr, from: firstAd > from ? firstAd : from }, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
     campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5),
@@ -2757,6 +2851,16 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       await csClearEscalation(brandId, id, e.taskId);
       return { ok: true };
     }
+    if (action === 'follow') { // فتح واتساب العميل أو كتب ملاحظة متابعة
+      const ref = db.doc(`${base}/escalations/${id}`);
+      await db.runTransaction(async tx => {
+        const e = (await tx.get(ref)).data();
+        if (!e) throw new Error('التصعيد مش موجود.');
+        if (!cs.canFollow(me, brandId, e)) throw new HttpsError('permission-denied', 'العميل ده مع حد تاني.');
+        tx.update(ref, { follow: cs.addFollow(e.follow, { by: me.email, byName: me.name || me.email, note: req.data?.note, via: req.data?.via }, now) });
+      });
+      return { ok: true };
+    }
     if (action === 'claim' || action === 'leadDone') {
       need(cs.canWork(me, brandId));
       const ref = db.doc(`${base}/leads/${id}`), l = (await ref.get()).data();
@@ -2876,7 +2980,7 @@ const oneupKeyRef = db.doc(`${WS}/secrets/_oneup`);
 const oneupStatRef = db.doc(`${WS}/adPlatforms/_oneup`);
 async function oneupKey() {
   const k = (await oneupKeyRef.get()).data()?.apiKey;
-  if (!k) throw new HttpsError('failed-precondition', 'مفتاح OneUp مش متحفوظ. مدير النظام يلزقه من الإدارة ← النشر على السوشيال.');
+  if (!k) throw new HttpsError('failed-precondition', 'مفتاح OneUp مش متحفوظ. مدير النظام يلزقه من الإدارة ← حسابات السوشيال.');
   return k;
 }
 async function oneupRefresh(apiKey) {
@@ -3013,6 +3117,122 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
     if (e instanceof HttpsError) throw e;
     if (['saveKey', 'refresh'].includes(act)) await oneupStatRef.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true }).catch(() => {});
     throw new HttpsError('failed-precondition', e.message);
+  }
+});
+
+// ─────────── السوشيال (قسم inbox): ربط مباشر لكل منصة، وأرقام ومنشورات وتعليقات ورسائل حسابات البراند ───────────
+// كل حساب (صفحة/قناة) في socialAccounts/<منصة>_<رقم> متعلّم عليه البراند بتاعه، وتوكنه في secrets/_social_<منصة>_<رقم>.
+// الأرقام بتتحفظ 3 ساعات في brands/<b>/socialCache/<أيام> (السيرفر بس). التعليقات والرسائل مابتتخزنش عندنا، بتتقري وقت الفتح.
+const SOCIAL_FRESH = 3 * 36e5;
+const socKey = (net, id) => `${net}_${String(id).replace(/[^\w.-]/g, '')}`;
+const socTok = key => db.doc(`${WS}/secrets/_social_${key}`);
+const socCfg = db.doc(`${WS}/adPlatforms/_social`);
+async function socialFinish(st, code) {
+  const conn = st.platform.slice(7);
+  const list = await social.connect(conn, code, await adSecret(social.CONNECT[conn].app));
+  for (const a of list) {
+    const key = socKey(a.net, a.id), ref = db.doc(`${WS}/socialAccounts/${key}`), prev = (await ref.get()).data();
+    await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
+    await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
+  }
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتربط ${list.map(a => `${social.NET_AR[a.net]} ${a.name}`).join('، ')}`, by: st.by, at: new Date() });
+  return list.length;
+}
+export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth), d = req.data || {}, act = String(d.action || 'status');
+  const connId = () => { const c = String(d.conn || ''); if (!Object.hasOwn(social.CONNECT, c)) throw new HttpsError('invalid-argument', 'المنصة مش معروفة.'); return c; };
+  const accRef = async () => { const k = String(d.key || ''); if (!/^[a-z]+_[\w.-]{1,100}$/.test(k)) throw new HttpsError('invalid-argument', 'الحساب مش مظبوط.'); const ref = db.doc(`${WS}/socialAccounts/${k}`), s = await ref.get(); if (!s.exists) throw new HttpsError('not-found', 'الحساب مش موجود.'); return { ref, x: s.data(), k }; };
+  if (act === 'config') {
+    const v = String(d.configId || '').trim(); if (!/^\d{6,30}$/.test(v)) throw new HttpsError('invalid-argument', 'رقم التكوين أرقام بس.');
+    await socCfg.set({ metaConfigId: v }, { merge: true }); return { ok: true };
+  }
+  if (act === 'start') {
+    const c = connId();
+    if (!(await adAppRef(social.CONNECT[c].app).get()).data()?.clientSecret) throw new HttpsError('failed-precondition', 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
+    const nonce = randomBytes(18).toString('hex');
+    let url; try { url = social.authUrl(c, nonce, { configId: (await socCfg.get()).data()?.metaConfigId }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: 'social:' + c, brandId: 'all', by: email, exp: Date.now() + 15 * 60e3 });
+    return { url };
+  }
+  if (act === 'assign') {
+    const { ref, x } = await accRef(), off = !!d.off, brandId = off ? null : (String(d.brandId || '').slice(0, 40) || null);
+    if (brandId && !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+    await ref.set({ off, brandId }, { merge: true });
+    await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال ${social.NET_AR[x.net]} ${x.name}: ${off ? 'مش محتاجه' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, by: email, at: new Date() });
+    return { ok: true };
+  }
+  if (act === 'remove') {
+    const { ref, x, k } = await accRef(); await socTok(k).delete(); await ref.delete();
+    await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتفصل ${social.NET_AR[x.net]} ${x.name}`, by: email, at: new Date() });
+    return { ok: true };
+  }
+  const accts = (await db.collection(`${WS}/socialAccounts`).get()).docs.map(x => ({ key: x.id, ...x.data() })), cfg = (await socCfg.get()).data() || {};
+  return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig,
+    hasSecret: !!(await adAppRef(c.app).get()).data()?.clientSecret,
+    accounts: accts.filter(a => c.nets.includes(a.net)).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null })) }))) };
+});
+
+export const socialDash = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const d = req.data || {}, act = String(d.action || ''), brandId = String(d.brandId || '');
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(brandId)) throw new HttpsError('invalid-argument', 'البراند مش مظبوط.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data(), role = modRole(m, brandId, 'inbox');
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على قسم السوشيال في البراند ده.');
+  const canReply = ['agent', 'manager'].includes(role) && !(m.isOwner && !m.isAdmin);
+  const owned = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off);
+  const accounts = owned.map(a => ({ key: a.key, net: a.net, name: a.name }));
+  // توكن الحساب (بيتجدد لوحده)، ولو الربط وقع السبب بيظهر لمدير النظام في الإدارة
+  const run = async (a, fn) => {
+    const ref = db.doc(`${WS}/socialAccounts/${a.key}`);
+    try {
+      const saved = (await socTok(a.key).get()).data(); if (!saved?.accessToken) throw new social.SocialError('الحساب محتاج يتربط تاني.', 'auth');
+      const { refreshed, ...tok } = await social.freshToken(a.net, saved, saved.refreshToken ? await adSecret(social.CONNECT[social.connOf(a.net)].app) : null);
+      if (refreshed) await socTok(a.key).set(tok, { merge: true });
+      const out = await fn(tok); if (a.lastError) await ref.set({ lastError: null }, { merge: true }); return out;
+    } catch (e) { if (e.kind === 'auth') await ref.set({ lastError: e.message }, { merge: true }).catch(() => {}); throw e; }
+  };
+  const pick = nets => { const a = owned.find(x => x.key === String(d.key || '')); if (!a || !nets.includes(a.net)) throw new HttpsError('invalid-argument', 'الحساب مش تبع البراند ده.'); return a; };
+  const textOf = max => { if (!canReply) throw new HttpsError('permission-denied', 'الرد لخدمة العملاء ومدير القسم.'); const t = String(d.text || '').trim(); if (!t) throw new HttpsError('invalid-argument', 'اكتب الرد.'); if (t.length > max) throw new HttpsError('invalid-argument', `الرد أطول من ${max} حرف.`); return t; };
+  const log = text => db.collection(`${WS}/events`).add({ type: 'brand', brandId, by: email, at: new Date(), text }).catch(e => console.warn('social log', e.message)); // الرد اتبعت خلاص؛ السجل مايوقعهوش
+  try {
+    if (act === 'stats') {
+      const days = social.DAYS.includes(+d.days) ? +d.days : 30, ref = db.doc(`${WS}/brands/${brandId}/socialCache/d${days}`);
+      const cfg = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.modules?.inbox || {};
+      const pub = [['snapchat', cfg.snapUser], ['tiktok', cfg.tiktokUser], ['instagram', cfg.instagramUser]].filter(([n, u]) => u && !owned.some(a => a.net === n));
+      const ids = [...owned.map(a => a.key + (a.connectedAt || '')), ...pub.flat()].sort().join(), saved = (await ref.get()).data(), age = saved ? Date.now() - Date.parse(saved.at) : Infinity;
+      // «حدّث» بيسأل المنصات تاني لو عدّى 10 دقايق على الأقل
+      if (saved && saved.ids === ids && age < (d.fresh ? 6e5 : SOCIAL_FRESH)) return { days, at: saved.at, accounts: JSON.parse(saved.json) };
+      const list = await Promise.all([
+        ...owned.map(a => run(a, t => social.accountStats(a, t, days)).then(r => ({ key: a.key, net: a.net, name: a.name, ...r })).catch(e => ({ key: a.key, net: a.net, name: a.name, followers: null, metrics: {}, posts: [], error: e.message }))),
+        ...pub.map(([n, u]) => social.publicStats(n, u)) ]);
+      const got = list.filter(Boolean), at = new Date().toISOString();
+      if (got.length && !got.some(a => a.error && !a.public)) await ref.set({ at, ids, json: JSON.stringify(got) }).catch(e => console.warn('socialCache', e.message));
+      return { days, at, accounts: got };
+    }
+    if (act === 'comments') {
+      const list = owned.filter(a => social.COMMENT_NETS.includes(a.net)), got = await Promise.allSettled(list.map(a => run(a, t => social.accountComments(a, t))));
+      return { canReply, accounts, posts: got.flatMap((r, i) => (r.value || []).map(p => ({ ...p, net: list[i].net, key: list[i].key }))), errors: got.map((r, i) => r.reason ? `${social.NET_AR[list[i].net]}: ${r.reason.message}` : null).filter(Boolean) };
+    }
+    if (act === 'replyComment') {
+      const a = pick(social.COMMENT_NETS), text = textOf(1000);
+      await run(a, t => social.replyComment(a, t, { postId: d.postId, commentId: d.commentId, text }));
+      await log(`السوشيال: رد على تعليق في ${social.NET_AR[a.net]}`); return { ok: true };
+    }
+    if (act === 'conversations') {
+      const a = pick(social.MSG_NETS), after = String(d.after || '').slice(0, 500);
+      return { canReply, ...(await run(a, t => social.conversations(a, t, { after }))) };
+    }
+    if (act === 'messages') { const a = pick(social.MSG_NETS); return { items: await run(a, t => social.messages(a, t, String(d.id || ''))) }; }
+    if (act === 'sendMessage') {
+      const a = pick(social.MSG_NETS), text = textOf(1000);
+      await run(a, t => social.sendMessage(a, t, String(d.id || ''), text));
+      await log(`السوشيال: رد على رسالة في ${social.NET_AR[a.net]}`); return { ok: true };
+    }
+    throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError('failed-precondition', e.message, { kind: e.kind || null });
   }
 });
 

@@ -3,6 +3,7 @@
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import * as PM from '../modules/products/model.js';
+import { normalizePhone, phoneMemberId } from './phone-model.js';
 
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
@@ -69,6 +70,14 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'memberPhone') {
+        const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
+        if (data.phone && !phone) throw new Error('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
+        if (dup) throw new Error(`الرقم ده متسجل لـ ${dup.name || dup.email}.`);
+        const email = data.action === 'add' ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : data.email;
+        if (data.action === 'add') db.members.push({ email, name: data.name, phone, brands: {} }); else db.members.find(m => m.email === email).phone = phone;
+        save(); return { email, phone };
+      }
       if (name === 'backupNow') { const at = new Date().toISOString(); db.backup ||= {}; if (data.action === 'provision') { db.backup._platform = { ...(db.backup._platform || {}), sheet: { url: 'https://drive.google.com/' } }; save(); return db.backup._platform; } for (const id of data.id ? [data.id] : [...db.brands.map(b => b.id), '_platform']) db.backup[id] = { ...(db.backup[id] || {}), at, ok: true, tabs: 3, rows: 42, error: null, failed: [] }; save(); return db.backup; }
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
@@ -139,7 +148,7 @@ function demoStore() {
           salesByDay[d] = { orders: o, revenue: o * 310 }; sp += m + s; rv += o * 310; od += o; pu += o - 3; va += (m + s) * 2.1; });
         const T = k => ({ spend: sp * k, revenue: rv * k, orders: Math.round(od * k), purchases: pu * k, value: va * k, roas: Math.round(rv / sp * 100) / 100, platformRoas: 2.1, costPerOrder: Math.round(sp / od), cpa: Math.round(sp / pu) });
         return { currency: 'SAR', from: data.from, to: data.to, picked: false, accounts: [{ key: 'meta_demo', platform: 'meta', name: 'حساب ميتا تجريبي' }],
-          totals: T(1), prev: { ...T(0.9), roas: 2.2 }, byDay, salesByDay,
+          totals: { ...T(1), csOrders: 3, csRevenue: 930 }, prev: { ...T(0.9), roas: 2.2 }, byDay, salesByDay,
           platforms: [{ platform: 'meta', spend: sp * 0.7, purchases: pu * 0.6, value: va * 0.65, roas: 1.95, cpa: 95 }, { platform: 'snap', spend: sp * 0.3, purchases: pu * 0.4, value: va * 0.35, roas: 2.45, cpa: 60 }],
           campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
           channels: [{ channel: 'salla', orders: od - 5, revenue: rv * 0.85 }, { channel: 'amazon', orders: 5, revenue: rv * 0.15 }], currencies: [], lastSync: new Date().toISOString(), errors: [] };
@@ -156,13 +165,16 @@ function demoStore() {
         const x = P.find(r => r.id === data.id); if (x) { if (data.action === 'stop') x.until = data.row.until; else x.deleted = true; save(); } return { ok: true };
       }
       if (name === 'saveAdSources') { const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.modules.ads = { ...(bb.modules.ads || {}), sources: data.sources }; save(); } return { ok: true, count: data.sources.length }; }
-      if (name === 'fulfillment') throw new Error('تجهيز الطلبات مش متاح في الوضع التجريبي.');
+      if (['sallaIssue', 'bundles', 'fulfillment', 'fulfillmentConnect'].includes(name)) return (await import('../demo/fulfillment.js')).demoFulfillment(db, user, name, data, save);
       if (name === 'provisionBrand') { const d = 'https://drive.google.com/'; const st = { folder: { url: d }, products: { url: d }, content: { url: d }, backup: { url: d }, sheet: { url: d } }; const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.storage = st; save(); } return st; }
       if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
       // المنتجات في التجريبي: المنصة الوهمية = remote المحفوظ، والرفع بيكتب فيه
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'stockDesk') return demoStock(() => db, user, data, save);
+      if (name === 'socialDash') { const m = db.members.find(x => x.email === user?.email); return (await import('../demo/social.js')).demoSocial(data, !(m?.isOwner && !m?.isAdmin) && m?.brands?.[data.brandId]?.modules?.inbox !== 'viewer'); }
+      if (name === 'socialConnect') { if (data.action && data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { metaConfigId: null, metaPerms: ['pages_read_engagement', 'instagram_basic'], conns: [['youtube', 'يوتيوب'], ['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك']].map(([id, name, needsConfig]) => ({ id, name, needsConfig: !!needsConfig, hasSecret: true, accounts: id === 'youtube' ? [{ key: 'youtube_demo', net: 'youtube', name: 'قناة المتجر', brandId: 'ajdad', off: false }] : [] })) }; }
       if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
@@ -273,6 +285,15 @@ function authError(e) {
   if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
   return e?.message || String(e);
 }
+function phoneError(e) {
+  const c = e?.code || '';
+  if (/invalid-verification-code|missing-verification-code/.test(c)) return 'الكود غلط. راجعه وجرّب تاني.';
+  if (/code-expired|session-expired/.test(c)) return 'الكود انتهى. اطلب كود جديد.';
+  if (/too-many-requests|quota-exceeded/.test(c)) return 'محاولات كتير. استنى شوية أو ادخل بطريقة تانية.';
+  if (/captcha/.test(c)) return 'التحقق من المتصفح مانفعش. حدّث الصفحة وجرّب تاني.';
+  if (/operation-not-allowed|billing-not-enabled/.test(c)) return 'الدخول برقم الموبايل مش متفعّل للرقم ده. كلّم مدير النظام.';
+  return authError(e);
+}
 const tIso = v => v?.toDate?.().toISOString() || v || '';
 const chatIso = c => ({ ...c, lastAt: tIso(c.lastAt), ...(c.seen ? { seen: Object.fromEntries(Object.entries(c.seen).map(([k, v]) => [k, tIso(v)])) } : {}), ...(c.pinned ? { pinned: { ...c.pinned, at: tIso(c.pinned.at) } } : {}) });
 // مرفق الشات: الصورة بتتصغّر (1600 بكسل، JPEG) قبل الرفع؛ الباقي زي ما هو. بيرجّع {name, type, data(base64), w, h}
@@ -308,7 +329,7 @@ async function firebaseStore() {
         if (!u) return cb(null);
         // الطريقة اللي دخل بيها (google.com / password / custom = البصمة) عشان سجل الجلسات حتى لو الدخول محفوظ من قبل
         const provider = await u.getIdTokenResult().then(t => t.signInProvider).catch(() => null);
-        cb({ email: u.email.toLowerCase(), name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
+        cb({ email: (u.email || '').toLowerCase(), phone: u.phoneNumber || '', name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
       });
     },
     // select_account: جوجل يسأل كل مرة بأنهي حساب (عشان اللي على جهازه أكتر من حساب يقدر يبدّل)
@@ -325,6 +346,19 @@ async function firebaseStore() {
       auth.languageCode = 'ar';
       try { await authM.sendPasswordResetEmail(auth, email, { url: location.origin + location.pathname }); }
       catch (e) { if (e?.code !== 'auth/user-not-found') throw new Error(authError(e)); }
+    },
+    // رقم الموبايل: السيرفر يتأكد إن الرقم لعضو ويربطه بحسابه، وبعدين Firebase يبعت الكود. بيرجّع دالة بتاخد الكود وتدخّل.
+    async phoneCode(raw) {
+      const { phone } = await this.call('phoneStart', { phone: raw });
+      auth.languageCode = 'ar';
+      // reCAPTCHA مخفي (شرط Firebase على الويب). صندوق جديد كل مرة عشان مايتستعملش مرتين.
+      const box = document.body.appendChild(document.createElement('div'));
+      const captcha = new authM.RecaptchaVerifier(auth, box, { size: 'invisible' });
+      let sent;
+      try { sent = await authM.signInWithPhoneNumber(auth, phone, captcha); }
+      catch (e) { throw new Error(phoneError(e)); }
+      finally { try { captcha.clear(); } catch { /* ماتحمّلش أصلًا */ } box.remove(); }
+      return async code => { try { await sent.confirm(code); } catch (e) { throw new Error(phoneError(e)); } };
     },
     async signOut() { await authM.signOut(auth); },
 
@@ -522,6 +556,31 @@ const DEMO = new URLSearchParams(location.search).has('demo');
 export const store = FIREBASE && !DEMO ? await firebaseStore() : demoStore();
 
 // ─────────── رحلة المنتج في الوضع التجريبي ───────────
+// المخزون في التجريبي: نفس منطق السيرفر (stock-model.js) على المنصة الوهمية
+async function demoStock(getDb, user, a, save) {
+  const S = await import('../../functions/src/stock-model.js'), db = getDb(); // بعد التحميل: الشات بيبدّل نسخة db كل كام ثانية
+  const brand = db.brands.find(b => b.id === a.brandId), M = (db.m ||= {})[a.brandId] ||= {}, PR = M.products ||= {}, settings = PR.config?.settings || {};
+  const items = Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes = Object.values(PR.remote || {});
+  if (a.action === 'moves') return { moves: Object.values(M.stock?.moves || {}).reverse() };
+  if (a.action?.startsWith('idea')) {
+    const me = db.members.find(m => m.email === user?.email) || {}, role = me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.manager ? 'manager' : me.brands?.[a.brandId]?.modules?.stock, I = (M.stock ||= {}).ideas ||= {}, now = new Date().toISOString();
+    if (a.action === 'ideas') return { ideas: S.ideaRows(Object.entries(I).map(([id, x]) => ({ id, ...x })), role, me.email) };
+    if (a.action === 'ideaNew') { const x = S.cleanIdea(a), id = 'i' + Date.now(); I[id] = { ...x, image: x.image || null, by: me.email, byName: me.name, at: now, status: 'new' }; save(); return { ok: true, id }; }
+    const x = I[a.id]; if (!x || x.status !== 'new') throw new Error('الاقتراح ده اتاخد فيه قرار قبل كده.');
+    if (!a.ok) { Object.assign(x, { status: 'rejected', reason: a.reason || '', decidedByName: me.name }); save(); return { ok: true }; }
+    const J = await import('../modules/products/journey.js'), R = PR.requests ||= {}, code = J.nextReqCode(Object.keys(R));
+    R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
+    Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
+  }
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
+  const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
+  if (state) r.status = state === 'out' ? 'out' : 'live';
+  else { x.qty = to; if (!v) r.status = to > 0 ? 'live' : 'out'; if (it) PR.items[it.id].qty = to; }
+  const others = S.otherChannels(brand, settings).flatMap(t => { const o = S.onChannel(it, x.sku, remotes.filter(y => y.channel === t), t); if (!o || state === 'sale') return []; o.qty = to; o.status = to > 0 ? 'live' : 'out'; return [{ type: t, ok: true, qty: to }]; });
+  ((M.stock ||= {}).moves ||= {})['m' + Date.now()] = { at: new Date().toISOString(), byName: user?.name, name: r.name + (v ? ` (${v.name})` : ''), act: a.mode, from, to, state, others };
+  save(); return { from, to, state, others };
+}
 async function demoJourney(db, user, a, save) {
   const J = await import('../modules/products/journey.js');
   const M = ((db.m ||= {})[a.brandId] ||= {}).products ||= {};

@@ -44,3 +44,15 @@ test('orders attributed to campaigns by utm_campaign, and grouped by source', ()
   assert.deepEqual(r.sources.map(s => s.source), ['google', 'snap', 'direct']);
   assert.equal(sourceOf({ source: 'ig', medium: 'social' }), 'meta');
 });
+
+test('مبيعات خدمة العملاء بتتخصم من مبيعات الإعلانات وبتتعد لوحدها', () => {
+  const orders = [
+    { createdAt: '2026-12-10T10:00:00Z', status: 'completed', total: 100, number: '1' },
+    { createdAt: '2026-12-10T11:00:00Z', status: 'completed', total: 300, number: '2' },
+  ];
+  const s = salesAggregate(orders, '2026-12-10', '2026-12-10', null, o => o.number === '2');
+  assert.equal(s.byDay['2026-12-10'].revenue, 100);
+  assert.equal(s.byDay['2026-12-10'].csRevenue, 300);
+  const t = totals({ byDay: { '2026-12-10': { spend: 50, purchases: 0, value: 0 } } }, s);
+  assert.equal(t.revenue, 100); assert.equal(t.csRevenue, 300); assert.equal(t.csOrders, 1); assert.equal(t.roas, 2);
+});

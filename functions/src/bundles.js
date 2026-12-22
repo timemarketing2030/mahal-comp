@@ -338,8 +338,13 @@ export async function bundleOriginalInvoices(db, WS, brandId, id) {
   const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
   if (!b) throw new Error('التجميعة مش موجودة');
   if (b.channel !== 'salla') return { pdf: null, missing: ['القناة دي مالهاش فواتير متجر'] };
+  return originalInvoices(db, WS, brandId, b.orders, `${b.orders.length} فواتير سلة.pdf`);
+}
+
+// فواتير سلة الأصلية لأي طلبات [{ref, id}] في ملف واحد (التجميعة، أو طلب استلام من الفرع مالوش بوليصة)
+export async function originalInvoices(db, WS, brandId, orders, name) {
   const ctx = await sallaCtx(db, WS, brandId), out = await PDFDocument.create(), missing = [];
-  for (const o of b.orders) {
+  for (const o of orders) {
     if (!o.id) { missing.push(o.ref + ': مالوش رقم في سلة'); continue; }
     const r = await salla(ctx.r, ctx.token, 'post', `orders/${o.id}/print-invoice`, {}).catch(e => ({ status: 599, body: { message: e.message } }));
     let url = r.body?.data?.url || r.body?.data?.link || '';
@@ -353,7 +358,7 @@ export async function bundleOriginalInvoices(db, WS, brandId, id) {
     } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتحمّلش (${String(e.message || e).slice(0, 60)})`); }
   }
   const pages = out.getPageCount();
-  return { name: `${b.orders.length} فواتير سلة.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
+  return { name, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
 // ===== أرامكس المباشر (عقد البراند): بوليصة لطلب منصة (أمازون، نون، ترينديول…) أو أي قناة =====

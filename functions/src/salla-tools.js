@@ -27,6 +27,13 @@ export async function sallaTool(db, WS, brandId, action, a = {}, rules = null) {
   }
   if (action === 'setStatus') {
     const out = [];
+    // رقم الحالة بيختلف من متجر لمتجر، فالحالة العامة (زي «ملغي») بتتبعت بنوعها وبناخد رقمها من المتجر نفسه
+    if (a.slug && !a.statusId) {
+      const l = (await S('get', 'orders/statuses')).body?.data || [], want = a.slug === 'cancelled' ? 'canceled' : a.slug;
+      const st = l.find(s => (s.slug === 'cancelled' ? 'canceled' : s.slug) === want && !s.parent) || l.find(s => (s.slug === 'cancelled' ? 'canceled' : s.slug) === want);
+      if (!st) throw new Error('الحالة دي مش موجودة في المتجر');
+      a = { ...a, statusId: st.id };
+    }
     for (const ref of a.refs || []) {
       const o = await findOrder(S, ref);
       if (!o) { out.push({ ref, ok: false, msg: 'مش لاقيه في سلة' }); continue; }

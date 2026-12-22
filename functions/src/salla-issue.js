@@ -52,6 +52,7 @@ export function shipToOf(det) {
 
 // ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
 export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
+  if (o.note?.hold) return `موقوف من المنصة: ${o.note.text || 'من غير سبب'}${o.note.byName ? ' — ' + o.note.byName : ''}`;
   const flags = String(o.flags || ''), courier = String(o.courier || ''), pay = String(found.payment_method || '');
   const intl = matcher(rules.internationalMatch);
   const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
@@ -96,6 +97,15 @@ export function isTarget(courier, rules) {
 // اسم شركة الشحن من بيانات الطلب، بأي شكل من أشكال سلة (الشحنة المرتجعة مش هي شركة التوصيل)
 export const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?.company === 'string' ? x.shipping.company : '')
   || (Array.isArray(x?.shipments) ? x.shipments : []).find(s => s?.courier_name && s.type !== 'return')?.courier_name || '';
+
+// رقم بوليصة شغالة على الطلب في سلة (الملغية والمرتجعة مابتتحسبش)
+export const liveTracking = shipments => { const s = (Array.isArray(shipments) ? shipments : []).find(x => x && x.type !== 'return' && !/cancel/i.test(String(x.status?.slug || x.status || '')) && Number(x.tracking_number || x.shipping_number) !== 0 && (x.tracking_number || x.shipping_number));
+  return s ? String(s.tracking_number || s.shipping_number) : ''; };
+// علامات الفرز من سلة نفسها دلوقتي، بتتضاف للمتخزن عندنا
+export function liveFlags(found, shipments) {
+  const to = (Array.isArray(shipments) ? shipments : []).find(x => x?.type !== 'return' && x?.ship_to)?.ship_to || {};
+  return [found?.features?.has_suspicious_alert && 'تنبيه احتيال', (found?.features?.is_international || (to.country_code && String(to.country_code).toUpperCase() !== 'SA')) && 'شحن دولي'].filter(Boolean);
+}
 
 const ADDRESS_FIELD = /ship_to|address|العنوان|الجغرافي|الحي|district/i;
 // تحويل طلب واحد لشركة الشحن البديلة، وبعده بنتأكد من سلة نفسها إن الطلب فضل «شحن» على الشركة الصح بنفس الإجمالي.
@@ -163,8 +173,9 @@ export async function sallaOrderByRef(db, WS, brandId, ref) {
   return { order, shipments: s.body?.data || [], issuable: ISSUABLE.has(order.status?.slug || ''), admin: order.urls?.admin || null };
 }
 
-// orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], handoffs = new Map(), relayInfo = null } = {}) {
+// orders: [{ref, courier}] من المنصة. المرجع سلة نفسها: شركة الشحن والعنوان ورقم البوليصة من شحنة الطلب دلوقتي،
+// والمتخزن عندنا بديل بس لو سلة ماردّتش. notes: Map رقم الطلب ← ملاحظة التجهيز ({text, hold}). dryRun = خطة بس من غير أي تغيير.
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], handoffs = new Map(), notes = new Map(), relayInfo = null } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
@@ -197,35 +208,29 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
     if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
-    // الطلبات اللي جاية من المنصة نفسها مابيبقاش معاها اسم الشركة (بنخزن بس الشركات اللي برّه القايمة)، فبنجيبه من سلة
+    const status = found.status?.slug || '';
+    // شحنة الطلب من سلة مرة واحدة لكل طلب لسه مستني الإصدار: منها الشركة والعنوان ورقم البوليصة
+    const ship = ISSUABLE.has(status) ? await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null) : null;
+    const ships = ship?.status < 300 && Array.isArray(ship.body?.data) ? ship.body.data : null;
     let det = null;
-    if (!o.courier && !courierOf(found)) {
-      const d = await salla(r, token, 'get', 'orders/' + found.id).catch(() => null); det = d?.body?.data || null;
-      // تفاصيل الطلب مافيهاش الشركة لتطبيقنا، وشحنة الطلب فيها (طلب جديد لسه ماوصلش لوحة الطلبات كان بيتعطل هنا)
-      if (!courierOf(det)) { const s = await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null);
-        if (Array.isArray(s?.body?.data) && s.body.data.length) det = { ...(det || { id: found.id }), shipments: s.body.data }; }
-    }
-    o = { ...o, courier: o.courier || courierOf(found) || courierOf(det) };
+    let courier = courierOf({ shipments: ships }) || o.courier || courierOf(found);
+    if (!courier && ISSUABLE.has(status)) { det = (await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data || null; courier = courierOf(det); }
+    if (det && ships?.length) det = { ...det, shipments: ships };
+    const extra = ISSUABLE.has(status) ? liveFlags(found, ships).filter(x => !String(o.flags || '').includes(x)) : [];
+    o = { ...o, courier, tracking: o.tracking || liveTracking(ships), flags: [o.flags, ...extra].filter(Boolean).join(' '), note: notes.get(ref) || null };
     const cu = found.customer || det?.customer || {};
     // اسم الشركة البديلة نفسها ممكن يطابق قاعدة التحويل (سحاب اسمها «سحاب للحلول اللوجستية» و«لوجست» في القاعدة)، فاللي عليها أصلًا مابيتحولش
     const needsConvert = c => !!CONVERT && !isTarget(c, rules) && CONVERT.test(c || '') && !(KEEP && KEEP.test(c || ''));
-    let convert = needsConvert(o.courier);
-    if (convert && ISSUABLE.has(found.status?.slug || '')) { // لوحة الطلبات ممكن تكون لسه على الشركة القديمة بعد ما الطلب اتحوّل من سلة، فالمرجع شحنة الطلب نفسها
-      const s = await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null);
-      const live = courierOf({ shipments: s?.body?.data });
-      if (live) { o = { ...o, courier: live }; convert = needsConvert(live); }
-    }
-    const status = found.status?.slug || '';
+    const convert = needsConvert(o.courier);
     // خدمة العملاء خلصت العنوان: العلامة المتخزنة قديمة، فالمرجع العنوان اللي في سلة دلوقتي
     const hx = handoffs.get(ref), did = hx?.done || {};
     if (ISSUABLE.has(status) && ADDRESS_KINDS.some(k => did[k]) && dropAddressFlags(o.flags) !== String(o.flags || '').trim()) {
-      const s = await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null);
-      if (s?.status < 300 && !addressProblem(found, s.body?.data)) o = { ...o, flags: dropAddressFlags(o.flags) };
+      if (ship?.status < 300 && !addressProblem(found, ships)) o = { ...o, flags: dropAddressFlags(o.flags) };
     }
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
       city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
-      admin: found.urls?.admin || null, handoff: handoffView(hx) };
+      admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
     const hold = ISSUABLE.has(status) ? holdReason(found, o, did.gift ? { ...rules, gift: 'issue' } : rules, bankSet.has(ref)) : null;
     // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
@@ -233,7 +238,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
     else if (atSupport) { item.ok = false; item.skip = true; item.msg = `عند خدمة العملاء (${atSupport.assigneeName}) — ${atSupport.label}`; }
     else if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
-    else if (!o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة (لا في شحنة الطلب في سلة ولا في لوحة الطلبات) — مايتصدرش عشان مايطلعش على شركة غلط'; }
+    else if (!o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة في شحنة الطلب في سلة — مايتصدرش عشان مايطلعش على شركة غلط'; }
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
@@ -248,10 +253,10 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     }
     // جاهز؟ نتأكد إن عنوانه في سلة مش ناقص، وإن سلة مارفضتوش قبل كده بسبب العنوان (وقت التحويل أو الإصدار)
     if (item.ok !== false && !item.skip) {
-      const [s, hs, was] = await Promise.all([salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null), salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null),
+      const [hs, was] = await Promise.all([salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null),
         convert ? db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get().then(d => d.data(), () => null) : null]);
       const fixedAt = ADDRESS_KINDS.map(k => did[k]?.doneAt).filter(Boolean).sort().pop() || null;
-      if (rules.address === 'hold' && s?.status < 300 && liveIncomplete(s.body?.data)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
+      if (rules.address === 'hold' && ships && liveIncomplete(ships)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
       else if ((was?.addressFail && !(fixedAt && Date.parse(fixedAt) > (was.at?.toMillis?.() || 0))) || (Array.isArray(hs?.body?.data) && addressRejected(hs.body.data, fixedAt))) item.addressIssue = 'سلة رفضت الطلب ده قبل كده بسبب العنوان';
     }
     plan.push(item);

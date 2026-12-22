@@ -1,6 +1,7 @@
 // حسابي: البصمة على الأجهزة، قفل التطبيق بالبصمة، إشعارات الموبايل، وآخر جلساتي.
 import { h, card, empty } from '../core/ui.js';
 import { uiConfirm } from '../core/dialog.js';
+import { isPhoneMember } from '../core/phone-model.js';
 import { passkeySupported, platformAvailable, registerPasskey, forgetPasskey, knownPasskeys } from '../core/passkey.js';
 import { dur } from './sessions-view.js';
 import { iosNotInstalled } from '../core/store.js';
@@ -50,6 +51,7 @@ async function passkeys({ store, user }, redraw) {
 function password({ store, user }) {
   if (store.mode === 'demo') return card('🔑 الباسورد', empty('مش متاح في الوضع التجريبي.'));
   const email = user.realEmail || user.email;
+  if (isPhoneMember(email)) return ''; // داخل برقم الموبايل ومالوش إيميل يوصله لينك
   const msg = h('span', { class: 'small' });
   const btn = h('button', { onclick: async () => {
     btn.disabled = true; msg.textContent = ' بيبعت…';
@@ -94,6 +96,6 @@ async function push({ store }) {
 async function mySessions(store, user) {
   const list = (await store.sessions({ email: user.email }).catch(() => [])).slice(0, 15);
   return card('🕒 آخر دخولاتي', list.length ? h('ul', { class: 'list' }, list.map(s => h('li', {},
-    h('span', {}, when(s.start), h('br'), h('small', { class: 'muted' }, [s.device, { passkey: 'بالبصمة', password: 'بالباسورد' }[s.method] || 'جوجل'].filter(Boolean).join(' · '))),
+    h('span', {}, when(s.start), h('br'), h('small', { class: 'muted' }, [s.device, { passkey: 'بالبصمة', password: 'بالباسورد', phone: 'برقم الموبايل' }[s.method] || 'جوجل'].filter(Boolean).join(' · '))),
     h('small', {}, 'نشاط ', dur(s.activeSec))))) : empty('مفيش جلسات لسه.'));
 }
