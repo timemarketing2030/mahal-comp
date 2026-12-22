@@ -4,6 +4,7 @@
 import { h, empty } from '../../core/ui.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
+import { roleIn } from '../../core/permissions.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import { weeksCard } from './score.js';
 import * as M from './plan-model.js';
@@ -32,7 +33,7 @@ export async function render(ctx) {
       // المنتجات بأقسامها (من كتالوج المنصة) لاختيار المنتج
       let prods = [];
       if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { const seen = new Set();
-        prods = l.filter(i => !i.deleted && i.name && !seen.has(i.name) && seen.add(i.name)).map(i => ({ name: String(i.name), cat: String(i.category || 'من غير قسم').split('›').pop().trim() })).slice(0, 1500); }).catch(() => {});
+        prods = l.filter(i => !i.deleted && i.name && !seen.has(i.name) && seen.add(i.name)).map(i => ({ name: String(i.name), cat: String(i.category || 'من غير قسم').split('›').pop().trim(), img: [i.images?.[0]].map(x => typeof x === 'string' ? x : x?.url).find(u => /^https:\/\//.test(u || '')) || '', url: [i.url, ...Object.values(i.links || {}).map(x => x?.url)].find(u => /^https:\/\//.test(u || '')) || '' })).slice(0, 1500); }).catch(() => {});
       const fridayOk = !!ctx.brand?.modules?.content?.planFriday; // سيرفر الاستوديو بيقبل الجمعة؟ (إعداد)
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
@@ -71,16 +72,20 @@ export async function render(ctx) {
         root.replaceChildren(head, wkCard, reviewView(state, items, draft));
       };
 
+      const pimg = p => { if (!p?.img) return h('span', { class: 'pl-pimg pl-noimg' }, '🏷️'); const i = h('img', { class: 'pl-pimg', src: p.img, loading: 'lazy', alt: '' }); i.addEventListener('error', () => { i.style.visibility = 'hidden'; }, { once: true }); return i; };
       // ───── اختيار المنتج: بالقسم أو بالبحث، أو «بدون منتج» ─────
       const pickProduct = (r, done) => {
         const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
         const cats = [...new Set(prods.map(p => p.cat))].sort(); let cat = '', q = '';
         const list = h('div', { class: 'pl-plist' }), chips = h('div', { class: 'chips' });
         const choose = (name, none) => { r.product = name; r.noProduct = !!none; close(); done(); };
-        const fill = () => { const l = prods.filter(p => (!cat || p.cat === cat) && (!q || p.name.toLowerCase().includes(q)));
+        const card = p => h('button', { class: 'pl-pitem' + (r.product === p.name ? ' on' : ''), title: p.name, onclick: () => choose(p.name) }, pimg(p), h('span', { class: 'pl-pname' }, p.name));
+        const fill = () => { const l = prods.filter(p => (!cat || p.cat === cat) && (!q || p.name.toLowerCase().includes(q))), shown = l.slice(0, 120);
           chips.replaceChildren(h('button', { class: 'chip' + (!cat ? ' on' : ''), onclick: () => { cat = ''; fill(); } }, 'كل الأقسام'), ...cats.map(c => h('button', { class: 'chip' + (cat === c ? ' on' : ''), onclick: () => { cat = c; fill(); } }, `${c} (${prods.filter(p => p.cat === c).length})`)));
-          list.replaceChildren(...(l.length ? l.slice(0, 80).map(p => h('button', { class: 'pl-pitem' + (r.product === p.name ? ' on' : ''), onclick: () => choose(p.name) }, p.name, h('span', { class: 'small muted' }, ' · ' + p.cat))) : [empty('مفيش منتج بالاسم ده.')]),
-            ...(l.length > 80 ? [h('div', { class: 'small muted' }, `و${l.length - 80} كمان: اكتب في البحث أو اختار قسم.`)] : [])); };
+          // مقسومة أقسام: عنوان القسم وتحته كروت منتجاته بصورها
+          const groups = cats.filter(c => shown.some(p => p.cat === c)).map(c => [h('div', { class: 'pl-pcat' }, c), h('div', { class: 'pl-pgrid' }, shown.filter(p => p.cat === c).map(card))]);
+          list.replaceChildren(...(l.length ? groups.flat() : [empty('مفيش منتج بالاسم ده.')]),
+            ...(l.length > shown.length ? [h('div', { class: 'small muted' }, `و${l.length - shown.length} كمان: اكتب في البحث أو اختار قسم.`)] : [])); };
         const free = h('input', { placeholder: 'أو اكتب اسم تاني (لو مش في القايمة)', value: prods.some(p => p.name === r.product) ? '' : r.product || '' });
         d.append(h('div', { style: 'display:flex;gap:8px;justify-content:space-between;align-items:center' }, h('b', {}, 'اختار المنتج'), h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')),
           h('button', { class: 'btn', style: 'width:100%;margin:10px 0', onclick: () => choose('', true) }, '🚫 بدون منتج (محتوى عام)'),
@@ -115,7 +120,7 @@ export async function render(ctx) {
               badge.textContent = hs.some(x => x[0] === 'bad') ? '⛔' : hs.length ? '⚠️' : ''; 
               sum.textContent = String(r.design || r.tov || r.caption || '').split('\n')[0].slice(0, 70) || (r.type ? 'لسه من غير فكرة' : 'اختار النوع'); });
             const types = h('div', { class: 'pl-seg' }, M.PL_TYPES.map(t => h('button', { class: r.type === t ? 'on' : '', disabled: ro, onclick: () => { r.type = t; if (t === 'ريل' && !r.design) r.shoot = 'تصوير'; touch(); fill(); } }, t)));
-            const prodB = h('button', { class: 'btn small', disabled: ro, onclick: () => pickProduct(r, () => { touch(); fill(); }) }, r.product ? '🏷️ ' + r.product.slice(0, 40) : r.noProduct ? '🚫 بدون منتج' : '🏷️ اختار المنتج');
+            const prodB = h('button', { class: 'btn small pl-prodb', disabled: ro, onclick: () => pickProduct(r, () => { touch(); fill(); }) }, r.product ? [prods.find(p => p.name === r.product)?.img ? pimg(prods.find(p => p.name === r.product)) : '🏷️ ', h('span', {}, r.product.slice(0, 40))] : r.noProduct ? '🚫 بدون منتج' : '🏷️ اختار المنتج');
             const det = h('details', { class: 'card pl-row' + (r.tag ? ' pl-' + r.tag : ''), open: openRows.has(r), ontoggle: e => { e.target.open ? openRows.add(r) : openRows.delete(r); } },
               h('summary', {}, h('b', { class: 'pl-n' }, String(k + 1)),
                 h('span', { class: 'pl-date' }, M.day(r.date) ? `${M.weekday(r.date)} ${+M.day(r.date).slice(8)}` : r.type === 'ستوري' ? 'طول الشهر' : 'من غير تاريخ'),
@@ -150,18 +155,22 @@ export async function render(ctx) {
         let planSheet = planSheets.find(d => d.id === mk) || null;
         // شيت الخطة على جوجل شيت: بيتولد مرة للشهر في فولدر محتوى البراند (بسطور الشهر، ولو فاضي بيتوزّع الأول)، وبعدها الزرار بيفتحه
         const sheetBtn = h('button', { class: 'btn', title: 'جوجل شيت للشهر ده في درايف البراند، يتملى هناك ويتسحب هنا' }, planSheet?.url ? '📄 افتح شيت الخطة' : '📄 اعمل شيت الخطة');
-        sheetBtn.onclick = async () => {
-          if (planSheet?.url) { window.open(planSheet.url, '_blank', 'noopener'); return; }
+        const makeSheet = async remake => {
           if (!rows.length) M.autoPlan(rows, mk, { events: ev, friday: fridayOk });
           rows.forEach(r => { r.rid ||= M.newRid(); }); touch(); fill();
           sheetBtn.disabled = true; sheetBtn.textContent = '⏳ بيعمل الشيت…';
           try { await flush();
-            const ci = k => M.SHEET_COLS.findIndex(c => c[0] === k);
-            planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', header: M.sheetHeader(), rows: M.toSheetRows(rows),
-              lists: { [ci('type')]: M.PL_TYPES, [ci('shoot')]: ['تصميم', 'تصوير'], [ci('product')]: prods.map(x => x.name).slice(0, 500) }, hide: [ci('rid')] });
+            const L = M.sheetLayout(rows, `خطة محتوى ${M.monthName(mk)}`);
+            planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', remake: !!remake, layout: L, products: M.sheetProducts(prods).slice(0, 800),
+              lists: { [L.cols.shoot]: ['تصميم', 'تصوير'] }, hide: [L.cols.rid] });
             sheetBtn.textContent = '📄 افتح شيت الخطة'; pullBtn.style.display = '';
-            if (await uiConfirm('شيت الخطة جاهز.\nاتعمل في درايف البراند واتشارك مع فريق المحتوى. املاه هناك وارجع اضغط «اسحب من الشيت». منى تكتب تصحيح الكابشن في عمود «مراجعة منى» وهو اللي بيتسحب.', { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
-          } catch (e) { sheetBtn.textContent = '📄 اعمل شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
+            if (await uiConfirm('شيت الخطة جاهز.\nمتقسّم بوستات وريلز وكاروسيل وستوري، والمنتج بيتختار من قايمة ولينكه بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». منى تكتب تصحيح الكابشن في عمود «مراجعة منى».', { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
+          } catch (e) { sheetBtn.textContent = planSheet?.url ? '📄 افتح شيت الخطة' : '📄 اعمل شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
+        sheetBtn.onclick = () => { if (planSheet?.url) { window.open(planSheet.url, '_blank', 'noopener'); return; } makeSheet(false); };
+        // مدير القسم: شيت جديد بالشكل الحالي. القديم بيتسمّى «(قديم)» ويفضل في الدرايف، واللي اتكتب فيه ومااتسحبش مابيتنقلش.
+        const remakeBtn = roleIn(ctx.member, bid, 'content') === 'manager' ? h('button', { class: 'btn small', style: planSheet?.url ? '' : 'display:none', title: 'شيت جديد للشهر بسطور الخطة اللي هنا. القديم بيفضل في الدرايف باسم «قديم».', onclick: async () => {
+          if (!await uiConfirm('نعمل شيت جديد للشهر ده؟\nهيتعمل بسطور الخطة اللي على المنصة دلوقتي. الشيت القديم هيتسمّى «قديم» ويفضل في الدرايف، وأي حاجة مكتوبة فيه ومااتسحبتش مش هتتنقل، فاسحب الأول لو فيه كتابة جديدة.', { ok: 'اعمل شيت جديد' })) return;
+          makeSheet(true); } }, '♻ شيت جديد') : null;
         const pullBtn = h('button', { class: 'btn', style: planSheet?.url ? '' : 'display:none', title: 'يجيب اللي اتكتب في شيت الخطة. مفيش حاجة هنا بتتمسح.' }, '⤵ اسحب من الشيت');
         pullBtn.onclick = async () => { pullBtn.disabled = true; const t0 = pullBtn.textContent; pullBtn.textContent = '⏳ بيسحب…';
           try { const r = await store.call('planSheet', { brandId: bid, month: mk, action: 'read' }); await takeSheet(r.values, true); }
@@ -186,7 +195,7 @@ export async function render(ctx) {
               if (!await uiConfirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية؟ من غير التواريخ.`, { ok: 'انسخ السطور' })) return;
               M.draftRows(a).forEach(o => { o.date = ''; delete o.idea_id; rows.push(o); }); touch(); fill(); } },
               h('option', { value: '' }, '⤵ ابدأ من خطة شهر فات…'), archMonths.map(m => h('option', { value: m }, M.monthName(m)))) : null,
-            sheetBtn, pullBtn,
+            sheetBtn, pullBtn, remakeBtn,
             h('button', { class: 'btn', title: 'لو عندك شيت تاني: انسخ خلاياه والصقها', onclick: pasteSheet }, '📋 الصق من شيت تاني'),
             rows.length ? h('button', { class: 'btn small', onclick: () => { const all = rows.every(r => openRows.has(r)); rows.forEach(r => all ? openRows.delete(r) : openRows.add(r)); fill(); } }, '↕ افتح/اقفل الكل') : null,
             cnt, saved),

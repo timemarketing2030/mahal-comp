@@ -157,7 +157,7 @@ test('الخطة من شيت: شيت متقسم أقسام (بوستات/ريل�
   assert.deepEqual([rows[0].type, rows[0].shoot, rows[0].date, rows[0].product, rows[0].design, rows[0].tov, rows[0].caption], ['بوست', 'تصميم', '', 'منتج تجربة', 'تصوير ماكرو، إضاءة دافئة', 'كلام على التصميم', 'كابشن مصحح']);
   assert.match(rows[0].notes, /العنوان: عنوان أول/); assert.match(rows[0].notes, /سطر "تاني"/);
   assert.deepEqual([rows[1].type, rows[1].shoot, rows[1].date, rows[1].subtitle, rows[1].tov], ['ريل', 'تصوير', '2027-01-05', 'ريل تجربة', 'الهوك: هوك\nمشهد 1']);
-  assert.deepEqual(unknown, ['لينك المنتج']);
+  assert.deepEqual(unknown, []);
 });
 
 test('الخطة من شيت: القالب بيتنزّل ويترفع زي ما هو، ولصق الخلايا (تاب) شغال، والدمج بيسيب المكتوب', async () => {
@@ -209,4 +209,26 @@ test('شيت الخطة: عمود مراجعة منى بيبقى هو الكاب
   assert.equal(S.planSheetState('planDecide', { decision: 'approve' }, 'plan_ok').lock, false);
   assert.deepEqual(S.planSheetState('planDecide', { decision: 'approve' }, 'shoot'), { state: 'اتعتمدت ✓', lock: true });
   assert.equal(S.planSheetState('save', {}), null);
+});
+
+test('شيت الخطة بالشكل المقسّم: أقسام بالنوع، ويتقري زي ما اتولد', () => {
+  const a = { ...M.blank(), date: '2027-01-03', type: 'بوست', design: 'فكرة بوست', tov: 'كلام التصميم', caption: 'ك1', product: 'عود', rid: 'r1' };
+  const b = { ...M.blank(), date: '2027-01-02', type: 'ريل', design: 'فكرة ريل', tov: 'نص الريل', subtitle: 'عنوان', shoot: 'تصوير', rid: 'r2' };
+  const c = { ...M.blank(), type: 'ستوري', design: 'ستوري يومي', rid: 'r3' };
+  const L = M.sheetLayout([a, b, c], 'خطة محتوى يناير 2027');
+  assert.deepEqual(L.sections.map(x => [x.name, x.rows.length]), [['البوستات', 1], ['الريلز', 1], ['الكاروسيل', 0], ['الستوري', 1]]);
+  assert.equal(L.header[L.cols.product], 'المنتج'); assert.ok(L.header[L.cols.rid].startsWith(M.SHEET_HEADS.rid));
+  for (const hd of M.SHEET_HEADS.ensure) assert.ok(L.header.includes(hd));
+  const reel = L.sections[1].rows[0], ci = k => M.G_COLS.findIndex(x => x[0] === k);
+  assert.equal(reel[ci('script')], 'نص الريل'); assert.equal(reel[ci('tov')], ''); assert.equal(L.sections[0].rows[0][ci('tov')], 'كلام التصميم');
+  const t = M.layoutTable(L); t.push(L.header.map((_, i) => i === ci('design') ? 'سطر جديد اتكتب تحت' : ''));
+  const r = M.fromSheet(t, '2027-01');
+  assert.equal(r.unknown.length, 0); assert.equal(r.rows.length, 4);
+  const by = Object.fromEntries(r.rows.map(x => [x.rid || 'new', x]));
+  assert.equal(by.r1.type, 'بوست'); assert.equal(by.r1.tov, 'كلام التصميم'); assert.equal(by.r1.product, 'عود');
+  assert.equal(by.r2.type, 'ريل'); assert.equal(by.r2.tov, 'نص الريل'); assert.equal(by.r2.subtitle, 'عنوان'); assert.equal(by.r2.shoot, 'تصوير');
+  assert.equal(by.r3.type, 'ستوري'); assert.equal(by.new.type, 'ستوري');
+  const merged = M.mergeSheet([a, b, c].map(x => ({ ...x })), r.rows);
+  assert.equal(merged.length, 4);
+  assert.deepEqual(M.sheetProducts([{ name: 'ب', cat: 'عطور', url: 'https://x/b', img: 'http://bad' }, { name: 'أ', cat: 'العود', url: '', img: 'https://x/a.jpg' }]), [['العود', 'أ', '', 'https://x/a.jpg'], ['عطور', 'ب', 'https://x/b', '']]);
 });

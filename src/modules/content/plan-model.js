@@ -214,7 +214,7 @@ const SHEET_ALIASES = {
   date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date'], type: ['النوع', 'نوع المحتوى', 'type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
   title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو'],
   hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
-  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة منى', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'],
+  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة منى', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'], plink: ['لينك المنتج', 'رابط المنتج'],
 };
 const SECTION = [['كاروسيل', /كاروسيل|كروسيل|carousel/i], ['ريل', /ريل|فيديو|reel/i], ['ستوري', /ستوري|story/i], ['بوست', /بوست|تصميم|post/i]];
 const nrm = s => String(s ?? '').replace(/[\u200e\u200f]/g, '').trim();
@@ -298,3 +298,24 @@ export const sheetHeader = () => SHEET_COLS.map(c => c[1]);
 export const toSheetRows = rows => rows.map(r => SHEET_COLS.map(([k]) => String((k === 'title' ? r.subtitle : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : r[k]) ?? '')));
 // رقم الشيت من لينكه
 export const sheetIdOf = u => (String(u || '').match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1] || '';
+
+// ===== شكل جوجل شيت الخطة (قريب من شيت الكاتب): عنوان، صف عناوين، وقسم لكل نوع (البوستات / الريلز / الكاروسيل / الستوري) =====
+export const G_COLS = [['n', 'م'], ['date', 'التاريخ'], ['title', 'تايتل الفكرة'], ['design', 'الفكرة وشرح التصميم'], ['hook', 'الهوك (أول 3 ثواني)'], ['script', 'النص المنطوق (مقسم مشاهد)'],
+  ['product', 'المنتج'], ['plink', 'لينك المنتج'], ['tov', 'TOV'], ['caption', 'الكابشن'], ['fixed', 'مراجعة منى للكابشن'], ['ref', 'ريفيرنس'], ['shoot', 'تصميم ولا تصوير'], ['notes', 'ملاحظات'],
+  ['state', 'الحالة (من المنصة)'], ['rid', 'رقم السطر (ماتغيّروش)']];
+export const G_SECTIONS = [['بوست', 'البوستات'], ['ريل', 'الريلز'], ['كاروسيل', 'الكاروسيل'], ['ستوري', 'الستوري']];
+const gi = k => G_COLS.findIndex(c => c[0] === k);
+// سطور المسودة ← { title, header, sections: [{ name, rows }], cols: { product, plink, shoot, rid } }. كلام الريل بيروح عمود «النص المنطوق» والباقي TOV.
+export function sheetLayout(rows, title) {
+  const cell = (r, k, i) => k === 'n' ? String(i + 1) : k === 'title' ? (r.subtitle || '') : k === 'script' ? (r.type === 'ريل' ? r.tov : '') : k === 'tov' ? (r.type === 'ريل' ? '' : r.tov)
+    : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['hook', 'plink', 'fixed', 'state'].includes(k) ? '' : (r[k] ?? '');
+  const sorted = [...rows].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+  return { title, header: G_COLS.map(c => c[1]),
+    sections: G_SECTIONS.map(([type, name]) => ({ name, rows: sorted.filter(r => (PL_TYPES.includes(r.type) ? r.type : 'بوست') === type).map((r, i) => G_COLS.map(([k]) => String(cell(r, k, i) ?? ''))) })),
+    cols: { product: gi('product'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };
+}
+// الشيت المتولّد كجدول واحد (زي ما السحب بيرجّعه): للاختبار والوضع التجريبي
+export const layoutTable = L => [[L.title], L.header, ...L.sections.flatMap(s => [[s.name], ...s.rows])];
+// منتجات الكتالوج لتاب «المنتجات» في الشيت: [القسم، الاسم، اللينك، الصورة] مترتبة بالقسم
+export const sheetProducts = prods => [...prods].sort((a, b) => a.cat.localeCompare(b.cat, 'ar') || a.name.localeCompare(b.name, 'ar'))
+  .map(p => [p.cat, p.name, /^https:\/\//.test(p.url || '') ? p.url : '', /^https:\/\//.test(p.img || '') ? p.img : '']);

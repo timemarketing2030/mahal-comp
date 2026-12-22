@@ -3083,7 +3083,7 @@ async function contentRole(auth, brandId) {
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
 export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a)));
 // خطة الشهر على جوجل شيت (توليد وسحب): شوف src/studio/sheet.js
-export const planSheet = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, planSheetHandler(db, WS));
+export const planSheet = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, planSheetHandler(db, WS));
 
 export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const d = req.data || {}, act = String(d.action || '');
