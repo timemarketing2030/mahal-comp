@@ -591,9 +591,30 @@ export async function render(ctx) {
     });
   }
 
+  // المدير اللي مش هو اللي بيصدر (مدير البراند مثلًا): ملخص بالأرقام والمتأخر اللي محتاج تدخله، والتفاصيل ورا زرار
+  const brief = isMgr && !canIss;
+  let details = false;
+  function summary() {
+    if (err) return h('div', { class: 'card' }, empty('⚠️ ' + err));
+    if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
+    const late = open_().filter(isLate), oth = (others || []).length, openB = (mine || []).filter(b => b.status === 'open').length;
+    const tile = (n, label, warn) => h('div', { class: 'ff-sum' + (warn && n ? ' warn' : '') }, h('b', {}, n), h('span', {}, label));
+    return h('div', {},
+      late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${late.length} طلب متأخر — محتاج تدخلك`),
+        h('div', { class: 'muted small' }, `فاتوا ${Number(R.lateHours) || 24} ساعة من غير بوليصة:`),
+        late.map(p => h('div', { class: 'ff-line small' }, h('b', {}, p.ref), ' · ', p.msg ? p.msg.split('—')[0].trim() : 'جاهز ولسه ماتصدرش'))) : null,
+      h('div', { class: 'card' }, h('strong', {}, 'حالة التجهيز دلوقتي'),
+        h('div', { class: 'ff-sums' }, tile(readyList().length, 'جاهز للإصدار'), tile(held().length, 'واقف محتاج قرار', true), tile(atSupport().length, 'عند خدمة العملاء'),
+          oth ? tile(oth, 'طلبات منصات تانية') : null, openB ? tile(openB, 'تجميعات مفتوحة') : null),
+        h('div', { class: 'muted small' }, late.length ? 'الباقي ماشي مع اللي بيصدر، وانت محتاج تبص على المتأخر بس.' : 'مفيش حاجة متأخرة، والشغل ماشي مع اللي بيصدر ✓')),
+      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: () => { details = true; draw(); } }, 'اعرض الطلبات بالتفصيل ←')));
+  }
+
   function draw() {
     if (full) return;
+    if (brief && !details) return root.replaceChildren(summary());
     root.replaceChildren(...[
+      brief ? h('button', { class: 'btn small', onclick: () => { details = false; draw(); } }, '← رجوع للملخص') : null,
       actions(), orders(), ...(otherChannels() || []), myBundles(), sentBundles(), bundles(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
   }
