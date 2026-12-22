@@ -1,5 +1,7 @@
 // «مكتبة الميديا» في استوديو المحتوى: كل الملفات اللي اترفعت (خام ونهائي) من القطع ومن الرفع العام، بفلترة ولينك الدرايف،
 // شكلها فولدرات: المكتبة ← القسم (بلانات الشهور، فيديوهات، كامبينات، بلوجرز، فيديوهات خام، صور، حسب المنتج) ← الفولدر ← الملفات مترتبة بالنوع (library-model.js).
+// «📸 صور المنتجات»: صور منتجات البراند من دالة libraryProducts (قراية بس، من غير أسعار)، فولدرات بأقسام المتجر وجواها المنتجات.
+// أي حد ليه دور في المحتوى بيشوف المكتبة؛ اللي مش في فريق الاستوديو بيشوفها من غير رفع ولا تصنيف.
 // ملفات البلوجرز بتتقري من قسم البلوجرز (m/influencers/media) لمن له دور فيه بس، ورفعها من هناك.
 // ورفع ملف عام على الدرايف بأي حجم (أجزاء ٨ ميجا) بسيرفر الاستوديو (libUploadStart / libUploadChunk).
 // سجل الملفات العامة على المنصة نفسها: brands/<b>/m/content/media/<id> (سيرفر الاستوديو القديم مافيهوش libAdd).
@@ -8,6 +10,7 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import * as M from './plan-model.js';
 import * as L from './library-model.js';
+import * as PM from '../../../functions/src/library-model.js';
 import { roleIn } from '../../core/permissions.js';
 
 const CH = 8 * 1048576, ICON = { video: '🎬', image: '🖼️', file: '📄' };
@@ -43,13 +46,15 @@ export async function render(ctx) {
       const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email), api = studioApi(ctx, R);
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase();
       const me = await R.one('rows', 'team__' + em);
-      if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
-      const roles = rolesOf(me), can = r => roles.includes('admin') || roles.includes(r), ro = !!ctx.viewAs;
+      const roles = rolesOf(me), can = r => roles.includes('admin') || roles.includes(r), ro = !!ctx.viewAs || !me;
       const sheet = name => R.list('rows', R.F.where('s', '==', name)).catch(() => []);
+      // صور المنتجات: مرة واحدة، ومن غير ما توقّف باقي المكتبة
+      let pimgs = null, pErr = '', redraw = () => {};
+      store.call('libraryProducts', { brandId: ctx.brand.id }).then(r => { pimgs = r.products || []; }).catch(e => { pimgs = []; pErr = e.message || 'مش متاحة دلوقتي'; }).then(() => redraw());
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
       let prods = [];
       if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
-      const f = { q: '', sec: '', group: '', open: null };
+      const f = { q: '', sec: '', group: '', open: null, prod: null };
       const bid = ctx.brand.id, infOn = !!ctx.brand.modules?.influencers?.enabled, infSee = infOn && !!roleIn(ctx.member, bid, 'influencers');
       const inf = c => infSee ? store.mdocs(bid, 'influencers', c).catch(() => []) : Promise.resolve([]);
       const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
@@ -83,7 +88,7 @@ export async function render(ctx) {
               mine ? h('button', { class: 'btn small', onclick: e => mark(it, e.target) }, it.status === 'published' ? '↩️ مش منشور' : '✓ اتنشر') : null,
               mine ? h('button', { class: 'btn small', onclick: () => classify(it) }, '🗂️ صنّف') : null)); };
         const img = (it, alt) => it ? h('img', { src: `https://drive.google.com/thumbnail?id=${encodeURIComponent(it.file_id)}&sz=w400`, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, alt)) }) : h('span', {}, alt);
-        const nav = (sec, open = null) => { const s = L.SECTIONS.find(x => x.id === sec); Object.assign(f, { sec: sec || '', group: sec === f.sec && open != null ? f.group : s?.group || '', open }); shown = 60; fill(); };
+        const nav = (sec, open = null) => { const s = L.SECTIONS.find(x => x.id === sec); Object.assign(f, { sec: sec || '', group: sec === f.sec && open != null ? f.group : s?.group || '', open, prod: null }); shown = 60; fill(); };
         const folder = x => h('button', { class: 'md-card md-folder', onclick: () => nav(f.sec, x.key) },
           h('div', { class: 'md-thumb' }, img(x.items.find(i => i.file_id && i.kind !== 'file'), '📁')),
           h('b', {}, String(x.label).slice(0, 70)), h('span', { class: 'small muted' }, [`${x.items.length} ملف`, x.pieces.length ? `${x.pieces.length} قطعة` : ''].filter(Boolean).join(' · ')));
@@ -96,15 +101,34 @@ export async function render(ctx) {
         const tile = s => { const l = items.filter(s.test), locked = s.id === 'bloggers' && !infSee, n = L.folders(l, s.group, s.id === 'plans' || s.id === 'camps' ? { ideas, camps } : {}).filter(x => x.key).length;
           return h('button', { class: 'md-tile', onclick: () => nav(s.id) }, h('span', { class: 'md-ico' }, s.icon), h('b', {}, s.name), h('span', { class: 'small muted' }, s.hint),
             h('span', { class: 'small' }, locked ? '🔒 للي ليه دور في البلوجرز' : `${n} فولدر · ${l.length} ملف`)); };
-        const fill = () => { const s = L.SECTIONS.find(x => x.id === f.sec), inSec = s ? items.filter(s.test) : items;
+        // ───── صور المنتجات: قسم المتجر ← المنتج ← صوره ─────
+        const pic = u => h('a', { class: 'md-card md-pic', href: u, target: '_blank', rel: 'noopener' }, h('div', { class: 'md-thumb' }, h('img', { src: u, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '🖼️')) })), h('span', { class: 'small' }, '↗ افتح الصورة'));
+        const pFolder = (label, sub, cover, go) => h('button', { class: 'md-card md-folder', onclick: go }, h('div', { class: 'md-thumb' }, cover ? h('img', { src: cover, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '📁')) }) : h('span', {}, '📁')), h('b', {}, String(label).slice(0, 70)), h('span', { class: 'small muted' }, sub));
+        const pCard = p => pFolder(p.name || p.sku, [p.sku, `${p.images.length} صورة`, p.soon ? 'لسه مانزلش المتجر' : p.hidden ? 'مخفي' : ''].filter(Boolean).join(' · '), p.images[0], () => { f.sec = 'pimgs'; f.open = p.category; f.prod = p.id; fill(); });
+        const pTile = () => h('button', { class: 'md-tile', onclick: () => { Object.assign(f, { sec: 'pimgs', open: null, prod: null }); fill(); } }, h('span', { class: 'md-ico' }, '📸'), h('b', {}, 'صور المنتجات'), h('span', { class: 'small muted' }, 'صور كل منتج بأقسام المتجر'),
+          h('span', { class: 'small' }, pimgs == null ? 'بيحمّل…' : pErr ? '⚠️ مش متاحة دلوقتي' : `${PM.productCats(pimgs).length} قسم · ${pimgs.length} منتج`));
+        const fillP = () => { const list = (pimgs || []).filter(p => PM.matchProduct(p, f.q)), cats = PM.productCats(list), cat = f.open != null ? cats.find(c => c.key === f.open) : null, prod = f.prod ? (pimgs || []).find(p => p.id === f.prod) : null;
+          const sep = () => h('span', { class: 'muted' }, '‹'), to = (open, pr = null) => () => { f.open = open; f.prod = pr; fill(); };
+          crumb.replaceChildren(h('button', { class: 'btn small', onclick: () => nav('') }, '📚 المكتبة'), sep(), f.open != null ? h('button', { class: 'btn small', onclick: to(null) }, '📸 صور المنتجات') : h('b', {}, '📸 صور المنتجات'),
+            ...(f.open != null ? [sep(), prod ? h('button', { class: 'btn small', onclick: to(f.open) }, `📁 ${f.open}`) : h('b', {}, '📁 ', f.open)] : []), ...(prod ? [sep(), h('b', {}, prod.name || prod.sku)] : []),
+            h('span', { class: 'small muted md-sum' }, prod ? `${prod.images.length} صورة` : `${(cat ? cat.products : list).length} منتج`));
+          if (pimgs == null) return body.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل صور المنتجات…'));
+          if (pErr) return body.replaceChildren(empty('صور المنتجات مش متاحة دلوقتي: ' + pErr));
+          if (prod) return body.replaceChildren(h('div', { class: 'small muted', style: 'margin-bottom:10px' }, [prod.sku, prod.category, prod.soon ? 'لسه مانزلش المتجر' : ''].filter(Boolean).join(' · '), prod.folder ? [' · ', h('a', { href: prod.folder, target: '_blank', rel: 'noopener' }, '📁 فولدره على الدرايف')] : null), h('div', { class: 'md-grid' }, prod.images.map(pic)));
+          if (!list.length) return body.replaceChildren(empty(f.q ? 'مفيش منتج بالاسم ده.' : 'لسه مفيش منتجات بصور.'));
+          if (cat || f.q) return body.replaceChildren(h('div', { class: 'md-grid' }, (cat ? cat.products : list).slice(0, shown).map(pCard)), (cat ? cat.products : list).length > shown ? h('div', { style: 'text-align:center;margin-top:10px' }, h('button', { class: 'btn', onclick: () => { shown += 60; fill(); } }, 'اعرض كمان')) : '');
+          body.replaceChildren(h('div', { class: 'md-grid' }, cats.map(c => pFolder(c.label, `${c.products.length} منتج`, c.products[0]?.images[0], to(c.key))))); };
+        redraw = () => { if (f.sec === 'pimgs' || (!f.sec)) fill(); };
+        const fill = () => { if (f.sec === 'pimgs') return fillP(); const s = L.SECTIONS.find(x => x.id === f.sec), inSec = s ? items.filter(s.test) : items;
           const all = s ? L.folders(inSec, f.group, { ideas, camps }) : null, cur = all && f.open != null ? all.find(x => x.key === f.open) || { key: f.open, label: '', items: [], pieces: [] } : null;
           const scope = cur ? cur.items : inSec, sep = () => h('span', { class: 'muted' }, '‹');
           crumb.replaceChildren(s ? h('button', { class: 'btn small', onclick: () => nav('') }, '📚 المكتبة') : h('b', {}, '📚 المكتبة'),
             ...(s ? [sep(), cur ? h('button', { class: 'btn small', onclick: () => nav(s.id) }, `${s.icon} ${s.name}`) : h('b', {}, `${s.icon} ${s.name}`)] : []), ...(cur ? [sep(), h('b', {}, '📁 ', cur.label)] : []),
             h('span', { class: 'small muted md-sum' }, total(f.q ? scope.filter(match) : scope)),
             ...(s && !cur && !f.q && L.groupsFor(s).length > 1 ? [h('span', { class: 'md-seg' }, L.groupsFor(s).map(g => h('button', { class: g === f.group ? 'on' : '', onclick: () => { f.group = g; fill(); } }, L.GROUPS[g])))] : []));
-          if (f.q) return body.replaceChildren(...files(scope.filter(match), 'مفيش ملفات بالاسم ده هنا.'));
-          if (!s) return body.replaceChildren(h('div', { class: 'md-tiles' }, L.SECTIONS.filter(x => (x.id !== 'files' || items.some(x.test)) && (x.id !== 'bloggers' || infOn)).map(tile)));
+          const hits = f.q && !s ? (pimgs || []).filter(p => PM.matchProduct(p, f.q)).slice(0, 24) : [];
+          if (f.q) return body.replaceChildren(...(hits.length ? [h('h4', { class: 'md-h' }, '📸 صور المنتجات', h('span', { class: 'small muted' }, ` ${hits.length}`)), h('div', { class: 'md-grid' }, hits.map(pCard))] : []), ...(hits.length && !scope.some(match) ? [] : files(scope.filter(match), 'مفيش ملفات بالاسم ده هنا.')));
+          if (!s) return body.replaceChildren(h('div', { class: 'md-tiles' }, L.SECTIONS.filter(x => (x.id !== 'files' || items.some(x.test)) && (x.id !== 'bloggers' || infOn)).map(tile), pTile()));
           if (!cur) return body.replaceChildren(all.length ? h('div', { class: 'md-grid' }, all.map(folder)) : empty(s.id === 'bloggers' ? (infSee ? 'لسه مفيش ملفات بلوجرز. بتترفع من قسم «البلوجرز» وبتظهر هنا لوحدها.' : 'ملفات البلوجرز بتظهر للي ليه دور في قسم البلوجرز بس.') : 'لسه مفيش ملفات في القسم ده.'));
           const miss = L.missing(cur);
           body.replaceChildren(...(miss.length ? [h('details', { class: 'card', open: !scope.length }, h('summary', {}, h('strong', {}, `📝 قطع لسه من غير ملفات (${miss.length})`)), miss.map(pieceRow))] : []), ...(scope.length || !miss.length ? files(scope, 'الفولدر ده لسه فاضي.') : [])); };
