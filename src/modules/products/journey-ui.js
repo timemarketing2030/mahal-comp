@@ -4,6 +4,7 @@ import { h, money, empty } from '../../core/ui.js';
 import { uiConfirm } from '../../core/dialog.js';
 import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
+import { CONNECTORS } from '../../connectors/index.js';
 import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
 import { hasRoleIn } from '../../core/permissions.js';
 
@@ -66,25 +67,31 @@ export function journeyTab(env) {
   // نفس تقسيمة التطبيق القديم: الموظف «مطلوب مني ← قبل الاعتماد ← كل الطلبات ← اللي خلصت»،
   // والمتابعة (المشاهد والإدارة) «الإنجاز ← المتابعة ← الفريق ← اللي خلصت». المشاهد مالوش سجل ولا أسعار.
   const editable = can.full ? [] : editList(cfg, who, items);
-  const finished = items.filter(i => i.journey && !i.deleted && !i.journey.pending && i.status !== 'journey');
+  const finished = finishedOf(items);
   const worker = duties.length > 0;
   const follow = [['progress', '📊 الإنجاز'], ['board', `📋 المتابعة (${inJ.length})`], ['team', '👥 الفريق']];
   const views = (can.lite
     ? [...follow, ['done', `✨ اللي خلصت (${finished.length})`], ['mine', `📥 مطلوب مني (${mine.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`]]
     : can.full
-    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
+    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], !env.home && env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], !env.home && ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
     : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
   if (want?.startsWith('journey:')) { sessionStorage.removeItem('mahal_tab'); ui.view = want.slice(8); }
+  // «يترفع فين؟» و«اللي خلصت» للإدارة بقوا في «المنتجات» جوه المتجر الأساسي: اللينك القديم يوديه هناك
+  if (can.full && !can.lite && env.home && ['where', 'done'].includes(ui.view)) { const v = ui.view; ui.view = 'mine'; goHome(env, v); }
   if (!views.some(([k]) => k === ui.view)) ui.view = can.full && !can.lite ? (mine.length ? 'mine' : 'progress') : views[0][0];
   const extra = can.full && (env.extra || []).find(x => x[0] === ui.view); // تابات من index.js (الأعمدة والمخزون، والكتالوج لو مفيش متجر أساسي)
   const body = extra ? extra[2]() : ui.view === 'where' ? targetsView(env) : ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
     : ui.view === 'progress' ? progressView(env, cfg, who, allOpen) : ui.view === 'team' ? teamView(env, cfg, who, allOpen) : ui.view === 'done' ? doneView(env, finished)
     : ui.view === 'edit' ? editView(env, cfg, who, editable) : mineView(env, cfg, who, mine);
   const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد.') : null;
+  const after = can.full && !can.lite && env.home ? h('p', { class: 'muted small' }, 'المنتج اللي يخلص رحلته بيروح «المنتجات» جوه ', CONNECTORS[env.home]?.name || env.home, ': ',
+    [['catalog', '📋 الكتالوج'], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], ['done', `✨ اللي خلصت (${finished.length})`], ['cfg', '⚙️ الإعدادات']].filter(Boolean)
+      .flatMap(([k, l], i) => [i ? ' · ' : null, h('a', { href: `#/${env.brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', `products:${env.home}:${k}`) }, l)])) : null;
   return h('div', { class: 'jr' },
     h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.view === k ? 'on' : '', onclick: () => { ui.view = k; env.redraw(false); } }, l))),
+    after,
     noCfg,
     !duties.length && !who.isMgr ? h('p', { class: 'muted small' }, 'اسمك مش على أي مرحلة في الرحلة؛ بتتابع الشغل بس.') : null,
     body);
@@ -206,7 +213,9 @@ function teamView(env, cfg, who, allOpen) {
 }
 
 // ─────────── ✨ اللي خلصت: المنتجات اللي عدّت الرحلة بصورها، حسب القسم ───────────
-function doneView(env, all) {
+export const finishedOf = items => (items || []).filter(i => i.journey && !i.deleted && !i.journey.pending && i.status !== 'journey');
+const goHome = (env, v) => { sessionStorage.setItem('mahal_tab', `products:${env.home}:${v}`); location.hash = `#/${env.brand.id}/channels`; };
+export function doneView(env, all) {
   if (!all.length) return empty('لسه مفيش منتج خلص الرحلة.');
   // علامة لكل منصة قدام كل منتج، والعدّاد فوق بيفلتر
   const st = statesOf(env, all), has = (i, s) => Object.values(st.get(i.id) || {}).some(x => x.s === s);
