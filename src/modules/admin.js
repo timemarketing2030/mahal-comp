@@ -9,7 +9,6 @@ import { socialConnectView } from './social-connect.js';
 import { googleConnectView } from './google-connect.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
-import { outOfRank } from './star/rules.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: القسم المفتوح، تاب البراند، العضو المفتوح.
 const ui = { sec: 'team', btab: 'identity', member: null, permBrand: null, q: '' };
@@ -503,12 +502,7 @@ async function team({ store, user }, redraw, go) {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
             if (e.target.checked && !confirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`)) { e.target.checked = false; return; }
             m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id)); redraw();
-          } }), ' مدير نظام كامل'),
-        m.isOwner || m.isAdmin ? null : h('label', { class: 'check', title: 'درجته بتتحسب وتبان، من غير مركز ولا ميدالية' }, h('input', {
-          type: 'checkbox', checked: outOfRank(m), onchange: async e => {
-            if (e.target.checked) m.noRank = true; else delete m.noRank;
-            await store.saveMember(m, `${m.noRank ? 'خرّج' : 'رجّع'} ${m.name || m.email} ${m.noRank ? 'من' : 'لـ'} ترتيب الموظف المثالي`);
-          } }), ' برّه ترتيب الموظف المثالي')),
+          } }), ' مدير نظام كامل')),
       m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : brandList.map(B => memberRoles(m, B, store)),
       m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
         if (!confirm(`تشيل ${m.name || m.email} من الفريق؟ مش هيقدر يدخل المنصة تاني.`)) return;

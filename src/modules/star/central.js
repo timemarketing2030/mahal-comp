@@ -1,8 +1,8 @@
 // الترتيب المركزي للموظف المثالي من برّه القسم (لوحة المالك بتعرض أداء كل واحد من غير ما تفتح القسم).
 // نفس خطوات computeCentral في index.js: قواعد كل براند + أرقام الشهر + الحضور من سجل الدخول + أرقام الاستوديو، وبعدين combineCentral.
-import { mergeRules, starRolesOf, outOfRank, scoreMonth, combineCentral, attendanceFromSessions, workDaysIn, localParts, DEFAULT_RULES } from './rules.js';
+import { mergeRules, starRolesOf, scoreMonth, combineCentral, attendanceFromSessions, workDaysIn, localParts, DEFAULT_RULES } from './rules.js';
 
-const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward', 'trackSince'];
+const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward', 'trackSince', 'successMargin'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] !== undefined).map(k => [k, o[k]]));
 const parse = j => { try { return JSON.parse(j || '{}'); } catch { return {}; } };
 const nextYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
@@ -24,7 +24,7 @@ export async function centralRows(store, brands, ym = ymNow()) {
     const docs = coll => store.mdocs(B.id, 'star', coll).catch(() => []);
     const [cfg, inputs] = await Promise.all([docs('config'), docs('inputs')]);
     const R = rulesFor(parse(cfg.find(d => d.id === 'rules')?.json));
-    const ppl = members.map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(R, m, B), out: outOfRank(m) })).filter(p => p.roles.length);
+    const ppl = members.map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(R, m, B) })).filter(p => p.roles.length);
     const input = structuredClone(inputs.find(d => d.id === ym) || {});
     if (auto) for (const [e, a] of Object.entries(auto)) input.attendance = { ...input.attendance, [e]: { ...a, ...(input.attendance?.[e] || {}) } };
     if (B.modules?.content?.enabled && B.modules?.content?.legacyUrl) {

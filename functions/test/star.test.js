@@ -1,7 +1,8 @@
 // «الموظف المثالي»: حساب الدرجة بأرقام وهمية بالكامل
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, combineCentral, outOfRank } from '../../src/modules/star/rules.js';
+import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, combineCentral } from '../../src/modules/star/rules.js';
+import { brandSuccess } from '../../src/modules/star/brand-success.js';
 
 const R = mergeRules({});
 
@@ -160,26 +161,23 @@ test('الأيام قبل بداية تسجيل الدخول بتتحسب الت
   assert.deepEqual(attendanceFromSessions(R, ses, '2026-12'), { 'a@x': { presentDays: 1, onTimeDays: 0 } });
 });
 
-test('برّه الترتيب: درجته بتتحسب، من غير مركز ولا فوز، واللي بعده بياخد مركزه', () => {
-  assert.equal(outOfRank({ noRank: true, brands: {} }), true);
-  assert.equal(outOfRank({ brands: { b1: { manager: true } } }), false);
-  const n = v => ({ fulfillment: { sameDayPct: v, accuracyPct: v } });
-  const people = [{ email: 'boss', out: true }, { email: 'a' }, { email: 'b' }].map(p => ({ ...p, roles: ['fulfillment'] }));
-  const rows = scoreMonth(R, people, { numbers: { boss: n(95), a: n(80), b: n(60) } });
-  for (const rs of [rows, combineCentral(R, [{ brand: { id: 'x', name: 'x' }, rules: R, rows }])]) {
-    const by = Object.fromEntries(rs.map(r => [r.email, r]));
-    assert.ok(by.boss.score > by.a.score);
-    assert.deepEqual([by.boss.rank, by.a.rank, by.b.rank], [null, 1, 2]);
-    assert.equal(by.boss.eligible, false);
-    assert.equal(winners(rs).star.email, 'a');
-    assert.equal(winners(rs).roles.fulfillment.email, 'a');
-  }
-});
-
 test('مدير البراند مابيتقيّمش على الإدارة، ولو ليه دور تاني بيتقيّم عليه', () => {
   const roles = b1 => starRolesOf(R, { brands: { b1 } }, 'b1');
   assert.deepEqual(roles({ manager: true, modules: {} }), []);
   assert.deepEqual(roles({ manager: true, modules: { ads: 'manager', content: 'manager' } }), []);
   assert.deepEqual(roles({ manager: true, modules: { ads: 'manager', fulfillment: 'fulfillment' } }), ['fulfillment']);
   assert.deepEqual(roles({ modules: { ads: 'manager' } }), ['brandManager']); // مدير قسم: زي ما هو
+});
+
+test('نجاح البراند: المبيعات قدام التارجت + الربح + الفريق، والناقص بيتشال', () => {
+  const brand = { id: 'b1', name: 'ب', modules: { ads: { monthTarget: '31000' } } };
+  const rows = [{ email: 'a', score: 80, roles: [{ brandId: 'b1' }] }, { email: 'm', score: 10, roles: [{ brandId: 'b1' }] }, { email: 'z', score: 0, roles: [{ brandId: 'b2' }] }];
+  const base = { brand, rows, managers: ['m'], to: '2026-12-10', marginTarget: 10 };
+  const s = brandSuccess({ ...base, sum: { totals: { revenue: 5000, net: 250 } } }); // المطلوب لحد يوم 10 = 10000
+  assert.deepEqual(s.parts.map(p => Math.round(p.ratio * 100)), [50, 50, 80]);
+  assert.equal(s.score, 60);
+  assert.equal(s.partial, false);
+  assert.equal(brandSuccess({ ...base, sum: { totals: { revenue: 20000, net: -900 } } }).score, 60); // 100 و0 و80
+  const no = brandSuccess({ ...base, brand: { id: 'b1', name: 'ب' }, sum: null });
+  assert.equal(no.score, 80); assert.equal(no.partial, true);
 });

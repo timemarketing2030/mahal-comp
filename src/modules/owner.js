@@ -5,6 +5,7 @@
 import { h, money, brandLogo } from '../core/ui.js';
 import { roleIn, hasRoleIn } from '../core/permissions.js';
 import { collectTasks } from './home.js';
+import { brandSuccess, successText, managersOf } from './star/brand-success.js';
 
 export const isObserver = m => !!(m?.isOwner && !m?.isAdmin);
 
@@ -44,7 +45,7 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-legend span { color:#8193a8; font-size:.82em; }
 .dash-legend small { display:block; color:#a9b8c9; font-size:.78em; margin-top:2px; }
 .dash-team { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; }
-.dash-p { background:#1b2838; border-radius:12px; padding:10px 12px; display:grid; gap:6px; }
+.dash-p { background:#1b2838; border-radius:12px; padding:10px 12px; display:grid; gap:6px; align-content:start; }
 .dash-p.off { opacity:.55; }
 .dash-p .nm { display:flex; justify-content:space-between; gap:6px; font-weight:600; }
 .dash-p .st { font-size:.8em; color:#a9b8c9; }
@@ -112,7 +113,8 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   // ----- الفلوس (نفس أرقام الحسابات المجمّعة) -----
   const accs = accBrands(member, brands);
   if (!accs.length) { [tSold, tSpent, tNet].forEach(t => { t.v.textContent = '—'; }); where.replaceChildren(h('div', { class: 'dash-dim' }, 'الحسابات مش متفعّلة هنا.')); }
-  else store.call('accountingSummary', { brandIds: accs.map(b => b.id), from: ym + '-01', to: today }).then(r => {
+  const accP = accs.length ? store.call('accountingSummary', { brandIds: accs.map(b => b.id), from: ym + '-01', to: today }) : null;
+  if (accP) accP.then(r => {
     const T = r.combined?.totals || r.brands[0].totals;
     const days = r.combined?.days || r.brands[0].days;
     const td = days.find(d => d.date === today) || { revenue: 0, orders: 0 };
@@ -148,7 +150,11 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
 
   // ----- الفريق: الدخول النهارده من سجل الجلسات + درجة الموظف المثالي للشهر -----
   const since = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
-  Promise.all([store.members(), store.sessions({ since }), import('./star/central.js').then(S => S.centralRows(store, brands)).catch(() => [])]).then(([mem, ses, perf]) => {
+  Promise.all([store.members(), store.sessions({ since }), import('./star/central.js').then(S => S.centralRows(store, brands)).catch(() => []),
+    accP?.catch(() => null), store.workspace().then(w => JSON.parse(w?.starRules || '{}').successMargin).catch(() => null)]).then(([mem, ses, perf, acc, margin]) => {
+    // نجاح البراند لمديره (برّه ترتيب الموظفين)
+    const succ = brands.map(b => ({ b, ms: managersOf(mem, b.id).map(m => m.email) })).filter(x => x.ms.length)
+      .map(({ b, ms }) => brandSuccess({ brand: b, sum: acc?.brands.find(x => x.brandId === b.id), rows: perf || [], managers: ms, to: today, marginTarget: margin ?? undefined }));
     const staff = mem.filter(m => !m.isOwner && !m.isAdmin && brands.some(b => hasRoleIn(m, b)));
     const first = {}, secs = {};
     for (const s of ses) { const e = String(s.email || '').toLowerCase(); if (!first[e] || s.start < first[e]) first[e] = s.start; secs[e] = (secs[e] || 0) + (+s.activeSec || 0); }
@@ -156,13 +162,15 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
     const on = m => !!first[m.email.toLowerCase()], sc = m => score[m.email.toLowerCase()]?.score ?? -1;
     tTeam.v.textContent = `${staff.filter(on).length}/${staff.length}`; tTeam.s.textContent = 'دخلوا المنصة النهارده';
     const color = s => s >= 85 ? '#5fd3b0' : s >= 65 ? '#e7c86a' : '#ff8a80';
+    const perfBar = (l, v) => h('div', { class: 'dash-perf' }, h('span', {}, l), h('span', { class: 'tr' }, v != null ? h('i', { style: `width:${Math.min(100, v)}%;background:${color(v)}` }) : null), h('b', {}, v != null ? Math.round(v) : '—'));
     teamNote.textContent = 'الأداء من 100: الشغل المطلوب من كل واحد + الالتزام + تقييم المدير. الأيام اللي قبل ما المنصة تبدأ تسجّل الدخول محسوبة التزام للكل.';
     team.replaceChildren(...staff.slice().sort((a, b) => on(b) - on(a) || sc(b) - sc(a)).map(m => {
-      const e = m.email.toLowerCase(), p = score[e];
+      const e = m.email.toLowerCase(), p = score[e], mine = succ.filter(s => s.managers.includes(m.email));
       return h('div', { class: 'dash-p' + (on(m) ? '' : ' off') },
-        h('div', { class: 'nm' }, h('span', {}, h('i', { class: 'dash-dot' }), m.name || m.email), p?.rank && p.rank <= 3 ? h('span', {}, ['🥇', '🥈', '🥉'][p.rank - 1]) : p?.out ? h('small', { class: 'dash-dim' }, p.why) : !p && Object.values(m.brands || {}).some(b => b?.manager) ? h('small', { class: 'dash-dim' }, 'مدير البراند') : null),
+        h('div', { class: 'nm' }, h('span', {}, h('i', { class: 'dash-dot' }), m.name || m.email), p?.rank && p.rank <= 3 ? h('span', {}, ['🥇', '🥈', '🥉'][p.rank - 1]) : null),
         h('div', { class: 'st' }, on(m) ? `دخل ${hm(first[e])} · ${Math.round(secs[e] / 60)} دقيقة شغل` : 'مادخلش النهارده'),
-        h('div', { class: 'dash-perf' }, h('span', {}, 'الأداء'), h('span', { class: 'tr' }, p?.score != null ? h('i', { style: `width:${Math.min(100, p.score)}%;background:${color(p.score)}` }) : null), h('b', {}, p?.score != null ? Math.round(p.score) : '—')));
+        !p && mine.length ? null : perfBar('الأداء', p?.score),
+        mine.map(s => [perfBar('نجاح ' + s.brandName, s.score), h('div', { class: 'st' }, successText(s))]));
     }));
     if (!staff.length) team.replaceChildren(h('div', { class: 'dash-dim' }, 'مفيش فريق متسجل لسه.'));
   }).catch(() => team.replaceChildren(h('div', { class: 'dash-dim' }, 'الفريق مش متاح دلوقتي.')));
