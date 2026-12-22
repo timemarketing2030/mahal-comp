@@ -18,11 +18,11 @@ export const WORKSPACE_ID = 'mahal';
 export const FIRESTORE_DB = 'mahal';
 
 export const APP_NAME = 'Mahal Comp';
-export const APP_VERSION = '0.92.0';
+export const APP_VERSION = '0.92.1';
 
-// الدخول برقم الموبايل (كود SMS بفلوس). مقفول لحد ما: مزوّد Phone يتفعّل في Firebase، وSMS region policy = السعودية ومصر بس،
-// ودوال phoneStart وmemberPhone تتنشر. ساعتها خليها true.
-export const PHONE_LOGIN = false;
+// الدخول برقم الموبايل (كود SMS بفلوس). false = الزرار وخانة الرقم يستخبوا. محتاج في Firebase: مزوّد Phone متفعّل،
+// وSMS region policy = السعودية ومصر بس (زي LOCAL في phone-model.js).
+export const PHONE_LOGIN = true;
 
 // إشعارات الموبايل (push): مفتاح Web Push من Firebase ← Project settings ← Cloud Messaging ← Web Push certificates.
 // المفتاح ده عام (مش سر). فاضي = الجرس جوه المنصة شغال، بس من غير إشعار على الموبايل.
