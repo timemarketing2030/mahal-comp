@@ -712,3 +712,18 @@ main img, main video { max-width:100%; }
 }
 @keyframes mdlgIn { from { opacity:0; transform:translateY(8px) scale(.98); } } @keyframes mdlgUp { from { transform:translateY(100%); } }
 @media (prefers-reduced-motion:reduce) { .mdlg[open] { animation:none; } }
+
+/* تجهيز الطلبات: ملاحظة/وقف الطلب، ووصلة التجهيز في الإدارة */
+.ff-note { display:flex; flex-direction:column; gap:6px; }
+.ff-note.hold { background:#fdecea; border-radius:8px; padding:8px; }
+.ff-note b { overflow-wrap:anywhere; }
+.fl-list { list-style:none; margin:6px 0; padding:0; display:grid; gap:10px; }
+.fl-row { display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:10px 0; border-top:1px solid var(--line); min-width:0; }
+.fl-row:first-child { border-top:0; }
+.fl-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.fl-url { display:flex; gap:8px; align-items:center; flex-wrap:wrap; max-width:100%; }
+.fl-url code { overflow-wrap:anywhere; }
+.fl-form { width:100%; }
+.fl-form > summary { cursor:pointer; }
+.fl-field { display:flex; flex-direction:column; gap:4px; margin:8px 0; max-width:420px; }
+.fl-field input { width:100%; min-width:0; }
