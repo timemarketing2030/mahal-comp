@@ -203,3 +203,82 @@ export function autoPlan(rows, month, { events = [], friday = false, dailyStory 
 // صف scoreMonth بمفاتيح مقاييس دور «المحتوى» في الموظف المثالي
 export const starRow = r => ({ name: r.name, onTimePct: r.onTimePct ?? null, delivered: r.done || 0, stars: r.avgStars ?? null, ideas: r.ideasOk || 0,
   replyMin: r.replied ? r.replyMin : null, returned: r.returned || 0 });
+
+// ===== الخطة من شيت وإليه (قالب يتنزّل CSV ويتملى برّه، ثم يترفع أو يتلصق) =====
+// أعمدة القالب بالترتيب. أي شيت تاني بيتقري بأسماء الأعمدة (SHEET_ALIASES) حتى لو ترتيبه مختلف أو متقسم أقسام (البوستات / الريلز…).
+export const SHEET_COLS = [['date', 'التاريخ'], ['type', 'النوع'], ['shoot', 'تصميم ولا تصوير'], ['product', 'المنتج'], ['title', 'عنوان الفكرة'], ['design', 'الفكرة وشرح التصميم'],
+  ['tov', 'الكلام على التصميم أو في الفيديو'], ['caption', 'الكابشن'], ['ref', 'ريفيرنس'], ['notes', 'ملاحظات']];
+const SHEET_ALIASES = {
+  date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date'], type: ['النوع', 'نوع المحتوى', 'type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
+  title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو'],
+  hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
+  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'],
+};
+const SECTION = [['كاروسيل', /كاروسيل|كروسيل|carousel/i], ['ريل', /ريل|فيديو|reel/i], ['ستوري', /ستوري|story/i], ['بوست', /بوست|تصميم|post/i]];
+const nrm = s => String(s ?? '').replace(/[\u200e\u200f]/g, '').trim();
+const cellVal = s => { const v = nrm(s); return /^[—–-]+$/.test(v) ? '' : v; };
+export const typeOf = s => { const v = nrm(s); return v ? (SECTION.find(([, re]) => re.test(v)) || [''])[0] : ''; };
+const colOf = head => { const hname = nrm(head).toLowerCase(); if (!hname) return null;
+  for (const [k, al] of Object.entries(SHEET_ALIASES)) if (al.some(a => hname === a.toLowerCase())) return k;
+  for (const [k, al] of Object.entries(SHEET_ALIASES)) if (al.some(a => hname.startsWith(a.toLowerCase()))) return k;
+  return null; };
+
+// CSV/TSV ← جدول (بيفهم الخلايا اللي فيها سطور جديدة وعلامات تنصيص). الفاصل بيتعرف لوحده.
+export function parseTable(text) {
+  const s = String(text || '').replace(/^\ufeff/, ''), head = s.slice(0, 4000), n = re => (head.match(re) || []).length;
+  const d = n(/\t/g) && n(/\t/g) >= n(/,/g) / 3 ? '\t' : n(/,/g) ? ',' : n(/;/g) ? ';' : '\t';
+  const out = []; let row = [], cur = '', q = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) { if (c === '"') { if (s[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += c; }
+    else if (c === '"' && cur === '') q = true;
+    else if (c === d) { row.push(cur); cur = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(cur); cur = ''; out.push(row); row = []; }
+    else cur += c;
+  }
+  if (cur !== '' || row.length) { row.push(cur); out.push(row); }
+  return out.filter(r => r.some(x => nrm(x)));
+}
+// تاريخ الشيت ← YYYY-MM-DD جوه شهر الخطة: «2027-01-05»، «5/1/2027»، «5/1»، أو رقم اليوم بس
+export function sheetDate(v, month) {
+  const s = nrm(v).replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)); if (!s) return '';
+  const p2 = n => String(n).padStart(2, '0'); let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return `${m[1]}-${p2(m[2])}-${p2(m[3])}`;
+  if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2,4}))?$/))) return `${m[3] ? (m[3].length === 2 ? '20' + m[3] : m[3]) : month.slice(0, 4)}-${p2(m[2])}-${p2(m[1])}`;
+  if ((m = s.match(/^(\d{1,2})$/)) && +m[1] >= 1 && +m[1] <= 31) return `${month}-${p2(m[1])}`;
+  return '';
+}
+// جدول ← سطور مسودة. بيرجّع { rows, skipped, unknown } (unknown = أعمدة مافهمناهاش).
+export function fromSheet(table, month) {
+  const rows = [], unknown = new Set(); let map = null, sect = '', skipped = 0;
+  for (const line of table) {
+    const cells = line.map(nrm), full = cells.filter(Boolean);
+    const keys = cells.map(colOf), hits = keys.filter(Boolean).length;
+    if (hits >= 2 && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?)$/i.test(c)) unknown.add(c); }); continue; }
+    if (full.length === 1 && typeOf(full[0]) && full[0].length < 40) { sect = typeOf(full[0]); continue; }
+    if (!map) continue;
+    const g = {}; map.forEach((k, i) => { if (k && cellVal(line[i])) g[k] = g[k] ? g[k] + '\n' + cellVal(line[i]) : cellVal(line[i]); });
+    if (!(g.design || g.caption || g.tov || g.title || g.script || g.product)) { if (full.length > 1) skipped++; continue; }
+    const r = blank(); r.type = typeOf(g.type) || sect || 'بوست';
+    r.date = sheetDate(g.date, month); r.product = g.product || '';
+    r.design = g.design || g.title || '';
+    r.tov = [g.hook && r.type === 'ريل' ? 'الهوك: ' + g.hook : g.hook, g.script, g.tov].filter(Boolean).join('\n');
+    if (r.type === 'ريل') r.subtitle = g.title || '';
+    r.caption = g.fixed || g.caption || ''; r.ref = g.ref || '';
+    r.notes = [g.notes, g.title && r.type !== 'ريل' && g.design ? 'العنوان: ' + g.title : '', g.fixed && g.caption && g.fixed !== g.caption ? 'الكابشن قبل المراجعة:\n' + g.caption : ''].filter(Boolean).join('\n');
+    r.shoot = /تصوير/.test(g.shoot || '') ? 'تصوير' : /تصميم/.test(g.shoot || '') ? 'تصميم' : r.type === 'ريل' ? 'تصوير' : 'تصميم';
+    rows.push(r);
+  }
+  return { rows, skipped, unknown: [...unknown] };
+}
+// سطور المسودة ← CSV بيفتح في جوجل شيت وإكسيل (BOM + CRLF)
+export function toCsv(rows) {
+  const q = v => { const s = String(v ?? ''); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const line = r => SHEET_COLS.map(([k]) => q(k === 'title' ? (r.subtitle || '') : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : r[k])).join(',');
+  return '\ufeff' + [SHEET_COLS.map(c => q(c[1])).join(','), ...rows.map(line)].join('\r\n') + '\r\n';
+}
+// دمج المرفوع مع المسودة: السطور المكتوبة بتفضل، والفاضية بتتشال، والمرفوع بيتضاف مترتب بالتاريخ
+export function mergeSheet(rows, incoming) {
+  const keep = rows.filter(filled), out = [...keep, ...incoming];
+  return out.map((r, i) => [r, i]).sort((a, b) => (a[0].date || '9999').localeCompare(b[0].date || '9999') || a[1] - b[1]).map(x => x[0]);
+}

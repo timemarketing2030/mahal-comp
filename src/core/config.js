@@ -18,7 +18,7 @@ export const WORKSPACE_ID = 'mahal';
 export const FIRESTORE_DB = 'mahal';
 
 export const APP_NAME = 'Mahal Comp';
-export const APP_VERSION = '0.82.0';
+export const APP_VERSION = '0.91.0';
 
 // الدخول برقم الموبايل (كود SMS بفلوس). مقفول لحد ما: مزوّد Phone يتفعّل في Firebase، وSMS region policy = السعودية ومصر بس،
 // ودوال phoneStart وmemberPhone تتنشر. ساعتها خليها true.

@@ -2,7 +2,7 @@
 // ومتابعة قطعها بعد التوزيع. الداتا في الاستوديو نفسه (شيت المسودات + قطع الأفكار)، والإجراءات بسيرفره
 // (planDraftSave / planUpload / planEdit / planDecide) بنفس صلاحياته: الكاتب يكتب، المراجع يراجع، المعتمد يعتمد.
 import { h, empty } from '../../core/ui.js';
-import { uiConfirm } from '../../core/dialog.js';
+import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import { weeksCard } from './score.js';
@@ -145,6 +145,23 @@ export async function render(ctx) {
         const auto = async () => { const n0 = rows.length;
           if (n0 && !await uiConfirm('توزّع شغل الشهر؟ هيتضاف سطر لكل يوم فاضي (يوم بوست ويوم فيديو)، والسطور الموجودة بتفضل زي ما هي.', { ok: 'وزّع الشهر' })) return;
           const n = M.autoPlan(rows, mk, { events: ev, friday: fridayOk }); touch(); fill(); toast(n ? `اتضاف ${n} سطر. اكتب الأفكار واختار المنتجات.` : 'كل أيام الشهر فيها سطور خلاص'); };
+        // القالب والرفع من شيت: القالب = سطور الشهر زي ما هي (ولو فاضي بيتوزّع الأول)، والمرفوع بيتضاف والمكتوب بيفضل
+        const dlTemplate = () => {
+          let out = rows; if (!out.length) { out = []; M.autoPlan(out, mk, { events: ev, friday: fridayOk }); }
+          const a = h('a', { href: URL.createObjectURL(new Blob([M.toCsv(out)], { type: 'text/csv;charset=utf-8' })), });
+          a.download = `خطة ${M.monthName(mk)}.csv`; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+          toast('القالب نزل. افتحه في جوجل شيت أو إكسيل واملاه.'); };
+        const takeSheet = async text => {
+          const r = M.fromSheet(M.parseTable(text), mk);
+          if (!r.rows.length) { uiError('مالقيتش سطور في الشيت.\nلازم صف عناوين فيه «الكابشن» أو «الفكرة وشرح التصميم»، وتحته سطور المحتوى. نزّل القالب وامشي عليه.'); return; }
+          const c = M.counts(r.rows), kept = rows.filter(M.filled).length, nod = r.rows.filter(x => !x.date && x.type !== 'ستوري').length;
+          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), kept ? `السطور المكتوبة عندك (${kept}) هتفضل، والفاضية هتتشال.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
+          if (!await uiConfirm('نضيف سطور الشيت للخطة؟\n' + lines.join('\n'), { ok: 'ضيف السطور' })) return;
+          rows.splice(0, rows.length, ...M.mergeSheet(rows, r.rows)); touch(); fill(); toast(`اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
+        const sheetFile = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', style: 'display:none', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+          if (/\.xlsx?$/i.test(f.name)) { uiError('الملف ده إكسيل.\nمن جوجل شيت: ملف ← تنزيل ← CSV، أو انسخ الخلايا واضغط «الصق من شيت».'); return; }
+          takeSheet(await f.text()); } });
+        const pasteSheet = async () => { const t = await uiPrompt('الصق خلايا الشيت هنا\nحدد الجدول كله في جوجل شيت بصف العناوين، انسخه، والصقه.', '', { long: true, ok: 'اقرا السطور' }); if (t && t.trim()) takeSheet(t); };
         fill();
         return h('div', { class: 'st-plan' },
           note ? h('div', { class: 'card', style: 'border-color:#e9c46a;background:#fffaf0' }, h('b', {}, '↩️ الخطة رجعت بملاحظات: '), String(note)) : null,
@@ -156,6 +173,9 @@ export async function render(ctx) {
               if (!await uiConfirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية؟ من غير التواريخ.`, { ok: 'انسخ السطور' })) return;
               M.draftRows(a).forEach(o => { o.date = ''; delete o.idea_id; rows.push(o); }); touch(); fill(); } },
               h('option', { value: '' }, '⤵ ابدأ من خطة شهر فات…'), archMonths.map(m => h('option', { value: m }, M.monthName(m)))) : null,
+            h('button', { class: 'btn', title: 'ملف CSV بسطور الشهر، يتملى في جوجل شيت أو إكسيل', onclick: dlTemplate }, '⬇️ نزّل القالب'),
+            h('button', { class: 'btn', title: 'ملف CSV من القالب أو من شيت الفريق', onclick: () => sheetFile.click() }, '⬆️ ارفع شيت'),
+            h('button', { class: 'btn', onclick: pasteSheet }, '📋 الصق من شيت'), sheetFile,
             rows.length ? h('button', { class: 'btn small', onclick: () => { const all = rows.every(r => openRows.has(r)); rows.forEach(r => all ? openRows.delete(r) : openRows.add(r)); fill(); } }, '↕ افتح/اقفل الكل') : null,
             cnt, saved),
           fridayOk ? null : h('div', { class: 'small muted', style: 'margin:0 6px 8px' }, 'الجمعة لسه برّه التوزيع لحد ما سيرفر الاستوديو يقبلها.'),

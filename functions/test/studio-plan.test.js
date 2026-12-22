@@ -146,3 +146,31 @@ test('أقسام المكتبة: خطط، كامبينات، بلوجرز، خا
   assert.deepEqual(L.folders([], 'campaign', { camps: [{ id: 'K1', name: 'الشتا' }, { id: 'K2', name: 'رمضان' }], ideas }).map(f => f.label).sort(), ['الشتا', 'رمضان'].sort());
   assert.equal(L.folders(items.filter(i => i.personId), 'person')[0].label, 'سارة');
 });
+
+test('الخطة من شيت: شيت متقسم أقسام (بوستات/ريلز) بأعمدة الفريق بيتقري صح', async () => {
+  const M = await import('../../src/modules/content/plan-model.js');
+  const csv = ['أفكار محتوى - بيعية', 'البوستات', 'م,التاريخ,تايتل الفكرة,الفكرة وشرح التصميم,الهوك (أول 3 ثواني),النص المنطوق (مقسم مشاهد),المنتج,لينك المنتج,TOV,الكابشن,ريفيرنس,,مراجعة وتصحيح للكابشن',
+    '1,,عنوان أول,"تصوير ماكرو، إضاءة دافئة",—,—,منتج تجربة,https://x.test/p1,كلام على التصميم,"سطر أول\nسطر ""تاني""",https://x.test/ref,,كابشن مصحح', '', 'الريلز',
+    'م,التاريخ,تايتل الفكرة,الفكرة وشرح التصميم,الهوك (أول 3 ثواني),النص المنطوق (مقسم مشاهد),المنتج', '1,5/1,ريل تجربة,فكرة الريل,هوك,مشهد 1,منتج تاني', '2,7,,,,,'].join('\n');
+  const { rows, unknown } = M.fromSheet(M.parseTable(csv), '2027-01');
+  assert.equal(rows.length, 2);
+  assert.deepEqual([rows[0].type, rows[0].shoot, rows[0].date, rows[0].product, rows[0].design, rows[0].tov, rows[0].caption], ['بوست', 'تصميم', '', 'منتج تجربة', 'تصوير ماكرو، إضاءة دافئة', 'كلام على التصميم', 'كابشن مصحح']);
+  assert.match(rows[0].notes, /العنوان: عنوان أول/); assert.match(rows[0].notes, /سطر "تاني"/);
+  assert.deepEqual([rows[1].type, rows[1].shoot, rows[1].date, rows[1].subtitle, rows[1].tov], ['ريل', 'تصوير', '2027-01-05', 'ريل تجربة', 'الهوك: هوك\nمشهد 1']);
+  assert.deepEqual(unknown, ['لينك المنتج']);
+});
+
+test('الخطة من شيت: القالب بيتنزّل ويترفع زي ما هو، ولصق الخلايا (تاب) شغال، والدمج بيسيب المكتوب', async () => {
+  const M = await import('../../src/modules/content/plan-model.js');
+  const a = { ...M.blank(), date: '2027-01-03', type: 'ريل', shoot: 'تصوير', product: 'منتج, بفاصلة', design: 'فكرة\nعلى سطرين', tov: 'كلام', subtitle: 'عنوان', caption: 'كابشن "مهم"', ref: 'r', notes: 'n' };
+  const b = { ...M.blank(), date: '2027-01-04', type: 'ستوري', design: 'سؤال اليوم' };
+  const back = M.fromSheet(M.parseTable(M.toCsv([a, b])), '2027-01').rows;
+  for (const f of M.PL_F) assert.equal(back[0][f], a[f], f);
+  assert.deepEqual([back[1].type, back[1].date, back[1].design], ['ستوري', '2027-01-04', 'سؤال اليوم']);
+  const tsv = 'التاريخ\tالنوع\tالكابشن\n12\tكاروسيل\t"كابشن\nبسطرين"\n';
+  const p = M.fromSheet(M.parseTable(tsv), '2027-02').rows;
+  assert.deepEqual([p[0].date, p[0].type, p[0].caption], ['2027-02-12', 'كاروسيل', 'كابشن\nبسطرين']);
+  assert.equal(M.sheetDate('٥/٢', '2027-02'), '2027-02-05'); assert.equal(M.sheetDate('غلط', '2027-02'), '');
+  const merged = M.mergeSheet([{ ...M.blank(), date: '2027-01-02', type: 'بوست' }, a], [b]);
+  assert.deepEqual(merged.map(r => r.date), ['2027-01-03', '2027-01-04']);
+});
