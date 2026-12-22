@@ -290,7 +290,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 
 /* ✅ مهمة مباشرة */
 .tk-page { display:grid; grid-template-columns: minmax(320px, 5fr) 6fr; gap:18px; align-items:start; }
-@media (max-width: 900px) { .tk-page { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .tk-page { grid-template-columns: minmax(0, 1fr); } }
 .tk-step { padding:12px 0; border-top:1px dashed var(--line); }
 .tk-step:first-of-type { border-top:0; padding-top:4px; }
 .tk-step-h { display:flex; align-items:center; gap:8px; font-weight:700; margin-bottom:8px; }
@@ -400,7 +400,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .chat-back { display:none; }
 @media (max-width: 799px) {
   .chat { grid-template-columns:1fr; height:calc(100vh - 100px); border-radius:12px; }
-  .chat-side { border:0; }
+  .chat-side { border:0; min-width:0; }
   .chat.open .chat-side { display:none; }
   .chat:not(.open) .chat-pane { display:none; }
   .chat-back { display:inline-block; font-size:1.3em; text-decoration:none; }
@@ -649,3 +649,12 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 @media (hover:hover) { .msg:hover .msg-seenby { display:block; } }
 .msg-row.act .msg-seenby { display:block; }
 .chat-panel[data-kind="mention"] { max-height:150px; }
+
+/* ─────────── قاعدة الموبايل والكمبيوتر: نفس المحتوى على المقاسين ومفيش حاجة تطلع بره الشاشة ─────────── */
+main { min-width:0; }
+main select, main input, main textarea { max-width:100%; }
+main img, main video { max-width:100%; }
+.err, .planned, .toast { overflow-wrap:anywhere; }
+@media (max-width: 820px) {
+  main .card > table { display:block; overflow-x:auto; max-width:100%; }
+}
