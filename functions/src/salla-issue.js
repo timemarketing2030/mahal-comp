@@ -10,10 +10,6 @@ import { RULE_DEFAULTS, matcher } from './rules.js';
 const API = 'https://api.salla.dev/admin/v2/';
 // الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
 const ISSUABLE = new Set(['under_review', 'in_progress']);
-// تحويل شركة الشحن بالـ API واقف: في 2026-12-22 أول تحويل قبلته سلة (PUT orders/{id} بـ delivery_method=shipping + courier_id + branch_id + ship_to)
-// رجّع الطلب «استلام من الفرع»، ومسح الشركة والعنوان وتكلفة الشحن. مايتفتحش غير بعد تجربة ناجحة على طلب تجريبي.
-const API_CONVERT = false;
-
 export async function relay() {
   const r = (await getFirestore('mahal').doc('workspaces/mahal/secrets/_salla_relay').get()).data();
   if (!r?.url) throw new Error('الوسيط مش متسجّل');
@@ -100,11 +96,28 @@ export function isTarget(courier, rules) {
 export const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?.company === 'string' ? x.shipping.company : '')
   || (Array.isArray(x?.shipments) ? x.shipments : []).find(s => s?.courier_name && s.type !== 'return')?.courier_name || '';
 
-async function defaultBranch(r, token) {
-  const b = await salla(r, token, 'get', 'branches?per_page=50').catch(() => null);
-  const list = b?.body?.data || [];
-  const d = list.find(x => x.is_default) || list.find(x => x.status === 'active') || list[0];
-  return d?.id || null;
+// تحويل طلب واحد لشركة الشحن البديلة، وبعده بنتأكد من سلة نفسها إن الطلب فضل «شحن» على الشركة الصح بنفس الإجمالي.
+// مابنبعتش branch_id: مع delivery_method=shipping الطلب 307692261 اتقلب «استلام من الفرع» واتمسح عنوانه (2026-12-22)،
+// وشاشة تعديل التوصيل في سلة نفسها بتبعت courier_id + shipping_cost + ship_to من غير فرع.
+// call(method, path, body) = نداء سلة. بيرجّع {ok, msg, flipped, status}. flipped = سلة غيّرت نوع التوصيل أو الشركة غلط.
+export async function convertOrder(call, { id, target, name, shippingCost, shipTo, total }, rules) {
+  const u = await call('put', 'orders/' + id, { delivery_method: 'shipping', courier_id: target, shipping_cost: shippingCost, ship_to: shipTo });
+  if (u.status >= 300) return { ok: false, status: u.status, msg: `تحويل الشركة لـ${name} اترفض: ` + errMsg(u.body) };
+  const s = (await call('get', `orders/${id}/shipments`).catch(() => null))?.body?.data;
+  const list = Array.isArray(s) ? s.filter(x => x?.type !== 'return') : [];
+  const d = u.body?.data || {};
+  if (list.some(x => x.type === 'pickup') || d.delivery_method === 'pickup' || d.features?.pickable) {
+    return { ok: false, status: u.status, flipped: true, msg: `سلة قلبت الطلب «استلام من الفرع» وهو بيتحول لـ${name} — مايتصدرش. رجّعه «شحن وتوصيل» من صفحة الطلب في سلة` };
+  }
+  const courier = courierOf({ shipments: list });
+  if (!courier || !(isTarget(courier, rules) || list.some(x => Number(x.courier_id) === Number(target)))) {
+    return { ok: false, status: u.status, flipped: !!courier, msg: courier ? `الطلب لسه على «${courier}» بعد التحويل لـ${name} — مايتصدرش، راجعه في سلة` : `مقدرتش أتأكد من سلة إن الطلب اتحول لـ${name} — مايتصدرش، راجعه في سلة وبعدين اعمل تحديث` };
+  }
+  const after = Number(d.amounts?.total?.amount ?? d.total?.amount ?? NaN);
+  if (total && Number.isFinite(after) && Math.abs(after - total) > 0.01) {
+    return { ok: false, status: u.status, msg: `اتحول لـ${name} بس الإجمالي اتغير من ${total} لـ ${after} — مايتصدرش، راجع سعر الشحن في سلة` };
+  }
+  return { ok: true, status: u.status };
 }
 
 // عنوان الطلب بالشكل اللي سلة عايزاه: لو التفاصيل فيها أسامي الدولة والمدينة بس، بنجيب أرقامهم من سلة
@@ -143,6 +156,9 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
   const r = await relay(), token = sec.accessToken;
+  // لو تحويل قلب طلب قبل كده، التحويل الأوتوماتيك بيقف للبراند ده لحد ما السبب يتصلح (المستند ده بيتمسح)
+  const breaker = db.doc(`${WS}/secrets/_salla_convert_${brandId}`);
+  const convertStopped = !!(await breaker.get()).data()?.stopped;
   const plan = []; let amazonList = null;
   for (let o of orders) {
     const ref = String(o.ref).trim();
@@ -197,7 +213,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
-    if (item.convert && item.ok !== false && !item.skip && !API_CONVERT) {
+    if (item.convert && item.ok !== false && !item.skip && convertStopped) {
       item.ok = false; item.skip = true; item.manual = found.urls?.admin || null;
       item.msg = `حوّله لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (قلم «شركة التوصيل»، بنفس سعر الشحن)، وبعدها اعمل تحديث هنا وصدّره`;
     }
@@ -210,30 +226,28 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   }
   if (dryRun) return { dryRun: true, plan };
 
-  const toConvert = API_CONVERT ? plan.filter(p => p.id && p.convert && !p.skip) : [];
-  // سلة بترفض تغيير الشركة من غير الفرع اللي بيشحن منه («لا يوجد إعدادات لشركة الشحن!»)، فبنبعت الفرع الافتراضي معاها
-  const branch = toConvert.length ? await defaultBranch(r, token) : null;
-  for (const p of toConvert) {
-    const body = { delivery_method: 'shipping', courier_id: TARGET };
-    if (branch) body.branch_id = branch;
-    // سلة بتطلب مع الشركة: تكلفة الشحن (نفس اللي العميل دفعها، والمجاني 0) وعنوان الشحن بأرقام الدولة والمدينة
+  const name = rules.convertToName || 'الشركة البديلة';
+  let stopped = false;
+  for (const p of plan.filter(p => p.id && p.convert && !p.skip)) {
+    if (stopped) { p.ok = false; p.step = 'convert'; p.msg = `ماتحولش: التحويل الأوتوماتيك لـ${name} وقف بعد مشكلة في الطلب اللي قبله. الطلب ده زي ما هو`; continue; }
     const d = (await salla(r, token, 'get', 'orders/' + p.id).catch(() => null))?.body?.data || null;
-    body.shipping_cost = Number(d?.amounts?.shipping_cost?.amount ?? d?.amounts?.shipping_cost ?? 0) || 0;
-    const to = await resolveShipTo(r, token, d);
-    if (!to) { // تطبيقنا مالوش صلاحية الشحن فسلة مابتديناش عنوان الشحن، والتحويل من غيره بيترفض
-      p.ok = false; p.step = 'convert'; p.manual = d?.urls?.admin || null;
-      p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} محتاج عنوان الشحن، وماعرفناش نقراه من شحنة الطلب في سلة. حوّله من صفحة الطلب في سلة (قلم «شركة التوصيل») وبعدين صدّره من هنا`;
+    p.manual = d?.urls?.admin || null;
+    const to = d && await resolveShipTo(r, token, d);
+    if (!to) {
+      p.ok = false; p.step = 'convert';
+      p.msg = `تحويل الشركة لـ${name} محتاج عنوان الشحن، وماعرفناش نقراه من شحنة الطلب في سلة. حوّله من صفحة الطلب في سلة (قلم «شركة التوصيل») وبعدين صدّره من هنا`;
       continue;
     }
-    body.ship_to = to;
-    const u = await salla(r, token, 'put', 'orders/' + p.id, body);
-    p.convertStatus = u.status;
-    if (u.status >= 300) { p.ok = false; p.step = 'convert'; p.msg = `تحويل الشركة لـ${rules.convertToName || 'الشركة البديلة'} اترفض: ` + errMsg(u.body); continue; }
-    // القاعدة إن الإجمالي مايتغيرش بالتحويل: لو سلة حسبت سعر شحن جديد، الطلب مايتصدرش لحد ما حد يراجعه
-    const after = Number(u.body?.data?.amounts?.total?.amount ?? u.body?.data?.total?.amount ?? NaN);
-    if (p.total && Number.isFinite(after) && Math.abs(after - p.total) > 0.01) {
-      p.ok = false; p.step = 'convert'; p.msg = `اتحول لـ${rules.convertToName || 'الشركة البديلة'} بس الإجمالي اتغير من ${p.total} لـ ${after} — مايتصدرش، راجع سعر الشحن في سلة`;
-    }
+    // نفس تكلفة الشحن اللي العميل دفعها (والمجاني 0)
+    const shippingCost = Number(d.amounts?.shipping_cost?.amount ?? d.amounts?.shipping_cost ?? 0) || 0;
+    // نسخة من العنوان قبل التعديل في مكان مقفول، عشان لو سلة مسحته نقدر نرجّعه. بتتمسح أول ما التحويل ينجح.
+    const backup = db.doc(`${WS}/secrets/_salla_ship_${brandId}_${p.id}`);
+    await backup.set({ ref: p.ref, shipTo: to, shippingCost, courier: p.courier, at: new Date() });
+    const c = await convertOrder((m, path, body) => salla(r, token, m, path, body), { id: p.id, target: TARGET, name, shippingCost, shipTo: to, total: p.total }, rules);
+    p.convertStatus = c.status;
+    if (c.ok) { p.manual = null; await backup.delete().catch(() => null); continue; }
+    p.ok = false; p.step = 'convert'; p.msg = c.msg;
+    if (c.flipped) { stopped = true; p.msg += '. (العنوان القديم محفوظ، والتحويل الأوتوماتيك وقف لحد المراجعة)'; await breaker.set({ stopped: true, ref: p.ref, msg: c.msg, at: new Date() }); }
   }
   const ids = plan.filter(p => p.id && p.ok !== false).map(p => p.id);
   if (!ids.length) return { plan, issued: 0 };
