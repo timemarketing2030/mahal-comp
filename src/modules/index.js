@@ -77,6 +77,8 @@ export const MODULES = [
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
     config: [
       { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده (من غير ما حد يفتح التطبيق القديم)' },
+      { id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
       { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
   },

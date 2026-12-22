@@ -1,15 +1,15 @@
 // سيرفر المنصة بيقرا قاعدة تطبيق المبيعات (Firebase تاني) لوحده، من غير ما حد يفتح المتصفح:
 // نسب بيع السيلز للحسابات، وتقارير الفريق (اللي ما بدأش، آخر اليوم، الأسبوع).
-// قراية بس من ناحيتين: صلاحية حساب السيرفر على المشروع ده Cloud Datastore Viewer، والملف ده مابيطلّعش أي دالة كتابة.
+// salesReader قراية بس. الكتابة الوحيدة في sales-write.js (سحب سلة) عن طريق salesFs، ومقفولة لحد ما البراند يفعّل serverSync.
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { SSO_APPS } from './sso.js';
 import { hashPhone } from './normalize/order.js';
 
 const NAME = 'sales-read';
+export const salesFs = () => getFirestore(getApps().find(a => a.name === NAME) || initializeApp({ projectId: SSO_APPS.sales.projectId }, NAME));
 export function salesReader() {
-  const app = getApps().find(a => a.name === NAME) || initializeApp({ projectId: SSO_APPS.sales.projectId }, NAME);
-  const fs = getFirestore(app);
+  const fs = salesFs();
   return {
     // where: [حقل، علامة، قيمة]
     async list(col, ...where) { let q = fs.collection(col); for (const w of where) q = q.where(...w); return (await q.get()).docs.map(d => ({ id: d.id, ...d.data() })); },
@@ -17,7 +17,7 @@ export function salesReader() {
   };
 }
 export const readError = e => e?.code === 7 || /PERMISSION_DENIED|insufficient permissions/i.test(e?.message || '')
-  ? 'سيرفر المنصة لسه مالوش صلاحية قراية على قاعدة تطبيق المبيعات (Cloud Datastore Viewer).' : String(e?.message || e).slice(0, 200);
+  ? 'سيرفر المنصة لسه مالوش صلاحية كفاية على قاعدة تطبيق المبيعات (IAM في مشروعها).' : String(e?.message || e).slice(0, 200);
 
 // ───── نسب بيع السيلز ─────
 // الطلبات اللي الموظفين علّموها «اشترى» برقم الطلب (followups src=rep) ← صفوف التسجيل في الحسابات

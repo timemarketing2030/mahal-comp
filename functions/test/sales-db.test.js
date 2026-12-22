@@ -72,4 +72,4 @@ test('القراية بتطلب فترة التقرير بس، واليوم بت
   assert.equal(dStr('2027-01-09T22:00:00Z'), today);
 });
 
-test('رسالة الصلاحية الناقصة مفهومة', () => assert.match(readError({ code: 7, message: '7 PERMISSION_DENIED' }), /Cloud Datastore Viewer/));
+test('رسالة الصلاحية الناقصة مفهومة', () => assert.match(readError({ code: 7, message: '7 PERMISSION_DENIED' }), /مالوش صلاحية/));
