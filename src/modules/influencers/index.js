@@ -4,6 +4,7 @@
 // السيرفر (functions/src/influencers.js) بعد كل حفظ ومرة كل يوم: بيحسب مبيعات أكواد الخصم من الطلبات، وبينزّل التعاون المدفوع
 // في الحسابات كمصروف تسويق، وبياخد باك أب لشيت «باك أب - <البراند>» لو فيه تغيير.
 import { h, card, empty, money } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import * as M from './model.js';
 import { libraryTab, uploadBox, mediaCard } from './library.js';
 
@@ -242,7 +243,7 @@ export async function render(ctx) {
       toast('✅ اتحفظ'); ui.edit = null; draw();
     };
     const del = async () => {
-      if (!confirm(`تشيل ${v.name} من الدليل؟ التعاونات القديمة بتفضل.`)) return;
+      if (!await uiConfirm(`تشيل ${v.name} من الدليل؟ التعاونات القديمة بتفضل.`, { ok: 'شيله', danger: true })) return;
       await store.setMdoc(brand.id, 'influencers', 'people', v.id, { deleted: true });
       store.log('influencers', `شال البلوجر ${v.name}`, { brandId: brand.id }); ui.edit = null; draw();
     };
@@ -427,7 +428,7 @@ export async function render(ctx) {
       toast('✅ اتحفظ'); ui.edit = null; draw();
     };
     const del = async () => {
-      if (!confirm('تمسح التعاون ده؟')) return;
+      if (!await uiConfirm('تمسح التعاون ده؟', { ok: 'امسح', danger: true })) return;
       await store.setMdoc(brand.id, 'influencers', 'collabs', v.id, { deleted: true });
       store.log('influencers', `مسح تعاون مع ${v.personName}`, { brandId: brand.id });
       store.call('influencersRefresh', { brandId: brand.id }).catch(() => {});

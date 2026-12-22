@@ -1,6 +1,7 @@
 // شاشات رحلة المنتج جوه قسم المنتجات: مطلوب مني · الطلبات · المتابعة · إعدادات الرحلة.
 // كل خطوة بتتبعت للسيرفر (journeyAct) وهو اللي بيتأكد إنها دور الشخص ومرحلته. المنطق في journey.js.
 import { h, money, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
 import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
@@ -121,7 +122,7 @@ const oneTap = s => !s.kind && !s.checks && !s.fields.some(f => f.required);
 function bulkBtn(env, G) {
   if (G.length < 2 || !oneTap(G[0].step)) return null;
   return h('button', { class: 'btn', onclick: async e => {
-    if (!confirm(`تخلّص «${G[0].step.name}» لـ ${G.length} مرة واحدة؟\nلو فيه حاجة عايز تكتب عنها ملاحظة افتحها لوحدها الأول.`)) return;
+    if (!await uiConfirm(`تخلّص «${G[0].step.name}» لـ ${G.length} مرة واحدة؟\nلو فيه حاجة عايز تكتب عنها ملاحظة افتحها لوحدها الأول.`, { ok: 'خلّص الكل' })) return;
     const b = e.target; b.disabled = true; let ok = 0; const bad = [];
     for (const t of G) {
       b.textContent = `⏳ ${ok + bad.length + 1} من ${G.length}`;
@@ -299,7 +300,7 @@ async function requestDialog(env, cfg, who, r) {
             try { await save(); const x = await call(env, { act: 'start', id: r.code, lineId: L.id }); toast(`🚀 ${x.sku} بدأ رحلته`); r.lines = (r.lines || []).map(l => l.id === L.id ? { ...l, sku: x.sku } : l); await env.reload(); draw(); }
             catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
           } }, '🚀 ابدأ') : null,
-          L.id ? h('button', { class: 'link', title: 'امسح السطر', onclick: async () => { if (!confirm('تمسح السطر ده؟')) return; await call(env, { act: 'lineDel', id: r.code, lineId: L.id }); r.lines = r.lines.filter(l => l.id !== L.id); draw(); } }, '✖') : null) : ''));
+          L.id ? h('button', { class: 'link', title: 'امسح السطر', onclick: async () => { if (!await uiConfirm('تمسح السطر ده؟', { ok: 'امسح', danger: true })) return; await call(env, { act: 'lineDel', id: r.code, lineId: L.id }); r.lines = r.lines.filter(l => l.id !== L.id); draw(); } }, '✖') : null) : ''));
     };
     lines.replaceChildren(...(r.lines || []).map(row), ...(canPrice && !r.closed ? [row({})] : []));
     const made = state.items.filter(i => i.journey?.req === r.code);
@@ -316,8 +317,8 @@ async function requestDialog(env, cfg, who, r) {
       canPrice ? h('p', { class: 'muted small' }, 'اكتب البند ودوس 💾، وبعدين «🚀 ابدأ» = يتعمله كود جديد ويدخل الكتالوج «في الرحلة» ويبدأ الوصف والصور والسيو مع بعض.') : null,
       made.length ? h('div', {}, h('h4', {}, 'المنتجات اللي اتبدأت'), h('ul', {}, made.map(i => h('li', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name, ' — ', J.whereIs(cfg, i).label)))) : null,
       h('div', { class: 'bar' },
-        canPrice ? h('button', { class: 'btn', onclick: async () => { if (!confirm(r.closed ? 'تفتح الطلب تاني؟' : 'تقفل الطلب؟ (مش هيظهر في المفتوح)')) return; await call(env, { act: 'reqClose', id: r.code, open: !!r.closed }); box.close(); env.redraw(); } }, r.closed ? '🔓 افتح الطلب' : '🔒 اقفل الطلب') : null,
-        h('button', { class: 'btn', onclick: () => { if (box.touched && canPrice && !confirm('فيه سطر مكتوب وماتحفظش (زرار 💾 جنب السطر). تقفل من غير حفظ؟')) return; box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
+        canPrice ? h('button', { class: 'btn', onclick: async () => { if (!await uiConfirm(r.closed ? 'تفتح الطلب تاني؟' : 'تقفل الطلب؟ (مش هيظهر في المفتوح)', { ok: r.closed ? 'افتح الطلب' : 'اقفل الطلب' })) return; await call(env, { act: 'reqClose', id: r.code, open: !!r.closed }); box.close(); env.redraw(); } }, r.closed ? '🔓 افتح الطلب' : '🔒 اقفل الطلب') : null,
+        h('button', { class: 'btn', onclick: async () => { if (box.touched && canPrice && !await uiConfirm('تقفل من غير حفظ؟ فيه سطر مكتوب وماتحفظش (زرار 💾 جنب السطر).', { ok: 'اقفل من غير حفظ', cancel: 'كمّل كتابة', danger: true })) return; box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
   };
   await draw();
 }
@@ -591,7 +592,7 @@ function imagesField(env, doc, editable, set, lab) {
         h('button', { type: 'button', title: 'قدّمها', disabled: i === 0, onclick: () => move(i, i - 1) }, '→'),
         h('button', { type: 'button', title: 'خلّيها الرئيسية', disabled: i === 0, onclick: () => move(i, 0) }, '⭐'),
         h('label', { title: 'بدّلها بصورة تانية' }, '🔄', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none', onchange: e => { const f = e.target.files[0]; if (f) replace(i, f); } })),
-        h('button', { type: 'button', title: 'شيلها', onclick: () => { if (confirm('تشيل الصورة دي من المنتج؟ (الملف بيفضل في فولدر الدرايف)')) { imgs.splice(i, 1); commit(); } } }, '🗑️'),
+        h('button', { type: 'button', title: 'شيلها', onclick: async () => { if (await uiConfirm('تشيل الصورة دي من المنتج؟ (الملف بيفضل في فولدر الدرايف)', { ok: 'شيل الصورة', danger: true })) { imgs.splice(i, 1); commit(); } } }, '🗑️'),
         h('button', { type: 'button', title: 'أخّرها', disabled: i === imgs.length - 1, onclick: () => move(i, i + 1) }, '←')) : null);
     if (editable) {
       fig.draggable = true;

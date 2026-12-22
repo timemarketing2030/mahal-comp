@@ -2,6 +2,7 @@
 // وبتظهر في «صفحتي» وفي «مهمة مباشرة»، وصاحبها بيأكّد «استلمت». أي قسم يعرضها بسطر واحد:
 //   workNotes({ store, member, brand, module: 'products', ref: { id, label }, suggest: [emails] })
 import { h } from './ui.js';
+import { uiError, uiPrompt } from './dialog.js';
 import { isLeader } from './permissions.js';
 
 const fmt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso)) : '';
@@ -23,10 +24,10 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
         t.details ? h('div', { style: { whiteSpace: 'pre-line' } }, t.details) : null,
         h('div', { class: 'muted' }, fmt(t.at), ' · ', noteState(t), t.note ? ' · 💬 ' + t.note : ''));
       if (t.assignee === me && !t.done) li.append(h('div', { class: 'chips' },
-        t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { alert(x.message); e.target.disabled = false; } } }, '👁️ استلمت'),
+        t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; } } }, '👁️ استلمت'),
         h('button', { class: 'primary', onclick: async e => {
-          const note = prompt('تحب ترد بكلمة؟ (اختياري)', ''); if (note === null) return;
-          e.target.disabled = true; try { await store.call('teamTask', { action: 'done', id: t.id, note }); load(); } catch (x) { alert(x.message); e.target.disabled = false; }
+          const note = await uiPrompt('تحب ترد بكلمة؟ (اختياري)', '', { long: true, ok: '✓ خلصت' }); if (note === null) return;
+          e.target.disabled = true; try { await store.call('teamTask', { action: 'done', id: t.id, note }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; }
         } }, '✓ خلصت')));
       return li;
     }));

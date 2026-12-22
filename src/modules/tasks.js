@@ -1,6 +1,7 @@
 // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه من غير المساعد، ويتابع مين خلّص اللي نزّله (بإيده أو بالمساعد).
 // على مستوى المنصة: تختار الشخص الأول، وبعدين البراند والقسم اللي ليك صلاحية توجّهه فيهم (والسيرفر بيتأكد تاني).
 import { h, card, empty } from '../core/ui.js';
+import { uiError, uiPrompt } from '../core/dialog.js';
 import { MODULES } from './index.js';
 import { isLeader } from '../core/permissions.js';
 import { chatAboutTask } from '../core/chat.js';
@@ -50,10 +51,11 @@ export async function render({ store, member, brands, user }) {
     const shown = ui.tab === 'open' ? open : ui.tab === 'late' ? late : done.slice(0, 30);
     const stat = (v, n, label, cls) => h('button', { type: 'button', class: 'tk-stat ' + cls + (ui.tab === v ? ' on' : ''), onclick: () => { ui.tab = v; draw(); } }, h('b', {}, n), h('span', {}, label));
     const judge = async (e, t, action) => {
-      const note = action === 'rework' ? prompt('محتاج يتعدّل إيه؟ (هترجعله المهمة مفتوحة وهيوصله في الشات)', '') : '';
+      const b = e.currentTarget; // بيفضى بعد أي await
+      const note = action === 'rework' ? await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة وهيوصله في الشات.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }) : '';
       if (note === null || (action === 'rework' && !note.trim())) return;
-      e.currentTarget.disabled = true;
-      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+      b.disabled = true;
+      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); } catch (err) { uiError(err.message); b.disabled = false; }
     };
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),

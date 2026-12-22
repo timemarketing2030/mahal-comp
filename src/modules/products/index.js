@@ -4,6 +4,7 @@
 // البيانات: brands/<b>/m/products/items/<id> · costs/<id> (التكلفة، للمدير والحسابات بس) · remote/<منصة>_<رقم> (السيرفر بيكتبها)
 //           config/settings (أعمدة البراند الخاصة وإعدادات كل منصة)
 import { h, money, empty } from '../../core/ui.js';
+import { uiAlert, uiConfirm } from '../../core/dialog.js';
 import { roleIn, productChannels, hasFocus } from '../../core/permissions.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
@@ -222,7 +223,7 @@ function catalogTab(env) {
   } }, '📂 صور من الدرايف') : null;
   const delBtn = can.edit ? h('button', { class: 'btn', onclick: async () => {
     if (!ui.sel.size) return toast('اختار منتجات الأول');
-    if (!confirm(`تمسح ${ui.sel.size} منتج من الكتالوج؟ (مش هيتمسحوا من المتجر)`)) return;
+    if (!await uiConfirm(`تمسح ${ui.sel.size} منتج من الكتالوج؟ (مش هيتمسحوا من المتجر)`, { ok: 'امسح من الكتالوج', danger: true })) return;
     for (const id of ui.sel) { const it = items.find(x => x.id === id); if (it) await env.store.setMdoc(brand.id, 'products', 'items', id, { ...stripMeta(it), deleted: true }); }
     env.store.log('products', `مسح ${ui.sel.size} منتج من الكتالوج`, { brandId: brand.id }); ui.sel.clear(); redraw();
   } }, '🗑️') : null;
@@ -541,7 +542,7 @@ function channelSpace(env, channel) {
       can.edit && shown.length ? h('div', { class: 'bar' },
         h('button', { class: 'primary', onclick: async e => {
           const list = sel.size ? shown.filter(r => sel.has(r.ref)) : shown;
-          if (!confirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`)) return;
+          if (!await uiConfirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`, { ok: 'استورد' })) return;
           e.target.disabled = true; e.target.textContent = 'بيستورد…';
           const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
           for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); const up = ex && P.importRow(r, ex); await saveItem(env, ex ? { ...up, id: ex.id, perChannel: P.tookFrom(up, channel, null, state.src?.get(ex.id)) } : n); }
@@ -640,7 +641,7 @@ function prepBulk(env, channel, list, opts) {
   let stop = false;
   const btn = h('button', { class: 'btn', onclick: async () => {
     if (btn.dataset.run) { stop = true; btn.textContent = 'بيقف بعد اللي شغال…'; return; }
-    if (!confirm(`نجهّز ${need.length} منتج لـ ${nm}؟${spec?.ai !== 'off' ? '\nشيل الخلفية بالذكاء بيستهلك من حساب Gemini.' : ''}`)) return;
+    if (!await uiConfirm(`نجهّز ${need.length} منتج لـ ${nm}؟${spec?.ai !== 'off' ? '\nشيل الخلفية بالذكاء بيستهلك من حساب Gemini.' : ''}`, { ok: 'جهّز' })) return;
     btn.dataset.run = '1'; btn.textContent = '⏹️ وقّف'; stop = false;
     let ok = 0; const errs = [];
     for (const [i, it] of need.entries()) {
@@ -657,7 +658,7 @@ function prepBulk(env, channel, list, opts) {
     }
     delete btn.dataset.run;
     toast(`✅ اتجهز ${ok} منتج` + (errs.length ? ` · ⚠️ ${errs.length} فيهم ملاحظات` : ''));
-    if (errs.length) alert(errs.slice(0, 15).join('\n'));
+    if (errs.length) uiAlert(`${errs.length} منتج فيهم ملاحظات:\n` + errs.slice(0, 15).join('\n'), { tone: 'warn' });
     env.redraw(true);
   } }, `🪄 جهّز صور ووصف الكل (${need.length})`);
   return h('div', { class: 'bar' }, btn, st);
@@ -708,7 +709,7 @@ function prepDialog(env, it, channel, opts, onIt = false) {
     h('span', { class: 'small muted' }, 'الصور الجديدة بتتحفظ في فولدر المنتج على الدرايف، والأصلية مابتتلمسش. راجع إن الذكاء ماغيّرش شكل المنتج.')) : null;
   const save = async done => {
     refresh();
-    if (done) { const pr = P.prepProblems(d, channel, opts); if (pr.length && !confirm('لسه ناقص: ' + pr.join('، ') + '\nتعلّمه جاهز برضه؟')) return; }
+    if (done) { const pr = P.prepProblems(d, channel, opts); if (pr.length && !await uiConfirm('تعلّمه جاهز برضه؟ لسه ناقص: ' + pr.join('، '), { ok: 'علّمه جاهز' })) return; }
     o.prep = done ? { done: true, at: new Date().toISOString(), by: env.user?.email || env.member?.email || null } : (o.prep || null);
     if (done) {
       const ed = P.editedSince(it, channel);
@@ -875,7 +876,7 @@ async function bulkLink(env, channel) {
     h('div', { class: 'table-wrap', style: 'max-height:60vh' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['', `على ${nm}`, 'في الكتالوج', 'الثقة', 'ليه'].map(x => h('th', {}, x)))), rows)),
     h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async e => {
       if (!pick.size) return toast('مفيش حاجة متختارة');
-      if (dupes().size && !confirm('فيه منتج كتالوج متختار لأكتر من منتج على المنصة (آخر واحد هو اللي هيتربط). تكمّل؟')) return;
+      if (dupes().size && !await uiConfirm('تربط برضه؟ فيه منتج كتالوج متختار لأكتر من منتج على المنصة (آخر واحد هو اللي هيتربط).', { ok: 'اربط برضه' })) return;
       e.target.disabled = true; e.target.textContent = 'بيربط…';
       let ok = 0;
       for (const [ref, id] of pick) {
@@ -972,7 +973,7 @@ function stockCard(env, s, save) {
     const { rows } = P.match(state.items, [...rem.values()], home);
     const list = rows.filter(r => r.remote && r.remote.qty != null && P.toNum(r.item.qty) !== P.toNum(r.remote.qty));
     if (!list.length) return toast(`كميات الكتالوج زي ${homeName} بالظبط`);
-    if (!confirm(`تاخد الكمية من ${homeName} لـ ${list.length} منتج في الكتالوج؟`)) return;
+    if (!await uiConfirm(`تاخد الكمية من ${homeName} لـ ${list.length} منتج في الكتالوج؟`, { ok: 'خد الكميات' })) return;
     e.target.disabled = true;
     for (const { item, remote } of list) await saveItem(env, { ...item, qty: remote.qty });
     env.store.log('products', `خد الكميات من ${homeName} (${list.length} منتج)`, { brandId: brand.id });
@@ -1005,7 +1006,7 @@ function settingsTab(env) {
   const fillFields = () => list.replaceChildren(...s.fields.map((f, i) => h('tr', {},
     h('td', {}, h('input', { value: f.label || '', placeholder: 'اسم العمود', onchange: e => { f.label = e.target.value.trim(); if (!f.id) f.id = 'f' + Date.now().toString(36); } })),
     h('td', {}, h('select', { onchange: e => { f.type = e.target.value; } }, Object.entries(FIELD_TYPES).map(([k, l]) => h('option', { value: k, selected: (f.type || 'text') === k }, l)))),
-    h('td', {}, h('button', { class: 'link', onclick: () => { if (confirm(`تشيل عمود «${f.label}»؟ (القيم اللي فيه بتفضل محفوظة لو رجّعته)`)) { s.fields.splice(i, 1); fillFields(); } } }, '✖')))));
+    h('td', {}, h('button', { class: 'link', onclick: async () => { if (await uiConfirm(`تشيل عمود «${f.label}»؟ (القيم اللي فيه بتفضل محفوظة لو رجّعته)`, { ok: 'شيل العمود', danger: true })) { s.fields.splice(i, 1); fillFields(); } } }, '✖')))));
   fillFields();
   return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },
     h('div', { class: 'card' }, h('h3', {}, '🧩 أعمدة خاصة بـ ' + brand.name),
