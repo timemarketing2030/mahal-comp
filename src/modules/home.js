@@ -290,6 +290,22 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     const open = (await store.mdocs(brand.id, 'seo', 'work').catch(() => [])).filter(w => !w.removed && (w.status || 'open') === 'open');
     if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', ...(own ? { warn: open.some(w => w.priority === 'high') } : { kind: 'team' }) });
   })().catch(() => {}));
+  // تجهيز المحل: التجميعات اللي اتبعتت للمجهز ولسه ماتقفلتش (شغله هو، ومتابعة للمدير)
+  const pk = roleIn(member, brand.id, 'packing');
+  if (on('packing') && pk && pk !== 'viewer') jobs.push((async () => {
+    const r = await store.call('packing', { brandId: brand.id, action: 'count' });
+    if (!r?.open) return;
+    const own = pk !== 'manager', href = `#/${brand.id}/packing`;
+    out.push(own ? { icon: '📥', text: 'تجميعات مستنية تجهيزك', count: r.open, href, warn: r.fresh > 0 } : { icon: '📥', text: 'تجميعات لسه عند مجهز المحل', count: r.open, href, kind: 'team' });
+    if (own && r.orders) out.push({ icon: '📦', text: 'طلبات لسه ماتعلّمتش «جهز»', count: r.orders, href });
+  })().catch(() => {}));
+  // المخزون: المنتجات اللي قربت تخلص (نفس حد شاشة المخزون) عشان مسؤول المخزون يلحقها
+  const sk = roleIn(member, brand.id, 'stock');
+  if (on('stock') && (sk === 'keeper' || sk === 'manager')) jobs.push((async () => {
+    const d = await store.call('stockDesk', { brandId: brand.id, action: 'list' });
+    const LOW = 3, low = (d?.rows || []).filter(r => r.status !== 'out' && (r.variants?.length ? r.variants.some(v => v.qty != null && v.qty > 0 && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW));
+    if (low.length) out.push({ icon: '🗃️', text: `منتجات قربت تخلص (${LOW} قطع أو أقل)`, count: low.length, href: `#/${brand.id}/stock`, ...(sk === 'manager' ? { kind: 'team' } : { warn: true }) });
+  })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)
   if (on('products') && pr) jobs.push(productTasks({ store, brand, member, em, pr, out }).catch(() => {}));

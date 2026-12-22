@@ -73,7 +73,8 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
       const who = String(name || '').trim().slice(0, 80);
       if (!who) throw new HttpsError('invalid-argument', 'اكتب اسم العضو.');
       const id = phoneMemberId(randomBytes(6).toString('hex'));
-      await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands: {} });
+      // رقم سعودي ← نبرة المنصة سعودي من أول دخول (تتغير من خانة الجنسية)
+      await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands: {}, ...(String(phone).startsWith('+966') ? { dialect: 'sa' } : {}) });
       await log(`ضاف ${who} للفريق برقم الموبايل`, by, id);
       return { email: id, phone };
     }
