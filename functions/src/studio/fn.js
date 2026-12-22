@@ -2,7 +2,8 @@
 // الصفوف في brands/<b>/m/studio/rows بنفس شكل القديم { s, o, v, u } عشان النقل يبقى نسخ، والكتابة من هنا بس (القواعد قافلاها).
 // كل إجراء = قراية كل الصفوف + تشغيل المنطق + كتابة التغييرات جوه transaction واحدة (بديل القفل والـ version القديم).
 import { HttpsError } from 'firebase-functions/v2/https';
-import { run, READ, WRITE, stageMoves } from './engine.js';
+import { run, READ, WRITE, stageMoves, stageAfter } from './engine.js';
+import { planSheetState, syncPlanSheet } from './sheet.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
 
@@ -74,6 +75,7 @@ export function studioHandler(db, WS, notifyUsers) {
       }
       if (r.changes.length) tx.set(db.collection(`${base}/audit`).doc(), { at: t, by: email, action, ids: r.changes.map(c => c.id).slice(0, 20) });
       r.moves = stageMoves(docs, r.changes, email);
+      r.stageAfter = stageAfter(r.changes);
       return r;
     });
     if (!out.ok) throw new HttpsError(out.error === 'NEED_SERVER' ? 'unimplemented' : 'failed-precondition', out.error === 'NEED_SERVER' ? 'الإجراء ده لسه بيتنقل للمنصة.' : out.error);
@@ -86,6 +88,11 @@ export function studioHandler(db, WS, notifyUsers) {
           for (const [e, l] of Object.entries(by)) await notifyUsers([e], { type: 'content', title: `🎬 ${l.length} قطعة مستنياك في الاستوديو`, body: l[0].label, ...link, key: `studio:bulk:${brandId}:${e}` }, email);
         } else for (const mv of out.moves) await notifyUsers(mv.to, { type: 'content', title: `🎬 ${mv.label}: ${mv.id}`, body: mv.title, ...link, key: `studio:${brandId}:${mv.id}` }, email);
       } catch (e) { console.warn('studio notify', e.message); }
+    }
+    // شيت الخطة على جوجل شيت: الحالة والقفل بعد الاعتماد
+    if (action === 'planUpload' || action === 'planDecide') {
+      try { const r = await syncPlanSheet(db, WS, brandId, payload?.month, planSheetState(action, payload, out.stageAfter)); if (r && !r.ok) console.warn('plan sheet state', r.error); }
+      catch (e) { console.warn('plan sheet state', e.message); }
     }
     return { data: out.data ?? null, changed: out.changes.length, folders: out.folders };
   };

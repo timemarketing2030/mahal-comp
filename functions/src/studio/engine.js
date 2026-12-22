@@ -51,6 +51,9 @@ export function apply(docs, changes) {
 }
 export const STAGES = LOGIC({ book: () => null }).STAGES, COLS = LOGIC({ book: () => null }).COLS;
 
+// مرحلة أول فكرة اتغيرت في الإجراء (بعد إجراء على الخطة: كل سطورها بتبقى على نفس المرحلة)
+export const stageAfter = changes => { const si = COLS.indexOf('stage'), c = changes.find(c => c.op === 'set' && c.s === 'الأفكار' && c.o > 1); return c ? String(c.v?.[si] || '') : ''; };
+
 // القطع اللي مرحلتها اتغيرت في الإجراء ده ومين عليه الدور دلوقتي (لإشعار «جالك شغل» من المنصة).
 // docs = الصفوف قبل الإجراء، changes = اللي المحرك طلّعه. بيرجّع [{ id, title, stage, label, to: [emails] }].
 export function stageMoves(docs, changes, actor = '') {
