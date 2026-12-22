@@ -520,6 +520,17 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .md-card { background:var(--card,#fff); border:1px solid var(--line); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:5px; }
 .md-thumb { height:120px; border-radius:8px; background:#f3efe8; display:flex; align-items:center; justify-content:center; font-size:2.2em; overflow:hidden; }
 .md-thumb img { width:100%; height:100%; object-fit:cover; }
+.md-top { display:flex; gap:8px; margin:4px 0 12px; } .md-top .btn { white-space:nowrap; }
+.md-q { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; font:inherit; }
+.md-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; }
+.md-tile { font:inherit; color:inherit; text-align:start; cursor:pointer; background:var(--card,#fff); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.md-tile:hover, .md-folder:hover { border-color:var(--brand); } .md-ico { font-size:1.9em; line-height:1.2; }
+.md-seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; } .md-seg button { font:inherit; font-size:.9em; border:0; background:#fff; color:inherit; padding:6px 12px; cursor:pointer; } .md-seg button.on { background:var(--brand); color:#fff; }
+.md-sum { margin-inline-start:auto; } .md-h { margin:16px 0 8px; font-size:1em; }
+.md-folder { font:inherit; color:inherit; text-align:start; cursor:pointer; }
+.md-card { min-width:0; overflow-wrap:anywhere; } .md-crumb { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+.md-piece { padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+@media (max-width:600px) { .md-tiles, .md-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .md-tile { padding:10px; } .md-sum { flex-basis:100%; margin:0; } }
 .sc-table { border-collapse:collapse; width:100%; font-size:.93em; }
 .sc-table th, .sc-table td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:start; white-space:nowrap; }
 .sc-weeks { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:10px; }
