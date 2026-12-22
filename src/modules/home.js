@@ -250,7 +250,8 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', ...(seo === 'manager' ? { kind: 'team' } : { warn: open.some(w => w.priority === 'high') }) });
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
-  if (on('products') && pr && pr !== 'viewer') jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
+  // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)
+  if (on('products') && pr) jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
   // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
   if (on('csbot') && roleIn(member, brand.id, 'csbot') === 'manager') jobs.push((async () => {
     const es = await store.mdocs(brand.id, 'csbot', 'escalations');
