@@ -1,5 +1,5 @@
 // صور المنتجات جوه مكتبة الاستوديو (منطق صافي، بيستخدمه السيرفر والواجهة والتجريبي):
-// منتجات المتجر الأساسي + منتجات الكتالوج اللي لسه مانزلتش، بصورها وقسمها بس. من غير أسعار ولا تكلفة ولا كميات.
+// منتجات المتجر الأساسي + منتجات الكتالوج اللي لسه مانزلتش، بصورها وقسمها بس. المنتج اللي ليه صور جديدة في الكتالوج بيعرضها هي بس. من غير أسعار ولا تكلفة ولا كميات.
 const key = s => String(s || '').trim().toLowerCase();
 const ok = u => typeof u === 'string' && /^https:\/\//.test(u);
 const pics = (...lists) => [...new Set(lists.flatMap(l => (Array.isArray(l) ? l : []).map(i => typeof i === 'string' ? i : i?.url).filter(ok)))].slice(0, 30);
@@ -13,12 +13,13 @@ export function productImages({ items = [], remotes = [], home = null } = {}) {
   for (const r of home ? remotes.filter(r => r.channel === home && !r.deleted) : []) {
     const it = byRef.get(String(r.ref)) || (r.sku ? bySku.get(key(r.sku)) : null) || null;
     if (it) used.add(it.id);
-    const images = pics(it?.images, r.images);
-    if (images.length) out.push({ id: `${home}_${r.ref}`, sku: String(r.sku || it?.sku || ''), name: String(r.name || it?.name || ''), category: cat(r.category || it?.category), images, folder: ok(it?.imagesFolder) ? it.imagesFolder : '', hidden: r.status === 'hidden' });
+    // صور الكتالوج لما تبقى غير صور المتجر (اتعملت في رحلة المنتج أو اتعدّلت بعد كده) هي «الجديدة»: بتتعرض هي بس، وصور المتجر القديمة بتفضل في old
+    const store = pics(r.images), mine = pics(it?.images), fresh = mine.length && !(mine.length === store.length && mine.every(u => store.includes(u))) ? mine : [], images = fresh.length ? fresh : store, old = fresh.length ? store.filter(u => !fresh.includes(u)) : [];
+    if (images.length) out.push({ fresh: !!fresh.length, old, id: `${home}_${r.ref}`, sku: String(r.sku || it?.sku || ''), name: String(r.name || it?.name || ''), category: cat(r.category || it?.category), images, folder: ok(it?.imagesFolder) ? it.imagesFolder : '', hidden: r.status === 'hidden' });
   }
   // في الكتالوج ولسه مانزلش المتجر (في الرحلة أو جاهز للرفع)
   for (const it of alive) { if (used.has(it.id)) continue; const images = pics(it.images);
-    if (images.length) out.push({ id: String(it.id), sku: String(it.sku || ''), name: String(it.name || ''), category: cat(it.category), images, folder: ok(it.imagesFolder) ? it.imagesFolder : '', soon: true }); }
+    if (images.length) out.push({ id: String(it.id), sku: String(it.sku || ''), name: String(it.name || ''), category: cat(it.category), images, folder: ok(it.imagesFolder) ? it.imagesFolder : '', soon: true, fresh: true, old: [] }); }
   return out.sort((a, b) => a.category.localeCompare(b.category, 'ar') || a.name.localeCompare(b.name, 'ar'));
 }
 // أقسام المتجر كفولدرات: [{ key, label, products }] و«من غير قسم» في الآخر

@@ -280,7 +280,8 @@ test('صور المنتجات في المكتبة: منتجات المتجر ا�
     { channel: 'salla', ref: '9002', sku: 'Mkh', name: 'مبخرة', category: null, status: 'hidden', images: ['https://s/2.jpg'] }, { channel: 'salla', ref: '9003', name: 'بلا صور', images: [] }, { channel: 'amazon', ref: 'A1', sku: 'Oud_001', images: ['https://a/1.jpg'] }];
   const ps = LM.productImages({ items, remotes, home: 'salla' });
   assert.deepEqual(ps.map(p => p.id).sort(), ['Dhn_001', 'salla_9001', 'salla_9002']);
-  const oud = ps.find(p => p.id === 'salla_9001'); assert.deepEqual(oud.images, ['https://d/1.jpg', 'https://s/1.jpg']); assert.equal(oud.folder, 'https://drive/f');
+  const oud = ps.find(p => p.id === 'salla_9001'); assert.deepEqual(oud.images, ['https://d/1.jpg']); assert.deepEqual(oud.old, ['https://s/1.jpg']); assert.equal(oud.fresh, true); // صور الكتالوج الجديدة بس، والقديمة في old
+  const mkh = ps.find(p => p.id === 'salla_9002'); assert.equal(mkh.fresh, false); assert.equal(LM.productImages({ items: [{ id: 'I', sku: 'Mkh', images: ['https://s/2.jpg'] }], remotes, home: 'salla' }).find(p => p.id === 'salla_9002').fresh, false); // مستورد بنفس صور المتجر = مش جديد assert.deepEqual(mkh.old, []); assert.deepEqual(mkh.images, ['https://s/2.jpg']); assert.equal(oud.folder, 'https://drive/f');
   assert.ok(ps.every(p => !('price' in p) && !('cost' in p) && !('qty' in p)));
   assert.equal(ps.find(p => p.id === 'Dhn_001').soon, true); assert.equal(ps.find(p => p.id === 'Dhn_001').category, 'دهن العود'); assert.equal(ps.find(p => p.id === 'salla_9002').hidden, true);
   const cats = LM.productCats(ps); assert.equal(cats.at(-1).key, LM.NO_CAT); assert.equal(cats.length, 3);
