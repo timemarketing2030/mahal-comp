@@ -98,7 +98,7 @@ export const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?
 
 // تحويل طلب واحد لشركة الشحن البديلة، وبعده بنتأكد من سلة نفسها إن الطلب فضل «شحن» على الشركة الصح بنفس الإجمالي.
 // مابنبعتش branch_id: مع delivery_method=shipping الطلب 307692261 اتقلب «استلام من الفرع» واتمسح عنوانه (2026-12-22)،
-// وشاشة تعديل التوصيل في سلة نفسها بتبعت courier_id + shipping_cost + ship_to من غير فرع.
+// وكود تعديل التوصيل في لوحة سلة فيه courier_id وshipping_cost وship_to ومفيهوش branch_id. استنتاج، ماتأكدش بتحويل حقيقي لسه.
 // call(method, path, body) = نداء سلة. بيرجّع {ok, msg, flipped, status}. flipped = سلة غيّرت نوع التوصيل أو الشركة غلط.
 export async function convertOrder(call, { id, target, name, shippingCost, shipTo, total }, rules) {
   const u = await call('put', 'orders/' + id, { delivery_method: 'shipping', courier_id: target, shipping_cost: shippingCost, ship_to: shipTo });
