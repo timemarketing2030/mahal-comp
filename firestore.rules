@@ -49,7 +49,7 @@ service cloud.firestore {
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
           allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series']);
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads', 'studio']);
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads', 'studio', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
         }
         match /m/ads/{rest=**} { allow read: if canSee(b, 'ads'); allow write: if false; }
         // صفوف استوديو المحتوى (المنقولة من الاستوديو القديم): القراية لأهل قسم المحتوى، والكتابة من دالة studio بس

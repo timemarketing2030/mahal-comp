@@ -160,7 +160,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
   if (dryRun) return { dryRun: true, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
 
   if (type === 'noon') opts._remote = new Map(pulled.list.map(r => [String(r.ref), r]));
-  const send = type === 'salla' ? await sallaSender(s) : type === 'trendyol' ? trendyolSender(s) : type === 'amazon' ? amazonSender(s, opts) : type === 'noon' ? await noonSender(s, opts) : wooSender(s);
+  const send = await senderFor(type, s, opts);
   for (const p of plan) {
     if (p.action === 'variant') {
       // خيار جوه المنتج الأساسي: الخيار ← قيمته ← كود وسعر الـ variant
@@ -254,6 +254,9 @@ export async function pushVariant(io, ref, v, payload) {
   await io.call('PUT', `products/variants/${id}`, payload);
   return { id: String(id), ...(warn ? { warn } : {}) };
 }
+
+// المرسِل لأي منصة: send(action, ref, payload) + send.get(ref)
+export const senderFor = async (type, s, opts = {}) => type === 'salla' ? sallaSender(s) : type === 'trendyol' ? trendyolSender(s) : type === 'amazon' ? amazonSender(s, opts) : type === 'noon' ? noonSender(s, opts) : wooSender(s);
 
 async function sallaSender(s) {
   const r = await relay();
@@ -369,13 +372,15 @@ async function noonSender(s, opts) {
   return send;
 }
 function wooSender(s) {
-  return async (action, ref, payload) => {
+  const send = async (action, ref, payload) => {
     const r = await fetch(`${s.url}/wp-json/wc/v3/products${action === 'create' ? '' : '/' + ref}`, { method: action === 'create' ? 'POST' : 'PUT', headers: wooH(s), body: JSON.stringify(payload), signal: AbortSignal.timeout(60000) });
     const body = await r.json().catch(() => null);
     if (r.status === 401 || r.status === 403) throw new Error('ووكومرس رفض الكتابة: المفتاح لازم يبقى «قراءة وكتابة».');
     if (!r.ok) throw new Error(`ووكومرس رد ${r.status}: ${errMsg(body)}`);
     return body || {};
   };
+  send.get = async ref => { const r = await fetch(`${s.url}/wp-json/wc/v3/products/${ref}`, { headers: wooH(s), signal: AbortSignal.timeout(30000) }); return r.ok ? await r.json() : {}; };
+  return send;
 }
 
 // ─────────── الصور من فولدر المنتج على الدرايف ───────────

@@ -3,7 +3,7 @@
 import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { uiPrompt } from './core/dialog.js';
-import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
+import { brandsFor, modulesFor, roleIn, stockOnly } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { APP_NAME } from './core/config.js';
@@ -129,7 +129,8 @@ async function route() {
   if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
-  if (!brandId) { history.replaceState(null, '', '#/all/mytasks'); return route(); }
+  // (اللي شغله المخزون بس بيفتح على شاشة المخزون على طول)
+  if (!brandId) { const b = stockOnly(ctx.member, ctx.brands); history.replaceState(null, '', b ? `#/${b.id}/stock` : '#/all/mytasks'); return route(); }
   // «صفحتي» ومستوى المنصة (لأي حد عنده براند واحد على الأقل): الأقسام العامة بره البراندات
   if (brandId === 'all' && ctx.brands.length > 0) {
     ctx.brand = null; applyTheme(null);

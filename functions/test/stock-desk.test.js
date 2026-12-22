@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as P from '../src/products.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows } from '../src/stock-model.js';
+import { changeHome, changeStock } from '../src/stock-desk.js';
+import { stockOnly } from '../../src/core/permissions.js';
+
+const brand = { modules: {}, channels: [{ type: 'salla', status: 'live' }, { type: 'trendyol', status: 'live' }, { type: 'amazon', status: 'live' }] };
+// سلة وهمية بنفس شكل الـ API
+const fakeSalla = (p, { strict = false, stuck = false } = {}) => {
+  const log = [];
+  const send = async (a, ref, x) => { log.push(['PUT', x]); if (strict && !x.name) throw new Error('سلة ردت 422: name'); if (!stuck) { p.quantity = x.quantity; p.unlimited_quantity = false; if (x.quantity === 0) p.status = 'out'; } return p; };
+  send.get = async () => structuredClone(p);
+  send.status = async (ref, s) => { log.push(['status', s]); p.status = s; };
+  send.variant = async (ref, v, x) => { log.push(['variant', v.id, x]); const k = p.skus.find(s => String(s.id) === v.id); k.stock_quantity = x.stock_quantity; k.unlimited_quantity = false; };
+  return { send, log };
+};
+const base = () => ({ id: 1, name: 'عود', sku: 'Oud_1', status: 'sale', quantity: 5, unlimited_quantity: false, price: { amount: 80 }, regular_price: { amount: 100 }, sale_price: { amount: 80 }, skus: [] });
+
+test('المخزون: الكمية الجديدة وحدودها', () => {
+  assert.equal(nextQty(5, { mode: 'add', n: 3 }), 8); assert.equal(nextQty(5, { mode: 'add', n: -5 }), 0);
+  assert.equal(nextQty(null, { mode: 'set', n: 4 }), 4); assert.equal(nextQty(5, { mode: 'out' }), 0);
+  assert.throws(() => nextQty(5, { mode: 'add', n: -6 }), /مفيش غير 5/); assert.throws(() => nextQty(null, { mode: 'add', n: 1 }), /مفتوحة/);
+  for (const n of [1.5, 'x', undefined, NaN, -1]) assert.throws(() => nextQty(5, { mode: 'set', n }));
+});
+
+test('المخزون: المتجر الأساسي والمنصات والربط، والصفر صفر على الكل، وFBA برّه', () => {
+  assert.equal(homeChannel(brand), 'salla'); assert.deepEqual(otherChannels(brand), ['trendyol', 'amazon']);
+  assert.equal(homeChannel({ channels: [{ type: 'amazon', status: 'live' }] }), null);
+  const it = { id: 'a', sku: 'Oud_1', perChannel: { trendyol: { qty: 2 } } };
+  assert.equal(channelQty(it, 9, 'trendyol'), 2); assert.equal(channelQty(it, 0, 'trendyol'), 0); assert.equal(channelQty(null, 9, 'amazon', { qtyMax: 4 }), 4);
+  assert.equal(findItem([it], { ref: '1', sku: 'oud_1' }, 'salla').id, 'a');
+  assert.equal(onChannel(it, null, [{ ref: 'x', channel: 'amazon', sku: 'Oud_1', managedStock: true }], 'amazon'), null);
+  const v = deskRows({ brand, items: [{ ...it, qty: 7, cost: 3 }], settings: { stock: { shared: true } }, remotes: [{ ref: '1', channel: 'salla', sku: 'Oud_1', name: 'عود', price: 9, cost: 3, qty: 5, status: 'live', images: [] }, { ref: 'T', channel: 'trendyol', sku: 'oud_1', qty: 5 }] });
+  assert.equal(v.rows[0].qty, 5); assert.equal(v.rows[0].pool, 7); assert.deepEqual(v.rows[0].on, ['trendyol']);
+  assert.ok(!/price|cost/i.test(JSON.stringify(v)), 'مفيش سعر ولا تكلفة في الشاشة');
+});
+
+test('المخزون: مقاسات سلة باسمها وكميتها', () => {
+  const r = P.fromChannel.salla({ ...base(), options: [{ values: [{ id: 7, name: 'تولة' }] }], skus: [{ id: 3, sku: 'S', stock_quantity: 4, related_option_values: [7] }, { id: 4, unlimited_quantity: true }] });
+  assert.equal(r.variants[0].name, 'تولة'); assert.equal(r.variants[0].qty, 4); assert.equal(r.variants[1].qty, null);
+});
+
+test('سلة: الفرق على كمية المتجر دلوقتي، والكمية بس اللي بتتبعت، ولو طلبت باقي الحقول بتتبعت زي ما هي', async () => {
+  let f = fakeSalla(base()), r = await changeHome('salla', f.send, { ref: '1', mode: 'add', n: 2 });
+  assert.equal(r.to, 7); assert.deepEqual(f.log, [['PUT', { quantity: 7, unlimited_quantity: false }]]);
+  f = fakeSalla(base(), { strict: true }); await changeHome('salla', f.send, { ref: '1', mode: 'set', n: 9 });
+  assert.deepEqual(f.log[1][1], { quantity: 9, unlimited_quantity: false, name: 'عود', price: 100, sale_price: 80 });
+  f = fakeSalla({ ...base(), quantity: 0, status: 'out' }); r = await changeHome('salla', f.send, { ref: '1', mode: 'set', n: 3 });
+  assert.deepEqual(f.log[1], ['status', 'sale']);
+  await assert.rejects(changeHome('salla', fakeSalla(base(), { stuck: true }).send, { ref: '1', mode: 'set', n: 9 }), /ماثبّتش/);
+});
+
+test('سلة: «نفد» للمفتوح والمقاسات = حالة المنتج، والمخفي مابيظهرش، والمقاس لوحده', async () => {
+  const p = { ...base(), quantity: null, unlimited_quantity: true }, f = fakeSalla(p);
+  assert.equal((await changeHome('salla', f.send, { ref: '1', mode: 'out' })).state, 'out'); assert.equal(p.unlimited_quantity, true);
+  const b = await changeHome('salla', f.send, { ref: '1', mode: 'back' }); assert.equal(b.state, 'sale'); assert.equal(b.to, null);
+  await assert.rejects(changeHome('salla', fakeSalla({ ...p, status: 'hidden' }).send, { ref: '1', mode: 'out' }), /مخفي/);
+  const g = fakeSalla({ ...base(), skus: [{ id: 3, sku: 'S', stock_quantity: 4 }] });
+  assert.equal((await changeHome('salla', g.send, { ref: '1', vid: '3', mode: 'add', n: -1 })).to, 3);
+  await assert.rejects(changeHome('salla', g.send, { ref: '1', mode: 'set', n: 1 }), /مقاسات/);
+});
+
+// Firestore وهمي صغير
+const fakeDb = seed => {
+  const D = new Map(Object.entries(seed)); let n = 0;
+  const inc = (cur, v) => v && typeof v === 'object' && 'operand' in v ? (cur || 0) + v.operand : v;
+  const snap = k => ({ id: k.split('/').pop(), exists: D.has(k), data: () => D.get(k) });
+  const doc = k => ({ get: async () => snap(k), set: async v => D.set(k, v), update: async v => { const o = D.get(k); D.set(k, { ...o, ...Object.fromEntries(Object.entries(v).map(([a, b]) => [a, inc(o[a], b)])) }); }, delete: async () => D.delete(k) });
+  return { D, doc, collection: c => ({ get: async () => ({ docs: [...D.keys()].filter(k => k.startsWith(c + '/') && !k.slice(c.length + 1).includes('/')).map(snap) }), add: async v => D.set(`${c}/${++n}`, v) }) };
+};
+const B = 'w/brands/b', who = { email: 'k@x', name: 'ك' };
+const world = (p, { shared = false, itemQty = 5, bad = false } = {}) => {
+  const db = fakeDb({ [B]: brand, [`${B}/m/products/config/settings`]: { stock: { shared }, channels: {} }, [`${B}/m/products/items/a`]: { sku: 'Oud_1', name: 'عود', price: 100, qty: itemQty },
+    [`${B}/m/products/remote/salla_1`]: P.fromChannel.salla(p), [`${B}/m/products/remote/trendyol_T`]: { ref: 'T', channel: 'trendyol', sku: 'Oud_1', qty: 5, status: 'live' }, [`${B}/m/products/remote/amazon_A`]: { ref: 'A', channel: 'amazon', sku: 'Oud_1', qty: 5, managedStock: true } });
+  const sent = [], s = fakeSalla(p);
+  const deps = { channelOf: async () => ({ s: {} }), senderFor: async type => type === 'salla' ? s.send : async (a, ref, x) => { if (bad) throw new Error('وقعت'); sent.push([type, ref, x]); return { _unified: { ref, channel: type, sku: 'Oud_1', qty: 0, status: 'live' } }; } };
+  return { db, deps, sent, run: x => changeStock(db, 'w', 'b', { ref: '1', ...x }, who, deps) };
+};
+
+test('التغيير بينزل على المتجر والكتالوج وباقي المنصات (من غير FBA) ويتسجل', async () => {
+  const w = world(base()), r = await w.run({ mode: 'add', n: 3 });
+  assert.deepEqual([r.from, r.to], [5, 8]); assert.deepEqual(w.sent, [['trendyol', 'T', { quantity: 8 }]]);
+  assert.equal(w.db.D.get(`${B}/m/products/items/a`).qty, 8); assert.equal(w.db.D.get(`${B}/m/products/remote/trendyol_T`).qty, 8);
+  assert.equal(w.db.D.get(`${B}/m/stock/moves/1`).by, 'k@x');
+});
+
+test('المخزون الواحد شغّال: الفرق على المخزون العام مش على المتجر', async () => {
+  const w = world(base(), { shared: true, itemQty: 4 }), r = await w.run({ mode: 'add', n: 3 });
+  assert.equal(r.to, 7); assert.equal(w.db.D.get(`${B}/m/products/items/a`).qty, 7);
+});
+
+test('منصة وقعت بترجع باسمها والباقي بيكمل، والمتجر لو وقع مفيش حاجة بتتغير', async () => {
+  const r = await world(base(), { bad: true }).run({ mode: 'set', n: 2 });
+  assert.equal(r.others[0].ok, false); assert.equal(r.to, 2);
+  const w = world(base()); await assert.rejects(w.run({ mode: 'add', n: -9 }));
+  assert.equal(w.db.D.get(`${B}/m/products/items/a`).qty, 5); assert.equal(w.sent.length, 0);
+});
+
+test('منتج مفتوح: «نفد» بيقفله على كل المنصات و«رجع متوفر» بيرجّع كمياتها القديمة', async () => {
+  const w = world({ ...base(), quantity: null, unlimited_quantity: true }, { itemQty: null });
+  await w.run({ mode: 'out' }); assert.deepEqual(w.sent.at(-1), ['trendyol', 'T', { quantity: 0 }]);
+  assert.equal(w.db.D.get(`${B}/m/products/items/a`).qty, null);
+  await w.run({ mode: 'back' }); assert.deepEqual(w.sent.at(-1), ['trendyol', 'T', { quantity: 5 }]);
+  assert.ok(!w.db.D.has(`${B}/m/stock/out/salla_1`));
+});
+
+test('الرفع من الكتالوج مابيرجّعش منتج اتعلّم «نفد» متاح', () => {
+  const it = { sku: 'A', name: 'جديد', price: 100, qty: null, status: 'live' }, remote = { ref: '1', channel: 'salla', sku: 'A', name: 'قديم', price: 100, qty: null, status: 'out' };
+  assert.equal(P.planPush('salla', it, remote, {}).statusTo, undefined);
+  assert.equal(P.planPush('salla', { ...it, qty: 5 }, remote, {}).statusTo, 'sale');
+  assert.equal(P.planPush('salla', { ...it, status: 'hidden' }, remote, {}).statusTo, 'hidden');
+});
+
+test('اللي شغله المخزون بس بيفتح على شاشته', () => {
+  const b = { id: 'b', modules: { stock: { enabled: true }, orders: { enabled: true } } }, m = mods => ({ brands: { b: { modules: mods } } });
+  assert.equal(stockOnly(m({ stock: 'keeper' }), [b]), b); assert.equal(stockOnly(m({ stock: 'keeper', orders: 'viewer' }), [b]), null); assert.equal(stockOnly({ isAdmin: true }, [b]), null);
+});

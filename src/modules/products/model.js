@@ -48,6 +48,7 @@ export const fromChannel = {
     const st = p.status === 'hidden' ? 'hidden' : p.status === 'out' || p.is_available === false && !p.unlimited_quantity ? 'out' : 'live';
     const regular = amount(p.regular_price) ?? amount(p.price);
     const sale = amount(p.sale_price);
+    const optName = new Map((p.options || []).flatMap(o => (o.values || []).map(v => [String(v.id), text(v.name)]))); // اسم قيمة الخيار (المقاس)
     return {
       ref: String(p.id), channel: 'salla', sku: p.sku || null, name: text(p.name),
       category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(c => ({ id: String(c.id), name: c.name || '' })),
@@ -63,7 +64,9 @@ export const fromChannel = {
       // الخيارات (مقاسات/أحجام): كود كل خيار تحت المنتج الأب
       variants: (p.skus || []).map(x => {
         const reg = amount(x.regular_price) || amount(x.price), sl = amount(x.sale_price);
-        return { id: String(x.id), sku: x.sku || null, price: withTax(reg, taxPct), salePrice: sl && sl < reg ? withTax(sl, taxPct) : null };
+        const nm = (x.related_option_values || []).map(v => optName.get(String(v?.id ?? v))).filter(Boolean).join(' · ');
+        return { id: String(x.id), sku: x.sku || null, price: withTax(reg, taxPct), salePrice: sl && sl < reg ? withTax(sl, taxPct) : null,
+          ...(nm ? { name: nm } : {}), ...(x.unlimited_quantity ? { qty: null } : x.stock_quantity != null ? { qty: toNum(x.stock_quantity) ?? 0 } : {}) };
       }),
       status: st, rawStatus: p.status || null, url: p.urls?.customer || p.url || null, adminUrl: p.urls?.admin || null,
     };
@@ -83,7 +86,7 @@ export const fromChannel = {
       tags: (p.tags || []).map(t => t.name).filter(Boolean),
       images: (p.images || []).map(i => i.src).filter(Boolean),
       status: p.status !== 'publish' ? 'hidden' : p.stock_status === 'outofstock' ? 'out' : 'live',
-      url: p.permalink || null, adminUrl: null,
+      url: p.permalink || null, adminUrl: null, ...(p.type === 'variable' ? { variable: true } : {}),
     };
   },  // ترينديول: كل «variant» (باركود) منتج لوحده. الصف = المحتوى + variant واحد (_v). الأسعار شامل الضريبة.
   trendyol(p, { taxPct = 0 } = {}) {
@@ -702,7 +705,9 @@ export function planPush(type, it, remote, opts = {}) {
   const lossWarn = !(opts.allowLoss || it.allowLoss) && problems(it, { rule: opts.rule }).includes('ربح بالسالب') ? `ربح بالسالب (${profit(it, 15, opts.rule)})` : null;
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
-  const statusTo = (!opts.only || opts.only.includes('status')) && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
+  // منتج اتعلّم «نفدت الكمية» على سلة وكميته في الكتالوج مفتوحة أو صفر: الرفع مايرجّعهوش متاح
+  const soldOut = remote.status === 'out' && it.status !== 'hidden' && !(toNum(it.qty) > 0);
+  const statusTo = !soldOut && (!opts.only || opts.only.includes('status')) && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
   // سلة: الصور الجديدة بتترفع واحدة واحدة وبعدين القديمة بتتمسح (عشان المنتج مايفضلش من غير صور)
   const images = !opts.only && type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
   // only: تحديث حقول معيّنة بس (زي الكمية من «مخزون واحد»)

@@ -1,0 +1,207 @@
+// «المخزون»: شاشة مسؤول المخزون، مكانين بس.
+// 1) منتجات المتجر (سلة): صورة واسم ومخزون، وزرار «نفدت الكمية».
+// 2) المخزون: يزوّد أو يقلّل، والتغيير بينزل على كل منصات البراند، فمابيتحفظش غير بعد تحذير واحد واضح.
+// كله من السيرفر (functions/src/stock-desk.js) من غير أسعار ولا تكلفة.
+import { h, empty } from '../core/ui.js';
+import { uiConfirm, uiError, uiAlert, uiRows } from '../core/dialog.js';
+import { CONNECTORS } from '../connectors/index.js';
+
+const LOW = 3, PAGE = 40, STALE = 15 * 60e3;
+const ui = { tab: 'shop', q: '', f: 'all', brand: null, edits: new Map(), n: PAGE };
+const cname = t => CONNECTORS[t]?.name || t;
+const names = ts => ts.map(cname).join(' و');
+const toast = m => { const t = h('div', { class: 'ff-toast stk-toast', role: 'status' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
+const norm = s => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const isOut = r => r.status === 'out' || r.qty === 0;
+const fmtAt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '—';
+
+if (!document.getElementById('stk-css')) document.head.append(h('style', { id: 'stk-css' }, `
+.stk { max-width:1100px; padding-bottom:80px; }
+.stk .tabs button { font-size:1.05em; padding:11px 20px; }
+.stk-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+.stk-bar input { flex:1 1 200px; min-width:0; padding:11px 14px; border:1px solid var(--line); border-radius:12px; background:#fff; font-size:16px; }
+.stk-meta { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; }
+.stk-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+.stk-stat { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 6px 9px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:1px; min-width:0; color:var(--ink); }
+.stk-stat b { font-size:1.55em; line-height:1.25; } .stk-stat span { font-size:.85em; color:var(--muted); }
+.stk-stat.st-low b { color:#b45309; } .stk-stat.st-out b { color:#b91c1c; }
+.stk-stat.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); } .stk-stat.on span { color:var(--ink); font-weight:600; }
+.stk-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:10px; }
+.stk-card { background:var(--card); border:1px solid var(--line); border-inline-start:4px solid #cfcbc2; border-radius:var(--r); padding:10px 12px; display:grid; grid-template-columns:68px minmax(0,1fr); gap:12px; align-items:center; min-width:0; }
+.stk-card.st-ok { border-inline-start-color:#22a352; } .stk-card.st-low { border-inline-start-color:#e08a1e; } .stk-card.st-out { border-inline-start-color:#d23b3b; }
+.stk-img { display:grid; place-items:center; background:var(--bg); color:var(--muted); font-size:1.4em; overflow:hidden; }
+.stk-img img { width:100%; height:100%; object-fit:cover; display:block; }
+.stk-card .stk-img { width:68px; height:68px; border-radius:12px; }
+.stk-card.st-out .stk-img img { opacity:.45; }
+.stk-in { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.stk-name { font-weight:600; line-height:1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.stk-act { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.stk-qty { display:flex; align-items:baseline; gap:5px; color:var(--muted); font-size:.85em; min-width:0; }
+.stk-qty b { font-size:1.6em; line-height:1; color:#15803d; } .stk-qty.st-low b { color:#b45309; } .stk-qty.st-out b, .stk-qty.st-open b { font-size:1.15em; } .stk-qty.st-out b { color:#b91c1c; } .stk-qty.st-open b { color:var(--muted); font-weight:600; }
+.stk-card .stk-btn { width:auto; flex:none; min-height:40px; padding:6px 14px; }
+.stk-btn { border:1px solid var(--line); background:#fff; border-radius:10px; min-height:44px; padding:8px 12px; cursor:pointer; font-weight:600; width:100%; }
+.stk-btn.stop { color:#b91c1c; border-color:#f3c2c2; } .stk-btn.back { color:#15803d; border-color:#b9e2c5; }
+.stk-btn:disabled, .stk-step button:disabled { opacity:.5; cursor:default; }
+.stk-warn { background:#fff6e0; border:1px solid #f0d28a; color:#7a4b00; border-radius:12px; padding:12px 14px; margin-bottom:12px; line-height:1.7; }
+.stk-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(430px,1fr)); gap:10px; align-items:start; }
+.stk-row { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:10px 12px; }
+.stk-line { display:grid; grid-template-columns:52px minmax(0,1fr) auto; gap:12px; align-items:center; }
+.stk-line .stk-img { width:52px; height:52px; border-radius:10px; font-size:1.2em; }
+.stk-line.v { grid-template-columns:minmax(0,1fr) auto; padding-top:10px; margin-top:10px; border-top:1px solid var(--line); }
+.stk-row.dirty { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent); }
+.stk-on { color:var(--muted); font-size:.8em; margin-top:2px; }
+.stk-step { display:flex; align-items:center; gap:6px; direction:ltr; }
+.stk-step button { width:44px; height:44px; border-radius:12px; border:1px solid var(--line); background:#fff; font-size:1.4em; line-height:1; cursor:pointer; }
+.stk .stk-step input { width:66px; height:44px; text-align:center; font-size:17px; font-weight:700; border:1px solid var(--line); border-radius:12px; background:#fff; padding:0; }
+.stk-step input.ch { border-color:var(--accent); background:#fffaf0; }
+.stk-save { position:fixed; bottom:14px; inset-inline:14px; margin:0 auto; max-width:520px; z-index:15; background:#1d1f23; color:#fff; border-radius:16px; padding:10px 12px 10px 14px; display:flex; gap:10px; align-items:center; justify-content:space-between; box-shadow:0 8px 28px rgba(0,0,0,.28); }
+.stk-save button { min-height:44px; border-radius:11px; border:0; padding:0 18px; font-weight:700; cursor:pointer; background:var(--accent); color:#1d1f23; }
+.stk-save button.no { background:none; color:#fff; padding:0 8px; font-weight:400; }
+.stk-toast { bottom:88px; }
+.stk-moves li { display:block; }
+@media (max-width:640px) {
+  .stk-grid, .stk-list { grid-template-columns:minmax(0,1fr); }
+  .stk .tabs.main { display:grid; grid-template-columns:1fr 1fr; } .stk .tabs.main button { padding:11px 6px; font-size:1em; }
+  .stk-row > .stk-line:first-child:has(.stk-step) { grid-template-columns:52px minmax(0,1fr); } .stk-row > .stk-line:first-child .stk-step { grid-column:1/-1; justify-content:flex-end; }
+}`));
+
+const pic = r => {
+  const box = h('div', { class: 'stk-img' }), none = () => box.replaceChildren('🖼️');
+  if (r.image) box.append(h('img', { src: r.image, alt: '', loading: 'lazy', onerror: none })); else none();
+  return box;
+};
+
+export async function render({ store, brand, role }) {
+  if (ui.brand !== brand.id) Object.assign(ui, { brand: brand.id, tab: 'shop', q: '', f: 'all', n: PAGE, edits: new Map() });
+  const can = role === 'keeper' || role === 'manager';
+  const call = (action, x = {}) => store.call('stockDesk', { brandId: brand.id, action, ...x });
+  let d = await call('list'), refreshing = false, saving = false;
+  const root = h('div', { class: 'stk' });
+  if (!d.home) { root.append(empty('مفيش متجر أساسي (سلة أو ووكومرس) متربط بالبراند ده لسه. الربط من الإدارة ← البراند ← القنوات.')); return root; }
+  const shop = cname(d.home);
+  const top = h('div'), body = h('div'), foot = h('div');
+  root.append(top, body, foot);
+
+  const refresh = async (quiet = false) => {
+    if (refreshing) return; refreshing = true; draw();
+    try { d = await call('refresh'); if (!quiet) toast('✅ القايمة اتحدّثت'); }
+    catch (e) { if (!quiet) uiError(e.message); }
+    refreshing = false; draw();
+  };
+  const reload = async () => { d = await call('list'); draw(); };
+  const failed = res => (res.others || []).filter(o => !o.ok).map(o => `• ${cname(o.type)}: ${o.error}`);
+
+  // ─── منتجات المتجر ───
+  const where = r => [d.home, ...new Set([...r.on, ...r.variants.flatMap(v => v.on)])];
+  const flip = async (r, mode, btn) => {
+    const out = mode === 'out', on = where(r);
+    const ok = await uiConfirm(out ? `«${r.name}» نفدت كميته؟ هيبان للعملاء إنه خلص على ${names(on)}.` : `ترجّع «${r.name}» متوفر؟ هيرجع يتباع على ${shop}، وعلى باقي المنصات بكميته القديمة.`,
+      { title: out ? 'نفدت الكمية؟' : 'رجع متوفر؟', ok: out ? 'أيوه، نفدت' : 'أيوه، رجّعه', danger: out });
+    if (!ok) return;
+    btn.disabled = true; btn.textContent = 'بيتنفّذ…';
+    try {
+      const bad = failed(await call('change', { ref: r.ref, mode })); await reload();
+      bad.length ? uiAlert(`⚠️ اتغيّر على ${shop} بس فيه منصات ماتحدّثتش:\n${bad.join('\n')}`) : toast(out ? '⛔ اتعلّم «نفد»' : '✅ رجع متوفر');
+    } catch (e) { draw(); uiError(e.message); }
+  };
+  const low = r => r.variants.length ? r.variants.some(v => v.qty != null && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW;
+  const state = r => isOut(r) ? 'out' : low(r) ? 'low' : r.qty == null && !r.variants.length ? 'open' : 'ok';
+  const qtyBox = r => { const st = state(r);
+    return h('div', { class: 'stk-qty st-' + st }, st === 'out' ? h('b', {}, 'نفد') : r.qty == null ? h('b', {}, r.variable || r.variants.length ? 'حسب المقاس' : 'كمية مفتوحة') : [h('b', {}, String(r.qty)), 'في المخزون']); };
+  const shopCard = r => {
+    const out = isOut(r), open = r.qty == null || r.variants.length > 0;
+    const btn = !can || r.status === 'hidden' || r.variable ? null
+      : !out ? h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, 'نفدت الكمية')
+      : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, 'رجع متوفر')
+      : h('button', { class: 'stk-btn back', onclick: () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; draw(); } }, 'زوّد الكمية');
+    return h('article', { class: 'stk-card st-' + state(r) }, pic(r), h('div', { class: 'stk-in' },
+      h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name),
+      h('div', { class: 'stk-act' }, qtyBox(r), r.status === 'hidden' ? h('span', { class: 'pill gray' }, 'مخفي من المتجر') : btn)));
+  };
+
+  // ─── المخزون ───
+  // التعديل: +/- بيتبعت كفرق (لو اتباع حاجة في النص بيتحسب صح)، والرقم المكتوب بيتبعت زي ما هو
+  const stepper = (r, v = null) => {
+    const x = v || r, key = r.ref + '|' + (v?.id || ''), base = x.pool ?? null;
+    if (v && !v.known) return h('span', { class: 'muted small' }, 'حدّث القايمة');
+    const e = ui.edits.get(key), val = e ? e.val : base;
+    const set = (nv, mode) => {
+      if (nv == null || nv === base) ui.edits.delete(key);
+      else ui.edits.set(key, { ref: r.ref, vid: v?.id || null, val: nv, base, name: r.name + (v ? ` · ${v.name}` : ''), on: [d.home, ...x.on], ...(mode === 'typed' || ui.edits.get(key)?.typed || base == null ? { typed: true } : {}) });
+      inp.value = nv ?? ''; inp.classList.toggle('ch', ui.edits.has(key));
+      inp.closest('.stk-row')?.classList.toggle('dirty', [...ui.edits.keys()].some(k => k.startsWith(r.ref + '|'))); saveBar();
+    };
+    const label = x.name || r.name;
+    const inp = h('input', { type: 'text', inputmode: 'numeric', class: e ? 'ch' : '', value: val ?? '', placeholder: '∞', disabled: !can || saving, 'aria-label': `كمية ${label}`,
+      onfocus: ev => ev.target.select(),
+      onchange: ev => { const s = ev.target.value.replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).trim(); if (s === '') return set(base); if (!/^\d{1,6}$/.test(s)) { toast('اكتب عدد صحيح'); return set(ui.edits.get(key)?.val ?? base); } set(+s, 'typed'); } });
+    // المفتوح مابيتحسبش +1: لازم العدد اللي موجود فعلًا يتكتب (غير كده هيبقى «1» بالغلط)
+    const bump = k => () => { const c = ui.edits.get(key)?.val ?? base; if (c == null) { toast('الكمية مفتوحة. اكتب العدد اللي عندك'); inp.focus(); return; } set(Math.max(0, c + k)); };
+    return h('div', { class: 'stk-step' },
+      h('button', { type: 'button', disabled: !can || saving, 'aria-label': `قلّل ${label}`, onclick: bump(-1) }, '−'), inp,
+      h('button', { type: 'button', disabled: !can || saving, 'aria-label': `زوّد ${label}`, onclick: bump(1) }, '+'));
+  };
+  const onText = (r, v = null) => { const x = v || r; return h('div', { class: 'stk-on' }, `على ${names([d.home, ...x.on])}`, x.pool == null ? ' · كمية مفتوحة' : x.pool === 0 ? ' · نفد' : ''); };
+  const poolRow = r => h('article', { class: 'stk-row' + ([...ui.edits.keys()].some(k => k.startsWith(r.ref + '|')) ? ' dirty' : '') },
+    h('div', { class: 'stk-line' }, pic(r), h('div', {}, h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name), r.variants.length ? h('div', { class: 'stk-on' }, `${r.variants.length} مقاس`) : r.variable ? h('div', { class: 'stk-on' }, `ليه مقاسات: كميته من ${shop} نفسها`) : onText(r)),
+      r.variants.length || r.variable ? h('span') : stepper(r)),
+    r.variants.map(v => h('div', { class: 'stk-line v' }, h('div', {}, h('div', { dir: 'auto' }, v.name || 'مقاس'), onText(r, v)), stepper(r, v))));
+
+  const save = async () => {
+    const list = [...ui.edits.entries()], all = [...new Set(list.flatMap(([, e]) => e.on))];
+    const ok = await uiConfirm(`الكميات دي هتتغيّر دلوقتي على ${names(all)}. اللي هتكتبه هو اللي العملاء هيقدروا يشتروه.`, {
+      title: 'هتغيّر المخزون على كل المنصات', ok: 'أيوه، غيّر المخزون', tone: 'warn',
+      body: uiRows('التغييرات', list.map(([, e]) => ({ title: e.name, sub: names(e.on), tag: `${e.base ?? 'مفتوح'} ← ${e.val}` }))) });
+    if (!ok) return;
+    saving = true; draw();
+    const bad = []; let done = 0;
+    for (const [i, [key, e]] of list.entries()) {
+      saveBar(`بيحفظ ${i + 1} من ${list.length}…`);
+      try {
+        const res = await call('change', { ref: e.ref, vid: e.vid, ...(e.typed ? { mode: 'set', n: e.val } : { mode: 'add', n: e.val - e.base }) });
+        ui.edits.delete(key); done++;
+        failed(res).forEach(x => bad.push(`${x} (${e.name})`));
+      } catch (err) { bad.push(`• ${e.name}: ${err.message}`); }
+    }
+    saving = false;
+    await reload().catch(() => draw());
+    bad.length ? uiAlert(`⚠️ اتحفظ ${done} من ${list.length}، وفيه حاجات ماكملتش:\n${bad.join('\n')}`) : toast(`✅ المخزون اتغيّر (${done})`);
+  };
+  function saveBar(text) {
+    const n = ui.edits.size;
+    foot.replaceChildren(...(n && (ui.tab === 'pool' || saving) ? [h('div', { class: 'stk-save' }, h('span', { role: 'status' }, text || (n === 1 ? 'تعديل واحد لسه ماتحفظش' : n === 2 ? 'تعديلين لسه ماتحفظوش' : n <= 10 ? `${n} تعديلات لسه ماتحفظوش` : `${n} تعديل لسه ماتحفظوش`)),
+      saving ? null : h('div', {}, h('button', { class: 'no', onclick: () => { ui.edits.clear(); draw(); } }, 'إلغاء'), h('button', { onclick: save }, 'احفظ')))] : []));
+  }
+
+  const list = h('div');
+  function drawList() {
+    const q = norm(ui.q).trim(), pool = ui.tab === 'pool';
+    const rows = d.rows.filter(r => (!q || norm(r.name + ' ' + r.variants.map(v => v.name).join(' ')).includes(q)) && (ui.f === 'all' || (ui.f === 'out' ? isOut(r) : !isOut(r) && low(r))));
+    list.replaceChildren(rows.length ? h('div', { class: pool ? 'stk-list' : 'stk-grid' }, rows.slice(0, ui.n).map(pool ? poolRow : shopCard)) : empty(d.rows.length ? 'مفيش منتجات بالبحث ده.' : 'القايمة فاضية. دوس «حدّث».'),
+      ...(rows.length > ui.n ? [h('button', { class: 'stk-btn', style: 'margin-top:12px', onclick: () => { ui.n += PAGE; drawList(); } }, `اعرض كمان (${rows.length - ui.n})`)] : []));
+  }
+  function draw() {
+    const pool = ui.tab === 'pool', go = t => () => { ui.tab = t; ui.n = PAGE; draw(); };
+    top.replaceChildren(
+      h('div', { class: 'tabs main' }, h('button', { class: pool ? '' : 'on', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون')),
+      pool ? h('div', { class: 'stk-warn', role: 'note' }, h('b', {}, '⚠️ خلي بالك: '), d.others.length ? `المخزون ده بيغذّي كل منصات البراند (${names([d.home, ...d.others])}). أي زيادة أو تقليل بتنزل عليهم كلهم.` : `أي زيادة أو تقليل هنا بتنزل على ${shop} على طول.`,
+        role === 'manager' && d.others.length && !d.shared ? h('div', { class: 'small' }, 'البيع على منصة لسه مابيخصمش من الباقي لوحده. ده بيشتغل من رحلة المنتج ← «🧩 الأعمدة والمخزون».') : null) : '',
+      h('div', { class: 'stk-stats' }, [['all', 'كل المنتجات', d.rows.length], ['low', 'قرب يخلص', d.rows.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', d.rows.filter(isOut).length]]
+        .map(([k, l, n]) => h('button', { type: 'button', class: `stk-stat st-${k}` + (ui.f === k ? ' on' : ''), 'aria-pressed': String(ui.f === k), onclick: () => { ui.f = k; ui.n = PAGE; draw(); } }, h('b', {}, String(n)), h('span', {}, l)))),
+      h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } })),
+      h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
+    drawList(); body.replaceChildren(list, ...(pool && role === 'manager' ? [moves()] : [])); saveBar();
+  }
+  function moves() {
+    const ul = h('ul', { class: 'list stk-moves small' }, h('li', { class: 'muted' }, 'بيحمّل…'));
+    return h('details', { class: 'card', style: 'margin-top:16px', ontoggle: async e => {
+      if (!e.target.open) return;
+      try { const { moves: m } = await call('moves'); ul.replaceChildren(...(m.length ? m.map(x => h('li', {}, h('b', { dir: 'auto' }, x.name), ` · ${x.act === 'out' ? 'نفدت الكمية' : x.act === 'back' ? 'رجع متوفر' : `${x.from ?? 'مفتوح'} ← ${x.to}`}`, h('div', { class: 'muted' }, `${x.byName || ''} · ${fmtAt(x.at)}`))) : [h('li', { class: 'muted' }, 'مفيش حركات لسه.')])); }
+      catch (err) { ul.replaceChildren(h('li', { class: 'err' }, err.message)); }
+    } }, h('summary', {}, '🧾 آخر الحركات'), ul);
+  }
+  draw();
+  // القايمة قديمة؟ تتحدّث لوحدها والشاشة مفتوحة
+  if (!d.at || Date.now() - Date.parse(d.at) > STALE) refresh(true);
+  return root;
+}
