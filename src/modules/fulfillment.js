@@ -5,11 +5,13 @@
 // تجميعات لوحة الطلبات القديمة بتفضل ظاهرة تحتها لحد ما تخلص.
 import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
+import { uiAlert, uiConfirm, uiCopy, uiRows } from '../core/dialog.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
+const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتكتب «لوجستيك ← سحاب» في نفس الخانة
 const now = c => { const m = String(c || '').match(/←\s*(.+)$/); return (m ? m[1] : String(c || '')).trim(); }; // الشركة اللي عليها الطلب دلوقتي
 
@@ -25,7 +27,7 @@ export async function render(ctx) {
   let plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
 
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
-  const confirmRun = async (text, fn) => { if (!confirm(text)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
+  const confirmRun = async (text, opts, fn) => { if (!await uiConfirm(text, opts)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
 
   async function load(fresh = false) {
     const [p, b, bb] = await Promise.allSettled([
@@ -45,18 +47,17 @@ export async function render(ctx) {
     busy = false; draw();
     const go = pre.plan.filter(p => p.id && !p.skip && p.ok !== false), skip = pre.plan.filter(p => !go.includes(p) && !DONE.test(p.msg || ''));
     const conv = go.filter(p => p.convert).length;
-    const lines = [
-      go.length ? `هيتصدر ${go.length} طلب على سلة:` : 'مفيش طلبات جاهزة للإصدار دلوقتي.',
-      ...go.map(p => `• ${p.ref} — ${p.customer || ''} — ${p.convert ? 'يتحول ' + (p.convertTo || 'الشركة البديلة') + ' (من ' + co(p.courier) + ')' : p.courier ? now(p.courier) + ' (من غير تحويل)' : 'شركة سلة'}`),
-      skip.length ? `\nمش هيتصدر (${skip.length}):` : '',
-      ...skip.map(p => `• ${p.ref} — ${p.msg || 'مش جاهز'}`),
-    ].filter(Boolean).join('\n');
-    if (!go.length) { alert(lines); return; }
-    await confirmRun(`${lines}\n\n${conv ? `${conv} طلب هيتحول بنفس سعر الشحن. ` : ''}ضغطتك دي هي الموافقة.`, async () => {
+    const why = [
+      uiRows('هيتصدر', go.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '',
+        tag: p.convert ? `${co(p.courier)} ← ${p.convertTo || 'الشركة البديلة'}` : p.courier ? now(p.courier) : 'شركة سلة' }))),
+      uiRows('مش هيتصدر', skip.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || 'مش جاهز'}` })), 'off'),
+      conv ? h('p', { class: 'mdlg-note' }, `🚚 ${count(conv)} ${conv === 1 ? 'هتتغير شركته' : 'هتتغير شركتهم'} بنفس سعر الشحن.`) : null];
+    if (!go.length) { uiAlert('مفيش طلبات جاهزة للإصدار دلوقتي.', { body: why, tone: 'warn' }); return; }
+    await confirmRun(`تصدر ${count(go.length)} على سلة؟`, { body: why, ok: `أصدر ${count(go.length)}` }, async () => {
       const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed });
       const ok = r.plan.filter(p => p.ok), bad = r.plan.filter(p => p.ok === false && !p.skip);
-      alert([ok.length ? `✅ اتبعت ${ok.length} طلب لسلة يتعملهم بوليصة، وسلة بتنفذها في ثواني.` : '',
-        ...bad.map(p => `⚠️ ${p.ref}: ${p.msg}`)].filter(Boolean).join('\n'));
+      uiAlert(ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : 'مفيش بوليصة اتصدرت.', { tone: bad.length || !ok.length ? 'warn' : 'ok',
+        body: uiRows('ماتصدرش', bad.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || ''}` })), 'off') });
     });
   }
 
@@ -111,7 +112,7 @@ export async function render(ctx) {
     btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز البوليصات…';
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id });
       if (r.pdf) download(r.pdf, r.name);
-      if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'));
+      if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' });
     } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
   async function invoices(b, btn) {
@@ -181,7 +182,7 @@ export async function render(ctx) {
   }
   async function gifts(b, btn) {
     btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز الإهداءات…';
-    try { const r = await giftFiles(b); if (r.files.length) saveAll(r.files); if (r.missing.length) alert('ناقص:\n' + r.missing.join('\n')); }
+    try { const r = await giftFiles(b); if (r.files.length) saveAll(r.files); if (r.missing.length) uiAlert('ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
     catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
 
@@ -386,10 +387,10 @@ export async function render(ctx) {
           b.channel !== 'salla' && R.amazonPrep !== 'off' ? h('button', { class: 'btn small primary', onclick: e => prepBtn(e.currentTarget, b.channel) }, `📦 ملف تجهيز ${CONNECTORS[b.channel]?.name || b.channel}`) : null,
           b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
           b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
-            try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
+            try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
             catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
-          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
+          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, { ok: 'أيوه، اتبعتت' }, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
   }
 
   // ✅ تجميعات اتبعتت: تتقفل من «التجميعات» وتيجي هنا، وكل واحدة تتفتح وتعرض الطلبات اللي جواها وملفاتها
@@ -412,7 +413,7 @@ export async function render(ctx) {
           h('div', { class: 'ff-files' },
             b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
-              try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) alert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n')); }
+              try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
               catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null)) : null)) : null);
   }
 
@@ -428,13 +429,13 @@ export async function render(ctx) {
             const label = () => { const n = us.filter(u => ready.has(u)).length; btn.textContent = n === us.length ? '📤 ابعت الكل' : `⏳ بيحمّل الملفات ${n}/${us.length}`; };
             label(); us.forEach(u => fetchFile(u).then(label, label)); return btn; })(),
           file(b['رابط البوليصات'], '🧾 البوليصات'), file(b['رابط الفواتير'], '📄 الفواتير'), file(b['رابط التجهيز'], '📦 التجهيز'),
-          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`تأكيد إنك بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
+          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`بعت التجميعة ${b['رقم التجميعة']}؟ أي طلب جديد هيتجمع في تجميعة جديدة.`, { ok: 'أيوه، اتبعتت' }, () => call('markBundleSent', b['رقم التجميعة'], true)) }, '✅ اتبعتت') : null))));
   }
 
   // تحويل بنكي مستني تأكيد: رسالة جاهزة لأبو فهد، ورسالة جاهزة من خدمة العملاء للعميل، و«اتأكد» يصدره على طول و«اتلغى» يلغيه في سلة.
   const first = n => String(n || '').trim().split(/\s+/).find(w => w.length > 1 && !/^(.)\1+$/.test(w)) || '';
   const wa = (phone, text) => `https://wa.me/${String(phone || '').replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}`;
-  const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { prompt('انسخها من هنا:', t); } };
+  const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { uiCopy('انسخها من هنا:', t); } };
   function transferBox(p) {
     const ref = String(p.ref), amt = p.total ? `${p.total} ر.س` : '';
     const owner = ['السلام عليكم 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${p.customer || ''}${amt ? ' — ' + amt : ''}`, 'وصل؟ 🙏'].join('\n');
@@ -591,9 +592,30 @@ export async function render(ctx) {
     });
   }
 
+  // المدير اللي مش هو اللي بيصدر (مدير البراند مثلًا): ملخص بالأرقام والمتأخر اللي محتاج تدخله، والتفاصيل ورا زرار
+  const brief = isMgr && !canIss;
+  let details = false;
+  function summary() {
+    if (err) return h('div', { class: 'card' }, empty('⚠️ ' + err));
+    if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
+    const late = open_().filter(isLate), oth = (others || []).length, openB = (mine || []).filter(b => b.status === 'open').length;
+    const tile = (n, label, warn) => h('div', { class: 'ff-sum' + (warn && n ? ' warn' : '') }, h('b', {}, n), h('span', {}, label));
+    return h('div', {},
+      late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${late.length} طلب متأخر — محتاج تدخلك`),
+        h('div', { class: 'muted small' }, `فاتوا ${Number(R.lateHours) || 24} ساعة من غير بوليصة:`),
+        late.map(p => h('div', { class: 'ff-line small' }, h('b', {}, p.ref), ' · ', p.msg ? p.msg.split('—')[0].trim() : 'جاهز ولسه ماتصدرش'))) : null,
+      h('div', { class: 'card' }, h('strong', {}, 'حالة التجهيز دلوقتي'),
+        h('div', { class: 'ff-sums' }, tile(readyList().length, 'جاهز للإصدار'), tile(held().length, 'واقف محتاج قرار', true), tile(atSupport().length, 'عند خدمة العملاء'),
+          oth ? tile(oth, 'طلبات منصات تانية') : null, openB ? tile(openB, 'تجميعات مفتوحة') : null),
+        h('div', { class: 'muted small' }, late.length ? 'الباقي ماشي مع اللي بيصدر، وانت محتاج تبص على المتأخر بس.' : 'مفيش حاجة متأخرة، والشغل ماشي مع اللي بيصدر ✓')),
+      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: () => { details = true; draw(); } }, 'اعرض الطلبات بالتفصيل ←')));
+  }
+
   function draw() {
     if (full) return;
+    if (brief && !details) return root.replaceChildren(summary());
     root.replaceChildren(...[
+      brief ? h('button', { class: 'btn small', onclick: () => { details = false; draw(); } }, '← رجوع للملخص') : null,
       actions(), orders(), ...(otherChannels() || []), myBundles(), sentBundles(), bundles(),
       h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
   }

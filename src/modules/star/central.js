@@ -27,8 +27,8 @@ export async function centralRows(store, brands, ym = ymNow()) {
     const ppl = members.map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(R, m, B) })).filter(p => p.roles.length);
     const input = structuredClone(inputs.find(d => d.id === ym) || {});
     if (auto) for (const [e, a] of Object.entries(auto)) input.attendance = { ...input.attendance, [e]: { ...a, ...(input.attendance?.[e] || {}) } };
-    if (B.modules?.content?.enabled && B.modules?.content?.legacyUrl) {
-      const studio = await import('../content/score.js').then(m => m.starInputs(store, ym)).catch(() => null);
+    if (B.modules?.content?.enabled && (B.modules?.content?.legacyUrl || B.modules?.content?.native)) {
+      const studio = await import('../content/score.js').then(m => m.starInputs(store, ym, B)).catch(() => null);
       if (studio) for (const p of ppl.filter(x => x.roles.includes('content'))) {
         const c = studio[p.email.toLowerCase()]; if (!c) continue;
         const { name, returned, ...nums } = c;

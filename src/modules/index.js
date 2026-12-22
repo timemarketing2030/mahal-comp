@@ -24,8 +24,8 @@ export const MODULES = [
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./channels.js'),
   },
   {
-    // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) بخصائصها. مالهوش تفعيل: بيظهر لأي براند عنده منصة بيع،
-    // لأي حد بيشوف الطلبات (نفس صلاحية قراية الطلبات)، ومسؤول القناة بيلاقي قناته الأول.
+    // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) جواه طلباتها ومنتجاتها وأرقامها. مالهوش تفعيل: بيظهر لأي حد بيشوف الطلبات
+    // أو منتجات منصة (productChannels في permissions.js)، ومسؤول القناة بيلاقي قناته الأول.
     id: 'channels', ownerMain: true, name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
     roles: ['viewer'], load: () => import('./channels.js'),
   },
@@ -46,8 +46,9 @@ export const MODULES = [
     ],
   },
   {
-    // الكتالوج الموحّد (شيت جوه المنصة) + الرفع على المنصات والمقارنة. legacyUrl لو موجود بيفتح رحلة المنتج القديمة كتاب جوه القسم.
-    id: 'products', name: 'المنتجات', icon: '🏷️', scope: 'brand', status: 'live',
+    // في القايمة اسمه «رحلة المنتج» وبيفتح على الرحلة على طول (وفيها «يترفع فين؟» والأعمدة). منتجات كل منصة (الكتالوج، المقارنة، الرفع، إعداداتها)
+    // جوه مساحتها في «المنصات» (قرار اسلام 22-12). الدور والبيانات واحدة للاتنين واسمها في الصلاحيات «المنتجات».
+    id: 'products', name: 'المنتجات', icon: '🏷️', nav: { name: 'رحلة المنتج', icon: '🧭' }, scope: 'brand', status: 'live',
     roles: ['viewer', 'writer', 'approver', 'manager'], load: () => import('./products/index.js'),
   },
   {
@@ -55,7 +56,8 @@ export const MODULES = [
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
     config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
-      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' }],
+      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
+      { id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
   },
   {
     // قسم لوحده في القايمة (قرار اسلام 21-12: منفصل عن المحتوى، وهيترْبط بحملات الإعلانات). بياناته: brands/<b>/m/influencers/…
@@ -76,6 +78,8 @@ export const MODULES = [
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
     config: [
       { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده (من غير ما حد يفتح التطبيق القديم)' },
+      { id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
       { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
   },
@@ -194,6 +198,8 @@ export const ROLE_LABELS = {
   media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
+// nav     اسم وأيقونة القسم في القايمة لو غير اسمه في الصلاحيات
+export const navOf = m => ({ name: m.nav?.name || m.name, icon: m.nav?.icon || m.icon });
 export const moduleById = id => MODULES.find(m => m.id === id);
 // اسم القسم في براند معيّن: لو البراند كاتب اسم خاص في إعدادات القسم (label) بيغلب
 export const modLabel = (brand, mod) => String(brand?.modules?.[mod.id]?.label || '').trim() || mod.name;

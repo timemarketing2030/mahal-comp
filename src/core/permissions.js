@@ -1,6 +1,9 @@
 import { MODULES } from '../modules/index.js';
 import { brandHas } from '../connectors/index.js';
 
+// المنصات اللي قسم المنتجات بيشتغل عليها = مفاتيح CAPS في products/model.js (مكتوبة هنا عشان الملف الكبير مايتحملش مع كل فتحة؛ فيه اختبار إنهم زي بعض)
+export const PRODUCT_CHANNELS = ['salla', 'woocommerce', 'trendyol', 'amazon', 'noon'];
+
 // شكل العضو:
 // { email, name, isOwner, isAdmin, brands: { <brandId>: { modules: { <moduleId>: <role> } } } }
 // المالك ومدير النظام بيشوفوا كل حاجة. الباقي حسب دوره في كل قسم في كل براند.
@@ -42,9 +45,34 @@ export function roleIn(member, brandId, moduleId) {
   return (inh && inh.map[mods[inh.from]]) || null;
 }
 
+// منصات البيع اللي الشخص ده بيشوف منتجاتها في البراند (جوه «المنصات» و«المنتجات المجمّعة»):
+// مدير المنتجات (ومدير البراند والمالك ومدير النظام) كل المنصات المتربطة، ومسؤول المنصة منصاته بس، والباقي ولا واحدة.
+export function productChannels(member, brand) {
+  const role = brand?.modules?.products?.enabled === true ? roleIn(member, brand.id, 'products') : null;
+  if (!role) return [];
+  const em = String(member.email || '').toLowerCase();
+  const on = (brand.channels || []).filter(c => ['live', 'on'].includes(c.status) && (role === 'manager' || (em && String(c.owner || '').toLowerCase() === em)));
+  return PRODUCT_CHANNELS.filter(t => on.some(c => c.type === t));
+}
+
+// بيشوف طلبات البراند (قسم الطلبات مفعّل وليه دور فيه)
+export function seesOrders(member, brand) {
+  const f = MODULES.find(x => x.id === 'orders');
+  return brand?.modules?.orders?.enabled === true && f.requires.every(c => brandHas(brand, c)) && !!roleIn(member, brand.id, 'orders');
+}
+
 // الأقسام اللي تظهر للشخص ده في البراند ده
+// «يركّز على»: أقسام معيّنة بس هي اللي تبان للشخص في البراند ده (القايمة وصفحتي)، من غير ما صلاحيته تتغير.
+// مثلًا مدير براند بيتابع رحلة المنتج والمحتوى بس. مالهاش أثر على مدير النظام والمالك. brands[b].focus = [moduleId]
+export function inFocus(member, brandId, moduleId) {
+  const f = member?.brands?.[brandId]?.focus;
+  return member?.isAdmin || member?.isOwner || !Array.isArray(f) || !f.length || f.includes(moduleId);
+}
+// الشخص متحددله أقسام يركّز عليها في البراند ده (شاشته مبسّطة: متابعة أكتر من إدارة)
+export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwner && Array.isArray(member?.brands?.[brandId]?.focus) && member.brands[brandId].focus.length > 0;
 export function modulesFor(member, brand) {
   return MODULES.filter(m => {
+    if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
@@ -52,7 +80,9 @@ export function modulesFor(member, brand) {
       if (m.leaders) return isLeader(member);
       return true;
     }
-    // follows: القسم بيظهر لكل اللي بيشوف قسم تاني (من غير تفعيل لوحده)، زي «المنصات» ورا «الطلبات»
+    // «المنصات»: لأي حد بيشوف الطلبات، أو بيشوف منتجات منصة (مديرها أو مسؤولها) حتى لو مالوش دور في الطلبات
+    if (m.id === 'channels') return seesOrders(member, brand) || productChannels(member, brand).length > 0;
+    // follows: القسم بيظهر لكل اللي بيشوف قسم تاني (من غير تفعيل لوحده)
     if (m.follows) { const f = MODULES.find(x => x.id === m.follows); return !!f && brand.modules?.[f.id]?.enabled === true && (!f.requires || f.requires.every(c => brandHas(brand, c))) && !!roleIn(member, brand.id, f.id); }
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;

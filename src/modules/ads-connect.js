@@ -1,6 +1,7 @@
 // ربط منصات الإعلانات (للمدير): سيكرت التطبيق مرة واحدة، وبعدين «اربط بضغطة» تفتح صفحة موافقة المنصة وترجع هنا.
 // بعد الربط السيرفر بيسحب صرف كل حملة كل 3 ساعات، وقسم الحسابات بياخده بدل الإدخال اليدوي.
 import { h, card } from '../core/ui.js';
+import { uiAlert, uiError } from '../core/dialog.js';
 import { guideBox } from '../connectors/guides.js';
 
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—';
@@ -27,7 +28,7 @@ export async function adsConnectView({ store, brand }, redraw) {
     const sel = h('select', { onchange: async () => {
       sel.disabled = true;
       try { await store.call('adAccountSet', { key: a.key, off: sel.value === '_off', brandId: sel.value === '_off' ? '' : sel.value }); await redraw(); }
-      catch (e) { alert('⚠️ ' + e.message); sel.disabled = false; }
+      catch (e) { uiError(e.message); sel.disabled = false; }
     } },
       h('option', { value: '' }, '— اختار البراند —'),
       ...brands.map(b => h('option', { value: b.id, selected: a.brandId === b.id }, b.name)),
@@ -57,7 +58,7 @@ export async function adsConnectView({ store, brand }, redraw) {
     } }, p.status === 'live' ? '🔗 اربط تاني' : '🔗 اربط بضغطة');
     const pull = p.status === 'live' ? h('button', { onclick: async () => {
       pull.disabled = true; pull.textContent = 'بيسحب…';
-      try { const r = await store.call('adPullNow', { platform: p.id, days: 30 }); alert(`اتسحب صرف آخر 30 يوم لـ ${r.accounts} حساب.` + (r.errors?.length ? '\n' + r.errors.join('\n') : '')); await redraw(); }
+      try { const r = await store.call('adPullNow', { platform: p.id, days: 30 }); uiAlert(`اتسحب صرف آخر 30 يوم لـ ${r.accounts} حساب.` + (r.errors?.length ? '\nفيه حسابات ماكملتش:\n' + r.errors.join('\n') : ''), { tone: r.errors?.length ? 'warn' : 'ok' }); await redraw(); }
       catch (e) { fail(e, pull, '🔄 اسحب آخر 30 يوم'); }
     } }, '🔄 اسحب آخر 30 يوم') : null;
     const state = p.status === 'live' ? `متوصلة · آخر سحب ${when(p.lastSync)}` : p.status === 'error' ? 'الربط فيه مشكلة' : 'مش متوصلة';

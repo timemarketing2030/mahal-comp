@@ -2,6 +2,7 @@
 // ومتابعة قطعها بعد التوزيع. الداتا في الاستوديو نفسه (شيت المسودات + قطع الأفكار)، والإجراءات بسيرفره
 // (planDraftSave / planUpload / planEdit / planDecide) بنفس صلاحياته: الكاتب يكتب، المراجع يراجع، المعتمد يعتمد.
 import { h, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import { weeksCard } from './score.js';
@@ -17,7 +18,7 @@ export async function render(ctx) {
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
   (async () => {
     try {
-      const R = await remoteDb(store, 'studio'), api = studioApi(ctx, R);
+      const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email), api = studioApi(ctx, R);
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase();
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
@@ -123,7 +124,7 @@ export async function render(ctx) {
                 r.type && r.type !== 'ستوري' ? h('div', { class: 'pl-seg' }, ['تصميم', 'تصوير'].map(x => h('button', { class: r.shoot === x ? 'on' : '', disabled: ro, onclick: () => { r.shoot = x; touch(); fill(); } }, x))) : null, prodB,
                 M.batchOf(r.date) ? h('span', { class: 'small muted' }, 'دفعة ' + M.batchOf(r.date)) : null,
                 ro ? null : h('button', { class: 'btn small', title: 'نسخ السطر', onclick: () => { const c = { ...r, date: '' }; delete c.tag; rows.splice(k + 1, 0, c); openRows.add(c); touch(); fill(); } }, '⧉ نسخ'),
-                ro ? null : h('button', { class: 'btn small', title: 'مسح السطر', onclick: () => { if (M.filled(r) && !r.auto && !confirm(`تمسح سطر ${k + 1}؟`)) return; rows.splice(k, 1); touch(); fill(); } }, '✕ مسح')),
+                ro ? null : h('button', { class: 'btn small', title: 'مسح السطر', onclick: async () => { if (M.filled(r) && !r.auto && !await uiConfirm(`تمسح سطر ${k + 1}؟`, { ok: 'امسح', danger: true })) return; const at = rows.indexOf(r); if (at < 0) return; rows.splice(at, 1); touch(); fill(); } }, '✕ مسح')),
               r.type ? h('div', { class: 'pl-fields' }, M.PL_TF[r.type].map(([f, l]) => ta(f, l))) : h('div', { class: 'small muted' }, 'اختار النوع الأول، وخاناته هتظهر هنا.'),
               h('div', { class: 'pl-fields' }, h('label', { class: 'f' }, h('span', {}, 'لينك مرجع'), h('input', { value: r.ref || '', dir: 'ltr', placeholder: 'https://', disabled: ro, oninput: set('ref') })), ta('notes', 'ملاحظات')),
               hints);
@@ -136,13 +137,13 @@ export async function render(ctx) {
         send.onclick = async () => {
           const err = M.sendError(rows, mk, { friday: fridayOk }); if (err) { msg.textContent = '⚠️ ' + err; return; }
           const up = M.toUpload(rows);
-          if (!confirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`)) return;
+          if (!await uiConfirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`, { ok: 'ابعت للمراجعة' })) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
           try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up }); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; await draw(); }
           catch (e) { send.disabled = false; msg.textContent = '⚠️ ' + e.message; }
         };
-        const auto = () => { const n0 = rows.length;
-          if (n0 && !confirm('هيتضاف سطر لكل يوم فاضي في الشهر (يوم بوست ويوم فيديو)، والسطور الموجودة بتفضل زي ما هي. تكمل؟')) return;
+        const auto = async () => { const n0 = rows.length;
+          if (n0 && !await uiConfirm('توزّع شغل الشهر؟ هيتضاف سطر لكل يوم فاضي (يوم بوست ويوم فيديو)، والسطور الموجودة بتفضل زي ما هي.', { ok: 'وزّع الشهر' })) return;
           const n = M.autoPlan(rows, mk, { events: ev, friday: fridayOk }); touch(); fill(); toast(n ? `اتضاف ${n} سطر. اكتب الأفكار واختار المنتجات.` : 'كل أيام الشهر فيها سطور خلاص'); };
         fill();
         return h('div', { class: 'st-plan' },
@@ -151,8 +152,8 @@ export async function render(ctx) {
           ro ? null : h('div', { class: 'card', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
             h('button', { class: 'btn primary', title: 'يوم بوست ويوم فيديو، والمواسم والستوري اليومي', onclick: auto }, '⚡ وزّع شغل الشهر'),
             h('button', { class: 'btn', onclick: () => { const r = M.blank(); if (rows.length) r.shoot = rows[rows.length - 1].shoot; rows.push(r); openRows.add(r); touch(); fill(); } }, '➕ سطر'),
-            archMonths.length ? h('select', { onchange: e => { const src = e.target.value; e.target.value = ''; if (!src) return; const a = arch.filter(r => r.month === src);
-              if (!confirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية (من غير التواريخ)؟`)) return;
+            archMonths.length ? h('select', { onchange: async e => { const src = e.target.value; e.target.value = ''; if (!src) return; const a = arch.filter(r => r.month === src);
+              if (!await uiConfirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية؟ من غير التواريخ.`, { ok: 'انسخ السطور' })) return;
               M.draftRows(a).forEach(o => { o.date = ''; delete o.idea_id; rows.push(o); }); touch(); fill(); } },
               h('option', { value: '' }, '⤵ ابدأ من خطة شهر فات…'), archMonths.map(m => h('option', { value: m }, M.monthName(m)))) : null,
             rows.length ? h('button', { class: 'btn small', onclick: () => { const all = rows.every(r => openRows.has(r)); rows.forEach(r => all ? openRows.delete(r) : openRows.add(r)); fill(); } }, '↕ افتح/اقفل الكل') : null,
@@ -201,7 +202,7 @@ export async function render(ctx) {
         };
         const why = h('textarea', { rows: 2, placeholder: 'ملاحظات الإرجاع (إجباري)' });
         const ok = h('button', { class: 'btn primary' }, state === 'plan_review' ? `✅ راجعتها، ابعتها للاعتماد (${who('approver')})` : '✅ اعتمد الخطة ووزّعها على الفريق');
-        ok.onclick = () => { if (state === 'plan_ok' && !confirm(`اعتماد خطة ${M.monthName(mk)}: ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات. تكمل؟`)) return;
+        ok.onclick = async () => { if (state === 'plan_ok' && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.`, { ok: 'اعتمد ووزّع' })) return;
           act(ok, 'planDecide', { month: mk, decision: 'approve' }, state === 'plan_ok' ? 'الخطة اتعتمدت واتوزعت ✓' : 'اتبعتت للاعتماد ✓'); };
         const back = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${who('writer')}`);
         back.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب ملاحظات الإرجاع'; return; } act(back, 'planDecide', { month: mk, decision: 'return', note: why.value.trim() }, 'رجعت للكتابة'); };

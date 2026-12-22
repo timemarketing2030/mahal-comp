@@ -3,6 +3,7 @@
 // التصعيدات (بتنزل مهام في «مهامي»)، الأسئلة اللي ماعرفش يرد عليها (المدير يكتب الرد مرة)، الكوبونات (موافقة/رفض)،
 // العملاء المهتمين اللي مااشتروش (السيلز ياخدهم)، والتقرير الأسبوعي. أي كتابة بتروح للسيرفر (csbotAct) والجسر بينفذها.
 import { h, empty } from '../core/ui.js';
+import { uiConfirm, uiPrompt } from '../core/dialog.js';
 
 const ui = { tab: 'dash', qF: 'open', lF: 'new' };
 const CAT = { returns: 'الاسترجاع', delivery: 'الشحن والتوصيل', payment: 'الدفع', national_address: 'العنوان الوطني', warranty: 'الضمان', store_info: 'معلومات المتجر', custom: 'سؤال عام' };
@@ -28,6 +29,14 @@ export async function render(ctx) {
   const act = async (data, okMsg) => {
     try { const r = await store.call('csbotAct', { brandId: brand.id, ...data }); toast(r?.msg || okMsg || 'تمام ✓'); await draw(); }
     catch (e) { toast('⚠️ ' + (e.message || e)); }
+  };
+
+  // واتساب العميل مباشرة برسالة جاهزة، ولو مالوش رقم: الرد من لوحة المساعد
+  const reach = e => {
+    if (!e.customerPhone) return h('div', { class: 'small muted' }, 'مفيش رقم. ', dash ? h('a', { href: dash, target: '_blank', rel: 'noopener' }, 'رد من لوحة ' + bot + ' ↗') : 'رد من لوحة ' + bot);
+    const first = String(e.customerName || '').trim().split(/\s+/)[0], said = String(e.summary || '').slice(0, 200);
+    const text = `هلا${first ? ' ' + first : ''} 🌿\nمعك خدمة عملاء ${brand.name}. وصلتنا رسالتك في المتجر${said ? `: «${said}»` : ''}، وأنا معك الآن. كيف أقدر أخدمك؟ 🤍`;
+    return h('a', { class: 'btn small primary', href: `https://wa.me/${e.customerPhone}?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل');
   };
 
   let D = {};
@@ -80,11 +89,11 @@ export async function render(ctx) {
       h('td', { class: 'small' }, e.summary || '—'),
       h('td', {}, e.assigneeName || '—'),
       h('td', {}, e.status === 'resolved' ? pill('اتحلت', 'green') : e.resolveQueued ? pill('بيتقفل…', 'gray') : e.dueAt && Date.parse(e.dueAt) < Date.now() ? pill('متأخرة', 'red') : pill('مفتوحة', 'orange')),
-      h('td', {}, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: () => { const note = prompt('اتحلت إزاي؟ (سطر للفريق، اختياري)') ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
+      h('td', {}, e.status !== 'resolved' ? reach(e) : null, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: async () => { const note = await uiPrompt('اتحلت إزاي؟ (سطر للفريق، اختياري)', '', { ok: '✓ اتحلت' }) ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
     const table = list => h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, ['العميل', 'السبب', 'الملخص', 'مع مين', 'الحالة', ''].map(x => h('th', {}, x)))), h('tbody', {}, list.map(row))));
     return h('div', {},
-      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. الرد نفسه من لوحة ${bot}، وبعدين «اتحلت» هنا أو «خلصت» في مهامي.`),
+      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. كلّم العميل على واتساب من الزرار، وبعدين «اتحلت» هنا أو «خلصت» في مهامي.`),
       openE.length ? table(openE.sort((a, b) => String(a.dueAt).localeCompare(String(b.dueAt)))) : empty('مفيش تصعيدات مفتوحة 🎉'),
       done.length ? [h('h3', {}, 'اتحلت مؤخرًا'), table(done)] : null);
   }
@@ -125,8 +134,8 @@ export async function render(ctx) {
         h('b', {}, '🎟️ ', desc(c)), h('div', { class: 'small muted' }, dt(c.createdAt), c.proposal?.reason ? ' · ' + c.proposal.reason : ''),
         c.pending ? h('p', {}, pill(c.pending === 'approve' ? 'الموافقة بتتنفذ…' : 'الرفض بيتنفذ…', 'gray'), ` (${c.decidedBy || ''})`) :
           isMgr ? h('div', { class: 'row', style: 'margin-top:8px' },
-            h('button', { class: 'primary', onclick: () => { if (confirm(`توافق على كوبون ${desc(c)}؟ هيتعمل في المتجر ويتبعت للعميل.`)) act({ action: 'coupon', id: c.id, decision: 'approve' }); } }, '✓ وافق'),
-            h('button', { onclick: () => { const reason = prompt('سبب الرفض (سطر)'); if (reason) act({ action: 'coupon', id: c.id, decision: 'reject', reason }); } }, '✕ ارفض')) : h('p', { class: 'muted small' }, 'مستني قرار مدير القسم.'),
+            h('button', { class: 'primary', onclick: async () => { if (await uiConfirm(`توافق على كوبون ${desc(c)}؟ هيتعمل في المتجر ويتبعت للعميل.`, { ok: 'وافق على الكوبون' })) act({ action: 'coupon', id: c.id, decision: 'approve' }); } }, '✓ وافق'),
+            h('button', { onclick: async () => { const reason = await uiPrompt('سبب الرفض؟', '', { ok: 'ارفض الكوبون', danger: true, check: v => v ? null : 'اكتب السبب في سطر.' }); if (reason) act({ action: 'coupon', id: c.id, decision: 'reject', reason }); } }, '✕ ارفض')) : h('p', { class: 'muted small' }, 'مستني قرار مدير القسم.'),
         c.decisionError ? h('p', { class: 'err small' }, '⚠️ القرار ماتنفذش في لوحة المساعد، اعمله من هناك.') : null)) : empty('مفيش كوبونات مستنية قرار.'),
       past.length ? [h('h3', {}, 'اللي فات'), h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, ['الخصم', 'الكود', 'الحالة', 'التاريخ'].map(x => h('th', {}, x)))),

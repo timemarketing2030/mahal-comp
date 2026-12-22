@@ -23,6 +23,15 @@ const emit = () => {
   listeners.forEach(f => f(state));
 };
 export const chatState = () => state;
+// «💬» من المهمة: بيفتح الخاص مع الطرف التاني (صاحب المهمة أو اللي نزّلها) والرسالة فيها منشن له ومربوطة بالمهمة
+export function chatAboutTask(t) {
+  const me = state.email, other = t.assignee === me ? t.by : t.assignee;
+  if (!me || !other || other === 'system' || other === me) return false;
+  const otherName = t.assignee === me ? (t.byName || other.split('@')[0]) : (t.assigneeName || other.split('@')[0]);
+  sessionStorage.setItem('mahal_chat_task', JSON.stringify({ to: other, toName: otherName, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } }));
+  location.hash = '#/all/chat/' + encodeURIComponent('dm~' + [me, other].sort().join('~'));
+  return true;
+}
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
 // القنوات حسب الصلاحية: كل الفريق، فريق كل براند، وفريق كل قسم ليه فيه دور (المدير ومدير البراند: كل الأقسام المتفعلة)
@@ -41,7 +50,8 @@ export function channelsFor(member, brands) {
 export function startChat({ user, member, brands }) {
   stopChat();
   const email = (user.realEmail || user.email).toLowerCase();
-  state = { channels: channelsFor(member, brands), chats: {}, mine: [], prefs: {}, email }; seen.clear();
+  // «🤖 تذكيراتي»: محادثة الشخص مع المنصة (تذكير المهام والتصعيد) أول القايمة
+  state = { channels: [{ id: 'me~' + email, name: 'تذكيراتي', icon: '🤖', group: 'القنوات' }, ...channelsFor(member, brands)], chats: {}, mine: [], prefs: {}, email }; seen.clear();
   for (const c of state.channels) offs.push(store.watchChat(c.id, d => { state.chats[c.id] = d; emit(); }));
   offs.push(store.watchMyChats(email, list => { state.mine = list; emit(); }));
   offs.push(store.watchChatPrefs(email, p => { state.prefs = p || {}; emit(); }));

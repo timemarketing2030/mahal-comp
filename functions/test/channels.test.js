@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import * as P from '../../src/modules/products/model.js';
+import { modulesFor, productChannels, seesOrders, PRODUCT_CHANNELS } from '../../src/core/permissions.js';
 import { channelStats, salesChannels, openAt } from '../../src/modules/channels.js';
 
 test('المنصات: القنوات البيع بس ومن غير الموقوفة، لأي براند', () => {
@@ -28,4 +30,30 @@ test('المنصات: لينكات الطلبات القديمة بتفتح طل
   assert.deepEqual(openAt('', 'orders', t), { type: 'all', view: 'orders' });
   assert.deepEqual(openAt('orders:noon', null, t), { type: 'all', view: 'orders' });
   assert.equal(openAt('', null, t), null);
+});
+
+test('المنصات: لينك منتجات منصة بيفتح منتجاتها جوه مساحتها', () => {
+  const t = ['salla', 'noon'];
+  assert.deepEqual(openAt('products:noon', null, t), { type: 'noon', view: 'products', cmp: null });
+  assert.deepEqual(openAt('products:salla:ready', null, t), { type: 'salla', view: 'products', cmp: 'ready' });
+  assert.deepEqual(openAt('products:noon:prep', null, t), { type: 'noon', view: 'products', cmp: 'prep' });
+  assert.equal(openAt('products:amazon', null, t), null);
+});
+
+test('المنصات: مين بيشوف منتجات أنهي منصة', () => {
+  assert.deepEqual([...PRODUCT_CHANNELS].sort(), [...P.PRODUCT_CHANNELS].sort());
+  const b = { id: 'b', modules: { orders: { enabled: true }, products: { enabled: true } },
+    channels: [{ type: 'salla', status: 'on' }, { type: 'noon', status: 'live', owner: 'D@x' }, { type: 'trendyol', status: 'pending', owner: 'd@x' }] };
+  const mem = (email, modules, extra = {}) => ({ email, brands: { b: { modules, ...extra } } });
+  const sees = m => modulesFor(m, b).some(x => x.id === 'channels');
+  assert.deepEqual(productChannels({ email: 'a', isAdmin: true }, b), ['salla', 'noon']);
+  assert.deepEqual(productChannels(mem('m@x', { products: 'manager' }), b), ['salla', 'noon']);
+  assert.deepEqual(productChannels(mem('d@x', { products: 'viewer' }), b), ['noon']); // مسؤول المنصة: منصته بس
+  assert.deepEqual(productChannels(mem('d@x', { orders: 'viewer' }), b), []);          // من غير دور في المنتجات
+  assert.deepEqual(productChannels(mem('w@x', { products: 'writer' }), b), []);
+  // «المنصات» بتظهر لمدير المنتجات ومسؤول المنصة حتى من غير دور في الطلبات، ومابتظهرش للكاتب
+  assert.ok(sees(mem('m@x', { products: 'manager' }))); assert.ok(sees(mem('d@x', { products: 'viewer' }))); assert.ok(sees(mem('o@x', { orders: 'viewer' })));
+  assert.ok(!sees(mem('w@x', { products: 'writer' })));
+  assert.ok(!seesOrders(mem('m@x', { products: 'manager' }), b));
+  assert.deepEqual(productChannels({ email: 'a', isAdmin: true }, { ...b, modules: {} }), []);
 });

@@ -2,12 +2,14 @@
 // والتطبيق القديم شغال جنبه. شاشات المتابعة هنا (السلات المتروكة، رضا العملاء)، وشاشات المدير في manage.js.
 // شغل الموظف اليومي اتنقل كله في «📋 شغلي» (mywork.js)، والتطبيق القديم تاب احتياطي.
 import { h, money, empty } from '../../core/ui.js';
+import { uiError } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { syncSalesTeam } from './team-sync.js';
+import { byPriority, cartLate, cartNew, cartTodo, slaHours, normP } from './rep-model.js';
 
 const AGENT = new Set(['agent', 'sales_agent', 'service_agent']);
 
-const ui = { tab: null, cartF: 'open', satF: 'due', rep: '' };
+const ui = { tab: null, cartF: 'open', satF: 'due', rep: '', board: '' };
 const ymd = (o = 0) => new Date(Date.now() + 3 * 36e5 + o * 864e5).toISOString().slice(0, 10);
 const sum = a => a.reduce((x, k) => x + (+k.total || 0), 0);
 const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
@@ -20,9 +22,9 @@ export async function render(ctx) {
   // داتا المبيعات جاية من تطبيق المبيعات المربوط بالبراند (legacyUrl)؛ براند من غيره مايقراش داتا براند تاني
   if (!legacy) return empty('قسم المبيعات محتاج تطبيق مبيعات مربوط بالبراند ده (لينك التطبيق في الإدارة ← إعدادات المبيعات).');
   const tabs = [
-    ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['week', '📅 الأسبوع والشهر'], ['report', '📑 تقارير التواصل'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء'], ['manage', '🛠️ إدارة'], ['lib', '📚 المكتبة']] : []),
-    ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', '📋 شغلي']] : []),
-    ...(legacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
+    ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['week', '📅 الأسبوع والشهر'], ['report', '📑 تقارير التواصل'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء'], ['leads', '🔁 المتابعات'], ['search', '🔎 عميل رد؟'], ['manage', '🛠️ إدارة'], ['lib', '📚 المكتبة']] : []),
+    ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', AGENT.has(role) ? '📋 شغلي' : '📋 شاشة الموظف']] : []),
+    ...(legacy && !brand.modules.sales.hideLegacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
   if (!tabs.some(([k]) => k === ui.tab)) ui.tab = AGENT.has(role) && tabs.some(([k]) => k === 'mine') ? 'mine' : tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
@@ -42,20 +44,30 @@ export async function render(ctx) {
     try {
       const R = await remoteDb(store, 'sales');
       const team = (await R.one('config', 'team')) || {};
-      if (ui.tab === 'mine') { const { myWork } = await import('./mywork.js'); body.replaceChildren(await myWork({ ...R, brandId: brand.id }, team, brand, draw, ctx.viewAs?.email || null)); return; }
+      if (ui.tab === 'mine') { const { el, bar: pick } = await board(R, team, brand, draw, ctx, !AGENT.has(role)); if (ui.tab === 'mine') body.replaceChildren(...[pick, el].filter(Boolean)); return; }
       const MG = { team: 'dayView', week: 'weekView', report: 'reportView', manage: 'manageView', lib: 'libView' }[ui.tab];
       if (MG) { const tab = ui.tab, el = await (await import('./manage.js'))[MG]({ R, team, draw, brand, canWrite }); if (ui.tab === tab) body.replaceChildren(el); return; }
-      const view = { carts: cartsView, sat: satView }[ui.tab];
-      body.replaceChildren(await view(R, team, draw, brand));
+      const tab = ui.tab, el = await { carts: cartsView, sat: satView, leads: leadsTab, search: searchTab }[tab](R, team, draw, { canWrite, name: ctx.member?.name, K: await import('./cards.js') });
+      if (ui.tab === tab) body.replaceChildren(el);
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا المبيعات: ', e.message)); }
   };
   await draw();
   // مبيعات السيلز في الحسابات: مدير المبيعات بيحدّث الطلبات اللي اتعلّمت «اشترى» (مرة في الساعة، في الخلفية)
   if (!ctx.viewAs) import('./attrib.js').then(A => A.canSyncAttrib(brand, ctx.member) && A.syncSalesAttrib(store, brand)).catch(e => console.warn('salesAttr', e));
   // الفريق من المنصة: مدير النظام بيتأكد إن فريق التطبيق زي فريق المنصة، وأول مرة بيوافق على الفرق
-  const sync = h('div');
+  const sync = h('div'), srv = h('p', { class: 'small muted' });
+  if (role === 'manager') serverLine(store, brand, srv);
   if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
-  return h('div', { class: 'sales-native' }, sync, bar, body);
+  return h('div', { class: 'sales-native' }, sync, srv, bar, body);
+}
+
+// حالة قراية السيرفر لداتا المبيعات (salesPull): نسب البيع والتقارير بتتحسب من غير ما حد يفتح الشاشة
+async function serverLine(store, brand, el) {
+  const s = (await store.mdocs(brand.id, 'sales', 'status').catch(() => [])).find(d => d.id === 'server');
+  if (!s) return;
+  const late = !s.attrAt || Date.now() - Date.parse(s.attrAt) > 3 * 36e5;
+  el.classList.toggle('err', !s.ok || late);
+  el.textContent = s.ok && !late ? `🤖 السيرفر قرا المبيعات ${dt(s.attrAt)} · ${s.orders} طلب باسم الموظفين${s.sync && !s.sync.dry ? (s.sync.error ? ' · ⚠️ سحب سلة وقف: ' + s.sync.error : ' · سحب سلة ' + dt(s.sync.at)) : ''}` : `⚠️ السيرفر مش قادر يقرا داتا المبيعات${s.attrAt ? ' من ' + dt(s.attrAt) : ''}. ${s.error || ''}`;
 }
 
 // «شغلي» جوه المنصة: أساسي للموظفين لما البراند عنده تطبيق مبيعات، والقديم بيفضل تاب احتياطي.
@@ -77,39 +89,50 @@ const repChips = (team, draw) => {
   return h('div', { class: 'chips' }, [['', 'الكل'], ...reps].map(([e, n]) => h('button', { class: ui.rep === e ? 'on primary' : '', onclick: () => { ui.rep = e; draw(); } }, n)));
 };
 
+// شاشة الموظف: كل واحد بيفتح شغله، والمدير بيختار أي موظف ويشوف لوحته زي ما هو شايفها (قراية بس)
+async function board(R, team, brand, draw, ctx, canPick) {
+  const { myWork } = await import('./mywork.js');
+  const me = String(R.email || '').toLowerCase(), reps = Object.entries(team.reps || {}), RB = { ...R, brandId: brand.id };
+  if (ctx.viewAs?.email || !canPick || !reps.length) return { el: await myWork(RB, team, brand, draw, ctx.viewAs?.email || null) };
+  const cur = team.reps[ui.board] ? ui.board : team.reps[me] ? me : reps[0][0];
+  return { el: await myWork(RB, team, brand, draw, cur === me ? null : cur),
+    bar: h('div', { class: 'chips', style: 'margin-bottom:10px' }, h('span', { class: 'small muted' }, 'لوحة:'), reps.map(([e, n]) => h('button', { class: cur === e ? 'on primary' : '', onclick: () => { ui.board = e; draw(); } }, e === me ? n + ' (إنت)' : n))) };
+}
+
+// كروت المدير: أول 60 وبعدها «اعرض أكتر»
+function cardList(L, card, none) {
+  if (!L.length) return empty(none);
+  const box = h('div', { class: 'cards' }), more = h('button', { class: 'btn', type: 'button', style: 'width:100%' }); let n = 0;
+  const add = () => { box.append(...L.slice(n, n + 60).map(card)); n += 60; more.style.display = n < L.length ? '' : 'none'; more.textContent = `اعرض أكتر (فاضل ${Math.max(0, L.length - n)})`; };
+  more.onclick = add; add();
+  return h('div', { class: 'sw wide' }, box, more);
+}
+const filters = (list, cur, set) => h('div', { class: 'chips', style: 'margin-bottom:10px' }, list.map(([k, l, n]) => h('button', { class: cur === k ? 'on primary' : '', onclick: () => set(k) }, `${l} (${n})`)));
+
 // ───── السلات المتروكة (آخر 14 يوم) ─────
-async function cartsView(R, team, draw) {
-  const since = new Date(Date.now() - 14 * 864e5).toISOString();
-  let all = (await R.list('carts', R.F.where('created', '>=', since))).sort((a, b) => String(b.created).localeCompare(a.created));
-  const sla = Math.max(1, +team.cartSla || 2), late = k => (!k.st || k.st === 'new') && Date.parse(k.created) + sla * 36e5 < Date.now();
+async function cartsView(R, team, draw, { K }) {
+  const since = new Date(Date.now() - 14 * 864e5).toISOString(), today = ymd();
+  const all = (await R.list('carts', R.F.where('created', '>=', since))).sort((a, b) => String(b.created).localeCompare(a.created));
+  const sla = slaHours(team), late = k => cartLate(k, team, today);
   const carts = ui.rep ? all.filter(k => k.rep === ui.rep) : all;
-  const open = carts.filter(k => k.outcome === 'open'), won = carts.filter(k => k.outcome === 'won'), lost = carts.filter(k => k.outcome === 'lost');
-  const lists = { open, todo: open.filter(k => !k.st || k.st === 'new' || (k.next && k.next <= ymd())), late: open.filter(late), won, lost };
+  const by = o => carts.filter(k => k.outcome === o), open = by('open'), won = by('won');
+  const lists = { open, todo: byPriority(open.filter(k => cartTodo(k, today))), late: open.filter(late), won, lost: by('lost'), all: carts };
+  const C = K.makeCards({ R, team, today });
   const reps = Object.entries(team.reps || {});
   const byRep = !ui.rep && reps.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['الموظف', 'سلات', 'اتواصل', 'متأخرة', 'اشترى', 'قيمة المسترجع'].map(x => h('th', {}, x)))),
     h('tbody', {}, reps.map(([e, n]) => { const m = carts.filter(k => k.rep === e), w = m.filter(k => k.outcome === 'won');
-      return h('tr', {}, h('td', {}, n), h('td', {}, m.length), h('td', {}, m.filter(k => k.st && k.st !== 'new').length), h('td', { class: 'neg' }, m.filter(k => k.outcome === 'open' && late(k)).length), h('td', {}, w.length), h('td', {}, money(sum(w), 'SAR'))); })))) : null;
+      return h('tr', {}, h('td', {}, n), h('td', {}, m.length), h('td', {}, m.filter(k => !cartNew(k)).length), h('td', { class: 'neg' }, m.filter(late).length), h('td', {}, w.length), h('td', {}, money(sum(w), 'SAR'))); })))) : null;
   return h('div', {}, repChips(team, draw),
-    h('div', { class: 'kpis ads-kpis' }, kpi('قيمة السلات المفتوحة', money(sum(open), 'SAR')), kpi('سلة مفتوحة', open.length),
+    h('div', { class: 'kpis ads-kpis' }, kpi('قيمة السلات المفتوحة', money(sum(open), 'SAR')), kpi('سلة مفتوحة', open.length), kpi('سلة جديدة النهارده', carts.filter(k => k.created && new Date(Date.parse(k.created) + 3 * 36e5).toISOString().slice(0, 10) === today).length),
       kpi('اشترت', `${won.length} · ${money(sum(won), 'SAR')}`), kpi('نسبة الاسترجاع', (carts.length ? Math.round(100 * won.length / carts.length) : 0) + '%'),
-      kpi(`متأخرة (عدّى ${sla} ساعة من غير تواصل)`, lists.late.length, lists.late.length ? 'neg' : '')),
-    byRep,
-    h('div', { class: 'chips' }, [['open', 'المفتوحة'], ['todo', 'محتاجة تواصل'], ['late', 'متأخرة'], ['won', 'اشترت'], ['lost', 'ما اشترتش']].map(([k, l]) =>
-      h('button', { class: ui.cartF === k ? 'on primary' : '', onclick: () => { ui.cartF = k; draw(); } }, `${l} (${lists[k].length})`))),
-    lists[ui.cartF].length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['العميل', 'القيمة', 'المنتجات', 'الموظف', 'الحالة', 'اتعملت', ''].map(x => h('th', {}, x)))),
-      h('tbody', {}, lists[ui.cartF].slice(0, 200).map(k => h('tr', {},
-        h('td', {}, k.n || 'عميل', h('small', { class: 'muted' }, ' ', k.c || '')), h('td', {}, money(k.total, 'SAR')),
-        h('td', { class: 'small' }, (k.items || []).map(x => x.n).slice(0, 3).join('، ')), h('td', {}, repName(team, k.rep)),
-        h('td', {}, k.outcome === 'won' ? h('span', { class: 'pill green' }, k.wonCheck === 'self' ? 'اشترى لوحده' : 'اشترى') : k.outcome === 'lost' ? h('span', { class: 'pill gray' }, 'ما اشترى') :
-          late(k) ? h('span', { class: 'pill red' }, 'متأخرة') : h('span', { class: 'pill orange' }, k.st && k.st !== 'new' ? 'اتواصل' : 'مفتوحة')),
-        h('td', { class: 'small muted' }, dt(k.created)),
-        h('td', {}, wa(k.p) ? h('a', { href: wa(k.p), target: '_blank', rel: 'noopener' }, 'واتساب') : '')))))) : empty('مفيش سلات هنا.'));
+      kpi(`متأخرة (عدّى ${sla} ساعة من غير تواصل، أو معاد متابعتها فات)`, lists.late.length, lists.late.length ? 'neg' : '')),
+    byRep, filters([['open', 'المفتوحة'], ['todo', 'محتاجة تواصل'], ['late', 'متأخرة'], ['won', 'اشترت'], ['lost', 'ما اشترتش'], ['all', 'الكل']].map(([k, l]) => [k, l, lists[k].length]), ui.cartF, k => { ui.cartF = k; draw(); }),
+    cardList(lists[ui.cartF], C.cart, 'مفيش سلات هنا.'));
 }
 
 // ───── رضا العملاء (آخر 60 يوم) ─────
-async function satView(R, team, draw) {
+async function satView(R, team, draw, { canWrite, K }) {
   const all = await R.list('followups', R.F.where('due', '>=', ymd(-60)));
   const fus = ui.rep ? all.filter(f => f.rep === ui.rep) : all, today = ymd();
   const done = fus.filter(f => f.status === 'done' && f.rating), avg = done.length ? done.reduce((a, f) => a + f.rating, 0) / done.length : 0;
@@ -117,27 +140,32 @@ async function satView(R, team, draw) {
   const lists = { due: fus.filter(f => f.status === 'open' && f.due <= today).sort((a, b) => a.due.localeCompare(b.due)),
     soon: fus.filter(f => (f.status === 'open' && f.due > today) || f.status === 'wait'),
     done: fus.filter(f => f.status !== 'open' && f.status !== 'wait').sort((a, b) => String(b.doneAt || '').localeCompare(a.doneAt || '')), comp };
+  const C = K.makeCards({ R, team, today, canClose: canWrite, redraw: draw });
   const reps = Object.entries(team.reps || {});
   const byRep = !ui.rep && reps.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['الموظف', 'مستحقة', 'متأخرة', 'اتعملت', 'متوسط التقييم'].map(x => h('th', {}, x)))),
     h('tbody', {}, reps.map(([e, n]) => { const m = fus.filter(f => f.rep === e), d = m.filter(f => f.status === 'done' && f.rating);
       return h('tr', {}, h('td', {}, n), h('td', {}, m.filter(f => f.status === 'open' && f.due <= today).length), h('td', { class: 'neg' }, m.filter(f => f.status === 'open' && f.due < today).length),
-        h('td', {}, m.filter(f => f.status !== 'open').length), h('td', {}, d.length ? (d.reduce((a, f) => a + f.rating, 0) / d.length).toFixed(1) + ' ★' : '—')); })))) : null;
+        h('td', {}, m.filter(f => f.status !== 'open' && f.status !== 'wait').length), h('td', {}, d.length ? (d.reduce((a, f) => a + f.rating, 0) / d.length).toFixed(1) + ' ★' : '—')); })))) : null;
   return h('div', {}, repChips(team, draw),
     h('div', { class: 'kpis ads-kpis' }, kpi('متوسط التقييم', avg ? avg.toFixed(1) + ' ★' : '—'), kpi('تقييم', done.length),
       kpi('راضيين (4–5 نجوم)', (done.length ? Math.round(100 * done.filter(f => f.rating >= 4).length / done.length) : 0) + '%'),
       kpi('شكاوى مفتوحة', comp.length, comp.length ? 'neg' : ''), kpi('مستحقة النهارده', lists.due.length)),
-    byRep,
-    h('div', { class: 'chips' }, [['due', 'مستحقة'], ['soon', 'الجاية'], ['done', 'اتعملت'], ['comp', 'الشكاوى']].map(([k, l]) =>
-      h('button', { class: ui.satF === k ? 'on primary' : '', onclick: () => { ui.satF = k; draw(); } }, `${l} (${lists[k].length})`))),
-    lists[ui.satF].length ? h('div', { class: 'table-wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ['العميل', 'الطلب', 'الموظف', 'المعاد', 'التقييم', 'ملاحظة', ''].map(x => h('th', {}, x)))),
-      h('tbody', {}, lists[ui.satF].slice(0, 200).map(f => h('tr', {},
-        h('td', {}, f.n || 'عميل', h('small', { class: 'muted' }, ' ', f.c || '')), h('td', {}, f.order || ''), h('td', {}, repName(team, f.rep)),
-        h('td', { class: f.status === 'open' && f.due < today ? 'neg' : '' }, f.due || ''),
-        h('td', {}, f.rating ? '★'.repeat(f.rating) : '—'),
-        h('td', { class: 'small' }, f.complaint ? '⚠️ ' + (f.complaintText || f.note || 'شكوى') : (f.note || '')),
-        h('td', {}, wa(f.p) ? h('a', { href: wa(f.p), target: '_blank', rel: 'noopener' }, 'واتساب') : '')))))) : empty('مفيش حاجة هنا.'));
+    byRep, filters([['due', 'مستحقة'], ['soon', 'الجاية'], ['done', 'اتعملت'], ['comp', 'الشكاوى']].map(([k, l]) => [k, l, lists[k].length]), ui.satF, k => { ui.satF = k; draw(); }),
+    cardList(lists[ui.satF], C.sat, 'مفيش حاجة هنا.'));
+}
+
+// ───── متابعات الفريق ─────
+async function leadsTab(R, team, draw, { canWrite, K }) {
+  const all = await R.list('leads', ...(ui.rep ? [R.F.where('rep', '==', ui.rep)] : []));
+  if (canWrite) K.expireLeads(R, all, ymd());
+  return h('div', {}, repChips(team, draw), h('div', { class: 'sw wide' }, K.makeCards({ R, team }).leadsView(all, ui.rep ? 'متابعات ' + repName(team, ui.rep) : 'متابعات الفريق')));
+}
+
+// ───── عميل رد على الواتساب؟ + الردود المحوّلة ─────
+async function searchTab(R, team, draw, { canWrite, name, K }) {
+  const em = String(R.email || '').toLowerCase();
+  return h('div', { class: 'sw' }, K.searchBox({ R, team, em, name: name || repName(team, em), normP, canSend: canWrite }), await K.repliesBoard(R, team));
 }
 
 async function teamSyncBox(store, brand, box) {
@@ -149,7 +177,7 @@ async function teamSyncBox(store, brand, box) {
       const go = h('button', { class: 'primary', onclick: async () => {
         go.disabled = true;
         try { await syncSalesTeam(store, brand.id, { force: true }); box.replaceChildren(h('p', { class: 'small' }, '✅ فريق التطبيق بقى بييجي من المنصة. أي تعديل في الإدارة ← الفريق بيوصله لوحده.')); }
-        catch (e) { go.disabled = false; alert(e.message); }
+        catch (e) { go.disabled = false; uiError(e.message); }
       } }, 'خلّي فريق المنصة هو الأساس');
       box.replaceChildren(h('div', { class: 'acc-warn' },
         h('p', {}, '👥 فريق تطبيق المبيعات لسه بيتعدّل من جوه التطبيق. خليه ييجي من فريق المنصة (الإدارة ← الفريق)؟', r.diff.length ? ' اللي هيتغير:' : ' مفيش اختلاف.'),

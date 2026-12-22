@@ -1,8 +1,10 @@
 // شاشات رحلة المنتج جوه قسم المنتجات: مطلوب مني · الطلبات · المتابعة · إعدادات الرحلة.
 // كل خطوة بتتبعت للسيرفر (journeyAct) وهو اللي بيتأكد إنها دور الشخص ومرحلته. المنطق في journey.js.
 import { h, money, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
+import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
 import { hasRoleIn } from '../../core/permissions.js';
 
 const toast = msg => { const t = h('div', { class: 'ff-toast', style: 'white-space:pre-line' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
@@ -67,15 +69,20 @@ export function journeyTab(env) {
   const finished = items.filter(i => i.journey && !i.deleted && !i.journey.pending && i.status !== 'journey');
   const worker = duties.length > 0;
   const follow = [['progress', '📊 الإنجاز'], ['board', `📋 المتابعة (${inJ.length})`], ['team', '👥 الفريق']];
-  const views = (can.full
-    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], ['done', `✨ اللي خلصت (${finished.length})`], ['cfg', '⚙️ إعدادات الرحلة']]
+  const views = (can.lite
+    ? [...follow, ['done', `✨ اللي خلصت (${finished.length})`], ['mine', `📥 مطلوب مني (${mine.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`]]
+    : can.full
+    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
     : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
-  if (!views.some(([k]) => k === ui.view)) ui.view = can.full ? (mine.length ? 'mine' : 'progress') : views[0][0];
-  const body = ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
+  const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
+  if (want?.startsWith('journey:')) { sessionStorage.removeItem('mahal_tab'); ui.view = want.slice(8); }
+  if (!views.some(([k]) => k === ui.view)) ui.view = can.full && !can.lite ? (mine.length ? 'mine' : 'progress') : views[0][0];
+  const extra = can.full && (env.extra || []).find(x => x[0] === ui.view); // تابات من index.js (الأعمدة والمخزون، والكتالوج لو مفيش متجر أساسي)
+  const body = extra ? extra[2]() : ui.view === 'where' ? targetsView(env) : ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
     : ui.view === 'progress' ? progressView(env, cfg, who, allOpen) : ui.view === 'team' ? teamView(env, cfg, who, allOpen) : ui.view === 'done' ? doneView(env, finished)
     : ui.view === 'edit' ? editView(env, cfg, who, editable) : mineView(env, cfg, who, mine);
-  const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد، أو انقل الشغل الحالي من النظام القديم.') : null;
+  const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد.') : null;
   return h('div', { class: 'jr' },
     h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.view === k ? 'on' : '', onclick: () => { ui.view = k; env.redraw(false); } }, l))),
     noCfg,
@@ -115,7 +122,7 @@ const oneTap = s => !s.kind && !s.checks && !s.fields.some(f => f.required);
 function bulkBtn(env, G) {
   if (G.length < 2 || !oneTap(G[0].step)) return null;
   return h('button', { class: 'btn', onclick: async e => {
-    if (!confirm(`تخلّص «${G[0].step.name}» لـ ${G.length} مرة واحدة؟\nلو فيه حاجة عايز تكتب عنها ملاحظة افتحها لوحدها الأول.`)) return;
+    if (!await uiConfirm(`تخلّص «${G[0].step.name}» لـ ${G.length} مرة واحدة؟\nلو فيه حاجة عايز تكتب عنها ملاحظة افتحها لوحدها الأول.`, { ok: 'خلّص الكل' })) return;
     const b = e.target; b.disabled = true; let ok = 0; const bad = [];
     for (const t of G) {
       b.textContent = `⏳ ${ok + bad.length + 1} من ${G.length}`;
@@ -199,13 +206,21 @@ function teamView(env, cfg, who, allOpen) {
 }
 
 // ─────────── ✨ اللي خلصت: المنتجات اللي عدّت الرحلة بصورها، حسب القسم ───────────
-function doneView(env, fin) {
-  if (!fin.length) return empty('لسه مفيش منتج خلص الرحلة.');
+function doneView(env, all) {
+  if (!all.length) return empty('لسه مفيش منتج خلص الرحلة.');
+  // علامة لكل منصة قدام كل منتج، والعدّاد فوق بيفلتر
+  const st = statesOf(env, all), has = (i, s) => Object.values(st.get(i.id) || {}).some(x => x.s === s);
+  const keys = env.seen?.length ? ['wait', 'prep', 'edit', 'diff', 'up', 'hidden'].filter(k => all.some(i => has(i, k))) : [];
+  if (ui.dst && !keys.includes(ui.dst)) ui.dst = '';
+  const fin = ui.dst ? all.filter(i => has(i, ui.dst)) : all;
   const by = {}; fin.forEach(i => (by[i.category || ''] ||= []).push(i));
-  return h('div', {}, Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
+  return h('div', {}, keys.length ? h('div', { class: 'tabs small-tabs' }, h('button', { class: ui.dst ? '' : 'on', onclick: () => { ui.dst = ''; env.redraw(false); } }, `الكل (${all.length})`),
+    keys.map(k => h('button', { class: ui.dst === k ? 'on' : '', onclick: () => { ui.dst = k; env.redraw(false); } }, `${STATE[k].join(' ')} (${all.filter(i => has(i, k)).length})`))) : null,
+  Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
     h('div', { class: 'sec' }, h('h4', {}, '📁 ', catName(c)), h('span', { class: 'c' }, by[c].length)),
     h('div', { class: 'gal' }, by[c].map(i => { const img = (i.images || [])[0], src = typeof img === 'string' ? img : img?.url;
-      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name, h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
+      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name,
+        env.seen?.length ? stateMarks(env, st.get(i.id)) : h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
 }
 
 // ─────────── الطلبات ───────────
@@ -285,7 +300,7 @@ async function requestDialog(env, cfg, who, r) {
             try { await save(); const x = await call(env, { act: 'start', id: r.code, lineId: L.id }); toast(`🚀 ${x.sku} بدأ رحلته`); r.lines = (r.lines || []).map(l => l.id === L.id ? { ...l, sku: x.sku } : l); await env.reload(); draw(); }
             catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
           } }, '🚀 ابدأ') : null,
-          L.id ? h('button', { class: 'link', title: 'امسح السطر', onclick: async () => { if (!confirm('تمسح السطر ده؟')) return; await call(env, { act: 'lineDel', id: r.code, lineId: L.id }); r.lines = r.lines.filter(l => l.id !== L.id); draw(); } }, '✖') : null) : ''));
+          L.id ? h('button', { class: 'link', title: 'امسح السطر', onclick: async () => { if (!await uiConfirm('تمسح السطر ده؟', { ok: 'امسح', danger: true })) return; await call(env, { act: 'lineDel', id: r.code, lineId: L.id }); r.lines = r.lines.filter(l => l.id !== L.id); draw(); } }, '✖') : null) : ''));
     };
     lines.replaceChildren(...(r.lines || []).map(row), ...(canPrice && !r.closed ? [row({})] : []));
     const made = state.items.filter(i => i.journey?.req === r.code);
@@ -302,8 +317,8 @@ async function requestDialog(env, cfg, who, r) {
       canPrice ? h('p', { class: 'muted small' }, 'اكتب البند ودوس 💾، وبعدين «🚀 ابدأ» = يتعمله كود جديد ويدخل الكتالوج «في الرحلة» ويبدأ الوصف والصور والسيو مع بعض.') : null,
       made.length ? h('div', {}, h('h4', {}, 'المنتجات اللي اتبدأت'), h('ul', {}, made.map(i => h('li', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name, ' — ', J.whereIs(cfg, i).label)))) : null,
       h('div', { class: 'bar' },
-        canPrice ? h('button', { class: 'btn', onclick: async () => { if (!confirm(r.closed ? 'تفتح الطلب تاني؟' : 'تقفل الطلب؟ (مش هيظهر في المفتوح)')) return; await call(env, { act: 'reqClose', id: r.code, open: !!r.closed }); box.close(); env.redraw(); } }, r.closed ? '🔓 افتح الطلب' : '🔒 اقفل الطلب') : null,
-        h('button', { class: 'btn', onclick: () => { if (box.touched && canPrice && !confirm('فيه سطر مكتوب وماتحفظش (زرار 💾 جنب السطر). تقفل من غير حفظ؟')) return; box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
+        canPrice ? h('button', { class: 'btn', onclick: async () => { if (!await uiConfirm(r.closed ? 'تفتح الطلب تاني؟' : 'تقفل الطلب؟ (مش هيظهر في المفتوح)', { ok: r.closed ? 'افتح الطلب' : 'اقفل الطلب' })) return; await call(env, { act: 'reqClose', id: r.code, open: !!r.closed }); box.close(); env.redraw(); } }, r.closed ? '🔓 افتح الطلب' : '🔒 اقفل الطلب') : null,
+        h('button', { class: 'btn', onclick: async () => { if (box.touched && canPrice && !await uiConfirm('تقفل من غير حفظ؟ فيه سطر مكتوب وماتحفظش (زرار 💾 جنب السطر).', { ok: 'اقفل من غير حفظ', cancel: 'كمّل كتابة', danger: true })) return; box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
   };
   await draw();
 }
@@ -523,34 +538,99 @@ function htmlPreview(html) {
   return [...d.body.querySelectorAll('h1,h2,h3,h4,p,li')].slice(0, 60).map(n => /^H/.test(n.tagName) ? h('b', { style: 'display:block;margin-top:4px' }, n.textContent) : h('div', {}, n.textContent));
 }
 
+const IMG_MAX = 10, IMG_CSS = `
+.jimg-drop { display:flex; flex-direction:column; align-items:center; gap:4px; padding:18px 12px; margin:8px 0; border:2px dashed var(--line,#d9d2c3); border-radius:12px; background:#faf8f3; cursor:pointer; text-align:center; }
+.jimg-drop.over { border-color:var(--brand,#7a4a1c); background:#f3ead9; } .jimg-drop b { font-size:1.05em; } .jimg-drop span { font-size:.85em; opacity:.7; }
+.jimg-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(128px,1fr)); gap:10px; margin:10px 0; }
+.jimg { position:relative; margin:0; border:1px solid var(--line,#d9d2c3); border-radius:12px; overflow:hidden; background:#fff; }
+.jimg.main { border:2px solid var(--brand,#7a4a1c); } .jimg.drag { opacity:.4; } .jimg.over { outline:3px dashed var(--brand,#7a4a1c); }
+.jimg .pic { display:block; width:100%; aspect-ratio:1/1; object-fit:cover; background:#f1eee7; cursor:zoom-in; }
+.jimg .tag { position:absolute; top:6px; inset-inline-start:6px; background:rgba(0,0,0,.62); color:#fff; font-size:.75em; padding:2px 7px; border-radius:20px; }
+.jimg.main .tag { background:var(--brand,#7a4a1c); }
+.jimg .acts { display:flex; justify-content:space-between; gap:2px; padding:4px; background:#faf8f3; }
+.jimg .acts button, .jimg .acts label { border:0; background:none; cursor:pointer; padding:5px 6px; border-radius:6px; font-size:1em; line-height:1; margin:0; font-weight:normal; }
+.jimg .acts button:hover:not(:disabled), .jimg .acts label:hover { background:#ece4d3; } .jimg .acts button:disabled { opacity:.25; cursor:default; }
+.jimg.busy .pic { opacity:.45; } .jimg .wait { position:absolute; inset:0 0 34px 0; display:flex; align-items:center; justify-content:center; font-size:.85em; font-weight:600; }
+.jimg-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
+.jimg-bar > button, .jimg-bar > a { padding:8px 14px; border:1px solid var(--line,#d9d2c3); border-radius:10px; background:#fff; color:inherit; text-decoration:none; cursor:pointer; font:inherit; }
+.jimg-lbx { position:fixed; inset:0; z-index:9999; background:rgba(0,0,0,.85); display:flex; align-items:center; justify-content:center; cursor:zoom-out; } .jimg-lbx img { max-width:94vw; max-height:92vh; border-radius:8px; }
+`;
 function imagesField(env, doc, editable, set, lab) {
   const { store, brand } = env;
+  if (!document.getElementById('jimg-css')) document.head.append(h('style', { id: 'jimg-css' }, IMG_CSS));
   const imgs = [...(doc.images || [])];
-  const box = h('div', {}), msg = h('small', { class: 'muted' });
-  const draw = () => box.replaceChildren(lab, h('div', { class: 'prd-gal' }, imgs.map((u, i) => h('figure', { class: i === 0 ? 'main' : '' }, h('a', { href: u, target: '_blank', rel: 'noopener' }, thumb(u)),
-    editable ? h('div', { class: 'acts' }, h('button', { disabled: i === 0, onclick: () => { [imgs[i - 1], imgs[i]] = [imgs[i], imgs[i - 1]]; set([...imgs]); draw(); } }, '→'),
-      h('button', { onclick: () => { imgs.splice(i, 1); set([...imgs]); draw(); } }, '✖'),
-      h('button', { disabled: i === imgs.length - 1, onclick: () => { [imgs[i + 1], imgs[i]] = [imgs[i], imgs[i + 1]]; set([...imgs]); draw(); } }, '←')) : null))),
-    editable ? h('div', { class: 'bar' },
-      h('button', { class: 'btn', onclick: async e => {
-        e.target.disabled = true; msg.textContent = 'بيدوّر على فولدر المنتج…';
+  let pending = [], dragFrom = -1;   // pending: صور بتترفع دلوقتي (معاينة محلية)
+  const box = h('div', {}), msg = h('div', { class: 'small muted', style: 'min-height:1.4em' });
+  const commit = () => { set([...imgs]); draw(); };
+  const move = (from, to) => { if (to < 0 || to >= imgs.length || from === to) return; imgs.splice(to, 0, imgs.splice(from, 1)[0]); commit(); };
+  const zoom = u => { const l = h('div', { class: 'jimg-lbx', onclick: () => l.remove() }, h('img', { src: u, alt: '' })); document.body.append(l); };
+  const okFile = f => { if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return `${f.name}: لازم jpg أو png أو webp`; if (f.size > 7e6) return `${f.name}: أكبر من 7 ميجا`; return ''; };
+  const sendOne = async f => (await store.call('productImageUpload', { brandId: brand.id, id: doc.id, fileName: f.name, data: await fileToB64(f) })).url;
+  const upload = async list => {
+    const room = IMG_MAX - imgs.length - pending.length, bad = [], files = [];
+    for (const f of list) { const e = okFile(f); if (e) bad.push(e); else if (files.length < room) files.push(f); else bad.push(`${f.name}: الحد ${IMG_MAX} صور`); }
+    if (!files.length) { msg.textContent = bad.length ? '⚠️ ' + bad.join(' · ') : ''; return; }
+    const mine = files.map(f => ({ f, src: URL.createObjectURL(f) })); pending.push(...mine); draw();
+    let done = 0;
+    for (const p of mine) {
+      msg.textContent = `⏳ بيرفع ${done + 1} من ${mine.length}…`;
+      try { imgs.push(await sendOne(p.f)); done++; } catch (err) { bad.push(`${p.f.name}: ${err.message}`); }
+      pending = pending.filter(x => x !== p); URL.revokeObjectURL(p.src); set([...imgs]); draw();
+    }
+    msg.textContent = (done ? `✅ ${done} صورة اترفعت على فولدر المنتج في الدرايف. دوس «احفظ» عشان الترتيب يتسجل.` : '') + (bad.length ? ' ⚠️ ' + bad.join(' · ') : '');
+  };
+  const replace = async (i, f) => {
+    const e = okFile(f); if (e) { msg.textContent = '⚠️ ' + e; return; }
+    msg.textContent = '⏳ بيبدّل الصورة…';
+    try { imgs[i] = await sendOne(f); commit(); msg.textContent = '✅ الصورة اتبدّلت. دوس «احفظ».'; } catch (err) { msg.textContent = '⚠️ ' + err.message; }
+  };
+  const tile = (u, i) => {
+    const fig = h('figure', { class: 'jimg' + (i === 0 ? ' main' : '') },
+      h('img', { class: 'pic', src: u, loading: 'lazy', alt: '', onclick: () => zoom(u) }),
+      h('span', { class: 'tag' }, i === 0 ? '⭐ الرئيسية' : String(i + 1)),
+      editable ? h('div', { class: 'acts' },
+        h('button', { type: 'button', title: 'قدّمها', disabled: i === 0, onclick: () => move(i, i - 1) }, '→'),
+        h('button', { type: 'button', title: 'خلّيها الرئيسية', disabled: i === 0, onclick: () => move(i, 0) }, '⭐'),
+        h('label', { title: 'بدّلها بصورة تانية' }, '🔄', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: 'display:none', onchange: e => { const f = e.target.files[0]; if (f) replace(i, f); } })),
+        h('button', { type: 'button', title: 'شيلها', onclick: async () => { if (await uiConfirm('تشيل الصورة دي من المنتج؟ (الملف بيفضل في فولدر الدرايف)', { ok: 'شيل الصورة', danger: true })) { imgs.splice(i, 1); commit(); } } }, '🗑️'),
+        h('button', { type: 'button', title: 'أخّرها', disabled: i === imgs.length - 1, onclick: () => move(i, i + 1) }, '←')) : null);
+    if (editable) {
+      fig.draggable = true;
+      fig.addEventListener('dragstart', e => { dragFrom = i; fig.classList.add('drag'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); });
+      fig.addEventListener('dragend', () => { dragFrom = -1; fig.classList.remove('drag'); });
+      fig.addEventListener('dragover', e => { if (dragFrom < 0) return; e.preventDefault(); fig.classList.add('over'); });
+      fig.addEventListener('dragleave', () => fig.classList.remove('over'));
+      fig.addEventListener('drop', e => { if (dragFrom < 0) return; e.preventDefault(); e.stopPropagation(); const from = dragFrom; dragFrom = -1; move(from, i); });
+    }
+    return fig;
+  };
+  const dropzone = () => {
+    const input = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: true, style: 'display:none', onchange: e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) upload(fs); } });
+    const z = h('label', { class: 'jimg-drop' }, input, h('b', {}, '⬆️ اسحب الصور هنا أو دوس تختارها'), h('span', {}, `كذا صورة مرة واحدة · jpg أو png أو webp · لحد 7 ميجا للصورة · ${imgs.length} من ${IMG_MAX}`));
+    z.addEventListener('dragover', e => { if (dragFrom >= 0) return; e.preventDefault(); z.classList.add('over'); });
+    z.addEventListener('dragleave', () => z.classList.remove('over'));
+    z.addEventListener('drop', e => { if (dragFrom >= 0) return; e.preventDefault(); e.stopPropagation(); z.classList.remove('over'); const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) upload(fs); });
+    return z;
+  };
+  const draw = () => box.replaceChildren(lab,
+    imgs.length || pending.length ? h('div', { class: 'jimg-grid' }, imgs.map(tile), pending.map(p => h('figure', { class: 'jimg busy' }, h('img', { class: 'pic', src: p.src, alt: '' }), h('span', { class: 'wait' }, '⏳ بتترفع…'), editable ? h('div', { class: 'acts' }, h('span', { class: 'small muted' }, p.f.name.slice(0, 16))) : null)))
+      : h('div', { class: 'small muted', style: 'margin:6px 0' }, editable ? '📭 لسه مفيش صور للمنتج ده.' : 'مفيش صور.'),
+    editable && imgs.length > 1 ? h('div', { class: 'small muted' }, 'أول صورة هي الرئيسية على المتجر. رتّب بالسحب أو بالأسهم، و⭐ بتخلّي الصورة هي الرئيسية.') : null,
+    editable && imgs.length + pending.length < IMG_MAX ? dropzone() : null,
+    editable ? h('div', { class: 'jimg-bar' },
+      h('button', { type: 'button', class: 'btn', onclick: async e => {
+        e.target.disabled = true; msg.textContent = '⏳ بيدوّر على فولدر المنتج…';
         try { const [r] = (await store.call('productImages', { brandId: brand.id, ids: [doc.id] })).results; if (r.error) throw new Error(r.error);
           const fresh = (await store.mdocs(brand.id, 'products', 'items')).find(x => x.id === doc.id) || {};
-          imgs.splice(0, imgs.length, ...(fresh.images || [])); set([...imgs]); msg.textContent = r.count ? `✅ ${r.count} صورة` : 'مفيش فولدر صور باسم الكود لسه.'; draw(); }
+          imgs.splice(0, imgs.length, ...(fresh.images || [])); set([...imgs]); msg.textContent = r.count ? `✅ ${r.count} صورة من الفولدر` : 'مفيش فولدر صور باسم الكود لسه.'; draw(); }
         catch (err) { msg.textContent = '⚠️ ' + err.message; e.target.disabled = false; }
-      } }, '📂 هات من الدرايف'),
-      h('label', { class: 'btn', style: 'display:inline-block;margin:0;font-weight:normal;cursor:pointer' }, '⬆️ ارفع صور', h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', multiple: true, style: 'display:none', onchange: async e => {
-        const files = [...e.target.files].slice(0, 10 - imgs.length);
-        for (const [n, f] of files.entries()) {
-          if (f.size > 7e6) { msg.textContent = `⚠️ ${f.name} أكبر من 7 ميجا`; continue; }
-          msg.textContent = `بيرفع ${n + 1} من ${files.length}…`;
-          try { const r = await store.call('productImageUpload', { brandId: brand.id, id: doc.id, fileName: f.name, data: await fileToB64(f) }); imgs.push(r.url); set([...imgs]); draw(); }
-          catch (err) { msg.textContent = '⚠️ ' + err.message; return; }
-        }
-        msg.textContent = '✅ اترفعت على فولدر المنتج في الدرايف'; e.target.value = '';
-      } })),
-      doc.imagesFolder ? h('a', { href: doc.imagesFolder, target: '_blank', rel: 'noopener', class: 'small' }, '📁 فولدره') : null) : null,
+      } }, '📂 هات اللي في فولدر الدرايف'),
+      doc.imagesFolder ? h('a', { href: doc.imagesFolder, target: '_blank', rel: 'noopener', class: 'btn' }, '📁 افتح الفولدر') : null) : null,
     msg);
+  if (editable) {   // صورة اتسحبت على أي حتة في الكارت ← تترفع (بدل ما المتصفح يفتحها)
+    box.addEventListener('dragover', e => { if (dragFrom < 0 && [...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
+    box.addEventListener('drop', e => { if (dragFrom >= 0) return; const fs = [...(e.dataTransfer?.files || [])]; if (!fs.length) return; e.preventDefault(); upload(fs); });
+  }
   draw();
   return box;
 }
@@ -647,8 +727,6 @@ function settingsView(env, cfg) {
   const parseKv = txt => Object.fromEntries(String(txt).split('\n').map(l => l.split('=')).filter(x => x.length >= 2 && x[0].trim() && x[1].trim()).map(([k, ...v]) => [k.trim(), v.join('=').trim()]));
   const tplText = Object.entries(s.templates).map(([c, t]) => `# ${c}\n` + t.map(x => `${x.n}|${x.label}${x.hint ? '|' + x.hint : ''}`).join('\n')).join('\n\n');
   const parseTpl = txt => { const out = {}; let cur = null; for (const l of String(txt).split('\n')) { const t = l.trim(); if (!t) continue; if (t.startsWith('#')) { cur = t.slice(1).trim(); out[cur] = []; continue; } if (!cur) continue; const [n, label, hint] = t.split('|').map(x => x?.trim()); if (n && label) out[cur].push({ n, label, ...(hint ? { hint } : {}) }); } return out; };
-  const legacyOut = h('div', { class: 'small' });
-  const sync = brand.modules?.products?.legacyV2?.sync === true;
   return h('div', { class: 'cfg-grid' }, membersList,
     h('div', { class: 'card' }, h('h3', {}, '👥 مين على كل مرحلة'),
       h('p', { class: 'muted small' }, 'اكتب إيميل الشخص (أو أكتر) قدام كل مرحلة. الفريق دوره في قسم المنتجات «مشاهد» ويكفي يبقى اسمه هنا عشان يشتغل على مرحلته. مدير القسم بيقدر على كل المراحل.'),
@@ -666,23 +744,8 @@ function settingsView(env, cfg) {
         h('button', { class: 'primary', onclick: e => save('عدّل قوالب الوصف', e.target) }, '💾 احفظ'))),
     rulesCard(s, save),
     propsCard(s, save),
-    filesCard(env),
-    h('div', { class: 'card' }, h('h3', {}, '📦 النقل من النظام القديم'),
-      h('p', { class: 'muted small' }, 'بيقرا الطلبات والمنتجات من تطبيق المنتجات القديم (من غير ما يغيّر فيه حاجة) ويكتبها هنا بنفس المرحلة اللي كل منتج واقف فيها. المنتجات اللي اتبدأت هنا مابتتلمسش.'),
-      h('div', { class: 'bar' },
-        h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; legacyOut.textContent = 'بيقرا…'; try { const r = await store.call('journeyLegacy', { brandId: brand.id, dryRun: true }); legacyOut.replaceChildren(stats(r)); } catch (err) { legacyOut.textContent = '⚠️ ' + err.message; } e.target.disabled = false; } }, '👀 شوف اللي هيتنقل'),
-        h('button', { class: 'primary', onclick: async e => { if (!confirm('تنقل الطلبات والمنتجات من النظام القديم دلوقتي؟ (القديم مش هيتغير)')) return; e.target.disabled = true; legacyOut.textContent = 'بينقل… (ممكن ياخد دقيقة)'; try { const r = await store.call('journeyLegacy', { brandId: brand.id, dryRun: false }); legacyOut.replaceChildren(stats(r)); env.redraw(); } catch (err) { legacyOut.textContent = '⚠️ ' + err.message; e.target.disabled = false; } } }, '📥 انقل دلوقتي')),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sync, onchange: async e => { try { await store.call('journeyLegacy', { brandId: brand.id, sync: e.target.checked }); toast(e.target.checked ? '✅ المزامنة شغالة كل 15 دقيقة' : '⏸️ المزامنة وقفت'); } catch (err) { toast('⚠️ ' + err.message); e.target.checked = !e.target.checked; } } }),
-        ' حدّث من القديم كل 15 دقيقة (لحد يوم التحويل)'),
-      state.legacySync?.at ? h('p', { class: 'muted small' }, 'آخر نقل: ', fmt(state.legacySync.at), state.legacySync.error ? h('span', { class: 'neg' }, ' ⚠️ ' + state.legacySync.error) : '') : null,
-      legacyOut));
+    filesCard(env));
 }
-const stats = r => h('ul', {}, [
-  [`${r.stats.products} منتج`, `(${r.stats.inJourney} في الرحلة، منهم ${r.stats.pending} لسه مابدأش · ${r.stats.ready} خلص)`],
-  [`${r.stats.requests} طلب`, ''], [`${r.stats.newInCatalog} منتج جديد على الكتالوج`, ''],
-  r.stats.skippedMahal ? [`${r.stats.skippedMahal} اتساب`, 'لأنه اتبدأ في المنصة'] : null,
-  r.config ? [`${r.config.prefixes} بادئة كود و${r.config.templates} قالب وصف`, ''] : null,
-].filter(Boolean).map(([a, b]) => h('li', {}, h('b', {}, a), ' ', b)).concat(r.dryRun ? [h('li', { class: 'muted' }, 'دي معاينة؛ مفيش حاجة اتكتبت.')] : [h('li', {}, '✅ اتنقل.')]));
 
 function modal(...children) {
   const inner = h('div', {}, ...children);

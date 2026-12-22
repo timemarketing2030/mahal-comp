@@ -1,14 +1,10 @@
 // «منصاتي»: لمسؤول قناة بيع (brand.channels[].owner = إيميله) — المنتجات اللي اتعتمدت ولسه مااترفعتش على قناته.
 // العلامة بتتحفظ في المنتج نفسه: listed.<قناة> = { at, by, url } (الكاتب يقدر يكتبها، القواعد بتمنع بس الرحلة واللينكات والحالة).
 import { h, empty } from '../../core/ui.js';
+import { uiPrompt } from '../../core/dialog.js';
 import { CONNECTORS } from '../../connectors/index.js';
+import { pendingOn } from './model.js';
 
-// قنوات البيع اللي الشخص ده مسؤول عنها في البراند
-export const myChannels = (brand, email) => (brand?.channels || [])
-  .filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === String(email || '').toLowerCase() && CONNECTORS[ch.type]?.kind === 'sales')
-  .map(ch => ch.type);
-// المنتج خلص الرحلة (جاهز للرفع أو ظاهر) ولسه مش متعلّم إنه اترفع على القناة دي
-export const pendingOn = (items, type) => items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[type]);
 
 const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
@@ -19,7 +15,7 @@ export function readyOn(env, type, only = null) {
   const chs = [type];
   const items = state.items || [];
   const mark = async (it, type, on) => {
-    const url = on ? (prompt(`لينك المنتج على ${CONNECTORS[type]?.name || type} (اختياري):`, '') ?? null) : null;
+    const url = on ? await uiPrompt(`اترفع على ${CONNECTORS[type]?.name || type}؟ حط لينك المنتج لو معاك (اختياري).`, '', { ltr: true, ok: '✓ اترفع', placeholder: 'https://' }) : null;
     if (on && url === null) return;
     const listed = { ...(it.listed || {}) };
     listed[type] = on ? { at: new Date().toISOString(), by: email, url: String(url || '').trim() || null } : null;
@@ -27,7 +23,7 @@ export function readyOn(env, type, only = null) {
     catch (e) { toast('⚠️ ' + e.message); }
   };
   return h('div', {}, chs.map(type => {
-    const c = CONNECTORS[type], left = pendingOn(items, type).filter(i => !only || only(i));
+    const c = CONNECTORS[type], left = pendingOn(items, type, brand, state.settings?.channels?.[type] || {}).filter(i => !only || only(i));
     const done = items.filter(i => !i.deleted && i.listed?.[type]);
     return h('section', { class: 'card' },
       h('h3', {}, c?.icon || '🛒', ' ', c?.name || type, ' · ', left.length ? `${left.length} منتج مستني يترفع` : 'كله مترفع 👌'),

@@ -76,7 +76,26 @@ function demoStore() {
         if (data.action === 'people') return db.members;
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
-        if (data.action === 'done') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.done = true; save(); return { ok: true }; }
+        if (data.action === 'done') {
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true;
+          if (t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
+            ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
+            Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
+          save(); return { ok: true };
+        }
+        if (data.action === 'remind') { // التجريبي: كارت التذكير بيظهر في «🤖 تذكيراتي» بتاعة صاحب المهمة
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) throw new Error('المهمة مش موجودة.');
+          const id = 'me~' + t.assignee, at = new Date().toISOString(), text = `⏰ ${user?.name || 'المدير'} بيفكّرك بالمهمة دي.`;
+          ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: user?.name }, at });
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'me', members: [t.assignee], lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+        }
+        if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
+          if (data.action === 'approve') t.approvedAt = new Date().toISOString(); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note });
+          const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
+          ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+        }
         if (data.action === 'seen') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.seenAt = new Date().toISOString(); save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);
       }
@@ -157,10 +176,11 @@ function demoStore() {
         const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
         const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);
         const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15, rule: PM.profitRule(data.brand) }) }));
-        if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
+        if (data.dryRun === false && data.only === 'status') { for (const p of plan) { const R = Object.values(P0.remote || {}).find(x => x.channel === data.channel && String(x.ref) === String(p.ref)); if (R) { R.status = 'hidden'; p.ok = true; } } }
+        else if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
           const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
           const { cost: c0, links: l0, id: i0, ...rest0 } = it; P0.remote['salla_' + ref] = { ...rest0, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; (P0.costs ||= {})['remote__salla_' + ref] = { cost: c0 };
-          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; p.ok = true; p.ref = ref;
+          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; P0.items[p.id].perChannel = { ...(P0.items[p.id].perChannel || {}), [data.channel]: { ...(P0.items[p.id].perChannel?.[data.channel] || {}), src: PM.srcSig(it) } }; p.ok = true; p.ref = ref;
         }
         save(); return { dryRun: data.dryRun !== false, channel: data.channel, plan: plan.map(({ payload, ...x }) => x) };
       }
@@ -203,16 +223,17 @@ function demoStore() {
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
-      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, ...rest } = extra; const r = replyTo && list.find(x => x.id === replyTo);
+      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
+      const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
-      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : '📎 ' + extra.file.name;
+      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : /^audio\//.test(extra.file.type) ? '🎤 رسالة صوتية' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
-    async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c && chatId.startsWith('dm~')) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
+    async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
       if (act === 'pin' || act === 'unpin') { const c = ((db.chats ||= {})[chatId] ||= {}); const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (act === 'unpin' || !m) delete c.pinned; else c.pinned = { id: m.id, name: m.name, text: m.text || (m.file ? '📎 ' + m.file.name : ''), by: user.email, byName: user.name }; save(); return; }
       const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (!m) return;
@@ -484,9 +505,8 @@ async function firebaseStore() {
       const r = await this.call('chatUpload', { chatId, name: p.name, type: p.type, data: p.data });
       return { ...r, ...(p.w ? { w: p.w, h: p.h } : {}) };
     },
-    // ✓✓ في الخاص: وقت قرايتي على مستند المحادثة
+    // ✓✓ ومين شاف: وقت قرايتي على مستند المحادثة (أي محادثة)
     async chatSeen(chatId, email) {
-      if (!chatId.startsWith('dm~')) return;
       await fs.updateDoc(fs.doc(db, ws('chats', chatId)), new fs.FieldPath('seen', email), fs.serverTimestamp());
     },
 
