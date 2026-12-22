@@ -59,6 +59,10 @@ export async function render(ctx) {
       const inf = c => infSee ? store.mdocs(bid, 'influencers', c).catch(() => []) : Promise.resolve([]);
       const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
       let shown = 60;
+      // لينك عميق (من الشات مثلًا): sessionStorage.mahal_lib = {sec, open, prod} بيفتح المكتبة على القسم/الفولدر/المنتج ده مرة واحدة
+      try { const j = JSON.parse(sessionStorage.getItem('mahal_lib') || 'null'); sessionStorage.removeItem('mahal_lib');
+        const sec = j && (j.sec === 'pimgs' ? { group: '' } : L.SECTIONS.find(x => x.id === j.sec));
+        if (sec) Object.assign(f, { sec: String(j.sec), group: sec.group, open: j.open == null ? null : String(j.open), prod: j.sec === 'pimgs' && j.prod ? String(j.prod) : null }); } catch {}
 
       const draw = async () => {
         const [ideaDocs, libDocs, own, campDocs, infMedia, people] = await Promise.all([sheet('الأفكار'), sheet('مكتبة الميديا'), store.mdocs(bid, 'content', 'media').catch(() => []), sheet('الكامبينات'), inf('media'), inf('people')]);
