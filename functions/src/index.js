@@ -46,6 +46,8 @@ import { channelMeta } from './channel-meta.js';
 import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
+import * as social from './social.js';
+import { studioHandler } from './studio/fn.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
 import { rulesOf as seoRulesOf } from './checks.js';
@@ -80,14 +82,15 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   // ووكومرس «اربط بضغطة»: بعد ما المدير يوافق في ووردبريس، ووكومرس بيبعت المفاتيح هنا لوحده
   // منصات الإعلانات بترجع هنا بعد موافقة المدير (OAuth)، بكود بنبدّله بتوكن
   if (parts[0] === 'oauth') {
-    let back = '';
+    let back = '', soc = false;
     try {
       const st = await oauthState(String(req.query.state || ''));
-      back = `#/${st.brandId || ''}/admin`;
+      back = `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:');
       if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
+      if (st.platform.startsWith('social:')) { const n = await socialFinish(st, String(req.query.code)); res.redirect(`${APP_URL}?soc=ok&n=${n}${back}`); return; }
       const r = await adConnect(st.platform, String(req.query.code), st.by);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
-    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?ads=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
   }
   // جسر مساعد خدمة العملاء: /hooks/csbot/<brandId>/<pull|push|ack> بمفتاح البراند في x-mahal-key
@@ -1687,6 +1690,7 @@ export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './j
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
+export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نفدت الكمية» والزيادة والتقليل على كل المنصات
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
@@ -2875,7 +2879,7 @@ const oneupKeyRef = db.doc(`${WS}/secrets/_oneup`);
 const oneupStatRef = db.doc(`${WS}/adPlatforms/_oneup`);
 async function oneupKey() {
   const k = (await oneupKeyRef.get()).data()?.apiKey;
-  if (!k) throw new HttpsError('failed-precondition', 'مفتاح OneUp مش متحفوظ. مدير النظام يلزقه من الإدارة ← النشر على السوشيال.');
+  if (!k) throw new HttpsError('failed-precondition', 'مفتاح OneUp مش متحفوظ. مدير النظام يلزقه من الإدارة ← حسابات السوشيال.');
   return k;
 }
 async function oneupRefresh(apiKey) {
@@ -2915,6 +2919,9 @@ async function contentRole(auth, brandId) {
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على استوديو المحتوى في البراند ده.');
   return { email, name: m?.name || email, role };
 }
+
+// ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a)));
 
 export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const d = req.data || {}, act = String(d.action || '');
@@ -3009,6 +3016,122 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
     if (e instanceof HttpsError) throw e;
     if (['saveKey', 'refresh'].includes(act)) await oneupStatRef.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true }).catch(() => {});
     throw new HttpsError('failed-precondition', e.message);
+  }
+});
+
+// ─────────── السوشيال (قسم inbox): ربط مباشر لكل منصة، وأرقام ومنشورات وتعليقات ورسائل حسابات البراند ───────────
+// كل حساب (صفحة/قناة) في socialAccounts/<منصة>_<رقم> متعلّم عليه البراند بتاعه، وتوكنه في secrets/_social_<منصة>_<رقم>.
+// الأرقام بتتحفظ 3 ساعات في brands/<b>/socialCache/<أيام> (السيرفر بس). التعليقات والرسائل مابتتخزنش عندنا، بتتقري وقت الفتح.
+const SOCIAL_FRESH = 3 * 36e5;
+const socKey = (net, id) => `${net}_${String(id).replace(/[^\w.-]/g, '')}`;
+const socTok = key => db.doc(`${WS}/secrets/_social_${key}`);
+const socCfg = db.doc(`${WS}/adPlatforms/_social`);
+async function socialFinish(st, code) {
+  const conn = st.platform.slice(7);
+  const list = await social.connect(conn, code, await adSecret(social.CONNECT[conn].app));
+  for (const a of list) {
+    const key = socKey(a.net, a.id), ref = db.doc(`${WS}/socialAccounts/${key}`), prev = (await ref.get()).data();
+    await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
+    await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
+  }
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتربط ${list.map(a => `${social.NET_AR[a.net]} ${a.name}`).join('، ')}`, by: st.by, at: new Date() });
+  return list.length;
+}
+export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
+  const email = await requireAdmin(req.auth), d = req.data || {}, act = String(d.action || 'status');
+  const connId = () => { const c = String(d.conn || ''); if (!Object.hasOwn(social.CONNECT, c)) throw new HttpsError('invalid-argument', 'المنصة مش معروفة.'); return c; };
+  const accRef = async () => { const k = String(d.key || ''); if (!/^[a-z]+_[\w.-]{1,100}$/.test(k)) throw new HttpsError('invalid-argument', 'الحساب مش مظبوط.'); const ref = db.doc(`${WS}/socialAccounts/${k}`), s = await ref.get(); if (!s.exists) throw new HttpsError('not-found', 'الحساب مش موجود.'); return { ref, x: s.data(), k }; };
+  if (act === 'config') {
+    const v = String(d.configId || '').trim(); if (!/^\d{6,30}$/.test(v)) throw new HttpsError('invalid-argument', 'رقم التكوين أرقام بس.');
+    await socCfg.set({ metaConfigId: v }, { merge: true }); return { ok: true };
+  }
+  if (act === 'start') {
+    const c = connId();
+    if (!(await adAppRef(social.CONNECT[c].app).get()).data()?.clientSecret) throw new HttpsError('failed-precondition', 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
+    const nonce = randomBytes(18).toString('hex');
+    let url; try { url = social.authUrl(c, nonce, { configId: (await socCfg.get()).data()?.metaConfigId }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: 'social:' + c, brandId: 'all', by: email, exp: Date.now() + 15 * 60e3 });
+    return { url };
+  }
+  if (act === 'assign') {
+    const { ref, x } = await accRef(), off = !!d.off, brandId = off ? null : (String(d.brandId || '').slice(0, 40) || null);
+    if (brandId && !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+    await ref.set({ off, brandId }, { merge: true });
+    await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال ${social.NET_AR[x.net]} ${x.name}: ${off ? 'مش محتاجه' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, by: email, at: new Date() });
+    return { ok: true };
+  }
+  if (act === 'remove') {
+    const { ref, x, k } = await accRef(); await socTok(k).delete(); await ref.delete();
+    await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتفصل ${social.NET_AR[x.net]} ${x.name}`, by: email, at: new Date() });
+    return { ok: true };
+  }
+  const accts = (await db.collection(`${WS}/socialAccounts`).get()).docs.map(x => ({ key: x.id, ...x.data() })), cfg = (await socCfg.get()).data() || {};
+  return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig,
+    hasSecret: !!(await adAppRef(c.app).get()).data()?.clientSecret,
+    accounts: accts.filter(a => c.nets.includes(a.net)).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null })) }))) };
+});
+
+export const socialDash = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const d = req.data || {}, act = String(d.action || ''), brandId = String(d.brandId || '');
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  if (!/^[a-z0-9][a-z0-9-]{0,40}$/.test(brandId)) throw new HttpsError('invalid-argument', 'البراند مش مظبوط.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data(), role = modRole(m, brandId, 'inbox');
+  if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على قسم السوشيال في البراند ده.');
+  const canReply = ['agent', 'manager'].includes(role) && !(m.isOwner && !m.isAdmin);
+  const owned = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off);
+  const accounts = owned.map(a => ({ key: a.key, net: a.net, name: a.name }));
+  // توكن الحساب (بيتجدد لوحده)، ولو الربط وقع السبب بيظهر لمدير النظام في الإدارة
+  const run = async (a, fn) => {
+    const ref = db.doc(`${WS}/socialAccounts/${a.key}`);
+    try {
+      const saved = (await socTok(a.key).get()).data(); if (!saved?.accessToken) throw new social.SocialError('الحساب محتاج يتربط تاني.', 'auth');
+      const { refreshed, ...tok } = await social.freshToken(a.net, saved, saved.refreshToken ? await adSecret(social.CONNECT[social.connOf(a.net)].app) : null);
+      if (refreshed) await socTok(a.key).set(tok, { merge: true });
+      const out = await fn(tok); if (a.lastError) await ref.set({ lastError: null }, { merge: true }); return out;
+    } catch (e) { if (e.kind === 'auth') await ref.set({ lastError: e.message }, { merge: true }).catch(() => {}); throw e; }
+  };
+  const pick = nets => { const a = owned.find(x => x.key === String(d.key || '')); if (!a || !nets.includes(a.net)) throw new HttpsError('invalid-argument', 'الحساب مش تبع البراند ده.'); return a; };
+  const textOf = max => { if (!canReply) throw new HttpsError('permission-denied', 'الرد لخدمة العملاء ومدير القسم.'); const t = String(d.text || '').trim(); if (!t) throw new HttpsError('invalid-argument', 'اكتب الرد.'); if (t.length > max) throw new HttpsError('invalid-argument', `الرد أطول من ${max} حرف.`); return t; };
+  const log = text => db.collection(`${WS}/events`).add({ type: 'brand', brandId, by: email, at: new Date(), text }).catch(e => console.warn('social log', e.message)); // الرد اتبعت خلاص؛ السجل مايوقعهوش
+  try {
+    if (act === 'stats') {
+      const days = social.DAYS.includes(+d.days) ? +d.days : 30, ref = db.doc(`${WS}/brands/${brandId}/socialCache/d${days}`);
+      const cfg = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.modules?.inbox || {};
+      const pub = [['snapchat', cfg.snapUser], ['tiktok', cfg.tiktokUser], ['instagram', cfg.instagramUser]].filter(([n, u]) => u && !owned.some(a => a.net === n));
+      const ids = [...owned.map(a => a.key + (a.connectedAt || '')), ...pub.flat()].sort().join(), saved = (await ref.get()).data(), age = saved ? Date.now() - Date.parse(saved.at) : Infinity;
+      // «حدّث» بيسأل المنصات تاني لو عدّى 10 دقايق على الأقل
+      if (saved && saved.ids === ids && age < (d.fresh ? 6e5 : SOCIAL_FRESH)) return { days, at: saved.at, accounts: JSON.parse(saved.json) };
+      const list = await Promise.all([
+        ...owned.map(a => run(a, t => social.accountStats(a, t, days)).then(r => ({ key: a.key, net: a.net, name: a.name, ...r })).catch(e => ({ key: a.key, net: a.net, name: a.name, followers: null, metrics: {}, posts: [], error: e.message }))),
+        ...pub.map(([n, u]) => social.publicStats(n, u)) ]);
+      const got = list.filter(Boolean), at = new Date().toISOString();
+      if (got.length && !got.some(a => a.error && !a.public)) await ref.set({ at, ids, json: JSON.stringify(got) }).catch(e => console.warn('socialCache', e.message));
+      return { days, at, accounts: got };
+    }
+    if (act === 'comments') {
+      const list = owned.filter(a => social.COMMENT_NETS.includes(a.net)), got = await Promise.allSettled(list.map(a => run(a, t => social.accountComments(a, t))));
+      return { canReply, accounts, posts: got.flatMap((r, i) => (r.value || []).map(p => ({ ...p, net: list[i].net, key: list[i].key }))), errors: got.map((r, i) => r.reason ? `${social.NET_AR[list[i].net]}: ${r.reason.message}` : null).filter(Boolean) };
+    }
+    if (act === 'replyComment') {
+      const a = pick(social.COMMENT_NETS), text = textOf(1000);
+      await run(a, t => social.replyComment(a, t, { postId: d.postId, commentId: d.commentId, text }));
+      await log(`السوشيال: رد على تعليق في ${social.NET_AR[a.net]}`); return { ok: true };
+    }
+    if (act === 'conversations') {
+      const a = pick(social.MSG_NETS), after = String(d.after || '').slice(0, 500);
+      return { canReply, ...(await run(a, t => social.conversations(a, t, { after }))) };
+    }
+    if (act === 'messages') { const a = pick(social.MSG_NETS); return { items: await run(a, t => social.messages(a, t, String(d.id || ''))) }; }
+    if (act === 'sendMessage') {
+      const a = pick(social.MSG_NETS), text = textOf(1000);
+      await run(a, t => social.sendMessage(a, t, String(d.id || ''), text));
+      await log(`السوشيال: رد على رسالة في ${social.NET_AR[a.net]}`); return { ok: true };
+    }
+    throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+  } catch (e) {
+    if (e instanceof HttpsError) throw e;
+    throw new HttpsError('failed-precondition', e.message, { kind: e.kind || null });
   }
 });
 

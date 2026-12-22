@@ -49,6 +49,22 @@ async function tell(brandId, who, plan) {
 const str = (v, n = 500) => String(v ?? '').trim().slice(0, n);
 const numOrNull = v => v === '' || v == null ? null : (isFinite(+v) ? +v : null);
 
+// طلب جديد في الرحلة. نفس الكتابة لأي مدخل (فورم الطلبات، أو اقتراح اتعتمد من شاشة المخزون): extra = حقول زيادة على الطلب.
+export async function newRequest(D, brandId, cfg, who, a, extra = {}) {
+  const base = P(brandId);
+  const code = await D.runTransaction(async tx => {
+    const all = await tx.get(D.collection(`${base}/requests`).select());
+    const c = J.nextReqCode(all.docs.map(d => d.id));
+    tx.set(D.doc(`${base}/requests/${c}`), { code: c, name: str(a.name, 300), category: str(a.category, 200) || null, notes: str(a.notes, 3000) || null, ...extra,
+      createdAt: nowIso(), createdBy: who.email, createdByName: who.name, steps: {}, data: {}, lines: [], closed: false, at: nowIso(), by: who.email });
+    return c;
+  });
+  await event(brandId, who, `طلب منتج جديد ${code}: ${str(a.name, 80)}`);
+  const q = (await D.doc(`${base}/requests/${code}`).get()).data();
+  await tell(brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, q, 'request'), q, who.email));
+  return code;
+}
+
 export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const a = req.data || {};
   const who = await whoIn(req.auth, a.brandId);
@@ -89,15 +105,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
       case 'reqNew': {
         if (!J.canStep(cfg, who, 'request') && !J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'عمل الطلبات لصاحب دور «يعمل طلبات» أو التسعير.');
         if (!str(a.name)) throw new HttpsError('invalid-argument', 'اكتب الطلب (بتدوّر على إيه).');
-        const code = await D.runTransaction(async tx => {
-          const all = await tx.get(D.collection(`${base}/requests`).select());
-          const c = J.nextReqCode(all.docs.map(d => d.id));
-          tx.set(D.doc(`${base}/requests/${c}`), { code: c, name: str(a.name, 300), category: str(a.category, 200) || null, notes: str(a.notes, 3000) || null,
-            createdAt: nowIso(), createdBy: who.email, createdByName: who.name, steps: {}, data: {}, lines: [], closed: false, at: nowIso(), by: who.email });
-          return c;
-        });
-        await event(a.brandId, who, `طلب منتج جديد ${code}: ${str(a.name, 80)}`);
-        { const q = (await D.doc(`${base}/requests/${code}`).get()).data(); await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, q, 'request'), q, who.email)); }
+        const code = await newRequest(D, a.brandId, cfg, who, a);
         return { ok: true, code };
       }
       case 'reqEdit': case 'reqClose': {

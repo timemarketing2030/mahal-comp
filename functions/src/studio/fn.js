@@ -1,0 +1,92 @@
+// دالة «studio»: سيرفر استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم وقاعدته).
+// الصفوف في brands/<b>/m/studio/rows بنفس شكل القديم { s, o, v, u } عشان النقل يبقى نسخ، والكتابة من هنا بس (القواعد قافلاها).
+// كل إجراء = قراية كل الصفوف + تشغيل المنطق + كتابة التغييرات جوه transaction واحدة (بديل القفل والـ version القديم).
+import { HttpsError } from 'firebase-functions/v2/https';
+import { run, READ, WRITE, stageMoves } from './engine.js';
+import { modRole } from '../roles.js';
+import { relayCall } from '../salla-http.js';
+
+const IMPORT_COLS = ['rows', 'chat', 'chatMeta', 'reads', 'results', 'settings'];
+const ORIGINS = ['https://timemarketing2030.github.io'];
+// رفع الملفات على درايف البراند بالوسيط (نفس طريقة مكتبة البلوجرز): «<فولدر المحتوى>/الاستوديو/<القطعة أو عام>/<خام|نهائي>»
+async function fileAction(db, WS, brandId, action, p) {
+  if (action === 'libUploadStart') {
+    if (!p.name || !(p.size > 0)) throw new HttpsError('invalid-argument', 'ناقص اسم الملف أو حجمه.');
+    if (p.size > 5 * 1024 ** 3) throw new HttpsError('invalid-argument', 'أكبر حجم 5 جيجا.');
+    const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+    const root = brand.storage?.content?.id || brand.storage?.folder?.id;
+    if (!root) throw new HttpsError('failed-precondition', 'فولدر الدرايف للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).');
+    const clean = x => String(x || '').replace(/[\\/]/g, ' ').trim().slice(0, 80);
+    const name = (p.id ? clean(p.id) + ' - ' : '') + clean(String(p.name).replace(/\.[A-Za-z0-9]{2,5}$/, '')) + (String(p.name).match(/\.[A-Za-z0-9]{2,5}$/) || [''])[0];
+    let r;
+    try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['الاستوديو', clean(p.id) || 'عام', p.sub === 'raw' ? 'خام' : 'نهائي'], name, mime: p.mime || 'application/octet-stream', size: p.size, origin: ORIGINS.includes(p.origin) ? p.origin : null }); }
+    catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
+    if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أبدأ الرفع.');
+    return { data: { url: r.url, name, folder: r.folder } };
+  }
+  if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\//.test(String(p.url || ''))) throw new HttpsError('invalid-argument', 'لينك رفع غلط.');
+  const r = await relayCall({ action: 'uploadChunk', url: p.url, offset: p.offset || 0, total: p.total, data: p.data, query: !!p.query }, { timeoutMs: 240000 }).catch(e => ({ ok: false, error: e.message }));
+  if (!r?.ok) throw new HttpsError('unavailable', r?.error || 'الجزء ماترفعش.');
+  return { data: r };
+}
+const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
+
+export function studioHandler(db, WS, notifyUsers) {
+  return async req => {
+    const email = req.auth?.token?.email?.toLowerCase();
+    if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+    const { brandId, action, payload } = req.data || {};
+    if (!brandId || typeof action !== 'string') throw new HttpsError('invalid-argument', 'ناقص البراند أو الإجراء.');
+    const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+    const role = modRole(m, brandId, 'content');
+    if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على استوديو المحتوى في البراند ده.');
+    const base = `${WS}/brands/${brandId}/m/studio`;
+
+    // نقل الداتا من الاستوديو القديم (مدير النظام بس): دفعات مستندات بنفس المعرّف، من غير مسح أي حاجة
+    if (action === 'import') {
+      if (!(m.isAdmin || m.isOwner)) throw new HttpsError('permission-denied', 'النقل لمدير النظام بس.');
+      const col = payload?.col, docs = Array.isArray(payload?.docs) ? payload.docs : [];
+      if (!IMPORT_COLS.includes(col) || docs.length > 400 || docs.some(d => !okId(d?.id))) throw new HttpsError('invalid-argument', 'دفعة نقل مش مظبوطة.');
+      const batch = db.batch();
+      for (const { id, ...data } of docs) batch.set(db.doc(`${base}/${col}/${id}`), data);
+      await batch.commit();
+      await db.doc(`${base}/meta/import`).set({ [col]: { at: new Date().toISOString(), by: email } }, { merge: true });
+      return { ok: true, written: docs.length };
+    }
+
+    if (action === 'libUploadStart' || action === 'libUploadChunk') {
+      if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+      return fileAction(db, WS, brandId, action, payload || {});
+    }
+    if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
+    if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+    const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+    const opts = { friday: !!brand.modules?.content?.planFriday };
+    const out = await db.runTransaction(async tx => {
+      const snap = await tx.get(db.collection(`${base}/rows`));
+      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const r = run(docs, action, payload, email, opts);
+      if (!r.ok) return r;
+      const t = new Date().toISOString();
+      for (const c of r.changes) {
+        const ref = db.doc(`${base}/rows/${c.id}`);
+        if (c.op === 'del') tx.delete(ref); else tx.set(ref, { s: c.s, o: c.o, v: c.v, u: (c.u || 0) + 1, t });
+      }
+      if (r.changes.length) tx.set(db.collection(`${base}/audit`).doc(), { at: t, by: email, action, ids: r.changes.map(c => c.id).slice(0, 20) });
+      r.moves = stageMoves(docs, r.changes, email);
+      return r;
+    });
+    if (!out.ok) throw new HttpsError(out.error === 'NEED_SERVER' ? 'unimplemented' : 'failed-precondition', out.error === 'NEED_SERVER' ? 'الإجراء ده لسه بيتنقل للمنصة.' : out.error);
+    // إشعار «جالك شغل» للي عليه الدور في المرحلة الجديدة (جرس المنصة والموبايل). لو أكتر من 5 قطع في إجراء واحد (زي رفع خطة) يتجمعوا في إشعار واحد.
+    if (notifyUsers && out.moves?.length) {
+      const link = { brandId, link: `#/${brandId}/content` };
+      try {
+        if (out.moves.length > 5) {
+          const by = {}; for (const mv of out.moves) for (const e of mv.to) (by[e] ||= []).push(mv);
+          for (const [e, l] of Object.entries(by)) await notifyUsers([e], { type: 'content', title: `🎬 ${l.length} قطعة مستنياك في الاستوديو`, body: l[0].label, ...link, key: `studio:bulk:${brandId}:${e}` }, email);
+        } else for (const mv of out.moves) await notifyUsers(mv.to, { type: 'content', title: `🎬 ${mv.label}: ${mv.id}`, body: mv.title, ...link, key: `studio:${brandId}:${mv.id}` }, email);
+      } catch (e) { console.warn('studio notify', e.message); }
+    }
+    return { data: out.data ?? null, changed: out.changes.length, folders: out.folders };
+  };
+}

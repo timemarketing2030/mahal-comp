@@ -300,14 +300,14 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   if (on('inbox') && ib && ib !== 'viewer') jobs.push((async () => { // صناديق السوشيال اللي لسه مااتراجعتش النهارده
     const M = await import('./inbox-model.js');
     const left = M.pending(M.netsFor(brand.modules.inbox), await store.mwhere(brand.id, 'inbox', 'days', 'date', M.today())).length;
-    if (left) out.push({ icon: '📨', text: ib === 'manager' ? 'منصات سوشيال لسه مااتراجعتش النهارده' : 'رد على الرسائل والكومنتات: منصات لسه مااتراجعتش', count: left, href: `#/${brand.id}/inbox`, ...(ib === 'manager' ? { kind: 'team' } : { warn: true }) });
+    if (left) out.push({ icon: '📨', text: ib === 'manager' ? 'منصات سوشيال لسه مااتراجعتش النهارده' : 'رد على الرسائل والكومنتات: منصات لسه مااتراجعتش', count: left, href: `#/${brand.id}/inbox`, tab: 'inbox:today', ...(ib === 'manager' ? { kind: 'team' } : { warn: true }) });
   })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
     const href = `#/${brand.id}/content`, generic = { icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href };
     // العدّاد من داتا الاستوديو نفسه (للبراند اللي عنده استوديو متوصل)، ولو ماتقراش يفضل السطر العام
-    if (!brand.modules?.content?.legacyUrl) { out.push(generic); return; }
-    const c = await import('./content/mine.js').then(M => M.myCount(store, em)).catch(() => undefined);
+    if (!brand.modules?.content?.legacyUrl && !brand.modules?.content?.native) { out.push(generic); return; }
+    const c = await import('./content/mine.js').then(M => M.myCount(store, em, brand)).catch(() => undefined);
     if (c === undefined) { out.push(generic); return; }
     if (!c) return;
     // اللي يقدر يفتح كامبين (الميديا باير ومديري البراند ومدير النظام): فتح الكامبين لازم يبان له حتى لو مفيش قطعة عنده دلوقتي
