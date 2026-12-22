@@ -7,7 +7,7 @@ import * as M from './model.js';
 
 const ui = { days: 30, tab: null, metric: 'views', net: '', sort: 'at', only: true, acc: '' };
 const TABS = [['dash', '📊 الداشبورد'], ['posts', '🖼️ المنشورات'], ['comments', '💬 التعليقات'], ['msgs', '✉️ الرسائل'], ['today', '✅ متابعة اليوم']];
-const when = iso => iso ? new Date(iso).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : '';
+const when = iso => iso ? new Date(iso).toLocaleString('ar-EG-u-nu-latn', { ...(Date.now() - new Date(iso) > 300 * 864e5 ? { year: 'numeric' } : {}), day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : '';
 const P = (cls, ...t) => h('p', { class: cls }, ...t);
 const short = v => v == null ? '—' : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e4 ? (v / 1e3).toFixed(1) + 'K' : n0(v);
 const pct = v => v == null ? '—' : v.toFixed(1) + '%';
@@ -173,7 +173,9 @@ async function msgs(ctx, go) {
   const load = async after => { const acc = ui.acc; if (!after) list.replaceChildren(P('muted', 'بيحمّل…'));
     try { const x = await call('conversations', { after }); if (acc !== ui.acc) return; canReply = x.canReply; if (!after) list.replaceChildren();
       list.append(...x.items.map(c => h('button', { class: 'soc-conv' + (c.unread ? ' unread' : ''), onclick: () => open(c) }, h('b', {}, c.name, c.unread ? h('span', { class: 'pill red' }, String(c.unread)) : null), h('span', {}, (c.mine ? 'إحنا: ' : '') + c.last), h('small', { class: 'muted' }, when(c.at)))));
-      if (!list.children.length) list.append(P('muted', 'مفيش محادثات ظاهرة.'));
+      if (!list.children.length) list.append(...(accs.find(a => a.key === acc)?.net === 'instagram'
+        ? [P('muted', 'إنستجرام مابعتش ولا محادثة.'), P('muted small', 'لو فيه رسائل فعلًا، افتح تطبيق إنستجرام بحساب البراند ← الإعدادات ← الرسائل والردود على القصص ← التحكم في الرسائل ← الأدوات المرتبطة، وفعّل «السماح بالوصول إلى الرسائل». لو مفعّل، يبقى مستنيين موافقة ميتا على التطبيق.'), P('small', h('a', { href: 'https://business.facebook.com/latest/inbox/all', target: '_blank', rel: 'noopener' }, 'افتح صندوق ميتا ↗'))]
+        : [P('muted', 'مفيش محادثات ظاهرة.')]));
       if (x.next) { const b = h('button', { class: 'btn', onclick: () => { b.remove(); load(x.next); } }, 'محادثات أقدم'); list.append(b); } }
     catch (e) { if (acc === ui.acc) list.replaceChildren(P('err', '⚠️ ' + e.message), P('small', h('a', { href: 'https://business.facebook.com/latest/inbox/all', target: '_blank', rel: 'noopener' }, 'افتح صندوق ميتا ↗'))); } };
   const pick = () => { sel++; tabs.replaceChildren(...accs.map(a => h('button', { class: a.key === ui.acc ? 'on' : '', onclick: () => { ui.acc = a.key; wrap.classList.remove('open'); view.replaceChildren(P('muted', 'اختار محادثة.')); pick(); } }, `${net(a.net)} ${a.name}`))); load(); };
