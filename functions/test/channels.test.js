@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { channelStats, salesChannels } from '../../src/modules/channels.js';
+import { channelStats, salesChannels, openAt } from '../../src/modules/channels.js';
 
 test('المنصات: القنوات البيع بس ومن غير الموقوفة، لأي براند', () => {
   const b = { channels: [{ type: 'salla' }, { type: 'amazon' }, { type: 'meta_ads' }, { type: 'noon', status: 'off' }] };
@@ -19,4 +19,13 @@ test('المنصات: أرقام الشهر والحالات وطريقة الش
   assert.equal(s.cancel, 33); assert.equal(s.avg, 90); assert.equal(s.open, 1);
   assert.deepEqual(s.fulfil, { MFN: 2, AFN: 1 });
   assert.equal(s.top[0].name, 'مسك'); assert.equal(s.top[0].qty, 3); assert.equal(s.top.length, 1);
+});
+
+test('المنصات: لينكات الطلبات القديمة بتفتح طلبات المنصة أو «كل الطلبات»', () => {
+  const t = ['salla', 'amazon'];
+  assert.deepEqual(openAt('orders:amazon', 'orders', t), { type: 'amazon', view: 'orders' });
+  assert.deepEqual(openAt('channels:amazon', null, t), { type: 'amazon', view: 'stats' });
+  assert.deepEqual(openAt('', 'orders', t), { type: 'all', view: 'orders' });
+  assert.deepEqual(openAt('orders:noon', null, t), { type: 'all', view: 'orders' });
+  assert.equal(openAt('', null, t), null);
 });
