@@ -99,24 +99,36 @@ const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 export const taskList = (store, items) => h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
   h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))));
 
+// طلب محوّل من التجهيز: رسالة العميل ولينك سلة و«تم» اللي بيرجّع الطلب لقايمة الإصدار
+const isHandoff = t => t.ref?.kind === 'handoff';
+function handoffLinks(t) {
+  const x = t.handoff || {}, phone = String(x.phone || '').replace(/\D/g, '').replace(/^05/, '9665');
+  return h('div', { class: 'chips ho-links' },
+    phone ? h('a', { class: 'btn small primary', href: `https://wa.me/${phone}?text=${encodeURIComponent(x.text || '')}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل') : null,
+    x.text ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { prompt('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
+    /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null);
+}
+
 export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
   const done = h('button', { class: 'primary', onclick: async () => {
-    const note = prompt('تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '');
+    const note = prompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '');
     if (note === null) return;
     done.disabled = true;
     try { await store.call('teamTask', { action: 'done', id: t.id, note }); li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت')); }
     catch (e) { done.disabled = false; alert(e.message); }
-  } }, '✓ خلصت');
+  } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');
   // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
   const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
     seen.disabled = true;
     try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; alert(e.message); }
   } }, '👁️ استلمت') : null;
   li.append(h('div', {},
-    h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
-    t.ref ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+    h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
+    t.ref && !isHandoff(t) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+    isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
+    isHandoff(t) ? handoffLinks(t) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, done));
@@ -185,9 +197,13 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   }
   const group = (title, href, rows) => h('section', { class: 'my-group' },
     h('h4', {}, href ? h('a', { href }, title, h('span', { class: 'muted small' }, ' ←')) : title), h('ul', { class: 'list tasks' }, rows));
+  // طلبات محوّلة من التجهيز: أهمية قصوى، فوق أي شغل تاني
+  const urgent = work.filter(t => t.task && isHandoff(t.task));
+  if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t)))));
+  for (const [k, l] of [...by]) { const rest = l.filter(t => !urgent.includes(t)); if (rest.length) by.set(k, rest); else by.delete(k); }
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
   if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m?.icon || '📌'} ${m?.name || 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
-  else if (tiles && !loading) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
+  else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
   if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t))));
   if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t))));
   return el;

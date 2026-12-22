@@ -8,9 +8,10 @@
  *   { action: 'uploadChunk', url, offset, total, data (base64) }   أو   { action: 'uploadChunk', url, total, query: true }
  *      ← { ok, done, next, file: { id, name, mimeType, size, webViewLink } }
  *
- * التركيب: الصق الملف ده في مشروع الوسيط، وفي doPost بعد التأكد من المفتاح (req.key) ضيف السطرين دول جنب backupTabs:
- *      if (req.action === 'uploadStart') return json_({ body: relayUploadStart_(req) });
- *      if (req.action === 'uploadChunk') return json_({ body: relayUploadChunk_(req) });
+ * التركيب: الصق الدوال دي في آخر ملف الوسيط، وفي doPost جنب سطر backupTabs ضيف:
+ *      if (b.action === 'uploadStart') return out_({ status: 200, body: relayUploadStart_(b) });
+ *      if (b.action === 'uploadChunk') return out_({ status: 200, body: relayUploadChunk_(b) });
+ * (اتركّب في الوسيط الإصدار 14، 2026-12-22)
  * بعدها: Deploy ← Manage deployments ← ✏️ ← New version ← Deploy (نفس اللينك).
  */
 var UP_FIELDS_ = 'id,name,mimeType,size,webViewLink';
