@@ -480,6 +480,21 @@ function memberRoles(m, B, store) {
 }
 const hasRole = (m, B) => !!(m.brands?.[B.id]?.manager || Object.values(m.brands?.[B.id]?.modules || {}).some(Boolean));
 
+// أقسام عامة (على مستوى كل البراندات) تتخفي عن شخص معيّن، حتى المالك. مدير النظام مايقدرش يخفيها عن نفسه.
+function hideModsBox(m, store, self, redraw) {
+  if (self) return null;
+  const hub = MODULES.filter(x => x.scope === 'workspace' && x.status === 'live' && !['mytasks', 'me', 'notifications', 'admin'].includes(x.id) && modulesFor({ ...m, hideMods: [] }, { id: 'all', modules: {} }).some(y => y.id === x.id));
+  if (!hub.length) return null;
+  const set = new Set(m.hideMods || []);
+  return h('details', { class: 'mr-focus' },
+    h('summary', { class: 'small' }, '🙈 أقسام عامة مخفية عنه ', h('small', { class: 'muted' }, set.size ? `(${hub.filter(x => set.has(x.id)).map(x => x.name).join('، ')})` : '(مفيش)')),
+    h('div', { class: 'mr-chips' }, hub.map(x => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: set.has(x.id), onchange: async e => {
+      e.target.checked ? set.add(x.id) : set.delete(x.id);
+      if (set.size) m.hideMods = [...set]; else delete m.hideMods;
+      await store.saveMember(m, `${m.name || m.email}: ${e.target.checked ? 'اتخفى عنه' : 'رجع يظهر له'} قسم «${x.name}»`); redraw();
+    } }), ' ', x.icon, ' ', x.name))));
+}
+
 async function team({ store, user }, redraw, go) {
   const [members, allBrands, sessions] = await Promise.all([store.members(), store.brands(), recentSessions(store, 30)]);
   const brandList = allBrands.filter(b => !b.archived);
@@ -528,6 +543,7 @@ async function team({ store, user }, redraw, go) {
             m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id)); redraw();
           } }), ' مدير نظام كامل')),
       m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : brandList.map(B => memberRoles(m, B, store)),
+      hideModsBox(m, store, self, redraw),
       m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
         if (!await uiConfirm(`تشيل ${m.name || m.email} من الفريق؟ مش هيقدر يدخل المنصة تاني.`, { ok: 'شيله من الفريق', danger: true })) return;
         await store.deleteMember(m.email); ui.member = null; redraw();
