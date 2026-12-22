@@ -271,3 +271,19 @@ test('إعدادات الخطة: التوزيع بالأعداد والشيت ب
   assert.equal(M.sheetLayout(only, 'خطة').sections.length, 4); // من غير إعدادات: الشكل القديم
   assert.equal(M.cleanSetup({ types: {} }), null);
 });
+
+test('صور المنتجات في المكتبة: منتجات المتجر الأساسي + اللي لسه في الكتالوج، بأقسامها ومن غير أسعار', async () => {
+  const LM = await import('../src/library-model.js');
+  const items = [{ id: 'Oud_001', sku: 'Oud_001', name: 'عود', category: 'عود', price: 200, images: ['https://d/1.jpg'], imagesFolder: 'https://drive/f', links: { salla: { ref: '9001' } } },
+    { id: 'Dhn_001', sku: 'Dhn_001', name: 'دهن', category: 'العطور › دهن العود', images: [{ url: 'https://d/9.jpg' }] }, { id: 'X', sku: 'X', images: [] }, { id: 'V', variantOf: 'Oud_001', images: ['https://d/v.jpg'] }, { id: 'Z', deleted: true, images: ['https://d/z.jpg'] }];
+  const remotes = [{ channel: 'salla', ref: '9001', sku: 'Oud_001', name: 'عود مروكي', category: 'عود', price: 230, cost: 90, images: ['https://s/1.jpg', 'https://d/1.jpg', 'x'] },
+    { channel: 'salla', ref: '9002', sku: 'Mkh', name: 'مبخرة', category: null, status: 'hidden', images: ['https://s/2.jpg'] }, { channel: 'salla', ref: '9003', name: 'بلا صور', images: [] }, { channel: 'amazon', ref: 'A1', sku: 'Oud_001', images: ['https://a/1.jpg'] }];
+  const ps = LM.productImages({ items, remotes, home: 'salla' });
+  assert.deepEqual(ps.map(p => p.id).sort(), ['Dhn_001', 'salla_9001', 'salla_9002']);
+  const oud = ps.find(p => p.id === 'salla_9001'); assert.deepEqual(oud.images, ['https://d/1.jpg', 'https://s/1.jpg']); assert.equal(oud.folder, 'https://drive/f');
+  assert.ok(ps.every(p => !('price' in p) && !('cost' in p) && !('qty' in p)));
+  assert.equal(ps.find(p => p.id === 'Dhn_001').soon, true); assert.equal(ps.find(p => p.id === 'Dhn_001').category, 'دهن العود'); assert.equal(ps.find(p => p.id === 'salla_9002').hidden, true);
+  const cats = LM.productCats(ps); assert.equal(cats.at(-1).key, LM.NO_CAT); assert.equal(cats.length, 3);
+  assert.equal(LM.productImages({ items, remotes, home: null }).length, 2); // من غير متجر أساسي: الكتالوج بس
+  assert.equal(ps.filter(p => LM.matchProduct(p, 'oud_')).length, 1);
+});

@@ -555,6 +555,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .md-tile { font:inherit; color:inherit; text-align:start; cursor:pointer; background:var(--card,#fff); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:4px; min-width:0; }
 .md-tile:hover, .md-folder:hover { border-color:var(--brand); } .md-ico { font-size:1.9em; line-height:1.2; }
 .md-seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; } .md-seg button { font:inherit; font-size:.9em; border:0; background:#fff; color:inherit; padding:6px 12px; cursor:pointer; } .md-seg button.on { background:var(--brand); color:#fff; }
+.md-pic { text-decoration:none; color:inherit; } .md-pic .md-thumb { height:170px; }
 .md-sum { margin-inline-start:auto; } .md-h { margin:16px 0 8px; font-size:1em; }
 .md-folder { font:inherit; color:inherit; text-align:start; cursor:pointer; }
 .md-card { min-width:0; overflow-wrap:anywhere; } .md-crumb { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }

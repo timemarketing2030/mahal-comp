@@ -25,7 +25,7 @@ export async function render(ctx) {
   // الموظف بيبدأ من «مطلوب مني» (شغله هو)، والمدير من الاستوديو
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: content:<تاب>
   if (want?.startsWith('content:')) sessionStorage.removeItem('mahal_tab');
-  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === want.slice(8))) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
+  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === want.slice(8))) || (ctx.role === 'viewer' && tabs.find(t => t.id === 'content-media')) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
 
   const bar = h('div', { class: 'tabs' });
   const body = h('div', { class: 'content-body' });
