@@ -149,3 +149,11 @@ test('تراجع عن الاعتماد: اللي اعتمد بس، وخلال 10
   assert.match(chat.unapproveBlock({ ...t, approvedAt: ts(11) }, 'b@x.co', now), /10 دقايق/);
   assert.ok(chat.unapproveBlock({ ...t, approvedAt: null }, 'b@x.co', now)); assert.ok(chat.unapproveBlock({ ...t, done: false }, 'b@x.co', now));
 });
+
+test('لينك مكان شغل: جوه المنصة بس', () => {
+  assert.deepEqual(chat.cleanLink({ brandId: 'ajdad', module: 'products', tab: 'journey:mine', step: 'desc', label: 'الوصف', icon: '✍️' }), { brandId: 'ajdad', module: 'products', tab: 'journey:mine', step: 'desc', label: 'الوصف', icon: '✍️' });
+  assert.equal(chat.cleanLink({ brandId: 'a/b', module: 'products', label: 'x' }), null);
+  assert.equal(chat.cleanLink({ brandId: 'a', module: 'https://x', label: 'x' }), null);
+  assert.equal(chat.cleanLink({ brandId: 'a', module: 'products', label: '' }), null);
+  assert.equal(chat.cleanLink(null), null);
+});

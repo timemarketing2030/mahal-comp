@@ -134,6 +134,15 @@ export function unapproveBlock(t, email, now = Date.now()) {
   const at = t.approvedAt.toMillis?.() ?? new Date(t.approvedAt).getTime();
   return now - at <= UNAPPROVE_MIN * 60000 ? null : `عدّى أكتر من ${UNAPPROVE_MIN} دقايق على الاعتماد، فمش هينفع تراجع.`;
 }
+// لينك لمكان شغل جوه المنصة (زي مرحلة في رحلة المنتج): بيتفتح #/<brand>/<module> بس، فمفيش لينك بره
+export function cleanLink(l) {
+  if (!l || typeof l !== 'object') return null;
+  const brandId = String(l.brandId || ''), module = String(l.module || ''), tab = String(l.tab || ''), step = String(l.step || '');
+  if (!/^[\w-]{1,60}$/.test(brandId) || !/^[\w-]{1,40}$/.test(module) || !/^[\w:-]{0,60}$/.test(tab) || !/^[\w-]{0,40}$/.test(step)) return null;
+  const label = cleanText(l.label).replace(/\n/g, ' ').slice(0, 80);
+  if (!label) return null;
+  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
+}
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
 export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
 // كلام كارت المهمة في الخاص بين صاحبها واللي نزّلها

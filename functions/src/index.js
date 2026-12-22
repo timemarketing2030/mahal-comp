@@ -1139,7 +1139,8 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
     if (t && chat.canTalkTask(me.email, t, ai.seesAllNotes(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
   }
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), at: now };
+  const link = sticker ? null : chat.cleanLink(req.data?.link);
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
@@ -2581,6 +2582,15 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
+  }
+  // مهام شخص مفتوحة (للمنشن في الشات): اللي نزّلتها أنا أو اللي في فريقي
+  if (action === 'of') {
+    const email = String(req.data?.email || '').toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new HttpsError('invalid-argument', 'الشخص مش معروف.');
+    const s = await db.collection(`${WS}/tasks`).where('assignee', '==', email).where('done', '==', false).limit(100).get();
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesAllNotes(me, t.brandId, t.module)))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', at: t.at?.toDate?.().toISOString() || null }))
+      .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 30);
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
