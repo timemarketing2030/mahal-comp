@@ -126,7 +126,7 @@ function demoStore() {
       if (name === 'influencerScripts') { // تجريبي: نفس شكل رد السيرفر من غير مهام ولا إشعارات
         const I = db.m?.[data.brandId]?.influencers || {}, c = I.campaigns?.[data.id]; if (data.action === 'writers') return (db.members || []).map(m => ({ email: m.email, name: m.name || m.email }));
         if (!c) throw new Error('الكامبين مش موجود.');
-        const sc = c.scripts || {}, ids = [...new Set(Object.values(I.collabs || {}).filter(x => x.campaignId === data.id && !x.deleted).map(x => x.personId))];
+        const sc = c.scripts || {}, ids = [...new Set(Object.values(I.collabs || {}).filter(x => x.campaignId === data.id && !x.deleted).map(x => x.personId))].filter(id => (c.terms?.[id]?.mode || c.script?.mode) === 'script');
         const set = up => { c.scripts = { ...sc, ...up }; save(); return { ok: true }; };
         if (data.action === 'get') return { name: c.name, brandName: '', date: c.date || '', delivery: c.delivery || '', deliverables: c.deliverables || '', notes: '', products: (c.products || []).map(x => x.name).filter(Boolean), general: c.script?.text || '',
           scripts: { by: sc.by || 'self', writerName: sc.writerName || '', status: sc.status || 'draft', due: sc.due || '', note: sc.note || '', ref: sc.ref || '', reviewNote: sc.reviewNote || '', rows: sc.rows || {} },

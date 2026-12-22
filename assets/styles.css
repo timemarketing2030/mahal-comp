@@ -874,3 +874,10 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 .inf-srow-text { white-space:pre-line; }
 .inf-sheet-foot { position:sticky; bottom:0; background:#fff; padding-top:8px; }
 @media (max-width:760px) { dialog.inf-sheet { height:100%; border-radius:0; } .inf-srow { grid-template-columns:1fr; } .inf-srow-who { grid-row:auto; } .inf-sheet-foot button { flex:1 1 auto; } }
+/* شروط كل بلوجر في الكامبين */
+.inf-camp-p { flex-direction:column; align-items:stretch; }
+.inf-camp-p-top { display:flex; gap:8px; align-items:center; } .inf-camp-p-top b { flex:1 1 auto; min-width:0; }
+.inf-terms { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:6px; }
+.inf-terms select, .inf-terms input { min-width:0; width:100%; box-sizing:border-box; min-height:38px; }
+.inf-terms input[hidden] { display:none; }
+@media (max-width:760px) { .inf-terms { grid-template-columns:1fr 1fr; } }
