@@ -589,3 +589,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .seo td { white-space:normal; } .seo td:first-child { min-width:130px; } .seo .card > p:first-child { margin-top:0; }
 .seo-url { direction:ltr; unicode-bidi:isolate; text-align:right; }
 .seo input[type=search], .seo textarea, .seo .field input, .seo .field select { padding:8px 10px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; } .seo-work .row textarea { flex:1; min-width:200px; }
+.ho-why { display: inline-block; margin: 6px 0 0; padding: 4px 10px; border-radius: 8px; background: #fdecea; color: #b3261e; }
+.ho-links { margin: 6px 0; }
+.ho-links .btn { display: inline-block; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }
+.ho-links .btn.primary { background: #2a2f36; color: #fff; }

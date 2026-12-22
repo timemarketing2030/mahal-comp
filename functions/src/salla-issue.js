@@ -6,6 +6,7 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
 import { RULE_DEFAULTS, matcher } from './rules.js';
+import { ADDRESS_KINDS, addressProblem, dropAddressFlags, handoffView } from './handoff.js';
 
 const API = 'https://api.salla.dev/admin/v2/';
 // الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
@@ -149,13 +150,25 @@ async function resolveShipTo(r, token, det0) {
   return shipToOf({ ship_to: { ...a, country_id: country.id, city_id: city.id, district: typeof a.district === 'object' ? a.district : undefined } });
 }
 
+// الطلب في سلة برقمه + شحناته (لينك الطلب والتأكد من العنوان بعد ما خدمة العملاء تعدّله)
+export async function sallaOrderByRef(db, WS, brandId, ref) {
+  const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
+  if (!sec?.accessToken) return null;
+  const r = await relay(), l = await salla(r, sec.accessToken, 'get', 'orders?keyword=' + encodeURIComponent(ref));
+  const order = (l.body?.data || []).find(x => String(x.reference_id) === String(ref));
+  if (!order) return null;
+  const s = await salla(r, sec.accessToken, 'get', `orders/${order.id}/shipments`);
+  if (!(s.status < 300)) throw new Error('سلة ماردّتش بشحنة الطلب');
+  return { order, shipments: s.body?.data || [], issuable: ISSUABLE.has(order.status?.slug || ''), admin: order.urls?.admin || null };
+}
+
 // orders: [{ref, courier}] من لوحة الطلبات. dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [] } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], handoffs = new Map(), relayInfo = null } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
-  const r = await relay(), token = sec.accessToken;
+  const r = relayInfo || await relay(), token = sec.accessToken;
   // لو تحويل قلب طلب قبل كده، التحويل الأوتوماتيك بيقف للبراند ده لحد ما السبب يتصلح (المستند ده بيتمسح)
   const breaker = db.doc(`${WS}/secrets/_salla_convert_${brandId}`);
   const convertStopped = !!(await breaker.get()).data()?.stopped;
@@ -202,12 +215,22 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       if (live) { o = { ...o, courier: live }; convert = needsConvert(live); }
     }
     const status = found.status?.slug || '';
+    // خدمة العملاء خلصت العنوان: العلامة المتخزنة قديمة، فالمرجع العنوان اللي في سلة دلوقتي
+    const hx = handoffs.get(ref), did = hx?.done || {};
+    if (ISSUABLE.has(status) && ADDRESS_KINDS.some(k => did[k]) && dropAddressFlags(o.flags) !== String(o.flags || '').trim()) {
+      const s = await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null);
+      if (s?.status < 300 && !addressProblem(found, s.body?.data)) o = { ...o, flags: dropAddressFlags(o.flags) };
+    }
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
-      city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || '') };
+      city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
+      admin: found.urls?.admin || null, handoff: handoffView(hx) };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
-    const hold = ISSUABLE.has(status) ? holdReason(found, o, rules, bankSet.has(ref)) : null;
+    const hold = ISSUABLE.has(status) ? holdReason(found, o, did.gift ? { ...rules, gift: 'issue' } : rules, bankSet.has(ref)) : null;
+    // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
+    const atSupport = hx?.open && !(hx.open.kind === 'transfer' && bankSet.has(ref)) ? hx.open : null;
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
+    else if (atSupport) { item.ok = false; item.skip = true; item.msg = `عند خدمة العملاء (${atSupport.assigneeName}) — ${atSupport.label}`; }
     else if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
     else if (!o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة (لا في شحنة الطلب في سلة ولا في لوحة الطلبات) — مايتصدرش عشان مايطلعش على شركة غلط'; }
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }

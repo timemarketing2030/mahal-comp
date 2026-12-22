@@ -22,7 +22,8 @@ import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
-import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
+import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, addressProblem } from './handoff.js';
+import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
@@ -616,12 +617,16 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const hand = await brandHandoffs(brandId);
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
   if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment' };
     live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
+  // طلب اتصدر أو اتلغى وهو لسه عند خدمة العملاء: المهمة بتتقفل لوحدها
+  const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && p.step === 'issue' || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
+  if (gone.size) await closeHandoffs(hand.filter(t => !t.done && gone.has(String(t.ref.order))), 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
   if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
     const low = lowBalanceRefs(out);
     if (low.length) {
@@ -637,6 +642,18 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });
+
+// مهام «عند خدمة العملاء» لطلبات البراند
+const brandHandoffs = async brandId => (await db.collection(`${WS}/tasks`).where('brandId', '==', brandId).where('ref.kind', '==', 'handoff').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+// قفل مهام اتحلت من برّه خدمة العملاء (الطلب اتصدر أو اتلغى أو التجهيز سحبه)، وصاحب المهمة بيعرف
+async function closeHandoffs(tasks, note, who) {
+  for (const t of tasks) {
+    await db.doc(`${WS}/tasks/${t.id}`).update({ done: true, cancelled: true, doneAt: new Date(), note });
+    await clearNotices('task:' + t.id);
+    if (t.assignee !== who.email) await notifyUsers([t.assignee], { type: 'task', title: `مش محتاجة متابعة: ${t.title.replace('🔴 عاجل: ', '')}`, body: note, link: '#/all/mytasks', brandId: t.brandId }, { email: who.email, name: who.name || '' });
+  }
+  return tasks.length;
+}
 
 // ===== التجميعات: قايمة، ملف البوليصات، بيانات الفواتير، «اتبعتت» =====
 export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
@@ -670,7 +687,7 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'handoff') { // رسالة دعم ← مهمة عاجلة لخدمة العملاء في «مهامي» + تنبيه (بالأدوار، لأي براند)
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const { ref, kind = 'support', text = '', phone = '', customer = '' } = req.data || {};
+      const { ref, text = '', phone = '', customer = '' } = req.data || {}, kind = kindOf(req.data?.kind);
       if (!ref || !text) throw new HttpsError('invalid-argument', 'ناقص رقم الطلب أو الرسالة');
       const open = (await db.collection(`${WS}/tasks`).where('done', '==', false).where('brandId', '==', brandId).get()).docs.map(d => d.data());
       const dup = open.find(t => t.ref?.kind === 'handoff' && String(t.ref.order) === String(ref) && t.ref.what === kind);
@@ -680,17 +697,24 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const load = {}; open.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
       const agent = cs.pickAgent(agents, load);
       if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
-      const label = { transfer: 'تأكيد تحويل بنكي', address: 'عنوان ناقص', gift: 'بيانات الإهداء' }[kind] || 'متابعة طلب';
-      const wa = phone ? `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}` : '';
+      const { label, todo } = HANDOFFS[kind];
+      const so = await sallaOrderByRef(db, WS, brandId, String(ref)).catch(e => { console.warn('handoff link', e.message); return null; });
       const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
         title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
-        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, wa && ('واتساب جاهز: ' + wa), 'لما العميل يرد بلّغ التجهيز، وبعدين دوس «✓ خلصت».'].filter(Boolean).join('\n'),
+        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, '', todo].join('\n'),
         due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high',
-        ref: { kind: 'handoff', order: String(ref), what: kind }, by: who.email, byName: who.name || who.email, done: false, at: new Date() };
+        ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}` }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null },
+        by: who.email, byName: who.name || who.email, done: false, at: new Date() };
       const tref = await db.collection(`${WS}/tasks`).add(t);
       await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
       await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `حوّل ${label} للطلب ${ref} لـ ${t.assigneeName}` });
       return { ok: true, assigneeName: t.assigneeName };
+    }
+    if (action === 'handoffBack') { // التجهيز بيسحب الطلب من خدمة العملاء (اتحل من غيرهم)، والطلب بيتفحص تاني عادي
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const n = await closeHandoffs((await brandHandoffs(brandId)).filter(t => !t.done && String(t.ref.order) === String(req.data?.ref)), `رجّعه للإصدار ${who.name || who.email}`, who);
+      if (n) await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `رجّع الطلب ${req.data?.ref} من خدمة العملاء لقايمة الإصدار` });
+      return { ok: true, n };
     }
     if (action === 'close') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
@@ -2222,9 +2246,15 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (t.done) return { ok: true };
+    const hand = t.ref?.kind === 'handoff';
+    if (hand && ADDRESS_KINDS.includes(t.ref.what)) { // «تم» على العنوان: نتأكد من سلة الأول عشان الطلب مايرجعش للإصدار بنفس المشكلة
+      const so = await sallaOrderByRef(db, WS, t.brandId, t.ref.order).catch(e => { console.warn('handoff check', e.message); return null; });
+      const bad = so?.issuable ? addressProblem(so.order, so.shipments) : null;
+      if (bad) throw new HttpsError('failed-precondition', bad + '، وبعدين دوس «تم» تاني.');
+    }
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
     await clearNotices('task:' + ref.id);
-    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
