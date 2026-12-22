@@ -424,6 +424,11 @@ export async function render(ctx) {
     const v = structuredClone(item); v.products ||= []; v.script ||= { mode: 'free', text: '' }; v.pay ||= { kind: 'product', amount: '' };
     v.brandId ||= brand.id; v.delivery ||= 'ship';
     const chosen = new Set(v.id ? campColl(v).map(x => x.personId) : (v.peopleIds || []));
+    // شروط كل بلوجر: الاستلام والسكريبت والمقابل (الجديد بياخد شروط آخر واحد اتضاف)
+    v.terms = Object.fromEntries([...chosen].map(pid => { const t = M.termsFor(v, pid); return [pid, { ...t, amount: t.amount || '' }]; }));
+    let lastTerms = Object.values(v.terms).at(-1) || { delivery: 'ship', mode: 'free', kind: 'product', amount: '' };
+    const anyOf = f => [...chosen].some(pid => f(v.terms[pid] || {}));
+    const syncSections = () => { prodWrap.hidden = !anyOf(t => t.kind !== 'cash'); scriptText.hidden = !anyOf(t => t.mode === 'script'); };
     const ro = !canEdit, msg = h('span', { class: 'small' });
     // المنتجات من كتالوج البراند المختار
     const dl = h('datalist', { id: 'inf-cat-c' }); let cat = [];
@@ -444,16 +449,21 @@ export async function render(ctx) {
       const cs = v.id ? campColl(v) : [];
       peopleBox.replaceChildren(
         list.length ? h('div', { class: 'inf-camp-people' }, list.map(p => { const c = cs.find(x => x.personId === p.id);
-          return h('div', { class: 'inf-camp-p' }, h('b', {}, p.name), c ? h('button', { class: 'chip', title: 'افتح التعاون', onclick: () => open('collab', c) }, M.STAGE_LABEL[c.stage] || '—') : h('span', { class: 'muted small' }, 'جديد'),
-            ro ? null : h('button', { class: 'btn small', title: 'شيله من الكامبين', onclick: () => { chosen.delete(p.id); drawPeople(); } }, '✕')); }))
+          const t = v.terms[p.id] ||= { ...lastTerms };
+          const amt = h('input', { class: 'inf-amt', inputmode: 'decimal', dir: 'ltr', placeholder: `المبلغ (${cur})`, value: t.amount || '', hidden: t.kind === 'product', disabled: ro, oninput: e => { t.amount = e.target.value; lastTerms = { ...t }; } });
+          const pick = (key, opts, after) => h('select', { disabled: ro, 'aria-label': key, onchange: e => { t[key] = e.target.value; lastTerms = { ...t }; after?.(); syncSections(); } },
+            Object.entries(opts).map(([k, l]) => h('option', { value: k, selected: t[key] === k }, l)));
+          return h('div', { class: 'inf-camp-p' },
+            h('div', { class: 'inf-camp-p-top' }, h('b', {}, p.name), c ? h('button', { class: 'chip', title: 'افتح التعاون', onclick: () => open('collab', c) }, M.STAGE_LABEL[c.stage] || '—') : h('span', { class: 'muted small' }, 'جديد'),
+              ro ? null : h('button', { class: 'btn small', title: 'شيله من الكامبين', onclick: () => { chosen.delete(p.id); drawPeople(); syncSections(); } }, '✕')),
+            h('div', { class: 'inf-terms' }, pick('delivery', M.DELIVERY), pick('mode', M.SCRIPT), pick('kind', M.PAY, () => { amt.hidden = t.kind === 'product'; }), amt)); }))
           : h('p', { class: 'muted small' }, 'لسه مفيش بلوجرز. اختارهم من تحت، أو من قايمة البلوجرز بالعلامة ✓.'),
-        ro ? null : h('select', { onchange: e => { if (e.target.value) { chosen.add(e.target.value); drawPeople(); } } },
+        ro ? null : h('select', { onchange: e => { if (e.target.value) { chosen.add(e.target.value); drawPeople(); syncSections(); } } },
           h('option', { value: '' }, '+ ضيف بلوجر'), people.filter(p => !chosen.has(p.id)).map(p => h('option', { value: p.id }, p.name + (p.city ? ` (${p.city})` : '')))));
     };
     drawPeople();
-    const payAmount = h('label', { class: 'inf-f', hidden: v.pay.kind === 'product' }, h('span', {}, `المبلغ لكل بلوجر (${cur})`), inp(v.pay, ['amount'], { inputmode: 'decimal', dir: 'ltr' }));
     const sc = v.scripts || {};
-    const scriptText = h('div', { class: 'inf-wide', hidden: v.script.mode !== 'script' },
+    const scriptText = h('div', { class: 'inf-wide' }, h('h4', {}, 'السكريبتات'),
       h('label', { class: 'inf-f' }, h('span', {}, 'فكرة عامة للسكريبت (اختياري)'), h('textarea', { rows: 2, oninput: e => { v.script.text = e.target.value; } }, v.script.text || '')),
       h('div', { class: 'inf-scripts-box' },
         h('b', {}, '✍️ جدول السكريبتات'), v.id ? h('span', { class: 'pill' + (sc.status === 'approved' ? ' green' : sc.status === 'written' || sc.status === 'changes' ? ' red' : '') }, M.SCRIPT_STATUS[sc.status || 'draft'] + (sc.by === 'writer' && sc.writerName ? ' · ' + sc.writerName : '')) : null,
@@ -463,9 +473,11 @@ export async function render(ctx) {
       if (!String(v.name || '').trim()) { msg.textContent = '⚠️ اكتب اسم الكامبين.'; return; }
       if (!chosen.size) { msg.textContent = '⚠️ ضيف بلوجر واحد على الأقل.'; return; }
       const id = v.id || newId('k');
-      const data = { name: String(v.name).trim(), brandId: v.brandId, date: v.date || '', time: v.time || '', delivery: v.delivery, place: v.place || '',
-        products: v.pay.kind === 'cash' ? [] : v.products.filter(x => x.name || x.sku).map(x => ({ name: x.name || '', sku: x.sku || '', qty: M.n(x.qty) || 1, cost: x.cost ?? null, price: x.price ?? null })),
-        script: { mode: v.script.mode, text: v.script.mode === 'script' ? v.script.text || '' : '' }, pay: { kind: v.pay.kind, amount: v.pay.kind === 'product' ? null : M.n(v.pay.amount) },
+      const terms = Object.fromEntries([...chosen].map(pid => { const t = v.terms[pid] || lastTerms; return [pid, { delivery: t.delivery, mode: t.mode, kind: t.kind, amount: t.kind === 'product' ? null : M.n(t.amount) }]; }));
+      if (Object.values(terms).some(t => t.kind !== 'product' && !(t.amount > 0))) { msg.textContent = '⚠️ اكتب المبلغ للي واخد مبلغ.'; return; }
+      const data = { name: String(v.name).trim(), brandId: v.brandId, date: v.date || '', time: v.time || '', place: v.place || '', terms,
+        products: v.products.filter(x => x.name || x.sku).map(x => ({ name: x.name || '', sku: x.sku || '', qty: M.n(x.qty) || 1, cost: x.cost ?? null, price: x.price ?? null })),
+        script: { mode: Object.values(terms).some(t => t.mode === 'script') ? 'script' : 'free', text: v.script.text || '' },
         deliverables: v.deliverables || '', notes: v.notes || '', closed: !!v.closed, deleted: false };
       await store.setMdoc(brand.id, 'influencers', 'campaigns', id, data);
       const camp = { id, ...data };
@@ -481,7 +493,8 @@ export async function render(ctx) {
     };
     const sum = v.id ? M.campaignSummary(v, collabs, stats) : null;
     // المنتجات بتظهر بس لو المقابل فيه منتج
-    const prodWrap = h('div', { hidden: v.pay.kind === 'cash' }, h('h4', {}, 'المنتجات اللي هياخدوها'), h('fieldset', { class: 'inf-plain', disabled: ro }, prodList));
+    const prodWrap = h('div', {}, h('h4', {}, 'المنتجات (للي واخد منتج)'), h('fieldset', { class: 'inf-plain', disabled: ro }, prodList));
+    syncSections();
     return h('div', { class: 'inf-stack' },
       h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => { ui.edit = null; draw(false); } }, '→ رجوع')),
       card(v.id ? `🎯 ${v.name}` : '🎯 كامبين جديد',
@@ -490,16 +503,11 @@ export async function render(ctx) {
           fld('اسم الكامبين', inp(v, ['name'], { placeholder: 'مثلًا: إطلاق دهن العود — يناير' })),
           multiBrand ? fld('البراند', sel(v, 'brandId', Object.fromEntries(allBrands.map(b => [b.id, b.name])), { onpick: () => { if (!ro) loadCat(); } })) : null,
           fld('اليوم', inp(v, ['date'], { type: 'date' })), fld('الساعة', inp(v, ['time'], { type: 'time' })),
-          fld('الاستلام', sel(v, 'delivery', M.DELIVERY)), fld('المكان / ملاحظة للاستلام', inp(v, ['place'], { placeholder: 'الفرع، أو «الشحن على حسابنا»…' })),
+          fld('المكان / ملاحظة للاستلام', inp(v, ['place'], { placeholder: 'الفرع، أو «الشحن على حسابنا»…' })),
           fld('المطلوب منهم (ستوري + ريل…)', inp(v, ['deliverables']))),
-        h('h4', {}, 'المحتوى'),
-        h('fieldset', { class: 'inf-grid', disabled: ro },
-          fld('السكريبت', sel(v.script, 'mode', M.SCRIPT, { onpick: k => { scriptText.hidden = k !== 'script'; } })), scriptText),
-        h('h4', {}, 'المقابل'),
-        h('fieldset', { class: 'inf-grid', disabled: ro },
-          fld('بياخد إيه', sel(v.pay, 'kind', M.PAY, { onpick: k => { payAmount.hidden = k === 'product'; prodWrap.hidden = k === 'cash'; } })), payAmount),
+        h('h4', {}, `البلوجرز (${chosen.size})`), h('p', { class: 'muted small' }, 'لكل بلوجر: تغطية ولا إرسال للبيت، وسكريبت ولا ارتجال، والمقابل.'), peopleBox,
         prodWrap,
-        h('h4', {}, `البلوجرز (${chosen.size})`), peopleBox,
+        h('fieldset', { class: 'inf-grid', disabled: ro }, scriptText),
         h('fieldset', { class: 'inf-grid', disabled: ro }, fld('ملاحظات', h('textarea', { rows: 2, oninput: e => { v.notes = e.target.value; } }, v.notes || '')),
           v.id ? h('label', { class: 'check' }, inp(v, ['closed'], { type: 'checkbox', checked: !!v.closed }), ' الكامبين خلص (يتقفل)') : null),
         canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: save }, v.id ? 'احفظ الكامبين' : 'اعمل الكامبين'), msg) : null));
@@ -509,7 +517,7 @@ export async function render(ctx) {
   function campaignsBlock() {
     const list = campaigns.filter(c => !c.closed || ui.showClosed);
     return h('div', { class: 'card' },
-      h('div', { class: 'inf-rec-head' }, h('b', {}, '🎯 الكامبينات'), h('span', { class: 'muted small' }, 'كذا بلوجر في نفس الوقت بنفس المنتجات والمقابل'),
+      h('div', { class: 'inf-rec-head' }, h('b', {}, '🎯 الكامبينات'), h('span', { class: 'muted small' }, 'كذا بلوجر في نفس الوقت، وكل واحد بشروطه'),
         canEdit ? h('button', { class: 'primary', onclick: () => openCampaign({}) }, '+ كامبين') : null,
         campaigns.some(c => c.closed) ? h('button', { class: 'btn small', onclick: () => { ui.showClosed = !ui.showClosed; draw(false); } }, ui.showClosed ? 'خبّي اللي خلص' : 'اعرض اللي خلص') : null),
       list.length ? h('div', { class: 'inf-camps' }, list.map(c => { const s = M.campaignSummary(c, collabs, stats);

@@ -12,6 +12,7 @@
 //                  script: { mode: script|free, text }, pay: { kind: product|cash|both, amount }, deliverables, notes, closed, deleted }
 //                  scripts: جدول السكريبتات (لو script.mode = script): { by: self|writer, writer, writerName, status (SCRIPT_STATUS), due, note, ref,
 //                           rows: { <personId>: { text, ref } }, reviewNote, requestedBy, taskId }. الكاتب بيكتب من مهمته (دالة influencerScripts)، والمدير بيراجع ويعتمد
+//                  terms: { <personId>: { delivery, mode, kind, amount } } شروط كل بلوجر (termsFor)؛ delivery/script.mode/pay فوق = القيم القديمة/الافتراضية
 //                  كل بلوجر فيه = تعاون لوحده (collab.campaignId) بياخد من الكامبين: البراند والميعاد والمنتجات والسكريبت والمقابل
 //   التعاون كمان: brandId (البراند اللي التعاون ليه، من غيره = البراند الأساسي للقسم)، campaignId, campaignName, delivery, visitAt, script, payKind
 //   stats/coupons السيرفر بيكتبها: { codes: { <CODE>: { orders, revenue, first, last } }, at }
@@ -45,8 +46,8 @@ export const COLLAB_TYPES = { paid: 'مدفوع', gift: 'هدية منتج', bar
 export const RATE_KINDS = { story: 'ستوري', reel: 'ريل / فيديو', snap: 'سناب', post: 'بوست', visit: 'زيارة / تغطية' };
 
 // الكامبين: طريقة الاستلام، والسكريبت، والمقابل
-export const DELIVERY = { visit: 'حضور (يجي ياخد المنتج ويصوّر)', ship: 'إرسال للبيت' };
-export const SCRIPT = { script: 'سكريبت متفق عليه', free: 'ارتجال' };
+export const DELIVERY = { visit: 'تغطية (حضور)', ship: 'إرسال للبيت' };
+export const SCRIPT = { script: 'سكريبت', free: 'ارتجال' };
 export const PAY = { product: 'منتج بس', cash: 'مبلغ بس', both: 'منتج + مبلغ' };
 
 export const n = v => { const x = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(x) ? x : 0; };
@@ -415,9 +416,16 @@ export function byAdCampaign(collabs, stats) {
 
 // ─────────── الكامبين (التعميد) ───────────
 // التعاون اللي بيتعمل لكل بلوجر في الكامبين: بياخد كل حاجة من الكامبين، وبيحافظ على اللي اتكتب فيه قبل كده (المرحلة والنتايج والدفع)
+// شروط كل بلوجر في الكامبين (اسلام: الاستلام والسكريبت والمقابل بيتحددوا لكل بلوجر لوحده):
+// camp.terms[personId] = { delivery, mode, kind, amount }، واللي مش متحدد بياخد قيمة الكامبين القديمة أو الافتراضي
+export function termsFor(camp, personId) {
+  const t = camp?.terms?.[personId] || {};
+  const kind = t.kind || camp?.pay?.kind || 'product';
+  return { delivery: t.delivery || camp?.delivery || 'ship', mode: t.mode || camp?.script?.mode || 'free', kind,
+    amount: kind === 'product' ? 0 : n(t.amount ?? camp?.pay?.amount) };
+}
 export function collabFromCampaign(camp, person, old = {}) {
-  const kind = camp?.pay?.kind || 'product';
-  const fee = kind === 'product' ? 0 : n(camp?.pay?.amount);
+  const T = termsFor(camp, person.id), kind = T.kind, fee = T.amount;
   return {
     ...old,
     personId: person.id, personName: person.name || '',
@@ -425,7 +433,7 @@ export function collabFromCampaign(camp, person, old = {}) {
     title: old.title || camp.name || '',
     type: kind === 'product' ? 'gift' : 'paid', payKind: kind,
     stage: old.stage || 'agreed',
-    delivery: camp.delivery || '', visitAt: camp.date ? `${camp.date}${camp.time ? 'T' + camp.time : ''}` : '',
+    delivery: T.delivery, visitAt: camp.date ? `${camp.date}${camp.time ? 'T' + camp.time : ''}` : '',
     dueDate: old.dueDate || camp.date || '',
     script: scriptFor(camp, person.id),
     deliverables: old.deliverables || camp.deliverables || '',
@@ -439,7 +447,7 @@ export function collabFromCampaign(camp, person, old = {}) {
 export const SCRIPT_STATUS = { draft: 'مسودة', requested: 'عند الكاتب', written: 'مستني مراجعة', changes: 'رجع للتعديل', approved: 'اتعتمد' };
 // سكريبت بلوجر في كامبين: سطره في الجدول، وإلا السكريبت العام، والريفرنس بتاعه وإلا ريفرنس الجدول
 export function scriptFor(camp, personId) {
-  const mode = camp?.script?.mode || 'free';
+  const mode = termsFor(camp, personId).mode;
   if (mode !== 'script') return { mode, text: '' };
   const row = camp.scripts?.rows?.[personId] || {};
   return { mode, text: String(row.text || camp.script?.text || ''), ref: String(row.ref || camp.scripts?.ref || ''), approved: camp.scripts?.status === 'approved' };

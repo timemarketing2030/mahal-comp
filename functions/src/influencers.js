@@ -275,7 +275,7 @@ export const influencerScripts = onCall({ region: 'europe-west1', timeoutSeconds
   const sc = camp.scripts || {}, isWriter = sc.by === 'writer' && sc.writer === me.email;
   if (!editor && !isWriter && !(role === 'viewer' && action === 'get')) throw new HttpsError('permission-denied', 'الجدول ده مش ليك.');
   const cs = (await db().collection(`${I}/collabs`).where('campaignId', '==', id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.deleted && c.stage !== 'cancelled');
-  const ids = [...new Set(cs.map(c => c.personId))];
+  const ids = [...new Set(cs.map(c => c.personId))].filter(pid => M.termsFor(camp, pid).mode === 'script'); // الجدول للي عليهم سكريبت بس
   const link = `#/${brandId}/influencers`;
   const taskRef = db().collection(`${WS}/tasks`);
 
@@ -313,7 +313,7 @@ export const influencerScripts = onCall({ region: 'europe-west1', timeoutSeconds
     const writer = String(req.data.writer || '').toLowerCase();
     const w = writer && (await db().doc(`${WS}/members/${writer}`).get()).data();
     if (!w) throw new HttpsError('invalid-argument', 'اختار الكاتب.');
-    if (!ids.length) throw new HttpsError('failed-precondition', 'الكامبين لسه مافيهوش بلوجرز.');
+    if (!ids.length) throw new HttpsError('failed-precondition', 'مفيش بلوجر في الكامبين عليه سكريبت.');
     const due = /^\d{4}-\d{2}-\d{2}$/.test(req.data.due || '') ? req.data.due : '';
     const note = String(req.data.note || '').slice(0, 1500);
     if (sc.taskId && sc.writer !== writer) await taskRef.doc(sc.taskId).set({ cancelled: true, done: true, doneAt: new Date(), note: 'الجدول اتحوّل لحد تاني' }, { merge: true }).catch(() => {});

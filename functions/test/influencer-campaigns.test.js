@@ -38,3 +38,12 @@ test('cleanRows: بلوجرز الكامبين بس، ولينك https بس، و
   assert.deepEqual(Object.keys(r), ['p1', 'p2']); assert.equal(r.p1.ref, '');
   assert.equal('ref' in M.cleanRows({ p1: { text: 'x', ref: 'https://a.b/c' } }, ['p1'], { refs: false }).p1, false);
 });
+
+test('termsFor: شروط كل بلوجر بتغلب قيم الكامبين', () => {
+  const c = { ...camp, terms: { p1: { delivery: 'ship', mode: 'free', kind: 'cash', amount: 500 } } };
+  assert.deepEqual(M.termsFor(c, 'p1'), { delivery: 'ship', mode: 'free', kind: 'cash', amount: 500 });
+  assert.deepEqual(M.termsFor(c, 'p2'), { delivery: 'visit', mode: 'script', kind: 'both', amount: 300 });
+  const x = M.collabFromCampaign(c, person);
+  assert.equal(x.fee, 500); assert.equal(x.products.length, 0); assert.equal(x.delivery, 'ship'); assert.equal(x.script.mode, 'free');
+  assert.equal(M.collabFromCampaign(c, { id: 'p2', name: 'y' }).script.mode, 'script');
+});
