@@ -53,9 +53,19 @@ export async function render(ctx) {
   // مبيعات السيلز في الحسابات: مدير المبيعات بيحدّث الطلبات اللي اتعلّمت «اشترى» (مرة في الساعة، في الخلفية)
   if (!ctx.viewAs) import('./attrib.js').then(A => A.canSyncAttrib(brand, ctx.member) && A.syncSalesAttrib(store, brand)).catch(e => console.warn('salesAttr', e));
   // الفريق من المنصة: مدير النظام بيتأكد إن فريق التطبيق زي فريق المنصة، وأول مرة بيوافق على الفرق
-  const sync = h('div');
+  const sync = h('div'), srv = h('p', { class: 'small muted' });
+  if (role === 'manager') serverLine(store, brand, srv);
   if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
-  return h('div', { class: 'sales-native' }, sync, bar, body);
+  return h('div', { class: 'sales-native' }, sync, srv, bar, body);
+}
+
+// حالة قراية السيرفر لداتا المبيعات (salesPull): نسب البيع والتقارير بتتحسب من غير ما حد يفتح الشاشة
+async function serverLine(store, brand, el) {
+  const s = (await store.mdocs(brand.id, 'sales', 'status').catch(() => [])).find(d => d.id === 'server');
+  if (!s) return;
+  const late = !s.attrAt || Date.now() - Date.parse(s.attrAt) > 3 * 36e5;
+  el.classList.toggle('err', !s.ok || late);
+  el.textContent = s.ok && !late ? `🤖 السيرفر قرا المبيعات ${dt(s.attrAt)} · ${s.orders} طلب باسم الموظفين` : `⚠️ السيرفر مش قادر يقرا داتا المبيعات${s.attrAt ? ' من ' + dt(s.attrAt) : ''}. ${s.error || ''}`;
 }
 
 // «شغلي» جوه المنصة: أساسي للموظفين لما البراند عنده تطبيق مبيعات، والقديم بيفضل تاب احتياطي.
