@@ -42,7 +42,8 @@ export function openScripts({ store, brandId, id, onChange }) {
     const list = h('div', { class: 'inf-sheet-rows' }, data.people.map(p => {
       const r = rows[p.id] ||= { text: '', ref: '' };
       return h('div', { class: 'inf-srow' },
-        h('div', { class: 'inf-srow-who' }, h('b', {}, p.name), p.accounts.length ? h('small', { class: 'muted', dir: 'ltr' }, p.accounts.join(' · ')) : null),
+        h('div', { class: 'inf-srow-who' }, h('b', {}, p.name), p.accounts.length ? h('small', { class: 'muted', dir: 'ltr' }, p.accounts.join(' · ')) : null,
+          p.deliverables ? h('small', {}, '🎬 ', p.deliverables) : null, p.delivery ? h('small', { class: 'muted' }, [DELIVERY[p.delivery], p.time].filter(Boolean).join(' · ')) : null),
         canWrite ? h('textarea', { rows: 5, placeholder: 'السكريبت: البداية (الهوك)، الكلام، والختام…', oninput: e => { r.text = e.target.value; mark(); } }, r.text || '')
           : h('div', { class: 'inf-srow-text' }, r.text || h('span', { class: 'muted' }, 'لسه مااتكتبش')),
         me.editor ? h('input', { dir: 'ltr', placeholder: 'ريفرنس للبلوجر ده (اختياري) https://…', value: r.ref || '', oninput: e => { r.ref = e.target.value; mark(); } })

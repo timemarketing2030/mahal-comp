@@ -286,7 +286,7 @@ export const influencerScripts = onCall({ region: 'europe-west1', timeoutSeconds
       name: camp.name, brandName: brand?.name || '', date: camp.date || '', delivery: camp.delivery || '', deliverables: camp.deliverables || '', notes: camp.notes || '',
       products: (camp.products || []).map(x => x.name || x.sku).filter(Boolean), general: camp.script?.text || '',
       scripts: { by: sc.by || 'self', writerName: sc.writerName || '', status: sc.status || 'draft', due: sc.due || '', note: sc.note || '', ref: sc.ref || '', reviewNote: sc.reviewNote || '', rows: sc.rows || {} },
-      people: ps.map((d, i) => { const p = d.data() || {}; const acc = Object.entries(p.platforms || {}).filter(([, a]) => a?.user).map(([k, a]) => `${k}: @${a.user}`); return { id: ids[i], name: p.name || cs.find(c => c.personId === ids[i])?.personName || '', accounts: acc, notes: p.notes || '' }; }),
+      people: ps.map((d, i) => { const p = d.data() || {}; const acc = Object.entries(p.platforms || {}).filter(([, a]) => a?.user).map(([k, a]) => `${k}: @${a.user}`); const T = M.termsFor(camp, ids[i]); return { id: ids[i], name: p.name || cs.find(c => c.personId === ids[i])?.personName || '', accounts: acc, notes: p.notes || '', deliverables: T.deliverables, time: T.time, delivery: T.delivery }; }),
       me: { editor: !!editor, writer: isWriter },
     };
   }
