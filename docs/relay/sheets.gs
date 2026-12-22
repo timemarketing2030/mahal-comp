@@ -11,6 +11,9 @@
  *   { action: 'sheetState', id, ensure: [...], beforeHead: 'رقم السطر', stateHead: 'الحالة', state: 'اتبعتت للمراجعة', lock: true|false }
  *      ← { ok, rows }   بيكتب الحالة قدام كل سطر فيه كتابة، وlock=true بيقفل الشيت للقراية بس (false بيفتحه).
  *
+ *   sheetMake بـ layout: { title, header, sections: [{ name, rows }], cols: { product, plink, shoot, rid }, spare } + products: [[القسم، الاسم، اللينك، الصورة]]
+ *      ← نفس الرد. الشكل: صف عنوان، صف عناوين، وقسم لكل نوع، وتاب «المنتجات» بالصور، واختيار المنتج قايمة منه واللينك بيتملى لوحده. replaceId بيسمّي الشيت القديم «(قديم)».
+ *
  * التركيب: الصق الدوال دي في آخر ملف الوسيط، وفي doPost جنب سطر backupTabs ضيف:
  *      if (b.action === 'sheetMake') return out_({ status: 200, body: relaySheetMake_(b) });
  *      if (b.action === 'sheetRead') return out_({ status: 200, body: relaySheetRead_(b) });
@@ -22,8 +25,11 @@ function relaySheetMake_(req) {
   try {
     if (!req.folderId || !req.name || !Array.isArray(req.header)) return { ok: false, error: 'ناقص الفولدر أو الاسم أو العناوين' };
     var folder = relayUploadFolder_(req.folderId, req.path || []), name = String(req.name).slice(0, 150);
+    // replaceId: الشيت القديم بيتسمّى «(قديم)» ويفضل في مكانه، وبيتعمل واحد جديد
+    if (req.replaceId) { try { var oldF = DriveApp.getFileById(String(req.replaceId)); oldF.setName(oldF.getName() + ' (قديم ' + Utilities.formatDate(new Date(), 'Asia/Riyadh', 'd-M HH:mm') + ')'); } catch (e) {} }
     var it = folder.getFilesByName(name);
     while (it.hasNext()) { var f = it.next(); if (f.getMimeType() === 'application/vnd.google-apps.spreadsheet' && !f.isTrashed()) return { ok: true, id: f.getId(), url: f.getUrl(), created: false }; }
+    if (req.layout) return relaySheetMakeLayout_(req, folder, name);
     var ss = SpreadsheetApp.create(name), file = DriveApp.getFileById(ss.getId());
     file.moveTo(folder);
     var sh = ss.getSheets()[0], width = req.header.length;
@@ -46,13 +52,7 @@ function relaySheetMake_(req) {
     });
     (req.hide || []).forEach(function (k) { sh.hideColumns(Number(k) + 1); });
     if (sh.getMaxColumns() > width) sh.deleteColumns(width + 1, sh.getMaxColumns() - width);
-    // مشاركة مع فريق المحتوى كمحررين من غير إيميل إشعار
-    (req.editors || []).slice(0, 30).forEach(function (em) {
-      try {
-        UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + ss.getId() + '/permissions?sendNotificationEmail=false', { method: 'post', contentType: 'application/json',
-          payload: JSON.stringify({ role: 'writer', type: 'user', emailAddress: String(em) }), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
-      } catch (e) {}
-    });
+    relaySheetShare_(ss.getId(), req.editors);
     return { ok: true, id: ss.getId(), url: ss.getUrl(), created: true };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }
@@ -65,11 +65,12 @@ function relaySheetRead_(req) {
     var lr = Math.min(sh.getLastRow(), 600), lc = Math.min(sh.getLastColumn(), 30);
     if (lr < 1 || lc < 1) return { ok: true, name: ss.getName(), values: [] };
     var values = sh.getRange(1, 1, lr, lc).getDisplayValues();
-    var fc = req.fillHead ? relaySheetCol_(values[0], req.fillHead) : req.fillCol;
+    var hr = req.fillHead ? relaySheetHeadRow_(values, req.fillHead) : 0;
+    var fc = req.fillHead ? relaySheetCol_(values[hr], req.fillHead) : req.fillCol;
     if (fc < 0) fc = null;
     if (fc != null && fc < lc) {
-      for (var r = 1; r < values.length; r++) {
-        var has = values[r].some(function (v, i) { return i !== fc && String(v).trim(); });
+      for (var r = hr + 1; r < values.length; r++) {
+        var has = values[r].some(function (v, i) { return i !== fc && i > 0 && String(v).trim(); }); // العمود الأول (م / عنوان القسم) مش محتوى
         if (has && !String(values[r][fc]).trim()) { values[r][fc] = 'r' + Utilities.getUuid().replace(/-/g, '').slice(0, 10); sh.getRange(r + 1, fc + 1).setValue(values[r][fc]); }
       }
     }
@@ -86,13 +87,15 @@ function relaySheetCol_(headRow, head) {
 // يضيف الأعمدة الناقصة (بعنوانها) قبل عمود beforeHead، أو في الآخر. مابيلمسش عمود موجود.
 function relaySheetEnsure_(sh, heads, beforeHead) {
   (heads || []).slice(0, 10).forEach(function (hd) {
-    var lc = sh.getLastColumn(), row = sh.getRange(1, 1, 1, lc).getDisplayValues()[0];
+    var lc = sh.getLastColumn(), top = sh.getRange(1, 1, Math.min(sh.getLastRow(), 10) || 1, lc).getDisplayValues();
+    var hr = relaySheetHeadRow_(top, beforeHead), row = top[hr];
     if (relaySheetCol_(row, hd) >= 0) return;
     var b = relaySheetCol_(row, beforeHead), col;
     if (b >= 0) { sh.insertColumnBefore(b + 1); col = b + 1; } else { sh.insertColumnAfter(lc); col = lc + 1; }
     sh.showColumns(col);
     sh.getRange(1, col, sh.getMaxRows(), 1).setNumberFormat('@').setWrap(true).setVerticalAlignment('top').clearDataValidations();
-    sh.getRange(1, col).setValue(String(hd)).setFontWeight('bold').setBackground('#f3e9d8');
+    var hc = sh.getRange(hr + 1, col).setValue(String(hd)).setFontWeight('bold');
+    try { var nb = sh.getRange(hr + 1, b >= 0 ? b + 2 : Math.max(col - 1, 1)); hc.setBackground(nb.getBackground()).setFontColor(nb.getFontColor()); } catch (e) { hc.setBackground('#f3e9d8'); }
     sh.setColumnWidth(col, 220);
   });
 }
@@ -106,14 +109,15 @@ function relaySheetState_(req) {
     relaySheetEnsure_(sh, heads, req.beforeHead);
     if (req.stateHead && req.state != null) {
       var lr = Math.min(sh.getLastRow(), 600), lc = Math.min(sh.getLastColumn(), 30);
-      var values = sh.getRange(1, 1, lr, lc).getDisplayValues(), sc = relaySheetCol_(values[0], req.stateHead), rc = relaySheetCol_(values[0], req.beforeHead);
-      if (sc >= 0 && lr > 1) {
+      var values = sh.getRange(1, 1, lr, lc).getDisplayValues(), hr = relaySheetHeadRow_(values, req.beforeHead);
+      var sc = relaySheetCol_(values[hr], req.stateHead), rc = relaySheetCol_(values[hr], req.beforeHead);
+      if (sc >= 0 && lr > hr + 1) {
         var out = [];
-        for (var r = 1; r < lr; r++) {
-          var has = values[r].some(function (v, i) { return i !== sc && i !== rc && String(v).trim(); });
+        for (var r = hr + 1; r < lr; r++) {
+          var has = values[r].some(function (v, i) { return i !== sc && i !== rc && i > 0 && String(v).trim(); });
           out.push([has ? String(req.state).slice(0, 300) : '']); if (has) n++;
         }
-        sh.getRange(2, sc + 1, out.length, 1).setValues(out);
+        sh.getRange(hr + 2, sc + 1, out.length, 1).setValues(out);
       }
     }
     if (req.lock === true && !sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
@@ -122,4 +126,77 @@ function relaySheetState_(req) {
     }
     return { ok: true, rows: n };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+
+// صف العناوين: أول صف في أول 10 فيه عمود بيبدأ بـ head (الشيت بالشكل الجديد فوقه صف عنوان)
+function relaySheetHeadRow_(values, head) {
+  for (var r = 0; r < Math.min(values.length, 10); r++) if (relaySheetCol_(values[r], head) >= 0) return r;
+  return 0;
+}
+// مشاركة مع فريق المحتوى كمحررين من غير إيميل إشعار
+function relaySheetShare_(id, editors) {
+  (editors || []).slice(0, 30).forEach(function (em) {
+    try {
+      UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/' + id + '/permissions?sendNotificationEmail=false', { method: 'post', contentType: 'application/json',
+        payload: JSON.stringify({ role: 'writer', type: 'user', emailAddress: String(em) }), headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+    } catch (e) {}
+  });
+}
+function relayColA1_(i) { var s = ''; i++; while (i > 0) { var m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - m - 1) / 26; } return s; }
+// الشيت بالشكل المقسّم: عنوان ← عناوين الأعمدة ← (شريط القسم + سطوره + سطور فاضية) لكل قسم، وتاب «المنتجات»
+function relaySheetMakeLayout_(req, folder, name) {
+  var L = req.layout, width = L.header.length, C = L.cols || {}, spare = Math.min(Number(L.spare) || 8, 30);
+  var DARK = '#1f3d36', BAND = '#b08d57', ALT = '#f7f3ec';
+  var ss = SpreadsheetApp.create(name); DriveApp.getFileById(ss.getId()).moveTo(folder);
+  var sh = ss.getSheets()[0]; sh.setName('الخطة');
+  var pad = function (r) { var x = (r || []).slice(0, width).map(function (v) { return v == null ? '' : String(v); }); while (x.length < width) x.push(''); return x; };
+  var grid = [pad([L.title || name]), pad(L.header)], bands = [], dataRows = [];
+  (L.sections || []).slice(0, 8).forEach(function (sec) {
+    bands.push(grid.length + 1); grid.push(pad([sec.name]));
+    (sec.rows || []).slice(0, 300).forEach(function (r) { dataRows.push(grid.length + 1); grid.push(pad(r)); });
+    for (var k = 0; k < spare; k++) { dataRows.push(grid.length + 1); grid.push(pad([])); }
+  });
+  if (sh.getMaxRows() < grid.length + 5) sh.insertRowsAfter(sh.getMaxRows(), grid.length + 5 - sh.getMaxRows());
+  if (sh.getMaxColumns() > width) sh.deleteColumns(width + 1, sh.getMaxColumns() - width);
+  if (sh.getMaxColumns() < width) sh.insertColumnsAfter(sh.getMaxColumns(), width - sh.getMaxColumns());
+  var all = sh.getRange(1, 1, sh.getMaxRows(), width);
+  all.setNumberFormat('@').setWrap(true).setVerticalAlignment('top').setFontSize(10);
+  sh.getRange(1, 1, grid.length, width).setValues(grid);
+  try { sh.setRightToLeft(true); } catch (e) {}
+  sh.getRange(1, 1, 1, width).merge().setBackground(DARK).setFontColor('#ffffff').setFontWeight('bold').setFontSize(14).setVerticalAlignment('middle'); sh.setRowHeight(1, 34);
+  sh.getRange(2, 1, 1, width).setBackground(DARK).setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle');
+  sh.setFrozenRows(2);
+  bands.forEach(function (r) { sh.getRange(r, 1, 1, width).merge().setBackground(BAND).setFontColor('#ffffff').setFontWeight('bold').setFontSize(12); });
+  dataRows.forEach(function (r, i) { if (i % 2) sh.getRange(r, 1, 1, width).setBackground(ALT); });
+  var W = { n: 40, date: 95, product: 170, plink: 150, shoot: 110, rid: 110 };
+  for (var c = 0; c < width; c++) sh.setColumnWidth(c + 1, c === 0 ? W.n : c === 1 ? W.date : c === C.product ? W.product : c === C.plink ? W.plink : c === C.shoot ? W.shoot : c === C.rid ? W.rid : 230);
+  sh.getRange(1, 1, sh.getMaxRows(), 2).setHorizontalAlignment('center');
+  // تاب المنتجات: القسم، المنتج، اللينك، الصورة
+  var prods = (req.products || []).slice(0, 800).map(function (p) { return [String(p[0] || ''), String(p[1] || ''), String(p[2] || ''), String(p[3] || '')]; }).filter(function (p) { return p[1]; });
+  if (prods.length && C.product != null) {
+    var ps = ss.insertSheet('المنتجات'); try { ps.setRightToLeft(true); } catch (e) {}
+    ps.getRange(1, 1, 1, 4).setValues([['القسم', 'المنتج', 'اللينك', 'الصورة']]).setBackground(DARK).setFontColor('#ffffff').setFontWeight('bold'); ps.setFrozenRows(1);
+    ps.getRange(2, 1, prods.length, 3).setNumberFormat('@').setValues(prods.map(function (p) { return p.slice(0, 3); })).setVerticalAlignment('middle').setWrap(true);
+    ps.getRange(2, 4, prods.length, 1).setFormulas(prods.map(function (p) { return [/^https:\/\//.test(p[3]) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; }));
+    ps.setColumnWidth(1, 150); ps.setColumnWidth(2, 280); ps.setColumnWidth(3, 220); ps.setColumnWidth(4, 90);
+    ps.setRowHeights(2, prods.length, 70);
+    var last = ''; prods.forEach(function (p, i) { if (p[0] !== last) { last = p[0]; ps.getRange(i + 2, 1).setFontWeight('bold').setBackground('#efe6d6'); } });
+    if (ps.getMaxColumns() > 4) ps.deleteColumns(5, ps.getMaxColumns() - 4);
+    var rule = SpreadsheetApp.newDataValidation().requireValueInRange(ps.getRange(2, 2, prods.length, 1), true).setAllowInvalid(true).build();
+    var pc = relayColA1_(C.product);
+    dataRows.forEach(function (r) {
+      sh.getRange(r, C.product + 1).setDataValidation(rule);
+      if (C.plink != null) sh.getRange(r, C.plink + 1).setNumberFormat('General').setFormula('=IFERROR(VLOOKUP(' + pc + r + ",'المنتجات'!B:C,2,FALSE),\"\")");
+    });
+    ss.setActiveSheet(sh);
+  }
+  var lists = req.lists || {};
+  Object.keys(lists).forEach(function (k) {
+    var vals = (lists[k] || []).map(String).filter(String).slice(0, 500); if (!vals.length) return;
+    var rl = SpreadsheetApp.newDataValidation().requireValueInList(vals, true).setAllowInvalid(true).build();
+    dataRows.forEach(function (r) { sh.getRange(r, Number(k) + 1).setDataValidation(rl); });
+  });
+  (req.hide || []).forEach(function (k) { sh.hideColumns(Number(k) + 1); });
+  relaySheetShare_(ss.getId(), req.editors);
+  return { ok: true, id: ss.getId(), url: ss.getUrl(), created: true };
 }

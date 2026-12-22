@@ -41,18 +41,27 @@ export function planSheetHandler(db, WS) {
     const ref = db.doc(`${WS}/brands/${brandId}/m/studio/planSheets/${month}`), saved = (await ref.get()).data();
 
     if (action === 'make') {
-      if (saved?.id) return { id: saved.id, url: saved.url, created: false };
-      const { header, rows, lists, hide } = req.data;
-      if (!Array.isArray(header) || header.length > 20 || !Array.isArray(rows) || rows.length > 400) throw new HttpsError('invalid-argument', 'سطور الشيت مش مظبوطة.');
+      // remake: شيت جديد بالشكل الحالي، والقديم بيتسمّى «(قديم)» ويفضل في الدرايف (لمدير القسم بس)
+      const remake = !!req.data.remake && !!saved?.id;
+      if (remake && role !== 'manager') throw new HttpsError('permission-denied', 'إعادة عمل الشيت لمدير القسم.');
+      if (saved?.id && !remake) return { id: saved.id, url: saved.url, created: false };
+      const { header, rows, lists, hide, layout, products } = req.data;
+      const okRow = r => Array.isArray(r) && r.length <= 25 && r.every(c => typeof c === 'string' && c.length <= 5000);
+      if (layout) {
+        if (!okRow(layout.header) || !Array.isArray(layout.sections) || layout.sections.length > 8 || layout.sections.some(x => !Array.isArray(x?.rows) || x.rows.length > 300 || !x.rows.every(okRow))) throw new HttpsError('invalid-argument', 'شكل الشيت مش مظبوط.');
+        if (products && (!Array.isArray(products) || products.length > 800 || !products.every(okRow))) throw new HttpsError('invalid-argument', 'قايمة المنتجات مش مظبوطة.');
+      } else if (!Array.isArray(header) || header.length > 20 || !Array.isArray(rows) || rows.length > 400) throw new HttpsError('invalid-argument', 'سطور الشيت مش مظبوطة.');
       const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
       const root = brand.storage?.content?.id || brand.storage?.folder?.id;
       if (!root) throw new HttpsError('failed-precondition', 'فولدر الدرايف للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).');
       const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
       const name = `خطة ${MONTHS[+month.slice(5, 7) - 1]} ${month.slice(0, 4)}`;
-      const r = await relayCall({ action: 'sheetMake', folderId: root, path: ['الاستوديو', 'خطط الشهور'], name, header, rows, lists: lists || {}, hide: hide || [], editors: editorsOf(members, brandId) }, { timeoutMs: 120000 })
+      const r = await relayCall({ action: 'sheetMake', folderId: root, path: ['الاستوديو', 'خطط الشهور'], name, header: layout ? layout.header : header, rows: layout ? [] : rows, layout: layout || null, products: layout ? (products || []) : null,
+        replaceId: remake ? saved.id : null, lists: lists || {}, hide: hide || [], editors: editorsOf(members, brandId) }, { timeoutMs: 170000 })
         .catch(e => ({ ok: false, error: e.message }));
       if (!r?.ok || !r.id) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أعمل الشيت. (اتأكد إن إضافة sheetMake اتحطت في الوسيط)');
-      await ref.set({ id: r.id, url: r.url, by: email, at: new Date().toISOString() });
+      if (remake && r.id === saved.id) throw new HttpsError('failed-precondition', 'الشيت القديم مااتغيّرش اسمه، فمااتعملش جديد.');
+      await ref.set({ id: r.id, url: r.url, by: email, at: new Date().toISOString(), ...(remake ? { old: [...(saved.old || []), saved.id].slice(-5) } : {}) });
       return { id: r.id, url: r.url, created: !!r.created };
     }
     if (action === 'read') {
