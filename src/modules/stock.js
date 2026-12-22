@@ -1,5 +1,5 @@
 // «المخزون»: شاشة مسؤول المخزون، مكانين بس.
-// 1) منتجات المتجر (سلة): صورة واسم ومخزون، وزرار «نفدت الكمية».
+// 1) منتجات المتجر (سلة): صورة واسم ومخزون، وزرار «علّمه نفد».
 // 2) المخزون: يزوّد أو يقلّل، والتغيير بينزل على كل منصات البراند، فمابيتحفظش غير بعد تحذير واحد واضح.
 // كله من السيرفر (functions/src/stock-desk.js) من غير أسعار ولا تكلفة.
 import { h, empty } from '../core/ui.js';
@@ -7,7 +7,7 @@ import { uiConfirm, uiError, uiAlert, uiRows, uiPrompt } from '../core/dialog.js
 import { CONNECTORS } from '../connectors/index.js';
 
 const LOW = 3, PAGE = 40, STALE = 15 * 60e3;
-const ui = { tab: 'shop', q: '', f: 'all', brand: null, edits: new Map(), n: PAGE };
+const ui = { tab: 'shop', q: '', f: 'all', cat: '', brand: null, edits: new Map(), n: PAGE };
 const cname = t => CONNECTORS[t]?.name || t;
 const names = ts => ts.map(cname).join(' و');
 const toast = m => { const t = h('div', { class: 'ff-toast stk-toast', role: 'status' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
@@ -72,6 +72,11 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-idea .stk-img { width:68px; height:68px; border-radius:12px; } .stk-idea .pill { align-self:flex-start; }
 .stk-idea .stk-act { justify-content:flex-start; flex-wrap:wrap; } .stk-idea .stk-btn { width:auto; min-height:40px; padding:6px 14px; } .stk-btn.yes { background:#15803d; color:#fff; border-color:#15803d; }
 .stk-h { margin:0 0 10px; font-size:1em; }
+.stk-cats { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; margin-bottom:10px; scrollbar-width:thin; }
+.stk-cats button { flex:none; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:8px 14px; min-height:40px; cursor:pointer; white-space:nowrap; font-size:.92em; }
+.stk-cats button small { color:var(--muted); margin-inline-start:4px; }
+.stk-cats button.on { background:var(--ink); color:#fff; border-color:var(--ink); } .stk-cats button.on small { color:#fff; opacity:.75; }
+.stk-sec { display:flex; align-items:baseline; gap:8px; margin:18px 0 8px; font-size:1.05em; font-weight:700; } .stk-sec:first-child { margin-top:2px; } .stk-sec small { color:var(--muted); font-weight:400; }
 .stk-n { display:inline-block; min-width:20px; padding:0 6px; border-radius:10px; background:#d23b3b; color:#fff; font-size:.75em; line-height:20px; margin-inline-start:6px; }
 @media (max-width:640px) {
   .stk-grid, .stk-list { grid-template-columns:minmax(0,1fr); }
@@ -87,7 +92,7 @@ const pic = r => {
 };
 
 export async function render({ store, brand, role }) {
-  if (ui.brand !== brand.id) Object.assign(ui, { brand: brand.id, tab: 'shop', q: '', f: 'all', n: PAGE, edits: new Map() });
+  if (ui.brand !== brand.id) Object.assign(ui, { brand: brand.id, tab: 'shop', q: '', f: 'all', cat: '', n: PAGE, edits: new Map() });
   const can = role === 'keeper' || role === 'manager';
   const call = (action, x = {}) => store.call('stockDesk', { brandId: brand.id, action, ...x });
   let d = await call('list'), refreshing = false, saving = false;
@@ -125,13 +130,13 @@ export async function render({ store, brand, role }) {
     return h('div', { class: 'stk-qty st-' + st }, st === 'out' ? h('b', {}, 'نفد') : r.qty == null ? h('b', {}, r.variable || r.variants.length ? 'حسب المقاس' : 'كمية مفتوحة') : [h('b', {}, String(r.qty)), 'في المخزون']); };
   const shopCard = r => {
     const out = isOut(r), open = r.qty == null || r.variants.length > 0;
-    const btn = !can || r.status === 'hidden' || r.variable ? null
-      : !out ? h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, 'نفدت الكمية')
-      : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, 'رجع متوفر')
-      : h('button', { class: 'stk-btn back', onclick: () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; draw(); } }, 'زوّد الكمية');
+    const btn = !can || r.variable ? null
+      : !out ? h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, '⛔ علّمه نفد')
+      : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, '↩️ رجّعه متوفر')
+      : h('button', { class: 'stk-btn back', onclick: () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; draw(); } }, '➕ زوّد الكمية');
     return h('article', { class: 'stk-card st-' + state(r) }, pic(r), h('div', { class: 'stk-in' },
       h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name),
-      h('div', { class: 'stk-act' }, qtyBox(r), r.status === 'hidden' ? h('span', { class: 'pill gray' }, 'مخفي من المتجر') : btn)));
+      h('div', { class: 'stk-act' }, qtyBox(r), btn)));
   };
 
   // ─── المخزون ───
@@ -236,11 +241,20 @@ export async function render({ store, brand, role }) {
       ...(ideas == null ? [h('div', { class: 'loading' }, 'بيحمّل…')] : role === 'manager' ? sec('اللي اتاخد فيه قرار', rest) : sec('اقتراحاتي', ideas)));
   }
 
+  // الأقسام: قسم المنتج على المتجر. الأكتر منتجات أول، واللي من غير قسم آخر حاجة
+  const NOCAT = 'من غير قسم', catOf = r => r.cat || NOCAT;
+  const cats = () => { const m = new Map(); d.rows.forEach(r => m.set(catOf(r), (m.get(catOf(r)) || 0) + 1)); return [...m].sort((a, b) => (a[0] === NOCAT) - (b[0] === NOCAT) || b[1] - a[1] || a[0].localeCompare(b[0], 'ar')); };
+  const inCat = () => ui.cat ? d.rows.filter(r => catOf(r) === ui.cat) : d.rows;
   const list = h('div');
   function drawList() {
-    const q = norm(ui.q).trim(), pool = ui.tab === 'pool';
-    const rows = d.rows.filter(r => (!q || norm(r.name + ' ' + r.variants.map(v => v.name).join(' ')).includes(q)) && (ui.f === 'all' || (ui.f === 'out' ? isOut(r) : !isOut(r) && low(r))));
-    list.replaceChildren(rows.length ? h('div', { class: pool ? 'stk-list' : 'stk-grid' }, rows.slice(0, ui.n).map(pool ? poolRow : shopCard)) : empty(d.rows.length ? 'مفيش منتجات بالبحث ده.' : 'القايمة فاضية. دوس «حدّث».'),
+    const q = norm(ui.q).trim(), pool = ui.tab === 'pool', order = new Map(cats().map(([c], i) => [c, i]));
+    const rows = inCat().filter(r => (!q || norm(r.name + ' ' + r.variants.map(v => v.name).join(' ')).includes(q)) && (ui.f === 'all' || (ui.f === 'out' ? isOut(r) : !isOut(r) && low(r))))
+      .map((r, i) => [r, i]).sort((a, b) => order.get(catOf(a[0])) - order.get(catOf(b[0])) || a[1] - b[1]).map(x => x[0]);
+    // كل قسم بعنوانه وعدده، و«اعرض كمان» بيكمّل من مكان ما وقف
+    const total = new Map(); rows.forEach(r => total.set(catOf(r), (total.get(catOf(r)) || 0) + 1));
+    const groups = []; rows.slice(0, ui.n).forEach(r => { const c = catOf(r), g = groups.at(-1); g && g[0] === c ? g[1].push(r) : groups.push([c, [r]]); });
+    list.replaceChildren(...(rows.length ? groups.flatMap(([c, l]) => [h('h3', { class: 'stk-sec', dir: 'auto' }, c, h('small', {}, String(total.get(c)))), h('div', { class: pool ? 'stk-list' : 'stk-grid' }, l.map(pool ? poolRow : shopCard))])
+      : [empty(d.rows.length ? 'مفيش منتجات بالبحث ده.' : 'القايمة فاضية. دوس «حدّث».')]),
       ...(rows.length > ui.n ? [h('button', { class: 'stk-btn', style: 'margin-top:12px', onclick: () => { ui.n += PAGE; drawList(); } }, `اعرض كمان (${rows.length - ui.n})`)] : []));
   }
   function draw() {
@@ -248,11 +262,15 @@ export async function render({ store, brand, role }) {
     const tabs = h('div', { class: 'tabs main' }, h('button', { class: ui.tab === 'shop' ? 'on' : '', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون'),
       h('button', { class: ui.tab === 'ideas' ? 'on' : '', onclick: go('ideas') }, role === 'manager' ? '💡 اقتراحات' : '💡 اقترح منتج', role === 'manager' && pending() ? h('span', { class: 'stk-n' }, String(pending())) : null));
     if (ui.tab === 'ideas') { top.replaceChildren(tabs); body.replaceChildren(ideasView()); saveBar(); return; }
+    const all = cats(); if (ui.cat && !all.some(([c]) => c === ui.cat)) ui.cat = '';
+    const R = inCat();
     top.replaceChildren(
       tabs,
       pool ? h('div', { class: 'stk-warn', role: 'note' }, h('b', {}, '⚠️ خلي بالك: '), d.others.length ? `المخزون ده بيغذّي كل منصات البراند (${names([d.home, ...d.others])}). أي زيادة أو تقليل بتنزل عليهم كلهم.` : `أي زيادة أو تقليل هنا بتنزل على ${shop} على طول.`,
         role === 'manager' && d.others.length && !d.shared ? h('div', { class: 'small' }, 'البيع على منصة لسه مابيخصمش من الباقي لوحده. ده بيشتغل من رحلة المنتج ← «🧩 الأعمدة والمخزون».') : null) : '',
-      h('div', { class: 'stk-stats' }, [['all', 'كل المنتجات', d.rows.length], ['low', 'قرب يخلص', d.rows.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', d.rows.filter(isOut).length]]
+      all.length > 1 ? h('div', { class: 'stk-cats', role: 'group', 'aria-label': 'الأقسام' }, [['', 'كل الأقسام', d.rows.length], ...all.map(([c, n]) => [c, c, n])]
+        .map(([k, l, n]) => h('button', { type: 'button', class: ui.cat === k ? 'on' : '', 'aria-pressed': String(ui.cat === k), onclick: () => { ui.cat = k; ui.n = PAGE; draw(); } }, l, h('small', {}, String(n))))) : '',
+      h('div', { class: 'stk-stats' }, [['all', ui.cat ? 'منتجات القسم' : 'كل المنتجات', R.length], ['low', 'قرب يخلص', R.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', R.filter(isOut).length]]
         .map(([k, l, n]) => h('button', { type: 'button', class: `stk-stat st-${k}` + (ui.f === k ? ' on' : ''), 'aria-pressed': String(ui.f === k), onclick: () => { ui.f = k; ui.n = PAGE; draw(); } }, h('b', {}, String(n)), h('span', {}, l)))),
       h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } })),
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));

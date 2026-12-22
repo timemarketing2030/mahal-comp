@@ -34,6 +34,8 @@ test('المخزون: المتجر الأساسي والمنصات والربط�
   const v = deskRows({ brand, items: [{ ...it, qty: 7, cost: 3 }], settings: { stock: { shared: true } }, remotes: [{ ref: '1', channel: 'salla', sku: 'Oud_1', name: 'عود', price: 9, cost: 3, qty: 5, status: 'live', images: [] }, { ref: 'T', channel: 'trendyol', sku: 'oud_1', qty: 5 }] });
   assert.equal(v.rows[0].qty, 5); assert.equal(v.rows[0].pool, 7); assert.deepEqual(v.rows[0].on, ['trendyol']);
   assert.ok(!/price|cost/i.test(JSON.stringify(v)), 'مفيش سعر ولا تكلفة في الشاشة');
+  const c = deskRows({ brand, remotes: [{ ref: '1', channel: 'salla', name: 'أ', category: 'عود', status: 'live' }, { ref: '2', channel: 'salla', name: 'ب', category: 'عود', status: 'hidden' }, { ref: '3', channel: 'salla', name: 'ج', categories: [{ id: '9', name: 'مباخر' }], status: 'out' }, { ref: '4', channel: 'salla', name: 'د', status: 'live' }] });
+  assert.deepEqual(c.rows.map(r => [r.ref, r.cat]), [['1', 'عود'], ['3', 'مباخر'], ['4', null]], 'المخفي مابيظهرش، وكل منتج بقسمه');
 });
 
 test('المخزون: مقاسات سلة باسمها وكميتها', () => {

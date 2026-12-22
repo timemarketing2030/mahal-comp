@@ -52,10 +52,11 @@ export function deskRows({ brand, settings = {}, items = [], remotes = [] }) {
   const bySku = new Map(alive.filter(i => i.sku).map(i => [P.skuKey(i.sku), i]));
   const main = alive.filter(i => !P.isVariant(i, home)), byRef = new Map(main.filter(i => i.links?.[home]?.ref).map(i => [String(i.links[home].ref), i])), mainSku = new Map(main.filter(i => i.sku).map(i => [P.skuKey(i.sku), i]));
   const pool = (it, q) => shared && it && P.toNum(it.qty) != null ? P.toNum(it.qty) : q ?? null;
-  const rows = by(home).map(r => {
+  // المخفي من المتجر مابيظهرش في الشاشة خالص. cat: قسم المنتج على المتجر (أول قسم)
+  const rows = by(home).filter(r => r.status !== 'hidden').map(r => {
     const it = byRef.get(String(r.ref)) || (r.sku && mainSku.get(P.skuKey(r.sku))) || null;
     return {
-      ref: String(r.ref), name: r.name || '', image: r.images?.[0] || null, url: r.url || null, status: r.status, qty: r.qty ?? null, pool: pool(it, r.qty), on: where(it, r.sku), ...(r.variable ? { variable: true } : {}),
+      ref: String(r.ref), name: r.name || '', cat: r.category || r.categories?.[0]?.name || null, image: r.images?.[0] || null, url: r.url || null, status: r.status, qty: r.qty ?? null, pool: pool(it, r.qty), on: where(it, r.sku), ...(r.variable ? { variable: true } : {}),
       variants: (r.variants || []).map(v => { const vi = v.sku ? bySku.get(P.skuKey(v.sku)) : null; return { id: String(v.id), name: v.name || v.sku || '', known: v.qty !== undefined, qty: v.qty ?? null, pool: pool(vi, v.qty), on: where(vi, v.sku) }; }),
     };
   });
