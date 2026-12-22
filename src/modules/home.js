@@ -276,6 +276,12 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     const who = [...new Set(late.map(e => e.assigneeName).filter(Boolean))].join('، ');
     out.push({ icon: '⏰', text: `تصعيدات عملاء متأخرة${who ? ' (عند ' + who + ')' : ''}`, count: late.length, href: `#/${brand.id}/csbot`, warn: true, kind: 'team' });
   })().catch(() => {}));
+  const ib = roleIn(member, brand.id, 'inbox');
+  if (on('inbox') && ib && ib !== 'viewer') jobs.push((async () => { // صناديق السوشيال اللي لسه مااتراجعتش النهارده
+    const M = await import('./inbox-model.js');
+    const left = M.pending(M.netsFor(brand.modules.inbox), await store.mwhere(brand.id, 'inbox', 'days', 'date', M.today())).length;
+    if (left) out.push({ icon: '📨', text: ib === 'manager' ? 'منصات سوشيال لسه مااتراجعتش النهارده' : 'رد على الرسائل والكومنتات: منصات لسه مااتراجعتش', count: left, href: `#/${brand.id}/inbox`, ...(ib === 'manager' ? { kind: 'team' } : { warn: true }) });
+  })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
     const href = `#/${brand.id}/content`, generic = { icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href };
