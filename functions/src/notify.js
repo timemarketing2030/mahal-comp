@@ -15,6 +15,8 @@ export function makeNotifier(db, WS) {
     // key: الإشعار عن حاجة لسه مفتوحة (سؤال، تصعيد، مهمة…). نفس المفتاح = إشعار واحد بيتحدّث بدل ما يتكرر،
     // ولما الحاجة تتحل makeClearer(db, WS)(key) بتشيله من الجرس لوحده.
     if (p.key) n.key = clip(p.key, 150);
+    // url: رابط برّه المنصة (زي الطلب على لوحة أمازون)، بيظهر زرار «↗» جنب الإشعار
+    if (/^https:\/\/[^\s]+$/.test(p.url || '')) n.url = clip(p.url, 400);
     // pushOnly: على الموبايل بس من غير ما يتسجل في الجرس (زي رسايل الشات، ليها عدّاد لوحدها)
     if (!p.pushOnly) {
       if (n.key) await makeClearer(db, WS)(n.key, { to });

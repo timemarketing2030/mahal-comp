@@ -14,6 +14,7 @@ export async function render({ store, member, brands, user }) {
       n.body ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, n.body) : null,
       h('small', { class: 'muted' }, when(n.at), n.from?.name ? ' · من ' + n.from.name : '')),
     h('div', { class: 'chips' },
+      /^https:\/\//.test(n.url || '') ? h('a', { class: 'btn', href: n.url, target: '_blank', rel: 'noopener', onclick: () => { if (!n.read) store.readNotification(n.id).catch(() => {}); } }, '↗ افتحه على المنصة') : null,
       !n.read && h('button', { class: 'link', onclick: () => store.readNotification(n.id) }, 'اتقرا'),
       h('button', { class: 'link danger', onclick: () => store.deleteNotification(n.id) }, 'امسح'))))
     : [h('li', {}, empty('مفيش إشعارات لسه.'))]));
