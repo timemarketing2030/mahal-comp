@@ -521,6 +521,20 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pl-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
 .pl-fields label.f { display:flex; flex-direction:column; gap:4px; }
 .pl-fields label.f > span { font-size:.85em; color:var(--muted,#6b5b4b); }
+.pl-capf { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.cap-tools { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.cap-bar { display:flex; gap:6px; flex-wrap:wrap; }
+.cap-bar .btn.on { border-color:var(--brand); background:#faf5ea; }
+.cap-panel { border:1px solid var(--line); border-radius:10px; background:#fff; padding:8px; display:flex; flex-direction:column; gap:8px; max-width:100%; box-sizing:border-box; }
+.cap-panel[hidden] { display:none; }
+.cap-grp { display:flex; flex-direction:column; gap:4px; }
+.cap-emo { display:flex; flex-wrap:wrap; gap:2px; }
+.cap-emo button { width:38px; height:38px; border:0; background:none; border-radius:8px; font-size:1.25em; cursor:pointer; padding:0; }
+.cap-emo button:hover { background:var(--bg); }
+.cap-panel .chips { display:flex; flex-wrap:wrap; gap:6px; }
+.cap-panel button.chip { cursor:pointer; font:inherit; font-size:.9em; max-width:100%; overflow-wrap:anywhere; }
+.cap-panel button.chip.on { border-color:var(--brand); background:#faf5ea; box-shadow:0 0 0 1px var(--brand) inset; }
+.cap-own { display:flex; gap:6px; } .cap-own input { flex:1; min-width:0; font:inherit; }
 .pl-fields textarea, .pl-fields input { width:100%; box-sizing:border-box; font:inherit; }
 .pre { white-space:pre-wrap; }
 .wn { margin:8px 0; } .wn-list { list-style:none; padding:0; margin:6px 0; } .wn-list li { padding:6px 0; border-bottom:1px solid var(--line, #eee); }

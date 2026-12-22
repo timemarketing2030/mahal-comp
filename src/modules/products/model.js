@@ -458,6 +458,8 @@ export function forChannel(it, channel, opts = {}) {
 // imageNote (قاعدة الصور للمراجع)، rewrite (الوصف لازم صياغة مختلفة عشان جوجل) + contentRule (تعليمات الصياغة).
 // المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by }, src: بصمة المحتوى, pending: { fields, at } }
 export const isPrimary = (channel, opts = {}) => opts.primary === true || opts.primary === false ? opts.primary : !!CAPS[channel]?.primary;
+// منتجات المتجر الأساسي الظاهرة للعميل (مش المخفية) زي ما اتسحبت من المنصة: لأي قسم محتاج «منتجات المتجر» بأقسامه وصوره
+export const storefront = (remote = [], settings = {}) => (remote || []).filter(r => r && r.name && r.status !== 'hidden' && isPrimary(r.channel, settings?.channels?.[r.channel] || {}));
 const fillTpl = (tpl, it, brandName = '') => String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => k === 'brand' ? brandName : text(it[k] ?? it.custom?.[k] ?? ''))
   .replace(/\s+([-|،,])\s*(?=$|[-|،,])/g, '').replace(/^[\s\-|،,]+|[\s\-|،,]+$/g, '').replace(/\s+/g, ' ').trim();
 export function channelDraft(it, channel, opts = {}) {

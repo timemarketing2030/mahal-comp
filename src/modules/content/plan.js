@@ -8,6 +8,8 @@ import { roleIn } from '../../core/permissions.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import { weeksCard } from './score.js';
 import * as M from './plan-model.js';
+import { captionTools } from './caption-tools.js';
+import { storefront } from '../products/model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
 const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
@@ -30,10 +32,16 @@ export async function render(ctx) {
       const team = (await sheet('الفريق')).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
       const who = role => team.filter(t => t.roles.includes(role)).map(t => t.name).join('، ') || '—';
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
-      // المنتجات بأقسامها (من كتالوج المنصة) لاختيار المنتج
+      // المنتجات لاختيار المنتج: كل اللي ظاهر على متجر البراند الأساسي (سلة أو ووكومرس حسب البراند) بأقسام المتجر.
+      // لو المتجر لسه ماتسحبش، بيرجع لكتالوج المنصة.
       let prods = [];
-      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { const seen = new Set();
-        prods = l.filter(i => !i.deleted && i.name && !seen.has(i.name) && seen.add(i.name)).map(i => ({ name: String(i.name), cat: String(i.category || 'من غير قسم').split('›').pop().trim(), img: [i.images?.[0]].map(x => typeof x === 'string' ? x : x?.url).find(u => /^https:\/\//.test(u || '')) || '', url: [i.url, ...Object.values(i.links || {}).map(x => x?.url)].find(u => /^https:\/\//.test(u || '')) || '' })).slice(0, 1500); }).catch(() => {});
+      const first = l => l.find(u => /^https:\/\//.test(u || '')) || '';
+      if (ctx.brand?.modules?.products?.enabled) Promise.all([store.mdocs(ctx.brand.id, 'products', 'remote').catch(() => []), store.mdocs(ctx.brand.id, 'products', 'config').catch(() => []), store.mdocs(ctx.brand.id, 'products', 'items').catch(() => [])]).then(([remote, cfg, items]) => {
+        const shop = storefront(remote, cfg.find(x => x.id === 'settings') || {}), seen = new Set(), keep = n => n && !seen.has(n) && seen.add(n);
+        prods = (shop.length ? shop.map(r => ({ name: String(r.name || ''), cat: String(r.category || 'من غير قسم').trim(), img: first((r.images || []).map(x => typeof x === 'string' ? x : x?.url)), url: first([r.url]) }))
+          : items.filter(i => !i.deleted).map(i => ({ name: String(i.name || ''), cat: String(i.category || 'من غير قسم').split('›').pop().trim(), img: first([i.images?.[0]].map(x => typeof x === 'string' ? x : x?.url)), url: first([i.url, ...Object.values(i.links || {}).map(x => x?.url)]) })))
+          .filter(x => keep(x.name)).slice(0, 1500); }).catch(() => {});
+      const capCtx = (product, type, date, title) => ({ brandName: ctx.brand?.name, market: ctx.brand?.market || 'sa', extra: ctx.brand?.modules?.content?.hashtags || [], product, cat: prods.find(p => p.name === product)?.cat || '', type, date: M.day(date), title, seasons: brandSeasons(ctx.brand) });
       const fridayOk = !!ctx.brand?.modules?.content?.planFriday; // سيرفر الاستوديو بيقبل الجمعة؟ (إعداد)
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
@@ -113,7 +121,9 @@ export async function render(ctx) {
           parts.length = 0;
           list.replaceChildren(...(rows.length ? rows.map((r, k) => {
             const set = (f, re) => e => { r[f] = e.target.value; touch(); if (re) fill(); };
-            const ta = (f, l) => { const el = h('textarea', { rows: 2, placeholder: l, disabled: ro, oninput: set(f) }); el.value = r[f] || ''; return h('label', { class: 'f' }, h('span', {}, l), el); };
+            const ta = (f, l) => { const el = h('textarea', { rows: f === 'caption' ? 3 : 2, placeholder: l, disabled: ro, oninput: set(f) }); el.value = r[f] || '';
+              const lab = h('label', { class: 'f' }, h('span', {}, l), el);
+              return f === 'caption' && !ro ? h('div', { class: 'pl-capf' }, lab, captionTools(el, () => capCtx(r.product, r.type, r.date, r.subtitle))) : lab; };
             const hints = h('div', { class: 'chips' }), sum = h('span', { class: 'pl-sum' }), badge = h('span', {});
             parts.push(() => { const hs = hintsOf(k);
               hints.replaceChildren(...hs.map(([t, x]) => h('span', { class: 'chip', style: t === 'bad' ? 'background:#fdecea;color:#b3261e' : 'color:#b26a00' }, x)));
@@ -238,7 +248,7 @@ export async function render(ctx) {
             try { await api('planEdit', { month: mk, changes: [{ id: i.id, fields: { final_idea: fin.value.trim(), caption: cap.value.trim(), brief: cap.value.trim(), script: scr.value.trim(), product: prod.value.trim(), content_type: type.value, needs_shoot: shoot.value } }] });
               close(); toast('اتحفظ ✓'); await draw(); } catch (e) { go.disabled = false; m2.textContent = '⚠️ ' + e.message; } };
           d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, `${i.id} · ${M.day(i.publish_date) || 'من غير تاريخ'}`),
-            f('الفكرة', fin), f('الكابشن', cap), f('السيناريو والتفاصيل', scr), f('المنتج', prod), f('النوع', type), f('تصوير ولا تصميم', shoot), go, m2);
+            f('الفكرة', fin), f('الكابشن', cap), captionTools(cap, () => capCtx(prod.value.trim(), type.value, i.publish_date, i.final_idea)), f('السيناريو والتفاصيل', scr), f('المنتج', prod), f('النوع', type), f('تصوير ولا تصميم', shoot), go, m2);
           document.body.append(d); d.showModal();
         };
         const why = h('textarea', { rows: 2, placeholder: 'ملاحظات الإرجاع (إجباري)' });

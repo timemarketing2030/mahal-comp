@@ -177,17 +177,21 @@ function relaySheetMakeLayout_(req, folder, name) {
     var ps = ss.insertSheet('المنتجات'); try { ps.setRightToLeft(true); } catch (e) {}
     ps.getRange(1, 1, 1, 4).setValues([['القسم', 'المنتج', 'اللينك', 'الصورة']]).setBackground(DARK).setFontColor('#ffffff').setFontWeight('bold'); ps.setFrozenRows(1);
     ps.getRange(2, 1, prods.length, 3).setNumberFormat('@').setValues(prods.map(function (p) { return p.slice(0, 3); })).setVerticalAlignment('middle').setWrap(true);
-    ps.getRange(2, 4, prods.length, 1).setFormulas(prods.map(function (p) { return [/^https:\/\//.test(p[3]) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; }));
+    // الصورة جوه الخانة نفسها (مش دالة IMAGE اللي بتطلب «السماح بالدخول» من كل واحد يفتح الشيت). لو صورة ماتحملتش خانتها تفضل فاضية.
+    try { ps.getRange(2, 4, prods.length, 1).setValues(prods.map(function (p) { return [/^https:\/\//.test(p[3]) ? SpreadsheetApp.newCellImage().setSourceUrl(p[3]).setAltTextTitle(p[1]).build() : '']; })); }
+    catch (e) { prods.forEach(function (p, i) { if (!/^https:\/\//.test(p[3])) return; try { ps.getRange(i + 2, 4).setValue(SpreadsheetApp.newCellImage().setSourceUrl(p[3]).build()); } catch (e2) {} }); }
     ps.setColumnWidth(1, 150); ps.setColumnWidth(2, 280); ps.setColumnWidth(3, 220); ps.setColumnWidth(4, 90);
     ps.setRowHeights(2, prods.length, 70);
     var last = ''; prods.forEach(function (p, i) { if (p[0] !== last) { last = p[0]; ps.getRange(i + 2, 1).setFontWeight('bold').setBackground('#efe6d6'); } });
-    if (ps.getMaxColumns() > 4) ps.deleteColumns(5, ps.getMaxColumns() - 4);
     var rule = SpreadsheetApp.newDataValidation().requireValueInRange(ps.getRange(2, 2, prods.length, 1), true).setAllowInvalid(true).build();
     var pc = relayColA1_(C.product);
+    // فاصل الدوال بيختلف حسب لغة الشيت (العربي بياخد «;»): بنجرّب في خانة ونمسحها
+    var SEP = ','; try { var t = ps.getRange(1, 6); t.setFormula('=SUM(1,2)'); SpreadsheetApp.flush(); if (String(t.getDisplayValue()) !== '3') SEP = ';'; t.clearContent(); } catch (e) {}
     dataRows.forEach(function (r) {
       sh.getRange(r, C.product + 1).setDataValidation(rule);
-      if (C.plink != null) sh.getRange(r, C.plink + 1).setNumberFormat('General').setFormula('=IFERROR(VLOOKUP(' + pc + r + ",'المنتجات'!B:C,2,FALSE),\"\")");
+      if (C.plink != null) sh.getRange(r, C.plink + 1).setNumberFormat('General').setFormula('=IFERROR(VLOOKUP(' + pc + r + SEP + "'المنتجات'!B:C" + SEP + '2' + SEP + 'FALSE)' + SEP + '"")');
     });
+    if (ps.getMaxColumns() > 4) ps.deleteColumns(5, ps.getMaxColumns() - 4);
     ss.setActiveSheet(sh);
   }
   var lists = req.lists || {};
