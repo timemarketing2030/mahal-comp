@@ -1,5 +1,6 @@
 // المساعد الذكي: شات مع Claude فاهم بيانات المنصة (حسب صلاحيتك)، بينزّل مهام للفريق ويبعت تنبيهات بعد ما تأكّد.
 import { h, card, empty } from '../core/ui.js';
+import { uiConfirm } from '../core/dialog.js';
 
 const KIND_ICON = { assign_tasks: '✅', send_notification: '📣', update_task: '✏️' };
 const STATUS = { pending: '', done: '✓ اتنفّذ', cancelled: 'اتلغى', failed: '⚠️ ماتنفّذش' };
@@ -101,7 +102,7 @@ export async function render({ store, member, brands, user }) {
   send.addEventListener('click', submit);
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
   const del = h('button', { class: 'link danger', onclick: async () => {
-    if (!chatId || !confirm('تمسح المحادثة دي؟')) return;
+    if (!chatId || !await uiConfirm('تمسح المحادثة دي؟', { ok: 'امسح', danger: true })) return;
     await store.deleteAiChat(chatId).catch(() => {}); await openChat(null); loadHistory();
   } }, 'امسح');
 

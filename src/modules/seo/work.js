@@ -3,6 +3,7 @@
 // اللي ليه دور غير «مشاهد» في القسم يعلّم البند خلص أو مش هيتعمل ويكتب ملاحظة. البنود بتتضاف من المراجعة، ومن زرار «نزّلها شغل» في الفرص والمنتجات، أو بإيد.
 // track: {kind:'query'|'page', key, base} ← الرقم يوم الإضافة (على 28 يوم)، وبيتقارن برقمه دلوقتي.
 import { h, empty } from '../../core/ui.js';
+import { uiError } from '../../core/dialog.js';
 import { ui, call, n0, pos, path } from './parts.js';
 
 const ST = { open: ['مفتوح', 'gray'], done: ['خلص', 'green'], skip: ['مش هيتعمل', 'gray'] };
@@ -33,7 +34,7 @@ export async function workTab({ store, brand, role }) {
       if (!t.value.trim()) return;
       const url = u.value.trim();
       try { await store.setMdoc(brand.id, 'seo', 'work', 'm' + Date.now().toString(36), { group: 'بنود مضافة', title: t.value.trim().slice(0, 200), urls: /^https?:\/\//.test(url) ? [{ u: url }] : [], priority: 'normal', order: 60, status: 'open', src: 'manual', addedAt: new Date().toISOString() }); await draw(); }
-      catch (e) { alert(e.message); }
+      catch (e) { uiError(e.message); }
     } }, 'ضيف')));
   };
   // قبل ← دلوقتي للبنود اللي ليها رقم (كلمة أو صفحة)
@@ -48,7 +49,7 @@ export async function workTab({ store, brand, role }) {
     const note = h('textarea', { rows: 2, placeholder: 'ملاحظة (اللي اتعمل أو ليه مش هيتعمل)', value: i.note || '' });
     const save = async status => {
       try { await store.setMdoc(brand.id, 'seo', 'work', i.id, { status, note: note.value.trim().slice(0, 1000) }); await draw(); }
-      catch (e) { alert(e.message); }
+      catch (e) { uiError(e.message); }
     };
     return h('details', { class: 'rules-group', open: st === 'open' && i.priority === 'high' },
       h('summary', {}, h('span', { class: 'pill ' + ST[st][1] }, ST[st][0]), ' ', PR[i.priority] || '', ' ', h('b', {}, i.title)),

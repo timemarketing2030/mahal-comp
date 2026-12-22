@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseChatId, dmId, canChat, chatRecipients, canMakeGroup, cleanSticker } from '../src/chat.js';
+import * as chat from '../src/chat.js';
 
 const owner = { email: 'o@x.com', isOwner: true };
 const sales = { email: 's@x.com', brands: { a: { modules: { sales: 'agent' } } } };
@@ -91,4 +92,44 @@ test('مين يثبّت رسالة', () => {
   assert.equal(canPin({ email: 'a@x.com' }, 'dm~a@x.com~b@x.com'), true);
   assert.equal(canPin({ email: 'a@x.com' }, 'all'), false);
   assert.equal(canPin({ email: 'a@x.com', isAdmin: true }, 'all'), true);
+});
+
+import { meChat, taskCard, reminderText, lateDays, escalationTargets } from '../src/chat.js';
+test('«تذكيراتي»: محادثة الشخص لوحده', () => {
+  assert.equal(meChat('A@x.com'), 'me~a@x.com');
+  assert.deepEqual(parseChatId('me~a@x.com'), { kind: 'me', members: ['a@x.com'] });
+  assert.equal(parseChatId('me~bad'), null);
+  assert.equal(canChat({ email: 'a@x.com' }, 'me~a@x.com'), true);
+  assert.equal(canChat({ email: 'b@x.com', isOwner: true }, 'me~a@x.com'), false);
+});
+test('كارت المهمة ونص التذكير والتصعيد', () => {
+  const t = { id: 't1', title: 'راجع الطلبات', due: '2026-12-20', assignee: 'a@x.com', assigneeName: 'علي', by: 'm@x.com', byName: 'منى', brandId: 'b1' };
+  assert.equal(taskCard(t).due, '2026-12-20');
+  assert.equal(taskCard({ ...t, due: 'x' }).due, null);
+  assert.equal(lateDays('2026-12-20', '2026-12-23'), 3);
+  assert.match(reminderText('escalate', t, { late: 3 }), /علي متأخر 3 يوم في مهمة من منى/);
+  assert.match(reminderText('nudge', t, { from: 'اسلام' }), /اسلام بيفكّرك/);
+  const members = [{ email: 'a@x.com' }, { email: 'm@x.com', brands: { b1: { manager: true } } }, { email: 'bm@x.com', brands: { b1: { manager: true } } }, { email: 'ad@x.com', isAdmin: true }];
+  assert.deepEqual(escalationTargets(members, t), ['bm@x.com']);
+  assert.deepEqual(escalationTargets(members.filter(m => m.email !== 'bm@x.com'), t), ['ad@x.com']);
+  assert.deepEqual(escalationTargets(members, { ...t, brandId: null }), ['ad@x.com']);
+});
+
+test('كارت المهمة: الحالة والكلام وصلاحية الربط', () => {
+  assert.equal(chat.taskCard({ id: 'a', title: 'x' }).state, 'open');
+  assert.equal(chat.taskCard({ id: 'a', done: true }).state, 'done');
+  assert.equal(chat.taskCard({ id: 'a', done: true, approvedAt: new Date() }).state, 'approved');
+  assert.match(chat.taskTalkText('done', { note: 'الصور فوق' }), /خلّصت[\s\S]*الصور فوق[\s\S]*اعتمادك/);
+  assert.match(chat.taskTalkText('rework', { note: 'غيّر الخلفية' }), /تعديل[\s\S]*غيّر الخلفية/);
+  assert.match(chat.taskTalkText('approve'), /اعتمدت/);
+  const t = { assignee: 'a@x', by: 'b@x' };
+  assert.ok(chat.canTalkTask('a@x', t) && chat.canTalkTask('b@x', t) && chat.canTalkTask('c@x', t, true));
+  assert.ok(!chat.canTalkTask('c@x', t) && !chat.canTalkTask('a@x', null));
+});
+
+test('رسالة صوتية: المدة بتتحفظ للصوت بس', () => {
+  const url = `https://firebasestorage.googleapis.com/v0/b/bk/o/${encodeURIComponent('chat/all/')}v.webm?alt=media&token=abcdefghijklmnopqrstuvwxyz`;
+  assert.equal(chat.cleanFile({ url, name: 'v.webm', type: 'audio/webm', size: 1000, dur: 12.4 }, 'all', 'bk').dur, 12);
+  assert.equal(chat.cleanFile({ url, name: 'a.pdf', type: 'application/pdf', size: 1000, dur: 12 }, 'all', 'bk').dur, undefined);
+  assert.equal(chat.checkUpload({ name: 'v.webm', type: 'audio/webm', size: 5000 }), '');
 });

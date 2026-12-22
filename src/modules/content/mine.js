@@ -60,8 +60,8 @@ export function campRows(rows) {
   return sorted.map(r => Object.fromEntries(head.map((k, i) => [k, r.v?.[i] ?? ''])));
 }
 // عدّاد «صفحتي»: كام قطعة مستنية الشخص ده وكام منهم متأخر
-export async function myCount(store, email) {
-  const R = await remoteDb(store, 'studio');
+export async function myCount(store, email, brand) {
+  const R = await remoteDb(store, 'studio', brand, email);
   const em = String(email || R.email || '').toLowerCase();
   const me = await R.one('rows', 'team__' + em);
   if (!me) return null;
@@ -91,6 +91,8 @@ export function pieceInfo(p) {
 export const studioApi = (ctx, R) => async (action, payload) => {
   const apiUrl = ctx.brand?.modules?.content?.studioApi;
   if (ctx.viewAs) throw new Error('👁️ إنت بتشوف بعين حد تاني — مفيش إجراءات هنا');
+  // الاستوديو جوه المنصة: نفس الإجراء ونفس المنطق من دالة studio على سيرفر المنصة
+  if (R.native) return (await ctx.store.call('studio', { brandId: R.brandId, action, payload })).data;
   if (!apiUrl) throw new Error('لينك سيرفر الاستوديو مش متحط في إعدادات المحتوى');
   const r = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, payload, idToken: await R.token() }) });
   const j = await r.json().catch(() => ({ ok: false, error: 'رد غريب من سيرفر الاستوديو' }));
@@ -102,7 +104,7 @@ export async function render(ctx) {
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
   (async () => {
     try {
-      const R = await remoteDb(store, 'studio');
+      const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email);
       const api = studioApi(ctx, R);
       let prods = [];
       if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
@@ -255,6 +257,13 @@ export async function render(ctx) {
           const f = h('input', { type: 'file' }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر');
           ub.onclick = async () => {
             const file = f.files[0]; if (!file) { msg.textContent = 'اختار ملف الأول'; return; }
+            if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند بأي حجم، وبعدين يتسجل على القطعة
+              ub.disabled = true;
+              try { const { send } = await import('./media.js'); const fl = await send(api, file, { id: p.id, sub: UPLOAD[p.stage] }, x => { msg.textContent = `بيرفع… ${Math.round(x * 100)}%`; });
+                run(ub, msg, 'libAdd', { ...fl, id: p.id, sub: UPLOAD[p.stage], orig: file.name }, () => { f.value = ''; }); }
+              catch (e) { ub.disabled = false; msg.textContent = '⚠️ ' + e.message; }
+              return;
+            }
             if (file.size > 40e6) { msg.textContent = 'الملف أكبر من 40 ميجا — ارفعه على الفولدر من الدرايف وحط اللينك.'; return; }
             const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
             run(ub, msg, 'uploadAsset', { id: p.id, sub: UPLOAD[p.stage], name: file.name, mime: file.type, data }, () => { f.value = ''; });

@@ -3,8 +3,10 @@
 // بتقرا وتكتب نفس داتا تطبيق المبيعات (Firebase بتاعه بالدخول الموحّد) وبنفس شكلها، فالتطبيق القديم يفضل شغال جنبها.
 // env: { R, team, draw, canWrite } — canWrite: مدير القسم بنفسه (مش «شوف بعينه» ولا المالك المراقب).
 import { h, money, empty } from '../../core/ui.js';
+import { uiConfirm, uiCopy } from '../../core/dialog.js';
 import * as M from './manage-model.js';
 import { DEF_TPL } from './templates.js';
+import { rulesCard } from './cards.js';
 
 const fmt = v => Math.round(+v || 0).toLocaleString('en');
 const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
@@ -162,7 +164,7 @@ async function assign({ R, team, canWrite }, redraw) {
     e.target.disabled = true;
     try { const ex = await R.list('leads', F.where('order', '==', o)), w = ex.find(l => l.status === 'won' && l.verified);
       if (w && w.rep === em) { toast('الطلب ده متسجل لـ' + nm + ' أصلاً'); return; }
-      if (w && !confirm(`الطلب ده متسجل لـ${repName(team, w.rep)}. تنقله لـ${nm}؟`)) return;
+      if (w && !await uiConfirm(`تنقله لـ${nm}؟ الطلب ده متسجل دلوقتي لـ${repName(team, w.rep)}.`, { ok: 'انقله' })) return;
       const b = F.writeBatch(R.db);
       if (w) for (const l of ex.filter(l => l.status === 'won')) b.update(F.doc(R.db, 'leads', l.id), { status: 'moved', verified: false, check: 'moved', lastNote: 'اتنقل لـ' + nm + ' (قرار الإدارة)' });
       b.set(F.doc(R.db, 'leads', 'adm_' + o), { order: o, rep: em, repName: nm, src: 'admin', status: 'pending', check: 'pending', verified: false, note: String(note.value || '').slice(0, 200), by: R.email, lastAt: new Date().toISOString(), touches: 0 });
@@ -200,7 +202,7 @@ function settings({ R, team, canWrite }, redraw) {
 
 // تاب «إدارة»: سجّل طلب + اتصال فقط + الإعدادات
 export async function manageView(env) {
-  const box = h('div', { class: 'grid' }), redraw = async () => { const [a, c] = await Promise.all([assign(env, redraw), callOnly(env, redraw)]); const s = settings(env, redraw); for (const x of [a, c, s]) x.style.gridColumn = '1 / -1'; box.replaceChildren(a, c, s); };
+  const box = h('div', { class: 'grid' }), redraw = async () => { const [a, c] = await Promise.all([assign(env, redraw), callOnly(env, redraw)]); const s = settings(env, redraw); const r = rulesCard(env.team); for (const x of [a, c, s, r]) x.style.gridColumn = '1 / -1'; box.replaceChildren(a, c, s, r); };
   await redraw();
   return box;
 }
@@ -226,7 +228,7 @@ export async function libView(env) {
         h('p', { class: 'small muted' }, `${c.repName || ''} · ${whenTx(M.atMs(c)).split(/[,،]/)[0]}${c.satOrder ? ' · طلب ' + c.satOrder : ''} `, c.star || c.inLib ? h('span', { class: 'pill orange' }, '⭐ مميز') : null, c.published ? h('span', { class: 'pill green' }, '✓ اتنشر') : null),
         c.note ? h('p', { style: 'line-height:1.9' }, `«${c.note}»`) : null, box,
         h('div', { class: 'chips' },
-          c.note ? h('button', { onclick: () => navigator.clipboard.writeText(c.note).then(() => toast('اتنسخ ✓'), () => prompt('انسخ', c.note)) }, 'نسخ الكلام') : null,
+          c.note ? h('button', { onclick: () => navigator.clipboard.writeText(c.note).then(() => toast('اتنسخ ✓'), () => uiCopy('انسخ', c.note)) }, 'نسخ الكلام') : null,
           h('button', { onclick: e => media(c, c.id, box, e.target) }, '🖼 السكرين'),
           c.hasAudio ? h('button', { onclick: e => media(c, c.id + '_a', box, e.target) }, '🎤 اسمع الفويس') : null,
           /^https:\/\//.test(c.driveLink || '') ? h('a', { class: 'btn', href: c.driveLink, target: '_blank', rel: 'noopener' }, '📁 على الدرايف') : null,

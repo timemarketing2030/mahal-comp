@@ -5,6 +5,7 @@
 //   bm~<brand>~<module> فريق قسم في البراند (+ مدير البراند والمديرين)
 //   dm~<a>~<b>          رسايل خاصة بين اتنين (الإيميلين مترتبين)
 //   g~<id>              جروب: أعضاؤه في members بتاع مستند الشات
+//   me~<email>          «🤖 تذكيراتي»: محادثة الشخص مع المنصة (تذكير المهام والتصعيد)
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 
 export function parseChatId(id) {
@@ -14,6 +15,7 @@ export function parseChatId(id) {
   if (p[0] === 'b' && p.length === 2 && p[1]) return { kind: 'channel', scope: 'brand', brandId: p[1] };
   if (p[0] === 'bm' && p.length === 3 && p[1] && p[2]) return { kind: 'channel', scope: 'module', brandId: p[1], module: p[2] };
   if (p[0] === 'dm' && p.length === 3 && p[1] && p[2] && p[1] < p[2]) return { kind: 'dm', members: [p[1], p[2]] };
+  if (p[0] === 'me' && p.length === 2 && /^[^@\s~]+@[^@\s~]+$/.test(p[1])) return { kind: 'me', members: [p[1]] };
   if (p[0] === 'g' && p.length === 2 && /^[\w-]{6,40}$/.test(p[1])) return { kind: 'group' };
   return null;
 }
@@ -24,7 +26,7 @@ export const dmId = (a, b) => 'dm~' + [String(a).toLowerCase(), String(b).toLowe
 export function canChat(m, id, chat = null) {
   const c = parseChatId(id);
   if (!m || !c) return false;
-  if (c.kind === 'dm') return c.members.includes(m.email);
+  if (c.kind === 'dm' || c.kind === 'me') return c.members.includes(m.email);
   if (c.kind === 'group') return !!chat?.members?.includes(m.email);
   if (c.scope === 'all' || boss(m)) return true;
   const b = m.brands?.[c.brandId];
@@ -93,6 +95,7 @@ export function cleanFile(f, chatId, bucket) {
   const url = String(f.url || '');
   if (!url.startsWith(prefix) || !/[?&]token=[\w-]{20,}/.test(url)) return null;
   const out = { url, name: cleanFileName(f.name), type: String(f.type || '').slice(0, 80), size: Math.max(0, Math.min(MAX_FILE, Number(f.size) || 0)) };
+  if (/^audio\//.test(out.type) && f.dur > 0) out.dur = Math.round(Math.min(f.dur, 3600));
   if (/^image\//.test(out.type) && f.w > 0 && f.h > 0) Object.assign(out, { w: Math.round(Math.min(f.w, 10000)), h: Math.round(Math.min(f.h, 10000)) });
   return out;
 }
@@ -101,6 +104,42 @@ export function cleanFile(f, chatId, bucket) {
 export function canPin(me, id) {
   const c = parseChatId(id);
   if (!c) return false;
-  if (c.kind === 'dm' || c.kind === 'group') return true;
+  if (c.kind === 'dm' || c.kind === 'group' || c.kind === 'me') return true;
   return canMakeGroup(me);
+}
+
+// ── تذكير المهام في الشات ── بيتبعت في «🤖 تذكيراتي» بتاعة الشخص (me~<email>) ككارت مهمة
+export const meChat = email => 'me~' + String(email).toLowerCase();
+const DAY = 86400000;
+// state: open | done (مستنية اعتماد) | approved — عشان الكارت يعرض الزراير الصح
+export const taskState = t => t.approvedAt ? 'approved' : t.done ? 'done' : 'open';
+export function taskCard(t) {
+  return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null, state: taskState(t) };
+}
+// مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
+export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
+// كلام كارت المهمة في الخاص بين صاحبها واللي نزّلها
+export function taskTalkText(kind, { note = '' } = {}) {
+  const n = String(note || '').trim().slice(0, 500);
+  return kind === 'done' ? '✅ خلّصت المهمة دي' + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
+    : kind === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' + (n ? `\n💬 ${n}` : '')
+    : '↩️ محتاج تعديل' + (n ? `:\n${n}` : '.');
+}
+// kind: due (النهارده آخر ميعاد) | late (متأخرة لصاحبها) | lateBoss (لللي نزّلها) | escalate (لمدير البراند) | nudge (حد فكّره بإيده)
+export function reminderText(kind, t, { late = 0, from = '' } = {}) {
+  const who = t.assigneeName || t.assignee;
+  return kind === 'due' ? `⏰ النهارده آخر ميعاد للمهمة دي.`
+    : kind === 'late' ? `⚠️ المهمة دي متأخرة ${late} يوم. لو خلصت دوس «✓ خلصت».`
+    : kind === 'lateBoss' ? `⚠️ ${who} اتأخر ${late} يوم في مهمة انت نزّلتها.`
+    : kind === 'escalate' ? `🚨 تصعيد: ${who} متأخر ${late} يوم في مهمة من ${t.byName || t.by || 'المنصة'}.`
+    : `⏰ ${from || 'المدير'} بيفكّرك بالمهمة دي.`;
+}
+export const lateDays = (due, today) => Math.round((Date.parse(today) - Date.parse(due)) / DAY);
+// التصعيد بعد 3 أيام تأخير: مديرين البراند، ولو مفيش (أو المهمة عامة) مدير النظام. من غير اللي نزّلها واللي ماسكها.
+export const ESCALATE_AFTER = 3;
+export function escalationTargets(members, t) {
+  const skip = new Set([t.assignee, t.by].filter(Boolean));
+  let to = t.brandId ? members.filter(m => m.brands?.[t.brandId]?.manager) : [];
+  if (!to.filter(m => !skip.has(m.email)).length) to = members.filter(m => m.isAdmin);
+  return [...new Set(to.map(m => m.email))].filter(e => !skip.has(e));
 }

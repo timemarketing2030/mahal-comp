@@ -4,12 +4,13 @@
 // البيانات: brands/<b>/m/products/items/<id> · costs/<id> (التكلفة، للمدير والحسابات بس) · remote/<منصة>_<رقم> (السيرفر بيكتبها)
 //           config/settings (أعمدة البراند الخاصة وإعدادات كل منصة)
 import { h, money, empty } from '../../core/ui.js';
-import { roleIn } from '../../core/permissions.js';
+import { uiAlert, uiConfirm } from '../../core/dialog.js';
+import { roleIn, productChannels, hasFocus } from '../../core/permissions.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
 import * as J from './journey.js';
 import { journeyTab } from './journey-ui.js';
-import { readyOn, myChannels, pendingOn } from './market.js';
+import { readyOn } from './market.js';
 
 // المنصات وقدراتها من مكان واحد (P.CAPS في model.js): أي منصة بيع جديدة بتظهر هنا لوحدها
 const CHANNELS = P.PRODUCT_CHANNELS;
@@ -45,12 +46,13 @@ if (!document.getElementById('prd-css')) document.head.append(h('style', { id: '
 .prd-gal .acts button { border:0; background:none; cursor:pointer; padding:2px 4px; }
 `));
 
-const ui = { detail: null, tab: null, q: '', status: 'all', sel: new Set(), channel: null, cmp: 'all', rstat: 'live' };
+const ui = { detail: null, q: '', status: 'all', sel: new Set(), channel: null, cmp: 'all', rstat: 'live' };
 
 export async function render(ctx) {
   const { brand, member, role } = ctx;
-  // الإدارة = مدير القسم أو مدير البراند (والمالك ومدير النظام بييجوا هنا «مدير»): الكتالوج والمنصات والنظام القديم والإعدادات.
+  // الإدارة = مدير القسم أو مدير البراند (والمالك ومدير النظام بييجوا هنا «مدير»): الكتالوج والمنصات والإعدادات.
   // الموظف شغله في «رحلة المنتج» بس: المشاهد المتابعة، والكاتب والمعتمد «مطلوب مني».
+  if (ctx.channel) ui.cmp = ctx.cmp || null; // أول تاب في المنصة (الكتالوج في المتجر الأساسي)، أو اللي اللينك طالبه
   const mgr = role === 'manager' || !!member?.brands?.[brand.id]?.manager;
   const can = {
     full: mgr,
@@ -60,16 +62,18 @@ export async function render(ctx) {
     costAccess: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
     get cost() { return this.costAccess && ui.detail; },
     settings: mgr,
+    // مدير متحددله أقسام يركّز عليها: رحلة المنتج بتفتحله على المتابعة (زي المتابع) + شغله هو، من غير تابات الإعدادات
+    lite: mgr && hasFocus(member, brand.id),
   };
   // المالك بيشوف ملخص التكلفة والربح، والتفاصيل (عمود التكلفة والربح) لما يفتحها
   can.summary = can.costAccess;
   if (ui.detail == null) ui.detail = !(member?.isOwner && !member?.isAdmin);
+  // channel: القسم مفتوح جوه مساحة منصة في «المنصات» (منتجات المنصة دي بس، من غير التابات). من القايمة: رحلة المنتج على طول
+  const channel = ctx.channel || null;
   const live = CHANNELS.filter(t => (brand.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
   ui.channel = live.includes(ui.channel) ? ui.channel : live[0] || null;
-  const legacy = brand.modules?.products?.legacyUrl;
-  const bar = h('div', { class: 'tabs' });
   const body = h('div', {});
-  const state = {};
+  const state = ctx.shared || {}; // «المنصات» بتشارك نفس الداتا بين المنصات عشان التنقل مايقراش كله من الأول
   const load = async () => {
     const [items, costs, remote, cfg, requests] = await Promise.all([
       ctx.store.mdocs(brand.id, 'products', 'items'),
@@ -80,57 +84,43 @@ export async function render(ctx) {
     ]);
     state.requests = requests.map(r => ({ ...r, code: r.code || r.id }));
     state.journey = cfg.find(x => x.id === 'journey') || null;
-    state.legacySync = cfg.find(x => x.id === 'legacy_sync') || null;
     const cost = new Map(costs.map(c => [c.id, c.cost]));
     state.items = items.filter(x => !x.deleted).map(x => ({ ...x, cost: cost.get(x.id) ?? null }));
+    state.src = new Map(state.items.map(x => [x.id, P.srcSig(x)])); // المحتوى قبل أي تعديل (عشان نعرف التعديل يخص أنهي منصة)
     state.remote = remote.map(r => ({ ...r, cost: cost.get('remote__' + r.id) ?? null }));
     state.settings = cfg.find(x => x.id === 'settings') || {};
     state.pulls = Object.fromEntries(cfg.filter(x => x.id.startsWith('pull_')).map(x => [x.id.slice(5), x]));
   };
   const draw = async (reload = true) => {
     if (reload || !state.items) { try { await load(); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); } }
-    // اللي اسمه على مرحلة في الرحلة بيفتح على الرحلة، والباقي على الكتالوج
-    // مسؤول قناة بيع (أمازون، نون…) عنده تاب «منصاتي» زيادة
-    // كل منصة بيع متربطة ليها تاب لوحدها. المدير بيشوف كل المنصات، ومسؤول المنصة بيشوف منصاته بس.
-    const mine = myChannels(brand, ctx.user?.email || member?.email).filter(t => live.includes(t));
-    const chTabs = (can.full ? live : mine).map(t => [`ch:${t}`, `${CONNECTORS[t]?.icon || ''} ${CONNECTORS[t]?.name || t}`]);
-    const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي» أو صفحة المنصات: products:<منصة>[:ready]
-    if (want === 'market' || want?.startsWith('products:')) {
-      sessionStorage.removeItem('mahal_tab');
-      const [, t, sub] = want.split(':');
-      const pick = chTabs.find(x => x[0] === `ch:${t}`) || chTabs[0];
-      if (pick) { ui.tab = pick[0]; ui.cmp = want === 'market' || sub === 'ready' ? 'ready' : 'all'; }
-    }
-    // الكتالوج (الأصل) جوه المتجر الأساسي (سلة أو ووكومرس). لو البراند مالوش متجر أساسي متربط، بيفضل تاب لوحده
+    // الكتالوج (الأصل) جوه المتجر الأساسي (سلة أو ووكومرس) في «المنصات». لو البراند مالوش متجر أساسي متربط بيفضل تاب هنا
     const home = live.find(t => P.isPrimary(t, state.settings?.channels?.[t] || {}));
-    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], !home && ['catalog', '📋 الكتالوج'], ...chTabs, ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean)
-      : chTabs.length ? [['journey', '🧭 رحلة المنتج'], ...chTabs] : [];
-    if (ui.tab === 'catalog' && home) { ui.tab = `ch:${home}`; ui.cmp = 'catalog'; }
-    if (!ui.tab || !tabs.some(x => x[0] === ui.tab) && !(ui.tab === 'journey')) {
-      ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : home ? `ch:${home}` : 'catalog';
-      if (ui.tab === `ch:${home}`) ui.cmp = 'catalog';
-    }
-    if (ui.tab.startsWith('ch:')) ui.channel = ui.tab.slice(3);
-    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; if (home && k === `ch:${home}`) ui.cmp = 'catalog'; draw(false); } }, l)));
-    if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
-      h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: للقراية بس من يوم التحويل (الشغل كله في «رحلة المنتج»). ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
-      h('iframe', { src: legacy, title: 'نظام المنتجات', style: 'width:100%;height:100%;border:0' })));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
       if (!state.items) await load();
-      const env = { ...ctx, can, live, state, redraw: draw, reload: load };
-      body.replaceChildren(ui.tab === 'journey' ? journeyTab(env) : ui.tab.startsWith('ch:') ? channelSpace(env, ui.tab.slice(3)) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
+      const env = { ...ctx, channel, can, live, state, redraw: draw, reload: load, save: it => saveItem(env, it) };
+      env.seen = can.full ? live : live.filter(c => productChannels(member, brand).includes(c)); // المنصات اللي الشخص يشوف حالة المنتجات عليها
+      env.extra = [!home && ['catalog', '📋 الكتالوج', () => catalogTab(env)], ['cols', '🧩 الأعمدة والمخزون', () => settingsTab(env)]].filter(Boolean);
+      body.replaceChildren(channel ? channelSpace(env, channel) : journeyTab(env));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
-  await draw();
-  return h('div', { class: 'prd' }, bar, body);
+  await draw(!state.items);
+  const mine = channel ? [] : productChannels(member, brand);
+  return h('div', { class: 'prd' }, tabsNote(brand, mine), body);
 }
+
+// سطر بيدلّ على مكان منتجات كل منصة (بقت جوه «المنصات»)
+const tabsNote = (brand, types) => types.length ? h('p', { class: 'muted small' }, 'منتجات كل منصة جوه مساحتها في «المنصات»: ',
+  types.flatMap((t, i) => [i ? ' · ' : null, h('a', { href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'products:' + t) }, `${CONNECTORS[t]?.icon || ''} ${CONNECTORS[t]?.name || t}`)])) : null;
 
 // أعمدة البراند الخاصة (زي نوتات العطر ونوع العود)
 const customFields = s => (s.fields || []).filter(f => f && f.id && f.label);
 
 // ─────────── حفظ ───────────
-async function saveItem({ store, brand, can }, it, what) {
+async function saveItem(env, it, what) {
+  const { store, brand, can, state, live } = env;
+  // تعديل في الاسم أو الوصف أو الصور: كل منصة بتاخد باله ويستنى الرفع عندها (وغير الأساسية يعدّي على «🧩 تجهيز»)
+  if (it.id) { const pc = P.keepSrc(it, state?.src?.get(it.id), live || []); if (pc) it.perChannel = pc; }
   const { cost, id, at, by, ...rest } = it;
   const key = id || P.itemId(it.sku);
   await store.setMdoc(brand.id, 'products', 'items', key, { ...rest, sku: P.stripHtml(it.sku), deleted: !!it.deleted });
@@ -233,7 +223,7 @@ function catalogTab(env) {
   } }, '📂 صور من الدرايف') : null;
   const delBtn = can.edit ? h('button', { class: 'btn', onclick: async () => {
     if (!ui.sel.size) return toast('اختار منتجات الأول');
-    if (!confirm(`تمسح ${ui.sel.size} منتج من الكتالوج؟ (مش هيتمسحوا من المتجر)`)) return;
+    if (!await uiConfirm(`تمسح ${ui.sel.size} منتج من الكتالوج؟ (مش هيتمسحوا من المتجر)`, { ok: 'امسح من الكتالوج', danger: true })) return;
     for (const id of ui.sel) { const it = items.find(x => x.id === id); if (it) await env.store.setMdoc(brand.id, 'products', 'items', id, { ...stripMeta(it), deleted: true }); }
     env.store.log('products', `مسح ${ui.sel.size} منتج من الكتالوج`, { brandId: brand.id }); ui.sel.clear(); redraw();
   } }, '🗑️') : null;
@@ -301,27 +291,54 @@ function details(env, it) {
       can.edit ? h('button', { class: 'primary', onclick: async () => {
         if (!P.stripHtml(d.sku) || !P.stripHtml(d.name)) return toast('⚠️ الكود والاسم لازم');
         if (isNew && state.items.some(x => P.skuKey(x.sku) === P.skuKey(d.sku))) return toast('⚠️ الكود ده موجود');
-        try { await saveItem(env, d, `${isNew ? 'أضاف' : 'عدّل'} منتج ${d.sku}`); box.close(); toast('✅ اتحفظ'); env.redraw(); } catch (e) { toast('⚠️ ' + e.message); }
+        // منصة اتشالت من منتج مرفوع عليها: يتسأل يخفيه هناك ولا يسيبه. ومنصة اتضافت: مايفضلش مخفي عليها
+        const was = isNew ? null : state.items.find(x => x.id === d.id), on = (x, c) => P.wantsOn(x, c, env.brand, state.settings?.channels?.[c] || {});
+        const gone = was ? (env.live || []).filter(c => on(was, c) && !on(d, c) && onChannel(env, was, c)) : [];
+        if (was) for (const c of env.live || []) if (!on(was, c) && on(d, c) && d.perChannel?.[c]?.off && was.perChannel?.[c]?.off) d.perChannel[c].off = false;
+        try { await saveItem(env, d, `${isNew ? 'أضاف' : 'عدّل'} منتج ${d.sku}`); box.close(); toast('✅ اتحفظ'); await env.redraw(); for (const c of gone) await askHide(env, d, c); } catch (e) { toast('⚠️ ' + e.message); }
       } }, '💾 احفظ') : null,
       h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')));
 }
 // تعديل خاص للمنتج على منصة واحدة (بيغلب قاعدة سعر المنصة): سعر، سعر بعد الخصم، كمية، أو «مايتعرضش عليها»
+const onChannel = (env, it, c) => P.match([it], (env.state.remote || []).filter(r => r.channel === c), c).rows[0]?.remote || (it.links?.[c]?.ref ? { ref: it.links[c].ref, url: it.links[c].url } : null);
+// «تخفيه هناك ولا تسيبه؟» المنتج مابيتمسحش من المنصة في الحالتين. الإخفاء من هنا لسلة وووكومرس بس، والباقي من لوحته
+function askHide(env, it, c) {
+  const nm = CONNECTORS[c]?.name || c, r = onChannel(env, it, c), can = !!P.CAPS[c]?.primary && !P.isVariant(it, c);
+  if (!r || r.status === 'hidden') return null;
+  return new Promise(done => {
+    const end = () => { box.close(); done(); };
+    const hide = async e => {
+      e.target.disabled = true; e.target.textContent = 'بيخفيه…';
+      try {
+        await saveItem(env, { ...it, perChannel: { ...it.perChannel, [c]: { ...it.perChannel?.[c], off: true } } });
+        const x = await env.store.call('productsPush', { brandId: env.brand.id, channel: c, ids: [it.id], dryRun: false, only: 'status' }), p = x.plan[0] || {};
+        if (!p.ok && p.action !== 'same') throw new Error(p.error || p.problems?.join('، ') || 'المنصة ماردتش');
+        toast(`🙈 ${it.sku} اتخفى على ${nm}`); end(); env.redraw();
+      } catch (err) { e.target.disabled = false; e.target.textContent = `🙈 اخفيه على ${nm}`; toast('⚠️ ' + err.message); }
+    };
+    const box = modal(h('h3', {}, `${it.sku} لسه ظاهر على ${nm}`),
+      h('p', {}, `شلت ${nm} من منصات المنتج ده وهو مرفوع عليها. `, can ? 'تخفيه هناك ولا تسيبه؟ في الحالتين مش هيتمسح.' : `الإخفاء على ${nm} بيتعمل من لوحتها، ومن هنا هنسيبه زي ما هو.`, ' ', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, 'صفحته ↗') : null),
+      h('div', { class: 'bar' }, can ? h('button', { class: 'primary', onclick: hide }, `🙈 اخفيه على ${nm}`) : null, h('button', { class: 'btn', onclick: end }, can ? 'سيبه ظاهر' : 'تمام')));
+  });
+}
 function perChannelBox(env, d) {
   const { can, live, state } = env;
   const chs = (live || []).filter(c => P.CAPS[c]?.push);
   if (!chs.length) return null;
   d.perChannel ||= {};
+  const wants = c => P.wantsOn(d, c, env.brand, state.settings?.channels?.[c] || {});
   const row = c => {
     const o = d.perChannel[c] ||= {};
     const auto = P.forChannel({ ...d, perChannel: {} }, c, state.settings?.channels?.[c] || {});
     const inp = (k, ph) => h('input', { value: o[k] ?? '', placeholder: ph, dir: 'ltr', inputmode: 'decimal', readonly: !can.edit, onchange: e => { o[k] = P.toNum(e.target.value); } });
     return h('tr', {}, h('td', {}, `${CONNECTORS[c]?.icon || ''} ${CONNECTORS[c]?.name}`),
       h('td', {}, inp('price', auto.price ?? '—')), h('td', {}, P.CAPS[c].singlePrice ? h('span', { class: 'muted small' }, 'سعر واحد') : inp('salePrice', auto.salePrice ?? '—')), h('td', {}, inp('qty', auto.qty ?? '∞')),
-      h('td', {}, h('input', { type: 'checkbox', checked: !!o.off, disabled: !can.edit, onchange: e => { o.off = e.target.checked; } })));
+      h('td', {}, h('input', { type: 'checkbox', checked: !!o.off, disabled: !can.edit, onchange: e => { o.off = e.target.checked; } })),
+      h('td', {}, h('input', { type: 'checkbox', checked: wants(c), disabled: !can.edit, onchange: e => { d.targets = { ...(d.targets || Object.fromEntries(live.map(x => [x, wants(x)]))), [c]: e.target.checked }; } })));
   };
-  return h('details', { class: 'card' }, h('summary', {}, '🛒 سعر وكمية خاصين بكل منصة'),
+  return h('details', { class: 'card' }, h('summary', {}, '🛒 يترفع فين، وسعر وكمية كل منصة'),
     h('p', { class: 'muted small' }, 'الفاضي بياخد من الكتالوج بقاعدة سعر المنصة (الرقم الباهت هو اللي هيتبعت). اكتب رقم عشان يغلب القاعدة للمنتج ده بس.'),
-    h('table', {}, h('thead', {}, h('tr', {}, ['المنصة', 'السعر', 'بعد الخصم', 'الكمية', 'مخفي عليها'].map(x => h('th', {}, x)))), h('tbody', {}, chs.map(row))));
+    h('table', {}, h('thead', {}, h('tr', {}, ['المنصة', 'السعر', 'بعد الخصم', 'الكمية', 'مخفي عليها', '🎯 يترفع عليها'].map(x => h('th', {}, x)))), h('tbody', {}, chs.map(row))));
 }
 // صور المنتج: أول صورة الرئيسية. ترتيب ومسح، وهات من فولدره على الدرايف، وارفع صور جديدة لفولدره، أو حط رابط.
 function gallery(env, d, isNew) {
@@ -435,10 +452,10 @@ async function pushDialog(env, ids) {
   const { store, brand } = env;
   const live = env.live.filter(c => PUSH_CHANNELS.includes(c));
   if (!live.length) return toast('مفيش منصة متربطة نقدر نرفع عليها.');
-  let channel = live.includes(ui.channel) ? ui.channel : live[0];
+  let channel = live.includes(env.channel) ? env.channel : live.includes(ui.channel) ? ui.channel : live[0];
   const out = h('div', {}, h('p', { class: 'muted' }, 'بيجهّز المعاينة (بيسحب منتجات المنصة الأول عشان يقارن)…'));
   // جوه مساحة منصة: الرفع على المنصة دي بس
-  const pick = live.length > 1 && !ui.tab?.startsWith('ch:') ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
+  const pick = live.length > 1 && !env.channel ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
   const box = modal(h('h3', {}, `🚀 الرفع على ${CONNECTORS[channel]?.name}`), pick, out);
   const ACT = { create: '🆕 هيتعمل جديد', update: '✏️ هيتحدّث', variant: '🧩 خيار جوه المنتج الأساسي', same: '✔️ زي ما هو', blocked: '⛔ ناقص', skip: '—' };
   const table = plan => h('div', { class: 'table-wrap' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['المنتج', 'اللي هيحصل', 'التفاصيل', ''].map(x => h('th', {}, x)))),
@@ -484,16 +501,21 @@ function channelSpace(env, channel) {
 
   // المتجر الأساسي: اللي خلص الرحلة بيروحله على طول. أي منصة تانية: «ربع رحلة» تجهيز (عنوان ووصف وصور وسعر) الأول
   const onIt = new Set(rows.filter(r => r.remote).map(r => r.item.id));
-  const ready = pendingOn(state.items || [], channel).filter(i => !onIt.has(i.id) && (primary || P.prepDone(i, channel)));
-  const toPrep = primary ? [] : pendingOn(state.items || [], channel).filter(i => !onIt.has(i.id) && !P.prepDone(i, channel));
+  const prepped = i => primary || (P.prepDone(i, channel) && !P.editedSince(i, channel).length);
+  const waiting = P.pendingOn(state.items || [], channel, brand, chSet).filter(i => !onIt.has(i.id));
+  const ready = waiting.filter(prepped), toPrep = waiting.filter(i => !prepped(i));
+  // منتجات على المنصة فعلًا واتعدّل محتواها: تتظبط بقواعد المنصة (edits)، وبعدها تستنى الرفع (pend)
+  const onNow = primary ? [] : rows.filter(r => r.remote).map(r => r.item);
+  const edits = onNow.filter(i => P.editedSince(i, channel).length), pend = onNow.filter(i => i.perChannel?.[channel]?.pending && !edits.includes(i));
   const nm = CONNECTORS[channel]?.name || channel;
   // المتجر الأساسي: الكتالوج (الأصل) هو أول حاجة جواه
   const homeCat = primary && can.full;
-  const views = can.edit ? [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length})`], ['ready', `🛒 جاهز ومستني يتضاف (${ready.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
-    : [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length})`], ['ready', `🛒 جاهز ومستني يتضاف (${ready.length})`]].filter(Boolean);
+  const views = can.edit ? [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
+    : [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`]].filter(Boolean);
   if (!views.some(v => v[0] === ui.cmp)) ui.cmp = homeCat ? 'catalog' : 'all';
   const take = async (it, remote, fields) => {
     const n = P.importRow(remote, it, fields);
+    if (it) n.perChannel = P.tookFrom(n, channel, fields, state.src?.get(it.id)); // القيمة جاية من المنصة نفسها، فمش تعديل عليها
     await saveItem(env, { ...n, id: it?.id }, it ? `خد ${fields ? fields.map(f => P.FIELD_LABEL[f]).join('، ') : 'كل الحقول'} لـ ${n.sku} من ${CONNECTORS[channel]?.name}` : null);
   };
   // فلتر حالة المنتج على المنصة (للاستيراد والنسخة الكاملة): الافتراضي «ظاهر» بس
@@ -520,10 +542,10 @@ function channelSpace(env, channel) {
       can.edit && shown.length ? h('div', { class: 'bar' },
         h('button', { class: 'primary', onclick: async e => {
           const list = sel.size ? shown.filter(r => sel.has(r.ref)) : shown;
-          if (!confirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`)) return;
+          if (!await uiConfirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`, { ok: 'استورد' })) return;
           e.target.disabled = true; e.target.textContent = 'بيستورد…';
           const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
-          for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
+          for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); const up = ex && P.importRow(r, ex); await saveItem(env, ex ? { ...up, id: ex.id, perChannel: P.tookFrom(up, channel, null, state.src?.get(ex.id)) } : n); }
           store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
         } }, `📥 استورد المختار (أو الـ ${shown.length} اللي ظاهرين هنا لو مفيش اختيار)`)) : null,
       h('p', { class: 'muted small' }, 'لو المنتج موجود في الكتالوج بكود تاني (زي أكواد أمازون التلقائية)، اربطه بدل ما تستورده عشان مايتكررش.'),
@@ -531,19 +553,22 @@ function channelSpace(env, channel) {
         h('span', { class: 'small muted' }, 'المساعد بيطابق بالاسم والحجم والسعر، وانت بتراجع وتوافق مرة واحدة. مفيش حاجة بتتحفظ قبل موافقتك')) : null,
       remoteTable(shown, sel, brand, can.cost, can.edit ? linkPicker(env, channel) : null)) : empty('كل منتجات المنصة موجودة في الكتالوج.');
   } else if (ui.cmp === 'local') {
+    const wants = i => P.wantsOn(i, channel, brand, chSet), go = notThere.filter(r => wants(r.item) && prepped(r.item));
+    const choose = async it => { try { await saveItem(env, { ...it, targets: { ...Object.fromEntries(env.live.map(c => [c, P.wantsOn(it, c, brand, state.settings?.channels?.[c] || {})])), [channel]: true } }, `اختار ${it.sku} لـ ${nm}`); toast(`✅ ${it.sku} اتحدد لـ ${nm}`); redraw(); } catch (e) { toast('⚠️ ' + e.message); } };
     content = notThere.length ? h('div', {},
-      can.push ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, notThere.map(r => r.item.id)) }, `🚀 ارفعهم على ${CONNECTORS[channel]?.name}`)) : null,
-      h('ul', {}, notThere.map(({ item }) => h('li', {}, h('b', { dir: 'ltr' }, item.sku), ' ', item.name || '', ' ', h('span', { class: 'small muted' }, STATUS[item.status || 'draft'])))))
+      can.push && go.length ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, go.map(r => r.item.id)) }, `🚀 ارفع المتحدد والجاهز على ${nm} (${go.length})`)) : null,
+      h('ul', {}, notThere.map(({ item }) => h('li', {}, h('b', { dir: 'ltr' }, item.sku), ' ', item.name || '', ' ', h('span', { class: 'small muted' }, STATUS[item.status || 'draft']), ' ',
+        wants(item) ? h('span', { class: 'small pos' }, '🎯 متحدد ليها') : can.edit ? h('button', { class: 'link small', onclick: () => choose(item) }, `➕ حدده لـ ${nm}`) : null))))
       : empty('كل منتجات الكتالوج موجودة على المنصة.');
-  } else if (ui.cmp === 'prep') content = prepList(env, channel, toPrep, opts);
-  else if (ui.cmp === 'ready') content = h('div', {},
+  } else if (ui.cmp === 'prep') content = h('div', {}, edits.length ? editsList(env, channel, edits, opts) : null, toPrep.length || !edits.length ? prepList(env, channel, toPrep, opts) : null);
+  else if (ui.cmp === 'ready') content = h('div', {}, pend.length ? pendingEdits(env, channel, pend, remotes) : null,
     can.push && P.CAPS[channel]?.create && ready.length ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, ready.map(i => i.id)) }, `🚀 ضيفهم على ${nm} (${ready.length})`),
       h('span', { class: 'small muted' }, 'معاينة الأول: اللي ناقصه تصنيف أو خصائص بيظهر «⛔ ناقص» ومش هيترفع')) : null,
-    readyOn(env, channel, i => !onIt.has(i.id) && (primary || P.prepDone(i, channel))));
+    pend.length && !ready.length ? null : readyOn(env, channel, i => !onIt.has(i.id) && prepped(i)));
   else if (ui.cmp === 'cfg') content = channelSettings(env, channel);
   else content = remotes.length ? h('div', {}, statBar(remotes), remoteTable(byStat(remotes), null, brand, can.cost)) : empty(pull ? 'مفيش منتجات على المنصة دي.' : 'لسه ماتسحبش منتجات المنصة دي.');
 
-  const toPush = P.CAPS[channel]?.push ? [...withDiff, ...(P.CAPS[channel].create ? notThere.filter(r => primary || P.prepDone(r.item, channel)) : [])].map(r => r.item.id) : [];
+  const toPush = P.CAPS[channel]?.push ? [...withDiff.filter(r => P.wantsOn(r.item, channel, brand, chSet) || !r.item.targets), ...(P.CAPS[channel].create ? notThere.filter(r => P.wantsOn(r.item, channel, brand, chSet) && prepped(r.item)) : [])].map(r => r.item.id) : [];
   const pushBtn = can.push && toPush.length ? h('button', { class: 'btn', onclick: () => pushDialog(env, toPush) }, `🚀 ارفع الفروق على ${CONNECTORS[channel]?.name} (${toPush.length})`) : null;
   return h('div', {},
     h('div', { class: 'bar' }, pullBtn, pushBtn, h('span', { class: 'small muted' }, pull ? `آخر سحب ${fmtAt(pull.at)} · ${pull.count} منتج` : 'لسه ماتسحبش', ' · ', capsNote(channel))),
@@ -561,12 +586,41 @@ function remoteTable(list, sel, brand, showCost, linkCell = null) {
       h('td', {}, r.salePrice != null ? money(r.salePrice, cur) : '—'), showCost ? h('td', {}, r.cost != null ? money(r.cost, cur) : '—') : null, h('td', {}, r.qty ?? '∞'),
       h('td', {}, STATUS[r.status] || r.status), h('td', {}, r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, '↗') : null, linkCell ? linkCell(r) : null))))));
 }
+// ─────────── تعديل على منتج مرفوع (منصة غير المتجر الأساسي) ───────────
+const fieldsTxt = fs => (fs || []).map(f => ({ name: 'الاسم', description: 'الوصف', images: 'الصور' })[f] || f).join('، ');
+// اتعدّل في الكتالوج ← يعدّي على قواعد المنصة الأول
+function editsList(env, channel, list, opts) {
+  const nm = CONNECTORS[channel]?.name || channel;
+  return h('section', { class: 'card' }, h('h4', {}, `✏️ منتجات على ${nm} واتعدّلت (${list.length})`),
+    h('p', { class: 'muted small' }, `التعديل حصل في الكتالوج بعد ما المنتج اتجهز لـ ${nm}. ظبّطه بقواعدها، وبعدها بيروح «مستني الرفع».`),
+    h('table', { class: 'diff' }, h('tbody', {}, list.map(it => h('tr', {}, h('td', {}, h('b', { dir: 'ltr' }, it.sku), h('div', { class: 'small' }, it.name || '')),
+      h('td', { class: 'small' }, 'اتغيّر: ', h('b', {}, fieldsTxt(P.editedSince(it, channel)))),
+      h('td', {}, env.can.edit ? h('button', { class: 'primary', onclick: () => prepDialog(env, it, channel, opts, true) }, '🧩 ظبّط التعديل') : null))))));
+}
+// اتظبط ومستني الرفع. المنصات دي بنحدّث عليها السعر والكمية بس من هنا، فالمحتوى بيتنسخ ويتحط من لوحتها ويتعلّم
+function pendingEdits(env, channel, list, remotes) {
+  const nm = CONNECTORS[channel]?.name || channel, byRef = new Map(remotes.map(r => [String(r.ref), r]));
+  const opts = { ...(env.state.settings?.channels?.[channel] || {}), brandName: env.brand.name };
+  const copy = (label, txt) => h('button', { class: 'link small', onclick: () => navigator.clipboard.writeText(txt).then(() => toast('📋 اتنسخ'), () => toast('⚠️ المتصفح منع النسخ')) }, label);
+  return h('section', { class: 'card' }, h('h4', {}, `✏️ تعديلات مستنية الرفع (${list.length})`),
+    h('p', { class: 'muted small' }, `الاسم والوصف والصور لمنتج موجود على ${nm} لسه بيتحدّثوا من لوحتها: انسخ، حدّثه هناك، وعلّم «✓ اترفع». السعر والكمية بيترفعوا من هنا عادي.`),
+    h('table', { class: 'diff' }, h('tbody', {}, list.map(it => {
+      const p = it.perChannel[channel].pending, d = P.channelDraft(it, channel, opts), url = it.links?.[channel]?.url || byRef.get(String(it.links?.[channel]?.ref))?.url;
+      return h('tr', {}, h('td', {}, h('b', { dir: 'ltr' }, it.sku), h('div', { class: 'small' }, it.name || '')),
+        h('td', { class: 'small' }, fieldsTxt(p.fields), ' ', p.fields.includes('name') ? copy('📋 الاسم', d.name) : null, ' ', p.fields.includes('description') ? copy('📋 الوصف', P.stripHtml(d.description)) : null, ' ',
+          p.fields.includes('images') ? d.images.map((u, i) => [h('a', { href: u, target: '_blank', rel: 'noopener' }, `🖼️ ${i + 1}`), ' ']) : null, url ? h('a', { href: url, target: '_blank', rel: 'noopener' }, 'صفحته ↗') : null),
+        h('td', {}, env.can.edit ? h('button', { class: 'primary', onclick: async () => {
+          const next = { ...it, perChannel: { ...it.perChannel, [channel]: { ...it.perChannel[channel], pending: null } } };
+          try { await saveItem(env, next, `رفع تعديل ${it.sku} على ${nm}`); it.perChannel = next.perChannel; toast('✅ اتعلّم'); env.redraw(false); } catch (e) { toast('⚠️ ' + e.message); }
+        } }, '✓ اترفع') : null));
+    }))));
+}
 // ─────────── «ربع الرحلة»: تجهيز المنتج لمنصة غير المتجر الأساسي ───────────
 function prepList(env, channel, list, opts) {
   if (!list.length) return empty('مفيش منتجات مستنية تتجهز للمنصة دي.');
   const nm = CONNECTORS[channel]?.name || channel;
   return h('div', {},
-    h('p', { class: 'muted small' }, `المنتجات اللي خلصت الرحلة ولسه ماتجهزتش لـ ${nm}: عنوان بقالب المنصة، وصف بصياغة مختلفة (عشان جوجل)، الصور حسب قواعدها، والسعر بقاعدتها. بعد «✅ جاهز» بتروح «جاهز ومستني يتضاف».`),
+    h('p', { class: 'muted small' }, `المنتجات اللي خلصت الرحلة ولسه ماتجهزتش لـ ${nm}: عنوان بقالب المنصة، وصف بصياغة مختلفة (عشان جوجل)، الصور حسب قواعدها، والسعر بقاعدتها. بعد «✅ جاهز» بتروح «مستني الرفع».`),
     env.can.edit ? prepBulk(env, channel, list, opts) : null,
     h('div', { class: 'table-wrap' }, h('table', { class: 'diff' },
       h('thead', {}, h('tr', {}, ['المنتج', 'العنوان على المنصة', 'السعر عليها', 'الناقص', ''].map(x => h('th', {}, x)))),
@@ -575,7 +629,7 @@ function prepList(env, channel, list, opts) {
         return h('tr', {}, h('td', {}, h('b', { dir: 'ltr' }, it.sku), h('div', { class: 'small' }, it.name || '')), h('td', { class: 'small' }, d.name),
           h('td', {}, f.price != null ? money(f.price, env.brand.currency || 'SAR') : '—'),
           h('td', { class: 'small' }, pr.length ? h('span', { class: 'neg' }, pr.join(' · ')) : '✓ كامل'),
-          h('td', {}, h('button', { class: 'primary', onclick: () => prepDialog(env, it, channel, opts) }, '🧩 جهّزه')));
+          h('td', {}, env.can.edit ? h('button', { class: 'primary', onclick: () => prepDialog(env, it, channel, opts) }, '🧩 جهّزه') : null));
       })))));
 }
 // بالجملة: صور على مقاس المنصة + صياغة الوصف (لو المنصة طالباها) لكل اللي لسه ناقصه، واحد ورا التاني. مابيعلّمش «جاهز».
@@ -587,7 +641,7 @@ function prepBulk(env, channel, list, opts) {
   let stop = false;
   const btn = h('button', { class: 'btn', onclick: async () => {
     if (btn.dataset.run) { stop = true; btn.textContent = 'بيقف بعد اللي شغال…'; return; }
-    if (!confirm(`نجهّز ${need.length} منتج لـ ${nm}؟${spec?.ai !== 'off' ? '\nشيل الخلفية بالذكاء بيستهلك من حساب Gemini.' : ''}`)) return;
+    if (!await uiConfirm(`نجهّز ${need.length} منتج لـ ${nm}؟${spec?.ai !== 'off' ? '\nشيل الخلفية بالذكاء بيستهلك من حساب Gemini.' : ''}`, { ok: 'جهّز' })) return;
     btn.dataset.run = '1'; btn.textContent = '⏹️ وقّف'; stop = false;
     let ok = 0; const errs = [];
     for (const [i, it] of need.entries()) {
@@ -604,12 +658,13 @@ function prepBulk(env, channel, list, opts) {
     }
     delete btn.dataset.run;
     toast(`✅ اتجهز ${ok} منتج` + (errs.length ? ` · ⚠️ ${errs.length} فيهم ملاحظات` : ''));
-    if (errs.length) alert(errs.slice(0, 15).join('\n'));
+    if (errs.length) uiAlert(`${errs.length} منتج فيهم ملاحظات:\n` + errs.slice(0, 15).join('\n'), { tone: 'warn' });
     env.redraw(true);
   } }, `🪄 جهّز صور ووصف الكل (${need.length})`);
   return h('div', { class: 'bar' }, btn, st);
 }
-function prepDialog(env, it, channel, opts) {
+// onIt: المنتج على المنصة فعلًا، وده تجهيز لتعديل حصل عليه
+function prepDialog(env, it, channel, opts, onIt = false) {
   const { store, brand, can } = env;
   const nm = CONNECTORS[channel]?.name || channel;
   const d = structuredClone(it);
@@ -654,13 +709,23 @@ function prepDialog(env, it, channel, opts) {
     h('span', { class: 'small muted' }, 'الصور الجديدة بتتحفظ في فولدر المنتج على الدرايف، والأصلية مابتتلمسش. راجع إن الذكاء ماغيّرش شكل المنتج.')) : null;
   const save = async done => {
     refresh();
-    if (done) { const pr = P.prepProblems(d, channel, opts); if (pr.length && !confirm('لسه ناقص: ' + pr.join('، ') + '\nتعلّمه جاهز برضه؟')) return; }
+    if (done) { const pr = P.prepProblems(d, channel, opts); if (pr.length && !await uiConfirm('تعلّمه جاهز برضه؟ لسه ناقص: ' + pr.join('، '), { ok: 'علّمه جاهز' })) return; }
     o.prep = done ? { done: true, at: new Date().toISOString(), by: env.user?.email || env.member?.email || null } : (o.prep || null);
-    if (!o.description) delete o.description;
+    if (done) {
+      const ed = P.editedSince(it, channel);
+      if (onIt && ed.length && !P.CAPS[channel]?.primary) o.pending = { fields: [...new Set([...(o.pending?.fields || []), ...ed])], at: new Date().toISOString() };
+      o.src = { ...P.srcSig(it), ...(o.src?.price != null ? { price: o.src.price } : {}) }; // السعر بيترفع لوحده
+    }
+    if (!o.description) o.description = null;
     try { await saveItem(env, d, `${done ? 'جهّز' : 'عدّل تجهيز'} ${it.sku} لـ ${nm}`); it.perChannel = d.perChannel; box.close(); toast(done ? `✅ ${it.sku} جاهز لـ ${nm}` : '✅ اتحفظ'); env.redraw(false); }
     catch (e) { toast('⚠️ ' + e.message); }
   };
+  const ed = P.editedSince(it, channel);
   const box = modal(h('h3', {}, `🧩 تجهيز ${it.sku} لـ ${nm}`),
+    ed.length ? h('div', { class: 'card small' }, '✏️ اتغيّر في الكتالوج: ', h('b', {}, fieldsTxt(ed)), '. اللي مكتوب هنا هو نسخة المنصة القديمة، فراجعه على الجديد.',
+      ed.includes('name') ? h('div', {}, 'الاسم الجديد: ', h('b', {}, it.name || '')) : null,
+      ed.includes('description') ? h('details', {}, h('summary', {}, 'الوصف الجديد'), h('div', { style: 'white-space:pre-line' }, P.stripHtml(it.description || ''))) : null,
+      ed.includes('images') ? h('div', {}, 'الصور الجديدة تحت: علّمها أو جهّزها لمقاس المنصة.') : null) : null,
     h('label', {}, `العنوان على ${nm}${opts.maxTitle ? ` (الحد ${opts.maxTitle} حرف)` : ''}`),
     h('input', { value: o.name || '', dir: 'auto', style: 'width:100%', oninput: e => { o.name = e.target.value; refresh(); } }),
     h('label', {}, 'الوصف على المنصة دي (صياغة مختلفة عن المتجر عشان جوجل). فاضي = نفس وصف الكتالوج'),
@@ -811,7 +876,7 @@ async function bulkLink(env, channel) {
     h('div', { class: 'table-wrap', style: 'max-height:60vh' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['', `على ${nm}`, 'في الكتالوج', 'الثقة', 'ليه'].map(x => h('th', {}, x)))), rows)),
     h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async e => {
       if (!pick.size) return toast('مفيش حاجة متختارة');
-      if (dupes().size && !confirm('فيه منتج كتالوج متختار لأكتر من منتج على المنصة (آخر واحد هو اللي هيتربط). تكمّل؟')) return;
+      if (dupes().size && !await uiConfirm('تربط برضه؟ فيه منتج كتالوج متختار لأكتر من منتج على المنصة (آخر واحد هو اللي هيتربط).', { ok: 'اربط برضه' })) return;
       e.target.disabled = true; e.target.textContent = 'بيربط…';
       let ok = 0;
       for (const [ref, id] of pick) {
@@ -847,7 +912,7 @@ function linkPicker(env, channel) {
 function capsNote(c) {
   const k = P.CAPS[c];
   if (!k) return 'المنصة دي لسه مالهاش منتجات هنا.';
-  return [k.pull ? 'بنسحب منتجاتها ومخزونها' + (k.auto ? ' كل 6 ساعات' : '') : null, k.push ? (k.create ? 'بنرفع عليها الجديد والتعديلات' : 'بنحدّث الموجود عليها (السعر والكمية)') : 'قراءة بس لحد دلوقتي'].filter(Boolean).join(' · ');
+  return [k.pull ? 'بنسحب منتجاتها ومخزونها' + (k.auto ? ' كل 6 ساعات' : '') : null, k.push ? (k.create ? k.primary ? 'بنرفع عليها الجديد والتعديلات' : 'بنرفع عليها الجديد وتعديل السعر والكمية' : 'بنحدّث الموجود عليها (السعر والكمية)') : 'قراءة بس لحد دلوقتي'].filter(Boolean).join(' · ');
 }
 // إعدادات منصة واحدة (جوه مساحتها): الضريبة، قاعدة السعر والكمية، الأقسام، والحقول الثابتة للمنتج الجديد
 function channelSettings(env, c) {
@@ -908,7 +973,7 @@ function stockCard(env, s, save) {
     const { rows } = P.match(state.items, [...rem.values()], home);
     const list = rows.filter(r => r.remote && r.remote.qty != null && P.toNum(r.item.qty) !== P.toNum(r.remote.qty));
     if (!list.length) return toast(`كميات الكتالوج زي ${homeName} بالظبط`);
-    if (!confirm(`تاخد الكمية من ${homeName} لـ ${list.length} منتج في الكتالوج؟`)) return;
+    if (!await uiConfirm(`تاخد الكمية من ${homeName} لـ ${list.length} منتج في الكتالوج؟`, { ok: 'خد الكميات' })) return;
     e.target.disabled = true;
     for (const { item, remote } of list) await saveItem(env, { ...item, qty: remote.qty });
     env.store.log('products', `خد الكميات من ${homeName} (${list.length} منتج)`, { brandId: brand.id });
@@ -926,7 +991,10 @@ function stockCard(env, s, save) {
     } }), ' شغّال', s.stock.since ? h('span', { class: 'small muted' }, ` (من ${new Date(s.stock.since).toLocaleString('ar-EG')})`) : null),
     h('h4', {}, '🔔 تنبيه الفروق'),
     h('p', { class: 'muted small' }, 'بعد كل سحب (كل 6 ساعات): لو سعر أو كمية على منصة غير الكتالوج، أو منتج خلص عليها، بيوصل إشعار لمسؤول المنصة ومدير قسم المنتجات. الجديد بس.'),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !s.alerts.off, onchange: async e => { s.alerts.off = !e.target.checked; await save(e.target.checked ? 'شغّل تنبيه فروق المنصات' : 'وقّف تنبيه فروق المنصات'); } }), ' شغّال'));
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !s.alerts.off, onchange: async e => { s.alerts.off = !e.target.checked; await save(e.target.checked ? 'شغّل تنبيه فروق المنصات' : 'وقّف تنبيه فروق المنصات'); } }), ' شغّال'),
+    h('h4', {}, '🛒 تنبيه «مستني الرفع»'),
+    h('p', { class: 'muted small' }, 'أول ما منتج أو تعديل يستنى الرفع على منصة، بيوصل إشعار لمسؤولها (بيتراجع كل نص ساعة). ولو قعد من غير رفع بيتصعّد لمدير قسم المنتجات.'),
+    h('label', {}, 'يتصعّد بعد كام يوم (0 = من غير تصعيد) ', h('input', { type: 'number', min: 0, max: 60, style: 'width:80px', value: s.alerts.waitDays ?? 3, onchange: async e => { s.alerts.waitDays = Math.max(0, P.toNum(e.target.value) ?? 3); await save(`تصعيد «مستني الرفع» بعد ${s.alerts.waitDays} يوم`); } })));
 }
 // ─────────── الإعدادات: أعمدة البراند الخاصة (إعدادات كل منصة جوه تابها) ───────────
 function settingsTab(env) {
@@ -938,7 +1006,7 @@ function settingsTab(env) {
   const fillFields = () => list.replaceChildren(...s.fields.map((f, i) => h('tr', {},
     h('td', {}, h('input', { value: f.label || '', placeholder: 'اسم العمود', onchange: e => { f.label = e.target.value.trim(); if (!f.id) f.id = 'f' + Date.now().toString(36); } })),
     h('td', {}, h('select', { onchange: e => { f.type = e.target.value; } }, Object.entries(FIELD_TYPES).map(([k, l]) => h('option', { value: k, selected: (f.type || 'text') === k }, l)))),
-    h('td', {}, h('button', { class: 'link', onclick: () => { if (confirm(`تشيل عمود «${f.label}»؟ (القيم اللي فيه بتفضل محفوظة لو رجّعته)`)) { s.fields.splice(i, 1); fillFields(); } } }, '✖')))));
+    h('td', {}, h('button', { class: 'link', onclick: async () => { if (await uiConfirm(`تشيل عمود «${f.label}»؟ (القيم اللي فيه بتفضل محفوظة لو رجّعته)`, { ok: 'شيل العمود', danger: true })) { s.fields.splice(i, 1); fillFields(); } } }, '✖')))));
   fillFields();
   return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },
     h('div', { class: 'card' }, h('h3', {}, '🧩 أعمدة خاصة بـ ' + brand.name),

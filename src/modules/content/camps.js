@@ -2,6 +2,7 @@
 // (بريف ← مراجعة ← تصوير/تصميم ← اعتماد الإعلانات ← اترفعت). من هنا: فتح كامبين، إضافة قطعة، ملاحظة، إيقاف/تشغيل، قفل.
 // الداتا في الاستوديو والإجراءات بسيرفره (campCreate / campAdd / campNote / campHold / campClose) بنفس صلاحياته.
 import { h, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, CAMP_ROLES, piecesFrom, rolesOf, studioApi, pieceInfo } from './mine.js';
 import * as M from './plan-model.js';
@@ -14,7 +15,7 @@ export async function render(ctx) {
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
   (async () => {
     try {
-      const R = await remoteDb(store, 'studio'), api = studioApi(ctx, R);
+      const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email), api = studioApi(ctx, R);
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase();
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
@@ -72,7 +73,7 @@ export async function render(ctx) {
           if (openSet.has(c.id)) fill();
           const msg = h('span', { class: 'small', style: 'color:#b3261e' });
           const closeB = h('button', { class: 'btn small' }, active ? '✅ اقفل الكامبين' : '↩️ افتحها تاني');
-          closeB.onclick = () => { if (active && g.working && !confirm(`لسه فيه ${g.working} قطعة شغالة. تقفل الكامبين برضو؟`)) return; run(closeB, msg, 'campClose', { id: c.id, reopen: !active }); };
+          closeB.onclick = async () => { if (active && g.working && !await uiConfirm(`تقفل الكامبين؟ لسه فيه ${g.working} قطعة شغالة.`, { ok: 'اقفل الكامبين' })) return; run(closeB, msg, 'campClose', { id: c.id, reopen: !active }); };
           const overdue = active && M.day(c.due) && M.day(c.due) < today;
           return h('div', { class: 'card camp-card' },
             h('div', { class: 'ff-o-head' }, h('b', { style: 'font-size:1.05em' }, '📣 ', c.name), h('span', { class: 'chip', style: active ? '' : 'color:#1b7a3d' }, active ? 'شغالة' : 'مقفولة ✓'),

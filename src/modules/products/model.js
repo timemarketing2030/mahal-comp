@@ -48,6 +48,7 @@ export const fromChannel = {
     const st = p.status === 'hidden' ? 'hidden' : p.status === 'out' || p.is_available === false && !p.unlimited_quantity ? 'out' : 'live';
     const regular = amount(p.regular_price) ?? amount(p.price);
     const sale = amount(p.sale_price);
+    const optName = new Map((p.options || []).flatMap(o => (o.values || []).map(v => [String(v.id), text(v.name)]))); // اسم قيمة الخيار (المقاس)
     return {
       ref: String(p.id), channel: 'salla', sku: p.sku || null, name: text(p.name),
       category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(c => ({ id: String(c.id), name: c.name || '' })),
@@ -63,7 +64,9 @@ export const fromChannel = {
       // الخيارات (مقاسات/أحجام): كود كل خيار تحت المنتج الأب
       variants: (p.skus || []).map(x => {
         const reg = amount(x.regular_price) || amount(x.price), sl = amount(x.sale_price);
-        return { id: String(x.id), sku: x.sku || null, price: withTax(reg, taxPct), salePrice: sl && sl < reg ? withTax(sl, taxPct) : null };
+        const nm = (x.related_option_values || []).map(v => optName.get(String(v?.id ?? v))).filter(Boolean).join(' · ');
+        return { id: String(x.id), sku: x.sku || null, price: withTax(reg, taxPct), salePrice: sl && sl < reg ? withTax(sl, taxPct) : null,
+          ...(nm ? { name: nm } : {}), ...(x.unlimited_quantity ? { qty: null } : x.stock_quantity != null ? { qty: toNum(x.stock_quantity) ?? 0 } : {}) };
       }),
       status: st, rawStatus: p.status || null, url: p.urls?.customer || p.url || null, adminUrl: p.urls?.admin || null,
     };
@@ -83,7 +86,7 @@ export const fromChannel = {
       tags: (p.tags || []).map(t => t.name).filter(Boolean),
       images: (p.images || []).map(i => i.src).filter(Boolean),
       status: p.status !== 'publish' ? 'hidden' : p.stock_status === 'outofstock' ? 'out' : 'live',
-      url: p.permalink || null, adminUrl: null,
+      url: p.permalink || null, adminUrl: null, ...(p.type === 'variable' ? { variable: true } : {}),
     };
   },  // ترينديول: كل «variant» (باركود) منتج لوحده. الصف = المحتوى + variant واحد (_v). الأسعار شامل الضريبة.
   trendyol(p, { taxPct = 0 } = {}) {
@@ -453,7 +456,7 @@ export function forChannel(it, channel, opts = {}) {
 // ─────────── «ربع الرحلة»: تجهيز المنتج لمنصة غير المتجر الأساسي ───────────
 // إعدادات المنصة: titleTpl (زي «{name} - {brand}»، وأي عمود في الكتالوج أو أعمدة البراند)، maxTitle، minImages، maxImages،
 // imageNote (قاعدة الصور للمراجع)، rewrite (الوصف لازم صياغة مختلفة عشان جوجل) + contentRule (تعليمات الصياغة).
-// المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by } }
+// المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by }, src: بصمة المحتوى, pending: { fields, at } }
 export const isPrimary = (channel, opts = {}) => opts.primary === true || opts.primary === false ? opts.primary : !!CAPS[channel]?.primary;
 const fillTpl = (tpl, it, brandName = '') => String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => k === 'brand' ? brandName : text(it[k] ?? it.custom?.[k] ?? ''))
   .replace(/\s+([-|،,])\s*(?=$|[-|،,])/g, '').replace(/^[\s\-|،,]+|[\s\-|،,]+$/g, '').replace(/\s+/g, ' ').trim();
@@ -500,6 +503,73 @@ export function prepProblems(it, channel, opts = {}) {
   return out;
 }
 export const prepDone = (it, channel) => !!it?.perChannel?.[channel]?.prep?.done;
+
+// ─────────── يترفع فين؟ والتعديل بعد الرفع ───────────
+// منصات البراند المتربطة اللي قسم المنتجات بيشتغل عليها
+export const liveChannels = brand => PRODUCT_CHANNELS.filter(t => (brand?.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
+// المنتج متختار للمنصة دي؟ targets.<منصة> = نعم/لا (بيتحدد بعد رحلة المنتج). لسه ماتحددش: المتجر الأساسي بس، أو منصة اتجهز ليها قبل كده
+export function wantsOn(it, channel, brand, opts = {}) {
+  if (it?.targets) return !!it.targets[channel];
+  if (isPrimary(channel, opts) || liveChannels(brand).length < 2) return true;
+  const ov = it?.perChannel?.[channel] || {};
+  return !!(ov.prep?.done || ov.description || ov.images?.length || ov.listing?.category || ov.listing?.asin);
+}
+// خلص الرحلة ومتختار للمنصة ولسه مش عليها
+export const pendingOn = (items, channel, brand, opts = {}) => (items || []).filter(i => !i.deleted && ['ready', 'live'].includes(i.status)
+  && !i.listed?.[channel] && !i.links?.[channel]?.ref && wantsOn(i, channel, brand, opts));
+// بصمة المحتوى في الكتالوج (الاسم والوصف والصور). perChannel.<منصة>.src = البصمة اللي المنصة اتجهزت عليها،
+// فأي تعديل بعدها بيرجّع المنتج لرحلة المنصة القصيرة (وفي المتجر الأساسي بيستنى الرفع على طول).
+const strSig = s => { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0; return s.length + ':' + h.toString(36); };
+// السعر في البصمة بس مايرجّعش لرحلة المنصة: تعديله بيترفع على طول.
+const CONTENT = ['name', 'description', 'images'];
+export const SRC_FIELDS = [...CONTENT, 'price'];
+export const srcSig = it => ({ name: strSig(text(it?.name)), description: strSig(stripHtml(it?.description || '')), images: imagesSig(it?.images), price: [toNum(it?.price), toNum(it?.salePrice)].join('|') });
+export function editedSince(it, channel, fields = CONTENT) {
+  const was = it?.perChannel?.[channel]?.src;
+  if (!was) return [];
+  const now = srcSig(it);
+  return fields.filter(f => was[f] != null && was[f] !== now[f]);
+}
+// قبل حفظ تعديل: المنصة اللي مالهاش بصمة بتاخد بصمة المحتوى القديم، عشان التعديل ده يتحسب عليها
+export function keepSrc(it, before, channels) {
+  const now = srcSig(it);
+  if (!before || SRC_FIELDS.every(f => before[f] === now[f])) return it.perChannel;
+  const pc = { ...(it.perChannel || {}) };
+  for (const c of channels) pc[c] = { ...(pc[c] || {}), src: { ...before, ...(pc[c]?.src || {}) } };
+  return pc;
+}
+// قيم اتاخدت من المنصة للكتالوج: بصمة المنصة دي بتمشي معاها في الحقول دي بس (مش تعديل مستني يترفع عليها)
+export function tookFrom(it, channel, fields = null, before = null) {
+  const now = srcSig(it), f = fields ? SRC_FIELDS.filter(x => fields.includes(x) || (x === 'price' && fields.includes('salePrice'))) : SRC_FIELDS;
+  const src = { ...(before || {}), ...(it.perChannel?.[channel]?.src || {}), ...Object.fromEntries(f.map(x => [x, now[x]])) };
+  return { ...(it.perChannel || {}), [channel]: { ...(it.perChannel?.[channel] || {}), src } };
+}
+// حالة المنتج على منصة (row من match):
+// up مرفوع · hidden مخفي عليها · edit فيه تعديل مارفعش (fields، وfix = محتاج يتظبط بقواعدها الأول) · diff فيه فرق مش من تعديل معروف
+// · wait جاهز ومستني الرفع · prep محتاج رحلتها القصيرة · '' مش متختار ليها أو لسه في الرحلة
+export function channelState({ item: it, remote, diffs = [] }, channel, brand, opts = {}) {
+  const primary = isPrimary(channel, opts), wants = wantsOn(it, channel, brand, opts);
+  if (!remote && !it.links?.[channel]?.ref && !it.listed?.[channel]) {
+    if (!wants || !['ready', 'live'].includes(it.status)) return { s: '' };
+    return { s: primary || (prepDone(it, channel) && !editedSince(it, channel).length) ? 'wait' : 'prep' };
+  }
+  const off = remote?.status === 'hidden' ? 'hidden' : 'up';
+  if (!wants || !remote) return { s: off };
+  const has = f => diffs.some(d => d.field === f || (f === 'price' && d.field === 'salePrice'));
+  const ed = editedSince(it, channel, SRC_FIELDS), price = ed.includes('price') && has('price') ? ['price'] : [];
+  if (CAPS[channel]?.primary) {
+    const f = ed.filter(has);
+    if (f.length) return { s: 'edit', fields: f, ...(!primary && f.some(x => x !== 'price') ? { fix: true } : {}) };
+  } else {
+    const fix = ed.filter(f => f !== 'price'), f = [...new Set([...fix, ...(it.perChannel?.[channel]?.pending?.fields || []), ...price])];
+    if (f.length) return { s: 'edit', fields: f, ...(fix.length ? { fix: true } : {}) };
+  }
+  if (off === 'hidden') return { s: off };
+  return { s: (primary ? SRC_FIELDS : ['price']).some(has) ? 'diff' : 'up' };
+}
+// كل اللي مستني على المنصة (جديد أو تعديل)
+export const waitingOn = (items, remotes, channel, brand, opts = {}) => match(items.filter(i => !i.deleted), remotes, channel, opts).rows
+  .map(r => ({ item: r.item, ...channelState(r, channel, brand, opts) })).filter(x => ['wait', 'prep', 'edit'].includes(x.s));
 
 // السعر على المنصة دي مختلف عن الكتالوج (قاعدة أو تعديل خاص)؟ ساعتها «خد السعر من المنصة» يبوّظ الكتالوج
 export const priceAdjusted = (it, channel, opts = {}) => !!(toNum(opts.markupPct) || toNum(opts.markupAdd) || toNum(opts.roundTo) || CAPS[channel]?.singlePrice
@@ -635,7 +705,9 @@ export function planPush(type, it, remote, opts = {}) {
   const lossWarn = !(opts.allowLoss || it.allowLoss) && problems(it, { rule: opts.rule }).includes('ربح بالسالب') ? `ربح بالسالب (${profit(it, 15, opts.rule)})` : null;
   // سلة: الإظهار/الإخفاء ليه أمر لوحده (POST products/{id}/status)، فبيتبعت بعد التحديث
   const all = diff(it, remote);
-  const statusTo = !opts.only && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
+  // منتج اتعلّم «نفدت الكمية» على سلة وكميته في الكتالوج مفتوحة أو صفر: الرفع مايرجّعهوش متاح
+  const soldOut = remote.status === 'out' && it.status !== 'hidden' && !(toNum(it.qty) > 0);
+  const statusTo = !soldOut && (!opts.only || opts.only.includes('status')) && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
   // سلة: الصور الجديدة بتترفع واحدة واحدة وبعدين القديمة بتتمسح (عشان المنتج مايفضلش من غير صور)
   const images = !opts.only && type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
   // only: تحديث حقول معيّنة بس (زي الكمية من «مخزون واحد»)

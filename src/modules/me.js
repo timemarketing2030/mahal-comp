@@ -1,5 +1,6 @@
 // حسابي: البصمة على الأجهزة، قفل التطبيق بالبصمة، إشعارات الموبايل، وآخر جلساتي.
 import { h, card, empty } from '../core/ui.js';
+import { uiConfirm } from '../core/dialog.js';
 import { passkeySupported, platformAvailable, registerPasskey, forgetPasskey, knownPasskeys } from '../core/passkey.js';
 import { dur } from './sessions-view.js';
 import { iosNotInstalled } from '../core/store.js';
@@ -39,7 +40,7 @@ async function passkeys({ store, user }, redraw) {
       h('span', {}, '📱 ', h('b', {}, p.device || 'جهاز'), here.has(p.id) ? h('small', { class: 'pill green' }, ' الجهاز ده') : null,
         h('br'), h('small', { class: 'muted' }, 'اتسجلت ', when(p.createdAt), ' · آخر استخدام ', when(p.lastUsed))),
       h('button', { class: 'link danger', onclick: async () => {
-        if (!confirm('تمسح البصمة دي؟ الجهاز ده مش هيقدر يدخل بيها تاني.')) return;
+        if (!await uiConfirm('تمسح البصمة دي؟ الجهاز ده مش هيقدر يدخل بيها تاني.', { ok: 'امسح البصمة', danger: true })) return;
         await store.deletePasskey(p.id); forgetPasskey(p.id); if (here.has(p.id)) localStorage.removeItem(lockKey); await redraw();
       } }, 'امسح')))) : empty('مفيش بصمة متسجلة لحسابك لسه.'),
     h('div', { style: 'margin-top:10px' }, add, msg), lock);

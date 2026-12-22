@@ -1,6 +1,7 @@
 // تاب «النشر» في استوديو المحتوى: جدولة منشور على حسابات السوشيال بتاعة البراند المفتوح بس (عن طريق OneUp).
-// الحسابات بتتوزع على البراندات من الإدارة ← النشر على السوشيال. المعتمد ومدير الاستوديو بس يجدولوا.
+// الحسابات بتتوزع على البراندات من الإدارة ← حسابات السوشيال. المعتمد ومدير الاستوديو بس يجدولوا.
 import { h, card, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 
 const ICON = { يوتيوب: '▶️', فيسبوك: '📘', إنستجرام: '📸', 'تيك توك': '🎵', سناب: '👻' };
 const pad = n => String(n).padStart(2, '0');
@@ -31,7 +32,7 @@ export async function render({ store, brand }) {
 
   if (!info.accounts.length) return h('div', {}, card('النشر على السوشيال',
     h('p', {}, 'مفيش حسابات سوشيال متربوطة بالبراند ده لسه.'),
-    h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط والمفاتيح ← النشر على السوشيال.')), log);
+    h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط والمفاتيح ← حسابات السوشيال.')), log);
   if (!info.canSchedule) return h('div', {}, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
 
   const checks = info.accounts.map(a => ({ a, box: h('input', { type: 'checkbox', checked: true }) }));
@@ -71,7 +72,7 @@ export async function render({ store, brand }) {
   const go = h('button', { class: 'primary', onclick: async () => {
     const accountIds = checks.filter(c => c.box.checked).map(c => c.a.id);
     const names = checks.filter(c => c.box.checked).map(c => `${c.a.network} ${c.a.name}`).join('، ');
-    if (!draft.checked && !confirm(`المنشور هينزل فعلًا على: ${names}\nفي ${at.value.replace('T', ' ')}.\nمتأكد؟`)) return;
+    if (!draft.checked && !await uiConfirm(`تجدول المنشور؟ هينزل فعلًا على: ${names}\nالميعاد: ${at.value.replace('T', ' ')}`, { ok: 'جدول النشر' })) return;
     go.disabled = true; msg.className = 'small'; msg.textContent = 'بيبعت لـ OneUp…';
     try {
       const r = await store.call('oneup', { action: 'schedule', brandId: brand.id, accountIds, kind: kind.value.replace('story-', '').replace('carousel', 'image'), story: kind.value.startsWith('story-'), igFeed: igGrid.checked, snap: kind.value === 'video' ? snapSel.value : 'story',

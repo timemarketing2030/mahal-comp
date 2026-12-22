@@ -49,9 +49,11 @@ service cloud.firestore {
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
           allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series']);
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads']);
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads', 'studio', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
         }
         match /m/ads/{rest=**} { allow read: if canSee(b, 'ads'); allow write: if false; }
+        // صفوف استوديو المحتوى (المنقولة من الاستوديو القديم): القراية لأهل قسم المحتوى، والكتابة من دالة studio بس
+        match /m/studio/{rest=**} { allow read: if canSee(b, 'content'); allow write: if false; }
         // المنتجات: الكتالوج للي ليه دور يقرا، والكاتب فأعلى يعدّل. التكلفة لمدير القسم والحسابات بس.
         // نسخة المنصة (remote) السيرفر بس اللي يكتبها، والإعدادات لمدير القسم.
         // الكاتب/المعتمد مايلمسش رحلة المنتج ولا لينكات المنصات (السيرفر بس)، ومايحطش «جاهز للرفع» إلا المعتمد، ومايمسحش
@@ -138,14 +140,15 @@ service cloud.firestore {
           : p[0] == 'b' && p.size() == 2 ? inBrand(p[1])
           : p[0] == 'bm' && p.size() == 3 ? (boss() || (member() && (role(p[1], p[2]) != null || me().get('brands', {}).get(p[1], {}).get('manager', false) == true)))
           : p[0] == 'dm' && p.size() == 3 ? member() && (p[1] == email() || p[2] == email())
+          : p[0] == 'me' && p.size() == 2 ? member() && p[1] == email()
           : p[0] == 'g' ? member() && email() in get(/databases/$(database)/documents/workspaces/$(ws)/chats/$(c)).data.get('members', [])
           : false;
       }
       match /chats/{c} {
         allow read: if chatOk(c) || (member() && email() in resource.data.get('members', []));
         allow create, delete: if false;
-        // ✓✓ في الخاص: كل طرف يكتب وقت قرايته هو بس (seen.<إيميله> = وقت دلوقتي)
-        allow update: if c.split('~')[0] == 'dm' && member() && email() in resource.data.get('members', [])
+        // ✓✓ ومين شاف: كل واحد يقدر يشوف المحادثة يكتب وقت قرايته هو بس (seen.<إيميله> = وقت دلوقتي)
+        allow update: if chatOk(c)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
           && request.resource.data.seen.diff(resource.data.get('seen', {})).affectedKeys().hasOnly([email()])
           && request.resource.data.seen[email()] == request.time;
