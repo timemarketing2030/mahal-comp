@@ -46,28 +46,39 @@ async function refresh(brandId, { force = false, quick = false } = {}) {
     for (const c of collabs) for (const p of c.products || []) if (p.sku && (p.cost == null || p.cost === '')) p.cost = cat.get(String(p.sku).trim().toLowerCase()) ?? null;
   }
 
-  // 1) مبيعات الأكواد
-  const codes = [...new Set(collabs.filter(c => !c.deleted && c.couponCode).map(c => M.code(c.couponCode)))];
+  // 1) مبيعات الأكواد: كل تعاون من طلبات البراند بتاعه (القسم عام، والكامبين بيحدد البراند)
+  const live = collabs.filter(c => !c.deleted && c.couponCode);
+  const codes = [...new Set(live.map(c => M.code(c.couponCode)))];
   let stats = (await D.doc(`${I}/stats/coupons`).get()).data() || {};
   if (codes.length && !quick) {
     const since = new Date(Date.now() - ORDERS_DAYS * 864e5).toISOString();
-    const os = await D.collection(`${B}/orders`).where('createdAt', '>=', since).select('status', 'total', 'coupons', 'createdAt').get();
-    stats = { codes: M.couponStatsFrom(os.docs.map(d => d.data()), codes), at: new Date().toISOString(), orders: os.size };
+    const groups = new Map();
+    for (const c of live) { const b = M.brandOf(c, brandId); if (!groups.has(b)) groups.set(b, new Set()); groups.get(b).add(M.code(c.couponCode)); }
+    const all = {}; let orders = 0;
+    for (const [b, set] of groups) {
+      const os = await D.collection(`${WS}/brands/${b}/orders`).where('createdAt', '>=', since).select('status', 'total', 'coupons', 'createdAt').get().catch(() => null);
+      if (!os) continue;
+      orders += os.size;
+      Object.assign(all, M.couponStatsFrom(os.docs.map(d => d.data()), [...set]));
+    }
+    stats = { codes: all, at: new Date().toISOString(), orders };
     await D.doc(`${I}/stats/coupons`).set(stats);
   }
 
-  // 2) التعاون المدفوع ← مصروف تسويق في الحسابات (إلا لو البراند قافل ده)
+  // 2) التعاون المدفوع ← مصروف تسويق في حسابات البراند بتاعه (إلا لو البراند قافل ده)
   let expenses = 0;
-  if (!brand.modules?.influencers?.noAccounting) {
-    const batch = D.batch();
-    for (const c of collabs) {
-      if (!c.paid && !c.deleted && c.stage !== 'cancelled') continue; // مالوش مصروف ومااتعملّوش قبل كده
-      const e = M.expenseFor(c, stats);
-      batch.set(D.doc(`${B}/m/accounting/expenses/${e.id}`), { ...e.data, at: new Date().toISOString(), by: 'influencers' }, { merge: true });
-      expenses++;
-    }
-    if (expenses) await batch.commit();
+  const brandsCache = new Map([[brandId, brand]]);
+  const brandDoc = async b => { if (!brandsCache.has(b)) brandsCache.set(b, (await D.doc(`${WS}/brands/${b}`).get()).data() || null); return brandsCache.get(b); };
+  const batch = D.batch();
+  for (const c of collabs) {
+    if (!c.paid && !c.deleted && c.stage !== 'cancelled') continue; // مالوش مصروف ومااتعملّوش قبل كده
+    const target = M.brandOf(c, brandId), tb = await brandDoc(target);
+    const e = M.expenseFor(c, stats);
+    if (tb && !tb.modules?.influencers?.noAccounting) { batch.set(D.doc(`${WS}/brands/${target}/m/accounting/expenses/${e.id}`), { ...e.data, at: new Date().toISOString(), by: 'influencers' }, { merge: true }); expenses++; }
+    // لو التعاون اتنقل لبراند تاني: يتشال من حسابات البراند الأساسي
+    if (target !== brandId) batch.set(D.doc(`${B}/m/accounting/expenses/${e.id}`), { deleted: true, source: 'influencers', collabId: c.id, at: new Date().toISOString() }, { merge: true });
   }
+  if (expenses || collabs.some(c => M.brandOf(c, brandId) !== brandId)) await batch.commit();
 
   // 3) الباك أب: لو فيه تغيير من آخر مرة (أو طلب يدوي)
   const changed = [...people, ...collabs].some(x => (x.at || '') > (last.at || '')) || (stats.at || '') > (last.at || '');
@@ -88,9 +99,12 @@ async function refresh(brandId, { force = false, quick = false } = {}) {
 }
 
 export const influencersCatalog = onCall({ region: 'europe-west1', timeoutSeconds: 60, memory: '512MiB' }, async req => {
-  const { brandId } = req.data || {};
+  const { brandId, of } = req.data || {};
   await roleOf(req.auth, brandId);
-  return { items: await catalog(brandId) };
+  // of: كتالوج براند تاني (الكامبين لبراند غير البراند الأساسي للقسم)
+  const target = of && /^[\w-]{1,60}$/.test(of) ? of : brandId;
+  if (target !== brandId && !(await db().doc(`${WS}/brands/${target}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+  return { items: await catalog(target) };
 });
 
 // بعد كل حفظ (المتصفح بينادي) + مرة كل يوم: أكواد الخصم + الحسابات + الباك أب (لو فيه تغيير)

@@ -67,7 +67,9 @@ export const MODULES = [
   },
   {
     // قسم لوحده في القايمة (قرار اسلام 21-12: منفصل عن المحتوى، وهيترْبط بحملات الإعلانات). بياناته: brands/<b>/m/influencers/…
-    id: 'influencers', name: 'البلوجرز والمؤثرين', icon: '🤳', scope: 'brand', status: 'live',
+    // 22-12 (اسلام): القسم عام عند مسؤولة البلوجرز بقايمة بلوجرز واحدة لكل البراندات، والبراند بيتختار جوه الكامبين/التعاون.
+    // البيانات فاضلة تحت «البراند الأساسي» للقسم (modules.influencers.home، أو أول براند مفعّل فيه)، وبيفتح من «صفحتي».
+    id: 'influencers', name: 'البلوجرز والمؤثرين', icon: '🤳', scope: 'brand', status: 'live', hubPick: true, hubOne: true,
     roles: ['viewer', 'coordinator', 'manager'], load: () => import('./influencers/index.js'),
     config: [{ id: 'noAccounting', type: 'bool', label: 'ماتنزّلش تكلفة التعاونات المدفوعة في الحسابات (الافتراضي إنها بتنزل كمصروف تسويق)' }],
   },

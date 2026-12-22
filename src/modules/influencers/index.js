@@ -4,11 +4,12 @@
 // السيرفر (functions/src/influencers.js) بعد كل حفظ ومرة كل يوم: بيحسب مبيعات أكواد الخصم من الطلبات، وبينزّل التعاون المدفوع
 // في الحسابات كمصروف تسويق، وبياخد باك أب لشيت «باك أب - <البراند>» لو فيه تغيير.
 import { h, card, empty, money } from '../../core/ui.js';
-import { uiConfirm } from '../../core/dialog.js';
+import { uiConfirm, uiForm } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
 import * as M from './model.js';
 import { libraryTab, uploadBox, mediaCard } from './library.js';
 
-const ui = { tab: 'dash', q: '', status: '', region: '', city: '', plat: '', tier: '', minF: '', minEng: '', minViews: '', strength: '', success: '', prod: '', sort: 'name', stage: '', edit: null, ym: null, rec: { product: '', region: '', budget: '' } };
+const ui = { tab: 'dash', q: '', status: '', region: '', city: '', plat: '', tier: '', minF: '', minEng: '', minViews: '', strength: '', success: '', prod: '', sort: 'name', moreOpen: false, sel: new Set(), stage: '', edit: null, ym: null, rec: { product: '', region: '', budget: '' } };
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymLabel = ym => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' }).format(new Date(ym + '-15T12:00:00Z'));
 const shiftYm = (ym, d) => { const [y, m] = ym.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + d, 15)); return t.toISOString().slice(0, 7); };
@@ -20,6 +21,10 @@ const waLink = p => { const d = M.phoneKey(p); return d ? `https://wa.me/966${d}
 
 export async function render(ctx) {
   const { store, brand, member, role } = ctx;
+  // القسم عام لكل البراندات: البيانات تحت البراند الأساسي (brand)، والكامبين/التعاون بيختار البراند اللي ليه من دول
+  const allBrands = (ctx.brands?.length ? ctx.brands : [brand]).filter(Boolean);
+  const brandName = id => allBrands.find(b => b.id === (id || brand.id))?.name || '';
+  const multiBrand = allBrands.length > 1;
   const isMgr = !!(member.isAdmin || member.isOwner || role === 'manager');
   const canEdit = isMgr || role === 'coordinator';
   const cur = brand.currency || 'SAR';
@@ -27,12 +32,13 @@ export async function render(ctx) {
   ui.ym ||= riyadh().slice(0, 7);
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
-  let people = [], collabs = [], stats = {}, backup = null, media = [];
+  let people = [], collabs = [], stats = {}, backup = null, media = [], campaigns = [];
   async function load() {
-    const [p, c, s, md] = await Promise.all([
+    const [p, c, s, md, cp] = await Promise.all([
       store.mdocs(brand.id, 'influencers', 'people'), store.mdocs(brand.id, 'influencers', 'collabs'), store.mdocs(brand.id, 'influencers', 'stats').catch(() => []),
-      store.mdocs(brand.id, 'influencers', 'media').catch(() => []),
+      store.mdocs(brand.id, 'influencers', 'media').catch(() => []), store.mdocs(brand.id, 'influencers', 'campaigns').catch(() => []),
     ]);
+    campaigns = cp.filter(x => !x.deleted).sort((a, b) => (b.date || b.at || '').localeCompare(a.date || a.at || ''));
     media = md.filter(x => !x.deleted);
     people = p.filter(x => !x.deleted).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
     collabs = c.filter(x => !x.deleted);
@@ -40,12 +46,12 @@ export async function render(ctx) {
     backup = s.find(x => x.id === 'backup') || null;
   }
   const personById = id => people.find(p => p.id === id);
-  let catalogP = null; // كتالوج المنتجات (اسم/كود/سعر/تكلفة) من السيرفر، مرة واحدة
-  const getCatalog = () => (catalogP ||= store.call('influencersCatalog', { brandId: brand.id }).then(r => r.items || []).catch(() => []));
+  const catalogs = new Map(); // كتالوج المنتجات (اسم/كود/سعر/تكلفة) لكل براند من السيرفر، مرة واحدة
+  const getCatalog = (of = brand.id) => { if (!catalogs.has(of)) catalogs.set(of, store.call('influencersCatalog', { brandId: brand.id, of }).then(r => r.items || []).catch(() => [])); return catalogs.get(of); };
   // كل المنتجات اللي اتروّج لها في التعاونات (للفلترة حتى لو الكتالوج مش متاح)
   const usedProducts = () => { const m = new Map(); for (const c of collabs) for (const x of c.products || []) { const k = (x.sku || x.name || '').toLowerCase(); if (k && !m.has(k)) m.set(k, x); } return [...m.values()]; };
 
-  const bar = h('div', { class: 'tabs' });
+  const bar = h('div', { class: 'tabs inf-tabs' });
   const body = h('div', {});
   async function draw(reload = true) {
     const tabs = [['dash', '📊 اللوحة'], ['people', `👥 البلوجرز`], ['collabs', '🤝 التعاونات'], ['rec', '💡 ترشيح'], ['library', '📚 المكتبة'], ...(isMgr ? [['import', '⬆️ استيراد'], ['backup', '🗄️ الباك أب']] : [])];
@@ -53,7 +59,7 @@ export async function render(ctx) {
     body.replaceChildren(h('div', { class: 'muted' }, 'جاري التحميل…'));
     try {
       if (reload) await load();
-      const view = ui.edit ? (ui.edit.kind === 'person' ? personForm(ui.edit.item) : collabForm(ui.edit.item))
+      const view = ui.edit ? (ui.edit.kind === 'person' ? personForm(ui.edit.item) : ui.edit.kind === 'campaign' ? campaignForm(ui.edit.item) : collabForm(ui.edit.item))
         : ui.tab === 'people' ? peopleTab() : ui.tab === 'collabs' ? collabsTab() : ui.tab === 'rec' ? recTab() : ui.tab === 'library' ? libraryTab({ store, brand, people, media, canEdit, toast, reload: () => draw(), openPerson: id => { const p = personById(id); if (p) open('person', p); } }) : ui.tab === 'import' ? importTab() : ui.tab === 'backup' ? backupTab() : dashTab();
       body.replaceChildren(view);
     } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); }
@@ -96,73 +102,112 @@ export async function render(ctx) {
   }
 
   // ─────────── البلوجرز ───────────
+  // شاشة البلوجرز: عدّادات بتفلتر بضغطة، وبحث وترتيب، والفلاتر التفصيلية مقفولة تحت «فلاتر أكتر»، وقايمة بستة أعمدة بتبقى كروت على الموبايل
   function peopleTab() {
     const wrap = h('div', { class: 'inf-stack' });
-    const list = h('div', {});
-    const q = h('input', { placeholder: 'بحث بالاسم أو اليوزر أو المدينة أو الجوال…', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });
-    const st = h('select', { onchange: e => { ui.status = e.target.value; fill(); } }, h('option', { value: '' }, 'كل الحالات'),
-      Object.entries(M.PERSON_STATUS).map(([k, l]) => h('option', { value: k, selected: ui.status === k }, l)),
-      Object.entries(M.VERIFY).map(([k, l]) => h('option', { value: 'v:' + k, selected: ui.status === 'v:' + k }, '🔎 ' + l)));
+    const list = h('div', {}), countsBox = h('div', { class: 'inf-counts' }), selBar = h('div', { class: 'inf-selbar', hidden: true });
+    for (const id of [...ui.sel]) if (!people.some(p => p.id === id)) ui.sel.delete(id);
+    // التعميد: علّم على كذا بلوجر وضيفهم لكامبين مرة واحدة
+    const drawSel = () => {
+      selBar.hidden = !ui.sel.size;
+      selBar.replaceChildren(h('b', {}, `اخترت ${ui.sel.size} بلوجر`),
+        h('button', { class: 'primary', onclick: () => pickCampaign([...ui.sel]) }, '🎯 ضيفهم لكامبين'),
+        h('button', { class: 'btn', onclick: () => { ui.sel.clear(); fill(); } }, 'إلغاء'));
+    };
+    const info = new Map(people.map(p => { const s = M.personSummary(p.id, collabs, stats); return [p.id, { s, eng: M.engagementOf(p, collabs), succ: M.successOf(s), f: M.followers(p).max, prods: M.promoted(p.id, collabs, stats), str: M.strengthOf(p, collabs) }]; }));
+    const I = p => info.get(p.id);
+    const q = h('input', { type: 'search', placeholder: '🔍 دوّر بالاسم أو اليوزر أو المدينة…', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });
     const cities = [...new Set(people.flatMap(p => String(p.city || '').split(/[،,\-]/).map(x => x.trim()).filter(Boolean)))].sort((a, b) => a.localeCompare(b, 'ar'));
     const regions = [...new Set(people.map(M.regionOf).filter(Boolean))];
+    const fld2 = (label, el) => h('label', { class: 'inf-f' }, h('span', {}, label), el);
     const pick = (key, first, opts) => h('select', { onchange: e => { ui[key] = e.target.value; fill(); } }, h('option', { value: '' }, first), opts.map(([k, l]) => h('option', { value: k, selected: ui[key] === k }, l)));
-    const num = (key, ph) => h('input', { value: ui[key], placeholder: ph, inputmode: 'decimal', dir: 'ltr', size: 9, oninput: e => { ui[key] = e.target.value; fill(); } });
+    const num = (key, ph) => h('input', { value: ui[key], placeholder: ph, inputmode: 'decimal', dir: 'ltr', oninput: e => { ui[key] = e.target.value; fill(); } });
     const prods = usedProducts();
-    wrap.append(h('div', { class: 'filters' }, q, st,
-      pick('region', 'كل المناطق', regions.map(r => [r, r])),
-      pick('city', 'كل المدن', cities.map(c => [c, c])),
-      num('minF', 'متابعين من'), num('minEng', 'تفاعل % من'), num('minViews', 'مشاهدات الفيديو من'),
-      pick('strength', 'القوة', [['strong', 'قوي'], ['mid', 'متوسط فأعلى'], ['weak', 'ضعيف'], ['none', 'لسه مالوش أرقام']]),
-      pick('success', 'النجاح معانا', [['great', 'ممتاز معانا'], ['good', 'كويس فأعلى'], ['weak', 'ضعيف'], ['new', 'لسه مااشتغلناش معاه']]),
-      prods.length ? pick('prod', 'المنتجات', prods.flatMap(x => { const k = (x.sku || x.name).toLowerCase(); return [['+' + k, 'روّج لـ ' + (x.name || x.sku)], ['-' + k, 'ماروّجش لـ ' + (x.name || x.sku)]]; })) : null,
-      pick('plat', 'كل المنصات', Object.entries(M.PLATFORMS).map(([k, P]) => [k, P.icon + ' ' + P.label])),
-      pick('tier', 'كل الأحجام', [['nano', 'نانو (أقل من 10 آلاف)'], ['micro', 'مايكرو (10–100 ألف)'], ['macro', 'ماكرو (100 ألف–مليون)'], ['mega', 'ميجا (مليون+)'], ['none', 'المتابعين مش متسجلين']]),
-      h('select', { onchange: e => { ui.sort = e.target.value; fill(); } }, [['name', 'ترتيب: الاسم'], ['strength', 'الأقوى'], ['views', 'الأكثر مشاهدات'], ['followers', 'الأكثر متابعين'], ['eng', 'الأعلى تفاعل'], ['success', 'الأنجح معانا']].map(([k, l]) => h('option', { value: k, selected: ui.sort === k }, l))),
-      canEdit ? h('button', { class: 'primary', onclick: () => open('person', { status: 'candidate', verify: 'pending', platforms: {}, rates: {} }) }, '+ بلوجر جديد') : null,
-      canEdit ? h('button', { class: 'btn', title: 'المتابعين واللايكات وعدد الفيديوهات من صفحة كل حساب (تيك توك وإنستجرام)', onclick: async e => {
-        e.target.disabled = true; e.target.textContent = '🔄 بيسحب… (ممكن ياخد دقايق)';
-        try { const r = await store.call('influencerProfiles', { brandId: brand.id }); toast(`✅ اتسحب ${r.ok} حساب${r.errors.length ? ` · ${r.errors.length} ماتسحبوش` : ''}${r.more ? ' · دوس تاني للباقي' : ''}`); draw(); }
-        catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; e.target.textContent = '🔄 اسحب أرقام الحسابات'; }
-      } }, '🔄 اسحب أرقام الحسابات') : null));
-    const info = new Map(people.map(p => { const s = M.personSummary(p.id, collabs, stats); return [p.id, { s, eng: M.engagementOf(p, collabs), succ: M.successOf(s), f: M.followers(p).max, prods: M.promoted(p.id, collabs, stats), str: M.strengthOf(p, collabs) }]; }));
+    const MORE = ['status', 'region', 'city', 'plat', 'tier', 'success', 'prod', 'minF', 'minEng', 'minViews'];
+    const moreCount = () => MORE.filter(k => ui[k]).length;
+    const moreBtn = h('button', { class: 'btn' });
+    const more = h('div', { class: 'inf-more card', hidden: !ui.moreOpen },
+      h('div', { class: 'inf-grid' },
+        fld2('الحالة', h('select', { onchange: e => { ui.status = e.target.value; fill(); } }, h('option', { value: '' }, 'الكل'),
+          Object.entries(M.PERSON_STATUS).map(([k, l]) => h('option', { value: k, selected: ui.status === k }, l)),
+          Object.entries(M.VERIFY).map(([k, l]) => h('option', { value: 'v:' + k, selected: ui.status === 'v:' + k }, '🔎 ' + l)))),
+        fld2('المنطقة', pick('region', 'الكل', regions.map(r => [r, r]))),
+        fld2('المدينة', pick('city', 'الكل', cities.map(c => [c, c]))),
+        fld2('المنصة', pick('plat', 'الكل', Object.entries(M.PLATFORMS).map(([k, P]) => [k, P.icon + ' ' + P.label]))),
+        fld2('الحجم', pick('tier', 'الكل', [['nano', 'نانو (أقل من 10 آلاف)'], ['micro', 'مايكرو (10–100 ألف)'], ['macro', 'ماكرو (100 ألف–مليون)'], ['mega', 'ميجا (مليون+)'], ['none', 'المتابعين مش متسجلين']])),
+        fld2('النجاح معانا', pick('success', 'الكل', [['great', 'ممتاز معانا'], ['good', 'كويس فأعلى'], ['weak', 'ضعيف'], ['new', 'لسه مااشتغلناش معاه']])),
+        prods.length ? fld2('المنتجات', pick('prod', 'الكل', prods.flatMap(x => { const k = (x.sku || x.name).toLowerCase(); return [['+' + k, 'روّج لـ ' + (x.name || x.sku)], ['-' + k, 'ماروّجش لـ ' + (x.name || x.sku)]]; }))) : null,
+        fld2('متابعين من', num('minF', 'مثلًا 10000')), fld2('تفاعل % من', num('minEng', 'مثلًا 5')), fld2('مشاهدات الفيديو من', num('minViews', 'مثلًا 20000'))),
+      h('div', { class: 'chips' },
+        h('button', { class: 'btn small', onclick: () => { MORE.forEach(k => { ui[k] = ''; }); ui.strength = ''; draw(false); } }, '✕ امسح الفلاتر'),
+        canEdit ? h('button', { class: 'btn small', title: 'المتابعين واللايكات وعدد الفيديوهات من صفحة كل حساب (تيك توك وإنستجرام)', onclick: async e => {
+          e.target.disabled = true; e.target.textContent = '🔄 بيسحب… (ممكن ياخد دقايق)';
+          try { const r = await store.call('influencerProfiles', { brandId: brand.id }); toast(`✅ اتسحب ${r.ok} حساب${r.errors.length ? ` · ${r.errors.length} ماتسحبوش` : ''}${r.more ? ' · دوس تاني للباقي' : ''}`); draw(); }
+          catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; e.target.textContent = '🔄 حدّث أرقام الحسابات'; }
+        } }, '🔄 حدّث أرقام الحسابات') : null));
+    moreBtn.onclick = () => { ui.moreOpen = !ui.moreOpen; more.hidden = !ui.moreOpen; };
+    wrap.append(countsBox,
+      h('div', { class: 'inf-bar' }, q,
+        h('select', { onchange: e => { ui.sort = e.target.value; fill(); } }, [['name', 'ترتيب: الاسم'], ['strength', 'الأقوى'], ['views', 'الأكثر مشاهدات'], ['followers', 'الأكثر متابعين'], ['eng', 'الأعلى تفاعل'], ['success', 'الأنجح معانا']].map(([k, l]) => h('option', { value: k, selected: ui.sort === k }, l))),
+        moreBtn,
+        canEdit ? h('button', { class: 'primary', onclick: () => open('person', { status: 'candidate', verify: 'pending', platforms: {}, rates: {} }) }, '+ بلوجر') : null),
+      more);
+
+    const COUNTS = [
+      ['', 'الكل', 'كل البلوجرز', () => true],
+      ['strong', 'قوي', 'تفاعل ومشاهدات عالية', p => I(p).str.level?.id === 'strong'],
+      ['mid', 'متوسط', 'ينفع حسب المنتج', p => I(p).str.level?.id === 'mid'],
+      ['weak', 'ضعيف', 'أرقامه قليلة', p => I(p).str.level?.id === 'weak'],
+      ['with', 'اشتغلنا معاهم', 'ليهم تعاون معانا', p => I(p).s.count > 0],
+      ['none', 'من غير أرقام', 'حسابه مااتسحبش', p => !I(p).str.level],
+    ];
     function fill() {
       const s = ui.q.trim().toLowerCase();
-      const I = p => info.get(p.id);
-      const rows = people.filter(p => (!ui.status || (ui.status.startsWith('v:') ? p.verify === ui.status.slice(2) : p.status === ui.status))
+      const base = people.filter(p => (!ui.status || (ui.status.startsWith('v:') ? p.verify === ui.status.slice(2) : p.status === ui.status))
         && (!ui.city || String(p.city || '').includes(ui.city)) && (!ui.plat || p.platforms?.[ui.plat]?.user)
         && (!ui.tier || (ui.tier === 'none' ? !M.tierOf(p) : M.tierOf(p)?.id === ui.tier))
         && (!M.n(ui.minViews) || (I(p).str.medianViews ?? 0) >= M.n(ui.minViews))
-        && (!ui.strength || (ui.strength === 'none' ? !I(p).str.level : ui.strength === 'mid' ? ['strong', 'mid'].includes(I(p).str.level?.id) : I(p).str.level?.id === ui.strength))
         && (!ui.region || M.regionOf(p) === ui.region) && (!M.n(ui.minF) || I(p).f >= M.n(ui.minF)) && (!M.n(ui.minEng) || (I(p).eng ?? 0) >= M.n(ui.minEng))
         && (!ui.success || (ui.success === 'new' ? !I(p).succ : ui.success === 'good' ? ['great', 'good'].includes(I(p).succ?.id) : I(p).succ?.id === ui.success))
         && (!ui.prod || (ui.prod[0] === '+') === I(p).prods.some(x => (x.sku || x.name).toLowerCase() === ui.prod.slice(1)))
         && (!s || [p.name, p.city, p.niche, p.contact, ...(p.tags || []), ...Object.values(p.platforms || {}).map(x => x?.user)].some(v => String(v || '').toLowerCase().includes(s))));
-      const SR = { great: 3, good: 2, weak: 1 };
-      const LV = { strong: 3, mid: 2, weak: 1 };
+      const active = COUNTS.find(c => c[0] === ui.strength) || COUNTS[0];
+      countsBox.replaceChildren(...COUNTS.map(([k, l, d, f]) => h('button', { class: 'inf-count' + (k === active[0] ? ' on' : '') + (k ? ' inf-c-' + k : ''), onclick: () => { ui.strength = k; fill(); } },
+        h('b', {}, base.filter(f).length), h('span', {}, l), h('small', {}, d))));
+      const rows = base.filter(active[3]);
+      const mc = moreCount(); moreBtn.textContent = mc ? `⚙️ فلاتر أكتر (${mc})` : '⚙️ فلاتر أكتر';
+      const SR = { great: 3, good: 2, weak: 1 }, LV = { strong: 3, mid: 2, weak: 1 };
       if (ui.sort === 'strength') rows.sort((a, b) => (LV[I(b).str.level?.id] || 0) - (LV[I(a).str.level?.id] || 0) || (I(b).str.medianViews ?? I(b).str.avgLikes ?? 0) - (I(a).str.medianViews ?? I(a).str.avgLikes ?? 0));
       else if (ui.sort === 'views') rows.sort((a, b) => (I(b).str.medianViews ?? -1) - (I(a).str.medianViews ?? -1));
       else if (ui.sort === 'followers') rows.sort((a, b) => I(b).f - I(a).f);
       else if (ui.sort === 'eng') rows.sort((a, b) => (I(b).eng ?? -1) - (I(a).eng ?? -1));
       else if (ui.sort === 'success') rows.sort((a, b) => (SR[I(b).succ?.id] || 0) - (SR[I(a).succ?.id] || 0) || (I(b).s.roi ?? 0) - (I(a).s.roi ?? 0));
-      if (!rows.length) return list.replaceChildren(empty(people.length ? 'مفيش نتايج.' : 'لسه مفيش بلوجرز. ضيف واحد أو استورد من شيت.'));
-      list.replaceChildren(h('p', { class: 'muted small' }, `${rows.length} بلوجر`), h('div', { class: 'table-wrap' }, h('table', { class: 'inf-table' },
-        h('thead', {}, h('tr', {}, ['الاسم', 'الحسابات', 'الحجم', 'المنطقة', 'القوة', 'التفاعل', 'الحالة', 'التحقق', 'معانا', 'روّج لـ', 'تواصل'].map(x => h('th', {}, x)))),
-        h('tbody', {}, rows.map(p => {
-          const { s, eng, succ, prods: pr, str } = I(p), t = M.tierOf(p), wa = p.contactVia === 'whatsapp' ? waLink(p.contact) : null;
-          return h('tr', { class: 'inf-row', onclick: () => open('person', p) },
-            h('td', {}, h('b', {}, p.name || '—'), p.niche ? h('div', { class: 'muted small' }, p.niche) : null),
-            h('td', {}, platChips(p)), h('td', {}, t ? h('span', { class: 'chip' }, t.label) : '—'),
-            h('td', {}, M.regionOf(p) || '—', p.city ? h('div', { class: 'muted small' }, p.city) : null),
-            h('td', {}, str.level ? h('span', { class: 'pill inf-s-' + str.level.id }, str.level.label) : '—',
-              str.medianViews != null ? h('div', { class: 'muted small' }, `~${fmtN(str.medianViews)} مشاهدة`) : str.avgLikes != null ? h('div', { class: 'muted small' }, `~${fmtN(str.avgLikes)} لايك/فيديو`) : null),
-            h('td', {}, eng != null ? eng + '%' : '—'),
-            h('td', {}, M.PERSON_STATUS[p.status] || '—'), h('td', {}, p.verify === 'ok' ? '✅' : p.verify === 'fake' ? '⛔' : '⏳'),
-            h('td', {}, succ ? h('span', { class: 'pill inf-' + succ.id }, succ.label) : '—', s.count ? h('div', { class: 'muted small' }, `${s.count} تعاون · ${stars(s.rating)}`) : null),
-            h('td', { class: 'small' }, [...new Set(pr.map(x => x.name))].slice(0, 3).join('، ') || '—'),
-            h('td', {}, wa ? h('a', { href: wa, target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, 'واتساب') : (p.contact || '—')));
-        })))));
+      if (!rows.length) return list.replaceChildren(empty(people.length ? 'مفيش بلوجرز بالفلتر ده.' : 'لسه مفيش بلوجرز. ضيف واحد أو استورد من شيت.'));
+      const allOn = rows.every(p => ui.sel.has(p.id));
+      const tick = p => canEdit ? h('input', { type: 'checkbox', class: 'inf-tick', title: 'علّم عليه عشان تضيفه لكامبين', checked: ui.sel.has(p.id), onclick: e => e.stopPropagation(),
+        onchange: e => { e.target.checked ? ui.sel.add(p.id) : ui.sel.delete(p.id); drawSel(); } }) : null;
+      drawSel();
+      list.replaceChildren(h('div', { class: 'inf-list' + (canEdit ? ' can-pick' : '') },
+        h('div', { class: 'inf-li inf-head' }, h('span', {}, canEdit ? h('label', { class: 'inf-all' }, h('input', { type: 'checkbox', checked: allOn && rows.length > 0, onchange: e => { rows.forEach(p => e.target.checked ? ui.sel.add(p.id) : ui.sel.delete(p.id)); fill(); } }), ' البلوجر') : 'البلوجر'),
+          ...['الحساب', 'القوة', 'التفاعل', 'معانا', ''].map(x => h('span', {}, x))),
+        ...rows.map(p => {
+          const { s, eng, succ, str, f } = I(p), wa = p.contactVia === 'whatsapp' ? waLink(p.contact) : null;
+          const main = Object.entries(p.platforms || {}).filter(([k, x]) => x?.user && M.PLATFORMS[k]).sort((a, b) => M.n(b[1].followers) - M.n(a[1].followers))[0];
+          const extra = Object.values(p.platforms || {}).filter(x => x?.user).length - 1;
+          return h('div', { class: 'inf-li', onclick: () => open('person', p) },
+            h('div', { class: 'inf-who' }, h('b', {}, tick(p), p.name || '—', ' ', p.verify === 'ok' ? h('span', { title: 'اتحقق منه' }, '✅') : p.verify === 'fake' ? h('span', { title: 'وهمي' }, '⛔') : null),
+              h('small', { class: 'muted' }, [p.city || M.regionOf(p), p.status && p.status !== 'candidate' ? M.PERSON_STATUS[p.status] : ''].filter(Boolean).join(' · ') || '—')),
+            h('div', {}, main ? h('a', { class: 'chip', href: M.PLATFORMS[main[0]].url(main[1].user), target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, M.PLATFORMS[main[0]].icon, ' ', main[1].user) : '—',
+              h('small', { class: 'muted' }, f ? `${fmtN(f)} متابع` : 'المتابعين مش متسجلين', extra > 0 ? ` · +${extra} منصة` : '')),
+            h('div', {}, str.level ? h('span', { class: 'pill inf-s-' + str.level.id }, str.level.label) : h('span', { class: 'muted' }, '—'),
+              str.medianViews != null ? h('small', { class: 'muted' }, `~${fmtN(str.medianViews)} مشاهدة`) : str.avgLikes != null ? h('small', { class: 'muted' }, `~${fmtN(str.avgLikes)} لايك/فيديو`) : null),
+            h('div', { class: 'inf-eng' }, h('small', { class: 'inf-lbl' }, 'التفاعل '), eng != null ? eng + '%' : '—'),
+            h('div', {}, succ ? h('span', { class: 'pill inf-' + succ.id }, succ.label) : h('small', { class: 'muted' }, 'لسه'), s.count ? h('small', { class: 'muted' }, `${s.count} تعاون · ${stars(s.rating)}`) : null),
+            h('div', { class: 'inf-act' }, wa ? h('a', { class: 'btn small', href: wa, target: '_blank', rel: 'noopener', onclick: e => e.stopPropagation() }, 'واتساب') : null));
+        })),
+        h('p', { class: 'muted small' }, `${rows.length} من ${people.length} بلوجر`));
     }
-    fill(); wrap.append(list);
+    fill(); wrap.append(list, selBar);
     return wrap;
   }
   function platChips(p) {
@@ -340,13 +385,140 @@ export async function render(ctx) {
           isMgr ? h('td', {}, c.paid ? '✅' : (M.n(c.fee) || M.n(c.commissionPct)) && ['agreed', 'shipped', 'waiting', 'published', 'done'].includes(c.stage) ? '⏳' : '—') : null);
       }))));
   }
+
+  // ─────────── الكامبينات (التعميد: كذا بلوجر مرة واحدة) ───────────
+  const campColl = c => collabs.filter(x => x.campaignId === c.id && !x.deleted);
+  // اختار كامبين موجود أو اعمل جديد للبلوجرز المعلّم عليهم
+  async function pickCampaign(ids) {
+    const open1 = campaigns.filter(c => !c.closed);
+    if (!open1.length) return openCampaign({ peopleIds: ids });
+    const s1 = h('select', {}, h('option', { value: '' }, '➕ كامبين جديد'), open1.map(c => h('option', { value: c.id }, `${c.name}${c.date ? ' · ' + c.date : ''}${multiBrand ? ' · ' + brandName(c.brandId) : ''}`)));
+    const r = await uiForm(`تضيف ${ids.length} بلوجر لأنهي كامبين؟`, { camp: ['الكامبين', s1] }, { ok: 'كمّل' });
+    if (!r) return;
+    if (!r.camp) return openCampaign({ peopleIds: ids });
+    const c = campaigns.find(x => x.id === r.camp);
+    const added = await addToCampaign(c, ids);
+    ui.sel.clear();
+    undoToast(`✅ اتضاف ${added.length} بلوجر لـ«${c.name}»`, async () => {
+      for (const id of added) await store.setMdoc(brand.id, 'influencers', 'collabs', id, { deleted: true });
+      draw();
+    });
+    draw();
+  }
+  // بيعمل تعاون لكل بلوجر مش موجود في الكامبين، وبيرجّع أرقام التعاونات الجديدة
+  async function addToCampaign(camp, ids) {
+    const have = new Set(campColl(camp).map(x => x.personId)), made = [];
+    for (const pid of ids) {
+      const p = personById(pid); if (!p || have.has(pid)) continue;
+      const id = newId('c');
+      await store.setMdoc(brand.id, 'influencers', 'collabs', id, M.collabFromCampaign(camp, p));
+      made.push(id);
+    }
+    if (made.length) store.log('influencers', `ضاف ${made.length} بلوجر لكامبين ${camp.name}`, { brandId: camp.brandId || brand.id });
+    return made;
+  }
+  const openCampaign = item => open('campaign', item);
+
+  function campaignForm(item) {
+    const v = structuredClone(item); v.products ||= []; v.script ||= { mode: 'free', text: '' }; v.pay ||= { kind: 'product', amount: '' };
+    v.brandId ||= brand.id; v.delivery ||= 'ship';
+    const chosen = new Set(v.id ? campColl(v).map(x => x.personId) : (v.peopleIds || []));
+    const ro = !canEdit, msg = h('span', { class: 'small' });
+    // المنتجات من كتالوج البراند المختار
+    const dl = h('datalist', { id: 'inf-cat-c' }); let cat = [];
+    const loadCat = () => getCatalog(v.brandId).then(c => { cat = c; dl.replaceChildren(...c.map(x => h('option', { value: x.name }, x.sku))); });
+    if (!ro) loadCat();
+    const prodList = h('div', {});
+    const fromCat = (x, val, row) => { const m = cat.find(c => c.name === val || (c.sku && c.sku.toLowerCase() === String(val).trim().toLowerCase())); if (!m) return; x.name = m.name; x.sku = m.sku; x.cost = m.cost; x.price = m.price; const ins = row.querySelectorAll('input'); ins[0].value = x.name; ins[1].value = x.qty || 1; };
+    const drawProducts = () => prodList.replaceChildren(dl, ...v.products.map((x, i) => { const row = h('div', { class: 'inf-plat' },
+      inp(x, ['name'], { placeholder: 'المنتج (من الكتالوج)', list: 'inf-cat-c', onchange: e => fromCat(x, e.target.value, row) }),
+      inp(x, ['qty'], { placeholder: 'العدد', inputmode: 'numeric', dir: 'ltr', size: 4 }),
+      ro ? null : h('button', { class: 'btn small', onclick: () => { v.products.splice(i, 1); drawProducts(); } }, '✕')); return row; }),
+      ro ? '' : h('button', { class: 'btn small', onclick: () => { v.products.push({ qty: 1 }); drawProducts(); } }, '+ منتج'));
+    drawProducts();
+    // البلوجرز: اللي في الكامبين + إضافة
+    const peopleBox = h('div', {});
+    const drawPeople = () => {
+      const list = [...chosen].map(personById).filter(Boolean);
+      const cs = v.id ? campColl(v) : [];
+      peopleBox.replaceChildren(
+        list.length ? h('div', { class: 'inf-camp-people' }, list.map(p => { const c = cs.find(x => x.personId === p.id);
+          return h('div', { class: 'inf-camp-p' }, h('b', {}, p.name), c ? h('button', { class: 'chip', title: 'افتح التعاون', onclick: () => open('collab', c) }, M.STAGE_LABEL[c.stage] || '—') : h('span', { class: 'muted small' }, 'جديد'),
+            ro ? null : h('button', { class: 'btn small', title: 'شيله من الكامبين', onclick: () => { chosen.delete(p.id); drawPeople(); } }, '✕')); }))
+          : h('p', { class: 'muted small' }, 'لسه مفيش بلوجرز. اختارهم من تحت، أو من قايمة البلوجرز بالعلامة ✓.'),
+        ro ? null : h('select', { onchange: e => { if (e.target.value) { chosen.add(e.target.value); drawPeople(); } } },
+          h('option', { value: '' }, '+ ضيف بلوجر'), people.filter(p => !chosen.has(p.id)).map(p => h('option', { value: p.id }, p.name + (p.city ? ` (${p.city})` : '')))));
+    };
+    drawPeople();
+    const payAmount = h('label', { class: 'inf-f', hidden: v.pay.kind === 'product' }, h('span', {}, `المبلغ لكل بلوجر (${cur})`), inp(v.pay, ['amount'], { inputmode: 'decimal', dir: 'ltr' }));
+    const scriptText = h('label', { class: 'inf-f inf-wide', hidden: v.script.mode !== 'script' }, h('span', {}, 'السكريبت'), h('textarea', { rows: 4, oninput: e => { v.script.text = e.target.value; } }, v.script.text || ''));
+    const save = async () => {
+      if (!String(v.name || '').trim()) { msg.textContent = '⚠️ اكتب اسم الكامبين.'; return; }
+      if (!chosen.size) { msg.textContent = '⚠️ ضيف بلوجر واحد على الأقل.'; return; }
+      const id = v.id || newId('k');
+      const data = { name: String(v.name).trim(), brandId: v.brandId, date: v.date || '', time: v.time || '', delivery: v.delivery, place: v.place || '',
+        products: v.pay.kind === 'cash' ? [] : v.products.filter(x => x.name || x.sku).map(x => ({ name: x.name || '', sku: x.sku || '', qty: M.n(x.qty) || 1, cost: x.cost ?? null, price: x.price ?? null })),
+        script: { mode: v.script.mode, text: v.script.mode === 'script' ? v.script.text || '' : '' }, pay: { kind: v.pay.kind, amount: v.pay.kind === 'product' ? null : M.n(v.pay.amount) },
+        deliverables: v.deliverables || '', notes: v.notes || '', closed: !!v.closed, deleted: false };
+      await store.setMdoc(brand.id, 'influencers', 'campaigns', id, data);
+      const camp = { id, ...data };
+      // البلوجرز اللي في الكامبين: تحديث تعاوناتهم بنفس البيانات، والجداد يتعملهم تعاون، واللي اتشال يتلغي
+      for (const c of campColl(camp)) {
+        if (chosen.has(c.personId)) await store.setMdoc(brand.id, 'influencers', 'collabs', c.id, M.collabFromCampaign(camp, personById(c.personId) || { id: c.personId, name: c.personName }, c));
+        else await store.setMdoc(brand.id, 'influencers', 'collabs', c.id, { stage: 'cancelled' });
+      }
+      await addToCampaign(camp, [...chosen]);
+      store.log('influencers', `${item.id ? 'عدّل' : 'عمل'} كامبين ${camp.name} (${chosen.size} بلوجر)`, { brandId: camp.brandId });
+      store.call('influencersRefresh', { brandId: brand.id }).catch(() => {});
+      ui.sel.clear(); toast('✅ اتحفظ الكامبين'); ui.edit = null; ui.tab = 'collabs'; draw();
+    };
+    const sum = v.id ? M.campaignSummary(v, collabs, stats) : null;
+    // المنتجات بتظهر بس لو المقابل فيه منتج
+    const prodWrap = h('div', { hidden: v.pay.kind === 'cash' }, h('h4', {}, 'المنتجات اللي هياخدوها'), h('fieldset', { class: 'inf-plain', disabled: ro }, prodList));
+    return h('div', { class: 'inf-stack' },
+      h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => { ui.edit = null; draw(false); } }, '→ رجوع')),
+      card(v.id ? `🎯 ${v.name}` : '🎯 كامبين جديد',
+        sum ? h('div', { class: 'kpis' }, h('div', { class: 'kpi' }, h('small', {}, 'البلوجرز'), h('b', {}, sum.count)), h('div', { class: 'kpi' }, h('small', {}, 'نزّلوا'), h('b', {}, sum.published)), h('div', { class: 'kpi' }, h('small', {}, 'التكلفة'), h('b', {}, cash(sum.cost)))) : null,
+        h('fieldset', { class: 'inf-grid', disabled: ro },
+          fld('اسم الكامبين', inp(v, ['name'], { placeholder: 'مثلًا: إطلاق دهن العود — يناير' })),
+          multiBrand ? fld('البراند', sel(v, 'brandId', Object.fromEntries(allBrands.map(b => [b.id, b.name])), { onpick: () => { if (!ro) loadCat(); } })) : null,
+          fld('اليوم', inp(v, ['date'], { type: 'date' })), fld('الساعة', inp(v, ['time'], { type: 'time' })),
+          fld('الاستلام', sel(v, 'delivery', M.DELIVERY)), fld('المكان / ملاحظة للاستلام', inp(v, ['place'], { placeholder: 'الفرع، أو «الشحن على حسابنا»…' })),
+          fld('المطلوب منهم (ستوري + ريل…)', inp(v, ['deliverables']))),
+        h('h4', {}, 'المحتوى'),
+        h('fieldset', { class: 'inf-grid', disabled: ro },
+          fld('السكريبت', sel(v.script, 'mode', M.SCRIPT, { onpick: k => { scriptText.hidden = k !== 'script'; } })), scriptText),
+        h('h4', {}, 'المقابل'),
+        h('fieldset', { class: 'inf-grid', disabled: ro },
+          fld('بياخد إيه', sel(v.pay, 'kind', M.PAY, { onpick: k => { payAmount.hidden = k === 'product'; prodWrap.hidden = k === 'cash'; } })), payAmount),
+        prodWrap,
+        h('h4', {}, `البلوجرز (${chosen.size})`), peopleBox,
+        h('fieldset', { class: 'inf-grid', disabled: ro }, fld('ملاحظات', h('textarea', { rows: 2, oninput: e => { v.notes = e.target.value; } }, v.notes || '')),
+          v.id ? h('label', { class: 'check' }, inp(v, ['closed'], { type: 'checkbox', checked: !!v.closed }), ' الكامبين خلص (يتقفل)') : null),
+        canEdit ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: save }, v.id ? 'احفظ الكامبين' : 'اعمل الكامبين'), msg) : null));
+  }
+
+  // قايمة الكامبينات فوق التعاونات
+  function campaignsBlock() {
+    const list = campaigns.filter(c => !c.closed || ui.showClosed);
+    return h('div', { class: 'card' },
+      h('div', { class: 'inf-rec-head' }, h('b', {}, '🎯 الكامبينات'), h('span', { class: 'muted small' }, 'كذا بلوجر في نفس الوقت بنفس المنتجات والمقابل'),
+        canEdit ? h('button', { class: 'primary', onclick: () => openCampaign({}) }, '+ كامبين') : null,
+        campaigns.some(c => c.closed) ? h('button', { class: 'btn small', onclick: () => { ui.showClosed = !ui.showClosed; draw(false); } }, ui.showClosed ? 'خبّي اللي خلص' : 'اعرض اللي خلص') : null),
+      list.length ? h('div', { class: 'inf-camps' }, list.map(c => { const s = M.campaignSummary(c, collabs, stats);
+        return h('button', { class: 'inf-camp', onclick: () => openCampaign(c) },
+          h('b', {}, c.name), h('small', { class: 'muted' }, [multiBrand ? brandName(c.brandId) : '', c.date, c.time, M.DELIVERY[c.delivery]?.split(' (')[0]].filter(Boolean).join(' · ')),
+          h('span', {}, `${s.count} بلوجر · نزّل ${s.published}`), c.closed ? h('small', { class: 'muted' }, 'خلص') : null); }))
+        : h('p', { class: 'muted small' }, 'لسه مفيش كامبينات. علّم على كذا بلوجر من تاب «البلوجرز» ودوس «ضيفهم لكامبين»، أو دوس «+ كامبين».'));
+  }
+
   function collabsTab() {
     const wrap = h('div', { class: 'inf-stack' });
     const list = h('div', {});
     const st = h('select', { onchange: e => { ui.stage = e.target.value; fill(); } }, h('option', { value: '' }, 'كل المراحل'), h('option', { value: 'late', selected: ui.stage === 'late' }, '⏰ المتأخر بس'),
       M.STAGES.map(([k, l]) => h('option', { value: k, selected: ui.stage === k }, l)));
     const q = h('input', { placeholder: 'بحث بالبلوجر أو العنوان أو الكود…', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });
-    wrap.append(h('div', { class: 'filters' }, q, st, canEdit ? h('button', { class: 'primary', onclick: () => open('collab', { type: 'paid', stage: 'contacted', products: [], results: {} }) }, '+ تعاون جديد') : null));
+    wrap.append(campaignsBlock(), h('div', { class: 'filters' }, q, st, canEdit ? h('button', { class: 'btn', onclick: () => open('collab', { type: 'paid', stage: 'contacted', products: [], results: {}, brandId: brand.id }) }, '+ تعاون لوحده') : null));
     function fill() {
       const s = ui.q.trim().toLowerCase(), today = riyadh();
       const rows = collabs.filter(c => (!ui.stage || (ui.stage === 'late' ? M.isOverdue(c, today) : c.stage === ui.stage))
@@ -359,7 +531,7 @@ export async function render(ctx) {
   }
 
   function collabForm(item) {
-    const v = structuredClone(item); v.products ||= []; v.results ||= {};
+    const v = structuredClone(item); v.products ||= []; v.results ||= {}; v.brandId ||= brand.id; v.script ||= { mode: '', text: '' };
     v.videos = v.videos?.length ? v.videos : v.contentUrl ? [{ url: v.contentUrl }] : [];
     const ro = !canEdit;
     const msg = h('span', { class: 'small' });
@@ -379,7 +551,7 @@ export async function render(ctx) {
     (async () => {
       try {
         const to = riyadh(), from = new Date(Date.parse(to) - 60 * 864e5).toISOString().slice(0, 10);
-        const r = await store.call('adsDashboard', { brandId: brand.id, from, to });
+        const r = await store.call('adsDashboard', { brandId: v.brandId || brand.id, from, to });
         const list = (r.campaigns || []).map(c => ({ id: String(c.campaignId), name: c.name || String(c.campaignId), platform: c.platform }));
         if (v.adCampaign?.id && !list.some(c => c.id === v.adCampaign.id)) list.unshift(v.adCampaign);
         if (!list.length) return adManual();
@@ -393,7 +565,8 @@ export async function render(ctx) {
     // كتالوج المنتجات: اختار المنتج بالاسم أو الكود، والكود والتكلفة بيتملوا لوحدهم (ولو التكلفة فاضية السيرفر بيجيبها بالكود)
     const dl = h('datalist', { id: 'inf-cat' });
     let cat = [];
-    if (!ro) store.call('influencersCatalog', { brandId: brand.id }).then(r => { cat = r.items || []; dl.replaceChildren(...cat.map(x => h('option', { value: x.name }, x.sku))); }).catch(() => {});
+    const loadCat = () => getCatalog(v.brandId).then(c => { cat = c; dl.replaceChildren(...cat.map(x => h('option', { value: x.name }, x.sku))); });
+    if (!ro) loadCat();
     const fromCat = (x, val, row) => {
       const m = cat.find(c => c.name === val || (c.sku && c.sku.toLowerCase() === String(val).trim().toLowerCase())); if (!m) return;
       x.name = m.name; x.sku = m.sku; if (x.cost == null || x.cost === '') x.cost = m.cost; x.price = m.price;
@@ -435,16 +608,21 @@ export async function render(ctx) {
       ui.edit = null; draw();
     };
     const tot = M.collabMetrics(item);
+    const scriptBox = h('label', { class: 'inf-f inf-wide', hidden: v.script.mode !== 'script' }, h('span', {}, 'نص السكريبت'), h('textarea', { rows: 3, oninput: e => { v.script.text = e.target.value; } }, v.script.text || ''));
     return h('div', { class: 'inf-stack' },
       h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => { ui.edit = null; draw(false); } }, '→ رجوع')),
       card(v.id ? `تعاون مع ${v.personName || ''}` : 'تعاون جديد', costBox,
         h('fieldset', { class: 'inf-grid', disabled: ro },
           fld('البلوجر', personSel), fld('العنوان (زي: إطلاق دهن العود)', inp(v, ['title'])),
+          multiBrand ? fld('البراند', sel(v, 'brandId', Object.fromEntries(allBrands.map(b => [b.id, b.name])), { onpick: () => { if (!ro) loadCat(); } })) : null,
+          v.campaignId ? fld('الكامبين', h('button', { type: 'button', class: 'chip', onclick: () => { const c = campaigns.find(x => x.id === v.campaignId); if (c) openCampaign(c); } }, '🎯 ' + (v.campaignName || 'افتح الكامبين'))) : null,
+          fld('الاستلام', sel(v, 'delivery', { '': '—', ...M.DELIVERY })), fld('ميعاد الحضور / الاستلام', inp(v, ['visitAt'], { type: 'datetime-local' })),
+          fld('السكريبت', sel(v.script, 'mode', { '': '—', ...M.SCRIPT }, { onpick: k => { scriptBox.hidden = k !== 'script'; } })), scriptBox,
           fld('النوع', sel(v, 'type', M.COLLAB_TYPES)), fld('المرحلة', sel(v, 'stage', M.STAGE_LABEL)),
           fld('المنصة', sel(v, 'platform', { '': '—', ...Object.fromEntries(Object.entries(M.PLATFORMS).map(([k, P]) => [k, P.label])) })),
           fld('المطلوب (ستوري + ريل…)', inp(v, ['deliverables'])),
           fld('ميعاد النشر المتفق عليه', inp(v, ['dueDate'], { type: 'date' })), fld('اتنشر يوم', inp(v, ['publishedAt'], { type: 'date' }))),
-        h('h4', {}, 'التكلفة: منتجات اتبعتت و/أو مبلغ'), h('p', { class: 'muted small' }, 'اختار المنتج من الكتالوج وتكلفته بتتسحب لوحدها (لو ليها تكلفة في المنتجات أو الحسابات). المبلغ يتكتب في «الأجر» تحت.'), h('fieldset', { disabled: ro }, prodList),
+        h('h4', {}, 'التكلفة: منتجات اتبعتت و/أو مبلغ'), h('p', { class: 'muted small' }, 'اختار المنتج من الكتالوج وتكلفته بتتسحب لوحدها (لو ليها تكلفة في المنتجات أو الحسابات). المبلغ يتكتب في «الأجر» تحت.'), h('fieldset', { class: 'inf-plain', disabled: ro }, prodList),
         h('h4', {}, 'الفلوس'),
         h('fieldset', { class: 'inf-grid', disabled: ro },
           fld(`الأجر (${cur})`, live(inp(v, ['fee'], { inputmode: 'decimal', dir: 'ltr' }))), fld('تكلفة الشحن', live(inp(v, ['shipCost'], { inputmode: 'decimal', dir: 'ltr' }))),
