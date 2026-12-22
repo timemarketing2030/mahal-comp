@@ -213,7 +213,7 @@ function demoStore() {
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
-    async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c && chatId.startsWith('dm~')) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
+    async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
       if (act === 'pin' || act === 'unpin') { const c = ((db.chats ||= {})[chatId] ||= {}); const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (act === 'unpin' || !m) delete c.pinned; else c.pinned = { id: m.id, name: m.name, text: m.text || (m.file ? '📎 ' + m.file.name : ''), by: user.email, byName: user.name }; save(); return; }
       const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (!m) return;
@@ -485,9 +485,8 @@ async function firebaseStore() {
       const r = await this.call('chatUpload', { chatId, name: p.name, type: p.type, data: p.data });
       return { ...r, ...(p.w ? { w: p.w, h: p.h } : {}) };
     },
-    // ✓✓ في الخاص: وقت قرايتي على مستند المحادثة
+    // ✓✓ ومين شاف: وقت قرايتي على مستند المحادثة (أي محادثة)
     async chatSeen(chatId, email) {
-      if (!chatId.startsWith('dm~')) return;
       await fs.updateDoc(fs.doc(db, ws('chats', chatId)), new fs.FieldPath('seen', email), fs.serverTimestamp());
     },
 

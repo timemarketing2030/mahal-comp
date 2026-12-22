@@ -275,16 +275,25 @@ export async function render({ store, member, user }) {
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           quote, body,
           h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
-            isDm && mine && !m.deleted ? (otherSeen() >= m.at ? h('span', { class: 'tick seen', title: 'اتقرت' }, ' ✓✓') : h('span', { class: 'tick', title: 'اتبعتت' }, ' ✓')) : null),
+            mine && !m.deleted ? ticks(m) : null),
+          mine && !m.deleted && !isDm ? seenLine(m) : null,
           bar),
         );
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
     };
     const other = e.dm, otherSeen = () => (other && find(id)?.doc?.seen?.[other]) || '';
+    // مين شاف رسالتي: كل اللي وقت قرايته بعد الرسالة (غيري)
+    const seenBy = m => Object.entries(find(id)?.doc?.seen || {}).filter(([em, t]) => em !== s.email && em !== m.from && t && t >= m.at).map(([em]) => people[em] || em.split('@')[0]);
+    const ticks = m => {
+      if (isDm) return otherSeen() >= m.at ? h('span', { class: 'tick seen', title: 'اتقرت' }, ' ✓✓') : h('span', { class: 'tick', title: 'وصلت' }, ' ✓');
+      const n = seenBy(m).length;
+      return n ? h('span', { class: 'tick seen', title: 'شافها ' + n }, ' ✓✓', h('small', { class: 'n' }, n)) : h('span', { class: 'tick', title: 'وصلت ولسه محدش شافها' }, ' ✓');
+    };
+    const seenLine = m => { const l = seenBy(m); return h('small', { class: 'msg-seenby' }, l.length ? '👁 شافها: ' + l.join('، ') : '👁 لسه محدش شافها'); };
     let lastSeenMark = '';
     const markSeen = () => { // ✓✓: لو فيه رسالة من الطرف التاني بعد آخر مرة علّمت إني قريت
-      if (!isDm || document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible') return;
       const lastOther = [...last].reverse().find(m => m.from !== s.email)?.at || '';
       const mine = find(id)?.doc?.seen?.[s.email] || '';
       if (lastOther && lastOther > mine && lastOther !== lastSeenMark) { lastSeenMark = lastOther; store.chatSeen(id, s.email).catch(() => {}); }
@@ -292,7 +301,7 @@ export async function render({ store, member, user }) {
     let seenKey = '', pinKey = '';
     onDoc = () => { // مستند المحادثة اتغير (✓✓ أو التثبيت)
       if (!msgs.isConnected) return;
-      const d = find(id)?.doc, k = otherSeen(), pk = JSON.stringify(d?.pinned || null);
+      const d = find(id)?.doc, k = JSON.stringify(d?.seen || {}), pk = JSON.stringify(d?.pinned || null);
       if (pk !== pinKey) { pinKey = pk; drawPin(); }
       if (k !== seenKey) { seenKey = k; paint(); }
     };
@@ -317,7 +326,7 @@ export async function render({ store, member, user }) {
       last = list; paint(); markSeen();
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
     });
-    drawPin(); seenKey = otherSeen();
+    drawPin(); seenKey = JSON.stringify(find(id)?.doc?.seen || {});
     setTimeout(() => { msgs.scrollTop = msgs.scrollHeight; if (matchMedia('(min-width: 800px)').matches) input.focus(); }, 50);
   }
 

@@ -644,3 +644,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .ho-links .btn.primary { background: #2a2f36; color: #fff; }
 
 .ff-sums { display:flex; flex-wrap:wrap; gap:10px; margin:10px 0 8px; } .ff-sum { flex:1; min-width:110px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; text-align:center; background:#fff; } .ff-sum b { display:block; font-size:1.6em; line-height:1.2; } .ff-sum span { font-size:.85em; color:var(--muted); } .ff-sum.warn { border-color:#f0b35a; background:#fffaf2; }
+.msg-meta .tick .n { font-size:.9em; margin-inline-start:4px; letter-spacing:0; }
+.msg-seenby { display:none; font-size:.7em; color:#0369a1; margin-top:2px; max-width:260px; }
+@media (hover:hover) { .msg:hover .msg-seenby { display:block; } }
+.msg-row.act .msg-seenby { display:block; }
