@@ -63,6 +63,25 @@ export function deskRows({ brand, settings = {}, items = [], remotes = [] }) {
   return { home, others, shared, rows };
 }
 
+// ─── إشعار «قرب يخلص»: المنتج (أو المقاس) اللي فاضل منه LOW أو أقل ولسه مانفدش ───
+export const LOW = 3;
+export function lowList(rows, low = LOW) {
+  const hit = q => q != null && q > 0 && q <= low, out = [];
+  for (const r of rows) {
+    if (r.status === 'out') continue;
+    if (r.variants?.length) r.variants.forEach(v => { if (hit(v.qty)) out.push({ key: `${r.ref}:${v.id}`, name: `${r.name} · ${v.name}`, qty: v.qty }); });
+    else if (hit(r.qty)) out.push({ key: r.ref, name: r.name, qty: r.qty });
+  }
+  return out;
+}
+// الجديد بس: اللي ماكانش في آخر بصمة (لما يتزوّد ويرجع يقل تاني بيتبعت تاني)
+export function lowNews(prevKeys, list) {
+  const seen = new Set(prevKeys || []), fresh = list.filter(x => !seen.has(x.key));
+  if (!fresh.length) return null;
+  const body = fresh.length <= 4 ? fresh.map(x => `${x.name} (فاضل ${x.qty})`).join('، ') : `${fresh.slice(0, 3).map(x => `${x.name} (فاضل ${x.qty})`).join('، ')} و${fresh.length - 3} غيرهم`;
+  return { fresh, title: fresh.length === 1 ? '⚠️ منتج قرب يخلص' : `⚠️ ${fresh.length} منتجات قربت تخلص`, body };
+}
+
 // ─── اقتراح منتج: مسؤول المخزون بيقترح، ومدير القسم يعتمده فيدخل «طلب» في رحلة المنتج ───
 export function cleanIdea(a = {}) {
   const t = (v, n) => String(v ?? '').trim().slice(0, n);

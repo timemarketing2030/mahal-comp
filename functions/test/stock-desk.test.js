@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as P from '../src/products.js';
-import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows } from '../src/stock-model.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows, lowList, lowNews } from '../src/stock-model.js';
 import { changeHome, changeStock } from '../src/stock-desk.js';
 import { stockOnly } from '../../src/core/permissions.js';
 
@@ -130,4 +130,15 @@ test('اقتراح منتج: اسم أو صورة، والسعر اختياري�
   const all = [{ id: '1', by: 'k@x', at: '2026-01-01', status: 'approved' }, { id: '2', by: 'z@x', at: '2026-01-02', status: 'new' }, { id: '3', by: 'k@x', at: '2026-01-03', status: 'approving' }];
   assert.deepEqual(ideaRows(all, 'keeper', 'k@x').map(x => x.id), ['3', '1']); assert.equal(ideaRows(all, 'keeper', 'k@x')[0].status, 'new');
   assert.deepEqual(ideaRows(all, 'manager', 'm@x').map(x => x.id), ['3', '2', '1']);
+});
+
+test('المخزون: إشعار «قرب يخلص» للجديد بس', () => {
+  const rows = [{ ref: '1', name: 'أ', qty: 3, status: 'live', variants: [] }, { ref: '2', name: 'ب', qty: 0, status: 'out', variants: [] }, { ref: '3', name: 'ج', qty: null, status: 'live', variants: [] }, { ref: '4', name: 'د', qty: 9, status: 'live', variants: [{ id: '7', name: 'تولة', qty: 1 }, { id: '8', name: 'ربع', qty: 0 }] }, { ref: '5', name: 'هـ', qty: 2, status: 'out', variants: [] }, { ref: '6', name: 'و', qty: 4, status: 'live', variants: [] }];
+  const list = lowList(rows);
+  assert.deepEqual(list.map(x => x.key), ['1', '4:7']);
+  assert.equal(lowNews(['1', '4:7'], list), null);
+  const n = lowNews(['1'], list);
+  assert.equal(n.fresh.length, 1); assert.match(n.title, /منتج قرب يخلص/); assert.match(n.body, /د · تولة \(فاضل 1\)/);
+  const many = lowNews([], Array.from({ length: 6 }, (_, i) => ({ key: String(i), name: 'م' + i, qty: 2 })));
+  assert.match(many.title, /6 منتجات/); assert.match(many.body, /و3 غيرهم/);
 });

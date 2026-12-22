@@ -40,6 +40,7 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-qty b { font-size:1.6em; line-height:1; color:#15803d; } .stk-qty.st-low b { color:#b45309; } .stk-qty.st-out b, .stk-qty.st-open b { font-size:1.15em; } .stk-qty.st-out b { color:#b91c1c; } .stk-qty.st-open b { color:var(--muted); font-weight:600; }
 .stk-card .stk-btn { width:auto; flex:none; min-height:40px; padding:6px 14px; }
 .stk-btn { border:1px solid var(--line); background:#fff; border-radius:10px; min-height:44px; padding:8px 12px; cursor:pointer; font-weight:600; width:100%; }
+.stk-two-btn { display:flex; gap:6px; flex:none; } .stk-card .stk-two-btn .stk-btn { padding:6px 10px; white-space:nowrap; }
 .stk-btn.stop { color:#b91c1c; border-color:#f3c2c2; } .stk-btn.back { color:#15803d; border-color:#b9e2c5; }
 .stk-btn:disabled, .stk-step button:disabled { opacity:.5; cursor:default; }
 .stk-warn { background:#fff6e0; border:1px solid #f0d28a; color:#7a4b00; border-radius:12px; padding:12px 14px; margin-bottom:12px; line-height:1.7; }
@@ -79,6 +80,7 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 @media (max-width:640px) {
   .stk-grid, .stk-list { grid-template-columns:minmax(0,1fr); }
   .stk-bar select { flex:1 1 100%; }
+  .stk-qty { white-space:nowrap; font-size:.78em; } .stk-card .stk-two-btn .stk-btn { padding:6px 8px; font-size:.92em; } .stk-card { gap:10px; padding:10px; }
   .stk .tabs.main { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; } .stk .tabs.main button { padding:11px 2px; font-size:.9em; white-space:nowrap; margin:0; }
   .stk-ideas { grid-template-columns:minmax(0,1fr); }
   .stk-row > .stk-line:first-child:has(.stk-step) { grid-template-columns:52px minmax(0,1fr); } .stk-row > .stk-line:first-child .stk-step { grid-column:1/-1; justify-content:flex-end; }
@@ -129,10 +131,13 @@ export async function render({ store, brand, role }) {
     return h('div', { class: 'stk-qty st-' + st }, st === 'out' ? h('b', {}, 'نفد') : r.qty == null ? h('b', {}, r.variable || r.variants.length ? 'حسب المقاس' : 'كمية مفتوحة') : [h('b', {}, String(r.qty)), 'في المخزون']); };
   const shopCard = r => {
     const out = isOut(r), open = r.qty == null || r.variants.length > 0;
+    const toPool = () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; draw(); };
+    const add = h('button', { class: 'stk-btn back', onclick: toPool }, '➕ زوّد');
+    // المتوفر: الاتنين مع بعض. اللي نفد: «زوّد» بس (والمفتوح أو أبو مقاسات: «رجّعه متوفر»)
     const btn = !can || r.variable ? null
-      : !out ? h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, '⛔ علّمه نفد')
+      : !out ? h('div', { class: 'stk-two-btn' }, add, h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, '⛔ نفد'))
       : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, '↩️ رجّعه متوفر')
-      : h('button', { class: 'stk-btn back', onclick: () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; draw(); } }, '➕ زوّد الكمية');
+      : (add.textContent = '➕ زوّد الكمية', add);
     return h('article', { class: 'stk-card st-' + state(r) }, pic(r), h('div', { class: 'stk-in' },
       h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name),
       h('div', { class: 'stk-act' }, qtyBox(r), btn)));

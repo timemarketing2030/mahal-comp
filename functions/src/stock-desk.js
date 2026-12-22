@@ -6,7 +6,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import * as P from './products.js';
 import { loadSettings, chOpts, channelOf, senderFor, pullChannel } from './products-sync.js';
 import { modRole } from './roles.js';
-import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows } from './stock-model.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows, lowList, lowNews } from './stock-model.js';
 import { getStorage } from 'firebase-admin/storage';
 import { randomUUID } from 'node:crypto';
 import { makeNotifier } from './notify.js';
@@ -164,6 +164,22 @@ async function ideas(db, brandId, brand, role, who, a) {
   throw new HttpsError('invalid-argument', 'الطلب ناقص.');
 }
 
+// بعد كل سحب من المتجر الأساسي: اللي دخل «قرب يخلص» من آخر مرة ← إشعار واحد لمسؤول المخزون ومدير القسم ومدير النظام. البصمة في m/stock/config/low.
+export async function alertLow(db, ws, brandId) {
+  const B = `${ws}/brands/${brandId}`, memo = db.doc(`${B}/m/stock/config/low`);
+  const [bs, settings, items, remotes, prev] = await Promise.all([db.doc(B).get(), loadSettings(db, B), db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).get(), memo.get()]);
+  const brand = bs.data();
+  if (brand?.modules?.stock?.enabled !== true) return { sent: 0 };
+  const docs = x => x.docs.map(d => ({ id: d.id, ...d.data() }));
+  const list = lowList(deskRows({ brand, settings, items: docs(items), remotes: docs(remotes) }).rows), news = lowNews(prev.data()?.keys, list);
+  await memo.set({ keys: list.map(x => x.key).slice(0, 2000), at: new Date().toISOString(), count: list.length });
+  if (!news) return { sent: 0, total: list.length };
+  const to = (await db.collection(`${ws}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }))
+    .filter(m => !m.disabled && (m.isAdmin || (!m.isOwner && ['keeper', 'manager'].includes(modRole(m, brandId, 'stock'))))).map(m => m.email);
+  if (to.length) await makeNotifier(db, ws)(to, { type: 'stock', title: news.title, body: news.body.slice(0, 400), link: `#/${brandId}/stock`, brandId }, { email: 'system', name: 'المخزون' });
+  return { sent: to.length, fresh: news.fresh.length, total: list.length };
+}
+
 const FRESH = 2 * 60e3;
 export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const db = getFirestore('mahal'), { brandId, action = 'list' } = req.data || {};
@@ -190,7 +206,7 @@ export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
     if (!home) return { home: null, others: [], rows: [] };
     const pullAt = async () => (await db.doc(`${B}/m/products/config/pull_${home}`).get()).data()?.at || null;
     let at = await pullAt();
-    if (action === 'refresh' && !(at && Date.now() - Date.parse(at) < FRESH)) { await pullChannel(db, WS, brandId, home); at = await pullAt(); }
+    if (action === 'refresh' && !(at && Date.now() - Date.parse(at) < FRESH)) { await pullChannel(db, WS, brandId, home); at = await pullAt(); await alertLow(db, WS, brandId).catch(e => console.warn('alertLow', brandId, e.message)); }
     const [items, remotes] = (await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).get()])).map(s => s.docs.map(d => ({ id: d.id, ...d.data() })));
     return { ...deskRows({ brand: b, settings, items, remotes }), at };
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
