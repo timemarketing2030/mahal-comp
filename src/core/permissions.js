@@ -81,6 +81,8 @@ export function inFocus(member, brandId, moduleId) {
 export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwner && Array.isArray(member?.brands?.[brandId]?.focus) && member.brands[brandId].focus.length > 0;
 export function modulesFor(member, brand) {
   return MODULES.filter(m => {
+    // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
+    if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
     if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);

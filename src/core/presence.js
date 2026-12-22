@@ -20,8 +20,8 @@ async function open() {
 async function beat() {
   try {
     const now = Date.now();
+    if (!active()) return; // قبل فتح جلسة جديدة: التاب المنسي في الخلفية كان بيسجّل دخول وهمي كل نص ساعة
     if (!sid || now - lastBeat > GAP) return open();
-    if (!active()) return;
     await store.beatSession(sid, Math.round(Math.min(now - lastBeat, BEAT * 2) / 1000));
     lastBeat = now; sessionStorage.setItem(SID, JSON.stringify({ id: sid, at: now }));
   } catch (e) { console.warn('session', e.message); if (/not.found|NOT_FOUND/i.test(e.message)) sid = null; }
