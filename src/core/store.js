@@ -227,7 +227,7 @@ function demoStore() {
       const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
       const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
-      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : '📎 ' + extra.file.name;
+      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : /^audio\//.test(extra.file.type) ? '🎤 رسالة صوتية' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
     },

@@ -306,8 +306,8 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
     const href = `#/${brand.id}/content`, generic = { icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href };
     // العدّاد من داتا الاستوديو نفسه (للبراند اللي عنده استوديو متوصل)، ولو ماتقراش يفضل السطر العام
-    if (!brand.modules?.content?.legacyUrl) { out.push(generic); return; }
-    const c = await import('./content/mine.js').then(M => M.myCount(store, em)).catch(() => undefined);
+    if (!brand.modules?.content?.legacyUrl && !brand.modules?.content?.native) { out.push(generic); return; }
+    const c = await import('./content/mine.js').then(M => M.myCount(store, em, brand)).catch(() => undefined);
     if (c === undefined) { out.push(generic); return; }
     if (!c) return;
     // اللي يقدر يفتح كامبين (الميديا باير ومديري البراند ومدير النظام): فتح الكامبين لازم يبان له حتى لو مفيش قطعة عنده دلوقتي

@@ -49,9 +49,11 @@ service cloud.firestore {
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
           allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series']);
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads', 'studio', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
         }
         match /m/ads/{rest=**} { allow read: if canSee(b, 'ads'); allow write: if false; }
+        // صفوف استوديو المحتوى (المنقولة من الاستوديو القديم): القراية لأهل قسم المحتوى، والكتابة من دالة studio بس
+        match /m/studio/{rest=**} { allow read: if canSee(b, 'content'); allow write: if false; }
         // المنتجات: الكتالوج للي ليه دور يقرا، والكاتب فأعلى يعدّل. التكلفة لمدير القسم والحسابات بس.
         // نسخة المنصة (remote) السيرفر بس اللي يكتبها، والإعدادات لمدير القسم.
         // الكاتب/المعتمد مايلمسش رحلة المنتج ولا لينكات المنصات (السيرفر بس)، ومايحطش «جاهز للرفع» إلا المعتمد، ومايمسحش
