@@ -63,6 +63,7 @@ export const MODULES = [
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
     config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
       { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
+      { id: 'freshLabel', label: 'اسم فولدر المنتجات اللي صورها اتجددت في المكتبة (الافتراضي: منتجات 2027)' },
       { id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
   },
   {
