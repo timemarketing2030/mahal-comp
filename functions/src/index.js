@@ -1997,16 +1997,19 @@ async function adsReport(brandId, from, to) {
   // الطلبات: يوم زيادة من الناحيتين عشان فرق التوقيت (الرياض)
   const start = new Date(Date.parse(pFrom) - 864e5).toISOString(), end = new Date(Date.parse(to) + 2 * 864e5).toISOString();
   const orders = (await db.collection(`${WS}/brands/${brandId}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
-    .select('createdAt', 'status', 'total', 'channel', 'items', 'attribution').get()).docs.map(d => d.data());
+    .select('createdAt', 'status', 'total', 'channel', 'items', 'attribution', 'number', 'externalId', 'coupons', 'customer.phoneHash').get()).docs.map(d => d.data());
   const skip = acc.skipSet(brand.modules?.accounting);
+  // مبيعات خدمة العملاء/السيلز بتتخصم من مبيعات الإعلانات (نفس قاعدة التأكيد في الحسابات: acc.salesRep)
+  const att = acc.attribIndex((await db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`).get().catch(() => ({ docs: [] }))).docs.map(d => ({ id: d.id, ...d.data() })));
+  const isCS = o => !!acc.salesRep(o, att);
   const manual = Object.fromEntries((await db.collection(`${WS}/brands/${brandId}/m/ads/daily`).where(FieldPath.documentId(), '>=', pFrom).where(FieldPath.documentId(), '<=', to).get()).docs.map(d => [d.id, d.data()]));
-  const ads = applyOverrides(adsAggregate({ sources, days, accounts, currency, from, to }), manual, from, to), sales = salesAggregate(orders, from, to, skip);
-  const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip);
+  const ads = applyOverrides(adsAggregate({ sources, days, accounts, currency, from, to }), manual, from, to), sales = salesAggregate(orders, from, to, skip, isCS);
+  const pAds = applyOverrides(adsAggregate({ sources, days, accounts, currency, from: pFrom, to: pTo }), manual, pFrom, pTo), pSales = salesAggregate(orders, pFrom, pTo, skip, isCS);
   const lastSync = keys.map(k => accounts[k]?.lastSync).filter(Boolean).sort().pop() || null;
   const errors = keys.map(k => accounts[k]?.lastError ? `${accounts[k].name || k}: ${accounts[k].lastError}` : null).filter(Boolean);
   // الطلبات بتتحسب للحملات من أول يوم فيه داتا صرف متسحبة بس، عشان العائد مايطلعش أكبر من الحقيقة
   const firstAd = Object.values(days).flatMap(d => Object.keys(d)).sort()[0] || from;
-  const attr = attribute(ads.campaigns, orders, firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
+  const attr = attribute(ads.campaigns, orders.filter(o => !isCS(o)), firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
   return { currency, from, to, picked, attribution: { ...attr, from: firstAd > from ? firstAd : from }, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
     campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5),
