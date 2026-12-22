@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as P from '../src/products.js';
-import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows } from '../src/stock-model.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows } from '../src/stock-model.js';
 import { changeHome, changeStock } from '../src/stock-desk.js';
 import { stockOnly } from '../../src/core/permissions.js';
 
@@ -115,4 +115,17 @@ test('الرفع من الكتالوج مابيرجّعش منتج اتعلّم 
 test('اللي شغله المخزون بس بيفتح على شاشته', () => {
   const b = { id: 'b', modules: { stock: { enabled: true }, orders: { enabled: true } } }, m = mods => ({ brands: { b: { modules: mods } } });
   assert.equal(stockOnly(m({ stock: 'keeper' }), [b]), b); assert.equal(stockOnly(m({ stock: 'keeper', orders: 'viewer' }), [b]), null); assert.equal(stockOnly({ isAdmin: true }, [b]), null);
+});
+
+test('اقتراح منتج: اسم أو صورة، والسعر اختياري، وشكل الطلب اللي بيدخل الرحلة', () => {
+  const img = 'data:image/jpeg;base64,AAAA';
+  assert.deepEqual(cleanIdea({ name: ' مبخرة ' }), { name: 'مبخرة', notes: '', price: null, image: '' });
+  assert.equal(cleanIdea({ image: img }).name, ''); assert.equal(cleanIdea({ name: 'x', price: '٤٥.5' }).price, 45.5);
+  assert.throws(() => cleanIdea({}), /اسم المنتج أو/); assert.throws(() => cleanIdea({ name: 'x', price: 'غالي' }), /رقم/);
+  assert.throws(() => cleanIdea({ image: 'https://evil/x.jpg' }), /مش مقروءة/); assert.throws(() => cleanIdea({ image: 'data:image/svg+xml;base64,AAAA' }), /مش مقروءة/);
+  const q = ideaRequest({ name: '', by: 'k@x', byName: 'سعد', price: 45, notes: 'العملاء بيسألوا', image: 'https://img/1.jpg' });
+  assert.match(q.name, /مقترح/); assert.match(q.notes, /سعد/); assert.match(q.notes, /45/); assert.match(q.notes, /\nالصورة: https:\/\/img\/1\.jpg$/);
+  const all = [{ id: '1', by: 'k@x', at: '2026-01-01', status: 'approved' }, { id: '2', by: 'z@x', at: '2026-01-02', status: 'new' }, { id: '3', by: 'k@x', at: '2026-01-03', status: 'approving' }];
+  assert.deepEqual(ideaRows(all, 'keeper', 'k@x').map(x => x.id), ['3', '1']); assert.equal(ideaRows(all, 'keeper', 'k@x')[0].status, 'new');
+  assert.deepEqual(ideaRows(all, 'manager', 'm@x').map(x => x.id), ['3', '2', '1']);
 });

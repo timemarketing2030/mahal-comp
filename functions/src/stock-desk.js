@@ -6,7 +6,11 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import * as P from './products.js';
 import { loadSettings, chOpts, channelOf, senderFor, pullChannel } from './products-sync.js';
 import { modRole } from './roles.js';
-import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows } from './stock-model.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows } from './stock-model.js';
+import { getStorage } from 'firebase-admin/storage';
+import { randomUUID } from 'node:crypto';
+import { makeNotifier } from './notify.js';
+import { newRequest, loadCfg } from './journey-fn.js';
 
 const WS = 'workspaces/mahal';
 const amt = v => +(v && typeof v === 'object' ? v.amount : v) || 0;
@@ -114,6 +118,52 @@ export async function changeStock(db, ws, brandId, req, who, deps = io) {
   return { from: r.from, to: r.to, state: r.state || null, others };
 }
 
+// اقتراح منتج: m/stock/ideas. المسؤول يقترح (اسم أو صورة، والسعر اختياري)، ومدير القسم يعتمده فيدخل طلب في رحلة المنتج بنفس كتابة الطلب العادي.
+const BUCKET = 'ajdad-products.firebasestorage.app';
+async function ideas(db, brandId, brand, role, who, a) {
+  const B = `${WS}/brands/${brandId}`, col = db.collection(`${B}/m/stock/ideas`), now = () => new Date().toISOString();
+  const notify = (to, title, body) => makeNotifier(db, WS)(to, { type: 'stock', title, body, link: `#/${brandId}/stock`, brandId }, who).catch(e => console.warn('idea notify', e.message));
+  if (a.action === 'ideas') return { ideas: ideaRows((await col.orderBy('at', 'desc').limit(60).get()).docs.map(d => ({ id: d.id, ...d.data() })), role, who.email) };
+  if (a.action === 'ideaNew') {
+    if (!['keeper', 'manager'].includes(role)) throw new HttpsError('permission-denied', 'الاقتراح لمسؤول المخزون.');
+    const x = cleanIdea(a), ref = col.doc();
+    let image = null;
+    if (x.image) {
+      const [, ext, data] = x.image.match(/^data:image\/(\w+);base64,(.+)$/), path = `stock-ideas/${brandId}/${ref.id}.${ext === 'jpeg' ? 'jpg' : ext}`, token = randomUUID();
+      await getStorage().bucket(BUCKET).file(path).save(Buffer.from(data, 'base64'), { resumable: false, contentType: `image/${ext}`, metadata: { metadata: { firebaseStorageDownloadTokens: token, by: who.email } } });
+      image = `https://firebasestorage.googleapis.com/v0/b/${BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+    }
+    await ref.set({ name: x.name, notes: x.notes, price: x.price, image, by: who.email, byName: who.name, at: now(), status: 'new' });
+    // للي يعتمد: مدير النظام ومدير البراند ومدير القسم (المالك لوحته مختصرة، مابيتبعتلوش)
+    const to = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }))
+      .filter(m => !m.disabled && m.email !== who.email && (m.isAdmin || (!m.isOwner && modRole(m, brandId, 'stock') === 'manager'))).map(m => m.email);
+    await notify(to, `💡 اقتراح منتج من ${who.name}`, `${x.name || 'صورة منتج'}${x.price != null ? ` · ${x.price}` : ''}. اعتمده عشان يدخل رحلة المنتج.`);
+    return { ok: true, id: ref.id };
+  }
+  if (a.action === 'ideaDecide') {
+    if (role !== 'manager') throw new HttpsError('permission-denied', 'الاعتماد لمدير القسم.');
+    if (!/^[\w-]{1,40}$/.test(String(a.id || ''))) throw new HttpsError('invalid-argument', 'اقتراح مش معروف.');
+    const ref = col.doc(a.id), ok = a.ok === true;
+    if (ok && brand?.modules?.products?.enabled !== true) throw new Error('رحلة المنتج مش مفعّلة للبراند ده.');
+    // حجز الاقتراح الأول عشان مايتعملش طلبين لو اتنين داسوا مع بعض
+    const idea = await db.runTransaction(async tx => {
+      const d = (await tx.get(ref)).data();
+      if (!d) throw new HttpsError('not-found', 'الاقتراح مش موجود.');
+      if (d.status !== 'new') throw new HttpsError('failed-precondition', 'الاقتراح ده اتاخد فيه قرار قبل كده.');
+      tx.update(ref, ok ? { status: 'approving' } : { status: 'rejected', reason: String(a.reason || '').trim().slice(0, 300), decidedBy: who.email, decidedByName: who.name, decidedAt: now() });
+      return d;
+    });
+    if (!ok) { await notify([idea.by], '💡 اقتراحك ماتعتمدش', `${idea.name || 'صورة منتج'}${a.reason ? ` · ${String(a.reason).trim().slice(0, 200)}` : ''}`); return { ok: true }; }
+    try {
+      const code = await newRequest(db, brandId, await loadCfg(brandId), who, ideaRequest(idea), { image: idea.image || null, idea: { id: a.id, by: idea.by, byName: idea.byName, price: idea.price ?? null } });
+      await ref.update({ status: 'approved', reqCode: code, decidedBy: who.email, decidedByName: who.name, decidedAt: now() });
+      await notify([idea.by], '✅ اقتراحك اتعتمد', `${idea.name || 'صورة منتج'} دخل رحلة المنتج (${code}).`);
+      return { ok: true, code };
+    } catch (e) { await ref.update({ status: 'new' }); throw e; }
+  }
+  throw new HttpsError('invalid-argument', 'الطلب ناقص.');
+}
+
 const FRESH = 2 * 60e3;
 export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const db = getFirestore('mahal'), { brandId, action = 'list' } = req.data || {};
@@ -131,6 +181,7 @@ export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
       if (!/^\d{1,20}$/.test(String(ref || '')) || (vid && !/^\d{1,20}$/.test(String(vid))) || !['add', 'set', 'out', 'back'].includes(mode)) throw new HttpsError('invalid-argument', 'الطلب ناقص.');
       return await changeStock(db, WS, brandId, { ref: String(ref), vid: vid ? String(vid) : null, mode, n }, { email, name: m.name || email });
     }
+    if (action.startsWith('idea')) return await ideas(db, brandId, b, role, { email, name: m.name || email }, req.data);
     if (action === 'moves') {
       if (role !== 'manager') throw new HttpsError('permission-denied', 'السجل لمدير القسم.');
       return { moves: (await db.collection(`${B}/m/stock/moves`).orderBy('at', 'desc').limit(40).get()).docs.map(d => d.data()) };
