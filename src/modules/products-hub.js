@@ -5,7 +5,6 @@ import { h, empty, brandLogo } from '../core/ui.js';
 import { productChannels } from '../core/permissions.js';
 import { CONNECTORS } from '../connectors/index.js';
 import * as P from './products/model.js';
-import { pendingOn } from './products/market.js';
 
 const fmtAt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '—';
 
@@ -35,7 +34,7 @@ async function brandBlock(store, brand, chs) {
     const { rows, onlyRemote } = P.match(live, rs, t, settings.channels?.[t] || {});
     const diff = rows.filter(r => r.remote && r.diffs.length).length;
     const pull = cfg.find(x => x.id === 'pull_' + t);
-    const ready = pendingOn(live, t).length;
+    const ready = P.pendingOn(live, t, brand, settings.channels?.[t] || {}).length;
     const n = (label, v, warn = false) => [h('span', { class: 'muted' }, label), h('b', { class: warn && v ? 'warn' : '' }, v)];
     return h('a', { class: 'phub-ch', href: `#/${brand.id}/channels`, onclick: open(t) },
       h('h4', {}, `${CONNECTORS[t]?.icon || ''} ${CONNECTORS[t]?.name || t}`),

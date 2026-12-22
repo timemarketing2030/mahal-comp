@@ -8,6 +8,7 @@ import { h, money, dateShort, empty } from '../core/ui.js';
 import { CONNECTORS, CAPABILITY_LABELS } from '../connectors/index.js';
 import { roleIn, productChannels, seesOrders } from '../core/permissions.js';
 import { STATUS, ordersTable } from './orders.js';
+import { pendingOn } from './products/model.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 
 // الخصائص اللي المنصة بتسحبها فعلاً لكل نوع (الباقي متاح من المنصة نفسها ولسه مش متوصل)
@@ -20,10 +21,10 @@ const ui = { tab: null, view: 'orders' };
 
 export const salesChannels = brand => (brand.channels || []).filter(ch => CONNECTORS[ch.type]?.kind === 'sales' && ch.status !== 'off');
 
-// يفتح على إيه: want = mahal_tab («orders:<منصة>» أو «channels:<منصة>» أو «products:<منصة>[:ready]»)، tab = 'orders' لما اللينك #/<brand>/orders من غير منصة (كل الطلبات)
+// يفتح على إيه: want = mahal_tab («orders:<منصة>» أو «channels:<منصة>» أو «products:<منصة>[:ready|prep]»)، tab = 'orders' لما اللينك #/<brand>/orders من غير منصة (كل الطلبات)
 export function openAt(want, tab, types) {
   const [kind, type, sub] = String(want || '').split(':');
-  if (kind === 'products') return types.includes(type) ? { type, view: 'products', cmp: sub === 'ready' ? 'ready' : null } : null;
+  if (kind === 'products') return types.includes(type) ? { type, view: 'products', cmp: ['ready', 'prep'].includes(sub) ? sub : null } : null;
   if (['orders', 'channels'].includes(kind) && types.includes(type)) return { type, view: kind === 'orders' ? 'orders' : 'stats' };
   return kind === 'orders' || tab === 'orders' ? { type: ALL, view: 'orders' } : null;
 }
@@ -173,7 +174,7 @@ function channelView(ch, os, items, brand, nameOf, openOrders, show) {
   const st = CH_ST[ch.status === 'on' ? 'live' : ch.status] || CH_ST.pending;
   // مترفوع = متعلّم يدوي (listed) أو مربوط بمنتج على المنصة نفسها (links من السحب/الرفع)
   const on = i => !!(i.listed?.[ch.type] || i.links?.[ch.type]?.ref);
-  const pending = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !on(i));
+  const pending = pendingOn(items, ch.type, brand); // خلص الرحلة ومتختار للمنصة دي ولسه مش عليها
   const listed = items.filter(i => !i.deleted && on(i));
   const caps = ch.capabilities || c.capabilities || [];
   const fulfil = Object.entries(s.fulfil).filter(([k]) => k !== '—');

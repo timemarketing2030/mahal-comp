@@ -166,3 +166,30 @@ test('حقول ثابتة حسب القسم (تصنيف جوجل): بالاسم 
   const p = P.planPush('salla', it, null, { taxPct: 15, defaults: ['manufacture_country_id=1', P.categoryDefaults(txt, it.category)].join('\n') });
   assert.equal(p.payload.google_taxonomy_id, 1881351659); assert.equal(p.payload.manufacture_country_id, 1);
 });
+
+const twoCh = { id: 'b', channels: [{ type: 'salla', status: 'on' }, { type: 'noon', status: 'live' }] };
+test('يترفع فين: المختار بس بيظهر على المنصة، واللي ماتحددش بيروح للمتجر الأساسي', () => {
+  const a = { id: 'a', status: 'ready' }, b = { id: 'b', status: 'ready', targets: { salla: false, noon: true } }, c = { id: 'c', status: 'draft', targets: { noon: true } };
+  const prep = { id: 'p', status: 'live', perChannel: { noon: { prep: { done: true } } } };
+  const ids = ch => P.pendingOn([a, b, c, prep], ch, twoCh).map(x => x.id);
+  assert.deepEqual(ids('salla'), ['a', 'p']); assert.deepEqual(ids('noon'), ['b', 'p']);
+  assert.deepEqual(P.pendingOn([{ ...b, links: { noon: { ref: '1' } } }, { ...b, listed: { noon: 'x' } }], 'noon', twoCh), []);
+  // منصة واحدة بس: مفيش حاجة تتختار
+  assert.equal(P.wantsOn(a, 'noon', { channels: [{ type: 'noon', status: 'on' }] }), true);
+});
+
+test('تعديل بعد التجهيز: الاسم والوصف والصور بيرجّعوا المنتج لرحلة المنصة، والسعر لأ', () => {
+  const it = { name: 'عود', description: '<p>قديم</p>', images: ['a'], price: 10 };
+  const before = P.srcSig(it), pc = P.keepSrc({ ...it, price: 20 }, before, ['noon']);
+  assert.equal(pc, undefined); // السعر مش محتوى
+  const next = { ...it, description: 'جديد', images: ['a', 'b'] };
+  next.perChannel = P.keepSrc(next, before, ['noon']);
+  assert.deepEqual(P.editedSince(next, 'noon'), ['description', 'images']);
+  assert.deepEqual(P.editedSince(next, 'amazon'), []);
+  // تعديل تاني قبل ما يتظبط: البصمة الأولى تفضل
+  const again = { ...next, name: 'عود فاخر' }; again.perChannel = P.keepSrc(again, P.srcSig(next), ['noon']);
+  assert.deepEqual(P.editedSince(again, 'noon'), ['name', 'description', 'images']);
+  // اتظبط: مفيش تعديل مستني
+  again.perChannel.noon = { ...again.perChannel.noon, src: P.srcSig(again) };
+  assert.deepEqual(P.editedSince(again, 'noon'), []);
+});

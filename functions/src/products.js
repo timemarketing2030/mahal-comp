@@ -453,7 +453,7 @@ export function forChannel(it, channel, opts = {}) {
 // ─────────── «ربع الرحلة»: تجهيز المنتج لمنصة غير المتجر الأساسي ───────────
 // إعدادات المنصة: titleTpl (زي «{name} - {brand}»، وأي عمود في الكتالوج أو أعمدة البراند)، maxTitle، minImages، maxImages،
 // imageNote (قاعدة الصور للمراجع)، rewrite (الوصف لازم صياغة مختلفة عشان جوجل) + contentRule (تعليمات الصياغة).
-// المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by } }
+// المنتج: perChannel.<منصة> = { name, description, images, price, salePrice, qty, off, prep: { done, at, by }, src: بصمة المحتوى, pending: { fields, at } }
 export const isPrimary = (channel, opts = {}) => opts.primary === true || opts.primary === false ? opts.primary : !!CAPS[channel]?.primary;
 const fillTpl = (tpl, it, brandName = '') => String(tpl || '').replace(/\{(\w+)\}/g, (_, k) => k === 'brand' ? brandName : text(it[k] ?? it.custom?.[k] ?? ''))
   .replace(/\s+([-|،,])\s*(?=$|[-|،,])/g, '').replace(/^[\s\-|،,]+|[\s\-|،,]+$/g, '').replace(/\s+/g, ' ').trim();
@@ -500,6 +500,37 @@ export function prepProblems(it, channel, opts = {}) {
   return out;
 }
 export const prepDone = (it, channel) => !!it?.perChannel?.[channel]?.prep?.done;
+
+// ─────────── يترفع فين؟ والتعديل بعد الرفع ───────────
+// منصات البراند المتربطة اللي قسم المنتجات بيشتغل عليها
+export const liveChannels = brand => PRODUCT_CHANNELS.filter(t => (brand?.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
+// المنتج متختار للمنصة دي؟ targets.<منصة> = نعم/لا (بيتحدد بعد رحلة المنتج). لسه ماتحددش: المتجر الأساسي بس، أو منصة اتجهز ليها قبل كده
+export function wantsOn(it, channel, brand, opts = {}) {
+  if (it?.targets) return !!it.targets[channel];
+  if (isPrimary(channel, opts) || liveChannels(brand).length < 2) return true;
+  const ov = it?.perChannel?.[channel] || {};
+  return !!(ov.prep?.done || ov.description || ov.images?.length || ov.listing?.category || ov.listing?.asin);
+}
+// خلص الرحلة ومتختار للمنصة ولسه مش عليها
+export const pendingOn = (items, channel, brand, opts = {}) => (items || []).filter(i => !i.deleted && ['ready', 'live'].includes(i.status)
+  && !i.listed?.[channel] && !i.links?.[channel]?.ref && wantsOn(i, channel, brand, opts));
+// بصمة المحتوى في الكتالوج (الاسم والوصف والصور). perChannel.<منصة>.src = البصمة اللي المنصة اتجهزت عليها،
+// فأي تعديل بعدها بيرجّع المنتج لرحلة المنصة القصيرة. السعر والكمية بيبانوا لوحدهم في «مختلف عن الكتالوج».
+const strSig = s => { let h = 0; for (const c of s) h = (h * 31 + c.codePointAt(0)) >>> 0; return s.length + ':' + h.toString(36); };
+export const srcSig = it => ({ name: strSig(text(it?.name)), description: strSig(stripHtml(it?.description || '')), images: imagesSig(it?.images) });
+export function editedSince(it, channel) {
+  const was = it?.perChannel?.[channel]?.src;
+  if (!was) return [];
+  const now = srcSig(it);
+  return ['name', 'description', 'images'].filter(f => was[f] != null && was[f] !== now[f]);
+}
+// قبل حفظ تعديل: أي منصة غير أساسية مالهاش بصمة بتاخد بصمة المحتوى القديم، عشان التعديل ده يتحسب عليها
+export function keepSrc(it, before, channels) {
+  if (!before || JSON.stringify(before) === JSON.stringify(srcSig(it))) return it.perChannel;
+  const pc = { ...(it.perChannel || {}) };
+  for (const c of channels) if (!pc[c]?.src) pc[c] = { ...(pc[c] || {}), src: before };
+  return pc;
+}
 
 // السعر على المنصة دي مختلف عن الكتالوج (قاعدة أو تعديل خاص)؟ ساعتها «خد السعر من المنصة» يبوّظ الكتالوج
 export const priceAdjusted = (it, channel, opts = {}) => !!(toNum(opts.markupPct) || toNum(opts.markupAdd) || toNum(opts.roundTo) || CAPS[channel]?.singlePrice

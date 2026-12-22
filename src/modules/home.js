@@ -1,7 +1,7 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -140,7 +140,8 @@ const overdue = e => e.dueAt ? Date.parse(e.dueAt) < Date.now() : Date.now() - D
 const daysSince = iso => iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 864e5)) : 0;
 
 // المنتجات: عدد اللي مستني الشخص ده في رحلة المنتج (نفس «مطلوب مني»)، ولمدير القسم: أكتر مرحلة واقف عندها شغل
-async function productTasks({ store, brand, em, pr, out }) {
+async function productTasks({ store, brand, member, em, pr, out }) {
+  const owner = member?.isOwner && !member?.isAdmin;
   const [J, items, cfgs, reqs] = await Promise.all([import('./products/journey.js'),
     store.mdocs(brand.id, 'products', 'items'), store.mdocs(brand.id, 'products', 'config').catch(() => []), store.mdocs(brand.id, 'products', 'requests').catch(() => [])]);
   const raw = cfgs.find(x => x.id === 'journey');
@@ -154,6 +155,9 @@ async function productTasks({ store, brand, em, pr, out }) {
   const byStep = new Map(); for (const t of rqs) byStep.set(t.step.id, [...(byStep.get(t.step.id) || []), t]);
   for (const l of byStep.values()) out.push({ icon: '💡', text: `اقتراحات منتجات جديدة مستنية «${l[0].step.name}»`, count: l.length, href });
   if (pr !== 'manager') return;
+  // اللي خلص رحلته ومستني يتحدد يترفع على أنهي منصات (لمدير القسم، مش للمالك المراقب)
+  const { undecided } = await import('./products/targets.js'), wait = owner ? 0 : undecided(live, productChannels(member, brand)).length;
+  if (wait) out.push({ icon: '🎯', text: 'منتجات خلصت رحلتها ومستنية تحدد تترفع فين', count: wait, href, tab: 'journey:where' });
   const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
   const by = {};
   for (const t of all) (by[t.step.id] ||= { step: t.step, n: 0, oldest: t.since }).n++, by[t.step.id].oldest = [by[t.step.id].oldest, t.since].filter(Boolean).sort()[0];
@@ -269,7 +273,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)
-  if (on('products') && pr) jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
+  if (on('products') && pr) jobs.push(productTasks({ store, brand, member, em, pr, out }).catch(() => {}));
   // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
   if (on('csbot') && roleIn(member, brand.id, 'csbot') === 'manager') jobs.push((async () => {
     const es = await store.mdocs(brand.id, 'csbot', 'escalations');
@@ -302,7 +306,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   const myCh = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');
   if (myCh.length) jobs.push((async () => {
     const OPEN = ['new', 'on_hold', 'preparing'];
-    const [orders, items] = await Promise.all([
+    const [P, orders, items] = await Promise.all([import('./products/model.js'),
       on('orders') && roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 300 }).catch(() => []) : [],
       on('products') && roleIn(member, brand.id, 'products') ? store.mdocs(brand.id, 'products', 'items').catch(() => []) : []]);
     const today = ryDay(), ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10);
@@ -311,8 +315,10 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       const open = os.filter(o => OPEN.includes(o.status)).length, td = os.filter(o => o.createdAt && ry(o.createdAt) === today).length;
       if (open) out.push({ icon: c.icon, text: `طلبات ${c.name} مفتوحة`, count: open, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type, warn: true });
       else if (roleIn(member, brand.id, 'orders')) out.push({ icon: c.icon, text: `طلبات ${c.name} النهارده`, count: td, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type });
-      const left = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]).length;
+      const left = P.pendingOn(items, ch.type, brand).length;
       if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/channels`, tab: 'products:' + ch.type + ':ready' });
+      const ed = P.isPrimary(ch.type) ? 0 : items.filter(i => !i.deleted && i.links?.[ch.type]?.ref && (P.editedSince(i, ch.type).length || i.perChannel?.[ch.type]?.pending)).length;
+      if (ed) out.push({ icon: '✏️', text: `منتجات اتعدّلت ومستنية تتحدّث على ${c.name}`, count: ed, href: `#/${brand.id}/channels`, tab: 'products:' + ch.type + ':prep' });
     }
   })().catch(() => {}));
   const ar = roleIn(member, brand.id, 'ads');

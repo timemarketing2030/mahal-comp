@@ -36,6 +36,7 @@ test('المنصات: لينك منتجات منصة بيفتح منتجاتها
   const t = ['salla', 'noon'];
   assert.deepEqual(openAt('products:noon', null, t), { type: 'noon', view: 'products', cmp: null });
   assert.deepEqual(openAt('products:salla:ready', null, t), { type: 'salla', view: 'products', cmp: 'ready' });
+  assert.deepEqual(openAt('products:noon:prep', null, t), { type: 'noon', view: 'products', cmp: 'prep' });
   assert.equal(openAt('products:amazon', null, t), null);
 });
 
