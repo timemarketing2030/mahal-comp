@@ -10,6 +10,9 @@ import { RULE_DEFAULTS, matcher } from './rules.js';
 const API = 'https://api.salla.dev/admin/v2/';
 // الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
 const ISSUABLE = new Set(['under_review', 'in_progress']);
+// تحويل شركة الشحن بالـ API واقف: في 2026-12-22 أول تحويل قبلته سلة (PUT orders/{id} بـ delivery_method=shipping + courier_id + branch_id + ship_to)
+// رجّع الطلب «استلام من الفرع»، ومسح الشركة والعنوان وتكلفة الشحن. مايتفتحش غير بعد تجربة ناجحة على طلب تجريبي.
+const API_CONVERT = false;
 
 export async function relay() {
   const r = (await getFirestore('mahal').doc('workspaces/mahal/secrets/_salla_relay').get()).data();
@@ -57,7 +60,7 @@ export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
   const stId = String(found.status?.customized?.id || found.status?.id || '');
   const mirror = rules.mirrorPrice === 'real' ? !!rules.mirrorStatusId && stId === String(rules.mirrorStatusId) : (amt > 0 && amt <= 1);
-  if (/استلام (من )?(ال)?فرع/.test(flags) || /pickup/i.test(found.shipping?.type || '')) return 'استلام من الفرع — مالوش بوليصة';
+  if (/استلام (من )?(ال)?فرع/.test(flags) || /pickup/i.test(found.shipping?.type || found.delivery_method || '') || found.features?.pickable) return 'استلام من الفرع — مالوش بوليصة';
   if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror && !bankOk) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
   if (rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
   if (rules.international === 'hold' && ((intl && intl.test(courier)) || /شحن دولي/.test(flags))) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
@@ -92,6 +95,10 @@ export function isTarget(courier, rules) {
   const c = String(courier || ''), n = String(rules?.convertToName || '').trim();
   return !!c && ((!!n && c.includes(n)) || (!!rules?.convertToId && c.includes(String(rules.convertToId))));
 }
+
+// اسم شركة الشحن من بيانات الطلب، بأي شكل من أشكال سلة (الشحنة المرتجعة مش هي شركة التوصيل)
+export const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?.company === 'string' ? x.shipping.company : '')
+  || (Array.isArray(x?.shipments) ? x.shipments : []).find(s => s?.courier_name && s.type !== 'return')?.courier_name || '';
 
 async function defaultBranch(r, token) {
   const b = await salla(r, token, 'get', 'branches?per_page=50').catch(() => null);
@@ -162,13 +169,22 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
     // الطلبات اللي جاية من المنصة نفسها مابيبقاش معاها اسم الشركة (بنخزن بس الشركات اللي برّه القايمة)، فبنجيبه من سلة
     let det = null;
-    const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?.company === 'string' ? x.shipping.company : '') || x?.shipments?.[0]?.courier_name || '';
-    if (!o.courier && !courierOf(found)) { const d = await salla(r, token, 'get', 'orders/' + found.id).catch(() => null); det = d?.body?.data || null; }
+    if (!o.courier && !courierOf(found)) {
+      const d = await salla(r, token, 'get', 'orders/' + found.id).catch(() => null); det = d?.body?.data || null;
+      // تفاصيل الطلب مافيهاش الشركة لتطبيقنا، وشحنة الطلب فيها (طلب جديد لسه ماوصلش لوحة الطلبات كان بيتعطل هنا)
+      if (!courierOf(det)) { const s = await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null);
+        if (Array.isArray(s?.body?.data) && s.body.data.length) det = { ...(det || { id: found.id }), shipments: s.body.data }; }
+    }
     o = { ...o, courier: o.courier || courierOf(found) || courierOf(det) };
     const cu = found.customer || det?.customer || {};
     // اسم الشركة البديلة نفسها ممكن يطابق قاعدة التحويل (سحاب اسمها «سحاب للحلول اللوجستية» و«لوجست» في القاعدة)، فاللي عليها أصلًا مابيتحولش
-    const already = isTarget(o.courier, rules);
-    const convert = !!CONVERT && !already && CONVERT.test(o.courier || '') && !(KEEP && KEEP.test(o.courier || ''));
+    const needsConvert = c => !!CONVERT && !isTarget(c, rules) && CONVERT.test(c || '') && !(KEEP && KEEP.test(c || ''));
+    let convert = needsConvert(o.courier);
+    if (convert && ISSUABLE.has(found.status?.slug || '')) { // لوحة الطلبات ممكن تكون لسه على الشركة القديمة بعد ما الطلب اتحوّل من سلة، فالمرجع شحنة الطلب نفسها
+      const s = await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null);
+      const live = courierOf({ shipments: s?.body?.data });
+      if (live) { o = { ...o, courier: live }; convert = needsConvert(live); }
+    }
     const status = found.status?.slug || '';
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
@@ -177,10 +193,14 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const hold = ISSUABLE.has(status) ? holdReason(found, o, rules, bankSet.has(ref)) : null;
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
     else if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
-    else if (!o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة (سلة مابتديهاش لتطبيقنا ولا لقيتها في لوحة الطلبات) — مايتصدرش عشان مايطلعش على شركة غلط'; }
+    else if (!o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة (لا في شحنة الطلب في سلة ولا في لوحة الطلبات) — مايتصدرش عشان مايطلعش على شركة غلط'; }
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
+    if (item.convert && item.ok !== false && !item.skip && !API_CONVERT) {
+      item.ok = false; item.skip = true; item.manual = found.urls?.admin || null;
+      item.msg = `حوّله لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (قلم «شركة التوصيل»، بنفس سعر الشحن)، وبعدها اعمل تحديث هنا وصدّره`;
+    }
     if (item.convert && item.ok !== false && !item.skip) { // التحويل محتاج عنوان الشحن؛ لو سلة مابتديهوش لتطبيقنا نقول من المعاينة
       const dd = det || (await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data || null;
       if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || dd?.urls?.admin || null;
@@ -190,7 +210,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   }
   if (dryRun) return { dryRun: true, plan };
 
-  const toConvert = plan.filter(p => p.id && p.convert && !p.skip);
+  const toConvert = API_CONVERT ? plan.filter(p => p.id && p.convert && !p.skip) : [];
   // سلة بترفض تغيير الشركة من غير الفرع اللي بيشحن منه («لا يوجد إعدادات لشركة الشحن!»)، فبنبعت الفرع الافتراضي معاها
   const branch = toConvert.length ? await defaultBranch(r, token) : null;
   for (const p of toConvert) {
