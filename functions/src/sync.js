@@ -190,6 +190,9 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
   const back = { salla: DAY, trendyol: 7 * DAY, noon: 3 * DAY }[ch.type] || 60e3;
   const since = ch.syncedUntil ? new Date(new Date(ch.syncedUntil).getTime() - back) : new Date(Date.now() - 90 * DAY);
   let count = 0, last = ch.syncedUntil || null, error = null;
+  // تنبيه الطلب الجديد لمنصات البيع (سلة ليها تنبيهها في sallaQuick). أول سحب للقناة مابينبّهش عشان الطلبات القديمة
+  const watchNew = !!ch.syncedUntil && ch.type !== 'salla' && ch.notifyOrders !== false;
+  const fresh = [];
   const saveProgress = async () => {
     const f = (await ref.get()).data(); const c = f.channels[index];
     if (c && c.type === ch.type) { f.channels[index] = { ...c, syncedUntil: last, syncing: true }; await ref.update({ channels: f.channels }); }
@@ -202,8 +205,13 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
       // حركات الدفع والشحن (ميسر، تابي، OTO، عمولات تيك توك) للحسابات
       for (const r of chunk.records || []) { batch.set(db.doc(`${M}/actuals/${r.id}`), { ...r, channel: ch.type, syncedAt: new Date().toISOString() }, { merge: true }); count++; }
       for (const st of chunk.settlements || []) batch.set(db.doc(`${M}/settlements/${st.id}`), st, { merge: true });
-      for (const raw of page) {
-        const o = await NORMALIZE[ch.type](raw, { brandId, metaMap: ch.metaMap || {} });
+      const normed = [];
+      for (const raw of page) normed.push(await NORMALIZE[ch.type](raw, { brandId, metaMap: ch.metaMap || {} }));
+      if (watchNew && normed.length) {
+        const have = await db.getAll(...normed.map(o => db.doc(`${WS}/brands/${brandId}/orders/${o.id}`)));
+        normed.forEach((o, k) => { if (!have[k].exists && isFreshOrder(o)) fresh.push(o); });
+      }
+      for (const o of normed) {
         o.syncedAt = new Date().toISOString();
         batch.set(db.doc(`${WS}/brands/${brandId}/orders/${o.id}`), o, { merge: true });
         for (const t of transactionsFor(o)) batch.set(db.doc(`${WS}/brands/${brandId}/transactions/${t.id}`), t, { merge: true });
@@ -221,15 +229,47 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
   }
 
   // نقرا البراند تاني قبل الكتابة عشان مانمسحش تعديل حصل في النص
-  const fresh = (await ref.get()).data();
-  const c = fresh.channels[index];
+  const cur = (await ref.get()).data();
+  const c = cur.channels[index];
   if (c && c.type === ch.type) {
     const { syncing, ...cc } = c;
-    fresh.channels[index] = { ...cc, syncedUntil: last, lastSync: new Date().toISOString(), lastSyncCount: count, syncError: error,
+    cur.channels[index] = { ...cc, syncedUntil: last, lastSync: new Date().toISOString(), lastSyncCount: count, syncError: error,
       syncedTotal: (c.syncedTotal || 0) + count };
-    await ref.update({ channels: fresh.channels });
+    await ref.update({ channels: cur.channels });
   }
-  return { count, error };
+  if (fresh.length) await notifyNewOrders(db, WS, brandId, cur || brand, ch, fresh).catch(e => console.warn('new orders notify', e.message));
+  return { count, error, fresh: fresh.length };
+}
+
+// ─────────── تنبيه «طلب جديد» على منصة بيع ───────────
+const CH_NAME = { amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok_shop: 'تيك توك شوب', woocommerce: 'المتجر', salla: 'سلة' };
+// رابط الطلب على لوحة المنصة نفسها (للرد أو التأكيد من هناك)
+export function orderPanelUrl(type, o) {
+  const n = encodeURIComponent(o.number || '');
+  if (!n) return null;
+  if (type === 'amazon') return `https://sellercentral.amazon.${({ SA: 'sa', AE: 'ae', EG: 'eg' })[o.customer?.country] || 'sa'}/orders-v3/order/${n}`;
+  return null;
+}
+// طلب اتعمل في آخر يومين ومش ملغي (عشان تحديث طلبات قديمة مايطلعش تنبيه)
+export const isFreshOrder = (o, now = Date.now()) => !!o.createdAt && now - Date.parse(o.createdAt) < 2 * DAY && !['cancelled', 'refunded', 'failed'].includes(o.status);
+export function newOrdersNote(type, list, cur = 'SAR') {
+  const name = CH_NAME[type] || type;
+  const line = o => `#${o.number}${o.items?.length ? ` · ${o.items.reduce((s, i) => s + (+i.qty || 0), 0)} قطعة` : ''}${o.total ? ` · ${o.total} ${o.currency || cur}` : ''}${o.customer?.city ? ` · ${o.customer.city}` : ''}${o.shipping?.provider === 'amazon_fba' ? ' · FBA' : ''}`;
+  return { title: list.length === 1 ? `🛒 طلب جديد على ${name}` : `🛒 ${list.length} طلبات جديدة على ${name}`, body: list.slice(0, 10).map(line).join('\n') + (list.length > 10 ? `\n+${list.length - 10}` : '') };
+}
+// مسؤول المنصة + اللي ليهم شغل في تجهيز الطلبات أو الطلبات (مش مشاهدين) + المالك ومدير النظام
+export function orderPeople(members, brandId, owner = null) {
+  return [...new Set([owner, ...recipients(members, { brandId, module: 'fulfillment' }), ...recipients(members, { brandId, module: 'orders' })].filter(Boolean))]
+    .filter(e => { const m = members.find(x => x.email === e); if (!m) return false; if (m.isOwner || m.isAdmin || e === owner) return true;
+      const mods = m.brands?.[brandId]?.modules || {}; return ['fulfillment', 'orders'].some(k => mods[k] && mods[k] !== 'viewer'); });
+}
+async function notifyNewOrders(db, WS, brandId, brand, ch, list) {
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(x => ({ email: x.id, ...x.data() }));
+  const to = orderPeople(members, brandId, ch.owner);
+  const { title, body } = newOrdersNote(ch.type, list, brand?.currency);
+  const url = list.length === 1 ? orderPanelUrl(ch.type, list[0]) : null;
+  await makeNotifier(db, WS)(to, { type: 'order', title: `${title} · ${brand?.name || ''}`.trim(), body, link: `#/${brandId}/fulfillment`, url, brandId, tag: `neworder-${brandId}-${ch.type}` },
+    { email: 'system', name: 'الطلبات' });
 }
 
 export async function syncAll(db, WS) {
