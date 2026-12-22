@@ -144,8 +144,8 @@ service cloud.firestore {
       match /chats/{c} {
         allow read: if chatOk(c) || (member() && email() in resource.data.get('members', []));
         allow create, delete: if false;
-        // ✓✓ في الخاص: كل طرف يكتب وقت قرايته هو بس (seen.<إيميله> = وقت دلوقتي)
-        allow update: if c.split('~')[0] == 'dm' && member() && email() in resource.data.get('members', [])
+        // ✓✓ ومين شاف: كل واحد يقدر يشوف المحادثة يكتب وقت قرايته هو بس (seen.<إيميله> = وقت دلوقتي)
+        allow update: if chatOk(c)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen'])
           && request.resource.data.seen.diff(resource.data.get('seen', {})).affectedKeys().hasOnly([email()])
           && request.resource.data.seen[email()] == request.time;
