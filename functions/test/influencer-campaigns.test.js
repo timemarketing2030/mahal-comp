@@ -41,9 +41,16 @@ test('cleanRows: بلوجرز الكامبين بس، ولينك https بس، و
 
 test('termsFor: شروط كل بلوجر بتغلب قيم الكامبين', () => {
   const c = { ...camp, terms: { p1: { delivery: 'ship', mode: 'free', kind: 'cash', amount: 500 } } };
-  assert.deepEqual(M.termsFor(c, 'p1'), { delivery: 'ship', mode: 'free', kind: 'cash', amount: 500 });
-  assert.deepEqual(M.termsFor(c, 'p2'), { delivery: 'visit', mode: 'script', kind: 'both', amount: 300 });
+  assert.deepEqual(M.termsFor(c, 'p1'), { delivery: 'ship', mode: 'free', kind: 'cash', amount: 500, time: '18:00', place: '', deliverables: 'ريل' });
+  assert.deepEqual(M.termsFor(c, 'p2'), { delivery: 'visit', mode: 'script', kind: 'both', amount: 300, time: '18:00', place: '', deliverables: 'ريل' });
   const x = M.collabFromCampaign(c, person);
   assert.equal(x.fee, 500); assert.equal(x.products.length, 0); assert.equal(x.delivery, 'ship'); assert.equal(x.script.mode, 'free');
   assert.equal(M.collabFromCampaign(c, { id: 'p2', name: 'y' }).script.mode, 'script');
+});
+
+test('termsFor: الساعة والمكان والمطلوب لكل بلوجر', () => {
+  const c = { ...camp, terms: { p1: { time: '20:30', place: 'فرع عنيزة', deliverables: 'ستوري' } } };
+  const x = M.collabFromCampaign(c, person);
+  assert.equal(x.visitAt, '2027-01-05T20:30'); assert.equal(x.place, 'فرع عنيزة'); assert.equal(x.deliverables, 'ستوري');
+  assert.equal(M.collabFromCampaign(c, { id: 'p2', name: 'y' }).visitAt, '2027-01-05T18:00');
 });
