@@ -2,6 +2,9 @@
 // الحسابات بتتوزع على البراندات من الإدارة ← حسابات السوشيال. المعتمد ومدير الاستوديو بس يجدولوا.
 import { h, card, empty } from '../../core/ui.js';
 import { uiConfirm } from '../../core/dialog.js';
+import { remoteDb } from '../../core/remote.js';
+import { STAGES, OFF_STAGES, piecesFrom } from './mine.js';
+import { weeksCard } from './score.js';
 
 const ICON = { يوتيوب: '▶️', فيسبوك: '📘', إنستجرام: '📸', 'تيك توك': '🎵', سناب: '👻' };
 const pad = n => String(n).padStart(2, '0');
@@ -11,10 +14,35 @@ const pad = n => String(n).padStart(2, '0');
 const NETS = { video: [], image: ['فيسبوك', 'إنستجرام'], carousel: ['فيسبوك', 'إنستجرام', 'تيك توك'], text: ['فيسبوك', 'إنستجرام'], 'story-image': ['فيسبوك', 'إنستجرام'], 'story-video': ['فيسبوك', 'إنستجرام'] };
 export const defaultNets = (brand, kind) => { const own = brand?.modules?.content?.publishNets?.[kind]; return Array.isArray(own) ? own : NETS[kind] || []; };
 
-export async function render({ store, brand }) {
+// «جدول النشر»: كل قطعة ليها تاريخ نشر من النهارده وطالع (من الخطة المعتمدة أو اللي لسه في المراجعة)، يوم بيوم، وحالتها دلوقتي.
+const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+export const scheduleDays = (ideas, today, days = 45) => { const end = new Date(new Date(today + 'T12:00:00Z').getTime() + days * 864e5).toISOString().slice(0, 10), by = new Map();
+  ideas.filter(i => { const d = String(i.publish_date || '').slice(0, 10); return d >= today && d <= end && !['rejected', 'archived', 'merged'].includes(i.stage); })
+    .sort((a, b) => String(a.publish_date).localeCompare(String(b.publish_date))).forEach(i => { const d = String(i.publish_date).slice(0, 10); by.set(d, [...(by.get(d) || []), i]); });
+  return [...by.entries()]; };
+async function scheduleCard({ store, brand, member }) {
+  const today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+  try {
+    const R = await remoteDb(store, 'studio', brand, member?.email);
+    const [rows, set] = await Promise.all([R.list('rows', R.F.where('s', '==', 'الأفكار')), R.one('settings', 'studio').catch(() => null)]);
+    const ideas = piecesFrom(rows), list = scheduleDays(ideas, today), n = list.reduce((a, x) => a + x[1].length, 0);
+    const stage = i => STAGES[i.stage]?.[0] || OFF_STAGES[i.stage] || i.stage || '';
+    return h('div', {}, weeksCard(ideas, today, Math.max(1, parseInt(set?.postsPerWeek, 10) || 4)),
+      card(`🗓️ جدول النشر (${n} منشور في الـ45 يوم الجايين)`, n ? h('div', { class: 'pub-sched' }, list.map(([d, l]) => h('div', { class: 'pub-day' + (d === today ? ' today' : '') },
+        h('div', { class: 'pub-date' }, h('b', {}, DAYS[new Date(d + 'T12:00:00Z').getUTCDay()]), h('span', { class: 'small muted' }, d === today ? 'النهارده' : `${+d.slice(8)}/${+d.slice(5, 7)}`)),
+        h('div', { class: 'pub-items' }, l.map(i => h('div', { class: 'pub-item' }, h('span', { class: 'chip' }, i.content_type || 'منشور'),
+          h('span', { class: 'pub-title' }, String(i.final_idea || i.idea || i.caption || i.id).split('\n')[0].slice(0, 90)),
+          i.product ? h('span', { class: 'small muted' }, '🏷️ ' + String(i.product).slice(0, 40)) : null,
+          h('span', { class: 'pill', style: i.stage === 'published' ? 'color:#1b7a3d' : i.stage === 'ready' ? 'color:#1b7a3d' : '' }, stage(i))))))))
+        : empty('مفيش منشورات ليها تاريخ نشر جاي. التواريخ بتيجي من الخطة الشهرية بعد ما تتبعت.')));
+  } catch (e) { return card('🗓️ جدول النشر', h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
+}
+
+export async function render(ctx) {
+  const { store, brand } = ctx, sched = await scheduleCard(ctx);
   let info;
   try { info = await store.call('oneup', { action: 'accounts', brandId: brand.id }); }
-  catch (e) { return card('النشر على السوشيال', h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
+  catch (e) { return h('div', {}, sched, card('النشر على السوشيال', h('p', { class: 'small err' }, '⚠️ ' + e.message))); }
   const list = h('div');
   const loadPosts = async () => {
     list.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
@@ -30,10 +58,10 @@ export async function render({ store, brand }) {
   loadPosts();
   const log = card('اللي اتجدول من المنصة', h('p', { class: 'muted small' }, 'الحالة بتتحدث من OneUp كل ما تفتح التاب.'), list);
 
-  if (!info.accounts.length) return h('div', {}, card('النشر على السوشيال',
+  if (!info.accounts.length) return h('div', {}, sched, card('النشر على السوشيال',
     h('p', {}, 'مفيش حسابات سوشيال متربوطة بالبراند ده لسه.'),
     h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط والمفاتيح ← حسابات السوشيال.')), log);
-  if (!info.canSchedule) return h('div', {}, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
+  if (!info.canSchedule) return h('div', {}, sched, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
 
   const checks = info.accounts.map(a => ({ a, box: h('input', { type: 'checkbox', checked: true }) }));
   const netHint = h('p', { class: 'muted small' });
@@ -85,7 +113,7 @@ export async function render({ store, brand }) {
     go.disabled = false;
   } }, '🗓️ ابعت لـ OneUp');
 
-  return h('div', {},
+  return h('div', {}, sched,
     card('جدولة منشور على السوشيال',
       h('p', { class: 'muted small' }, 'المنشور بيروح لـ OneUp على حسابات البراند ده بس. «مسودة» بتتحفظ في OneUp من غير ما تنزل، ومن غيرها بيتنشر في الميعاد. الميعاد بتوقيت حساب OneUp.'),
       field('الحسابات', h('div', {}, h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, a.name)))), netHint)),
