@@ -37,7 +37,7 @@ export async function render(ctx) {
     const first = String(e.customerName || '').trim().split(/\s+/)[0], said = String(e.summary || '').slice(0, 200);
     const text = `هلا${first ? ' ' + first : ''} 🌿\nمعك خدمة عملاء ${brand.name}. وصلتنا رسالتك في المتجر${said ? `: «${said}»` : ''}، وأنا معك الآن. كيف أقدر أخدمك؟ 🤍`;
     return h('a', { class: 'btn small primary', href: `https://wa.me/${e.customerPhone}?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener',
-      onclick: () => act({ action: 'follow', id: e.id, via: 'whatsapp' }, 'اتسجّل إنك فتحت واتساب العميل ✓') }, '📲 واتساب العميل');
+      onclick: () => store.call('csbotAct', { brandId: brand.id, action: 'follow', id: e.id, via: 'whatsapp' }).then(draw).catch(() => {}) }, '📲 واتساب العميل');
   };
 
   let D = {};
