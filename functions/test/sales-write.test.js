@@ -60,6 +60,24 @@ test('الرضا: الطلب المتسلّم لموظف الرضا تاني ي�
   assert.equal(satDue({ completedAt: '2027-01-05T08:00:00Z' }, today), '2027-01-15');
 });
 
+test('العميل: طلبين قريبين مابيزيدوش مع كل سحب، حتى لو الأحدث جه الأول', async () => {
+  const list = [{ ...order, ref: '222', at: '2027-01-10T08:00:00Z' }, { ...order, ref: '111', date: '2027-01-09', at: '2027-01-09T08:00:00Z' }];
+  const fs = fakeFs({});
+  for (let i = 0; i < 3; i++) await applyOrders(salesStore(fs), team, list, now);
+  assert.deepEqual([fs.D.customers[9661].o, fs.D.customers[9661].s, fs.D.customers[9661].lastOrder, fs.D.customers[9661].ls], [2, 600, '222', today]);
+  await applyOrders(salesStore(fs), team, [...list, { ...order, ref: '333', at: '2027-01-10T08:30:00Z' }], now); // طلب جديد في نفس اليوم
+  assert.equal(fs.D.customers[9661].o, 3);
+});
+test('الرضا: الطلب اللي اتحسب قبل ما يتسلّم بتتفتح مكالمته لما يتسلّم، والقديم لأ', async () => {
+  const fs = fakeFs({ followups: { r444: { rep: A, status: 'wait', order: '444' } } });
+  const at = (ref, p, delivered) => ({ ...order, ref, p, ...delivered });
+  const go = d => applyOrders(salesStore(fs), team, [at('123', '9661', d('2027-01-09T10:00:00Z')), at('444', '9662', d('2027-01-09T10:00:00Z')), at('555', '9663', d('2026-12-20T10:00:00Z'))], now);
+  assert.equal((await go(() => ({}))).followups, 0);
+  assert.equal((await go(deliveredAt => ({ delivered: true, deliveredAt }))).followups, 2);
+  assert.equal(fs.D.followups.o123.status, 'open'); assert.equal(fs.D.followups.r444.status, 'open'); assert.ok(!fs.D.followups.o555);
+  assert.equal((await go(deliveredAt => ({ delivered: true, deliveredAt }))).followups, 0);
+  assert.equal(fs.D.customers[9661].o, 1);
+});
 test('المواعيد والقفل: كامل مرة بعد 8 الصبح، سلات كل ساعتين، ومفيش سحبين مع بعض', async () => {
   assert.equal(syncDue({ fullDay: '2027-01-09' }, now), 'full');
   assert.equal(syncDue({ fullDay: today, carts: '2027-01-10T08:00:00Z' }, now), null);
