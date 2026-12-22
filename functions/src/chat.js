@@ -116,12 +116,32 @@ export const taskState = t => t.approvedAt ? 'approved' : t.done ? 'done' : 'ope
 export function taskCard(t) {
   return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null, state: taskState(t) };
 }
+// التراجع عن الضغطات اللي بالغلط. بيرجّعوا سبب الرفض، أو null لو ينفع.
+// «رجّعها مفتوحة»: صاحب المهمة بس، وقبل ما الشغل يتعتمد
+export function reopenBlock(t, email) {
+  if (!t || t.assignee !== email) return 'المهمة مش موجودة.';
+  if (t.cancelled) return 'المهمة دي اتلغت، فمش هينفع تتفتح.';
+  if (!t.done) return 'المهمة مفتوحة أصلًا.';
+  if (t.approvedAt) return `الشغل ده اتعتمد${t.approvedByName ? ' من ' + t.approvedByName : ''}. لو لسه محتاج شغل، كلّمه يرجّعهولك للتعديل.`;
+  return null;
+}
+// «تراجع» عن الاعتماد: اللي اعتمد بنفسه، وخلال الدقايق دي بس (نفس الرقم في src/core/task-undo.js)
+export const UNAPPROVE_MIN = 10;
+export function unapproveBlock(t, email, now = Date.now()) {
+  if (!t || t.cancelled) return 'المهمة مش موجودة.';
+  if (!t.done || !t.approvedAt) return 'المهمة مش متعتمدة دلوقتي.';
+  if (t.approvedBy !== email) return 'اللي اعتمد الشغل هو بس اللي يقدر يتراجع.';
+  const at = t.approvedAt.toMillis?.() ?? new Date(t.approvedAt).getTime();
+  return now - at <= UNAPPROVE_MIN * 60000 ? null : `عدّى أكتر من ${UNAPPROVE_MIN} دقايق على الاعتماد، فمش هينفع تراجع.`;
+}
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
 export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
 // كلام كارت المهمة في الخاص بين صاحبها واللي نزّلها
 export function taskTalkText(kind, { note = '' } = {}) {
   const n = String(note || '').trim().slice(0, 500);
-  return kind === 'done' ? '✅ خلّصت المهمة دي' + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
+  return kind === 'reopen' ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.'
+    : kind === 'unapprove' ? '↩️ الاعتماد اتلغى (كان بالغلط). الشغل لسه بيتراجع، ومش مطلوب منك حاجة دلوقتي.'
+    : kind === 'done' ? '✅ خلّصت المهمة دي' + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
     : kind === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' + (n ? `\n💬 ${n}` : '')
     : '↩️ محتاج تعديل' + (n ? `:\n${n}` : '.');
 }

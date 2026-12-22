@@ -34,7 +34,7 @@ export const uiRows = (label, rows, tone) => rows.length ? h('section', { class:
     r.tag ? h('span', { class: 'tag2' }, r.tag) : null)))) : null;
 
 let seq = 0;
-function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value, extra }) {
+function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value }) {
   const t = splitText(text), id = 'mdlg' + ++seq;
   const kind = danger ? 'danger' : tone || t.tone || 'info';
   // عنوان مكتوب من بره: كلام النص كله بينزل تحته
@@ -55,7 +55,6 @@ function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value,
       h('div', { class: 'mdlg-head' }, h('span', { class: 'mdlg-ic', 'aria-hidden': 'true' }, ICON[kind]), h('h3', { id, dir: 'auto' }, title || t.title)),
       h('div', { class: 'mdlg-body' }, paras.map(p => h('p', { dir: 'rtl' }, p)),
         t.items.length ? h('ul', { class: 'mdlg-items' }, t.items.map(x => h('li', { dir: 'rtl' }, x))) : null, body, field, err),
-      extra ? h('div', { class: 'mdlg-extra' }, h('button', { type: 'button', onclick: () => done(extra.value) }, extra.label)) : null,
       h('div', { class: 'mdlg-foot' }, okB, noB));
     d.append(form);
     // الضغط بره الكارت يقفل، إلا لو فيه كتابة ممكن تضيع
@@ -82,7 +81,7 @@ export function uiPrompt(text, def = '', { long, ltr, placeholder, check, ...o }
 }
 
 // كذا خانة في رسالة واحدة. fields: { اسم: [العنوان، input/select/textarea] }، وبيرجّع { اسم: القيمة } أو null.
-// extra: { label, value } زرار تالت بيرجّع قيمته (زي «شيلها»).
+// خليها قصيرة (مفيش سكرول جواها)، واللي بيرجّع ضغطة بالغلط يبقى زرار ظاهر في الشاشة نفسها مش هنا.
 export function uiForm(text, fields, { check, ...o } = {}) {
   const els = Object.values(fields).map(f => f[1]), get = () => Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f[1].value.trim()]));
   for (const e of els) e.classList.add('mdlg-in');

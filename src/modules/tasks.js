@@ -5,6 +5,7 @@ import { uiError, uiPrompt } from '../core/dialog.js';
 import { MODULES } from './index.js';
 import { isLeader } from '../core/permissions.js';
 import { chatAboutTask } from '../core/chat.js';
+import { approveToast, canUnapprove, unapproveBtn } from '../core/task-undo.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 // مدير البراند بيوصله «تذكير» (إشعار) مش مهمة؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
@@ -55,7 +56,7 @@ export async function render({ store, member, brands, user }) {
       const note = action === 'rework' ? await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة وهيوصله في الشات.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }) : '';
       if (note === null || (action === 'rework' && !note.trim())) return;
       b.disabled = true;
-      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); } catch (err) { uiError(err.message); b.disabled = false; }
+      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); if (action === 'approve') approveToast(store, t, refreshMine); } catch (err) { uiError(err.message); b.disabled = false; }
     };
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
@@ -70,6 +71,8 @@ export async function render({ store, member, brands, user }) {
           h('button', { type: 'button', class: 'tk-chat', title: 'اعتمد الشغل', onclick: e => judge(e, t, 'approve') }, '👍'),
           h('button', { type: 'button', class: 'tk-chat', title: 'رجّعها للتعديل', onclick: e => judge(e, t, 'rework') }, '↩️')] : null,
         t.approvedAt ? h('span', { class: 'pill green', title: 'اتعتمدت' }, '👍') : null,
+        // أول 10 دقايق بعد الاعتماد
+        canUnapprove(t, user.email) ? unapproveBtn(store, t, refreshMine) : null,
         !t.cancelled ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: () => chatAboutTask(t) }, '💬') : null));
     list.replaceChildren(
       h('h3', {}, '📤 مهام نزّلتها'),

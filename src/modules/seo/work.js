@@ -6,7 +6,7 @@ import { h, empty } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import { ui, call, n0, pos, path } from './parts.js';
-import { editWork, PR } from './work-edit.js';
+import { bringBack, editWork, PR, takeOut } from './work-edit.js';
 
 const ST = { open: ['مفتوح', 'gray'], done: ['خلص', 'green'], skip: ['مش هيتعمل', 'gray'] };
 
@@ -16,13 +16,16 @@ export async function workTab(ctx) {
   const wrap = h('div', { class: 'seo-work' });
   let now = {};
   const draw = async () => {
-    let items;
-    try { items = (await store.mdocs(brand.id, 'seo', 'work')).filter(i => !i.removed); }
+    let items, gone;
+    try { const all = await store.mdocs(brand.id, 'seo', 'work'); items = all.filter(i => !i.removed); gone = all.filter(i => i.removed); }
     catch (e) { wrap.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
-    if (!items.length) { wrap.replaceChildren(empty('مفيش بنود شغل سيو لسه. نزّلها من «💡 الفرص» أو «🛍️ المنتجات في جوجل»، أو ضيف واحد بإيدك.'), adder() || ''); return; }
+    if (!items.length && !gone.length) { wrap.replaceChildren(empty('مفيش بنود شغل سيو لسه. نزّلها من «💡 الفرص» أو «🛍️ المنتجات في جوجل»، أو ضيف واحد بإيدك.'), adder() || ''); return; }
     const count = s => items.filter(i => (i.status || 'open') === s).length;
-    const bar = h('div', { class: 'chips' }, [['open', `مفتوح (${count('open')})`], ['done', `خلص (${count('done')})`], ['skip', `مش هيتعمل (${count('skip')})`], ['all', 'الكل']]
+    const bar = h('div', { class: 'chips' }, [['open', `مفتوح (${count('open')})`], ['done', `خلص (${count('done')})`], ['skip', `مش هيتعمل (${count('skip')})`], ['all', 'الكل'], ...(gone.length ? [['gone', `اتشالت (${gone.length})`]] : [])]
       .map(([k, l]) => h('button', { class: k === ui.show ? 'on' : '', onclick: () => { ui.show = k; draw(); } }, l)));
+    if (ui.show === 'gone' && !gone.length) { ui.show = 'open'; return draw(); }
+    if (ui.show === 'gone') return wrap.replaceChildren(bar, h('div', { class: 'card' }, gone.map(i => h('div', { class: 'row seo-gone' }, h('span', {}, i.title),
+      canEdit ? h('button', { class: 'btn ghost', onclick: async () => { try { await bringBack(ctx, i.id); await draw(); } catch (e) { uiError(e.message); } } }, '↩️ رجّعها للشغل') : null))));
     const list = items.filter(i => ui.show === 'all' || (i.status || 'open') === ui.show)
       .sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || String(a.title).localeCompare(String(b.title)));
     const groups = [...new Set(list.map(i => i.group || 'عام'))];
@@ -64,7 +67,8 @@ export async function workTab(ctx) {
         st === 'open'
           ? [h('button', { class: 'btn', onclick: () => save('done') }, '✅ خلصت'), h('button', { class: 'btn ghost', onclick: () => save('skip') }, 'مش هيتعمل')]
           : h('button', { class: 'btn ghost', onclick: () => save('open') }, '↩️ رجّعه مفتوح'),
-        h('button', { class: 'btn ghost', onclick: () => editWork(ctx, i.id, draw).catch(e => uiError(e.message)) }, '✏️ عدّل أو شيل')) : null);
+        h('button', { class: 'btn ghost', onclick: () => editWork(ctx, i.id, draw).catch(e => uiError(e.message)) }, '✏️ عدّل'),
+        h('button', { class: 'btn ghost', onclick: () => takeOut(ctx, i.id, draw).catch(e => uiError(e.message)) }, '🗑️ شيلها من الشغل')) : null);
   };
   await draw();
   // الأرقام بتيجي بعد البنود عشان القايمة ماتستناش جوجل
