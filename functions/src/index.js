@@ -38,6 +38,7 @@ import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } f
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
 import { canImages } from './journey-fn.js';
 import { channelMeta } from './channel-meta.js';
+import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
@@ -1442,10 +1443,7 @@ export const productsPull = onCall({ region: 'europe-west1', timeoutSeconds: 300
 });
 
 // «ربع الرحلة»: صياغة مختلفة لوصف المنتج على منصة غير المتجر الأساسي (عشان جوجل مايعتبرهاش محتوى مكرر)
-export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
-  const { brandId, id, channel } = req.data || {};
-  await prodRole(req.auth, brandId, 'writer');
-  prodChannel(channel);
+async function rewriteFor(brandId, id, channel) {
   const B = `${WS}/brands/${brandId}`;
   const [brand, it, set] = await Promise.all([db.doc(B).get(), db.doc(`${B}/m/products/items/${String(id || '').replace(/\//g, '')}`).get(), db.doc(`${B}/m/products/config/settings`).get()]);
   if (!it.exists) throw new HttpsError('not-found', 'المنتج مش موجود.');
@@ -1455,10 +1453,36 @@ export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 
   const cfg = await aiConfig();
   const system = 'إنت كاتب محتوى منتجات للمتاجر الإلكترونية. بتعيد صياغة وصف المنتج لمنصة بيع تانية بنفس المعلومات والمعنى بالظبط (من غير ما تخترع مواصفات أو ادعاءات)، بلغة الوصف الأصلي، وبكلام وترتيب مختلفين كفاية إن جوجل مايعتبرهوش محتوى مكرر. رجّع الوصف الجديد بس بـ HTML بسيط (p و ul و li و strong) من غير أي كلام قبله أو بعده.';
   const prompt = [`المنصة: ${channel}`, `البراند: ${brand.data()?.name || ''}`, `اسم المنتج: ${d.name || ''}`, opts.contentRule ? `قواعد المنصة دي: ${opts.contentRule}` : '', `الوصف الأصلي:\n${src.slice(0, 8000)}`].filter(Boolean).join('\n\n');
-  try {
-    const text = (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim();
-    return { text };
-  } catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+  try { return (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim(); }
+  catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+}
+export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const { brandId, id, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  return { text: await rewriteFor(brandId, id, prodChannel(channel)) };
+});
+
+// «🪄 جهّز الصور والوصف»: صور على مقاس المنصة (وشيل الخلفية بالذكاء لو مطلوب) + صياغة جديدة للوصف لو مطلوبة.
+// بيحفظ في perChannel.<منصة> ومابيعلّمش «جاهز»: المراجع بيشوف ويوافق من «🧩 جهّزه».
+export const productsPrepMedia = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '1GiB' }, async req => {
+  const { brandId, id, channel, images = true, ai: aiMode = null, rewrite = false } = req.data || {};
+  const who = await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const key = String(id || '').replace(/\//g, '');
+  const out = {};
+  if (images) {
+    const cfg = await aiConfig();
+    try { out.images = await prepImages(db, WS, brandId, key, channel, { ai: aiMode, gemini: { apiKey: cfg.gemini.apiKey, model: cfg.gemini.imageModel } }); }
+    catch (e) { throw new HttpsError('failed-precondition', e.message); }
+  }
+  if (rewrite) {
+    try {
+      out.text = await rewriteFor(brandId, key, channel);
+      await db.doc(`${WS}/brands/${brandId}/m/products/items/${key}`).set({ perChannel: { [channel]: { description: out.text } } }, { merge: true });
+    } catch (e) { out.textError = e.message; }
+  }
+  await db.collection(`${WS}/events`).add({ type: 'products', brandId, text: `جهّز ${images ? 'صور' : ''}${images && rewrite ? ' و' : ''}${rewrite ? 'وصف' : ''} ${key} لـ ${channel}`, by: who.email, byName: who.name, at: new Date() });
+  return out;
 });
 
 // تصنيفات/ماركات/خصائص المنصة لتجهيز المنتج (قراية من المنصة بس)
@@ -2016,7 +2040,7 @@ async function aiConfig() {
   const [c, g, x] = await Promise.all(['_anthropic', '_gemini', '_aiconfig'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
   return {
     claude: { apiKey: c.apiKey || process.env.ANTHROPIC_API_KEY || '', model: c.model || ai.DEFAULT_MODEL },
-    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI },
+    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI, imageModel: g.imageModel || DEFAULT_IMAGE_MODEL },
     defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
   };
 }
