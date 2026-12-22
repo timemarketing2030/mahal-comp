@@ -77,6 +77,12 @@ function demoStore() {
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
         if (data.action === 'done') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.done = true; save(); return { ok: true }; }
+        if (data.action === 'remind') { // التجريبي: كارت التذكير بيظهر في «🤖 تذكيراتي» بتاعة صاحب المهمة
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) throw new Error('المهمة مش موجودة.');
+          const id = 'me~' + t.assignee, at = new Date().toISOString(), text = `⏰ ${user?.name || 'المدير'} بيفكّرك بالمهمة دي.`;
+          ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: user?.name }, at });
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'me', members: [t.assignee], lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+        }
         if (data.action === 'seen') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.seenAt = new Date().toISOString(); save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);
       }

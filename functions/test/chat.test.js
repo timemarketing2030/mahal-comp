@@ -92,3 +92,24 @@ test('مين يثبّت رسالة', () => {
   assert.equal(canPin({ email: 'a@x.com' }, 'all'), false);
   assert.equal(canPin({ email: 'a@x.com', isAdmin: true }, 'all'), true);
 });
+
+import { meChat, taskCard, reminderText, lateDays, escalationTargets } from '../src/chat.js';
+test('«تذكيراتي»: محادثة الشخص لوحده', () => {
+  assert.equal(meChat('A@x.com'), 'me~a@x.com');
+  assert.deepEqual(parseChatId('me~a@x.com'), { kind: 'me', members: ['a@x.com'] });
+  assert.equal(parseChatId('me~bad'), null);
+  assert.equal(canChat({ email: 'a@x.com' }, 'me~a@x.com'), true);
+  assert.equal(canChat({ email: 'b@x.com', isOwner: true }, 'me~a@x.com'), false);
+});
+test('كارت المهمة ونص التذكير والتصعيد', () => {
+  const t = { id: 't1', title: 'راجع الطلبات', due: '2026-12-20', assignee: 'a@x.com', assigneeName: 'علي', by: 'm@x.com', byName: 'منى', brandId: 'b1' };
+  assert.equal(taskCard(t).due, '2026-12-20');
+  assert.equal(taskCard({ ...t, due: 'x' }).due, null);
+  assert.equal(lateDays('2026-12-20', '2026-12-23'), 3);
+  assert.match(reminderText('escalate', t, { late: 3 }), /علي متأخر 3 يوم في مهمة من منى/);
+  assert.match(reminderText('nudge', t, { from: 'اسلام' }), /اسلام بيفكّرك/);
+  const members = [{ email: 'a@x.com' }, { email: 'm@x.com', brands: { b1: { manager: true } } }, { email: 'bm@x.com', brands: { b1: { manager: true } } }, { email: 'ad@x.com', isAdmin: true }];
+  assert.deepEqual(escalationTargets(members, t), ['bm@x.com']);
+  assert.deepEqual(escalationTargets(members.filter(m => m.email !== 'bm@x.com'), t), ['ad@x.com']);
+  assert.deepEqual(escalationTargets(members, { ...t, brandId: null }), ['ad@x.com']);
+});
