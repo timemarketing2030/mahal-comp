@@ -120,22 +120,28 @@ async function creditOrder(S, o, windowMs, iso, out) {
   return { seller, via };
 }
 
+// الطلب اتحسب على العميل قبل كده؟ الطلبات بتتحسب بالترتيب، فأي طلب قبل آخر طلب محسوب أو هو نفسه = محسوب.
+// (التطبيق القديم كان بيقارن بآخر طلب بس، فعميل ليه طلبين قريبين كان عدد طلباته بيزيد مع كل سحب.)
+const byTime = (a, b) => String(a.at || a.date).localeCompare(String(b.at || b.date)) || (+a.ref || 0) - (+b.ref || 0);
+const counted = (c, o) => (c.ls || '') > o.date || c.lastOrder === String(o.ref) || (c.ls === o.date && (!c.lastOrder || +c.lastOrder > +o.ref));
+// معاد مكالمة الرضا فات من أكتر من أسبوع، أو مش معروف
+const satLate = (o, today) => { const d = o.deliveredAt ? plus(1, riyadh(o.deliveredAt)) : o.completedAt ? plus(10, riyadh(o.completedAt)) : ''; return d < plus(-7, today); };
+
 export async function applyOrders(S, team, list, now = Date.now()) {
   const reps = Object.keys(team.reps || {}); if (!reps.length) throw new Error('مفيش موظفين في تطبيق المبيعات.');
   const custReps = repsWith(team, 'cust'), satReps = repsWith(team, 'sat'), load = Object.fromEntries(reps.map(r => [r, 0])), satLoad = Object.fromEntries(satReps.map(r => [r, 0]));
   for (const f of await S.where('followups', ['status', 'in', ['open', 'wait']])) if (f.rep in satLoad) satLoad[f.rep]++;
   const iso = new Date(now).toISOString(), today = riyadh(now), windowMs = Math.max(1, +(team.leadDays || 3)) * DAY;
   const out = { updated: 0, created: 0, followups: 0, leadsWon: 0, ordersVerified: 0, failed: 0 };
-  for (const o of list) {
+  for (const o of list.slice().sort(byTime)) {
     if (!o.p) continue;
     try {
       const { seller, via } = await creditOrder(S, o, windowMs, iso, out);
-      const ref = String(o.ref), c = await S.one('customers', o.p), again = plus(45, o.date);
+      const ref = String(o.ref), c = await S.one('customers', o.p), again = plus(45, o.date), known = !!c && counted(c, o);
       let rep;
       if (c) {
         rep = c.rep;
-        if ((c.lastOrder || '') === ref) { await S.commit(); continue; } // اتحسب قبل كده
-        if ((c.ls || '') >= o.date && !c.lastOrder) S.update('customers', o.p, { lastOrder: ref });
+        if (known) { if (!c.lastOrder) S.update('customers', o.p, { lastOrder: ref }); }
         else {
           const pr = [...new Set([...(o.items || []), ...String(c.pr || '').split('،').map(x => x.trim())].filter(Boolean))].slice(0, 4).join('، ');
           S.update('customers', o.p, { o: (+c.o || 0) + 1, s: Math.round((+c.s || 0) + (+o.total || 0)), ls: o.date, pr, lastOrder: ref, ...(['sold', 'dnc', 'wrong', 'nowa'].includes(c.st) ? {} : { st: 'recent', next: again }) });
@@ -146,7 +152,7 @@ export async function applyOrders(S, team, list, now = Date.now()) {
         S.set('customers', o.p, { n: o.n || '—', c: o.c || '', e: o.e || '', o: 1, s: Math.round(+o.total || 0), x: 0, ls: o.date, pr: (o.items || []).slice(0, 4).join('، '), cat: '', vip: false, seg: 'عميل جديد', prio: 9e6 + out.created, rep, st: 'recent', next: again, lc: '', ln: '', lastOrder: ref });
         out.created++;
       }
-      await satFollowup(S, o, { seller, via, rep, reps, satReps, satLoad, today, out });
+      await satFollowup(S, o, { seller, via, known, rep, reps, satReps, satLoad, today, out });
       await S.commit();
     } catch (e) { S.drop(); out.failed++; console.warn('applyOrders', o.ref, e.message); }
   }
@@ -155,17 +161,18 @@ export async function applyOrders(S, team, list, now = Date.now()) {
   return out;
 }
 
-async function satFollowup(S, o, { seller, via, rep, reps, satReps, satLoad, today, out }) {
+async function satFollowup(S, o, { seller, via, known, rep, reps, satReps, satLoad, today, out }) {
   const want = seller && reps.includes(seller) ? seller : rep, who = satReps.includes(want) ? want : least(satReps, satLoad);
   if (o.delivered === false) return;
+  const late = known && satLate(o, today); // طلب اتحسب قبل كده واتسلّم من زمان: مايتفتحلوش مكالمة رضا متأخرة
   const id = 'o' + o.ref, old = await S.one('followups', id), first = (o.items || [])[0] || '';
   if (await noWhatsapp(S, o.p)) { // رقم من غير واتساب: قايمة الاتصال عند الإدارة
-    if (!old) S.set('followups', id, { p: o.p, n: o.n || '', c: o.c || '', rep: '', order: String(o.ref), value: +o.total || 0, orderAt: o.date, prod: first, due: satDue(o, today), type: 'sat', status: 'call', tries: 0, src: 'order' });
+    if (!old && !late) S.set('followups', id, { p: o.p, n: o.n || '', c: o.c || '', rep: '', order: String(o.ref), value: +o.total || 0, orderAt: o.date, prod: first, due: satDue(o, today), type: 'sat', status: 'call', tries: 0, src: 'order' });
     return;
   }
   const typed = await S.one('followups', 'r' + o.ref), at = o.deliveredAt ? { deliveredAt: o.deliveredAt } : {};
   if (typed?.status === 'wait') { S.update('followups', 'r' + o.ref, { status: 'open', due: satDue(o, today), ...(typed.via ? {} : { via: via || 'cust', soldBy: typed.rep }), deliveredSeen: today, ...at }); out.followups++; }
-  else if (!old && !typed) {
+  else if (!old && !typed && !late) {
     S.set('followups', id, { p: o.p, n: o.n || '', c: o.c || '', rep: who, ...(seller ? { via, soldBy: seller } : {}), order: String(o.ref), value: +o.total || 0, orderAt: o.date, prod: first, due: satDue(o, today), deliveredSeen: today, ...at,
       ...(o.completedAt ? { completedAt: o.completedAt } : {}), type: 'sat', status: 'open', tries: 0, src: 'store', ...(o.assumed ? { assumed: true, sallaStatus: o.status || '' } : {}) });
     out.followups++;
