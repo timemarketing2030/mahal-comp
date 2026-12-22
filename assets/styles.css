@@ -572,3 +572,20 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pill.inf-s-strong { background:#e5f6ea; color:#1d7a3a; } .pill.inf-s-mid { background:#fff4e0; color:#a85d00; } .pill.inf-s-weak { background:#f1f1f1; color:#666; }
 .inf-upload { display:flex; flex-direction:column; gap:8px; }
 .inf-upload input[type=file] { max-width:100%; }
+
+/* داش السيو */
+.seo .kpis { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin:10px 0; } .seo .card { margin:12px 0; min-width:0; } .seo h3 { margin:18px 0 6px; }
+.seo-bar { margin-bottom:8px; } .seo .pos { color:#1a7f37; } .seo .neg { color:#c62828; }
+.seo-url { overflow-wrap:anywhere; display:inline-block; max-width:320px; }
+.seo-chart-head { display:flex; justify-content:space-between; align-items:baseline; gap:10px; flex-wrap:wrap; } .seo-chart-head h4 { margin:0 0 6px; }
+.seo-chart g:hover .b { opacity:.7; } .seo-axis { display:flex; justify-content:space-between; color:var(--muted); font-size:.75em; }
+.seo-acts { padding-inline-start:20px; } .seo-acts li { margin:10px 0; } .seo-acts p { white-space:pre-line; margin:4px 0; }
+.seo-tools { align-items:center; margin:10px 0; } .seo-tools input { flex:1; min-width:180px; max-width:360px; }
+.seo td ul { margin:0; padding-inline-start:16px; }
+.seo .kpi { background:var(--card); border:1px solid var(--line); }
+.seo .chips button, .seo button.btn:not(.primary) { border:1px solid var(--line); background:#fff; border-radius:10px; padding:7px 12px; cursor:pointer; font:inherit; font-size:.9em; }
+.seo .chips button { border-radius:18px; } .seo .chips button.on { background:var(--brand); color:#fff; border-color:var(--brand); } .seo button:disabled { opacity:.5; }
+.seo button.btn.small { padding:4px 10px; font-size:.82em; white-space:nowrap; }
+.seo td { white-space:normal; } .seo td:first-child { min-width:130px; } .seo .card > p:first-child { margin-top:0; }
+.seo-url { direction:ltr; unicode-bidi:isolate; text-align:right; }
+.seo input[type=search], .seo textarea, .seo .field input, .seo .field select { padding:8px 10px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; } .seo-work .row textarea { flex:1; min-width:200px; }

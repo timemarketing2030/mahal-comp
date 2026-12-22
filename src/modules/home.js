@@ -244,6 +244,11 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     if (unpaid) out.push({ icon: '💳', text: 'تعاونات اتنشرت ومستنية الدفع', count: unpaid, href, warn: true });
     out.push({ icon: '🤳', text: going ? 'تعاونات البلوجرز الشغالة' : 'البلوجرز: ابدأ أول تعاون', count: going || null, href });
   })().catch(() => {}));
+  const seo = roleIn(member, brand.id, 'seo');
+  if (on('seo') && seo && seo !== 'viewer') jobs.push((async () => { // بنود السيو المفتوحة: شغل اللي ماسك السيو، ومتابعة للمدير
+    const open = (await store.mdocs(brand.id, 'seo', 'work').catch(() => [])).filter(w => (w.status || 'open') === 'open');
+    if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', ...(seo === 'manager' ? { kind: 'team' } : { warn: open.some(w => w.priority === 'high') }) });
+  })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   if (on('products') && pr && pr !== 'viewer') jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
   // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
