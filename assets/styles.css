@@ -678,3 +678,38 @@ main img, main video { max-width:100%; }
 .tcard .pill.warn { background:#fff3e0; color:#a55a00; }
 .tcard.st-approved { border-inline-start:3px solid #2e9e5b; }
 .tcard.st-done { border-inline-start:3px solid #e0a100; }
+
+/* ─────────── رسايل المنصة (src/core/dialog.js): كارت في النص على الكمبيوتر، ومن تحت على الموبايل ─────────── */
+.mdlg { --tone:var(--brand); --soft:#f1efe9; border:0; padding:0; margin:auto; width:min(460px, calc(100vw - 32px)); max-height:min(86vh, 720px); border-radius:20px; background:#fff; color:var(--ink); box-shadow:0 24px 60px rgba(20,18,14,.28); overflow:hidden; line-height:1.6; text-align:start; }
+.mdlg.danger { --tone:#b3261e; --soft:#fdecea; } .mdlg.warn { --tone:#9a5b00; --soft:#fff3dc; } .mdlg.ok { --tone:#1b7a3d; --soft:#e6f4ea; }
+.mdlg::backdrop { background:rgba(24,22,18,.5); backdrop-filter:blur(2px); }
+.mdlg form { display:flex; flex-direction:column; max-height:inherit; margin:0; }
+.mdlg-head { display:flex; align-items:center; gap:12px; padding:20px 20px 0; }
+.mdlg-ic { flex:none; width:40px; height:40px; border-radius:50%; display:grid; place-items:center; background:var(--soft); color:var(--tone); font-weight:700; font-size:1.2em; line-height:1; }
+.mdlg h3 { margin:0; font-size:1.1em; line-height:1.5; min-width:0; overflow-wrap:anywhere; }
+.mdlg-body { padding:10px 20px 4px; overflow:auto; min-height:0; overflow-wrap:anywhere; }
+.mdlg-body > p { margin:0 0 8px; color:#4d5057; }
+.mdlg-body .mdlg-note { display:flex; gap:8px; margin:12px 0 4px; padding:10px 12px; border-radius:12px; background:#f7f5f0; color:var(--ink); font-size:.92em; }
+.mdlg-items { margin:4px 0 8px; padding:10px 12px; list-style:none; background:#f7f5f0; border-radius:12px; display:grid; gap:6px; }
+.mdlg-sec { margin:8px 0 14px; } .mdlg-sec h4 { margin:0 0 6px; font-size:.88em; color:var(--muted); display:flex; align-items:center; gap:8px; }
+.mdlg-sec h4 .n { min-width:22px; padding:0 7px; border-radius:20px; background:#e6f4ea; color:#1b7a3d; text-align:center; } .mdlg-sec.off h4 .n { background:#fff3dc; color:#9a5b00; }
+.mdlg-sec ul { margin:0; padding:0; list-style:none; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+.mdlg-sec li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 12px; } .mdlg-sec li + li { border-top:1px solid var(--line); }
+.mdlg-sec .who { min-width:0; } .mdlg-sec .who b, .mdlg-sec .who small { display:block; text-align:start; } .mdlg-sec .who b[dir], .mdlg-sec .who small[dir] { text-align:right; } .mdlg-sec small { color:var(--muted); }
+.mdlg-sec .tag2 { flex:none; max-width:55%; padding:3px 10px; border-radius:20px; background:#f1efe9; font-size:.84em; text-align:center; } .mdlg-sec.off { color:#5c5f66; } .mdlg-sec.off b { font-weight:600; }
+.mdlg-in { width:100%; border:1px solid #cfc9bd; border-radius:12px; padding:11px 12px; font:inherit; font-size:16px; background:#fff; color:inherit; margin:4px 0; resize:vertical; }
+.mdlg-in:focus { outline:2px solid var(--tone); outline-offset:0; border-color:transparent; }
+.mdlg-body > .mdlg-err { color:#b3261e; font-size:.9em; margin:4px 0; }
+.mdlg-foot { display:flex; gap:10px; padding:14px 20px 20px; }
+.mdlg-foot button { flex:1; min-height:46px; padding:8px 14px; border-radius:12px; border:1px solid var(--line); background:#fff; color:var(--ink); font-weight:600; cursor:pointer; }
+.mdlg-foot .mdlg-ok { background:var(--brand); border-color:var(--brand); color:#fff; } .mdlg.danger .mdlg-ok { background:#b3261e; border-color:#b3261e; }
+.mdlg-foot button:hover { filter:brightness(.96); } .mdlg-foot button:focus-visible { outline:3px solid color-mix(in srgb, var(--tone) 40%, transparent); outline-offset:2px; }
+@media (min-width:641px) { .mdlg[open] { animation:mdlgIn .16s ease-out; } }
+@media (max-width:640px) {
+  .mdlg { width:100%; max-width:100%; max-height:88vh; max-height:88dvh; margin:auto 0 0; border-radius:22px 22px 0 0; } .mdlg[open] { animation:mdlgUp .2s ease-out; }
+  .mdlg-foot { padding-bottom:calc(16px + env(safe-area-inset-bottom)); } .mdlg-foot button { min-height:50px; }
+  /* فيها كتابة: فوق عشان الكيبورد مايغطيهاش */
+  .mdlg.has-field { width:calc(100% - 24px); margin:24px auto auto; border-radius:20px; } .mdlg.has-field .mdlg-foot { padding-bottom:16px; }
+}
+@keyframes mdlgIn { from { opacity:0; transform:translateY(8px) scale(.98); } } @keyframes mdlgUp { from { transform:translateY(100%); } }
+@media (prefers-reduced-motion:reduce) { .mdlg[open] { animation:none; } }

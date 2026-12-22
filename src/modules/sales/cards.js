@@ -2,6 +2,7 @@
 // شاشة المتابعات، «عميل رد؟»، وتقرير المحادثات. الشكل والكلام زي تطبيق المبيعات القديم.
 // act: أفعال الموظف (فتح الواتساب، التسجيل...). المدير مابيبعتهاش، فالكارت بيبقى عرض + لينك المحادثة.
 import { h } from '../../core/ui.js';
+import { uiCopy } from '../../core/dialog.js';
 import * as M from './manage-model.js';
 import * as P from './rep-model.js';
 
@@ -33,7 +34,7 @@ export const repName = (team, e) => team.reps?.[e] || team.names?.[e] || (e ? e.
 const agoTx = ls => { if (!ls) return 'ما اشترى'; const d = P.daysBetween(ls); return d < 1 ? 'النهارده' : d < 30 ? `من ${d} يوم` : d < 365 ? `من ${Math.round(d / 30)} شهر` : `من ${(d / 365).toFixed(1)} سنة`; };
 const stars = r => '★'.repeat(r || 0) + '☆'.repeat(5 - (r || 0));
 const IMG = /^https:\/\/cdn\.(salla\.sa|files\.salla\.network)\//;
-const copy = (t, ok) => (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(ok), () => prompt('انسخ', t));
+const copy = (t, ok) => (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => toast(ok), () => uiCopy('انسخ', t));
 
 export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false, canClose = false, act = {}, redraw = () => {} }) {
   const who = !rep; // المدير بيشوف اسم الموظف على كل كارت

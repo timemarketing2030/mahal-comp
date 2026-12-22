@@ -1,6 +1,7 @@
 // «🎯 يترفع فين؟»: المنتج اللي خلص رحلته بيتحدد يترفع على أنهي منصات (targets.<منصة> = نعم/لا في المنتج نفسه).
 // المتجر الأساسي بياخده على طول («مستني الرفع»)، وأي منصة تانية بيعدّي على رحلتها القصيرة («🧩 تجهيز») الأول.
 import { h, empty } from '../../core/ui.js';
+import { uiConfirm } from '../../core/dialog.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
 
@@ -32,7 +33,7 @@ export function targetsView(env) {
   draw();
   return h('div', {},
     h('p', { class: 'muted small' }, 'علّم كل منتج يترفع على أنهي منصات. بعد «تمام» بيروح لـ«المنتجات» جوه كل منصة اخترتها، ومفيش حاجة بتترفع من هنا.'),
-    h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: e => { if (confirm(`تحفظ اختيارات الـ ${list.length} منتج زي ما هي معلّمة؟`)) saveAll(list, e.target); } }, `✓ تمام للكل (${list.length})`)),
+    h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async e => { if (await uiConfirm(`تحفظ اختيارات الـ ${list.length} منتج زي ما هي معلّمة؟`, { ok: 'احفظ الكل' })) saveAll(list, e.target); } }, `✓ تمام للكل (${list.length})`)),
     h('div', { class: 'table-wrap' }, h('table', { class: 'board' },
       h('thead', {}, h('tr', {}, h('th', {}, 'المنتج'), live.map(c => h('th', { class: 'c', style: 'text-align:center' }, nm(c), h('div', { class: 'small muted' }, P.isPrimary(c, optsOf(c)) ? 'على طول' : 'رحلة قصيرة'),
         h('button', { class: 'link small', onclick: () => { const all = list.every(it => isOn(it, c) || pick.get(it.id)[c]); list.forEach(it => { if (!isOn(it, c)) pick.get(it.id)[c] = !all; }); draw(); } }, 'علّم / شيل الكل'))), h('th', {}, ''))),

@@ -1,4 +1,5 @@
 // أدوات واجهة صغيرة من غير مكتبات.
+import { uiConfirm } from './dialog.js';
 
 // لينك آمن: أي لينك جاي من بيانات (منتج، طلب، إعدادات) مايشغّلش كود لو حد كتبه javascript: أو data:text/html.
 // المسموح: http(s)، mailto/tel/wa، لينكات المنصة (# أو نسبي)، blob:، وصور data:image.
@@ -70,8 +71,8 @@ export const LOGO_CHOICES = ['🏺','🌙','⭐','🌿','🌹','🌸','🍃','�
 // (الحفظ الناجح بيقفل الحوار من الكود مباشرة، فمابيعدّيش من هنا.)
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !globalThis.__mahalDlgGuard) {
   globalThis.__mahalDlgGuard = true;
-  const ASK = 'فيه كتابة ماتحفظتش. تقفل من غير حفظ؟';
-  const dlgOf = t => t?.closest?.('dialog');
+  const ask = () => uiConfirm('تقفل من غير حفظ؟ فيه كتابة ماتحفظتش وهتضيع.', { ok: 'اقفل من غير حفظ', cancel: 'كمّل كتابة', danger: true });
+  const dlgOf = t => t?.closest?.('dialog:not(.mdlg)'); // رسايل المنصة نفسها (dialog.js) برّه الحماية
   const touch = e => { const d = dlgOf(e.target); const t = e.target;
     // خانات البحث والفلترة مش «كتابة» تتحفظ
     if (d && !t.readOnly && t.type !== 'file' && t.type !== 'search' && !(t.placeholder || '').includes('🔍')) d.dataset.touched = '1'; };
@@ -79,13 +80,16 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   document.addEventListener('change', touch, true);
   // Esc
   document.addEventListener('cancel', e => {
-    const d = e.target;
-    if (d?.tagName === 'DIALOG' && d.dataset.touched && !confirm(ASK)) { e.preventDefault(); e.stopPropagation(); }
+    const d = dlgOf(e.target);
+    if (d !== e.target || !d?.dataset.touched) return;
+    e.preventDefault(); e.stopPropagation();
+    ask().then(yes => { if (!yes) return; delete d.dataset.touched; if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); });
   }, true);
   // زرار «إغلاق» بتاع الحوار
   document.addEventListener('click', e => {
     const b = e.target?.closest?.('button'); const d = dlgOf(b);
     if (!b || !d || !d.dataset.touched || !/^(إغلاق|إلغاء)\s*✕?$/.test(b.textContent.trim())) return;
-    if (!confirm(ASK)) { e.preventDefault(); e.stopPropagation(); }
+    e.preventDefault(); e.stopPropagation();
+    ask().then(yes => { if (!yes) return; delete d.dataset.touched; b.click(); });
   }, true);
 }

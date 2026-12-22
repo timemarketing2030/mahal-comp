@@ -2,6 +2,7 @@
 // والتطبيق القديم شغال جنبه. شاشات المتابعة هنا (السلات المتروكة، رضا العملاء)، وشاشات المدير في manage.js.
 // شغل الموظف اليومي اتنقل كله في «📋 شغلي» (mywork.js)، والتطبيق القديم تاب احتياطي.
 import { h, money, empty } from '../../core/ui.js';
+import { uiError } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { syncSalesTeam } from './team-sync.js';
 import { byPriority, cartLate, cartNew, cartTodo, slaHours, normP } from './rep-model.js';
@@ -166,7 +167,7 @@ async function teamSyncBox(store, brand, box) {
       const go = h('button', { class: 'primary', onclick: async () => {
         go.disabled = true;
         try { await syncSalesTeam(store, brand.id, { force: true }); box.replaceChildren(h('p', { class: 'small' }, '✅ فريق التطبيق بقى بييجي من المنصة. أي تعديل في الإدارة ← الفريق بيوصله لوحده.')); }
-        catch (e) { go.disabled = false; alert(e.message); }
+        catch (e) { go.disabled = false; uiError(e.message); }
       } }, 'خلّي فريق المنصة هو الأساس');
       box.replaceChildren(h('div', { class: 'acc-warn' },
         h('p', {}, '👥 فريق تطبيق المبيعات لسه بيتعدّل من جوه التطبيق. خليه ييجي من فريق المنصة (الإدارة ← الفريق)؟', r.diff.length ? ' اللي هيتغير:' : ' مفيش اختلاف.'),
