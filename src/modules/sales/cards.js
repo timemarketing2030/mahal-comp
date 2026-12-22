@@ -61,7 +61,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
     const page = h('div', {}, h('div', { class: 'nm' }, n || p), h('div', { class: 'sub', dir: 'ltr', style: 'text-align:end' }, '+' + p), body);
     dialog(page, h('button', { class: 'btn', type: 'button', style: 'margin-top:8px', onclick: () => printNode(page) }, '🖨️ طباعة / PDF تقرير العميل'));
     try {
-      const L = (await R.list('contacts', F.where('p', '==', String(p)), ...(rep && !watch ? [F.where('rep', '==', rep)] : []))).sort((a, b) => M.atMs(b) - M.atMs(a));
+      const L = M.undone(await R.list('contacts', F.where('p', '==', String(p)), ...(rep && !watch ? [F.where('rep', '==', rep)] : []))).sort((a, b) => M.atMs(b) - M.atMs(a));
       body.replaceChildren(...(L.length ? L.map(r => { const box = h('div', {});
         return h('div', { class: 'log' }, h('b', {}, ST[r.st] || r.st), ` · ${r.repName || repName(team, r.rep)}${r.rating ? ' · ' + stars(r.rating) : ''}`,
           h('div', {}, whenTx(M.atMs(r)), r.order ? ` · طلب ${r.order}${r.verified ? ' (متأكد)' : ''}` : ''), r.cart ? h('div', {}, `سلة متروكة بـ ${fmt(r.cartTotal)} ر.س`) : null,

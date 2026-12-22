@@ -65,7 +65,8 @@ export function checkState(x, now = Date.now()) {
 
 // ───── تقريري ─────
 // «رد بعدين؟ عدّل»: اللي لسه ما اتقفلش وخلال 3 أيام
-export const canRedo = (r, today = ymd()) => ['noanswer', 'talked', 'later', 'interested'].includes(r.st) && String(r.day || '') >= addDays(-3, today);
+// و«مش مهتم/رقم غلط/لا تتواصل» كمان، عشان لو اتختارت بالغلط العميل مايضيعش
+export const canRedo = (r, today = ymd()) => ['noanswer', 'talked', 'later', 'interested', 'notint', 'wrong', 'dnc'].includes(r.st) && String(r.day || '') >= addDays(-3, today);
 
 // الردود المحوّلة (آخر 7 أيام) لكل موظف
 export const repliesByRep = (L, reps) => reps.map(([e, n]) => { const m = L.filter(r => r.to === e); return { e, n, all: m.length, open: m.filter(r => r.status === 'open').length, done: m.filter(r => r.status === 'done').length }; });

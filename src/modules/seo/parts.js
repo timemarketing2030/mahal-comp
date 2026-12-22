@@ -1,6 +1,8 @@
 // حاجات مشتركة بين تابات السيو: أرقام، جدول، رسم، ونداء السيرفر.
 import { h } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
+import { editWork, removeWork } from './work-edit.js';
 
 export const ui = { days: 28, tab: 'home', opp: 'lowCtr', prod: 'none', prodQ: '', prodN: 30, show: 'open' };
 export const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
@@ -85,19 +87,28 @@ export const canEdit = role => !!role && role !== 'viewer';
 // زرار «نزّلها شغل»: البند بيتكتب في m/seo/work، وtrack بيخلّي الشاشة تقارن رقمه قبل وبعد
 export function toWork(ctx, item, workIds) {
   if (!canEdit(ctx.role)) return null;
-  const id = `${item.type}-${hash(item.key)}`;
-  if (workIds?.has(id)) return h('span', { class: 'pill green' }, '✓ في الشغل');
+  const id = `${item.type}-${hash(item.key)}`, box = h('span', { class: 'seo-inwork' });
+  // البند نزل: يتعدّل أو يتشال من مكانه، من غير ما تروح «شغل السيو»
+  const added = () => box.replaceChildren(h('span', { class: 'pill green' }, '✓ في الشغل'),
+    h('button', { class: 'btn small', onclick: async e => {
+      const btn = e.currentTarget; btn.disabled = true;
+      try { await editWork(ctx, id, what => what === 'removed' ? removed() : back()); } catch (err) { uiError(err.message); } finally { btn.disabled = false; }
+    } }, '✏️ عدّل أو شيل'));
+  const removed = () => { workIds?.delete(id); forget(ctx.brand.id, 'track'); b.disabled = false; box.replaceChildren(b); };
+  const back = () => { workIds?.add(id); added(); };
   const b = h('button', { class: 'btn small', onclick: async () => {
     b.disabled = true;
     try {
       const { type, key, base, ...doc } = item;
       const per28 = v => Math.round((+v || 0) * 28 / ui.days);
-      await ctx.store.setMdoc(ctx.brand.id, 'seo', 'work', id, { ...doc, order: 50, status: 'open', src: 'dash', addedAt: new Date().toISOString(),
+      await ctx.store.setMdoc(ctx.brand.id, 'seo', 'work', id, { ...doc, order: 50, status: 'open', removed: false, note: '', src: 'dash', addedAt: new Date().toISOString(),
         ...(base ? { track: { kind: base.kind, key, base: { clicks: per28(base.clicks), impressions: per28(base.impressions), position: base.position || 0 } } } : {}) });
       workIds?.add(id); forget(ctx.brand.id, 'track');
-      b.replaceWith(h('span', { class: 'pill green' }, '✓ في الشغل'));
+      added();
+      undoToast('نزلت في شغل السيو', async () => { await removeWork(ctx, id); removed(); });
     } catch (e) { b.disabled = false; uiError(e.message); }
   } }, '➕ نزّلها شغل');
-  return b;
+  if (workIds?.has(id)) added(); else box.replaceChildren(b);
+  return box;
 }
-export const workIds = async ({ store, brand }) => new Set((await store.mdocs(brand.id, 'seo', 'work').catch(() => [])).map(x => x.id));
+export const workIds = async ({ store, brand }) => new Set((await store.mdocs(brand.id, 'seo', 'work').catch(() => [])).filter(x => !x.removed).map(x => x.id));

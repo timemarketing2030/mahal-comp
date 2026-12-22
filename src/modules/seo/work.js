@@ -4,18 +4,20 @@
 // track: {kind:'query'|'page', key, base} ← الرقم يوم الإضافة (على 28 يوم)، وبيتقارن برقمه دلوقتي.
 import { h, empty } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
 import { ui, call, n0, pos, path } from './parts.js';
+import { editWork, PR } from './work-edit.js';
 
 const ST = { open: ['مفتوح', 'gray'], done: ['خلص', 'green'], skip: ['مش هيتعمل', 'gray'] };
-const PR = { high: '🔴 مهم', normal: '🟡 عادي', low: '⚪ مش مستعجل' };
 
-export async function workTab({ store, brand, role }) {
+export async function workTab(ctx) {
+  const { store, brand, role } = ctx;
   const canEdit = role && role !== 'viewer';
   const wrap = h('div', { class: 'seo-work' });
   let now = {};
   const draw = async () => {
     let items;
-    try { items = await store.mdocs(brand.id, 'seo', 'work'); }
+    try { items = (await store.mdocs(brand.id, 'seo', 'work')).filter(i => !i.removed); }
     catch (e) { wrap.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
     if (!items.length) { wrap.replaceChildren(empty('مفيش بنود شغل سيو لسه. نزّلها من «💡 الفرص» أو «🛍️ المنتجات في جوجل»، أو ضيف واحد بإيدك.'), adder() || ''); return; }
     const count = s => items.filter(i => (i.status || 'open') === s).length;
@@ -48,7 +50,8 @@ export async function workTab({ store, brand, role }) {
     const st = i.status || 'open';
     const note = h('textarea', { rows: 2, placeholder: 'ملاحظة (اللي اتعمل أو ليه مش هيتعمل)', value: i.note || '' });
     const save = async status => {
-      try { await store.setMdoc(brand.id, 'seo', 'work', i.id, { status, note: note.value.trim().slice(0, 1000) }); await draw(); }
+      try { await store.setMdoc(brand.id, 'seo', 'work', i.id, { status, note: note.value.trim().slice(0, 1000) }); await draw();
+        undoToast(`«${String(i.title).slice(0, 40)}» اتنقل لـ«${ST[status][0]}»`, async () => { await store.setMdoc(brand.id, 'seo', 'work', i.id, { status: st, note: i.note || '' }); await draw(); }); }
       catch (e) { uiError(e.message); }
     };
     return h('details', { class: 'rules-group', open: st === 'open' && i.priority === 'high' },
@@ -60,7 +63,8 @@ export async function workTab({ store, brand, role }) {
       canEdit ? h('div', { class: 'row' }, note,
         st === 'open'
           ? [h('button', { class: 'btn', onclick: () => save('done') }, '✅ خلصت'), h('button', { class: 'btn ghost', onclick: () => save('skip') }, 'مش هيتعمل')]
-          : h('button', { class: 'btn ghost', onclick: () => save('open') }, '↩️ رجّعه مفتوح')) : null);
+          : h('button', { class: 'btn ghost', onclick: () => save('open') }, '↩️ رجّعه مفتوح'),
+        h('button', { class: 'btn ghost', onclick: () => editWork(ctx, i.id, draw).catch(e => uiError(e.message)) }, '✏️ عدّل أو شيل')) : null);
   };
   await draw();
   // الأرقام بتيجي بعد البنود عشان القايمة ماتستناش جوجل

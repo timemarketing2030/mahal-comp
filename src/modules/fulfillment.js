@@ -6,6 +6,7 @@
 import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/dialog.js';
+import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { giftCard, toFile } from './fulfillment-files.js';
@@ -493,7 +494,7 @@ export async function render(ctx) {
   }
 
   // ملاحظة على الطلب، و«وقّف» بيمنع إصداره (من السيرفر كمان) لحد ما حد يفكّه
-  const saveNote = async (p, text, hold) => { busy = true; draw(); try { await store.call('bundles', { brandId: brand.id, action: 'note', ref: String(p.ref), text, hold }); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
+  const saveNote = async (p, text, hold) => { busy = true; draw(); try { await store.call('bundles', { brandId: brand.id, action: 'note', ref: String(p.ref), text, hold }); return true; } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
   function noteBox(p) {
     const n = p.note, edit = role !== 'viewer';
     const ask = async hold => { const t = await uiPrompt(hold ? `توقف الطلب ${p.ref}؟ مش هيتصدر لحد ما حد يفكّه.` : `ملاحظة على الطلب ${p.ref}`, n?.text || '', { long: true, placeholder: hold ? 'السبب، مثلًا: مستنيين رد العميل' : 'مثلًا: غلّفه كويس', ok: hold ? 'وقّفه' : 'احفظ', check: v => (hold && !v ? 'اكتب السبب عشان اللي بعدك يعرف.' : null) });
@@ -503,7 +504,7 @@ export async function render(ctx) {
       edit ? h('div', { class: 'ff-files' },
         n?.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.text, false) }, '▶️ فكّ الوقف') : h('button', { class: 'btn small', disabled: busy, onclick: () => ask(true) }, '⛔ وقّف الطلب'),
         h('button', { class: 'btn small', disabled: busy, onclick: () => ask(!!n?.hold) }, n ? '✏️ عدّل الملاحظة' : '📝 ملاحظة'),
-        n && !n.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, '', false) }, '✕ شيلها') : null) : null);
+        n && !n.hold ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { if (await saveNote(p, '', false)) undoToast(`اتشالت ملاحظة الطلب ${p.ref}`, () => saveNote(p, n.text, false)); } }, '✕ شيلها') : null) : null);
   }
   // استلام من الفرع: مالوش بوليصة، فالمطلوب فاتورته بس
   const pickupBtn = p => p.id && /استلام من الفرع/.test(`${p.msg || ''} ${p.flags || ''}`) ? h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: async e => {

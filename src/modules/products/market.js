@@ -2,6 +2,7 @@
 // العلامة بتتحفظ في المنتج نفسه: listed.<قناة> = { at, by, url } (الكاتب يقدر يكتبها، القواعد بتمنع بس الرحلة واللينكات والحالة).
 import { h, empty } from '../../core/ui.js';
 import { uiPrompt } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import { pendingOn } from './model.js';
 
@@ -19,7 +20,8 @@ export function readyOn(env, type, only = null) {
     if (on && url === null) return;
     const listed = { ...(it.listed || {}) };
     listed[type] = on ? { at: new Date().toISOString(), by: email, url: String(url || '').trim() || null } : null;
-    try { await store.setMdoc(brand.id, 'products', 'items', it.id, { listed }); it.listed = listed; toast(on ? 'اتعلّم إنه اترفع ✓' : 'اتشالت العلامة'); env.redraw(false); }
+    try { await store.setMdoc(brand.id, 'products', 'items', it.id, { listed }); const was = it.listed || null; it.listed = listed; env.redraw(false);
+      undoToast(on ? 'اتعلّم إنه اترفع ✓' : 'اتشالت العلامة', async () => { const back = { ...(it.listed || {}), [type]: was?.[type] || null }; await store.setMdoc(brand.id, 'products', 'items', it.id, { listed: back }); it.listed = back; env.redraw(false); }); }
     catch (e) { toast('⚠️ ' + e.message); }
   };
   return h('div', {}, chs.map(type => {

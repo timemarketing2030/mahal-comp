@@ -4,7 +4,9 @@
 // env: { R, team, draw, canWrite } — canWrite: مدير القسم بنفسه (مش «شوف بعينه» ولا المالك المراقب).
 import { h, money, empty } from '../../core/ui.js';
 import { uiConfirm, uiCopy } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
 import * as M from './manage-model.js';
+import { restoreNowa } from './nowa.js';
 import { DEF_TPL } from './templates.js';
 import { rulesCard } from './cards.js';
 
@@ -42,7 +44,7 @@ export async function dayView({ R, team, draw }) {
     const [carts, fus, all, fresh] = await Promise.all([g('carts', F.where('rep', '==', e), F.where('outcome', '==', 'open')), g('followups', F.where('rep', '==', e)),
       cnt(F.where('rep', '==', e)), cnt(F.where('rep', '==', e), F.where('st', '==', 'new'))]);
     const mine = leads.filter(l => l.rep === e);
-    return { sec: M.sectionProgress({ plan: rows.find(r => r.e === e)?.plan, carts, fus, leads: mine, rows: cs.filter(x => x.rep === e), today, cartMin: +(team.cartMin ?? 100), satCap: +(team.satDaily || 10) }), ld: M.leadStats(mine, today), all, fresh };
+    return { sec: M.sectionProgress({ plan: rows.find(r => r.e === e)?.plan, carts, fus, leads: mine, rows: M.undone(cs.filter(x => x.rep === e)), today, cartMin: +(team.cartMin ?? 100), satCap: +(team.satDaily || 10) }), ld: M.leadStats(mine, today), all, fresh };
   }));
   const isToday = s => !!s && M.dStr(s) === today;
   const T = k => rows.reduce((a, r) => a + r[k], 0);
@@ -137,12 +139,20 @@ export async function reportView(env) {
 }
 
 // ───── اتصال فقط: أرقام مفيهاش واتساب، وسلاتها ورضاها بييجوا هنا للمدير ─────
-async function callOnly({ R, canWrite }, redraw) {
+async function callOnly({ R, team, canWrite }, redraw) {
   const { F } = R, g = (col, ...w) => R.list(col, ...w).catch(() => []);
-  const [nowa, carts, fus] = await Promise.all([g('contacts', F.where('st', '==', 'nowa')), g('carts', F.where('st', '==', 'nowa')), g('followups', F.where('status', '==', 'call'))]);
+  const [marked, undos, carts, fus] = await Promise.all([g('contacts', F.where('st', '==', 'nowa')), g('contacts', F.where('st', '==', 'undo')), g('carts', F.where('st', '==', 'nowa')), g('followups', F.where('status', '==', 'call'))]);
+  const nowa = M.undone([...marked, ...undos]);
   const owners = {}; await Promise.all([...new Set(nowa.map(c => c.p))].map(async p => { const o = await R.one('owners', p).catch(() => null); if (o) owners[p] = o; }));
   const L = M.callOnlyList({ nowa, carts, fus, owners });
-  const done = async (x, note, btn) => { btn.disabled = true; const now = new Date().toISOString(); note = String(note || '').slice(0, 300);
+  // الموظف علّمه بالغلط: يرجع لمهام نفس الموظف
+  const giveBack = async (x, btn) => {
+    if (!await uiConfirm(`ترجّع ${x.n || x.p} لمهام ${x.who || 'الموظف'}؟ هيظهر عنده تاني وهيقدر يبعتله واتساب.`, { ok: 'رجّعه' })) return;
+    btn.disabled = true;
+    try { for (const c of x.marks) await restoreNowa(R, c, { today: M.ymd(), satExpire: +(team.satExpire || 7), admin: true }); toast('رجع لمهام الموظف ✓'); redraw(); } catch (e) { btn.disabled = false; toast('ما اتحفظش: ' + errTx(e)); } };
+  const done = async (x, note, btn) => {
+    if (!await uiConfirm(`خلصت مكالمة ${x.n || x.p}؟ هيتشال من القايمة${x.items.length ? '، وسلاته ومتابعاته هتتقفل' : ''}.`, { ok: 'اتصلت' })) return;
+    btn.disabled = true; const now = new Date().toISOString(); note = String(note || '').slice(0, 300);
     try { const b = F.writeBatch(R.db); b.set(F.doc(R.db, 'owners', x.p), { callDone: now, callNote: note }, { merge: true });
       for (const i of x.items) i.t === 'cart' ? b.update(F.doc(R.db, 'carts', i.id), { outcome: 'lost', lostWhy: 'called', ln: 'اتصلت الإدارة' + (note ? ' — ' + note : '') }) : b.update(F.doc(R.db, 'followups', i.id), { status: 'done', comment: note || 'اتصال من الإدارة', doneAt: now });
       await b.commit(); toast('اتسجل ✓'); redraw(); } catch (e) { btn.disabled = false; toast('ما اتحفظش: ' + errTx(e)); } };
@@ -150,7 +160,7 @@ async function callOnly({ R, canWrite }, redraw) {
     L.length ? h('ul', { class: 'list' }, L.map(x => { const note = h('input', { placeholder: 'حصل إيه في المكالمة؟ (اختياري)', style: 'flex:1;min-width:0' });
       return h('li', { style: 'display:block' }, h('div', { class: 'member-head' }, h('b', {}, x.n || '—'), h('a', { class: 'btn', href: 'tel:+' + x.p, dir: 'ltr' }, '📞 +' + x.p)),
         x.items.map(i => h('div', { class: 'small' }, i.text)), x.who ? h('div', { class: 'small muted' }, `علّمه ${x.who}${x.at ? ' — ' + String(x.at).slice(0, 10) : ''}`) : null,
-        canWrite ? h('div', { class: 'chips', style: 'margin-top:6px' }, note, h('button', { class: 'primary', onclick: e => done(x, note.value, e.target) }, '✓ اتصلت')) : null); })) : empty('مفيش أرقام مستنية اتصال 👌'));
+        canWrite ? h('div', { class: 'chips', style: 'margin-top:6px' }, note, h('button', { class: 'primary', onclick: e => done(x, note.value, e.target) }, '✓ اتصلت'), x.marks?.length ? h('button', { onclick: e => giveBack(x, e.target) }, '↩️ عنده واتساب، رجّعه') : null) : null); })) : empty('مفيش أرقام مستنية اتصال 👌'));
 }
 
 // ───── سجّل طلب لموظف: رقم طلب + موظف، والمزامنة بتكمّل بياناته من سلة وتحسبه بيعة باسمه ─────
@@ -211,7 +221,7 @@ export async function manageView(env) {
 export async function libView(env) {
   const { R, team, draw, canWrite } = env, { F } = R;
   const L = (await R.list('contacts', F.where('st', '==', 'sat'))).filter(M.libPick).sort((a, b) => M.atMs(b) - M.atMs(a)), list = L.filter(M.LIB_FILTERS[ui.lib][1]);
-  const set = async (c, patch, btn) => { btn.disabled = true; try { await F.updateDoc(F.doc(R.db, 'contacts', c.id), patch); draw(); } catch (e) { btn.disabled = false; toast('ما اتحفظش: ' + errTx(e)); } };
+  const set = async (c, patch, btn, undo) => { btn.disabled = true; try { await F.updateDoc(F.doc(R.db, 'contacts', c.id), patch); draw(); if (undo) undoToast('اتشال من المكتبة', async () => { await F.updateDoc(F.doc(R.db, 'contacts', c.id), undo); draw(); }); } catch (e) { btn.disabled = false; toast('ما اتحفظش: ' + errTx(e)); } };
   const media = async (c, id, box, btn) => { btn.disabled = true;
     try { const d = String((await R.one('proofs', id))?.proof || '');
       if (d.startsWith('data:image/')) box.append(h('img', { src: d, alt: 'سكرين الرأي', style: 'max-width:100%;border-radius:10px;margin-top:6px' }));
@@ -233,6 +243,6 @@ export async function libView(env) {
           c.hasAudio ? h('button', { onclick: e => media(c, c.id + '_a', box, e.target) }, '🎤 اسمع الفويس') : null,
           /^https:\/\//.test(c.driveLink || '') ? h('a', { class: 'btn', href: c.driveLink, target: '_blank', rel: 'noopener' }, '📁 على الدرايف') : null,
           canWrite ? h('button', { onclick: e => set(c, { published: !c.published }, e.target) }, c.published ? 'رجّعها مش منشورة' : '✓ اتنشر') : null,
-          canWrite ? h('button', { onclick: e => set(c, { libHide: true }, e.target) }, 'شيل من المكتبة') : null)); })) : empty('مفيش آراء هنا لسه.'),
+          canWrite ? h('button', { onclick: e => set(c, { libHide: true }, e.target, { libHide: false }) }, 'شيل من المكتبة') : null)); })) : empty('مفيش آراء هنا لسه.'),
     list.length > 150 ? h('p', { class: 'small muted' }, `ظاهر أول 150 من ${list.length}.`) : null);
 }

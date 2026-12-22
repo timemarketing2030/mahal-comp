@@ -5,6 +5,9 @@
 // كل الكتابات هي نفس كتابات التطبيق القديم (contacts/proofs/customers/carts/followups/leads/plans/sends/stats/pace/replies/dayreports).
 import { h, empty } from '../../core/ui.js';
 import { DEF_TPL, CART_TPL, SAT_TPL, REMIND_TPL } from './templates.js';
+import { uiConfirm } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
+import { before, restoreNowa, NOTE as NOWA } from './nowa.js';
 import { FIREBASE } from '../../core/config.js';
 import * as M from './manage-model.js';
 import * as P from './rep-model.js';
@@ -393,23 +396,43 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const ok = h('button', { class: 'btn primary', style: 'width:100%' }, 'أيوه، مفيهوش واتساب');
     ok.onclick = async () => { ok.disabled = true;
       try {
-        await F.addDoc(col('contacts'), { p, n: n || '', c: '', rep: em, repName: name, at: F.serverTimestamp(), when: new Date().toISOString(), day: today, st: 'nowa', order: '', verified: false, next: '', note: 'الرقم مفيهوش واتساب', hasProof: false, ...(kind === 'cart' ? { cart: ref } : kind === 'sat' ? { followup: ref } : kind === 'lead' ? { lead: ref } : {}) });
+        const one = (c, id) => R.one(c, id).catch(() => null);
+        const [cust, cart, sat, lead] = await Promise.all([one('customers', p), kind === 'cart' ? one('carts', ref) : null, kind === 'sat' ? one('followups', ref) : null, kind === 'lead' ? one('leads', ref) : null]);
+        const row = { p, n: n || '', c: '', rep: em, repName: name, at: F.serverTimestamp(), when: new Date().toISOString(), day: today, st: 'nowa', order: '', verified: false, next: '', note: NOWA, hasProof: false, prev: before({ cust, cart, sat, lead }), ...(kind === 'cart' ? { cart: ref } : kind === 'sat' ? { followup: ref } : kind === 'lead' ? { lead: ref } : {}) };
+        const cref = await F.addDoc(col('contacts'), row), sent = pend.filter(x => x.p === p && x.id).map(x => x.id);
         const tries = [];
-        if (kind === 'cart') tries.push(F.updateDoc(F.doc(db, 'carts', ref), { st: 'nowa', next: '', lc: today, ln: 'الرقم مفيهوش واتساب' }));
+        if (kind === 'cart') tries.push(F.updateDoc(F.doc(db, 'carts', ref), { st: 'nowa', next: '', lc: today, ln: NOWA }));
         if (kind === 'sat') tries.push(F.updateDoc(F.doc(db, 'followups', ref), { status: 'nowa', doneAt: new Date().toISOString() }));
-        if (kind === 'lead') tries.push(F.updateDoc(F.doc(db, 'leads', ref), { status: 'closed', lastNote: 'الرقم مفيهوش واتساب', lastAt: new Date().toISOString() }));
-        tries.push(F.updateDoc(F.doc(db, 'customers', p), { st: 'nowa', next: '', lc: today, ln: 'الرقم مفيهوش واتساب' }));
+        if (kind === 'lead') tries.push(F.updateDoc(F.doc(db, 'leads', ref), { status: 'closed', lastNote: NOWA, lastAt: new Date().toISOString() }));
+        tries.push(F.updateDoc(F.doc(db, 'customers', p), { st: 'nowa', next: '', lc: today, ln: NOWA }));
         await Promise.allSettled(tries);
         if (kind === 'cust' && (plan.ids || []).includes(p) && !(plan.done || []).includes(p)) { plan.done = [...(plan.done || []), p]; F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { done: plan.done }).catch(() => {}); }
         await markLogged(p); bump(kind === 'cart' ? 'carts' : kind === 'sat' ? 'sat' : kind === 'lead' ? 'follow' : 'cust', false);
-        close(); toast('اتشال من مهامك ✓'); reload();
+        close(); reload();
+        undoToast(`${n || '+' + p} اتشال من مهامك`, async () => {
+          await giveBack({ ...row, id: cref.id });
+          for (const id of sent) F.updateDoc(F.doc(db, 'sends', id), { logged: false }).catch(() => {});
+        }, { secs: 20 });
       } catch (x) { ok.disabled = false; out.textContent = 'ما اتحفظش: ' + (x.code || x.message); } };
-    close = dialog(h('b', {}, '📵 الرقم مفيهوش واتساب؟'), h('p', { class: 'small', style: 'line-height:1.8' }, `${n || ''} — +${p}`, h('br'), 'العميل هيتشال من مهامك ومش هيترجعلك تاني، ومش هيتحسب عليك متأخر. اتأكد إن واتساب قالك «الرقم غير مسجل على واتساب».'), ok, out);
+    close = dialog(h('b', {}, '📵 الرقم مفيهوش واتساب؟'), h('p', { class: 'small', style: 'line-height:1.8' }, `${n || ''} — +${p}`, h('br'), 'العميل هيتشال من مهامك ويروح للإدارة تتصل بيه. دوس بس لو واتساب قالك «الرقم غير مسجل على واتساب».', h('br'), 'لو طلعت غلطة: رجّعه من «📵 اتشالوا من مهامك» تحت في المهام.'),
+      ok, h('button', { class: 'btn', type: 'button', style: 'width:100%;margin-top:8px', onclick: () => close() }, 'لأ، سيبه في مهامي'), out);
+  }
+  // ترجيع اللي اتعلّم بالغلط (قريب أو من أيام): بيرجع لنفس مكانه في المهام
+  async function giveBack(c) { await restoreNowa(R, c, { today, satExpire }); await reload(); }
+  const backBtn = c => { const b = h('button', { class: 'btn small noprint', type: 'button', onclick: async () => {
+    if (!await uiConfirm(`ترجّع ${c.n || '+' + c.p} لمهامك؟ هيظهر تاني وتقدر تبعتله واتساب.`, { ok: 'رجّعه' })) return;
+    b.disabled = true; try { await giveBack(c); toast('رجع لمهامك ✓'); } catch (x) { b.disabled = false; toast('ما رجعش: ' + (x.code || x.message)); } } }, '↩️ رجّعه لمهامي'); return b; };
+  // آخر 14 يوم: مين اتشال من المهام عشان «مفيهوش واتساب»
+  async function removedBox(host) {
+    const of = st => R.list('contacts', F.where('rep', '==', em), F.where('st', '==', st));
+    const L = M.undone((await Promise.all([of('nowa'), of('undo')])).flat()).filter(x => x.day >= addDays(-14)).sort((a, b) => String(b.when).localeCompare(String(a.when)));
+    if (L.length) host.replaceChildren(h('details', { class: 'card' }, h('summary', {}, h('b', {}, `📵 اتشالوا من مهامك: ${L.length}`), h('span', { class: 'sub' }, ' · علّمتهم «مفيهوش واتساب» آخر 14 يوم')),
+      L.map(x => h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, x.n || 'عميل'), h('div', { class: 'sub', dir: 'ltr', style: 'text-align:end' }, `+${x.p} · ${x.day.slice(5)}`)), viewAs ? null : backBtn(x)))));
   }
 
   // تقرير اليوم للجروب
   async function sendReport() {
-    const C = await get(F.query(col('contacts'), F.where('rep', '==', em), F.where('day', '==', today)));
+    const C = M.undone(await get(F.query(col('contacts'), F.where('rep', '==', em), F.where('day', '==', today))));
     const k = x => x.followup ? 'sat' : x.cart ? 'cart' : x.lead ? 'follow' : 'cust', cnt = t => C.filter(x => k(x) === t).length, sold = C.filter(x => x.st === 'sold');
     const G = groups(), left = ['cust', 'carts', 'sat', 'leads'].reduce((a, t) => a + G[t].all.length - G[t].hit.length, 0);
     const notes = C.filter(x => x.note && x.note.length > 12 && x.st !== 'noanswer').slice(-5).map(x => `• ${(x.n || '').split(' ')[0]}: ${x.note.slice(0, 90)}`);
@@ -428,7 +451,8 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   // ───── الشاشات ─────
   const C = makeCards({ R, team, today, rep: em, watch: !!viewAs, act: { wa: waBtn, custMsg, cartMsg, satMsg, log: logDialog, sat: satDialog, follow: followDialog, noWa,
     proofLead: async l => { if (!viewAs) window.open(waHref(l.p), '_blank', 'noopener'); const c = (await R.one('customers', l.p).catch(() => null)) || { id: l.p, n: l.n, c: l.c }; logDialog(c, null, { when: l.from + 'T12:00:00', fromChat: true }); },
-    voidLead: async l => { try { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'void', closedAt: new Date().toISOString() }); l.status = 'void'; draw(); } catch { toast('ما اتحفظش'); } } } });
+    voidLead: async l => { try { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'void', closedAt: new Date().toISOString() }); l.status = 'void'; draw();
+      undoToast(`${l.n || l.p}: اتسجل إنك ماكلمتوش`, async () => { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'needproof', closedAt: null }); l.status = 'needproof'; draw(); }); } catch { toast('ما اتحفظش'); } } } });
   const back = (t, sub) => h('div', { class: 'card stick r' }, h('button', { class: 'btn', type: 'button', onclick: goHome }, '→ رجوع'), h('div', { class: 'grow', style: 'text-align:end' }, h('div', { class: 'nm' }, t), sub ? h('div', { class: 'sub' }, sub) : null));
   const intro = (t, s) => h('div', { class: 'card gold' }, h('b', {}, t), h('div', { class: 'sub', style: 'margin-top:4px;line-height:1.8' }, s));
   const note = t => h('div', { class: 'card center sub' }, t);
@@ -453,8 +477,9 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     return h('div', { class: 'card gold' }, h('div', { class: 'nm' }, `📩 عملاء ردّوا ومحوّلين لك: ${D.reps.length}`), h('div', { class: 'sub' }, 'ردّوا على رقم الشركة — رد عليهم الأول.'),
       D.reps.slice().sort((a, b) => M.atMs(a) - M.atMs(b)).map(r => h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, r.n || r.p), h('div', { class: 'sub' }, `حوّله ${r.fromName || ''}${M.atMs(r) ? ' · ' + timeTx(M.atMs(r)) : ''}${r.note ? ' — ' + r.note : ''}`)), chatBtn(r.p, ''),
         h('button', { class: 'btn g', type: 'button', onclick: async () => {
-          try { await F.updateDoc(F.doc(db, 'replies', r.id), { status: 'done', doneAt: new Date().toISOString() }); D.reps = D.reps.filter(x => x !== r); toast('تمام ✓');
-            const c = await R.one('customers', r.p).catch(() => null); draw(); if (c) logDialog(c); } catch { toast('ما اتحفظش'); } } }, 'تم الرد'))));
+          try { await F.updateDoc(F.doc(db, 'replies', r.id), { status: 'done', doneAt: new Date().toISOString() }); D.reps = D.reps.filter(x => x !== r);
+            const c = await R.one('customers', r.p).catch(() => null); draw(); if (c) logDialog(c);
+            undoToast(`${r.n || r.p}: اتعلّم إنك رديت عليه`, async () => { await F.updateDoc(F.doc(db, 'replies', r.id), { status: 'open', doneAt: null }); D.reps = [...D.reps, r]; if (!dlgOpen()) draw(); }); } catch { toast('ما اتحفظش'); } } }, 'تم الرد'))));
   }
   function motivation() {
     const rows = motD.rows, m0 = today.slice(0, 8) + '01', reps = Object.entries(team.reps || {});
@@ -495,7 +520,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       if (full && !viewAs) once('cheer_' + k, () => setTimeout(() => toast(`عاش! خلّصت ${t} 👏`), 300));
       return h('button', { type: 'button', class: 'cap' + (red ? ' red' : '') + (full ? ' ok' : ''), onclick: () => nav('today', k) }, h('span', { class: 'ic' }, ic), h('span', { class: 't' }, t),
         h('span', { class: 'n' }, n ? ['خلّصت ', h('b', {}, d), ` من ${n}`] : 'مفيش النهارده'), h('span', { class: 'bar' }, h('i', { style: `width:${n ? Math.round(100 * d / n) : 0}%` })), sub ? h('span', { class: 's' }, sub) : null); };
-    const sales = h('div'); mySales(sales).catch(() => {});
+    const sales = h('div'), gone = h('div'); mySales(sales).catch(() => {}); removedBox(gone).catch(() => {});
     return [
       h('div', { class: 'card' }, h('div', { class: 'r' }, h('div', { class: 'grow' }, h('div', { class: 'sub' }, `مهام النهارده ${today}`), h('div', { class: 'big' }, `${totD} / ${tot}`)),
         team.notice?.text ? h('button', { class: 'btn neg', type: 'button', onclick: showNotice }, '⚠️ التعليمات') : null),
@@ -514,7 +539,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       G.cust.all.length && G.cust.hit.length >= G.cust.all.length && (plan.queue || []).length ? wide('gold', '➕', 'خلّصت عملاء اليوم 👏 هات 5 كمان', `فاضل ${plan.queue.length} عميل في الدور`, async e => {
         const b = e.currentTarget; b.disabled = true; const add = plan.queue.slice(0, 5), rest = plan.queue.slice(5);
         try { await F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { ids: [...plan.ids, ...add], queue: rest }); toast(`اتضاف ${add.length} عملاء ✓`); reload(); } catch (x) { b.disabled = false; toast('ما اتحفظش: ' + (x.code || x.message)); } }) : null,
-      sales, motivation()];
+      sales, gone, motivation()];
   }
   function section(k) {
     const G = groups();
@@ -543,14 +568,14 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       RP.from = from.value || today; RP.to = to.value || RP.from; out.replaceChildren(note('جاري التحميل…'));
       let all; try { all = await R.list('contacts', F.where('rep', '==', em)); } catch (e) { return out.replaceChildren(h('div', { class: 'card' }, `ما قدرنا نجيب التقرير (${e.code || e.message}).`)); }
       const a = Date.parse(RP.from + 'T00:00:00+03:00'), b = Date.parse(RP.to + 'T23:59:59+03:00') + 999;
-      const rows = M.reportRows(all.filter(r => { const t = M.atMs(r); return t >= a && t <= b; })), s = M.reportSummary(rows), k = (v, t) => h('div', {}, h('div', { class: 'big' }, v), h('div', { class: 'sub' }, t));
+      const rows = M.reportRows(M.undone(all).filter(r => { const t = M.atMs(r); return t >= a && t <= b; })), s = M.reportSummary(rows), k = (v, t) => h('div', {}, h('div', { class: 'big' }, v), h('div', { class: 'sub' }, t));
       const csv = () => { const x = h('a', { href: URL.createObjectURL(new Blob([M.reportCsv(rows)], { type: 'text/csv;charset=utf-8' })), download: `تقرير-${name}-${RP.from}-${RP.to}.csv` }); document.body.append(x); x.click(); setTimeout(() => { URL.revokeObjectURL(x.href); x.remove(); }, 500); };
       out.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'kp' }, k(s.total, 'تواصل'), k(s.sold, 'طلبات اتقفلت'), k(s.interested, 'مهتم'), k(s.noanswer, 'ما ردش'), k(s.notint, 'غير مهتم')),
         h('div', { class: 'r noprint', style: 'margin-top:10px' }, h('button', { class: 'btn p', type: 'button', disabled: !rows.length, onclick: csv }, 'تنزيل إكسيل (CSV)'), h('button', { class: 'btn', type: 'button', disabled: !rows.length, onclick: () => printNode(out) }, 'طباعة / PDF'))),
       rows.length ? h('div', { class: 'card table-wrap' }, h('table', { class: 'rep-t' }, h('thead', {}, h('tr', {}, ['الوقت', 'العميل', 'النتيجة', 'رقم الطلب', 'تقرير المحادثة', 'الإثبات'].map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {},
         h('td', { class: 'small' }, new Date(M.atMs(r)).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh' })), h('td', {}, r.n || 'عميل', h('div', { class: 'sub', dir: 'ltr' }, '+' + r.p)),
         h('td', {}, ST[r.st] || M.ST[r.st] || r.st, r.rating ? ' ' + '★'.repeat(r.rating) : '', r.star || r.inLib ? tag('⭐ مميز', 'warn') : null, r.hasAudio ? ' 🎤' : '', r.replaces ? h('span', { class: 'sub' }, ' (اتعدّل)') : null,
-          P.canRedo(r, today) ? h('div', {}, h('button', { class: 'btn small noprint', type: 'button', onclick: () => redo(r) }, '✏️ رد بعدين؟ عدّل')) : null),
+          P.canRedo(r, today) ? h('div', {}, h('button', { class: 'btn small noprint', type: 'button', onclick: () => redo(r) }, '✏️ رد بعدين؟ عدّل')) : r.st === 'nowa' && !viewAs ? h('div', {}, backBtn(r)) : null),
         h('td', {}, r.order || '', r.st === 'sold' ? [' ', r.verified ? tag('متأكد', 'ok') : tag('بيتراجع')] : null),
         h('td', { class: 'rep-n' }, r.note || '', r.interest ? h('div', { class: 'sub' }, 'مهتم: ' + r.interest) : null, r.objection ? h('div', { class: 'sub' }, 'اعتراض: ' + r.objection) : null),
         h('td', {}, h('button', { class: 'btn small noprint', type: 'button', onclick: () => C.proofDialog(r) }, 'عرض'))))))) : note('مفيش تواصل في الفترة دي.'));
