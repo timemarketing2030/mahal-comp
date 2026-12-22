@@ -975,6 +975,14 @@ const chatMember = async req => {
   if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
   return me;
 };
+// رسالة من المنصة في «🤖 تذكيراتي» بتاعة الشخص (كارت مهمة)، وpush لو push=true
+async function postReminder(email, t, text, { push = true, from = null } = {}) {
+  const id = chat.meChat(email), ref = db.doc(`${WS}/chats/${id}`), now = new Date();
+  const fromE = from?.email || 'system', name = from ? `${from.name || from.email}` : '🤖 المنصة';
+  await ref.collection('messages').add({ from: fromE, name, text, task: chat.taskCard(t), at: now });
+  await ref.set({ kind: 'me', members: [email], lastAt: now, lastText: `${text.slice(0, 60)} · ${String(t.title || '').slice(0, 60)}`, lastFrom: fromE, lastName: name }, { merge: true });
+  if (push) await notifyUsers([email], { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: text.slice(0, 80), body: String(t.title || ''), link: '#/all/chat/' + encodeURIComponent(id) }, from || { email: 'system', name: 'المنصة' }).catch(e => console.warn('reminder push', e.message));
+}
 export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
@@ -2152,6 +2160,7 @@ async function executeAction(me, kind, p) {
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
     if (p.notify) for (const [i, t] of p.tasks.entries()) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ids[i], title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    for (const [i, t] of p.tasks.entries()) if (!t.ref && t.assignee !== me.email) await postReminder(t.assignee, { ...t, id: ids[i], by: me.email, byName: me.name || me.email }, `📋 مهمة جديدة من ${me.name || me.email}`, { push: false, from }).catch(e => console.warn('task card', e.message));
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
     return { done: `اتنزّلت ${p.tasks.length} مهمة${p.notify ? ' ووصل لكل واحد تنبيه' : ''}.`, ids };
   }
@@ -2336,6 +2345,17 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (action === 'people') {
     if (!ai.canUseAssistant(me)) return [];
     return ai.visibleTeam(me, await allMembers()).map(t => ({ email: t.email, name: t.name || '', isOwner: !!t.isOwner, isAdmin: !!t.isAdmin, brands: ai.isBoss(me) ? (t.brands || {}) : Object.fromEntries(Object.entries(t.brands || {}).filter(([b]) => me.brands?.[b])) }));
+  }
+  // «⏰ فكّره»: اللي نزّل المهمة (أو المدير/مدير البراند/مدير القسم) يفكّر صاحبها في شاته، مرة كل ساعة بالكتير
+  if (action === 'remind') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!t || t.done || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة أو خلصت.');
+    if (t.by !== me.email && !ai.seesAllNotes(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
+    const last = t.nudgedAt?.toMillis?.() || 0;
+    if (Date.now() - last < 3600000) throw new HttpsError('resource-exhausted', 'لسه مفكّره من أقل من ساعة.');
+    await postReminder(t.assignee, { id: ref.id, ...t }, chat.reminderText('nudge', t, { from: me.name || me.email }), { from: { email: me.email, name: me.name || me.email } });
+    await ref.update({ nudgedAt: new Date(), nudgedBy: me.email });
+    return { ok: true };
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
@@ -2928,6 +2948,21 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
   const { notes, mark } = ai.taskFollowups(ts, today);
   for (const n of notes) await notifyUsers(n.to, { type: 'task', key: n.key, title: n.title, body: n.body, link: n.boss ? '#/all/tasks' : '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('taskFollowup', e.message));
   for (const id of mark) await db.doc(`${WS}/tasks/${id}`).set({ overdueNotified: true }, { merge: true });
+  // نفس التذكير في «🤖 تذكيراتي» ككارت مهمة (من غير push تاني)، والمتأخر 3 أيام يتصعّد لمدير البراند
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  for (const t of ts) {
+    if (t.done || t.cancelled || !t.assignee || !/^\d{4}-\d{2}-\d{2}$/.test(t.due || '') || t.due > today) continue;
+    const late = chat.lateDays(t.due, today);
+    try {
+      await postReminder(t.assignee, t, chat.reminderText(late ? 'late' : 'due', t, { late }), { push: false });
+      if (late && mark.includes(t.id) && t.by && t.by !== t.assignee && t.by !== 'system') await postReminder(t.by, t, chat.reminderText('lateBoss', t, { late }), { push: false });
+      if (late >= chat.ESCALATE_AFTER && !t.escalatedAt) {
+        const to = chat.escalationTargets(members, t);
+        for (const e of to) await postReminder(e, t, chat.reminderText('escalate', t, { late }));
+        await db.doc(`${WS}/tasks/${t.id}`).set({ escalatedAt: new Date(), escalatedTo: to }, { merge: true });
+      }
+    } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
+  }
   console.log('taskFollowup', today, notes.length);
 });
 
