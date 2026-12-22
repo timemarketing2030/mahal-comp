@@ -62,3 +62,11 @@ export function addressRejected(histories, since = null) {
     return ms(d && d + '+03:00') > ms(since);
   });
 }
+
+// مين يستلم ومين ياخد علم، من قواعد البراند. اللي اسمه مش في الفريق بيتساب، ولو مفيش مستلم محدد بنرجع لاختيار خدمة العملاء بالدور.
+export function handoffPeople(members, rules = {}, fallback = []) {
+  const lc = e => String(e || '').trim().toLowerCase();
+  const pick = v => String(v || '').split(/[,\s،;]+/).map(lc).filter(Boolean).map(e => (members || []).find(m => lc(m.email) === e)).filter(Boolean);
+  const to = pick(rules.handoffTo);
+  return { agents: to.length ? to : fallback, watchers: pick(rules.handoffWatch).map(m => lc(m.email)) };
+}

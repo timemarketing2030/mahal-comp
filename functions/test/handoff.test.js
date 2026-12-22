@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handoffMap, handoffView, addressProblem, addressRejected, dropAddressFlags, kindOf } from '../src/handoff.js';
+import { handoffMap, handoffView, addressProblem, addressRejected, dropAddressFlags, handoffPeople, kindOf } from '../src/handoff.js';
 
 const T = (order, what, x = {}) => ({ id: order + what, ref: { kind: 'handoff', order, what }, assigneeName: 'سارة', done: false, at: '2026-12-22T05:00:00Z', ...x });
 test('المفتوحة بتغلب اللي خلصت، والملغية مابتتحسبش «تم»', () => {
@@ -46,4 +46,9 @@ test('رفض سلة للعنوان بيتعلّم، ولو خدمة العملا
   assert.equal((await run(t, { ships: good, hist, tasks: [T('1', 'address', { done: true, doneAt: '2026-12-22T06:00:00Z' })] })).addressIssue, undefined);
   assert.equal(addressRejected(hist, '2026-12-22T04:00:00Z'), true);
   assert.equal(addressRejected([{ note: 'تم تعديل العنوان الوطني' }]), false);
+});
+test('المستلم والمتابع من قواعد البراند، والاسم الغلط بيرجع للاختيار بالدور', () => {
+  const M = [{ email: 'a@x.com' }, { email: 'B@x.com' }], F = [{ email: 'f@x.com' }];
+  assert.deepEqual(handoffPeople(M, { handoffTo: 'b@x.com', handoffWatch: 'a@x.com، z@x.com' }, F), { agents: [M[1]], watchers: ['a@x.com'] });
+  assert.deepEqual(handoffPeople(M, { handoffTo: 'z@x.com' }, F), { agents: F, watchers: [] });
 });

@@ -47,6 +47,8 @@ export const RULE_GROUPS = [
         ['in_progress', 'ترجع «قيد التنفيذ»'] ] },
       { id: 'ownerPhone', type: 'text', label: 'رقم واتساب المالك اللي بيأكد التحويلات البنكية', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
       { id: 'supportPhone', type: 'text', label: 'رقم واتساب الدعم اللي بيتكتب في رسايل العملاء', def: '', enforced: true, placeholder: 'مثلاً: 9665xxxxxxxx' },
+      { id: 'handoffTo', type: 'text', label: 'مين يستلم الطلبات اللي بتتحول لخدمة العملاء (إيميله في الفريق)', def: '', enforced: true, placeholder: 'فاضي = أقل حد عنده شغل في خدمة العملاء' },
+      { id: 'handoffWatch', type: 'text', label: 'مين ياخد علم بالطلبات دي للمتابعة بس (إيميلات بينها فاصلة)', def: '', enforced: true },
       { id: 'lateHours', type: 'number', label: 'الطلب يتعلّم «متأخر» لو فضل من غير بوليصة أكتر من (ساعة)', def: 24, enforced: true },
       // التجميعة جزء من الإصدار: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته لحد ما حد يدوس «اتبعتت»
       { id: 'bundleBy', label: 'التجميعة', def: 'channel', enforced: true, options: [
