@@ -20,23 +20,30 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk .tabs button { font-size:1.05em; padding:11px 20px; }
 .stk-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
 .stk-bar input { flex:1 1 200px; min-width:0; padding:11px 14px; border:1px solid var(--line); border-radius:12px; background:#fff; font-size:16px; }
-.stk-bar .tabs { margin:0; } .stk-bar .tabs button { font-size:.9em; padding:8px 13px; }
 .stk-meta { display:flex; gap:10px; align-items:center; justify-content:space-between; margin-bottom:12px; }
-.stk-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }
-.stk-card { background:var(--card); border:1px solid var(--line); border-radius:var(--r); overflow:hidden; display:flex; flex-direction:column; min-width:0; }
-.stk-img { display:grid; place-items:center; background:var(--bg); color:var(--muted); font-size:1.8em; overflow:hidden; }
+.stk-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+.stk-stat { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:10px 6px 9px; cursor:pointer; display:flex; flex-direction:column; align-items:center; gap:1px; min-width:0; color:var(--ink); }
+.stk-stat b { font-size:1.55em; line-height:1.25; } .stk-stat span { font-size:.85em; color:var(--muted); }
+.stk-stat.st-low b { color:#b45309; } .stk-stat.st-out b { color:#b91c1c; }
+.stk-stat.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); } .stk-stat.on span { color:var(--ink); font-weight:600; }
+.stk-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:10px; }
+.stk-card { background:var(--card); border:1px solid var(--line); border-inline-start:4px solid #cfcbc2; border-radius:var(--r); padding:10px 12px; display:grid; grid-template-columns:68px minmax(0,1fr); gap:12px; align-items:center; min-width:0; }
+.stk-card.st-ok { border-inline-start-color:#22a352; } .stk-card.st-low { border-inline-start-color:#e08a1e; } .stk-card.st-out { border-inline-start-color:#d23b3b; }
+.stk-img { display:grid; place-items:center; background:var(--bg); color:var(--muted); font-size:1.4em; overflow:hidden; }
 .stk-img img { width:100%; height:100%; object-fit:cover; display:block; }
-.stk-card .stk-img { aspect-ratio:1; }
-.stk-card.out .stk-img img { opacity:.45; }
-.stk-in { padding:10px 12px 12px; display:flex; flex-direction:column; gap:8px; flex:1; }
+.stk-card .stk-img { width:68px; height:68px; border-radius:12px; }
+.stk-card.st-out .stk-img img { opacity:.45; }
+.stk-in { display:flex; flex-direction:column; gap:8px; min-width:0; }
 .stk-name { font-weight:600; line-height:1.45; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-.stk-in .pill { align-self:flex-start; font-size:.9em; }
-.stk-in button { margin-top:auto; }
+.stk-act { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.stk-qty { display:flex; align-items:baseline; gap:5px; color:var(--muted); font-size:.85em; min-width:0; }
+.stk-qty b { font-size:1.6em; line-height:1; color:#15803d; } .stk-qty.st-low b { color:#b45309; } .stk-qty.st-out b, .stk-qty.st-open b { font-size:1.15em; } .stk-qty.st-out b { color:#b91c1c; } .stk-qty.st-open b { color:var(--muted); font-weight:600; }
+.stk-card .stk-btn { width:auto; flex:none; min-height:40px; padding:6px 14px; }
 .stk-btn { border:1px solid var(--line); background:#fff; border-radius:10px; min-height:44px; padding:8px 12px; cursor:pointer; font-weight:600; width:100%; }
 .stk-btn.stop { color:#b91c1c; border-color:#f3c2c2; } .stk-btn.back { color:#15803d; border-color:#b9e2c5; }
 .stk-btn:disabled, .stk-step button:disabled { opacity:.5; cursor:default; }
 .stk-warn { background:#fff6e0; border:1px solid #f0d28a; color:#7a4b00; border-radius:12px; padding:12px 14px; margin-bottom:12px; line-height:1.7; }
-.stk-list { display:grid; gap:10px; }
+.stk-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(430px,1fr)); gap:10px; align-items:start; }
 .stk-row { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:10px 12px; }
 .stk-line { display:grid; grid-template-columns:52px minmax(0,1fr) auto; gap:12px; align-items:center; }
 .stk-line .stk-img { width:52px; height:52px; border-radius:10px; font-size:1.2em; }
@@ -53,10 +60,9 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-toast { bottom:88px; }
 .stk-moves li { display:block; }
 @media (max-width:640px) {
-  .stk-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .stk-grid, .stk-list { grid-template-columns:minmax(0,1fr); }
   .stk .tabs.main { display:grid; grid-template-columns:1fr 1fr; } .stk .tabs.main button { padding:11px 6px; font-size:1em; }
-  .stk-bar .tabs { flex-wrap:nowrap; width:100%; } .stk-bar .tabs button { flex:1; padding:9px 4px; }
-  .stk-row > .stk-line:first-child:has(.stk-step) { grid-template-columns:52px minmax(0,1fr); } .stk-row > .stk-line:first-child .stk-step { grid-column:1/-1; justify-content:center; }
+  .stk-row > .stk-line:first-child:has(.stk-step) { grid-template-columns:52px minmax(0,1fr); } .stk-row > .stk-line:first-child .stk-step { grid-column:1/-1; justify-content:flex-end; }
 }`));
 
 const pic = r => {
@@ -98,16 +104,19 @@ export async function render({ store, brand, role }) {
       bad.length ? uiAlert(`⚠️ اتغيّر على ${shop} بس فيه منصات ماتحدّثتش:\n${bad.join('\n')}`) : toast(out ? '⛔ اتعلّم «نفد»' : '✅ رجع متوفر');
     } catch (e) { draw(); uiError(e.message); }
   };
-  const qtyPill = r => r.status === 'out' || r.qty === 0 ? h('span', { class: 'pill red' }, 'نفد')
-    : r.qty == null ? h('span', { class: 'pill gray' }, r.variable ? 'حسب المقاس' : 'كمية مفتوحة') : h('span', { class: 'pill ' + (r.qty <= LOW ? 'orange' : 'green') }, `المخزون: ${r.qty}`);
+  const low = r => r.variants.length ? r.variants.some(v => v.qty != null && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW;
+  const state = r => isOut(r) ? 'out' : low(r) ? 'low' : r.qty == null && !r.variants.length ? 'open' : 'ok';
+  const qtyBox = r => { const st = state(r);
+    return h('div', { class: 'stk-qty st-' + st }, st === 'out' ? h('b', {}, 'نفد') : r.qty == null ? h('b', {}, r.variable || r.variants.length ? 'حسب المقاس' : 'كمية مفتوحة') : [h('b', {}, String(r.qty)), 'في المخزون']); };
   const shopCard = r => {
     const out = isOut(r), open = r.qty == null || r.variants.length > 0;
     const btn = !can || r.status === 'hidden' || r.variable ? null
       : !out ? h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, 'نفدت الكمية')
       : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, 'رجع متوفر')
       : h('button', { class: 'stk-btn back', onclick: () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; draw(); } }, 'زوّد الكمية');
-    return h('article', { class: 'stk-card' + (out ? ' out' : '') }, pic(r), h('div', { class: 'stk-in' },
-      h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name), qtyPill(r), r.status === 'hidden' ? h('span', { class: 'pill gray' }, 'مخفي من المتجر') : null, btn));
+    return h('article', { class: 'stk-card st-' + state(r) }, pic(r), h('div', { class: 'stk-in' },
+      h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name),
+      h('div', { class: 'stk-act' }, qtyBox(r), r.status === 'hidden' ? h('span', { class: 'pill gray' }, 'مخفي من المتجر') : btn)));
   };
 
   // ─── المخزون ───
@@ -167,7 +176,6 @@ export async function render({ store, brand, role }) {
   const list = h('div');
   function drawList() {
     const q = norm(ui.q).trim(), pool = ui.tab === 'pool';
-    const low = r => r.variants.length ? r.variants.some(v => v.qty != null && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW;
     const rows = d.rows.filter(r => (!q || norm(r.name + ' ' + r.variants.map(v => v.name).join(' ')).includes(q)) && (ui.f === 'all' || (ui.f === 'out' ? isOut(r) : !isOut(r) && low(r))));
     list.replaceChildren(rows.length ? h('div', { class: pool ? 'stk-list' : 'stk-grid' }, rows.slice(0, ui.n).map(pool ? poolRow : shopCard)) : empty(d.rows.length ? 'مفيش منتجات بالبحث ده.' : 'القايمة فاضية. دوس «حدّث».'),
       ...(rows.length > ui.n ? [h('button', { class: 'stk-btn', style: 'margin-top:12px', onclick: () => { ui.n += PAGE; drawList(); } }, `اعرض كمان (${rows.length - ui.n})`)] : []));
@@ -178,8 +186,9 @@ export async function render({ store, brand, role }) {
       h('div', { class: 'tabs main' }, h('button', { class: pool ? '' : 'on', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون')),
       pool ? h('div', { class: 'stk-warn', role: 'note' }, h('b', {}, '⚠️ خلي بالك: '), d.others.length ? `المخزون ده بيغذّي كل منصات البراند (${names([d.home, ...d.others])}). أي زيادة أو تقليل بتنزل عليهم كلهم.` : `أي زيادة أو تقليل هنا بتنزل على ${shop} على طول.`,
         role === 'manager' && d.others.length && !d.shared ? h('div', { class: 'small' }, 'البيع على منصة لسه مابيخصمش من الباقي لوحده. ده بيشتغل من رحلة المنتج ← «🧩 الأعمدة والمخزون».') : null) : '',
-      h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } }),
-        h('div', { class: 'tabs' }, [['all', 'الكل'], ['low', 'قرب يخلص'], ['out', 'نفد']].map(([k, l]) => h('button', { class: ui.f === k ? 'on' : '', onclick: () => { ui.f = k; ui.n = PAGE; draw(); } }, l)))),
+      h('div', { class: 'stk-stats' }, [['all', 'كل المنتجات', d.rows.length], ['low', 'قرب يخلص', d.rows.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', d.rows.filter(isOut).length]]
+        .map(([k, l, n]) => h('button', { type: 'button', class: `stk-stat st-${k}` + (ui.f === k ? ' on' : ''), 'aria-pressed': String(ui.f === k), onclick: () => { ui.f = k; ui.n = PAGE; draw(); } }, h('b', {}, String(n)), h('span', {}, l)))),
+      h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } })),
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
     drawList(); body.replaceChildren(list, ...(pool && role === 'manager' ? [moves()] : [])); saveBar();
   }
