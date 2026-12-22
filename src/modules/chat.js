@@ -1,6 +1,7 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
+import { uiConfirm } from '../core/dialog.js';
 import { chatState, onChat, isUnread } from '../core/chat.js';
 import { isLeader } from '../core/permissions.js';
 
@@ -288,7 +289,7 @@ export async function render({ store, member, user }) {
         mine && !m.sticker && Date.now() - new Date(m.at) < 86400000 ? h('button', { title: 'تعديل', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
         canPinHere ? h('button', { title: 'ثبّت فوق المحادثة', onclick: ev => { ev.stopPropagation(); act(m, 'pin'); } }, '📌') : null,
         isLeader(member) && !m.sticker ? h('button', { title: 'اعملها مهمة', onclick: ev => { ev.stopPropagation(); toTask(m); } }, '✅') : null,
-        mine || boss ? h('button', { title: 'مسح', onclick: ev => { ev.stopPropagation(); if (confirm('تمسح الرسالة دي عند الكل؟')) act(m, 'delete'); } }, '🗑️') : null);
+        mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
         : m.task ? taskCardEl(m)

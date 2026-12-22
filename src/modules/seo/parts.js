@@ -1,5 +1,6 @@
 // حاجات مشتركة بين تابات السيو: أرقام، جدول، رسم، ونداء السيرفر.
 import { h } from '../../core/ui.js';
+import { uiError } from '../../core/dialog.js';
 
 export const ui = { days: 28, tab: 'home', opp: 'lowCtr', prod: 'none', prodQ: '', prodN: 30, show: 'open' };
 export const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
@@ -95,7 +96,7 @@ export function toWork(ctx, item, workIds) {
         ...(base ? { track: { kind: base.kind, key, base: { clicks: per28(base.clicks), impressions: per28(base.impressions), position: base.position || 0 } } } : {}) });
       workIds?.add(id); forget(ctx.brand.id, 'track');
       b.replaceWith(h('span', { class: 'pill green' }, '✓ في الشغل'));
-    } catch (e) { b.disabled = false; alert(e.message); }
+    } catch (e) { b.disabled = false; uiError(e.message); }
   } }, '➕ نزّلها شغل');
   return b;
 }

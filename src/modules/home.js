@@ -1,4 +1,5 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
+import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
 import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus } from '../core/permissions.js';
@@ -105,7 +106,7 @@ function handoffLinks(t) {
   const x = t.handoff || t.contact || {}, phone = String(x.phone || '').replace(/\D/g, '').replace(/^05/, '9665');
   return h('div', { class: 'chips ho-links' },
     phone ? h('a', { class: 'btn small primary', href: `https://wa.me/${phone}?text=${encodeURIComponent(x.text || '')}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل') : null,
-    x.text ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { prompt('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
+    x.text ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { uiCopy('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
     /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null);
 }
 
@@ -113,16 +114,16 @@ export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
   const done = h('button', { class: 'primary', onclick: async () => {
-    const note = prompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '');
+    const note = await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
     if (note === null) return;
     done.disabled = true;
     try { await store.call('teamTask', { action: 'done', id: t.id, note }); li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت')); }
-    catch (e) { done.disabled = false; alert(e.message); }
+    catch (e) { done.disabled = false; uiError(e.message); }
   } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');
   // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
   const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
     seen.disabled = true;
-    try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; alert(e.message); }
+    try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; uiError(e.message); }
   } }, '👁️ استلمت') : null;
   li.append(h('div', {},
     h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,

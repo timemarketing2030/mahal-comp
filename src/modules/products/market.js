@@ -1,6 +1,7 @@
 // «منصاتي»: لمسؤول قناة بيع (brand.channels[].owner = إيميله) — المنتجات اللي اتعتمدت ولسه مااترفعتش على قناته.
 // العلامة بتتحفظ في المنتج نفسه: listed.<قناة> = { at, by, url } (الكاتب يقدر يكتبها، القواعد بتمنع بس الرحلة واللينكات والحالة).
 import { h, empty } from '../../core/ui.js';
+import { uiPrompt } from '../../core/dialog.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import { pendingOn } from './model.js';
 
@@ -14,7 +15,7 @@ export function readyOn(env, type, only = null) {
   const chs = [type];
   const items = state.items || [];
   const mark = async (it, type, on) => {
-    const url = on ? (prompt(`لينك المنتج على ${CONNECTORS[type]?.name || type} (اختياري):`, '') ?? null) : null;
+    const url = on ? await uiPrompt(`اترفع على ${CONNECTORS[type]?.name || type}؟ حط لينك المنتج لو معاك (اختياري).`, '', { ltr: true, ok: '✓ اترفع', placeholder: 'https://' }) : null;
     if (on && url === null) return;
     const listed = { ...(it.listed || {}) };
     listed[type] = on ? { at: new Date().toISOString(), by: email, url: String(url || '').trim() || null } : null;
