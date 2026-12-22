@@ -46,9 +46,9 @@ export async function render(ctx) {
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
       const today = ryToday();
-      let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [];
+      let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [], setup = null;
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
-      const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
+      const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
       const draw = async () => {
         const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
@@ -72,7 +72,7 @@ export async function render(ctx) {
         // «جدول النشر الجاي» بيظهر للمتابع في كل حالات الخطة (مش بس لما تبقى شغالة)؛ اللي بيكتب الخطة بيشوف المحرر بس
         if (state === 'none' || state === 'plan_draft') {
           if (!can('writer')) return root.replaceChildren(head, wkCard, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
-          if (!rows || rowsFor !== month) { rows = own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = month; dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
+          if (!rows || rowsFor !== month) { rows = own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = month; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id })))];
           return root.replaceChildren(head, editor(items, arch));
         }
@@ -145,7 +145,7 @@ export async function render(ctx) {
               h('div', { class: 'pl-fields' }, h('label', { class: 'f' }, h('span', {}, 'لينك مرجع'), h('input', { value: r.ref || '', dir: 'ltr', placeholder: 'https://', disabled: ro, oninput: set('ref') })), ta('notes', 'ملاحظات')),
               hints);
             return det;
-          }) : [h('div', { class: 'card' }, empty('لسه مفيش سطور. دوس «⚡ وزّع شغل الشهر» والمنصة تجهّز هيكل الشهر، أو «➕ سطر».'))]));
+          }) : [h('div', { class: 'card' }, empty('لسه مفيش سطور. دوس «⚡ وزّع شغل الشهر» واختار الأنواع وعددها والمنصة تجهّز هيكل الشهر، أو «➕ سطر».'))]));
           paintCounts(); paint();
         };
         const archMonths = [...new Set(arch.map(r => r.month))].filter(m => m !== mk && /^\d{4}-\d{2}$/.test(m)).sort().reverse();
@@ -158,24 +158,39 @@ export async function render(ctx) {
           try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up }); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; await draw(); }
           catch (e) { send.disabled = false; msg.textContent = '⚠️ ' + e.message; }
         };
-        const auto = async () => { const n0 = rows.length;
-          if (n0 && !await uiConfirm('توزّع شغل الشهر؟ هيتضاف سطر لكل يوم فاضي (يوم بوست ويوم فيديو)، والسطور الموجودة بتفضل زي ما هي.', { ok: 'وزّع الشهر' })) return;
-          const n = M.autoPlan(rows, mk, { events: ev, friday: fridayOk }); touch(); fill(); toast(n ? `اتضاف ${n} سطر. اكتب الأفكار واختار المنتجات.` : 'كل أيام الشهر فيها سطور خلاص'); };
+        // إعدادات الخطة: اللي بيعمل الخطة بيختار الأنواع وعدد كل نوع، والتوزيع والشيت بيمشوا عليها
+        const typesLine = st => M.PL_TYPES.filter(t => st.types[t]).map(t => `${st.types[t]} ${t}`).join('، ');
+        const auto = async () => {
+          const cur = setup || M.defaultSetup(rows, targets), have = M.counts(rows), d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
+          const inp = Object.fromEntries(M.PL_TYPES.map(t => [t, h('input', { type: 'number', min: 0, max: 60, inputmode: 'numeric', value: cur.types[t] })]));
+          const daily = h('input', { type: 'checkbox', checked: cur.dailyStory }), sum = h('div', { class: 'small muted' });
+          const read = () => M.cleanSetup({ types: Object.fromEntries(M.PL_TYPES.map(t => [t, inp[t].value])), dailyStory: daily.checked });
+          const paintSum = () => { const st = read(); sum.textContent = st ? 'الخطة والشيت هيبقوا: ' + typesLine(st) + '.' : 'اكتب عدد لنوع واحد على الأقل.'; };
+          Object.values(inp).forEach(i => { i.oninput = paintSum; }); paintSum();
+          const go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px', onclick: () => { const st = read(); if (!st) return; setup = st;
+            const n = M.autoPlan(rows, mk, { events: ev, friday: fridayOk, setup }); close(); touch(); fill(); dirty = true; flush().then(draw).catch(e => { msg.textContent = '⚠️ ' + e.message; });
+            toast(n ? `اتضاف ${n} سطر على إعداداتك. اكتب الأفكار واختار المنتجات.` : 'الإعدادات اتحفظت، والسطور الموجودة مكفّية الأعداد دي.'); } }, '⚡ احفظ ووزّع الشهر');
+          d.append(h('h3', { style: 'margin-top:0' }, `إعدادات خطة ${M.monthName(mk)}`),
+            h('p', { class: 'small muted' }, 'اختار الأنواع وعدد كل نوع في الشهر. اللي عدده صفر مش هيبقى في الخطة ولا في الشيت. السطور الموجودة بتفضل زي ما هي، والناقص بس بيتضاف.'),
+            h('div', { class: 'pl-setup' }, M.PL_TYPES.map(t => h('label', { class: 'f' }, h('span', {}, t + (have[t] ? ` (موجود ${have[t]})` : '')), inp[t]))),
+            h('label', { class: 'check', style: 'display:flex;gap:6px;align-items:center;margin:8px 0' }, daily, ' أول ستوري يبقى يومي ثابت (أسئلة وتفاعل)'),
+            sum, go, h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: close }, 'إلغاء'));
+          document.body.append(d); d.showModal(); };
         // القالب والرفع من شيت: القالب = سطور الشهر زي ما هي (ولو فاضي بيتوزّع الأول)، والمرفوع بيتضاف والمكتوب بيفضل
         let planSheet = planSheets.find(d => d.id === mk) || null;
         // شيت الخطة على جوجل شيت: بيتولد مرة للشهر في فولدر محتوى البراند (بسطور الشهر، ولو فاضي بيتوزّع الأول)، وبعدها الزرار بيفتحه
-        const sheetBtn = h('button', { class: 'btn', title: 'جوجل شيت للشهر ده في درايف البراند، يتملى هناك ويتسحب هنا' }, planSheet?.url ? '📄 افتح شيت الخطة' : '📄 اعمل شيت الخطة');
+        const sheetBtn = h('button', { class: 'btn', title: 'جوجل شيت للشهر ده في درايف البراند، يتملى هناك ويتسحب هنا' }, planSheet?.url ? '📄 افتح شيت الخطة' : '📄 صدّر شيت الخطة');
         const makeSheet = async remake => {
-          if (!rows.length) M.autoPlan(rows, mk, { events: ev, friday: fridayOk });
+          if (!rows.length) M.autoPlan(rows, mk, { events: ev, friday: fridayOk, setup });
           rows.forEach(r => { r.rid ||= M.newRid(); }); touch(); fill();
           sheetBtn.disabled = true; sheetBtn.textContent = '⏳ بيعمل الشيت…';
           try { await flush();
-            const L = M.sheetLayout(rows, `خطة محتوى ${M.monthName(mk)}`);
+            const L = M.sheetLayout(rows, `خطة محتوى ${M.monthName(mk)}`, setup);
             planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', remake: !!remake, layout: L, products: M.sheetProducts(prods).slice(0, 800),
               lists: { [L.cols.shoot]: ['تصميم', 'تصوير'] }, hide: [L.cols.rid] });
             sheetBtn.textContent = '📄 افتح شيت الخطة'; pullBtn.style.display = '';
-            if (await uiConfirm('شيت الخطة جاهز.\nمتقسّم بوستات وريلز وكاروسيل وستوري، والمنتج بيتختار من قايمة ولينكه بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». منى تكتب تصحيح الكابشن في عمود «مراجعة منى».', { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
-          } catch (e) { sheetBtn.textContent = planSheet?.url ? '📄 افتح شيت الخطة' : '📄 اعمل شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
+            if (await uiConfirm(`شيت الخطة جاهز.\nمتقسّم ${L.sections.map(x => x.name).join(' و')}${setup ? ' على إعدادات الخطة (' + typesLine(setup) + ')' : ''}، والمنتج بيتختار من قايمة ولينكه بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». منى تكتب تصحيح الكابشن في عمود «مراجعة منى».`, { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
+          } catch (e) { sheetBtn.textContent = planSheet?.url ? '📄 افتح شيت الخطة' : '📄 صدّر شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
         sheetBtn.onclick = () => { if (planSheet?.url) { window.open(planSheet.url, '_blank', 'noopener'); return; } makeSheet(false); };
         // مدير القسم: شيت جديد بالشكل الحالي. القديم بيتسمّى «(قديم)» ويفضل في الدرايف، واللي اتكتب فيه ومااتسحبش مابيتنقلش.
         const remakeBtn = roleIn(ctx.member, bid, 'content') === 'manager' ? h('button', { class: 'btn small', style: planSheet?.url ? '' : 'display:none', title: 'شيت جديد للشهر بسطور الخطة اللي هنا. القديم بيفضل في الدرايف باسم «قديم».', onclick: async () => {
@@ -199,7 +214,8 @@ export async function render(ctx) {
           note ? h('div', { class: 'card', style: 'border-color:#e9c46a;background:#fffaf0' }, h('b', {}, '↩️ الخطة رجعت بملاحظات: '), String(note)) : null,
           ev.length ? h('div', { class: 'card' }, h('strong', {}, `🎉 مواسم ${M.monthName(mk)}`), h('div', { class: 'chips' }, ev.map(e => h('span', { class: 'chip' }, `${SEASON_KINDS[e.season.k]?.[0] || '📌'} ${+e.date.slice(8)}: ${e.type === 'start' ? '' : 'تمهيد '}${e.season.n}`)))) : null,
           ro ? null : h('div', { class: 'card', style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' },
-            h('button', { class: 'btn primary', title: 'يوم بوست ويوم فيديو، والمواسم والستوري اليومي', onclick: auto }, '⚡ وزّع شغل الشهر'),
+            h('button', { class: 'btn primary', title: 'تختار الأنواع وعدد كل نوع، والمنصة توزّعهم على الشهر. الشيت بيتصدّر بنفس الإعدادات.', onclick: auto }, setup ? '⚙ إعدادات الخطة والتوزيع' : '⚡ وزّع شغل الشهر'),
+            setup ? h('span', { class: 'chip', title: 'إعدادات الخطة' }, '⚙ ' + typesLine(setup)) : null,
             h('button', { class: 'btn', onclick: () => { const r = M.blank(); if (rows.length) r.shoot = rows[rows.length - 1].shoot; rows.push(r); openRows.add(r); touch(); fill(); } }, '➕ سطر'),
             archMonths.length ? h('select', { onchange: async e => { const src = e.target.value; e.target.value = ''; if (!src) return; const a = arch.filter(r => r.month === src);
               if (!await uiConfirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية؟ من غير التواريخ.`, { ok: 'انسخ السطور' })) return;

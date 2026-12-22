@@ -521,6 +521,8 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pl-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; }
 .pl-fields label.f { display:flex; flex-direction:column; gap:4px; }
 .pl-fields label.f > span { font-size:.85em; color:var(--muted,#6b5b4b); }
+.pl-setup { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; }
+.pl-setup label.f { display:flex; flex-direction:column; gap:4px; font-size:.9em; } .pl-setup input { width:100%; box-sizing:border-box; font:inherit; }
 .pl-capf { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .cap-tools { display:flex; flex-direction:column; gap:6px; min-width:0; }
 .cap-bar { display:flex; gap:6px; flex-wrap:wrap; }

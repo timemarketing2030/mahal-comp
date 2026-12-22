@@ -176,7 +176,46 @@ export const fmtSize = n => !n ? '' : n < 1048576 ? Math.max(1, Math.round(n / 1
 // وسطر واحد للستوري اليومي (من غير تاريخ: بيمشي طول الشهر وبيتراجع آخره من التحليلات). الأيام اللي فيها سطور بتفضل زي ما هي.
 export const WEEKDAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
 export const weekday = d => day(d) ? WEEKDAYS[new Date(day(d) + 'T12:00:00Z').getUTCDay()] : '';
-export function autoPlan(rows, month, { events = [], friday = false, dailyStory = true } = {}) {
+// إعدادات الخطة اللي بيختارها اللي بيعملها: عدد كل نوع في الشهر (0 = النوع مش في الخطة) + ستوري يومي ثابت
+export const FEED = ['بوست', 'ريل', 'كاروسيل'];
+export const cleanSetup = s => { if (!s || typeof s !== 'object') return null; const types = {};
+  PL_TYPES.forEach(t => { types[t] = Math.max(0, Math.min(Math.round(Number(s.types?.[t]) || 0), 60)); });
+  return PL_TYPES.some(t => types[t]) ? { types, dailyStory: s.dailyStory !== false && types['ستوري'] > 0 } : null; };
+// اقتراح أول مرة: من تارجت البراند لو موجود، وإلا من السطور الموجودة، وإلا يوم بوست ويوم ريل
+export const defaultSetup = (rows = [], targets = {}) => { const c = counts(rows), any = PL_TYPES.some(t => Number(targets?.[t]) > 0), has = rows.length > 0;
+  return cleanSetup({ types: Object.fromEntries(PL_TYPES.map(t => [t, any ? targets[t] : has ? c[t] : ({ 'بوست': 13, 'ريل': 9, 'كاروسيل': 4, 'ستوري': 1 })[t]])), dailyStory: true }); };
+// توزيع بالأعداد: المواسم والجمعة ثابتين (بوستات)، والباقي بيتوزّع بالتساوي على أيام الشهر الفاضية والأنواع بالتبادل حسب نسبتها
+function planByCounts(rows, month, { events, friday, setup }) {
+  const [y, m] = month.split('-').map(Number), last = new Date(Date.UTC(y, m, 0)).getUTCDate(), add = [];
+  const taken = new Set(rows.filter(r => r.type !== 'ستوري').map(r => day(r.date)).filter(Boolean)), have = counts(rows), free = [];
+  const need = Object.fromEntries(FEED.map(t => [t, Math.max(0, setup.types[t] - have[t])]));
+  for (let d = 1; d <= last; d++) {
+    const s = month + '-' + String(d).padStart(2, '0'), ev = events.filter(e => e.date === s), fri = isFriday(s);
+    if ((fri && !friday) || taken.has(s)) continue;
+    const start = ev.find(e => e.type === 'start');
+    if (!start && !fri) { free.push(s); continue; }
+    if (!setup.types['بوست']) { if (!fri) free.push(s); continue; }
+    const r = blank(); r.date = s; r.auto = true; r.type = 'بوست';
+    if (start) { const greet = ['religious', 'national'].includes(start.season.k); r.noProduct = greet; r.tag = 'season'; r.design = (greet ? 'تهنئة: ' : 'بداية موسم: ') + start.season.n; r.notes = 'موسم: ' + start.season.n; }
+    else { r.noProduct = true; r.tag = 'friday'; r.design = 'محتوى الجمعة (ديني): دعاء أو ذكر أو تهنئة بالجمعة'; }
+    need['بوست'] = Math.max(0, need['بوست'] - 1); add.push(r);
+  }
+  const N = FEED.reduce((a, t) => a + need[t], 0), given = Object.fromEntries(FEED.map(t => [t, 0]));
+  for (let i = 0; i < N; i++) {
+    const t = FEED.filter(x => given[x] < need[x]).sort((a, b) => (need[b] * (i + 1) / N - given[b]) - (need[a] * (i + 1) / N - given[a]))[0]; given[t]++;
+    const r = blank(); r.auto = true; r.type = t; r.shoot = t === 'ريل' ? 'تصوير' : 'تصميم'; r.date = free.length ? free[Math.min(free.length - 1, Math.floor(i * free.length / N))] : '';
+    const lead = events.find(e => e.type === 'lead' && e.date === r.date); if (lead) { r.tag = 'lead'; r.notes = 'تمهيد لموسم: ' + lead.season.n + ' (بيبدأ ' + lead.season.s + ')'; }
+    add.push(r);
+  }
+  for (let k = have['ستوري']; k < setup.types['ستوري']; k++) { const r = blank(); r.type = 'ستوري'; r.auto = true;
+    if (setup.dailyStory && !k && !rows.some(x => x.tag === 'daily')) { r.noProduct = true; r.tag = 'daily'; r.design = 'ستوري يومي: أسئلة وتفاعل مع المتابعين'; r.notes = 'يومي طول الشهر. نوعه بيتراجع آخر كل شهر من التحليلات.'; }
+    add.push(r); }
+  rows.push(...add);
+  rows.sort((a, b) => (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
+  return add.length;
+}
+export function autoPlan(rows, month, { events = [], friday = false, dailyStory = true, setup = null } = {}) {
+  if (cleanSetup(setup)) return planByCounts(rows, month, { events, friday, setup: cleanSetup(setup) });
   const [y, m] = month.split('-').map(Number), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const taken = new Set(rows.filter(r => r.type !== 'ستوري').map(r => day(r.date)).filter(Boolean)), add = [];
   let video = false; // أول يوم بوست، واللي بعده فيديو
@@ -306,12 +345,14 @@ export const G_COLS = [['n', 'م'], ['date', 'التاريخ'], ['title', 'تا�
 export const G_SECTIONS = [['بوست', 'البوستات'], ['ريل', 'الريلز'], ['كاروسيل', 'الكاروسيل'], ['ستوري', 'الستوري']];
 const gi = k => G_COLS.findIndex(c => c[0] === k);
 // سطور المسودة ← { title, header, sections: [{ name, rows }], cols: { product, plink, shoot, rid } }. كلام الريل بيروح عمود «النص المنطوق» والباقي TOV.
-export function sheetLayout(rows, title) {
+export function sheetLayout(rows, title, setup = null) {
+  const st = cleanSetup(setup), want = t => !st || st.types[t] > 0 || rows.some(r => r.type === t);
   const cell = (r, k, i) => k === 'n' ? String(i + 1) : k === 'title' ? (r.subtitle || '') : k === 'script' ? (r.type === 'ريل' ? r.tov : '') : k === 'tov' ? (r.type === 'ريل' ? '' : r.tov)
     : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['hook', 'plink', 'fixed', 'state'].includes(k) ? '' : (r[k] ?? '');
   const sorted = [...rows].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
   return { title, header: G_COLS.map(c => c[1]),
-    sections: G_SECTIONS.map(([type, name]) => ({ name, rows: sorted.filter(r => (PL_TYPES.includes(r.type) ? r.type : 'بوست') === type).map((r, i) => G_COLS.map(([k]) => String(cell(r, k, i) ?? ''))) })),
+    ...(st ? { spare: 3 } : {}),
+    sections: G_SECTIONS.filter(([type]) => want(type)).map(([type, name]) => ({ name, rows: sorted.filter(r => (PL_TYPES.includes(r.type) ? r.type : 'بوست') === type).map((r, i) => G_COLS.map(([k]) => String(cell(r, k, i) ?? ''))) })),
     cols: { product: gi('product'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };
 }
 // الشيت المتولّد كجدول واحد (زي ما السحب بيرجّعه): للاختبار والوضع التجريبي

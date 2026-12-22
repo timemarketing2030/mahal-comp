@@ -251,3 +251,23 @@ test('منتجات المتجر: الظاهر بس ومن المتجر الأس�
   const l = P.storefront([{ name: 'أ', channel: 'salla', status: 'live' }, { name: 'ب', channel: 'salla', status: 'hidden' }, { name: 'ج', channel: 'amazon', status: 'live' }, { name: 'د', channel: 'salla', status: 'out' }], {});
   assert.deepEqual(l.map(x => x.name), ['أ', 'د']);
 });
+
+test('إعدادات الخطة: التوزيع بالأعداد والشيت بنفس الأنواع', () => {
+  const setup = { types: { 'بوست': 10, 'ريل': 6, 'كاروسيل': 4, 'ستوري': 2 }, dailyStory: true }, rows = [];
+  const n = M.autoPlan(rows, '2027-01', { friday: true, setup });
+  const c = M.counts(rows);
+  assert.equal(n, 22); assert.deepEqual([c['بوست'], c['ريل'], c['كاروسيل'], c['ستوري']], [10, 6, 4, 2]);
+  assert.ok(rows.filter(r => r.type !== 'ستوري').every(r => /^2027-01-\d\d$/.test(r.date)));
+  assert.equal(rows.filter(r => r.tag === 'friday').length, 5);
+  assert.equal(new Set(rows.filter(r => r.type !== 'ستوري').map(r => r.date)).size, 20); // كل قطعة في يوم لوحدها
+  assert.equal(M.autoPlan(rows, '2027-01', { friday: true, setup }), 0); // مابيكررش
+  // زوّد الكاروسيل: الناقص بس بيتضاف
+  assert.equal(M.autoPlan(rows, '2027-01', { friday: true, setup: { ...setup, types: { ...setup.types, 'كاروسيل': 6 } } }), 2);
+  const L = M.sheetLayout(rows, 'خطة', { types: { 'بوست': 10, 'ريل': 0, 'كاروسيل': 0, 'ستوري': 0 } });
+  assert.deepEqual(L.sections.map(s => s.name), ['البوستات', 'الريلز', 'الكاروسيل', 'الستوري']); // النوع اللي فيه سطور مابيتشالش
+  const only = []; M.autoPlan(only, '2027-01', { setup: { types: { 'كاروسيل': 5, 'ريل': 3 } } });
+  const L2 = M.sheetLayout(only, 'خطة', { types: { 'كاروسيل': 5, 'ريل': 3 } });
+  assert.deepEqual(L2.sections.map(s => [s.name, s.rows.length]), [['الريلز', 3], ['الكاروسيل', 5]]); assert.equal(L2.spare, 3);
+  assert.equal(M.sheetLayout(only, 'خطة').sections.length, 4); // من غير إعدادات: الشكل القديم
+  assert.equal(M.cleanSetup({ types: {} }), null);
+});
