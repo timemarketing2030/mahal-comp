@@ -36,7 +36,8 @@ import { passwordHandlers } from './password.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
-import { canImages } from './journey-fn.js';
+import { canImages, loadCfg as journeyCfg } from './journey-fn.js';
+import * as J from './journey.js';
 import { channelMeta } from './channel-meta.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
@@ -1864,7 +1865,7 @@ export const adPullAll = onSchedule({ region: 'europe-west1', schedule: 'every 3
 // المحادثات: aiChats/{id} {by, title, raw (JSON للرسايل زي ما هي)، view [{role,text,actions}]}
 // المقترحات: aiActions/{id} {by, chatId, kind, payload, summary, status: pending|done|cancelled|failed}
 // المهام: tasks/{id} {assignee, assigneeName, title, details, brandId, module, due, priority, done, by, byName, at}
-const AI_MODULES = 'orders (الطلبات)، sales (المبيعات وخدمة العملاء)، fulfillment (تجهيز الطلبات)، products (المنتجات)، content (استوديو المحتوى)، influencers (البلوجرز)، ads (الإعلانات)، accounting (الحسابات)، star (الموظف المثالي)';
+const AI_MODULES = 'orders (الطلبات)، sales (المبيعات وخدمة العملاء)، fulfillment (تجهيز الطلبات)، products (المنتجات)، content (استوديو المحتوى)، influencers (البلوجرز)، ads (الإعلانات)، accounting (الحسابات)، star (الموظف المثالي)، csbot (أصيل: خدمة العملاء على المتجر)';
 const riyadhDay = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(t));
 const allMembers = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
 const allBrands = async () => (await db.collection(`${WS}/brands`).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(b => !b.archived);
@@ -1926,6 +1927,24 @@ function aiTools(me, members, brands) {
       return ts.filter(t => (!brandId || t.brandId === brandId) && (!assignee || t.assignee === String(assignee).toLowerCase()))
         .filter(t => t.by === me.email || t.assignee === me.email || ai.isBoss(me) || ai.brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'))
         .slice(0, 80).map(t => ({ id: t.id, title: t.title, assignee: t.assigneeName || t.assignee, brandId: t.brandId, module: t.module, due: t.due, priority: t.priority, done: !!t.done, cancelled: !!t.cancelled, by: t.byName || t.by }));
+    },
+    products_status: async ({ brandId }) => {
+      const b = brandOf(brandId); need(b.id, ['products']);
+      const base = `${WS}/brands/${b.id}/m/products`;
+      const [cfg, its, rqs] = await Promise.all([journeyCfg(b.id),
+        db.collection(`${base}/items`).select('name', 'sku', 'status', 'journey', 'deleted', 'qty', 'createdAt').get(),
+        db.collection(`${base}/requests`).select('name', 'code', 'closed', 'steps', 'lines', 'createdAt').get()]);
+      const names = Object.fromEntries(members.map(m => [m.email, m.name || m.email]));
+      return ai.productsDigest(cfg, its.docs.map(d => ({ id: d.id, ...d.data() })), rqs.docs.map(d => ({ id: d.id, ...d.data() })), { where: (c, d) => J.whereIs(c, d, names), since: J.since });
+    },
+    csbot_status: async ({ brandId }) => {
+      const b = brandOf(brandId); need(b.id, ['csbot', 'sales']);
+      const base = csBase(b.id);
+      const [es, qs, rep] = await Promise.all([
+        db.collection(`${base}/escalations`).where('status', 'in', ['open', 'assigned']).limit(60).get(),
+        db.collection(`${base}/questions`).where('status', '==', 'open').limit(200).get(),
+        db.collection(`${base}/reports`).orderBy('at', 'desc').limit(1).get()]);
+      return ai.csbotDigest(es.docs.map(d => ({ id: d.id, ...d.data(), reasonLabel: cs.reasonLabel(d.data().reason) })), qs.docs.map(d => ({ id: d.id, ...d.data() })), rep.docs[0]?.data() || null);
     },
     team_activity: async ({ date }) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('التاريخ لازم YYYY-MM-DD.');

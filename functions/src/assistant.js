@@ -98,6 +98,8 @@ export const TOOLS = [
   { name: 'accounting_summary', description: 'صافي الربح لبراند في فترة (لحد 3 شهور): الإيراد والتكلفة والإعلانات والمصاريف والصافي.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
   { name: 'ads_summary', description: 'أداء الإعلانات لبراند في فترة: الصرف والعائد والطلبات حسب المنصة وأهم الحملات، ومقارنة بالفترة اللي قبلها.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
   { name: 'tasks_list', description: 'مهام الفريق اللي جوه صلاحيته (المفتوحة افتراضيًا).', input_schema: S({ brandId: str('اختياري'), assignee: str('إيميل (اختياري)'), includeDone: { type: 'boolean' } }) },
+  { name: 'products_status', description: 'المنتجات ورحلة المنتج في براند: كام منتج في كل مرحلة ومين عليها، والمنتجات الواقفة بقالها أكتر من 3 أيام، والطلبات الجديدة المفتوحة، والمنتجات اللي نفدت.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
+  { name: 'csbot_status', description: 'خدمة العملاء (أصيل على المتجر): التصعيدات المفتوحة ومين ماسكها وأولويتها، والأسئلة اللي ماتجاوبتش، وآخر تقرير أسبوعي.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'team_activity', description: 'مين من الفريق دخل المنصة في يوم معين وقعد قد إيه (للمديرين).', input_schema: S({ date: date('اليوم') }, ['date']) },
   {
     name: 'assign_tasks',
@@ -207,6 +209,45 @@ export function ordersDigest(orders, tz = 'Asia/Riyadh') {
 }
 
 // ───────── رسالة النظام ─────────
+const dayMs = 864e5;
+const ageDays = (iso, now) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? Math.floor((now - t) / dayMs) : null; };
+
+// ملخص رحلة المنتج للمساعد (من غير تكاليف)
+export function productsDigest(cfg, items, requests, { where, since, now = Date.now() }) {
+  const live = items.filter(i => !i.deleted);
+  const byStage = {}, stuck = [];
+  for (const it of live) {
+    const w = where(cfg, it);
+    byStage[w.label] = (byStage[w.label] || 0) + 1;
+    const d = ageDays(since(it), now);
+    if (w.steps.length && d != null && d >= 3) stuck.push({ name: it.name || it.sku || it.id, sku: it.sku || undefined, where: w.label, days: d });
+  }
+  const openReq = requests.filter(r => !r.closed);
+  return {
+    products: live.length,
+    byStage: Object.entries(byStage).sort((a, b) => b[1] - a[1]).map(([stage, count]) => ({ stage, count })).slice(0, 25),
+    stuck: stuck.sort((a, b) => b.days - a.days).slice(0, 20), stuckCount: stuck.length,
+    openRequests: openReq.length,
+    requests: openReq.slice(0, 15).map(r => ({ name: r.name || r.code || r.id, where: where(cfg, r).label, days: ageDays(since(r), now) })),
+    outOfStock: live.filter(i => i.status !== 'journey' && i.qty != null && +i.qty <= 0).map(i => i.name || i.sku).slice(0, 30),
+  };
+}
+
+// ملخص أصيل (خدمة العملاء) للمساعد: من غير أرقام أو إيميلات عملاء
+const PII = s => String(s || '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[إيميل]').replace(/\+?\d[\d\s-]{7,}\d/g, '[رقم]');
+export function csbotDigest(escalations, questions, report, now = Date.now()) {
+  const es = escalations.map(e => ({ reason: e.reasonLabel || e.reason || 'محتاج رد', priority: e.priority || 2, status: e.status,
+    with: e.assigneeName || e.assignee || null, ageHours: Number.isFinite(Date.parse(e.createdAt)) ? Math.round((now - Date.parse(e.createdAt)) / 36e5) : null,
+    overdue: Number.isFinite(Date.parse(e.dueAt)) ? Date.parse(e.dueAt) < now : false, summary: PII(e.summary).slice(0, 300) || null }))
+    .sort((a, b) => (b.overdue - a.overdue) || (b.priority - a.priority) || ((b.ageHours || 0) - (a.ageHours || 0)));
+  const qs = questions.sort((a, b) => (b.count || 0) - (a.count || 0));
+  return {
+    openEscalations: es.length, overdue: es.filter(e => e.overdue).length, unassigned: es.filter(e => !e.with).length, escalations: es.slice(0, 25),
+    openQuestions: qs.length, topQuestions: qs.slice(0, 12).map(q => ({ question: PII(q.question), times: q.count || 1, category: q.category })),
+    lastWeek: report ? { week: report.week, totals: report.totals, topQuestions: report.topQuestions, objections: report.objections, requestedProducts: report.requestedProducts } : null,
+  };
+}
+
 export function systemPrompt({ me, brands, today, modules, rules = '' }) {
   const role = me.isOwner ? 'المالك' : me.isAdmin ? 'مدير النظام' : 'مدير';
   const scopes = isBoss(me) ? 'كل البراندات وكل الأقسام وكل الفريق.' : Object.entries(me.brands || {}).map(([b, x]) => {
