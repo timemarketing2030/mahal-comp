@@ -7,6 +7,7 @@ import { relayCall } from './salla-http.js';
 import * as M from './influencers-model.js';
 import { fetchVideoStats, platformOf, fetchProfileStats, profileSupported } from './video-stats.js';
 import { modRole } from './roles.js';
+import { makeNotifier } from './notify.js';
 
 const WS = 'workspaces/mahal';
 const db = () => getFirestore('mahal');
@@ -242,4 +243,106 @@ export const influencerUploadChunk = onCall({ region: 'europe-west1', timeoutSec
   const r = await relayCall({ action: 'uploadChunk', url, offset, total, data, query }).catch(e => ({ ok: false, error: e.message }));
   if (!r?.ok) throw new HttpsError('unavailable', r?.error || 'الجزء ماترفعش.');
   return r;
+});
+
+// ─────────── جدول سكريبتات الكامبين ───────────
+// مدير القسم/المنسق يملاه بنفسه، أو يبعته لكاتب المحتوى (مهمة + إشعار). الكاتب بيكتب من مهمته حتى لو مالوش دور في البلوجرز،
+// وبعد ما يسلّم المدير بيراجع: يعتمد (السكريبت ينزل على تعاون كل بلوجر) أو يرجّعه بملاحظة.
+async function meOf(auth) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const m = (await db().doc(`${WS}/members/${email}`).get()).data();
+  if (!m) throw new HttpsError('permission-denied', 'مش في الفريق.');
+  return { ...m, email, name: m.name || email };
+}
+const nameOf = m => m?.name || m?.email || '';
+export const influencerScripts = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const { action, brandId, id } = req.data || {};
+  if (!/^[\w-]{1,60}$/.test(String(brandId || ''))) throw new HttpsError('invalid-argument', 'البراند ناقص.');
+  const me = await meOf(req.auth), role = modRole(me, brandId, 'influencers');
+  const editor = role && role !== 'viewer';
+  const notify = makeNotifier(db(), WS), from = { email: me.email, name: me.name };
+  const I = `${WS}/brands/${brandId}/m/influencers`;
+  if (action === 'writers') {
+    if (!editor) throw new HttpsError('permission-denied', 'للمنسق أو مدير القسم.');
+    const ms = await db().collection(`${WS}/members`).get();
+    return ms.docs.map(d => ({ email: d.id, name: d.data().name || d.id, off: !!d.data().disabled })).filter(x => !x.off && x.email !== me.email)
+      .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }
+  if (!/^[\w-]{1,80}$/.test(String(id || ''))) throw new HttpsError('invalid-argument', 'الكامبين ناقص.');
+  const ref = db().doc(`${I}/campaigns/${id}`), camp = (await ref.get()).data();
+  if (!camp || camp.deleted) throw new HttpsError('not-found', 'الكامبين مش موجود.');
+  const sc = camp.scripts || {}, isWriter = sc.by === 'writer' && sc.writer === me.email;
+  if (!editor && !isWriter && !(role === 'viewer' && action === 'get')) throw new HttpsError('permission-denied', 'الجدول ده مش ليك.');
+  const cs = (await db().collection(`${I}/collabs`).where('campaignId', '==', id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.deleted && c.stage !== 'cancelled');
+  const ids = [...new Set(cs.map(c => c.personId))];
+  const link = `#/${brandId}/influencers`;
+  const taskRef = db().collection(`${WS}/tasks`);
+
+  if (action === 'get') {
+    const ps = await Promise.all(ids.map(pid => db().doc(`${I}/people/${pid}`).get()));
+    const brand = camp.brandId && camp.brandId !== brandId ? (await db().doc(`${WS}/brands/${camp.brandId}`).get()).data() : (await db().doc(`${WS}/brands/${brandId}`).get()).data();
+    return {
+      name: camp.name, brandName: brand?.name || '', date: camp.date || '', delivery: camp.delivery || '', deliverables: camp.deliverables || '', notes: camp.notes || '',
+      products: (camp.products || []).map(x => x.name || x.sku).filter(Boolean), general: camp.script?.text || '',
+      scripts: { by: sc.by || 'self', writerName: sc.writerName || '', status: sc.status || 'draft', due: sc.due || '', note: sc.note || '', ref: sc.ref || '', reviewNote: sc.reviewNote || '', rows: sc.rows || {} },
+      people: ps.map((d, i) => { const p = d.data() || {}; const acc = Object.entries(p.platforms || {}).filter(([, a]) => a?.user).map(([k, a]) => `${k}: @${a.user}`); return { id: ids[i], name: p.name || cs.find(c => c.personId === ids[i])?.personName || '', accounts: acc, notes: p.notes || '' }; }),
+      me: { editor: !!editor, writer: isWriter },
+    };
+  }
+
+  if (action === 'save') { // submit: الكاتب بيسلّم
+    const rows = M.cleanRows(req.data.rows || {}, ids, { refs: !!editor });
+    const merged = {}; for (const pid of ids) merged[pid] = { ...(sc.rows?.[pid] || {}), ...(rows[pid] || {}) };
+    const up = { rows: merged, at: new Date().toISOString(), atBy: me.email };
+    if (editor && typeof req.data.ref === 'string') up.ref = /^https:\/\/\S{3,500}$/.test(req.data.ref.trim()) ? req.data.ref.trim() : '';
+    if (editor && !sc.by) { up.by = 'self'; up.status = 'draft'; }
+    if (req.data.submit && isWriter) {
+      if (!['requested', 'changes'].includes(sc.status)) throw new HttpsError('failed-precondition', 'الجدول مش مستني منك حاجة دلوقتي.');
+      if (ids.some(pid => !String(merged[pid]?.text || '').trim())) throw new HttpsError('failed-precondition', 'فيه بلوجر لسه من غير سكريبت.');
+      up.status = 'written'; up.writtenAt = new Date().toISOString();
+      if (sc.taskId) await taskRef.doc(sc.taskId).set({ done: true, doneAt: new Date(), note: 'سلّم جدول السكريبتات' }, { merge: true }).catch(() => {});
+      if (sc.requestedBy) await notify([sc.requestedBy], { type: 'task', key: 'infscripts:' + id, title: `✍️ ${me.name} سلّم سكريبتات «${camp.name}»`, body: 'راجعها واعتمدها أو رجّعها بملاحظة.', link, brandId }, from);
+    }
+    await ref.set({ scripts: up }, { merge: true });
+    return { ok: true, status: up.status || sc.status || 'draft' };
+  }
+
+  if (!editor) throw new HttpsError('permission-denied', 'للمنسق أو مدير القسم.');
+  if (action === 'request') {
+    const writer = String(req.data.writer || '').toLowerCase();
+    const w = writer && (await db().doc(`${WS}/members/${writer}`).get()).data();
+    if (!w) throw new HttpsError('invalid-argument', 'اختار الكاتب.');
+    if (!ids.length) throw new HttpsError('failed-precondition', 'الكامبين لسه مافيهوش بلوجرز.');
+    const due = /^\d{4}-\d{2}-\d{2}$/.test(req.data.due || '') ? req.data.due : '';
+    const note = String(req.data.note || '').slice(0, 1500);
+    if (sc.taskId && sc.writer !== writer) await taskRef.doc(sc.taskId).set({ cancelled: true, done: true, doneAt: new Date(), note: 'الجدول اتحوّل لحد تاني' }, { merge: true }).catch(() => {});
+    const t = sc.taskId && sc.writer === writer ? taskRef.doc(sc.taskId) : taskRef.doc();
+    const label = `سكريبتات ${camp.name}`.slice(0, 120);
+    await t.set({ assignee: writer, assigneeName: nameOf(w), title: `✍️ اكتب سكريبتات كامبين «${camp.name}» (${ids.length} بلوجر)`, details: note, due: due || null,
+      brandId, module: 'influencers', ref: { kind: 'infScripts', id, label, key: `${brandId}/influencers/${id}` }, done: false, cancelled: false, by: me.email, byName: me.name, at: new Date() }, { merge: true });
+    await ref.set({ scripts: { by: 'writer', writer, writerName: nameOf(w), status: 'requested', due, note, requestedBy: me.email, requestedAt: new Date().toISOString(), taskId: t.id } }, { merge: true });
+    await notify([writer], { type: 'task', key: 'task:' + t.id, title: `✍️ مطلوب منك سكريبتات كامبين «${camp.name}»`, body: [note, due && `لحد ${due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId }, from);
+    return { ok: true, status: 'requested' };
+  }
+  if (action === 'review') {
+    const ok = !!req.data.approve, note = String(req.data.note || '').slice(0, 1500);
+    if (ok) {
+      const rows = sc.rows || {};
+      if (ids.some(pid => !String(rows[pid]?.text || camp.script?.text || '').trim())) throw new HttpsError('failed-precondition', 'فيه بلوجر لسه من غير سكريبت.');
+      const b = db().batch(); const next = { ...camp, id, scripts: { ...sc, status: 'approved' } };
+      for (const c of cs) b.set(db().doc(`${I}/collabs/${c.id}`), { script: M.scriptFor(next, c.personId) }, { merge: true });
+      b.set(ref, { scripts: { status: 'approved', approvedAt: new Date().toISOString(), approvedBy: me.email, reviewNote: '' } }, { merge: true });
+      await b.commit();
+      if (sc.by === 'writer' && sc.writer) await notify([sc.writer], { type: 'notice', key: 'infscripts:' + id, title: `✅ ${me.name} اعتمد سكريبتات «${camp.name}»`, body: note, link: '#/all/mytasks', brandId }, from);
+      return { ok: true, status: 'approved' };
+    }
+    if (sc.by !== 'writer' || !sc.writer) throw new HttpsError('failed-precondition', 'الجدول مش عند كاتب عشان يرجعله.');
+    if (!note.trim()) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل.');
+    await ref.set({ scripts: { status: 'changes', reviewNote: note } }, { merge: true });
+    if (sc.taskId) await taskRef.doc(sc.taskId).set({ done: false, doneAt: null, reworkNote: note, reopenedAt: new Date() }, { merge: true }).catch(() => {});
+    await notify([sc.writer], { type: 'task', key: 'task:' + (sc.taskId || id), title: `↩️ سكريبتات «${camp.name}» رجعت للتعديل`, body: note, long: true, link: '#/all/mytasks', brandId }, from);
+    return { ok: true, status: 'changes' };
+  }
+  throw new HttpsError('invalid-argument', 'طلب مش معروف.');
 });

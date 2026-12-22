@@ -833,3 +833,20 @@ main img, main video { max-width:100%; }
 .inf-wide { grid-column:1 / -1; } .inf-f[hidden], .inf-wide[hidden] { display:none; }
 @media (max-width:760px) { .inf-selbar { bottom:6px; } .inf-selbar b { flex-basis:100%; } .inf-selbar button { flex:1 1 auto; } .inf-camps { grid-template-columns:1fr; } }
 .inf-plain { border:0; padding:0; margin:0; min-width:0; }
+/* جدول سكريبتات الكامبين */
+.inf-scripts-box { display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px dashed var(--brand); border-radius:12px; padding:10px 12px; margin-top:6px; }
+.inf-scripts-box b { flex:1 1 auto; }
+dialog.inf-sheet { width:min(980px, 100vw); max-width:100vw; height:min(92vh, 100%); max-height:100vh; margin:auto; padding:0; border:0; border-radius:14px; display:flex; flex-direction:column; box-sizing:border-box; }
+dialog.inf-sheet:not([open]) { display:none; }
+dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
+.inf-sheet-head { display:flex; gap:8px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); }
+.inf-sheet-head b { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inf-sheet-body { overflow:auto; padding:12px 14px; display:flex; flex-direction:column; gap:10px; flex:1 1 auto; }
+.inf-sheet-info { display:flex; flex-direction:column; gap:6px; }
+.inf-sheet-info input, .inf-srow input, .inf-srow textarea { width:100%; box-sizing:border-box; font:inherit; }
+.inf-sheet-rows { display:flex; flex-direction:column; gap:10px; }
+.inf-srow { display:grid; grid-template-columns:200px 1fr; gap:6px 12px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.inf-srow-who { grid-row:span 2; display:flex; flex-direction:column; gap:2px; min-width:0; } .inf-srow-who small { overflow-wrap:anywhere; }
+.inf-srow-text { white-space:pre-line; }
+.inf-sheet-foot { position:sticky; bottom:0; background:#fff; padding-top:8px; }
+@media (max-width:760px) { dialog.inf-sheet { height:100%; border-radius:0; } .inf-srow { grid-template-columns:1fr; } .inf-srow-who { grid-row:auto; } .inf-sheet-foot button { flex:1 1 auto; } }
