@@ -164,6 +164,8 @@ function demoStore() {
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
       if (name === 'stockDesk') return demoStock(() => db, user, data, save);
+      if (name === 'socialDash') { const m = db.members.find(x => x.email === user?.email); return (await import('../demo/social.js')).demoSocial(data, !(m?.isOwner && !m?.isAdmin) && m?.brands?.[data.brandId]?.modules?.inbox !== 'viewer'); }
+      if (name === 'socialConnect') { if (data.action && data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { metaConfigId: null, metaPerms: ['pages_read_engagement', 'instagram_basic'], conns: [['youtube', 'يوتيوب'], ['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك']].map(([id, name, needsConfig]) => ({ id, name, needsConfig: !!needsConfig, hasSecret: true, accounts: id === 'youtube' ? [{ key: 'youtube_demo', net: 'youtube', name: 'قناة المتجر', brandId: 'ajdad', off: false }] : [] })) }; }
       if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
