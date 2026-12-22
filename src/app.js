@@ -6,6 +6,7 @@ import { uiPrompt } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
+import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
@@ -26,6 +27,8 @@ store.onAuth(user => boot(user).catch(e => {
     h('p', {}, e?.message || String(e)), h('button', { class: 'primary', onclick: () => location.reload() }, 'جرّب تاني'),
     h('button', { class: 'link', onclick: () => signOut().finally(() => location.reload()) }, 'خروج')));
 }));
+startTables(); // الجداول العريضة = كروت على الموبايل في كل الأقسام
+
 async function boot(user) {
   mark('auth');
   if (!user) { T.login = true; return renderLogin(); }
