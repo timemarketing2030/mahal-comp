@@ -1,0 +1,84 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as S from '../src/social.js';
+import * as M from '../../src/modules/social/model.js';
+
+// ردود وهمية حسب المسار. كل نداء بيتسجل عشان نتأكد إن التوكن في الهيدر مش في الرابط
+const net = routes => { const calls = [], fetchFn = async (url, init = {}) => { const u = new URL(url); calls.push({ u, init });
+  const hit = Object.entries(routes).find(([k]) => u.pathname.endsWith(k)); const v = hit ? (typeof hit[1] === 'function' ? hit[1](u, init) : hit[1]) : { status: 404, body: { error: { message: 'no route ' + u.pathname } } };
+  const st = v.status || 200, b = v.body ?? v; return { ok: st < 400, status: st, text: async () => typeof b === 'string' ? b : JSON.stringify(b) }; }; return { calls, fetchFn }; };
+const ago = d => new Date(Date.now() - d * 864e5).toISOString();
+const tok = { accessToken: 'SECRET', pageId: '10' };
+
+test('الربط: ميتا بترجّع الصفحة وإنستجرام المربوط بيها، كل واحد بتوكن الصفحة', async () => {
+  const f = net({ '/oauth/access_token': { access_token: 'U' }, '/me/accounts': { data: [{ id: '10', name: 'صفحة', access_token: 'P', instagram_business_account: { id: '20', username: 'shop' } }, { id: '11', name: 'من غير صلاحية' }] } });
+  const r = await S.connect('meta', 'code', 'sec', f);
+  assert.deepEqual(r.map(a => [a.net, a.id, a.name, a.token.accessToken, a.token.pageId]), [['facebook', '10', 'صفحة', 'P', '10'], ['instagram', '20', '@shop', 'P', '10']]);
+  assert.ok(f.calls.every(c => !/sec|=U/.test(c.u.search)));
+});
+test('الربط: ميتا محتاجة رقم تكوين، ويوتيوب بصلاحية قراية ورد', () => {
+  assert.throws(() => S.authUrl('meta', 's', {}), /تكوين/);
+  assert.match(S.authUrl('meta', 's', { configId: '123456789' }), /config_id=123456789/);
+  assert.match(S.authUrl('youtube', 's'), /youtube\.force-ssl/);
+  assert.match(S.authUrl('tiktok', 's'), /comment\.list/);
+});
+test('يوتيوب: أرقام الفترتين من التحليلات والمنشورات في فترتها بس', async () => {
+  const vids = { a: 2, b: 40, c: 100 };
+  const f = net({ '/channels': { items: [{ statistics: { subscriberCount: '50' }, contentDetails: { relatedPlaylists: { uploads: 'UU' } } }] }, '/playlistItems': { items: Object.keys(vids).map(videoId => ({ contentDetails: { videoId } })) },
+    '/videos': { items: Object.entries(vids).map(([id, d]) => ({ id, snippet: { title: id, publishedAt: ago(d) }, statistics: { viewCount: '10', likeCount: '2', commentCount: '1' } })) },
+    '/reports': u => ({ columnHeaders: ['views', 'likes', 'comments', 'shares', 'subscribersGained', 'subscribersLost'].map(name => ({ name })), rows: [Date.parse(u.searchParams.get('endDate')) > Date.now() - 5 * 864e5 ? [100, 10, 5, 5, 8, 2] : [50, 5, 2, 3, 1, 1]] }) });
+  const r = await S.accountStats({ net: 'youtube', id: 'UC1', name: 'ق' }, tok, 30, f);
+  assert.equal(r.followers, 50); assert.deepEqual(r.metrics.views, { cur: 100, prev: 50 }); assert.deepEqual(r.metrics.newFollowers, { cur: 6, prev: 0 });
+  assert.deepEqual(r.metrics.posts, { cur: 1, prev: 1 }); assert.deepEqual(r.metrics.engagement, { cur: 20, prev: 10 }); assert.deepEqual(r.posts.map(p => p.id), ['a']);
+  assert.ok(f.calls.every(c => c.init.headers.Authorization === 'Bearer SECRET' && !c.u.search.includes('SECRET')));
+});
+test('إنستجرام: لو ميتا رفضت رقم واحد الباقي بيفضل، والمدى مايتجمعش في 90 يوم', async () => {
+  const f = net({ '/20/insights': u => { const m = u.searchParams.get('metric'); if (m.includes('saves')) return { status: 400, body: { error: { code: 100, message: 'bad metric' } } }; if (m === 'follower_count') return { data: [{ values: [{ value: 3 }, { value: 4 }] }] }; return { data: m.split(',').map(name => ({ name, total_value: { value: 7 } })) }; },
+    '/20/media': { data: [{ id: 'p', media_type: 'VIDEO', caption: 'x', timestamp: ago(3), like_count: 5, comments_count: 1, insights: { data: [{ name: 'views', values: [{ value: 60 }] }] } }] }, '/20': { followers_count: 900 } });
+  const a = { net: 'instagram', id: '20', name: '@s' }, r = await S.accountStats(a, tok, 30, f);
+  assert.equal(r.metrics.views.cur, 7); assert.equal(r.metrics.reach.cur, 7); assert.equal(r.metrics.newFollowers.cur, 7); assert.equal(r.posts[0].views, 60);
+  const q = await S.accountStats(a, tok, 90, f); assert.equal(q.metrics.views.cur, 21); assert.equal(q.metrics.reach, undefined);
+});
+test('التعليقات: تعليقاتنا مش بتتحسب، والمتردّ عليه بيتعلّم', async () => {
+  const C = (id, u, extra = {}) => ({ id, text: 't' + id, username: u, timestamp: ago(1), ...extra });
+  const f = net({ '/20/media': { data: [{ id: 'p', caption: 'منشور', permalink: 'https://x/p', username: 'shop', comments: { data: [C('1', 'ali', { replies: { data: [C('9', 'shop')] } }), C('2', 'mona'), C('3', 'shop')] } }] } });
+  const r = await S.accountComments({ net: 'instagram', id: '20', name: '@shop' }, tok, f);
+  assert.deepEqual(r[0].comments.map(c => [c.id, c.replied]), [['1', true], ['2', false]]); assert.equal(M.waiting(r), 1);
+});
+test('الرسايل: المستلم من المحادثة نفسها، ومهلة 24 ساعة رسالتها واضحة', async () => {
+  const conv = { participants: { data: [{ id: '10', name: 'الصفحة' }, { id: '77', name: 'عميل' }] }, messages: { data: [{ id: 'm2', message: 'ب', from: { id: '10' }, created_time: ago(0) }, { id: 'm1', message: 'أ', from: { id: '77' }, created_time: ago(1) }] } };
+  const a = { net: 'facebook', id: '10', name: 'ص' }, f = net({ '/t_1': conv, '/10/messages': { message_id: 'z' } });
+  assert.deepEqual((await S.messages(a, tok, 't_1', f)).map(m => [m.text, m.mine]), [['أ', false], ['ب', true]]);
+  await S.sendMessage(a, tok, 't_1', 'أهلا', f); assert.equal(JSON.parse(f.calls.at(-1).init.body).recipient.id, '77');
+  await assert.rejects(S.sendMessage(a, tok, 't_1', 'x', net({ '/t_1': conv, '/10/messages': { status: 400, body: { error: { code: 10, error_subcode: 2534022, message: 'outside of allowed window' } } } })), e => e.kind === 'window');
+  await assert.rejects(S.messages(a, tok, '../me', f), /مش محددة/);
+});
+test('أخطاء الربط: توكن ملغي = محتاج ربط، وصلاحية ناقصة = لسه ماسمحتش', () => {
+  assert.equal(S.metaError({ code: 190 }).kind, 'auth'); assert.equal(S.metaError({ code: 10, message: 'x' }).kind, 'perm');
+});
+test('تيك توك: التوكن بيتجدد لما يقرب يخلص بس', async () => {
+  const f = net({ '/tt_user/oauth2/refresh_token/': { code: 0, data: { access_token: 'N', refresh_token: 'R2', expires_in: 86400 } } });
+  assert.equal((await S.freshToken('tiktok', { accessToken: 'A', refreshToken: 'R', expiresAt: Date.now() + 1e7 }, 's', f)).accessToken, 'A');
+  const t = await S.freshToken('tiktok', { accessToken: 'A', refreshToken: 'R', expiresAt: 1 }, 's', f); assert.equal(t.accessToken, 'N'); assert.equal(t.refreshed, true);
+});
+test('سناب من البروفايل العام', async () => {
+  assert.equal(S.cleanUser('https://www.snapchat.com/add/my.shop?x=1'), 'my.shop'); assert.equal(S.cleanUser('a b'), null);
+  assert.equal((await S.publicStats('snapchat', 'my.shop', net({ '/add/my.shop': { body: '{"subscriberCount":"1.2K"}' } }))).followers, 1200);
+  assert.ok((await S.publicStats('snapchat', 'my.shop', net({ '/add/my.shop': { body: '<html>' } }))).error);
+});
+
+const acc = (o = {}) => ({ net: 'instagram', followers: 1000, posts: [], metrics: { posts: { cur: 13, prev: 10 }, views: { cur: 100, prev: 100 }, engagement: { cur: 10, prev: 10 }, newFollowers: { cur: 30, prev: 5 } }, ...o });
+test('التقييم: موزون ومن غير أرقام كفاية مفيش درجة', () => {
+  assert.equal(M.score(acc(), 30).value, 75); // 30 كاملة + نص 25 + نص 25 + 20 كاملة
+  assert.equal(M.score(acc({ public: true, metrics: {} }), 30).value, null);
+});
+test('المجموع: المقارنة من المنصات اللي عندها الفترتين بس', () => {
+  const t = M.totals([acc(), acc({ followers: null, metrics: { views: { cur: 500, prev: null } } })]);
+  assert.equal(t.views.cur, 600); assert.equal(t.views.change, 0); assert.equal(t.followers, 1000);
+});
+test('الاقتراحات: من أرقام كفاية بس، وكل واحد معاه سببه', () => {
+  const P = (kind, views, i) => ({ kind, views, text: 'م' + i, at: ago(i + 1) });
+  const s = M.suggestions([acc({ metrics: { posts: { cur: 6 }, views: { cur: 50, prev: 100 } }, posts: [P('video', 900, 0), P('video', 100, 1), P('video', 110, 2), P('image', 30, 3), P('image', 40, 4), P('image', 35, 5)] })], 30);
+  assert.deepEqual(s.map(x => x.icon), ['📉', '📅', '🎬', '🏆']); assert.ok(s.every(x => x.why));
+  assert.equal(M.suggestions([acc({ error: 'x', metrics: { posts: { cur: 0 } } })], 30).length, 0);
+});
