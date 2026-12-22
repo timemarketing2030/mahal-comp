@@ -37,13 +37,14 @@ export async function render(ctx) {
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
       const today = ryToday();
-      let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '';
+      let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [];
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
       const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
       const draw = async () => {
         const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
         const ideas = piecesFrom(ideaDocs);
+        planSheets = await store.mdocs(bid, 'studio', 'planSheets').catch(() => []);
         const wkCard = weeksCard(ideas, today, Math.max(1, parseInt((await R.one('settings', 'studio').catch(() => null))?.postsPerWeek, 10) || 4));
         const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), ...mine.map(d => d.id), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
@@ -146,21 +147,33 @@ export async function render(ctx) {
           if (n0 && !await uiConfirm('توزّع شغل الشهر؟ هيتضاف سطر لكل يوم فاضي (يوم بوست ويوم فيديو)، والسطور الموجودة بتفضل زي ما هي.', { ok: 'وزّع الشهر' })) return;
           const n = M.autoPlan(rows, mk, { events: ev, friday: fridayOk }); touch(); fill(); toast(n ? `اتضاف ${n} سطر. اكتب الأفكار واختار المنتجات.` : 'كل أيام الشهر فيها سطور خلاص'); };
         // القالب والرفع من شيت: القالب = سطور الشهر زي ما هي (ولو فاضي بيتوزّع الأول)، والمرفوع بيتضاف والمكتوب بيفضل
-        const dlTemplate = () => {
-          let out = rows; if (!out.length) { out = []; M.autoPlan(out, mk, { events: ev, friday: fridayOk }); }
-          const a = h('a', { href: URL.createObjectURL(new Blob([M.toCsv(out)], { type: 'text/csv;charset=utf-8' })), });
-          a.download = `خطة ${M.monthName(mk)}.csv`; document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-          toast('القالب نزل. افتحه في جوجل شيت أو إكسيل واملاه.'); };
-        const takeSheet = async text => {
-          const r = M.fromSheet(M.parseTable(text), mk);
+        let planSheet = planSheets.find(d => d.id === mk) || null;
+        // شيت الخطة على جوجل شيت: بيتولد مرة للشهر في فولدر محتوى البراند (بسطور الشهر، ولو فاضي بيتوزّع الأول)، وبعدها الزرار بيفتحه
+        const sheetBtn = h('button', { class: 'btn', title: 'جوجل شيت للشهر ده في درايف البراند، يتملى هناك ويتسحب هنا' }, planSheet?.url ? '📄 افتح شيت الخطة' : '📄 اعمل شيت الخطة');
+        sheetBtn.onclick = async () => {
+          if (planSheet?.url) { window.open(planSheet.url, '_blank', 'noopener'); return; }
+          if (!rows.length) M.autoPlan(rows, mk, { events: ev, friday: fridayOk });
+          rows.forEach(r => { r.rid ||= M.newRid(); }); touch(); fill();
+          sheetBtn.disabled = true; sheetBtn.textContent = '⏳ بيعمل الشيت…';
+          try { await flush();
+            const ci = k => M.SHEET_COLS.findIndex(c => c[0] === k);
+            planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', header: M.sheetHeader(), rows: M.toSheetRows(rows),
+              lists: { [ci('type')]: M.PL_TYPES, [ci('shoot')]: ['تصميم', 'تصوير'], [ci('product')]: prods.map(x => x.name).slice(0, 500) }, hide: [ci('rid')] });
+            sheetBtn.textContent = '📄 افتح شيت الخطة'; pullBtn.style.display = '';
+            if (await uiConfirm('شيت الخطة جاهز.\nاتعمل في درايف البراند واتشارك مع فريق المحتوى. املاه هناك وارجع اضغط «اسحب من الشيت».', { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
+          } catch (e) { sheetBtn.textContent = '📄 اعمل شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
+        const pullBtn = h('button', { class: 'btn', style: planSheet?.url ? '' : 'display:none', title: 'يجيب اللي اتكتب في شيت الخطة. مفيش حاجة هنا بتتمسح.' }, '⤵ اسحب من الشيت');
+        pullBtn.onclick = async () => { pullBtn.disabled = true; const t0 = pullBtn.textContent; pullBtn.textContent = '⏳ بيسحب…';
+          try { const r = await store.call('planSheet', { brandId: bid, month: mk, action: 'read', fillCol: M.SHEET_COLS.findIndex(c => c[0] === 'rid') }); await takeSheet(r.values, true); }
+          catch (e) { uiError(e.message || String(e)); } finally { pullBtn.disabled = false; pullBtn.textContent = t0; } };
+        const takeSheet = async (text, fromG) => {
+          const r = M.fromSheet(Array.isArray(text) ? text : M.parseTable(text), mk);
           if (!r.rows.length) { uiError('مالقيتش سطور في الشيت.\nلازم صف عناوين فيه «الكابشن» أو «الفكرة وشرح التصميم»، وتحته سطور المحتوى. نزّل القالب وامشي عليه.'); return; }
+          const known = new Set(rows.map(x => x.rid).filter(Boolean)), upd = r.rows.filter(x => x.rid && known.has(x.rid)).length, fresh = r.rows.length - upd;
           const c = M.counts(r.rows), kept = rows.length, nod = r.rows.filter(x => !x.date && x.type !== 'ستوري').length;
-          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), kept ? `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
-          if (!await uiConfirm('نضيف سطور الشيت للخطة؟\n' + lines.join('\n'), { ok: 'ضيف السطور' })) return;
-          rows.splice(0, rows.length, ...M.mergeSheet(rows, r.rows)); touch(); fill(); toast(`اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
-        const sheetFile = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv,text/plain', style: 'display:none', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-          if (/\.xlsx?$/i.test(f.name)) { uiError('الملف ده إكسيل.\nمن جوجل شيت: ملف ← تنزيل ← CSV، أو انسخ الخلايا واضغط «الصق من شيت».'); return; }
-          takeSheet(await f.text()); } });
+          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), fromG ? `${upd} سطر هيتحدّث و${fresh} سطر جديد.` : '', kept ? `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
+          if (!await uiConfirm((fromG ? 'نسحب شيت الخطة؟' : 'نضيف سطور الشيت للخطة؟') + '\n' + lines.join('\n'), { ok: fromG ? 'اسحب' : 'ضيف السطور' })) return;
+          rows.splice(0, rows.length, ...M.mergeSheet(rows, r.rows)); touch(); fill(); toast(fromG ? `اتسحب الشيت ✓ ${upd} اتحدّث و${fresh} جديد.` : `اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
         const pasteSheet = async () => { const t = await uiPrompt('الصق خلايا الشيت هنا\nحدد الجدول كله في جوجل شيت بصف العناوين، انسخه، والصقه.', '', { long: true, ok: 'اقرا السطور' }); if (t && t.trim()) takeSheet(t); };
         fill();
         return h('div', { class: 'st-plan' },
@@ -173,9 +186,8 @@ export async function render(ctx) {
               if (!await uiConfirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية؟ من غير التواريخ.`, { ok: 'انسخ السطور' })) return;
               M.draftRows(a).forEach(o => { o.date = ''; delete o.idea_id; rows.push(o); }); touch(); fill(); } },
               h('option', { value: '' }, '⤵ ابدأ من خطة شهر فات…'), archMonths.map(m => h('option', { value: m }, M.monthName(m)))) : null,
-            h('button', { class: 'btn', title: 'ملف CSV بسطور الشهر، يتملى في جوجل شيت أو إكسيل', onclick: dlTemplate }, '⬇️ نزّل القالب'),
-            h('button', { class: 'btn', title: 'ملف CSV من القالب أو من شيت الفريق', onclick: () => sheetFile.click() }, '⬆️ ارفع شيت'),
-            h('button', { class: 'btn', onclick: pasteSheet }, '📋 الصق من شيت'), sheetFile,
+            sheetBtn, pullBtn,
+            h('button', { class: 'btn', title: 'لو عندك شيت تاني: انسخ خلاياه والصقها', onclick: pasteSheet }, '📋 الصق من شيت تاني'),
             rows.length ? h('button', { class: 'btn small', onclick: () => { const all = rows.every(r => openRows.has(r)); rows.forEach(r => all ? openRows.delete(r) : openRows.add(r)); fill(); } }, '↕ افتح/اقفل الكل') : null,
             cnt, saved),
           fridayOk ? null : h('div', { class: 'small muted', style: 'margin:0 6px 8px' }, 'الجمعة لسه برّه التوزيع لحد ما سيرفر الاستوديو يقبلها.'),

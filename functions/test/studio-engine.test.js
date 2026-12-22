@@ -67,3 +67,10 @@ test('محرك الاستوديو: تسجيل ملف مرفوع على المك�
   assert.equal(mv.length, 1); assert.equal(mv[0].stage, 'plan_review'); assert.deepEqual(mv[0].to, ['r@x.test']);
   assert.deepEqual(stageMoves(base(), r.changes, 'r@x.test'), []); // اللي عمل الإجراء مابيتبعتلوش
 });
+
+test('شيت الخطة: المشاركة لفريق المحتوى بس (من غير المشاهدين ولا براند تاني)', async () => {
+  const { editorsOf } = await import('../src/studio/sheet.js');
+  const ms = [{ email: 'W@x.test', brands: { b1: { modules: { content: 'member' } } } }, { email: 'v@x.test', brands: { b1: { modules: { content: 'viewer' } } } },
+    { email: 'o@x.test', brands: { b2: { modules: { content: 'manager' } } } }, { email: 'm@x.test', brands: { b1: { manager: true } } }, { email: 'off@x.test', disabled: true, brands: { b1: { modules: { content: 'member' } } } }];
+  assert.deepEqual(editorsOf(ms, 'b1'), ['w@x.test', 'm@x.test']);
+});

@@ -148,6 +148,11 @@ function demoStore() {
         return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
       }
       // حملات الإعلانات في التجريبي: حساب سناب وهمي فيه حملة للمتجر وحملة للتصنيع
+      if (name === 'planSheet') { // وضع تجريبي: الشيت وهمي، والسحب بيرجّع السطور اللي اتولد بيها + سطر جديد
+        const box = ((((db.m ||= {})[data.brandId] ||= {}).studio ||= {}).planSheets ||= {});
+        if (data.action === 'make') { box[data.month] ||= { id: 'demo', url: 'https://docs.google.com/spreadsheets/', v: [data.header, ...data.rows] }; save(); return { id: 'demo', url: box[data.month].url, created: true }; }
+        const v = box[data.month]?.v || []; return { values: [...v, v[0].map((_, i) => i === 0 ? '9' : i === 1 ? 'بوست' : i === 5 ? 'سطر اتكتب في الشيت' : '')], url: box[data.month]?.url };
+      }
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة
       if (name === 'adsDashboard') {
