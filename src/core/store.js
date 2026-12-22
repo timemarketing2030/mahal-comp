@@ -204,13 +204,16 @@ function demoStore() {
       const at = new Date().toISOString(); const name = user.name || user.email;
       const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, ...rest } = extra; const r = replyTo && list.find(x => x.id === replyTo);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
-      if (extra.sticker) text = '🎭 ستيكر';
+      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
+    async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
+    async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c && chatId.startsWith('dm~')) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
+      if (act === 'pin' || act === 'unpin') { const c = ((db.chats ||= {})[chatId] ||= {}); const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (act === 'unpin' || !m) delete c.pinned; else c.pinned = { id: m.id, name: m.name, text: m.text || (m.file ? '📎 ' + m.file.name : ''), by: user.email, byName: user.name }; save(); return; }
       const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (!m) return;
       if (act === 'react') { const r = (m.reactions ||= {}); const l = r[data.emoji] || []; r[data.emoji] = l.includes(user.email) ? l.filter(e => e !== user.email) : [...l, user.email]; if (!r[data.emoji].length) delete r[data.emoji]; }
       if (act === 'edit') Object.assign(m, { text: data.text, edited: new Date().toISOString() });
@@ -248,7 +251,23 @@ function authError(e) {
   if (/network/.test(c)) return 'مفيش نت. جرّب تاني.';
   return e?.message || String(e);
 }
-const chatIso = c => ({ ...c, lastAt: c.lastAt?.toDate?.().toISOString() || c.lastAt || '' });
+const tIso = v => v?.toDate?.().toISOString() || v || '';
+const chatIso = c => ({ ...c, lastAt: tIso(c.lastAt), ...(c.seen ? { seen: Object.fromEntries(Object.entries(c.seen).map(([k, v]) => [k, tIso(v)])) } : {}), ...(c.pinned ? { pinned: { ...c.pinned, at: tIso(c.pinned.at) } } : {}) });
+// مرفق الشات: الصورة بتتصغّر (1600 بكسل، JPEG) قبل الرفع؛ الباقي زي ما هو. بيرجّع {name, type, data(base64), w, h}
+export async function prepChatFile(file) {
+  const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+  if (/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), w = Math.round(bmp.width * k), h = Math.round(bmp.height * k);
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.82));
+      if (blob && blob.size < file.size) return { name: file.name.replace(/\.\w+$/, '') + '.jpg', type: 'image/jpeg', data: b64(await blob.arrayBuffer()), size: blob.size, w, h };
+      return { name: file.name, type: file.type, data: b64(await file.arrayBuffer()), size: file.size, w: bmp.width, h: bmp.height };
+    } catch { /* المتصفح مش عارف يقرا الصورة: تترفع زي ما هي */ }
+  }
+  return { name: file.name, type: file.type || 'application/octet-stream', data: b64(await file.arrayBuffer()), size: file.size };
+}
 async function firebaseStore() {
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
@@ -458,6 +477,17 @@ async function firebaseStore() {
     async chatGroup(data) { return this.call('chatGroup', data); },
     async chatPeople() { return this.call('chatPeople', {}); },
     async chatAct(chatId, msgId, act, data = {}) { return this.call('chatAct', { chatId, msgId, act, ...data }); },
+    async chatUpload(chatId, file) {
+      const p = await prepChatFile(file);
+      if (p.size > 10 * 1024 * 1024) throw new Error('الملف لازم يكون أقل من 10 ميجا.');
+      const r = await this.call('chatUpload', { chatId, name: p.name, type: p.type, data: p.data });
+      return { ...r, ...(p.w ? { w: p.w, h: p.h } : {}) };
+    },
+    // ✓✓ في الخاص: وقت قرايتي على مستند المحادثة
+    async chatSeen(chatId, email) {
+      if (!chatId.startsWith('dm~')) return;
+      await fs.updateDoc(fs.doc(db, ws('chats', chatId)), new fs.FieldPath('seen', email), fs.serverTimestamp());
+    },
 
     // ── البصمة ──
     async myPasskeys(email) { return (await all(ws('passkeys'), fs.where('email', '==', email))).map(p => ({ ...p, createdAt: p.createdAt?.toDate?.().toISOString() || '', lastUsed: p.lastUsed?.toDate?.().toISOString() || '' })); },

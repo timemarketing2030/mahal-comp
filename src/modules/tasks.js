@@ -81,6 +81,8 @@ function form({ store, member, brands, onDone }) {
   const whereBox = h('div', {});
   const title = h('input', { class: 'tk-input', placeholder: 'المطلوب إيه؟ مثلًا: راجع طلبات النهارده المتأخرة', maxlength: 140 });
   const details = h('textarea', { class: 'tk-input', rows: 3, placeholder: 'تفاصيل أو لينكات (اختياري)', maxlength: 1500 });
+  // جاية من الشات («اعملها مهمة»): المطلوب والتفاصيل متكتبين
+  try { const pf = JSON.parse(sessionStorage.getItem('mahal_task_prefill') || 'null'); if (pf) { title.value = pf.title || ''; details.value = pf.details || ''; sessionStorage.removeItem('mahal_task_prefill'); } } catch { }
   const dueBox = h('div', {}), prioBox = h('div', {});
   const msg = h('div', { class: 'tk-msg' });
   const step = (n, label, ...body) => h('div', { class: 'tk-step' }, h('div', { class: 'tk-step-h' }, h('span', { class: 'tk-n' }, n), label), ...body);

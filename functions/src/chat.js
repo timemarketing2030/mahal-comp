@@ -72,3 +72,35 @@ export function canEditMsg(me, m, now = Date.now()) {
   return now - at <= EDIT_WINDOW_MS;
 }
 export const canDeleteMsg = (me, m) => !!(m && !m.deleted && (m.from === me?.email || boss(me)));
+
+// ── المرفقات (صور وملفات) ── بتترفع من السيرفر لـ Storage في chat/<chatId>/… ولينكها فيه token مش متخمّن
+export const MAX_FILE = 10 * 1024 * 1024;
+const BLOCKED_EXT = /\.(exe|bat|cmd|msi|scr|js|vbs|ps1|sh|apk|jar|com|html?|svg)$/i;
+export function cleanFileName(n) {
+  const s = String(n || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim().slice(-100);
+  return s || 'ملف';
+}
+export function checkUpload({ name, type, size }) {
+  if (!size || size > MAX_FILE) return 'الملف لازم يكون أقل من 10 ميجا.';
+  if (BLOCKED_EXT.test(String(name || ''))) return 'نوع الملف ده مش مسموح.';
+  if (/html|svg|javascript/i.test(String(type || ''))) return 'نوع الملف ده مش مسموح.';
+  return '';
+}
+// المرفق اللي جاي مع الرسالة لازم يكون من نفس المحادثة على البكت بتاعنا
+export function cleanFile(f, chatId, bucket) {
+  if (!f || typeof f !== 'object') return null;
+  const prefix = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(`chat/${chatId}/`)}`;
+  const url = String(f.url || '');
+  if (!url.startsWith(prefix) || !/[?&]token=[\w-]{20,}/.test(url)) return null;
+  const out = { url, name: cleanFileName(f.name), type: String(f.type || '').slice(0, 80), size: Math.max(0, Math.min(MAX_FILE, Number(f.size) || 0)) };
+  if (/^image\//.test(out.type) && f.w > 0 && f.h > 0) Object.assign(out, { w: Math.round(Math.min(f.w, 10000)), h: Math.round(Math.min(f.h, 10000)) });
+  return out;
+}
+
+// تثبيت رسالة: في الخاص الاتنين، في الجروب أي عضو، في القنوات القادة بس
+export function canPin(me, id) {
+  const c = parseChatId(id);
+  if (!c) return false;
+  if (c.kind === 'dm' || c.kind === 'group') return true;
+  return canMakeGroup(me);
+}

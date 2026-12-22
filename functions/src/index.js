@@ -5,8 +5,9 @@ import { cleanReport, formatReport } from './sales-reports.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
+import { getStorage } from 'firebase-admin/storage';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
-import { createHmac, timingSafeEqual, randomBytes } from 'node:crypto';
+import { createHmac, timingSafeEqual, randomBytes, randomUUID } from 'node:crypto';
 import * as cs from './csbot.js';
 import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
@@ -947,9 +948,10 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
   const sticker = chat.cleanSticker(req.data?.sticker);
+  const file = sticker ? null : chat.cleanFile(req.data?.file, id, CHAT_BUCKET);
   const text = sticker ? '' : chat.cleanText(req.data?.text);
-  if (!text && !sticker) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
-  const preview = sticker ? '🎭 ستيكر' : text;
+  if (!text && !sticker && !file) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
+  const preview = sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
   const info = chat.parseChatId(id);
   if (!info) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
   const ref = db.doc(`${WS}/chats/${id}`);
@@ -964,7 +966,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // رد على رسالة: بناخد نسخة صغيرة منها من السيرفر (مش من المتصفح)
   const rid = String(req.data?.replyTo || '');
   const reply = /^[\w-]{1,40}$/.test(rid) ? chat.replyOf(rid, (await ref.collection('messages').doc(rid).get()).data()) : null;
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), at: now };
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
@@ -979,6 +981,22 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     .catch(e => console.warn('mention push', e.message));
   return { id: mref.id };
 });
+// رفع مرفق (صورة/ملف) للشات: بيرجّع {url, name, type, size}، والمتصفح يبعته مع chatSend
+const CHAT_BUCKET = 'ajdad-products.firebasestorage.app';
+export const chatUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const me = await chatMember(req);
+  const id = String(req.data?.chatId || '');
+  if (!chat.parseChatId(id)) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
+  if (!chat.canChat(me, id, (await db.doc(`${WS}/chats/${id}`).get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
+  const buf = Buffer.from(String(req.data?.data || ''), 'base64');
+  const name = chat.cleanFileName(req.data?.name), type = String(req.data?.type || 'application/octet-stream').slice(0, 80);
+  const bad = chat.checkUpload({ name, type, size: buf.length });
+  if (bad) throw new HttpsError('invalid-argument', bad);
+  const path = `chat/${id}/${Date.now()}-${randomBytes(4).toString('hex')}-${name}`, token = randomUUID();
+  await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: type,
+    metadata: { contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(name)}`, metadata: { firebaseStorageDownloadTokens: token, by: me.email } } });
+  return { url: `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, name, type, size: buf.length };
+});
 // تفاعل/تعديل/مسح رسالة: react (أي حد في الشات) · edit (صاحبها خلال يوم) · delete (صاحبها أو المدير)
 export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
   const me = await chatMember(req);
@@ -987,6 +1005,14 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
   const ref = db.doc(`${WS}/chats/${id}`);
   if (!chat.canChat(me, id, (await ref.get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
   const mref = ref.collection('messages').doc(mid);
+  if (act === 'pin' || act === 'unpin') {
+    if (!chat.canPin(me, id)) throw new HttpsError('permission-denied', 'التثبيت في القنوات للمديرين بس.');
+    if (act === 'unpin') { await ref.set({ pinned: FieldValue.delete() }, { merge: true }); return { ok: true }; }
+    const m = (await mref.get()).data();
+    if (!m || m.deleted) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
+    await ref.set({ pinned: { ...chat.replyOf(mid, m), text: m.file && !m.text ? '📎 ' + m.file.name : chat.replyOf(mid, m).text, by: me.email, byName: me.name || me.email, at: new Date() } }, { merge: true });
+    return { ok: true };
+  }
   return db.runTransaction(async tx => {
     const m = (await tx.get(mref)).data();
     if (!m) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
@@ -1002,7 +1028,7 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
       tx.update(mref, { text, edited: new Date() });
     } else if (act === 'delete') {
       if (!chat.canDeleteMsg(me, m)) throw new HttpsError('permission-denied', 'تقدر تمسح رسايلك بس.');
-      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), deletedBy: me.email });
+      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), file: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), deletedBy: me.email });
     } else throw new HttpsError('invalid-argument', 'طلب مش معروف.');
     return { ok: true };
   });
