@@ -68,6 +68,8 @@ export function inFocus(member, brandId, moduleId) {
   const f = member?.brands?.[brandId]?.focus;
   return member?.isAdmin || member?.isOwner || !Array.isArray(f) || !f.length || f.includes(moduleId);
 }
+// الشخص متحددله أقسام يركّز عليها في البراند ده (شاشته مبسّطة: متابعة أكتر من إدارة)
+export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwner && Array.isArray(member?.brands?.[brandId]?.focus) && member.brands[brandId].focus.length > 0;
 export function modulesFor(member, brand) {
   return MODULES.filter(m => {
     if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;

@@ -4,7 +4,7 @@
 // البيانات: brands/<b>/m/products/items/<id> · costs/<id> (التكلفة، للمدير والحسابات بس) · remote/<منصة>_<رقم> (السيرفر بيكتبها)
 //           config/settings (أعمدة البراند الخاصة وإعدادات كل منصة)
 import { h, money, empty } from '../../core/ui.js';
-import { roleIn, productChannels } from '../../core/permissions.js';
+import { roleIn, productChannels, hasFocus } from '../../core/permissions.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
 import * as J from './journey.js';
@@ -61,6 +61,8 @@ export async function render(ctx) {
     costAccess: role === 'manager' || !!roleIn(member, brand.id, 'accounting'),
     get cost() { return this.costAccess && ui.detail; },
     settings: mgr,
+    // مدير متحددله أقسام يركّز عليها: رحلة المنتج بتفتحله على المتابعة (زي المتابع) + شغله هو، من غير تابات الإعدادات
+    lite: mgr && hasFocus(member, brand.id),
   };
   // المالك بيشوف ملخص التكلفة والربح، والتفاصيل (عمود التكلفة والربح) لما يفتحها
   can.summary = can.costAccess;
