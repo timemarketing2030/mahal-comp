@@ -74,8 +74,8 @@ service cloud.firestore {
         match /m/accounting/{rest=**} { allow read: if canSee(b, 'accounting'); allow write: if accEdit(b); }
         match /m/influencers/{coll}/{id} {
           allow read: if canSee(b, 'influencers');
-          allow create: if coll in ['people', 'collabs'] && (infMgr(b) || (infEdit(b) && request.resource.data.get('paid', false) == false));
-          allow update: if coll in ['people', 'collabs'] && (infMgr(b) || (infEdit(b) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paid', 'paidAt'])));
+          allow create: if coll in ['people', 'collabs', 'media'] && (infMgr(b) || (infEdit(b) && request.resource.data.get('paid', false) == false));
+          allow update: if coll in ['people', 'collabs', 'media'] && (infMgr(b) || (infEdit(b) && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paid', 'paidAt'])));
           allow delete: if false;
         }
         match /m/series/{coll}/{id} {

@@ -567,3 +567,8 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 @media (max-width:1100px) { .ch-kpis { grid-template-columns:repeat(3,1fr); } }
 @media (max-width:800px) { .ch-grid { grid-template-columns:1fr; } .ch-kpis { grid-template-columns:1fr 1fr; } .ch-kpi.main, .ch-kpi:last-child { grid-column:span 2; } .ch-actions { width:100%; } }
 .ch-grid > *, .channels .card { min-width:0; } .ch-head .ch-id > div { min-width:0; }
+.inf-videos { display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+.inf-video { border:1px solid var(--line); border-radius:10px; padding:8px 10px; display:flex; flex-direction:column; gap:4px; }
+.pill.inf-s-strong { background:#e5f6ea; color:#1d7a3a; } .pill.inf-s-mid { background:#fff4e0; color:#a85d00; } .pill.inf-s-weak { background:#f1f1f1; color:#666; }
+.inf-upload { display:flex; flex-direction:column; gap:8px; }
+.inf-upload input[type=file] { max-width:100%; }
