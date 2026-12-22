@@ -2,7 +2,7 @@
 // مش مربوط بالكتالوج، مختلف عن الكتالوج، خلص الرحلة ومستني يتضاف، آخر سحب). الضغط على منصة بيفتح مساحتها جوه البراند.
 // المدير (مدير المنتجات في البراند، مدير البراند، المالك، مدير النظام) بيشوف كل منصات البراند، ومسؤول المنصة بيشوف منصاته بس.
 import { h, empty, brandLogo } from '../core/ui.js';
-import { roleIn } from '../core/permissions.js';
+import { productChannels } from '../core/permissions.js';
 import { CONNECTORS } from '../connectors/index.js';
 import * as P from './products/model.js';
 import { pendingOn } from './products/market.js';
@@ -21,13 +21,6 @@ if (!document.getElementById('phub-css')) document.head.append(h('style', { id: 
 .phub-ch .warn { color:#b3261e; }
 `));
 
-// منصات البيع المتربطة في البراند اللي قسم المنتجات بيشتغل عليها، واللي الشخص ده يشوفها
-function channelsFor(brand, member, email) {
-  const live = P.PRODUCT_CHANNELS.filter(t => (brand.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
-  if (roleIn(member, brand.id, 'products') === 'manager') return live;
-  return live.filter(t => (brand.channels || []).some(c => c.type === t && String(c.owner || '').toLowerCase() === email));
-}
-
 async function brandBlock(store, brand, chs) {
   const [items, remote, cfg] = await Promise.all([
     store.mdocs(brand.id, 'products', 'items').catch(() => []),
@@ -44,7 +37,7 @@ async function brandBlock(store, brand, chs) {
     const pull = cfg.find(x => x.id === 'pull_' + t);
     const ready = pendingOn(live, t).length;
     const n = (label, v, warn = false) => [h('span', { class: 'muted' }, label), h('b', { class: warn && v ? 'warn' : '' }, v)];
-    return h('a', { class: 'phub-ch', href: `#/${brand.id}/products`, onclick: open(t) },
+    return h('a', { class: 'phub-ch', href: `#/${brand.id}/channels`, onclick: open(t) },
       h('h4', {}, `${CONNECTORS[t]?.icon || ''} ${CONNECTORS[t]?.name || t}`),
       h('div', { class: 'n' },
         ...n('على المنصة', rs.length), ...n('🟢 ظاهر', rs.filter(r => r.status === 'live').length),
@@ -53,13 +46,12 @@ async function brandBlock(store, brand, chs) {
       h('div', { class: 'small muted', style: 'margin-top:6px' }, pull ? `آخر سحب ${fmtAt(pull.at)}` : 'لسه ماتسحبش'));
   };
   return h('section', { class: 'phub-brand' },
-    h('h3', {}, brandLogo(brand, 26), brand.name, h('a', { class: 'small', href: `#/${brand.id}/products` }, `📋 الكتالوج (${live.length}) ←`)),
+    h('h3', {}, brandLogo(brand, 26), brand.name, h('a', { class: 'small', href: `#/${brand.id}/products` }, `🧭 رحلة المنتج (${live.length} في الكتالوج) ←`)),
     h('div', { class: 'phub-grid' }, chs.map(card)));
 }
 
-export async function render({ store, member, user, brands = [] }) {
-  const email = String(user?.email || member?.email || '').toLowerCase();
-  const list = brands.filter(b => !b.archived).map(b => [b, channelsFor(b, member, email)]).filter(([, chs]) => chs.length);
+export async function render({ store, member, brands = [] }) {
+  const list = brands.filter(b => !b.archived).map(b => [b, productChannels(member, b)]).filter(([, chs]) => chs.length);
   const root = h('div', { class: 'phub' },
     h('p', { class: 'muted' }, 'كل براند ومنصات البيع بتاعته. دوس على أي منصة تفتح مساحتها (منتجاتها ومخزونها، المقارنة، الرفع، والمستني يتضاف).'));
   if (!list.length) { root.append(empty('مفيش منصات بيع متربطة ليك في أي براند.')); return root; }

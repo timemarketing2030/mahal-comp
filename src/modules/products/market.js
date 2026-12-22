@@ -3,10 +3,6 @@
 import { h, empty } from '../../core/ui.js';
 import { CONNECTORS } from '../../connectors/index.js';
 
-// قنوات البيع اللي الشخص ده مسؤول عنها في البراند
-export const myChannels = (brand, email) => (brand?.channels || [])
-  .filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === String(email || '').toLowerCase() && CONNECTORS[ch.type]?.kind === 'sales')
-  .map(ch => ch.type);
 // المنتج خلص الرحلة (جاهز للرفع أو ظاهر) ولسه مش متعلّم إنه اترفع على القناة دي
 export const pendingOn = (items, type) => items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[type]);
 

@@ -4,12 +4,12 @@
 // البيانات: brands/<b>/m/products/items/<id> · costs/<id> (التكلفة، للمدير والحسابات بس) · remote/<منصة>_<رقم> (السيرفر بيكتبها)
 //           config/settings (أعمدة البراند الخاصة وإعدادات كل منصة)
 import { h, money, empty } from '../../core/ui.js';
-import { roleIn } from '../../core/permissions.js';
+import { roleIn, productChannels } from '../../core/permissions.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
 import * as J from './journey.js';
 import { journeyTab } from './journey-ui.js';
-import { readyOn, myChannels, pendingOn } from './market.js';
+import { readyOn, pendingOn } from './market.js';
 
 // المنصات وقدراتها من مكان واحد (P.CAPS في model.js): أي منصة بيع جديدة بتظهر هنا لوحدها
 const CHANNELS = P.PRODUCT_CHANNELS;
@@ -51,6 +51,7 @@ export async function render(ctx) {
   const { brand, member, role } = ctx;
   // الإدارة = مدير القسم أو مدير البراند (والمالك ومدير النظام بييجوا هنا «مدير»): الكتالوج والمنصات والنظام القديم والإعدادات.
   // الموظف شغله في «رحلة المنتج» بس: المشاهد المتابعة، والكاتب والمعتمد «مطلوب مني».
+  if (ctx.channel) ui.cmp = ctx.cmp || null; // أول تاب في المنصة (الكتالوج في المتجر الأساسي)، أو اللي اللينك طالبه
   const mgr = role === 'manager' || !!member?.brands?.[brand.id]?.manager;
   const can = {
     full: mgr,
@@ -64,12 +65,14 @@ export async function render(ctx) {
   // المالك بيشوف ملخص التكلفة والربح، والتفاصيل (عمود التكلفة والربح) لما يفتحها
   can.summary = can.costAccess;
   if (ui.detail == null) ui.detail = !(member?.isOwner && !member?.isAdmin);
+  // channel: القسم مفتوح جوه مساحة منصة في «المنصات» (منتجات المنصة دي بس، من غير التابات). من القايمة: الرحلة والأعمدة والنظام القديم
+  const channel = ctx.channel || null;
   const live = CHANNELS.filter(t => (brand.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
   ui.channel = live.includes(ui.channel) ? ui.channel : live[0] || null;
   const legacy = brand.modules?.products?.legacyUrl;
   const bar = h('div', { class: 'tabs' });
   const body = h('div', {});
-  const state = {};
+  const state = ctx.shared || {}; // «المنصات» بتشارك نفس الداتا بين المنصات عشان التنقل مايقراش كله من الأول
   const load = async () => {
     const [items, costs, remote, cfg, requests] = await Promise.all([
       ctx.store.mdocs(brand.id, 'products', 'items'),
@@ -89,42 +92,30 @@ export async function render(ctx) {
   };
   const draw = async (reload = true) => {
     if (reload || !state.items) { try { await load(); } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); } }
-    // اللي اسمه على مرحلة في الرحلة بيفتح على الرحلة، والباقي على الكتالوج
-    // مسؤول قناة بيع (أمازون، نون…) عنده تاب «منصاتي» زيادة
-    // كل منصة بيع متربطة ليها تاب لوحدها. المدير بيشوف كل المنصات، ومسؤول المنصة بيشوف منصاته بس.
-    const mine = myChannels(brand, ctx.user?.email || member?.email).filter(t => live.includes(t));
-    const chTabs = (can.full ? live : mine).map(t => [`ch:${t}`, `${CONNECTORS[t]?.icon || ''} ${CONNECTORS[t]?.name || t}`]);
-    const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي» أو صفحة المنصات: products:<منصة>[:ready]
-    if (want === 'market' || want?.startsWith('products:')) {
-      sessionStorage.removeItem('mahal_tab');
-      const [, t, sub] = want.split(':');
-      const pick = chTabs.find(x => x[0] === `ch:${t}`) || chTabs[0];
-      if (pick) { ui.tab = pick[0]; ui.cmp = want === 'market' || sub === 'ready' ? 'ready' : 'all'; }
-    }
-    // الكتالوج (الأصل) جوه المتجر الأساسي (سلة أو ووكومرس). لو البراند مالوش متجر أساسي متربط، بيفضل تاب لوحده
+    // الكتالوج (الأصل) جوه المتجر الأساسي (سلة أو ووكومرس) في «المنصات». لو البراند مالوش متجر أساسي متربط بيفضل تاب هنا
     const home = live.find(t => P.isPrimary(t, state.settings?.channels?.[t] || {}));
-    const tabs = can.full ? [['journey', '🧭 رحلة المنتج'], !home && ['catalog', '📋 الكتالوج'], ...chTabs, ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean)
-      : chTabs.length ? [['journey', '🧭 رحلة المنتج'], ...chTabs] : [];
-    if (ui.tab === 'catalog' && home) { ui.tab = `ch:${home}`; ui.cmp = 'catalog'; }
-    if (!ui.tab || !tabs.some(x => x[0] === ui.tab) && !(ui.tab === 'journey')) {
-      ui.tab = !can.full || (state.journey && J.dutiesOf(J.normalize(state.journey), (ctx.user?.email || member?.email || '').toLowerCase()).length) ? 'journey' : home ? `ch:${home}` : 'catalog';
-      if (ui.tab === `ch:${home}`) ui.cmp = 'catalog';
-    }
-    if (ui.tab.startsWith('ch:')) ui.channel = ui.tab.slice(3);
-    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; if (home && k === `ch:${home}`) ui.cmp = 'catalog'; draw(false); } }, l)));
-    if (ui.tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
+    const tabs = channel || !can.full ? [] : [['journey', '🧭 رحلة المنتج'], !home && ['catalog', '📋 الكتالوج'], ['settings', '⚙️ الأعمدة والإعدادات'], legacy && ['legacy', '🗄️ النظام القديم']].filter(Boolean);
+    if (!channel && !tabs.some(x => x[0] === ui.tab)) ui.tab = 'journey';
+    const tab = channel ? `ch:${channel}` : ui.tab;
+    bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === tab ? 'on' : '', onclick: () => { ui.tab = k; draw(false); } }, l)));
+    if (tab === 'legacy') return body.replaceChildren(h('div', { class: 'legacy', style: 'height:75vh' },
       h('div', { class: 'legacy-bar' }, 'تطبيق المنتجات القديم: للقراية بس من يوم التحويل (الشغل كله في «رحلة المنتج»). ', h('a', { href: legacy, target: '_blank', rel: 'noopener' }, 'افتحه في صفحة لوحده ↗')),
       h('iframe', { src: legacy, title: 'نظام المنتجات', style: 'width:100%;height:100%;border:0' })));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
       if (!state.items) await load();
-      const env = { ...ctx, can, live, state, redraw: draw, reload: load };
-      body.replaceChildren(ui.tab === 'journey' ? journeyTab(env) : ui.tab.startsWith('ch:') ? channelSpace(env, ui.tab.slice(3)) : ui.tab === 'settings' ? settingsTab(env) : catalogTab(env));
+      const env = { ...ctx, channel, can, live, state, redraw: draw, reload: load };
+      body.replaceChildren(channel ? channelSpace(env, channel) : tab === 'journey' ? journeyTab(env) : tab === 'settings' ? settingsTab(env) : catalogTab(env));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
-  await draw();
-  return h('div', { class: 'prd' }, bar, body);
+  await draw(!state.items);
+  const mine = channel ? [] : productChannels(member, brand);
+  return h('div', { class: 'prd' }, tabsNote(brand, mine), bar.childElementCount ? bar : null, body);
 }
+
+// سطر بيدلّ على مكان منتجات كل منصة (بقت جوه «المنصات»)
+const tabsNote = (brand, types) => types.length ? h('p', { class: 'muted small' }, 'منتجات كل منصة جوه مساحتها في «المنصات»: ',
+  types.flatMap((t, i) => [i ? ' · ' : null, h('a', { href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'products:' + t) }, `${CONNECTORS[t]?.icon || ''} ${CONNECTORS[t]?.name || t}`)])) : null;
 
 // أعمدة البراند الخاصة (زي نوتات العطر ونوع العود)
 const customFields = s => (s.fields || []).filter(f => f && f.id && f.label);
@@ -435,10 +426,10 @@ async function pushDialog(env, ids) {
   const { store, brand } = env;
   const live = env.live.filter(c => PUSH_CHANNELS.includes(c));
   if (!live.length) return toast('مفيش منصة متربطة نقدر نرفع عليها.');
-  let channel = live.includes(ui.channel) ? ui.channel : live[0];
+  let channel = live.includes(env.channel) ? env.channel : live.includes(ui.channel) ? ui.channel : live[0];
   const out = h('div', {}, h('p', { class: 'muted' }, 'بيجهّز المعاينة (بيسحب منتجات المنصة الأول عشان يقارن)…'));
   // جوه مساحة منصة: الرفع على المنصة دي بس
-  const pick = live.length > 1 && !ui.tab?.startsWith('ch:') ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
+  const pick = live.length > 1 && !env.channel ? h('div', { class: 'tabs small-tabs' }, live.map(c => h('button', { class: c === channel ? 'on' : '', onclick: () => { channel = c; box.close(); ui.channel = c; pushDialog(env, ids); } }, CONNECTORS[c]?.name))) : null;
   const box = modal(h('h3', {}, `🚀 الرفع على ${CONNECTORS[channel]?.name}`), pick, out);
   const ACT = { create: '🆕 هيتعمل جديد', update: '✏️ هيتحدّث', variant: '🧩 خيار جوه المنتج الأساسي', same: '✔️ زي ما هو', blocked: '⛔ ناقص', skip: '—' };
   const table = plan => h('div', { class: 'table-wrap' }, h('table', { class: 'diff' }, h('thead', {}, h('tr', {}, ['المنتج', 'اللي هيحصل', 'التفاصيل', ''].map(x => h('th', {}, x)))),

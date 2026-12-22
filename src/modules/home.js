@@ -1,6 +1,6 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
-import { moduleById } from './index.js';
+import { moduleById, navOf } from './index.js';
 import { roleIn, hasRoleIn, modulesFor } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
@@ -187,7 +187,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
     const watch = m => role(m) === 'viewer' || !role(m);
     const sorted = [...mods].sort((a, b) => watch(a) - watch(b) || num(b.id) - num(a.id));
     const tile = m => h('a', { class: 'my-tile' + (watch(m) ? ' watch' : '') + (hot(m.id) ? ' hot' : ''), href: `#/${brand.id}/${m.id}`, title: watch(m) ? 'متابعة (قراية بس)' : 'قسم شغلك' },
-      h('span', { class: 'ic' }, m.icon), h('span', { class: 'nm' }, m.name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null);
+      h('span', { class: 'ic' }, navOf(m).icon), h('span', { class: 'nm' }, navOf(m).name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null);
     // اللي عنده أقسام كتير (مدير براند مثلًا): الأقسام اللي فيها حاجة مستنياه بس تبان، والباقي مطوي تحت «باقي الأقسام»
     const busy = sorted.filter(m => num(m.id)), rest = sorted.filter(m => !num(m.id));
     if (sorted.length > TILES_MAX && !loading) {
@@ -202,7 +202,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t)))));
   for (const [k, l] of [...by]) { const rest = l.filter(t => !urgent.includes(t)); if (rest.length) by.set(k, rest); else by.delete(k); }
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
-  if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m?.icon || '📌'} ${m?.name || 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
+  if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m ? navOf(m).icon : '📌'} ${m ? navOf(m).name : 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
   else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
   if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t))));
   if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t))));
@@ -312,7 +312,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       if (open) out.push({ icon: c.icon, text: `طلبات ${c.name} مفتوحة`, count: open, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type, warn: true });
       else if (roleIn(member, brand.id, 'orders')) out.push({ icon: c.icon, text: `طلبات ${c.name} النهارده`, count: td, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type });
       const left = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]).length;
-      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/products`, tab: 'products:' + ch.type + ':ready' });
+      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/channels`, tab: 'products:' + ch.type + ':ready' });
     }
   })().catch(() => {}));
   const ar = roleIn(member, brand.id, 'ads');
