@@ -417,12 +417,13 @@ export function byAdCampaign(collabs, stats) {
 // ─────────── الكامبين (التعميد) ───────────
 // التعاون اللي بيتعمل لكل بلوجر في الكامبين: بياخد كل حاجة من الكامبين، وبيحافظ على اللي اتكتب فيه قبل كده (المرحلة والنتايج والدفع)
 // شروط كل بلوجر في الكامبين (اسلام: الاستلام والسكريبت والمقابل بيتحددوا لكل بلوجر لوحده):
-// camp.terms[personId] = { delivery, mode, kind, amount }، واللي مش متحدد بياخد قيمة الكامبين القديمة أو الافتراضي
+// camp.terms[personId] = { delivery, mode, kind, amount, time, place, deliverables } (والساعة والمكان والمطلوب كمان لكل بلوجر)، واللي مش متحدد بياخد قيمة الكامبين القديمة أو الافتراضي
 export function termsFor(camp, personId) {
   const t = camp?.terms?.[personId] || {};
   const kind = t.kind || camp?.pay?.kind || 'product';
   return { delivery: t.delivery || camp?.delivery || 'ship', mode: t.mode || camp?.script?.mode || 'free', kind,
-    amount: kind === 'product' ? 0 : n(t.amount ?? camp?.pay?.amount) };
+    amount: kind === 'product' ? 0 : n(t.amount ?? camp?.pay?.amount),
+    time: t.time ?? camp?.time ?? '', place: t.place ?? camp?.place ?? '', deliverables: t.deliverables ?? camp?.deliverables ?? '' };
 }
 export function collabFromCampaign(camp, person, old = {}) {
   const T = termsFor(camp, person.id), kind = T.kind, fee = T.amount;
@@ -433,10 +434,10 @@ export function collabFromCampaign(camp, person, old = {}) {
     title: old.title || camp.name || '',
     type: kind === 'product' ? 'gift' : 'paid', payKind: kind,
     stage: old.stage || 'agreed',
-    delivery: T.delivery, visitAt: camp.date ? `${camp.date}${camp.time ? 'T' + camp.time : ''}` : '',
+    delivery: T.delivery, place: T.place, visitAt: camp.date ? `${camp.date}${T.time ? 'T' + T.time : ''}` : '',
     dueDate: old.dueDate || camp.date || '',
     script: scriptFor(camp, person.id),
-    deliverables: old.deliverables || camp.deliverables || '',
+    deliverables: T.deliverables || old.deliverables || '',
     products: kind === 'cash' ? [] : (camp.products || []).map(x => ({ ...x })),
     fee: old.paid ? old.fee : fee,
     results: old.results || {}, deleted: false,
