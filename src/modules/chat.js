@@ -234,7 +234,7 @@ export async function render({ store, member, user, brands = [] }) {
       panel.replaceChildren(...(rows.length ? rows : [h('small', { class: 'muted' }, 'مفيش رحلة منتج متاحة ليك.')]));
     };
     // 📁 مكان في مكتبة الميديا (صور المنتجات): قسم المتجر أو منتج، واللينك بيفتح الفولدر ده في المكتبة
-    const libBrands = brands.filter(b => b.modules?.content?.enabled && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
+    const libBrands = brands.filter(b => b.modules?.content?.enabled && (b.modules.content.native || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
     const libPick = async (bid = null, cat = null) => {
       if (bid == null && !panel.hidden && panel.dataset.kind === 'lib') { panel.hidden = true; return; }
       panel.dataset.kind = 'lib'; panel.hidden = false;
