@@ -2457,11 +2457,15 @@ async function csClearEscalation(brandId, id, taskId) {
   if (taskId) await clearNotices('task:' + taskId);
 }
 
-async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
+async function csIngest({ brandId, brand, cfg, bot, stateRef, state }, body) {
   const now = new Date();
   const p = cs.cleanPush(body);
   const members = await allMembers();
-  const agents = cs.agentsFor(members, brandId, cfg, 'service'), sellers = cs.agentsFor(members, brandId, cfg, 'sales'), managers = cs.managersFor(members, brandId);
+  // المستلم المحدد في قواعد البراند (handoffTo) بيستلم التصعيدات كمان، والمتابع ياخد علم بس. إعداد القسم نفسه (assignees) بيغلب.
+  const own = !!String(cfg.assignees || '').trim(), service = cs.agentsFor(members, brandId, cfg, 'service');
+  const people = handoffPeople(members, await loadRules(db, WS, brandId), service);
+  const agents = own ? service : people.agents, watchers = people.watchers, fixed = own || agents !== service;
+  const sellers = cs.agentsFor(members, brandId, cfg, 'sales'), managers = cs.managersFor(members, brandId);
   const from = { email: `bot:${CS}`, name: bot };
   const counts = { newEscalations: 0, newQuestions: 0, newCoupons: 0, newLeads: 0, report: false };
 
@@ -2476,19 +2480,37 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
       if (e.status !== 'resolved') {
         const agent = cs.pickAgent(agents, load);
         if (agent) {
-          const t = cs.escalationTask(e, { brandId, bot, agent });
+          const t = cs.escalationTask(e, { brandId, bot, agent, brandName: brand.name, watchers });
           const tref = db.collection(`${WS}/tasks`).doc();
           await tref.set({ ...t, done: false, at: now });
           load[t.assignee] = (load[t.assignee] || 0) + 1;
           Object.assign(doc, { taskId: tref.id, assignee: t.assignee, assigneeName: t.assigneeName });
-          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: t.details, long: true, link: csLink(brandId), brandId }, from);
+          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: t.details, long: true, link: '#/all/mytasks', brandId }, from);
+          const fyi = watchers.filter(x => x !== t.assignee);
+          if (fyi.length) await notifyUsers(fyi, { type: 'info', title: `👀 للعلم: عميل محتاج رد، عند ${t.assigneeName}`, body: 'للمتابعة بس، مش مطلوب منك حاجة.', link: csLink(brandId), brandId }, from);
         }
         counts.newEscalations++;
       }
       await ref.set(doc);
       continue;
     }
-    const patch = { ...e, summary: e.summary || old.summary || null };
+    const patch = { ...e, summary: e.summary || old.summary || null, customerName: e.customerName || old.customerName || null, customerPhone: e.customerPhone || old.customerPhone || null };
+    const cur = { ...old, ...patch };
+    if (e.status !== 'resolved' && old.taskId) {
+      const tref = db.doc(`${WS}/tasks/${old.taskId}`), t0 = (await tref.get()).data();
+      const agent = t0 && !t0.done && cs.misplaced(cur, agents, fixed) ? cs.pickAgent(agents, load) : null;
+      const fresh = cur.customerPhone !== (old.customerPhone || null) || cur.customerName !== (old.customerName || null);
+      if (t0 && !t0.done && (agent || fresh)) {
+        const t = cs.escalationTask(cur, { brandId, bot, agent: agent || { email: t0.assignee, name: t0.assigneeName }, brandName: brand.name, watchers });
+        await tref.update({ title: t.title, details: t.details, contact: t.contact, ref: t.ref, watchers, assignee: t.assignee, assigneeName: t.assigneeName });
+        if (agent) {
+          load[t.assignee] = (load[t.assignee] || 0) + 1;
+          Object.assign(patch, { assignee: t.assignee, assigneeName: t.assigneeName });
+          await clearNotices('task:' + old.taskId);
+          await notifyUsers([t.assignee], { type: 'task', key: 'task:' + old.taskId, title: t.title, body: t.details, long: true, link: '#/all/mytasks', brandId }, from);
+        }
+      }
+    }
     if (e.status === 'resolved' && old.taskId) await db.doc(`${WS}/tasks/${old.taskId}`).set({ done: true, doneAt: now, note: `اتقفلت في لوحة ${bot}` }, { merge: true });
     if (e.status === 'resolved' && old.status !== 'resolved') await csClearEscalation(brandId, e.id, old.taskId);
     // الموظف علّم المهمة «خلصت» والتصعيد لسه مفتوح هناك ← نطلب من الجسر يقفله
@@ -2502,8 +2524,8 @@ async function csIngest({ brandId, cfg, bot, stateRef, state }, body) {
     }
     // متأخر ← مدير المبيعات/خدمة العملاء/البراند يتبلّغ (مش اللي ماسكه بس). المالك مشاهد فمش بيتبلّغ.
     if (cs.overdueAlert(e, old, now)) {
-      const to = managers.filter(m => m.isAdmin || !m.isOwner).map(m => String(m.email).toLowerCase()).filter(x => x !== old.assignee);
-      if (to.length) await notifyUsers(to, { type: 'task', key: `cso:${brandId}:${e.id}`, title: `⏰ عميل مستني رد من ${old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
+      const to = managers.filter(m => m.isAdmin || !m.isOwner).map(m => String(m.email).toLowerCase()).filter(x => x !== (patch.assignee || old.assignee));
+      if (to.length) await notifyUsers(to, { type: 'task', key: `cso:${brandId}:${e.id}`, title: `⏰ عميل مستني رد من ${patch.assigneeName || old.assigneeName || 'الفريق'} وعدّى ميعاده`, body: [e.customerName || old.customerName, e.summary || old.summary].filter(Boolean).join(': ') || 'تصعيد متأخر في المساعد', link: csLink(brandId), brandId }, from);
       patch.overdueNotified = now.toISOString();
     }
     await ref.set(patch, { merge: true });

@@ -6,6 +6,9 @@
 import { h, empty } from '../../core/ui.js';
 import { DEF_TPL, CART_TPL, SAT_TPL, REMIND_TPL } from './templates.js';
 import { FIREBASE } from '../../core/config.js';
+import * as M from './manage-model.js';
+import * as P from './rep-model.js';
+import { makeCards, dialog, toast, chatBtn, waIcon, waHref, tag, dl, divider, field, fmt, timeTx, searchBox, expireLeads, printNode } from './cards.js';
 
 const ST = { talked: 'تواصلت معاه', interested: 'مهتم', noanswer: 'ما رد', later: 'يتواصل لاحقاً', sold: 'اشترى ✓', notint: 'غير مهتم', wrong: 'رقم غلط', nowa: 'مفيهوش واتساب', dnc: 'لا تتواصل معه' };
 const OBJ = ['', 'السعر غالي', 'تكلفة/مدة الشحن', 'مش محتاج دلوقتي', 'جرّب قبل كده ومعجبوش', 'بيقارن بمكان تاني', 'مشكلة في الدفع', 'تاني'];
@@ -23,11 +26,7 @@ const KIND = { cust: 'عميل', cart: 'سلة متروكة', sat: 'رضا ال�
 export const ymd = (d = new Date()) => new Date(new Date(d).getTime() + 3 * 36e5).toISOString().slice(0, 10);
 export const addDays = (n, from = ymd()) => { const x = new Date(String(from).slice(0, 10) + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 export const seedIdx = (p, n) => n ? [...String(p || '')].reduce((a, ch) => a + (+ch || 0), 0) % n : 0;
-const fmt = v => Math.round(+v || 0).toLocaleString('en');
-const dStr = d => !d ? '' : typeof d === 'string' ? (d.length > 10 ? ymd(d) : d) : d.toDate ? ymd(d.toDate()) : ymd(d);
-const daysSince = ds => Math.max(0, Math.round((Date.parse(ymd() + 'T00:00:00Z') - Date.parse(String(ds).slice(0, 10) + 'T00:00:00Z')) / 864e5));
-const agoTx = ls => { if (!ls) return 'ما اشترى'; const d = Math.round((Date.now() - Date.parse(ls + 'T00:00:00')) / 864e5); return d < 1 ? 'النهارده' : d < 30 ? `من ${d} يوم` : d < 365 ? `من ${Math.round(d / 30)} شهر` : `من ${(d / 365).toFixed(1)} سنة`; };
-export const normP = v => { let d = String(v || '').replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('05')) d = '966' + d.slice(1); else if (d.startsWith('5') && d.length === 9) d = '966' + d; return d; };
+export const normP = P.normP;
 
 // خطة عملاء اليوم: نفس loadPlan في التطبيق القديم (المتأخر من الأيام اللي فاتت، بعدين المتابعات المستحقة، بعدين الجداد بالأهمية)
 export async function buildPlan(R, team, em, today = ymd(), dry = false) {
@@ -79,7 +78,6 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   const strict = team.strictLog !== false;
   const col = c => F.collection(db, c);
   const get = async q => { try { return (await F.getDocs(q)).docs.map(d => ({ id: d.id, ...d.data() })); } catch { return []; } };
-  const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4500); };
   const sallaApi = async (action, args) => {
     const t = await R.token();
     const r = await fetch(SALLA_API, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + t }, body: JSON.stringify({ action, args, brandId: brand.id }) });
@@ -101,32 +99,34 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     return sig(vary(fillT(t.t, k, pr).replaceAll('{المنتجات}', pr || 'منتجاتنا').replaceAll('{المبلغ}', fmt(k.total)), k.p)) + (k.url ? '\n\nرابط سلتك تكمّل منه الدفع مباشرة:\n' + k.url : '');
   };
   const satMsg = (f, i) => sig(vary(fillT(SAT_TPL[i ?? seedIdx(f.p, SAT_TPL.length)].t, f, f.prod || 'طلبك'), f.p));
-  const waHref = (p, text) => `https://wa.me/${p}${text ? '?text=' + encodeURIComponent(text) : ''}`;
 
   // الداتا
-  let plan, custs, D, pend, motD, sec = null;
-  const root = h('div', { class: 'sw' });
-  const viewBar = viewAs ? h('div', { class: 'card small', style: 'border-color:#b8862f' }, `👁️ دي شاشة ${team.reps[em]} زي ما بيشوفها — للعرض بس، أي حفظ هيترفض.`) : null;
+  let plan, custs, D, pend, motD, pace = null, tab = 'today', sec = null, pushed = false;
+  const dlgOpen = () => !!document.querySelector('dialog[open]');
+  const root = h('div', { class: 'sw rep' });
+  const viewBar = viewAs ? h('div', { class: 'card small', style: 'border-color:#b8862f' }, `👁️ لوحة ${name} زي ما بيشوفها — للعرض بس، أي حفظ هيترفض.`) : null;
   async function load() {
     plan = await buildPlan(R, team, em, today, !!viewAs);
     F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { lastOpen: new Date().toISOString(), notif: 'Notification' in window ? Notification.permission : 'none', ...(plan.openedAt ? {} : { openedAt: new Date().toISOString() }) }).catch(() => {});
-    const [cs, carts, fus, leads, reps, sends] = await Promise.all([
+    const [cs, carts, fus, leads, reps, sends, pc] = await Promise.all([
       Promise.all((plan.ids || []).map(id => R.one('customers', id).catch(() => null))),
       get(F.query(col('carts'), F.where('rep', '==', em), F.where('outcome', '==', 'open'))),
       get(F.query(col('followups'), F.where('rep', '==', em))),
       get(F.query(col('leads'), F.where('rep', '==', em))),
       get(F.query(col('replies'), F.where('to', '==', em), F.where('status', '==', 'open'))),
-      get(F.query(col('sends'), F.where('rep', '==', em), F.where('logged', '==', false)))]);
-    custs = cs.filter(Boolean);
+      get(F.query(col('sends'), F.where('rep', '==', em), F.where('logged', '==', false))),
+      R.one('pace', 'wa').catch(() => null)]);
+    pace = pc || pace; custs = cs.filter(Boolean);
     // الرضا اللي عدّى وقته من غير رد بيطلع (متأخر نسأل عن التجربة)
     const cut = addDays(-satExpire);
-    for (const f of fus.filter(f => f.status === 'open' && f.due < cut)) { try { await F.updateDoc(F.doc(db, 'followups', f.id), { status: 'expired', doneAt: new Date().toISOString() }); f.status = 'expired'; } catch {} }
+    for (const f of fus.filter(f => f.status === 'open' && f.due < cut)) { if (viewAs) { f.status = 'expired'; continue; } try { await F.updateDoc(F.doc(db, 'followups', f.id), { status: 'expired', doneAt: new Date().toISOString() }); f.status = 'expired'; } catch {} }
     D = { carts, fus, leads, reps }; pend = sends;
     const m0 = today.slice(0, 8) + '01', w7 = addDays(-6);
     const [rows, sent] = await Promise.all([get(F.query(col('stats'), F.where('day', '>=', m0 < w7 ? m0 : w7))), R.one('dayreports', em + '__' + today).catch(() => null)]);
-    motD = { rows, sent };
+    motD = { rows, sent, sales: null };
   }
   const sentSet = () => new Set(pend.map(x => x.p));
+  const opened = p => sentSet().has(p) || (!!p && pace?.p === p); // اتفتحله الواتساب من هنا، فالسكرين اختياري
   function groups() {
     const S = sentSet(), done = new Set(plan.done || []);
     const cust = { all: custs, hit: custs.filter(c => done.has(c.id) || S.has(c.id)) };
@@ -149,54 +149,48 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   const bump = (kind, sold) => F.setDoc(F.doc(db, 'stats', em + '__' + today), { rep: em, name, day: today, ...(kind ? { contacts: F.increment(1), [kind]: F.increment(1) } : {}), ...(sold ? { sales: F.increment(1) } : {}) }, { merge: true }).catch(() => {});
   const markLogged = async p => { for (const x of pend.filter(x => x.p === p && x.id)) F.updateDoc(F.doc(db, 'sends', x.id), { logged: true, loggedAt: new Date().toISOString() }).catch(() => {}); pend = pend.filter(x => x.p !== p); };
 
-  // فتح الواتساب لعميل جديد: نفس حماية الرقم المشترك
-  async function openWa(e, { p, n, k, ref }) {
-    e.preventDefault();
-    const href = e.currentTarget.href, win = window.open('about:blank', '_blank');
-    const go = () => { if (win) win.location.href = href; else location.href = href; };
-    const stop = m => { win?.close(); toast(m); };
+  // فتح الواتساب لعميل جديد: نفس حماية الرقم المشترك. الفحص من آخر حالة وصلت (متابعة حية)، فاللينك بيفتح طبيعي على الموبايل.
+  function openWa(e, { p, n, k, ref }, after) {
+    const stop = m => { e.preventDefault(); toast(m); };
+    if (viewAs) return stop('👁️ إنت بتشوف بعين الموظف — الواتساب بيتفتح من عنده');
+    const go = () => { setTimeout(() => { if (!dlgOpen()) draw(); after?.(); }, 400); };
     if (sentSet().has(p)) return go();
     if (strict) {
       const over = deadline().over && !!team.lockAfterShift, old = pend.filter(x => x.p !== p && (x.day < today || over));
-      if (old.length) { stop(`فيه ${old.length} بعتّلهم ولسه ما بعتّش تقريرهم — اكتب تقريرهم الأول وبعدين تقدر تبعت لعملاء جداد`); sec = 'pend'; return draw(); }
+      if (old.length) { stop(`فيه ${old.length} بعتّلهم ولسه ما بعتّش تقريرهم — اكتب تقريرهم الأول وبعدين تقدر تبعت لعملاء جداد`); if (!dlgOpen()) nav('today', 'pend'); return; }
     }
-    try {
-      const pace = (await R.one('pace', 'wa')) || {};
-      if (pace.p !== p) {
-        const cap = +(team.waDaily || 25), used = pace.day === today ? +pace.n || 0 : 0;
-        if (used >= cap) return stop(`وصلنا الحد اليومي للرقم (${cap} محادثة جديدة) — كمّلوا بكرة. الرد على اللي بيكلمونا مسموح عادي.`);
-        const left = (+pace.at || 0) + Math.max(0, +(team.waGap ?? 3)) * 6e4 - Date.now();
-        if (left > 0) { const m = Math.floor(left / 6e4), s = Math.ceil(left % 6e4 / 1e3); return stop(`استنى ${m ? m + ' دقيقة و' : ''}${s} ثانية قبل الرسالة الجاية — ${pace.by && pace.by !== name ? pace.by + ' لسه باعت' : 'حماية للرقم من الحظر'}`); }
-        await F.setDoc(F.doc(db, 'pace', 'wa'), { at: Date.now(), by: name, p, day: today, n: used + 1 });
-        if (cap - used - 1 <= 5) setTimeout(() => toast(`فاضل ${cap - used - 1} محادثة جديدة النهارده على الرقم`), 400);
-      }
-      const r = { rep: em, repName: name, p, n: n || '', k, ref: ref || '', at: new Date().toISOString(), day: today, logged: false };
-      const d = await F.addDoc(col('sends'), r); pend.push({ id: d.id, ...r });
-    } catch (x) { return stop('⚠️ ' + (x.code || x.message)); }
-    go(); setTimeout(draw, 400);
+    if (pace?.p !== p) {
+      const cap = +(team.waDaily || 25), used = pace?.day === today ? +pace.n || 0 : 0;
+      if (used >= cap) return stop(`وصلنا الحد اليومي للرقم (${cap} محادثة جديدة) — كمّلوا بكرة. الرد على اللي بيكلمونا مسموح عادي.`);
+      const left = (+pace?.at || 0) + Math.max(0, +(team.waGap ?? 3)) * 6e4 - Date.now();
+      if (left > 0) { const m = Math.floor(left / 6e4), s = Math.ceil(left % 6e4 / 1e3); return stop(`استنى ${m ? m + ' دقيقة و' : ''}${s} ثانية قبل الرسالة الجاية — ${pace.by && pace.by !== name ? pace.by + ' لسه باعت' : 'حماية للرقم من الحظر'}`); }
+      pace = { at: Date.now(), by: name, p, day: today, n: used + 1 };
+      F.setDoc(F.doc(db, 'pace', 'wa'), pace).catch(x => toast('⚠️ ' + (x.code || x.message)));
+      if (cap - used - 1 <= 5) setTimeout(() => toast(`فاضل ${cap - used - 1} محادثة جديدة النهارده على الرقم`), 400);
+    }
+    const d = F.doc(col('sends')), r = { rep: em, repName: name, p, n: n || '', k, ref: ref || '', at: new Date().toISOString(), day: today, logged: false };
+    pend.push({ id: d.id, ...r });
+    F.setDoc(d, r).catch(x => { pend = pend.filter(y => y.id !== d.id); toast('⚠️ ما اتسجلش إنك بعتّله: ' + (x.code || x.message)); });
+    go();
   }
-  const waBtn = (o, text, label = '📲 واتساب') => h('a', { class: 'btn small primary', href: waHref(o.p, text), target: '_blank', rel: 'noopener', onclick: e => openWa(e, o) }, sentSet().has(o.p) ? '💬 افتح المحادثة' : label);
-  const chatBtn = (p, label = '💬 المحادثة') => h('a', { class: 'btn small', href: waHref(p), target: '_blank', rel: 'noopener' }, label);
+  const waBtn = (o, text, label = 'واتساب', after = null, full = false) => h('a', { class: 'btn wa', style: full ? 'grid-column:1/-1' : null, href: waHref(o.p, text), target: '_blank', rel: 'noopener', onclick: e => openWa(e, o, after) }, waIcon(), ' ' + (sentSet().has(o.p) && !after ? 'افتح المحادثة' : label));
 
   // ───── الحوارات ─────
   function compress(file) {
     return new Promise((res, rej) => { const img = new Image(); img.onload = () => { const m = 900, r = Math.min(1, m / Math.max(img.width, img.height)); const cv = document.createElement('canvas'); cv.width = Math.round(img.width * r); cv.height = Math.round(img.height * r); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); let q = .6, u = cv.toDataURL('image/jpeg', q); while (u.length > 350000 && q > .25) { q -= .1; u = cv.toDataURL('image/jpeg', q); } URL.revokeObjectURL(img.src); res(u); }; img.onerror = rej; img.src = URL.createObjectURL(file); });
   }
-  function dialog(...kids) {
-    const d = h('dialog', { class: 'sw-dlg' }); const close = () => { d.close(); d.remove(); };
-    d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), ...kids);
-    document.body.append(d); d.showModal(); return close;
-  }
-  const field = (l, el, hint) => h('label', { class: 'f' }, h('span', {}, l), el, hint ? h('small', { class: 'muted' }, hint) : null);
   function shotZone(label, onShot) {
-    const inp = h('input', { type: 'file', accept: 'image/*', style: 'display:none' }), img = h('img', { style: 'display:none;max-width:100%;border-radius:8px;margin-top:6px' });
+    const inp = h('input', { type: 'file', accept: 'image/*', style: 'display:none' }), img = h('img', { class: 'shot', style: 'display:none' });
     const b = h('b', {}, label);
-    const take = async f => { if (!f) return; try { const s = await compress(f); img.src = s; img.style.display = ''; b.textContent = '✓ الإثبات اترفع — دوس لو عايز تغيّره'; onShot(s); } catch { toast('الصورة مش مقروءة، جرّب صورة تانية.'); } };
+    const take = async f => { if (!f) return; try { const s = await compress(f); img.src = s; img.style.display = ''; b.textContent = '✓ الإثبات اترفع — دوس لو عايز تغيّره'; zone.classList.add('got'); onShot(s); } catch { toast('الصورة مش مقروءة، جرّب صورة تانية.'); } };
     inp.onchange = () => take(inp.files[0]);
-    const zone = h('label', { class: 'sw-shot' }, inp, h('span', { style: 'font-size:1.6em' }, '📷'), b, h('small', { class: 'muted' }, 'في الشات صوّر الشاشة وارجع دوس هنا — أو الصق الصورة Ctrl+V'));
+    const zone = h('label', { class: 'sw-shot' }, inp, h('span', { style: 'font-size:1.6em' }, '📷'), b, h('small', { class: 'muted' }, matchMedia('(pointer:fine)').matches ? 'دوس هنا واختار الصورة — أو الصقها Ctrl+V' : 'في الشات صوّر الشاشة (زرار الباور + خفض الصوت)، وارجع دوس هنا — آخر لقطة بتظهر أول صورة'));
     return { el: h('div', {}, zone, img), take, setLabel: t => { b.textContent = t; } };
   }
-  const quick = (note, onSt) => h('div', { class: 'chips' }, QUICK.map(([st, t]) => h('button', { type: 'button', class: 'chip', onclick: () => { const x = t.replace(/^\S+\s/, ''); note.value = note.value ? note.value + '\n' + x : x; onSt(st); } }, t)));
+  // التقارير الجاهزة: من إعدادات الفريق (quickNotes) لو موجودة. دوسة بتكتب التقرير وتختار النتيجة.
+  const quick = (note, onSt) => { const box = h('div', { class: 'fchips' });
+    box.append(...(team.quickNotes?.length ? team.quickNotes : QUICK).map(([st, t]) => h('button', { type: 'button', class: 'fchip', onclick: e => { const x = t.replace(/^\S+\s/, '').trim(), v = note.value.trim(); note.value = v ? v + ' — ' + x : x; onSt(st); for (const c of box.children) c.classList.toggle('on', c === e.currentTarget); } }, t)));
+    return box; };
   function sallaBox(phone) {
     const body = h('div', { class: 'small muted' }, 'بيحمّل…'); let done = false;
     const d = h('details', { class: 'card' }, h('summary', {}, h('b', {}, '📦 طلباته من سلة')), body);
@@ -237,7 +231,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const phone = cart ? cart.p : c.id, tpls = cart ? CART_TPL : custTpl;
     const tplSel = h('select', {}, tpls.map((t, i) => h('option', { value: i }, t.n)));
     tplSel.value = String(cart ? seedIdx(cart.p, tpls.length) : pickTpl(c.id, tpls));
-    const wa = waBtn({ p: phone, n: c.n, k: cart ? 'cart' : 'cust', ref: cart ? cart.id : '' }, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value), 'فتح واتساب');
+    const wa = waBtn({ p: phone, n: c.n, k: cart ? 'cart' : 'cust', ref: cart ? cart.id : '' }, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value), 'فتح واتساب', () => upd());
     tplSel.onchange = () => { wa.href = waHref(phone, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value)); };
     const sel = h('select', {}, Object.entries(ST).map(([k, v]) => h('option', { value: k }, v)));
     const ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: 302799589' });
@@ -249,7 +243,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const msg = h('p', { class: 'small', style: 'color:#b3261e' });
     let shot = null;
     const zone = shotZone(opts.fromChat ? 'رجعت من الشات؟ دوس هنا واختار آخر لقطة' : 'ارفع سكرين شوت المحادثة', s => { shot = s; });
-    const upd = () => { next.value = FOLLOW[sel.value] ? addDays(FOLLOW[sel.value]) : ''; if (sentSet().has(phone)) zone.setLabel('سكرين اختياري — إنت فتحت له الواتساب من هنا'); };
+    const upd = () => { next.value = FOLLOW[sel.value] ? addDays(FOLLOW[sel.value]) : ''; if (!shot && opened(phone)) { zone.setLabel('سكرين اختياري — إنت فتحت له الواتساب من هنا'); zone.el.style.opacity = .7; } };
     sel.onchange = upd; if (opts.st) sel.value = opts.st; upd();
     ord.addEventListener('input', () => { if (ord.value.replace(/\D/g, '').length >= 6 && sel.value !== 'sold') { sel.value = 'sold'; upd(); } });
     const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ التواصل');
@@ -257,7 +251,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     save.onclick = async () => {
       const st = sel.value, o = ord.value.replace(/\D/g, ''), n = note.value.trim().slice(0, 1500), nx = next.value;
       if (n.length < 15 && !['noanswer', 'wrong'].includes(st)) return msg.textContent = 'اكتب تقرير المحادثة: العميل قال إيه وإنت رديت بإيه (سطر على الأقل).';
-      if (!shot && !sentSet().has(phone)) return msg.textContent = 'افتح الواتساب للعميل من زرار التطبيق الأول — أو ارفع سكرين شوت من المحادثة.';
+      if (!shot && !opened(phone)) return msg.textContent = 'افتح الواتساب للعميل من زرار التطبيق الأول — أو ارفع سكرين شوت من المحادثة.';
       if (st === 'sold' && !/^\d{6,12}$/.test(o)) return msg.textContent = 'اكتب رقم الطلب من سلة صح (أرقام بس، زي 302799589).';
       const wD = new Date(when.value || Date.now());
       if (isNaN(wD) || wD > new Date(Date.now() + 6e4)) return msg.textContent = 'وقت التواصل مش مظبوط.';
@@ -286,8 +280,8 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       couponBtn({ id: phone, n: c.n }, cart, note),
       field('النتيجة', sel), sallaBox(phone),
       field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها «اشترى» — والقيمة والمنتجات بنسحبها من سلة ونتأكد منها'), orderCheck(ord, phone),
-      field('وقت التواصل الفعلي (لو كلمته قبل كده غيّره)', when), field('يرجع لقائمة العملاء يوم', next),
-      h('div', { class: 'ff-files' }, chatBtn(phone, '💬 افتح المحادثة عشان تصوّرها')), zone.el,
+      field('وقت التواصل الفعلي (لو كلمته قبل كده غيّره)', when), field('يرجع لقائمة العملاء يوم (المتابعة الأيام الجاية بتبقى من «متابعاتي»)', next),
+      h('div', { class: 'ff-files' }, chatBtn(phone, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el,
       h('div', { class: 'f' }, '⚡ تقرير جاهز (دوسة واحدة)', quick(note, v => { if (ST[v]) { sel.value = v; upd(); } })),
       field('تقرير المحادثة (إجباري) — العميل قال إيه وإنت رديت بإيه', note), field('المنتجات اللي سأل عنها أو مهتم بيها', interest), field('سبب عدم الشراء / اعتراض العميل', obj), save, msg);
     const dlgEl = save.closest('dialog');
@@ -309,9 +303,9 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   // متابعة عميل اتكلم قبل كده (followDialog)
   function followDialog(l, preset) {
     let st = preset || 'talked', shot = null;
-    const chips = h('div', { class: 'chips' }), ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: 302799589' });
+    const chips = h('div', { class: 'fchips' }), ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: 302799589' });
     const note = h('textarea', { rows: 3, placeholder: 'مثال: لسه ماردّش على العرض، قال هيطلب بعد الراتب.' }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
-    const setSt = v => { st = v; chips.replaceChildren(...FST.map(([k, t]) => h('button', { type: 'button', class: 'chip' + (k === v ? ' on primary' : ''), onclick: () => setSt(k) }, k === 'sold' ? '💰 اشترى' : t))); };
+    const setSt = v => { st = v; chips.replaceChildren(...FST.map(([k, t]) => h('button', { type: 'button', class: 'fchip' + (k === 'sold' ? ' sold' : '') + (k === v ? ' on' : ''), onclick: () => setSt(k) }, k === 'sold' ? '💰 اشترى' : t))); };
     setSt(st);
     ord.addEventListener('input', () => { if (ord.value.replace(/\D/g, '').length >= 6 && st !== 'sold') setSt('sold'); });
     const zone = shotZone('سكرين شوت (اختياري)', s => { shot = s; });
@@ -337,13 +331,13 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       } catch (x) { save.disabled = false; msg.textContent = 'ما اتحفظش: ' + (x.code || x.message); }
     };
     close = dialog(h('b', { style: 'font-size:1.15em' }, l.n || l.p), h('div', { class: 'muted small' }, `${l.c || ''} · ${ST[l.lastSt] || 'تواصلت معاه'}${l.lastNote ? ' — ' + l.lastNote : ''}`),
-      h('div', { class: 'ff-files' }, chatBtn(l.p, '💬 افتح المحادثة وشوف وصلت لفين')),
-      h('div', { class: 'f' }, 'العميل وصل لإيه؟', chips), field('💰 لو اشترى: رقم الطلب في سلة', ord), orderCheck(ord, l.p),
+      h('div', { class: 'ff-files' }, chatBtn(l.p, 'افتح المحادثة وشوف وصلت لفين')),
+      h('div', { class: 'f' }, 'العميل وصل لإيه؟', chips), field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها بيعة — والقيمة والمنتجات بنسحبها من سلة'), orderCheck(ord, l.p),
       h('div', { class: 'f' }, '⚡ تقرير جاهز (دوسة واحدة)', quick(note, v => { if (FST.some(x => x[0] === v)) setSt(v); })),
       field('لقيت إيه؟ (التقرير)', note), zone.el, save, msg);
   }
   // رضا العملاء (satDialog)
-  function satDialog(f) {
+  function satDialog(f, fromChat) {
     const tplSel = h('select', {}, SAT_TPL.map((t, i) => h('option', { value: i }, t.n))); tplSel.value = String(seedIdx(f.p, SAT_TPL.length));
     const wa = waBtn({ p: f.p, n: f.n, k: 'sat', ref: f.id }, satMsg(f, +tplSel.value), 'فتح واتساب');
     tplSel.onchange = () => { wa.href = waHref(f.p, satMsg(f, +tplSel.value)); };
@@ -355,7 +349,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     ans.onchange = () => { form.style.display = ans.value === 'no' ? 'none' : ''; };
     const aud = h('input', { type: 'file', accept: 'audio/*,.opus,.ogg,.m4a,.mp3,.aac' }), star = h('input', { type: 'checkbox' });
     const nOrdI = h('input', { inputmode: 'numeric', placeholder: 'سيبه فاضي لو ماطلبش' }), note = h('textarea', { rows: 3, placeholder: 'العميل قال إيه بالظبط؟ أي ملاحظة على المنتج أو التوصيل أو التغليف' });
-    const zone = shotZone('ارفع سكرين شوت المحادثة (إجباري)', s => { shot = s; }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
+    const zone = shotZone(fromChat ? 'رجعت من الشات؟ دوس هنا واختار آخر لقطة (إجباري)' : 'ارفع سكرين شوت المحادثة (إجباري)', s => { shot = s; }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
     const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ'); let close;
     save.onclick = async () => {
       const a = ans.value, n = note.value.trim().slice(0, 1500);
@@ -391,7 +385,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       field('🎤 العميل قيّم بفويس؟ ارفعه (اختياري)', aud, 'من الواتساب: دوس مطوّل على الفويس ← مشاركة ← احفظه في الملفات، وارفعه من هنا.'),
       h('label', { class: 'f', style: 'flex-direction:row;gap:8px;align-items:center' }, star, '⭐ تقييم مميز — ينفع نستخدمه في التسويق'),
       field('💰 طلب تاني؟ رقم الطلب الجديد في سلة (لو فيه)', nOrdI, 'بيتحسب بيعة ليك بعد ما نتأكد منه من سلة'), field('تقرير المحادثة (إجباري)', note),
-      h('div', { class: 'ff-files' }, chatBtn(f.p, '💬 افتح المحادثة عشان تصوّرها')), zone.el, save, msg);
+      h('div', { class: 'ff-files' }, chatBtn(f.p, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el, save, msg);
   }
   // الرقم مفيهوش واتساب
   function noWa(kind, ref, p, n) {
@@ -412,7 +406,6 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       } catch (x) { ok.disabled = false; out.textContent = 'ما اتحفظش: ' + (x.code || x.message); } };
     close = dialog(h('b', {}, '📵 الرقم مفيهوش واتساب؟'), h('p', { class: 'small', style: 'line-height:1.8' }, `${n || ''} — +${p}`, h('br'), 'العميل هيتشال من مهامك ومش هيترجعلك تاني، ومش هيتحسب عليك متأخر. اتأكد إن واتساب قالك «الرقم غير مسجل على واتساب».'), ok, out);
   }
-  const noWaBtn = (kind, ref, p, n) => h('button', { class: 'btn small ghost', type: 'button', onclick: () => noWa(kind, ref, p, n) }, '📵 الرقم مفيهوش واتساب');
 
   // تقرير اليوم للجروب
   async function sendReport() {
@@ -433,65 +426,21 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   }
 
   // ───── الشاشات ─────
-  const back = t => h('div', { class: 'card', style: 'position:sticky;top:0;z-index:5' }, h('button', { class: 'btn small', onclick: () => { sec = null; draw(); } }, '← رجوع'), ' ', h('b', {}, t));
-  const divider = (t, n) => h('div', { class: 'muted small', style: 'margin:10px 4px 4px;font-weight:700' }, `${t} (${n})`);
-  const intro = (t, s) => h('div', { class: 'card', style: 'background:#fbf5ea' }, h('b', {}, t), h('div', { class: 'small muted', style: 'margin-top:4px;line-height:1.8' }, s));
-  const tag = (t, red) => h('span', { class: 'chip', style: red ? 'background:#fdecea;color:#b3261e' : '' }, t);
+  const C = makeCards({ R, team, today, rep: em, watch: !!viewAs, act: { wa: waBtn, custMsg, cartMsg, satMsg, log: logDialog, sat: satDialog, follow: followDialog, noWa,
+    proofLead: async l => { if (!viewAs) window.open(waHref(l.p), '_blank', 'noopener'); const c = (await R.one('customers', l.p).catch(() => null)) || { id: l.p, n: l.n, c: l.c }; logDialog(c, null, { when: l.from + 'T12:00:00', fromChat: true }); },
+    voidLead: async l => { try { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'void', closedAt: new Date().toISOString() }); l.status = 'void'; draw(); } catch { toast('ما اتحفظش'); } } } });
+  const back = (t, sub) => h('div', { class: 'card stick r' }, h('button', { class: 'btn', type: 'button', onclick: goHome }, '→ رجوع'), h('div', { class: 'grow', style: 'text-align:end' }, h('div', { class: 'nm' }, t), sub ? h('div', { class: 'sub' }, sub) : null));
+  const intro = (t, s) => h('div', { class: 'card gold' }, h('b', {}, t), h('div', { class: 'sub', style: 'margin-top:4px;line-height:1.8' }, s));
+  const note = t => h('div', { class: 'card center sub' }, t);
+  // اللي اتواصل معاهم الأول وبعدين الباقي (زي القديم)
+  const split = (hit, rest, card, doneTx) => [divider('اتواصلت معاهم', hit.length), ...(hit.length ? hit.map(card) : [note('لسه مابعتّش لحد.')]), divider('الباقي', rest.length), ...(rest.length ? rest.map(card) : [h('div', { class: 'card center' }, doneTx)])];
 
-  function custCard(c, isDone, isDue, lateFrom) {
-    const prods = (c.pr || '').split('،').map(x => x.trim()).filter(Boolean).slice(0, 4), dl = deadline();
-    return h('div', { class: 'ff-order' + (isDone ? ' muted' : '') },
-      h('div', { class: 'ff-o-head' }, h('b', {}, c.n), h('span', { class: 'muted small' }, c.c || 'بدون مدينة'),
-        c.vip ? tag('من الكبار') : null, lateFrom ? tag(`متأخر ${daysSince(lateFrom)} يوم`, true) : null, isDue ? tag('متابعة') : null, isDone ? tag(sentSet().has(c.id) && !(plan.done || []).includes(c.id) ? '📨 مستني تقريرك' : 'تم ✓') : null),
-      h('div', { class: 'small' }, `${fmt(c.s)} ر.س مشتريات · ${c.o || 0} ${c.o === 1 ? 'طلب' : 'طلبات'} · آخر شراء ${agoTx(c.ls)}`),
-      !isDone ? h('div', { class: 'small', style: lateFrom || (c.next && c.next < today) ? 'color:#b3261e' : 'color:#b26a00' },
-        lateFrom ? `⏰ كان المفروض يتكلم يوم ${lateFrom} — متأخر` : c.next && c.next < today ? `⏰ معاد المتابعة كان ${c.next} — متأخر ${daysSince(c.next)} يوم` : `⏰ آخر معاد: النهارده الساعة ${dl.end}`) : null,
-      c.seg ? h('div', { class: 'small muted' }, c.seg) : null,
-      prods.length ? h('div', { class: 'chips' }, prods.map(p => h('span', { class: 'chip' }, p))) : null,
-      c.st && c.st !== 'new' ? h('div', { class: 'small muted' }, 'آخر حالة: ', h('b', {}, ST[c.st] || c.st), c.ln ? ' — ' + c.ln : '') : null,
-      h('div', { class: 'ff-files' }, waBtn({ p: c.id, n: c.n, k: 'cust' }, custMsg(c)), h('button', { class: 'btn small', onclick: () => logDialog(c) }, '✍️ سجّل التواصل'), noWaBtn('cust', c.id, c.id, c.n)));
-  }
-  function cartCard(k) {
-    const age = k.created ? Math.max(0, Math.round((Date.now() - Date.parse(k.created)) / 6e4)) : null;
-    return h('div', { class: 'ff-order' },
-      h('div', { class: 'ff-o-head' }, h('b', {}, k.n || k.p), h('span', { class: 'muted small' }, k.c || ''), h('span', { class: 'chip' }, fmt(k.total) + ' ر.س'),
-        age != null ? h('span', { class: 'muted small' }, age < 60 ? `من ${age} دقيقة` : age < 1440 ? `من ${Math.round(age / 60)} ساعة` : `من ${Math.round(age / 1440)} يوم`) : null),
-      h('div', { class: 'small' }, (k.items || []).slice(0, 4).map(i => i.n).join('، ')),
-      k.coupon?.code ? h('div', { class: 'small' }, `🎁 كود ${k.coupon.code}`) : null,
-      k.ln ? h('div', { class: 'small muted' }, k.ln) : null,
-      h('div', { class: 'ff-files' }, k.p ? waBtn({ p: k.p, n: k.n, k: 'cart', ref: k.id }, cartMsg(k)) : null,
-        h('button', { class: 'btn small', onclick: () => logDialog({ id: k.p, n: k.n, c: k.c }, k) }, '✍️ سجّل التواصل'),
-        k.st && k.st !== 'new' ? h('button', { class: 'btn small primary', onclick: () => logDialog({ id: k.p, n: k.n, c: k.c }, k, { st: 'sold' }) }, '💰 اشترى؟ حط رقم الطلب') : null,
-        k.p ? noWaBtn('cart', k.id, k.p, k.n) : null));
-  }
-  function satCard(f) {
-    return h('div', { class: 'ff-order' },
-      h('div', { class: 'ff-o-head' }, h('b', {}, f.n || f.p), h('span', { class: 'muted small' }, f.c || ''), f.via ? tag('من بيعتك') : null, f.status !== 'open' ? tag('✓ ' + (f.status === 'done' ? `اتقيّم ${f.rating || ''}` : f.status)) : null),
-      h('div', { class: 'small muted' }, `طلب ${f.order || ''}${f.prod ? ' · ' + f.prod : ''} · مستحق ${f.due}${f.tries ? ` · محاولة ${f.tries + 1}` : ''}`),
-      f.status === 'open' ? h('div', { class: 'ff-files' }, waBtn({ p: f.p, n: f.n, k: 'sat', ref: f.id }, satMsg(f)), h('button', { class: 'btn small', onclick: () => satDialog(f) }, '✍️ سجّل الرضا'), noWaBtn('sat', f.id, f.p, f.n)) : null);
-  }
-  function leadCard(l) {
-    const d = Math.round((Date.parse(l.until + 'T00:00:00Z') - Date.parse(today + 'T00:00:00Z')) / 864e5), done = String(l.lastAt || '').slice(0, 10) === today;
-    return h('div', { class: 'ff-order' + (done ? ' muted' : '') },
-      h('div', { class: 'ff-o-head' }, h('b', {}, l.n || l.p), h('span', { class: 'muted small' }, `${l.c || ''} · ${ST[l.lastSt] || 'تواصلت معاه'} · ${l.touches || 1} مرة`),
-        done ? tag('اتابع النهارده ✓') : tag(d <= 0 ? 'آخر يوم النهارده' : d === 1 ? 'فاضل بكرة' : `فاضل ${d} أيام`, d <= 0)),
-      l.lastNote ? h('div', { class: 'small muted' }, '📝 ' + l.lastNote) : null,
-      h('div', { class: 'ff-files' }, chatBtn(l.p), h('button', { class: 'btn small', onclick: () => { window.open(waHref(l.p), '_blank', 'noopener'); followDialog(l); } }, 'اكتب المتابعة'),
-        h('button', { class: 'btn small primary', onclick: () => followDialog(l, 'sold') }, '💰 اشترى؟ حط رقم الطلب'), noWaBtn('lead', l.id, l.p, l.n)));
-  }
-  function needRow(l) {
-    return h('div', { class: 'ff-order' }, h('div', { class: 'ff-o-head' }, h('b', {}, l.n || l.p), h('span', { class: 'muted small' }, `${l.c || ''} · ${l.from || ''}`)),
-      h('div', { class: 'ff-files' }, chatBtn(l.p),
-        h('button', { class: 'btn small primary', onclick: async () => { window.open(waHref(l.p), '_blank', 'noopener'); const c = (await R.one('customers', l.p).catch(() => null)) || { id: l.p, n: l.n, c: l.c }; logDialog(c, null, { when: l.from + 'T12:00:00', fromChat: true }); } }, 'حط الإثبات / رقم الطلب'),
-        h('button', { class: 'btn small', onclick: async () => { try { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'void', closedAt: new Date().toISOString() }); l.status = 'void'; draw(); } catch { toast('ما اتحفظش'); } } }, 'ماكلمتوش')));
-  }
-  function pendList() {
-    const over = deadline().over && !!team.lockAfterShift, old = pend.filter(x => x.day < today || over), now = pend.filter(x => !old.includes(x));
-    const row = x => h('div', { class: 'ff-order' }, h('div', { class: 'ff-o-head' }, h('b', {}, x.n || x.p),
-        h('span', { class: 'muted small' }, `${KIND[x.k] || 'عميل'} · اتبعتله ${x.day < today ? x.day + ' ' : ''}${new Date(x.at).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })}`)),
-      h('div', { class: 'ff-files' }, chatBtn(x.p), h('button', { class: 'btn small primary', onclick: () => logPend(x) }, 'اكتب التقرير')));
-    return [old.length ? h('div', { class: 'card', style: 'border-color:#b3261e' }, h('b', { style: 'color:#b3261e' }, `⛔ بعتّلهم ولسه ما بعتّش تقرير: ${old.length}`), h('div', { class: 'small muted' }, 'اكتب تقريرهم الأول، مش هتقدر تبعت لعميل جديد غير لما تخلّصهم.'), old.map(row)) : null,
-      now.length ? h('div', { class: 'card' }, h('b', {}, `📨 بعتّلهم النهارده — تابع ردودهم لحد آخر الدوام: ${now.length}`), h('div', { class: 'small muted' }, `أول ما العميل يرد كمّل معاه، واكتب التقرير قبل ${team.shiftEnd || '17:00'}. اللي ما يردّش اكتب تقريره «ما رد».`), now.map(row)) : null];
+  // بعتّلهم ومستني تقريرهم. full: القايمة كلها، غير كده المتأخر بس (بيظهر فوق أي شاشة)
+  function pendList(full) {
+    const over = deadline().over && !!team.lockAfterShift, old = pend.filter(x => x.day < today || over), now = full ? pend.filter(x => !old.includes(x)) : [];
+    const row = x => h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, x.n || x.p), h('div', { class: 'sub' }, `${KIND[x.k] || 'عميل'} · اتبعتله ${x.day < today ? x.day + ' ' : ''}${timeTx(x.at)}`)), chatBtn(x.p, ''), h('button', { class: 'btn g', type: 'button', onclick: () => logPend(x) }, 'اكتب التقرير'));
+    return [old.length ? h('div', { class: 'card red' }, h('div', { class: 'nm neg' }, `⛔ بعتّلهم ولسه ما بعتّش تقرير: ${old.length}`), h('div', { class: 'sub' }, 'الدوام خلص عليهم — اكتب تقريرهم الأول، مش هتقدر تبعت لعميل جديد غير لما تخلّصهم.'), old.map(row)) : null,
+      now.length ? h('div', { class: 'card gold' }, h('div', { class: 'nm' }, `📨 بعتّلهم النهارده — تابع ردودهم لحد آخر الدوام: ${now.length}`), h('div', { class: 'sub' }, `أول ما العميل يرد كمّل معاه من هنا، واكتب التقرير قبل ${team.shiftEnd || '17:00'}. اللي ما يردّش اكتب تقريره «ما رد».`), now.map(row)) : null].filter(Boolean);
   }
   async function logPend(x) {
     if (x.k === 'cart' && x.ref) { const k = await R.one('carts', x.ref).catch(() => null); if (k) return logDialog({ id: k.p, n: k.n, c: k.c }, k, { when: x.at }); }
@@ -500,35 +449,12 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     logDialog(c, null, { when: x.at });
   }
   function repliesBox() {
-    if (!D.reps.length) return h('div', { class: 'card' }, 'مفيش ردود محوّلة ليك دلوقتي ✓');
-    return h('div', { class: 'card', style: 'border-color:#b8862f' }, h('b', {}, `📩 عملاء ردّوا ومحوّلين لك: ${D.reps.length}`), h('div', { class: 'small muted' }, 'ردّوا على رقم الشركة — رد عليهم الأول.'),
-      D.reps.map(r => h('div', { class: 'ff-order' }, h('div', { class: 'ff-o-head' }, h('b', {}, r.n || r.p), h('span', { class: 'muted small' }, `حوّله ${r.fromName || ''}${r.note ? ' — ' + r.note : ''}`)),
-        h('div', { class: 'ff-files' }, chatBtn(r.p), h('button', { class: 'btn small primary', onclick: async () => {
+    if (!D.reps.length) return note('مفيش ردود محوّلة ليك دلوقتي ✓');
+    return h('div', { class: 'card gold' }, h('div', { class: 'nm' }, `📩 عملاء ردّوا ومحوّلين لك: ${D.reps.length}`), h('div', { class: 'sub' }, 'ردّوا على رقم الشركة — رد عليهم الأول.'),
+      D.reps.slice().sort((a, b) => M.atMs(a) - M.atMs(b)).map(r => h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, r.n || r.p), h('div', { class: 'sub' }, `حوّله ${r.fromName || ''}${M.atMs(r) ? ' · ' + timeTx(M.atMs(r)) : ''}${r.note ? ' — ' + r.note : ''}`)), chatBtn(r.p, ''),
+        h('button', { class: 'btn g', type: 'button', onclick: async () => {
           try { await F.updateDoc(F.doc(db, 'replies', r.id), { status: 'done', doneAt: new Date().toISOString() }); D.reps = D.reps.filter(x => x !== r); toast('تمام ✓');
-            const c = await R.one('customers', r.p).catch(() => null); draw(); if (c) logDialog(c); } catch { toast('ما اتحفظش'); } } }, 'تم الرد')))));
-  }
-  // عميل رد على الواتساب: تبع مين؟ ولو تبع زميل يتحوّل له
-  function searchView() {
-    const q = h('input', { inputmode: 'tel', placeholder: '+966 5x xxx xxxx أو 05xxxxxxxx' }), res = h('div');
-    const run = async () => {
-      const d = normP(q.value); if (d.length < 9) return toast('اكتب الرقم كامل');
-      res.replaceChildren(h('div', { class: 'loading' }, 'بندوّر…'));
-      const c = await R.one('customers', d).catch(() => null);
-      let rep = c?.rep || null, src = 'عميل', o = null;
-      if (!rep) { o = await R.one('owners', d).catch(() => null); if (o) { rep = o.rep; src = o.src === 'cart' ? 'سلة متروكة' : 'عميل'; } }
-      if (!rep) return res.replaceChildren(h('div', { class: 'card' }, h('b', {}, 'العميل ده مش متوزع على حد.'), h('div', { class: 'small muted' }, 'رقم جديد مالوش سجل عندنا — اللي استلم الرسالة يرد عليه.')));
-      if (rep === em) return res.replaceChildren(h('div', { class: 'card', style: 'color:#2e7d32' }, `✓ العميل ده تبعك (${src}) — رد عليه وسجّل التواصل.`), c ? custCard(c, false, false) : null);
-      const repN = team.reps?.[rep] || rep.split('@')[0], note = h('textarea', { rows: 2, placeholder: 'مثلاً: بيسأل عن سعر مسك سلك' });
-      const send = h('button', { class: 'btn primary', style: 'width:100%;margin-top:8px' }, 'حوّله لـ ' + repN);
-      send.onclick = async () => { send.disabled = true;
-        try { await F.addDoc(col('replies'), { p: d, n: c?.n || o?.n || '', to: rep, toName: repN, from: em, fromName: name, note: note.value.trim().slice(0, 500), at: F.serverTimestamp(), day: today, status: 'open' });
-          toast('اتحوّل ✓ — هيظهر عنده فوق في مهام اليوم'); res.replaceChildren(); q.value = ''; } catch (x) { send.disabled = false; toast('ما اتحوّلش: ' + (x.code || x.message)); } };
-      res.replaceChildren(h('div', { class: 'card' }, h('b', {}, c?.n || o?.n || 'عميل'), h('div', { style: 'color:#b26a00' }, `العميل ده تبع ${repN} (${src})`),
-        c?.lc ? h('div', { class: 'small muted' }, `آخر تواصل ${c.lc}${c.ln ? ' — ' + c.ln : ''}`) : null, field('العميل قال إيه؟ (اختياري)', note), send));
-    };
-    q.onkeydown = e => { if (e.key === 'Enter') run(); };
-    return [h('div', { class: 'card' }, h('b', {}, 'عميل رد على الواتساب؟'), h('div', { class: 'small muted' }, 'الصق رقمه هنا — هنقولك العميل ده تبع مين، ولو تبع زميلك حوّله له بضغطة.'),
-      field('رقم الجوال', q), h('button', { class: 'btn primary', style: 'width:100%;margin-top:8px', onclick: run }, 'مين صاحبه؟')), res];
+            const c = await R.one('customers', r.p).catch(() => null); draw(); if (c) logDialog(c); } catch { toast('ما اتحفظش'); } } }, 'تم الرد'))));
   }
   function motivation() {
     const rows = motD.rows, m0 = today.slice(0, 8) + '01', reps = Object.entries(team.reps || {});
@@ -542,87 +468,174 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     for (let i = vals.length - 1; i >= 0; i--) { if (vals[i].c >= minS) streak++; else if (vals[i].d === today) continue; else break; }
     const mC = sum(by(em, r => r.day >= m0), 'contacts'), mS = sum(by(em, r => r.day >= m0), 'sales'), tg = (team.targets || {})[em] || {};
     const DAY = ['أحد', 'اتنين', 'تلات', 'أربع', 'خميس', 'جمعة', 'سبت'];
-    return h('div', { class: 'card' }, h('div', { class: 'ff-o-head' }, h('b', {}, rankTx), streak ? tag(`🔥 ${streak} يوم ورا بعض`) : null),
-      h('div', { style: 'display:flex;align-items:flex-end;height:110px;margin-top:10px;gap:2px' }, vals.map(v => h('div', { style: 'flex:1;display:flex;flex-direction:column;align-items:center;gap:3px' },
-        h('span', { class: 'small muted' }, v.c || ''), h('div', { style: `width:70%;height:${Math.max(3, Math.round(70 * v.c / mx))}px;border-radius:5px 5px 0 0;background:${v.d === today ? '#b8862f' : '#d8c7ad'}` }),
-        h('span', { class: 'small' }, v.s ? '💰' + v.s : ''), h('span', { class: 'small muted' }, DAY[new Date(v.d + 'T12:00:00Z').getUTCDay()])))),
-      h('div', { class: 'small', style: 'margin-top:8px' }, `تواصل الشهر ده: ${mC}${tg.contacts ? ` من ${tg.contacts}` : ''} · بيعات الشهر: ${mS}${tg.orders ? ` من ${tg.orders}` : ''}`),
-      reps.length > 1 ? h('div', { class: 'small muted' }, 'ترتيب النهارده: ', tToday.map((x, i) => `${['🥇', '🥈', '🥉'][i] || '•'} ${x.n} ${x.c}`).join(' · ')) : null);
+    return h('div', { class: 'card' }, h('div', { class: 'r' }, h('b', { class: 'grow' }, rankTx), streak ? tag(`🔥 ${streak} يوم ورا بعض`, 'warn') : null),
+      h('div', { class: 'bars' }, vals.map(v => h('div', {}, h('span', { class: 'sub' }, v.c || ''), h('i', { class: v.d === today ? 'on' : '', style: `height:${Math.max(3, Math.round(70 * v.c / mx))}px` }), h('span', {}, v.s ? '💰' + v.s : ''), h('span', { class: 'sub' }, DAY[new Date(v.d + 'T12:00:00Z').getUTCDay()])))),
+      h('div', { class: 'nums' }, h('div', {}, h('div', { class: 'big' }, mC), h('div', { class: 'sub' }, `تواصل الشهر ده${tg.contacts ? ` من ${tg.contacts}` : ''}`)), h('div', {}, h('div', { class: 'big' }, mS), h('div', { class: 'sub' }, `بيعات الشهر${tg.orders ? ` من ${tg.orders}` : ''}`)),
+        reps.length > 1 ? h('div', { class: 'grow', style: 'min-width:150px' }, h('div', { class: 'sub' }, 'ترتيب النهارده'), tToday.map((x, i) => h('div', { class: 'r rank' }, h('span', { class: 'grow' }, `${['🥇', '🥈', '🥉'][i] || '•'} ${x.n}`), h('b', {}, x.c)))) : null),
+      tg.contacts ? h('div', { class: 'prog' }, h('i', { style: `width:${Math.min(100, Math.round(100 * mC / tg.contacts))}%` })) : null);
   }
-  // بيعاتي المؤكدة (بعد التأكد من سلة)
+  // بيعاتي المؤكدة (بعد التأكد من سلة): بتتقري مرة لكل تحديث
   async function mySales(host) {
-    const w0 = addDays(-6), m0 = today.slice(0, 8) + '01', from = m0 < w0 ? m0 : w0, inR = d => { d = dStr(d); return d >= from && d <= today; };
-    const [C, K, L] = await Promise.all([get(F.query(col('contacts'), F.where('rep', '==', em), F.where('st', '==', 'sold'))), get(F.query(col('carts'), F.where('rep', '==', em), F.where('outcome', '==', 'won'))), get(F.query(col('leads'), F.where('rep', '==', em), F.where('status', '==', 'won')))]);
-    const M = new Map();
-    C.filter(x => x.verified && x.order && inR(x.day)).forEach(x => M.set(String(x.order), { order: String(x.order), n: x.n || '', value: +x.value || 0, day: dStr(x.day), how: x.cart ? '🛒 سلة — كتبت رقم الطلب' : x.fromSat ? '⭐ طلب تاني من الرضا' : '✍️ كتبت رقم الطلب' }));
-    K.filter(k => k.wonCheck === 'rep' && k.wonBy === em && inR(k.wonAt)).forEach(k => { if (!M.has(String(k.wonOrder))) M.set(String(k.wonOrder), { order: String(k.wonOrder), n: k.n || '', value: +k.wonValue || 0, day: dStr(k.wonAt), how: '🛒 سلة كلّمتها واشترى بعدها' }); });
-    L.filter(l => l.order && inR(l.wonAt || l.verifiedAt || l.orderDate)).forEach(l => { if (!M.has(String(l.order))) M.set(String(l.order), { order: String(l.order), n: l.n || '', value: +l.value || 0, day: dStr(l.wonAt || l.verifiedAt || l.orderDate), how: l.src === 'admin' ? '🛠 اتحسبت من الإدارة' : '🔁 متابعة — السيستم لقى الطلب' }); });
-    const all = [...M.values()].sort((a, b) => b.day.localeCompare(a.day)), wk = all.filter(x => x.day >= w0), mo = all.filter(x => x.day >= m0), val = a => fmt(a.reduce((s, x) => s + x.value, 0));
+    const S = motD, w0 = addDays(-6), m0 = today.slice(0, 8) + '01', from = m0 < w0 ? m0 : w0;
+    S.sales ||= Promise.all([get(F.query(col('contacts'), F.where('rep', '==', em), F.where('st', '==', 'sold'))), get(F.query(col('carts'), F.where('rep', '==', em), F.where('outcome', '==', 'won')))])
+      .then(([contacts, carts]) => M.salesFrom({ contacts, carts, leads: D.leads }, em, from, today).list);
+    const all = await S.sales, wk = all.filter(x => x.day >= w0), mo = all.filter(x => x.day >= m0), val = a => fmt(a.reduce((s, x) => s + x.value, 0));
     host.replaceChildren(h('details', { class: 'card' }, h('summary', {}, h('b', {}, `💰 بيعاتك المؤكدة — الأسبوع: ${wk.length} بـ ${val(wk)} ر.س · الشهر: ${mo.length} بـ ${val(mo)}`)),
-      h('div', { class: 'small muted' }, 'بتتحسب بس بعد ما نتأكد من سلة — كل طلب مرة واحدة.'),
+      h('div', { class: 'sub', style: 'margin-top:6px' }, 'بتتحسب بس بعد ما نتأكد من سلة — كل طلب مرة واحدة.'),
       mo.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('tr', {}, ['اليوم', 'العميل', 'الطلب', 'القيمة', 'اتحسبت إزاي'].map(x => h('th', {}, x))),
-        mo.map(x => h('tr', {}, h('td', {}, x.day.slice(5)), h('td', {}, x.n.trim()), h('td', { dir: 'ltr' }, x.order), h('td', {}, fmt(x.value)), h('td', { class: 'small' }, x.how))))) : h('div', { class: 'small muted' }, 'لسه مفيش بيعات مؤكدة الشهر ده — أول بيعة جاية 💪')));
+        mo.map(x => h('tr', {}, h('td', {}, x.day.slice(5)), h('td', {}, x.n.trim()), h('td', { dir: 'ltr' }, x.order), h('td', {}, fmt(x.value)), h('td', { class: 'small' }, x.how))))) : h('div', { class: 'sub' }, 'لسه مفيش بيعات مؤكدة الشهر ده — أول بيعة جاية 💪')));
   }
 
   function hub() {
-    const G = groups(), dl = deadline();
-    const keys = ['cust', 'sat', 'carts', 'leads'].filter(can);
-    const tot = keys.reduce((a, k) => a + G[k].all.length, 0), totD = keys.reduce((a, k) => a + G[k].hit.length, 0);
-    const over = pend.filter(x => x.day < today || dl.over).length;
-    const cap = (k, ic, t, g, sub, red) => { const n = g.all.length, d = g.hit.length, pc = n ? Math.round(100 * d / n) : 0;
-      return h('button', { class: 'sw-cap' + (red ? ' red' : '') + (n && d >= n ? ' ok' : ''), onclick: () => { sec = k; draw(); scrollTo(0, 0); } },
-        h('span', { style: 'font-size:1.5em' }, ic), h('b', {}, t), h('span', {}, n ? `خلّصت ${d} من ${n}` : 'مفيش النهارده'), h('div', { class: 'goal-bar' }, h('i', { style: `width:${pc}%` })), sub ? h('small', { class: 'muted' }, sub) : null); };
-    const sales = h('div');
-    mySales(sales).catch(() => {});
+    const G = groups(), d_ = deadline(), late = d_.mins <= 15;
+    const keys = ['cust', 'sat', 'carts'].filter(can), sum = f => keys.reduce((a, k) => a + G[k][f].length, 0), tot = sum('all'), totD = sum('hit');
+    const over = pend.filter(x => x.day < today || d_.over).length;
+    const wide = (cls, ic, t, n, fn) => h('button', { type: 'button', class: 'cap wide ' + cls, onclick: fn }, h('span', { class: 'ic' }, ic), h('span', { class: 't' }, t), h('span', { class: 'n' }, n));
+    const cap = (k, ic, t, g, sub, red) => { const n = g.all.length, d = g.hit.length, full = n && d >= n;
+      if (full && !viewAs) once('cheer_' + k, () => setTimeout(() => toast(`عاش! خلّصت ${t} 👏`), 300));
+      return h('button', { type: 'button', class: 'cap' + (red ? ' red' : '') + (full ? ' ok' : ''), onclick: () => nav('today', k) }, h('span', { class: 'ic' }, ic), h('span', { class: 't' }, t),
+        h('span', { class: 'n' }, n ? ['خلّصت ', h('b', {}, d), ` من ${n}`] : 'مفيش النهارده'), h('span', { class: 'bar' }, h('i', { style: `width:${n ? Math.round(100 * d / n) : 0}%` })), sub ? h('span', { class: 's' }, sub) : null); };
+    const sales = h('div'); mySales(sales).catch(() => {});
     return [
-      h('div', { class: 'card' }, h('div', { class: 'ff-o-head' }, h('div', {}, h('div', { class: 'muted small' }, `مهام النهارده ${today} · ${name}`), h('div', { style: 'font-size:1.7em;font-weight:800' }, `${totD} / ${tot}`)),
-        team.notice?.text ? h('button', { class: 'btn small', style: 'color:#b3261e;border-color:#b3261e', onclick: showNotice }, '⚠️ التعليمات') : null),
-        h('div', { class: 'goal-bar' }, h('i', { style: `width:${tot ? Math.round(100 * totD / tot) : 0}%` })),
-        h('div', { class: 'small', style: dl.over ? 'color:#b3261e' : dl.mins < 90 ? 'color:#b26a00' : '' }, dl.over ? `⏰ الدوام خلص الساعة ${dl.end}` : `⏰ الدوام لحد ${dl.end} — فاضل ${dl.txt}`)),
-      motD.sent ? h('div', { class: 'card small' }, `📤 تقرير النهارده اتبعت الساعة ${new Date(motD.sent.at).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })} ✓ — `, h('a', { href: '#', onclick: e => { e.preventDefault(); sendReport(); } }, 'ابعته تاني'))
-        : h('button', { class: 'sw-cap wide ' + (dl.mins <= 15 ? 'red' : 'gold'), onclick: sendReport }, h('span', { style: 'font-size:1.5em' }, '📤'), h('b', {}, 'تقرير اليوم للجروب'), h('span', {}, (dl.mins <= 15 ? 'وقته دلوقتي — ' : '') + 'دوسة واحدة والتقرير يتجمّع لوحده')),
-      D.reps.length ? h('button', { class: 'sw-cap wide red', onclick: () => { sec = 'reps'; draw(); } }, h('span', { style: 'font-size:1.5em' }, '📩'), h('b', {}, 'عملاء ردّوا ومحوّلين لك'), h('span', {}, `${D.reps.length} — رد عليهم الأول`)) : null,
-      pend.length ? h('button', { class: 'sw-cap wide ' + (over ? 'red' : 'gold'), onclick: () => { sec = 'pend'; draw(); } }, h('span', { style: 'font-size:1.5em' }, over ? '⛔' : '📨'), h('b', {}, 'بعتّلهم ومستني تقريرهم'), h('span', {}, `${pend.length}${over ? ` — منهم ${over} الدوام خلص عليهم` : ' — تابع ردودهم واكتب التقرير'}`)) : null,
-      h('div', { class: 'sw-caps' },
+      h('div', { class: 'card' }, h('div', { class: 'r' }, h('div', { class: 'grow' }, h('div', { class: 'sub' }, `مهام النهارده ${today}`), h('div', { class: 'big' }, `${totD} / ${tot}`)),
+        team.notice?.text ? h('button', { class: 'btn neg', type: 'button', onclick: showNotice }, '⚠️ التعليمات') : null),
+        h('div', { class: 'prog' }, h('i', { style: `width:${tot ? Math.round(100 * totD / tot) : 0}%` })),
+        dl(d_.over ? `⏰ الدوام خلص الساعة ${d_.end}` : `⏰ الدوام لحد ${d_.end} — فاضل ${d_.txt}`, d_.over ? 'bad' : d_.mins < 90 ? 'warn' : '')),
+      motD.sent ? dl([`📤 تقرير النهارده اتبعت الساعة ${timeTx(motD.sent.at)} ✓ — `, h('a', { href: '#', onclick: e => { e.preventDefault(); sendReport(); } }, 'ابعته تاني')])
+        : wide(late ? 'red' : 'gold', '📤', 'تقرير اليوم للجروب', [late ? h('b', {}, 'وقته دلوقتي — ') : null, 'دوسة واحدة والتقرير يتجمّع لوحده'], sendReport),
+      D.reps.length ? wide('red', '📩', 'عملاء ردّوا ومحوّلين لك', [h('b', {}, D.reps.length), ' — رد عليهم الأول'], () => nav('today', 'reps')) : null,
+      pend.length ? wide(over ? 'red' : 'gold', over ? '⛔' : '📨', 'بعتّلهم ومستني تقريرهم', [h('b', {}, pend.length), over ? ` — منهم ${over} الدوام خلص عليهم` : ' — تابع ردودهم واكتب التقرير'], () => nav('today', 'pend')) : null,
+      h('div', { class: 'caps' },
         can('cust') ? cap('cust', '👥', 'عملاء اليوم', G.cust, plan.late?.length ? `${plan.late.length} متأخر من أيام فاتت` : 'عملاء قدام نرجّعهم يشتروا', plan.late?.length) : null,
         can('sat') ? cap('sat', '⭐', 'رضا العملاء', G.sat, G.sat.backlog ? `اسألهم عن تجربتهم — و${G.sat.backlog} مستنيين الأيام الجاية` : 'استلموا طلبهم — اسألهم عن تجربتهم') : null,
         can('carts') ? cap('carts', '🛒', 'السلات المتروكة', G.carts, 'سابوا منتجات في السلة ماكملوش') : null,
         can('leads') ? cap('leads', '🔁', 'متابعات النهارده', G.leads, 'افتح المحادثة واكتب لقيت إيه') : null),
-      G.need.length ? h('button', { class: 'sw-cap wide red', onclick: () => { sec = 'need'; draw(); } }, h('span', { style: 'font-size:1.5em' }, '✍️'), h('b', {}, 'محتاجين إثبات'), h('span', {}, `${G.need.length} — كلّمتهم قبل كده وماتسجلوش`)) : null,
-      G.cust.all.length && G.cust.hit.length >= G.cust.all.length && (plan.queue || []).length ? h('button', { class: 'sw-cap wide gold', onclick: async e => {
-        e.currentTarget.disabled = true; const add = plan.queue.slice(0, 5), rest = plan.queue.slice(5);
-        try { await F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { ids: [...plan.ids, ...add], queue: rest }); toast(`اتضاف ${add.length} عملاء ✓`); reload(); } catch (x) { toast('ما اتحفظش: ' + (x.code || x.message)); } } },
-        h('span', { style: 'font-size:1.5em' }, '➕'), h('b', {}, 'خلّصت عملاء اليوم 👏 هات 5 كمان'), h('span', {}, `فاضل ${plan.queue.length} عميل في الدور`)) : null,
-      h('button', { class: 'btn', style: 'width:100%;margin:8px 0', onclick: () => { sec = 'search'; draw(); } }, '🔎 عميل رد على الواتساب؟ اعرف تبع مين'),
+      G.need.length ? wide('red', '✍️', 'محتاجين إثبات', [h('b', {}, G.need.length), ' — كلّمتهم قبل كده وماتسجلوش'], () => nav('today', 'need')) : null,
+      G.cust.all.length && G.cust.hit.length >= G.cust.all.length && (plan.queue || []).length ? wide('gold', '➕', 'خلّصت عملاء اليوم 👏 هات 5 كمان', `فاضل ${plan.queue.length} عميل في الدور`, async e => {
+        const b = e.currentTarget; b.disabled = true; const add = plan.queue.slice(0, 5), rest = plan.queue.slice(5);
+        try { await F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { ids: [...plan.ids, ...add], queue: rest }); toast(`اتضاف ${add.length} عملاء ✓`); reload(); } catch (x) { b.disabled = false; toast('ما اتحفظش: ' + (x.code || x.message)); } }) : null,
       sales, motivation()];
   }
   function section(k) {
     const G = groups();
-    if (k === 'cust') { const lateS = new Set(plan.late || []), rank = c => lateS.has(c.id) ? 0 : (plan.due || []).includes(c.id) ? 1 : 2;
-      const card = c => custCard(c, G.cust.hit.includes(c), (plan.due || []).includes(c.id), lateS.has(c.id) ? (plan.lateFrom || {})[c.id] : null);
+    if (k === 'cust') { const lateS = new Set(plan.late || []), dueS = new Set(plan.due || []), done = new Set(plan.done || []), rank = c => lateS.has(c.id) ? 0 : dueS.has(c.id) ? 1 : 2;
+      const card = c => C.cust(c, { plan: true, done: done.has(c.id), waiting: !done.has(c.id) && sentSet().has(c.id), due: dueS.has(c.id), lateFrom: lateS.has(c.id) ? (plan.lateFrom || {})[c.id] : null });
       const hit = G.cust.hit, rest = G.cust.all.filter(c => !hit.includes(c)).sort((a, b) => rank(a) - rank(b));
-      return [back(`👥 عملاء اليوم — خلّصت ${hit.length} من ${G.cust.all.length}`), intro('عملاء اشتروا مننا قبل كده.', 'كلّمهم نرجّعهم يشتروا تاني: عرّفهم بالجديد أو بالمنتج اللي بيحبوه.'),
-        divider('الباقي', rest.length), ...(rest.length ? rest.map(card) : [h('div', { class: 'card' }, 'خلّصتهم كلهم 👏')]), divider('اتواصلت معاهم', hit.length), ...hit.map(card)]; }
-    if (k === 'carts') { const hit = G.carts.hit, rest = G.carts.all.filter(x => !hit.includes(x)).sort((a, b) => (+b.total || 0) - (+a.total || 0));
-      return [back(`🛒 السلات المتروكة — خلّصت ${hit.length} من ${G.carts.all.length}`), intro('دول عملاء حطوا منتجات في السلة وماكملوش الطلب.', 'اسألهم لو فيه حاجة وقّفتهم (الشحن، الدفع، سؤال عن المنتج) وساعدهم يكمّلوا.'),
-        divider('الباقي', rest.length), ...(rest.length ? rest.map(cartCard) : [h('div', { class: 'card' }, 'مفيش سلات مستنية 👏')]), divider('اتواصلت معاهم', hit.length), ...hit.map(cartCard)]; }
+      return [back('👥 عملاء اليوم', `خلّصت ${hit.length} من ${G.cust.all.length}`), intro('عملاء اشتروا مننا قبل كده.', 'كلّمهم نرجّعهم يشتروا تاني: عرّفهم بالجديد أو بالمنتج اللي بيحبوه.'), ...split(hit, rest, card, 'خلّصتهم كلهم 👏')]; }
+    if (k === 'carts') { const hit = G.carts.hit, rest = P.byPriority(G.carts.all.filter(x => !hit.includes(x)));
+      return [back('🛒 السلات المتروكة', `خلّصت ${hit.length} من ${G.carts.all.length}`), intro('دول عملاء حطوا منتجات في السلة وماكملوش الطلب.', 'اسألهم لو فيه حاجة وقّفتهم (الشحن، الدفع، سؤال عن المنتج) وساعدهم يكمّلوا.'), ...split(hit, rest, C.cart, 'مفيش سلات مستنية 👏')]; }
     if (k === 'sat') { const hit = G.sat.hit, rest = G.sat.all.filter(x => !hit.includes(x));
-      return [back(`⭐ رضا العملاء — خلّصت ${hit.length} من ${G.sat.all.length}`), intro('دول عملاء استلموا طلبهم.', 'اسألهم عن تجربتهم: الطلب وصل في معاده؟ المنتج زي ما توقعوا؟ يقيّموا من 1 لـ 5. مش رسالة بيع — لو فيه مشكلة سجّلها شكوى والإدارة هتتابعها.'),
-        divider('الباقي', rest.length), ...(rest.length ? rest.map(satCard) : [h('div', { class: 'card' }, 'مفيش حد مستني 👏')]), divider('اتواصلت معاهم', hit.length), ...hit.map(satCard)]; }
+      return [back('⭐ رضا العملاء', `خلّصت ${hit.length} من ${G.sat.all.length}`), intro('دول عملاء استلموا طلبهم: المندوب سلّمهم امبارح (أو عدّى 10 أيام على تنفيذ الطلب لو شركة الشحن ماحدّثتش).', 'المطلوب نسألهم عن تجربتهم: الطلب وصل في معاده؟ المنتج زي ما توقعوا؟ يقيّموا من 1 لـ 5. مش رسالة بيع — لو فيه مشكلة سجّلها شكوى والإدارة هتتابعها.'), ...split(hit, rest, C.sat, 'مفيش حد مستني 👏')]; }
     if (k === 'leads') { const hit = G.leads.hit, rest = G.leads.all.filter(x => !hit.includes(x)).sort((a, b) => a.until.localeCompare(b.until));
-      return [back(`🔁 متابعات النهارده — اتابعت ${hit.length} من ${G.leads.all.length}`), divider('محتاجين متابعة', rest.length), ...(rest.length ? rest.map(leadCard) : [h('div', { class: 'card' }, 'تابعتهم كلهم النهارده 👏')]), divider('اتابعتهم النهارده', hit.length), ...hit.map(leadCard)]; }
-    if (k === 'need') return [back(`✍️ محتاجين إثبات — ${G.need.length}`), h('div', { class: 'card small muted' }, 'افتح المحادثة، وحط سكرين شوت بوقتها. ولو اشترى اختار «اشترى» واكتب رقم الطلب. ولو مكلّمتوش دوس «ماكلمتوش».'), ...G.need.map(needRow)];
-    if (k === 'pend') return [back(`📨 بعتّلهم ومستني تقريرهم — ${pend.length}`), ...pendList()];
+      return [back('🔁 متابعات النهارده', `اتابعت ${hit.length} من ${G.leads.all.length} — افتح المحادثة واكتب لقيت إيه`), divider('محتاجين متابعة', rest.length), ...(rest.length ? rest.map(C.lead) : [h('div', { class: 'card center' }, 'تابعتهم كلهم النهارده 👏')]), divider('اتابعتهم النهارده', hit.length), ...(hit.length ? hit.map(C.lead) : [note('لسه.')])]; }
+    if (k === 'need') return [back('✍️ محتاجين إثبات', `${G.need.length} عميل`), G.need.length ? C.needCard(G.need) : note('مفيش حد محتاج إثبات ✓')];
+    if (k === 'pend') { const L = pendList(true); return [back('📨 بعتّلهم ومستني تقريرهم', `${pend.length} عميل`), ...(L.length ? L : [note('مفيش حد مستني تقرير ✓')])]; }
     if (k === 'reps') return [back('📩 عملاء ردّوا ومحوّلين لك'), repliesBox()];
-    if (k === 'search') return [back('🔎 عميل رد على الواتساب'), ...searchView()];
     return hub();
   }
-  function draw() { root.replaceChildren(...[viewBar, ...(sec ? section(sec) : hub())].filter(Boolean)); }
+
+  // «تقريري»: كل اللي سجّلته في فترة، مع الإثبات والتعديل والتنزيل
+  const RP = { from: today, to: today };
+  function reportScreen() {
+    const from = h('input', { type: 'date', value: RP.from }), to = h('input', { type: 'date', value: RP.to }), out = h('div', { class: 'stack' });
+    const redo = async r => { const cart = r.cart ? await R.one('carts', r.cart).catch(() => null) : null; logDialog({ id: r.p, n: r.n, c: r.c || '' }, cart, { replaces: r.id, fromChat: true }); };
+    const run = async () => {
+      RP.from = from.value || today; RP.to = to.value || RP.from; out.replaceChildren(note('جاري التحميل…'));
+      let all; try { all = await R.list('contacts', F.where('rep', '==', em)); } catch (e) { return out.replaceChildren(h('div', { class: 'card' }, `ما قدرنا نجيب التقرير (${e.code || e.message}).`)); }
+      const a = Date.parse(RP.from + 'T00:00:00+03:00'), b = Date.parse(RP.to + 'T23:59:59+03:00') + 999;
+      const rows = M.reportRows(all.filter(r => { const t = M.atMs(r); return t >= a && t <= b; })), s = M.reportSummary(rows), k = (v, t) => h('div', {}, h('div', { class: 'big' }, v), h('div', { class: 'sub' }, t));
+      const csv = () => { const x = h('a', { href: URL.createObjectURL(new Blob([M.reportCsv(rows)], { type: 'text/csv;charset=utf-8' })), download: `تقرير-${name}-${RP.from}-${RP.to}.csv` }); document.body.append(x); x.click(); setTimeout(() => { URL.revokeObjectURL(x.href); x.remove(); }, 500); };
+      out.replaceChildren(h('div', { class: 'card' }, h('div', { class: 'kp' }, k(s.total, 'تواصل'), k(s.sold, 'طلبات اتقفلت'), k(s.interested, 'مهتم'), k(s.noanswer, 'ما ردش'), k(s.notint, 'غير مهتم')),
+        h('div', { class: 'r noprint', style: 'margin-top:10px' }, h('button', { class: 'btn p', type: 'button', disabled: !rows.length, onclick: csv }, 'تنزيل إكسيل (CSV)'), h('button', { class: 'btn', type: 'button', disabled: !rows.length, onclick: () => printNode(out) }, 'طباعة / PDF'))),
+      rows.length ? h('div', { class: 'card table-wrap' }, h('table', { class: 'rep-t' }, h('thead', {}, h('tr', {}, ['الوقت', 'العميل', 'النتيجة', 'رقم الطلب', 'تقرير المحادثة', 'الإثبات'].map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {},
+        h('td', { class: 'small' }, new Date(M.atMs(r)).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh' })), h('td', {}, r.n || 'عميل', h('div', { class: 'sub', dir: 'ltr' }, '+' + r.p)),
+        h('td', {}, ST[r.st] || M.ST[r.st] || r.st, r.rating ? ' ' + '★'.repeat(r.rating) : '', r.star || r.inLib ? tag('⭐ مميز', 'warn') : null, r.hasAudio ? ' 🎤' : '', r.replaces ? h('span', { class: 'sub' }, ' (اتعدّل)') : null,
+          P.canRedo(r, today) ? h('div', {}, h('button', { class: 'btn small noprint', type: 'button', onclick: () => redo(r) }, '✏️ رد بعدين؟ عدّل')) : null),
+        h('td', {}, r.order || '', r.st === 'sold' ? [' ', r.verified ? tag('متأكد', 'ok') : tag('بيتراجع')] : null),
+        h('td', { class: 'rep-n' }, r.note || '', r.interest ? h('div', { class: 'sub' }, 'مهتم: ' + r.interest) : null, r.objection ? h('div', { class: 'sub' }, 'اعتراض: ' + r.objection) : null),
+        h('td', {}, h('button', { class: 'btn small noprint', type: 'button', onclick: () => C.proofDialog(r) }, 'عرض'))))))) : note('مفيش تواصل في الفترة دي.'));
+    };
+    const quickR = (n, t) => h('button', { class: 'btn', type: 'button', onclick: () => { from.value = addDays(-n); to.value = today; run(); } }, t);
+    run();
+    return [h('div', { class: 'card' }, h('div', { class: 'nm' }, 'تقريري'), h('div', { class: 'r' }, h('label', { class: 'f grow' }, 'من', from), h('label', { class: 'f grow' }, 'إلى', to)),
+      h('div', { class: 'r', style: 'margin-top:8px' }, quickR(0, 'النهارده'), quickR(7, 'آخر 7 أيام'), quickR(30, 'آخر 30 يوم'), h('button', { class: 'btn p', type: 'button', style: 'margin-inline-start:auto', onclick: run }, 'اعرض'))), out];
+  }
+
+  // ───── التنقل: نفس شريط القديم تحت (المهام، متابعاتي، تقريري، عميل رد؟)، وزرار الرجوع في الموبايل بيرجّع للمهام ─────
+  const TABS = [['today', '📋', 'المهام'], ['leads', '🔁', 'متابعاتي'], ['report', '📑', 'تقريري'], ['search', '🔎', 'عميل رد؟']];
+  const barHost = h('div', { class: 'stack' }), page = h('div', { class: 'stack' }), navEl = h('nav', { class: 'sw-nav' });
+  root.append(...[viewBar, barHost, page, navEl].filter(Boolean));
+  const top = () => root.scrollIntoView({ block: 'start' });
+  function nav(t, s = null) {
+    if (t === 'today' && !s && pushed) return goHome();
+    tab = t; sec = s; if (!pushed && (s || t !== 'today')) { pushed = true; try { history.pushState({ mahalSales: 1 }, ''); } catch { /* مش مهم */ } }
+    draw(); top();
+  }
+  function goHome() { if (pushed) { try { return history.back(); } catch { /* نكمّل عادي */ } } pushed = false; tab = 'today'; sec = null; draw(); top(); }
+  const onPop = () => { if (!root.isConnected) return removeEventListener('popstate', onPop); if (!pushed) return; pushed = false; tab = 'today'; sec = null; draw(); top(); };
+  let expired = false;
+  function drawBar() { barHost.replaceChildren(...(tab === 'today' && (!sec || sec === 'pend') ? [] : pendList(false))); }
+  function draw() {
+    drawBar();
+    const kids = tab === 'leads' ? C.leadsView(D.leads, viewAs ? 'متابعات ' + name : 'متابعاتي') : tab === 'report' ? reportScreen()
+      : tab === 'search' ? searchBox({ R, team, em, name, normP, canSend: !viewAs, mine: c => C.cust(c) }) : sec ? section(sec) : hub();
+    page.replaceChildren(...kids.flat().filter(Boolean));
+    navEl.replaceChildren(...TABS.map(([k, ic, t]) => h('button', { type: 'button', 'aria-current': String(k === tab), onclick: () => nav(k) }, h('span', {}, ic), t)));
+    if (tab === 'leads' && !viewAs && !expired) { expired = true; expireLeads(R, D.leads, today); }
+  }
   async function reload() { try { await load(); draw(); } catch (e) { toast('⚠️ ' + (e.code || e.message)); } }
+  // حاجة بتحصل مرة في اليوم لكل موظف على الجهاز ده
+  function once(k, fn) { const key = `mahal_sales_${k}_${em}`; try { if (localStorage.getItem(key) === today) return; localStorage.setItem(key, today); } catch { return; } fn(); }
+
+  // متابعة حية طول ما الشاشة مفتوحة: اللي اتبعتلهم، حالة الرقم المشترك، وتذكير تقرير اليوم
+  function live() {
+    const subs = [], keyOf = L => L.map(x => x.p).sort().join();
+    const on = (q, fn) => { try { subs.push(F.onSnapshot(q, fn, () => {})); } catch { /* المتابعة الحية اختيارية */ } };
+    on(F.query(col('sends'), F.where('rep', '==', em), F.where('logged', '==', false)), s => { const was = keyOf(pend); pend = s.docs.map(d => ({ id: d.id, ...d.data() }));
+      if (was === keyOf(pend) || !root.isConnected || dlgOpen()) return; if (tab === 'today') draw(); else drawBar(); });
+    on(F.doc(db, 'pace', 'wa'), s => { if (s.exists()) pace = s.data(); });
+    addEventListener('popstate', onPop);
+    let seen = false, n = 0;
+    const tm = setInterval(() => {
+      if (!root.isConnected) { if (seen || ++n > 2) { clearInterval(tm); subs.forEach(u => u()); removeEventListener('popstate', onPop); } return; }
+      seen = true;
+      if (ymd() !== today) return refresh(); // يوم جديد والشاشة مفتوحة
+      const m = deadline().mins;
+      if (m <= 0 && m > -120 && !motD.sent && !dlgOpen()) once('nudge', nudge);
+    }, 20000);
+  }
+  function nudge() {
+    const close = dialog(h('div', { class: 'nm' }, `⏰ الساعة ${deadline().end} — وقت تقرير اليوم`), h('p', { class: 'sub', style: 'line-height:1.8' }, 'دوس الزرار والتقرير هيتجمّع لوحده من اللي سجّلته النهارده. اختار جروب الفريق في الواتساب وابعته.'),
+      h('button', { class: 'btn p', type: 'button', style: 'width:100%', onclick: () => { close(); sendReport(); } }, '📤 ابعت التقرير للجروب'), h('button', { class: 'btn', type: 'button', style: 'width:100%;margin-top:8px', onclick: () => close() }, 'بعدين'));
+  }
 
   await load();
   draw();
+  if (!viewAs && F.onSnapshot) { live(); alerts(R, em, brand, () => { if (root.isConnected && tab === 'today' && !sec && !dlgOpen()) reload(); }); }
+  else addEventListener('popstate', onPop);
   // التعليمات الجديدة بتظهر مرة لكل نسخة
   try { if (!viewAs && team.notice?.text && localStorage.getItem('mahal_sales_notice_' + em) !== String(team.notice.v)) setTimeout(showNotice, 300); } catch {}
   return root;
+}
+
+// ───── التنبيهات: سلة جديدة، رضا جديد، خطة اليوم، بيعة اتسجلت من الإدارة، وتنبيه الإدارة ─────
+// بتشتغل مرة لكل موظف وتفضل طول ما المنصة مفتوحة (حتى لو راح قسم تاني)، زي التطبيق القديم.
+const alertsOn = new Set(); let onNew = () => {};
+function alerts(R, em, brand, refreshHub) {
+  onNew = refreshHub; const key = brand.id + '|' + em; if (alertsOn.has(key)) return; alertsOn.add(key);
+  const { F, db } = R, col = c => F.collection(db, c), mine = F.where('rep', '==', em);
+  const tell = (title, body, id) => {
+    const o = { body, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', tag: 'sales-' + id, renotify: true, lang: 'ar', dir: 'rtl', data: { link: `#/${brand.id}/sales` } };
+    if (!('Notification' in window) || Notification.permission !== 'granted') return toast(title);
+    (navigator.serviceWorker?.controller ? navigator.serviceWorker.ready.then(r => r.showNotification(title, o)) : Promise.reject()).catch(() => { try { new Notification(title, o); } catch { toast(title); } });
+  };
+  // أول قراية هي الموجود فعلًا، والتنبيه للي بييجي بعدها بس
+  const watch = (q, fn) => { let first = true; try { F.onSnapshot(q, s => { if (first) { first = false; return; } fn(s); }, () => {}); } catch { /* التنبيه اختياري */ } };
+  const fresh = (s, types = ['added']) => s.docChanges().filter(c => types.includes(c.type)).map(c => c.doc.data());
+  watch(F.query(col('carts'), mine, F.where('outcome', '==', 'open')), s => { const a = fresh(s); if (!a.length) return; tell(a.length > 1 ? `🛒 ${a.length} سلات متروكة جديدة` : '🛒 سلة متروكة جديدة', a.slice(0, 3).map(k => `${k.n || ''} — ${fmt(k.total)} ر.س`).join('\n'), 'carts'); onNew(); });
+  watch(F.query(col('followups'), mine, F.where('status', '==', 'open')), s => { const a = fresh(s); if (!a.length) return; tell(a.length > 1 ? `⭐ ${a.length} عملاء رضا جداد` : '⭐ عميل رضا جديد', a.slice(0, 3).map(f => `${f.n || ''}${f.prod ? ' — ' + f.prod : ''}`).join('\n'), 'sat'); onNew(); });
+  watch(F.query(col('plans'), mine), s => fresh(s).filter(p => p.date === ymd() && p.ids?.length).forEach(p => tell('👥 خطة اليوم جاهزة', `${p.ids.length} عميل مستنيينك النهارده`, 'plan')));
+  watch(F.query(col('leads'), mine, F.where('status', '==', 'won')), s => fresh(s, ['added', 'modified']).filter(l => l.src === 'admin' && l.verified).forEach(l => tell('💰 اتسجلت لك بيعة', `طلب ${l.order} — ${l.n || ''} ${fmt(l.value)} ر.س`, 'sale' + l.order)));
+  let ver = null; // إعدادات الفريق بتتغير لأسباب تانية، فالتنبيه لما رقم نسخة التعليمات يتغير بس
+  try { F.onSnapshot(F.doc(db, 'config', 'team'), s => { const t = s.data()?.notice || {}, v = String(t.v || ''); if (ver !== null && v !== ver && t.text) tell('📢 تنبيه من الإدارة', String(t.text).slice(0, 180), 'notice'); ver = v; }, () => {}); } catch { /* التنبيه اختياري */ }
 }
