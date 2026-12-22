@@ -983,6 +983,14 @@ async function postReminder(email, t, text, { push = true, from = null } = {}) {
   await ref.set({ kind: 'me', members: [email], lastAt: now, lastText: `${text.slice(0, 60)} · ${String(t.title || '').slice(0, 60)}`, lastFrom: fromE, lastName: name }, { merge: true });
   if (push) await notifyUsers([email], { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: text.slice(0, 80), body: String(t.title || ''), link: '#/all/chat/' + encodeURIComponent(id) }, from || { email: 'system', name: 'المنصة' }).catch(e => console.warn('reminder push', e.message));
 }
+// كارت مهمة في الخاص بين اتنين (خلصت/اتعتمدت/محتاج تعديل): بيظهر للاتنين بأزرار حسب حالتها
+async function postTaskTalk(from, toEmail, t, text, { push = true } = {}) {
+  if (!toEmail || toEmail === 'system' || toEmail === from.email) return;
+  const id = chat.dmId(from.email, toEmail), ref = db.doc(`${WS}/chats/${id}`), now = new Date(), name = from.name || from.email;
+  await ref.collection('messages').add({ from: from.email, name, text, task: chat.taskCard(t), at: now });
+  await ref.set({ kind: 'dm', members: chat.parseChatId(id).members, lastAt: now, lastText: `${text.split('\n')[0].slice(0, 60)} · ${String(t.title || '').slice(0, 60)}`, lastFrom: from.email, lastName: name }, { merge: true });
+  if (push) await notifyUsers([toEmail], { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${name}: ${text.split('\n')[0].slice(0, 60)}`, body: String(t.title || ''), link: '#/all/chat/' + encodeURIComponent(id) }, { email: from.email, name }).catch(e => console.warn('task talk push', e.message));
+}
 export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
@@ -1005,7 +1013,14 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // رد على رسالة: بناخد نسخة صغيرة منها من السيرفر (مش من المتصفح)
   const rid = String(req.data?.replyTo || '');
   const reply = /^[\w-]{1,40}$/.test(rid) ? chat.replyOf(rid, (await ref.collection('messages').doc(rid).get()).data()) : null;
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), at: now };
+  // رسالة عن مهمة (من «💬» في المهمة): بنربطها بكارت المهمة لو ليه علاقة بيها
+  const tid = String(req.data?.taskId || '');
+  let task = null;
+  if (!sticker && /^[\w-]{1,60}$/.test(tid)) {
+    const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
+    if (t && chat.canTalkTask(me.email, t, ai.seesAllNotes(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
+  }
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
@@ -2321,6 +2336,8 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
     await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
+    // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
+    if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
     if (tell.length) await notifyUsers(tell, { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
@@ -2356,6 +2373,25 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     await postReminder(t.assignee, { id: ref.id, ...t }, chat.reminderText('nudge', t, { from: me.name || me.email }), { from: { email: me.email, name: me.name || me.email } });
     await ref.update({ nudgedAt: new Date(), nudgedBy: me.email });
     return { ok: true };
+  }
+  // «👍 اعتمد» أو «↩️ محتاج تعديل» على مهمة خلصت: اللي نزّلها أو قائد فريقها. التعديل بيرجّعها مفتوحة لصاحبها
+  if (action === 'approve' || action === 'rework') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!t || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+    if (t.by !== me.email && !ai.seesAllNotes(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تعتمد المهام اللي نزّلتها أو اللي في فريقك بس.');
+    if (!t.done) throw new HttpsError('failed-precondition', 'المهمة لسه ماخلصتش (أو رجعت للتعديل).');
+    const note = String(req.data?.note || '').trim().slice(0, 500);
+    if (action === 'approve') {
+      if (t.approvedAt) throw new HttpsError('failed-precondition', 'اتعتمدت قبل كده.');
+      await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email });
+      await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
+      return { ok: true, state: 'approved' };
+    }
+    if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
+    await ref.update({ done: false, doneAt: null, approvedAt: null, reworkNote: note, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
+    await postTaskTalk(me, t.assignee, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
+    await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    return { ok: true, state: 'open' };
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();

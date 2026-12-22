@@ -6,6 +6,7 @@ import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus } fro
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
+import { chatAboutTask } from '../core/chat.js';
 
 // طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
 const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر/;
@@ -117,7 +118,10 @@ export function taskRow(store, { task: t, icon }) {
     const note = await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
     if (note === null) return;
     done.disabled = true;
-    try { await store.call('teamTask', { action: 'done', id: t.id, note }); li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت')); }
+    try {
+      await store.call('teamTask', { action: 'done', id: t.id, note });
+      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت'), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
+    }
     catch (e) { done.disabled = false; uiError(e.message); }
   } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');
   // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
@@ -131,8 +135,10 @@ export function taskRow(store, { task: t, icon }) {
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
     isHandoff(t) || t.contact ? handoffLinks(t) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
+    t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
-    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, done));
+    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,
+      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: () => chatAboutTask(t) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, done));
   return li;
 }
 

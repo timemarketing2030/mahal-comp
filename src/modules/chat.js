@@ -1,8 +1,8 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
-import { uiConfirm } from '../core/dialog.js';
-import { chatState, onChat, isUnread } from '../core/chat.js';
+import { uiConfirm, uiPrompt } from '../core/dialog.js';
+import { chatState, onChat, isUnread, chatAboutTask } from '../core/chat.js';
 import { isLeader } from '../core/permissions.js';
 
 const when = iso => {
@@ -106,7 +106,7 @@ export async function render({ store, member, user }) {
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
-    let last = [], replyTo = null, editing = null, filter = '';
+    let last = [], replyTo = null, editing = null, filter = '', aboutTask = null;
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
     const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة…', maxlength: 4000 });
     const sendBtn = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
@@ -119,7 +119,8 @@ export async function render({ store, member, user }) {
     const ctxBar = h('div', { class: 'chat-ctx', hidden: true });
     const setCtx = () => {
       const m = editing || replyTo;
-      ctxBar.hidden = !m;
+      ctxBar.hidden = !m && !aboutTask;
+      if (!m && aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '📋 رسالة عن المهمة'), h('small', {}, aboutTask.title)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutTask = null; setCtx(); } }, '✕'));
       if (!m) return ctxBar.replaceChildren();
       ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, editing ? '✏️ بتعدّل رسالتك' : '↩️ بترد على ' + (m.from === s.email ? 'نفسك' : m.name)), h('small', {}, m.sticker ? '🎭 ستيكر' : m.text)),
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
@@ -127,7 +128,7 @@ export async function render({ store, member, user }) {
     const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); };
     const post = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
-      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}) }); replyTo = null; setCtx(); return true; }
+      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}) }); replyTo = null; if (!extra.sticker) aboutTask = null; setCtx(); return true; }
       catch (err) { fail(err); return false; }
       finally { sendBtn.disabled = false; }
     };
@@ -262,19 +263,29 @@ export async function render({ store, member, user }) {
       h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
-    const doneLocal = new Set();
-    const taskCardEl = m => {
+    // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
+    const taskLive = new Map(), taskLast = new Map();
+    const fileEl = f => /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
+      : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name }, h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))), h('span', { class: 'dl' }, '⬇'));
+    const taskCardEl = (m, fileEl) => {
       const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
-      const run = async (btn, data, ok) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (data.action === 'done') doneLocal.add(t.id); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
-      const done = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(done, { action: 'done', id: t.id }, '✓ اتقفلت، واللي نزّلها اتبلّغ.'); } }, '✓ خلصت');
+      const st = taskLive.get(t.id) || t.state || 'open', last = taskLast.get(t.id) === m.id;
+      const run = async (btn, data, ok, next) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (next) taskLive.set(t.id, next); btn.parentNode?.querySelectorAll('button').forEach(b => b.disabled = true); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
+      const done = h('button', { class: 'pill', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('تحب تكتب ملاحظة للي نزّلها؟ اختياري، والصور ابعتها هنا في الشات.', '', { long: true, ok: '✓ خلصت' }); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done'); } }, '✓ خلصت');
       const nudge = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(nudge, { action: 'remind', id: t.id }, '⏰ اتبعتله تذكير.'); } }, '⏰ فكّره');
+      const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved'); } }, '👍 اعتمد');
+      const redo = h('button', { class: 'pill warn', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
+      const judge = !mineT && (t.by === s.email || isLeader(member));
       return h('div', { class: 'msg-task' },
-        m.text ? h('div', { class: 'msg-text' }, m.text) : null,
-        h('div', { class: 'tcard' }, h('b', {}, '📋 ', t.title),
-          h('small', { class: 'muted' }, [t.due ? `آخر ميعاد ${t.due}` : null, !mineT && t.assigneeName ? `مع ${t.assigneeName}` : null, t.byName && t.by !== s.email ? `من ${t.byName}` : null].filter(Boolean).join(' · ')),
+        fileEl || null,
+        m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null,
+        h('div', { class: 'tcard st-' + st }, h('b', {}, '📋 ', t.title),
+          h('small', { class: 'muted' }, [st === 'approved' ? '👍 اتعتمدت' : st === 'done' ? '✅ خلصت · مستنية اعتماد' : null, t.due && st === 'open' ? `آخر ميعاد ${t.due}` : null, !mineT && t.assigneeName ? `مع ${t.assigneeName}` : null, t.byName && t.by !== s.email ? `من ${t.byName}` : null].filter(Boolean).join(' · ')),
           h('span', { class: 'chips' },
-            mineT && !doneLocal.has(t.id) ? done : null,
-            !mineT && isLeader(member) ? nudge : null,
+            mineT && st === 'open' && last ? done : null,
+            judge && st === 'done' && last ? [ok, redo] : null,
+            !mineT && st === 'open' && isLeader(member) && last ? nudge : null,
+            (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t); } }, '💬 كلّمه') : null,
             h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
           msgEl));
     };
@@ -292,7 +303,7 @@ export async function render({ store, member, user }) {
         mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
-        : m.task ? taskCardEl(m)
+        : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)
         : m.file ? [
           /^image\//.test(m.file.type) ? h('a', { class: 'msg-img', href: m.file.url, target: '_blank', rel: 'noopener' }, h('img', { src: m.file.url, alt: m.file.name, loading: 'lazy', style: m.file.w ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : null }))
             : h('a', { class: 'msg-file', href: m.file.url, target: '_blank', rel: 'noopener', download: m.file.name }, h('span', { class: 'fi' }, fileIcon(m.file.type)), h('span', {}, h('b', {}, m.file.name), h('small', {}, fmtSize(m.file.size || 0))), h('span', { class: 'dl' }, '⬇')),
@@ -340,6 +351,7 @@ export async function render({ store, member, user }) {
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
       const list = filter ? last.filter(m => !m.deleted && ((m.text || '').toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter))) : last;
       let lastDay = '', prev = null;
+      taskLast.clear(); for (const m of last) if (m.task && !m.deleted) taskLast.set(m.task.id, m.id);
       const out = list.flatMap((m, i) => {
         const day = m.at ? new Date(m.at).toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' }) : '';
         const sep = day && day !== lastDay ? h('div', { class: 'chat-day' }, (lastDay = day)) : null;
@@ -357,6 +369,16 @@ export async function render({ store, member, user }) {
       last = list; paint(); markSeen();
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
     });
+    // جاية من «💬» في مهمة: منشن للطرف التاني والرسالة مربوطة بالمهمة
+    try {
+      const pf = JSON.parse(sessionStorage.getItem('mahal_chat_task') || 'null');
+      if (pf && isDm && e.dm === pf.to) {
+        sessionStorage.removeItem('mahal_chat_task');
+        aboutTask = pf.task; const nm = people[pf.to] || pf.toName; picked.set(nm, pf.to);
+        input.value = '@' + nm + ' '; setCtx(); grow();
+        setTimeout(() => { input.focus(); input.selectionStart = input.selectionEnd = input.value.length; }, 80);
+      }
+    } catch { }
     drawPin(); seenKey = JSON.stringify(find(id)?.doc?.seen || {});
     setTimeout(() => { msgs.scrollTop = msgs.scrollHeight; if (matchMedia('(min-width: 800px)').matches) input.focus(); }, 50);
   }

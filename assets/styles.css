@@ -663,6 +663,11 @@ main img, main video { max-width:100%; }
 .msg-task .pill, .chat-panel .pill { font:inherit; font-size:.82em; padding:3px 10px; border-radius:14px; border:1px solid var(--line,#ddd); background:#fff; cursor:pointer; color:inherit; text-decoration:none; }
 .chat-panel[data-kind="tasks"] { flex-direction:column; flex-wrap:nowrap; }
 .chat-panel .tk-row { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px solid #f0ede6; } .chat-panel .tk-row > span:first-child { flex:1; min-width:0; }
+.tk-chat { background:none; border:1px solid var(--line,#ddd); border-radius:14px; padding:2px 8px; cursor:pointer; font-size:.95em; margin-inline-start:6px; }
+.tcard .pill.ok { background:#e7f6ec; color:#1b7a3a; }
+.tcard .pill.warn { background:#fff3e0; color:#a55a00; }
+.tcard.st-approved { border-inline-start:3px solid #2e9e5b; }
+.tcard.st-done { border-inline-start:3px solid #e0a100; }
 
 /* ─────────── رسايل المنصة (src/core/dialog.js): كارت في النص على الكمبيوتر، ومن تحت على الموبايل ─────────── */
 .mdlg { --tone:var(--brand); --soft:#f1efe9; border:0; padding:0; margin:auto; width:min(460px, calc(100vw - 32px)); max-height:min(86vh, 720px); border-radius:20px; background:#fff; color:var(--ink); box-shadow:0 24px 60px rgba(20,18,14,.28); overflow:hidden; line-height:1.6; text-align:start; }

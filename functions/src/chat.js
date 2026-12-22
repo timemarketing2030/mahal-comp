@@ -110,8 +110,19 @@ export function canPin(me, id) {
 // ── تذكير المهام في الشات ── بيتبعت في «🤖 تذكيراتي» بتاعة الشخص (me~<email>) ككارت مهمة
 export const meChat = email => 'me~' + String(email).toLowerCase();
 const DAY = 86400000;
+// state: open | done (مستنية اعتماد) | approved — عشان الكارت يعرض الزراير الصح
+export const taskState = t => t.approvedAt ? 'approved' : t.done ? 'done' : 'open';
 export function taskCard(t) {
-  return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null };
+  return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null, state: taskState(t) };
+}
+// مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
+export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
+// كلام كارت المهمة في الخاص بين صاحبها واللي نزّلها
+export function taskTalkText(kind, { note = '' } = {}) {
+  const n = String(note || '').trim().slice(0, 500);
+  return kind === 'done' ? '✅ خلّصت المهمة دي' + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
+    : kind === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' + (n ? `\n💬 ${n}` : '')
+    : '↩️ محتاج تعديل' + (n ? `:\n${n}` : '.');
 }
 // kind: due (النهارده آخر ميعاد) | late (متأخرة لصاحبها) | lateBoss (لللي نزّلها) | escalate (لمدير البراند) | nudge (حد فكّره بإيده)
 export function reminderText(kind, t, { late = 0, from = '' } = {}) {

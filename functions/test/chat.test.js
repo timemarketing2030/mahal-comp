@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseChatId, dmId, canChat, chatRecipients, canMakeGroup, cleanSticker } from '../src/chat.js';
+import * as chat from '../src/chat.js';
 
 const owner = { email: 'o@x.com', isOwner: true };
 const sales = { email: 's@x.com', brands: { a: { modules: { sales: 'agent' } } } };
@@ -112,4 +113,16 @@ test('كارت المهمة ونص التذكير والتصعيد', () => {
   assert.deepEqual(escalationTargets(members, t), ['bm@x.com']);
   assert.deepEqual(escalationTargets(members.filter(m => m.email !== 'bm@x.com'), t), ['ad@x.com']);
   assert.deepEqual(escalationTargets(members, { ...t, brandId: null }), ['ad@x.com']);
+});
+
+test('كارت المهمة: الحالة والكلام وصلاحية الربط', () => {
+  assert.equal(chat.taskCard({ id: 'a', title: 'x' }).state, 'open');
+  assert.equal(chat.taskCard({ id: 'a', done: true }).state, 'done');
+  assert.equal(chat.taskCard({ id: 'a', done: true, approvedAt: new Date() }).state, 'approved');
+  assert.match(chat.taskTalkText('done', { note: 'الصور فوق' }), /خلّصت[\s\S]*الصور فوق[\s\S]*اعتمادك/);
+  assert.match(chat.taskTalkText('rework', { note: 'غيّر الخلفية' }), /تعديل[\s\S]*غيّر الخلفية/);
+  assert.match(chat.taskTalkText('approve'), /اعتمدت/);
+  const t = { assignee: 'a@x', by: 'b@x' };
+  assert.ok(chat.canTalkTask('a@x', t) && chat.canTalkTask('b@x', t) && chat.canTalkTask('c@x', t, true));
+  assert.ok(!chat.canTalkTask('c@x', t) && !chat.canTalkTask('a@x', null));
 });
