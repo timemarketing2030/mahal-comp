@@ -6,22 +6,25 @@ export const planKey = p => /^\d{4}-\d{2}/.test(String(p || '')) ? String(p).sli
 const norm = s => String(s || '').replace(/[ً-ٟـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase().replace(/\s+/g, ' ').trim();
 const DEAD = ['rejected', 'archived', 'merged'];
 
-// القسم: [المفتاح، الأيقونة، الاسم، الشرط، التقسيم الافتراضي]
+// القسم: [المفتاح، الأيقونة، الاسم، الشرط، فولدراته حسب إيه، وصف قصير]
 export const SECTIONS = [
-  ['all', '📚', 'الكل', () => true, ''],
-  ['plans', '📅', 'بلانات الشهور', i => !!i.plan, 'plan'],
-  ['videos', '🎬', 'فيديوهات', i => i.kind === 'video' && i.sub !== 'raw', 'product'],
-  ['camps', '📣', 'كامبينات', i => !!i.campaign, 'campaign'],
-  ['bloggers', '🤳', 'بلوجرز', i => !!i.personId, 'person'],
-  ['raw', '🎞️', 'فيديوهات خام', i => i.kind === 'video' && i.sub === 'raw', 'product'],
-  ['images', '🖼️', 'صور وتصاميم', i => i.kind === 'image', 'product'],
-  ['files', '📄', 'ملفات تانية', i => i.kind === 'file', ''],
-].map(([id, icon, name, test, group]) => ({ id, icon, name, test, group }));
+  ['plans', '📅', 'بلانات الشهور', i => !!i.plan, 'plan', 'شغل كل خطة شهر'],
+  ['videos', '🎬', 'فيديوهات', i => i.kind === 'video' && i.sub !== 'raw', 'product', 'الفيديوهات النهائية'],
+  ['camps', '📣', 'كامبينات', i => !!i.campaign, 'campaign', 'قطع كل كامبين'],
+  ['bloggers', '🤳', 'بلوجرز', i => !!i.personId, 'person', 'فيديوهات كل بلوجر'],
+  ['raw', '🎞️', 'فيديوهات خام', i => i.kind === 'video' && i.sub === 'raw', 'product', 'التصوير قبل المونتاج'],
+  ['images', '🖼️', 'صور وتصاميم', i => i.kind === 'image', 'product', 'البوستات والتصاميم'],
+  ['products', '📦', 'حسب المنتج', i => !!i.product, 'product', 'كل ملفات المنتج في مكان واحد'],
+  ['files', '📄', 'ملفات تانية', i => i.kind === 'file', 'month', 'مستندات وملفات مضغوطة'],
+].map(([id, icon, name, test, group, hint]) => ({ id, icon, name, test, group, hint }));
 
-// التقسيمات المتاحة. التقسيم الخاص بالقسم (شهر/كامبين/بلوجر) بيظهر جوه قسمه بس
-export const GROUPS = { plan: 'حسب الشهر', campaign: 'حسب الكامبين', person: 'حسب البلوجر', product: 'حسب المنتج', month: 'حسب الشهر', '': 'كل الملفات' };
-export const groupsFor = s => s.group === 'plan' ? ['plan', 'product', ''] : [...new Set([...(['campaign', 'person'].includes(s.group) ? [s.group] : []), 'product', 'month', ''])];
+export const GROUPS = { plan: 'بالشهر', campaign: 'بالكامبين', person: 'بالبلوجر', product: 'بالمنتج', month: 'بالشهر' };
+// القسم بيتقسم بطريقته الأساسية، والبديل: بالمنتج (أو بالشهر لو هو أصلًا بالمنتج)
+export const groupsFor = s => s.id === 'files' ? ['month'] : [s.group, s.group === 'product' ? 'month' : 'product'];
 const NONE = { plan: 'من غير خطة', campaign: 'من غير كامبين', person: 'من غير بلوجر', product: 'من غير منتج', month: 'من غير شهر' };
+// ملفات الفولدر مترتبة بالنوع
+export const TYPES = [['🎬 فيديوهات نهائية', i => i.kind === 'video' && i.sub !== 'raw'], ['🎞️ فيديوهات خام', i => i.kind === 'video' && i.sub === 'raw'], ['🖼️ صور وتصاميم', i => i.kind === 'image'], ['📄 ملفات تانية', i => i.kind === 'file']];
+export const byType = items => TYPES.map(([label, t]) => ({ label, items: items.filter(t) })).filter(g => g.items.length);
 
 // ملفات الاستوديو (mediaItems) + ملفات البلوجرز، وكل ملف متحدد له الخطة والكامبين من قطعته
 export function libraryItems(items, ideas = [], bloggers = [], people = []) {

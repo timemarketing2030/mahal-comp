@@ -207,6 +207,38 @@ export async function render({ store, member, user }) {
         } catch (err) { fail(err); break; }
       }
     };
+    // 🎤 رسالة صوتية: دوسة تبدأ، وبعدين «ابعت» أو «إلغاء» (حد أقصى 5 دقايق)
+    let rec = null;
+    const recTime = h('b', {}, '0:00'), recBar = h('div', { class: 'chat-rec', hidden: true },
+      h('span', { class: 'rec-dot' }), h('span', {}, 'بيسجّل '), recTime,
+      h('button', { class: 'btn small', onclick: () => stopRec(false) }, '✕ إلغاء'),
+      h('button', { class: 'btn small primary', onclick: () => stopRec(true) }, '➤ ابعت'));
+    const fmtDur = sec => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+    const startRec = async () => {
+      if (rec) return;
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return fail(new Error('المتصفح ده مش بيدعم تسجيل الصوت.'));
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch { return fail(new Error('لازم تسمح للمتصفح يستخدم المايك (من علامة القفل جنب اللينك).')); }
+      const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+      const mr = new MediaRecorder(stream, type ? { mimeType: type } : {}), chunks = [], t0 = Date.now();
+      rec = { mr, stream, send: false, tick: setInterval(() => { const sec = (Date.now() - t0) / 1000; recTime.textContent = fmtDur(sec); if (sec >= 300) stopRec(true); }, 250) };
+      mr.ondataavailable = ev => ev.data?.size && chunks.push(ev.data);
+      mr.onstop = async () => {
+        const r = rec; rec = null; clearInterval(r.tick); r.stream.getTracks().forEach(t => t.stop());
+        recBar.hidden = true; inputRow.hidden = false;
+        const dur = Math.round((Date.now() - t0) / 1000);
+        if (!r.send || dur < 1 || !chunks.length) return;
+        const mime = (mr.mimeType || type || 'audio/webm').split(';')[0], ext = /mp4/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : 'webm';
+        alertBox.textContent = '⏳ بيبعت الرسالة الصوتية…';
+        try {
+          const file = await store.chatUpload(id, new File(chunks, `voice-${Date.now()}.${ext}`, { type: mime }));
+          await post('', { file: { ...file, dur } }); alertBox.textContent = '';
+        } catch (err) { fail(err); }
+      };
+      mr.start(1000); recTime.textContent = '0:00'; recBar.hidden = false; inputRow.hidden = true;
+    };
+    const stopRec = send => { if (!rec) return; rec.send = send; rec.mr.state !== 'inactive' ? rec.mr.stop() : rec.mr.onstop(); };
     input.addEventListener('paste', ev => { const fs = [...(ev.clipboardData?.files || [])]; if (fs.length) { ev.preventDefault(); sendFiles(fs); } });
     const startEdit = m => { replyTo = null; editing = m; input.value = m.text; setCtx(); grow(); input.focus(); };
     const startReply = m => { editing = null; replyTo = m; setCtx(); input.focus(); };
@@ -214,6 +246,7 @@ export async function render({ store, member, user }) {
       h('button', { class: 'link', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
       h('button', { class: 'link', title: 'ستيكرات', onclick: () => showPanel('sticker') }, '🎭'),
       h('button', { class: 'link', title: 'صورة أو ملف', onclick: () => fileIn.click() }, '📎'), fileIn,
+      h('button', { class: 'link', title: 'سجّل رسالة صوتية', onclick: () => startRec() }, '🎤'),
       h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
     const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
@@ -253,6 +286,7 @@ export async function render({ store, member, user }) {
     // سحب ملفات على المحادثة
     pane.ondragover = ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); pane.classList.add('drop'); } };
     pane.ondragleave = ev => { if (!pane.contains(ev.relatedTarget)) pane.classList.remove('drop'); };
+    const inputRow = h('div', { class: 'chat-input' }, tools, input, sendBtn);
     pane.ondrop = ev => { ev.preventDefault(); pane.classList.remove('drop'); const fs = [...(ev.dataTransfer?.files || [])]; if (fs.length) sendFiles(fs); };
     pane.replaceChildren(
       h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
@@ -260,12 +294,13 @@ export async function render({ store, member, user }) {
         h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
         h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute)),
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
-      h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
+      recBar, inputRow, alertBox);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
     // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
     const taskLive = new Map(), taskLast = new Map();
-    const fileEl = f => /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
+    const fileEl = f => /^audio\//.test(f.type) ? h('div', { class: 'msg-audio' }, h('span', {}, '🎤'), h('audio', { controls: true, preload: 'metadata', src: f.url }), f.dur ? h('small', { class: 'muted' }, fmtDur(f.dur)) : null)
+      : /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
       : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name }, h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))), h('span', { class: 'dl' }, '⬇'));
     const taskCardEl = (m, fileEl) => {
       const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
@@ -304,9 +339,7 @@ export async function render({ store, member, user }) {
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
         : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)
-        : m.file ? [
-          /^image\//.test(m.file.type) ? h('a', { class: 'msg-img', href: m.file.url, target: '_blank', rel: 'noopener' }, h('img', { src: m.file.url, alt: m.file.name, loading: 'lazy', style: m.file.w ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : null }))
-            : h('a', { class: 'msg-file', href: m.file.url, target: '_blank', rel: 'noopener', download: m.file.name }, h('span', { class: 'fi' }, fileIcon(m.file.type)), h('span', {}, h('b', {}, m.file.name), h('small', {}, fmtSize(m.file.size || 0))), h('span', { class: 'dl' }, '⬇')),
+        : m.file ? [fileEl(m.file),
           m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null]
         : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
       const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },

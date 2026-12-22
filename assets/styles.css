@@ -520,16 +520,17 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .md-card { background:var(--card,#fff); border:1px solid var(--line); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:5px; }
 .md-thumb { height:120px; border-radius:8px; background:#f3efe8; display:flex; align-items:center; justify-content:center; font-size:2.2em; overflow:hidden; }
 .md-thumb img { width:100%; height:100%; object-fit:cover; }
-.md-secs { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 10px; }
-.md-secs button { border:1px solid var(--line); background:#fff; color:inherit; font:inherit; padding:9px 14px; border-radius:12px; cursor:pointer; min-height:42px; }
-.md-secs button span { opacity:.7; font-size:.88em; } .md-secs button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
-.md-groups { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px; }
-.md-q { flex:1; min-width:180px; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:#fff; font:inherit; } .filters [hidden] { display:none; }
-.md-folder { font:inherit; color:inherit; text-align:start; cursor:pointer; } .md-folder:hover { border-color:var(--brand); }
+.md-top { display:flex; gap:8px; margin:4px 0 12px; } .md-top .btn { white-space:nowrap; }
+.md-q { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; font:inherit; }
+.md-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; }
+.md-tile { font:inherit; color:inherit; text-align:start; cursor:pointer; background:var(--card,#fff); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.md-tile:hover, .md-folder:hover { border-color:var(--brand); } .md-ico { font-size:1.9em; line-height:1.2; }
+.md-seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; } .md-seg button { font:inherit; font-size:.9em; border:0; background:#fff; color:inherit; padding:6px 12px; cursor:pointer; } .md-seg button.on { background:var(--brand); color:#fff; }
+.md-sum { margin-inline-start:auto; } .md-h { margin:16px 0 8px; font-size:1em; }
+.md-folder { font:inherit; color:inherit; text-align:start; cursor:pointer; }
 .md-card { min-width:0; overflow-wrap:anywhere; } .md-crumb { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
-.md-grid { margin-top:10px; }
 .md-piece { padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
-@media (max-width:600px) { .md-secs { display:grid; grid-template-columns:1fr 1fr; } .md-secs button { padding:8px 6px; } .md-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .filters .md-q { flex:1 1 100%; } .filters select { max-width:100%; } }
+@media (max-width:600px) { .md-tiles, .md-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; } .md-tile { padding:10px; } .md-sum { flex-basis:100%; margin:0; } }
 .sc-table { border-collapse:collapse; width:100%; font-size:.93em; }
 .sc-table th, .sc-table td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:start; white-space:nowrap; }
 .sc-weeks { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:10px; }
@@ -678,6 +679,15 @@ main img, main video { max-width:100%; }
 .tcard .pill.warn { background:#fff3e0; color:#a55a00; }
 .tcard.st-approved { border-inline-start:3px solid #2e9e5b; }
 .tcard.st-done { border-inline-start:3px solid #e0a100; }
+.msg-audio { display:flex; align-items:center; gap:6px; max-width:100%; }
+.msg-audio audio { height:36px; width:240px; max-width:calc(100vw - 150px); }
+.chat-rec { display:flex; align-items:center; gap:8px; padding:8px 10px; border-top:1px solid var(--line,#e5e5e5); flex-wrap:wrap; }
+.chat-rec .btn { margin-inline-start:auto; }
+.chat-rec .btn + .btn { margin-inline-start:0; }
+.rec-dot { width:10px; height:10px; border-radius:50%; background:#e53935; animation:recblink 1s infinite; }
+@keyframes recblink { 50% { opacity:.25; } }
+.chat-rec[hidden], .chat-input[hidden] { display:none; }
+@media (max-width: 420px) { .chat-tools button { font-size:1.1em; padding:4px 2px; } .chat-tools button[title="منشن"] { display:none; } }
 
 /* ─────────── رسايل المنصة (src/core/dialog.js): كارت في النص على الكمبيوتر، ومن تحت على الموبايل ─────────── */
 .mdlg { --tone:var(--brand); --soft:#f1efe9; border:0; padding:0; margin:auto; width:min(460px, calc(100vw - 32px)); max-height:min(86vh, 720px); border-radius:20px; background:#fff; color:var(--ink); box-shadow:0 24px 60px rgba(20,18,14,.28); overflow:hidden; line-height:1.6; text-align:start; }

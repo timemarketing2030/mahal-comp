@@ -136,7 +136,8 @@ test('أقسام المكتبة: خطط، كامبينات، بلوجرز، خا
     { id: 'c', file_id: 'f3', mime: 'image/png', product: 'عود  ازرق', plan: '2026-12', own: true }], ideas);
   const items = L.libraryItems(base, ideas, [{ id: 'x', file_id: 'f9', mime: 'video/mp4', personId: 'p1', product: '' }, { id: 'y', file_id: 'f8', deleted: true }], [{ id: 'p1', name: 'سارة' }]);
   const n = Object.fromEntries(L.SECTIONS.map(s => [s.id, items.filter(s.test).length]));
-  assert.deepEqual(n, { all: 4, plans: 2, videos: 1, camps: 1, bloggers: 1, raw: 2, images: 1, files: 0 });
+  assert.deepEqual(n, { plans: 2, videos: 1, camps: 1, bloggers: 1, raw: 2, images: 1, products: 2, files: 0 });
+  assert.deepEqual(L.byType(items).map(g => g.items.length), [1, 2, 1]); assert.deepEqual(L.groupsFor(L.SECTIONS[0]), ['plan', 'product']); assert.deepEqual(L.groupsFor(L.SECTIONS[1]), ['product', 'month']);
   const plans = L.folders(items.filter(i => i.plan), 'plan', { ideas });
   assert.deepEqual(plans.map(p => [p.key, p.items.length, p.pieces.length]), [['2027-01', 1, 2], ['2026-12', 1, 0]]);
   assert.deepEqual(L.missing(plans[0]).map(p => p.id), ['M2']);

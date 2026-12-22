@@ -95,6 +95,7 @@ export function cleanFile(f, chatId, bucket) {
   const url = String(f.url || '');
   if (!url.startsWith(prefix) || !/[?&]token=[\w-]{20,}/.test(url)) return null;
   const out = { url, name: cleanFileName(f.name), type: String(f.type || '').slice(0, 80), size: Math.max(0, Math.min(MAX_FILE, Number(f.size) || 0)) };
+  if (/^audio\//.test(out.type) && f.dur > 0) out.dur = Math.round(Math.min(f.dur, 3600));
   if (/^image\//.test(out.type) && f.w > 0 && f.h > 0) Object.assign(out, { w: Math.round(Math.min(f.w, 10000)), h: Math.round(Math.min(f.h, 10000)) });
   return out;
 }
