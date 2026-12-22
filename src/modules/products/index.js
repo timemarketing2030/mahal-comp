@@ -567,6 +567,7 @@ function prepList(env, channel, list, opts) {
   const nm = CONNECTORS[channel]?.name || channel;
   return h('div', {},
     h('p', { class: 'muted small' }, `المنتجات اللي خلصت الرحلة ولسه ماتجهزتش لـ ${nm}: عنوان بقالب المنصة، وصف بصياغة مختلفة (عشان جوجل)، الصور حسب قواعدها، والسعر بقاعدتها. بعد «✅ جاهز» بتروح «جاهز ومستني يتضاف».`),
+    env.can.edit ? prepBulk(env, channel, list, opts) : null,
     h('div', { class: 'table-wrap' }, h('table', { class: 'diff' },
       h('thead', {}, h('tr', {}, ['المنتج', 'العنوان على المنصة', 'السعر عليها', 'الناقص', ''].map(x => h('th', {}, x)))),
       h('tbody', {}, list.map(it => {
@@ -577,6 +578,37 @@ function prepList(env, channel, list, opts) {
           h('td', {}, h('button', { class: 'primary', onclick: () => prepDialog(env, it, channel, opts) }, '🧩 جهّزه')));
       })))));
 }
+// بالجملة: صور على مقاس المنصة + صياغة الوصف (لو المنصة طالباها) لكل اللي لسه ناقصه، واحد ورا التاني. مابيعلّمش «جاهز».
+function prepBulk(env, channel, list, opts) {
+  const nm = CONNECTORS[channel]?.name || channel, spec = P.imageSpec(channel, opts);
+  const need = list.filter(it => (spec && (it.images?.length || it.perChannel?.[channel]?.images?.length) && !P.imagesReady(it, channel, opts)) || (opts.rewrite && !it.perChannel?.[channel]?.description && it.description));
+  if (!need.length) return null;
+  const st = h('span', { class: 'small muted' }, `${need.length} منتج ناقصه صور على مقاس ${nm}${opts.rewrite ? ' أو صياغة وصف' : ''}. بيتجهزوا ويتحفظوا، وانت بتراجع كل واحد من «🧩 جهّزه» قبل «✅ جاهز».`);
+  let stop = false;
+  const btn = h('button', { class: 'btn', onclick: async () => {
+    if (btn.dataset.run) { stop = true; btn.textContent = 'بيقف بعد اللي شغال…'; return; }
+    if (!confirm(`نجهّز ${need.length} منتج لـ ${nm}؟${spec?.ai !== 'off' ? '\nشيل الخلفية بالذكاء بيستهلك من حساب Gemini.' : ''}`)) return;
+    btn.dataset.run = '1'; btn.textContent = '⏹️ وقّف'; stop = false;
+    let ok = 0; const errs = [];
+    for (const [i, it] of need.entries()) {
+      if (stop) break;
+      st.textContent = `بيجهّز ${i + 1}/${need.length}: ${it.sku}…`;
+      const images = !!spec && !P.imagesReady(it, channel, opts) && !!(it.images?.length || it.perChannel?.[channel]?.images?.length);
+      const rewrite = !!opts.rewrite && !it.perChannel?.[channel]?.description && !!it.description;
+      try {
+        const r = await env.store.call('productsPrepMedia', { brandId: env.brand.id, id: it.id, channel, images, rewrite });
+        const bad = (r.images?.images || []).filter(x => x.error);
+        if (bad.length || r.textError) errs.push(`${it.sku}: ${[...bad.map(x => x.error), r.textError].filter(Boolean)[0]}`);
+        ok++;
+      } catch (e) { errs.push(`${it.sku}: ${e.message}`); }
+    }
+    delete btn.dataset.run;
+    toast(`✅ اتجهز ${ok} منتج` + (errs.length ? ` · ⚠️ ${errs.length} فيهم ملاحظات` : ''));
+    if (errs.length) alert(errs.slice(0, 15).join('\n'));
+    env.redraw(true);
+  } }, `🪄 جهّز صور ووصف الكل (${need.length})`);
+  return h('div', { class: 'bar' }, btn, st);
+}
 function prepDialog(env, it, channel, opts) {
   const { store, brand, can } = env;
   const nm = CONNECTORS[channel]?.name || channel;
@@ -584,7 +616,8 @@ function prepDialog(env, it, channel, opts) {
   d.perChannel ||= {}; const o = d.perChannel[channel] ||= {};
   const draft = P.channelDraft(d, channel, opts);
   o.name ||= draft.name;
-  const all = [...new Set([...(o.images || []), ...(it.images || [])])];
+  const all = [...new Set([...(o.images || []), ...(o.imagesFixed || []), ...(it.images || [])])];
+  const spec = P.imageSpec(channel, opts), fixedSet = new Set(o.imagesFixed || []), badges = {};
   const pickImgs = new Set((o.images?.length ? o.images : draft.images));
   const maxI = P.toNum(opts.maxImages);
   const probs = h('div', { class: 'small' });
@@ -592,10 +625,33 @@ function prepDialog(env, it, channel, opts) {
   const desc = h('textarea', { rows: 8, dir: 'auto', style: 'width:100%', placeholder: P.stripHtml(it.description || '').slice(0, 400), oninput: e => { o.description = e.target.value; refresh(); } }, o.description || '');
   const priceAuto = P.forChannel({ ...it, perChannel: {} }, channel, opts);
   const num = (k, ph) => h('input', { value: o[k] ?? '', placeholder: ph ?? '', dir: 'ltr', inputmode: 'decimal', onchange: e => { o[k] = P.toNum(e.target.value); refresh(); } });
-  const imgs = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' }, all.map(u => {
+  const imgs = h('div', { style: 'display:flex;flex-wrap:wrap;gap:8px' });
+  const drawImgs = () => imgs.replaceChildren(...all.map(u => {
     const box = h('input', { type: 'checkbox', checked: pickImgs.has(u), onchange: e => { e.target.checked ? pickImgs.add(u) : pickImgs.delete(u); if (maxI && pickImgs.size > maxI) { pickImgs.delete(u); e.target.checked = false; toast(`أقصى ${maxI} صور`); } refresh(); } });
-    return h('label', { style: 'display:flex;flex-direction:column;align-items:center;gap:2px' }, h('img', { src: u, style: 'width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid #ddd', loading: 'lazy' }), box);
+    const tag = fixedSet.has(u) ? (badges[u] || '✓ مقاس المنصة') : 'أصلية';
+    return h('label', { style: 'display:flex;flex-direction:column;align-items:center;gap:2px;max-width:110px', title: tag }, h('img', { src: u, style: 'width:96px;height:96px;object-fit:contain;background:#f4f4f4;border-radius:8px;border:1px solid ' + (fixedSet.has(u) ? '#2a8' : '#ddd'), loading: 'lazy' }),
+      h('span', { class: 'small muted', style: 'text-align:center' }, tag), box);
   }));
+  drawImgs();
+  const aiSel = spec ? h('select', {}, [['', `الذكاء: افتراضي المنصة (${{ main: 'الرئيسية بس', all: 'كل الصور', off: 'من غير' }[spec.ai]})`], ['main', 'شيل الخلفية للرئيسية بس'], ['all', 'شيل الخلفية لكل الصور'], ['off', 'مقاس وخلفية بيضا من غير ذكاء']].map(([v, l]) => h('option', { value: v }, l))) : null;
+  const fixBtn = spec ? h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: async e => {
+    e.target.disabled = true; const t0 = e.target.textContent; e.target.textContent = 'بيجهّز الصور… (ممكن دقيقة)';
+    try {
+      const r = (await store.call('productsPrepMedia', { brandId: brand.id, id: it.id, channel, images: true, ai: aiSel.value || null })).images;
+      const ok = r.images.filter(x => x.url);
+      for (const x of r.images) if (x.url) badges[x.url] = (x.ai ? '🪄 ' : '') + (x.white ? '⚪ خلفية بيضا' : '⚠️ الخلفية مش بيضا') + (x.error ? ' · ' + x.error : '');
+      o.imagesFixed = ok.map(x => x.url); o.imagesFrom = ok.map(x => x.src); o.imagesFor = P.specSig(spec);
+      fixedSet.clear(); o.imagesFixed.forEach(u => fixedSet.add(u));
+      const fresh = r.images.map(x => x.url || x.src);
+      all.unshift(...fresh.filter(u => !all.includes(u)));
+      pickImgs.clear(); fresh.forEach(u => pickImgs.add(u));
+      drawImgs(); refresh();
+      const bad = r.images.filter(x => x.error);
+      toast(`✅ ${ok.length} صورة على مقاس ${spec.w}×${spec.h}` + (bad.length ? ` · ⚠️ ${bad.length} فيها ملاحظة` : ''));
+    } catch (err) { toast('⚠️ ' + err.message); }
+    e.target.disabled = false; e.target.textContent = t0;
+  } }, `🪄 جهّز الصور لمقاس ${nm} (${spec.w}×${spec.h})`), aiSel,
+    h('span', { class: 'small muted' }, 'الصور الجديدة بتتحفظ في فولدر المنتج على الدرايف، والأصلية مابتتلمسش. راجع إن الذكاء ماغيّرش شكل المنتج.')) : null;
   const save = async done => {
     refresh();
     if (done) { const pr = P.prepProblems(d, channel, opts); if (pr.length && !confirm('لسه ناقص: ' + pr.join('، ') + '\nتعلّمه جاهز برضه؟')) return; }
@@ -617,6 +673,7 @@ function prepDialog(env, it, channel, opts) {
     } }, '✍️ اكتب صياغة جديدة بالمساعد'), h('span', { class: 'small muted' }, 'راجعها قبل ما تحفظ')),
     h('label', {}, `الصور (${opts.minImages ? `أقل حاجة ${opts.minImages}` : ''}${opts.minImages && maxI ? ' · ' : ''}${maxI ? `أقصى ${maxI}` : ''})${opts.imageNote ? ' — ' + opts.imageNote : ''}`),
     all.length ? imgs : h('p', { class: 'muted small' }, 'المنتج مالوش صور في الكتالوج.'),
+    all.length ? fixBtn : null,
     h('label', {}, `السعر على ${nm} (فاضي = بقاعدة المنصة: ${priceAuto.price ?? '—'}${priceAuto.salePrice != null ? ' / ' + priceAuto.salePrice : ''})`),
     h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' }, num('price', 'السعر'), P.CAPS[channel]?.singlePrice ? h('span') : num('salePrice', 'بعد الخصم'), num('qty', 'الكمية')),
     listingEditor(env, channel, o.listing ||= {}, { itemId: it.id, onChange: refresh }),
@@ -814,6 +871,13 @@ function channelSettings(env, c) {
     h('input', { value: o.titleTpl || '', dir: 'auto', placeholder: '{name} - {brand}', onchange: e => { o.titleTpl = e.target.value.trim(); } }),
     h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' },
       ...[['maxTitle', 'أقصى طول للعنوان'], ['minImages', 'أقل عدد صور'], ['maxImages', 'أقصى عدد صور']].map(([k, ph]) => h('input', { value: o[k] ?? '', placeholder: ph, title: ph, dir: 'ltr', inputmode: 'numeric', onchange: e => { o[k] = P.toNum(e.target.value); } }))),
+    P.IMG_SPEC[c] || o.imageSpec ? (() => { const sp = o.imageSpec ||= {}, def = P.imageSpec(c, {}) || {};
+      return h('div', {}, h('label', {}, `مقاس صور المنصة (فاضي = الافتراضي ${def.w || '—'}×${def.h || '—'}، والمنتج واخد ${Math.round((def.fill || 0.85) * 100)}% من الصورة)`),
+        h('div', { style: 'display:grid;grid-template-columns:repeat(4,1fr);gap:8px' },
+          ...[['w', 'العرض'], ['h', 'الطول']].map(([k, ph]) => h('input', { value: sp[k] ?? '', placeholder: ph, dir: 'ltr', inputmode: 'numeric', onchange: e => { sp[k] = P.toNum(e.target.value); } })),
+          h('input', { value: sp.fill != null ? Math.round(sp.fill * 100) : '', placeholder: 'المنتج %', dir: 'ltr', inputmode: 'numeric', onchange: e => { const v = P.toNum(e.target.value); sp.fill = v == null ? null : v / 100; } }),
+          h('select', { onchange: e => { sp.ai = e.target.value || null; } }, [['', `شيل الخلفية: افتراضي (${{ main: 'الرئيسية', all: 'الكل', off: 'من غير' }[def.ai] || '—'})`], ['main', 'شيل الخلفية للرئيسية'], ['all', 'شيل الخلفية للكل'], ['off', 'من غير ذكاء']]
+            .map(([v, l]) => h('option', { value: v, selected: (sp.ai || '') === v }, l))))); })() : null,
     h('label', {}, 'قاعدة الصور اللي المراجع يتأكد منها (زي «الأولى خلفية بيضا 1000×1000»)'),
     h('input', { value: o.imageNote || '', dir: 'auto', onchange: e => { o.imageNote = e.target.value.trim(); } }),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!o.rewrite, onchange: e => { o.rewrite = e.target.checked; } }), ' الوصف لازم صياغة مختلفة عن المتجر (عشان جوجل)'),
