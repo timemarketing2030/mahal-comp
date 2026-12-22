@@ -1,5 +1,5 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.100.0';
+const CACHE = 'mahal-v0.101.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));

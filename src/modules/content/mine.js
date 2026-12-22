@@ -3,6 +3,8 @@
 // بتروح لسيرفر الاستوديو نفسه (brand.modules.content.studioApi) بنفس منطقه بالظبط: الصلاحيات، فولدرات الدرايف، فحص الملفات، السجل.
 import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
+import { captionTools } from './caption-tools.js';
+import { brandSeasons } from '../../core/seasons.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
 export const STAGES = {
@@ -238,7 +240,9 @@ export async function render(ctx) {
             : ['brief', 'script', 'caption', 'review_note', 'decision_note'].includes(k) ? h('textarea', { rows: k === 'script' || k === 'brief' ? 6 : 3, value: v })
             : h('input', { value: v, dir: 'ltr', placeholder: 'https://' });
           if (el.tagName === 'TEXTAREA') el.value = v;
-          inputs[k] = el; return field(LABEL[k] || k, el);
+          inputs[k] = el;
+          if (k === 'caption') return h('div', {}, field(LABEL[k], el), captionTools(el, () => ({ brandName: ctx.brand?.name, market: ctx.brand?.market || 'sa', extra: ctx.brand?.modules?.content?.hashtags || [], product: inputs.product?.value || p.product || '', type: inputs.content_type?.value || p.content_type || '', date: String(inputs.publish_date?.value || p.publish_date || '').slice(0, 10), title: p.final_idea || '', seasons: brandSeasons(ctx.brand) })));
+          return field(LABEL[k] || k, el);
         });
         const vals = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
         const save = h('button', { class: 'btn' }, '💾 احفظ من غير تسليم'), next = h('button', { class: 'btn primary' }, '➡️ ' + (NEXT[p.stage] || 'سلّم'));

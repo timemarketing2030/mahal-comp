@@ -232,3 +232,22 @@ test('شيت الخطة بالشكل المقسّم: أقسام بالنوع، �
   assert.equal(merged.length, 4);
   assert.deepEqual(M.sheetProducts([{ name: 'ب', cat: 'عطور', url: 'https://x/b', img: 'http://bad' }, { name: 'أ', cat: 'العود', url: '', img: 'https://x/a.jpg' }]), [['العود', 'أ', '', 'https://x/a.jpg'], ['عطور', 'ب', 'https://x/b', '']]);
 });
+
+test('هاشتاجات الكابشن: اقتراح من المنتج والموسم، وإضافة وشيل من غير تكرار', async () => {
+  const C = await import('../../src/modules/content/caption-tools.js').catch(e => { if (/document|ui\.js/.test(String(e))) return null; throw e; });
+  if (!C) return;
+  assert.equal(C.tagOf('دقة عود مروكي طبيعي محسن 125 جرام'), '#دقة_عود_مروكي');
+  const g = C.hashtagIdeas({ brandName: 'متجر تجربة', product: 'عود كلمنتان فاخر 1 كيلو', cat: 'العود', type: 'ريل', date: '2027-01-07', seasons: [{ n: 'إجازة منتصف العام', s: '2027-01-07', e: '2027-01-16', lead: 14 }] });
+  const all = g.flatMap(x => x[1]);
+  assert.ok(all.includes('#عود_كلمنتان_فاخر') && all.includes('#العود') && all.includes('#إجازة_منتصف_العام') && all.includes('#ريلز') && all.includes('#متجر_تجربة'));
+  let t = C.addTag('كابشن تجربة', '#العود'); t = C.addTag(t, '#ريلز'); t = C.addTag(t, '#العود');
+  assert.equal(t, 'كابشن تجربة\n\n#العود #ريلز');
+  assert.equal(C.dropTag(t, '#العود'), 'كابشن تجربة\n\n#ريلز');
+  assert.equal(C.dropTag('#العود_الفاخر #العود', '#العود'), '#العود_الفاخر');
+});
+
+test('منتجات المتجر: الظاهر بس ومن المتجر الأساسي', async () => {
+  const P = await import('../../src/modules/products/model.js');
+  const l = P.storefront([{ name: 'أ', channel: 'salla', status: 'live' }, { name: 'ب', channel: 'salla', status: 'hidden' }, { name: 'ج', channel: 'amazon', status: 'live' }, { name: 'د', channel: 'salla', status: 'out' }], {});
+  assert.deepEqual(l.map(x => x.name), ['أ', 'د']);
+});
