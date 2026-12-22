@@ -15,14 +15,15 @@ export async function boardConfig(db, WS, brandId, create = false) {
   return { ...(cfg || {}), key };
 }
 
-export async function boardCall(cfg, who, action, args = []) {
+export async function boardCall(cfg, who, action, args = [], timeoutMs = 90000) {
+  const signal = AbortSignal.timeout(timeoutMs); // لوحة اتقفلت أو واقفة ماتعلّقش المنصة
   if (!cfg?.url || !cfg?.key) throw new Error('لوحة التجهيز مش مربوطة بالبراند ده.');
   if (action === 'app') { // واجهة اللوحة نفسها (HTML) عشان تتعرض جوه المنصة
-    const r = await fetch(cfg.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'app' }) });
+    const r = await fetch(cfg.url, { method: 'POST', redirect: 'follow', signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'app' }) });
     return await r.text();
   }
   const token = ['mahal', cfg.key, who.role === 'manager' ? 'm' : 'p', encodeURIComponent(who.name || '')].join(':');
-  const r = await fetch(cfg.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+  const r = await fetch(cfg.url, { method: 'POST', redirect: 'follow', signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action, args: [token, ...args] }) });
   const txt = await r.text();
   let out; try { out = JSON.parse(txt); } catch { throw new Error('اللوحة ردّت رد مش مفهوم (' + r.status + ')'); }

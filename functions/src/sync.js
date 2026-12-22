@@ -12,6 +12,7 @@ import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } f
 import { LEDGERS } from './ledgers.js';
 import { normalizeTikTokOrder } from './normalize/tiktok.js';
 import { ttsCall, ttsOrderFees } from './tiktok-shop.js';
+import { fetchSallaOrder, saveSallaOrder, healthRef, healthPatch } from './salla-live.js';
 
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
@@ -245,7 +246,7 @@ export async function syncAll(db, WS) {
 }
 
 // سلة «شبه لحظي»: كل دقيقتين بنقرا أول صفحة طلبات من سلة (طلب واحد للوسيط)، وأي طلب جديد أو حالته اتغيّرت
-// بنجيب تفاصيله ونحفظه. سلة بتبعت تنبيهاتها لرابط واحد بس (لوحة الطلبات القديمة)، فده البديل من غير ما نلمس إعداداتها.
+// بنجيب تفاصيله وشحنته ونحفظه. شغال حتى لو تنبيهات سلة لسه رايحة لمكان تاني أو وقفت، وبيسجّل صحة الوصلة (healthRef).
 // الطلب «المش نضيف» اللي محتاج حد يبص عليه قبل الإصدار (زي إشعار لوحة الطلبات القديمة)
 export function uncleanReasons(c = {}) {
   return [c.fraud && 'تنبيه احتيال', c.bankTransfer && 'تحويل بنكي', c.cod && 'دفع عند الاستلام', c.international && 'شحن دولي',
@@ -259,6 +260,7 @@ export async function sallaQuick(db, WS) {
     const d = b.data(); if (d.archived) continue;
     for (const [i, ch] of (d.channels || []).entries()) {
       if (ch.type !== 'salla' || ch.status !== 'live' || !ch.secretKey) continue;
+      const mark = async r => { try { const h = healthRef(db, WS, b.id), p = healthPatch((await h.get()).data(), r); if (p) await h.set(p, { merge: true }); } catch (e) { console.warn('salla health', e.message); } };
       try {
         const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
         if (!s?.accessToken) continue;
@@ -268,18 +270,15 @@ export async function sallaQuick(db, WS) {
         const refs = list.map(o => db.doc(`${WS}/brands/${b.id}/orders/salla_${o.id}`));
         const have = refs.length ? await db.getAll(...refs) : [];
         const changed = list.filter((o, k) => !have[k].exists || have[k].data().rawStatus !== (o.status?.slug || o.status?.customized?.slug || null));
+        await mark({ ok: true });
         if (!changed.length) { out.push({ brandId: b.id, n: 0 }); continue; }
         const batch = db.batch(), unclean = [];
         for (const o of changed) {
-          const det = (await sallaGet(`https://api.salla.dev/admin/v2/orders/${o.id}`, s.accessToken)).body?.data;
+          const det = await fetchSallaOrder(url => sallaGet(url, s.accessToken), o.id, o).catch(() => null);
           if (!det) continue;
-          if (!det.items?.length && o.items?.length) det.items = o.items;
-          const n = await normalizeSallaOrder(det, { brandId: b.id, metaMap: ch.metaMap || {} });
-          n.syncedAt = new Date().toISOString();
+          const n = await saveSallaOrder(db, WS, b.id, ch, det, batch);
           const isNew = !have[list.indexOf(o)]?.exists, why = uncleanReasons(n.checks);
           if (isNew && why.length && ['new', 'preparing', 'on_hold'].includes(n.status)) unclean.push(`${n.number} (${why.join('، ')})`);
-          batch.set(db.doc(`${WS}/brands/${b.id}/orders/${n.id}`), n, { merge: true });
-          for (const t of transactionsFor(n)) batch.set(db.doc(`${WS}/brands/${b.id}/transactions/${t.id}`), t, { merge: true });
         }
         await batch.commit();
         if (unclean.length && unclean.length <= 15) {
@@ -288,7 +287,7 @@ export async function sallaQuick(db, WS) {
           await notify(to, { type: 'order', title: `⚠️ ${unclean.length === 1 ? 'طلب جديد محتاج' : unclean.length + ' طلبات جديدة محتاجين'} نظرة قبل الإصدار`, body: unclean.join('\n'), link: `#/${b.id}/fulfillment`, brandId: b.id }, { email: 'system', name: 'تجهيز الطلبات' }).catch(e => console.warn('unclean notify', e.message));
         }
         out.push({ brandId: b.id, n: changed.length, unclean: unclean.length });
-      } catch (e) { out.push({ brandId: b.id, error: e.message }); }
+      } catch (e) { await mark({ ok: false, error: e.message }); out.push({ brandId: b.id, error: e.message }); }
     }
   }
   return out;

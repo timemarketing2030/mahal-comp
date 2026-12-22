@@ -2,10 +2,10 @@
 // الطلبات المستنية الإصدار جاية من المنصة نفسها: سلة متوصلة وبتتسحب كل ربع ساعة (و«حدّث» بيسحب الجديد دلوقتي)،
 // وكل طلب بيتفحص بحالته الحقيقية في سلة وقواعد البراند. الإصدار مباشر على سلة من السيرفر، مفيش Claude ولا متصفح.
 // التجميعات من المنصة: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته، والبوليصات PDF من السيرفر والفواتير بتتطبع من هنا.
-// تجميعات لوحة الطلبات القديمة بتفضل ظاهرة تحتها لحد ما تخلص.
+// اللوحة القديمة اختيارية لكل براند (modules.fulfillment.legacyBoard، من «الإدارة»): طول ما هي مفتوحة تجميعاتها بتظهر تحت، ولما تتقفل مفيش أي اعتماد عليها.
 import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
-import { uiAlert, uiConfirm, uiCopy, uiRows } from '../core/dialog.js';
+import { uiAlert, uiConfirm, uiCopy, uiPrompt, uiRows } from '../core/dialog.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 
@@ -24,7 +24,8 @@ export async function render(ctx) {
   const isLate = p => p.at && Date.now() - new Date(p.at) > lateMs;
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
-  let plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
+  const legacyOn = () => (link ? link.linked && link.on : brand.modules?.fulfillment?.legacyBoard !== false); // السيرفر هو المرجع أول ما يرد
+  let link = null, health = null, plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
 
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
   const confirmRun = async (text, opts, fn) => { if (!await uiConfirm(text, opts)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
@@ -32,10 +33,10 @@ export async function render(ctx) {
   async function load(fresh = false) {
     const [p, b, bb] = await Promise.allSettled([
       store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true, fresh }),
-      call('getData'), store.call('bundles', { brandId: brand.id, action: 'list' })]);
+      legacyOn() ? call('getData') : null, store.call('bundles', { brandId: brand.id, action: 'list' })]);
     mine = bb.status === 'fulfilled' ? bb.value.bundles || [] : mine;
-    if (p.status === 'fulfilled') { plan = p.value.plan || []; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
-    board = b.status === 'fulfilled' ? b.value : null;
+    if (p.status === 'fulfilled') { plan = p.value.plan || []; link = p.value.board || null; health = p.value.health || null; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
+    board = b.status === 'fulfilled' ? b.value || null : null;
     draw();
   }
 
@@ -449,7 +450,7 @@ export async function render(ctx) {
       msg('💬 رسالة الدعم للعميل', cust, p.phone, 'transfer'),
       isMgr || canIss ? h('div', { class: 'ff-files' },
         canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره') : null,
-        h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(p) }, '❌ اتلغى')) : null);
+        isMgr ? h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(p) }, '❌ اتلغى') : null) : null);
   }
   // «حوّلها لخدمة العملاء»: مهمة عاجلة في «مهامي» لأقل حد عنده شغل بدور خدمة العملاء في البراند + تنبيه
   const handoffBtn = (p, kind, text) => h('button', { class: 'btn small', onclick: async e => {
@@ -474,12 +475,42 @@ export async function render(ctx) {
   }
   async function cancelOrder(p) {
     const ref = String(p.ref);
-    await confirmRun(`إلغاء الطلب ${ref} (${p.customer || ''}) في سلة لأن التحويل ماوصلش؟\nحالته في سلة هتبقى «ملغي».`, async () => {
-      const r = await store.call('sallaTools', { brandId: brand.id, action: 'setStatus', args: { refs: [ref], statusId: 624786152, note: 'اتلغى من المنصة: التحويل البنكي ماوصلش' } });
+    await confirmRun(`إلغاء الطلب ${ref} (${p.customer || ''}) في سلة لأن التحويل ماوصلش؟\nحالته في سلة هتبقى «ملغي».`, { ok: 'الغي الطلب', cancel: 'رجوع', danger: true }, async () => {
+      const r = await store.call('sallaTools', { brandId: brand.id, action: 'setStatus', args: { refs: [ref], slug: 'canceled', note: 'اتلغى من المنصة: التحويل البنكي ماوصلش' } });
       const x = (r || [])[0];
       if (!x?.ok) throw new Error(x?.msg || 'سلة رفضت الإلغاء');
       toast(`اتلغى ${ref} ✓`);
     });
+  }
+
+  // ملاحظة على الطلب، و«وقّف» بيمنع إصداره (من السيرفر كمان) لحد ما حد يفكّه
+  const saveNote = async (p, text, hold) => { busy = true; draw(); try { await store.call('bundles', { brandId: brand.id, action: 'note', ref: String(p.ref), text, hold }); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
+  function noteBox(p) {
+    const n = p.note, edit = role !== 'viewer';
+    const ask = async hold => { const t = await uiPrompt(hold ? `توقف الطلب ${p.ref}؟ مش هيتصدر لحد ما حد يفكّه.` : `ملاحظة على الطلب ${p.ref}`, n?.text || '', { long: true, placeholder: hold ? 'السبب، مثلًا: مستنيين رد العميل' : 'مثلًا: غلّفه كويس', ok: hold ? 'وقّفه' : 'احفظ', check: v => (hold && !v ? 'اكتب السبب عشان اللي بعدك يعرف.' : null) });
+      if (t !== null) await saveNote(p, t.trim(), hold); };
+    return h('div', { class: 'ff-note' + (n?.hold ? ' hold' : '') },
+      n ? h('div', { class: 'small' }, n.hold ? '⛔ ' : '📝 ', h('b', { dir: 'auto' }, n.text), h('span', { class: 'muted' }, ` — ${n.byName || ''} ${ago(n.at)}`)) : null,
+      edit ? h('div', { class: 'ff-files' },
+        n?.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.text, false) }, '▶️ فكّ الوقف') : h('button', { class: 'btn small', disabled: busy, onclick: () => ask(true) }, '⛔ وقّف الطلب'),
+        h('button', { class: 'btn small', disabled: busy, onclick: () => ask(!!n?.hold) }, n ? '✏️ عدّل الملاحظة' : '📝 ملاحظة'),
+        n && !n.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, '', false) }, '✕ شيلها') : null) : null);
+  }
+  // استلام من الفرع: مالوش بوليصة، فالمطلوب فاتورته بس
+  const pickupBtn = p => p.id && /استلام من الفرع/.test(`${p.msg || ''} ${p.flags || ''}`) ? h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: async e => {
+    const bt = e.currentTarget, t = bt.textContent; bt.disabled = true; bt.textContent = '⏳ بيجيب الفاتورة…';
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'invoiceOne', id: String(p.id), ref: String(p.ref) }); if (!r.pdf) throw new Error((r.missing || []).join(' · ') || 'سلة ماطلعتش الفاتورة'); download(r.pdf, r.name); }
+    catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فاتورة الاستلام من الفرع')) : null;
+
+  // الوصلة بسلة: تنبيه ظاهر بس لو فيه مشكلة أو المفتاح قرب يخلص
+  function healthBox() {
+    if (!health) return null;
+    const out = [], days = health.expires ? Math.floor((Date.parse(health.expires) - Date.now()) / 864e5) : null;
+    if (health.failSince && Date.now() - Date.parse(health.failSince) > 10 * 60e3) out.push(`⛔ سحب الطلبات من سلة واقف ${ago(health.failSince)}. الأرقام اللي تحت ممكن تكون ناقصة.`);
+    else if (health.okAt && Date.now() - Date.parse(health.okAt) > 45 * 60e3) out.push(`⛔ آخر سحب ناجح من سلة ${ago(health.okAt)}. الأرقام اللي تحت ممكن تكون ناقصة.`);
+    if (days != null && days <= 4) out.push(days < 0 ? '🔑 مفتاح سلة خلص، فالسحب والإصدار واقفين.' : `🔑 مفتاح سلة هيخلص ${days === 0 ? 'النهارده' : days === 1 ? 'بكرة' : `بعد ${days} أيام`}. بعدها السحب والإصدار هيقفوا.`);
+    if (!out.length) return null;
+    return h('div', { class: 'card ff-sec warn' }, out.map(x => h('div', {}, x)), member?.isAdmin ? h('a', { href: `#/${brand.id}/admin` }, 'افتح وصلة التجهيز في الإدارة ←') : h('div', { class: 'muted small' }, 'مدير النظام بيوصله تنبيه بيها.'));
   }
 
   function actions() {
@@ -487,7 +518,7 @@ export async function render(ctx) {
     return h('div', { class: 'ff-actions' },
       canIss ? h('button', { class: 'btn primary big', disabled: busy || !readyList().length, onclick: () => issue() }, `🚀 أصدر الجاهز (${readyList().length})`) : null,
       h('button', { class: 'btn', disabled: busy, onclick: async () => { busy = true; draw(); toast('بيسحب الطلبات الجديدة من سلة…'); try { await load(true); } finally { busy = false; draw(); } } }, '🔄 حدّث من سلة'),
-      h('span', { class: 'muted small ff-ago' }, at ? `آخر تحديث ${ago(at)} · سلة بتتسحب لوحدها كل ربع ساعة` : ''));
+      h('span', { class: 'muted small ff-ago' }, at ? `آخر تحديث ${ago(at)} · سلة بتتقري لوحدها كل دقيقتين${health?.hookAt ? ' ومع كل تنبيه' : ''}` : ''));
   }
 
   const open_ = () => (plan || []).filter(p => !DONE.test(p.msg || ''));
@@ -499,7 +530,7 @@ export async function render(ctx) {
     const x = p.handoff; if (!x) return null;
     if (x.status === 'done') return h('div', { class: 'small', style: 'color:#2e7d32' }, `✅ خدمة العملاء خلصت (${x.label}) — ${x.assigneeName} ${ago(x.doneAt)}${x.note ? ' — ' + x.note : ''}`);
     return h('div', { class: 'ff-files' }, h('span', { class: 'muted small' }, `اتحول ${ago(x.at)}`),
-      role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => confirmRun(`ترجّع الطلب ${p.ref} لقايمة الإصدار من غير ما تستنى خدمة العملاء؟`, () => store.call('bundles', { brandId: brand.id, action: 'handoffBack', ref: String(p.ref) })) }, '↩️ رجّعه للقايمة') : null);
+      role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => confirmRun(`ترجّع الطلب ${p.ref} لقايمة الإصدار من غير ما تستنى خدمة العملاء؟`, { ok: 'رجّعه' }, () => store.call('bundles', { brandId: brand.id, action: 'handoffBack', ref: String(p.ref) })) }, '↩️ رجّعه للقايمة') : null);
   }
 
   function orderCard(p) {
@@ -523,6 +554,7 @@ export async function render(ctx) {
       p.manual ? h('a', { class: 'btn small', href: p.manual, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
       bank && role !== 'viewer' ? transferBox(p) : null,
       role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
+      pickupBtn(p), noteBox(p),
       canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, 'صدّره دلوقتي') : null);
   }
 
@@ -559,7 +591,7 @@ export async function render(ctx) {
     return h('div', { class: 'small', style: 'background:#f6f3ee;border-radius:8px;padding:8px;margin:6px 0;display:grid;gap:6px' },
       h('div', { class: 'muted' }, `بوليصة أرامكس للطلب #${o.number}. انسخ بيانات المستلم من صفحة الطلب في لوحة المنصة.`),
       f.name, f.phone, f.city, f.line, f.cod,
-      h('button', { class: 'btn small primary', onclick: () => confirmRun(`إصدار بوليصة أرامكس للطلب ${o.number} باسم ${f.name.value || '…'} (${f.city.value})؟ دي هتتحسب على حساب أرامكس.`, async () => {
+      h('button', { class: 'btn small primary', onclick: () => confirmRun(`إصدار بوليصة أرامكس للطلب ${o.number} باسم ${f.name.value || '…'} (${f.city.value})؟ دي هتتحسب على حساب أرامكس.`, { ok: 'أصدر البوليصة' }, async () => {
         const r = await store.call('bundles', { brandId: brand.id, action: 'aramexShip', channel: ch, number: String(o.number),
           to: { name: f.name.value.trim(), phone: f.phone.value.trim(), city: f.city.value.trim(), line: f.line.value.trim() }, cod: Number(f.cod.value) || 0 });
         axOpen = null;
@@ -585,7 +617,7 @@ export async function render(ctx) {
           axOpen === ch + ':' + o.number ? aramexForm(ch, o) : null)),
         h('div', { class: 'ff-files' },
           R.amazonPrep !== 'off' && live(ch) ? h('button', { class: 'btn small', onclick: e => prepBtn(e.currentTarget, ch) }, `📦 ملف تجهيز ${CONNECTORS[ch]?.name || ch}`) : null,
-          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`${os.length} طلب ${CONNECTORS[ch]?.name || ch} اتجهزوا؟ هيدخلوا تجميعة ${CONNECTORS[ch]?.name || ch} المفتوحة، ولما تسلّمها دوس «✅ اتبعتت».`, async () => {
+          role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`${os.length} طلب ${CONNECTORS[ch]?.name || ch} اتجهزوا؟ هيدخلوا تجميعة ${CONNECTORS[ch]?.name || ch} المفتوحة، ولما تسلّمها دوس «✅ اتبعتت».`, { ok: 'أيوه، اتجهزوا' }, async () => {
             const r = await store.call('bundles', { brandId: brand.id, action: 'addChannel', channel: ch, numbers: os.map(o => String(o.number)) });
             toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'كلهم في التجميعة قبل كده'); }) }, '✅ اتجهزوا ← التجميعة') : null,
           h('a', { class: 'btn small', href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'channels:' + ch) }, 'تفاصيل المنصة ←')));
@@ -613,11 +645,11 @@ export async function render(ctx) {
 
   function draw() {
     if (full) return;
-    if (brief && !details) return root.replaceChildren(summary());
+    if (brief && !details) return root.replaceChildren(...[healthBox(), summary()].filter(Boolean));
     root.replaceChildren(...[
       brief ? h('button', { class: 'btn small', onclick: () => { details = false; draw(); } }, '← رجوع للملخص') : null,
-      actions(), orders(), ...(otherChannels() || []), myBundles(), sentBundles(), bundles(),
-      h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗'))].filter(Boolean));
+      actions(), healthBox(), orders(), ...(otherChannels() || []), myBundles(), sentBundles(), legacyOn() ? bundles() : null,
+      legacyOn() && plan ? h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗')) : null].filter(Boolean));
   }
 
   async function showFull() {

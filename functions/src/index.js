@@ -24,10 +24,13 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
+import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
+import { sallaEvent, sallaVerified, fetchSallaOrder, saveSallaOrder, forwardHook, healthRef } from './salla-live.js';
+import { mirrorToken } from './salla-token.js';
+import { legacyOn, notesCol, forwardRef, linkStatus, saveLink, setLegacy, sallaGuard } from './salla-admin.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
@@ -66,7 +69,7 @@ const secret = async (brandId, connector) => (await db.doc(`${WS}/secrets/${bran
 
 const NORMALIZERS = {
   woocommerce: { normalize: normalizeWooOrder, verify: (req, s) => sig(req.rawBody, s.webhookSecret, req.get('x-wc-webhook-signature'), 'base64') },
-  salla: { normalize: normalizeSallaOrder, verify: (req, s) => sig(req.rawBody, s.webhookSecret, req.get('x-salla-signature'), 'hex'), unwrap: b => b.data },
+  salla: { normalize: normalizeSallaOrder, verify: (req, s) => sallaVerified(k => req.get(k), s, given => sig(req.rawBody, s.webhookSecret, given, 'hex')), unwrap: b => b.data },
 };
 
 function sig(body, key, given, enc) {
@@ -144,7 +147,18 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   // قناة تانية من نفس النوع في البراند: ?i=<رقمها> (السر بتاعها <brand>_<connector>_<i>)
   const idx = Math.max(0, Math.min(20, parseInt(req.query.i, 10) || 0));
   const s = (await db.doc(`${WS}/secrets/${brandId}_${connector}${idx ? '_' + idx : ''}`).get()).data() || {};
-  if (!n.verify(req, s)) return res.status(401).send('bad signature');
+  if (!n.verify(req, s)) {
+    if (connector === 'salla' && (await db.doc(`${WS}/brands/${brandId}`).get()).exists) { // يبان في «الإدارة» وقت التحويل (كتابة كل 5 دقايق بالكتير)
+      const h = healthRef(db, WS, brandId), last = (await h.get()).data()?.hookRejectedAt;
+      if (!last || Date.now() - Date.parse(last) > 5 * 60e3) await h.set({ hookRejectedAt: new Date().toISOString() }, { merge: true });
+    }
+    return res.status(401).send('bad signature');
+  }
+  if (connector === 'salla') {
+    try { await sallaHook(brandId, idx, req); res.send('ok'); }
+    catch (e) { console.error('salla hook', brandId, req.body?.event, e.message); res.status(500).send('retry'); } // سلة بتعيد التنبيه
+    return;
+  }
 
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   const ch = brand?.channels?.[idx]?.type === connector ? brand.channels[idx] : brand?.channels?.find(c => c.type === connector);
@@ -157,6 +171,25 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   await batch.commit();
   res.send('ok');
 });
+
+// تنبيه سلة (متأكد من توقيعه): نسخة للوحة القديمة لو لسه شغالة، والطلب نفسه بيتقري من سلة ويتحفظ. أي حدث مالوش طلب بيتساب.
+async function sallaHook(brandId, idx, req) {
+  const [brand, fwd] = await Promise.all([db.doc(`${WS}/brands/${brandId}`).get().then(d => d.data()), forwardRef(db, WS, brandId).get().then(d => d.data())]);
+  const ch = brand?.channels?.[idx]?.type === 'salla' ? brand.channels[idx] : brand?.channels?.find(c => c.type === 'salla');
+  const save = async () => {
+    const ev = sallaEvent(req.body);
+    if (ev.kind !== 'order' || !ch?.secretKey) return;
+    const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
+    if (!s?.accessToken) throw new Error('no token');
+    const det = await fetchSallaOrder(url => sallaGet(url, s.accessToken), ev.orderId);
+    if (!det) return;
+    const batch = db.batch(); await saveSallaOrder(db, WS, brandId, ch, det, batch); await batch.commit();
+  };
+  const [f, r] = await Promise.all([forwardHook(fwd?.url, req.rawBody, { 'x-salla-signature': req.get('x-salla-signature') || '' }), save().then(() => null, e => e)]);
+  const at = new Date().toISOString();
+  await healthRef(db, WS, brandId).set({ hookAt: at, ...(f ? f.ok ? { forwardAt: at, forwardError: null } : { forwardError: f.error } : {}) }, { merge: true }).catch(e => console.warn('salla health', e.message));
+  if (r) throw r;
+}
 
 // ─────────── ربط منصة لبراند ───────────
 // المتصفح بيبعت المفاتيح مرة واحدة هنا. السيرفر بيجرّبها، يحفظها في secrets (محدش يقراها من المتصفح)،
@@ -181,7 +214,9 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
 
   // «استخدم المفتاح المحفوظ»: نقرا مفتاح المنصة اللي نظام قديم في نفس المشروع بيحفظه ويجدده
   let input = fields || {}, sharedDoc = null, sharedKeys = null;
+  const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`, prev = (await db.doc(`${WS}/secrets/${key}`).get()).data() || {};
   if (input.shared) {
+    if (prev.mirrorDoc) throw new HttpsError('failed-precondition', 'المنصة بقت هي اللي بتستلم مفتاح المتجر وبتجدده، فمفيش داعي للمفتاح المشترك.');
     const sh = await readShared(ch.type);
     if (!sh?.token) throw new HttpsError('failed-precondition', sh?.keys ? `المفتاح المحفوظ مش لاقيه (الحقول: ${sh.keys.join(', ')}).` : 'مفيش مفتاح محفوظ للمنصة دي.');
     input = { accessToken: sh.token }; sharedDoc = sh.path; sharedKeys = sh.keys.join(', ');
@@ -194,8 +229,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     await ref.update({ channels: brand.channels });
     throw new HttpsError('failed-precondition', msg);
   }
-  const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`;
-  await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), connector: ch.type, brandId, by: email, at: new Date() });
+  await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), ...(ch.type === 'salla' && prev.webhookSecret ? { webhookSecret: prev.webhookSecret } : {}), connector: ch.type, brandId, by: email, at: new Date() });
   brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || result.info.account,
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });
@@ -228,6 +262,9 @@ export const syncOrders = onSchedule({ region: 'europe-west1', schedule: 'every 
   for (const d of (await db.collection(`${WS}/brands`).get()).docs)
     for (const [i, c] of (d.data().channels || []).entries())
       if (c.type === 'woocommerce' && c.status === 'live' && !c.webhooks?.ok) await ensureWooHooks(d.id, i).catch(e => console.warn('wooHooks', d.id, e.message));
+  // مفتاح سلة قبل ما يخلص، والسحب لو واقف
+  const g = await sallaGuard(db, WS, { notify: notifyUsers, clear: clearNotices }).catch(e => [{ error: e.message }]);
+  if (g.some(x => x.error || x.token !== 'none' || x.stalled)) console.log('sallaGuard', JSON.stringify(g));
   const r = await syncAll(db, WS);
   console.log(JSON.stringify(r));
 });
@@ -371,13 +408,17 @@ async function sallaAuthorize(brandId, body) {
   // بعد أول ربط المتجر بيتقفل: توكن من متجر تاني مايتقبلش
   if (ch.info?.storeId && String(ch.info.storeId) !== String(r.info.storeId)) throw new Error('different store');
   const key = `${brandId}_salla${index ? '_' + index : ''}`;
-  await db.doc(`${WS}/secrets/${key}`).set({ accessToken: token, refreshToken: body.data.refresh_token || null,
-    expires: body.data.expires || null, merchant: body.merchant || null, connector: 'salla', brandId, by: 'salla', at: new Date() });
+  // المنصة بقت صاحبة المفتاح: سر التنبيهات يفضل زي ما هو، والأنظمة القديمة اللي بتقرا المفتاح المشترك بتاخد نسخة منه
+  const sref = db.doc(`${WS}/secrets/${key}`), prev = (await sref.get()).data() || {};
+  const next = { accessToken: token, refreshToken: body.data.refresh_token || null, expires: body.data.expires || null, merchant: body.merchant || null, connector: 'salla', brandId, by: 'salla', at: new Date(),
+    ...(prev.webhookSecret ? { webhookSecret: prev.webhookSecret } : {}), ...(prev.mirrorDoc || prev.sharedDoc ? { mirrorDoc: prev.mirrorDoc || prev.sharedDoc } : {}) };
+  await sref.set(next);
+  await mirrorToken(next, body.data.scope).catch(e => console.warn('token mirror', e.message));
   brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || r.info.account, info: r.info,
     lastCheck: new Date().toISOString(), lastError: null, connectedBy: 'salla-app' };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: سلة اتربطت من تثبيت التطبيق (${r.info.account})`, brandId, by: 'salla', at: new Date() });
-  await syncChannel(db, WS, brandId, index);
+  await syncChannel(db, WS, brandId, index, 20e3); // الباقي في اللفة الجاية، عشان سلة تاخد الرد بسرعة
 }
 
 // ─────────── الإعلانات: تسجيل صرف اليوم ───────────
@@ -535,6 +576,7 @@ export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120,
   if (!allowed(who.role, action)) throw new HttpsError('permission-denied', 'الحركة دي لمدير التجهيز بس.');
   if (action === 'sendCommand' && ISSUE_COMMANDS.includes(String(args[0] || '').trim()) && !canIssueRule(await loadRules(db, WS, brandId), who))
     throw new HttpsError('permission-denied', 'الإصدار مش من صلاحيتك (قواعد البراند).');
+  if (!legacyOn((await db.doc(`${WS}/brands/${brandId}`).get()).data())) throw new HttpsError('failed-precondition', 'اللوحة القديمة اتقفلت للبراند ده، والتجهيز كله من المنصة.');
   const cfg = await boardConfig(db, WS, brandId);
   if (!cfg?.url) throw new HttpsError('failed-precondition', 'لوحة التجهيز مش مربوطة بالبراند ده لسه.');
   let out;
@@ -547,10 +589,23 @@ export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120,
   return out;
 });
 
-// ربط لوحة قديمة ببراند (مدير النظام): بيحفظ لينك /exec ويعمل المفتاح
+// وصلة التجهيز في «الإدارة» (مدير النظام): الحالة، الأسرار (كتابة بس)، وتشغيل/قفل اللوحة القديمة.
+// ومن غير action: ربط لوحة قديمة ببراند، بيحفظ لينك /exec ويعمل المفتاح
 export const fulfillmentConnect = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
-  await requireAdmin(req.auth);
-  const { brandId, url } = req.data || {};
+  const email = await requireAdmin(req.auth);
+  const { brandId, url, action = 'connect' } = req.data || {};
+  if (action !== 'connect') {
+    if (!brandId || !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
+    const log = text => db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text });
+    try {
+      let extra = {};
+      if (action === 'save') await log('اتسجّل ' + await saveLink(db, WS, brandId, req.data?.fields, email));
+      else if (action === 'forwardOff') { await forwardRef(db, WS, brandId).delete(); await log('وقف نسخة تنبيهات سلة للوحة القديمة'); }
+      else if (action === 'legacy') { const on = req.data?.on === true; extra = await setLegacy(db, WS, brandId, on, email); await log(on ? 'رجّع اللوحة القديمة في تجهيز الطلبات' : 'قفل اللوحة القديمة في تجهيز الطلبات'); }
+      else if (action !== 'status') throw new Error('أمر مش معروف');
+      return { ...await linkStatus(db, WS, brandId, HOOKS_URL), ...extra };
+    } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
+  }
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url || '')) throw new HttpsError('invalid-argument', 'لينك اللوحة لازم يكون لينك سكريبت جوجل /exec.');
   await db.doc(`${WS}/secrets/_fulfillment_${brandId}`).set({ url }, { merge: true });
   const cfg = await boardConfig(db, WS, brandId, true);
@@ -564,6 +619,7 @@ export const fulfillmentSync = onSchedule({ region: 'europe-west1', schedule: 'e
   for (const d of secrets.docs) {
     if (!d.id.startsWith('_fulfillment_')) continue;
     const brandId = d.id.slice('_fulfillment_'.length);
+    if (!d.data().url || !legacyOn((await db.doc(`${WS}/brands/${brandId}`).get()).data())) continue;
     try { const data = await boardCall(d.data(), { role: 'manager', name: 'المنصة' }, 'getData'); await saveSnapshot(db, WS, brandId, data); }
     catch (e) { console.warn('fulfillmentSync', brandId, e.message); }
   }
@@ -591,9 +647,10 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   // المعاينة (قايمة المستني الإصدار) لأي حد في القسم؛ الإصدار نفسه بقواعد البراند
   if (dryRun === false && !canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : rules.issueWho === 'prep' ? 'الإصدار لموظف التجهيز ومدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
   if (dryRun === false && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد البراند: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   // الطلبات من المنصة نفسها (سلة متوصلة وبتتسحب كل ربع ساعة)، مش من لوحة الطلبات القديمة. «حدّث» بيسحب الجديد الأول.
   if (fresh) {
-    const ch = ((await db.doc(`${WS}/brands/${brandId}`).get()).data()?.channels || []).findIndex(c => c.type === 'salla' && c.status === 'live');
+    const ch = (brand?.channels || []).findIndex(c => c.type === 'salla' && c.status === 'live');
     if (ch >= 0) await syncChannel(db, WS, brandId, ch, 60e3).catch(e => console.warn('fresh sync', e.message));
   }
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -601,21 +658,24 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
-    .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
+    .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
       items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
   // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
   try {
     const live = await pendingOnSalla(db, WS, brandId);
     if (live) { const have = new Set(mine.map(o => String(o.ref))); for (const o of live) if (!have.has(o.ref)) mine.push({ ...o, courier: '', tracking: '' }); }
   } catch (e) { console.warn('salla pending', e.message); }
-  // شركة الشحن مش بتيجي لتطبيقنا من سلة (محتاجة صلاحية الشحن)، فبناخدها من لوحة الطلبات (تنبيهات سلة بتوصلها). من غيرها الطلب مابيتصدرش.
+  // شركة الشحن والعنوان من شحنة الطلب في سلة نفسها (issueOnSalla). اللوحة القديمة، طول ما هي مفتوحة للبراند، بنقرا منها ملاحظات الفريق بس،
+  // ولو ماردّتش القايمة بتكمّل من غيرها.
+  const board = { linked: false, on: legacyOn(brand) };
   try {
     const cfg = await boardConfig(db, WS, brandId);
-    if (cfg?.url) {
-      const B = new Map(((await boardCall(cfg, who, 'getData', [])).orders || []).map(o => [String(o['رقم الطلب']), o]));
+    board.linked = !!cfg?.url;
+    if (cfg?.url && board.on) {
+      const B = new Map(((await boardCall(cfg, who, 'getData', [], 20000)).orders || []).map(o => [String(o['رقم الطلب']), o]));
       for (const o of mine) { const b = B.get(String(o.ref)); if (b) { o.courier = o.courier || String(b['شركة الشحن'] || ''); o.phone = String(b['الجوال'] || ''); o.tracking = String(b['رقم البوليصة'] || '').trim(); o.flags = [o.flags, b['ملاحظات'], b['الفرز']].filter(Boolean).join(' '); } }
     }
-  } catch (e) { console.warn('board courier', e.message); }
+  } catch (e) { board.error = e.message; console.warn('board notes', e.message); }
   let orders = mine;
   if (Array.isArray(refs) && refs.length) {
     const want = new Set(refs.map(String));
@@ -624,8 +684,8 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const hand = await brandHandoffs(brandId);
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const [hand, notes, health] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {})]);
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
@@ -647,7 +707,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     out.bundle = await addToBundle(db, WS, brandId, 'salla', sent, who.email).catch(e => { console.warn('bundle', e.message); return null; });
   }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
-  return out;
+  return { ...out, board, health: { okAt: health.okAt || null, hookAt: health.hookAt || null, failSince: health.failSince || null, error: health.error || null, expires: health.expires || null } };
 });
 
 // مهام «عند خدمة العملاء» لطلبات البراند
@@ -671,6 +731,21 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
     if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
+    if (action === 'invoiceOne') { // فاتورة طلب استلام من الفرع: مالوش بوليصة ولا تجميعة
+      const oid = String(req.data?.id || ''), ref = String(req.data?.ref || '');
+      if (!/^\d+$/.test(oid)) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      return await originalInvoices(db, WS, brandId, [{ id: oid, ref }], `فاتورة ${ref || oid}.pdf`);
+    }
+    if (action === 'note') { // ملاحظة على الطلب، وممكن توقفه عن الإصدار لحد ما حد يفكّها
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const ref = String(req.data?.ref || ''), text = String(req.data?.text || '').trim().slice(0, 500), hold = req.data?.hold === true;
+      if (!/^\d{1,20}$/.test(ref)) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      if (hold && !text) throw new HttpsError('invalid-argument', 'اكتب سبب الوقف');
+      const nref = notesCol(db, WS, brandId).doc(ref);
+      if (text) await nref.set({ text, hold, by: who.email, byName: who.name || who.email, at: new Date().toISOString() }); else await nref.delete();
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: !text ? `شال ملاحظة الطلب ${ref}` : `${hold ? 'وقّف' : 'كتب ملاحظة على'} الطلب ${ref}: ${text}` });
+      return { ok: true };
+    }
     if (action === 'gifts') return await bundleGifts(db, WS, brandId, String(id));
     if (action === 'amazonPrep') return await amazonPrep(db, WS, brandId);
     if (action === 'prep') return await channelPrep(db, WS, brandId, String(req.data?.channel || 'amazon'));
