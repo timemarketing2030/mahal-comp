@@ -138,6 +138,7 @@ service cloud.firestore {
           : p[0] == 'b' && p.size() == 2 ? inBrand(p[1])
           : p[0] == 'bm' && p.size() == 3 ? (boss() || (member() && (role(p[1], p[2]) != null || me().get('brands', {}).get(p[1], {}).get('manager', false) == true)))
           : p[0] == 'dm' && p.size() == 3 ? member() && (p[1] == email() || p[2] == email())
+          : p[0] == 'me' && p.size() == 2 ? member() && p[1] == email()
           : p[0] == 'g' ? member() && email() in get(/databases/$(database)/documents/workspaces/$(ws)/chats/$(c)).data.get('members', [])
           : false;
       }

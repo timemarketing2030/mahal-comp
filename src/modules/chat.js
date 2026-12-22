@@ -20,7 +20,7 @@ const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '�
 // صورة الشخص: أول حرف من اسمه على لون ثابت ليه
 const COLORS = ['#b45309', '#0f766e', '#7c3aed', '#be123c', '#1d4ed8', '#4d7c0f', '#c2410c', '#0e7490', '#a21caf', '#475569'];
 const colorOf = k => { let n = 0; for (const c of String(k)) n = (n * 31 + c.codePointAt(0)) >>> 0; return COLORS[n % COLORS.length]; };
-const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || (String(name || '?').trim()[0] || '?'));
+const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || ([...String(name || '?').trim()][0] || '?'));
 // اللينكات تبقى قابلة للضغط
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
 const linkify = t => String(t).split(URL_RE).map((p, i) => i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener' }, p) : p);
@@ -223,9 +223,21 @@ export async function render({ store, member, user }) {
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
-    const sub = isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم' : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
+    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم' : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
     const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
     msgs.addEventListener('scroll', () => { toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
+    // 📋 في الخاص: المهام المفتوحة اللي نزّلتها للشخص ده، وزرار «⏰ فكّره» لكل واحدة
+    const tasksPanel = async () => {
+      if (!panel.hidden && panel.dataset.kind === 'tasks') { panel.hidden = true; return; }
+      panel.dataset.kind = 'tasks'; panel.hidden = false; panel.replaceChildren(h('small', { class: 'muted' }, 'بيحمّل…'));
+      try {
+        const list = (await store.call('teamTask', { action: 'mine' })).filter(t => t.assignee === e.dm && !t.done && !t.cancelled);
+        panel.replaceChildren(...(list.length ? list.map(t => { const b = h('button', { class: 'pill' }, '⏰ فكّره'), st = h('small', { class: 'muted' });
+          b.onclick = async () => { b.disabled = true; try { await store.call('teamTask', { action: 'remind', id: t.id }); st.textContent = ' ✓ اتبعت'; } catch (err) { st.textContent = ' ⚠️ ' + errText(err); b.disabled = false; } };
+          return h('div', { class: 'tk-row' }, h('span', {}, '📋 ', t.title, t.due ? h('small', { class: 'muted' }, ` · ${t.due}`) : null), b, st); })
+          : [h('small', { class: 'muted' }, 'مفيش مهام مفتوحة نزّلتهاله.')]));
+      } catch (err) { panel.replaceChildren(h('small', {}, '⚠️ ' + errText(err))); }
+    };
     const canPinHere = isDm || e.group === 'جروبات' || isLeader(member);
     const pinBar = h('div', { class: 'chat-pin', hidden: true });
     const drawPin = () => {
@@ -244,10 +256,27 @@ export async function render({ store, member, user }) {
       h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
-        h('span', { class: 'chat-head-tools' }, findBtn, edit, mute)),
+        h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute)),
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
       h('div', { class: 'chat-input' }, tools, input, sendBtn), alertBox);
 
+    // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
+    const doneLocal = new Set();
+    const taskCardEl = m => {
+      const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
+      const run = async (btn, data, ok) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (data.action === 'done') doneLocal.add(t.id); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
+      const done = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(done, { action: 'done', id: t.id }, '✓ اتقفلت، واللي نزّلها اتبلّغ.'); } }, '✓ خلصت');
+      const nudge = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(nudge, { action: 'remind', id: t.id }, '⏰ اتبعتله تذكير.'); } }, '⏰ فكّره');
+      return h('div', { class: 'msg-task' },
+        m.text ? h('div', { class: 'msg-text' }, m.text) : null,
+        h('div', { class: 'tcard' }, h('b', {}, '📋 ', t.title),
+          h('small', { class: 'muted' }, [t.due ? `آخر ميعاد ${t.due}` : null, !mineT && t.assigneeName ? `مع ${t.assigneeName}` : null, t.byName && t.by !== s.email ? `من ${t.byName}` : null].filter(Boolean).join(' · ')),
+          h('span', { class: 'chips' },
+            mineT && !doneLocal.has(t.id) ? done : null,
+            !mineT && isLeader(member) ? nudge : null,
+            h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
+          msgEl));
+    };
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
     const bubble = (m, first, lastOfRun) => {
       const mine = m.from === s.email;
@@ -262,6 +291,7 @@ export async function render({ store, member, user }) {
         mine || boss ? h('button', { title: 'مسح', onclick: ev => { ev.stopPropagation(); if (confirm('تمسح الرسالة دي عند الكل؟')) act(m, 'delete'); } }, '🗑️') : null);
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
+        : m.task ? taskCardEl(m)
         : m.file ? [
           /^image\//.test(m.file.type) ? h('a', { class: 'msg-img', href: m.file.url, target: '_blank', rel: 'noopener' }, h('img', { src: m.file.url, alt: m.file.name, loading: 'lazy', style: m.file.w ? { aspectRatio: `${m.file.w} / ${m.file.h}` } : null }))
             : h('a', { class: 'msg-file', href: m.file.url, target: '_blank', rel: 'noopener', download: m.file.name }, h('span', { class: 'fi' }, fileIcon(m.file.type)), h('span', {}, h('b', {}, m.file.name), h('small', {}, fmtSize(m.file.size || 0))), h('span', { class: 'dl' }, '⬇')),
@@ -270,7 +300,7 @@ export async function render({ store, member, user }) {
       const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },
         h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
       const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : ''), 'data-id': m.id },
-        !mine && !isDm ? (first ? avatar(m.name || m.from, m.from) : h('span', { class: 'av ghost' })) : null,
+        !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
         h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); } },
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           quote, body,
