@@ -1,0 +1,103 @@
+// «تجهيز المحل»: التجميعة (بوليصات + فواتير + إهداءات) بتتبعت من «تجهيز الطلبات» للمجهز في المحل، وهو يعلّم اللي جهزه ويقفلها.
+// الحالة جوه مستند التجميعة نفسه (bundles/{id}.pack). اللي دوره هنا بس مابيشوفش أسعار ولا مستني الإصدار، والتجميعات اللي ماتبعتتلوش مش بتتفتح.
+import { modRole } from './roles.js';
+
+export const PACK_MOD = 'packing';
+export const PACK_DAYS = 14;
+const iso = v => v?.toDate?.()?.toISOString() || (v instanceof Date ? v.toISOString() : v) || null;
+
+// المجهزين في البراند: دور «مجهز» الفعلي بس (مش كل مدير)
+export const packersOf = (members, brandId) => (members || []).filter(m => m.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer').map(m => ({ email: String(m.email).toLowerCase(), name: m.name || m.email }));
+
+// اللي بيوصل لشاشة المجهز: من غير أسعار ولا لينك لوحة المتجر
+export function packView(id, b) {
+  const p = b.pack || {};
+  return { id, channel: b.channel, status: p.status || 'new', at: p.at || null, byName: p.byName || '', note: p.note || '', seenAt: p.seenAt || null, doneAt: p.doneAt || null, doneBy: p.doneBy || '',
+    orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift,
+      items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : { name: i.name || '', qty: i.qty || 1 })) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)] })) };
+}
+
+// اتصدر من لوحة المتجر نفسها ومش في أي تجميعة: «تم التنفيذ» ولسه شركة الشحن ماستلمتوش، ومش استلام من الفرع
+export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !o.checks?.pickup && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
+
+export const rowOf = o => ({ ref: String(o.number), id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || '', total: o.total || 0,
+  items: (Array.isArray(o.items) ? o.items : []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })), gift: !!o.checks?.gift });
+
+export async function outsideOrders(db, WS, brandId, now = Date.now()) {
+  const since = new Date(now - 7 * 864e5), B = `${WS}/brands/${brandId}`;
+  const [q, bs] = await Promise.all([db.collection(`${B}/orders`).where('channel', '==', 'salla').where('rawStatus', '==', 'completed').get(),
+    db.collection(`${B}/bundles`).where('createdAt', '>=', new Date(since.getTime() - 7 * 864e5)).get()]);
+  const have = new Set(bs.docs.flatMap(d => (d.data().orders || []).map(o => String(o.ref))));
+  return issuedOutside(q.docs.map(d => d.data()), have, since.toISOString()).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+}
+
+// بعت التجميعة للمجهز: بتتقفل (أي طلب جديد يبدأ تجميعة جديدة) وبتظهر عنده، وإشعار واحد
+export async function sendToPack(db, WS, brandId, id, who, { members, notify, note = '' }) {
+  const to = packersOf(members, brandId);
+  if (!to.length) throw new Error('مفيش حد بدور «مجهز المحل» في البراند ده. حدّده من الإدارة ← الفريق.');
+  const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), at = new Date();
+  const n = await db.runTransaction(async tx => {
+    const b = (await tx.get(ref)).data();
+    if (!b) throw new Error('التجميعة مش موجودة');
+    if (b.pack) throw new Error('التجميعة دي اتبعتت للمجهز قبل كده');
+    if (!b.orders?.length) throw new Error('التجميعة فاضية');
+    tx.update(ref, { ...(b.status === 'sent' ? {} : { status: 'sent', sentAt: at, sentBy: who.email }),
+      pack: { status: 'new', at: at.toISOString(), by: who.email, byName: who.name || who.email, to: to.map(t => t.email), note: String(note).trim().slice(0, 500), ticks: {} } });
+    return b.orders.length;
+  });
+  await notify(to.map(t => t.email), { type: 'order', key: `pack:${brandId}:${id}`, title: `📦 تجميعة جديدة للتجهيز (${n} طلب)`, body: note || `من ${who.name || who.email}. البوليصات والفواتير جوه.`, link: `#/${brandId}/packing`, brandId }, { email: who.email, name: who.name || '' })
+    .catch(e => console.warn('pack notify', e.message));
+  return { ok: true, n, to: to.map(t => t.name) };
+}
+
+export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
+  const col = brandId => db.collection(`${WS}/brands/${brandId}/bundles`);
+  return async (auth, data = {}) => {
+    const { brandId, action = 'list', id } = data, email = auth?.token?.email?.toLowerCase();
+    if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+    if (!brandId) throw new HttpsError('invalid-argument', 'البراند ناقص');
+    const me = (await db.doc(`${WS}/members/${email}`).get()).data(), role = modRole(me, brandId, PACK_MOD);
+    if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على تجهيز المحل.');
+    const mine = me.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer';
+    if (action === 'list') {
+      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
+      const rows = s.docs.filter(d => d.data().pack);
+      // «شافها» بتتسجل للمجهز نفسه بس، مش لما مدير يبص على الشاشة
+      if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
+      return { bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+    }
+    if (!id || /\//.test(String(id))) throw new HttpsError('invalid-argument', 'التجميعة ناقصة');
+    const ref = col(brandId).doc(String(id)), b = (await ref.get()).data();
+    if (!b?.pack) throw new HttpsError('not-found', 'التجميعة دي ماتبعتتش للتجهيز.');
+    if (['labels', 'invoices', 'gifts'].includes(action)) {
+      try { return await files[action](brandId, String(id)); } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
+    }
+    if (role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+    if (action === 'tick') {
+      const r = String(data.ref || '');
+      if (!(b.orders || []).some(o => String(o.ref) === r)) throw new HttpsError('invalid-argument', 'الطلب مش في التجميعة دي');
+      await db.runTransaction(async tx => {
+        const p = (await tx.get(ref)).data().pack;
+        if (p.status === 'done') throw new HttpsError('failed-precondition', 'التجميعة اتقفلت خلاص.');
+        const ticks = { ...(p.ticks || {}) }; if (data.on) ticks[r] = new Date().toISOString(); else delete ticks[r];
+        tx.update(ref, { 'pack.ticks': ticks });
+      });
+      return { ok: true };
+    }
+    if (action === 'done') {
+      const left = await db.runTransaction(async tx => {
+        const p = (await tx.get(ref)).data().pack;
+        if (p.status === 'done') return null;
+        tx.update(ref, { 'pack.status': 'done', 'pack.doneAt': new Date().toISOString(), 'pack.doneBy': me.name || email });
+        return (b.orders || []).map(o => String(o.ref)).filter(r => !p.ticks?.[r]);
+      });
+      if (!left) return { ok: true, already: true };
+      await clear(`pack:${brandId}:${id}`).catch(() => {});
+      if (b.pack.by !== email) await notify([b.pack.by], { type: 'order', title: `✅ التجميعة اتجهزت (${b.orders.length} طلب)`, body: `${me.name || email} قفل ${id}.${left.length ? ` من غير علامة «جهز»: ${left.join('، ')}` : ''}`, link: `#/${brandId}/fulfillment`, brandId }, { email, name: me.name || '' }).catch(e => console.warn('pack done', e.message));
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text: `جهّز التجميعة ${id}` });
+      return { ok: true, left };
+    }
+    throw new HttpsError('invalid-argument', 'أمر مش معروف');
+  };
+}
+export const packState = b => (b.pack ? { status: b.pack.status, at: iso(b.pack.at), seenAt: b.pack.seenAt || null, doneAt: b.pack.doneAt || null, doneBy: b.pack.doneBy || '', ready: Object.keys(b.pack.ticks || {}).length } : null);

@@ -29,10 +29,12 @@ export function hasRoleIn(member, brand) {
   return !!(member.brands?.[brand.id]?.manager || Object.keys(liveRoles(member, brand)).length);
 }
 
-// شغله في كل برانداته «المخزون» بس؟ بيرجّع أول براند (المنصة بتفتحله على شاشته على طول)
+// شغله في كل برانداته شاشات المحل بس (المخزون و/أو تجهيز المحل)؟ بيرجّع أول براند (المنصة بتفتحله على شاشته على طول)
+const DESK = ['packing', 'stock'];
+export const deskOf = (member, brand) => { const r = liveRoles(member, brand); return DESK.find(d => r[d]) || null; };
 export function stockOnly(member, brands) {
   if (!member || member.isOwner || member.isAdmin || !brands?.length) return null;
-  const only = b => { const r = Object.keys(liveRoles(member, b)); return !member.brands?.[b.id]?.manager && r.length === 1 && r[0] === 'stock'; };
+  const only = b => { const r = Object.keys(liveRoles(member, b)); return !member.brands?.[b.id]?.manager && r.length > 0 && r.every(x => DESK.includes(x)); };
   return brands.every(only) ? brands[0] : null;
 }
 

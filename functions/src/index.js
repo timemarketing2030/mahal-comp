@@ -24,6 +24,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
+import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
 import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
@@ -730,7 +731,24 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
   const { brandId, action = 'list', id } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
   try {
-    if (action === 'list') return { bundles: await listBundles(db, WS, brandId) };
+    if (action === 'list') {
+      const [list, members, brand] = await Promise.all([listBundles(db, WS, brandId), allMembers(), db.doc(`${WS}/brands/${brandId}`).get()]);
+      return { bundles: list, packers: brand.data()?.modules?.packing?.enabled === true ? packersOf(members, brandId).map(p => p.name) : [] };
+    }
+    if (action === 'outside') return { orders: (await outsideOrders(db, WS, brandId)).map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', at: o.createdAt })) };
+    if (action === 'addOutside') { // اتصدروا من لوحة المتجر نفسها: بيدخلوا تجميعة المتجر المفتوحة باختيار اللي بيبعت
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const want = new Set((Array.isArray(req.data?.refs) ? req.data.refs : []).map(String));
+      const rows = (await outsideOrders(db, WS, brandId)).filter(o => want.has(String(o.number))).map(rowOf);
+      if (!rows.length) throw new HttpsError('invalid-argument', 'اختار الطلبات الأول');
+      return { added: rows.length, id: await addToBundle(db, WS, brandId, 'salla', rows, who.email) };
+    }
+    if (action === 'toPack') { // للمجهز في المحل على شاشته، وبتقفل التجميعة
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const r = await sendToPack(db, WS, brandId, String(id), who, { members: await allMembers(), notify: notifyUsers, note: String(req.data?.note || '') });
+      await db.collection(`${WS}/events`).add({ type: 'bundle_sent', brandId, by: who.email, at: new Date(), text: `بعت التجميعة ${id} للمجهز (${r.to.join('، ')})` });
+      return r;
+    }
     if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
     if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
@@ -813,6 +831,14 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', String(e.message || e)); }
   throw new HttpsError('invalid-argument', 'أمر مش معروف');
 });
+
+// ===== «تجهيز المحل»: التجميعات اللي اتبعتت للمجهز =====
+const packingRun = packingHandlers({ db, WS, HttpsError, notify: (...a) => notifyUsers(...a), clear: k => clearNotices(k), files: {
+  labels: async (b, id) => bundleLabels(db, WS, b, id, await loadRules(db, WS, b)),
+  invoices: (b, id) => bundleOriginalInvoices(db, WS, b, id),
+  gifts: (b, id) => bundleGifts(db, WS, b, id),
+} });
+export const packing = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, req => packingRun(req.auth, req.data || {}));
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
 // الكوبون لأي دور في المبيعات غير المشاهد (زي تطبيق المبيعات بالظبط)، وقواعد البراند بتقفله على المدير لو حابب
