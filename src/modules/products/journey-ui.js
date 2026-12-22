@@ -76,6 +76,9 @@ export function journeyTab(env) {
     ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], !env.home && env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], !env.home && ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
     : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
+  // جاي من لينك في الشات على مرحلة: بعد الرسم ننزل لحد المرحلة دي ونعلّمها
+  const jstep = sessionStorage.getItem('mahal_jstep');
+  if (jstep) { sessionStorage.removeItem('mahal_jstep'); setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
   if (want?.startsWith('journey:')) { sessionStorage.removeItem('mahal_tab'); ui.view = want.slice(8); }
   // «يترفع فين؟» و«اللي خلصت» للإدارة بقوا في «المنتجات» جوه المتجر الأساسي: اللينك القديم يوديه هناك
@@ -122,7 +125,7 @@ function mineView(env, cfg, who, mine) {
   const back = mine.filter(isRet), rest = mine.filter(t => !isRet(t));
   return h('div', {}, hello,
     back.length ? [h('div', { class: 'sec' }, h('h4', {}, '↩️ رجع لك بملاحظة'), h('span', { class: 'c' }, back.length)), back.map(t => taskCard(env, cfg, who, t))] : null,
-    bySteps(cfg, rest).map(G => [h('div', { class: 'sec' }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length), bulkBtn(env, G)), G.map(t => taskCard(env, cfg, who, t))]));
+    bySteps(cfg, rest).map(G => [h('div', { class: 'sec', 'data-step': G[0].step.id }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length), bulkBtn(env, G)), G.map(t => taskCard(env, cfg, who, t))]));
 }
 // ⚡ خلّص الكل: للمراحل اللي بتتقفل بضغطة (من غير خانات إجبارية ولا قواعد ولا مراجعة/اعتماد)
 const oneTap = s => !s.kind && !s.checks && !s.fields.some(f => f.required);

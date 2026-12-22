@@ -85,6 +85,7 @@ function demoStore() {
       if (name === 'teamTask') {
         if (data.action === 'people') return db.members;
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
+        if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
         if (data.action === 'done') {
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString();
