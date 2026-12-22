@@ -124,13 +124,19 @@ function posts(ctx) {
 
 // ─────────── الرد (تعليق أو رسالة) ───────────
 // بعد الإرسال الزرار مايرجعش يبعت نفس النص تاني، ولو الرد وقع النص بيفضل مكتوب
+let boxes = 0;
+const EMOJIS = '🤍 ❤️ 💛 💚 🌹 🌸 🌿 🌷 ✨ 🌟 🎁 🎉 😊 🥰 😍 😇 🤗 😄 🙂 😅 🙏 🤝 👍 👏 👌 💪 🙌 👋 🤲 💐 🔥 💯 ✅ ⭐ 📦 🚚 🛒 📩 📞 📍 ⏰ 👇'.split(' ');
 function replyBox(send, done, viewAs) {
   if (viewAs) return P('muted small', 'الرد مقفول في «شوف بعينه».');
   const t = h('textarea', { rows: 2, maxlength: 1000, placeholder: 'اكتب الرد…', 'aria-label': 'الرد' }), msg = h('small', { class: 'err' });
   const b = h('button', { class: 'btn primary', onclick: async () => { const text = t.value.trim(); if (!text || b.disabled) return;
     b.disabled = true; b.textContent = 'بيبعت…'; msg.textContent = '';
     try { await send(text); await done(text); } catch (e) { msg.textContent = '⚠️ ' + e.message; b.disabled = false; b.textContent = 'ابعت الرد'; } } }, 'ابعت الرد');
-  return h('div', { class: 'soc-reply' }, t, h('div', {}, b, ' ', msg));
+  // الإيموجي بيدخل مكان المؤشر، واللوحة بتفضل مفتوحة لو عايز أكتر من واحد
+  const put = x => { if (t.value.length + x.length > t.maxLength) return; t.setRangeText(x, t.selectionStart, t.selectionEnd, 'end'); };
+  const panel = h('div', { class: 'soc-emo', id: 'soc-emo-' + (++boxes), hidden: true }, EMOJIS.map(x => h('button', { type: 'button', 'aria-label': 'ضيف ' + x, onclick: () => put(x) }, x)));
+  const e = h('button', { class: 'btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': panel.id, onclick: () => { panel.hidden = !panel.hidden; e.setAttribute('aria-expanded', String(!panel.hidden)); } }, '😊 إيموجي');
+  return h('div', { class: 'soc-reply' }, t, h('div', {}, b, ' ', e, ' ', msg), panel);
 }
 const bubble = (m, who) => h('div', { class: 'soc-msg' + (m.mine ? ' me' : '') }, who ? h('b', {}, who) : null, h('div', {}, m.text), h('small', { class: 'muted' }, when(m.at)));
 
