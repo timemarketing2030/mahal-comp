@@ -9,6 +9,7 @@ import { adsConnectView } from './ads-connect.js';
 import { socialConnectView } from './social-connect.js';
 import { socialAccountsView } from './social-accounts.js';
 import { googleConnectView } from './google-connect.js';
+import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 import { PHONE_LOGIN } from '../core/config.js';
@@ -380,7 +381,7 @@ function brandEditor(b, store, refresh, redraw, go) {
         h('input', { value: b.identity.logoUrl || '', placeholder: brandLogoUrl(b) ? 'اللوجو الافتراضي شغال — حط رابط صورة تانية لو عايز تغيّره' : 'رابط صورة اللوجو (https://…png)', dir: 'ltr', style: 'flex:1;min-width:220px',
           onchange: e => { const v = e.target.value.trim(); if (v && !/^https:\/\//.test(v)) { e.target.value = b.identity.logoUrl || ''; return uiAlert('الرابط لازم يبدأ بـ https://', { tone: 'warn' }); } b.identity.logoUrl = v; save(true, 'غيّر اللوجو'); } })),
       h('details', {}, h('summary', { class: 'small' }, 'الرمز الاحتياطي (لو صورة اللوجو ماحملتش)'), pick)],
-    channels: () => [channels,
+    channels: () => [channels, b.modules?.fulfillment?.enabled ? fulfillmentLink(b, store) : null,
       h('p', { class: 'muted small' }, '«ربط» بيجرّب البيانات على السيرفر، ولو نجحت الحالة بتبقى «متوصلة». «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.')],
     modules: () => [mods, ...modConfig],
     rules: () => [rulesBox(b, store, redraw)],

@@ -165,7 +165,7 @@ function demoStore() {
         const x = P.find(r => r.id === data.id); if (x) { if (data.action === 'stop') x.until = data.row.until; else x.deleted = true; save(); } return { ok: true };
       }
       if (name === 'saveAdSources') { const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.modules.ads = { ...(bb.modules.ads || {}), sources: data.sources }; save(); } return { ok: true, count: data.sources.length }; }
-      if (name === 'fulfillment') throw new Error('تجهيز الطلبات مش متاح في الوضع التجريبي.');
+      if (['sallaIssue', 'bundles', 'fulfillment', 'fulfillmentConnect'].includes(name)) return (await import('../demo/fulfillment.js')).demoFulfillment(db, user, name, data, save);
       if (name === 'provisionBrand') { const d = 'https://drive.google.com/'; const st = { folder: { url: d }, products: { url: d }, content: { url: d }, backup: { url: d }, sheet: { url: d } }; const bb = db.brands.find(x => x.id === data.brandId); if (bb) { bb.storage = st; save(); } return st; }
       if (name === 'saveAdsDay') { await this.setMdoc(data.brandId, 'ads', 'daily', data.date, { date: data.date, plat: data.plat, notes: data.notes, byName: user?.name }); return { ok: true, backup: null }; }
       // المنتجات في التجريبي: المنصة الوهمية = remote المحفوظ، والرفع بيكتب فيه
