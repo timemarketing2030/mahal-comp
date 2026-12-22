@@ -20,7 +20,9 @@ export async function render(ctx) {
   const tabs = [...(studioUrl ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...mine, ...publish, ...kids];
   if (!tabs.length) return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🎬'), h('h2', {}, 'استوديو المحتوى'), h('p', {}, 'القسم ده لسه مش متاح للبراند ده.'), h('span', { class: 'pill' }, 'قريبًا'));
   // الموظف بيبدأ من «مطلوب مني» (شغله هو)، والمدير من الاستوديو
-  let active = tabs.find(t => t.id === ctx.tab) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
+  const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: content:<تاب>
+  if (want?.startsWith('content:')) sessionStorage.removeItem('mahal_tab');
+  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === want.slice(8))) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
 
   const bar = h('div', { class: 'tabs' });
   const body = h('div', { class: 'content-body' });
