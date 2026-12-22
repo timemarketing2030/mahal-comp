@@ -157,3 +157,10 @@ test('لينك مكان شغل: جوه المنصة بس', () => {
   assert.equal(chat.cleanLink({ brandId: 'a', module: 'products', label: '' }), null);
   assert.equal(chat.cleanLink(null), null);
 });
+
+test('لينك مكتبة الميديا: sec/open/prod', () => {
+  const l = chat.cleanLink({ brandId: 'b', module: 'content', tab: 'content:content-media', lib: { sec: 'pimgs', open: 'عطور رجالي', prod: 'salla_9002' }, label: 'صور المنتجات ← عود', icon: '🖼️' });
+  assert.deepEqual(l.lib, { sec: 'pimgs', open: 'عطور رجالي', prod: 'salla_9002' });
+  assert.equal(chat.cleanLink({ brandId: 'b', module: 'content', lib: { sec: 'x/../y' }, label: 'x' }).lib, undefined);
+  assert.equal(chat.cleanLink({ brandId: 'b', module: 'content', lib: { sec: 'pimgs', prod: 'a b' }, label: 'x' }).lib.prod, undefined);
+});

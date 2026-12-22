@@ -233,6 +233,29 @@ export async function render({ store, member, user, brands = [] }) {
       if (panel.dataset.kind !== 'stages') return;
       panel.replaceChildren(...(rows.length ? rows : [h('small', { class: 'muted' }, 'مفيش رحلة منتج متاحة ليك.')]));
     };
+    // 📁 مكان في مكتبة الميديا (صور المنتجات): قسم المتجر أو منتج، واللينك بيفتح الفولدر ده في المكتبة
+    const libBrands = brands.filter(b => b.modules?.content?.enabled && (b.modules.content.native || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
+    const libPick = async (bid = null, cat = null) => {
+      if (bid == null && !panel.hidden && panel.dataset.kind === 'lib') { panel.hidden = true; return; }
+      panel.dataset.kind = 'lib'; panel.hidden = false;
+      const choose = (b, lib, label, icon) => { aboutLink = { brandId: b.id, module: 'content', tab: 'content:content-media', lib, label, icon }; aboutTask = null; setCtx(); panel.hidden = true; input.focus(); };
+      if (bid == null && libBrands.length !== 1) return panel.replaceChildren(h('small', { class: 'mt-brand' }, '📁 مكتبة الميديا'), ...libBrands.map(b => h('button', { class: 'mt-row', onclick: () => libPick(b.id) }, h('span', {}, '📚 ', b.name), h('small', { class: 'muted' }, '←'))));
+      const b = libBrands.find(x => x.id === (bid ?? libBrands[0]?.id)); if (!b) return panel.replaceChildren(h('small', { class: 'muted' }, 'مفيش مكتبة متاحة ليك.'));
+      panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل صور المنتجات…'));
+      let prods = [];
+      try { prods = (await store.call('libraryProducts', { brandId: b.id })).products || []; } catch { prods = null; }
+      if (panel.dataset.kind !== 'lib') return;
+      const top = h('div', { class: 'mt-head' }, h('b', {}, cat ? `📁 ${cat}` : `📸 صور المنتجات${libBrands.length > 1 ? ' · ' + b.name : ''}`),
+        cat ? h('button', { class: 'link', onclick: () => libPick(b.id) }, '→ الأقسام') : h('button', { class: 'link', onclick: () => choose(b, { sec: 'pimgs' }, 'المكتبة ← صور المنتجات', '📸') }, 'كل صور المنتجات'));
+      if (prods == null) return panel.replaceChildren(top, h('small', { class: 'muted' }, 'صور المنتجات مش متاحة دلوقتي.'));
+      if (!cat) {
+        const cats = [...prods.reduce((m, p) => m.set(p.category, (m.get(p.category) || 0) + 1), new Map())].sort((a, z) => z[1] - a[1]);
+        return panel.replaceChildren(top, ...(cats.length ? cats.map(([c, n]) => h('button', { class: 'mt-row', onclick: () => libPick(b.id, c) }, h('span', {}, '📁 ', c), h('small', { class: 'muted' }, `${n} منتج ←`))) : [h('small', { class: 'muted' }, 'لسه مفيش منتجات بصور.')]));
+      }
+      panel.replaceChildren(top, h('button', { class: 'mt-row', onclick: () => choose(b, { sec: 'pimgs', open: cat }, `صور المنتجات ← ${cat}`, '📁') }, h('span', {}, '📁 القسم كله'), h('small', { class: 'muted' }, 'ابعت لينك القسم')),
+        ...prods.filter(p => p.category === cat).map(p => h('button', { class: 'mt-row', onclick: () => choose(b, { sec: 'pimgs', open: cat, prod: p.id }, `صور المنتجات ← ${p.name || p.sku}`, '🖼️') },
+          h('span', {}, '🖼️ ', p.name || p.sku), h('small', { class: 'muted' }, `${p.images.length} صورة`))));
+    };
     input.addEventListener('input', () => { mentionAt(); grow(); });
     input.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') { if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
@@ -299,6 +322,7 @@ export async function render({ store, member, user, brands = [] }) {
       h('button', { class: 'link', title: 'صورة أو ملف', onclick: () => fileIn.click() }, '📎'), fileIn,
       h('button', { class: 'link', title: 'سجّل رسالة صوتية', onclick: () => startRec() }, '🎤'),
       brands.some(b => b.modules?.products?.enabled && roleIn(member, b.id, 'products')) ? h('button', { class: 'link', title: 'مرحلة في رحلة المنتج', onclick: () => stagesPick() }, '🧭') : null,
+      libBrands.length ? h('button', { class: 'link', title: 'فولدر من مكتبة الميديا', onclick: () => libPick() }, '📁') : null,
       h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
     const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
@@ -382,7 +406,7 @@ export async function render({ store, member, user, brands = [] }) {
           msgEl));
     };
     // لينك مكان الشغل: بيفتح القسم على التاب والمرحلة (رحلة المنتج ← «مطلوب مني» عند الجزء ده)
-    const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); } },
+    const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
       h('span', {}, l.icon || '🔗'), h('b', {}, l.label), h('small', {}, 'افتح ←'));
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
     const bubble = (m, first, lastOfRun) => {
