@@ -462,9 +462,8 @@ export async function render(ctx) {
     const ref = String(p.ref), flags = String(p.flags || '') + ' ' + String(p.msg || '');
     const out = [];
     const hello = `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. `;
-    if (/عنوان ناقص|عنوان الشحن ناقص/.test(flags)) out.push(['address', '💬 رسالة العنوان للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. طلبك رقم ${ref} جاهز للشحن، بس العنوان ناقص (الحي/الشارع/العنوان الوطني المختصر). ممكن ترسل لنا العنوان الوطني أو موقعك على الخريطة عشان نشحن لك على طول؟ شكرًا لك 🤍${support}`]);
+    if (p.addressIssue || /عنوان ناقص|عنوان الشحن ناقص/.test(flags)) out.push(['address', '💬 رسالة العنوان للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. طلبك رقم ${ref} جاهز للشحن، بس العنوان ناقص (الحي/الشارع/العنوان الوطني المختصر). ممكن ترسل لنا العنوان الوطني أو موقعك على الخريطة عشان نشحن لك على طول؟ شكرًا لك 🤍${support}`]);
     else if (/استلام من الفرع/.test(flags)) out.push(['delivery', '💬 المفروض يتشحن؟ رسالة عنوان التوصيل', `${hello}بخصوص طلبك رقم ${ref}، ممكن ترسل لنا العنوان الوطني المختصر عشان نأكد التوصيل ونشحن لك على طول؟ شكرًا لك 🤍${support}`]);
-    else if (readyList().includes(p) && p.handoff?.status !== 'done') out.push(['confirm', '📍 محتاج تأكيد العنوان؟', `${hello}طلبك رقم ${ref} جاهز للشحن، وحابين نتأكد من عنوان التوصيل قبل ما نشحنه. ممكن ترسل لنا العنوان الوطني المختصر أو موقعك على الخريطة؟ شكرًا لك 🤍${support}`]);
     if (/إهداء|اهداء|🎁/.test(flags)) out.push(['gift', '💬 رسالة الإهداء للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref} كإهداء 🎁 ممكن تأكد لنا اسم المُهدى إليه ورقمه، والعبارة اللي تحب نكتبها في كرت الإهداء؟ شكرًا لك 🤍${support}`]);
     if (!out.length) return null;
     return h('div', { class: 'ff-transfer' }, out.map(([kind, label, text]) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
@@ -518,6 +517,7 @@ export async function render(ctx) {
       p.items?.length ? h('div', { class: 'small' }, p.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
       ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
+      p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
       handoffLine(p),
       p.manual ? h('a', { class: 'btn small', href: p.manual, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
       bank && role !== 'viewer' ? transferBox(p) : null,

@@ -1,0 +1,73 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { productsDigest, csbotDigest, TOOLS } from '../src/assistant.js';
+
+const now = Date.parse('2026-12-22T12:00:00Z');
+const where = (cfg, d) => d.status === 'ready' ? { label: '✅ جاهز للرفع', steps: [] } : { label: '⏳ الوصف (منى)', steps: ['desc'] };
+const since = d => d.at;
+
+test('productsDigest: مراحل وواقف ونفد', () => {
+  const r = productsDigest({}, [
+    { id: 'a', name: 'عود 1', status: 'journey', at: '2026-12-15T00:00:00Z' },
+    { id: 'b', name: 'عود 2', status: 'journey', at: '2026-12-21T00:00:00Z' },
+    { id: 'c', name: 'دهن', status: 'ready', qty: 0 },
+    { id: 'd', name: 'محذوف', deleted: true },
+  ], [{ id: 'r1', name: 'طلب', closed: false, at: '2026-12-20T00:00:00Z' }, { id: 'r2', closed: true }], { where, since, now });
+  assert.equal(r.products, 3);
+  assert.deepEqual(r.byStage[0], { stage: '⏳ الوصف (منى)', count: 2 });
+  assert.equal(r.stuckCount, 1);
+  assert.equal(r.stuck[0].name, 'عود 1');
+  assert.equal(r.stuck[0].days, 7);
+  assert.equal(r.openRequests, 1);
+  assert.deepEqual(r.outOfStock, ['دهن']);
+});
+
+test('csbotDigest: ترتيب ومن غير بيانات العميل', () => {
+  const r = csbotDigest([
+    { reasonLabel: 'شكوى', priority: 1, status: 'open', createdAt: '2026-12-22T10:00:00Z', summary: 'العميل رقمه 0551234567 وايميله a@b.com' },
+    { reasonLabel: 'دفع', priority: 3, status: 'assigned', assigneeName: 'دينا', createdAt: '2026-12-22T08:00:00Z', dueAt: '2026-12-22T09:00:00Z', customerName: 'فلان' },
+  ], [{ question: 'فين طلبي؟', count: 2 }, { question: 'فيه شحن مجاني؟', count: 9 }], null, now);
+  assert.equal(r.openEscalations, 2);
+  assert.equal(r.overdue, 1);
+  assert.equal(r.unassigned, 1);
+  assert.equal(r.escalations[0].with, 'دينا');
+  assert.ok(!JSON.stringify(r).includes('0551234567'));
+  assert.ok(!JSON.stringify(r).includes('a@b.com'));
+  assert.ok(!JSON.stringify(r).includes('فلان'));
+  assert.equal(r.topQuestions[0].times, 9);
+});
+
+test('الأدوات الجديدة متسجلة', () => {
+  const n = TOOLS.map(t => t.name);
+  assert.ok(n.includes('products_status') && n.includes('csbot_status'));
+});
+
+import { taskFollowups, morningBrief } from '../src/assistant.js';
+
+test('taskFollowups: النهارده ومتأخرة واللي نزّلها مرة واحدة', () => {
+  const today = '2026-12-22';
+  const { notes, mark } = taskFollowups([
+    { id: '1', assignee: 'a@x', by: 'boss@x', title: 'ت1', due: '2026-12-22' },
+    { id: '2', assignee: 'a@x', assigneeName: 'أحمد', by: 'boss@x', title: 'ت2', due: '2026-12-20' },
+    { id: '3', assignee: 'a@x', by: 'boss@x', title: 'ت3', due: '2026-12-19', overdueNotified: true },
+    { id: '4', assignee: 'a@x', title: 'ت4', due: '2026-12-25' },
+    { id: '5', assignee: 'a@x', title: 'ت5', due: '2026-12-01', done: true },
+    { id: '6', assignee: 'a@x', title: 'ت6' },
+  ], today);
+  assert.equal(notes.filter(n => n.to[0] === 'a@x').length, 3);
+  assert.match(notes.find(n => n.id === '2' && n.to[0] === 'a@x').title, /متأخرة 2 يوم/);
+  assert.deepEqual(notes.filter(n => n.boss).map(n => n.id), ['2']);
+  assert.deepEqual(mark, ['2']);
+  assert.equal(new Set(notes.map(n => n.key)).size, notes.length);
+});
+
+test('morningBrief: كل مدير على قد صلاحيته', () => {
+  const brands = [{ id: 'b1' }, { id: 'b2' }];
+  const stats = { b1: { name: 'ب1', currency: 'SAR', orders: 5, sales: 1200, escalations: 2, overdueEscalations: 1, stuck: 3 }, b2: { name: 'ب2', currency: 'SAR', orders: 1, sales: 100 } };
+  const tasks = [{ id: 't', brandId: 'b1', module: 'sales', assignee: 'z@x', assigneeName: 'زياد', due: '2026-12-20', by: 'q@x' }];
+  const owner = morningBrief({ email: 'o@x', isOwner: true }, brands, stats, tasks, '2026-12-22');
+  assert.match(owner.body, /ب1: امبارح 5 طلب/); assert.match(owner.body, /ب2/); assert.match(owner.body, /زياد/);
+  const salesMgr = morningBrief({ email: 's@x', brands: { b1: { modules: { sales: 'manager' } } } }, brands, stats, tasks, '2026-12-22');
+  assert.ok(!/طلب/.test(salesMgr.body)); assert.match(salesMgr.body, /2 تصعيد مفتوح \(1 متأخر\)/); assert.ok(!/ب2/.test(salesMgr.body)); assert.match(salesMgr.body, /مهام متأخرة/);
+  assert.equal(morningBrief({ email: 'w@x', brands: { b1: { modules: { sales: 'agent' } } } }, brands, stats, tasks, '2026-12-22'), null);
+});

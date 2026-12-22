@@ -5,14 +5,13 @@ import { addressIncomplete } from './normalize/salla.js';
 export const HANDOFFS = {
   transfer: { label: 'تأكيد تحويل بنكي', todo: 'اطلب من العميل صورة إيصال التحويل. لما توصل دوس «تم» واكتب في الملاحظة إن الإيصال وصل. الطلب بيتصدر بعد ما المالك يأكد إن الفلوس وصلت.' },
   address: { label: 'عنوان ناقص', todo: 'خد العنوان الوطني المختصر من العميل، افتح الطلب في سلة وعدّل عنوان التوصيل واحفظ، وبعدين دوس «تم».' },
-  confirm: { label: 'تأكيد العنوان', todo: 'أكّد العنوان مع العميل. لو فيه تعديل افتح الطلب في سلة وعدّله واحفظ، وبعدين دوس «تم».' },
   delivery: { label: 'عنوان التوصيل', todo: 'الطلب متسجل «استلام من الفرع». لو العميل عايزه يتشحن: افتح الطلب في سلة، اختار «شحن وتوصيل»، واكتب العنوان الوطني المختصر وشركة الشحن وسعر الشحن اللي العميل دفعه، واحفظ، وبعدين دوس «تم».' },
   gift: { label: 'بيانات الإهداء', todo: 'خد من العميل اسم المُهدى إليه ورقمه وعبارة الكرت، وعدّلهم في سلة، وبعدين دوس «تم».' },
   support: { label: 'متابعة طلب', todo: 'تابع مع العميل، وبعدين دوس «تم».' },
 };
 export const kindOf = k => (Object.hasOwn(HANDOFFS, k) ? k : 'support');
 // الأنواع اللي «تم» فيها معناها إن العنوان في سلة بقى سليم
-export const ADDRESS_KINDS = ['address', 'confirm', 'delivery'];
+export const ADDRESS_KINDS = ['address', 'delivery'];
 
 const ms = v => (v?.toMillis ? v.toMillis() : v ? new Date(v).getTime() : 0) || 0;
 const iso = v => (ms(v) ? new Date(ms(v)).toISOString() : null);
@@ -46,3 +45,28 @@ export function addressProblem(order, shipments) {
 }
 // علامات العنوان المتخزنة عندنا ممكن تكون قديمة بعد ما الطلب اتعدّل في سلة
 export const dropAddressFlags = flags => String(flags || '').replace(/عنوان ناقص|استلام (من )?(ال)?فرع/g, '').replace(/\s+/g, ' ').trim();
+
+// عنوان موجود في شحنة الطلب بس ناقص (لو سلة مارجّعتش عنوان أصلًا مابنحكمش عليه من هنا)
+export const liveIncomplete = shipments => {
+  const to = (Array.isArray(shipments) ? shipments : []).find(s => s?.type !== 'return' && s?.ship_to)?.ship_to;
+  return !!to && addressIncomplete({}, to);
+};
+// سلة أو شركة الشحن رفضت الإصدار قبل كده بسبب العنوان؟ (من سجل الطلب). since = وقت «تم» من خدمة العملاء: الرفض الأقدم منه اتحل
+const GEO_FAIL = /(الكود الجغرافي|كود جغرافي|geo.?code|العنوان الوطني|short.?address|national.?address)/i, FAILED = /مطلوب|فشل|تعذر|تعذّر|خطأ|رفض|مرفوض|غير صحيح|error|failed|invalid|required/i;
+export function addressRejected(histories, since = null) {
+  return (histories || []).some(h => {
+    const n = String(h?.note || h?.comment || '');
+    if (!GEO_FAIL.test(n) || !FAILED.test(n)) return false;
+    if (!since) return true;
+    const d = String(h?.created_at?.date || h?.created_at || '').slice(0, 19).replace(' ', 'T');
+    return ms(d && d + '+03:00') > ms(since);
+  });
+}
+
+// مين يستلم ومين ياخد علم، من قواعد البراند. اللي اسمه مش في الفريق بيتساب، ولو مفيش مستلم محدد بنرجع لاختيار خدمة العملاء بالدور.
+export function handoffPeople(members, rules = {}, fallback = []) {
+  const lc = e => String(e || '').trim().toLowerCase();
+  const pick = v => String(v || '').split(/[,\s،;]+/).map(lc).filter(Boolean).map(e => (members || []).find(m => lc(m.email) === e)).filter(Boolean);
+  const to = pick(rules.handoffTo);
+  return { agents: to.length ? to : fallback, watchers: pick(rules.handoffWatch).map(m => lc(m.email)) };
+}
