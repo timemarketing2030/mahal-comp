@@ -3,6 +3,7 @@
 // النشر من أداة النشر بتاعة البراند (مكتوبة في إعدادات السلسلة)، والحلقة بتشيل رقم البوست ولينك النزول.
 // الصلاحيات: مشاهد يشوف · كاتب يضيف ويعدّل الحلقات · مدير القسم إعدادات السلسلة والمسح. البيانات في model.js.
 import { h, card, empty } from '../../core/ui.js';
+import { uiConfirm, uiCopy } from '../../core/dialog.js';
 import * as M from './model.js';
 
 const ui = { show: null, tab: 'plan', stage: '', q: '', edit: null, gen: { count: 2, extra: '' } };
@@ -14,7 +15,7 @@ export async function render(ctx) {
   const isMgr = !!(member.isAdmin || member.isOwner || role === 'manager');
   const canEdit = isMgr || role === 'writer';
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
-  const copy = async (text, ok = '📋 اتنسخ') => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { prompt('انسخ من هنا:', text); } };
+  const copy = async (text, ok = '📋 اتنسخ') => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { uiCopy('انسخ من هنا:', text); } };
 
   let shows = [], episodes = [];
   async function load() {
@@ -146,14 +147,14 @@ export async function render(ctx) {
       const data = collect();
       if (!data.title && !data.topic) { msg.textContent = '⚠️ اكتب العنوان أو الموضوع.'; return; }
       const iss = M.issues(data, show);
-      if (M.stageIndex(data.stage) >= M.stageIndex('ready') && iss.length && !confirm('الحلقة ناقصها: ' + iss.join('، ') + '\nتحفظ كده؟')) return;
+      if (M.stageIndex(data.stage) >= M.stageIndex('ready') && iss.length && !await uiConfirm('تحفظ الحلقة وهي ناقصة؟ ناقصها: ' + iss.join('، '), { ok: 'احفظ كده' })) return;
       const id = v.id || newId('e');
       await saveEp(id, data);
       store.log('series', `${item.id ? 'عدّل' : 'ضاف'} حلقة «${data.title || data.topic}» (${M.STAGE_LABEL[data.stage]})`, { brandId: brand.id });
       toast('✅ اتحفظت'); ui.edit = null; draw();
     };
     const del = async () => {
-      if (!confirm('تمسح الحلقة دي؟')) return;
+      if (!await uiConfirm('تمسح الحلقة دي؟', { ok: 'امسح', danger: true })) return;
       await saveEp(v.id, { deleted: true }); store.log('series', `مسح حلقة «${v.title || v.topic}»`, { brandId: brand.id }); ui.edit = null; draw();
     };
     const iss = v.id ? M.issues(v, show) : [];
@@ -257,7 +258,7 @@ export async function render(ctx) {
       store.log('series', `${v.id ? 'عدّل' : 'ضاف'} سلسلة «${data.name}»`, { brandId: brand.id });
       ui.show = id; ui.edit = null; ui.tab = 'set'; toast('✅ اتحفظت'); draw();
     };
-    const del = async () => { if (!confirm(`تمسح سلسلة «${v.name}»؟ الحلقات بتفضل محفوظة.`)) return; await saveShow(v.id, { deleted: true }); ui.show = null; ui.edit = null; draw(); };
+    const del = async () => { if (!await uiConfirm(`تمسح سلسلة «${v.name}»؟ الحلقات بتفضل محفوظة.`, { ok: 'امسح السلسلة', danger: true })) return; await saveShow(v.id, { deleted: true }); ui.show = null; ui.edit = null; draw(); };
     return h('div', { class: 'inf-stack' },
       h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => { ui.edit = null; draw(false); } }, '→ رجوع')),
       card(v.id ? 'تعديل السلسلة' : 'سلسلة جديدة', h('div', { class: 'inf-grid' },

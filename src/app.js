@@ -2,6 +2,7 @@
 // اللينك: #/<brandId>/<moduleId>
 import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
+import { uiPrompt } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
@@ -202,10 +203,10 @@ function firstRun() {
       templates.append(btn);
     }
     const blank = h('button', {
-      onclick: () => {
-        const name = prompt('اسم البراند؟'); if (!name) return;
-        const id = (prompt('معرّف إنجليزي قصير (حروف إنجليزي صغيرة وأرقام و-، بيظهر في اللينك)', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) || '').trim().toLowerCase();
-        if (!/^[a-z0-9][a-z0-9-]{1,30}$/.test(id)) return alert('المعرّف لازم يكون حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.');
+      onclick: async () => {
+        const name = await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }); if (!name) return;
+        const id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : null }) || '').trim().toLowerCase();
+        if (!id) return;
         add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} }, blank);
       },
     }, '+ براند جديد فاضي');

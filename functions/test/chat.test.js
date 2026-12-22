@@ -126,3 +126,10 @@ test('كارت المهمة: الحالة والكلام وصلاحية الرب
   assert.ok(chat.canTalkTask('a@x', t) && chat.canTalkTask('b@x', t) && chat.canTalkTask('c@x', t, true));
   assert.ok(!chat.canTalkTask('c@x', t) && !chat.canTalkTask('a@x', null));
 });
+
+test('رسالة صوتية: المدة بتتحفظ للصوت بس', () => {
+  const url = `https://firebasestorage.googleapis.com/v0/b/bk/o/${encodeURIComponent('chat/all/')}v.webm?alt=media&token=abcdefghijklmnopqrstuvwxyz`;
+  assert.equal(chat.cleanFile({ url, name: 'v.webm', type: 'audio/webm', size: 1000, dur: 12.4 }, 'all', 'bk').dur, 12);
+  assert.equal(chat.cleanFile({ url, name: 'a.pdf', type: 'application/pdf', size: 1000, dur: 12 }, 'all', 'bk').dur, undefined);
+  assert.equal(chat.checkUpload({ name: 'v.webm', type: 'audio/webm', size: 5000 }), '');
+});

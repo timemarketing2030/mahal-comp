@@ -1,6 +1,7 @@
 // «🤖 الذكاء الاصطناعي»: (1) زيارات ومبيعات جاية من ChatGPT وإخوته (أناليتكس) (2) جولات القياس: نفس الأسئلة كل شهر، ذكرونا ولا لأ.
 // الأسئلة: m/seo/aiq/list {items:[…]} · الجولات: m/seo/ai/<id> {date, engine, asked, mentioned, linked, rivals, missed, note}
 import { h, empty } from '../../core/ui.js';
+import { uiAlert, uiError } from '../../core/dialog.js';
 import { n0, delta, kpi, kpis, table, bars, pageLink, call, loader, canEdit } from './parts.js';
 
 const ENGINES = ['ChatGPT', 'جيميناي', 'بربلكسيتي', 'وضع الذكاء في جوجل', 'كلود', 'كوبايلوت'];
@@ -45,7 +46,7 @@ function questionsForm({ store, brand }, qs, done) {
   return h('div', { class: 'card' }, h('h4', {}, 'أسئلة القياس'), h('p', { class: 'muted small' }, 'خليها ثابتة من شهر لشهر عشان المقارنة تبقى صح. من غير اسم المتجر.'), t,
     h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: async () => {
       const items = [...new Set(t.value.split('\n').map(x => x.trim()).filter(Boolean))].slice(0, 100);
-      try { await store.setMdoc(brand.id, 'seo', 'aiq', 'list', { items }); done(); } catch (e) { alert(e.message); }
+      try { await store.setMdoc(brand.id, 'seo', 'aiq', 'list', { items }); done(); } catch (e) { uiError(e.message); }
     } }, '💾 احفظ')));
 }
 
@@ -60,7 +61,7 @@ function roundForm({ store, brand }, qs, done) {
     h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: async () => {
       const d = qs.length ? { asked: qs.length, mentioned: marks.filter(x => x.m.checked).length, linked: marks.filter(x => x.l.checked).length, missed: marks.filter(x => !x.m.checked).map(x => x.q) }
         : { asked: +asked.value || 0, mentioned: +men.value || 0, linked: +lnk.value || 0 };
-      if (!date.value || !d.asked || d.mentioned > d.asked || d.linked > d.asked) { alert('راجع الأرقام: لازم تاريخ وعدد أسئلة، والباقي مايزيدش عنه.'); return; }
-      try { await store.setMdoc(brand.id, 'seo', 'ai', `r${Date.now().toString(36)}`, { date: date.value, engine: engine.value, ...d, rivals: rivals.value.trim(), note: note.value.trim() }); done(); } catch (e) { alert(e.message); }
+      if (!date.value || !d.asked || d.mentioned > d.asked || d.linked > d.asked) { uiAlert('راجع الأرقام: لازم تاريخ وعدد أسئلة، والباقي مايزيدش عنه.', { tone: 'warn' }); return; }
+      try { await store.setMdoc(brand.id, 'seo', 'ai', `r${Date.now().toString(36)}`, { date: date.value, engine: engine.value, ...d, rivals: rivals.value.trim(), note: note.value.trim() }); done(); } catch (e) { uiError(e.message); }
     } }, '💾 احفظ الجولة')));
 }
