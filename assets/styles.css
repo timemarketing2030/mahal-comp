@@ -820,3 +820,16 @@ main img, main video { max-width:100%; }
   .inf-li .inf-act { grid-column:1 / -1; align-items:stretch; } .inf-li .inf-act:empty { display:none; }
   .inf-counts { grid-template-columns:repeat(3,1fr); } .inf-count small { display:none; }
 }
+/* البلوجرز: التعليم والكامبينات */
+.inf-tick { width:18px; height:18px; margin-inline-end:6px; vertical-align:middle; cursor:pointer; }
+.inf-all { display:inline-flex; align-items:center; gap:6px; cursor:pointer; } .inf-all input { width:18px; height:18px; }
+.inf-selbar { position:sticky; bottom:10px; z-index:5; display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#fff; border:1px solid var(--brand); border-radius:12px; padding:10px 12px; box-shadow:0 6px 20px rgba(0,0,0,.12); }
+.inf-selbar[hidden] { display:none; } .inf-selbar b { flex:1 1 auto; }
+.inf-camps { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; }
+.inf-camp { border:1px solid var(--line); background:#fff; border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:start; cursor:pointer; font:inherit; color:inherit; min-width:0; }
+.inf-camp:hover { border-color:var(--brand); } .inf-camp b { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inf-camp-people { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
+.inf-camp-p { display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--line); border-radius:10px; padding:6px 10px; } .inf-camp-p b { flex:1 1 auto; }
+.inf-wide { grid-column:1 / -1; } .inf-f[hidden], .inf-wide[hidden] { display:none; }
+@media (max-width:760px) { .inf-selbar { bottom:6px; } .inf-selbar b { flex-basis:100%; } .inf-selbar button { flex:1 1 auto; } .inf-camps { grid-template-columns:1fr; } }
+.inf-plain { border:0; padding:0; margin:0; min-width:0; }
