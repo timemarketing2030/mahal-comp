@@ -66,10 +66,11 @@ export async function render({ store, member, user }) {
   };
   const find = id => entries().find(e => e.id === id) || (id.startsWith('dm~') ? { id, name: dmName(id, chatState().email, people), dm: id.split('~').slice(1).find(x => x !== chatState().email), group: 'رسايل خاصة' } : null);
 
+  const openRest = new Set(); // براندات فاتح فيها «باقي الأقسام»
   function paintList() {
     if (!side.isConnected && side.childNodes.length) return;
     const s = chatState(), term = q.value.trim().toLowerCase();
-    const list = entries().filter(e => !term || e.name.toLowerCase().includes(term));
+    const list = entries().filter(e => !term || (e.full || e.name).toLowerCase().includes(term));
     const groups = ['القنوات', 'الأقسام', 'جروبات', 'رسايل خاصة'];
     const sortKey = e => e.doc?.lastAt || '';
     if (!side.childNodes.length) side.append(
@@ -78,20 +79,34 @@ export async function render({ store, member, user }) {
           h('button', { class: 'pill', title: 'رسالة خاصة', onclick: () => newDm() }, '✉️ خاص'),
           isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null)),
       q, listBox);
-    listBox.replaceChildren(...groups.map(g => {
-      const items = list.filter(e => e.group === g).sort((a, b) => sortKey(b).localeCompare(sortKey(a)));
-      if (!items.length) return null;
-      return h('div', { class: 'chat-group' }, h('small', { class: 'chat-group-t' }, g), items.map(e => {
-        const unread = isUnread(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
-        const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
-        return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread ? ' unread' : ''), onclick: () => openChat(e.id) },
-          e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
-          h('span', { class: 'chat-name' },
-            h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
-            h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : ' '),
-              mutedC ? h('small', {}, '🔕') : null, unread ? h('i', { class: 'dot' }) : null)));
-      }));
-    }).filter(Boolean));
+    const itemEl = e => {
+      const unread = isUnread(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
+      const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
+      return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread ? ' unread' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
+        e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
+        h('span', { class: 'chat-name' },
+          h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
+          h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : 'لسه مفيش رسايل'),
+            mutedC ? h('small', {}, '🔕') : null, unread ? h('i', { class: 'dot' }) : null)));
+    };
+    // الجديد الأول، وبعدين الأحدث
+    const order = items => items.sort((a, b) => (isUnread(b.id, b.doc, s) - isUnread(a.id, a.doc, s)) || sortKey(b).localeCompare(sortKey(a)));
+    const head = (t, items) => { const n = items.filter(e => isUnread(e.id, e.doc, s)).length; return h('small', { class: 'chat-group-t' }, t, n ? h('span', { class: 'chat-new' }, `${n} جديد`) : null); };
+    const brandsN = new Set(list.filter(e => e.group === 'الأقسام').map(e => e.brandId)).size;
+    listBox.replaceChildren(...groups.flatMap(g => {
+      const items = list.filter(e => e.group === g);
+      if (!items.length) return [];
+      if (g !== 'الأقسام') return [h('div', { class: 'chat-group' }, head(g, items), order(items).map(itemEl))];
+      // الأقسام: كل براند لوحده، وأقسامك (أو اللي فيها جديد أو اللي فاتحها) ظاهرة، والباقي مقفول تحت «باقي الأقسام»
+      return [...new Set(items.map(e => e.brandId))].map(bid => {
+        const bi = items.filter(e => e.brandId === bid), t = brandsN > 1 ? `الأقسام · ${bi[0].brandName}` : 'الأقسام';
+        const shown = bi.filter(e => e.own || isUnread(e.id, e.doc, s) || e.id === active || term), rest = bi.filter(e => !shown.includes(e));
+        const open = openRest.has(bid);
+        return h('div', { class: 'chat-group' }, head(t, bi), order(shown).map(itemEl),
+          rest.length ? h('button', { class: 'chat-more', onclick: () => { open ? openRest.delete(bid) : openRest.add(bid); paintList(); } }, open ? '▴ خبّي باقي الأقسام' : `▾ باقي الأقسام (${rest.length})`) : null,
+          open ? order(rest).map(itemEl) : null);
+      });
+    }));
     if (!listBox.childNodes.length) listBox.append(h('p', { class: 'muted small', style: 'padding:10px' }, 'مفيش محادثة بالاسم ده.'));
   }
 
@@ -258,7 +273,7 @@ export async function render({ store, member, user }) {
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
-    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم' : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
+    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم · ' + (e.brandName || '') : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
     const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
     msgs.addEventListener('scroll', () => { toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
     // 📋 في الخاص: المهام المفتوحة اللي نزّلتها للشخص ده، وزرار «⏰ فكّره» لكل واحدة
