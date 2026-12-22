@@ -1,7 +1,7 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -216,7 +216,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
 export async function collectTasks({ store, brand, member, user, mine }) {
   // مهام نزّلها مدير (بنفسه أو عن طريق المساعد): ليها تفاصيل وميعاد وزرار «خلصت»
   const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '📌', text: t.title, href: `#/${brand.id}/${t.module || 'home'}`, task: t }));
-  const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true;
+  const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true && inFocus(member, brand.id, id);
   const jobs = [];
   const fr = roleIn(member, brand.id, 'fulfillment');
   if (on('fulfillment') && fr && fr !== 'viewer') jobs.push((async () => {
