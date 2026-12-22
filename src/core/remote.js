@@ -7,7 +7,22 @@ export const REMOTE_APPS = {
   sales: { apiKey: 'AIzaSyDpEz0dfxRKBYGbPKUKIQUPDqaJZzg2P50', authDomain: 'ajdad-sales.firebaseapp.com', projectId: 'ajdad-sales', appId: '1:176114274142:web:bdc38922cb08f0a01ec9cf' },
 };
 const conns = {};
-export function remoteDb(store, app) {
+// استوديو المحتوى جوه المنصة (brand.modules.content.native): نفس واجهة remoteDb بس من قاعدة المنصة نفسها
+// (brands/<b>/m/studio/…) من غير دخول على النظام القديم. الشرط الوحيد المدعوم هو اللي الشاشات بتستخدمه: == و >=.
+export const studioNative = brand => !!brand?.modules?.content?.native;
+function nativeStudio(store, brand, email) {
+  const F = { where: (f, op, v) => ({ f, op, v }), Timestamp: { fromDate: d => d.toISOString() } };
+  const val = v => v?.toDate ? v.toDate().toISOString() : v;
+  const list = async (col, ...w) => {
+    const eq = w.find(x => x.op === '=='), rest = w.filter(x => x !== eq);
+    const docs = eq ? await store.mwhere(brand.id, 'studio', col, eq.f, eq.v) : await store.mdocs(brand.id, 'studio', col);
+    return docs.filter(d => rest.every(x => x.op === '>=' ? val(d[x.f]) >= val(x.v) : x.op === '<=' ? val(d[x.f]) <= val(x.v) : true));
+  };
+  const one = async (col, id) => (col === 'rows' && id.startsWith('team__') ? await list(col, F.where('s', '==', 'الفريق')) : await list(col)).find(d => d.id === id) || null;
+  return Promise.resolve({ F, list, one, email: String(email || '').toLowerCase(), native: true, brandId: brand.id, token: async () => { throw new Error('الإجراء ده لسه بيتنقل للمنصة.'); } });
+}
+export function remoteDb(store, app, brand, email) {
+  if (app === 'studio' && studioNative(brand)) return nativeStudio(store, brand, email);
   if (!conns[app]) conns[app] = (async () => {
     const cfg = REMOTE_APPS[app]; if (!cfg) throw new Error('نظام مش معروف');
     const [{ initializeApp, getApps }, A, F] = await Promise.all([import(`${FBV}/firebase-app.js`), import(`${FBV}/firebase-auth.js`), import(`${FBV}/firebase-firestore.js`)]);

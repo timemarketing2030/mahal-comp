@@ -47,6 +47,7 @@ import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import * as social from './social.js';
+import { studioHandler } from './studio/fn.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
 import { rulesOf as seoRulesOf } from './checks.js';
@@ -2917,6 +2918,9 @@ async function contentRole(auth, brandId) {
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على استوديو المحتوى في البراند ده.');
   return { email, name: m?.name || email, role };
 }
+
+// ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a)));
 
 export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const d = req.data || {}, act = String(d.action || '');

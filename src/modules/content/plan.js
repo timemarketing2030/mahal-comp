@@ -18,7 +18,7 @@ export async function render(ctx) {
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
   (async () => {
     try {
-      const R = await remoteDb(store, 'studio'), api = studioApi(ctx, R);
+      const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email), api = studioApi(ctx, R);
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase();
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
