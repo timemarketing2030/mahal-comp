@@ -192,3 +192,21 @@ test('الخطة على جوجل شيت: السحب بيحدّث نفس السط
   assert.equal(M.mergeSheet(out, M.fromSheet(table, '2027-01').rows).length, 4); // السطر اللي من غير رقم بيتكرر لو اتسحب تاني: لازم رقم
   assert.equal(M.sheetIdOf('https://docs.google.com/spreadsheets/d/1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc/edit?gid=0'), '1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc');
 });
+
+test('شيت الخطة: عمود مراجعة منى بيبقى هو الكابشن، وعمود الحالة مابيتقراش كمحتوى', async () => {
+  const S = await import('../src/studio/sheet.js');
+  assert.deepEqual(M.SHEET_HEADS, S.HEADS);
+  const head = M.sheetHeader(), ci = k => M.SHEET_COLS.findIndex(c => c[0] === k);
+  for (const hd of S.HEADS.ensure) assert.ok(head.includes(hd));
+  assert.ok(head[ci('rid')].startsWith(S.HEADS.rid)); assert.ok(head[ci('state')].startsWith(S.HEADS.state));
+  const line = o => head.map((_, i) => o[M.SHEET_COLS[i][0]] || '');
+  const t = [head, line({ date: '2027-01-03', type: 'بوست', design: 'فكرة', caption: 'كابشن اصلي', fixed: 'كابشن مصحح', state: 'اتبعتت للمراجعة', rid: 'r1' }), line({ state: 'اتبعتت للمراجعة' })];
+  const r = M.fromSheet(t, '2027-01');
+  assert.equal(r.rows.length, 1); assert.equal(r.unknown.length, 0);
+  assert.equal(r.rows[0].caption, 'كابشن مصحح'); assert.match(r.rows[0].notes, /كابشن اصلي/);
+  assert.deepEqual(S.planSheetState('planUpload', {}), { state: 'اتبعتت للمراجعة', lock: false });
+  assert.equal(S.planSheetState('planDecide', { decision: 'return', note: 'عدّل' }).state, 'رجعت بملاحظة: عدّل');
+  assert.equal(S.planSheetState('planDecide', { decision: 'approve' }, 'plan_ok').lock, false);
+  assert.deepEqual(S.planSheetState('planDecide', { decision: 'approve' }, 'shoot'), { state: 'اتعتمدت ✓', lock: true });
+  assert.equal(S.planSheetState('save', {}), null);
+});
