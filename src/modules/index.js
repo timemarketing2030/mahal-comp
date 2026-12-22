@@ -56,7 +56,8 @@ export const MODULES = [
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
     config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
-      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' }],
+      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
+      { id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
   },
   {
     // قسم لوحده في القايمة (قرار اسلام 21-12: منفصل عن المحتوى، وهيترْبط بحملات الإعلانات). بياناته: brands/<b>/m/influencers/…
@@ -77,6 +78,8 @@ export const MODULES = [
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
     config: [
       { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده (من غير ما حد يفتح التطبيق القديم)' },
+      { id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
       { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
   },

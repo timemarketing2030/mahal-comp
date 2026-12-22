@@ -9,8 +9,8 @@ import * as M from './plan-model.js';
 const iso = t => t?.toDate ? t.toDate().toISOString() : t;
 
 // { email: { name, onTimePct, delivered, stars, ideas, replyMin, returned } } لشهر ym. القيمة null = مفيش بيانات للمقياس ده.
-export async function starInputs(store, ym) {
-  const R = await remoteDb(store, 'studio');
+export async function starInputs(store, ym, brand) {
+  const R = await remoteDb(store, 'studio', brand);
   const sheet = name => R.list('rows', R.F.where('s', '==', name)).catch(() => []);
   const [from, to] = M.monthRange(ym);
   const [ideaDocs, teamDocs, resDocs, chatDocs] = await Promise.all([sheet('الأفكار'), sheet('الفريق'), R.list('results').catch(() => []),

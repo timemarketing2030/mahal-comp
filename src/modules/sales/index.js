@@ -24,7 +24,7 @@ export async function render(ctx) {
   const tabs = [
     ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['week', '📅 الأسبوع والشهر'], ['report', '📑 تقارير التواصل'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء'], ['leads', '🔁 المتابعات'], ['search', '🔎 عميل رد؟'], ['manage', '🛠️ إدارة'], ['lib', '📚 المكتبة']] : []),
     ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', AGENT.has(role) ? '📋 شغلي' : '📋 شاشة الموظف']] : []),
-    ...(legacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
+    ...(legacy && !brand.modules.sales.hideLegacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
   if (!tabs.some(([k]) => k === ui.tab)) ui.tab = AGENT.has(role) && tabs.some(([k]) => k === 'mine') ? 'mine' : tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
@@ -55,9 +55,19 @@ export async function render(ctx) {
   // مبيعات السيلز في الحسابات: مدير المبيعات بيحدّث الطلبات اللي اتعلّمت «اشترى» (مرة في الساعة، في الخلفية)
   if (!ctx.viewAs) import('./attrib.js').then(A => A.canSyncAttrib(brand, ctx.member) && A.syncSalesAttrib(store, brand)).catch(e => console.warn('salesAttr', e));
   // الفريق من المنصة: مدير النظام بيتأكد إن فريق التطبيق زي فريق المنصة، وأول مرة بيوافق على الفرق
-  const sync = h('div');
+  const sync = h('div'), srv = h('p', { class: 'small muted' });
+  if (role === 'manager') serverLine(store, brand, srv);
   if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
-  return h('div', { class: 'sales-native' }, sync, bar, body);
+  return h('div', { class: 'sales-native' }, sync, srv, bar, body);
+}
+
+// حالة قراية السيرفر لداتا المبيعات (salesPull): نسب البيع والتقارير بتتحسب من غير ما حد يفتح الشاشة
+async function serverLine(store, brand, el) {
+  const s = (await store.mdocs(brand.id, 'sales', 'status').catch(() => [])).find(d => d.id === 'server');
+  if (!s) return;
+  const late = !s.attrAt || Date.now() - Date.parse(s.attrAt) > 3 * 36e5;
+  el.classList.toggle('err', !s.ok || late);
+  el.textContent = s.ok && !late ? `🤖 السيرفر قرا المبيعات ${dt(s.attrAt)} · ${s.orders} طلب باسم الموظفين${s.sync && !s.sync.dry ? (s.sync.error ? ' · ⚠️ سحب سلة وقف: ' + s.sync.error : ' · سحب سلة ' + dt(s.sync.at)) : ''}` : `⚠️ السيرفر مش قادر يقرا داتا المبيعات${s.attrAt ? ' من ' + dt(s.attrAt) : ''}. ${s.error || ''}`;
 }
 
 // «شغلي» جوه المنصة: أساسي للموظفين لما البراند عنده تطبيق مبيعات، والقديم بيفضل تاب احتياطي.
