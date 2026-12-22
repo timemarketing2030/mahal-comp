@@ -3,7 +3,7 @@
 // 2) المخزون: يزوّد أو يقلّل، والتغيير بينزل على كل منصات البراند، فمابيتحفظش غير بعد تحذير واحد واضح.
 // كله من السيرفر (functions/src/stock-desk.js) من غير أسعار ولا تكلفة.
 import { h, empty } from '../core/ui.js';
-import { uiConfirm, uiError, uiAlert, uiRows } from '../core/dialog.js';
+import { uiConfirm, uiError, uiAlert, uiRows, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 
 const LOW = 3, PAGE = 40, STALE = 15 * 60e3;
@@ -59,9 +59,24 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-save button.no { background:none; color:#fff; padding:0 8px; font-weight:400; }
 .stk-toast { bottom:88px; }
 .stk-moves li { display:block; }
+.stk-form { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px; display:grid; gap:12px; max-width:560px; margin-bottom:18px; }
+.stk-form h3 { margin:0; font-size:1.1em; } .stk-form p { margin:-6px 0 0; }
+.stk-form label { display:grid; gap:5px; font-weight:600; } .stk-form label small { font-weight:400; color:var(--muted); }
+.stk-form input[type=text], .stk-form textarea { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:#fff; font-size:16px; font-family:inherit; }
+.stk-two { display:grid; grid-template-columns:120px minmax(0,1fr); gap:12px; align-items:stretch; }
+.stk-shot { border:1.5px dashed #cfc9bc; border-radius:12px; min-height:120px; display:grid; place-items:center; text-align:center; cursor:pointer; overflow:hidden; font-weight:400 !important; color:var(--muted); background:var(--bg); gap:0 !important; padding:6px; }
+.stk-shot img { width:100%; height:100%; max-height:150px; object-fit:cover; border-radius:8px; display:block; } .stk-shot span { font-size:1.7em; display:block; }
+.stk-go { min-height:48px; border:0; border-radius:12px; background:var(--ink); color:#fff; font-weight:700; cursor:pointer; font-size:1.02em; } .stk-go:disabled { opacity:.55; }
+.stk-ideas { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:10px; }
+.stk-idea { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:10px 12px; display:grid; grid-template-columns:68px minmax(0,1fr); gap:12px; align-items:start; }
+.stk-idea .stk-img { width:68px; height:68px; border-radius:12px; } .stk-idea .pill { align-self:flex-start; }
+.stk-idea .stk-act { justify-content:flex-start; flex-wrap:wrap; } .stk-idea .stk-btn { width:auto; min-height:40px; padding:6px 14px; } .stk-btn.yes { background:#15803d; color:#fff; border-color:#15803d; }
+.stk-h { margin:0 0 10px; font-size:1em; }
+.stk-n { display:inline-block; min-width:20px; padding:0 6px; border-radius:10px; background:#d23b3b; color:#fff; font-size:.75em; line-height:20px; margin-inline-start:6px; }
 @media (max-width:640px) {
   .stk-grid, .stk-list { grid-template-columns:minmax(0,1fr); }
-  .stk .tabs.main { display:grid; grid-template-columns:1fr 1fr; } .stk .tabs.main button { padding:11px 6px; font-size:1em; }
+  .stk .tabs.main { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; } .stk .tabs.main button { padding:11px 2px; font-size:.9em; white-space:nowrap; margin:0; }
+  .stk-ideas { grid-template-columns:minmax(0,1fr); }
   .stk-row > .stk-line:first-child:has(.stk-step) { grid-template-columns:52px minmax(0,1fr); } .stk-row > .stk-line:first-child .stk-step { grid-column:1/-1; justify-content:flex-end; }
 }`));
 
@@ -173,6 +188,54 @@ export async function render({ store, brand, role }) {
       saving ? null : h('div', {}, h('button', { class: 'no', onclick: () => { ui.edits.clear(); draw(); } }, 'إلغاء'), h('button', { onclick: save }, 'احفظ')))] : []));
   }
 
+  // ─── اقتراح منتج: بيتبعت لمدير القسم، ولما يعتمده يدخل طلب في رحلة المنتج ───
+  let ideas = null; const draft = { name: '', price: '', notes: '', image: '' };
+  const pending = () => (ideas || []).filter(x => x.status === 'new').length;
+  const loadIdeas = async () => { try { ideas = (await call('ideas')).ideas; } catch (e) { ideas = []; if (ui.tab === 'ideas') uiError(e.message); } draw(); };
+  const shrink = file => new Promise((res, rej) => { const img = new Image();
+    img.onload = () => { const r = Math.min(1, 1000 / Math.max(img.width, img.height)), cv = document.createElement('canvas'); cv.width = Math.round(img.width * r); cv.height = Math.round(img.height * r); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      let q = .72, u = cv.toDataURL('image/jpeg', q); while (u.length > 420000 && q > .3) { q -= .12; u = cv.toDataURL('image/jpeg', q); } URL.revokeObjectURL(img.src); res(u); };
+    img.onerror = rej; img.src = URL.createObjectURL(file); });
+  function ideaForm() {
+    const shot = h('label', { class: 'stk-shot' }), file = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { draft.image = await shrink(f); paint(); } catch { toast('الصورة مش مقروءة. جرّب صورة تانية.'); } } });
+    const paint = () => shot.replaceChildren(file, draft.image ? h('img', { src: draft.image, alt: 'صورة المنتج' }) : h('div', {}, h('span', {}, '📷'), 'صورة المنتج'));
+    paint();
+    const go = h('button', { class: 'stk-go', type: 'button', onclick: async () => {
+      if (!draft.name.trim() && !draft.image) { toast('اكتب اسم المنتج أو حط صورته'); return; }
+      go.disabled = true; go.textContent = 'بيتبعت…';
+      try { await call('ideaNew', { ...draft }); Object.assign(draft, { name: '', price: '', notes: '', image: '' }); toast('✅ الاقتراح اتبعت للاعتماد'); await loadIdeas(); }
+      catch (e) { go.disabled = false; go.textContent = 'ابعت الاقتراح'; uiError(e.message); }
+    } }, 'ابعت الاقتراح');
+    const inp = (k, o) => h('input', { type: 'text', value: draft[k], oninput: e => { draft[k] = e.target.value; }, ...o });
+    return h('div', { class: 'stk-form' }, h('h3', {}, '💡 اقترح منتج جديد'), h('p', { class: 'muted small' }, 'اكتب اسمه أو حط صورته. بعد الاعتماد بيدخل رحلة المنتج.'),
+      h('div', { class: 'stk-two' }, shot, h('div', { style: 'display:grid;gap:12px;align-content:start' },
+        h('label', {}, 'اسم المنتج', inp('name', { placeholder: 'مثلًا: مبخرة خشب صغيرة', maxlength: 300 })),
+        h('label', {}, h('span', {}, 'السعر ', h('small', {}, '(اختياري)')), inp('price', { inputmode: 'decimal', placeholder: '0', maxlength: 10 })))),
+      h('label', {}, h('span', {}, 'ملاحظة ', h('small', {}, '(اختياري)')), h('textarea', { rows: 2, maxlength: 1000, placeholder: 'العملاء بيسألوا عليه، شوفته فين…', oninput: e => { draft.notes = e.target.value; } }, draft.notes)), go);
+  }
+  const decide = async (x, ok, btn) => {
+    let reason = '';
+    if (ok) { if (!await uiConfirm(`«${x.name || 'المنتج المقترح'}» هيدخل طلب جديد في رحلة المنتج وياخد دورته عادي.`, { title: 'تعتمد الاقتراح؟', ok: 'اعتمد' })) return; }
+    else { reason = await uiPrompt('السبب هيوصل لصاحب الاقتراح (اختياري).', '', { title: 'ترفض الاقتراح؟', ok: 'ارفض', danger: true, placeholder: 'موجود عندنا، مش مناسب…' }); if (reason == null) return; }
+    btn.disabled = true;
+    try { const r = await call('ideaDecide', { id: x.id, ok, reason }); toast(ok ? `✅ دخل رحلة المنتج (${r.code})` : 'اترفض'); await loadIdeas(); }
+    catch (e) { btn.disabled = false; uiError(e.message); }
+  };
+  const ideaCard = x => h('article', { class: 'stk-idea' }, pic(x), h('div', { class: 'stk-in' },
+    h('div', { class: 'stk-name', dir: 'auto' }, x.name || 'منتج بالصورة'),
+    h('div', { class: 'stk-on' }, [x.price != null ? `السعر: ${x.price}` : '', role === 'manager' ? x.byName : '', fmtAt(x.at)].filter(Boolean).join(' · ')),
+    x.notes ? h('div', { class: 'small', dir: 'auto' }, x.notes) : null,
+    x.status === 'approved' ? h('span', { class: 'pill green' }, `✅ اتعتمد ودخل الرحلة${x.reqCode ? ` · ${x.reqCode}` : ''}`)
+      : x.status === 'rejected' ? h('span', { class: 'pill red' }, `ماتعتمدش${x.reason ? `: ${x.reason}` : ''}`)
+      : role === 'manager' ? h('div', { class: 'stk-act' }, h('button', { class: 'stk-btn yes', onclick: e => decide(x, true, e.target) }, 'اعتمد'), h('button', { class: 'stk-btn stop', onclick: e => decide(x, false, e.target) }, 'ارفض'))
+      : h('span', { class: 'pill orange' }, '⏳ مستني الاعتماد')));
+  function ideasView() {
+    const wait = (ideas || []).filter(x => x.status === 'new'), rest = (ideas || []).filter(x => x.status !== 'new');
+    const sec = (t, l) => l.length ? [h('h3', { class: 'stk-h' }, t), h('div', { class: 'stk-ideas', style: 'margin-bottom:18px' }, l.map(ideaCard))] : [];
+    return h('div', {}, ...(role === 'manager' ? sec(`مستني اعتمادك (${wait.length})`, wait) : []), can ? ideaForm() : null,
+      ...(ideas == null ? [h('div', { class: 'loading' }, 'بيحمّل…')] : role === 'manager' ? sec('اللي اتاخد فيه قرار', rest) : sec('اقتراحاتي', ideas)));
+  }
+
   const list = h('div');
   function drawList() {
     const q = norm(ui.q).trim(), pool = ui.tab === 'pool';
@@ -181,9 +244,12 @@ export async function render({ store, brand, role }) {
       ...(rows.length > ui.n ? [h('button', { class: 'stk-btn', style: 'margin-top:12px', onclick: () => { ui.n += PAGE; drawList(); } }, `اعرض كمان (${rows.length - ui.n})`)] : []));
   }
   function draw() {
-    const pool = ui.tab === 'pool', go = t => () => { ui.tab = t; ui.n = PAGE; draw(); };
+    const pool = ui.tab === 'pool', go = t => () => { ui.tab = t; ui.n = PAGE; if (t === 'ideas' && ideas == null) loadIdeas(); draw(); };
+    const tabs = h('div', { class: 'tabs main' }, h('button', { class: ui.tab === 'shop' ? 'on' : '', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون'),
+      h('button', { class: ui.tab === 'ideas' ? 'on' : '', onclick: go('ideas') }, role === 'manager' ? '💡 اقتراحات' : '💡 اقترح منتج', role === 'manager' && pending() ? h('span', { class: 'stk-n' }, String(pending())) : null));
+    if (ui.tab === 'ideas') { top.replaceChildren(tabs); body.replaceChildren(ideasView()); saveBar(); return; }
     top.replaceChildren(
-      h('div', { class: 'tabs main' }, h('button', { class: pool ? '' : 'on', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون')),
+      tabs,
       pool ? h('div', { class: 'stk-warn', role: 'note' }, h('b', {}, '⚠️ خلي بالك: '), d.others.length ? `المخزون ده بيغذّي كل منصات البراند (${names([d.home, ...d.others])}). أي زيادة أو تقليل بتنزل عليهم كلهم.` : `أي زيادة أو تقليل هنا بتنزل على ${shop} على طول.`,
         role === 'manager' && d.others.length && !d.shared ? h('div', { class: 'small' }, 'البيع على منصة لسه مابيخصمش من الباقي لوحده. ده بيشتغل من رحلة المنتج ← «🧩 الأعمدة والمخزون».') : null) : '',
       h('div', { class: 'stk-stats' }, [['all', 'كل المنتجات', d.rows.length], ['low', 'قرب يخلص', d.rows.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', d.rows.filter(isOut).length]]
@@ -201,6 +267,7 @@ export async function render({ store, brand, role }) {
     } }, h('summary', {}, '🧾 آخر الحركات'), ul);
   }
   draw();
+  if (role === 'manager') loadIdeas(); // عدّاد «مستني اعتمادك» على التاب
   // القايمة قديمة؟ تتحدّث لوحدها والشاشة مفتوحة
   if (!d.at || Date.now() - Date.parse(d.at) > STALE) refresh(true);
   return root;

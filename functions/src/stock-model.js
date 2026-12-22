@@ -61,3 +61,26 @@ export function deskRows({ brand, settings = {}, items = [], remotes = [] }) {
   });
   return { home, others, shared, rows };
 }
+
+// ─── اقتراح منتج: مسؤول المخزون بيقترح، ومدير القسم يعتمده فيدخل «طلب» في رحلة المنتج ───
+export function cleanIdea(a = {}) {
+  const t = (v, n) => String(v ?? '').trim().slice(0, n);
+  const name = t(a.name, 300), notes = t(a.notes, 1000), raw = t(a.price, 20).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace('٫', '.');
+  if (raw && !(/^\d{1,7}(\.\d{1,2})?$/.test(raw) && +raw > 0)) throw new Error('السعر لازم يبقى رقم.');
+  const image = a.image ? String(a.image) : '';
+  if (image && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) throw new Error('الصورة مش مقروءة. جرّب صورة تانية.');
+  if (image.length > 700000) throw new Error('الصورة كبيرة. جرّب صورة أصغر.');
+  if (!name && !image) throw new Error('اكتب اسم المنتج أو حط صورته.');
+  return { name, notes, price: raw ? +raw : null, image };
+}
+// شكل الطلب اللي بيدخل الرحلة من اقتراح اتعتمد
+export function ideaRequest(idea) {
+  const notes = [`اقتراح من ${idea.byName || idea.by} (المخزون)`, idea.price != null ? `السعر المقترح: ${idea.price}` : '', idea.notes || '', idea.image ? `الصورة: ${idea.image}` : ''].filter(Boolean).join('\n');
+  return { name: idea.name || 'منتج مقترح (شوف الصورة)', notes };
+}
+// المدير يشوف الكل، وغيره اقتراحاته بس. المستني أول، وبعده الأحدث
+export function ideaRows(ideas, role, email) {
+  const pend = x => x.status === 'new' || x.status === 'approving';
+  return ideas.filter(x => role === 'manager' || x.by === email).sort((a, b) => pend(b) - pend(a) || String(b.at).localeCompare(String(a.at)))
+    .map(({ id, name, image, price, notes, byName, at, status, reqCode, reason, decidedByName }) => ({ id, name: name || '', image: image || null, price: price ?? null, notes: notes || '', byName: byName || '', at, status: status === 'approving' ? 'new' : status, reqCode: reqCode || null, reason: reason || '', decidedByName: decidedByName || '' }));
+}

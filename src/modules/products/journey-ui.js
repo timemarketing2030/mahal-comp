@@ -305,7 +305,8 @@ async function requestDialog(env, cfg, who, r) {
     lines.replaceChildren(...(r.lines || []).map(row), ...(canPrice && !r.closed ? [row({})] : []));
     const made = state.items.filter(i => i.journey?.req === r.code);
     inner.replaceChildren(...[h('h3', {}, `📝 ${r.code} · ${r.name}`),
-      h('div', { class: 'ro' }, r.category ? [h('b', {}, 'القسم: '), r.category, ' · '] : null, r.notes ? [h('b', {}, 'ملاحظات: '), r.notes] : null),
+      h('div', { class: 'ro' }, r.category ? [h('b', {}, 'القسم: '), r.category, ' · '] : null, r.notes ? [h('b', {}, 'ملاحظات: '), h('span', { style: 'white-space:pre-line' }, r.image ? r.notes.replace(/\nالصورة: \S+$/, '') : r.notes)] : null,
+        /^https:\/\//.test(r.image || '') ? h('a', { href: r.image, target: '_blank', rel: 'noopener', style: 'display:block;margin-top:8px' }, h('img', { src: r.image, alt: 'صورة الاقتراح', loading: 'lazy', style: 'max-width:160px;max-height:160px;border-radius:10px;display:block' })) : null),
       h('div', { class: 'jr' }, h('div', { class: 'chips' }, J.stepsOn(cfg, 'request').map(s => {
         const st = J.stepState(cfg, r, s);
         const open = J.canStep(cfg, who, s.id) && s.kind !== 'pricing';

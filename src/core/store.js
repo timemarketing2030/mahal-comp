@@ -531,6 +531,16 @@ async function demoStock(getDb, user, a, save) {
   const brand = db.brands.find(b => b.id === a.brandId), M = (db.m ||= {})[a.brandId] ||= {}, PR = M.products ||= {}, settings = PR.config?.settings || {};
   const items = Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes = Object.values(PR.remote || {});
   if (a.action === 'moves') return { moves: Object.values(M.stock?.moves || {}).reverse() };
+  if (a.action?.startsWith('idea')) {
+    const me = db.members.find(m => m.email === user?.email) || {}, role = me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.manager ? 'manager' : me.brands?.[a.brandId]?.modules?.stock, I = (M.stock ||= {}).ideas ||= {}, now = new Date().toISOString();
+    if (a.action === 'ideas') return { ideas: S.ideaRows(Object.entries(I).map(([id, x]) => ({ id, ...x })), role, me.email) };
+    if (a.action === 'ideaNew') { const x = S.cleanIdea(a), id = 'i' + Date.now(); I[id] = { ...x, image: x.image || null, by: me.email, byName: me.name, at: now, status: 'new' }; save(); return { ok: true, id }; }
+    const x = I[a.id]; if (!x || x.status !== 'new') throw new Error('الاقتراح ده اتاخد فيه قرار قبل كده.');
+    if (!a.ok) { Object.assign(x, { status: 'rejected', reason: a.reason || '', decidedByName: me.name }); save(); return { ok: true }; }
+    const J = await import('../modules/products/journey.js'), R = PR.requests ||= {}, code = J.nextReqCode(Object.keys(R));
+    R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
+    Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
+  }
   if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
   const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
   const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
