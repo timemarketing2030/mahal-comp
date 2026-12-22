@@ -3,7 +3,7 @@
 import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { brandsFor, modulesFor, roleIn } from './core/permissions.js';
-import { moduleById, MODULES } from './modules/index.js';
+import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { APP_NAME } from './core/config.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
@@ -124,6 +124,8 @@ function parseHash() {
 
 async function route() {
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
+  const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
+  if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   if (!brandId) { history.replaceState(null, '', '#/all/mytasks'); return route(); }
@@ -257,7 +259,7 @@ async function renderModule(mod, brand, tab = null) {
 // المالك مراقب: القايمة الأساسية فيها الأقسام اللي بتجاوب أسئلته بس (ownerMain)، والباقي متطوي تحت «باقي الأقسام»
 function navLinks(mods, here, active) {
   const link = m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
-    h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
+    h('span', { class: 'ic' }, navOf(m).icon), h('span', {}, navOf(m).name),
     m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
     m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
     m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'));
@@ -296,7 +298,7 @@ function renderShell(brand, mods, main, active) {
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
-      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${active.icon} ${active.name}` : ''), bell),
+      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${navOf(active).icon} ${navOf(active).name}` : ''), bell),
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       ctx.viewAs ? null : pushBar(),

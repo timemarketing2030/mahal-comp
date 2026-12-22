@@ -1,7 +1,7 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { CONNECTORS } from '../connectors/index.js';
-import { moduleById } from './index.js';
-import { roleIn, hasRoleIn, modulesFor } from '../core/permissions.js';
+import { moduleById, navOf } from './index.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -140,7 +140,8 @@ const overdue = e => e.dueAt ? Date.parse(e.dueAt) < Date.now() : Date.now() - D
 const daysSince = iso => iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 864e5)) : 0;
 
 // المنتجات: عدد اللي مستني الشخص ده في رحلة المنتج (نفس «مطلوب مني»)، ولمدير القسم: أكتر مرحلة واقف عندها شغل
-async function productTasks({ store, brand, em, pr, out }) {
+async function productTasks({ store, brand, member, em, pr, out }) {
+  const owner = member?.isOwner && !member?.isAdmin;
   const [J, items, cfgs, reqs] = await Promise.all([import('./products/journey.js'),
     store.mdocs(brand.id, 'products', 'items'), store.mdocs(brand.id, 'products', 'config').catch(() => []), store.mdocs(brand.id, 'products', 'requests').catch(() => [])]);
   const raw = cfgs.find(x => x.id === 'journey');
@@ -154,6 +155,9 @@ async function productTasks({ store, brand, em, pr, out }) {
   const byStep = new Map(); for (const t of rqs) byStep.set(t.step.id, [...(byStep.get(t.step.id) || []), t]);
   for (const l of byStep.values()) out.push({ icon: '💡', text: `اقتراحات منتجات جديدة مستنية «${l[0].step.name}»`, count: l.length, href });
   if (pr !== 'manager') return;
+  // اللي خلص رحلته ومستني يتحدد يترفع على أنهي منصات (لمدير القسم، مش للمالك المراقب)
+  const { undecided } = await import('./products/targets.js'), wait = owner ? 0 : undecided(live, productChannels(member, brand)).length;
+  if (wait) out.push({ icon: '🎯', text: 'منتجات خلصت رحلتها ومستنية تحدد تترفع فين', count: wait, href, tab: 'journey:where' });
   const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
   const by = {};
   for (const t of all) (by[t.step.id] ||= { step: t.step, n: 0, oldest: t.since }).n++, by[t.step.id].oldest = [by[t.step.id].oldest, t.since].filter(Boolean).sort()[0];
@@ -187,7 +191,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
     const watch = m => role(m) === 'viewer' || !role(m);
     const sorted = [...mods].sort((a, b) => watch(a) - watch(b) || num(b.id) - num(a.id));
     const tile = m => h('a', { class: 'my-tile' + (watch(m) ? ' watch' : '') + (hot(m.id) ? ' hot' : ''), href: `#/${brand.id}/${m.id}`, title: watch(m) ? 'متابعة (قراية بس)' : 'قسم شغلك' },
-      h('span', { class: 'ic' }, m.icon), h('span', { class: 'nm' }, m.name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null);
+      h('span', { class: 'ic' }, navOf(m).icon), h('span', { class: 'nm' }, navOf(m).name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null);
     // اللي عنده أقسام كتير (مدير براند مثلًا): الأقسام اللي فيها حاجة مستنياه بس تبان، والباقي مطوي تحت «باقي الأقسام»
     const busy = sorted.filter(m => num(m.id)), rest = sorted.filter(m => !num(m.id));
     if (sorted.length > TILES_MAX && !loading) {
@@ -202,7 +206,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t)))));
   for (const [k, l] of [...by]) { const rest = l.filter(t => !urgent.includes(t)); if (rest.length) by.set(k, rest); else by.delete(k); }
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
-  if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m?.icon || '📌'} ${m?.name || 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
+  if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m ? navOf(m).icon : '📌'} ${m ? navOf(m).name : 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
   else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
   if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t))));
   if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t))));
@@ -269,7 +273,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)
-  if (on('products') && pr) jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
+  if (on('products') && pr) jobs.push(productTasks({ store, brand, member, em, pr, out }).catch(() => {}));
   // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
   if (on('csbot') && roleIn(member, brand.id, 'csbot') === 'manager') jobs.push((async () => {
     const es = await store.mdocs(brand.id, 'csbot', 'escalations');
@@ -302,7 +306,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   const myCh = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');
   if (myCh.length) jobs.push((async () => {
     const OPEN = ['new', 'on_hold', 'preparing'];
-    const [orders, items] = await Promise.all([
+    const [P, orders, items] = await Promise.all([import('./products/model.js'),
       on('orders') && roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 300 }).catch(() => []) : [],
       on('products') && roleIn(member, brand.id, 'products') ? store.mdocs(brand.id, 'products', 'items').catch(() => []) : []]);
     const today = ryDay(), ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10);
@@ -311,8 +315,10 @@ export async function collectTasks({ store, brand, member, user, mine }) {
       const open = os.filter(o => OPEN.includes(o.status)).length, td = os.filter(o => o.createdAt && ry(o.createdAt) === today).length;
       if (open) out.push({ icon: c.icon, text: `طلبات ${c.name} مفتوحة`, count: open, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type, warn: true });
       else if (roleIn(member, brand.id, 'orders')) out.push({ icon: c.icon, text: `طلبات ${c.name} النهارده`, count: td, href: `#/${brand.id}/orders`, tab: 'orders:' + ch.type });
-      const left = items.filter(i => !i.deleted && ['ready', 'live'].includes(i.status) && !i.listed?.[ch.type]).length;
-      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/products`, tab: 'products:' + ch.type + ':ready' });
+      const left = P.pendingOn(items, ch.type, brand).length;
+      if (left) out.push({ icon: '🛒', text: `منتجات لسه مااترفعتش على ${c.name}`, count: left, href: `#/${brand.id}/channels`, tab: 'products:' + ch.type + ':ready' });
+      const ed = P.isPrimary(ch.type) ? 0 : items.filter(i => !i.deleted && i.links?.[ch.type]?.ref && (P.editedSince(i, ch.type).length || i.perChannel?.[ch.type]?.pending)).length;
+      if (ed) out.push({ icon: '✏️', text: `منتجات اتعدّلت ومستنية تتحدّث على ${c.name}`, count: ed, href: `#/${brand.id}/channels`, tab: 'products:' + ch.type + ':prep' });
     }
   })().catch(() => {}));
   const ar = roleIn(member, brand.id, 'ads');

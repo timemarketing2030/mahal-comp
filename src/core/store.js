@@ -157,10 +157,11 @@ function demoStore() {
         const P0 = db.m?.[data.brandId]?.products || {}; const remotes = Object.entries(P0.remote || {}).map(([k, x]) => ({ ...x, cost: P0.costs?.['remote__' + k]?.cost ?? null })).filter(x => x.channel === data.channel);
         const items = data.ids.map(id => ({ ...P0.items?.[id], id, cost: P0.costs?.[id]?.cost ?? null })).filter(x => x.sku && !x.deleted);
         const plan = PM.match(items, remotes, data.channel).rows.map(({ item, remote }) => ({ id: item.id, sku: item.sku, name: item.name, ...PM.planPush(data.channel, item, remote, { taxPct: 15, rule: PM.profitRule(data.brand) }) }));
-        if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
+        if (data.dryRun === false && data.only === 'status') { for (const p of plan) { const R = Object.values(P0.remote || {}).find(x => x.channel === data.channel && String(x.ref) === String(p.ref)); if (R) { R.status = 'hidden'; p.ok = true; } } }
+        else if (data.dryRun === false) for (const p of plan) if (['create', 'update'].includes(p.action)) {
           const ref = p.ref || String(Date.now() % 1e6); const it = items.find(x => x.id === p.id);
           const { cost: c0, links: l0, id: i0, ...rest0 } = it; P0.remote['salla_' + ref] = { ...rest0, channel: data.channel, ref, categories: [], url: 'https://ajdad2030.com' }; (P0.costs ||= {})['remote__salla_' + ref] = { cost: c0 };
-          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; p.ok = true; p.ref = ref;
+          P0.items[p.id].links = { ...(P0.items[p.id].links || {}), [data.channel]: { ref, url: 'https://ajdad2030.com', pushedAt: new Date().toISOString() } }; P0.items[p.id].perChannel = { ...(P0.items[p.id].perChannel || {}), [data.channel]: { ...(P0.items[p.id].perChannel?.[data.channel] || {}), src: PM.srcSig(it) } }; p.ok = true; p.ref = ref;
         }
         save(); return { dryRun: data.dryRun !== false, channel: data.channel, plan: plan.map(({ payload, ...x }) => x) };
       }

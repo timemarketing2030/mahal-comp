@@ -209,7 +209,7 @@ function brandEditor(b, store, refresh, redraw, go) {
           h('button', { class: 'x', title: 'شيل القناة', onclick: () => { if (confirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`)) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       note);
   };
-  // مسؤول قناة البيع (زي أمازون/نون): بيظهرله طلباتها ومنتجاتها اللي لسه مااترفعتش في «صفحتي» وتاب «منصاتي»
+  // مسؤول قناة البيع (زي أمازون/نون): بيظهرله طلباتها ومنتجاتها اللي لسه مااترفعتش في «صفحتي»، ومنتجات منصته جوه «المنصات»
   const teamP = store.members().then(ms => ms.filter(m => m.isAdmin || m.isOwner || m.brands?.[b.id])).catch(() => []);
   const ownerSel = ch => {
     const sel = h('select', { title: 'مسؤول القناة', onchange: e => { ch.owner = e.target.value || null; save(false, `مسؤول ${CONNECTORS[ch.type]?.name || ch.type}: ${e.target.selectedOptions[0]?.textContent || 'محدش'}`); } },

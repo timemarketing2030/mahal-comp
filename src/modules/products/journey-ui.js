@@ -3,6 +3,7 @@
 import { h, money, empty } from '../../core/ui.js';
 import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
+import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
 import { hasRoleIn } from '../../core/permissions.js';
 
 const toast = msg => { const t = h('div', { class: 'ff-toast', style: 'white-space:pre-line' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
@@ -68,14 +69,17 @@ export function journeyTab(env) {
   const worker = duties.length > 0;
   const follow = [['progress', '📊 الإنجاز'], ['board', `📋 المتابعة (${inJ.length})`], ['team', '👥 الفريق']];
   const views = (can.full
-    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], ['done', `✨ اللي خلصت (${finished.length})`], ['cfg', '⚙️ إعدادات الرحلة']]
+    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
     : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
+  const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
+  if (want?.startsWith('journey:')) { sessionStorage.removeItem('mahal_tab'); ui.view = want.slice(8); }
   if (!views.some(([k]) => k === ui.view)) ui.view = can.full ? (mine.length ? 'mine' : 'progress') : views[0][0];
-  const body = ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
+  const extra = can.full && (env.extra || []).find(x => x[0] === ui.view); // تابات من index.js (الأعمدة والمخزون، والكتالوج لو مفيش متجر أساسي)
+  const body = extra ? extra[2]() : ui.view === 'where' ? targetsView(env) : ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
     : ui.view === 'progress' ? progressView(env, cfg, who, allOpen) : ui.view === 'team' ? teamView(env, cfg, who, allOpen) : ui.view === 'done' ? doneView(env, finished)
     : ui.view === 'edit' ? editView(env, cfg, who, editable) : mineView(env, cfg, who, mine);
-  const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد، أو انقل الشغل الحالي من النظام القديم.') : null;
+  const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد.') : null;
   return h('div', { class: 'jr' },
     h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.view === k ? 'on' : '', onclick: () => { ui.view = k; env.redraw(false); } }, l))),
     noCfg,
@@ -199,13 +203,21 @@ function teamView(env, cfg, who, allOpen) {
 }
 
 // ─────────── ✨ اللي خلصت: المنتجات اللي عدّت الرحلة بصورها، حسب القسم ───────────
-function doneView(env, fin) {
-  if (!fin.length) return empty('لسه مفيش منتج خلص الرحلة.');
+function doneView(env, all) {
+  if (!all.length) return empty('لسه مفيش منتج خلص الرحلة.');
+  // علامة لكل منصة قدام كل منتج، والعدّاد فوق بيفلتر
+  const st = statesOf(env, all), has = (i, s) => Object.values(st.get(i.id) || {}).some(x => x.s === s);
+  const keys = env.seen?.length ? ['wait', 'prep', 'edit', 'diff', 'up', 'hidden'].filter(k => all.some(i => has(i, k))) : [];
+  if (ui.dst && !keys.includes(ui.dst)) ui.dst = '';
+  const fin = ui.dst ? all.filter(i => has(i, ui.dst)) : all;
   const by = {}; fin.forEach(i => (by[i.category || ''] ||= []).push(i));
-  return h('div', {}, Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
+  return h('div', {}, keys.length ? h('div', { class: 'tabs small-tabs' }, h('button', { class: ui.dst ? '' : 'on', onclick: () => { ui.dst = ''; env.redraw(false); } }, `الكل (${all.length})`),
+    keys.map(k => h('button', { class: ui.dst === k ? 'on' : '', onclick: () => { ui.dst = k; env.redraw(false); } }, `${STATE[k].join(' ')} (${all.filter(i => has(i, k)).length})`))) : null,
+  Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
     h('div', { class: 'sec' }, h('h4', {}, '📁 ', catName(c)), h('span', { class: 'c' }, by[c].length)),
     h('div', { class: 'gal' }, by[c].map(i => { const img = (i.images || [])[0], src = typeof img === 'string' ? img : img?.url;
-      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name, h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
+      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name,
+        env.seen?.length ? stateMarks(env, st.get(i.id)) : h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
 }
 
 // ─────────── الطلبات ───────────
@@ -647,8 +659,6 @@ function settingsView(env, cfg) {
   const parseKv = txt => Object.fromEntries(String(txt).split('\n').map(l => l.split('=')).filter(x => x.length >= 2 && x[0].trim() && x[1].trim()).map(([k, ...v]) => [k.trim(), v.join('=').trim()]));
   const tplText = Object.entries(s.templates).map(([c, t]) => `# ${c}\n` + t.map(x => `${x.n}|${x.label}${x.hint ? '|' + x.hint : ''}`).join('\n')).join('\n\n');
   const parseTpl = txt => { const out = {}; let cur = null; for (const l of String(txt).split('\n')) { const t = l.trim(); if (!t) continue; if (t.startsWith('#')) { cur = t.slice(1).trim(); out[cur] = []; continue; } if (!cur) continue; const [n, label, hint] = t.split('|').map(x => x?.trim()); if (n && label) out[cur].push({ n, label, ...(hint ? { hint } : {}) }); } return out; };
-  const legacyOut = h('div', { class: 'small' });
-  const sync = brand.modules?.products?.legacyV2?.sync === true;
   return h('div', { class: 'cfg-grid' }, membersList,
     h('div', { class: 'card' }, h('h3', {}, '👥 مين على كل مرحلة'),
       h('p', { class: 'muted small' }, 'اكتب إيميل الشخص (أو أكتر) قدام كل مرحلة. الفريق دوره في قسم المنتجات «مشاهد» ويكفي يبقى اسمه هنا عشان يشتغل على مرحلته. مدير القسم بيقدر على كل المراحل.'),
@@ -666,23 +676,8 @@ function settingsView(env, cfg) {
         h('button', { class: 'primary', onclick: e => save('عدّل قوالب الوصف', e.target) }, '💾 احفظ'))),
     rulesCard(s, save),
     propsCard(s, save),
-    filesCard(env),
-    h('div', { class: 'card' }, h('h3', {}, '📦 النقل من النظام القديم'),
-      h('p', { class: 'muted small' }, 'بيقرا الطلبات والمنتجات من تطبيق المنتجات القديم (من غير ما يغيّر فيه حاجة) ويكتبها هنا بنفس المرحلة اللي كل منتج واقف فيها. المنتجات اللي اتبدأت هنا مابتتلمسش.'),
-      h('div', { class: 'bar' },
-        h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; legacyOut.textContent = 'بيقرا…'; try { const r = await store.call('journeyLegacy', { brandId: brand.id, dryRun: true }); legacyOut.replaceChildren(stats(r)); } catch (err) { legacyOut.textContent = '⚠️ ' + err.message; } e.target.disabled = false; } }, '👀 شوف اللي هيتنقل'),
-        h('button', { class: 'primary', onclick: async e => { if (!confirm('تنقل الطلبات والمنتجات من النظام القديم دلوقتي؟ (القديم مش هيتغير)')) return; e.target.disabled = true; legacyOut.textContent = 'بينقل… (ممكن ياخد دقيقة)'; try { const r = await store.call('journeyLegacy', { brandId: brand.id, dryRun: false }); legacyOut.replaceChildren(stats(r)); env.redraw(); } catch (err) { legacyOut.textContent = '⚠️ ' + err.message; e.target.disabled = false; } } }, '📥 انقل دلوقتي')),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: sync, onchange: async e => { try { await store.call('journeyLegacy', { brandId: brand.id, sync: e.target.checked }); toast(e.target.checked ? '✅ المزامنة شغالة كل 15 دقيقة' : '⏸️ المزامنة وقفت'); } catch (err) { toast('⚠️ ' + err.message); e.target.checked = !e.target.checked; } } }),
-        ' حدّث من القديم كل 15 دقيقة (لحد يوم التحويل)'),
-      state.legacySync?.at ? h('p', { class: 'muted small' }, 'آخر نقل: ', fmt(state.legacySync.at), state.legacySync.error ? h('span', { class: 'neg' }, ' ⚠️ ' + state.legacySync.error) : '') : null,
-      legacyOut));
+    filesCard(env));
 }
-const stats = r => h('ul', {}, [
-  [`${r.stats.products} منتج`, `(${r.stats.inJourney} في الرحلة، منهم ${r.stats.pending} لسه مابدأش · ${r.stats.ready} خلص)`],
-  [`${r.stats.requests} طلب`, ''], [`${r.stats.newInCatalog} منتج جديد على الكتالوج`, ''],
-  r.stats.skippedMahal ? [`${r.stats.skippedMahal} اتساب`, 'لأنه اتبدأ في المنصة'] : null,
-  r.config ? [`${r.config.prefixes} بادئة كود و${r.config.templates} قالب وصف`, ''] : null,
-].filter(Boolean).map(([a, b]) => h('li', {}, h('b', {}, a), ' ', b)).concat(r.dryRun ? [h('li', { class: 'muted' }, 'دي معاينة؛ مفيش حاجة اتكتبت.')] : [h('li', {}, '✅ اتنقل.')]));
 
 function modal(...children) {
   const inner = h('div', {}, ...children);

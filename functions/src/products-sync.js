@@ -147,6 +147,8 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
     return { item: pi, remote: pi ? P.match([pi], pulled.list, type).rows[0].remote : null };
   };
   const cats = P.categoryIndex(pulled.list, opts.categoryMap);
+  // بصمة اللي اترفع، عشان التعديل ده مايفضلش «مستني الرفع». المنصات اللي بنحدّث سعرها بس: السعر بس
+  const srcOf = (item, action) => { if (only) return {}; const sig = P.srcSig(item); return { perChannel: { [type]: { src: action === 'create' || P.CAPS[type]?.primary ? sig : { price: sig.price } } } }; };
   const plan = rows.map(({ item, remote }) => {
     const categoryId = item.category ? P.categoryIdOf(cats, item.category) : null;
     // + قسم من رقم الكود (زي نوع العود: Oud_001-005=رقم القسم في إعداد الأقسام)
@@ -173,7 +175,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
           const { cost: rc, ...rd } = d;
           await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...rd, pulledAt: new Date().toISOString() });
         }
-        await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: String(p.ref), variant: v.id, pushedAt: new Date().toISOString(), by } } }, { merge: true });
+        await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: String(p.ref), variant: v.id, pushedAt: new Date().toISOString(), by } }, ...srcOf(rows.find(r => r.item.id === p.id).item, 'create') }, { merge: true });
       } catch (e) { p.ok = false; p.error = e.message; }
       continue;
     }
@@ -188,7 +190,9 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
       }
       delete p.payload.tags;
       if (tagIds && p.action === 'update') p.payload.tags = tagIds;
-      let res = await send(p.action, p.ref, p.payload);
+      // إخفاء/إظهار بس على منصة ليها أمر حالة لوحده: مابيتبعتش أي حقل تاني
+      const statusOnly = send.status && p.statusTo && (p.changes || []).every(d => d.field === 'status');
+      let res = statusOnly ? { id: p.ref } : await send(p.action, p.ref, p.payload);
       if (tagIds && p.action === 'create' && res.id != null) {
         res = await send('update', res.id, { name: p.payload.name, price: p.payload.price, tags: tagIds })
           .catch(e => { p.warn = [p.warn, 'الوسوم ماتحطتش: ' + e.message].filter(Boolean).join(' · '); return res; });
@@ -212,7 +216,7 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
       const { cost: rc, ...rd } = d;
       await db.doc(`${B}/m/products/remote/${type}_${d.ref}`).set({ ...rd, pulledAt: new Date().toISOString() });
       await db.doc(`${B}/m/products/costs/${REMOTE_COST}${type}_${d.ref}`).set({ cost: rc ?? null });
-      await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by, imagesSig: P.imagesSig(item.images) } } }, { merge: true });
+      await db.doc(`${B}/m/products/items/${p.id}`).set({ links: { [type]: { ref: d.ref, url: d.url || null, pushedAt: new Date().toISOString(), by, imagesSig: P.imagesSig(item.images) } }, ...srcOf(item, p.action) }, { merge: true });
     } catch (e) { p.ok = false; p.error = e.message; }
   }
   return { dryRun: false, channel: type, plan: plan.map(({ payload, variant, ...x }) => x) };
@@ -395,7 +399,7 @@ export async function fetchDriveImages(db, WS, brandId, ids) {
       if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
       const files = (r.files || []).slice(0, 10);
       const update = { imagesFolder: r.folder || null, imageFiles: files.map(f => ({ id: f.id, name: f.name })) };
-      if (files.length) update.images = files.map(f => P.driveImageUrl(f.id));
+      if (files.length) { update.images = files.map(f => P.driveImageUrl(f.id)); const pc = P.keepSrc({ ...it, images: update.images }, P.srcSig(it), P.liveChannels(brand)); if (pc) update.perChannel = pc; }
       await db.doc(`${B}/m/products/items/${it.id}`).set(update, { merge: true });
       out.push({ id: it.id, sku: it.sku, count: files.length, folder: r.folder || null });
     } catch (e) { out.push({ id: it.id, sku: it.sku, count: 0, error: e.message }); }
@@ -413,7 +417,8 @@ export async function uploadDriveImage(db, WS, brandId, id, fileName, data) {
   if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
   const url = P.driveImageUrl(r.file.id);
   const images = [...(it.images || []), url];
-  await db.doc(`${B}/m/products/items/${id}`).set({ images, imagesFolder: r.folder || it.imagesFolder || null, imageFiles: [...(it.imageFiles || []), { id: r.file.id, name: r.file.name }] }, { merge: true });
+  const pc = P.keepSrc({ ...it, images }, P.srcSig(it), P.liveChannels(brand));
+  await db.doc(`${B}/m/products/items/${id}`).set({ ...(pc ? { perChannel: pc } : {}), images, imagesFolder: r.folder || it.imagesFolder || null, imageFiles: [...(it.imageFiles || []), { id: r.file.id, name: r.file.name }] }, { merge: true });
   return { url, images, folder: r.folder || null };
 }
 
