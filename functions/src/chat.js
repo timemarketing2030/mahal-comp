@@ -141,7 +141,10 @@ export function cleanLink(l) {
   if (!/^[\w-]{1,60}$/.test(brandId) || !/^[\w-]{1,40}$/.test(module) || !/^[\w:-]{0,60}$/.test(tab) || !/^[\w-]{0,40}$/.test(step)) return null;
   const label = cleanText(l.label).replace(/\n/g, ' ').slice(0, 80);
   if (!label) return null;
-  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
+  // lib = مكان في مكتبة الميديا: {sec, open, prod} (القسم، الفولدر أو قسم المتجر، id المنتج)
+  const L = l.lib && typeof l.lib === 'object' ? l.lib : null;
+  const lib = L && /^[a-z]{1,20}$/.test(String(L.sec || '')) ? { sec: String(L.sec), ...(L.open ? { open: cleanText(L.open).replace(/\n/g, ' ').slice(0, 80) } : {}), ...(/^[\w.-]{1,80}$/.test(String(L.prod || '')) ? { prod: String(L.prod) } : {}) } : null;
+  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), ...(lib ? { lib } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
 }
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
 export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
