@@ -30,3 +30,15 @@ test('العنوان من shipments[].ship_to (شكل تفاصيل الطلب ا
   assert.equal(shipToOf2(det), null); // أسامي من غير أرقام ← بتتحول لأرقام في resolveShipTo
   assert.equal(shipToOf2({ shipments: [{ ship_to: { country_id: 1, city_id: 2, address_line: 'x' } }] }).city, 2);
 });
+
+import { courierOf, holdReason } from '../src/salla-issue.js';
+import { RULE_DEFAULTS } from '../src/rules.js';
+test('اسم الشركة بيتقري من شحنة الطلب، والمرتجع مابيتحسبش', () => {
+  assert.equal(courierOf({ shipments: [{ type: 'return', courier_name: 'س' }, { type: 'shipment', courier_name: 'سحاب' }] }), 'سحاب');
+  assert.equal(courierOf({ shipments: [{ type: 'pickup' }] }), '');
+  assert.equal(courierOf(null), '');
+});
+test('طلب اتغير في سلة لاستلام من الفرع بيتقال عليه كده حتى لو علامته لسه ماوصلتش', () => {
+  assert.match(holdReason({ features: { pickable: true } }, {}, RULE_DEFAULTS), /استلام من الفرع/);
+  assert.equal(holdReason({ features: { pickable: false }, payment_method: 'mada' }, {}, RULE_DEFAULTS), null);
+});
