@@ -9,7 +9,8 @@ import { roleIn, productChannels, hasFocus } from '../../core/permissions.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import * as P from './model.js';
 import * as J from './journey.js';
-import { journeyTab } from './journey-ui.js';
+import { journeyTab, doneView, finishedOf } from './journey-ui.js';
+import { targetsView, undecided } from './targets.js';
 import { readyOn } from './market.js';
 
 // المنصات وقدراتها من مكان واحد (P.CAPS في model.js): أي منصة بيع جديدة بتظهر هنا لوحدها
@@ -100,7 +101,9 @@ export async function render(ctx) {
       if (!state.items) await load();
       const env = { ...ctx, channel, can, live, state, redraw: draw, reload: load, save: it => saveItem(env, it) };
       env.seen = can.full ? live : live.filter(c => productChannels(member, brand).includes(c)); // المنصات اللي الشخص يشوف حالة المنتجات عليها
-      env.extra = [!home && ['catalog', '📋 الكتالوج', () => catalogTab(env)], ['cols', '🧩 الأعمدة والمخزون', () => settingsTab(env)]].filter(Boolean);
+      // الكتالوج و«يترفع فين؟» و«اللي خلصت» وإعدادات المنتجات مكانهم «المنتجات» جوه المتجر الأساسي. من غير متجر أساسي بيفضلوا هنا
+      env.home = home || null;
+      env.extra = home ? [] : [['catalog', '📋 الكتالوج', () => catalogTab(env)], ['cols', '⚙️ إعدادات المنتجات', () => settingsTab(env)]];
       body.replaceChildren(channel ? channelSpace(env, channel) : journeyTab(env));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
   };
@@ -510,8 +513,10 @@ function channelSpace(env, channel) {
   const nm = CONNECTORS[channel]?.name || channel;
   // المتجر الأساسي: الكتالوج (الأصل) هو أول حاجة جواه
   const homeCat = primary && can.full;
-  const views = can.edit ? [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
-    : [homeCat && ['catalog', `📋 الكتالوج (${(state.items || []).length})`], ['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`]].filter(Boolean);
+  const fin = homeCat ? finishedOf(state.items || []) : [];
+  const homeViews = homeCat ? [['catalog', `📋 الكتالوج (${(state.items || []).length})`], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(state.items, env.live).length})`], ['done', `✨ اللي خلصت (${fin.length})`]] : [];
+  const views = can.edit ? [...homeViews, ['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
+    : [...homeViews, ['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`]].filter(Boolean);
   if (!views.some(v => v[0] === ui.cmp)) ui.cmp = homeCat ? 'catalog' : 'all';
   const take = async (it, remote, fields) => {
     const n = P.importRow(remote, it, fields);
@@ -525,6 +530,8 @@ function channelSpace(env, channel) {
     .map(([k, l]) => h('button', { class: ui.rstat === k ? 'on' : '', onclick: () => { ui.rstat = k; redraw(false); } }, `${l} (${rCount(k)(list)})`)));
   let content;
   if (ui.cmp === 'catalog' && homeCat) content = catalogTab(env);
+  else if (ui.cmp === 'where' && homeCat) content = targetsView(env);
+  else if (ui.cmp === 'done' && homeCat) content = h('div', { class: 'jr' }, h('p', { class: 'muted small' }, 'المنتجات اللي خلصت رحلتها، وقدام كل واحد حالته على كل منصة.'), doneView(env, fin));
   else if (ui.cmp === 'diff') {
     content = withDiff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'diff' },
       h('thead', {}, h('tr', {}, ['المنتج', 'الحقل', 'في الكتالوج', `على ${CONNECTORS[channel]?.name}`, ''].map(x => h('th', {}, x)))),
@@ -565,7 +572,7 @@ function channelSpace(env, channel) {
     can.push && P.CAPS[channel]?.create && ready.length ? h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => pushDialog(env, ready.map(i => i.id)) }, `🚀 ضيفهم على ${nm} (${ready.length})`),
       h('span', { class: 'small muted' }, 'معاينة الأول: اللي ناقصه تصنيف أو خصائص بيظهر «⛔ ناقص» ومش هيترفع')) : null,
     pend.length && !ready.length ? null : readyOn(env, channel, i => !onIt.has(i.id) && prepped(i)));
-  else if (ui.cmp === 'cfg') content = channelSettings(env, channel);
+  else if (ui.cmp === 'cfg') content = h('div', {}, channelSettings(env, channel), homeCat ? settingsTab(env) : null);
   else content = remotes.length ? h('div', {}, statBar(remotes), remoteTable(byStat(remotes), null, brand, can.cost)) : empty(pull ? 'مفيش منتجات على المنصة دي.' : 'لسه ماتسحبش منتجات المنصة دي.');
 
   const toPush = P.CAPS[channel]?.push ? [...withDiff.filter(r => P.wantsOn(r.item, channel, brand, chSet) || !r.item.targets), ...(P.CAPS[channel].create ? notThere.filter(r => P.wantsOn(r.item, channel, brand, chSet) && prepped(r.item)) : [])].map(r => r.item.id) : [];
@@ -740,7 +747,7 @@ function prepDialog(env, it, channel, opts, onIt = false) {
     all.length ? imgs : h('p', { class: 'muted small' }, 'المنتج مالوش صور في الكتالوج.'),
     all.length ? fixBtn : null,
     h('label', {}, `السعر على ${nm} (فاضي = بقاعدة المنصة: ${priceAuto.price ?? '—'}${priceAuto.salePrice != null ? ' / ' + priceAuto.salePrice : ''})`),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' }, num('price', 'السعر'), P.CAPS[channel]?.singlePrice ? h('span') : num('salePrice', 'بعد الخصم'), num('qty', 'الكمية')),
+    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px' }, num('price', 'السعر'), P.CAPS[channel]?.singlePrice ? h('span') : num('salePrice', 'بعد الخصم'), num('qty', 'الكمية')),
     listingEditor(env, channel, o.listing ||= {}, { itemId: it.id, onChange: refresh }),
     probs,
     h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: () => save(true) }, `✅ جاهز لـ ${nm}`),
@@ -926,7 +933,7 @@ function channelSettings(env, c) {
     h('label', {}, 'الأسعار على المنصة دي من غير ضريبة بنسبة (%) — 0 لو السعر عليها شامل الضريبة'),
     h('input', { value: o.taxPct ?? def, dir: 'ltr', inputmode: 'decimal', onchange: e => { o.taxPct = P.toNum(e.target.value) ?? def; } }),
     h('label', {}, 'قاعدة السعر على المنصة دي: سعر الكتالوج + نسبة % + مبلغ ثابت، وبعدين تقريب لفوق لأقرب (مثلاً 5). فاضي = نفس سعر الكتالوج'),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' },
+    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px' },
       ...[['markupPct', 'زيادة %'], ['markupAdd', 'مبلغ ثابت'], ['roundTo', 'تقريب لأقرب']].map(([k, ph]) => h('input', { value: o[k] ?? '', placeholder: ph, dir: 'ltr', inputmode: 'decimal', onchange: e => { o[k] = P.toNum(e.target.value); } }))),
     h('label', {}, 'أقصى كمية تتعرض على المنصة دي (فاضي = كل المخزون)'),
     h('input', { value: o.qtyMax ?? '', dir: 'ltr', inputmode: 'numeric', onchange: e => { o.qtyMax = P.toNum(e.target.value); } }),
@@ -934,7 +941,7 @@ function channelSettings(env, c) {
     h('h4', {}, '🧩 ربع الرحلة (لو مش متجر أساسي)'),
     h('label', {}, 'قالب العنوان: {name} اسم المنتج، {brand} البراند، وأي عمود زي {weight} أو أعمدة البراند. فاضي = نفس الاسم'),
     h('input', { value: o.titleTpl || '', dir: 'auto', placeholder: '{name} - {brand}', onchange: e => { o.titleTpl = e.target.value.trim(); } }),
-    h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px' },
+    h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px' },
       ...[['maxTitle', 'أقصى طول للعنوان'], ['minImages', 'أقل عدد صور'], ['maxImages', 'أقصى عدد صور']].map(([k, ph]) => h('input', { value: o[k] ?? '', placeholder: ph, title: ph, dir: 'ltr', inputmode: 'numeric', onchange: e => { o[k] = P.toNum(e.target.value); } }))),
     P.IMG_SPEC[c] || o.imageSpec ? (() => { const sp = o.imageSpec ||= {}, def = P.imageSpec(c, {}) || {};
       return h('div', {}, h('label', {}, `مقاس صور المنصة (فاضي = الافتراضي ${def.w || '—'}×${def.h || '—'}، والمنتج واخد ${Math.round((def.fill || 0.85) * 100)}% من الصورة)`),
@@ -1008,17 +1015,20 @@ function settingsTab(env) {
     h('td', {}, h('select', { onchange: e => { f.type = e.target.value; } }, Object.entries(FIELD_TYPES).map(([k, l]) => h('option', { value: k, selected: (f.type || 'text') === k }, l)))),
     h('td', {}, h('button', { class: 'link', onclick: async () => { if (await uiConfirm(`تشيل عمود «${f.label}»؟ (القيم اللي فيه بتفضل محفوظة لو رجّعته)`, { ok: 'شيل العمود', danger: true })) { s.fields.splice(i, 1); fillFields(); } } }, '✖')))));
   fillFields();
-  return h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start' },
-    h('div', { class: 'card' }, h('h3', {}, '🧩 أعمدة خاصة بـ ' + brand.name),
-      h('p', { class: 'muted small' }, 'أعمدة زيادة بتظهر في الكتالوج للبراند ده بس (زي نوتات العطر، نوع العود، الحجم، المورد). الأعمدة الأساسية ثابتة لكل البراندات.'),
-      h('table', {}, list),
-      h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: () => { s.fields.push({ id: 'f' + Date.now().toString(36), label: '', type: 'text' }); fillFields(); } }, '➕ عمود'),
-        h('button', { class: 'primary', onclick: async () => { s.fields = s.fields.filter(f => f.label); await save('عدّل أعمدة المنتجات'); redraw(); } }, '💾 احفظ الأعمدة'))),
-    h('div', {}, h('p', { class: 'muted small' }, 'إعدادات كل منصة (الضريبة وقاعدة السعر والكمية والأقسام) بقت جوه تاب المنصة نفسها ← ⚙️ إعداداتها.'),
-      h('div', { class: 'card' }, h('h4', {}, '🖼️ فولدر صور المنتجات على الدرايف'),
-        h('p', { class: 'muted small' }, 'جواه فولدر لكل منتج اسمه بيبدأ بالكود (زي «Oud_001 — عود مروكي»)، ولو جواه فولدر «صور» أو pic بياخد منه. فاضي = فولدر «صور المنتجات» بتاع البراند.'),
-        h('input', { value: s.imagesRoot || '', dir: 'ltr', placeholder: brand.storage?.products?.url || 'لينك الفولدر', style: 'width:100%', onchange: e => { s.imagesRoot = e.target.value.trim(); } }),
-        h('button', { class: 'primary', style: 'margin-top:8px', onclick: async () => { await save('غيّر فولدر صور المنتجات'); redraw(); } }, '💾 احفظ')),
-      stockCard(env, s, save),
-      h('p', { class: 'muted small' }, 'المنتج الجديد بيترفع ظاهر ولا مخفي حسب «قواعد الشغل ← المنتجات» في إعدادات البراند.')));
+  // كل إعداد سؤال بسيط بيتفتح لوحده، عشان الشاشة ماتبقاش زحمة
+  const box = (q, hint, ...kids) => h('details', { class: 'card', style: 'margin:8px 0' }, h('summary', { style: 'cursor:pointer' }, h('b', {}, q), h('div', { class: 'muted small' }, hint)), h('div', { style: 'margin-top:10px' }, kids));
+  return h('div', { style: 'max-width:720px' },
+    h('h4', { style: 'margin:18px 0 2px' }, '⚙️ إعدادات المنتجات كلها'),
+    h('p', { class: 'muted small', style: 'margin:0' }, 'بتتظبط مرة واحدة وبتمشي على كل المنصات. دوس على السؤال اللي عايزه.'),
+    box('🧩 عايز خانة زيادة في بيانات المنتج؟', 'زي نوتات العطر أو نوع العود أو المورد. بتظهر عمود في الكتالوج للبراند ده بس.',
+      h('div', { class: 'table-wrap' }, h('table', {}, list)),
+      h('div', { class: 'bar' }, h('button', { class: 'btn', onclick: () => { s.fields.push({ id: 'f' + Date.now().toString(36), label: '', type: 'text' }); fillFields(); } }, '➕ خانة'),
+        h('button', { class: 'primary', onclick: async () => { s.fields = s.fields.filter(f => f.label); await save('عدّل أعمدة المنتجات'); redraw(); } }, '💾 احفظ الخانات'))),
+    box('🖼️ صور المنتجات محفوظة فين؟', 'فولدر الدرايف اللي المصمم بيرفع فيه. سيبه فاضي لو مش عايز تغيّر المكان.',
+      h('p', { class: 'muted small' }, 'جواه فولدر لكل منتج اسمه بيبدأ بالكود (زي «Oud_001 — عود مروكي»)، ولو جواه فولدر «صور» أو pic بياخد منه. فاضي = فولدر «صور المنتجات» بتاع البراند.'),
+      h('input', { value: s.imagesRoot || '', dir: 'ltr', placeholder: brand.storage?.products?.url || 'لينك الفولدر', style: 'width:100%', onchange: e => { s.imagesRoot = e.target.value.trim(); } }),
+      h('button', { class: 'primary', style: 'margin-top:8px', onclick: async () => { await save('غيّر فولدر صور المنتجات'); redraw(); } }, '💾 احفظ')),
+    box('📦 المخزون والتنبيهات', `المخزون الواحد ${s.stock?.shared ? 'شغّال' : 'مقفول'} · تنبيه الفروق ${s.alerts?.off ? 'مقفول' : 'شغّال'} · تصعيد «مستني الرفع» بعد ${s.alerts?.waitDays ?? 3} يوم`,
+      stockCard(env, s, save)),
+    h('p', { class: 'muted small' }, 'المنتج الجديد بيترفع ظاهر ولا مخفي حسب «قواعد الشغل ← المنتجات» في إعدادات البراند.'));
 }
