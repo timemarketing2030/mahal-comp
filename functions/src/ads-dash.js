@@ -96,24 +96,27 @@ export function applyOverrides(ads, manual = {}, from, to) {
 
 // الطلبات ← مبيعات لكل يوم (بتوقيت الرياض) ولكل منصة بيع
 // skip: طلبات «النسخة» (زي طلب أمازون اللي بيتعمل في المتجر بريال) مابتتحسبش، الطلب الأصلي بييجي من منصته
-export function salesAggregate(orders = [], from, to, skip = null) {
+// isCS: الطلب جاي من خدمة العملاء/السيلز (العميل اشترى فعلًا بعد تواصل الموظف، أو بكوبونه) ← بيتخصم من مبيعات الإعلانات
+// وبيتعد لوحده (csOrders/csRevenue) عشان الداشبورد يعرض الرقم قبل وبعد الخصم (طلب اسلام 2026-12-22).
+export function salesAggregate(orders = [], from, to, skip = null, isCS = null) {
   const byDay = {}, byChannel = {};
   for (const o of orders) {
     if (!o.createdAt || NOT_SOLD.has(o.status) || isMirror(o, skip)) continue;
     const d = riyadhDay(o.createdAt);
     if (d < from || d > to) continue;
     const v = +o.total || 0;
+    if (isCS && isCS(o)) { const D = (byDay[d] ||= { orders: 0, revenue: 0 }); D.csOrders = (D.csOrders || 0) + 1; D.csRevenue = (D.csRevenue || 0) + v; continue; }
     const D = (byDay[d] ||= { orders: 0, revenue: 0 }); D.orders++; D.revenue += v;
     const C = (byChannel[o.channel || 'other'] ||= { channel: o.channel || 'other', orders: 0, revenue: 0 }); C.orders++; C.revenue += v;
   }
-  for (const x of [...Object.values(byDay), ...Object.values(byChannel)]) x.revenue = r2(x.revenue);
+  for (const x of [...Object.values(byDay), ...Object.values(byChannel)]) { x.revenue = r2(x.revenue); if (x.csRevenue != null) x.csRevenue = r2(x.csRevenue); }
   return { byDay, channels: Object.values(byChannel).sort((a, b) => b.revenue - a.revenue) };
 }
 
 export function totals(ads, sales) {
-  const t = { spend: 0, purchases: 0, value: 0, orders: 0, revenue: 0 };
+  const t = { spend: 0, purchases: 0, value: 0, orders: 0, revenue: 0, csOrders: 0, csRevenue: 0 };
   for (const x of Object.values(ads.byDay)) { t.spend += x.spend; t.purchases += x.purchases; t.value += x.value; }
-  for (const x of Object.values(sales.byDay)) { t.orders += x.orders; t.revenue += x.revenue; }
+  for (const x of Object.values(sales.byDay)) { t.orders += x.orders; t.revenue += x.revenue; t.csOrders += x.csOrders || 0; t.csRevenue += x.csRevenue || 0; }
   for (const k of Object.keys(t)) t[k] = r2(t[k]);
   return { ...t, roas: t.spend ? r2(t.revenue / t.spend) : null, platformRoas: t.spend ? r2(t.value / t.spend) : null,
     costPerOrder: t.orders ? r2(t.spend / t.orders) : null, cpa: t.purchases ? r2(t.spend / t.purchases) : null };
