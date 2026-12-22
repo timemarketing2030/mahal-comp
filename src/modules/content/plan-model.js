@@ -28,7 +28,7 @@ export function sheetRows(docs, key) {
   return sorted.slice(1).map(d => { const o = {}; head.forEach((k, i) => { o[k] = d.v[i] == null ? '' : String(d.v[i]); }); return o; })
     .filter(o => !key || o.month === key).sort((a, b) => Number(a.n) - Number(b.n));
 }
-export const draftRows = rows => rows.map(r => { const o = blank(); PL_F.forEach(f => { o[f] = r[f] || o[f]; }); o.date = day(o.date); ['idea_id', 'noProduct', 'tag', 'auto'].forEach(f => { if (r[f]) o[f] = r[f]; }); return o; });
+export const draftRows = rows => rows.map(r => { const o = blank(); PL_F.forEach(f => { o[f] = r[f] || o[f]; }); o.date = day(o.date); ['idea_id', 'noProduct', 'tag', 'auto', 'rid'].forEach(f => { if (r[f]) o[f] = r[f]; }); return o; });
 
 // حالة خطة الشهر من قطع الاستوديو: none | plan_draft | plan_review | plan_ok | live (اتعتمدت واتوزعت)
 export function planState(ideas, month) {
@@ -207,12 +207,12 @@ export const starRow = r => ({ name: r.name, onTimePct: r.onTimePct ?? null, del
 // ===== الخطة من شيت وإليه (قالب يتنزّل CSV ويتملى برّه، ثم يترفع أو يتلصق) =====
 // أعمدة القالب بالترتيب. أي شيت تاني بيتقري بأسماء الأعمدة (SHEET_ALIASES) حتى لو ترتيبه مختلف أو متقسم أقسام (البوستات / الريلز…).
 export const SHEET_COLS = [['date', 'التاريخ'], ['type', 'النوع'], ['shoot', 'تصميم ولا تصوير'], ['product', 'المنتج'], ['title', 'عنوان الفكرة'], ['design', 'الفكرة وشرح التصميم'],
-  ['tov', 'الكلام على التصميم أو في الفيديو'], ['caption', 'الكابشن'], ['ref', 'ريفيرنس'], ['notes', 'ملاحظات']];
+  ['tov', 'الكلام على التصميم أو في الفيديو'], ['caption', 'الكابشن'], ['ref', 'ريفيرنس'], ['notes', 'ملاحظات'], ['rid', 'رقم السطر (ماتغيّروش)']];
 const SHEET_ALIASES = {
   date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date'], type: ['النوع', 'نوع المحتوى', 'type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
   title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو'],
   hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
-  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'],
+  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'],
 };
 const SECTION = [['كاروسيل', /كاروسيل|كروسيل|carousel/i], ['ريل', /ريل|فيديو|reel/i], ['ستوري', /ستوري|story/i], ['بوست', /بوست|تصميم|post/i]];
 const nrm = s => String(s ?? '').replace(/[\u200e\u200f]/g, '').trim();
@@ -258,7 +258,7 @@ export function fromSheet(table, month) {
     if (full.length === 1 && typeOf(full[0]) && full[0].length < 40) { sect = typeOf(full[0]); continue; }
     if (!map) continue;
     const g = {}; map.forEach((k, i) => { if (k && cellVal(line[i])) g[k] = g[k] ? g[k] + '\n' + cellVal(line[i]) : cellVal(line[i]); });
-    if (!(g.design || g.caption || g.tov || g.title || g.script || g.product)) { if (full.length > 1) skipped++; continue; }
+    if (!(g.design || g.caption || g.tov || g.title || g.script || g.product || g.rid)) { if (full.length > 1) skipped++; continue; }
     const r = blank(); r.type = typeOf(g.type) || sect || 'بوست';
     r.date = sheetDate(g.date, month); r.product = g.product || '';
     r.design = g.design || g.title || '';
@@ -266,6 +266,7 @@ export function fromSheet(table, month) {
     if (r.type === 'ريل') r.subtitle = g.title || '';
     r.caption = g.fixed || g.caption || ''; r.ref = g.ref || '';
     r.notes = [g.notes, g.title && r.type !== 'ريل' && g.design ? 'العنوان: ' + g.title : '', g.fixed && g.caption && g.fixed !== g.caption ? 'الكابشن قبل المراجعة:\n' + g.caption : ''].filter(Boolean).join('\n');
+    if (g.rid) r.rid = g.rid;
     r.shoot = /تصوير/.test(g.shoot || '') ? 'تصوير' : /تصميم/.test(g.shoot || '') ? 'تصميم' : r.type === 'ريل' ? 'تصوير' : 'تصميم';
     rows.push(r);
   }
@@ -277,8 +278,21 @@ export function toCsv(rows) {
   const line = r => SHEET_COLS.map(([k]) => q(k === 'title' ? (r.subtitle || '') : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : r[k])).join(',');
   return '\ufeff' + [SHEET_COLS.map(c => q(c[1])).join(','), ...rows.map(line)].join('\r\n') + '\r\n';
 }
-// دمج المرفوع مع المسودة: مفيش سطر بيتشال (قرار المالك: الرفع مايحذفش حاجة)، والمرفوع بيتضاف مترتب بالتاريخ
+// دمج المرفوع مع المسودة: مفيش سطر بيتشال (قرار المالك: الرفع مايحذفش حاجة).
+// السطر اللي جاي برقم سطر موجود (rid) بيحدّث نفس السطر، والباقي بيتضاف. الخانة الفاضية في الشيت مابتمسحش المكتوب هنا.
 export function mergeSheet(rows, incoming) {
-  const out = [...rows, ...incoming];
+  const by = new Map(rows.filter(r => r.rid).map(r => [String(r.rid), r])), add = [];
+  for (const n of incoming) {
+    const old = n.rid && by.get(String(n.rid));
+    if (!old) { add.push(n); continue; }
+    for (const f of PL_F) if (n[f] && !(f === 'shoot' && !n.type)) old[f] = n[f];
+  }
+  const out = [...rows, ...add];
   return out.map((r, i) => [r, i]).sort((a, b) => (a[0].date || '9999').localeCompare(b[0].date || '9999') || a[1] - b[1]).map(x => x[0]);
 }
+export const newRid = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+// سطور المسودة ← صفوف جوجل شيت (نفس أعمدة القالب)
+export const sheetHeader = () => SHEET_COLS.map(c => c[1]);
+export const toSheetRows = rows => rows.map(r => SHEET_COLS.map(([k]) => String((k === 'title' ? r.subtitle : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : r[k]) ?? '')));
+// رقم الشيت من لينكه
+export const sheetIdOf = u => (String(u || '').match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1] || '';

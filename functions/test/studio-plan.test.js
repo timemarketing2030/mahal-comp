@@ -174,3 +174,21 @@ test('الخطة من شيت: القالب بيتنزّل ويترفع زي ما
   const merged = M.mergeSheet([{ ...M.blank(), date: '2027-01-02', type: 'بوست' }, a], [b]);
   assert.deepEqual(merged.map(r => r.date), ['2027-01-02', '2027-01-03', '2027-01-04']); // مفيش سطر بيتشال
 });
+
+test('الخطة على جوجل شيت: السحب بيحدّث نفس السطر برقمه وبيضيف الجديد، والفاضي مابيمسحش', async () => {
+  const M = await import('../../src/modules/content/plan-model.js');
+  const a = { ...M.blank(), rid: 'r1', date: '2027-01-03', type: 'بوست', design: 'قديم', caption: 'كابشن هنا', idea_id: 'M1' };
+  const b = { ...M.blank(), rid: 'r2', date: '2027-01-04', type: 'ريل', shoot: 'تصوير' };
+  const table = [M.sheetHeader(), ...M.toSheetRows([a, b]), ['2027-01-09', 'كاروسيل', '', '', '', 'سطر جديد من الشيت', '', '', '', '', '']];
+  assert.equal(table[1].at(-1), 'r1');
+  table[1][5] = 'فكرة اتعدلت في الشيت'; table[1][7] = ''; table[2][0] = '2027-01-06'; table[2][5] = 'فكرة الريل';
+  const { rows: inc } = M.fromSheet(table, '2027-01');
+  assert.equal(inc.length, 3);
+  const out = M.mergeSheet([a, b], inc);
+  assert.equal(out.length, 3);
+  assert.deepEqual([a.design, a.caption, a.idea_id], ['فكرة اتعدلت في الشيت', 'كابشن هنا', 'M1']);
+  assert.deepEqual([b.date, b.design, b.type, b.shoot], ['2027-01-06', 'فكرة الريل', 'ريل', 'تصوير']);
+  assert.equal(out[2].type, 'كاروسيل');
+  assert.equal(M.mergeSheet(out, M.fromSheet(table, '2027-01').rows).length, 4); // السطر اللي من غير رقم بيتكرر لو اتسحب تاني: لازم رقم
+  assert.equal(M.sheetIdOf('https://docs.google.com/spreadsheets/d/1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc/edit?gid=0'), '1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc');
+});

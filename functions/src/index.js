@@ -54,6 +54,7 @@ import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import { studioHandler } from './studio/fn.js';
+import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
 import { rulesOf as seoRulesOf } from './checks.js';
@@ -3081,6 +3082,8 @@ async function contentRole(auth, brandId) {
 
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
 export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a)));
+// خطة الشهر على جوجل شيت (توليد وسحب): شوف src/studio/sheet.js
+export const planSheet = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, planSheetHandler(db, WS));
 
 export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const d = req.data || {}, act = String(d.action || '');
