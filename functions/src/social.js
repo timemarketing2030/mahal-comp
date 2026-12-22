@@ -331,3 +331,44 @@ export async function publicStats(net, user, { fetchFn = fetch } = {}) {
     return { ...base, followers: p?.followers ?? null, error: p ? null : 'البروفايل العام مش مبيّن عدد المتابعين.' };
   } catch { return { ...base, error: 'سناب ماردّش.' }; }
 }
+
+// ─────────── سناب عن طريق OneUp لحد ما يتربط مباشرة ───────────
+// الأرقام محتاجة باقة OneUp فيها التحليلات (مش Basic). لو مرفوضة بيرجع اللي اتنشر من OneUp بس مع ملاحظة، ولو الباقة اترقّت الأرقام بتظهر لوحدها.
+const ONEUP_DATA = 'https://analyze.oneupapp.io/api', ONEUP_API = 'https://www.oneupapp.io/api';
+const oneupAt = t => { const d = new Date(String(t || '').replace(' ', 'T') + '+03:00'); return isNaN(d) ? null : d.toISOString(); }; // حساب OneUp بتوقيت الرياض
+const real = v => v && v !== 'NA' ? String(v) : null;
+const lower = v => String(v || '').trim().replace(/^@/, '').toLowerCase();
+export async function snapOneup({ id, name }, { apiKey, user, others = [] }, days, { fetchFn = fetch, now = Date.now() } = {}) {
+  const u = cleanUser(user) || cleanUser(name);
+  const out = { id: 'oneup_snapchat', net: 'snapchat', name: u ? '@' + u : name, via: 'oneup', public: true, url: u ? `https://www.snapchat.com/add/${u}` : null, followers: null, metrics: {}, posts: [], postsCut: 0 };
+  const p = { apiKey, social_network_id: id, preset: `last_${days}_days`, timezone: 'Asia/Riyadh' };
+  const get = async (base, path, q) => { const { ok, status, j } = await http('OneUp', `${base}/${path}?${qs(q)}`, {}, fetchFn);
+    if (!ok || !j || j.success === false || j.error === true || j.error === 'true') { const m = String(j?.message || j?.error || status); throw new SocialError('OneUp: ' + m.slice(0, 200), /plan|upgrade/i.test(m) ? 'plan' : null); }
+    return j.data; };
+  try {
+    const [o, ps] = await Promise.all([get(ONEUP_DATA, 'snapchat/overview', p), get(ONEUP_DATA, 'snapchat/posts', p)]);
+    const num = v => v == null || v === '' || !Number.isFinite(+v) ? null : +v, M = Object.fromEntries((o?.metrics || []).map(m => [m.key, { cur: num(m.value_current_period), prev: num(m.value_last_period) }]));
+    const add = k => { const xs = ['likes', 'comments', 'shares'].map(x => M[x]?.[k]).filter(v => v != null); return xs.length ? xs.reduce((a, b) => a + b, 0) : null; };
+    const list = (ps?.posts || []).map(x => { const s = x.stats || {}, v = k => num(s[k]), video = /video/i.test(x.media_type || x.format || '');
+      return { id: String(x.id), net: 'snapchat', kind: video ? 'video' : 'image', text: real(x.text) || '', url: real(x.permalink), thumb: video ? null : real(x.media_url), at: oneupAt(x.timestamp), views: v('views'), reach: null, likes: v('likes'), comments: v('comments'), shares: v('shares'), saves: null, engagement: (v('likes') || 0) + (v('comments') || 0) + (v('shares') || 0) }; });
+    return { ...out, public: false, note: 'عن طريق OneUp', followers: num(o?.total_followers), posts: list.slice(0, 80), postsCut: Math.max(0, list.length - 80),
+      metrics: { views: M.views, comments: M.comments, posts: M.posts, engagement: { cur: add('cur'), prev: add('prev') } } };
+  } catch (e) {
+    if (e.kind !== 'plan') return { ...out, error: e.message };
+  }
+  out.note = 'المتابعين والمشاهدات محتاجين باقة OneUp أعلى من Basic. الظاهر هنا اللي اتنشر من OneUp بس.';
+  // OneUp بيرجّع اسم الحساب من غير نوعه، فلو نفس الاسم على منصة تانية مانخمّنش
+  const mine = new Set([u, name].filter(Boolean).map(lower)); others.forEach(x => mine.delete(lower(x)));
+  const from = now - days * 864e5;
+  try {
+    for (let start = 0, i = 0; mine.size && i < 6; i++, start += 50) {
+      const rows = await get(ONEUP_API, 'getpublishedposts', { apiKey, start }) || [];
+      for (const r of rows) { const at = oneupAt(r.created_at); if (!mine.has(lower(r.social_network_username)) || !at || Date.parse(at) < from) continue;
+        const img = real(r.content_image)?.split('~~')[0] || null;
+        out.posts.push({ id: String(r.post_id), net: 'snapchat', kind: real(r.video_url) ? 'video' : 'image', text: (real(r.content) || '').replace('~~~', '\n'), url: null, thumb: img, at, views: null, reach: null, likes: null, comments: null, shares: null, saves: null, engagement: null }); }
+      if (rows.length < 50 || Date.parse(oneupAt(rows.at(-1).created_at)) < from) break;
+    }
+    out.metrics = { posts: { cur: out.posts.length, prev: null } };
+  } catch (e) { out.error = e.message; }
+  return out;
+}

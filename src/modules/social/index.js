@@ -92,7 +92,7 @@ function days(list) {
 function scoreCard(a, d, target) {
   const s = M.score(a, d, target), g = s.grade && M.GRADES[s.grade], m = a.metrics || {};
   return h('div', { class: 'card' }, h('div', { class: 'soc-head' }, h('b', {}, net(a.net)), g ? h('span', { class: 'pill ' + g[1] }, `${s.value}/100 · ${g[0]}`) : h('span', { class: 'pill' }, 'مفيش أرقام كفاية')),
-    P('muted small', a.name, a.public ? ' · من البروفايل العام بس' : ''),
+    P('muted small', a.name, a.note ? ' · ' + a.note : a.public ? ' · من البروفايل العام بس' : '', a.url ? [' · ', h('a', { href: a.url, target: '_blank', rel: 'noopener' }, 'افتح الحساب ↗')] : null),
     P('small', `${short(a.followers)} متابع`, m.views?.cur != null ? ` · ${short(m.views.cur)} مشاهدة${m.views.fromPosts ? ' (لمنشورات الفترة)' : ''}` : '', M.rate(a) != null ? ` · تفاعل ${pct(M.rate(a))}` : ''),
     s.parts.map(p => h('div', { class: 'soc-part' }, h('span', {}, p.label), h('div', { class: 'soc-track' }, h('i', { style: `width:${Math.round(p.v * 100)}%` })), h('small', { class: 'muted' }, p.why))));
 }
@@ -109,14 +109,15 @@ const SORTS = { at: ['الأحدث', p => Date.parse(p.at) || 0], views: ['ال�
 function posts(ctx) {
   return page(async (draw, fresh) => {
     const r = await stats(ctx, fresh); if (!r.accounts.length) return notLinked(ctx);
-    const all = r.accounts.flatMap(a => a.posts), nets = [...new Set(all.map(p => p.net))], grid = h('div', {}); let shown = 24;
+    const all = r.accounts.flatMap(a => a.posts), via = r.accounts.filter(a => a.via), nets = [...new Set([...all, ...via].map(p => p.net))], grid = h('div', {}); let shown = 24;
     if (!nets.includes(ui.net)) ui.net = '';
     const chip = (on, l, f) => h('button', { class: on ? 'on' : '', onclick: () => { f(); shown = 24; paint(); } }, l);
     const paint = () => { const xs = all.filter(p => !ui.net || p.net === ui.net).sort((a, b) => SORTS[ui.sort][1](b) - SORTS[ui.sort][1](a));
       grid.replaceChildren(...[h('div', { class: 'chips' }, chip(!ui.net, `الكل (${all.length})`, () => { ui.net = ''; }), nets.map(n => chip(ui.net === n, `${net(n)} (${all.filter(p => p.net === n).length})`, () => { ui.net = n; }))),
         h('div', { class: 'chips', style: 'margin-top:8px' }, Object.entries(SORTS).map(([k, [l]]) => chip(ui.sort === k, l, () => { ui.sort = k; }))),
+        via.filter(a => a.net === ui.net).map(a => P('muted small', a.name, a.note ? ' · ' + a.note : '', a.url ? [' ', h('a', { href: a.url, target: '_blank', rel: 'noopener' }, 'افتح الحساب ↗')] : null)),
         xs.length ? h('div', { class: 'soc-posts' }, xs.slice(0, shown).map(postCard)) : P('muted', 'مفيش منشورات في الفترة دي.'),
-        xs.length > shown ? h('button', { class: 'btn', onclick: () => { shown += 24; paint(); } }, `اعرض كمان (${xs.length - shown})`) : null].filter(Boolean)); };
+        xs.length > shown ? h('button', { class: 'btn', onclick: () => { shown += 24; paint(); } }, `اعرض كمان (${xs.length - shown})`) : null].flat().filter(Boolean)); };
     paint();
     return [bar(draw, r.at), problems(ctx, r.accounts), r.accounts.filter(a => a.postsCut).map(a => P('muted small', `${net(a.net)}: ظاهر أحدث 80 منشور، وفيه ${a.postsCut} أقدم في الفترة.`)), grid];
   });
