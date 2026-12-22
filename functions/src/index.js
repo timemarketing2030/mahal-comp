@@ -1676,6 +1676,7 @@ export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './j
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
+export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نفدت الكمية» والزيادة والتقليل على كل المنصات
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب

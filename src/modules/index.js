@@ -52,6 +52,12 @@ export const MODULES = [
     roles: ['viewer', 'writer', 'approver', 'manager'], load: () => import('./products/index.js'),
   },
   {
+    // شاشة بسيطة لمسؤول المخزون: منتجات المتجر الأساسي بمخزونها و«نفدت الكمية»، و«المخزون» اللي بيغذّي كل المنصات. من غير أسعار ولا تكلفة.
+    // كل القراية والكتابة من السيرفر (stockDesk)، فاللي ليه الدور ده بس مابيقراش قسم المنتجات نفسه.
+    id: 'stock', name: 'المخزون', icon: '🗃️', scope: 'brand', status: 'live', requires: ['products'],
+    roles: ['viewer', 'keeper', 'manager'], load: () => import('./stock.js'),
+  },
+  {
     // تابات: «الاستوديو» (النظام الحالي جوه إطار، لينكه legacyUrl لكل براند) + أي قسم parent: 'content' (زي البلوجرز)
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
@@ -192,7 +198,7 @@ export const MODULES = [
 export const ROLE_LABELS = {
   viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
   writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز + خدمة عملاء', sales_agent: 'سيلز', service_agent: 'خدمة عملاء',
-  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', buyer: 'مشتريات', admin: 'مدير النظام',
+  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', keeper: 'مسؤول المخزون', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
 // nav     اسم وأيقونة القسم في القايمة لو غير اسمه في الصلاحيات
@@ -208,6 +214,7 @@ export const ROLE_HELP = {
   orders: { viewer: 'متابعة: يشوف الطلبات وحالتها من غير ما يغيّر', fulfillment: 'تجهيز: يشوف الطلبات اللي هيجهزها', manager: 'كل الطلبات + تغيير الحالة' },
   accounting: { viewer: 'يشوف الأرباح والمصاريف قراية بس', accountant: 'يسجّل المصاريف والتكلفة', manager: 'كل الحسابات وإعداداتها' },
   products: { viewer: 'متابعة: المنتجات وصلت فين وواقفة عند مين (رحلة المنتج ← المتابعة)', writer: 'كاتب: المنتجات اللي مستنياه بس (مطلوب مني)', approver: 'معتمد: المنتجات اللي مستنية اعتماده بس (مطلوب مني)', manager: 'الكتالوج والرفع على المنصات والمقارنة والإعدادات والتكلفة' },
+  stock: { viewer: 'يشوف المنتجات ومخزونها قراية بس', keeper: 'يعلّم «نفدت الكمية» ويزوّد ويقلّل المخزون على كل المنصات (من غير أسعار ولا تكلفة)', manager: 'زي مسؤول المخزون + سجل الحركات' },
   content: { viewer: 'متابعة: الشغل واقف فين في الاستوديو', member: 'شغله هو في الاستوديو حسب تخصصه', approver: 'يعتمد الأفكار والمحتوى', manager: 'الاستوديو كله + لوحة المتابعة' },
   influencers: { viewer: 'يشوف البلوجرز والتعاونات قراية بس', coordinator: 'يضيف ويتابع التعاونات', manager: 'كله + الدفع والاستيراد والباك أب' },
   series: { viewer: 'يشوف الشخصية وحلقاتها', writer: 'يكتب الحلقات', manager: 'يضيف سلاسل ويظبط الشخصية وإعداداتها' },

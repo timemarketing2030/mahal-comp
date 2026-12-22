@@ -163,6 +163,7 @@ function demoStore() {
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'stockDesk') return demoStock(() => db, user, data, save);
       if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
@@ -522,6 +523,21 @@ const DEMO = new URLSearchParams(location.search).has('demo');
 export const store = FIREBASE && !DEMO ? await firebaseStore() : demoStore();
 
 // ─────────── رحلة المنتج في الوضع التجريبي ───────────
+// المخزون في التجريبي: نفس منطق السيرفر (stock-model.js) على المنصة الوهمية
+async function demoStock(getDb, user, a, save) {
+  const S = await import('../../functions/src/stock-model.js'), db = getDb(); // بعد التحميل: الشات بيبدّل نسخة db كل كام ثانية
+  const brand = db.brands.find(b => b.id === a.brandId), M = (db.m ||= {})[a.brandId] ||= {}, PR = M.products ||= {}, settings = PR.config?.settings || {};
+  const items = Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes = Object.values(PR.remote || {});
+  if (a.action === 'moves') return { moves: Object.values(M.stock?.moves || {}).reverse() };
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
+  const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
+  if (state) r.status = state === 'out' ? 'out' : 'live';
+  else { x.qty = to; if (!v) r.status = to > 0 ? 'live' : 'out'; if (it) PR.items[it.id].qty = to; }
+  const others = S.otherChannels(brand, settings).flatMap(t => { const o = S.onChannel(it, x.sku, remotes.filter(y => y.channel === t), t); if (!o || state === 'sale') return []; o.qty = to; o.status = to > 0 ? 'live' : 'out'; return [{ type: t, ok: true, qty: to }]; });
+  ((M.stock ||= {}).moves ||= {})['m' + Date.now()] = { at: new Date().toISOString(), byName: user?.name, name: r.name + (v ? ` (${v.name})` : ''), act: a.mode, from, to, state, others };
+  save(); return { from, to, state, others };
+}
 async function demoJourney(db, user, a, save) {
   const J = await import('../modules/products/journey.js');
   const M = ((db.m ||= {})[a.brandId] ||= {}).products ||= {};
