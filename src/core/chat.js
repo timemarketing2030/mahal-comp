@@ -23,6 +23,15 @@ const emit = () => {
   listeners.forEach(f => f(state));
 };
 export const chatState = () => state;
+// «💬» من المهمة: بيفتح الخاص مع الطرف التاني (صاحب المهمة أو اللي نزّلها) والرسالة فيها منشن له ومربوطة بالمهمة
+export function chatAboutTask(t) {
+  const me = state.email, other = t.assignee === me ? t.by : t.assignee;
+  if (!me || !other || other === 'system' || other === me) return false;
+  const otherName = t.assignee === me ? (t.byName || other.split('@')[0]) : (t.assigneeName || other.split('@')[0]);
+  sessionStorage.setItem('mahal_chat_task', JSON.stringify({ to: other, toName: otherName, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } }));
+  location.hash = '#/all/chat/' + encodeURIComponent('dm~' + [me, other].sort().join('~'));
+  return true;
+}
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
 // القنوات حسب الصلاحية: كل الفريق، فريق كل براند، وفريق كل قسم ليه فيه دور (المدير ومدير البراند: كل الأقسام المتفعلة)
