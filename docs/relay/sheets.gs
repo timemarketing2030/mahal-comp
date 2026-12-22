@@ -177,9 +177,15 @@ function relaySheetMakeLayout_(req, folder, name) {
     var ps = ss.insertSheet('المنتجات'); try { ps.setRightToLeft(true); } catch (e) {}
     ps.getRange(1, 1, 1, 4).setValues([['القسم', 'المنتج', 'اللينك', 'الصورة']]).setBackground(DARK).setFontColor('#ffffff').setFontWeight('bold'); ps.setFrozenRows(1);
     ps.getRange(2, 1, prods.length, 3).setNumberFormat('@').setValues(prods.map(function (p) { return p.slice(0, 3); })).setVerticalAlignment('middle').setWrap(true);
-    // الصورة جوه الخانة نفسها (مش دالة IMAGE اللي بتطلب «السماح بالدخول» من كل واحد يفتح الشيت). لو صورة ماتحملتش خانتها تفضل فاضية.
-    try { ps.getRange(2, 4, prods.length, 1).setValues(prods.map(function (p) { return [/^https:\/\//.test(p[3]) ? SpreadsheetApp.newCellImage().setSourceUrl(p[3]).setAltTextTitle(p[1]).build() : '']; })); }
-    catch (e) { prods.forEach(function (p, i) { if (!/^https:\/\//.test(p[3])) return; try { ps.getRange(i + 2, 4).setValue(SpreadsheetApp.newCellImage().setSourceUrl(p[3]).build()); } catch (e2) {} }); }
+    // الصورة جوه الخانة نفسها (مش دالة IMAGE اللي بتطلب «السماح بالدخول» من اللي يفتح الشيت). جوجل بيحمّل كل صورة،
+    // فبنحطهم مجموعات لحد 70 ثانية، والباقي (لو المتجر كبير) بياخد دالة IMAGE عشان الشيت مايتأخرش.
+    var t0 = Date.now(), has = function (p) { return /^https:\/\//.test(p[3]); }, done = 0;
+    for (; done < prods.length && Date.now() - t0 < 70000; done += 25) {
+      var part = prods.slice(done, done + 25);
+      try { ps.getRange(done + 2, 4, part.length, 1).setValues(part.map(function (p) { return [has(p) ? SpreadsheetApp.newCellImage().setSourceUrl(p[3]).build() : '']; })); SpreadsheetApp.flush(); }
+      catch (e) { ps.getRange(done + 2, 4, part.length, 1).setFormulas(part.map(function (p) { return [has(p) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; })); }
+    }
+    if (done < prods.length) ps.getRange(done + 2, 4, prods.length - done, 1).setFormulas(prods.slice(done).map(function (p) { return [has(p) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; }));
     ps.setColumnWidth(1, 150); ps.setColumnWidth(2, 280); ps.setColumnWidth(3, 220); ps.setColumnWidth(4, 90);
     ps.setRowHeights(2, prods.length, 70);
     var last = ''; prods.forEach(function (p, i) { if (p[0] !== last) { last = p[0]; ps.getRange(i + 2, 1).setFontWeight('bold').setBackground('#efe6d6'); } });
