@@ -163,6 +163,9 @@ function demoStore() {
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'stockDesk') return demoStock(() => db, user, data, save);
+      if (name === 'socialDash') { const m = db.members.find(x => x.email === user?.email); return (await import('../demo/social.js')).demoSocial(data, !(m?.isOwner && !m?.isAdmin) && m?.brands?.[data.brandId]?.modules?.inbox !== 'viewer'); }
+      if (name === 'socialConnect') { if (data.action && data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { metaConfigId: null, metaPerms: ['pages_read_engagement', 'instagram_basic'], conns: [['youtube', 'يوتيوب'], ['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك']].map(([id, name, needsConfig]) => ({ id, name, needsConfig: !!needsConfig, hasSecret: true, accounts: id === 'youtube' ? [{ key: 'youtube_demo', net: 'youtube', name: 'قناة المتجر', brandId: 'ajdad', off: false }] : [] })) }; }
       if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
@@ -522,6 +525,31 @@ const DEMO = new URLSearchParams(location.search).has('demo');
 export const store = FIREBASE && !DEMO ? await firebaseStore() : demoStore();
 
 // ─────────── رحلة المنتج في الوضع التجريبي ───────────
+// المخزون في التجريبي: نفس منطق السيرفر (stock-model.js) على المنصة الوهمية
+async function demoStock(getDb, user, a, save) {
+  const S = await import('../../functions/src/stock-model.js'), db = getDb(); // بعد التحميل: الشات بيبدّل نسخة db كل كام ثانية
+  const brand = db.brands.find(b => b.id === a.brandId), M = (db.m ||= {})[a.brandId] ||= {}, PR = M.products ||= {}, settings = PR.config?.settings || {};
+  const items = Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes = Object.values(PR.remote || {});
+  if (a.action === 'moves') return { moves: Object.values(M.stock?.moves || {}).reverse() };
+  if (a.action?.startsWith('idea')) {
+    const me = db.members.find(m => m.email === user?.email) || {}, role = me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.manager ? 'manager' : me.brands?.[a.brandId]?.modules?.stock, I = (M.stock ||= {}).ideas ||= {}, now = new Date().toISOString();
+    if (a.action === 'ideas') return { ideas: S.ideaRows(Object.entries(I).map(([id, x]) => ({ id, ...x })), role, me.email) };
+    if (a.action === 'ideaNew') { const x = S.cleanIdea(a), id = 'i' + Date.now(); I[id] = { ...x, image: x.image || null, by: me.email, byName: me.name, at: now, status: 'new' }; save(); return { ok: true, id }; }
+    const x = I[a.id]; if (!x || x.status !== 'new') throw new Error('الاقتراح ده اتاخد فيه قرار قبل كده.');
+    if (!a.ok) { Object.assign(x, { status: 'rejected', reason: a.reason || '', decidedByName: me.name }); save(); return { ok: true }; }
+    const J = await import('../modules/products/journey.js'), R = PR.requests ||= {}, code = J.nextReqCode(Object.keys(R));
+    R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
+    Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
+  }
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
+  const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
+  if (state) r.status = state === 'out' ? 'out' : 'live';
+  else { x.qty = to; if (!v) r.status = to > 0 ? 'live' : 'out'; if (it) PR.items[it.id].qty = to; }
+  const others = S.otherChannels(brand, settings).flatMap(t => { const o = S.onChannel(it, x.sku, remotes.filter(y => y.channel === t), t); if (!o || state === 'sale') return []; o.qty = to; o.status = to > 0 ? 'live' : 'out'; return [{ type: t, ok: true, qty: to }]; });
+  ((M.stock ||= {}).moves ||= {})['m' + Date.now()] = { at: new Date().toISOString(), byName: user?.name, name: r.name + (v ? ` (${v.name})` : ''), act: a.mode, from, to, state, others };
+  save(); return { from, to, state, others };
+}
 async function demoJourney(db, user, a, save) {
   const J = await import('../modules/products/journey.js');
   const M = ((db.m ||= {})[a.brandId] ||= {}).products ||= {};

@@ -16,7 +16,7 @@ export const SEED = {
       ],
       modules: {
         orders: { enabled: true },
-        products: { enabled: true },
+        products: { enabled: true }, stock: { enabled: true },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
         influencers: { enabled: true }, series: { enabled: true, label: 'أصيل' },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
@@ -64,6 +64,7 @@ export const SEED = {
     { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer', inbox: 'agent' } } } },
     { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
+    { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper' } } } },
     { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } } } },
   ],
 
@@ -111,6 +112,9 @@ export const SEED = {
           salla_9001: { channel: 'salla', ref: '9001', sku: 'Oud_001', name: 'عود مروكي فاخر', category: 'عود', categories: [{ id: '1550780995', name: 'عود' }], price: 230, salePrice: 210, qty: null, weight: 0.05, status: 'live', images: ['x'], url: 'https://ajdad2030.com' },
           salla_9002: { channel: 'salla', ref: '9002', sku: 'Oud_002', name: 'عود دقة', category: 'عود', categories: [{ id: '1550780995', name: 'عود' }], price: 180, salePrice: null, qty: 12, weight: 0.05, status: 'live', images: ['x'], url: 'https://ajdad2030.com' },
           salla_9003: { channel: 'salla', ref: '9003', sku: 'Mkh_001', name: 'مبخرة نحاس', category: 'مباخر', categories: [{ id: '77', name: 'مباخر' }], price: 120, salePrice: null, qty: 6, weight: 0.4, status: 'live', images: ['x'], url: 'https://ajdad2030.com' },
+          salla_9004: { channel: 'salla', ref: '9004', sku: 'Dhn_009', name: 'دهن عود هندي معتّق تجربة اسم طويل شوية عشان يبان على الموبايل', category: 'دهن العود', categories: [], price: 450, salePrice: null, qty: 6, status: 'live', images: ['assets/icon-192.png'], url: 'https://ajdad2030.com', variants: [{ id: '1', sku: 'Dhn_009_3', name: '3 جرام (ربع تولة)', qty: 4 }, { id: '2', sku: 'Dhn_009_12', name: 'تولة', qty: 2 }] },
+          salla_9005: { channel: 'salla', ref: '9005', sku: 'Atr_001', name: 'عطر شيرو', category: 'عطور', categories: [], price: 143, salePrice: null, qty: 0, status: 'out', images: ['assets/icon-192.png'], url: 'https://ajdad2030.com' },
+          amazon_A1: { channel: 'amazon', ref: 'A1', sku: 'Oud_002', name: 'Oud Daqqa', price: 180, qty: 12, status: 'live', images: [], categories: [] },
         },
       },
     },
