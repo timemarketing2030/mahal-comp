@@ -102,7 +102,7 @@ export const taskList = (store, items) => h('ul', { class: 'list tasks' }, items
 // طلب محوّل من التجهيز: رسالة العميل ولينك سلة و«تم» اللي بيرجّع الطلب لقايمة الإصدار
 const isHandoff = t => t.ref?.kind === 'handoff';
 function handoffLinks(t) {
-  const x = t.handoff || {}, phone = String(x.phone || '').replace(/\D/g, '').replace(/^05/, '9665');
+  const x = t.handoff || t.contact || {}, phone = String(x.phone || '').replace(/\D/g, '').replace(/^05/, '9665');
   return h('div', { class: 'chips ho-links' },
     phone ? h('a', { class: 'btn small primary', href: `https://wa.me/${phone}?text=${encodeURIComponent(x.text || '')}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل') : null,
     x.text ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { prompt('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
@@ -126,9 +126,9 @@ export function taskRow(store, { task: t, icon }) {
   } }, '👁️ استلمت') : null;
   li.append(h('div', {},
     h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
-    t.ref && !isHandoff(t) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+    t.ref && !isHandoff(t) && t.ref.kind !== 'escalation' ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
-    isHandoff(t) ? handoffLinks(t) : null,
+    isHandoff(t) || t.contact ? handoffLinks(t) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, done));

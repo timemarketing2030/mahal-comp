@@ -17,6 +17,10 @@ export function productsIn(text) {
   return out;
 }
 
+// رقم العميل واسمه: من التصعيد نفسه، وإلا من المحادثة
+const contactOf = (e, c) => ({ name: e.customer_name || c?.customer_name || e.whatsapp_contact?.name || null,
+  phone: e.whatsapp_contact?.phone || e.customer_phone || c?.customer_phone || null });
+
 const shopperLines = conv => (conv?.messages || []).filter(m => m.actor === 'shopper' && m.body).map(m => clip(maskPII(m.body), 200));
 
 // تنفيذ قرار من الطابور
@@ -48,14 +52,18 @@ export async function collect(call, state = {}, { maxConvs = 30, now = Date.now(
 
   // التصعيدات: المفتوحة كلها + اللي اتقفلت من اللي عندنا مفتوحة
   const open = [...items(await call('list_escalations', { status: 'open', limit: 100 })), ...items(await call('list_escalations', { status: 'assigned', limit: 100 }))];
+  // المحادثات المتحوّلة للفريق: فيها اسم ورقم العميل (التصعيد نفسه غالبًا من غيرهم)
+  const handed = new Map(open.length ? items(await call('list_conversations', { view: 'escalated', limit: 50 }).catch(() => [])).map(c => [c.id, c]) : []);
   for (const e of open) {
+    const who = contactOf(e, handed.get(e.conversation_id));
     const x = { id: e.id, conversationId: e.conversation_id, status: e.status, reason: e.reason_code, priority: e.priority,
-      createdAt: e.created_at, dueAt: e.due_at, customerName: e.customer_name || e.whatsapp_contact?.name || null };
+      createdAt: e.created_at, dueAt: e.due_at, customerName: who.name, customerPhone: who.phone };
     if (!knownOpen.has(e.id) && e.conversation_id) {
       const c = await conv(e.conversation_id);
       const lines = shopperLines(c).slice(-3);
       x.summary = lines.length ? lines.join(' / ') : null;
       x.customerName ||= c?.conversation?.customer_name || null;
+      x.customerPhone ||= c?.conversation?.customer_phone || null;
     }
     out.escalations.push(x);
   }

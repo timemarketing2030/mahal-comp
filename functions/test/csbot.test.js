@@ -135,3 +135,25 @@ test('تصعيد متأخر: بيتبلّغ مرة واحدة بعد الميع�
   assert.equal(cs.overdueAlert({ status: 'resolved', dueAt: '2026-12-20T10:00:00Z' }, {}, now), false);
   assert.equal(cs.overdueAlert({ status: 'open', createdAt: '2026-12-19T10:00:00Z' }, {}, now), true);
 });
+
+test('واتساب العميل: الرقم الدولي والرسالة الجاهزة، واللي مالوش رقم من غير زرار', () => {
+  for (const [a, b] of [['+966500000001', '966500000001'], ['0500000001', '966500000001'], ['500000001', '966500000001'], ['00966500000001', '966500000001'], ['٠٥٠٠٠٠٠٠٠١', '966500000001'], ['123', null], ['', null], [null, null]]) assert.equal(cs.waPhone(a), b);
+  const e = cs.cleanEscalation({ id: 'e1', status: 'open', reason: 'support_required', customerName: 'سارة علي', customerPhone: '+966500000001', summary: 'ابي الغاء الطلب' });
+  const t = cs.escalationTask(e, { brandId: 'b', bot: 'أصيل', agent: { email: 'R@x', name: 'ر' }, brandName: 'متجر', watchers: ['a@x'] });
+  assert.equal(t.contact.phone, '966500000001');
+  assert.match(t.contact.text, /^هلا سارة 🌿\nمعك خدمة عملاء متجر\..*ابي الغاء الطلب/s);
+  assert.deepEqual(t.watchers, ['a@x']);
+  const none = cs.escalationTask({ ...e, customerPhone: null }, { brandId: 'b', bot: 'أصيل', agent: { email: 'r@x' } });
+  assert.equal(none.contact, null);
+  assert.match(none.details, /مفيش رقم/);
+  assert.match(cs.escalationContact({ customerPhone: '966500000001' }, 'متجر').text, /^هلا 🌿/);
+});
+
+test('تصعيد مفتوح عند حد غير المستلم المحدد بيتنقل، والمقفول أو من غير مستلم محدد لأ', () => {
+  const to = [{ email: 'R@x' }], e = { status: 'open', assignee: 'a@x' };
+  assert.equal(cs.misplaced(e, to, true), true);
+  assert.equal(cs.misplaced({ ...e, assignee: 'r@x' }, to, true), false);
+  assert.equal(cs.misplaced(e, to, false), false);
+  assert.equal(cs.misplaced({ ...e, status: 'resolved' }, to, true), false);
+  assert.equal(cs.misplaced({ ...e, resolveQueued: true }, to, true), false);
+});
