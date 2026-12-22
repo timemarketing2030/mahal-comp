@@ -72,14 +72,13 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-idea .stk-img { width:68px; height:68px; border-radius:12px; } .stk-idea .pill { align-self:flex-start; }
 .stk-idea .stk-act { justify-content:flex-start; flex-wrap:wrap; } .stk-idea .stk-btn { width:auto; min-height:40px; padding:6px 14px; } .stk-btn.yes { background:#15803d; color:#fff; border-color:#15803d; }
 .stk-h { margin:0 0 10px; font-size:1em; }
-.stk-cats { display:flex; gap:6px; overflow-x:auto; padding-bottom:6px; margin-bottom:10px; scrollbar-width:thin; }
-.stk-cats button { flex:none; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:8px 14px; min-height:40px; cursor:pointer; white-space:nowrap; font-size:.92em; }
-.stk-cats button small { color:var(--muted); margin-inline-start:4px; }
-.stk-cats button.on { background:var(--ink); color:#fff; border-color:var(--ink); } .stk-cats button.on small { color:#fff; opacity:.75; }
+.stk-bar select { flex:0 1 240px; min-width:0; max-width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:16px; font-family:inherit; cursor:pointer; text-overflow:ellipsis; }
+.stk-bar select.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); font-weight:600; }
 .stk-sec { display:flex; align-items:baseline; gap:8px; margin:18px 0 8px; font-size:1.05em; font-weight:700; } .stk-sec:first-child { margin-top:2px; } .stk-sec small { color:var(--muted); font-weight:400; }
 .stk-n { display:inline-block; min-width:20px; padding:0 6px; border-radius:10px; background:#d23b3b; color:#fff; font-size:.75em; line-height:20px; margin-inline-start:6px; }
 @media (max-width:640px) {
   .stk-grid, .stk-list { grid-template-columns:minmax(0,1fr); }
+  .stk-bar select { flex:1 1 100%; }
   .stk .tabs.main { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; } .stk .tabs.main button { padding:11px 2px; font-size:.9em; white-space:nowrap; margin:0; }
   .stk-ideas { grid-template-columns:minmax(0,1fr); }
   .stk-row > .stk-line:first-child:has(.stk-step) { grid-template-columns:52px minmax(0,1fr); } .stk-row > .stk-line:first-child .stk-step { grid-column:1/-1; justify-content:flex-end; }
@@ -268,11 +267,11 @@ export async function render({ store, brand, role }) {
       tabs,
       pool ? h('div', { class: 'stk-warn', role: 'note' }, h('b', {}, '⚠️ خلي بالك: '), d.others.length ? `المخزون ده بيغذّي كل منصات البراند (${names([d.home, ...d.others])}). أي زيادة أو تقليل بتنزل عليهم كلهم.` : `أي زيادة أو تقليل هنا بتنزل على ${shop} على طول.`,
         role === 'manager' && d.others.length && !d.shared ? h('div', { class: 'small' }, 'البيع على منصة لسه مابيخصمش من الباقي لوحده. ده بيشتغل من رحلة المنتج ← «🧩 الأعمدة والمخزون».') : null) : '',
-      all.length > 1 ? h('div', { class: 'stk-cats', role: 'group', 'aria-label': 'الأقسام' }, [['', 'كل الأقسام', d.rows.length], ...all.map(([c, n]) => [c, c, n])]
-        .map(([k, l, n]) => h('button', { type: 'button', class: ui.cat === k ? 'on' : '', 'aria-pressed': String(ui.cat === k), onclick: () => { ui.cat = k; ui.n = PAGE; draw(); } }, l, h('small', {}, String(n))))) : '',
       h('div', { class: 'stk-stats' }, [['all', ui.cat ? 'منتجات القسم' : 'كل المنتجات', R.length], ['low', 'قرب يخلص', R.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', R.filter(isOut).length]]
         .map(([k, l, n]) => h('button', { type: 'button', class: `stk-stat st-${k}` + (ui.f === k ? ' on' : ''), 'aria-pressed': String(ui.f === k), onclick: () => { ui.f = k; ui.n = PAGE; draw(); } }, h('b', {}, String(n)), h('span', {}, l)))),
-      h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } })),
+      h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } }),
+        all.length > 1 ? h('select', { class: ui.cat ? 'on' : '', 'aria-label': 'القسم', onchange: e => { ui.cat = e.target.value; ui.n = PAGE; draw(); } },
+          [['', 'كل الأقسام', d.rows.length], ...all.map(([c, n]) => [c, c, n])].map(([k, l, n]) => h('option', { value: k, selected: ui.cat === k }, `${l} (${n})`))) : null),
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
     drawList(); body.replaceChildren(list, ...(pool && role === 'manager' ? [moves()] : [])); saveBar();
   }
