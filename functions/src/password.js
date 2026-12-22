@@ -8,6 +8,13 @@ const WAIT_MS = 60_000; // طلب واحد في الدقيقة لكل إيميل
 
 export const OK = { ok: true };
 
+// حساب مش متأكد ممكن يكون حد من برّه عمله بإيميل العضو: قبل ما نأكده بنغيّر الباسورد ونشيل أي طريقة دخول تانية
+// مربوطة بيه (رقم موبايل أو حساب خارجي)، عشان اللي عمله مايفضلش يقدر يدخل بيها.
+export const claimPatch = u => {
+  const other = (u.providerData || []).map(p => p.providerId).filter(p => p !== 'password' && p !== 'phone');
+  return { emailVerified: true, password: randomBytes(24).toString('base64url'), phoneNumber: null, ...(other.length ? { providersToUnlink: other } : {}) };
+};
+
 // auth: { getUserByEmail, createUser, deleteUser }  — من firebase-admin/auth أو وهمي في الاختبار
 export function passwordHandlers({ db, WS, auth, HttpsError, now = () => Date.now() }) {
   // بيتنده قبل sendPasswordResetEmail من المتصفح (أول مرة أو نسيت كلمة المرور)
@@ -26,7 +33,7 @@ export function passwordHandlers({ db, WS, auth, HttpsError, now = () => Date.no
     // حساب مش متأكد (زي حسابات تطبيق المنتجات القديم على نفس المشروع، أو حد عمله من برّه):
     // مانمسحوش عشان بياناته القديمة مربوطة بيه، بس نأكده ونغيّر الباسورد لحاجة عشوائية،
     // فأي حد كان عارف الباسورد القديم مايقدرش يدخل، والعضو يعمل باسورد جديد من اللينك.
-    if (u && !u.emailVerified) await auth.updateUser(u.uid, { emailVerified: true, password: randomBytes(24).toString('base64url') });
+    if (u && !u.emailVerified) await auth.updateUser(u.uid, claimPatch(u));
     // الإيميل متأكد لأنه في الفريق، والباسورد مش هيتعمل غير من لينك بيوصل على الإيميل نفسه
     if (!u) await auth.createUser({ email, emailVerified: true, displayName: member.data()?.name || undefined });
     return OK;

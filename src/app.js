@@ -6,7 +6,8 @@ import { uiPrompt } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
-import { APP_NAME } from './core/config.js';
+import { APP_NAME, PHONE_LOGIN } from './core/config.js';
+import { normalizePhone } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
@@ -29,7 +30,7 @@ async function boot(user) {
   mark('auth');
   if (!user) { T.login = true; return renderLogin(); }
   // حساب باسورد اتعمل من برّه ومش متأكد: مالوش دخول (القواعد كمان رافضاه)
-  if (user.provider === 'password' && !user.verified) return renderNoAccess(user);
+  if ((user.provider === 'password' && !user.verified) || !user.email) return renderNoAccess(user);
   // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
   const brandsP = store.brands().catch(() => null); // بيفشل للموظف (مش مدير)، وساعتها بنقرا برانداته بالـ ID تحت
   const member = await store.member(user.email);
@@ -42,9 +43,9 @@ async function boot(user) {
   }
   sessionStorage.setItem('mahal_unlocked', '1');
   const k = 'mahal_logged_' + user.email;
-  const method = sessionStorage.getItem('mahal_method') || ({ password: 'password', custom: 'passkey' }[user.provider]) || 'google';
+  const method = sessionStorage.getItem('mahal_method') || ({ password: 'password', custom: 'passkey', phone: 'phone' }[user.provider]) || 'google';
   sessionStorage.setItem('mahal_method', method);
-  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', { passkey: 'دخل المنصة بالبصمة', password: 'دخل المنصة بالإيميل والباسورد' }[method] || 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
+  if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', { passkey: 'دخل المنصة بالبصمة', password: 'دخل المنصة بالإيميل والباسورد', phone: 'دخل المنصة برقم الموبايل' }[method] || 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
   startPresence(user);
   watchNotifications(user.email);
   // توكن الإشعارات بيتغيّر مع الوقت: نجدده كل فتحة (من غير ما نسأل تاني لو الإذن موجود)
@@ -350,7 +351,7 @@ function renderLock(user) {
   });
 }
 
-function renderLogin() {
+function renderLogin(byPhone = false) {
   applyTheme(null);
   const box = h('div', { class: 'login' }, h('h1', {}, APP_NAME), h('p', {}, 'منصة إدارة البراندات'));
   if (store.mode === 'demo') {
@@ -359,7 +360,12 @@ function renderLogin() {
         h('button', { onclick: () => store.signIn(p.email) }, p.name, h('small', {}, p.isOwner ? 'المالك' : p.isAdmin ? 'مدير النظام' : Object.keys(p.brands || {}).join('، '))))),
       h('button', { class: 'link', onclick: () => { store.resetDemo(); location.reload(); } }, 'رجّع البيانات التجريبية للأول'));
   } else {
-    const msg = h('p', { class: 'muted small' });
+    const msg = h('p', { class: 'muted small', role: 'status' });
+    if (byPhone) {
+      box.append(phoneForm(msg), msg, h('button', { class: 'link', onclick: () => renderLogin() }, 'الدخول بطريقة تانية'));
+      return root.replaceChildren(box);
+    }
+    const tel = PHONE_LOGIN ? h('button', { type: 'button', onclick: () => renderLogin(true) }, '📱 الدخول برقم الموبايل') : null;
     const google = h('button', { type: 'button', onclick: async () => { sessionStorage.setItem('mahal_method', 'google'); try { await store.signIn(); } catch (e) { msg.textContent = '⚠️ ' + e.message; } } }, 'الدخول بحساب جوجل');
     if (passkeySupported()) {
       const pk = h('button', { class: knownPasskeys().length ? 'primary' : '', type: 'button', onclick: async () => {
@@ -367,9 +373,9 @@ function renderLogin() {
         try { await loginWithPasskey(store); }
         catch (e) { sessionStorage.removeItem('mahal_method'); msg.textContent = '⚠️ ' + e.message; pk.disabled = false; }
       } }, '🔐 الدخول بالبصمة');
-      box.append(...(knownPasskeys().length ? [pk, passwordForm(msg), or(), google] : [passwordForm(msg), or(), google, pk]), msg,
-        h('p', { class: 'muted small' }, 'البصمة بتتسجل مرة واحدة من «حسابي» بعد أول دخول بالإيميل أو جوجل.'));
-    } else box.append(passwordForm(msg), or(), google, msg);
+      box.append(...(knownPasskeys().length ? [pk, passwordForm(msg), or(), google, tel] : [passwordForm(msg), or(), google, tel, pk]).filter(Boolean), msg,
+        h('p', { class: 'muted small' }, `البصمة بتتسجل مرة واحدة من «حسابي» بعد أول دخول ${PHONE_LOGIN ? 'بأي طريقة تانية' : 'بالإيميل أو جوجل'}.`));
+    } else box.append(...[passwordForm(msg), or(), google, tel, msg].filter(Boolean));
   }
   root.replaceChildren(box);
 }
@@ -399,8 +405,45 @@ function passwordForm(msg) {
   } }, email, h('div', { class: 'pw-row' }, pass, show), go, forgot);
 }
 
+// رقم الموبايل: خطوتين (الرقم ثم الكود). مفيش تسجيل جديد: الرقم لازم يكون متسجل لعضو في الفريق.
+function phoneForm(msg) {
+  const num = h('input', { type: 'tel', name: 'tel', autocomplete: 'tel', inputmode: 'tel', dir: 'ltr', placeholder: '05xxxxxxxx', 'aria-label': 'رقم الموبايل', value: localStorage.getItem('mahal_last_phone') || '', required: true });
+  const code = h('input', { type: 'text', name: 'code', autocomplete: 'one-time-code', inputmode: 'numeric', maxlength: 6, dir: 'ltr', placeholder: '••••••', 'aria-label': 'الكود', class: 'otp' });
+  const go = h('button', { class: 'primary', type: 'submit' }, 'ابعتلي الكود');
+  const again = h('button', { type: 'button', class: 'link small', onclick: () => send() });
+  const change = h('button', { type: 'button', class: 'link small', onclick: () => { confirm = null; clearInterval(timer); step(); msg.textContent = ''; num.focus(); } }, 'غيّر الرقم');
+  let confirm = null, timer = null;
+  const step = () => { const sent = !!confirm; num.hidden = sent; code.hidden = again.hidden = change.hidden = !sent; go.textContent = sent ? 'دخول' : 'ابعتلي الكود'; };
+  const wait = () => {
+    let s = 60; clearInterval(timer);
+    const tick = () => { again.disabled = s > 0; again.textContent = s > 0 ? `ابعت الكود تاني (${s})` : 'ابعت الكود تاني'; if (s-- <= 0 || !again.isConnected) clearInterval(timer); };
+    tick(); timer = setInterval(tick, 1000);
+  };
+  const send = async () => {
+    const phone = normalizePhone(num.value);
+    if (!phone) { msg.textContent = '⚠️ اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.'; num.focus(); return; }
+    go.disabled = again.disabled = true; msg.textContent = 'بيبعت الكود…';
+    try {
+      confirm = await store.phoneCode(phone); localStorage.setItem('mahal_last_phone', phone);
+      code.value = ''; step(); wait(); code.focus();
+      msg.replaceChildren('✓ الكود اتبعت في رسالة على ', h('bdi', { dir: 'ltr' }, phone));
+    } catch (e) { msg.textContent = '⚠️ ' + e.message; again.disabled = false; }
+    go.disabled = false;
+  };
+  const enter = async () => {
+    const v = code.value.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 0x660).replace(/\D/g, '');
+    if (v.length !== 6) { msg.textContent = '⚠️ الكود 6 أرقام.'; code.focus(); return; }
+    go.disabled = true; msg.textContent = 'بيدخل…';
+    sessionStorage.setItem('mahal_method', 'phone');
+    try { await confirm(v); clearInterval(timer); }
+    catch (e) { sessionStorage.removeItem('mahal_method'); msg.textContent = '⚠️ ' + e.message; go.disabled = false; }
+  };
+  step();
+  return h('form', { class: 'pw-login', onsubmit: ev => { ev.preventDefault(); if (!go.disabled) (confirm ? enter : send)(); } }, num, code, go, again, change);
+}
+
 function renderNoAccess(user) {
   root.replaceChildren(h('div', { class: 'login' }, h('h1', {}, APP_NAME),
-    h('p', {}, `الإيميل ${user.email} مش متسجل في الفريق.`), h('p', { class: 'muted' }, 'ابعته لمدير النظام يضيفك.'),
+    h('p', {}, user.email ? `الإيميل ${user.email} مش متسجل في الفريق.` : ['الرقم ', h('bdi', { dir: 'ltr' }, user.phone), ' مش متسجل في الفريق.']), h('p', { class: 'muted' }, 'ابعته لمدير النظام يضيفك.'),
     h('button', { class: 'link', onclick: () => store.signOut() }, 'خروج')));
 }

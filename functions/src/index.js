@@ -40,6 +40,8 @@ import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
+import { phoneHandlers } from './phone.js';
+import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
 import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
@@ -528,7 +530,8 @@ export const provisionBrand = onCall({ region: 'europe-west1', timeoutSeconds: 1
 const SHARE_MAP = { products: 'products', content: 'content' };
 async function syncBrandShares(brandId, storage) {
   if (!storage?.products?.id || storage.autoShare !== true) return { ok: true, skipped: 'autoShare off' };
-  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id.toLowerCase(), ...d.data() }));
+  // اللي داخل برقم الموبايل مالوش إيميل حقيقي يتشارك معاه الدرايف
+  const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id.toLowerCase(), ...d.data() })).filter(m => !isPhoneMember(m.email));
   const folders = {};
   for (const [key, mod] of Object.entries(SHARE_MAP)) {
     const editors = [], viewers = [];
@@ -1221,6 +1224,16 @@ export const passwordPrepare = onCall({ region: 'europe-west1', timeoutSeconds: 
   try { return await passwords.prepare(req); }
   catch (e) { if (e instanceof HttpsError) throw e; console.error('passwordPrepare', e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
 });
+
+// الدخول برقم الموبايل: phoneStart قبل إرسال الكود (من غير دخول)، وmemberPhone لمدير النظام يسجّل رقم العضو
+const phones = phoneHandlers({ db, WS, auth: getAuth(), HttpsError, requireAdmin,
+  log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by, target, at: new Date() }) });
+const phoneCall = (name, fn) => onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  try { return await fn(req); }
+  catch (e) { if (e instanceof HttpsError) throw e; console.error(name, e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
+});
+export const phoneStart = phoneCall('phoneStart', phones.start);
+export const memberPhone = phoneCall('memberPhone', phones.manage);
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.

@@ -12,6 +12,8 @@ import { googleConnectView } from './google-connect.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
+import { PHONE_LOGIN } from '../core/config.js';
+import { isPhoneMember, normalizePhone } from '../core/phone-model.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: القسم المفتوح، تاب البراند، العضو المفتوح.
 const ui = { sec: 'team', btab: 'identity', member: null, permBrand: null, q: '' };
@@ -492,25 +494,33 @@ async function team({ store, user }, redraw, go) {
       await store.saveMember(m, `غيّر جنسية ${m.name || m.email} لـ ${m.dialect === 'sa' ? 'سعودي' : 'غير سعودي'}`);
     } }, h('option', { value: '' }, 'غير سعودي'), h('option', { value: 'sa', selected: m.dialect === 'sa' }, '🇸🇦 سعودي'));
     return card(null,
-      h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), h('small', { class: 'muted' }, ' ', m.email),
+      h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), isPhoneMember(m.email) ? null : h('small', { class: 'muted' }, ' ', m.email),
         h('button', { class: 'link', style: 'margin-inline-start:auto', onclick: () => { ui.member = null; redraw(); } }, 'قفل')),
       h('div', { class: 'row' },
         field('الاسم', h('input', { value: m.name || '', onchange: async e => {
           const v = e.target.value.trim(); if (!v || v === m.name) return; const was = m.name || m.email; m.name = v;
           await store.saveMember(m, `غيّر اسم ${was} لـ ${v}`); redraw();
         } })),
-        field('إيميل جوجل', h('input', { value: m.email, dir: 'ltr', disabled: self || m.isOwner, title: self || m.isOwner ? 'إيميلك انت أو المالك مايتغيرش من هنا' : '', onchange: async e => {
+        field('إيميل جوجل', h('input', { value: isPhoneMember(m.email) ? '' : m.email, placeholder: 'من غير إيميل', dir: 'ltr', disabled: self || m.isOwner, title: self || m.isOwner ? 'إيميلك انت أو المالك مايتغيرش من هنا' : '', onchange: async e => {
           const v = e.target.value.trim().toLowerCase();
-          if (v === m.email) return;
+          if (v === m.email || (!v && isPhoneMember(m.email))) return;
           if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { uiAlert('الإيميل مش صح.', { tone: 'warn' }); e.target.value = m.email; return; }
           if (members.some(x => x.email === v)) { uiAlert('الإيميل ده لعضو تاني موجود.', { tone: 'warn' }); e.target.value = m.email; return; }
           if (!await uiConfirm(`تغيّر إيميل ${m.name || m.email} لـ ${v}؟ هيدخل بالإيميل الجديد بنفس أدواره، والقديم مش هيدخل تاني. مهامه وسجله القديم بيفضلوا على الإيميل القديم.`, { ok: 'غيّر الإيميل' })) { e.target.value = m.email; return; }
           const old = m.email, { id, ...rest } = m;
-          await store.saveMember({ ...rest, email: v }, `غيّر إيميل ${m.name || old} من ${old} لـ ${v}`);
+          await store.saveMember({ ...rest, email: v }, isPhoneMember(old) ? `سجّل إيميل ${m.name || v}: ${v}` : `غيّر إيميل ${m.name || old} من ${old} لـ ${v}`);
           await store.deleteMember(old);
           brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id));
           ui.member = v; redraw();
         } })),
+        phoneOn(store) ? field('رقم الموبايل (بيدخل بيه بكود)', h('input', { type: 'tel', value: m.phone || '', dir: 'ltr', placeholder: '05xxxxxxxx', onchange: async e => {
+          const v = e.target.value.trim(), back = () => { e.target.value = m.phone || ''; };
+          if (v && !normalizePhone(v)) { uiAlert('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.', { tone: 'warn' }); return back(); }
+          if (v && normalizePhone(v) === m.phone) return back();
+          if (!v && isPhoneMember(m.email)) { uiAlert('ده طريقة دخوله الوحيدة. اكتب رقم تاني، أو سجّل له إيميل الأول.', { tone: 'warn' }); return back(); }
+          if (m.phone && !await uiConfirm(v ? `تغيّر رقم ${m.name || m.email}؟ القديم مش هيدخل تاني، وهيخرج من الأجهزة المفتوحة.` : `تشيل رقم ${m.name || m.email}؟ مش هيقدر يدخل بيه تاني.`, { ok: v ? 'غيّر الرقم' : 'شيل الرقم' })) return back();
+          try { m.phone = (await store.call('memberPhone', { action: 'set', email: m.email, phone: v || null })).phone; redraw(); } catch (err) { uiError(err); back(); }
+        } })) : null,
         field('الجنسية (المنصة والمساعد بيكلّموه باللهجة السعودية لو سعودي)', nat),
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
@@ -534,9 +544,14 @@ async function team({ store, user }, redraw, go) {
       h('p', { class: 'muted small' }, 'دوس على أي حد تفتح كارته وتعدّل اسمه وإيميله وأدواره في كل براند. ولوحة كل واحد من «لوحات الفريق».'),
       h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'شغله فين', 'الجنسية', 'آخر ظهور'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
       h('button', { class: 'primary', style: 'margin-top:12px', onclick: async () => {
-        const email = await uiPrompt('إيميل جوجل بتاعه؟', '', { ltr: true, ok: 'التالي', placeholder: 'name@gmail.com',
-          check: v => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? 'الإيميل مش صح.' : members.some(x => x.email === v.toLowerCase()) ? 'العضو ده موجود بالفعل.' : null }); if (!email) return;
-        const name = await uiPrompt('اسمه؟', '', { ok: 'ضيفه للفريق' }); if (name === null) return;
+        const tel = v => phoneOn(store) ? normalizePhone(v) : null;
+        const email = await uiPrompt(phoneOn(store) ? 'إيميل جوجل بتاعه، أو رقم موبايله لو مالوش إيميل؟' : 'إيميل جوجل بتاعه؟', '', { ltr: true, ok: 'التالي', placeholder: phoneOn(store) ? 'name@gmail.com / 05xxxxxxxx' : 'name@gmail.com',
+          check: v => tel(v) ? (members.some(x => x.phone === tel(v)) ? 'الرقم ده لعضو موجود بالفعل.' : null) : !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) ? (phoneOn(store) ? 'الإيميل أو الرقم مش صح.' : 'الإيميل مش صح.') : members.some(x => x.email === v.toLowerCase()) ? 'العضو ده موجود بالفعل.' : null }); if (!email) return;
+        const name = await uiPrompt('اسمه؟', '', { ok: 'ضيفه للفريق', check: v => tel(email) && !v ? 'اكتب اسمه.' : null }); if (name === null) return;
+        if (tel(email)) {
+          try { ui.member = (await store.call('memberPhone', { action: 'add', name, phone: tel(email) })).email; redraw(); } catch (err) { uiError(err); }
+          return;
+        }
         const e = email.trim().toLowerCase();
         await store.saveMember({ email: e, name, brands: {} }, `ضاف ${name || e} للفريق`); ui.member = e; redraw();
       } }, '+ عضو جديد')),
@@ -651,7 +666,7 @@ function inviteText(m, brandList) {
     `السلام عليكم${first ? ' ' + first : ''} 🌿`,
     'الشغل بقى من المنصة الجديدة، لينك واحد لكل حاجة:',
     location.origin + location.pathname,
-    `1) ادخل بزرار جوجل بإيميلك ${m.email}`,
+    isPhoneMember(m.email) ? `1) دوس «📱 الدخول برقم الموبايل» واكتب رقمك ${m.phone || ''}، وهيوصلك كود في رسالة` : `1) ادخل بزرار جوجل بإيميلك ${m.email}`,
     '2) أول ما تدخل دوس «🔔 فعّل الإشعارات» عشان المهام توصلك على الموبايل.',
     '3) افتح «صفحتي»: هتلاقي فيها كل اللي مستنيك' + (mods.length ? '، وأقسامك: ' + [...new Set(mods)].join('، ') : '') + '.',
     'لو حاجة مش ظاهرة لك ابعتلي 🙏',
@@ -725,6 +740,8 @@ async function connectors() {
         h('small', { class: 'muted' }, c.capabilities.map(x => CAPABILITY_LABELS[x] || x).join('، '))))))));
 }
 
+// التجريبي بيعرض الخانة دايمًا؛ في المنصة بتظهر لما الدخول بالموبايل يتفعّل
+const phoneOn = store => PHONE_LOGIN || store.mode === 'demo';
 const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
 
 // فولدر البراند على الدرايف: الملفات (صور، فيديوهات) والباك أب بس. البيانات نفسها على Firebase.
