@@ -6,7 +6,7 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
 import { RULE_DEFAULTS, matcher } from './rules.js';
-import { ADDRESS_KINDS, addressProblem, dropAddressFlags, handoffView } from './handoff.js';
+import { ADDRESS_KINDS, addressProblem, addressRejected, dropAddressFlags, handoffView, liveIncomplete } from './handoff.js';
 
 const API = 'https://api.salla.dev/admin/v2/';
 // الحالات اللي ينفع نصدر منها بس؛ أي حالة تانية (تم التنفيذ، جاري التوصيل...) يبقى اتصدر قبل كده أو مش جاهز.
@@ -97,13 +97,14 @@ export function isTarget(courier, rules) {
 export const courierOf = x => x?.shipping?.company?.name || (typeof x?.shipping?.company === 'string' ? x.shipping.company : '')
   || (Array.isArray(x?.shipments) ? x.shipments : []).find(s => s?.courier_name && s.type !== 'return')?.courier_name || '';
 
+const ADDRESS_FIELD = /ship_to|address|العنوان|الجغرافي|الحي|district/i;
 // تحويل طلب واحد لشركة الشحن البديلة، وبعده بنتأكد من سلة نفسها إن الطلب فضل «شحن» على الشركة الصح بنفس الإجمالي.
 // مابنبعتش branch_id: مع delivery_method=shipping الطلب 307692261 اتقلب «استلام من الفرع» واتمسح عنوانه (2026-12-22)،
 // وكود تعديل التوصيل في لوحة سلة فيه courier_id وshipping_cost وship_to ومفيهوش branch_id. استنتاج، ماتأكدش بتحويل حقيقي لسه.
 // call(method, path, body) = نداء سلة. بيرجّع {ok, msg, flipped, status}. flipped = سلة غيّرت نوع التوصيل أو الشركة غلط.
 export async function convertOrder(call, { id, target, name, shippingCost, shipTo, total }, rules) {
   const u = await call('put', 'orders/' + id, { delivery_method: 'shipping', courier_id: target, shipping_cost: shippingCost, ship_to: shipTo });
-  if (u.status >= 300) return { ok: false, status: u.status, msg: `تحويل الشركة لـ${name} اترفض: ` + errMsg(u.body) };
+  if (u.status >= 300) return { ok: false, status: u.status, address: ADDRESS_FIELD.test(errMsg(u.body)), msg: `تحويل الشركة لـ${name} اترفض: ` + errMsg(u.body) };
   const s = (await call('get', `orders/${id}/shipments`).catch(() => null))?.body?.data;
   const list = Array.isArray(s) ? s.filter(x => x?.type !== 'return') : [];
   const d = u.body?.data || {};
@@ -245,6 +246,14 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || dd?.urls?.admin || null;
         item.msg = `محتاج يتحول لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (عنوان الشحن ناقص أو مش متعرّف في سلة)، وبعدها يتصدر من هنا`; }
     }
+    // جاهز؟ نتأكد إن عنوانه في سلة مش ناقص، وإن سلة مارفضتوش قبل كده بسبب العنوان (وقت التحويل أو الإصدار)
+    if (item.ok !== false && !item.skip) {
+      const [s, hs, was] = await Promise.all([salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null), salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null),
+        convert ? db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get().then(d => d.data(), () => null) : null]);
+      const fixedAt = ADDRESS_KINDS.map(k => did[k]?.doneAt).filter(Boolean).sort().pop() || null;
+      if (rules.address === 'hold' && s?.status < 300 && liveIncomplete(s.body?.data)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
+      else if ((was?.addressFail && !(fixedAt && Date.parse(fixedAt) > (was.at?.toMillis?.() || 0))) || (Array.isArray(hs?.body?.data) && addressRejected(hs.body.data, fixedAt))) item.addressIssue = 'سلة رفضت الطلب ده قبل كده بسبب العنوان';
+    }
     plan.push(item);
   }
   if (dryRun) return { dryRun: true, plan };
@@ -270,6 +279,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     p.convertStatus = c.status;
     if (c.ok) { p.manual = null; await backup.delete().catch(() => null); continue; }
     p.ok = false; p.step = 'convert'; p.msg = c.msg;
+    if (c.address) await backup.set({ addressFail: true }, { merge: true }).catch(() => null);
     if (c.flipped) { stopped = true; p.msg += '. (العنوان القديم محفوظ، والتحويل الأوتوماتيك وقف لحد المراجعة)'; await breaker.set({ stopped: true, ref: p.ref, msg: c.msg, at: new Date() }); }
   }
   const ids = plan.filter(p => p.id && p.ok !== false).map(p => p.id);
