@@ -1,7 +1,9 @@
 // السيرفر (Cloud Functions). بيتنشر لما مشروع Firebase على Blaze يبقى جاهز.
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
 import { salesSyncData } from './sales-sync.js';
-import { cleanReport, formatReport } from './sales-reports.js';
+import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
+import { runSync, libraryItems } from './sales-write.js';
+import { salesReader, salesFs, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
@@ -807,6 +809,35 @@ async function salesAppBrand(req) {
   const byRef = withApp.find(b => ref && ref.startsWith(String(b.modules.sales.legacyUrl).replace(/[?#].*$/, '')));
   return (byRef || (withApp.length === 1 ? withApp[0] : null) || (list.length === 1 ? list[0] : null) || withApp[0] || null)?.id || null;
 }
+// تقرير فريق المبيعات (من تطبيق المبيعات أو من السيرفر نفسه) لمدير النظام، مرة واحدة في اليوم لكل نوع: أول واحد يوصل بيقفل الباب
+const reportLock = (brandId, kind, date) => db.doc(`${WS}/counters/salesreport_${brandId}_${kind}_${date}`);
+async function sendSalesReport(brandId, kind, report, by) {
+  const rep = cleanReport(kind, report), lock = reportLock(brandId, rep.kind, rep.date);
+  try { await lock.create({ at: new Date(), by: by.email }); } catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return { dup: true }; throw e; }
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+  const f = formatReport(rep, brand.name || '');
+  if (!f) { await lock.set({ skipped: 'all-started', brandId, kind: rep.kind, date: rep.date, rep }, { merge: true }); return { sent: 0, skipped: true }; }
+  const mem = await db.collection(`${WS}/members`).get();
+  const to = mem.docs.filter(d => d.data().isAdmin).map(d => d.id);
+  const out = await notifyUsers(to, { type: 'report', title: f.title, body: f.body, long: true, link: `#/${brandId}/sales`, brandId }, by);
+  await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body, brandId, kind: rep.kind, date: rep.date, rep }, { merge: true });
+  return out;
+}
+// رأي عميل واحد لفولدر المكتبة على الدرايف، ومرة واحدة لكل رأي
+async function uploadReview(brandId, id, it, by) {
+  const folderId = folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder);
+  if (!folderId) throw Object.assign(new Error('فولدر مكتبة الآراء مش متحدد في قواعد البراند.'), { status: 412 });
+  const lock = db.doc(`${WS}/counters/lib_${brandId}_${id}`), prev = (await lock.get()).data();
+  if (prev?.link) return { link: prev.link, dup: true };
+  const links = [];
+  for (const f of libFiles(it)) {
+    const r = await relayCall({ action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
+    if (!r?.ok) throw new Error(r?.error || 'الوسيط مارفعش الملف (محتاج نسخة الوسيط الجديدة؟)');
+    links.push(r.url);
+  }
+  await lock.set({ link: links[0], files: links.length, at: new Date(), by });
+  return { link: links[0], files: links.length };
+}
 export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
   const origin = req.get('origin') || '';
   if (SALES_ORIGINS.includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
@@ -865,34 +896,14 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     }
     if (action === 'report') { // تقارير فريق المبيعات (بدل مهام Claude المجدولة): التطبيق بيبعت الأرقام، وهنا بتتصاغ وتتبعت لمدير النظام مرة واحدة في اليوم لكل نوع
       if (role !== 'manager') return res.status(403).json({ error: 'التقارير للإدارة بس' });
-      const rep = cleanReport(String(args.kind || ''), args.report || {});
-      const lock = db.doc(`${WS}/counters/salesreport_${brandId}_${rep.kind}_${rep.date}`);
-      try { await lock.create({ at: new Date(), by: email }); } catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return res.json({ dup: true }); throw e; }
-      const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-      const f = formatReport(rep, brand.name || '');
-      if (!f) { await lock.set({ skipped: 'all-started', brandId, kind: rep.kind, date: rep.date, rep }, { merge: true }); return res.json({ sent: 0, skipped: true }); }
-      const mem = await db.collection(`${WS}/members`).get();
-      const to = mem.docs.filter(d => d.data().isAdmin).map(d => d.id);
-      const out = await notifyUsers(to, { type: 'report', title: f.title, body: f.body, long: true, link: `#/${brandId}/sales`, brandId }, { email, name: 'تطبيق المبيعات' });
-      await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body, brandId, kind: rep.kind, date: rep.date, rep }, { merge: true });
-      return res.json(out);
+      return res.json(await sendSalesReport(brandId, String(args.kind || ''), args.report || {}, { email, name: 'تطبيق المبيعات' }));
     }
     if (action === 'libUpload') { // مكتبة آراء العملاء على الدرايف (بدل مهمة Claude المجدولة): رأي واحد في كل طلب، ومرة واحدة لكل رأي
       if (role !== 'manager') return res.status(403).json({ error: 'رفع المكتبة للإدارة بس' });
       const it = args.item || {}, id = String(it.id || '').replace(/[^\w-]/g, '').slice(0, 60);
       if (!id) return res.status(400).json({ error: 'ناقص رقم الرأي' });
-      const folderId = folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder);
-      if (!folderId) return res.status(412).json({ error: 'فولدر مكتبة الآراء مش متحدد في قواعد البراند.' });
-      const lock = db.doc(`${WS}/counters/lib_${brandId}_${id}`), prev = (await lock.get()).data();
-      if (prev?.link) return res.json({ link: prev.link, dup: true });
-      const links = [];
-      for (const f of libFiles(it)) {
-        const r = await relayCall({ action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
-        if (!r?.ok) return res.status(502).json({ error: r?.error || 'الوسيط مارفعش الملف (محتاج نسخة الوسيط الجديدة؟)' });
-        links.push(r.url);
-      }
-      await lock.set({ link: links[0], files: links.length, at: new Date(), by: email });
-      return res.json({ link: links[0], files: links.length });
+      try { return res.json(await uploadReview(brandId, id, it, email)); }
+      catch (e) { return res.status(e.status || 502).json({ error: e.message }); }
     }
     if (action === 'order') {
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
@@ -1721,8 +1732,7 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
 });
 
 // ─────────── مبيعات السيلز في الحسابات ───────────
-// تطبيق المبيعات على مشروع Firebase تاني، فمدير المبيعات (أو المالك/مدير النظام) لما يفتح المنصة بيبعت هنا الطلبات اللي
-// الموظفين علّموها «اشترى» برقم الطلب (followups src=rep)، والسيرفر بيسجلها باسم الموظف. وكوبونات الموظفين القديمة من السجل.
+// الأساس salesPull تحت (السيرفر لوحده). الدالة دي احتياطي: مدير المبيعات لما يفتح المنصة المتصفح بيبعت نفس الطلبات.
 export const salesAttr = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const email = req.auth?.token?.email?.toLowerCase();
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -1730,29 +1740,54 @@ export const salesAttr = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   if (!/^[\w-]{1,40}$/.test(brandId || '')) throw new HttpsError('invalid-argument', 'البراند غلط.');
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   if (modRole(m, brandId, 'sales') !== 'manager') throw new HttpsError('permission-denied', 'لمدير المبيعات بس.');
-  const names = Object.fromEntries((await db.collection(`${WS}/members`).get()).docs.map(d => [d.id, d.data().name || d.id]));
-  const col = db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`);
-  const clean = (Array.isArray(rows) ? rows : []).slice(0, 3000)
-    .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
-    .filter(r => r.order.length >= 5 && r.by.includes('@'));
-  let n = 0, batch = db.batch();
-  for (const r of clean) {
-    // رقم العميل مابيتخزنش، بس بصمته (نفس اللي في الطلب الموحّد) عشان نتأكد إن الطلب لنفس العميل اللي اتواصلنا معاه
-    const phoneHash = r.phone ? await hashPhone(r.phone) : null;
-    batch.set(col.doc('o_' + r.order), { by: r.by, name: names[r.by] || r.by, via: 'sold', orderAt: r.at, phoneHash, at: new Date() }, { merge: true });
-    if (++n % 400 === 0) { await batch.commit(); batch = db.batch(); }
+  return { ok: true, ...await recordAttr(db, WS, brandId, (Array.isArray(rows) ? rows : []).slice(0, 3000)) };
+});
+
+// سحب سلة لقاعدة المبيعات ومكتبة الآراء من السيرفر (كانوا شغالين من التطبيق القديم وهو مفتوح).
+// modules.sales.serverSync: true = شغال، false = مقفول، ولسه مااتحددش = تجربة من غير أي كتابة (الأعداد في m/sales/status/server).
+async function salesServerSync(brandId, on, ref, prev, R, now) {
+  if (on === false) return;
+  const at = new Date(now).toISOString(), dry = on !== true;
+  if (dry && now - Date.parse(prev.sync?.at || 0) < 55 * 60e3) return; // التجربة مابتغيّرش مواعيد السحب، فمرة في الساعة كفاية
+  try {
+    const r = await runSync(salesFs(), a => salesSyncData(db, WS, brandId, a), { dry, now });
+    if (r) { await ref.set({ sync: { at, dry, mode: r.mode, carts: r.carts, orders: r.orders, writes: r.writes, error: null } }, { merge: true }); console.log('salesSync', brandId, JSON.stringify(r)); }
+  } catch (e) { console.warn('salesSync', brandId, e.message); await ref.set({ sync: { at, dry, error: readError(e) } }, { merge: true }).catch(() => {}); }
+  const day = new Date(now + 3 * 36e5).toISOString().slice(0, 10);
+  if (dry || prev.libDay === day) return;
+  try {
+    const items = await libraryItems(R, 10); let done = 0;
+    for (const it of items) { const x = await uploadReview(brandId, it.id, it, 'system'); await salesFs().collection('contacts').doc(it.id).update({ driveAt: new Date().toISOString(), driveLink: x.link || '' }); done++; }
+    await ref.set({ lib: { at, done, error: null }, ...(items.length < 10 ? { libDay: day } : {}) }, { merge: true });
+  } catch (e) { console.warn('salesLib', brandId, e.message); await ref.set({ libDay: day, lib: { at, error: String(e.message).slice(0, 200) } }, { merge: true }).catch(() => {}); }
+}
+
+// السيرفر بيقرا قاعدة تطبيق المبيعات بنفسه (قراية بس، sales-db.js): نسب البيع كل ساعة، والتقارير في مواعيدها.
+// لأي براند مربوط بتطبيق مبيعات (legacyUrl). حالة آخر قراية في m/sales/status/server وبتظهر في قسم المبيعات.
+export const salesPull = onSchedule({ region: 'europe-west1', schedule: 'every 15 minutes', timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  const now = Date.now(), R = salesReader();
+  for (const b of (await db.collection(`${WS}/brands`).get()).docs) {
+    const brand = b.data(), S = brand.modules?.sales;
+    if (brand.archived || !S?.enabled || !S.legacyUrl) continue;
+    const ref = db.doc(`${WS}/brands/${b.id}/m/sales/status/server`), prev = (await ref.get()).data() || {};
+    await salesServerSync(b.id, S.serverSync, ref, prev, R, now);
+    try {
+      if (!prev.ok || !(now - Date.parse(prev.attrAt || 0) < 55 * 60e3)) {
+        const r = await recordAttr(db, WS, b.id, attrRows(await R.list('followups', ['src', '==', 'rep'])));
+        await ref.set({ ok: true, error: null, attrAt: new Date(now).toISOString(), orders: r.orders }, { merge: true });
+        console.log('salesPull', b.id, JSON.stringify(r));
+      }
+      const today = new Date(now + 3 * 36e5).toISOString().slice(0, 10);
+      for (const kind of dueKinds(now)) {
+        if ((await reportLock(b.id, kind, today).get()).exists) continue;
+        const out = await sendSalesReport(b.id, kind, await readNumbers(R, kind, now), { email: 'system', name: 'المنصة' });
+        console.log('salesReport', b.id, kind, JSON.stringify(out));
+      }
+    } catch (e) {
+      console.warn('salesPull', b.id, e.message);
+      await ref.set({ ok: false, error: readError(e), errorAt: new Date(now).toISOString() }, { merge: true }).catch(() => {});
+    }
   }
-  // كوبونات الموظفين اللي اتعملت قبل التسجيل ده (من سجل الحركات)
-  const ev = await db.collection(`${WS}/events`).where('type', '==', 'salla_coupon').where('brandId', '==', brandId).get().catch(() => ({ docs: [] }));
-  let c = 0;
-  for (const d of ev.docs) {
-    const e = d.data(), code = String(e.text || '').match(/كوبون\s+(\S+)\s+\(/)?.[1];
-    if (!code || !e.by) continue;
-    batch.set(col.doc('c_' + code.toUpperCase().replace(/[^\w-]/g, '').slice(0, 60)), { by: e.by, name: names[e.by] || e.by, via: 'coupon', at: e.at || new Date() }, { merge: true });
-    c++; if ((n + c) % 400 === 0) { await batch.commit(); batch = db.batch(); }
-  }
-  await batch.commit();
-  return { ok: true, orders: clean.length, coupons: c };
 });
 
 // ─────────── الرواتب ───────────
