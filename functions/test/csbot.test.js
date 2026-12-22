@@ -157,3 +157,16 @@ test('تصعيد مفتوح عند حد غير المستلم المحدد بي�
   assert.equal(cs.misplaced({ ...e, status: 'resolved' }, to, true), false);
   assert.equal(cs.misplaced({ ...e, resolveQueued: true }, to, true), false);
 });
+
+test('متابعة العميل: ملاحظة لازم نص، وفتح واتساب مايتكررش، واللي ماسكه أو المدير بس', () => {
+  const me = { by: 'r@x', byName: 'ر' }, t0 = new Date('2026-12-22T06:00:00Z'), at = m => new Date(+t0 + m * 6e4);
+  let l = cs.addFollow(undefined, { ...me, via: 'whatsapp' }, t0);
+  assert.equal(cs.addFollow(l, { ...me, via: 'whatsapp' }, at(5)).length, 1);
+  l = cs.addFollow(l, { ...me, note: ' رد وهيبعت العنوان ' }, at(6));
+  assert.deepEqual(l.map(f => [f.via, f.note]), [['whatsapp', ''], ['note', 'رد وهيبعت العنوان']]);
+  assert.throws(() => cs.addFollow(l, { ...me, note: ' ' }), /اكتب/);
+  const m = (email, sales) => ({ email, brands: { b: { modules: { sales } } } });
+  assert.equal(cs.canFollow(m('r@x', 'agent'), 'b', { assignee: 'R@x' }), true);
+  assert.equal(cs.canFollow(m('a@x', 'agent'), 'b', { assignee: 'r@x' }), false);
+  assert.equal(cs.canFollow(m('g@x', 'manager'), 'b', { assignee: 'r@x' }), true);
+});
