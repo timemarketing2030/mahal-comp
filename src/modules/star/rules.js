@@ -144,19 +144,32 @@ export function workDaysIn(rules, ym, today = new Date()) {
 }
 
 // الحضور من سجل الجلسات: [{email, start, lastSeen}] (ISO). بيرجّع {email: {presentDays, onTimeDays}}
-export function attendanceFromSessions(rules, sessions, ym) {
+// people (اختياري): إيميلات الفريق. لو اتبعتت، أيام الشغل اللي قبل ما المنصة تبدأ تسجّل الدخول (rules.trackSince،
+// أو أول دخول لأي حد في الشهر) بتتحسب حضور في الميعاد للكل (قرار اسلام 2026-12-21: «الشهر لغاية النهارده التزام للكل»).
+export function attendanceFromSessions(rules, sessions, ym, { people = null, today = new Date() } = {}) {
   const [hh, mm] = String(rules.shiftStart || '09:00').split(':').map(Number);
   const first = {}; // email -> {day -> أول دقيقة في اليوم}
+  let earliest = null;
   for (const s of sessions || []) {
     if (!s?.email || !s.start) continue;
     const { ymd: day, min } = localParts(s.start, rules.tz);
     if (day.slice(0, 7) !== ym) continue;
+    if (!earliest || day < earliest) earliest = day;
     const e = (first[s.email.toLowerCase()] ||= {});
     e[day] = Math.min(e[day] ?? 1e9, min);
   }
+  const isWork = d => rules.workDays.includes(new Date(d + 'T12:00:00Z').getUTCDay());
+  // أيام الشغل قبل بداية التسجيل (ولحد النهارده بس)
+  const pre = [];
+  if (people) {
+    const start = [rules.trackSince, earliest].filter(Boolean).sort()[0] || localParts(today, rules.tz).ymd;
+    const [y, m] = ym.split('-').map(Number), last = new Date(Date.UTC(y, m, 0)).getUTCDate(), now = localParts(today, rules.tz).ymd;
+    for (let i = 1; i <= last; i++) { const d = `${ym}-${String(i).padStart(2, '0')}`; if (d < start && d <= now && isWork(d)) pre.push(d); }
+  }
   const out = {};
-  for (const [email, days] of Object.entries(first)) {
-    const work = Object.entries(days).filter(([d]) => rules.workDays.includes(new Date(d + 'T12:00:00Z').getUTCDay()));
+  for (const email of new Set([...Object.keys(first), ...(people || []).map(e => String(e).toLowerCase())])) {
+    const days = { ...Object.fromEntries(pre.map(d => [d, 0])), ...(first[email] || {}) };
+    const work = Object.entries(days).filter(([d]) => isWork(d));
     out[email] = { presentDays: work.length, onTimeDays: work.filter(([, m]) => m <= hh * 60 + mm).length };
   }
   return out;

@@ -155,11 +155,8 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
     const score = Object.fromEntries((perf || []).map(r => [String(r.email).toLowerCase(), r]));
     const on = m => !!first[m.email.toLowerCase()], sc = m => score[m.email.toLowerCase()]?.score ?? -1;
     tTeam.v.textContent = `${staff.filter(on).length}/${staff.length}`; tTeam.s.textContent = 'دخلوا المنصة النهارده';
-    // أول أيام الشغل على المنصة الأرقام بتبقى قليلة (الحضور من سجل الدخول): نوضّح ده بدل ما الدرجة تبان وحشة
-    const days = Math.max(0, ...(perf || []).map(r => r.attendance?.find(a => a.id === 'presentDays')?.value || 0));
-    const early = days < 5;
-    const color = s => early ? '#6b7d92' : s >= 85 ? '#5fd3b0' : s >= 65 ? '#e7c86a' : '#ff8a80';
-    teamNote.textContent = early ? 'الأداء بيتحسب من أول ما الفريق بدأ يدخل المنصة، والدرجات هتتظبط مع أيام الشغل.' : 'الأداء من 100: الشغل المطلوب من كل واحد + الحضور + تقييم المدير.';
+    const color = s => s >= 85 ? '#5fd3b0' : s >= 65 ? '#e7c86a' : '#ff8a80';
+    teamNote.textContent = 'الأداء من 100: الشغل المطلوب من كل واحد + الالتزام + تقييم المدير. الأيام اللي قبل ما المنصة تبدأ تسجّل الدخول محسوبة التزام للكل.';
     team.replaceChildren(...staff.slice().sort((a, b) => on(b) - on(a) || sc(b) - sc(a)).map(m => {
       const e = m.email.toLowerCase(), p = score[e];
       return h('div', { class: 'dash-p' + (on(m) ? '' : ' off') },

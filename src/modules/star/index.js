@@ -7,7 +7,7 @@ import { roleIn } from '../../core/permissions.js';
 
 // الإعدادات العامة (الأوزان والسقف وأيام الشغل والدوام والمكافأة) واحدة للمنصة كلها ومدير النظام بيظبطها،
 // ومتخزنة في مستند المنصة (starRules). أرقام كل دور وتارجته وحجم شغله بتفضل لكل براند.
-const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward'];
+const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward', 'trackSince'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] !== undefined).map(k => [k, o[k]]));
 const parse = j => { try { return JSON.parse(j || '{}'); } catch { return {}; } };
 
@@ -55,7 +55,7 @@ export async function render(ctx) {
     return (attCache[ym] ||= (async () => {
       try {
         const from = ym + '-01T00:00:00Z', to = nextYm(ym) + '-01T00:00:00Z';
-        return attendanceFromSessions(rules, await store.sessions({ since: from, from, to }), ym);
+        return attendanceFromSessions(rules, await store.sessions({ since: from, from, to }), ym, { people: (await members()).map(m => m.email) });
       } catch { return null; }
     })());
   }

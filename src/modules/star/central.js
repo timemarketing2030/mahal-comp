@@ -2,7 +2,7 @@
 // نفس خطوات computeCentral في index.js: قواعد كل براند + أرقام الشهر + الحضور من سجل الدخول + أرقام الاستوديو، وبعدين combineCentral.
 import { mergeRules, starRolesOf, scoreMonth, combineCentral, attendanceFromSessions, workDaysIn, localParts, DEFAULT_RULES } from './rules.js';
 
-const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward'];
+const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward', 'trackSince'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] !== undefined).map(k => [k, o[k]]));
 const parse = j => { try { return JSON.parse(j || '{}'); } catch { return {}; } };
 const nextYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
@@ -18,7 +18,7 @@ export async function centralRows(store, brands, ym = ymNow()) {
     store.members().catch(() => []),
     store.sessions ? store.sessions({ since: ym + '-01T00:00:00Z' }).catch(() => null) : null]);
   const end = nextYm(ym) + '-01T00:00:00Z';
-  const auto = sessions ? attendanceFromSessions(CR, sessions.filter(s => s.start < end), ym) : null;
+  const auto = sessions ? attendanceFromSessions(CR, sessions.filter(s => s.start < end), ym, { people: members.map(m => m.email) }) : null;
   const final = ym < ymNow();
   const parts = await Promise.all(brands.map(async B => {
     const docs = coll => store.mdocs(B.id, 'star', coll).catch(() => []);
