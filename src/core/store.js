@@ -144,6 +144,7 @@ function demoStore() {
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
       if (name === 'productImages') return { results: data.ids.map(id => ({ id, sku: db.m?.[data.brandId]?.products?.items?.[id]?.sku, count: 0, folder: null })) };

@@ -41,6 +41,8 @@ import { channelMeta } from './channel-meta.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
+import * as SI from './seo-insights.js';
+import { rulesOf as seoRulesOf } from './checks.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -1338,16 +1340,75 @@ async function seoToken() {
   return t.access_token;
 }
 
+// أجزاء داش السيو (seoSearch بـ part): opps الفرص · products المنتجات في جوجل · track أرقام بنود الشغل · inspect فحص الفهرسة · ai زيارات الذكاء الاصطناعي
+const seoRows = new Map(); // صفوف سيرش كونسول الخام، مشتركة بين الفرص والمنتجات والمتابعة
+async function seoRaw({ brandId, site, days, today, fresh }) {
+  const key = `${brandId}|${site}|${days}|${today}`, hit = seoRows.get(key);
+  if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
+  const data = await SI.searchRows({ site, days, token: await seoToken(), today });
+  seoRows.set(key, { at: Date.now(), data });
+  if (seoRows.size > 6) seoRows.delete(seoRows.keys().next().value);
+  return data;
+}
+async function seoPart({ part, brandId, brand, site, property, days, fresh, today, me, who, refs }) {
+  const B = `${WS}/brands/${brandId}`, base = { part, linked: true };
+  if (part === 'ai') {
+    if (!property) return { ...base, noGa: true };
+    try { return { ...base, ...(await SI.aiReport({ property, days, token: await seoToken(), today })) }; }
+    catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', gaErrorText(e, property, me)); }
+  }
+  if (!site) return { ...base, noGsc: true };
+  const store = (brand.channels || []).map(c => c.type).find(t => ['salla', 'woocommerce'].includes(t)); // المتجر الأساسي: اللي موقعه بيظهر في جوجل
+  try {
+    if (part === 'opps') {
+      const d = await seoRaw({ brandId, site, days, today, fresh }), terms = SI.brandTerms(brand, site);
+      const maps = await SI.sitemaps(await seoToken(), site).catch(() => null);
+      return { ...base, site, days: d.days, from: d.from, to: d.to, terms, sitemaps: maps, ...SI.opportunities(d, terms) };
+    }
+    if (part === 'track') {
+      const items = (await db.collection(`${B}/m/seo/work`).get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.track?.key);
+      if (!items.length) return { ...base, now: {} };
+      const d = await seoRaw({ brandId, site, days: 28, today, fresh });
+      return { ...base, from: d.from, to: d.to, now: SI.trackNow(d, items) };
+    }
+    if (part === 'products') {
+      if (!store) return { ...base, noStore: true };
+      const [rem, cfg, pull, idx, d] = await Promise.all([
+        db.collection(`${B}/m/products/remote`).where('channel', '==', store).get(), db.doc(`${B}/m/products/config/journey`).get(),
+        db.doc(`${B}/m/products/config/pull_${store}`).get(), db.collection(`${B}/m/seo/index`).get(), seoRaw({ brandId, site, days, today, fresh })]);
+      const index = Object.fromEntries(idx.docs.map(x => [x.id, x.data()]));
+      return { ...base, from: d.from, to: d.to, store, pulledAt: pull.data()?.at || null, ...SI.productReport(d, rem.docs.map(x => x.data()), { rules: seoRulesOf(cfg.data()), index }) };
+    }
+    if (part === 'inspect') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'فحص الفهرسة لشغل السيو أو مدير القسم.');
+      const list = [...new Set((Array.isArray(refs) ? refs : []).map(String))].filter(x => /^[\w-]{1,40}$/.test(x)).slice(0, 10);
+      if (!list.length || !store) throw new HttpsError('invalid-argument', 'اختار منتج واحد على الأقل.');
+      const token = await seoToken(), out = {};
+      await Promise.all(list.map(async ref => {
+        const p = (await db.doc(`${B}/m/products/remote/${store}_${ref}`).get()).data();
+        if (!p?.url) { out[ref] = { error: 'مالوش لينك' }; return; }
+        try {
+          const x = { ...(await SI.inspectUrl(token, site, p.url)), at: new Date().toISOString() };
+          await db.doc(`${B}/m/seo/index/${ref}`).set(x); out[ref] = x;
+        } catch (e) { out[ref] = { error: seoError(e, site, me) }; }
+      }));
+      return { ...base, results: out };
+    }
+  } catch (e) { if (e instanceof HttpsError) throw e; console.error('seoPart', part, e); throw new HttpsError('failed-precondition', seoError(e, site, me)); }
+  throw new HttpsError('invalid-argument', 'جزء مش معروف.');
+}
+
 // أرقام السيو: سيرش كونسول (بحث جوجل) + أناليتكس (الزيارات) لو متربطين. كل واحد خطأه لوحده عشان التاني يفضل يظهر.
 export const seoSearch = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
-  const { brandId, days, fresh } = req.data || {};
-  await seoMember(req.auth, brandId);
+  const { brandId, days, fresh, part } = req.data || {};
+  const who = await seoMember(req.auth, brandId);
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
   const site = siteOf(brand.modules?.seo?.gscSite), property = gaPropertyOf(brand.modules?.seo?.gaProperty);
   const me = await serverEmail();
   if (!site && !property) return { linked: false, serverEmail: me };
   const today = riyadhToday();
+  if (part) return seoPart({ part, brandId, brand, site, property, days, fresh, today, me, who, refs: req.data.refs });
   const key = `${brandId}|${site}|${property}|${days}|${today}`, hit = seoCache.get(key);
   if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
   const token = await seoToken();
