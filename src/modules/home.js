@@ -300,7 +300,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   if (on('inbox') && ib && ib !== 'viewer') jobs.push((async () => { // صناديق السوشيال اللي لسه مااتراجعتش النهارده
     const M = await import('./inbox-model.js');
     const left = M.pending(M.netsFor(brand.modules.inbox), await store.mwhere(brand.id, 'inbox', 'days', 'date', M.today())).length;
-    if (left) out.push({ icon: '📨', text: ib === 'manager' ? 'منصات سوشيال لسه مااتراجعتش النهارده' : 'رد على الرسائل والكومنتات: منصات لسه مااتراجعتش', count: left, href: `#/${brand.id}/inbox`, ...(ib === 'manager' ? { kind: 'team' } : { warn: true }) });
+    if (left) out.push({ icon: '📨', text: ib === 'manager' ? 'منصات سوشيال لسه مااتراجعتش النهارده' : 'رد على الرسائل والكومنتات: منصات لسه مااتراجعتش', count: left, href: `#/${brand.id}/inbox`, tab: 'inbox:today', ...(ib === 'manager' ? { kind: 'team' } : { warn: true }) });
   })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
