@@ -35,7 +35,8 @@ export async function render(ctx) {
     if (!e.customerPhone) return h('div', { class: 'small muted' }, 'مفيش رقم. ', dash ? h('a', { href: dash, target: '_blank', rel: 'noopener' }, 'رد من لوحة ' + bot + ' ↗') : 'رد من لوحة ' + bot);
     const first = String(e.customerName || '').trim().split(/\s+/)[0], said = String(e.summary || '').slice(0, 200);
     const text = `هلا${first ? ' ' + first : ''} 🌿\nمعك خدمة عملاء ${brand.name}. وصلتنا رسالتك في المتجر${said ? `: «${said}»` : ''}، وأنا معك الآن. كيف أقدر أخدمك؟ 🤍`;
-    return h('a', { class: 'btn small primary', href: `https://wa.me/${e.customerPhone}?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل');
+    return h('a', { class: 'btn small primary', href: `https://wa.me/${e.customerPhone}?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener',
+      onclick: () => act({ action: 'follow', id: e.id, via: 'whatsapp' }, 'اتسجّل إنك فتحت واتساب العميل ✓') }, '📲 واتساب العميل');
   };
 
   let D = {};
@@ -85,14 +86,15 @@ export async function render(ctx) {
     const row = e => h('tr', {},
       h('td', {}, e.customerName || 'عميل', h('div', { class: 'small muted' }, dt(e.createdAt))),
       h('td', {}, REASON[e.reason] || e.reason || '—', e.priority >= 2 ? ' ' : '', e.priority >= 3 ? pill('عاجل', 'red') : null),
-      h('td', { class: 'small' }, e.summary || '—'),
+      h('td', { class: 'small' }, e.summary || '—', e.follow?.length ? h('details', { open: e.status !== 'resolved' }, h('summary', {}, `المتابعة (${e.follow.length})`),
+        e.follow.slice(-5).reverse().map(f => h('div', { class: 'muted' }, `${dt(f.at)} · ${f.byName || ''}: ${f.via === 'whatsapp' ? '📲 فتح واتساب العميل' : f.note}`))) : null),
       h('td', {}, e.assigneeName || '—'),
-      h('td', {}, e.status === 'resolved' ? pill('اتحلت', 'green') : e.resolveQueued ? pill('بيتقفل…', 'gray') : e.dueAt && Date.parse(e.dueAt) < Date.now() ? pill('متأخرة', 'red') : pill('مفتوحة', 'orange')),
-      h('td', {}, e.status !== 'resolved' ? reach(e) : null, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: () => { const note = prompt('اتحلت إزاي؟ (سطر للفريق، اختياري)') ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
+      h('td', {}, e.status === 'resolved' ? pill('اتحلت', 'green') : e.resolveQueued ? pill('بيتقفل…', 'gray') : e.follow?.length ? pill('بيتتابع', 'orange') : e.dueAt && Date.parse(e.dueAt) < Date.now() ? pill('متأخرة', 'red') : pill('مفتوحة', 'orange')),
+      h('td', {}, e.status !== 'resolved' ? reach(e) : null, e.status !== 'resolved' && !e.resolveQueued && (isMgr || e.assignee === member.email) ? h('button', { onclick: () => { const note = prompt('إيه اللي حصل مع العميل؟ (بيتسجل باسمك في المتابعة)'); if (note?.trim()) act({ action: 'follow', id: e.id, note }, 'اتسجّلت ✓'); } }, '📝 متابعة') : null, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: () => { const note = prompt('اتحلت إزاي؟ (سطر للفريق، اختياري)') ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
     const table = list => h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, ['العميل', 'السبب', 'الملخص', 'مع مين', 'الحالة', ''].map(x => h('th', {}, x)))), h('tbody', {}, list.map(row))));
     return h('div', {},
-      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. كلّم العميل على واتساب من الزرار، وبعدين «اتحلت» هنا أو «خلصت» في مهامي.`),
+      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. كلّم العميل على واتساب من الزرار، وسجّل اللي حصل من «متابعة»، ولما يخلص «اتحلت» هنا أو «خلصت» في مهامي.`),
       openE.length ? table(openE.sort((a, b) => String(a.dueAt).localeCompare(String(b.dueAt)))) : empty('مفيش تصعيدات مفتوحة 🎉'),
       done.length ? [h('h3', {}, 'اتحلت مؤخرًا'), table(done)] : null);
   }
