@@ -1,6 +1,7 @@
 // داشبورد الإعلانات من الربط المباشر (ميتا، سناب، تيك توك، جوجل) + مبيعات البراند الفعلية من المنصة.
 // كل الأرقام من Firebase (adsDashboard على السيرفر)، مفيش شيت ولا سكريبت.
 import { h, empty, money } from '../../core/ui.js';
+import { uiError } from '../../core/dialog.js';
 import { goalsCfg, settledTo, settledRoas, monthPlan, yearRows } from './goals-model.js';
 import { byAdCampaign } from '../influencers/model.js';
 import { brandSeasons, adSeasons, AD_PHASES, SEASON_KINDS } from '../../core/seasons.js';
@@ -127,7 +128,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
           h('td', {}, h('select', { onchange: async e => {
             e.target.disabled = true;
             try { await store.call('adsUtmMap', { brandId: brand.id, utm: u.utm, campaignId: e.target.value }); await load(); }
-            catch (err) { alert(err.message); e.target.disabled = false; }
+            catch (err) { uiError(err.message); e.target.disabled = false; }
           } }, h('option', { value: '' }, 'اختار الحملة…'),
             r.campaigns.map(c => h('option', { value: c.campaignId }, `${PLAT[c.platform] || c.platform} · ${c.name || c.campaignId}`)))))))))) : null;
     const notes = [

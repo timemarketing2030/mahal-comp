@@ -1,6 +1,7 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
+import { uiConfirm, uiPrompt } from '../core/dialog.js';
 import { chatState, onChat, isUnread, chatAboutTask } from '../core/chat.js';
 import { isLeader } from '../core/permissions.js';
 
@@ -305,10 +306,10 @@ export async function render({ store, member, user }) {
       const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
       const st = taskLive.get(t.id) || t.state || 'open', last = taskLast.get(t.id) === m.id;
       const run = async (btn, data, ok, next) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (next) taskLive.set(t.id, next); btn.parentNode?.querySelectorAll('button').forEach(b => b.disabled = true); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
-      const done = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); const note = prompt('تحب تكتب ملاحظة للي نزّلها؟ (اختياري — والصور ابعتها هنا في الشات)', ''); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done'); } }, '✓ خلصت');
+      const done = h('button', { class: 'pill', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('تحب تكتب ملاحظة للي نزّلها؟ اختياري، والصور ابعتها هنا في الشات.', '', { long: true, ok: '✓ خلصت' }); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done'); } }, '✓ خلصت');
       const nudge = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(nudge, { action: 'remind', id: t.id }, '⏰ اتبعتله تذكير.'); } }, '⏰ فكّره');
       const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved'); } }, '👍 اعتمد');
-      const redo = h('button', { class: 'pill warn', onclick: ev => { ev.stopPropagation(); const note = prompt('محتاج يتعدّل إيه؟ (هترجعله المهمة مفتوحة)', ''); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
+      const redo = h('button', { class: 'pill warn', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
       const judge = !mineT && (t.by === s.email || isLeader(member));
       return h('div', { class: 'msg-task' },
         fileEl || null,
@@ -334,7 +335,7 @@ export async function render({ store, member, user }) {
         mine && !m.sticker && Date.now() - new Date(m.at) < 86400000 ? h('button', { title: 'تعديل', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
         canPinHere ? h('button', { title: 'ثبّت فوق المحادثة', onclick: ev => { ev.stopPropagation(); act(m, 'pin'); } }, '📌') : null,
         isLeader(member) && !m.sticker ? h('button', { title: 'اعملها مهمة', onclick: ev => { ev.stopPropagation(); toTask(m); } }, '✅') : null,
-        mine || boss ? h('button', { title: 'مسح', onclick: ev => { ev.stopPropagation(); if (confirm('تمسح الرسالة دي عند الكل؟')) act(m, 'delete'); } }, '🗑️') : null);
+        mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
         : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)

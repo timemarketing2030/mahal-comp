@@ -1,5 +1,6 @@
 // جدول الطلبات الموحّد: بيظهر جوه مساحة كل منصة في «المنصات» (طلباتها بس)، وفي «كل الطلبات» بكل المنصات. شوف channels.js
 import { h, money, dateShort, empty } from '../core/ui.js';
+import { uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 
@@ -24,17 +25,17 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
       const note = h('input', { placeholder: 'ملاحظة (اختياري)', style: 'width:100%;margin-top:6px' });
       const go = h('button', { class: 'primary small', onclick: async () => {
         const st = statuses.find(s => String(s.id) === pick.value); if (!st) return;
-        if (!confirm(`تغيّر حالة طلب #${o.number} في سلة لـ «${st.name}»؟ العميل ممكن يوصله إشعار من سلة.`)) return;
+        if (!await uiConfirm(`تغيّر حالة طلب #${o.number} في سلة لـ «${st.name}»؟ العميل ممكن يوصله إشعار من سلة.`, { ok: 'غيّر الحالة' })) return;
         go.disabled = true; go.textContent = 'بيغيّر…';
         try {
           const r = await store.call('sallaTools', { brandId: brand.id, action: 'setStatus', args: { refs: [String(o.number)], statusId: st.id, note: note.value.trim().slice(0, 200) || undefined } });
           const x = (r || [])[0] || r?.[0];
           if (x && x.ok === false) throw new Error(x.msg || 'ماتغيّرتش');
           cell.replaceChildren(h('span', { class: 'pill green' }, st.name), h('small', { class: 'muted' }, ' ✓ اتغيرت'));
-        } catch (e) { go.disabled = false; go.textContent = 'غيّر'; alert('ماتغيّرتش: ' + e.message); }
+        } catch (e) { go.disabled = false; go.textContent = 'غيّر'; uiError(e.message, { title: 'الحالة ماتغيّرتش' }); }
       } }, 'غيّر');
       cell.replaceChildren(h('div', { class: 'st-edit' }, pick, note, h('div', { class: 'chips', style: 'margin-top:6px' }, go, h('button', { class: 'link', onclick: draw }, 'إلغاء'))));
-    } catch (e) { alert(e.message); }
+    } catch (e) { uiError(e.message); }
   };
   const tbody = h('tbody'), more = h('div');
   // طلب «نسخة» (طلب منصة تانية متعمل في المتجر عشان البوليصة) بيفضل ظاهر للتجهيز، بس بعلامة ومابيتعدّش
