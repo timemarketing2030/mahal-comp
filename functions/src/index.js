@@ -839,11 +839,11 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       try { await lock.create({ at: new Date(), by: email }); } catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return res.json({ dup: true }); throw e; }
       const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
       const f = formatReport(rep, brand.name || '');
-      if (!f) { await lock.set({ skipped: 'all-started' }, { merge: true }); return res.json({ sent: 0, skipped: true }); }
+      if (!f) { await lock.set({ skipped: 'all-started', brandId, kind: rep.kind, date: rep.date, rep }, { merge: true }); return res.json({ sent: 0, skipped: true }); }
       const mem = await db.collection(`${WS}/members`).get();
       const to = mem.docs.filter(d => d.data().isAdmin).map(d => d.id);
       const out = await notifyUsers(to, { type: 'report', title: f.title, body: f.body, long: true, link: `#/${brandId}/sales`, brandId }, { email, name: 'تطبيق المبيعات' });
-      await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body }, { merge: true });
+      await lock.set({ sent: out.sent, pushed: out.pushed, title: f.title, body: f.body, brandId, kind: rep.kind, date: rep.date, rep }, { merge: true });
       return res.json(out);
     }
     if (action === 'libUpload') { // مكتبة آراء العملاء على الدرايف (بدل مهمة Claude المجدولة): رأي واحد في كل طلب، ومرة واحدة لكل رأي
@@ -1946,6 +1946,14 @@ function aiTools(me, members, brands) {
         db.collection(`${base}/reports`).orderBy('at', 'desc').limit(1).get()]);
       return ai.csbotDigest(es.docs.map(d => ({ id: d.id, ...d.data(), reasonLabel: cs.reasonLabel(d.data().reason) })), qs.docs.map(d => ({ id: d.id, ...d.data() })), rep.docs[0]?.data() || null);
     },
+    sales_status: async ({ brandId }) => {
+      const b = brandOf(brandId); need(b.id, ['sales']);
+      const pre = `salesreport_${b.id}_`;
+      const docs = (await db.collection(`${WS}/counters`).where(FieldPath.documentId(), '>=', pre).where(FieldPath.documentId(), '<', pre + '\uf8ff').get()).docs
+        .map(d => d.data()).filter(x => x.rep).sort((x, y) => String(y.date).localeCompare(String(x.date)));
+      const last = k => docs.find(x => x.kind === k)?.rep || null;
+      return { note: 'أرقام فريق المبيعات من تقارير تطبيق المبيعات (بتتبعت لما مدير يفتح التطبيق). مفيش تفاصيل عملاء.', lastDay: last('day'), lastWeek: last('week'), lastStart: last('start') };
+    },
     team_activity: async ({ date }) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) throw new Error('التاريخ لازم YYYY-MM-DD.');
       const team = ai.visibleTeam(me, members);
@@ -2023,7 +2031,7 @@ async function executeAction(me, kind, p) {
     if (p.due) up.due = p.due;
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
     await ref.update(up);
-    if (p.done || p.cancel || p.assignee) await clearNotices('task:' + p.taskId);
+    if (p.done || p.cancel || p.assignee) await Promise.all(['task:', 'taskdue:', 'taskoverdue:'].map(k => clearNotices(k + p.taskId)));
     if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
     else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
     return { done: 'المهمة اتعدّلت.' };
@@ -2157,6 +2165,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (t.done) return { ok: true };
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
+    await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
@@ -2742,4 +2751,49 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
     if (['saveKey', 'refresh'].includes(act)) await oneupStatRef.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true }).catch(() => {});
     throw new HttpsError('failed-precondition', e.message);
   }
+});
+
+// ─────────── متابعة المهام وملخص الصبح (من غير AI) ───────────
+export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'every day 09:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 300 }, async () => {
+  const today = riyadhDay();
+  const ts = (await db.collection(`${WS}/tasks`).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+  const { notes, mark } = ai.taskFollowups(ts, today);
+  for (const n of notes) await notifyUsers(n.to, { type: 'task', key: n.key, title: n.title, body: n.body, link: n.boss ? '#/all/tasks' : '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('taskFollowup', e.message));
+  for (const id of mark) await db.doc(`${WS}/tasks/${id}`).set({ overdueNotified: true }, { merge: true });
+  console.log('taskFollowup', today, notes.length);
+});
+
+export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'every day 08:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  const today = riyadhDay(), yday = riyadhDay(Date.now() - 864e5);
+  const [members, brands] = await Promise.all([allMembers(), allBrands()]);
+  const leaders = members.filter(m => ai.canUseAssistant(m) && !m.disabled);
+  if (!leaders.length) return;
+  const stats = {};
+  for (const b of brands) {
+    const s = stats[b.id] = { name: b.name || b.id, currency: b.currency || 'SAR' };
+    const on = id => b.modules?.[id]?.enabled === true;
+    try {
+      const st = new Date(Date.parse(yday + 'T00:00:00+03:00')).toISOString(), en = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
+      const os = (await db.collection(`${WS}/brands/${b.id}/orders`).where('createdAt', '>=', st).where('createdAt', '<', en).select('status', 'total').get()).docs.map(d => d.data());
+      const d = ai.ordersDigest(os); s.orders = d.orders; s.sales = d.sales;
+    } catch (e) { console.warn('brief orders', b.id, e.message); }
+    if (on('csbot')) try {
+      const es = (await db.collection(`${csBase(b.id)}/escalations`).where('status', 'in', ['open', 'assigned']).limit(200).get()).docs.map(d => d.data());
+      s.escalations = es.length; s.overdueEscalations = es.filter(e => Date.parse(e.dueAt) < Date.now()).length;
+    } catch (e) { console.warn('brief csbot', b.id, e.message); }
+    if (on('products')) try {
+      const base = `${WS}/brands/${b.id}/m/products`;
+      const [cfg, its] = await Promise.all([journeyCfg(b.id), db.collection(`${base}/items`).select('name', 'sku', 'status', 'journey', 'deleted', 'qty', 'createdAt').get()]);
+      s.stuck = ai.productsDigest(cfg, its.docs.map(d => ({ id: d.id, ...d.data() })), [], { where: (c, x) => J.whereIs(c, x, {}), since: J.since }).stuckCount;
+    } catch (e) { console.warn('brief products', b.id, e.message); }
+  }
+  const tasks = (await db.collection(`${WS}/tasks`).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
+  let sent = 0;
+  for (const m of leaders) {
+    const br = ai.morningBrief(m, brands, stats, tasks, today);
+    if (!br) continue;
+    await notifyUsers([m.email], { type: 'report', key: `brief:${m.email}:${today}`, title: br.title, body: br.body, long: true, link: '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('brief', m.email, e.message));
+    sent++;
+  }
+  console.log('morningBrief', today, sent);
 });

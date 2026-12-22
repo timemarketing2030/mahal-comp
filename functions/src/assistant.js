@@ -100,6 +100,7 @@ export const TOOLS = [
   { name: 'tasks_list', description: 'مهام الفريق اللي جوه صلاحيته (المفتوحة افتراضيًا).', input_schema: S({ brandId: str('اختياري'), assignee: str('إيميل (اختياري)'), includeDone: { type: 'boolean' } }) },
   { name: 'products_status', description: 'المنتجات ورحلة المنتج في براند: كام منتج في كل مرحلة ومين عليها، والمنتجات الواقفة بقالها أكتر من 3 أيام، والطلبات الجديدة المفتوحة، والمنتجات اللي نفدت.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'csbot_status', description: 'خدمة العملاء (أصيل على المتجر): التصعيدات المفتوحة ومين ماسكها وأولويتها، والأسئلة اللي ماتجاوبتش، وآخر تقرير أسبوعي.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
+  { name: 'sales_status', description: 'فريق المبيعات وخدمة العملاء: آخر تقرير يومي وأسبوعي (تواصل، سلات اترجعت، مبيعات الموظفين، رضا العملاء، الشكاوى) من تطبيق المبيعات.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'team_activity', description: 'مين من الفريق دخل المنصة في يوم معين وقعد قد إيه (للمديرين).', input_schema: S({ date: date('اليوم') }, ['date']) },
   {
     name: 'assign_tasks',
@@ -409,4 +410,44 @@ export async function aiOnce({ cfg, system, prompt, fetchImpl = fetch }) {
   const client = new Anthropic({ apiKey: cfg.claude.apiKey, maxRetries: 2, timeout: 120e3 });
   const res = await client.messages.create({ model: cfg.claude.model || DEFAULT_MODEL, max_tokens: 4000, system, messages: [{ role: 'user', content: prompt }] });
   return res.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+}
+
+// ───────── متابعة المهام المتأخرة (كل يوم الصبح) ─────────
+// صاحب المهمة: تفكير كل يوم (النهارده ميعادها، أو متأخرة). اللي نزّلها: مرة واحدة أول ما تتأخر.
+export function taskFollowups(tasks, today) {
+  const out = [], mark = [];
+  for (const t of tasks) {
+    if (t.done || t.cancelled || !t.assignee || !/^\d{4}-\d{2}-\d{2}$/.test(t.due || '')) continue;
+    if (t.due === today) out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⏰ النهارده آخر ميعاد: ${t.title}`, body: t.details || '', id: t.id });
+    else if (t.due < today) {
+      const late = Math.round((Date.parse(today) - Date.parse(t.due)) / dayMs);
+      out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
+      if (!t.overdueNotified && t.by && t.by !== t.assignee) {
+        out.push({ to: [t.by], key: `taskoverdue:${t.id}`, title: `⚠️ ${t.assigneeName || t.assignee} اتأخر في: ${t.title}`, body: `كان ميعادها ${t.due} ولسه ماخلصتش.`, id: t.id, boss: true });
+        mark.push(t.id);
+      }
+    }
+  }
+  return { notes: out, mark };
+}
+
+// ───────── ملخص الصبح لكل مدير ─────────
+// stats[brandId] = { name, orders?, sales?, currency, escalations?, overdueEscalations?, stuck?, questions? }
+export function morningBrief(me, brands, stats, tasks, today) {
+  if (!canUseAssistant(me)) return null;
+  const lines = [];
+  for (const b of brands) {
+    if (!isBoss(me) && !me.brands?.[b.id]) continue;
+    const s = stats[b.id]; if (!s) continue;
+    const part = [];
+    if (s.orders != null && ['orders', 'accounting', 'fulfillment'].some(m => canRead(me, b.id, m))) part.push(`امبارح ${s.orders} طلب بـ ${Math.round(s.sales).toLocaleString('en-US')} ${s.currency === 'SAR' ? 'ر.س' : s.currency}`);
+    if (s.escalations && ['csbot', 'sales'].some(m => canRead(me, b.id, m))) part.push(`${s.escalations} تصعيد مفتوح${s.overdueEscalations ? ` (${s.overdueEscalations} متأخر)` : ''}`);
+    if (s.stuck && canRead(me, b.id, 'products')) part.push(`${s.stuck} منتج واقف أكتر من 3 أيام`);
+    if (part.length) lines.push(`• ${s.name}: ${part.join('، ')}`);
+  }
+  const mine = tasks.filter(t => !t.done && !t.cancelled && /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') && t.due < today)
+    .filter(t => t.by === me.email || isBoss(me) || brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'));
+  if (mine.length) lines.push(`• مهام متأخرة عند فريقك: ${mine.length} (${[...new Set(mine.map(t => t.assigneeName || t.assignee))].slice(0, 4).join('، ')})`);
+  if (!lines.length) return null;
+  return { title: '☀️ ملخص الصبح', body: lines.join('\n') };
 }
