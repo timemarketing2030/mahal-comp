@@ -5,6 +5,7 @@
 // في الحسابات كمصروف تسويق، وبياخد باك أب لشيت «باك أب - <البراند>» لو فيه تغيير.
 import { h, card, empty, money } from '../../core/ui.js';
 import { uiConfirm, uiForm } from '../../core/dialog.js';
+import { openScripts } from './scripts.js';
 import { undoToast } from '../../core/undo.js';
 import * as M from './model.js';
 import { libraryTab, uploadBox, mediaCard } from './library.js';
@@ -451,7 +452,13 @@ export async function render(ctx) {
     };
     drawPeople();
     const payAmount = h('label', { class: 'inf-f', hidden: v.pay.kind === 'product' }, h('span', {}, `المبلغ لكل بلوجر (${cur})`), inp(v.pay, ['amount'], { inputmode: 'decimal', dir: 'ltr' }));
-    const scriptText = h('label', { class: 'inf-f inf-wide', hidden: v.script.mode !== 'script' }, h('span', {}, 'السكريبت'), h('textarea', { rows: 4, oninput: e => { v.script.text = e.target.value; } }, v.script.text || ''));
+    const sc = v.scripts || {};
+    const scriptText = h('div', { class: 'inf-wide', hidden: v.script.mode !== 'script' },
+      h('label', { class: 'inf-f' }, h('span', {}, 'فكرة عامة للسكريبت (اختياري)'), h('textarea', { rows: 2, oninput: e => { v.script.text = e.target.value; } }, v.script.text || '')),
+      h('div', { class: 'inf-scripts-box' },
+        h('b', {}, '✍️ جدول السكريبتات'), v.id ? h('span', { class: 'pill' + (sc.status === 'approved' ? ' green' : sc.status === 'written' || sc.status === 'changes' ? ' red' : '') }, M.SCRIPT_STATUS[sc.status || 'draft'] + (sc.by === 'writer' && sc.writerName ? ' · ' + sc.writerName : '')) : null,
+        v.id ? h('button', { type: 'button', class: 'primary', onclick: () => openScripts({ store, brandId: brand.id, id: v.id, onChange: () => draw() }) }, 'افتح الجدول')
+          : h('span', { class: 'muted small' }, 'احفظ الكامبين الأول، وبعدها تملا الجدول بنفسك أو تبعته لكاتب المحتوى.')));
     const save = async () => {
       if (!String(v.name || '').trim()) { msg.textContent = '⚠️ اكتب اسم الكامبين.'; return; }
       if (!chosen.size) { msg.textContent = '⚠️ ضيف بلوجر واحد على الأقل.'; return; }
@@ -508,7 +515,8 @@ export async function render(ctx) {
       list.length ? h('div', { class: 'inf-camps' }, list.map(c => { const s = M.campaignSummary(c, collabs, stats);
         return h('button', { class: 'inf-camp', onclick: () => openCampaign(c) },
           h('b', {}, c.name), h('small', { class: 'muted' }, [multiBrand ? brandName(c.brandId) : '', c.date, c.time, M.DELIVERY[c.delivery]?.split(' (')[0]].filter(Boolean).join(' · ')),
-          h('span', {}, `${s.count} بلوجر · نزّل ${s.published}`), c.closed ? h('small', { class: 'muted' }, 'خلص') : null); }))
+          h('span', {}, `${s.count} بلوجر · نزّل ${s.published}`),
+          c.script?.mode === 'script' ? h('small', { class: c.scripts?.status === 'written' ? 'warn-text' : 'muted' }, '✍️ ' + M.SCRIPT_STATUS[c.scripts?.status || 'draft']) : null, c.closed ? h('small', { class: 'muted' }, 'خلص') : null); }))
         : h('p', { class: 'muted small' }, 'لسه مفيش كامبينات. علّم على كذا بلوجر من تاب «البلوجرز» ودوس «ضيفهم لكامبين»، أو دوس «+ كامبين».'));
   }
 

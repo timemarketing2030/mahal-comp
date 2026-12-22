@@ -25,3 +25,16 @@ test('campaignSummary بيعد البلوجرز واللي نزّلوا', () => 
 test('brandOf: براند التعاون ولا البيت', () => {
   assert.equal(M.brandOf({ brandId: 'b2' }, 'b1'), 'b2'); assert.equal(M.brandOf({}, 'b1'), 'b1');
 });
+
+test('scriptFor: سطر البلوجر بيغلب الفكرة العامة، والارتجال من غير نص', () => {
+  const c = { ...camp, scripts: { status: 'approved', ref: 'https://x.co/r', rows: { p1: { text: 'سكريبت لولو' } } } };
+  assert.deepEqual(M.scriptFor(c, 'p1'), { mode: 'script', text: 'سكريبت لولو', ref: 'https://x.co/r', approved: true });
+  assert.equal(M.scriptFor(c, 'p9').text, 'قول كذا');
+  assert.deepEqual(M.scriptFor({ ...c, script: { mode: 'free' } }, 'p1'), { mode: 'free', text: '' });
+  assert.equal(M.collabFromCampaign(c, person).script.text, 'سكريبت لولو');
+});
+test('cleanRows: بلوجرز الكامبين بس، ولينك https بس، والكاتب من غير ريفرنس', () => {
+  const r = M.cleanRows({ p1: { text: 'x', ref: 'javascript:alert(1)' }, p2: { text: 'y' }, zz: { text: 'z' } }, ['p1', 'p2']);
+  assert.deepEqual(Object.keys(r), ['p1', 'p2']); assert.equal(r.p1.ref, '');
+  assert.equal('ref' in M.cleanRows({ p1: { text: 'x', ref: 'https://a.b/c' } }, ['p1'], { refs: false }).p1, false);
+});
