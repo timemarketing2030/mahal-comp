@@ -2,7 +2,7 @@
 import { h } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
-import { editWork, removeWork } from './work-edit.js';
+import { editWork, removeWork, takeOut } from './work-edit.js';
 
 export const ui = { days: 28, tab: 'home', opp: 'lowCtr', prod: 'none', prodQ: '', prodN: 30, show: 'open' };
 export const n0 = v => new Intl.NumberFormat('en-US').format(Math.round(+v || 0));
@@ -89,11 +89,12 @@ export function toWork(ctx, item, workIds) {
   if (!canEdit(ctx.role)) return null;
   const id = `${item.type}-${hash(item.key)}`, box = h('span', { class: 'seo-inwork' });
   // البند نزل: يتعدّل أو يتشال من مكانه، من غير ما تروح «شغل السيو»
+  const act = (label, title, fn) => h('button', { class: 'btn small', title, onclick: async e => {
+    const btn = e.currentTarget; btn.disabled = true;
+    try { await fn(ctx, id, what => what === 'removed' ? removed() : back()); } catch (err) { uiError(err.message); } finally { btn.disabled = false; }
+  } }, label);
   const added = () => box.replaceChildren(h('span', { class: 'pill green' }, '✓ في الشغل'),
-    h('button', { class: 'btn small', onclick: async e => {
-      const btn = e.currentTarget; btn.disabled = true;
-      try { await editWork(ctx, id, what => what === 'removed' ? removed() : back()); } catch (err) { uiError(err.message); } finally { btn.disabled = false; }
-    } }, '✏️ عدّل أو شيل'));
+    act('↩️ رجّعها زي ما كانت', 'شيلها من شغل السيو', takeOut), act('✏️ عدّل', 'عدّل المطلوب والتفاصيل', editWork));
   const removed = () => { workIds?.delete(id); forget(ctx.brand.id, 'track'); b.disabled = false; box.replaceChildren(b); };
   const back = () => { workIds?.add(id); added(); };
   const b = h('button', { class: 'btn small', onclick: async () => {

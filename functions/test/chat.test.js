@@ -133,3 +133,19 @@ test('رسالة صوتية: المدة بتتحفظ للصوت بس', () => {
   assert.equal(chat.cleanFile({ url, name: 'a.pdf', type: 'application/pdf', size: 1000, dur: 12 }, 'all', 'bk').dur, undefined);
   assert.equal(chat.checkUpload({ name: 'v.webm', type: 'audio/webm', size: 5000 }), '');
 });
+
+test('رجّعها مفتوحة: صاحب المهمة بس، وقبل الاعتماد', () => {
+  const t = { assignee: 'a@x.co', by: 'b@x.co', done: true };
+  assert.equal(chat.reopenBlock(t, 'a@x.co'), null);
+  assert.ok(chat.reopenBlock(t, 'b@x.co')); assert.ok(chat.reopenBlock(null, 'a@x.co'));
+  assert.ok(chat.reopenBlock({ ...t, done: false }, 'a@x.co')); assert.ok(chat.reopenBlock({ ...t, cancelled: true }, 'a@x.co'));
+  assert.match(chat.reopenBlock({ ...t, approvedAt: new Date(), approvedByName: 'سعد' }, 'a@x.co'), /اتعتمد من سعد/);
+});
+
+test('تراجع عن الاعتماد: اللي اعتمد بس، وخلال 10 دقايق', () => {
+  const now = Date.now(), ts = ago => ({ toMillis: () => now - ago * 60000 }), t = { assignee: 'a@x.co', done: true, approvedBy: 'b@x.co', approvedAt: ts(5) };
+  assert.equal(chat.unapproveBlock(t, 'b@x.co', now), null);
+  assert.ok(chat.unapproveBlock(t, 'c@x.co', now)); assert.ok(chat.unapproveBlock(t, 'a@x.co', now));
+  assert.match(chat.unapproveBlock({ ...t, approvedAt: ts(11) }, 'b@x.co', now), /10 دقايق/);
+  assert.ok(chat.unapproveBlock({ ...t, approvedAt: null }, 'b@x.co', now)); assert.ok(chat.unapproveBlock({ ...t, done: false }, 'b@x.co', now));
+});

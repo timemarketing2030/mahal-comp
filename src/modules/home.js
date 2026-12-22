@@ -7,6 +7,7 @@ import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
+import { doneToast, reopenBtn } from '../core/task-undo.js';
 
 // طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
 const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر/;
@@ -121,7 +122,9 @@ export function taskRow(store, { task: t, icon }) {
     done.disabled = true;
     try {
       await store.call('teamTask', { action: 'done', id: t.id, note });
-      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت'), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
+      const was = [...li.childNodes], back = () => { done.disabled = false; li.replaceChildren(...was); };
+      doneToast(store, t, back);
+      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
     }
     catch (e) { done.disabled = false; uiError(e.message); }
   } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');

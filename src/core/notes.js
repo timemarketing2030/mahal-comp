@@ -4,6 +4,7 @@
 import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
 import { isLeader } from './permissions.js';
+import { doneToast, reopenBtn } from './task-undo.js';
 
 const fmt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso)) : '';
 export const noteState = t => t.done ? '✓ خلصت' : t.seenAt ? '👁️ استلم' : '⏳ لسه ماشافهاش';
@@ -27,8 +28,9 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
         t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; } } }, '👁️ استلمت'),
         h('button', { class: 'primary', onclick: async e => {
           const note = await uiPrompt('تحب ترد بكلمة؟ (اختياري)', '', { long: true, ok: '✓ خلصت' }); if (note === null) return;
-          e.target.disabled = true; try { await store.call('teamTask', { action: 'done', id: t.id, note }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; }
+          e.target.disabled = true; try { await store.call('teamTask', { action: 'done', id: t.id, note }); load(); doneToast(store, t, load); } catch (x) { uiError(x.message); e.target.disabled = false; }
         } }, '✓ خلصت')));
+      if (t.assignee === me && t.done && !t.approved && !t.approvedAt && !t.cancelled && !user?.realEmail) li.append(h('div', { class: 'chips' }, reopenBtn(store, t, load)));
       return li;
     }));
   };
