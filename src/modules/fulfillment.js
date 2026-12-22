@@ -587,7 +587,7 @@ export async function render(ctx) {
           role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`${os.length} طلب ${CONNECTORS[ch]?.name || ch} اتجهزوا؟ هيدخلوا تجميعة ${CONNECTORS[ch]?.name || ch} المفتوحة، ولما تسلّمها دوس «✅ اتبعتت».`, async () => {
             const r = await store.call('bundles', { brandId: brand.id, action: 'addChannel', channel: ch, numbers: os.map(o => String(o.number)) });
             toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'كلهم في التجميعة قبل كده'); }) }, '✅ اتجهزوا ← التجميعة') : null,
-          h('a', { class: 'btn small', href: `#/${brand.id}/channels` }, 'تفاصيل المنصة ←')));
+          h('a', { class: 'btn small', href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'channels:' + ch) }, 'تفاصيل المنصة ←')));
     });
   }
 

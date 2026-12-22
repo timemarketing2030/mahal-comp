@@ -8,6 +8,7 @@
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // ownerMain القسم بيظهر في القايمة الأساسية للمالك (مراقب)؛ الباقي تحت «باقي الأقسام» عشان القايمة ماتتوهوش
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
+// under     القسم اتدمج جوه قسم تاني: مش في القايمة ولينكه بيفتح القسم ده (زي الطلبات جوه المنصات)، بس دوره وتفعيله وقناة الشات بتاعته زي ما هي
 // status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
 // config    إعدادات القسم لكل براند (بتظهر في إعدادات البراند لما القسم يتفعّل)
@@ -18,13 +19,14 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./home.js'),
   },
   {
-    id: 'orders', ownerMain: true, name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
-    requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
+    // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة
+    id: 'orders', under: 'channels', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
+    requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./channels.js'),
   },
   {
     // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) بخصائصها. مالهوش تفعيل: بيظهر لأي براند عنده منصة بيع،
     // لأي حد بيشوف الطلبات (نفس صلاحية قراية الطلبات)، ومسؤول القناة بيلاقي قناته الأول.
-    id: 'channels', name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
+    id: 'channels', ownerMain: true, name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
     roles: ['viewer'], load: () => import('./channels.js'),
   },
   {

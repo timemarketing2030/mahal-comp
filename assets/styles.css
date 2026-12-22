@@ -166,6 +166,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
   .orders-table .o-cu { grid-column:1 / -1; } .orders-table .o-dt { font-size:.85em; color:var(--muted); }
   .orders-table .o-tot { font-weight:700; text-align:end; } .orders-table .o-st { grid-column:1; }
   .orders-table .o-ex { grid-column:1 / -1; font-size:.8em; } .orders-table .o-ex:empty { display:none; }
+  .orders-table .o-it { grid-column:1 / -1; max-width:none; white-space:normal; } .orders-table .o-it:empty { display:none; }
   .filters { flex-wrap:wrap; }
 }
 /* الموظف المثالي */
@@ -536,7 +537,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .channels a.btn.small { padding:7px 14px; font-size:.85em; border-radius:9px; text-decoration:none; }
 .channels .card > a.btn.small { border:1px solid var(--line); color:var(--ink); background:#fff; }
 .ch-actions a.btn { border:1px solid var(--line); color:var(--ink); background:#fff; } .ch-actions a.btn.primary { color:#fff; border-color:var(--brand); background:var(--brand); }
-.ch-alert { display:flex; align-items:center; gap:6px; padding:12px 16px; border-radius:var(--r); background:#fff6e0; border:1px solid #f1d58a; color:#7a5300; text-decoration:none; }
+.ch-alert { width:100%; font:inherit; text-align:start; cursor:pointer; display:flex; align-items:center; gap:6px; padding:12px 16px; border-radius:var(--r); background:#fff6e0; border:1px solid #f1d58a; color:#7a5300; text-decoration:none; }
 .ch-alert .ch-go { margin-inline-start:auto; font-weight:600; }
 .ch-kpis { display:grid; grid-template-columns:1.5fr repeat(5,1fr); gap:10px; }
 .ch-kpi { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:14px 16px; display:flex; flex-direction:column; gap:4px; min-width:0; }
@@ -562,7 +563,8 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .ch-top-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; } .ch-top-n { flex:none; white-space:nowrap; }
 .ch-meter { height:6px; background:var(--bg); border-radius:3px; margin-top:5px; overflow:hidden; } .ch-meter.big { height:10px; border-radius:5px; }
 .ch-meter i { display:block; height:100%; background:var(--brand); border-radius:inherit; }
-.ch-orders td.ch-items { max-width:340px; overflow:hidden; text-overflow:ellipsis; }
+.orders-table .o-it { max-width:320px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ch-sub { margin-bottom:12px; } .ch-sub button { padding:6px 14px; border-radius:10px; font-size:.9em; }
 .ch-more summary { cursor:pointer; }
 @media (max-width:1100px) { .ch-kpis { grid-template-columns:repeat(3,1fr); } }
 @media (max-width:800px) { .ch-grid { grid-template-columns:1fr; } .ch-kpis { grid-template-columns:1fr 1fr; } .ch-kpi.main, .ch-kpi:last-child { grid-column:span 2; } .ch-actions { width:100%; } }
