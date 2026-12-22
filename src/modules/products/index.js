@@ -96,6 +96,7 @@ export async function render(ctx) {
     try {
       if (!state.items) await load();
       const env = { ...ctx, channel, can, live, state, redraw: draw, reload: load, save: it => saveItem(env, it) };
+      env.seen = can.full ? live : live.filter(c => productChannels(member, brand).includes(c)); // المنصات اللي الشخص يشوف حالة المنتجات عليها
       env.extra = [!home && ['catalog', '📋 الكتالوج', () => catalogTab(env)], ['cols', '🧩 الأعمدة والمخزون', () => settingsTab(env)]].filter(Boolean);
       body.replaceChildren(channel ? channelSpace(env, channel) : journeyTab(env));
     } catch (e) { body.replaceChildren(h('p', { class: 'err' }, '⚠️ ' + e.message)); }
@@ -115,8 +116,8 @@ const customFields = s => (s.fields || []).filter(f => f && f.id && f.label);
 // ─────────── حفظ ───────────
 async function saveItem(env, it, what) {
   const { store, brand, can, state, live } = env;
-  // تعديل في الاسم أو الوصف أو الصور: المنصات غير الأساسية بتاخد باله ويرجعلها في «🧩 تجهيز»
-  if (it.id) { const pc = P.keepSrc(it, state?.src?.get(it.id), (live || []).filter(c => !P.isPrimary(c, state.settings?.channels?.[c] || {}))); if (pc) it.perChannel = pc; }
+  // تعديل في الاسم أو الوصف أو الصور: كل منصة بتاخد باله ويستنى الرفع عندها (وغير الأساسية يعدّي على «🧩 تجهيز»)
+  if (it.id) { const pc = P.keepSrc(it, state?.src?.get(it.id), live || []); if (pc) it.perChannel = pc; }
   const { cost, id, at, by, ...rest } = it;
   const key = id || P.itemId(it.sku);
   await store.setMdoc(brand.id, 'products', 'items', key, { ...rest, sku: P.stripHtml(it.sku), deleted: !!it.deleted });
@@ -287,11 +288,36 @@ function details(env, it) {
       can.edit ? h('button', { class: 'primary', onclick: async () => {
         if (!P.stripHtml(d.sku) || !P.stripHtml(d.name)) return toast('⚠️ الكود والاسم لازم');
         if (isNew && state.items.some(x => P.skuKey(x.sku) === P.skuKey(d.sku))) return toast('⚠️ الكود ده موجود');
-        try { await saveItem(env, d, `${isNew ? 'أضاف' : 'عدّل'} منتج ${d.sku}`); box.close(); toast('✅ اتحفظ'); env.redraw(); } catch (e) { toast('⚠️ ' + e.message); }
+        // منصة اتشالت من منتج مرفوع عليها: يتسأل يخفيه هناك ولا يسيبه. ومنصة اتضافت: مايفضلش مخفي عليها
+        const was = isNew ? null : state.items.find(x => x.id === d.id), on = (x, c) => P.wantsOn(x, c, env.brand, state.settings?.channels?.[c] || {});
+        const gone = was ? (env.live || []).filter(c => on(was, c) && !on(d, c) && onChannel(env, was, c)) : [];
+        if (was) for (const c of env.live || []) if (!on(was, c) && on(d, c) && d.perChannel?.[c]?.off && was.perChannel?.[c]?.off) d.perChannel[c].off = false;
+        try { await saveItem(env, d, `${isNew ? 'أضاف' : 'عدّل'} منتج ${d.sku}`); box.close(); toast('✅ اتحفظ'); await env.redraw(); for (const c of gone) await askHide(env, d, c); } catch (e) { toast('⚠️ ' + e.message); }
       } }, '💾 احفظ') : null,
       h('button', { class: 'btn', onclick: () => box.close() }, 'إغلاق')));
 }
 // تعديل خاص للمنتج على منصة واحدة (بيغلب قاعدة سعر المنصة): سعر، سعر بعد الخصم، كمية، أو «مايتعرضش عليها»
+const onChannel = (env, it, c) => P.match([it], (env.state.remote || []).filter(r => r.channel === c), c).rows[0]?.remote || (it.links?.[c]?.ref ? { ref: it.links[c].ref, url: it.links[c].url } : null);
+// «تخفيه هناك ولا تسيبه؟» المنتج مابيتمسحش من المنصة في الحالتين. الإخفاء من هنا لسلة وووكومرس بس، والباقي من لوحته
+function askHide(env, it, c) {
+  const nm = CONNECTORS[c]?.name || c, r = onChannel(env, it, c), can = !!P.CAPS[c]?.primary && !P.isVariant(it, c);
+  if (!r || r.status === 'hidden') return null;
+  return new Promise(done => {
+    const end = () => { box.close(); done(); };
+    const hide = async e => {
+      e.target.disabled = true; e.target.textContent = 'بيخفيه…';
+      try {
+        await saveItem(env, { ...it, perChannel: { ...it.perChannel, [c]: { ...it.perChannel?.[c], off: true } } });
+        const x = await env.store.call('productsPush', { brandId: env.brand.id, channel: c, ids: [it.id], dryRun: false, only: 'status' }), p = x.plan[0] || {};
+        if (!p.ok && p.action !== 'same') throw new Error(p.error || p.problems?.join('، ') || 'المنصة ماردتش');
+        toast(`🙈 ${it.sku} اتخفى على ${nm}`); end(); env.redraw();
+      } catch (err) { e.target.disabled = false; e.target.textContent = `🙈 اخفيه على ${nm}`; toast('⚠️ ' + err.message); }
+    };
+    const box = modal(h('h3', {}, `${it.sku} لسه ظاهر على ${nm}`),
+      h('p', {}, `شلت ${nm} من منصات المنتج ده وهو مرفوع عليها. `, can ? 'تخفيه هناك ولا تسيبه؟ في الحالتين مش هيتمسح.' : `الإخفاء على ${nm} بيتعمل من لوحتها، ومن هنا هنسيبه زي ما هو.`, ' ', r.url ? h('a', { href: r.url, target: '_blank', rel: 'noopener' }, 'صفحته ↗') : null),
+      h('div', { class: 'bar' }, can ? h('button', { class: 'primary', onclick: hide }, `🙈 اخفيه على ${nm}`) : null, h('button', { class: 'btn', onclick: end }, can ? 'سيبه ظاهر' : 'تمام')));
+  });
+}
 function perChannelBox(env, d) {
   const { can, live, state } = env;
   const chs = (live || []).filter(c => P.CAPS[c]?.push);
@@ -486,7 +512,7 @@ function channelSpace(env, channel) {
   if (!views.some(v => v[0] === ui.cmp)) ui.cmp = homeCat ? 'catalog' : 'all';
   const take = async (it, remote, fields) => {
     const n = P.importRow(remote, it, fields);
-    if (it && !primary) n.perChannel = { ...(n.perChannel || {}), [channel]: { ...(n.perChannel?.[channel] || {}), src: P.srcSig(n) } }; // القيمة جاية من المنصة نفسها، فمش تعديل عليها
+    if (it) n.perChannel = P.tookFrom(n, channel, fields, state.src?.get(it.id)); // القيمة جاية من المنصة نفسها، فمش تعديل عليها
     await saveItem(env, { ...n, id: it?.id }, it ? `خد ${fields ? fields.map(f => P.FIELD_LABEL[f]).join('، ') : 'كل الحقول'} لـ ${n.sku} من ${CONNECTORS[channel]?.name}` : null);
   };
   // فلتر حالة المنتج على المنصة (للاستيراد والنسخة الكاملة): الافتراضي «ظاهر» بس
@@ -516,7 +542,7 @@ function channelSpace(env, channel) {
           if (!confirm(`تستورد ${list.length} منتج من ${CONNECTORS[channel]?.name} للكتالوج؟`)) return;
           e.target.disabled = true; e.target.textContent = 'بيستورد…';
           const bySku = new Map(state.items.map(i => [P.skuKey(i.sku), i]));
-          for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); await saveItem(env, ex ? { ...P.importRow(r, ex), id: ex.id } : n); }
+          for (const r of list) { const n = P.importRow(r); if (!can.costAccess) delete n.cost; const ex = bySku.get(P.skuKey(n.sku)); const up = ex && P.importRow(r, ex); await saveItem(env, ex ? { ...up, id: ex.id, perChannel: P.tookFrom(up, channel, null, state.src?.get(ex.id)) } : n); }
           store.log('products', `استورد ${list.length} منتج من ${CONNECTORS[channel]?.name}`, { brandId: brand.id }); toast(`✅ ${list.length}`); redraw();
         } }, `📥 استورد المختار (أو الـ ${shown.length} اللي ظاهرين هنا لو مفيش اختيار)`)) : null,
       h('p', { class: 'muted small' }, 'لو المنتج موجود في الكتالوج بكود تاني (زي أكواد أمازون التلقائية)، اربطه بدل ما تستورده عشان مايتكررش.'),
@@ -539,7 +565,7 @@ function channelSpace(env, channel) {
   else if (ui.cmp === 'cfg') content = channelSettings(env, channel);
   else content = remotes.length ? h('div', {}, statBar(remotes), remoteTable(byStat(remotes), null, brand, can.cost)) : empty(pull ? 'مفيش منتجات على المنصة دي.' : 'لسه ماتسحبش منتجات المنصة دي.');
 
-  const toPush = P.CAPS[channel]?.push ? [...withDiff, ...(P.CAPS[channel].create ? notThere.filter(r => P.wantsOn(r.item, channel, brand, chSet) && prepped(r.item)) : [])].map(r => r.item.id) : [];
+  const toPush = P.CAPS[channel]?.push ? [...withDiff.filter(r => P.wantsOn(r.item, channel, brand, chSet) || !r.item.targets), ...(P.CAPS[channel].create ? notThere.filter(r => P.wantsOn(r.item, channel, brand, chSet) && prepped(r.item)) : [])].map(r => r.item.id) : [];
   const pushBtn = can.push && toPush.length ? h('button', { class: 'btn', onclick: () => pushDialog(env, toPush) }, `🚀 ارفع الفروق على ${CONNECTORS[channel]?.name} (${toPush.length})`) : null;
   return h('div', {},
     h('div', { class: 'bar' }, pullBtn, pushBtn, h('span', { class: 'small muted' }, pull ? `آخر سحب ${fmtAt(pull.at)} · ${pull.count} منتج` : 'لسه ماتسحبش', ' · ', capsNote(channel))),
@@ -685,7 +711,7 @@ function prepDialog(env, it, channel, opts, onIt = false) {
     if (done) {
       const ed = P.editedSince(it, channel);
       if (onIt && ed.length && !P.CAPS[channel]?.primary) o.pending = { fields: [...new Set([...(o.pending?.fields || []), ...ed])], at: new Date().toISOString() };
-      o.src = P.srcSig(it);
+      o.src = { ...P.srcSig(it), ...(o.src?.price != null ? { price: o.src.price } : {}) }; // السعر بيترفع لوحده
     }
     if (!o.description) o.description = null;
     try { await saveItem(env, d, `${done ? 'جهّز' : 'عدّل تجهيز'} ${it.sku} لـ ${nm}`); it.perChannel = d.perChannel; box.close(); toast(done ? `✅ ${it.sku} جاهز لـ ${nm}` : '✅ اتحفظ'); env.redraw(false); }
@@ -962,7 +988,10 @@ function stockCard(env, s, save) {
     } }), ' شغّال', s.stock.since ? h('span', { class: 'small muted' }, ` (من ${new Date(s.stock.since).toLocaleString('ar-EG')})`) : null),
     h('h4', {}, '🔔 تنبيه الفروق'),
     h('p', { class: 'muted small' }, 'بعد كل سحب (كل 6 ساعات): لو سعر أو كمية على منصة غير الكتالوج، أو منتج خلص عليها، بيوصل إشعار لمسؤول المنصة ومدير قسم المنتجات. الجديد بس.'),
-    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !s.alerts.off, onchange: async e => { s.alerts.off = !e.target.checked; await save(e.target.checked ? 'شغّل تنبيه فروق المنصات' : 'وقّف تنبيه فروق المنصات'); } }), ' شغّال'));
+    h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !s.alerts.off, onchange: async e => { s.alerts.off = !e.target.checked; await save(e.target.checked ? 'شغّل تنبيه فروق المنصات' : 'وقّف تنبيه فروق المنصات'); } }), ' شغّال'),
+    h('h4', {}, '🛒 تنبيه «مستني الرفع»'),
+    h('p', { class: 'muted small' }, 'أول ما منتج أو تعديل يستنى الرفع على منصة، بيوصل إشعار لمسؤولها (بيتراجع كل نص ساعة). ولو قعد من غير رفع بيتصعّد لمدير قسم المنتجات.'),
+    h('label', {}, 'يتصعّد بعد كام يوم (0 = من غير تصعيد) ', h('input', { type: 'number', min: 0, max: 60, style: 'width:80px', value: s.alerts.waitDays ?? 3, onchange: async e => { s.alerts.waitDays = Math.max(0, P.toNum(e.target.value) ?? 3); await save(`تصعيد «مستني الرفع» بعد ${s.alerts.waitDays} يوم`); } })));
 }
 // ─────────── الإعدادات: أعمدة البراند الخاصة (إعدادات كل منصة جوه تابها) ───────────
 function settingsTab(env) {

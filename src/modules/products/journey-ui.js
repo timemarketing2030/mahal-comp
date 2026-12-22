@@ -3,7 +3,7 @@
 import { h, money, empty } from '../../core/ui.js';
 import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
-import { targetsView, undecided } from './targets.js';
+import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
 import { hasRoleIn } from '../../core/permissions.js';
 
 const toast = msg => { const t = h('div', { class: 'ff-toast', style: 'white-space:pre-line' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
@@ -203,13 +203,21 @@ function teamView(env, cfg, who, allOpen) {
 }
 
 // ─────────── ✨ اللي خلصت: المنتجات اللي عدّت الرحلة بصورها، حسب القسم ───────────
-function doneView(env, fin) {
-  if (!fin.length) return empty('لسه مفيش منتج خلص الرحلة.');
+function doneView(env, all) {
+  if (!all.length) return empty('لسه مفيش منتج خلص الرحلة.');
+  // علامة لكل منصة قدام كل منتج، والعدّاد فوق بيفلتر
+  const st = statesOf(env, all), has = (i, s) => Object.values(st.get(i.id) || {}).some(x => x.s === s);
+  const keys = env.seen?.length ? ['wait', 'prep', 'edit', 'diff', 'up', 'hidden'].filter(k => all.some(i => has(i, k))) : [];
+  if (ui.dst && !keys.includes(ui.dst)) ui.dst = '';
+  const fin = ui.dst ? all.filter(i => has(i, ui.dst)) : all;
   const by = {}; fin.forEach(i => (by[i.category || ''] ||= []).push(i));
-  return h('div', {}, Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
+  return h('div', {}, keys.length ? h('div', { class: 'tabs small-tabs' }, h('button', { class: ui.dst ? '' : 'on', onclick: () => { ui.dst = ''; env.redraw(false); } }, `الكل (${all.length})`),
+    keys.map(k => h('button', { class: ui.dst === k ? 'on' : '', onclick: () => { ui.dst = k; env.redraw(false); } }, `${STATE[k].join(' ')} (${all.filter(i => has(i, k)).length})`))) : null,
+  Object.keys(by).sort((a, b) => by[b].length - by[a].length).map(c => [
     h('div', { class: 'sec' }, h('h4', {}, '📁 ', catName(c)), h('span', { class: 'c' }, by[c].length)),
     h('div', { class: 'gal' }, by[c].map(i => { const img = (i.images || [])[0], src = typeof img === 'string' ? img : img?.url;
-      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name, h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
+      return h('div', { class: 'pc', title: i.sku }, h('div', { class: 'ph' }, src ? h('img', { src, loading: 'lazy', alt: '' }) : '📦'), h('div', { class: 'pn' }, i.name,
+        env.seen?.length ? stateMarks(env, st.get(i.id)) : h('div', { class: 'small muted' }, i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'))); }))]));
 }
 
 // ─────────── الطلبات ───────────

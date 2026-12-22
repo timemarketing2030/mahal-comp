@@ -21,10 +21,10 @@ const ui = { tab: null, view: 'orders' };
 
 export const salesChannels = brand => (brand.channels || []).filter(ch => CONNECTORS[ch.type]?.kind === 'sales' && ch.status !== 'off');
 
-// يفتح على إيه: want = mahal_tab («orders:<منصة>» أو «channels:<منصة>» أو «products:<منصة>[:ready|prep]»)، tab = 'orders' لما اللينك #/<brand>/orders من غير منصة (كل الطلبات)
+// يفتح على إيه: want = mahal_tab («orders:<منصة>» أو «channels:<منصة>» أو «products:<منصة>[:ready|prep|diff]»)، tab = 'orders' لما اللينك #/<brand>/orders من غير منصة (كل الطلبات)
 export function openAt(want, tab, types) {
   const [kind, type, sub] = String(want || '').split(':');
-  if (kind === 'products') return types.includes(type) ? { type, view: 'products', cmp: ['ready', 'prep'].includes(sub) ? sub : null } : null;
+  if (kind === 'products') return types.includes(type) ? { type, view: 'products', cmp: ['ready', 'prep', 'diff'].includes(sub) ? sub : null } : null;
   if (['orders', 'channels'].includes(kind) && types.includes(type)) return { type, view: kind === 'orders' ? 'orders' : 'stats' };
   return kind === 'orders' || tab === 'orders' ? { type: ALL, view: 'orders' } : null;
 }

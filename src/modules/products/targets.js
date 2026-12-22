@@ -38,3 +38,17 @@ export function targetsView(env) {
         h('button', { class: 'link small', onclick: () => { const all = list.every(it => isOn(it, c) || pick.get(it.id)[c]); list.forEach(it => { if (!isOn(it, c)) pick.get(it.id)[c] = !all; }); draw(); } }, 'علّم / شيل الكل'))), h('th', {}, ''))),
       body)));
 }
+
+// ─────────── حالة كل منتج على كل منصة (في «رحلة المنتج») ───────────
+export const STATE = { up: ['🟢', 'مرفوع'], edit: ['✏️', 'فيه تعديل مارفعش'], diff: ['↔️', 'مرفوع وفيه فرق عن الكتالوج'], wait: ['⏳', 'مستني الرفع'], prep: ['🧩', 'محتاج تجهيز'], hidden: ['🙈', 'مخفي هناك'], '': ['➖', 'مش متحدد ليها'] };
+// Map: منتج ← { منصة: { s, fields } }
+export function statesOf(env, items) {
+  const out = new Map(items.map(i => [i.id, {}]));
+  for (const c of env.seen || []) {
+    const opts = { ...(env.state.settings?.channels?.[c] || {}), brandName: env.brand.name };
+    for (const r of P.match(items, (env.state.remote || []).filter(x => x.channel === c), c, opts).rows) out.get(r.item.id)[c] = P.channelState(r, c, env.brand, opts);
+  }
+  return out;
+}
+export const stateMarks = (env, st) => h('div', { class: 'small', style: 'display:flex;flex-wrap:wrap;gap:2px 8px' }, (env.seen || []).map(c => { const x = st?.[c] || { s: '' }, [icon, label] = STATE[x.s];
+  return h('span', { title: `${CONNECTORS[c]?.name || c}: ${label}${x.fields ? ' (' + x.fields.map(f => ({ name: 'الاسم', description: 'الوصف', images: 'الصور', price: 'السعر' })[f] || f).join('، ') + ')' : ''}` }, `${CONNECTORS[c]?.name || c} ${icon}`); }));

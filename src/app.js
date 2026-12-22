@@ -124,6 +124,8 @@ function parseHash() {
 
 async function route() {
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
+  const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
+  if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   if (!brandId) { history.replaceState(null, '', '#/all/mytasks'); return route(); }

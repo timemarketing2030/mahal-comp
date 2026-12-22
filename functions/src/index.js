@@ -1635,12 +1635,12 @@ export const productsMatch = onCall({ region: 'europe-west1', timeoutSeconds: 30
 
 // «ارفع»: dryRun = معاينة (إنشاء / تحديث الحقول اللي اتغيرت / زي ما هو / ناقص)، وبعدها التنفيذ
 export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
-  const { brandId, channel, ids, dryRun = true } = req.data || {};
+  const { brandId, channel, ids, dryRun = true, only } = req.data || {};
   if (!Array.isArray(ids) || !ids.length) throw new HttpsError('invalid-argument', 'اختار منتجات.');
   if (ids.length > 200) throw new HttpsError('invalid-argument', 'أقصى 200 منتج في المرة.');
   const who = await prodRole(req.auth, brandId, 'manager');
   try {
-    const r = await pushChannel(db, WS, brandId, prodChannel(channel), ids.map(String), { dryRun: dryRun !== false, by: who.email });
+    const r = await pushChannel(db, WS, brandId, prodChannel(channel), ids.map(String), { dryRun: dryRun !== false, by: who.email, only: only === 'status' ? ['status'] : null }); // status: إخفاء المنتج على المنصة بس
     if (!r.dryRun) {
       const done = r.plan.filter(p => p.ok);
       await db.collection(`${WS}/events`).add({ type: 'products', text: `رفع على ${channel}: ${done.filter(p => p.action === 'create').length} جديد، ${done.filter(p => p.action === 'update').length} اتحدّث`, brandId, by: who.email, byName: who.name, at: new Date(),
@@ -1652,6 +1652,7 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
+export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
 export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
