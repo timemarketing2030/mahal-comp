@@ -2760,6 +2760,16 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       await csClearEscalation(brandId, id, e.taskId);
       return { ok: true };
     }
+    if (action === 'follow') { // فتح واتساب العميل أو كتب ملاحظة متابعة
+      const ref = db.doc(`${base}/escalations/${id}`);
+      await db.runTransaction(async tx => {
+        const e = (await tx.get(ref)).data();
+        if (!e) throw new Error('التصعيد مش موجود.');
+        if (!cs.canFollow(me, brandId, e)) throw new HttpsError('permission-denied', 'العميل ده مع حد تاني.');
+        tx.update(ref, { follow: cs.addFollow(e.follow, { by: me.email, byName: me.name || me.email, note: req.data?.note, via: req.data?.via }, now) });
+      });
+      return { ok: true };
+    }
     if (action === 'claim' || action === 'leadDone') {
       need(cs.canWork(me, brandId));
       const ref = db.doc(`${base}/leads/${id}`), l = (await ref.get()).data();

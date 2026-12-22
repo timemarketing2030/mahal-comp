@@ -176,6 +176,16 @@ export function escalationContact(e, brandName) {
   const first = String(e.customerName || '').trim().split(/\s+/)[0], said = clip(e.summary, 200);
   return { phone: e.customerPhone, text: `هلا ${first} 🌿\nمعك خدمة عملاء ${brandName}. وصلتنا رسالتك في المتجر${said ? `: «${said}»` : ''}، وأنا معك الآن. كيف أقدر أخدمك؟ 🤍`.replace('هلا  ', 'هلا ') };
 }
+// متابعة العميل: مين كلّمه وإمتى وإيه اللي حصل (آخر 30). فتح واتساب بيتسجل لوحده، ومابيتكررش من نفس الشخص في 10 دقايق.
+export function addFollow(list, { by, byName, note = '', via = 'note' }, now = new Date()) {
+  const all = Array.isArray(list) ? list : [], last = all.at(-1), text1 = clip(note, 300);
+  if (via === 'whatsapp') { if (last?.via === 'whatsapp' && last.by === by && +now - Date.parse(last.at) < 6e5) return all; }
+  else if (!text1) throw new Error('اكتب إيه اللي حصل مع العميل.');
+  return [...all, { at: now.toISOString(), by, byName, via: via === 'whatsapp' ? 'whatsapp' : 'note', note: text1 }].slice(-30);
+}
+// المتابعة للي ماسك العميل أو المدير
+export const canFollow = (me, brandId, e) => canManage(me, brandId) || (canWork(me, brandId) && lc(e?.assignee) === lc(me.email));
+
 // تصعيد مفتوح عند حد مش من المستلمين المحددين في القواعد ← ينقل للمستلم
 export const misplaced = (e, agents, fixed) => !!(fixed && agents.length && e.status !== 'resolved' && !e.resolveQueued && e.assignee && !agents.some(a => lc(a.email) === lc(e.assignee)));
 
