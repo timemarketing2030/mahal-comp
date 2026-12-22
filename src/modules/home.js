@@ -262,8 +262,8 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   })().catch(() => {}));
   const seo = roleIn(member, brand.id, 'seo');
   if (on('seo') && seo && seo !== 'viewer') jobs.push((async () => { // بنود السيو المفتوحة: شغل اللي ماسك السيو، ومتابعة للمدير
-    // مسؤول القسم نفسه (دوره مكتوب باسمه في السيو، حتى لو مدير القسم) ده شغله؛ مدير البراند ومدير النظام بيتابعوا بس
-    const own = !!member?.brands?.[brand.id]?.modules?.seo;
+    // اللي ماسك السيو ده شغله؛ مدير القسم (ومدير البراند ومدير النظام) بيتابعه ويقدر يضيف بنود من تاب «شغل السيو»
+    const own = seo !== 'manager';
     const open = (await store.mdocs(brand.id, 'seo', 'work').catch(() => [])).filter(w => (w.status || 'open') === 'open');
     if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', ...(own ? { warn: open.some(w => w.priority === 'high') } : { kind: 'team' }) });
   })().catch(() => {}));
