@@ -22,7 +22,8 @@ import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
-import { pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
+import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, addressProblem } from './handoff.js';
+import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
 import * as ai from './assistant.js';
@@ -39,9 +40,12 @@ import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveIma
 import { canImages, loadCfg as journeyCfg } from './journey-fn.js';
 import * as J from './journey.js';
 import { channelMeta } from './channel-meta.js';
+import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
+import * as SI from './seo-insights.js';
+import { rulesOf as seoRulesOf } from './checks.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
 // سلة بتقفل التطبيق على عناوين جوجل، وعنوان IPv6 بتاع السيرفر مش بيتعرف. نخرج بـ IPv4.
@@ -614,12 +618,16 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const hand = await brandHandoffs(brandId);
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
   if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment' };
     live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
+  // طلب اتصدر أو اتلغى وهو لسه عند خدمة العملاء: المهمة بتتقفل لوحدها
+  const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && p.step === 'issue' || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
+  if (gone.size) await closeHandoffs(hand.filter(t => !t.done && gone.has(String(t.ref.order))), 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
   if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
     const low = lowBalanceRefs(out);
     if (low.length) {
@@ -635,6 +643,18 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return out;
 });
+
+// مهام «عند خدمة العملاء» لطلبات البراند
+const brandHandoffs = async brandId => (await db.collection(`${WS}/tasks`).where('brandId', '==', brandId).where('ref.kind', '==', 'handoff').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+// قفل مهام اتحلت من برّه خدمة العملاء (الطلب اتصدر أو اتلغى أو التجهيز سحبه)، وصاحب المهمة بيعرف
+async function closeHandoffs(tasks, note, who) {
+  for (const t of tasks) {
+    await db.doc(`${WS}/tasks/${t.id}`).update({ done: true, cancelled: true, doneAt: new Date(), note });
+    await clearNotices('task:' + t.id);
+    if (t.assignee !== who.email) await notifyUsers([t.assignee], { type: 'task', title: `مش محتاجة متابعة: ${t.title.replace('🔴 عاجل: ', '')}`, body: note, link: '#/all/mytasks', brandId: t.brandId }, { email: who.email, name: who.name || '' });
+  }
+  return tasks.length;
+}
 
 // ===== التجميعات: قايمة، ملف البوليصات، بيانات الفواتير، «اتبعتت» =====
 export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
@@ -668,7 +688,7 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'handoff') { // رسالة دعم ← مهمة عاجلة لخدمة العملاء في «مهامي» + تنبيه (بالأدوار، لأي براند)
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const { ref, kind = 'support', text = '', phone = '', customer = '' } = req.data || {};
+      const { ref, text = '', customer = '' } = req.data || {}, kind = kindOf(req.data?.kind);
       if (!ref || !text) throw new HttpsError('invalid-argument', 'ناقص رقم الطلب أو الرسالة');
       const open = (await db.collection(`${WS}/tasks`).where('done', '==', false).where('brandId', '==', brandId).get()).docs.map(d => d.data());
       const dup = open.find(t => t.ref?.kind === 'handoff' && String(t.ref.order) === String(ref) && t.ref.what === kind);
@@ -678,17 +698,25 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const load = {}; open.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
       const agent = cs.pickAgent(agents, load);
       if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
-      const label = { transfer: 'تأكيد تحويل بنكي', address: 'عنوان ناقص', gift: 'بيانات الإهداء' }[kind] || 'متابعة طلب';
-      const wa = phone ? `https://wa.me/${String(phone).replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}` : '';
+      const { label, todo } = HANDOFFS[kind];
+      const so = await sallaOrderByRef(db, WS, brandId, String(ref)).catch(e => { console.warn('handoff link', e.message); return null; });
+      const cu = so?.order?.customer || {}, phone = req.data?.phone || String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '');
       const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
         title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
-        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, wa && ('واتساب جاهز: ' + wa), 'لما العميل يرد بلّغ التجهيز، وبعدين دوس «✓ خلصت».'].filter(Boolean).join('\n'),
+        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, '', todo].join('\n'),
         due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high',
-        ref: { kind: 'handoff', order: String(ref), what: kind }, by: who.email, byName: who.name || who.email, done: false, at: new Date() };
+        ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}` }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null },
+        by: who.email, byName: who.name || who.email, done: false, at: new Date() };
       const tref = await db.collection(`${WS}/tasks`).add(t);
       await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
       await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `حوّل ${label} للطلب ${ref} لـ ${t.assigneeName}` });
       return { ok: true, assigneeName: t.assigneeName };
+    }
+    if (action === 'handoffBack') { // التجهيز بيسحب الطلب من خدمة العملاء (اتحل من غيرهم)، والطلب بيتفحص تاني عادي
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const n = await closeHandoffs((await brandHandoffs(brandId)).filter(t => !t.done && String(t.ref.order) === String(req.data?.ref)), `رجّعه للإصدار ${who.name || who.email}`, who);
+      if (n) await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `رجّع الطلب ${req.data?.ref} من خدمة العملاء لقايمة الإصدار` });
+      return { ok: true, n };
     }
     if (action === 'close') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
@@ -1339,16 +1367,75 @@ async function seoToken() {
   return t.access_token;
 }
 
+// أجزاء داش السيو (seoSearch بـ part): opps الفرص · products المنتجات في جوجل · track أرقام بنود الشغل · inspect فحص الفهرسة · ai زيارات الذكاء الاصطناعي
+const seoRows = new Map(); // صفوف سيرش كونسول الخام، مشتركة بين الفرص والمنتجات والمتابعة
+async function seoRaw({ brandId, site, days, today, fresh }) {
+  const key = `${brandId}|${site}|${days}|${today}`, hit = seoRows.get(key);
+  if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
+  const data = await SI.searchRows({ site, days, token: await seoToken(), today });
+  seoRows.set(key, { at: Date.now(), data });
+  if (seoRows.size > 6) seoRows.delete(seoRows.keys().next().value);
+  return data;
+}
+async function seoPart({ part, brandId, brand, site, property, days, fresh, today, me, who, refs }) {
+  const B = `${WS}/brands/${brandId}`, base = { part, linked: true };
+  if (part === 'ai') {
+    if (!property) return { ...base, noGa: true };
+    try { return { ...base, ...(await SI.aiReport({ property, days, token: await seoToken(), today })) }; }
+    catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', gaErrorText(e, property, me)); }
+  }
+  if (!site) return { ...base, noGsc: true };
+  const store = (brand.channels || []).map(c => c.type).find(t => ['salla', 'woocommerce'].includes(t)); // المتجر الأساسي: اللي موقعه بيظهر في جوجل
+  try {
+    if (part === 'opps') {
+      const d = await seoRaw({ brandId, site, days, today, fresh }), terms = SI.brandTerms(brand, site);
+      const maps = await SI.sitemaps(await seoToken(), site).catch(() => null);
+      return { ...base, site, days: d.days, from: d.from, to: d.to, terms, sitemaps: maps, ...SI.opportunities(d, terms) };
+    }
+    if (part === 'track') {
+      const items = (await db.collection(`${B}/m/seo/work`).get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.track?.key);
+      if (!items.length) return { ...base, now: {} };
+      const d = await seoRaw({ brandId, site, days: 28, today, fresh });
+      return { ...base, from: d.from, to: d.to, now: SI.trackNow(d, items) };
+    }
+    if (part === 'products') {
+      if (!store) return { ...base, noStore: true };
+      const [rem, cfg, pull, idx, d] = await Promise.all([
+        db.collection(`${B}/m/products/remote`).where('channel', '==', store).get(), db.doc(`${B}/m/products/config/journey`).get(),
+        db.doc(`${B}/m/products/config/pull_${store}`).get(), db.collection(`${B}/m/seo/index`).get(), seoRaw({ brandId, site, days, today, fresh })]);
+      const index = Object.fromEntries(idx.docs.map(x => [x.id, x.data()]));
+      return { ...base, from: d.from, to: d.to, store, pulledAt: pull.data()?.at || null, ...SI.productReport(d, rem.docs.map(x => x.data()), { rules: seoRulesOf(cfg.data()), index }) };
+    }
+    if (part === 'inspect') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'فحص الفهرسة لشغل السيو أو مدير القسم.');
+      const list = [...new Set((Array.isArray(refs) ? refs : []).map(String))].filter(x => /^[\w-]{1,40}$/.test(x)).slice(0, 10);
+      if (!list.length || !store) throw new HttpsError('invalid-argument', 'اختار منتج واحد على الأقل.');
+      const token = await seoToken(), out = {};
+      await Promise.all(list.map(async ref => {
+        const p = (await db.doc(`${B}/m/products/remote/${store}_${ref}`).get()).data();
+        if (!p?.url) { out[ref] = { error: 'مالوش لينك' }; return; }
+        try {
+          const x = { ...(await SI.inspectUrl(token, site, p.url)), at: new Date().toISOString() };
+          await db.doc(`${B}/m/seo/index/${ref}`).set(x); out[ref] = x;
+        } catch (e) { out[ref] = { error: seoError(e, site, me) }; }
+      }));
+      return { ...base, results: out };
+    }
+  } catch (e) { if (e instanceof HttpsError) throw e; console.error('seoPart', part, e); throw new HttpsError('failed-precondition', seoError(e, site, me)); }
+  throw new HttpsError('invalid-argument', 'جزء مش معروف.');
+}
+
 // أرقام السيو: سيرش كونسول (بحث جوجل) + أناليتكس (الزيارات) لو متربطين. كل واحد خطأه لوحده عشان التاني يفضل يظهر.
 export const seoSearch = onCall({ region: 'europe-west1', timeoutSeconds: 60, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
-  const { brandId, days, fresh } = req.data || {};
-  await seoMember(req.auth, brandId);
+  const { brandId, days, fresh, part } = req.data || {};
+  const who = await seoMember(req.auth, brandId);
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   if (!brand) throw new HttpsError('not-found', 'البراند مش موجود.');
   const site = siteOf(brand.modules?.seo?.gscSite), property = gaPropertyOf(brand.modules?.seo?.gaProperty);
   const me = await serverEmail();
   if (!site && !property) return { linked: false, serverEmail: me };
   const today = riyadhToday();
+  if (part) return seoPart({ part, brandId, brand, site, property, days, fresh, today, me, who, refs: req.data.refs });
   const key = `${brandId}|${site}|${property}|${days}|${today}`, hit = seoCache.get(key);
   if (hit && !fresh && Date.now() - hit.at < 30 * 6e4) return hit.data;
   const token = await seoToken();
@@ -1443,10 +1530,7 @@ export const productsPull = onCall({ region: 'europe-west1', timeoutSeconds: 300
 });
 
 // «ربع الرحلة»: صياغة مختلفة لوصف المنتج على منصة غير المتجر الأساسي (عشان جوجل مايعتبرهاش محتوى مكرر)
-export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
-  const { brandId, id, channel } = req.data || {};
-  await prodRole(req.auth, brandId, 'writer');
-  prodChannel(channel);
+async function rewriteFor(brandId, id, channel) {
   const B = `${WS}/brands/${brandId}`;
   const [brand, it, set] = await Promise.all([db.doc(B).get(), db.doc(`${B}/m/products/items/${String(id || '').replace(/\//g, '')}`).get(), db.doc(`${B}/m/products/config/settings`).get()]);
   if (!it.exists) throw new HttpsError('not-found', 'المنتج مش موجود.');
@@ -1456,10 +1540,36 @@ export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 
   const cfg = await aiConfig();
   const system = 'إنت كاتب محتوى منتجات للمتاجر الإلكترونية. بتعيد صياغة وصف المنتج لمنصة بيع تانية بنفس المعلومات والمعنى بالظبط (من غير ما تخترع مواصفات أو ادعاءات)، بلغة الوصف الأصلي، وبكلام وترتيب مختلفين كفاية إن جوجل مايعتبرهوش محتوى مكرر. رجّع الوصف الجديد بس بـ HTML بسيط (p و ul و li و strong) من غير أي كلام قبله أو بعده.';
   const prompt = [`المنصة: ${channel}`, `البراند: ${brand.data()?.name || ''}`, `اسم المنتج: ${d.name || ''}`, opts.contentRule ? `قواعد المنصة دي: ${opts.contentRule}` : '', `الوصف الأصلي:\n${src.slice(0, 8000)}`].filter(Boolean).join('\n\n');
-  try {
-    const text = (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim();
-    return { text };
-  } catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+  try { return (await ai.aiOnce({ cfg, system, prompt })).replace(/^```(?:html)?\s*|\s*```$/g, '').trim(); }
+  catch (e) { throw new HttpsError('unavailable', 'الصياغة ماخلصتش: ' + String(e.message || e).slice(0, 200)); }
+}
+export const productsRewrite = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const { brandId, id, channel } = req.data || {};
+  await prodRole(req.auth, brandId, 'writer');
+  return { text: await rewriteFor(brandId, id, prodChannel(channel)) };
+});
+
+// «🪄 جهّز الصور والوصف»: صور على مقاس المنصة (وشيل الخلفية بالذكاء لو مطلوب) + صياغة جديدة للوصف لو مطلوبة.
+// بيحفظ في perChannel.<منصة> ومابيعلّمش «جاهز»: المراجع بيشوف ويوافق من «🧩 جهّزه».
+export const productsPrepMedia = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '1GiB' }, async req => {
+  const { brandId, id, channel, images = true, ai: aiMode = null, rewrite = false } = req.data || {};
+  const who = await prodRole(req.auth, brandId, 'writer');
+  prodChannel(channel);
+  const key = String(id || '').replace(/\//g, '');
+  const out = {};
+  if (images) {
+    const cfg = await aiConfig();
+    try { out.images = await prepImages(db, WS, brandId, key, channel, { ai: aiMode, gemini: { apiKey: cfg.gemini.apiKey, model: cfg.gemini.imageModel } }); }
+    catch (e) { throw new HttpsError('failed-precondition', e.message); }
+  }
+  if (rewrite) {
+    try {
+      out.text = await rewriteFor(brandId, key, channel);
+      await db.doc(`${WS}/brands/${brandId}/m/products/items/${key}`).set({ perChannel: { [channel]: { description: out.text } } }, { merge: true });
+    } catch (e) { out.textError = e.message; }
+  }
+  await db.collection(`${WS}/events`).add({ type: 'products', brandId, text: `جهّز ${images ? 'صور' : ''}${images && rewrite ? ' و' : ''}${rewrite ? 'وصف' : ''} ${key} لـ ${channel}`, by: who.email, byName: who.name, at: new Date() });
+  return out;
 });
 
 // تصنيفات/ماركات/خصائص المنصة لتجهيز المنتج (قراية من المنصة بس)
@@ -2043,7 +2153,7 @@ async function aiConfig() {
   const [c, g, x] = await Promise.all(['_anthropic', '_gemini', '_aiconfig'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
   return {
     claude: { apiKey: c.apiKey || process.env.ANTHROPIC_API_KEY || '', model: c.model || ai.DEFAULT_MODEL },
-    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI },
+    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI, imageModel: g.imageModel || DEFAULT_IMAGE_MODEL },
     defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
   };
 }
@@ -2164,10 +2274,16 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (t.done) return { ok: true };
+    const hand = t.ref?.kind === 'handoff';
+    if (hand && ADDRESS_KINDS.includes(t.ref.what)) { // «تم» على العنوان: نتأكد من سلة الأول عشان الطلب مايرجعش للإصدار بنفس المشكلة
+      const so = await sallaOrderByRef(db, WS, t.brandId, t.ref.order).catch(e => { console.warn('handoff check', e.message); return null; });
+      const bad = so?.issuable ? addressProblem(so.order, so.shipments) : null;
+      if (bad) throw new HttpsError('failed-precondition', bad + '، وبعدين دوس «تم» تاني.');
+    }
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
     await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
-    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
