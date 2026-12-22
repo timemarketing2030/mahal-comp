@@ -8,6 +8,7 @@ import { spGet, spPost, AMAZON, amazonShipmentBody } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate } from './aramex.js';
+import { packState } from './packing.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
 // السطر: كلمة من اسم الشركة => رابط فيه {tracking}
@@ -66,7 +67,7 @@ export async function addToBundle(db, WS, brandId, channel, items, by) {
 
 export async function listBundles(db, WS, brandId) {
   const s = await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(40).get();
-  return s.docs.map(d => { const b = d.data(); return { id: d.id, channel: b.channel, status: b.status, n: (b.orders || []).length, orders: b.orders || [], createdAt: b.createdAt?.toDate?.()?.toISOString() || null, sentAt: b.sentAt?.toDate?.()?.toISOString() || null, sentBy: b.sentBy || null }; });
+  return s.docs.map(d => { const b = d.data(); return { id: d.id, channel: b.channel, status: b.status, n: (b.orders || []).length, orders: b.orders || [], createdAt: b.createdAt?.toDate?.()?.toISOString() || null, sentAt: b.sentAt?.toDate?.()?.toISOString() || null, sentBy: b.sentBy || null, pack: packState(b) }; });
 }
 
 export async function closeBundle(db, WS, brandId, id, by) {

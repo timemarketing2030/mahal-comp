@@ -16,7 +16,7 @@ export const SEED = {
       ],
       modules: {
         orders: { enabled: true },
-        products: { enabled: true }, stock: { enabled: true },
+        products: { enabled: true }, stock: { enabled: true }, packing: { enabled: true },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
         influencers: { enabled: true }, series: { enabled: true, label: 'أصيل' },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
@@ -64,7 +64,7 @@ export const SEED = {
     { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer', inbox: 'agent' } } } },
     { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
-    { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper' } } } },
+    { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper', packing: 'packer' } } } },
     { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } } } },
   ],
 

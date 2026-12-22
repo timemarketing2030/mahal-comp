@@ -128,6 +128,12 @@ export const MODULES = [
     roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./fulfillment.js'),
   },
   {
+    // شاشة المجهز في المحل: التجميعات اللي اتبعتتله من «تجهيز الطلبات» بملفاتها، ويعلّم اللي جهز. من غير أسعار ولا إصدار.
+    // كلها من السيرفر (دالة packing)، والحالة جوه مستند التجميعة.
+    id: 'packing', name: 'تجهيز المحل', icon: '📥', scope: 'brand', status: 'live', requires: ['orders'],
+    roles: ['viewer', 'packer', 'manager'], load: () => import('./packing.js'),
+  },
+  {
     id: 'ads', ownerMain: true, name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
     config: [
@@ -205,7 +211,7 @@ export const MODULES = [
 export const ROLE_LABELS = {
   viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
   writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز + خدمة عملاء', sales_agent: 'سيلز', service_agent: 'خدمة عملاء',
-  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', keeper: 'مسؤول المخزون', buyer: 'مشتريات', admin: 'مدير النظام',
+  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', keeper: 'مسؤول المخزون', packer: 'مجهز المحل', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
 // nav     اسم وأيقونة القسم في القايمة لو غير اسمه في الصلاحيات
@@ -229,6 +235,7 @@ export const ROLE_HELP = {
   csbot: { viewer: 'يشوف اللوحة قراية بس', agent: 'التصعيدات (خدمة العملاء) أو المهتمين (السيلز) اللي عليه بس', manager: 'اللوحة وكل التصعيدات والمهتمين والكوبونات والتقارير' },
   inbox: { viewer: 'يشوف الأرقام والمنشورات والتعليقات والرسائل قراية بس', agent: 'يرد على التعليقات والرسائل ويعلّم إنه راجع كل منصة', manager: 'كله + متابعة آخر 7 أيام' },
   fulfillment: { viewer: 'متابعة: يشوف لوحة التجهيز قراية بس', fulfillment: 'تجهيز: يجهّز ويأكد التجميعات (من غير إصدار)', manager: 'الإصدار والملفات وأوامر Claude' },
+  packing: { viewer: 'يشوف التجميعات المبعوتة قراية بس', packer: 'توصله التجميعات بملفاتها وإشعار، ويعلّم اللي جهز (من غير أسعار ولا إصدار)', manager: 'يشوف كل التجميعات المبعوتة' },
   ads: { viewer: 'يشوف داشبورد الإعلانات', media_buyer: 'ميديا باير: يسجّل الصرف + داشبورد حملاته', manager: 'كل الحسابات الإعلانية وإعداداتها' },
   seo: { viewer: 'يشوف تقارير السيو', seo: 'شغل السيو', manager: 'السيو كله' },
   suppliers: { viewer: 'يشوف الموردين والمشتريات', buyer: 'يسجّل المشتريات', manager: 'كله' },

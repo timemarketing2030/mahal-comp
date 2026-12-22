@@ -5,9 +5,10 @@
 // اللوحة القديمة اختيارية لكل براند (modules.fulfillment.legacyBoard، من «الإدارة»): طول ما هي مفتوحة تجميعاتها بتظهر تحت، ولما تتقفل مفيش أي اعتماد عليها.
 import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
-import { uiAlert, uiConfirm, uiCopy, uiPrompt, uiRows } from '../core/dialog.js';
+import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/dialog.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
+import { giftCard, toFile } from './fulfillment-files.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
@@ -25,6 +26,7 @@ export async function render(ctx) {
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
   const legacyOn = () => (link ? link.linked && link.on : brand.modules?.fulfillment?.legacyBoard !== false); // السيرفر هو المرجع أول ما يرد
+  let packers = [], outside = null, picked = new Set();
   let link = null, health = null, plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
 
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
@@ -35,6 +37,7 @@ export async function render(ctx) {
       store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true, fresh }),
       legacyOn() ? call('getData') : null, store.call('bundles', { brandId: brand.id, action: 'list' })]);
     mine = bb.status === 'fulfilled' ? bb.value.bundles || [] : mine;
+    if (bb.status === 'fulfilled') packers = bb.value.packers || [];
     if (p.status === 'fulfilled') { plan = p.value.plan || []; link = p.value.board || null; health = p.value.health || null; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
     board = b.status === 'fulfilled' ? b.value || null : null;
     draw();
@@ -126,56 +129,58 @@ export async function render(ctx) {
   // «📤 ابعت الكل» للتجميعة: البوليصات PDF + الفواتير (ملف يتفتح ويتطبع) في مشاركة واحدة (واتساب للمجهز).
   // المشاركة لازم تبقى في نفس الضغطة، فأول ضغطة بتجهّز الملفات والتانية بتبعت.
   const bundleFiles = new Map(); // id -> File[]
-  const toFile = (b64, name, type) => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], name, { type }); };
   async function shareBundle(b, btn) {
-    const have = bundleFiles.get(b.id);
+    const have = bundleFiles.get(`${b.id}:${b.n}`);
     if (have) {
       if (canShareFiles(have)) return navigator.share({ files: have }).catch(e => { if (e.name !== 'AbortError') { toast('⚠️ المشاركة ماشتغلتش (' + e.name + ') — نزّلت الملفات'); saveAll(have); } });
       toast(isMobile ? '⚠️ الجهاز ده مش بيسمح بمشاركة الملفات — نزّلتها' : '⬇️ نزّلت الملفات — ابعتها من واتساب ويب أو الديسكتوب'); if (!isMobile) window.open('https://web.whatsapp.com/', '_blank'); return saveAll(have);
     }
     const t = btn.textContent; btn.disabled = true; btn.textContent = '⏳ بيجهّز الملفات…';
-    try {
-      const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), inv = {};
-      const fs = [];
-      if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
-      // فواتير سلة الأصلية الأول؛ لو سلة ماطلعتهاش نبعت نسخة المنصة
+    try { const miss = await gather(b); if (miss.length) toast('ناقص: ' + miss.join(' · ')); btn.textContent = '📤 جاهزين — دوس ابعت'; }
+    catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; }
+    finally { btn.disabled = false; }
+  }
+  // بيجهّز ملفات التجميعة كلها ويرجّع الناقص منها
+  async function gather(b) {
+    const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), fs = [];
+    if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
+    // فواتير سلة الأصلية بس (قرار المالك: مفيش نسخة بديلة من المنصة)
+    if (b.channel === 'salla') {
       const orig = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }).catch(e => ({ missing: [e.message] }));
       if (!orig.pdf || orig.missing?.length) throw new Error('فواتير سلة الأصلية ماطلعتش كلها: ' + (orig.missing || []).join(' · '));
       fs.push(toFile(orig.pdf, orig.name, 'application/pdf'));
-      const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
-      if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
-      const miss = [...(l.missing || []), ...(inv.missing || []), ...gf.missing]; if (miss.length) toast('ناقص: ' + miss.join(' · '));
-      bundleFiles.set(b.id, fs); btn.textContent = '📤 جاهزين — دوس ابعت';
-    } catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; }
-    finally { btn.disabled = false; }
+    }
+    const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
+    if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
+    bundleFiles.set(`${b.id}:${b.n}`, fs);
+    return [...(l.missing || []), ...gf.missing];
+  }
+  // «📥 ابعتها للمجهز»: بنتأكد إن الملفات كاملة الأول، وبعدها توصله على شاشته. الواتساب فاضل زي ما هو جنبها.
+  async function sendPack(b, btn) {
+    const t = btn.textContent; btn.disabled = true; btn.textContent = '⏳ بيراجع الملفات…';
+    let miss = []; try { miss = await gather(b); } catch (e) { miss = [e.message]; }
+    btn.disabled = false; btn.textContent = t;
+    const who = packers.join(' و');
+    const note = await uiPrompt(`تبعت ${count(b.n)} لـ ${who}؟\n${miss.length ? 'فيه حاجة ناقصة:\n' + miss.map(m => '• ' + m).join('\n') : 'البوليصات والفواتير كاملة.'}${b.status === 'open' ? '\nالتجميعة هتتقفل، وأي طلب جديد هيبدأ تجميعة جديدة.' : ''}`, '',
+      { ok: miss.length ? 'ابعتها ناقصة' : 'ابعت', placeholder: 'ملاحظة للمجهز (اختياري)', tone: miss.length ? 'warn' : 'ask' });
+    if (note === null) return;
+    try { busy = true; draw(); const r = await store.call('bundles', { brandId: brand.id, action: 'toPack', id: b.id, note }); toast(`✓ وصلت لـ ${r.to.join(' و')}`); showSent = true; }
+    catch (e) { uiError(e.message); } finally { busy = false; await load(); }
+  }
+  const packBtn = b => packers.length && role !== 'viewer' && !b.pack ? h('button', { class: 'btn small primary', disabled: busy, onclick: e => sendPack(b, e.currentTarget) }, `📥 ابعتها لـ ${packers.join(' و')}`) : null;
+  const packLine = b => !b.pack ? null : h('div', { class: 'small ff-pack' + (b.pack.status === 'done' ? ' ok' : '') }, b.pack.status === 'done' ? `✅ اتجهزت ${ago(b.pack.doneAt)}${b.pack.doneBy ? ' · ' + b.pack.doneBy : ''}`
+    : `📥 عند المجهز · ${b.pack.seenAt ? 'شافها ' + ago(b.pack.seenAt) : 'لسه ماشافهاش'} · جهز ${b.pack.ready} من ${b.n}`);
+  // اتصدروا من لوحة المتجر نفسها: بيتختاروا ويدخلوا التجميعة
+  function outsideBox() {
+    if (!outside) return null;
+    if (!outside.length) return h('div', { class: 'muted small' }, 'مفيش طلبات «تم التنفيذ» برّه التجميعات (آخر 7 أيام).');
+    return h('div', { class: 'ff-out' }, h('b', {}, 'اتصدروا من سلة ومش في تجميعة:'),
+      outside.map(o => h('label', {}, h('input', { type: 'checkbox', checked: picked.has(o.ref), onchange: e => { e.target.checked ? picked.add(o.ref) : picked.delete(o.ref); draw(); } }), h('span', {}, [o.ref, o.customer, o.city, ago(o.at)].filter(Boolean).join(' · ')))),
+      h('button', { class: 'btn small primary', disabled: busy || !picked.size, onclick: async () => {
+        try { busy = true; draw(); const r = await store.call('bundles', { brandId: brand.id, action: 'addOutside', refs: [...picked] }); toast(`اتضاف ${count(r.added)} للتجميعة`); outside = null; picked = new Set(); }
+        catch (e) { uiError(e.message); } finally { busy = false; await load(); } } }, `➕ ضيف ${picked.size ? count(picked.size) : ''} للتجميعة`));
   }
   // ملف الإهداءات: صورة PNG لكل طلب إهداء باسم رقمه (النص والمستلم وصورة الإهداء لو فيه) — قاعدة giftFile
-  const loadImg = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
-  function wrap(ctx, text, maxW) {
-    const out = [];
-    for (const para of String(text).split(/\n+/)) { let line = '';
-      for (const w of para.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }
-      if (line) out.push(line); }
-    return out;
-  }
-  async function giftCard(g) {
-    const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.direction = 'rtl'; x.textAlign = 'right'; x.fillStyle = '#222';
-    let y = 90; const R0 = W - 70;
-    x.font = 'bold 52px Tahoma, sans-serif'; x.fillText('🎁 إهداء — طلب ' + g.ref, R0, y); y += 70;
-    x.font = '36px Tahoma, sans-serif'; x.fillStyle = '#555';
-    if (g.to?.name || g.to?.phone) { x.fillText('إلى: ' + [g.to.name, g.to.phone].filter(Boolean).join(' · '), R0, y); y += 52; }
-    if (g.from) { x.fillText('من: ' + g.from + (g.city ? ' · ' + g.city : ''), R0, y); y += 52; }
-    x.fillStyle = '#ddd'; x.fillRect(70, y, W - 140, 3); y += 60; x.fillStyle = '#222';
-    x.font = '44px Tahoma, sans-serif';
-    const lines = g.texts.length ? g.texts.flatMap(t => wrap(x, t, W - 140)) : ['(مالقيتش نص الإهداء في الطلب — راجع صفحة الطلب)'];
-    for (const l of lines.slice(0, 14)) { x.fillText(l, R0, y); y += 62; }
-    for (const src of g.images) { const im = await loadImg(src); if (!im) continue;
-      const room = H - y - 40; if (room < 150) break; const sc = Math.min((W - 140) / im.width, room / im.height, 1);
-      const w = im.width * sc, h = im.height * sc; x.drawImage(im, (W - w) / 2, y + 10, w, h); y += h + 30; }
-    const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
-    return new File([blob], g.ref + '.png', { type: 'image/png' });
-  }
   async function giftFiles(b) {
     if (R.giftFile === 'off' || !b.orders.some(o => o.gift)) return { files: [], missing: [] };
     const r = await store.call('bundles', { brandId: brand.id, action: 'gifts', id: b.id });
@@ -365,13 +370,15 @@ export async function render(ctx) {
   function myBundles() {
     const list = (mine || []).filter(b => b.status === 'open');
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
-      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. «📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.'),
+      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. ' + (packers.length ? `«📥 ابعتها لـ ${packers.join(' و')}» بتوصّلها كاملة على شاشته وتقفلها، و«📤 واتساب» بيبعت نفس الملفات.` : '«📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.')),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
       R.parcel ? h('div', { class: 'muted small' }, '📐 لو هتصدر بوليصة يدوي من المتجر: ' + R.parcel) : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
         e.currentTarget.disabled = true;
-        try { const r = await store.call('bundles', { brandId: brand.id, action: 'collect' }); toast(r.added ? `اتضاف ${r.added} طلب للتجميعة ${r.id}` : 'مفيش طلبات متصدرة برّه التجميعات (آخر 3 أيام)'); await load(); }
+        try { const r = await store.call('bundles', { brandId: brand.id, action: 'collect' }); if (r.added) toast(`اتضاف ${r.added} طلب للتجميعة ${r.id}`);
+          outside = (await store.call('bundles', { brandId: brand.id, action: 'outside' })).orders; picked = new Set(); await load(); }
         catch (x) { toast('⚠️ ' + x.message); } } }, '➕ جمّع الطلبات اللي اتصدرت ومش في تجميعة') : null,
+      outsideBox(),
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
         h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
@@ -384,14 +391,15 @@ export async function render(ctx) {
         b.orders.filter(o => o.problem).map(o => h('div', { class: 'small', style: 'background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
         h('div', { class: 'ff-files' },
-          b.channel === 'salla' ? h('button', { class: 'btn small primary', onclick: e => shareBundle(b, e.currentTarget) }, '📤 ابعت الكل') : null,
+          packBtn(b),
+          b.channel === 'salla' ? h('button', { class: 'btn small' + (packers.length ? '' : ' primary'), onclick: e => shareBundle(b, e.currentTarget) }, packers.length ? '📤 واتساب' : '📤 ابعت الكل') : null,
           b.channel !== 'salla' && R.amazonPrep !== 'off' ? h('button', { class: 'btn small primary', onclick: e => prepBtn(e.currentTarget, b.channel) }, `📦 ملف تجهيز ${CONNECTORS[b.channel]?.name || b.channel}`) : null,
           b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
           b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
             try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
             catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
           b.orders.some(o => o.gift) && R.giftFile !== 'off' ? h('button', { class: 'btn small', onclick: e => gifts(b, e.currentTarget) }, '🎁 ملف الإهداءات (' + b.orders.filter(o => o.gift).length + ')') : null,
-          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small primary', onclick: () => confirmRun(`بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, { ok: 'أيوه، اتبعتت' }, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
+          b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small' + (packers.length ? '' : ' primary'), onclick: () => confirmRun(`بعت التجميعة ${b.id}؟ أي طلب يتصدر بعد كده هيبدأ تجميعة جديدة.`, { ok: 'أيوه، اتبعتت' }, () => store.call('bundles', { brandId: brand.id, action: 'close', id: b.id })) }, '✅ اتبعتت') : null))));
   }
 
   // ✅ تجميعات اتبعتت: تتقفل من «التجميعات» وتيجي هنا، وكل واحدة تتفتح وتعرض الطلبات اللي جواها وملفاتها
@@ -403,7 +411,7 @@ export async function render(ctx) {
       h('button', { class: 'link', onclick: () => { showSent = !showSent; draw(); } }, h('strong', {}, `✅ تجميعات اتبعتت (${list.length}) ${showSent ? '▴' : '▾'}`)),
       showSent ? list.map(b => h('div', { class: 'ff-bundle' },
         h('button', { class: 'link', style: 'text-align:start', onclick: () => { openSent = openSent === b.id ? null : b.id; draw(); } },
-          h('b', {}, (openSent === b.id ? '▾ ' : '▸ ') + b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · اتبعتت ${ago(b.sentAt)}${b.sentBy ? ' · ' + b.sentBy.split('@')[0] : ''}`)),
+          h('b', {}, (openSent === b.id ? '▾ ' : '▸ ') + b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · اتبعتت ${ago(b.sentAt)}${b.sentBy ? ' · ' + b.sentBy.split('@')[0] : ''}`)), packLine(b),
         openSent === b.id ? h('div', {},
           h('div', { class: 'ff-sent-list' }, b.orders.map(o => h('div', { class: 'ff-line small' },
             h('b', {}, o.ref), o.customer ? ' · ' + o.customer : '', o.city ? ' · ' + o.city : '',
@@ -411,7 +419,8 @@ export async function render(ctx) {
             o.gift ? ' 🎁' : '',
             Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
             o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null))),
-          h('div', { class: 'ff-files' },
+          h('div', { class: 'ff-files' }, packBtn(b),
+            b.channel === 'salla' ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : null,
             b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
               try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }

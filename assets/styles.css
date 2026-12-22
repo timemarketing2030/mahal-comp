@@ -127,6 +127,18 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .ff .btn.small { padding:6px 10px; font-size:.85em; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; text-decoration:none; color:inherit; align-self:flex-start; }
 .ff .btn.small.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
 .ff-foot { text-align:center; padding:6px; }
+.ff-pack { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:5px 9px; align-self:flex-start; } .ff-pack.ok { background:#eaf7ee; border-color:#b9e2c5; }
+.ff-out { border:1px solid var(--line); border-radius:10px; padding:10px; margin:8px 0; display:grid; gap:4px; justify-items:start; } .ff-out label { display:flex; gap:10px; align-items:center; min-height:40px; min-width:0; overflow-wrap:anywhere; } .ff-out input { width:20px; height:20px; flex:none; }
+/* تجهيز المحل */
+.pk { max-width:1100px; } .pk-live { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr)); gap:12px; align-items:start; margin-bottom:12px; }
+.pk-card { display:grid; gap:12px; min-width:0; margin:0; } .pk-head { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:baseline; font-size:1.05em; }
+.pk-note { background:#fff6e0; border:1px solid #f0d28a; color:#7a4b00; border-radius:10px; padding:9px 12px; overflow-wrap:anywhere; }
+.pk-files { display:flex; gap:8px; } .pk-btn { flex:1 1 0; min-width:0; min-height:48px; border:1px solid var(--line); background:#fff; border-radius:12px; font-weight:600; cursor:pointer; padding:6px; } .pk-btn:disabled { opacity:.6; }
+.pk-order { display:grid; grid-template-columns:28px minmax(0,1fr); gap:12px; align-items:start; padding:12px 4px; border-top:1px solid var(--line); } label.pk-order { cursor:pointer; }
+.pk-order input { width:26px; height:26px; margin:0; accent-color:#15803d; } .pk-order.on { background:#f1faf4; } .pk-ref { overflow-wrap:anywhere; }
+.pk-item { display:flex; justify-content:space-between; gap:10px; line-height:1.6; overflow-wrap:anywhere; } .pk-item b { flex:none; }
+.pk-go { min-height:52px; border:0; border-radius:12px; background:#15803d; color:#fff; font-weight:700; font-size:1.05em; cursor:pointer; } .pk-go:disabled { opacity:.55; }
+.pk-old { padding:8px 0; border-top:1px solid var(--line); display:grid; gap:8px; }
 .ff-toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d1f23; color:#fff; padding:10px 16px; border-radius:10px; z-index:50; max-width:90vw; }
 .ff-line { padding:2px 0; } .ff-line + .ff-line { border-top:1px dashed var(--line); }
 
