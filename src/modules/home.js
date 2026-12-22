@@ -167,12 +167,12 @@ async function productTasks({ store, brand, em, pr, out }) {
 // ===== لوحة الشخص في براند: أقسامه (اختصارات بعدّاد) + شغله مقسّم حسب القسم + متابعة فريقه لو مدير =====
 // كل سطر لينك بيودّي على مكانه بالظبط (القسم والتاب). الترتيب: اللي عليه تنبيه الأول.
 const TILES_MAX = 6;
-const modOf = t => t.mod || (t.task ? t.task.module : null) || String(t.href || '').split('/')[2] || 'home';
+const modOf = t => { const id = t.mod || (t.task ? t.task.module : null) || String(t.href || '').split('/')[2] || 'home'; return moduleById(id)?.under || id; }; // الطلبات بتتعدّ على «المنصات»
 const jump = t => () => t.tab && sessionStorage.setItem('mahal_tab', t.tab);
 const rowOf = (store, t) => t.task ? taskRow(store, t) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
   h('span', {}, t.icon, ' ', t.text), t.count != null && t.count !== 0 ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
 export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false } = {}) {
-  const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home');
+  const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home' && !m.under);
   const team = items.filter(t => t.kind === 'team');
   const work = items.filter(t => t.kind !== 'team' && (t.task || t.count != null));
   const plain = items.filter(t => t.kind !== 'team' && !t.task && t.count == null);
