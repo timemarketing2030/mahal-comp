@@ -76,12 +76,25 @@ function demoStore() {
         if (data.action === 'people') return db.members;
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
-        if (data.action === 'done') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.done = true; save(); return { ok: true }; }
+        if (data.action === 'done') {
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true;
+          if (t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
+            ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
+            Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
+          save(); return { ok: true };
+        }
         if (data.action === 'remind') { // التجريبي: كارت التذكير بيظهر في «🤖 تذكيراتي» بتاعة صاحب المهمة
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t) throw new Error('المهمة مش موجودة.');
           const id = 'me~' + t.assignee, at = new Date().toISOString(), text = `⏰ ${user?.name || 'المدير'} بيفكّرك بالمهمة دي.`;
           ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: user?.name }, at });
           Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'me', members: [t.assignee], lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+        }
+        if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
+          if (data.action === 'approve') t.approvedAt = new Date().toISOString(); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note });
+          const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
+          ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
         }
         if (data.action === 'seen') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.seenAt = new Date().toISOString(); save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);
@@ -210,7 +223,8 @@ function demoStore() {
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
-      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, ...rest } = extra; const r = replyTo && list.find(x => x.id === replyTo);
+      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
+      const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
       if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });

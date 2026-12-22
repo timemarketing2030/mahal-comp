@@ -3,6 +3,7 @@
 import { h, card, empty } from '../core/ui.js';
 import { MODULES } from './index.js';
 import { isLeader } from '../core/permissions.js';
+import { chatAboutTask } from '../core/chat.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 // مدير البراند بيوصله «تذكير» (إشعار) مش مهمة؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
@@ -48,6 +49,12 @@ export async function render({ store, member, brands, user }) {
     const open = all.filter(t => !t.done && !t.cancelled), late = open.filter(t => t.due && t.due < t0), done = all.filter(t => t.done);
     const shown = ui.tab === 'open' ? open : ui.tab === 'late' ? late : done.slice(0, 30);
     const stat = (v, n, label, cls) => h('button', { type: 'button', class: 'tk-stat ' + cls + (ui.tab === v ? ' on' : ''), onclick: () => { ui.tab = v; draw(); } }, h('b', {}, n), h('span', {}, label));
+    const judge = async (e, t, action) => {
+      const note = action === 'rework' ? prompt('محتاج يتعدّل إيه؟ (هترجعله المهمة مفتوحة وهيوصله في الشات)', '') : '';
+      if (note === null || (action === 'rework' && !note.trim())) return;
+      e.currentTarget.disabled = true;
+      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); } catch (err) { alert(err.message); e.currentTarget.disabled = false; }
+    };
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
@@ -56,7 +63,12 @@ export async function render({ store, member, brands, user }) {
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
           : t.due ? h('span', { class: 'pill ' + (t.due < t0 ? 'red' : t.due === t0 ? 'orange' : 'blue') }, t.due < t0 ? 'متأخرة · ' + t.due.slice(5) : t.due === t0 ? 'النهارده' : 'لحد ' + t.due.slice(5))
-          : h('span', { class: 'pill gray' }, 'من غير ميعاد')));
+          : h('span', { class: 'pill gray' }, 'من غير ميعاد'),
+        t.done && !t.approvedAt ? [
+          h('button', { type: 'button', class: 'tk-chat', title: 'اعتمد الشغل', onclick: e => judge(e, t, 'approve') }, '👍'),
+          h('button', { type: 'button', class: 'tk-chat', title: 'رجّعها للتعديل', onclick: e => judge(e, t, 'rework') }, '↩️')] : null,
+        t.approvedAt ? h('span', { class: 'pill green', title: 'اتعتمدت' }, '👍') : null,
+        !t.cancelled ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: () => chatAboutTask(t) }, '💬') : null));
     list.replaceChildren(
       h('h3', {}, '📤 مهام نزّلتها'),
       h('div', { class: 'tk-stats' }, stat('open', open.length, 'مفتوحة', 'blue'), stat('late', late.length, 'متأخرة', 'red'), stat('done', done.length, 'خلصت', 'green')),
