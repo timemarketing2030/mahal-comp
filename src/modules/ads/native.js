@@ -75,11 +75,15 @@ export async function nativeDashboard({ store, brand }, legacy) {
     const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));
     const kpis = h('div', { class: 'kpis ads-kpis' },
       kpi('الصرف', m(t.spend), delta(t.spend, p.spend, false)),
-      kpi('مبيعات المتجر', m(t.revenue), delta(t.revenue, p.revenue)),
+      kpi('مبيعات المتجر' + (t.csRevenue ? ' (من غير خدمة العملاء)' : ''), m(t.revenue), delta(t.revenue, p.revenue)),
       kpi('العائد الحقيقي (المبيعات ÷ الصرف)', fx(t.roas), delta(t.roas, p.roas)),
       kpi('الطلبات', n0(t.orders), delta(t.orders, p.orders)),
       kpi('تكلفة الطلب', t.costPerOrder == null ? '—' : m(t.costPerOrder), delta(t.costPerOrder, p.costPerOrder, false)),
       kpi('عائد المنصات (اللي بتقوله)', fx(t.platformRoas), delta(t.platformRoas, p.platformRoas)));
+    // مبيعات خدمة العملاء/السيلز مش من الإعلانات، فبتتخصم والرقم قبل الخصم ظاهر هنا
+    const csNote = t.csOrders ? h('p', { class: 'muted small ads-cs' }, '📞 اتخصم من المبيعات ', h('b', {}, `${m(t.csRevenue)} (${n0(t.csOrders)} طلب)`),
+      ' جايين من خدمة العملاء والسيلز (العميل اشترى بعد تواصل الموظف أو بكوبونه). المبيعات قبل الخصم ', h('b', {}, m(t.revenue + t.csRevenue)),
+      ` (${n0(t.orders + t.csOrders)} طلب)، والعائد قبل الخصم ${fx(t.spend ? Math.round((t.revenue + t.csRevenue) / t.spend * 100) / 100 : null)}.`) : null;
     const plats = h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, ['المنصة', 'الصرف', 'نصيبها', 'مشتريات (المنصة)', 'تكلفة الشراء', 'قيمة (المنصة)', 'عائد المنصة'].map(x => h('th', {}, x)))),
       h('tbody', {}, r.platforms.map(x => h('tr', {}, h('td', {}, PLAT[x.platform] || x.platform), h('td', {}, m(x.spend)),
@@ -138,7 +142,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      settle, kpis, goals, seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
+      settle, kpis, csNote, goals, seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
       notesList,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       year,
