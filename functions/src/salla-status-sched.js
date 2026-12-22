@@ -5,6 +5,9 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { pullChannel, AUTO_PULL } from './products-sync.js';
 import { alertDiffs } from './stock.js';
+import { alertLow } from './stock-desk.js';
+import { homeChannel } from './stock-model.js';
+import { loadSettings } from './products-sync.js';
 
 const WS_PATH = 'workspaces/mahal';
 
@@ -17,6 +20,8 @@ export const pullSallaProducts = onSchedule({ region: 'europe-west1', schedule: 
       const r = await pullChannel(db, WS_PATH, b.id, type); console.log('pullProducts', b.id, type, r.count, 'removed', r.removed);
       // تنبيه الفروق الجديدة (سعر/كمية غير الكتالوج أو منتج خلص) لمسؤول المنصة ومدير القسم
       const a = await alertDiffs(db, WS_PATH, b.id, type, r.list).catch(e => ({ error: e.message })); if (a.fresh || a.error) console.log('alerts', b.id, type, JSON.stringify(a));
+      // «قرب يخلص» من المتجر الأساسي ← إشعار لمسؤول المخزون
+      if (b.data().modules?.stock?.enabled === true && homeChannel(b.data(), await loadSettings(db, `${WS_PATH}/brands/${b.id}`)) === type) { const l = await alertLow(db, WS_PATH, b.id).catch(e => ({ error: e.message })); if (l.sent || l.error) console.log('low', b.id, JSON.stringify(l)); }
     }
     catch (e) { console.warn('pullProducts', b.id, type, e.message); }
   }
