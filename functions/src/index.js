@@ -22,7 +22,7 @@ import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices } from './bundles.js';
-import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, addressProblem } from './handoff.js';
+import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
@@ -693,7 +693,7 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const dup = open.find(t => t.ref?.kind === 'handoff' && String(t.ref.order) === String(ref) && t.ref.what === kind);
       if (dup) return { already: true, assigneeName: dup.assigneeName };
       const members = await allMembers();
-      const agents = cs.agentsFor(members, brandId, {}, 'service');
+      const { agents, watchers } = handoffPeople(members, await loadRules(db, WS, brandId), cs.agentsFor(members, brandId, {}, 'service'));
       const load = {}; open.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
       const agent = cs.pickAgent(agents, load);
       if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
@@ -703,11 +703,13 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
         title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
         details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, '', todo].join('\n'),
-        due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high',
+        due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high', watchers,
         ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}` }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null },
         by: who.email, byName: who.name || who.email, done: false, at: new Date() };
       const tref = await db.collection(`${WS}/tasks`).add(t);
       await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
+      const fyi = watchers.filter(e => e !== t.assignee && e !== who.email);
+      if (fyi.length) await notifyUsers(fyi, { type: 'task', title: `👀 للعلم: ${label} — طلب #${ref} عند ${t.assigneeName}`, body: 'للمتابعة بس، مش مطلوب منك حاجة. هيوصلك لما يخلص.', link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
       await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `حوّل ${label} للطلب ${ref} لـ ${t.assigneeName}` });
       return { ok: true, assigneeName: t.assigneeName };
     }
@@ -2255,7 +2257,8 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     }
     await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
     await clearNotices('task:' + ref.id);
-    if (t.by && t.by !== me.email) await notifyUsers([t.by], { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
+    if (tell.length) await notifyUsers(tell, { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
