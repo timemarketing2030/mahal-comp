@@ -146,7 +146,9 @@ async function route() {
     renderShell(null, all, main, mod);
     try {
       if (mod.hubPick) {
-        const bs = pickBrands(mod), key = 'mahal_pick_' + mod.id;
+        // hubOne: القسم عام بقايمة واحدة لكل البراندات (زي البلوجرز)، فبيفتح دايمًا على «البراند الأساسي» (modules.<id>.home) من غير اختيار
+        const bs0 = pickBrands(mod), key = 'mahal_pick_' + mod.id;
+        const bs = mod.hubOne ? [bs0.find(x => x.modules?.[mod.id]?.home) || bs0[0]] : bs0;
         const b = bs.find(x => x.id === sessionStorage.getItem(key)) || bs[0];
         const bar = bs.length > 1 ? h('div', { class: 'chips pick-brand' }, bs.map(x => h('button', { class: x.id === b.id ? 'primary' : '', onclick: () => { sessionStorage.setItem(key, x.id); route(); } }, x.name))) : null;
         main.replaceWith(h('div', {}, bar, await renderModule(mod, b)));

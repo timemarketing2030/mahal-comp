@@ -8,6 +8,12 @@
 //                  fee, shipCost, couponCode, commissionPct, dueDate, publishedAt, contentUrl (قديم), videos: [فيديو],
 //                  results: { views, likes, comments, clicks, orders, revenue }, paid, paidAt, rating, review, notes, deleted }
 //   فيديو = { url, platform, views, likes, comments, shares, saves (مكتوبة بالإيد، بتغلب), auto: { …نفس الأرقام من السحب, fetchedAt, error } }
+//   campaigns/<id> الكامبين (تعميد كذا بلوجر مرة واحدة): { name, brandId, date, time, delivery: visit|ship, place, products: [{ sku, name, qty, cost }],
+//                  script: { mode: script|free, text }, pay: { kind: product|cash|both, amount }, deliverables, notes, closed, deleted }
+//                  scripts: جدول السكريبتات (لو script.mode = script): { by: self|writer, writer, writerName, status (SCRIPT_STATUS), due, note, ref,
+//                           rows: { <personId>: { text, ref } }, reviewNote, requestedBy, taskId }. الكاتب بيكتب من مهمته (دالة influencerScripts)، والمدير بيراجع ويعتمد
+//                  كل بلوجر فيه = تعاون لوحده (collab.campaignId) بياخد من الكامبين: البراند والميعاد والمنتجات والسكريبت والمقابل
+//   التعاون كمان: brandId (البراند اللي التعاون ليه، من غيره = البراند الأساسي للقسم)، campaignId, campaignName, delivery, visitAt, script, payKind
 //   stats/coupons السيرفر بيكتبها: { codes: { <CODE>: { orders, revenue, first, last } }, at }
 
 export const PLATFORMS = {
@@ -37,6 +43,11 @@ const LIVE = ['agreed', 'shipped', 'waiting', 'published', 'done']; // اتفق�
 
 export const COLLAB_TYPES = { paid: 'مدفوع', gift: 'هدية منتج', barter: 'تبادل / بدون مقابل', affiliate: 'عمولة على المبيعات' };
 export const RATE_KINDS = { story: 'ستوري', reel: 'ريل / فيديو', snap: 'سناب', post: 'بوست', visit: 'زيارة / تغطية' };
+
+// الكامبين: طريقة الاستلام، والسكريبت، والمقابل
+export const DELIVERY = { visit: 'حضور (يجي ياخد المنتج ويصوّر)', ship: 'إرسال للبيت' };
+export const SCRIPT = { script: 'سكريبت متفق عليه', free: 'ارتجال' };
+export const PAY = { product: 'منتج بس', cash: 'مبلغ بس', both: 'منتج + مبلغ' };
 
 export const n = v => { const x = parseFloat(String(v ?? '').replace(/,/g, '')); return isFinite(x) ? x : 0; };
 export const code = c => String(c || '').trim().toUpperCase();
@@ -401,3 +412,57 @@ export function byAdCampaign(collabs, stats) {
   }
   return Object.values(out).sort((a, b) => b.cost - a.cost);
 }
+
+// ─────────── الكامبين (التعميد) ───────────
+// التعاون اللي بيتعمل لكل بلوجر في الكامبين: بياخد كل حاجة من الكامبين، وبيحافظ على اللي اتكتب فيه قبل كده (المرحلة والنتايج والدفع)
+export function collabFromCampaign(camp, person, old = {}) {
+  const kind = camp?.pay?.kind || 'product';
+  const fee = kind === 'product' ? 0 : n(camp?.pay?.amount);
+  return {
+    ...old,
+    personId: person.id, personName: person.name || '',
+    campaignId: camp.id, campaignName: camp.name || '', brandId: camp.brandId || old.brandId || '',
+    title: old.title || camp.name || '',
+    type: kind === 'product' ? 'gift' : 'paid', payKind: kind,
+    stage: old.stage || 'agreed',
+    delivery: camp.delivery || '', visitAt: camp.date ? `${camp.date}${camp.time ? 'T' + camp.time : ''}` : '',
+    dueDate: old.dueDate || camp.date || '',
+    script: scriptFor(camp, person.id),
+    deliverables: old.deliverables || camp.deliverables || '',
+    products: kind === 'cash' ? [] : (camp.products || []).map(x => ({ ...x })),
+    fee: old.paid ? old.fee : fee,
+    results: old.results || {}, deleted: false,
+  };
+}
+
+// حالة جدول السكريبتات
+export const SCRIPT_STATUS = { draft: 'مسودة', requested: 'عند الكاتب', written: 'مستني مراجعة', changes: 'رجع للتعديل', approved: 'اتعتمد' };
+// سكريبت بلوجر في كامبين: سطره في الجدول، وإلا السكريبت العام، والريفرنس بتاعه وإلا ريفرنس الجدول
+export function scriptFor(camp, personId) {
+  const mode = camp?.script?.mode || 'free';
+  if (mode !== 'script') return { mode, text: '' };
+  const row = camp.scripts?.rows?.[personId] || {};
+  return { mode, text: String(row.text || camp.script?.text || ''), ref: String(row.ref || camp.scripts?.ref || ''), approved: camp.scripts?.status === 'approved' };
+}
+// تنضيف سطور الجدول اللي جاية من بره (الكاتب أو المدير): نص لحد 4000 حرف ولينك ريفرنس https بس
+export function cleanRows(rows, ids, { refs = true } = {}) {
+  const out = {};
+  for (const id of ids) {
+    const r = rows?.[id]; if (!r) continue;
+    const ref = String(r.ref || '').trim();
+    out[id] = { text: String(r.text || '').slice(0, 4000), ...(refs ? { ref: /^https:\/\/\S{3,500}$/.test(ref) ? ref : '' } : {}) };
+  }
+  return out;
+}
+
+// ملخص الكامبين من تعاوناته: عدد البلوجرز، كام وصل لكل مرحلة، والتكلفة الكاملة
+export function campaignSummary(camp, collabs, stats) {
+  const mine = (collabs || []).filter(c => c.campaignId === camp.id && !c.deleted && c.stage !== 'cancelled');
+  const byStage = {};
+  for (const c of mine) byStage[c.stage || 'agreed'] = (byStage[c.stage || 'agreed'] || 0) + 1;
+  const published = mine.filter(c => ['published', 'done'].includes(c.stage)).length;
+  return { count: mine.length, byStage, published, cost: mine.reduce((s, c) => s + collabCost(c, stats), 0) };
+}
+
+// البراند بتاع التعاون (الكامبين بيحدده؛ القديم من غيره = البراند الأساسي للقسم)
+export const brandOf = (c, home) => c?.brandId || home;

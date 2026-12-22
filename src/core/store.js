@@ -123,6 +123,18 @@ function demoStore() {
       // البلوجرز في التجريبي: الكتالوج من المنتجات الوهمية، ومبيعات الأكواد من الطلبات الوهمية، والباك أب متمثّل
       if (name === 'influencerVideos' || name === 'influencerProfiles') return { ok: 0, fetched: 0, errors: ['سحب الأرقام من تيك توك وإنستجرام بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).'], more: false };
       if (name === 'influencerUploadStart' || name === 'influencerUploadChunk') throw new Error('الرفع على الدرايف بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).');
+      if (name === 'influencerScripts') { // تجريبي: نفس شكل رد السيرفر من غير مهام ولا إشعارات
+        const I = db.m?.[data.brandId]?.influencers || {}, c = I.campaigns?.[data.id]; if (data.action === 'writers') return (db.members || []).map(m => ({ email: m.email, name: m.name || m.email }));
+        if (!c) throw new Error('الكامبين مش موجود.');
+        const sc = c.scripts || {}, ids = [...new Set(Object.values(I.collabs || {}).filter(x => x.campaignId === data.id && !x.deleted).map(x => x.personId))];
+        const set = up => { c.scripts = { ...sc, ...up }; save(); return { ok: true }; };
+        if (data.action === 'get') return { name: c.name, brandName: '', date: c.date || '', delivery: c.delivery || '', deliverables: c.deliverables || '', notes: '', products: (c.products || []).map(x => x.name).filter(Boolean), general: c.script?.text || '',
+          scripts: { by: sc.by || 'self', writerName: sc.writerName || '', status: sc.status || 'draft', due: sc.due || '', note: sc.note || '', ref: sc.ref || '', reviewNote: sc.reviewNote || '', rows: sc.rows || {} },
+          people: ids.map(id => ({ id, name: I.people?.[id]?.name || id, accounts: Object.entries(I.people?.[id]?.platforms || {}).filter(([, a]) => a?.user).map(([k, a]) => `${k}: @${a.user}`) })), me: { editor: true, writer: sc.writer === user?.email } };
+        if (data.action === 'save') return set({ rows: { ...(sc.rows || {}), ...data.rows }, ...(data.ref != null ? { ref: data.ref } : {}), ...(data.submit ? { status: 'written' } : {}) });
+        if (data.action === 'request') return set({ by: 'writer', writer: data.writer, writerName: (db.members || []).find(m => m.email === data.writer)?.name || data.writer, status: 'requested', due: data.due, note: data.note });
+        if (data.action === 'review') return set(data.approve ? { status: 'approved' } : { status: 'changes', reviewNote: data.note });
+      }
       if (name === 'influencersCatalog') { const P0 = db.m?.[data.brandId]?.products || {}; return { items: Object.entries(P0.items || {}).map(([id, x]) => ({ sku: x.sku, name: x.name, price: x.salePrice || x.price, cost: P0.costs?.[id]?.cost ?? null })) }; }
       if (name === 'influencersRefresh') {
         const I = db.m?.[data.brandId]?.influencers || {}; const IM = await import('../modules/influencers/model.js');

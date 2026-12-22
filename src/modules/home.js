@@ -135,7 +135,8 @@ export function taskRow(store, { task: t, icon }) {
   } }, '👁️ استلمت') : null;
   li.append(h('div', {},
     h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
-    t.ref && !isHandoff(t) && t.ref.kind !== 'escalation' ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+    t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
+      : t.ref && !isHandoff(t) && t.ref.kind !== 'escalation' ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
     isHandoff(t) || t.contact ? handoffLinks(t, store) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
