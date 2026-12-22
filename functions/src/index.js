@@ -1009,7 +1009,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const file = sticker ? null : chat.cleanFile(req.data?.file, id, CHAT_BUCKET);
   const text = sticker ? '' : chat.cleanText(req.data?.text);
   if (!text && !sticker && !file) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
-  const preview = sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
+  const preview = sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : /^audio\//.test(file.type) ? '🎤 رسالة صوتية' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
   const info = chat.parseChatId(id);
   if (!info) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
   const ref = db.doc(`${WS}/chats/${id}`);
