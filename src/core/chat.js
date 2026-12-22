@@ -41,7 +41,8 @@ export function channelsFor(member, brands) {
     out.push({ id: 'b~' + b.id, name: 'فريق ' + b.name, icon: '🏷️', group: 'القنوات', brandId: b.id });
     const lead = member.isOwner || member.isAdmin || member.brands?.[b.id]?.manager;
     for (const m of MODULES.filter(x => x.scope === 'brand' && x.status !== 'planned' && !x.parent && !x.always && !x.everyone && b.modules?.[x.id]?.enabled)) {
-      if (lead || roleIn(member, b.id, m.id)) out.push({ id: `bm~${b.id}~${m.id}`, name: `${b.name} ← ${m.name}`, icon: m.icon, group: 'الأقسام', brandId: b.id });
+      // own = ليه دور فعلي في القسم؛ غير كده (مدير/مدير براند) بيشوفه كمتابع، فبيتلم تحت «باقي الأقسام» لحد ما ييجي فيه جديد
+      if (lead || roleIn(member, b.id, m.id)) out.push({ id: `bm~${b.id}~${m.id}`, name: m.name, full: `${b.name} ← ${m.name}`, icon: m.icon, group: 'الأقسام', brandId: b.id, brandName: b.name, own: !!member.brands?.[b.id]?.modules?.[m.id] });
     }
   }
   return out;

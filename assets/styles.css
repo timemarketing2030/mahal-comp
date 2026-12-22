@@ -768,3 +768,6 @@ main img, main video { max-width:100%; }
 .fl-field { display:flex; flex-direction:column; gap:4px; margin:8px 0; max-width:420px; }
 .fl-field input { width:100%; min-width:0; }
 .soc-b { min-height:40px; padding:6px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font:inherit; cursor:pointer; }
+.chat-new { margin-inline-start:6px; padding:0 7px; border-radius:10px; background:#16a34a; color:#fff; font-size:.95em; font-weight:700; }
+.chat-more { display:block; width:100%; text-align:start; background:none; border:0; padding:6px 10px; color:var(--muted,#777); font:inherit; font-size:.85em; cursor:pointer; border-radius:10px; }
+.chat-more:hover { background:#f1ede4; }
