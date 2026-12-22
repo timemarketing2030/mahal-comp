@@ -42,3 +42,26 @@ test('طلب اتغير في سلة لاستلام من الفرع بيتقال 
   assert.match(holdReason({ features: { pickable: true } }, {}, RULE_DEFAULTS), /استلام من الفرع/);
   assert.equal(holdReason({ features: { pickable: false }, payment_method: 'mada' }, {}, RULE_DEFAULTS), null);
 });
+
+import { convertOrder } from '../src/salla-issue.js';
+const convRules = { convertToId: '2135451995', convertToName: 'سحاب' };
+const convArgs = { id: 5, target: 2135451995, name: 'سحاب', shippingCost: 24, shipTo: { country: 1, city: 2 }, total: 96.6 };
+const fake = (put, ships) => { const calls = []; const call = async (m, path, body) => { calls.push({ m, path, body }); return m === 'put' ? put : { status: 200, body: { data: ships } }; }; return { call, calls }; };
+test('التحويل بيبعت نفس الشحن والعنوان من غير رقم فرع، وبيتأكد من الشركة', async () => {
+  const f = fake({ status: 200, body: { data: { amounts: { total: { amount: 96.6 } } } } }, [{ type: 'shipment', courier_id: 2135451995, courier_name: 'سحاب للحلول اللوجستية (مبرد)' }]);
+  assert.equal((await convertOrder(f.call, convArgs, convRules)).ok, true);
+  assert.deepEqual(f.calls[0].body, { delivery_method: 'shipping', courier_id: 2135451995, shipping_cost: 24, ship_to: { country: 1, city: 2 } });
+});
+test('طلب اتقلب استلام من الفرع بيقف ويتعلّم', async () => {
+  const f = fake({ status: 200, body: { data: { amounts: { total: { amount: 69 } } } } }, [{ type: 'pickup' }]);
+  const c = await convertOrder(f.call, convArgs, convRules);
+  assert.equal(c.ok, false); assert.equal(c.flipped, true); assert.match(c.msg, /استلام من الفرع/);
+});
+test('الرفض، والشركة القديمة، والإجمالي المتغير، وعدم التأكد: مفيش إصدار', async () => {
+  const ok = { status: 200, body: { data: { amounts: { total: { amount: 96.6 } } } } }, sahab = [{ type: 'shipment', courier_id: 2135451995, courier_name: 'سحاب' }];
+  const run = async (put, ships) => convertOrder(fake(put, ships).call, convArgs, convRules);
+  assert.match((await run({ status: 422, body: { error: { message: 'x' } } }, [])).msg, /اترفض: x/);
+  assert.match((await run(ok, [{ type: 'shipment', courier_id: 1, courier_name: 'أرامكس' }])).msg, /لسه على «أرامكس»/);
+  const none = await run(ok, null); assert.equal(none.ok, false); assert.equal(none.flipped, false);
+  assert.match((await run({ status: 200, body: { data: { amounts: { total: { amount: 90 } } } } }, sahab)).msg, /الإجمالي اتغير/);
+});
