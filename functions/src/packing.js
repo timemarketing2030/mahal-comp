@@ -59,6 +59,12 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
     const me = (await db.doc(`${WS}/members/${email}`).get()).data(), role = modRole(me, brandId, PACK_MOD);
     if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على تجهيز المحل.');
     const mine = me.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer';
+    // عدّاد «صفحتي»: كام تجميعة لسه مفتوحة وكام طلب لسه من غير علامة. مابيسجّلش «شافها».
+    if (action === 'count') {
+      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
+      const live = s.docs.map(d => d.data()).filter(b => b.pack && b.pack.status !== 'done');
+      return { open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)]).length, 0), fresh: live.filter(b => !b.pack.seenAt).length };
+    }
     if (action === 'list') {
       const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
       const rows = s.docs.filter(d => d.data().pack);

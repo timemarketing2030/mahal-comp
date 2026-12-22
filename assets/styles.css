@@ -798,3 +798,55 @@ main img, main video { max-width:100%; }
 .mv-people li { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 12px; padding:9px 0; border-bottom:1px solid var(--line); }
 .mv-sum { display:flex; align-items:center; gap:12px; }
 .mv button.btn { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; cursor:pointer; }
+/* البلوجرز: عدّادات + شريط بحث + قايمة بتبقى كروت على الموبايل */
+.inf-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; }
+.inf-count { border:1px solid var(--line); background:#fff; border-radius:12px; padding:10px 12px; cursor:pointer; display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:start; font:inherit; color:inherit; }
+.inf-count b { font-size:1.5em; line-height:1.1; } .inf-count span { font-weight:600; } .inf-count small { color:var(--muted); font-size:.78em; }
+.inf-count:hover { border-color:var(--brand); } .inf-count.on { border-color:var(--brand); box-shadow:inset 0 0 0 1px var(--brand); background:var(--bg); }
+.inf-count.inf-c-strong b { color:#1b7a3d; } .inf-count.inf-c-mid b { color:#a06a00; } .inf-count.inf-c-weak b { color:#9a3b2e; }
+.inf-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:stretch; } .inf-bar > * { min-height:40px; box-sizing:border-box; margin:0; } .inf-bar input[type=search] { flex:1 1 240px; min-width:0; }
+.inf-more { margin:0; } .inf-more[hidden] { display:none; }
+.inf-list { display:flex; flex-direction:column; border:1px solid var(--line); border-radius:12px; background:#fff; overflow:hidden; }
+.inf-li { display:grid; grid-template-columns:minmax(140px,1.4fr) minmax(150px,1.4fr) minmax(110px,1fr) 80px minmax(110px,1fr) 90px; gap:10px; align-items:center; padding:10px 14px; border-top:1px solid var(--line); }
+.inf-li > div { display:flex; flex-direction:column; align-items:flex-start; gap:3px; min-width:0; } .inf-li a.chip { text-decoration:none; color:inherit; font-size:.85em; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inf-li:hover:not(.inf-head) { background:var(--bg); } .inf-head { border-top:0; color:var(--muted); font-size:.85em; cursor:default; background:var(--bg); }
+.inf-li .inf-lbl { display:none; } .inf-li .inf-act { align-items:flex-end; }
+@media (max-width:760px) {
+  .inf-head { display:none; }
+  .inf-li { grid-template-columns:1fr 1fr; gap:6px 10px; padding:12px; }
+  .inf-li .inf-who { grid-column:1 / -1; flex-direction:row; justify-content:space-between; align-items:baseline; }
+  .inf-li .inf-lbl { display:inline; color:var(--muted); } .inf-li .inf-eng { flex-direction:row; gap:4px; align-items:baseline; }
+  .inf-tabs { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; } .inf-tabs button { flex:0 0 auto; }
+  .inf-li .inf-act { grid-column:1 / -1; align-items:stretch; } .inf-li .inf-act:empty { display:none; }
+  .inf-counts { grid-template-columns:repeat(3,1fr); } .inf-count small { display:none; }
+}
+/* البلوجرز: التعليم والكامبينات */
+.inf-tick { width:18px; height:18px; margin-inline-end:6px; vertical-align:middle; cursor:pointer; }
+.inf-all { display:inline-flex; align-items:center; gap:6px; cursor:pointer; } .inf-all input { width:18px; height:18px; }
+.inf-selbar { position:sticky; bottom:10px; z-index:5; display:flex; gap:8px; align-items:center; flex-wrap:wrap; background:#fff; border:1px solid var(--brand); border-radius:12px; padding:10px 12px; box-shadow:0 6px 20px rgba(0,0,0,.12); }
+.inf-selbar[hidden] { display:none; } .inf-selbar b { flex:1 1 auto; }
+.inf-camps { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:8px; }
+.inf-camp { border:1px solid var(--line); background:#fff; border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; align-items:flex-start; gap:3px; text-align:start; cursor:pointer; font:inherit; color:inherit; min-width:0; }
+.inf-camp:hover { border-color:var(--brand); } .inf-camp b { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inf-camp-people { display:flex; flex-direction:column; gap:6px; margin-bottom:8px; }
+.inf-camp-p { display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px solid var(--line); border-radius:10px; padding:6px 10px; } .inf-camp-p b { flex:1 1 auto; }
+.inf-wide { grid-column:1 / -1; } .inf-f[hidden], .inf-wide[hidden] { display:none; }
+@media (max-width:760px) { .inf-selbar { bottom:6px; } .inf-selbar b { flex-basis:100%; } .inf-selbar button { flex:1 1 auto; } .inf-camps { grid-template-columns:1fr; } }
+.inf-plain { border:0; padding:0; margin:0; min-width:0; }
+/* جدول سكريبتات الكامبين */
+.inf-scripts-box { display:flex; gap:8px; align-items:center; flex-wrap:wrap; border:1px dashed var(--brand); border-radius:12px; padding:10px 12px; margin-top:6px; }
+.inf-scripts-box b { flex:1 1 auto; }
+dialog.inf-sheet { width:min(980px, 100vw); max-width:100vw; height:min(92vh, 100%); max-height:100vh; margin:auto; padding:0; border:0; border-radius:14px; display:flex; flex-direction:column; box-sizing:border-box; }
+dialog.inf-sheet:not([open]) { display:none; }
+dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
+.inf-sheet-head { display:flex; gap:8px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--line); }
+.inf-sheet-head b { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.inf-sheet-body { overflow:auto; padding:12px 14px; display:flex; flex-direction:column; gap:10px; flex:1 1 auto; }
+.inf-sheet-info { display:flex; flex-direction:column; gap:6px; }
+.inf-sheet-info input, .inf-srow input, .inf-srow textarea { width:100%; box-sizing:border-box; font:inherit; }
+.inf-sheet-rows { display:flex; flex-direction:column; gap:10px; }
+.inf-srow { display:grid; grid-template-columns:200px 1fr; gap:6px 12px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+.inf-srow-who { grid-row:span 2; display:flex; flex-direction:column; gap:2px; min-width:0; } .inf-srow-who small { overflow-wrap:anywhere; }
+.inf-srow-text { white-space:pre-line; }
+.inf-sheet-foot { position:sticky; bottom:0; background:#fff; padding-top:8px; }
+@media (max-width:760px) { dialog.inf-sheet { height:100%; border-radius:0; } .inf-srow { grid-template-columns:1fr; } .inf-srow-who { grid-row:auto; } .inf-sheet-foot button { flex:1 1 auto; } }

@@ -5,12 +5,16 @@
  *   { action: 'sheetMake', folderId, path: ['الاستوديو', 'خطط الشهور'], name, header: [...], rows: [[...]],
  *     lists: { '1': ['بوست','ريل'], ... } (قوايم اختيار لعمود برقمه من 0), hide: [10] (أعمدة تتخبى), editors: [emails] }
  *      ← { ok, id, url, created }     لو الشيت موجود بنفس الاسم في الفولدر بيرجّعه زي ما هو من غير ما يكتب عليه.
- *   { action: 'sheetRead', id, fillCol: 10 }
- *      ← { ok, name, values: [[...]] }  القيم زي ما هي ظاهرة. fillCol: عمود «رقم السطر»، أي سطر فيه كتابة ومن غير رقم بياخد رقم.
+ *   { action: 'sheetRead', id, fillHead: 'رقم السطر', ensure: ['عمود ناقص', ...] }
+ *      ← { ok, name, values: [[...]] }  القيم زي ما هي ظاهرة. fillHead: بداية عنوان عمود «رقم السطر»، أي سطر فيه كتابة ومن غير رقم بياخد رقم.
+ *
+ *   { action: 'sheetState', id, ensure: [...], beforeHead: 'رقم السطر', stateHead: 'الحالة', state: 'اتبعتت للمراجعة', lock: true|false }
+ *      ← { ok, rows }   بيكتب الحالة قدام كل سطر فيه كتابة، وlock=true بيقفل الشيت للقراية بس (false بيفتحه).
  *
  * التركيب: الصق الدوال دي في آخر ملف الوسيط، وفي doPost جنب سطر backupTabs ضيف:
  *      if (b.action === 'sheetMake') return out_({ status: 200, body: relaySheetMake_(b) });
  *      if (b.action === 'sheetRead') return out_({ status: 200, body: relaySheetRead_(b) });
+ *      if (b.action === 'sheetState') return out_({ status: 200, body: relaySheetState_(b) });
  * بعدها: Deploy ← Manage deployments ← ✏️ ← New version ← Deploy (نفس اللينك).
  * محتاجة relayUploadFolder_ من uploads.gs (موجودة في الوسيط من الإصدار 14).
  */
@@ -57,10 +61,12 @@ function relaySheetRead_(req) {
   try {
     if (!req.id) return { ok: false, error: 'ناقص رقم الشيت' };
     var ss = SpreadsheetApp.openById(String(req.id)), sh = ss.getSheets()[0];
+    if (req.ensure) relaySheetEnsure_(sh, req.ensure, req.fillHead);
     var lr = Math.min(sh.getLastRow(), 600), lc = Math.min(sh.getLastColumn(), 30);
     if (lr < 1 || lc < 1) return { ok: true, name: ss.getName(), values: [] };
     var values = sh.getRange(1, 1, lr, lc).getDisplayValues();
-    var fc = req.fillCol;
+    var fc = req.fillHead ? relaySheetCol_(values[0], req.fillHead) : req.fillCol;
+    if (fc < 0) fc = null;
     if (fc != null && fc < lc) {
       for (var r = 1; r < values.length; r++) {
         var has = values[r].some(function (v, i) { return i !== fc && String(v).trim(); });
@@ -68,5 +74,52 @@ function relaySheetRead_(req) {
       }
     }
     return { ok: true, name: ss.getName(), url: ss.getUrl(), values: values };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+
+// رقم العمود (من 0) اللي عنوانه بيبدأ بـ head، أو -1
+function relaySheetCol_(headRow, head) {
+  var h = String(head || '').trim();
+  for (var i = 0; i < headRow.length; i++) if (h && String(headRow[i]).trim().indexOf(h) === 0) return i;
+  return -1;
+}
+// يضيف الأعمدة الناقصة (بعنوانها) قبل عمود beforeHead، أو في الآخر. مابيلمسش عمود موجود.
+function relaySheetEnsure_(sh, heads, beforeHead) {
+  (heads || []).slice(0, 10).forEach(function (hd) {
+    var lc = sh.getLastColumn(), row = sh.getRange(1, 1, 1, lc).getDisplayValues()[0];
+    if (relaySheetCol_(row, hd) >= 0) return;
+    var b = relaySheetCol_(row, beforeHead), col;
+    if (b >= 0) { sh.insertColumnBefore(b + 1); col = b + 1; } else { sh.insertColumnAfter(lc); col = lc + 1; }
+    sh.showColumns(col);
+    sh.getRange(1, col, sh.getMaxRows(), 1).setNumberFormat('@').setWrap(true).setVerticalAlignment('top').clearDataValidations();
+    sh.getRange(1, col).setValue(String(hd)).setFontWeight('bold').setBackground('#f3e9d8');
+    sh.setColumnWidth(col, 220);
+  });
+}
+function relaySheetState_(req) {
+  try {
+    if (!req.id) return { ok: false, error: 'ناقص رقم الشيت' };
+    var ss = SpreadsheetApp.openById(String(req.id)), sh = ss.getSheets()[0], n = 0;
+    // القفل بيتفك الأول عشان الكتابة تعدي، ويتحط في الآخر
+    sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).forEach(function (p) { if (p.canEdit() && req.lock !== true && req.lock != null) p.remove(); });
+    var heads = (req.ensure || []).slice(); if (req.stateHead && heads.indexOf(req.stateHead) < 0) heads.push(req.stateHead);
+    relaySheetEnsure_(sh, heads, req.beforeHead);
+    if (req.stateHead && req.state != null) {
+      var lr = Math.min(sh.getLastRow(), 600), lc = Math.min(sh.getLastColumn(), 30);
+      var values = sh.getRange(1, 1, lr, lc).getDisplayValues(), sc = relaySheetCol_(values[0], req.stateHead), rc = relaySheetCol_(values[0], req.beforeHead);
+      if (sc >= 0 && lr > 1) {
+        var out = [];
+        for (var r = 1; r < lr; r++) {
+          var has = values[r].some(function (v, i) { return i !== sc && i !== rc && String(v).trim(); });
+          out.push([has ? String(req.state).slice(0, 300) : '']); if (has) n++;
+        }
+        sh.getRange(2, sc + 1, out.length, 1).setValues(out);
+      }
+    }
+    if (req.lock === true && !sh.getProtections(SpreadsheetApp.ProtectionType.SHEET).length) {
+      var p = sh.protect().setDescription('الخطة اتعتمدت على المنصة: الشيت للقراية بس');
+      p.removeEditors(p.getEditors()); if (p.canDomainEdit()) p.setDomainEdit(false);
+    }
+    return { ok: true, rows: n };
   } catch (e) { return { ok: false, error: String(e.message || e) }; }
 }

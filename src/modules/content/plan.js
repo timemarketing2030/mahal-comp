@@ -160,11 +160,11 @@ export async function render(ctx) {
             planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', header: M.sheetHeader(), rows: M.toSheetRows(rows),
               lists: { [ci('type')]: M.PL_TYPES, [ci('shoot')]: ['تصميم', 'تصوير'], [ci('product')]: prods.map(x => x.name).slice(0, 500) }, hide: [ci('rid')] });
             sheetBtn.textContent = '📄 افتح شيت الخطة'; pullBtn.style.display = '';
-            if (await uiConfirm('شيت الخطة جاهز.\nاتعمل في درايف البراند واتشارك مع فريق المحتوى. املاه هناك وارجع اضغط «اسحب من الشيت».', { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
+            if (await uiConfirm('شيت الخطة جاهز.\nاتعمل في درايف البراند واتشارك مع فريق المحتوى. املاه هناك وارجع اضغط «اسحب من الشيت». منى تكتب تصحيح الكابشن في عمود «مراجعة منى» وهو اللي بيتسحب.', { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
           } catch (e) { sheetBtn.textContent = '📄 اعمل شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
         const pullBtn = h('button', { class: 'btn', style: planSheet?.url ? '' : 'display:none', title: 'يجيب اللي اتكتب في شيت الخطة. مفيش حاجة هنا بتتمسح.' }, '⤵ اسحب من الشيت');
         pullBtn.onclick = async () => { pullBtn.disabled = true; const t0 = pullBtn.textContent; pullBtn.textContent = '⏳ بيسحب…';
-          try { const r = await store.call('planSheet', { brandId: bid, month: mk, action: 'read', fillCol: M.SHEET_COLS.findIndex(c => c[0] === 'rid') }); await takeSheet(r.values, true); }
+          try { const r = await store.call('planSheet', { brandId: bid, month: mk, action: 'read' }); await takeSheet(r.values, true); }
           catch (e) { uiError(e.message || String(e)); } finally { pullBtn.disabled = false; pullBtn.textContent = t0; } };
         const takeSheet = async (text, fromG) => {
           const r = M.fromSheet(Array.isArray(text) ? text : M.parseTable(text), mk);
