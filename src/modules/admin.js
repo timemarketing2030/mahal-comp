@@ -455,9 +455,20 @@ function memberRoles(m, B, store) {
     if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B.id);
     const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
   } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
+  // «يركّز على»: أقسام معيّنة بس تبان له (القايمة وصفحتي) من غير ما صلاحيته تتغير. فاضي = كل أقسامه
+  const fset = new Set(m.brands?.[B.id]?.focus || []);
+  const focusable = enabled.filter(mod => !mod.parent && !mod.under && !mod.central);
+  const focus = hasRole(m, B) ? h('details', { class: 'mr-focus' },
+    h('summary', { class: 'small' }, '🎯 يركّز على أقسام معيّنة بس ', h('small', { class: 'muted' }, fset.size ? `(${focusable.filter(x => fset.has(x.id)).map(x => x.name).join('، ')})` : '(دلوقتي: كل أقسامه ظاهرة)')),
+    h('p', { class: 'muted small' }, 'علّم الأقسام اللي تبان له بس في القايمة وصفحتي. صلاحيته زي ما هي، والباقي بيستخبى من عنده. شيل كل العلامات = يشوف كل أقسامه.'),
+    h('div', { class: 'mr-chips' }, focusable.map(mod => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: fset.has(mod.id), onchange: async e => {
+      e.target.checked ? fset.add(mod.id) : fset.delete(mod.id);
+      const x = touch(); if (fset.size) x.focus = [...fset]; else delete x.focus;
+      await store.saveMember(m, `${m.name || m.email}: الأقسام الظاهرة له في ${B.name} ← ${fset.size ? focusable.filter(y => fset.has(y.id)).map(y => y.name).join('، ') : 'كل أقسامه'}`);
+    } }), ' ', mod.icon, ' ', mod.name)))) : null;
   const box = h('details', { class: 'mr-brand', open: hasRole(m, B) },
     h('summary', {}, h('b', {}, B.name), ' ', sum),
-    mgr,
+    mgr, focus,
     enabled.length ? h('div', { class: 'mr-grid' }, enabled.map(row)) : h('p', { class: 'muted small' }, 'مفيش أقسام مفعّلة في البراند ده.'),
     help);
   return box;

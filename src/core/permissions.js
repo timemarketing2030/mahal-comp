@@ -62,8 +62,15 @@ export function seesOrders(member, brand) {
 }
 
 // الأقسام اللي تظهر للشخص ده في البراند ده
+// «يركّز على»: أقسام معيّنة بس هي اللي تبان للشخص في البراند ده (القايمة وصفحتي)، من غير ما صلاحيته تتغير.
+// مثلًا مدير براند بيتابع رحلة المنتج والمحتوى بس. مالهاش أثر على مدير النظام والمالك. brands[b].focus = [moduleId]
+export function inFocus(member, brandId, moduleId) {
+  const f = member?.brands?.[brandId]?.focus;
+  return member?.isAdmin || member?.isOwner || !Array.isArray(f) || !f.length || f.includes(moduleId);
+}
 export function modulesFor(member, brand) {
   return MODULES.filter(m => {
+    if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
