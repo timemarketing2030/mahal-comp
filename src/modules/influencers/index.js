@@ -5,8 +5,9 @@
 // في الحسابات كمصروف تسويق، وبياخد باك أب لشيت «باك أب - <البراند>» لو فيه تغيير.
 import { h, card, empty, money } from '../../core/ui.js';
 import * as M from './model.js';
+import { libraryTab, uploadBox, mediaCard } from './library.js';
 
-const ui = { tab: 'dash', q: '', status: '', region: '', city: '', plat: '', tier: '', minF: '', minEng: '', success: '', prod: '', sort: 'name', stage: '', edit: null, ym: null, rec: { product: '', region: '', budget: '' } };
+const ui = { tab: 'dash', q: '', status: '', region: '', city: '', plat: '', tier: '', minF: '', minEng: '', minViews: '', strength: '', success: '', prod: '', sort: 'name', stage: '', edit: null, ym: null, rec: { product: '', region: '', budget: '' } };
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymLabel = ym => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' }).format(new Date(ym + '-15T12:00:00Z'));
 const shiftYm = (ym, d) => { const [y, m] = ym.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + d, 15)); return t.toISOString().slice(0, 7); };
@@ -25,11 +26,13 @@ export async function render(ctx) {
   ui.ym ||= riyadh().slice(0, 7);
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
 
-  let people = [], collabs = [], stats = {}, backup = null;
+  let people = [], collabs = [], stats = {}, backup = null, media = [];
   async function load() {
-    const [p, c, s] = await Promise.all([
+    const [p, c, s, md] = await Promise.all([
       store.mdocs(brand.id, 'influencers', 'people'), store.mdocs(brand.id, 'influencers', 'collabs'), store.mdocs(brand.id, 'influencers', 'stats').catch(() => []),
+      store.mdocs(brand.id, 'influencers', 'media').catch(() => []),
     ]);
+    media = md.filter(x => !x.deleted);
     people = p.filter(x => !x.deleted).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
     collabs = c.filter(x => !x.deleted);
     stats = s.find(x => x.id === 'coupons') || {};
@@ -44,13 +47,13 @@ export async function render(ctx) {
   const bar = h('div', { class: 'tabs' });
   const body = h('div', {});
   async function draw(reload = true) {
-    const tabs = [['dash', '📊 اللوحة'], ['people', `👥 البلوجرز`], ['collabs', '🤝 التعاونات'], ['rec', '💡 ترشيح'], ...(isMgr ? [['import', '⬆️ استيراد'], ['backup', '🗄️ الباك أب']] : [])];
+    const tabs = [['dash', '📊 اللوحة'], ['people', `👥 البلوجرز`], ['collabs', '🤝 التعاونات'], ['rec', '💡 ترشيح'], ['library', '📚 المكتبة'], ...(isMgr ? [['import', '⬆️ استيراد'], ['backup', '🗄️ الباك أب']] : [])];
     bar.replaceChildren(...tabs.map(([k, l]) => h('button', { class: k === ui.tab ? 'on' : '', onclick: () => { ui.tab = k; ui.edit = null; draw(false); } }, l)));
     body.replaceChildren(h('div', { class: 'muted' }, 'جاري التحميل…'));
     try {
       if (reload) await load();
       const view = ui.edit ? (ui.edit.kind === 'person' ? personForm(ui.edit.item) : collabForm(ui.edit.item))
-        : ui.tab === 'people' ? peopleTab() : ui.tab === 'collabs' ? collabsTab() : ui.tab === 'rec' ? recTab() : ui.tab === 'import' ? importTab() : ui.tab === 'backup' ? backupTab() : dashTab();
+        : ui.tab === 'people' ? peopleTab() : ui.tab === 'collabs' ? collabsTab() : ui.tab === 'rec' ? recTab() : ui.tab === 'library' ? libraryTab({ store, brand, people, media, canEdit, toast, reload: () => draw(), openPerson: id => { const p = personById(id); if (p) open('person', p); } }) : ui.tab === 'import' ? importTab() : ui.tab === 'backup' ? backupTab() : dashTab();
       body.replaceChildren(view);
     } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); }
   }
@@ -107,37 +110,51 @@ export async function render(ctx) {
     wrap.append(h('div', { class: 'filters' }, q, st,
       pick('region', 'كل المناطق', regions.map(r => [r, r])),
       pick('city', 'كل المدن', cities.map(c => [c, c])),
-      num('minF', 'متابعين من'), num('minEng', 'تفاعل % من'),
+      num('minF', 'متابعين من'), num('minEng', 'تفاعل % من'), num('minViews', 'مشاهدات الفيديو من'),
+      pick('strength', 'القوة', [['strong', 'قوي'], ['mid', 'متوسط فأعلى'], ['weak', 'ضعيف'], ['none', 'لسه مالوش أرقام']]),
       pick('success', 'النجاح معانا', [['great', 'ممتاز معانا'], ['good', 'كويس فأعلى'], ['weak', 'ضعيف'], ['new', 'لسه مااشتغلناش معاه']]),
       prods.length ? pick('prod', 'المنتجات', prods.flatMap(x => { const k = (x.sku || x.name).toLowerCase(); return [['+' + k, 'روّج لـ ' + (x.name || x.sku)], ['-' + k, 'ماروّجش لـ ' + (x.name || x.sku)]]; })) : null,
       pick('plat', 'كل المنصات', Object.entries(M.PLATFORMS).map(([k, P]) => [k, P.icon + ' ' + P.label])),
       pick('tier', 'كل الأحجام', [['nano', 'نانو (أقل من 10 آلاف)'], ['micro', 'مايكرو (10–100 ألف)'], ['macro', 'ماكرو (100 ألف–مليون)'], ['mega', 'ميجا (مليون+)'], ['none', 'المتابعين مش متسجلين']]),
-      h('select', { onchange: e => { ui.sort = e.target.value; fill(); } }, [['name', 'ترتيب: الاسم'], ['followers', 'الأكثر متابعين'], ['eng', 'الأعلى تفاعل'], ['success', 'الأنجح معانا']].map(([k, l]) => h('option', { value: k, selected: ui.sort === k }, l))),
-      canEdit ? h('button', { class: 'primary', onclick: () => open('person', { status: 'candidate', verify: 'pending', platforms: {}, rates: {} }) }, '+ بلوجر جديد') : null));
-    const info = new Map(people.map(p => { const s = M.personSummary(p.id, collabs, stats); return [p.id, { s, eng: M.engagementOf(p, collabs), succ: M.successOf(s), f: M.followers(p).max, prods: M.promoted(p.id, collabs, stats) }]; }));
+      h('select', { onchange: e => { ui.sort = e.target.value; fill(); } }, [['name', 'ترتيب: الاسم'], ['strength', 'الأقوى'], ['views', 'الأكثر مشاهدات'], ['followers', 'الأكثر متابعين'], ['eng', 'الأعلى تفاعل'], ['success', 'الأنجح معانا']].map(([k, l]) => h('option', { value: k, selected: ui.sort === k }, l))),
+      canEdit ? h('button', { class: 'primary', onclick: () => open('person', { status: 'candidate', verify: 'pending', platforms: {}, rates: {} }) }, '+ بلوجر جديد') : null,
+      canEdit ? h('button', { class: 'btn', title: 'المتابعين واللايكات وعدد الفيديوهات من صفحة كل حساب (تيك توك وإنستجرام)', onclick: async e => {
+        e.target.disabled = true; e.target.textContent = '🔄 بيسحب… (ممكن ياخد دقايق)';
+        try { const r = await store.call('influencerProfiles', { brandId: brand.id }); toast(`✅ اتسحب ${r.ok} حساب${r.errors.length ? ` · ${r.errors.length} ماتسحبوش` : ''}${r.more ? ' · دوس تاني للباقي' : ''}`); draw(); }
+        catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; e.target.textContent = '🔄 اسحب أرقام الحسابات'; }
+      } }, '🔄 اسحب أرقام الحسابات') : null));
+    const info = new Map(people.map(p => { const s = M.personSummary(p.id, collabs, stats); return [p.id, { s, eng: M.engagementOf(p, collabs), succ: M.successOf(s), f: M.followers(p).max, prods: M.promoted(p.id, collabs, stats), str: M.strengthOf(p, collabs) }]; }));
     function fill() {
       const s = ui.q.trim().toLowerCase();
       const I = p => info.get(p.id);
       const rows = people.filter(p => (!ui.status || (ui.status.startsWith('v:') ? p.verify === ui.status.slice(2) : p.status === ui.status))
         && (!ui.city || String(p.city || '').includes(ui.city)) && (!ui.plat || p.platforms?.[ui.plat]?.user)
         && (!ui.tier || (ui.tier === 'none' ? !M.tierOf(p) : M.tierOf(p)?.id === ui.tier))
+        && (!M.n(ui.minViews) || (I(p).str.medianViews ?? 0) >= M.n(ui.minViews))
+        && (!ui.strength || (ui.strength === 'none' ? !I(p).str.level : ui.strength === 'mid' ? ['strong', 'mid'].includes(I(p).str.level?.id) : I(p).str.level?.id === ui.strength))
         && (!ui.region || M.regionOf(p) === ui.region) && (!M.n(ui.minF) || I(p).f >= M.n(ui.minF)) && (!M.n(ui.minEng) || (I(p).eng ?? 0) >= M.n(ui.minEng))
         && (!ui.success || (ui.success === 'new' ? !I(p).succ : ui.success === 'good' ? ['great', 'good'].includes(I(p).succ?.id) : I(p).succ?.id === ui.success))
         && (!ui.prod || (ui.prod[0] === '+') === I(p).prods.some(x => (x.sku || x.name).toLowerCase() === ui.prod.slice(1)))
         && (!s || [p.name, p.city, p.niche, p.contact, ...(p.tags || []), ...Object.values(p.platforms || {}).map(x => x?.user)].some(v => String(v || '').toLowerCase().includes(s))));
       const SR = { great: 3, good: 2, weak: 1 };
-      if (ui.sort === 'followers') rows.sort((a, b) => I(b).f - I(a).f);
+      const LV = { strong: 3, mid: 2, weak: 1 };
+      if (ui.sort === 'strength') rows.sort((a, b) => (LV[I(b).str.level?.id] || 0) - (LV[I(a).str.level?.id] || 0) || (I(b).str.medianViews ?? I(b).str.avgLikes ?? 0) - (I(a).str.medianViews ?? I(a).str.avgLikes ?? 0));
+      else if (ui.sort === 'views') rows.sort((a, b) => (I(b).str.medianViews ?? -1) - (I(a).str.medianViews ?? -1));
+      else if (ui.sort === 'followers') rows.sort((a, b) => I(b).f - I(a).f);
       else if (ui.sort === 'eng') rows.sort((a, b) => (I(b).eng ?? -1) - (I(a).eng ?? -1));
       else if (ui.sort === 'success') rows.sort((a, b) => (SR[I(b).succ?.id] || 0) - (SR[I(a).succ?.id] || 0) || (I(b).s.roi ?? 0) - (I(a).s.roi ?? 0));
       if (!rows.length) return list.replaceChildren(empty(people.length ? 'مفيش نتايج.' : 'لسه مفيش بلوجرز. ضيف واحد أو استورد من شيت.'));
       list.replaceChildren(h('p', { class: 'muted small' }, `${rows.length} بلوجر`), h('div', { class: 'table-wrap' }, h('table', { class: 'inf-table' },
-        h('thead', {}, h('tr', {}, ['الاسم', 'الحسابات', 'الحجم', 'المنطقة', 'التفاعل', 'الحالة', 'التحقق', 'معانا', 'روّج لـ', 'تواصل'].map(x => h('th', {}, x)))),
+        h('thead', {}, h('tr', {}, ['الاسم', 'الحسابات', 'الحجم', 'المنطقة', 'القوة', 'التفاعل', 'الحالة', 'التحقق', 'معانا', 'روّج لـ', 'تواصل'].map(x => h('th', {}, x)))),
         h('tbody', {}, rows.map(p => {
-          const { s, eng, succ, prods: pr } = I(p), t = M.tierOf(p), wa = p.contactVia === 'whatsapp' ? waLink(p.contact) : null;
+          const { s, eng, succ, prods: pr, str } = I(p), t = M.tierOf(p), wa = p.contactVia === 'whatsapp' ? waLink(p.contact) : null;
           return h('tr', { class: 'inf-row', onclick: () => open('person', p) },
             h('td', {}, h('b', {}, p.name || '—'), p.niche ? h('div', { class: 'muted small' }, p.niche) : null),
             h('td', {}, platChips(p)), h('td', {}, t ? h('span', { class: 'chip' }, t.label) : '—'),
-            h('td', {}, M.regionOf(p) || '—', p.city ? h('div', { class: 'muted small' }, p.city) : null), h('td', {}, eng != null ? eng + '%' : '—'),
+            h('td', {}, M.regionOf(p) || '—', p.city ? h('div', { class: 'muted small' }, p.city) : null),
+            h('td', {}, str.level ? h('span', { class: 'pill inf-s-' + str.level.id }, str.level.label) : '—',
+              str.medianViews != null ? h('div', { class: 'muted small' }, `~${fmtN(str.medianViews)} مشاهدة`) : str.avgLikes != null ? h('div', { class: 'muted small' }, `~${fmtN(str.avgLikes)} لايك/فيديو`) : null),
+            h('td', {}, eng != null ? eng + '%' : '—'),
             h('td', {}, M.PERSON_STATUS[p.status] || '—'), h('td', {}, p.verify === 'ok' ? '✅' : p.verify === 'fake' ? '⛔' : '⏳'),
             h('td', {}, succ ? h('span', { class: 'pill inf-' + succ.id }, succ.label) : '—', s.count ? h('div', { class: 'muted small' }, `${s.count} تعاون · ${stars(s.rating)}`) : null),
             h('td', { class: 'small' }, [...new Set(pr.map(x => x.name))].slice(0, 3).join('، ') || '—'),
@@ -165,10 +182,48 @@ export async function render(ctx) {
     Object.entries(opts).map(([k, l]) => h('option', { value: k, selected: String(v[key] ?? '') === k }, l)));
   const fld = (label, el) => h('label', { class: 'inf-f' }, h('span', {}, label), el);
 
+  // ─────────── محرر الفيديوهات (تعاون أو عينات بلوجر) ───────────
+  // كل فيديو: لينك + الأرقام اللي اتسحبت لوحدها (auto) + خانات للكتابة بالإيد (بتغلب). السحب بيحصل بعد الحفظ.
+  function videoEditor(list, ro, onChange = () => {}) {
+    const box = h('div', { class: 'inf-videos' });
+    const fmtAt = iso => iso ? new Date(iso).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' }) : '';
+    const draw = () => box.replaceChildren(...list.map((x, i) => {
+      const P = M.PLATFORMS[x.platform || platformOfUrl(x.url)], a = x.auto || {};
+      const manual = h('div', { class: 'inf-plat', hidden: !M.VIDEO_KEYS.some(k => x[k] !== '' && x[k] != null) },
+        M.VIDEO_KEYS.map(k => inp(x, [k], { placeholder: M.VIDEO_LABELS[k], inputmode: 'numeric', dir: 'ltr', size: 8, oninput: onChange })));
+      const nums = M.VIDEO_KEYS.filter(k => M.vval(x, k) != null).map(k => h('span', { class: 'chip' }, `${M.VIDEO_LABELS[k]} ${fmtN(M.vval(x, k))}`));
+      const url = safeUrl(x.url);
+      return h('div', { class: 'inf-video' },
+        h('div', { class: 'inf-plat' }, h('span', {}, P?.icon || '🎬'),
+          inp(x, ['url'], { placeholder: 'لينك الفيديو (تيك توك، إنستجرام، يوتيوب، سناب)', dir: 'ltr', oninput: () => { x.auto = null; x.platform = platformOfUrl(x.url); } }),
+          url ? h('a', { href: url, target: '_blank', rel: 'noopener', class: 'small' }, 'افتح ↗') : null,
+          ro ? null : h('button', { class: 'btn small', title: 'اكتب الأرقام بإيدك', onclick: () => { manual.hidden = !manual.hidden; } }, '✏️'),
+          ro ? null : h('button', { class: 'btn small', onclick: () => { list.splice(i, 1); draw(); onChange(); } }, '✕')),
+        nums.length ? h('div', { class: 'chips' }, nums, M.vval(x, 'views') ? h('span', { class: 'chip' }, `تفاعل ${Math.round(['likes', 'comments', 'shares', 'saves'].reduce((t, k) => t + (M.vval(x, k) || 0), 0) / M.vval(x, 'views') * 1000) / 10}%`) : null) : null,
+        h('div', { class: 'muted small' }, a.fetchedAt ? (a.error ? `⚠️ آخر سحب ${fmtAt(a.fetchedAt)}: ${a.error}` : `🔄 اتسحب ${fmtAt(a.fetchedAt)}${a.postedAt ? ' · اتنشر ' + a.postedAt : ''}`) : x.url ? 'الأرقام هتتسحب بعد الحفظ' : ''),
+        manual);
+    }), ro ? '' : h('button', { class: 'btn small', onclick: () => { list.push({ url: '' }); draw(); } }, '+ فيديو'));
+    draw();
+    return box;
+  }
+  const platformOfUrl = u => /tiktok/i.test(u || '') ? 'tiktok' : /instagram/i.test(u || '') ? 'instagram' : /youtu/i.test(u || '') ? 'youtube' : /snapchat/i.test(u || '') ? 'snapchat' : /(twitter|x)\.com/i.test(u || '') ? 'x' : null;
+  const cleanVideos = list => (list || []).filter(x => String(x.url || '').trim()).map(x => {
+    const o = { url: String(x.url).trim(), platform: x.platform || platformOfUrl(x.url), auto: x.auto || null };
+    for (const k of M.VIDEO_KEYS) o[k] = x[k] === '' || x[k] == null ? null : M.n(x[k]);
+    return o;
+  });
+  // بعد الحفظ: اسحب أرقام الفيديوهات اللي لسه مااتسحبتش (أو كلها لو all)
+  async function pullVideos(kind, id, list, all = false) {
+    if (!list.some(x => all || !x.auto)) return;
+    toast('🔄 بيسحب أرقام الفيديوهات…');
+    try { await store.call('influencerVideos', { brandId: brand.id, kind, id }); } catch (e) { toast('⚠️ ' + e.message); }
+  }
+
   function personForm(item) {
-    const v = structuredClone(item); v.platforms ||= {}; v.rates ||= {};
+    const v = structuredClone(item); v.platforms ||= {}; v.rates ||= {}; v.videos ||= [];
     const ro = !canEdit;
     const s = v.id ? M.personSummary(v.id, collabs, stats) : null;
+    const str = v.id ? M.strengthOf(item, collabs) : null;
     const msg = h('span', { class: 'small' });
     const save = async () => {
       if (!String(v.name || '').trim()) { msg.textContent = '⚠️ اكتب الاسم.'; return; }
@@ -176,9 +231,14 @@ export async function render(ctx) {
       v.engagement = v.engagement === '' || v.engagement == null ? null : M.n(v.engagement);
       for (const k of Object.keys(v.rates)) v.rates[k] = v.rates[k] === '' || v.rates[k] == null ? null : M.n(v.rates[k]);
       v.tags = typeof v.tags === 'string' ? v.tags.split(/[,،]/).map(x => x.trim()).filter(Boolean) : (v.tags || []);
+      v.videos = cleanVideos(v.videos);
       const id = v.id || newId('p'); const { id: _, at, by, ...data } = v;
       await store.setMdoc(brand.id, 'influencers', 'people', id, { ...data, name: v.name.trim(), deleted: false });
       store.log('influencers', `${item.id ? 'عدّل' : 'ضاف'} البلوجر ${v.name.trim()}`, { brandId: brand.id });
+      // أول مرة أو اليوزر اتغير: اسحب أرقام الحساب
+      if (Object.entries(v.platforms).some(([k, x]) => x.user && (!x.statsAt || item.platforms?.[k]?.user !== x.user)))
+        store.call('influencerProfiles', { brandId: brand.id, ids: [id] }).catch(() => {});
+      await pullVideos('person', id, v.videos);
       toast('✅ اتحفظ'); ui.edit = null; draw();
     };
     const del = async () => {
@@ -208,9 +268,21 @@ export async function render(ctx) {
           fld('التواصل عن طريق', sel(v, 'contactVia', { '': '—', whatsapp: 'واتساب', dm: 'رسايل المنصة', email: 'إيميل', agent: 'وكيل / وكالة' })),
           fld('رقم أو حساب التواصل', inp(v, ['contact'], { dir: 'ltr' })), fld('الوكيل / الوكالة', inp(v, ['agent']))),
         h('h4', {}, 'الحسابات'),
-        h('fieldset', { class: 'inf-plats', disabled: ro }, Object.entries(M.PLATFORMS).map(([k, P]) => h('div', { class: 'inf-plat' },
-          h('span', {}, P.icon, ' ', P.label), inp(v, ['platforms', k, 'user'], { placeholder: 'اليوزر أو اللينك', dir: 'ltr' }),
-          inp(v, ['platforms', k, 'followers'], { placeholder: 'المتابعين', inputmode: 'numeric', dir: 'ltr' })))),
+        h('fieldset', { class: 'inf-plats', disabled: ro }, Object.entries(M.PLATFORMS).map(([k, P]) => { const x = v.platforms[k] || {}; return h('div', {},
+          h('div', { class: 'inf-plat' }, h('span', {}, P.icon, ' ', P.label), inp(v, ['platforms', k, 'user'], { placeholder: 'اليوزر أو اللينك', dir: 'ltr' }),
+            inp(v, ['platforms', k, 'followers'], { placeholder: 'المتابعين', inputmode: 'numeric', dir: 'ltr' })),
+          x.statsAt ? h('div', { class: 'muted small' }, x.statsError ? `⚠️ ${x.statsError}` : [`🔄 من صفحته ${new Date(x.statsAt).toLocaleDateString('ar-EG-u-nu-latn')}`,
+            x.videos ? `${fmtN(x.videos)} فيديو` : null, x.likes ? `${fmtN(x.likes)} لايك` : null, x.avgLikes ? `~${fmtN(x.avgLikes)} لايك للفيديو` : null, x.private ? 'الحساب خاص' : null].filter(Boolean).join(' · ')) : null); })),
+        v.id && canEdit && Object.entries(v.platforms).some(([k, x]) => x?.user && ['tiktok', 'instagram'].includes(k))
+          ? h('button', { class: 'btn small', onclick: async e => { e.target.disabled = true; try { const r = await store.call('influencerProfiles', { brandId: brand.id, ids: [v.id] }); toast(r.ok ? '✅ اتسحبت أرقام الحساب' : '⚠️ ' + (r.errors[0] || 'ماقدرتش أسحب')); draw(); } catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; } } }, '🔄 اسحب المتابعين واللايكات من صفحته') : null,
+        h('h4', {}, '🎬 فيديوهات من محتواه (عشان نعرف قوته قبل ما نتعاون)'),
+        h('p', { class: 'muted small' }, 'حط لينكات كام فيديو نزلهم (مش لازم معانا). المشاهدات والتفاعل بتتسحب لوحدها بعد الحفظ وبتتحدث كل أسبوع.'),
+        h('fieldset', { disabled: ro }, videoEditor(v.videos, ro)),
+        str?.level ? h('div', { class: 'kpis' },
+          h('div', { class: 'kpi' }, h('small', {}, 'القوة'), h('b', {}, str.level.label), h('small', { class: 'muted' }, str.fromProfile ? 'من أرقام حسابه' : `من ${str.videos} فيديو`)),
+          str.medianViews != null ? h('div', { class: 'kpi' }, h('small', {}, 'الفيديو بيجيب عادةً'), h('b', {}, fmtN(str.medianViews)), h('small', { class: 'muted' }, `متوسط ${fmtN(str.avgViews)} مشاهدة`)) : null,
+          str.avgLikes != null ? h('div', { class: 'kpi' }, h('small', {}, 'لايكات للفيديو'), h('b', {}, fmtN(str.avgLikes)), h('small', { class: 'muted' }, 'متوسط من صفحته')) : null,
+          h('div', { class: 'kpi' }, h('small', {}, 'التفاعل'), h('b', {}, str.engagement != null ? str.engagement + '%' : '—'), h('small', { class: 'muted' }, str.reach != null ? `بيوصل لـ${str.reach}% من متابعينه` : ''))) : null,
         h('h4', {}, `الأسعار (${cur})`),
         h('fieldset', { class: 'inf-grid', disabled: ro }, Object.entries(M.RATE_KINDS).map(([k, l]) => fld(l, inp(v, ['rates', k], { inputmode: 'decimal', dir: 'ltr' })))),
         h('fieldset', { class: 'inf-grid', disabled: ro },
@@ -287,6 +359,7 @@ export async function render(ctx) {
 
   function collabForm(item) {
     const v = structuredClone(item); v.products ||= []; v.results ||= {};
+    v.videos = v.videos?.length ? v.videos : v.contentUrl ? [{ url: v.contentUrl }] : [];
     const ro = !canEdit;
     const msg = h('span', { class: 'small' });
     const costBox = h('div', { class: 'kpis' });
@@ -341,6 +414,7 @@ export async function render(ctx) {
       for (const k of ['fee', 'shipCost', 'commissionPct']) v[k] = v[k] === '' || v[k] == null ? null : M.n(v[k]);
       v.products = v.products.filter(x => x.name || x.sku).map(x => ({ name: x.name || '', sku: x.sku || '', qty: M.n(x.qty) || 1, cost: x.cost === '' || x.cost == null ? null : M.n(x.cost), price: x.price ?? null }));
       for (const k of ['views', 'likes', 'comments', 'clicks', 'orders', 'revenue']) v.results[k] = v.results[k] === '' || v.results[k] == null ? null : M.n(v.results[k]);
+      v.videos = cleanVideos(v.videos); v.contentUrl = v.videos[0]?.url || null;
       if (['published', 'done'].includes(v.stage) && !v.publishedAt) v.publishedAt = riyadh();
       const id = v.id || newId('c'); const { id: _, at, by, ...data } = v;
       if (!isMgr) { delete data.paid; delete data.paidAt; }
@@ -348,6 +422,7 @@ export async function render(ctx) {
       if (v.personId && v.stage !== 'cancelled' && ['agreed', 'shipped', 'waiting', 'published', 'done'].includes(v.stage) && personById(v.personId)?.status !== 'active')
         await store.setMdoc(brand.id, 'influencers', 'people', v.personId, { status: 'active' });
       store.log('influencers', `${item.id ? 'عدّل' : 'سجّل'} تعاون مع ${v.personName}: ${M.STAGE_LABEL[v.stage]}`, { brandId: brand.id });
+      await pullVideos('collab', id, v.videos);
       store.call('influencersRefresh', { brandId: brand.id }).catch(() => {});
       toast('✅ اتحفظ'); ui.edit = null; draw();
     };
@@ -358,7 +433,7 @@ export async function render(ctx) {
       store.call('influencersRefresh', { brandId: brand.id }).catch(() => {});
       ui.edit = null; draw();
     };
-    const content = safeUrl(v.contentUrl);
+    const tot = M.collabMetrics(item);
     return h('div', { class: 'inf-stack' },
       h('div', { class: 'chips' }, h('button', { class: 'btn', onclick: () => { ui.edit = null; draw(false); } }, '→ رجوع')),
       card(v.id ? `تعاون مع ${v.personName || ''}` : 'تعاون جديد', costBox,
@@ -381,14 +456,22 @@ export async function render(ctx) {
         h('p', { class: 'muted small' }, 'لو التعاون ده تبع حملة إعلانات اربطه بيها: تكلفته ومبيعات كوده هيظهروا جنب صرف الحملة في داشبورد الإعلانات.'),
         h('div', { class: 'inf-grid' }, fld('حملة الإعلانات', adBox),
           h('label', { class: 'check' }, inp(v, ['adUsable'], { type: 'checkbox', checked: !!v.adUsable, disabled: ro }), ' المحتوى ينفع يتعمل عليه إعلان')),
+        h('h4', {}, '🎬 الفيديوهات اللي نزلها'),
+        h('p', { class: 'muted small' }, 'حط لينك كل فيديو نزله للتعاون ده. المشاهدات واللايكات والتعليقات والمشاركات بتتسحب لوحدها بعد الحفظ، وبتتحدث كل يوم لمدة 45 يوم من النشر.'),
+        h('fieldset', { disabled: ro }, videoEditor(v.videos, ro)),
+        tot.videos ? h('div', { class: 'kpis' }, M.VIDEO_KEYS.filter(k => tot[k] != null).map(k => h('div', { class: 'kpi' }, h('small', {}, M.VIDEO_LABELS[k]), h('b', {}, fmtN(tot[k])), h('small', { class: 'muted' }, `مجموع ${tot.videos} فيديو`)))) : null,
+        v.id && canEdit && v.videos.length ? h('button', { class: 'btn small', onclick: async e => { e.target.disabled = true; await pullVideos('collab', v.id, v.videos, true); await load(); open('collab', collabs.find(c => c.id === v.id) || item); } }, '🔄 حدّث الأرقام دلوقتي') : null,
+        h('h4', {}, '📚 الفيديو الخام'),
+        h('p', { class: 'muted small' }, 'الفيديو اللي البلوجر بعته قبل النشر (أو بعد المونتاج) بيترفع على درايف البراند ويظهر في «المكتبة».'),
+        (() => { const mine = v.id ? media.filter(m => m.collabId === v.id) : [];
+          return h('div', {}, mine.length ? h('div', { class: 'md-grid' }, mine.map(m => mediaCard(m))) : null,
+            !v.id ? h('p', { class: 'muted small' }, 'احفظ التعاون الأول وبعدين ارفع.')
+            : canEdit && v.personId ? uploadBox({ store, brand, people, toast, fixed: { personId: v.personId, collabId: v.id, product: (v.products || []).map(x => x.name).filter(Boolean).join('، ') }, onDone: async () => { await load(); open('collab', collabs.find(c => c.id === v.id) || item); } }) : null); })(),
         h('h4', {}, 'النتايج'),
         h('fieldset', { class: 'inf-grid', disabled: ro },
-          fld('لينك المحتوى', inp(v, ['contentUrl'], { dir: 'ltr', placeholder: 'https://' })),
-          fld('مشاهدات', inp(v, ['results', 'views'], { inputmode: 'numeric', dir: 'ltr' })), fld('لايكات', inp(v, ['results', 'likes'], { inputmode: 'numeric', dir: 'ltr' })),
-          fld('تعليقات', inp(v, ['results', 'comments'], { inputmode: 'numeric', dir: 'ltr' })), fld('ضغطات على اللينك', inp(v, ['results', 'clicks'], { inputmode: 'numeric', dir: 'ltr' })),
+          fld('ضغطات على اللينك', inp(v, ['results', 'clicks'], { inputmode: 'numeric', dir: 'ltr' })),
           fld('طلبات (لو مش بالكود)', live(inp(v, ['results', 'orders'], { inputmode: 'numeric', dir: 'ltr', placeholder: 'تلقائي من الكود' }))),
           fld('مبيعات (لو مش بالكود)', live(inp(v, ['results', 'revenue'], { inputmode: 'decimal', dir: 'ltr', placeholder: 'تلقائي من الكود' })))),
-        content ? h('p', {}, h('a', { href: content, target: '_blank', rel: 'noopener' }, 'افتح المحتوى ↗')) : null,
         h('h4', {}, 'التقييم'),
         h('fieldset', { class: 'inf-grid', disabled: ro },
           fld('التقييم', sel(v, 'rating', { '': '—', 5: '★★★★★ ممتاز', 4: '★★★★ كويس جدًا', 3: '★★★ عادي', 2: '★★ ضعيف', 1: '★ مش هنكرر' })),

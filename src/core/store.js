@@ -83,6 +83,8 @@ function demoStore() {
       if (name === 'csbotAct') throw new Error('مساعد خدمة العملاء بيتربط على المنصة الحقيقية بس (مش في الوضع التجريبي).');
       if (name === 'assistantChat' || name === 'assistantAct' || name === 'assistantKey') throw new Error('المساعد الذكي بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).');
       // البلوجرز في التجريبي: الكتالوج من المنتجات الوهمية، ومبيعات الأكواد من الطلبات الوهمية، والباك أب متمثّل
+      if (name === 'influencerVideos' || name === 'influencerProfiles') return { ok: 0, fetched: 0, errors: ['سحب الأرقام من تيك توك وإنستجرام بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).'], more: false };
+      if (name === 'influencerUploadStart' || name === 'influencerUploadChunk') throw new Error('الرفع على الدرايف بيشتغل على المنصة الحقيقية بس (مش في الوضع التجريبي).');
       if (name === 'influencersCatalog') { const P0 = db.m?.[data.brandId]?.products || {}; return { items: Object.entries(P0.items || {}).map(([id, x]) => ({ sku: x.sku, name: x.name, price: x.salePrice || x.price, cost: P0.costs?.[id]?.cost ?? null })) }; }
       if (name === 'influencersRefresh') {
         const I = db.m?.[data.brandId]?.influencers || {}; const IM = await import('../modules/influencers/model.js');

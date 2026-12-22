@@ -5,6 +5,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
 import * as M from './influencers-model.js';
+import { fetchVideoStats, platformOf, fetchProfileStats, profileSupported } from './video-stats.js';
 import { modRole } from './roles.js';
 
 const WS = 'workspaces/mahal';
@@ -105,6 +106,126 @@ export const influencersDaily = onSchedule({ region: 'europe-west1', schedule: '
   const brands = await db().collection(`${WS}/brands`).get();
   for (const b of brands.docs) {
     if (b.data().modules?.influencers?.enabled !== true || b.data().archived) continue;
-    try { console.log('influencersDaily', b.id, JSON.stringify(await refresh(b.id))); } catch (e) { console.warn('influencersDaily', b.id, e.message); }
+    try { const videos = await dailyVideos(b.id); await refreshProfiles(b.id).catch(e => console.warn('profiles', b.id, e.message)); console.log('influencersDaily', b.id, videos, JSON.stringify(await refresh(b.id))); } catch (e) { console.warn('influencersDaily', b.id, e.message); }
   }
+});
+
+// ─────────── أرقام الفيديوهات ───────────
+// بيسحب أرقام كل فيديو في المستند (تعاون أو بلوجر) ويكتبها في auto، ولو فيديو تيك توك بيحدّث متابعين البلوجر.
+const SAMPLE_EVERY_DAYS = 7, COLLAB_WINDOW_DAYS = 45, MAX_FETCH = 60;
+async function refreshVideos(brandId, kind, id, { onlyStale = false } = {}) {
+  const D = db(), I = `${WS}/brands/${brandId}/m/influencers`;
+  const ref = D.doc(`${I}/${kind === 'person' ? 'people' : 'collabs'}/${id}`);
+  const doc = (await ref.get()).data();
+  if (!doc) throw new Error('مش موجود.');
+  const list = kind === 'person' ? (doc.videos || []) : M.videosOf(doc);
+  if (!list.length) return { videos: [], fetched: 0 };
+  const stale = v => !v.auto?.fetchedAt || Date.now() - Date.parse(v.auto.fetchedAt) > (kind === 'person' ? SAMPLE_EVERY_DAYS : 1) * 864e5 - 36e5;
+  let fetched = 0, follow = null;
+  const videos = [];
+  for (const v of list) {
+    if (onlyStale && !stale(v)) { videos.push(v); continue; }
+    const r = await fetchVideoStats(v.url);
+    fetched++;
+    const { followers, author, ...auto } = r;
+    // لو السحب فشل نسيب آخر أرقام نجحت ونكتب السبب بس
+    videos.push({ ...v, platform: v.platform || r.platform || platformOf(v.url), auto: r.error ? { ...(v.auto || {}), error: r.error, fetchedAt: r.fetchedAt } : { ...auto, author: author || null } });
+    if (!r.error && r.platform === 'tiktok' && followers) follow = { user: author, followers };
+  }
+  const patch = { videos, videosAt: new Date().toISOString() };
+  if (kind === 'collab' && !doc.videos?.length) patch.contentUrl = doc.contentUrl || null;
+  await ref.set(patch, { merge: true });
+  // متابعين تيك توك للبلوجر من صفحة الفيديو
+  const personId = kind === 'person' ? id : doc.personId;
+  if (follow && personId) {
+    const pref = D.doc(`${I}/people/${personId}`), p = (await pref.get()).data();
+    const tk = p?.platforms?.tiktok;
+    if (p && (!tk?.user || String(tk.user).toLowerCase() === String(follow.user || '').toLowerCase()))
+      await pref.set({ platforms: { tiktok: { user: tk?.user || follow.user, followers: follow.followers, followersAt: new Date().toISOString().slice(0, 10) } } }, { merge: true });
+  }
+  return { videos, fetched };
+}
+
+export const influencerVideos = onCall({ region: 'europe-west1', timeoutSeconds: 180, memory: '512MiB' }, async req => {
+  const { brandId, kind, id } = req.data || {};
+  const role = await roleOf(req.auth, brandId);
+  if (role === 'viewer') throw new HttpsError('permission-denied', 'السحب للمنسق أو مدير القسم.');
+  if (!['person', 'collab'].includes(kind) || !id) throw new HttpsError('invalid-argument', 'ناقص بيانات.');
+  try { return await refreshVideos(brandId, kind, String(id)); } catch (e) { throw new HttpsError('internal', e.message); }
+});
+
+// يوميًا: فيديوهات التعاونات اللي اتنشرت آخر 45 يوم (المشاهدات بتزيد)، وعينات البلوجرز كل أسبوع
+async function dailyVideos(brandId) {
+  const D = db(), I = `${WS}/brands/${brandId}/m/influencers`;
+  const since = new Date(Date.now() - COLLAB_WINDOW_DAYS * 864e5).toISOString().slice(0, 10);
+  const [cs, ps] = await Promise.all([D.collection(`${I}/collabs`).get(), D.collection(`${I}/people`).get()]);
+  const jobs = [
+    ...cs.docs.filter(d => { const c = d.data(); return !c.deleted && M.videosOf(c).length && (c.publishedAt || c.dueDate || '9') >= since; }).map(d => ['collab', d.id]),
+    ...ps.docs.filter(d => !d.data().deleted && (d.data().videos || []).length).map(d => ['person', d.id]),
+  ];
+  let n = 0;
+  for (const [kind, id] of jobs) {
+    if (n >= MAX_FETCH) break;
+    try { n += (await refreshVideos(brandId, kind, id, { onlyStale: true })).fetched; } catch (e) { console.warn('dailyVideos', brandId, kind, id, e.message); }
+  }
+  return n;
+}
+
+// أرقام حسابات البلوجرز (المتابعين واللايكات وعدد الفيديوهات) من صفحاتهم العامة.
+// ids: بلوجرز معيّنين، أو كلهم (اللي آخر سحب ليهم أقدم من أسبوع) بحد أقصى MAX_FETCH في المرة.
+async function refreshProfiles(brandId, ids = null, { max = MAX_FETCH } = {}) {
+  const D = db(), I = `${WS}/brands/${brandId}/m/influencers`;
+  const docs = ids ? await Promise.all(ids.map(id => D.doc(`${I}/people/${id}`).get())) : (await D.collection(`${I}/people`).get()).docs;
+  const old = x => !x?.statsAt || Date.now() - Date.parse(x.statsAt) > SAMPLE_EVERY_DAYS * 864e5;
+  let fetched = 0, ok = 0; const errors = [];
+  for (const d of docs) {
+    const p = d.data(); if (!p || p.deleted) continue;
+    for (const [k, acc] of Object.entries(p.platforms || {})) {
+      if (!acc?.user || !profileSupported(k) || (!ids && !old(acc))) continue;
+      if (fetched >= max) return { fetched, ok, errors, more: true };
+      const r = await fetchProfileStats(k, acc.user); fetched++;
+      const patch = { statsAt: r.fetchedAt, statsError: r.error || null };
+      if (!r.error) { ok++; Object.assign(patch, { followers: r.followers ?? acc.followers ?? null, likes: r.likes ?? null, videos: r.videos ?? null, avgLikes: r.avgLikes ?? null, verifiedBadge: r.verified || false, private: r.private || false }); }
+      else errors.push(`${p.name || d.id} (${k}): ${r.error}`);
+      await d.ref.set({ platforms: { [k]: patch } }, { merge: true });
+    }
+  }
+  return { fetched, ok, errors, more: false };
+}
+
+export const influencerProfiles = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
+  const { brandId, ids = null } = req.data || {};
+  const role = await roleOf(req.auth, brandId);
+  if (role === 'viewer') throw new HttpsError('permission-denied', 'السحب للمنسق أو مدير القسم.');
+  try { return await refreshProfiles(brandId, Array.isArray(ids) ? ids.slice(0, 100).map(String) : null, { max: 150 }); } catch (e) { throw new HttpsError('internal', e.message); }
+});
+
+// ─────────── مكتبة البلوجرز: رفع الفيديو الخام على درايف البراند ───────────
+// الملف بيروح «<فولدر المحتوى>/البلوجرز/<اسم البلوجر>»، والسجل في m/influencers/media (المتصفح بيكتبه بعد ما الرفع يخلص).
+const ALLOWED_ORIGINS = ['https://timemarketing2030.github.io'];
+export const influencerUploadStart = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const { brandId, personId, name, mime, size, origin } = req.data || {};
+  const role = await roleOf(req.auth, brandId);
+  if (role === 'viewer') throw new HttpsError('permission-denied', 'الرفع للمنسق أو مدير القسم.');
+  if (!name || !(size > 0)) throw new HttpsError('invalid-argument', 'ناقص اسم الملف أو حجمه.');
+  if (size > 5 * 1024 ** 3) throw new HttpsError('invalid-argument', 'أكبر حجم 5 جيجا.');
+  const B = `${WS}/brands/${brandId}`, brand = (await db().doc(B).get()).data() || {};
+  const root = brand.storage?.content?.id || brand.storage?.folder?.id;
+  if (!root) throw new HttpsError('failed-precondition', 'فولدر الدرايف للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).');
+  const p = personId ? (await db().doc(`${B}/m/influencers/people/${personId}`).get()).data() : null;
+  let r;
+  try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['البلوجرز', p?.name || 'عام'], name: String(name).slice(0, 200), mime: mime || 'application/octet-stream', size, origin: ALLOWED_ORIGINS.includes(origin) ? origin : null }); }
+  catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
+  if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أبدأ الرفع. (اتأكد إن إضافة uploadStart اتحطت في الوسيط)');
+  return { url: r.url, folder: r.folder };
+});
+
+export const influencerUploadChunk = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
+  const { brandId, url, offset = 0, total, data, query = false } = req.data || {};
+  const role = await roleOf(req.auth, brandId);
+  if (role === 'viewer') throw new HttpsError('permission-denied', 'الرفع للمنسق أو مدير القسم.');
+  if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\//.test(String(url || ''))) throw new HttpsError('invalid-argument', 'لينك رفع غلط.');
+  const r = await relayCall({ action: 'uploadChunk', url, offset, total, data, query }).catch(e => ({ ok: false, error: e.message }));
+  if (!r?.ok) throw new HttpsError('unavailable', r?.error || 'الجزء ماترفعش.');
+  return r;
 });
