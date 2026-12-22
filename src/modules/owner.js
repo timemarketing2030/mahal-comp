@@ -69,7 +69,8 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-ok { color:#5fd3b0; font-size:.9em; }
 `));
 
-export const renderHome = ctx => dashboard(ctx, ctx.brands, '#/all/finance');
+// لو «الحسابات المجمّعة» مخفية عنه (hideMods)، المربعات تفضل بأرقامها من غير لينك للقسم
+export const renderHome = ctx => dashboard(ctx, ctx.brands, (ctx.member?.hideMods || []).includes('finance') ? null : '#/all/finance');
 export const renderBrand = ctx => dashboard(ctx, [ctx.brand], `#/${ctx.brand.id}/accounting`);
 
 async function dashboard({ store, member, user }, brands, moneyHref) {
@@ -94,13 +95,13 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   // ===== 4 مربعات: باع، صرف، صافي الربح، الفريق — وكل مربع بيفتح تفاصيله =====
   const tile = (href, label, side) => {
     const v = h('div', { class: 'v' }, '··'), s = h('div', { class: 's' }, ' ');
-    return { el: h('a', { class: 'dash-tile', href }, h('div', { class: 'lb' }, h('span', {}, label), h('span', {}, side || '')), v, s), v, s };
+    return { el: h(href ? 'a' : 'div', { class: 'dash-tile', href: href || undefined }, h('div', { class: 'lb' }, h('span', {}, label), h('span', {}, side || '')), v, s), v, s };
   };
   const tSold = tile(moneyHref, 'باع', 'النهارده'), tSpent = tile(moneyHref, 'صرف', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
   dash.append(h('div', { class: 'dash-tiles' }, tSold.el, tSpent.el, tNet.el, tTeam.el));
 
   const where = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحسب…'));
-  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `الفلوس راحت فين في ${mon}؟`, h('a', { href: moneyHref }, 'التفاصيل ←')), where));
+  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `الفلوس راحت فين في ${mon}؟`, moneyHref ? h('a', { href: moneyHref }, 'التفاصيل ←') : null), where));
 
   const team = h('div', { class: 'dash-team' }, h('div', { class: 'dash-dim' }, 'بيجيب الفريق…'));
   const teamNote = h('div', { class: 'dash-dim', style: 'margin-top:10px' });
