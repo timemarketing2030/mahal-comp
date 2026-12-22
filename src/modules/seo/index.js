@@ -33,7 +33,7 @@ function homeTab(ctx, go) {
     const [r, o, ai, ids, work] = await Promise.all([part(''), part('opps'), part('ai'), workIds(ctx), store.mdocs(brand.id, 'seo', 'work').catch(() => [])]);
     if (r.error) return h('p', { class: 'err' }, '⚠️ ' + r.error);
     if (!r.linked) return NOT_LINKED();
-    const t = r.totals, p = r.prev, g = r.ga, open = work.filter(w => (w.status || 'open') === 'open'), acts = o.counts ? topActions(o) : [];
+    const t = r.totals, p = r.prev, g = r.ga, open = work.filter(w => !w.removed && (w.status || 'open') === 'open'), acts = o.counts ? topActions(o) : [];
     const bad = (o.sitemaps || []).filter(s => s.errors);
     const jump = (tab, txt) => h('button', { class: 'btn', onclick: () => go(tab) }, txt);
     return [

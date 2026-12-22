@@ -58,7 +58,10 @@ export const dStr = d => !d ? '' : typeof d === 'string' ? (d.length > 10 ? riya
 const addDays = (n, from) => new Date(Date.parse(from + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const n = v => +v || 0;
 
+// «مفيهوش واتساب» اللي اترجّع (st: 'undo') مابيتعدّش، لا هو ولا سطر الترجيع (نفس undone في manage-model.js)
+const undone = L => { const back = new Set(L.filter(c => c.st === 'undo').map(c => c.replaces)); return L.filter(c => c.st !== 'undo' && !back.has(c.id)); };
 export function dayNumbers({ team = {}, contacts = [], sends = [], leads = [], cartsWon = [], plans = [] }, today) {
+  contacts = undone(contacts);
   const cw = cartsWon.filter(k => dStr(k.wonAt) === today);
   const reps = Object.entries(team.reps || {}).map(([e, name]) => {
     const c = contacts.filter(x => x.rep === e), s = sends.filter(x => x.rep === e), p = plans.find(x => x.rep === e && x.byRep), sold = c.filter(x => x.st === 'sold'), ld = leads.filter(l => l.rep === e);
@@ -79,6 +82,7 @@ function salesOf({ contacts, cartsWon, leadsWon }, e, inR) {
   return { count: M.size, value: Math.round([...M.values()].reduce((a, v) => a + v, 0)) };
 }
 export function weekNumbers({ team = {}, contacts = [], cartsWon = [], leadsWon = [], fusDone = [] }, today) {
+  contacts = undone(contacts);
   const from = addDays(-6, today), inR = d => { const x = dStr(d); return x >= from && x <= today; };
   const kw = cartsWon.filter(k => inR(k.wonAt)), by = kw.filter(k => k.wonCheck === 'rep'), alone = kw.filter(k => k.wonCheck === 'self'), val = a => Math.round(a.reduce((x, k) => x + n(k.wonValue), 0));
   const reps = Object.entries(team.reps || {}).map(([e, name]) => {

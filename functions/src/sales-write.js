@@ -22,7 +22,8 @@ export function salesStore(fs, { dry = false } = {}) {
 
 const repsWith = (team, k) => { const all = Object.keys(team.reps || {}), r = all.filter(e => { const s = (team.scope || {})[e]; return (Array.isArray(s) && s.length ? s : ALL).includes(k); }); return r.length ? r : all; };
 const least = (list, load) => { const r = list.slice().sort((a, b) => load[a] - load[b])[0]; load[r]++; return r; };
-const noWhatsapp = async (S, p) => (await S.where('contacts', ['p', '==', p], ['st', '==', 'nowa'])).length > 0;
+// اللي اترجّع (st: 'undo' وreplaces) مابقاش «اتصال فقط»
+const noWhatsapp = async (S, p) => { const L = await S.where('contacts', ['p', '==', p]), back = new Set(L.filter(c => c.st === 'undo').map(c => c.replaces)); return L.some(c => c.st === 'nowa' && !back.has(c.id)); };
 
 export async function applyCarts(S, team, { carts = [], won = {} }, now = Date.now()) {
   const reps = repsWith(team, 'carts'); if (!reps.length) throw new Error('مفيش موظفين في تطبيق المبيعات.');

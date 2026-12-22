@@ -1,7 +1,12 @@
 // حسابات شاشات مدير المبيعات (من غير واجهة ولا Firebase، عشان تتجرّب لوحدها).
 // نفس حسابات لوحة الإدارة في تطبيق المبيعات القديم بالظبط: تقدم الأقسام، البيعات المؤكدة، كارت الأسبوع، الشهر والتارجت، تقارير التواصل، اتصال فقط، المكتبة.
 
-export const ST = { talked: 'تواصلت معاه', interested: 'مهتم', noanswer: 'ما رد', later: 'يتواصل لاحقاً', sold: 'اشترى ✓', notint: 'غير مهتم', wrong: 'رقم غلط', nowa: 'مفيهوش واتساب', dnc: 'لا تتواصل معه', sat: 'رضا العملاء' };
+export const ST = { talked: 'تواصلت معاه', interested: 'مهتم', noanswer: 'ما رد', later: 'يتواصل لاحقاً', sold: 'اشترى ✓', notint: 'غير مهتم', wrong: 'رقم غلط', nowa: 'مفيهوش واتساب', dnc: 'لا تتواصل معه', sat: 'رضا العملاء', undo: 'رجع للمهام' };
+// «مفيهوش واتساب» اللي اترجّع: التواصل نفسه وسطر الترجيع بيتشالوا من أي عدّ أو تقرير
+export function undone(rows) {
+  const gone = new Set(rows.filter(r => r.st === 'undo').map(r => r.replaces).filter(Boolean));
+  return rows.filter(r => r.st !== 'undo' && !gone.has(r.id));
+}
 const riyadh = (d = new Date()) => new Date(new Date(d).getTime() + 3 * 36e5);
 export const ymd = (d = new Date()) => riyadh(d).toISOString().slice(0, 10);
 export const addDays = (n, from = ymd()) => { const x = new Date(String(from).slice(0, 10) + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
@@ -42,6 +47,7 @@ export function leadStats(leads, today = ymd()) {
 
 // ───── سطر «النهارده» لكل موظف ─────
 export function dayRows({ reps, plans = [], contacts = [], sends = [], dayreports = [], startBy = '12:00', shiftEnd = '17:00', now = new Date() }) {
+  contacts = undone(contacts);
   const P = Object.fromEntries(plans.filter(p => p.byRep).map(p => [p.rep, p])), DR = Object.fromEntries(dayreports.map(d => [d.rep, d]));
   const started = pastTime(startBy, now), over = pastTime(shiftEnd, now);
   return reps.map(([e, n]) => {
@@ -67,6 +73,7 @@ export function salesFrom({ contacts = [], carts = [], leads = [] }, em, from, t
 // ───── كارت الأسبوع ─────
 // contacts: تواصل الفترة، soldAll: كل التواصل «اشترى» (عشان البيعة المتأكدة)، cartsWon: السلات اللي اشترت، leadsWon: المتابعات اللي اشترت، fusDone: الرضا اللي اتعمل
 export function weekReport({ reps, contacts = [], cartsWon = [], leadsWon = [], fusDone = [], days = 7, today = ymd() }) {
+  contacts = undone(contacts);
   const from = addDays(-(days - 1), today), inR = d => dStr(d) >= from && dStr(d) <= today, kw = cartsWon.filter(k => inR(k.wonAt));
   const out = reps.map(([e, n]) => {
     const c = contacts.filter(x => x.rep === e && inR(x.day)), sat = fusDone.filter(f => f.rep === e && inR(f.doneAt) && f.rating);
@@ -82,6 +89,7 @@ export function weekReport({ reps, contacts = [], cartsWon = [], leadsWon = [], 
 
 // ───── الشهر ده: التارجت والترتيب + أداء رسايل الواتساب ─────
 export function monthRows({ reps, contacts = [], carts = [], fus = [], targets = {} }) {
+  contacts = undone(contacts);
   const data = reps.map(([e, n]) => {
     const m = contacts.filter(r => r.rep === e && r.st !== 'sat'), sold = m.filter(r => r.st === 'sold'), rev = sold.reduce((a, r) => a + (+r.value || 0), 0);
     const ck = carts.filter(k => k.rep === e && k.firstContact), resp = ck.length ? ck.reduce((a, k) => a + (Date.parse(k.firstContact) - Date.parse(k.created)), 0) / ck.length : 0;
@@ -100,6 +108,7 @@ export const fmtDur = ms => { const m = Math.round(Math.abs(ms) / 6e4); return m
 // ───── تقارير التواصل ─────
 // السطر اللي اتعدّل بعدين (replaces) بيتشال القديم بتاعه
 export function reportRows(rows, rep = 'all') {
+  rows = undone(rows);
   const gone = new Set(rows.map(r => r.replaces).filter(Boolean));
   return rows.filter(r => !gone.has(r.id) && (rep === 'all' || !rep || r.rep === rep)).sort((a, b) => atMs(b) - atMs(a));
 }
@@ -118,7 +127,7 @@ export function reportCsv(rows) {
 // ───── اتصال فقط: الأرقام اللي الفريق علّمها «مفيهاش واتساب» ومعاها سلاتها ورضاها ─────
 export function callOnlyList({ nowa = [], carts = [], fus = [], owners = {} }) {
   const by = {};
-  for (const c of nowa) { const x = (by[c.p] ||= { p: c.p, n: c.n, who: c.repName, at: c.when || '', items: [] }); if ((c.when || '') > x.at) { x.at = c.when; x.who = c.repName; } }
+  for (const c of undone(nowa)) { const x = (by[c.p] ||= { p: c.p, n: c.n, who: c.repName, at: c.when || '', items: [], marks: [] }); (x.marks ||= []).push(c); if ((c.when || '') > x.at) { x.at = c.when; x.who = c.repName; } }
   for (const k of carts.filter(k => k.outcome === 'open')) { const x = (by[k.p] ||= { p: k.p, n: k.n, at: '', items: [] }); x.items.push({ t: 'cart', id: k.id, text: `🛒 سلة ${Math.round(+k.total || 0)} ر.س — ${(k.items || []).map(i => i.n).slice(0, 3).join('، ')}` }); }
   for (const f of fus) { const x = (by[f.p] ||= { p: f.p, n: f.n, at: '', items: [] }); x.items.push({ t: 'sat', id: f.id, text: `⭐ اسأله عن تجربته — طلب ${f.order || ''} ${f.prod || ''}`.trim() }); }
   return Object.values(by).filter(x => x.items.length || !(owners[x.p]?.callDone && owners[x.p].callDone >= x.at));

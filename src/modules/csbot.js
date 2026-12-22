@@ -4,6 +4,7 @@
 // العملاء المهتمين اللي مااشتروش (السيلز ياخدهم)، والتقرير الأسبوعي. أي كتابة بتروح للسيرفر (csbotAct) والجسر بينفذها.
 import { h, empty } from '../core/ui.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
+import { undoToast } from '../core/undo.js';
 
 const ui = { tab: 'dash', qF: 'open', lF: 'new' };
 const CAT = { returns: 'الاسترجاع', delivery: 'الشحن والتوصيل', payment: 'الدفع', national_address: 'العنوان الوطني', warranty: 'الضمان', store_info: 'معلومات المتجر', custom: 'سؤال عام' };
@@ -27,9 +28,13 @@ export async function render(ctx) {
   const dash = safeUrl(cfg.dashboardUrl);
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
   const act = async (data, okMsg) => {
-    try { const r = await store.call('csbotAct', { brandId: brand.id, ...data }); toast(r?.msg || okMsg || 'تمام ✓'); await draw(); }
+    try { const r = await store.call('csbotAct', { brandId: brand.id, ...data }); if (okMsg !== null) toast(r?.msg || okMsg || 'تمام ✓'); await draw(); return true; }
     catch (e) { toast('⚠️ ' + (e.message || e)); }
   };
+
+  // نتيجة العميل المهتم بضغطة، وترجيعه لـ«بيتتابعوا» لو كانت بالغلط (السيرفر: outcome 'later' = لسه بيتتابع)
+  const leadBack = l => act({ action: 'leadDone', id: l.id, outcome: 'later' }, 'رجع لـ«بيتتابعوا» ✓');
+  const leadEnd = async (l, outcome, label) => { if (await act({ action: 'leadDone', id: l.id, outcome }, null)) undoToast(`${l.customerName || 'العميل'}: ${label}`, async () => { if (!await leadBack(l)) throw new Error('العميل مارجعش. جرّب من تاب «خلصوا».'); }); };
 
   // واتساب العميل مباشرة برسالة جاهزة، ولو مالوش رقم: الرد من لوحة المساعد
   const reach = e => {
@@ -114,7 +119,7 @@ export async function render(ctx) {
           h('label', {}, 'السؤال زي ما هيتحفظ', qq), h('label', {}, 'النوع', cat), h('label', {}, 'الرد', ans),
           h('div', { class: 'row' },
             h('button', { class: 'primary', onclick: () => act({ action: 'answer', id: q.id, question: qq.value, answer: ans.value, category: cat.value }) }, `💾 احفظ في معلومات ${bot}`),
-            h('button', { onclick: () => act({ action: 'ignore', id: q.id }, 'اتشال ✓') }, 'مش محتاج رد'))) :
+            h('button', { onclick: async () => { if (await uiConfirm('السؤال ده مش محتاج رد؟ هيتشال من المستنية ويروح «اتشالت»، ومش هيتحفظله رد.', { ok: 'شيله' })) act({ action: 'ignore', id: q.id }, 'اتشال ✓'); } }, 'مش محتاج رد'))) :
           q.answer ? h('p', { class: 'small' }, '↩️ ', q.answer, h('span', { class: 'muted' }, ` — ${q.answeredBy || ''}`)) : null,
         q.answerError ? h('p', { class: 'err small' }, '⚠️ الحفظ في لوحة المساعد فشل، جرّب تاني.') : null);
     };
@@ -148,7 +153,7 @@ export async function render(ctx) {
   function leadsTab() {
     const mine = l => l.claimedBy === member.email;
     const lists = { new: D.leads.filter(l => l.status === 'new'), claimed: D.leads.filter(l => l.status === 'claimed'), done: D.leads.filter(l => l.status === 'done') };
-    const out = { bought: 'اشترى', bought_self: 'اشترى لوحده', no: 'مش مهتم' };
+    const out = { bought: 'اشترى', bought_self: 'اشترى لوحده', no: 'مش مهتم', later: 'بيتتابع' };
     const ls = lists[ui.lF].sort((a, b) => String(b.lastAt).localeCompare(a.lastAt));
     return h('div', {},
       h('p', { class: 'muted small' }, `عملاء سألوا ${bot} عن منتج أو سعر ومااشتروش. خد العميل وتابعه${dash ? ' من صندوق المحادثات في لوحة ' + bot : ''}، وسجّل النتيجة.`),
@@ -161,8 +166,8 @@ export async function render(ctx) {
           h('td', { class: 'small muted' }, dt(l.lastAt)), h('td', {}, l.claimedByName || '—', l.outcome ? h('div', { class: 'small' }, out[l.outcome] || l.outcome) : null),
           h('td', {}, !canWork ? null : l.status === 'new' ? h('button', { class: 'primary', onclick: () => act({ action: 'claim', id: l.id }, 'بقى معاك ✓') }, 'أنا هتابعه') :
             l.status === 'claimed' && (mine(l) || isMgr) ? h('div', { class: 'row' },
-              h('button', { onclick: () => act({ action: 'leadDone', id: l.id, outcome: 'bought' }) }, '✓ اشترى'),
-              h('button', { onclick: () => act({ action: 'leadDone', id: l.id, outcome: 'no' }) }, 'مش مهتم')) : null)))))) : empty('مفيش حد هنا.'));
+              h('button', { onclick: () => leadEnd(l, 'bought', 'اشترى') }, '✓ اشترى'),
+              h('button', { onclick: () => leadEnd(l, 'no', 'مش مهتم') }, 'مش مهتم')) : l.status === 'done' && ['bought', 'no'].includes(l.outcome) && (mine(l) || isMgr) ? h('button', { onclick: () => leadBack(l) }, '↩️ رجّعه') : null)))))) : empty('مفيش حد هنا.'));
   }
 
   // ───── التقارير ─────

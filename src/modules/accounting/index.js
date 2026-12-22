@@ -3,6 +3,7 @@
 // البيانات: brands/<b>/m/accounting/costs/<id> · brands/<b>/m/accounting/expenses/<id>
 import { h, money, empty } from '../../core/ui.js';
 import { uiConfirm } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
 import { roleIn } from '../../core/permissions.js';
 import { PAY_PRESETS, EXPENSE_PRESETS, payFamily } from './presets.js';
 
@@ -485,7 +486,7 @@ async function costsTab({ store, brand }, canEdit, redraw) {
         : h('p', { class: 'ok small' }, '✓ كل منتجات القنوات اللي اتباعت آخر 3 شهور ليها تكلفة.'),
       linked.length ? h('details', {}, h('summary', {}, `المربوط (${linked.length})`), h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {}, linked.map(c => h('tr', {},
         h('td', {}, chName(c.channel)), h('td', { dir: 'auto' }, c.name), h('td', {}, '← ', byId.get(c.linkTo)?.name || c.linkTo), h('td', {}, byId.get(c.linkTo)?.cost != null ? money(byId.get(c.linkTo).cost, cur) : '—'),
-        h('td', {}, h('button', { class: 'btn small', onclick: async () => { await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { linkTo: null }); toast('اتشال الربط'); redraw(); } }, 'شيل الربط')))))))) : null);
+        h('td', {}, h('button', { class: 'btn small', onclick: async () => { const was = c.linkTo, set = async v => { await store.setMdoc(brand.id, 'accounting', 'costs', c.id, { linkTo: v }); redraw(); }; await set(null); undoToast('اتشال الربط', () => set(was)); } }, 'شيل الربط')))))))) : null);
   })();
 
   // شيت: تنزّل المنتجات (اللي من غير تكلفة أو الكل) في ملف يتفتح في إكسل/جوجل شيت، تملا عمود التكلفة، وترفعه

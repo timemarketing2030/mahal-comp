@@ -1572,7 +1572,7 @@ async function seoPart({ part, brandId, brand, site, property, days, fresh, toda
       return { ...base, site, days: d.days, from: d.from, to: d.to, terms, sitemaps: maps, ...SI.opportunities(d, terms) };
     }
     if (part === 'track') {
-      const items = (await db.collection(`${B}/m/seo/work`).get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.track?.key);
+      const items = (await db.collection(`${B}/m/seo/work`).get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(x => x.track?.key && !x.removed);
       if (!items.length) return { ...base, now: {} };
       const d = await seoRaw({ brandId, site, days: 28, today, fresh });
       return { ...base, from: d.from, to: d.to, now: SI.trackNow(d, items) };

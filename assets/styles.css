@@ -771,3 +771,14 @@ main img, main video { max-width:100%; }
 .chat-new { margin-inline-start:6px; padding:0 7px; border-radius:10px; background:#16a34a; color:#fff; font-size:.95em; font-weight:700; }
 .chat-more { display:block; width:100%; text-align:start; background:none; border:0; padding:6px 10px; color:var(--muted,#777); font:inherit; font-size:.85em; cursor:pointer; border-radius:10px; }
 .chat-more:hover { background:#f1ede4; }
+/* «تراجع» بعد الضغطة (undo.js) ونموذج الخانات في الرسايل (uiForm) */
+.undo-box { position:fixed; inset-inline:0; bottom:calc(20px + env(safe-area-inset-bottom)); z-index:60; display:flex; flex-direction:column; align-items:center; gap:8px; padding:0 12px; pointer-events:none; }
+.undo-bar { pointer-events:auto; box-sizing:border-box; display:flex; align-items:center; gap:10px; max-width:min(520px, 100%); padding:8px 14px; border-radius:12px; background:#1d1f23; color:#fff; box-shadow:0 8px 24px rgba(0,0,0,.25); font-size:.95em; line-height:1.5; }
+.undo-bar span { min-width:0; overflow-wrap:anywhere; }
+.undo-bar button { flex:none; min-height:40px; border:0; border-radius:9px; font:inherit; cursor:pointer; } .undo-bar .undo-go { padding:4px 14px; background:#fff; color:#1d1f23; font-weight:700; } .undo-bar .undo-x { padding:4px 8px; background:none; color:#c9ccd2; }
+.undo-bar button:focus-visible { outline:3px solid #8ab4ff; outline-offset:2px; } .undo-bar button:disabled { opacity:.5; }
+@media (max-width:640px) { .undo-box { bottom:calc(84px + env(safe-area-inset-bottom)); } }
+.mdlg-form { display:grid; gap:8px; outline:0; } .mdlg-form label { display:grid; gap:2px; font-size:.9em; color:var(--muted); }
+.mdlg-form .mdlg-in { box-sizing:border-box; min-width:0; color:var(--ink); }
+.mdlg-extra { padding:4px 20px 0; } .mdlg-extra button { min-height:40px; border:0; background:none; color:#b3261e; font:inherit; font-weight:600; cursor:pointer; padding:0; }
+.seo-inwork { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }

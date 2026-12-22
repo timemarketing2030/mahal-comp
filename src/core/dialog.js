@@ -34,7 +34,7 @@ export const uiRows = (label, rows, tone) => rows.length ? h('section', { class:
     r.tag ? h('span', { class: 'tag2' }, r.tag) : null)))) : null;
 
 let seq = 0;
-function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value }) {
+function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value, extra }) {
   const t = splitText(text), id = 'mdlg' + ++seq;
   const kind = danger ? 'danger' : tone || t.tone || 'info';
   // عنوان مكتوب من بره: كلام النص كله بينزل تحته
@@ -55,6 +55,7 @@ function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value 
       h('div', { class: 'mdlg-head' }, h('span', { class: 'mdlg-ic', 'aria-hidden': 'true' }, ICON[kind]), h('h3', { id, dir: 'auto' }, title || t.title)),
       h('div', { class: 'mdlg-body' }, paras.map(p => h('p', { dir: 'rtl' }, p)),
         t.items.length ? h('ul', { class: 'mdlg-items' }, t.items.map(x => h('li', { dir: 'rtl' }, x))) : null, body, field, err),
+      extra ? h('div', { class: 'mdlg-extra' }, h('button', { type: 'button', onclick: () => done(extra.value) }, extra.label)) : null,
       h('div', { class: 'mdlg-foot' }, okB, noB));
     d.append(form);
     // الضغط بره الكارت يقفل، إلا لو فيه كتابة ممكن تضيع
@@ -78,6 +79,16 @@ export function uiPrompt(text, def = '', { long, ltr, placeholder, check, ...o }
   field.value = def || '';
   return open({ cancel: 'إلغاء', tone: 'ask', ...o, text, field, value: null,
     onOk: () => { const error = check?.(field.value.trim()); return error ? { error } : { value: field.value }; } });
+}
+
+// كذا خانة في رسالة واحدة. fields: { اسم: [العنوان، input/select/textarea] }، وبيرجّع { اسم: القيمة } أو null.
+// extra: { label, value } زرار تالت بيرجّع قيمته (زي «شيلها»).
+export function uiForm(text, fields, { check, ...o } = {}) {
+  const els = Object.values(fields).map(f => f[1]), get = () => Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, f[1].value.trim()]));
+  for (const e of els) e.classList.add('mdlg-in');
+  return open({ cancel: 'إلغاء', tone: 'ask', ...o, text, value: null,
+    field: h('div', { class: 'mdlg-form', tabindex: '-1' }, Object.values(fields).map(([label, el]) => h('label', {}, h('span', {}, label), el))),
+    onOk: () => { const v = get(), error = check?.(v); return error ? { error } : { value: v }; } });
 }
 
 // لما المتصفح يرفض النسخ لوحده: النص قدامه متعلّم وزرار ينسخه
