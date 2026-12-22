@@ -37,6 +37,12 @@ export const REASONS = {
 export const reasonLabel = c => REASONS[c] || clip(c, 40) || 'محتاج رد';
 export const CATEGORIES = ['returns', 'delivery', 'payment', 'national_address', 'warranty', 'store_info', 'custom'];
 
+// رقم العميل بالصيغة الدولية لواتساب، أو null لو مش رقم
+export function waPhone(v) {
+  const d = String(v || '').replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)).replace(/\D/g, '').replace(/^00/, '').replace(/^05(?=\d{8}$)/, '9665').replace(/^5(?=\d{8}$)/, '9665');
+  return /^[1-9]\d{9,14}$/.test(d) ? d : null;
+}
+
 // ───── تنضيف اللي الجسر بيبعته ─────
 export function cleanEscalation(e) {
   const id = safeId(e?.id);
@@ -46,7 +52,7 @@ export function cleanEscalation(e) {
     id, status, conversationId: safeId(e.conversationId || e.conversation_id),
     reason: clip(e.reason || e.reason_code, 40), priority: Math.min(3, Math.max(1, num(e.priority, 2))),
     createdAt: toIso(e.createdAt || e.created_at), dueAt: toIso(e.dueAt || e.due_at), resolvedAt: toIso(e.resolvedAt || e.resolved_at),
-    customerName: clip(e.customerName || e.customer_name, 60) || null, summary: text(e.summary, 600) || null,
+    customerName: clip(e.customerName || e.customer_name, 60) || null, customerPhone: waPhone(e.customerPhone || e.customer_phone), summary: text(e.summary, 600) || null,
   };
 }
 
@@ -163,13 +169,23 @@ export function pickAgent(agents, load = {}) {
 
 const riyadhDay = iso => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(iso || Date.now()));
 // تصعيد جديد ← مهمة في «مهامي»
-export function escalationTask(e, { brandId, bot, agent }) {
+export const escalationTitle = (e, bot) => `💬 ${bot}: عميل${e.customerName ? ' ' + e.customerName : ''} محتاج رد (${reasonLabel(e.reason)})`;
+// اللي بيفتح واتساب العميل من المهمة: الرقم + رسالة جاهزة فيها كلامه
+export function escalationContact(e, brandName) {
+  if (!e.customerPhone) return null;
+  const first = String(e.customerName || '').trim().split(/\s+/)[0], said = clip(e.summary, 200);
+  return { phone: e.customerPhone, text: `هلا ${first} 🌿\nمعك خدمة عملاء ${brandName}. وصلتنا رسالتك في المتجر${said ? `: «${said}»` : ''}، وأنا معك الآن. كيف أقدر أخدمك؟ 🤍`.replace('هلا  ', 'هلا ') };
+}
+// تصعيد مفتوح عند حد مش من المستلمين المحددين في القواعد ← ينقل للمستلم
+export const misplaced = (e, agents, fixed) => !!(fixed && agents.length && e.status !== 'resolved' && !e.resolveQueued && e.assignee && !agents.some(a => lc(a.email) === lc(e.assignee)));
+
+export function escalationTask(e, { brandId, bot, agent, brandName = '', watchers = [] }) {
   return {
     assignee: lc(agent.email), assigneeName: agent.name || agent.email, brandId, module: MODULE,
-    title: `💬 ${bot}: عميل${e.customerName ? ' ' + e.customerName : ''} محتاج رد (${reasonLabel(e.reason)})`,
-    details: [e.summary, 'رد عليه من لوحة المساعد (صندوق المحادثات)، وبعدين دوس «✓ خلصت» هنا أو «اتحلت» في قسم المساعد.'].filter(Boolean).join('\n'),
+    title: escalationTitle(e, bot),
+    details: [e.summary, e.customerPhone ? 'كلّمه على واتساب من الزرار، وبعدين دوس «✓ خلصت».' : 'مفيش رقم للعميل: رد عليه من لوحة المساعد (صندوق المحادثات)، وبعدين دوس «✓ خلصت».'].filter(Boolean).join('\n'),
     due: e.dueAt ? riyadhDay(e.dueAt) : null, priority: e.priority >= 2 ? 'high' : 'normal',
-    ref: { kind: 'escalation', id: e.id }, by: `bot:${MODULE}`, byName: bot,
+    ref: { kind: 'escalation', id: e.id }, contact: escalationContact(e, brandName), watchers, by: `bot:${MODULE}`, byName: bot,
   };
 }
 

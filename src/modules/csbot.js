@@ -30,6 +30,14 @@ export async function render(ctx) {
     catch (e) { toast('⚠️ ' + (e.message || e)); }
   };
 
+  // واتساب العميل مباشرة برسالة جاهزة، ولو مالوش رقم: الرد من لوحة المساعد
+  const reach = e => {
+    if (!e.customerPhone) return h('div', { class: 'small muted' }, 'مفيش رقم. ', dash ? h('a', { href: dash, target: '_blank', rel: 'noopener' }, 'رد من لوحة ' + bot + ' ↗') : 'رد من لوحة ' + bot);
+    const first = String(e.customerName || '').trim().split(/\s+/)[0], said = String(e.summary || '').slice(0, 200);
+    const text = `هلا${first ? ' ' + first : ''} 🌿\nمعك خدمة عملاء ${brand.name}. وصلتنا رسالتك في المتجر${said ? `: «${said}»` : ''}، وأنا معك الآن. كيف أقدر أخدمك؟ 🤍`;
+    return h('a', { class: 'btn small primary', href: `https://wa.me/${e.customerPhone}?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل');
+  };
+
   let D = {};
   const load = async () => {
     const get = c => store.mdocs(brand.id, 'csbot', c).catch(() => []);
@@ -80,11 +88,11 @@ export async function render(ctx) {
       h('td', { class: 'small' }, e.summary || '—'),
       h('td', {}, e.assigneeName || '—'),
       h('td', {}, e.status === 'resolved' ? pill('اتحلت', 'green') : e.resolveQueued ? pill('بيتقفل…', 'gray') : e.dueAt && Date.parse(e.dueAt) < Date.now() ? pill('متأخرة', 'red') : pill('مفتوحة', 'orange')),
-      h('td', {}, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: () => { const note = prompt('اتحلت إزاي؟ (سطر للفريق، اختياري)') ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
+      h('td', {}, e.status !== 'resolved' ? reach(e) : null, e.status !== 'resolved' && !e.resolveQueued && canWork ? h('button', { onclick: () => { const note = prompt('اتحلت إزاي؟ (سطر للفريق، اختياري)') ; if (note !== null) act({ action: 'resolve', id: e.id, note }, 'اتقفلت ✓'); } }, '✓ اتحلت') : null));
     const table = list => h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, ['العميل', 'السبب', 'الملخص', 'مع مين', 'الحالة', ''].map(x => h('th', {}, x)))), h('tbody', {}, list.map(row))));
     return h('div', {},
-      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. الرد نفسه من لوحة ${bot}، وبعدين «اتحلت» هنا أو «خلصت» في مهامي.`),
+      h('p', { class: 'muted small' }, `كل عميل ${bot} حوّله للفريق بينزل مهمة في «مهامي» لموظف خدمة العملاء ويوصله تنبيه. كلّم العميل على واتساب من الزرار، وبعدين «اتحلت» هنا أو «خلصت» في مهامي.`),
       openE.length ? table(openE.sort((a, b) => String(a.dueAt).localeCompare(String(b.dueAt)))) : empty('مفيش تصعيدات مفتوحة 🎉'),
       done.length ? [h('h3', {}, 'اتحلت مؤخرًا'), table(done)] : null);
   }
