@@ -165,8 +165,9 @@ async function productTasks({ store, brand, member, em, pr, out }) {
   if (its.length) { const st = [...new Set(its.map(t => t.step.name))]; out.push({ icon: '🏷️', text: st.length === 1 ? `منتجات مستنياك في «${st[0]}»` : 'منتجات مستنية شغلك', count: its.length, href, warn: true }); }
   const byStep = new Map(); for (const t of rqs) byStep.set(t.step.id, [...(byStep.get(t.step.id) || []), t]);
   for (const l of byStep.values()) out.push({ icon: '💡', text: `اقتراحات منتجات جديدة مستنية «${l[0].step.name}»`, count: l.length, href });
-  // مدير القسم والمتابع (مشاهد): المنتجات واقفة فين وعند مين
+  // مدير القسم والمتابع (مشاهد مالوش مرحلة في الرحلة): المنتجات واقفة فين وعند مين. اللي عليه مرحلة بيشوف شغله بس.
   if (pr !== 'manager' && pr !== 'viewer') return;
+  if (pr === 'viewer' && J.dutiesOf(cfg, em).length) return;
   const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
   if (pr === 'viewer') {
     const going = new Set(all.map(t => t.id)).size, lateN = new Set(all.filter(t => daysSince(t.since) >= 3).map(t => t.id)).size;
