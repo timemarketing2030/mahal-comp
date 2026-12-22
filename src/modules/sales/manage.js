@@ -5,6 +5,7 @@
 import { h, money, empty } from '../../core/ui.js';
 import * as M from './manage-model.js';
 import { DEF_TPL } from './templates.js';
+import { rulesCard } from './cards.js';
 
 const fmt = v => Math.round(+v || 0).toLocaleString('en');
 const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
@@ -200,7 +201,7 @@ function settings({ R, team, canWrite }, redraw) {
 
 // تاب «إدارة»: سجّل طلب + اتصال فقط + الإعدادات
 export async function manageView(env) {
-  const box = h('div', { class: 'grid' }), redraw = async () => { const [a, c] = await Promise.all([assign(env, redraw), callOnly(env, redraw)]); const s = settings(env, redraw); for (const x of [a, c, s]) x.style.gridColumn = '1 / -1'; box.replaceChildren(a, c, s); };
+  const box = h('div', { class: 'grid' }), redraw = async () => { const [a, c] = await Promise.all([assign(env, redraw), callOnly(env, redraw)]); const s = settings(env, redraw); const r = rulesCard(env.team); for (const x of [a, c, s, r]) x.style.gridColumn = '1 / -1'; box.replaceChildren(a, c, s, r); };
   await redraw();
   return box;
 }
