@@ -165,12 +165,13 @@ async function route() {
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
   // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
-  const mods = all.filter(m => !m.parent && !((m.hub || m.hubPick) && ctx.brands.length > 0));
+  const mods = all.filter(m => !m.parent && !m.under && !((m.hub || m.hubPick) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
-  const mod = asked?.parent ? moduleById(asked.parent) : asked || mods[0];
-  const tab = asked?.parent ? asked.id : null;
+  const up = asked?.parent || asked?.under;
+  const mod = up ? moduleById(up) : asked || mods[0];
+  const tab = up ? asked.id : null;
   if (location.hash !== `#/${brand.id}/${tab || mod.id}`) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
 
   const main = h('div', { class: 'loading' }, 'بيحمّل…');

@@ -8,6 +8,7 @@
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // ownerMain القسم بيظهر في القايمة الأساسية للمالك (مراقب)؛ الباقي تحت «باقي الأقسام» عشان القايمة ماتتوهوش
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
+// under     القسم اتدمج جوه قسم تاني: مش في القايمة ولينكه بيفتح القسم ده (زي الطلبات جوه المنصات)، بس دوره وتفعيله وقناة الشات بتاعته زي ما هي
 // status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
 // config    إعدادات القسم لكل براند (بتظهر في إعدادات البراند لما القسم يتفعّل)
@@ -18,13 +19,14 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./home.js'),
   },
   {
-    id: 'orders', ownerMain: true, name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
-    requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./orders.js'),
+    // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة
+    id: 'orders', under: 'channels', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
+    requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./channels.js'),
   },
   {
     // تاب لكل منصة بيع متوصلة (سلة، أمازون، نون، ترينديول…) بخصائصها. مالهوش تفعيل: بيظهر لأي براند عنده منصة بيع،
     // لأي حد بيشوف الطلبات (نفس صلاحية قراية الطلبات)، ومسؤول القناة بيلاقي قناته الأول.
-    id: 'channels', name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
+    id: 'channels', ownerMain: true, name: 'المنصات', icon: '🏪', scope: 'brand', status: 'live', follows: 'orders',
     roles: ['viewer'], load: () => import('./channels.js'),
   },
   {
@@ -92,6 +94,22 @@ export const MODULES = [
     ],
   },
   {
+    // لينك مباشر لصندوق رسائل وكومنتات كل منصة + متابعة يومية (اتراجع ولا لأ). الرد نفسه من المنصة الأصلية.
+    id: 'inbox', name: 'الرد على السوشيال', icon: '📨', scope: 'brand', status: 'live',
+    roles: ['viewer', 'agent', 'manager'], load: () => import('./inbox.js'),
+    config: [
+      { id: 'metaUrl', label: 'لينك صندوق فيسبوك وإنستجرام (فاضي = ميتا بيزنس سويت)' },
+      { id: 'tiktokMsgUrl', label: 'لينك رسائل تيك توك (فاضي = الافتراضي)' },
+      { id: 'tiktokCommentsUrl', label: 'لينك كومنتات تيك توك (فاضي = الافتراضي)' },
+      { id: 'youtubeUrl', label: 'لينك كومنتات يوتيوب (فاضي = يوتيوب ستوديو)' },
+      { id: 'snapUrl', label: 'لينك رسائل سناب (فاضي = الافتراضي)' },
+      { id: 'no_meta', type: 'bool', label: 'مفيش فيسبوك وإنستجرام للبراند ده' },
+      { id: 'no_tiktok', type: 'bool', label: 'مفيش تيك توك للبراند ده' },
+      { id: 'no_youtube', type: 'bool', label: 'مفيش يوتيوب للبراند ده' },
+      { id: 'no_snap', type: 'bool', label: 'مفيش سناب للبراند ده' },
+    ],
+  },
+  {
     id: 'fulfillment', name: 'تجهيز الطلبات', icon: '🧾', scope: 'brand', status: 'live',
     roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./fulfillment.js'),
   },
@@ -107,12 +125,13 @@ export const MODULES = [
     ],
   },
   {
-    // الأداء من سيرش كونسول وأناليتكس (functions: seoSearch, seoConnect) + شغل السيو. باقي داشبورد السيو بيتبني فوقه.
+    // داش السيو: ملخص، أداء، فرص، المنتجات في جوجل، الذكاء الاصطناعي، شغل السيو (functions: seoSearch بأجزائها، seoConnect)
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'live',
     roles: ['viewer', 'seo', 'manager'], load: () => import('./seo/index.js'),
     summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
-    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من تاب «🔌 الربط» جوه القسم' },
-      { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من تاب «🔌 الربط» جوه القسم' }],
+    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من الإدارة ← الربط والمفاتيح' },
+      { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من الإدارة ← الربط والمفاتيح' },
+      { id: 'brandTerms', label: 'اسم البراند زي ما الناس بتكتبه في جوجل، بفاصلة (بيتفصل عن باقي الكلمات). فاضي = اسم البراند واسم الدومين' }],
   },
   {
     id: 'suppliers', name: 'الموردين والمشتريات', icon: '🤝', scope: 'brand', status: 'planned',
@@ -191,6 +210,7 @@ export const ROLE_HELP = {
   series: { viewer: 'يشوف الشخصية وحلقاتها', writer: 'يكتب الحلقات', manager: 'يضيف سلاسل ويظبط الشخصية وإعداداتها' },
   sales: { viewer: 'متابعة: يشوف فريق المبيعات النهارده قراية بس', sales_agent: 'سيلز: شغله هو بس (عملاؤه والسلات والمتابعات)', service_agent: 'خدمة عملاء: شغله هو بس (الرضا والمشاكل)', agent: 'سيلز + خدمة عملاء: شغله هو بس', manager: 'الفريق كله والسلات والرضا وشغل كل موظف' },
   csbot: { viewer: 'يشوف اللوحة قراية بس', agent: 'التصعيدات (خدمة العملاء) أو المهتمين (السيلز) اللي عليه بس', manager: 'اللوحة وكل التصعيدات والمهتمين والكوبونات والتقارير' },
+  inbox: { viewer: 'يشوف مين راجع الرسائل والكومنتات قراية بس', agent: 'يرد على العملاء ويعلّم إنه راجع كل منصة', manager: 'كله + متابعة آخر 7 أيام' },
   fulfillment: { viewer: 'متابعة: يشوف لوحة التجهيز قراية بس', fulfillment: 'تجهيز: يجهّز ويأكد التجميعات (من غير إصدار)', manager: 'الإصدار والملفات وأوامر Claude' },
   ads: { viewer: 'يشوف داشبورد الإعلانات', media_buyer: 'ميديا باير: يسجّل الصرف + داشبورد حملاته', manager: 'كل الحسابات الإعلانية وإعداداتها' },
   seo: { viewer: 'يشوف تقارير السيو', seo: 'شغل السيو', manager: 'السيو كله' },

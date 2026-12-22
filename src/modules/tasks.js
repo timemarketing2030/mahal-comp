@@ -52,7 +52,7 @@ export async function render({ store, member, brands, user }) {
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
         h('div', { class: 'tk-title' }, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
-        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref ? ' · 📝 ' + t.ref.label + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
+        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
           : t.due ? h('span', { class: 'pill ' + (t.due < t0 ? 'red' : t.due === t0 ? 'orange' : 'blue') }, t.due < t0 ? 'متأخرة · ' + t.due.slice(5) : t.due === t0 ? 'النهارده' : 'لحد ' + t.due.slice(5))

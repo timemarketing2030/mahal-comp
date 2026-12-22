@@ -99,24 +99,36 @@ const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 export const taskList = (store, items) => h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
   h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))));
 
+// طلب محوّل من التجهيز: رسالة العميل ولينك سلة و«تم» اللي بيرجّع الطلب لقايمة الإصدار
+const isHandoff = t => t.ref?.kind === 'handoff';
+function handoffLinks(t) {
+  const x = t.handoff || {}, phone = String(x.phone || '').replace(/\D/g, '').replace(/^05/, '9665');
+  return h('div', { class: 'chips ho-links' },
+    phone ? h('a', { class: 'btn small primary', href: `https://wa.me/${phone}?text=${encodeURIComponent(x.text || '')}`, target: '_blank', rel: 'noopener' }, '📲 واتساب العميل') : null,
+    x.text ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { prompt('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
+    /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null);
+}
+
 export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
   const done = h('button', { class: 'primary', onclick: async () => {
-    const note = prompt('تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '');
+    const note = prompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '');
     if (note === null) return;
     done.disabled = true;
     try { await store.call('teamTask', { action: 'done', id: t.id, note }); li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت')); }
     catch (e) { done.disabled = false; alert(e.message); }
-  } }, '✓ خلصت');
+  } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');
   // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
   const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
     seen.disabled = true;
     try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; alert(e.message); }
   } }, '👁️ استلمت') : null;
   li.append(h('div', {},
-    h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, 'مهم') : null,
-    t.ref ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+    h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
+    t.ref && !isHandoff(t) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+    isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
+    isHandoff(t) ? handoffLinks(t) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, done));
@@ -155,12 +167,12 @@ async function productTasks({ store, brand, em, pr, out }) {
 // ===== لوحة الشخص في براند: أقسامه (اختصارات بعدّاد) + شغله مقسّم حسب القسم + متابعة فريقه لو مدير =====
 // كل سطر لينك بيودّي على مكانه بالظبط (القسم والتاب). الترتيب: اللي عليه تنبيه الأول.
 const TILES_MAX = 6;
-const modOf = t => t.mod || (t.task ? t.task.module : null) || String(t.href || '').split('/')[2] || 'home';
+const modOf = t => { const id = t.mod || (t.task ? t.task.module : null) || String(t.href || '').split('/')[2] || 'home'; return moduleById(id)?.under || id; }; // الطلبات بتتعدّ على «المنصات»
 const jump = t => () => t.tab && sessionStorage.setItem('mahal_tab', t.tab);
 const rowOf = (store, t) => t.task ? taskRow(store, t) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
   h('span', {}, t.icon, ' ', t.text), t.count != null && t.count !== 0 ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
 export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false } = {}) {
-  const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home');
+  const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home' && !m.under);
   const team = items.filter(t => t.kind === 'team');
   const work = items.filter(t => t.kind !== 'team' && (t.task || t.count != null));
   const plain = items.filter(t => t.kind !== 'team' && !t.task && t.count == null);
@@ -185,9 +197,13 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   }
   const group = (title, href, rows) => h('section', { class: 'my-group' },
     h('h4', {}, href ? h('a', { href }, title, h('span', { class: 'muted small' }, ' ←')) : title), h('ul', { class: 'list tasks' }, rows));
+  // طلبات محوّلة من التجهيز: أهمية قصوى، فوق أي شغل تاني
+  const urgent = work.filter(t => t.task && isHandoff(t.task));
+  if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t)))));
+  for (const [k, l] of [...by]) { const rest = l.filter(t => !urgent.includes(t)); if (rest.length) by.set(k, rest); else by.delete(k); }
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
   if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m?.icon || '📌'} ${m?.name || 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
-  else if (tiles && !loading) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
+  else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
   if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t))));
   if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t))));
   return el;
@@ -244,8 +260,14 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     if (unpaid) out.push({ icon: '💳', text: 'تعاونات اتنشرت ومستنية الدفع', count: unpaid, href, warn: true });
     out.push({ icon: '🤳', text: going ? 'تعاونات البلوجرز الشغالة' : 'البلوجرز: ابدأ أول تعاون', count: going || null, href });
   })().catch(() => {}));
+  const seo = roleIn(member, brand.id, 'seo');
+  if (on('seo') && seo && seo !== 'viewer') jobs.push((async () => { // بنود السيو المفتوحة: شغل اللي ماسك السيو، ومتابعة للمدير
+    const open = (await store.mdocs(brand.id, 'seo', 'work').catch(() => [])).filter(w => (w.status || 'open') === 'open');
+    if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', ...(seo === 'manager' ? { kind: 'team' } : { warn: open.some(w => w.priority === 'high') }) });
+  })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
-  if (on('products') && pr && pr !== 'viewer') jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
+  // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)
+  if (on('products') && pr) jobs.push(productTasks({ store, brand, em, pr, out }).catch(() => {}));
   // التصعيدات المتأخرة بتظهر للمديرين (مدير المبيعات أو خدمة العملاء أو البراند) مش للي ماسكها بس
   if (on('csbot') && roleIn(member, brand.id, 'csbot') === 'manager') jobs.push((async () => {
     const es = await store.mdocs(brand.id, 'csbot', 'escalations');
@@ -253,6 +275,12 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     if (!late.length) return;
     const who = [...new Set(late.map(e => e.assigneeName).filter(Boolean))].join('، ');
     out.push({ icon: '⏰', text: `تصعيدات عملاء متأخرة${who ? ' (عند ' + who + ')' : ''}`, count: late.length, href: `#/${brand.id}/csbot`, warn: true, kind: 'team' });
+  })().catch(() => {}));
+  const ib = roleIn(member, brand.id, 'inbox');
+  if (on('inbox') && ib && ib !== 'viewer') jobs.push((async () => { // صناديق السوشيال اللي لسه مااتراجعتش النهارده
+    const M = await import('./inbox-model.js');
+    const left = M.pending(M.netsFor(brand.modules.inbox), await store.mwhere(brand.id, 'inbox', 'days', 'date', M.today())).length;
+    if (left) out.push({ icon: '📨', text: ib === 'manager' ? 'منصات سوشيال لسه مااتراجعتش النهارده' : 'رد على الرسائل والكومنتات: منصات لسه مااتراجعتش', count: left, href: `#/${brand.id}/inbox`, ...(ib === 'manager' ? { kind: 'team' } : { warn: true }) });
   })().catch(() => {}));
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {

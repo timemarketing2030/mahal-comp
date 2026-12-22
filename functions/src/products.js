@@ -464,6 +464,29 @@ export function channelDraft(it, channel, opts = {}) {
   const imgs = Array.isArray(ov.images) && ov.images.length ? ov.images : (it.images || []);
   return { name, description: ov.description || it.description || '', images: max ? imgs.slice(0, max) : imgs, rewritten: !!ov.description };
 }
+// مقاس صور كل منصة (افتراضي، والإعدادات بتغيّره: imageSpec = {w, h, fill, ai}). fill = المنتج واخد قد إيه من الصورة،
+// ai = شيل الخلفية بالذكاء الاصطناعي: 'main' للصورة الأولى بس، 'all' للكل، 'off' مفيش (بس تظبيط مقاس وخلفية بيضا للصور اللي خلفيتها بيضا أصلاً).
+export const IMG_SPEC = {
+  amazon: { w: 2000, h: 2000, fill: 0.85, ai: 'main' },   // الرئيسية خلفية بيضا صافية 255، والمنتج ~85%
+  noon: { w: 1320, h: 1800, fill: 0.8, ai: 'main' },      // JPG بس، عرض ≥660، خلفية بيضا للرئيسية
+  trendyol: { w: 1200, h: 1800, fill: 0.8, ai: 'off' },   // 2:3
+};
+export function imageSpec(channel, opts = {}) {
+  const d = IMG_SPEC[channel], o = opts.imageSpec || {};
+  if (!d && !o.w) return null;
+  const n = (v, def, lo, hi) => { const x = toNum(v); return x == null ? def : Math.min(hi, Math.max(lo, x)); };
+  const w = Math.round(n(o.w, d?.w ?? 1500, 500, 3000)), h = Math.round(n(o.h, d?.h ?? w, 500, 3000));
+  return { w, h, fill: n(o.fill, d?.fill ?? 0.85, 0.5, 1), ai: ['main', 'all', 'off'].includes(o.ai) ? o.ai : (d?.ai || 'off') };
+}
+export const specSig = sp => sp ? `${sp.w}x${sp.h}@${sp.fill}` : '';
+// الصور اتجهزت لمقاس المنصة؟ «🪄 جهّز الصور» بيحفظ imagesFixed (الصور الناتجة) وimagesFor (بصمة المقاس)،
+// والصور المختارة كلها لازم تبقى منهم (اختيار جزء منهم أو ترتيبهم عادي).
+export const imagesReady = (it, channel, opts = {}) => {
+  const sp = imageSpec(channel, opts), ov = it?.perChannel?.[channel] || {};
+  if (!sp) return true;
+  const fixed = new Set(ov.imagesFixed || []);
+  return ov.imagesFor === specSig(sp) && (ov.images || []).length > 0 && ov.images.every(u => fixed.has(u));
+};
 // اللي ناقص عشان المنتج يبقى جاهز للمنصة دي
 export function prepProblems(it, channel, opts = {}) {
   const d = channelDraft(it, channel, opts), out = [];
@@ -472,6 +495,7 @@ export function prepProblems(it, channel, opts = {}) {
   if (maxT && d.name.length > maxT) out.push(`العنوان ${d.name.length} حرف (الحد ${maxT})`);
   if (d.images.length < Math.max(1, min)) out.push(`الصور ${d.images.length} (محتاج ${Math.max(1, min)} على الأقل)`);
   if (opts.rewrite && !d.rewritten) out.push('الوصف لسه نفس وصف المتجر (محتاج صياغة مختلفة)');
+  if (d.images.length && !isPrimary(channel, opts) && !imagesReady(it, channel, opts)) { const sp = imageSpec(channel, opts); out.push(`الصور لسه ماتجهزتش لمقاس المنصة (${sp.w}×${sp.h})`); }
   if (toNum(it.price) == null && toNum(it.perChannel?.[channel]?.price) == null) out.push('مفيش سعر');
   return out;
 }

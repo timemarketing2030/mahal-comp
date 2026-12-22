@@ -11,7 +11,7 @@ export const RULE_DEFAULTS = {
   mirrorPrice: 'one', mirrorStatusId: '',
   bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,
   parcel: PARCEL_DEF, geoFixSteps: GEO_DEF, wrongLabelSteps: WRONG_DEF, giftFile: 'image', amazonPrep: 'images', amazonConfirm: 'auto', channelSteps: CHANNEL_STEPS_DEF,
-  reviewsFolder: '', couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', ownerPhone: '', lateHours: 24,
+  reviewsFolder: '', couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', handoffTo: '', handoffWatch: '', ownerPhone: '', lateHours: 24,
   uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
   campaignApprovers: ['admin', 'projectManager', 'ads'],
 };
