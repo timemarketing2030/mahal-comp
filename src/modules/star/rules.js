@@ -16,6 +16,7 @@ export const DEFAULT_RULES = {
   workDays: [6, 0, 1, 2, 3, 4], // السبت للخميس، الجمعة إجازة (0 = الأحد)
   visibility: 'self',  // self: كل موظف يشوف درجته والفايزين بس · all: الترتيب كامل للكل
   // المكافأة: يحددها مدير النظام والمالك لكل براند (أي واحدة أو أكتر)
+  successMargin: 10,   // «نجاح البراند»: هامش صافي الربح (% من المبيعات) اللي يدّي الربح 100%
   reward: { money: null, leaveDays: null, certificate: true },
   attendance: [
     { id: 'presentDays', label: 'أيام الدخول من أيام الشغل', weight: 8 },
@@ -73,7 +74,7 @@ export const DEFAULT_RULES = {
       penalties: [],
     },
     brandManager: {
-      label: 'مدير البراند', from: { '*': ['manager'] },
+      label: 'مدير قسم', from: { '*': ['manager'] },
       metrics: [
         { id: 'approveHours', label: 'سرعة الاعتماد', weight: 30, target: 24, unit: 'ساعة', lower: true },
         { id: 'teamAvg', label: 'متوسط درجة فريقه', weight: 40, target: 80, unit: 'درجة', auto: 'teamAvg' },
@@ -128,7 +129,10 @@ export function starRolesOf(rules, member, brand) {
       mod === '*' ? Object.entries(mods).some(([m, x]) => m !== 'star' && roles.includes(x)) : roles.includes(mods[mod]));
     if (hit) out.push(rid);
   }
-  // مدير البراند بيتقيّم كمدير بس (مش في كل قسم هو مديره)
+  // مدير البراند (manager على البراند كله) مابيتقيّمش على الإدارة نفسها (ليه «نجاح البراند» في brand-success.js)،
+  // ولو ليه دور تاني فعلي (زي التجهيز) بيتقيّم عليه ويدخل الترتيب عادي
+  if (member.brands?.[brandId]?.manager) return out.filter(r => r !== 'brandManager');
+  // مدير القسم بيتقيّم كمدير بس (مش في كل قسم هو مديره)
   return out.includes('brandManager') ? ['brandManager'] : out;
 }
 
@@ -243,7 +247,7 @@ export function scoreMonth(rules, people, input = {}, { workDays = 22, final = f
     row.why = row.violation ? 'مخالفة: ' + row.violation : row.score == null ? 'مفيش أرقام' : final && present != null && present < rules.minDays ? `أيام الشغل ${present} أقل من ${rules.minDays}` : '';
   };
   rows.forEach(finish);
-  // مدير البراند: متوسط درجة فريقه بيتحسب بعد الفريق
+  // مدير القسم: متوسط درجة الفريق بيتحسب بعد الفريق
   const team = rows.filter(r => r.score != null && !r.roles.some(x => x.id === 'brandManager'));
   const avg = team.length ? team.reduce((a, r) => a + r.score, 0) / team.length : null;
   for (const row of rows) {

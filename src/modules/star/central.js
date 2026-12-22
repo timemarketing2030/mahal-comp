@@ -2,7 +2,7 @@
 // نفس خطوات computeCentral في index.js: قواعد كل براند + أرقام الشهر + الحضور من سجل الدخول + أرقام الاستوديو، وبعدين combineCentral.
 import { mergeRules, starRolesOf, scoreMonth, combineCentral, attendanceFromSessions, workDaysIn, localParts, DEFAULT_RULES } from './rules.js';
 
-const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward', 'trackSince'];
+const GENERAL = ['weights', 'cap', 'minDays', 'shiftStart', 'shiftEnd', 'tz', 'workDays', 'visibility', 'reward', 'trackSince', 'successMargin'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o?.[k] !== undefined).map(k => [k, o[k]]));
 const parse = j => { try { return JSON.parse(j || '{}'); } catch { return {}; } };
 const nextYm = ym => { const [y, m] = ym.split('-').map(Number); return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; };
