@@ -520,6 +520,16 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .md-card { background:var(--card,#fff); border:1px solid var(--line); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:5px; }
 .md-thumb { height:120px; border-radius:8px; background:#f3efe8; display:flex; align-items:center; justify-content:center; font-size:2.2em; overflow:hidden; }
 .md-thumb img { width:100%; height:100%; object-fit:cover; }
+.md-secs { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 10px; }
+.md-secs button { border:1px solid var(--line); background:#fff; color:inherit; font:inherit; padding:9px 14px; border-radius:12px; cursor:pointer; min-height:42px; }
+.md-secs button span { opacity:.7; font-size:.88em; } .md-secs button.on { background:var(--brand); color:#fff; border-color:var(--brand); }
+.md-groups { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px; }
+.md-q { flex:1; min-width:180px; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:#fff; font:inherit; } .filters [hidden] { display:none; }
+.md-folder { font:inherit; color:inherit; text-align:start; cursor:pointer; } .md-folder:hover { border-color:var(--brand); }
+.md-card { min-width:0; overflow-wrap:anywhere; } .md-crumb { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:10px; }
+.md-grid { margin-top:10px; }
+.md-piece { padding:8px 0; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+@media (max-width:600px) { .md-secs { display:grid; grid-template-columns:1fr 1fr; } .md-secs button { padding:8px 6px; } .md-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .filters .md-q { flex:1 1 100%; } .filters select { max-width:100%; } }
 .sc-table { border-collapse:collapse; width:100%; font-size:.93em; }
 .sc-table th, .sc-table td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:start; white-space:nowrap; }
 .sc-weeks { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin-top:10px; }
