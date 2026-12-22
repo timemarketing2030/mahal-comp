@@ -2,7 +2,7 @@
 // القواعد في rules.js (افتراضي) + brands/<b>/m/star/config/rules (تعديلات البراند).
 // أرقام الشهر: m/star/inputs/<ym> (المدير بس) · النتيجة المنشورة: m/star/months/<ym> (للكل) + m/star/people/<email>/months/<ym> (لصاحبها).
 import { h, card, empty } from '../../core/ui.js';
-import { mergeRules, starRolesOf, scoreMonth, combineCentral, winners, attendanceFromSessions, workDaysIn, localParts, rewardText, DEFAULT_RULES } from './rules.js';
+import { mergeRules, starRolesOf, outOfRank, scoreMonth, combineCentral, winners, attendanceFromSessions, workDaysIn, localParts, rewardText, DEFAULT_RULES } from './rules.js';
 import { roleIn } from '../../core/permissions.js';
 
 // الإعدادات العامة (الأوزان والسقف وأيام الشغل والدوام والمكافأة) واحدة للمنصة كلها ومدير النظام بيظبطها،
@@ -47,7 +47,7 @@ export async function render(ctx) {
   let membersP = null;
   const members = () => (membersP ||= store.members().catch(() => []));
   async function people(R = rules, B = brand) {
-    return (await members()).map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(R, m, B) })).filter(p => p.roles.length);
+    return (await members()).map(m => ({ email: m.email, name: m.name || m.email, roles: starRolesOf(R, m, B), out: outOfRank(m) })).filter(p => p.roles.length);
   }
   const attCache = {};
   function attendance(ym) {
@@ -174,6 +174,7 @@ export async function render(ctx) {
       const att = r.attendance.find(a => a.value != null);
       return card(null, h('div', { class: 'member-head' }, h('b', {}, r.name), h('small', { class: 'muted' }, ' ', r.roles.map(x => x.label).join(' · '))),
         h('p', {}, mood(r.score), r.rank && r.rank <= 3 ? ' ' + ['🥇', '🥈', '🥉'][r.rank - 1] : ''),
+        r.out ? h('p', { class: 'muted small' }, r.why) : null,
         best ? h('p', { class: 'muted small' }, `أحسن حاجة عنده: ${best.label} (${best.value == null ? '' : fmt(best.value) + ' '}${best.unit || ''})`) : null,
         att ? h('p', { class: 'muted small' }, `${att.label}: ${fmt(att.value)} ${att.unit || ''}`) : null,
         r.managerNote ? h('p', { class: 'small' }, '💬 ' + r.managerNote) : null);
@@ -196,7 +197,7 @@ export async function render(ctx) {
   async function publish(rows, w, parts) {
     if (!confirm(`تنشر نتيجة ${ymLabel(ui.ym)} لكل البراندات؟ كل موظف هيشوف درجته ويوصله إشعار.`)) return;
     try {
-      const strip = r => ({ email: r.email, name: r.name, rank: r.rank, score: r.score, eligible: r.eligible, why: r.why, rolePart: r.rolePart, attendancePart: r.attendancePart, managerPart: r.managerPart, penaltyPoints: r.penaltyPoints, roles: r.roles, attendance: r.attendance, managerStars: r.managerStars, managerNote: r.managerNote });
+      const strip = r => ({ email: r.email, name: r.name, rank: r.rank, out: !!r.out, score: r.score, eligible: r.eligible, why: r.why, rolePart: r.rolePart, attendancePart: r.attendancePart, managerPart: r.managerPart, penaltyPoints: r.penaltyPoints, roles: r.roles, attendance: r.attendance, managerStars: r.managerStars, managerNote: r.managerNote });
       const of = rows.filter(x => x.rank).length;
       const doc = {
         ym: ui.ym, publishedAt: new Date().toISOString(), central: true, star: w.star, roles: w.roles, reward: rewardText(rules.reward), count: rows.length,
@@ -303,7 +304,7 @@ export async function render(ctx) {
 
     const wrap = h('div', { class: 'star-stack' });
     wrap.append(card('الفكرة',
-      h('p', {}, `ترتيب واحد مركزي لكل البراندات. كل موظف بيتقيّم على المطلوب منه هو بس: كل دور ليه (في أي براند) بيدّي نسبة إنجاز من أرقامه قدام التارجت، ولو عنده أكتر من دور بيتحسب متوسطهم موزون بحجم الشغل في كل دور. الدرجة من 100: ${rules.weights.role} من إنجاز أدواره، و${rules.weights.attendance} من الحضور والالتزام، و${rules.weights.manager} تقييم مدير البراند. أي مقياس إنجازه بيتحسب لحد ${Math.round(rules.cap * 100)}% بس. الخصومات بتتطرح من الدرجة. اللي يدخل المسابقة يكون اشتغل ${rules.minDays} يوم على الأقل ومفيش عليه مخالفة جسيمة.`),
+      h('p', {}, `ترتيب واحد مركزي لكل البراندات. كل موظف بيتقيّم على المطلوب منه هو بس: كل دور ليه (في أي براند) بيدّي نسبة إنجاز من أرقامه قدام التارجت، ولو عنده أكتر من دور بيتحسب متوسطهم موزون بحجم الشغل في كل دور. الدرجة من 100: ${rules.weights.role} من إنجاز أدواره، و${rules.weights.attendance} من الحضور والالتزام، و${rules.weights.manager} تقييم مدير البراند. أي مقياس إنجازه بيتحسب لحد ${Math.round(rules.cap * 100)}% بس. الخصومات بتتطرح من الدرجة. اللي يدخل المسابقة يكون اشتغل ${rules.minDays} يوم على الأقل ومفيش عليه مخالفة جسيمة. مدير البراند مابيتقيّمش على الإدارة نفسها، ولو ليه دور تاني بيتقيّم عليه عادي.`),
       sum !== 100 ? h('p', { class: 'danger' }, `⚠️ مجموع الأوزان ${sum} مش 100.`) : null));
     wrap.append(card('الإعدادات العامة (لكل البراندات)', roG ? h('p', { class: 'muted' }, 'بيظبطها مدير النظام.') : null, h('div', { class: 'row' },
       h('label', { class: 'field' }, 'وزن إنجاز الأدوار', g(rules.weights.role, v => setG(['weights', 'role'], v))),

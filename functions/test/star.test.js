@@ -1,7 +1,7 @@
 // «الموظف المثالي»: حساب الدرجة بأرقام وهمية بالكامل
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, combineCentral } from '../../src/modules/star/rules.js';
+import { DEFAULT_RULES, mergeRules, starRolesOf, scoreMonth, winners, attendanceFromSessions, workDaysIn, combineCentral, outOfRank } from '../../src/modules/star/rules.js';
 
 const R = mergeRules({});
 
@@ -73,7 +73,7 @@ test('الأقل أحسن (دقايق الرد) وشرط أيام الشغل و�
   assert.equal(w.roles.content.email, 'c@x');
 });
 
-test('مدير البراند ياخد متوسط درجة فريقه', () => {
+test('مدير القسم ياخد متوسط درجة فريقه', () => {
   const people = [{ email: 'm@x', roles: ['brandManager'] }, { email: 'a@x', roles: ['sales'] }];
   const input = { numbers: { 'm@x': { brandManager: { approveHours: 12 } }, 'a@x': { sales: { stars: 4.5 } } } };
   const rows = scoreMonth(R, people, input, { workDays: 22 });
@@ -158,4 +158,28 @@ test('الأيام قبل بداية تسجيل الدخول بتتحسب الت
   assert.deepEqual(a['a@x'], { presentDays: 18, onTimeDays: 17 });
   // من غير people الحساب زي ما هو
   assert.deepEqual(attendanceFromSessions(R, ses, '2026-12'), { 'a@x': { presentDays: 1, onTimeDays: 0 } });
+});
+
+test('برّه الترتيب: درجته بتتحسب، من غير مركز ولا فوز، واللي بعده بياخد مركزه', () => {
+  assert.equal(outOfRank({ noRank: true, brands: {} }), true);
+  assert.equal(outOfRank({ brands: { b1: { manager: true } } }), false);
+  const n = v => ({ fulfillment: { sameDayPct: v, accuracyPct: v } });
+  const people = [{ email: 'boss', out: true }, { email: 'a' }, { email: 'b' }].map(p => ({ ...p, roles: ['fulfillment'] }));
+  const rows = scoreMonth(R, people, { numbers: { boss: n(95), a: n(80), b: n(60) } });
+  for (const rs of [rows, combineCentral(R, [{ brand: { id: 'x', name: 'x' }, rules: R, rows }])]) {
+    const by = Object.fromEntries(rs.map(r => [r.email, r]));
+    assert.ok(by.boss.score > by.a.score);
+    assert.deepEqual([by.boss.rank, by.a.rank, by.b.rank], [null, 1, 2]);
+    assert.equal(by.boss.eligible, false);
+    assert.equal(winners(rs).star.email, 'a');
+    assert.equal(winners(rs).roles.fulfillment.email, 'a');
+  }
+});
+
+test('مدير البراند مابيتقيّمش على الإدارة، ولو ليه دور تاني بيتقيّم عليه', () => {
+  const roles = b1 => starRolesOf(R, { brands: { b1 } }, 'b1');
+  assert.deepEqual(roles({ manager: true, modules: {} }), []);
+  assert.deepEqual(roles({ manager: true, modules: { ads: 'manager', content: 'manager' } }), []);
+  assert.deepEqual(roles({ manager: true, modules: { ads: 'manager', fulfillment: 'fulfillment' } }), ['fulfillment']);
+  assert.deepEqual(roles({ modules: { ads: 'manager' } }), ['brandManager']); // مدير قسم: زي ما هو
 });

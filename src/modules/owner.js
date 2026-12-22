@@ -160,7 +160,7 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
     team.replaceChildren(...staff.slice().sort((a, b) => on(b) - on(a) || sc(b) - sc(a)).map(m => {
       const e = m.email.toLowerCase(), p = score[e];
       return h('div', { class: 'dash-p' + (on(m) ? '' : ' off') },
-        h('div', { class: 'nm' }, h('span', {}, h('i', { class: 'dash-dot' }), m.name || m.email), p?.rank && p.rank <= 3 ? h('span', {}, ['🥇', '🥈', '🥉'][p.rank - 1]) : null),
+        h('div', { class: 'nm' }, h('span', {}, h('i', { class: 'dash-dot' }), m.name || m.email), p?.rank && p.rank <= 3 ? h('span', {}, ['🥇', '🥈', '🥉'][p.rank - 1]) : p?.out ? h('small', { class: 'dash-dim' }, p.why) : !p && Object.values(m.brands || {}).some(b => b?.manager) ? h('small', { class: 'dash-dim' }, 'مدير البراند') : null),
         h('div', { class: 'st' }, on(m) ? `دخل ${hm(first[e])} · ${Math.round(secs[e] / 60)} دقيقة شغل` : 'مادخلش النهارده'),
         h('div', { class: 'dash-perf' }, h('span', {}, 'الأداء'), h('span', { class: 'tr' }, p?.score != null ? h('i', { style: `width:${Math.min(100, p.score)}%;background:${color(p.score)}` }) : null), h('b', {}, p?.score != null ? Math.round(p.score) : '—')));
     }));

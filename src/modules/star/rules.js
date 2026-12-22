@@ -73,7 +73,7 @@ export const DEFAULT_RULES = {
       penalties: [],
     },
     brandManager: {
-      label: 'مدير البراند', from: { '*': ['manager'] },
+      label: 'مدير قسم', from: { '*': ['manager'] },
       metrics: [
         { id: 'approveHours', label: 'سرعة الاعتماد', weight: 30, target: 24, unit: 'ساعة', lower: true },
         { id: 'teamAvg', label: 'متوسط درجة فريقه', weight: 40, target: 80, unit: 'درجة', auto: 'teamAvg' },
@@ -128,9 +128,15 @@ export function starRolesOf(rules, member, brand) {
       mod === '*' ? Object.entries(mods).some(([m, x]) => m !== 'star' && roles.includes(x)) : roles.includes(mods[mod]));
     if (hit) out.push(rid);
   }
-  // مدير البراند بيتقيّم كمدير بس (مش في كل قسم هو مديره)
+  // مدير البراند (manager على البراند كله) مابيتقيّمش على الإدارة نفسها، ولو ليه دور تاني فعلي (زي التجهيز) بيتقيّم عليه عادي
+  if (member.brands?.[brandId]?.manager) return out.filter(r => r !== 'brandManager');
+  // مدير القسم بيتقيّم كمدير بس (مش في كل قسم هو مديره)
   return out.includes('brandManager') ? ['brandManager'] : out;
 }
+
+// برّه الترتيب: درجته بتتحسب وتبان، بس من غير مركز ولا ميدالية ولا فوز.
+// اختياري: مدير النظام بيعلّم عليه من كارت العضو في «الإدارة ← الفريق» (member.noRank).
+export const outOfRank = member => !!member?.noRank;
 
 // أيام الشغل في الشهر لحد النهارده (لو الشهر لسه ماخلصش)
 export function workDaysIn(rules, ym, today = new Date()) {
@@ -175,6 +181,7 @@ export function attendanceFromSessions(rules, sessions, ym, { people = null, tod
   return out;
 }
 
+export const OUT_WHY = 'برّه الترتيب';
 const num = v => (v === '' || v == null || isNaN(+v) ? null : +v);
 
 // جزء بيتحسب من مقاييسه المتاحة بس (اللي رقمها ناقص بيتشال وباقي الأوزان بتتظبط لوحدها)
@@ -224,7 +231,7 @@ export function scoreMonth(rules, people, input = {}, { workDays = 22, final = f
       const target = m.id === 'presentDays' ? workDays : m.id === 'onTimeDays' ? num(att.presentDays) : num(m.target);
       return { id: m.id, label: m.label, unit: m.unit, weight: +m.weight || 0, value: v, target, ratio: v == null || !target ? null : Math.min(1, v / target) };
     });
-    return { email: p.email, name: p.name || p.email, roles, attendance, managerStars: num(M[p.email]?.stars), managerNote: M[p.email]?.note || '', violation: (input.violations || {})[p.email] || '' };
+    return { email: p.email, name: p.name || p.email, out: !!p.out, roles, attendance, managerStars: num(M[p.email]?.stars), managerNote: M[p.email]?.note || '', violation: (input.violations || {})[p.email] || '' };
   });
 
   const finish = row => {
@@ -239,11 +246,11 @@ export function scoreMonth(rules, people, input = {}, { workDays = 22, final = f
     row.score = row.base == null ? null : Math.max(0, Math.round((row.base - row.penaltyPoints) * 10) / 10);
     row.partial = w < rules.weights.role + rules.weights.attendance + rules.weights.manager; // فيه جزء لسه ناقص
     const present = row.attendance.find(a => a.id === 'presentDays')?.value;
-    row.eligible = !row.violation && row.score != null && (!final || present == null || present >= rules.minDays);
-    row.why = row.violation ? 'مخالفة: ' + row.violation : row.score == null ? 'مفيش أرقام' : final && present != null && present < rules.minDays ? `أيام الشغل ${present} أقل من ${rules.minDays}` : '';
+    row.eligible = !row.out && !row.violation && row.score != null && (!final || present == null || present >= rules.minDays);
+    row.why = row.out ? OUT_WHY : row.violation ? 'مخالفة: ' + row.violation : row.score == null ? 'مفيش أرقام' : final && present != null && present < rules.minDays ? `أيام الشغل ${present} أقل من ${rules.minDays}` : '';
   };
   rows.forEach(finish);
-  // مدير البراند: متوسط درجة فريقه بيتحسب بعد الفريق
+  // مدير القسم: متوسط درجة الفريق بيتحسب بعد الفريق
   const team = rows.filter(r => r.score != null && !r.roles.some(x => x.id === 'brandManager'));
   const avg = team.length ? team.reduce((a, r) => a + r.score, 0) / team.length : null;
   for (const row of rows) {
@@ -267,7 +274,7 @@ export function combineCentral(central, parts, { final = false } = {}) {
   const W = central.weights;
   const by = new Map();
   for (const { brand, rules, rows, loads = {} } of parts) for (const r of rows) {
-    const x = by.get(r.email) || { email: r.email, name: r.name, roles: [], att: [], stars: [], notes: [], violations: [], penaltyPoints: 0 };
+    const x = by.get(r.email) || { email: r.email, name: r.name, out: !!r.out, roles: [], att: [], stars: [], notes: [], violations: [], penaltyPoints: 0 };
     for (const role of r.roles) {
       const p = part(role.metrics, 1);
       const load = num(loads[r.email]?.[role.id]) ?? num(rules.roles[role.id]?.load) ?? 1;
@@ -297,21 +304,21 @@ export function combineCentral(central, parts, { final = false } = {}) {
     const violation = x.violations.join('، ');
     const short = final && present != null && present < central.minDays;
     return {
-      email: x.email, name: x.name, roles: x.roles, attendance, rolePart, attendancePart, managerPart, managerStars: managerStars == null ? null : Math.round(managerStars * 10) / 10,
+      email: x.email, name: x.name, out: x.out, roles: x.roles, attendance, rolePart, attendancePart, managerPart, managerStars: managerStars == null ? null : Math.round(managerStars * 10) / 10,
       managerNote: x.notes.join(' · '), penaltyPoints: x.penaltyPoints, violation, base, score,
       partial: w < W.role + W.attendance + W.manager,
-      eligible: !violation && score != null && !short,
-      why: violation ? 'مخالفة: ' + violation : score == null ? 'مفيش أرقام' : short ? `أيام الشغل ${present} أقل من ${central.minDays}` : '',
+      eligible: !x.out && !violation && score != null && !short,
+      why: x.out ? OUT_WHY : violation ? 'مخالفة: ' + violation : score == null ? 'مفيش أرقام' : short ? `أيام الشغل ${present} أقل من ${central.minDays}` : '',
     };
   });
   return rank(rows);
 }
 
-// الترتيب: الدرجة، وبعدين أرقام الدور، وبعدين الأقل خصومات
+// الترتيب: الدرجة، وبعدين أرقام الدور، وبعدين الأقل خصومات. اللي برّه الترتيب في الآخر ومن غير مركز
 export function rank(rows) {
-  const sorted = rows.slice().sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.rolePart ?? -1) - (a.rolePart ?? -1) || a.penaltyPoints - b.penaltyPoints);
+  const sorted = rows.slice().sort((a, b) => !!a.out - !!b.out || (b.score ?? -1) - (a.score ?? -1) || (b.rolePart ?? -1) - (a.rolePart ?? -1) || a.penaltyPoints - b.penaltyPoints);
   let pos = 0;
-  sorted.forEach(r => { r.rank = r.score == null ? null : ++pos; });
+  sorted.forEach(r => { r.rank = r.out || r.score == null ? null : ++pos; });
   return sorted;
 }
 
