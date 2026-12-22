@@ -74,3 +74,21 @@ test('تعديل ومسح الرسايل', () => {
   assert.equal(canDeleteMsg({ email: 'z@x.com' }, m), false);
   assert.equal(canDeleteMsg(me, { ...m, deleted: true }), false);
 });
+
+import { checkUpload, cleanFile, cleanFileName, canPin } from '../src/chat.js';
+test('المرفقات: الحجم والنوع واللينك', () => {
+  assert.equal(checkUpload({ name: 'a.jpg', type: 'image/jpeg', size: 1000 }), '');
+  assert.match(checkUpload({ name: 'a.jpg', type: 'image/jpeg', size: 11 * 1024 * 1024 }), /10/);
+  assert.match(checkUpload({ name: 'x.exe', type: 'application/octet-stream', size: 10 }), /مش مسموح/);
+  assert.match(checkUpload({ name: 'x.png', type: 'image/svg+xml', size: 10 }), /مش مسموح/);
+  assert.equal(cleanFileName('../../a/b.pdf'), '.._.._a_b.pdf');
+  const b = 'bk.app', ok = `https://firebasestorage.googleapis.com/v0/b/${b}/o/${encodeURIComponent('chat/all/')}x.jpg?alt=media&token=abcdefabcdefabcdefabcdef`;
+  assert.deepEqual(cleanFile({ url: ok, name: 'x.jpg', type: 'image/jpeg', size: 5, w: 10, h: 20 }, 'all', b), { url: ok, name: 'x.jpg', type: 'image/jpeg', size: 5, w: 10, h: 20 });
+  assert.equal(cleanFile({ url: ok }, 'b~x', b), null); // محادثة تانية
+  assert.equal(cleanFile({ url: 'https://evil.com/x' }, 'all', b), null);
+});
+test('مين يثبّت رسالة', () => {
+  assert.equal(canPin({ email: 'a@x.com' }, 'dm~a@x.com~b@x.com'), true);
+  assert.equal(canPin({ email: 'a@x.com' }, 'all'), false);
+  assert.equal(canPin({ email: 'a@x.com', isAdmin: true }, 'all'), true);
+});
