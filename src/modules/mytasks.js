@@ -5,6 +5,7 @@ import { h, card, empty, brandLogo } from '../core/ui.js';
 import { taskRow, taskBoard, collectTasks } from './home.js';
 import { moduleById } from './index.js';
 import { isSaudi } from '../core/dialect.js';
+import { reopenBtn } from '../core/task-undo.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
 const LINES = [
@@ -35,6 +36,23 @@ const LINES_SA = [
 const riyadh = () => new Date(Date.now() + 3 * 36e5);
 export const lineOfDay = (d = riyadh(), sa = isSaudi()) => { const L = sa ? LINES_SA : LINES; return L[Math.floor(d.getTime() / 864e5) % L.length]; };
 const greeting = (hr = riyadh().getUTCHours()) => hr < 12 ? 'صباح الخير' : hr < 18 ? (isSaudi() ? 'هلا والله' : 'أهلًا') : 'مساء الخير';
+
+// المهام اللي خلصت آخر 14 يوم: اللي اتقفلت بالغلط بترجع مفتوحة من هنا (قبل ما تتعتمد). بتتقري لما يفتحها بس.
+const DONE_DAYS = 14;
+const at = v => v?.toDate ? v.toDate().getTime() : Date.parse(v || 0) || 0;
+function doneBox(store, user, refresh) {
+  const list = h('ul', { class: 'list tasks' }), d = h('details', { class: 'card', style: 'grid-column:1/-1' }, h('summary', {}, h('b', {}, '✓ مهام خلصتها'), h('span', { class: 'muted small' }, ' · آخر أسبوعين، ولو واحدة اتقفلت بالغلط رجّعها')), list);
+  const load = async () => {
+    list.replaceChildren(h('li', { class: 'muted small' }, '⏳ بيحمّل…'));
+    let rows; try { rows = await store.doneTasks(user.email); } catch (e) { return list.replaceChildren(h('li', { class: 'small' }, '⚠️ ' + e.message)); }
+    rows = rows.filter(t => !t.cancelled && at(t.doneAt) > Date.now() - DONE_DAYS * 864e5).sort((a, b) => at(b.doneAt) - at(a.doneAt));
+    list.replaceChildren(...(rows.length ? rows.map(t => h('li', { class: 'task-own' },
+      h('div', {}, t.title, h('br'), h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', 'خلصت ' + new Date(at(t.doneAt)).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' })].filter(Boolean).join(' · '))),
+      h('div', { class: 'chips' }, t.approvedAt ? h('span', { class: 'pill green' }, '👍 اتعتمدت') : user.realEmail ? null : reopenBtn(store, t, refresh)))) : [h('li', { class: 'muted small' }, 'مفيش مهام خلصت آخر أسبوعين.')]));
+  };
+  d.addEventListener('toggle', () => { if (d.open) load(); });
+  return d;
+}
 
 export async function render(ctx) {
   const { store, user, member, brands } = ctx;
@@ -67,6 +85,7 @@ export async function render(ctx) {
     collectTasks({ store, brand: b, member, user, mine }).then(items => box.replaceChildren(taskBoard(store, b, member, items)))
       .catch(() => box.lastChild?.remove());
   }
+  wrap.append(doneBox(store, user, () => window.dispatchEvent(new HashChangeEvent('hashchange'))));
   // مدير النظام: تحت مهامه نظرة على البراندات
   if (member?.isAdmin && brands.length > 1) { const ov = await import('./overview.js'); wrap.append(...(await ov.render(ctx)).children); }
   return wrap;

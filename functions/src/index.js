@@ -2471,7 +2471,7 @@ export const assistantAct = onCall({ region: 'europe-west1', timeoutSeconds: 120
   }
 });
 
-// مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'done', id} | {action: 'mine'} (اللي نزّلتها)
+// مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await aiCaller(req.auth);
   const { action } = req.data || {};
@@ -2496,8 +2496,39 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
     if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
-    if (tell.length) await notifyUsers(tell, { type: 'task', title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
+  }
+  // «↩️ رجّعها مفتوحة»: علّمها «خلصت» بالغلط. بترجع في مهامه، واللي نزّلها بيتبلّغ
+  if (action === 'reopen') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    const no = chat.reopenBlock(t, me.email);
+    if (no) throw new HttpsError('failed-precondition', no);
+    const hand = t.ref?.kind === 'handoff';
+    if (hand) { // الطلب ممكن يكون اتصدر أو اتحوّل تاني بعد «تم»
+      if ((await brandHandoffs(t.brandId)).some(x => !x.done && String(x.ref.order) === String(t.ref.order))) throw new HttpsError('failed-precondition', 'الطلب ده اتحوّل لخدمة العملاء تاني في مهمة جديدة.');
+      const so = await sallaOrderByRef(db, WS, t.brandId, t.ref.order).catch(e => { console.warn('reopen check', e.message); return null; });
+      if (so && !so.issuable) throw new HttpsError('failed-precondition', 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)، فالمهمة مش محتاجة تتفتح.');
+    }
+    if (t.ref?.kind === 'escalation') { // لو القفل اتبعت للمساعد خلاص، المحادثة نفسها اتقفلت
+      const e = (await db.doc(`${csBase(t.brandId)}/escalations/${String(t.ref.id || '').replace(/\//g, '')}`).get()).data();
+      if (e && (e.resolveQueued || e.status === 'resolved')) throw new HttpsError('failed-precondition', 'التصعيد ده اتقفل خلاص. لو العميل لسه محتاج حاجة كلّمه على طول.');
+    }
+    await ref.update({ done: false, doneAt: null, approvedAt: null, note: null, reopenedAt: new Date(), reopens: (t.reopens || 0) + 1 });
+    await clearNotices('taskdone:' + ref.id);
+    if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('reopen'), { push: false }).catch(e => console.warn('reopen talk', e.message));
+    const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== 'system' && e !== me.email);
+    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: hand ? `↩️ رجع لخدمة العملاء: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `↩️ ${me.name || me.email} رجّعها مفتوحة: ${t.title}`, body: 'كانت اتعلّمت «خلصت» بالغلط، ولسه شغال عليها.', link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    return { ok: true, state: 'open' };
+  }
+  // «↩️ تراجع» عن «👍 اعتمد» خلال دقايق: الشغل بيرجع مستني مراجعة
+  if (action === 'unapprove') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    const no = chat.unapproveBlock(t, me.email);
+    if (no) throw new HttpsError('failed-precondition', no);
+    await ref.update({ approvedAt: null, approvedBy: null, approvedByName: null });
+    await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: null }, chat.taskTalkText('unapprove'));
+    return { ok: true, state: 'done' };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
   if (action === 'seen') {
@@ -2513,7 +2544,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const s = await db.collection(`${WS}/tasks`).where('ref.key', '==', r.key).limit(100).get();
     const iso = v => v?.toDate?.().toISOString() || null;
     return ai.notesFor(me, req.data.brandId, req.data.module, s.docs.map(d => ({ id: d.id, ...d.data() })))
-      .map(t => ({ id: t.id, title: t.title, details: t.details || '', assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, note: t.note || null, at: iso(t.at), seenAt: iso(t.seenAt), doneAt: iso(t.doneAt) }))
+      .map(t => ({ id: t.id, title: t.title, details: t.details || '', assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, note: t.note || null, approved: !!t.approvedAt, cancelled: !!t.cancelled, at: iso(t.at), seenAt: iso(t.seenAt), doneAt: iso(t.doneAt) }))
       .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   }
   if (action === 'people') {
@@ -2552,7 +2583,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).map(t => ({ ...t, at: t.at?.toDate?.().toISOString() || null, doneAt: t.doneAt?.toDate?.().toISOString() || null }))
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).map(t => ({ ...t, at: t.at?.toDate?.().toISOString() || null, doneAt: t.doneAt?.toDate?.().toISOString() || null, approvedAt: t.approvedAt?.toDate?.().toISOString() || null }))
       .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
   }
   throw new HttpsError('invalid-argument', 'طلب مش معروف.');

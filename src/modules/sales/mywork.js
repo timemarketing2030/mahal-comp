@@ -18,6 +18,8 @@ const OBJ = ['', 'السعر غالي', 'تكلفة/مدة الشحن', 'مش م
 const FOLLOW = { talked: 90, interested: 90, noanswer: 90, later: 90 };
 const LEAD_ST = ['talked', 'interested', 'later', 'noanswer'];
 const CLOSED = ['sold', 'notint', 'wrong', 'dnc', 'nowa'];
+// «مفيهوش واتساب» اختيار جوه «سجّل التواصل» مش زرار لوحده، عشان مايتداسش بالغلط
+const NOWA_SAVE = '📵 كمّل: الرقم مفيهوش واتساب', NOWA_HINT = 'لو واتساب قالك «الرقم غير مسجل»، مفيش تقرير مطلوب. دوس الزرار وهنتأكد منك الأول.';
 const FST = [['talked', 'اتكلمنا — لسه بيفكر'], ['interested', 'مهتم'], ['later', 'يتواصل لاحقاً'], ['noanswer', 'ما ردّش'], ['notint', 'مش مهتم'], ['sold', 'اشترى ✓']];
 const QUICK = [['noanswer', '📵 بعتله ولسه ما ردّش — هتابع معاه تاني'], ['noanswer', '👀 شاف الرسالة وما ردّش'], ['talked', '💭 رد وقال هيشوف المنتجات ويرجعلي'], ['talked', '💰 سأل عن السعر/الشحن ولسه بيفكر'], ['interested', '👍 مهتم — بعتله لينك المنتج/الصور'], ['interested', '🎁 طلب كود خصم أو عرض'], ['later', '📅 قال هيطلب بعد الراتب / آخر الشهر'], ['later', '⏰ مشغول — قال كلّمني وقت تاني'], ['notint', '🙅 قال مش محتاج دلوقتي'], ['notint', '📦 بيدوّر على منتج مش عندنا']];
 const GREET = ['هلا', 'مساء الخير', 'السلام عليكم', 'أهلين', 'حيّاك الله'];
@@ -245,14 +247,16 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const interest = h('input', { placeholder: 'مثال: مسك سلك، بخور' }), obj = h('select', {}, OBJ.map(o => h('option', { value: o }, o || '— مفيش —')));
     const msg = h('p', { class: 'small', style: 'color:#b3261e' });
     let shot = null;
+    const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ التواصل'), rest = h('div', { style: 'margin-top:8px' }), hint = h('p', { class: 'small', hidden: true }, NOWA_HINT);
     const zone = shotZone(opts.fromChat ? 'رجعت من الشات؟ دوس هنا واختار آخر لقطة' : 'ارفع سكرين شوت المحادثة', s => { shot = s; });
-    const upd = () => { next.value = FOLLOW[sel.value] ? addDays(FOLLOW[sel.value]) : ''; if (!shot && opened(phone)) { zone.setLabel('سكرين اختياري — إنت فتحت له الواتساب من هنا'); zone.el.style.opacity = .7; } };
+    const upd = () => { next.value = FOLLOW[sel.value] ? addDays(FOLLOW[sel.value]) : ''; if (!shot && opened(phone)) { zone.setLabel('سكرين اختياري — إنت فتحت له الواتساب من هنا'); zone.el.style.opacity = .7; }
+      const no = sel.value === 'nowa'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ التواصل'; };
     sel.onchange = upd; if (opts.st) sel.value = opts.st; upd();
     ord.addEventListener('input', () => { if (ord.value.replace(/\D/g, '').length >= 6 && sel.value !== 'sold') { sel.value = 'sold'; upd(); } });
-    const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ التواصل');
     let close;
     save.onclick = async () => {
       const st = sel.value, o = ord.value.replace(/\D/g, ''), n = note.value.trim().slice(0, 1500), nx = next.value;
+      if (st === 'nowa') { close(); return cart ? noWa('cart', cart.id, phone, c.n) : noWa('cust', c.id, phone, c.n); }
       if (n.length < 15 && !['noanswer', 'wrong'].includes(st)) return msg.textContent = 'اكتب تقرير المحادثة: العميل قال إيه وإنت رديت بإيه (سطر على الأقل).';
       if (!shot && !opened(phone)) return msg.textContent = 'افتح الواتساب للعميل من زرار التطبيق الأول — أو ارفع سكرين شوت من المحادثة.';
       if (st === 'sold' && !/^\d{6,12}$/.test(o)) return msg.textContent = 'اكتب رقم الطلب من سلة صح (أرقام بس، زي 302799589).';
@@ -280,13 +284,13 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     };
     close = dialog(h('b', { style: 'font-size:1.15em' }, c.n || phone), h('div', { class: 'muted small', dir: 'ltr', style: 'text-align:end' }, '+' + phone),
       field('رسالة الواتساب', tplSel), h('div', { class: 'ff-files' }, wa),
-      couponBtn({ id: phone, n: c.n }, cart, note),
-      field('النتيجة', sel), sallaBox(phone),
+      field('النتيجة', sel), hint, rest, save, msg);
+    rest.append(couponBtn({ id: phone, n: c.n }, cart, note), sallaBox(phone),
       field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها «اشترى» — والقيمة والمنتجات بنسحبها من سلة ونتأكد منها'), orderCheck(ord, phone),
       field('وقت التواصل الفعلي (لو كلمته قبل كده غيّره)', when), field('يرجع لقائمة العملاء يوم (المتابعة الأيام الجاية بتبقى من «متابعاتي»)', next),
       h('div', { class: 'ff-files' }, chatBtn(phone, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el,
       h('div', { class: 'f' }, '⚡ تقرير جاهز (دوسة واحدة)', quick(note, v => { if (ST[v]) { sel.value = v; upd(); } })),
-      field('تقرير المحادثة (إجباري) — العميل قال إيه وإنت رديت بإيه', note), field('المنتجات اللي سأل عنها أو مهتم بيها', interest), field('سبب عدم الشراء / اعتراض العميل', obj), save, msg);
+      field('تقرير المحادثة (إجباري) — العميل قال إيه وإنت رديت بإيه', note), field('المنتجات اللي سأل عنها أو مهتم بيها', interest), field('سبب عدم الشراء / اعتراض العميل', obj));
     const dlgEl = save.closest('dialog');
     dlgEl?.addEventListener('paste', e => { const it = [...(e.clipboardData?.items || [])].find(x => x.type.startsWith('image/')); if (it) zone.take(it.getAsFile()); });
   }
@@ -308,13 +312,15 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     let st = preset || 'talked', shot = null;
     const chips = h('div', { class: 'fchips' }), ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: 302799589' });
     const note = h('textarea', { rows: 3, placeholder: 'مثال: لسه ماردّش على العرض، قال هيطلب بعد الراتب.' }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
-    const setSt = v => { st = v; chips.replaceChildren(...FST.map(([k, t]) => h('button', { type: 'button', class: 'fchip' + (k === 'sold' ? ' sold' : '') + (k === v ? ' on' : ''), onclick: () => setSt(k) }, k === 'sold' ? '💰 اشترى' : t))); };
+    const setSt = v => { st = v; chips.replaceChildren(...[...FST, ['nowa', '📵 مفيهوش واتساب']].map(([k, t]) => h('button', { type: 'button', class: 'fchip' + (k === 'sold' ? ' sold' : '') + (k === v ? ' on' : ''), onclick: () => setSt(k) }, k === 'sold' ? '💰 اشترى' : t)));
+      const no = v === 'nowa'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ المتابعة'; };
+    const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ المتابعة'), rest = h('div', { style: 'margin-top:8px' }), hint = h('p', { class: 'small', hidden: true }, NOWA_HINT); let close;
     setSt(st);
     ord.addEventListener('input', () => { if (ord.value.replace(/\D/g, '').length >= 6 && st !== 'sold') setSt('sold'); });
     const zone = shotZone('سكرين شوت (اختياري)', s => { shot = s; });
-    const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ المتابعة'); let close;
     save.onclick = async () => {
       const n = note.value.trim().slice(0, 1500), o = ord.value.replace(/\D/g, '');
+      if (st === 'nowa') { close(); return noWa('lead', l.id, l.p, l.n); }
       if (st !== 'noanswer' && n.length < 8) return msg.textContent = 'اكتب لقيت إيه (سطر صغير).';
       if (st === 'sold' && !/^\d{6,12}$/.test(o)) return msg.textContent = 'اكتب رقم الطلب من سلة صح.';
       save.disabled = true; msg.textContent = 'جاري الحفظ…';
@@ -335,27 +341,30 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     };
     close = dialog(h('b', { style: 'font-size:1.15em' }, l.n || l.p), h('div', { class: 'muted small' }, `${l.c || ''} · ${ST[l.lastSt] || 'تواصلت معاه'}${l.lastNote ? ' — ' + l.lastNote : ''}`),
       h('div', { class: 'ff-files' }, chatBtn(l.p, 'افتح المحادثة وشوف وصلت لفين')),
-      h('div', { class: 'f' }, 'العميل وصل لإيه؟', chips), field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها بيعة — والقيمة والمنتجات بنسحبها من سلة'), orderCheck(ord, l.p),
+      h('div', { class: 'f' }, 'العميل وصل لإيه؟', chips), hint, rest, save, msg);
+    rest.append(field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها بيعة — والقيمة والمنتجات بنسحبها من سلة'), orderCheck(ord, l.p),
       h('div', { class: 'f' }, '⚡ تقرير جاهز (دوسة واحدة)', quick(note, v => { if (FST.some(x => x[0] === v)) setSt(v); })),
-      field('لقيت إيه؟ (التقرير)', note), zone.el, save, msg);
+      field('لقيت إيه؟ (التقرير)', note), zone.el);
   }
   // رضا العملاء (satDialog)
   function satDialog(f, fromChat) {
     const tplSel = h('select', {}, SAT_TPL.map((t, i) => h('option', { value: i }, t.n))); tplSel.value = String(seedIdx(f.p, SAT_TPL.length));
     const wa = waBtn({ p: f.p, n: f.n, k: 'sat', ref: f.id }, satMsg(f, +tplSel.value), 'فتح واتساب');
     tplSel.onchange = () => { wa.href = waHref(f.p, satMsg(f, +tplSel.value)); };
-    const ans = h('select', {}, h('option', { value: 'yes' }, 'رد'), h('option', { value: 'no' }, 'ما ردّ'));
+    const ans = h('select', {}, h('option', { value: 'yes' }, 'رد'), h('option', { value: 'no' }, 'ما ردّ'), h('option', { value: 'nowa' }, '📵 مفيهوش واتساب'));
     let r = 0, shot = null;
     const stars = h('div', { class: 'ff-files' }), drawStars = () => stars.replaceChildren(...[1, 2, 3, 4, 5].map(i => h('button', { type: 'button', class: 'btn', style: 'font-size:22px;min-width:44px', onclick: () => { r = i; drawStars(); } }, i <= r ? '★' : '☆'))); drawStars();
     const onT = h('select', {}, h('option', { value: '1' }, 'أيوه'), h('option', { value: '0' }, 'لأ، اتأخر')), exp = h('select', {}, h('option', { value: '1' }, 'أيوه'), h('option', { value: '0' }, 'لأ'));
     const form = h('div', {}, h('div', { class: 'f' }, 'تقييم العميل', stars), field('التوصيل في المعاد؟', onT), field('المنتج زي ما توقّع؟', exp));
-    ans.onchange = () => { form.style.display = ans.value === 'no' ? 'none' : ''; };
+    const rest = h('div', { style: 'margin-top:8px' }), hint = h('p', { class: 'small', hidden: true }, NOWA_HINT);
+    ans.onchange = () => { const no = ans.value === 'nowa'; form.style.display = ans.value === 'yes' ? '' : 'none'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ'; };
     const aud = h('input', { type: 'file', accept: 'audio/*,.opus,.ogg,.m4a,.mp3,.aac' }), star = h('input', { type: 'checkbox' });
     const nOrdI = h('input', { inputmode: 'numeric', placeholder: 'سيبه فاضي لو ماطلبش' }), note = h('textarea', { rows: 3, placeholder: 'العميل قال إيه بالظبط؟ أي ملاحظة على المنتج أو التوصيل أو التغليف' });
     const zone = shotZone(fromChat ? 'رجعت من الشات؟ دوس هنا واختار آخر لقطة (إجباري)' : 'ارفع سكرين شوت المحادثة (إجباري)', s => { shot = s; }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
     const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ'); let close;
     save.onclick = async () => {
       const a = ans.value, n = note.value.trim().slice(0, 1500);
+      if (a === 'nowa') { close(); return noWa('sat', f.id, f.p, f.n); }
       if (!shot) return msg.textContent = 'لازم سكرين شوت.';
       if (a === 'yes' && !r) return msg.textContent = 'اختار التقييم من 1 لـ 5.';
       if (a === 'yes' && n.length < 10) return msg.textContent = 'اكتب العميل قال إيه.';
@@ -384,11 +393,11 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       } catch (x) { save.disabled = false; msg.textContent = 'ما اتحفظش: ' + (x.code || x.message); }
     };
     close = dialog(h('b', { style: 'font-size:1.15em' }, f.n || f.p), h('div', { class: 'muted small' }, 'طلب ' + (f.order || '')),
-      field('رسالة الواتساب', tplSel), h('div', { class: 'ff-files' }, wa), field('رد العميل؟', ans), form,
-      field('🎤 العميل قيّم بفويس؟ ارفعه (اختياري)', aud, 'من الواتساب: دوس مطوّل على الفويس ← مشاركة ← احفظه في الملفات، وارفعه من هنا.'),
+      field('رسالة الواتساب', tplSel), h('div', { class: 'ff-files' }, wa), field('رد العميل؟', ans), form, hint, rest, save, msg);
+    rest.append(field('🎤 العميل قيّم بفويس؟ ارفعه (اختياري)', aud, 'من الواتساب: دوس مطوّل على الفويس ← مشاركة ← احفظه في الملفات، وارفعه من هنا.'),
       h('label', { class: 'f', style: 'flex-direction:row;gap:8px;align-items:center' }, star, '⭐ تقييم مميز — ينفع نستخدمه في التسويق'),
       field('💰 طلب تاني؟ رقم الطلب الجديد في سلة (لو فيه)', nOrdI, 'بيتحسب بيعة ليك بعد ما نتأكد منه من سلة'), field('تقرير المحادثة (إجباري)', note),
-      h('div', { class: 'ff-files' }, chatBtn(f.p, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el, save, msg);
+      h('div', { class: 'ff-files' }, chatBtn(f.p, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el);
   }
   // الرقم مفيهوش واتساب
   function noWa(kind, ref, p, n) {
@@ -449,7 +458,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   }
 
   // ───── الشاشات ─────
-  const C = makeCards({ R, team, today, rep: em, watch: !!viewAs, act: { wa: waBtn, custMsg, cartMsg, satMsg, log: logDialog, sat: satDialog, follow: followDialog, noWa,
+  const C = makeCards({ R, team, today, rep: em, watch: !!viewAs, act: { wa: waBtn, custMsg, cartMsg, satMsg, log: logDialog, sat: satDialog, follow: followDialog,
     proofLead: async l => { if (!viewAs) window.open(waHref(l.p), '_blank', 'noopener'); const c = (await R.one('customers', l.p).catch(() => null)) || { id: l.p, n: l.n, c: l.c }; logDialog(c, null, { when: l.from + 'T12:00:00', fromChat: true }); },
     voidLead: async l => { try { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'void', closedAt: new Date().toISOString() }); l.status = 'void'; draw();
       undoToast(`${l.n || l.p}: اتسجل إنك ماكلمتوش`, async () => { await F.updateDoc(F.doc(db, 'leads', l.id), { status: 'needproof', closedAt: null }); l.status = 'needproof'; draw(); }); } catch { toast('ما اتحفظش'); } } } });

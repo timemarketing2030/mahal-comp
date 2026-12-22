@@ -42,7 +42,6 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
   const by = e => who ? ' · ' + repName(team, e) : '';
   const wide = { style: 'grid-column:1/-1' };
   const histBtn = (p, n) => h('button', { class: 'btn', type: 'button', ...wide, onclick: () => history(p, n) }, 'تقرير المحادثات');
-  const noWa = (kind, ref, p, n) => act.noWa ? h('button', { class: 'btn quiet', type: 'button', ...wide, onclick: () => act.noWa(kind, ref, p, n) }, '📵 الرقم مفيهوش واتساب') : null;
   const top = (n, sub, tags) => h('div', { class: 'cc-top' }, h('div', { class: 'av' }, P.initials(n)), h('div', { class: 'cc-id' }, h('div', { class: 'nm' }, n || 'عميل'), h('div', { class: 'sub' }, sub)), h('div', { class: 'cc-tags' }, tags));
   const stats = L => h('div', { class: 'cc-stats' }, L.map(([v, t]) => h('div', {}, h('b', {}, v), h('span', {}, t))));
 
@@ -79,7 +78,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       c.seg ? h('div', { class: 'cc-seg' }, c.seg) : null, prods.length ? h('div', { class: 'cc-prods' }, prods.map(p => h('span', {}, p))) : null,
       c.st && c.st !== 'new' ? h('div', { class: 'cc-last' }, 'آخر حالة: ', h('b', {}, ST[c.st] || c.st), c.ln ? ' — ' + c.ln : '') : null,
       h('div', { class: 'cc-act' }, act.wa ? act.wa({ p: c.id, n: c.n, k: 'cust' }, act.custMsg(c)) : chatBtn(c.id, 'واتساب'), act.log ? h('button', { class: 'btn g', type: 'button', onclick: () => act.log(c) }, 'سجّل التواصل') : null,
-        noWa('cust', c.id, c.id, c.n), c.st && c.st !== 'new' ? histBtn(c.id, c.n) : null));
+        c.st && c.st !== 'new' ? histBtn(c.id, c.n) : null));
   }
 
   function coupon(k) {
@@ -100,7 +99,6 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       h('div', { class: 'cc-act' }, k.p ? (act.wa && open ? act.wa({ p: k.p, n: k.n, k: 'cart', ref: k.id }, act.cartMsg(k)) : chatBtn(k.p, 'واتساب')) : null,
         act.log && open && k.p ? h('button', { class: 'btn g', type: 'button', onclick: () => act.log({ id: k.p, n: k.n, c: k.c }, k) }, 'سجّل التواصل') : null,
         act.log && open && k.p && touched ? h('button', { class: 'btn p', type: 'button', ...wide, onclick: () => act.log({ id: k.p, n: k.n, c: k.c }, k, { st: 'sold' }) }, '💰 اشترى؟ حط رقم الطلب') : null,
-        open && k.p ? noWa('cart', k.id, k.p, k.n) : null,
         k.n ? h('a', { class: 'btn', ...wide, href: 'https://s.salla.sa/marketing/carts?keyword=' + encodeURIComponent(k.n.trim()), target: '_blank', rel: 'noopener' }, '🛒 افتح السلة في سلة') : null,
         k.p && (who || touched) ? histBtn(k.p, k.n) : null));
   }
@@ -118,7 +116,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       open ? dl(`⏰ ${late ? `كان المفروض يتسأل يوم ${f.due}` : f.due === today ? `النهارده قبل الساعة ${end}` : `معادها ${f.due}`}${f.tries ? ` · محاولة ${f.tries + 1}` : ''}`, late ? 'bad' : f.due === today ? 'warn' : '') : null,
       f.status === 'done' && (f.comment || f.onTime === false || f.asExpected === false) ? h('div', { class: 'cc-last' }, f.onTime === false ? '⚠️ التوصيل اتأخر · ' : '', f.asExpected === false ? '⚠️ المنتج مش زي المتوقع · ' : '', f.comment || '') : null,
       f.complaint ? dl(comp ? '⚠️ شكوى مفتوحة — محتاجة حل' : '✓ الشكوى اتقفلت: ' + (f.resolution || ''), comp ? 'bad' : '') : null,
-      h('div', { class: 'cc-act' }, open && act.wa ? [act.wa({ p: f.p, n: f.n, k: 'sat', ref: f.id }, act.satMsg(f), '⭐ قيّم عن طريق الواتساب', () => act.sat(f, true), true), h('button', { class: 'btn g', type: 'button', ...wide, onclick: () => act.sat(f) }, 'سجّل التقييم (لو كلّمته)'), noWa('sat', f.id, f.p, f.n)] : f.p ? chatBtn(f.p, 'واتساب') : null,
+      h('div', { class: 'cc-act' }, open && act.wa ? [act.wa({ p: f.p, n: f.n, k: 'sat', ref: f.id }, act.satMsg(f), '⭐ قيّم عن طريق الواتساب', () => act.sat(f, true), true), h('button', { class: 'btn g', type: 'button', ...wide, onclick: () => act.sat(f) }, 'سجّل التقييم (لو كلّمته)')] : f.p ? chatBtn(f.p, 'واتساب') : null,
         canClose && comp ? h('button', { class: 'btn g', type: 'button', onclick: () => closeComplaint(f) }, 'قفل الشكوى') : null, f.p ? histBtn(f.p, f.n) : null));
   }
   function closeComplaint(f) {
@@ -136,7 +134,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       h('div', { class: 'r' }, chatHead(l, `${l.c || ''} · ${ST[l.lastSt] || 'تواصلت معاه'} · ${l.touches || 1} مرة${by(l.rep)}`), done ? tag('اتابع النهارده ✓', 'ok') : d <= 0 ? tag('آخر يوم النهارده', 'due') : tag(d === 1 ? 'فاضل بكرة' : `فاضل ${d} أيام`)),
       l.lastNote ? h('div', { class: 'sub', style: 'margin-top:6px' }, '📝 ' + l.lastNote) : null,
       h('div', { class: 'cc-act' }, chatBtn(l.p), act.follow ? [h('button', { class: 'btn g', type: 'button', onclick: () => { if (!watch) window.open(waHref(l.p), '_blank', 'noopener'); act.follow(l); } }, 'اكتب المتابعة'),
-        h('button', { class: 'btn p', type: 'button', ...wide, onclick: () => act.follow(l, 'sold') }, '💰 اشترى؟ حط رقم الطلب'), noWa('lead', l.id, l.p, l.n)] : histBtn(l.p, l.n)));
+        h('button', { class: 'btn p', type: 'button', ...wide, onclick: () => act.follow(l, 'sold') }, '💰 اشترى؟ حط رقم الطلب')] : histBtn(l.p, l.n)));
   }
   const need = l => h('div', { class: 'r line' }, chatHead(l, `${l.c || ''} · ${l.from || ''}${by(l.rep)} · افتح المحادثة`), chatBtn(l.p, ''),
     act.proofLead ? [h('button', { class: 'btn g', type: 'button', onclick: () => act.proofLead(l) }, 'حط الإثبات / رقم الطلب'), h('button', { class: 'btn', type: 'button', onclick: () => act.voidLead(l) }, 'ماكلمتوش')] : null);

@@ -780,5 +780,8 @@ main img, main video { max-width:100%; }
 @media (max-width:640px) { .undo-box { bottom:calc(84px + env(safe-area-inset-bottom)); } }
 .mdlg-form { display:grid; gap:8px; outline:0; } .mdlg-form label { display:grid; gap:2px; font-size:.9em; color:var(--muted); }
 .mdlg-form .mdlg-in { box-sizing:border-box; min-width:0; color:var(--ink); }
-.mdlg-extra { padding:4px 20px 0; } .mdlg-extra button { min-height:40px; border:0; background:none; color:#b3261e; font:inherit; font-weight:600; cursor:pointer; padding:0; }
 .seo-inwork { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.seo-inwork .btn, .task-own .btn.small, .seo-gone .btn { min-height:38px; padding:5px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; }
+.seo-gone { justify-content:space-between; align-items:center; padding:8px 0; } .seo-gone + .seo-gone { border-top:1px solid var(--line); } .seo-gone span { flex:1; min-width:160px; }
+.chat .tcard button.pill { border:0; font-family:inherit; cursor:pointer; }
+@media (max-width:640px) { .tk-rows .tk-row { flex-wrap:wrap; } .tk-rows .tk-main { flex:1 1 60%; } .tk-rows .tk-side { display:flex; flex-wrap:wrap; align-items:center; gap:4px; max-width:100%; margin-inline-start:auto; } .task-own { flex-wrap:wrap; } }
