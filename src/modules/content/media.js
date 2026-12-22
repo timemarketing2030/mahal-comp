@@ -9,8 +9,8 @@ import * as M from './plan-model.js';
 const CH = 8 * 1048576, ICON = { video: '🎬', image: '🖼️', file: '📄' };
 const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); });
 // رفع ملف واحد: جلسة رفع على الدرايف، وأجزاء مباشرة من المتصفح، ولو اتمنع بيكمّل عن طريق السيرفر
-async function send(api, file, meta, onp) {
-  const s = await api('libUploadStart', { ...meta, name: file.name, mime: file.type || 'application/octet-stream', size: file.size });
+export async function send(api, file, meta, onp) {
+  const s = await api('libUploadStart', { ...meta, origin: location.origin, name: file.name, mime: file.type || 'application/octet-stream', size: file.size });
   let off = 0, direct = true, res = null, tries = 0;
   const viaServer = async () => { direct = false; const q = await api('libUploadChunk', { url: s.url, total: file.size, query: true }); if (q.done) res = q.file; else off = q.next || 0; };
   while (!res) {
@@ -36,7 +36,7 @@ export async function render(ctx) {
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
   (async () => {
     try {
-      const R = await remoteDb(store, 'studio'), api = studioApi(ctx, R);
+      const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email), api = studioApi(ctx, R);
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase();
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
