@@ -154,11 +154,18 @@ async function productTasks({ store, brand, member, em, pr, out }) {
   if (its.length) { const st = [...new Set(its.map(t => t.step.name))]; out.push({ icon: '🏷️', text: st.length === 1 ? `منتجات مستنياك في «${st[0]}»` : 'منتجات مستنية شغلك', count: its.length, href, warn: true }); }
   const byStep = new Map(); for (const t of rqs) byStep.set(t.step.id, [...(byStep.get(t.step.id) || []), t]);
   for (const l of byStep.values()) out.push({ icon: '💡', text: `اقتراحات منتجات جديدة مستنية «${l[0].step.name}»`, count: l.length, href });
-  if (pr !== 'manager') return;
-  // اللي خلص رحلته ومستني يتحدد يترفع على أنهي منصات (لمدير القسم، مش للمالك المراقب)
-  const { undecided } = await import('./products/targets.js'), wait = owner ? 0 : undecided(live, productChannels(member, brand)).length;
-  if (wait) out.push({ icon: '🎯', text: 'منتجات خلصت رحلتها ومستنية تحدد تترفع فين', count: wait, href, tab: 'journey:where' });
+  // مدير القسم والمتابع (مشاهد): المنتجات واقفة فين وعند مين
+  if (pr !== 'manager' && pr !== 'viewer') return;
   const all = J.myTasks(cfg, { email: em }, rq, live, { all: true }).filter(t => t.kind === 'item');
+  if (pr === 'viewer') {
+    const going = new Set(all.map(t => t.id)).size, lateN = new Set(all.filter(t => daysSince(t.since) >= 3).map(t => t.id)).size;
+    if (going) out.push({ icon: '🧭', text: 'منتجات في الطريق في رحلة المنتج', count: going, href, kind: 'team' });
+    if (lateN) out.push({ icon: '⏰', text: 'منتجات متأخرة (واقفة 3 أيام أو أكتر)', count: lateN, href, warn: true, kind: 'team' });
+  } else {
+    // اللي خلص رحلته ومستني يتحدد يترفع على أنهي منصات (لمدير القسم، مش للمالك المراقب)
+    const { undecided } = await import('./products/targets.js'), wait = owner ? 0 : undecided(live, productChannels(member, brand)).length;
+    if (wait) out.push({ icon: '🎯', text: 'منتجات خلصت رحلتها ومستنية تحدد تترفع فين', count: wait, href, tab: 'journey:where' });
+  }
   const by = {};
   for (const t of all) (by[t.step.id] ||= { step: t.step, n: 0, oldest: t.since }).n++, by[t.step.id].oldest = [by[t.step.id].oldest, t.since].filter(Boolean).sort()[0];
   const top = Object.values(by).sort((a, b) => b.n - a.n)[0];
