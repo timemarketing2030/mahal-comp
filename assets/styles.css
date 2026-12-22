@@ -19,6 +19,8 @@ header.top .blogo { margin-inline-end:8px; }
 .brand-switch option { color:#000; }
 .side a { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:10px; color:#fff; text-decoration:none; opacity:.85; }
 .side a:hover { background:rgba(255,255,255,.08); opacity:1; }
+.side .nav-more summary { cursor:pointer; padding:10px 12px; color:#fff; opacity:.7; font-size:.9em; list-style-position:inside; }
+.side .nav-more summary:hover { opacity:1; }
 .side a.on { background:rgba(255,255,255,.16); opacity:1; box-shadow:inset -3px 0 0 var(--accent); }
 .side .ic { width:22px; text-align:center; }
 .side .tag { margin-inline-start:auto; }
@@ -439,6 +441,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 /* «صفحتي»: لوحة الشخص في البراند — كبسولات أقسامه بعدّاد (زي «النهارده» في التطبيقات القديمة) + شغله مقسّم حسب القسم */
 .my-brand { display:flex; align-items:center; gap:8px; margin:0 0 10px; } .my-brand a { color:inherit; text-decoration:none; display:flex; align-items:center; gap:8px; }
 .my-tiles { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+.my-more { margin:-4px 0 14px; } .my-more > summary { cursor:pointer; color:var(--muted); font-size:.9em; padding:4px 0; width:fit-content; } .my-more[open] > summary { margin-bottom:8px; } .my-more .my-tiles { margin-bottom:0; }
 .my-tile { display:flex; align-items:center; gap:7px; padding:9px 13px; border:1px solid var(--line); border-radius:12px; background:#fff; color:inherit; text-decoration:none; font-weight:600; transition:border-color .15s, transform .15s; }
 .my-tile:hover { border-color:var(--brand); transform:translateY(-1px); } .my-tile .ic { font-size:1.15em; }
 .my-tile.hot { border-color:#f0b35a; background:#fffaf2; } .my-tile.watch { font-weight:400; background:#faf9f6; color:var(--muted); }

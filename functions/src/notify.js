@@ -12,8 +12,12 @@ export function makeNotifier(db, WS) {
     const to = [...new Set((emails || []).map(e => String(e).toLowerCase()).filter(Boolean))];
     if (!to.length) return { sent: 0, pushed: 0, devices: 0, errors: [] };
     const n = { type: clip(p.type || 'info', 30), title: clip(p.title, 120), body: clip(p.body, p.long ? 2000 : 600), link: linkFor(p), brandId: p.brandId || null, from, read: false, at: new Date() };
+    // key: الإشعار عن حاجة لسه مفتوحة (سؤال، تصعيد، مهمة…). نفس المفتاح = إشعار واحد بيتحدّث بدل ما يتكرر،
+    // ولما الحاجة تتحل makeClearer(db, WS)(key) بتشيله من الجرس لوحده.
+    if (p.key) n.key = clip(p.key, 150);
     // pushOnly: على الموبايل بس من غير ما يتسجل في الجرس (زي رسايل الشات، ليها عدّاد لوحدها)
     if (!p.pushOnly) {
+      if (n.key) await makeClearer(db, WS)(n.key, { to });
       const batch = db.batch();
       for (const e of to) batch.set(db.collection(`${WS}/notifications`).doc(), { ...n, to: e });
       await batch.commit();
@@ -32,7 +36,7 @@ export function makeNotifier(db, WS) {
         // data بس (من غير notification) عشان sw.js هو اللي يعرض الإشعار مرة واحدة بشكل ثابت
         const r = await getMessaging().sendEachForMulticast({
           tokens: part,
-          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || '', 60) },
+          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || n.key || '', 60) },
           webpush: { headers: { Urgency: 'high', TTL: '86400' } },
         });
         pushed += r.successCount;
@@ -42,6 +46,26 @@ export function makeNotifier(db, WS) {
       } catch (e) { console.warn('push', e.message); errors.push(e.code || e.message); }
     }
     return { sent: to.length, pushed, devices: tokens.length, errors: [...new Set(errors)].slice(0, 5) };
+  };
+}
+
+// شيل إشعارات حاجة اتحلت (اتجاوبت/اتقفلت/خلصت) من الجرس. to: لناس معينين بس.
+// legacy: إشعارات قديمة اتبعتت قبل المفاتيح {brandId, fromEmail, prefix} (التلاتة لازم) عشان تتشال هي كمان.
+export function makeClearer(db, WS) {
+  return async function clearNotices(key, { to = null, legacy = null } = {}) {
+    if (!key) return 0;
+    const want = to ? new Set(to.map(e => String(e).toLowerCase())) : null;
+    const col = db.collection(`${WS}/notifications`);
+    const docs = (await col.where('key', '==', clip(key, 150)).limit(500).get()).docs;
+    if (legacy?.brandId && legacy.fromEmail) {
+      const old = await col.where('from.email', '==', legacy.fromEmail).limit(2000).get();
+      docs.push(...old.docs.filter(d => { const x = d.data(); return !x.key && x.brandId === legacy.brandId && String(x.title || '').startsWith(legacy.prefix || ''); }));
+    }
+    const gone = docs.filter(d => !want || want.has(d.data().to));
+    for (let i = 0; i < gone.length; i += 400) {
+      const b = db.batch(); gone.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit();
+    }
+    return gone.length;
   };
 }
 

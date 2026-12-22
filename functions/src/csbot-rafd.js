@@ -41,7 +41,7 @@ export async function runAction(call, a, byName) {
 
 // الجمع: state = { cursor, knownOpen: [ids], knownConvs: Set للمحادثات اللي اتشافت, reportDue: {week, from, to} | null, productCounts: {} }
 export async function collect(call, state = {}, { maxConvs = 30, now = Date.now() } = {}) {
-  const out = { escalations: [], questions: [], coupons: [], leads: [], report: null, cursor: new Date(now).toISOString(), mentions: {} };
+  const out = { questionsFull: true, escalations: [], questions: [], coupons: [], leads: [], report: null, cursor: new Date(now).toISOString(), mentions: {} };
   const knownOpen = new Set(state.knownOpen || []);
   const convCache = new Map();
   const conv = async id => { if (!convCache.has(id)) convCache.set(id, await call('get_conversation', { conversation_id: id }).catch(() => null)); return convCache.get(id); };

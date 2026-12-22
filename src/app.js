@@ -253,6 +253,20 @@ async function renderModule(mod, brand, tab = null) {
 }
 
 
+// المالك مراقب: القايمة الأساسية فيها الأقسام اللي بتجاوب أسئلته بس (ownerMain)، والباقي متطوي تحت «باقي الأقسام»
+function navLinks(mods, here, active) {
+  const link = m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
+    h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
+    m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
+    m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
+    m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'));
+  if (!(ctx.member?.isOwner && !ctx.member?.isAdmin)) return mods.map(link);
+  const main = mods.filter(m => m.ownerMain), rest = mods.filter(m => !m.ownerMain);
+  if (!rest.length) return main.map(link);
+  return [...main.map(link), h('details', { class: 'nav-more', open: rest.some(m => m.id === active?.id) },
+    h('summary', {}, `باقي الأقسام (${rest.length})`), rest.map(link))];
+}
+
 function renderShell(brand, mods, main, active) {
   const here = brand?.id || 'all';
   const brandSel = ctx.brands.length > 0
@@ -265,11 +279,7 @@ function renderShell(brand, mods, main, active) {
   const nav = h('nav', { class: 'side' },
     h('div', { class: 'logo' }, APP_NAME),
     brandBox,
-    mods.map(m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
-      h('span', { class: 'ic' }, m.icon), h('span', {}, m.name),
-      m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
-      m.status === 'legacy' && h('small', { class: 'tag' }, 'الحالي'),
-      m.status === 'planned' && h('small', { class: 'tag soon' }, 'قريبًا'))),
+    navLinks(mods, here, active),
     // جوه البراند (لو الشخص ليه أكتر من براند): الاسم والخروج والإدارة مكانهم «صفحتي» بس
     brand && ctx.brands.length > 0 ? h('div', { class: 'me' }, h('a', { href: '#/all/mytasks' }, '👋 رجوع لصفحتي')) : h('div', { class: 'me' },
       h('div', {}, ctx.member.name || ctx.user.email),
