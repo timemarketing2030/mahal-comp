@@ -93,6 +93,19 @@ export function recipients(members, target = {}) {
   return [];
 }
 
+// مين محتاج مهمة «فعّل الإشعارات»: عضو مالوش ولا جهاز متسجل ومعندوش مهمة مفتوحة بالشكل ده
+export const PUSH_TASK = 'push-setup';
+export function pushNudgeTargets(members, devicesByEmail = {}, openTasks = []) {
+  const has = new Set(openTasks.filter(t => t.ref?.kind === PUSH_TASK && !t.done).map(t => t.assignee));
+  return members.filter(m => m.email && !m.disabled && !(devicesByEmail[m.email] > 0) && !has.has(m.email));
+}
+export const PUSH_STEPS = [
+  'من غير الإشعارات المنشن والمهام والتذكيرات مش هتوصلك والمنصة مقفولة.',
+  'على أندرويد أو الكمبيوتر: افتح المنصة ودوس «فعّل» في الشريط اللي فوق، ووافق لما المتصفح يسألك.',
+  'على الآيفون: افتح المنصة من Safari ← زرار المشاركة ⬆️ ← «إضافة إلى الصفحة الرئيسية» ← افتحها من الأيقونة الجديدة ← دوس «فعّل».',
+  'المهمة دي بتتقفل لوحدها أول ما جهازك يتسجل.',
+].join('\n');
+
 // سبب فشل الـ push بكلام مفهوم (زرار «جرّب» في حسابي)
 export function pushErrorText(code = '') {
   if (/third-party-auth-error|mismatched-credential|sender-id-mismatch/.test(code)) return 'مفتاح الإشعارات (VAPID) مش مطابق لمشروع Firebase. لازم يتراجع من الإعدادات.';

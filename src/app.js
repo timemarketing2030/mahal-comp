@@ -2,7 +2,7 @@
 // اللينك: #/<brandId>/<moduleId>
 import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
-import { uiPrompt } from './core/dialog.js';
+import { uiPrompt, uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
@@ -297,7 +297,8 @@ function renderShell(brand, mods, main, active) {
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
       h('button', { class: 'link', onclick: signOut }, 'خروج')));
 
-  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات' }, '🔔', h('b', { class: 'badge' }));
+  // الجرس بيفتح قايمة عايمة (آخر الإشعارات + امسح الكل + لينك الصفحة كلها)
+  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات', onclick: e => { e.preventDefault(); e.stopPropagation(); toggleNotePanel(bell, here); } }, '🔔', h('b', { class: 'badge' }));
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
@@ -319,25 +320,63 @@ function renderShell(brand, mods, main, active) {
 }
 let offBell = null, offChatBadge = null;
 
-// شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل (أو الشخص يقول «بعدين» = يختفي 3 أيام)
+// القايمة العايمة بتاعة الجرس. بتتقفل بالضغط برّه، Esc، فتح إشعار، أو تغيير الصفحة.
+let notePanel = null;
+function closeNotePanel() { notePanel?.remove(); notePanel = null; }
+async function toggleNotePanel(bell, here) {
+  if (notePanel) return closeNotePanel();
+  const { noteList, clearAll } = await import('./modules/notifications.js');
+  const panel = notePanel = h('div', { class: 'note-pop', role: 'dialog', 'aria-label': 'الإشعارات', onclick: e => e.stopPropagation() },
+    h('div', { class: 'note-pop-head' }, h('b', {}, '🔔 الإشعارات'),
+      h('button', { class: 'link danger', onclick: () => clearAll(store) }, '🗑 امسح الكل'),
+      h('button', { class: 'link', title: 'اقفل', onclick: closeNotePanel }, '✕')),
+    h('div', { class: 'note-pop-body' }, noteList(store, { limit: 30, onGo: closeNotePanel })),
+    h('a', { class: 'note-pop-foot', href: `#/${here}/notifications`, onclick: closeNotePanel }, 'كل الإشعارات وإرسال إشعار ←'));
+  document.body.append(panel);
+  panel.style.top = Math.max(8, bell.getBoundingClientRect().bottom + 6) + 'px';
+  const away = e => { if (!panel.isConnected) return done(); if (!panel.contains(e.target) && !bell.contains(e.target)) closeNotePanel(); };
+  const esc = e => { if (e.key === 'Escape') closeNotePanel(); };
+  const done = () => { document.removeEventListener('click', away); document.removeEventListener('keydown', esc); window.removeEventListener('hashchange', closeNotePanel); };
+  document.addEventListener('click', away); document.addEventListener('keydown', esc); window.addEventListener('hashchange', closeNotePanel);
+  const obs = new MutationObserver(() => { if (!panel.isConnected) { done(); obs.disconnect(); } });
+  obs.observe(document.body, { childList: true });
+}
+
+// شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل.
+// اللي مالوش ولا جهاز متسجل خالص: الشريط مالوش «بعدين»، ورسالة بتطلع كل ما يفتح المنصة، ومهمته بتتقفل لوحدها أول ما يفعّل.
+// اللي عنده جهاز تاني متسجل: «بعدين» بيخفي الشريط 3 أيام زي الأول.
+let myDevices = null;
 function pushBar() {
   if (store.mode === 'demo' || !('Notification' in window && 'serviceWorker' in navigator) && !iosNotInstalled()) return null;
   const k = 'mahal_pushbar_' + ctx.user.email;
-  if (Date.now() < +(localStorage.getItem(k) || 0)) return null;
   const bar = h('div', { class: 'viewas-bar push-bar' });
-  const later = h('button', { class: 'ghost', onclick: () => { localStorage.setItem(k, Date.now() + 3 * 864e5); bar.remove(); } }, 'بعدين');
-  store.pushState().then(st => {
-    if (iosNotInstalled()) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later);
+  // بعد التفعيل: نسأل السيرفر تاني عشان يقفل مهمة «فعّل الإشعارات» لو موجودة
+  const enable = async () => { await store.enablePush(); myDevices = store.call('pushNudge', { action: 'me' }).catch(() => ({ devices: 1 })); };
+  myDevices ||= store.call('pushNudge', { action: 'me' }).catch(() => ({ devices: 1 })); // مرة واحدة في الفتحة، مش مع كل صفحة
+  Promise.all([store.pushState(), myDevices]).then(([st, { devices }]) => {
+    const must = !devices;
+    if (!must && Date.now() < +(localStorage.getItem(k) || 0)) return bar.remove();
+    const later = must ? null : h('button', { class: 'ghost', onclick: () => { localStorage.setItem(k, Date.now() + 3 * 864e5); bar.remove(); } }, 'بعدين');
+    const ios = iosNotInstalled();
+    if (ios) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later);
     else if (st === 'off') {
       const msg = h('span', {}, '🔔 فعّل الإشعارات على الجهاز ده عشان المهام والتنبيهات توصلك حتى والمنصة مقفولة.');
       const on = h('button', { onclick: async () => {
         on.disabled = true;
-        try { await store.enablePush(); msg.textContent = '✓ الإشعارات اتفعلت على الجهاز ده.'; on.remove(); later.remove(); setTimeout(() => bar.remove(), 4000); }
+        try { await enable(); msg.textContent = '✓ الإشعارات اتفعلت على الجهاز ده.'; on.remove(); later?.remove(); setTimeout(() => bar.remove(), 4000); }
         catch (e) { msg.textContent = '⚠️ ' + e.message; on.disabled = false; }
       } }, 'فعّل');
       bar.append(msg, h('span', { class: 'chips' }, on, later));
     } else if (st === 'denied') bar.append(h('span', {}, '🔕 المتصفح مانع الإشعارات للمنصة. افتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.'), later);
-    else bar.remove();
+    else return bar.remove();
+    // مرة كل فتحة للي مالوش ولا جهاز
+    if (must && !sessionStorage.getItem('mahal_pushask')) {
+      sessionStorage.setItem('mahal_pushask', '1');
+      if (ios || st === 'denied') uiAlert(ios ? 'فعّل الإشعارات على الآيفون\nمن غيرها المنشن والمهام والتذكيرات مش هتوصلك والمنصة مقفولة.\n- افتح المنصة من Safari\n- زرار المشاركة ⬆️ ← «إضافة إلى الصفحة الرئيسية»\n- افتحها من الأيقونة الجديدة ودوس «فعّل»'
+        : 'الإشعارات مقفولة للمنصة\nافتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات، وبعدين افتح المنصة تاني.', { tone: 'warn' });
+      else uiAction('فعّل الإشعارات على الجهاز ده؟\nمن غيرها المنشن والمهام والتذكيرات مش هتوصلك والمنصة مقفولة. الرسالة دي هتفضل تطلع لحد ما تفعّل.', enable, { ok: 'فعّل' })
+        .then(ok => { if (ok) bar.remove(); });
+    }
   });
   return bar;
 }
