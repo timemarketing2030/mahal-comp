@@ -46,6 +46,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
+import { brandTeamHandlers } from './brand-team.js';
 import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
@@ -1333,6 +1334,10 @@ const phoneCall = (name, fn) => onCall({ region: 'europe-west1', timeoutSeconds:
 });
 export const phoneStart = phoneCall('phoneStart', phones.start);
 export const memberPhone = phoneCall('memberPhone', phones.manage);
+// فريق البراند بإيد مدير البراند: إضافة أعضاء لبراندُه وتوزيع أدوار أقسامه (التفاصيل والحدود في brand-team.js)
+const brandTeams = brandTeamHandlers({ db, WS, HttpsError, addPhoneMember: phones.addPhoneMember,
+  log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
+export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.

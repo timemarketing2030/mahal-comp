@@ -998,3 +998,11 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 
 /* متابعة الفريق */
 .fl-person { margin-bottom:12px; } .fl-person h3 { margin:0 0 6px; } .fl-row.late .tk-title { color:#b91c1c; } .fl-row .tk-main { flex:1; min-width:0; } .fl-row .tk-side { display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
+
+/* فريق البراند */
+.bt-top { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:10px 0; flex-wrap:wrap; }
+.bt-person { margin-bottom:10px; }
+.bt-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%; background:none; border:0; padding:0; font:inherit; color:inherit; text-align:start; cursor:pointer; min-height:34px; }
+.bt-head small { flex:1; min-width:0; }
+.bt-foot { margin-top:10px; text-align:end; }
+@media (max-width:640px) { .bt-person .mr-grid { grid-template-columns:1fr; } .bt-head small { flex-basis:100%; order:3; } }

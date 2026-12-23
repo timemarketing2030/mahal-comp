@@ -187,6 +187,11 @@ export const MODULES = [
   },
   {
     // متابعة الفريق: مهام الفريق المفتوحة مقسّمة بالشخص مع «⏰ فكّره». للقادة ولمتابع الفريق (brands[b].follower)
+    // فريق البراند: مدير البراند يضيف أعضاء لبراندُه ويوزّع أدوار أقسامه (السيرفر brandTeam هو اللي بيحكم)
+    id: 'brandteam', name: 'فريق البراند', icon: '👥', scope: 'workspace', status: 'live', brandManagers: true, hub: true,
+    roles: ['viewer'], load: () => import('./brandteam.js'),
+  },
+  {
     id: 'follow', name: 'متابعة الفريق', icon: '👁️', scope: 'workspace', status: 'live', followers: true, hub: true,
     roles: ['viewer'], load: () => import('./follow.js'),
   },
