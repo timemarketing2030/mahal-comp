@@ -79,10 +79,16 @@ export function inFocus(member, brandId, moduleId) {
 }
 // الشخص متحددله أقسام يركّز عليها في البراند ده (شاشته مبسّطة: متابعة أكتر من إدارة)
 export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwner && Array.isArray(member?.brands?.[brandId]?.focus) && member.brands[brandId].focus.length > 0;
+// مدير البراند بيشوف طلبات برانده دايمًا، حتى لو «يركّز على» أقسام تانية (قرار اسلام 23-12).
+// لو «المنصات» مش من أقسام تركيزه بيشوف الطلبات بس، من غير المنتجات ولا النظرة العامة. القاعدة على الدور، لأي براند.
+export const ordersOnly = (member, brand) => !!member?.brands?.[brand?.id]?.manager && !inFocus(member, brand.id, 'channels') && seesOrders(member, brand);
+const ORDERS_NAV = { name: 'الطلبات', icon: '📦' };
 export function modulesFor(member, brand) {
+  const only = ordersOnly(member, brand);
   return MODULES.filter(m => {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
+    if (only && ['orders', 'channels'].includes(m.id)) return true;
     if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
@@ -99,7 +105,7 @@ export function modulesFor(member, brand) {
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
     return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);
-  });
+  }).map(m => only && m.id === 'channels' ? { ...m, nav: ORDERS_NAV } : m);
 }
 
 export function can(member, brandId, moduleId, minRole) {
