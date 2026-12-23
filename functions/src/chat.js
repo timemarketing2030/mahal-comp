@@ -144,7 +144,7 @@ export function cleanLink(l) {
   // lib = مكان في مكتبة الميديا: {sec, open, prod} (القسم، الفولدر أو قسم المتجر، id المنتج)
   const L = l.lib && typeof l.lib === 'object' ? l.lib : null;
   const lib = L && /^[a-z]{1,20}$/.test(String(L.sec || '')) ? { sec: String(L.sec), ...(L.open ? { open: cleanText(L.open).replace(/\n/g, ' ').slice(0, 80) } : {}), ...(/^[\w.-]{1,80}$/.test(String(L.prod || '')) ? { prod: String(L.prod) } : {}) } : null;
-  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), ...(lib ? { lib } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
+  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), ...(lib ? { lib } : {}), ...(/^[\w.-]{1,80}$/.test(String(l.item || '')) ? { item: String(l.item) } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
 }
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
 export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
