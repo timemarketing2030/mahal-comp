@@ -3,6 +3,8 @@
 // بتقرا وتكتب نفس داتا تطبيق المبيعات (Firebase بتاعه بالدخول الموحّد) وبنفس شكلها، فالتطبيق القديم يفضل شغال جنبها.
 // env: { R, team, draw, canWrite } — canWrite: مدير القسم بنفسه (مش «شوف بعينه» ولا المالك المراقب).
 import { h, money, empty } from '../../core/ui.js';
+import { curSign } from '../../core/currency.js';
+import { storeName, orderOk } from '../../core/store-name.js';
 import { uiConfirm, uiCopy } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import * as M from './manage-model.js';
@@ -14,7 +16,7 @@ const fmt = v => Math.round(+v || 0).toLocaleString('en');
 const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
 const table = (heads, rows) => h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows)));
 const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4500); };
-const errTx = e => e?.code === 'permission-denied' ? 'مالكش صلاحية على ده في تطبيق المبيعات' : (e?.message || e?.code || 'حصلت مشكلة');
+const errTx = e => e?.code === 'permission-denied' ? 'مالكش صلاحية على ده في المبيعات' : (e?.message || e?.code || 'حصلت مشكلة');
 const timeTx = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : '';
 const whenTx = ms => ms ? new Date(ms).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Riyadh' }) : '';
 const ago = t => { if (!t) return 'ولا مرة'; const m = Math.round((Date.now() - Date.parse(t)) / 6e4); return m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -53,7 +55,7 @@ export async function dayView({ R, team, draw }) {
   return h('div', {},
     h('div', { class: 'kpis ads-kpis' }, kpi('تواصل النهارده', T('logged')), kpi('اتباع من التواصل', T('sold')),
       kpi('سلات رجعت اشترت', wonCarts.filter(k => isToday(k.wonAt)).length), kpi('تقييمات اتعملت', fuDone.filter(f => isToday(f.doneAt)).length)),
-    h('p', { class: 'small ' + (cartsLate || ordLate ? 'err' : 'muted') }, `🔄 آخر سحب للسلات: ${ago(SY.carts)} · آخر تحديث لطلبات سلة: ${ago(SY.orders)}`, cartsLate || ordLate ? ' — ⚠️ المزامنة متأخرة' : '',
+    h('p', { class: 'small ' + (cartsLate || ordLate ? 'err' : 'muted') }, `🔄 آخر سحب للسلات: ${ago(SY.carts)} · آخر تحديث لطلبات ${storeName()}: ${ago(SY.orders)}`, cartsLate || ordLate ? ' — ⚠️ المزامنة متأخرة' : '',
       team.shiftEnd ? ` · ⏰ الدوام لحد ${team.shiftEnd}` : ''),
     rows.length ? h('div', { class: 'grid' }, rows.map((r, i) => { const x = per[i], ld = x.ld;
       return h('div', { class: 'card' },
@@ -63,12 +65,12 @@ export async function dayView({ R, team, draw }) {
         h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin:6px 0' }, sec('👥 عملاء اليوم', x.sec.cust), sec('⭐ الرضا', x.sec.sat), sec('🛒 السلات', x.sec.carts), sec('🔁 المتابعات', x.sec.leads)),
         r.report ? h('p', { class: 'small pos' }, `📤 بعت تقرير اليوم الساعة ${timeTx(r.report.at)} ✓`) : r.reportLate ? h('p', { class: 'small neg' }, '📤 لسه ما بعتش تقرير اليوم') : null,
         r.idle ? h('p', { class: 'small neg' }, `⚠️ مابدأش لسه — مفيش ولا تواصل النهارده لحد ${team.startBy || '12:00'}`) : null,
-        h('p', { class: 'small' }, `متابعات مفتوحة ${ld.open} · اشترى منهم ${ld.won} بـ ${fmt(ld.rev)} ر.س في 30 يوم`, ld.rate != null ? ` · نسبة الشراء ${ld.rate}%` : '',
+        h('p', { class: 'small' }, `متابعات مفتوحة ${ld.open} · اشترى منهم ${ld.won} بـ ${fmt(ld.rev)} ${curSign()} في 30 يوم`, ld.rate != null ? ` · نسبة الشراء ${ld.rate}%` : '',
           ld.need ? h('b', { class: 'neg' }, ` · ${ld.need} محتاجين إثبات`) : null, ld.flag ? h('b', { class: 'neg' }, ` · ⚠️ ${ld.flag} بيعة عليها ملاحظة`) : null),
         h('p', { class: 'small muted' }, `عملاءه: ${x.all == null ? '—' : fmt(x.all)} · لسه ما اتكلمش ${x.fresh == null ? '—' : fmt(x.fresh)}`),
         h('div', { class: 'chips' }, h('button', { onclick: () => { ui.rRep = r.e; ui.rFrom = ui.rTo = today; draw('report'); } }, '📑 تقريره النهارده')));
     })) : empty('مفيش موظفين في فريق المبيعات.'),
-    h('p', { class: 'muted small' }, 'الأرقام من داتا تطبيق المبيعات نفسها لحظة ما فتحت الشاشة.'));
+    h('p', { class: 'muted small' }, 'الأرقام من بيانات المبيعات نفسها لحظة ما فتحت الشاشة.'));
 }
 
 // ───── الأسبوع والشهر: كارت الأسبوع، التارجت والترتيب، وأداء رسايل الواتساب ─────
@@ -80,20 +82,20 @@ export async function weekView({ R, team }) {
   const monthC = C.filter(r => r.day >= m0), mo = M.monthRows({ reps, contacts: monthC, carts: mc, fus: mf, targets: team.targets || {} }), tp = M.tplStats(monthC);
   const prog = (v, goal) => goal ? h('div', {}, bar(v, goal), h('small', { class: 'muted' }, `${fmt(v)} من ${fmt(goal)} (${Math.round(100 * v / goal)}%)`)) : h('b', {}, fmt(v));
   const sales = r => { if (!r.salesList.length) return toast('مفيش بيعات مؤكدة له في الأسبوع ده');
-    dialog(h('b', {}, `💰 بيعات ${r.name} المؤكدة — آخر 7 أيام`), table(['الطلب', 'العميل', 'القيمة', 'اليوم', 'اتحسبت إزاي'], r.salesList.map(s => h('tr', {}, h('td', {}, '#' + s.order), h('td', {}, s.n), h('td', {}, money(s.value, 'SAR')), h('td', {}, s.day), h('td', { class: 'small' }, s.how))))); };
+    dialog(h('b', {}, `💰 بيعات ${r.name} المؤكدة — آخر 7 أيام`), table(['الطلب', 'العميل', 'القيمة', 'اليوم', 'اتحسبت إزاي'], r.salesList.map(s => h('tr', {}, h('td', {}, '#' + s.order), h('td', {}, s.n), h('td', {}, money(s.value)), h('td', {}, s.day), h('td', { class: 'small' }, s.how))))); };
   return h('div', {},
     h('h3', {}, `الأسبوع ده — من ${w.from} لـ ${w.to}`),
-    h('div', { class: 'kpis ads-kpis' }, kpi('طلب جابه الفريق', w.orders), kpi('قيمتها', money(w.value, 'SAR')), kpi('تواصل', w.contacts), kpi('شكاوى', w.complaints, w.complaints ? 'neg' : '')),
+    h('div', { class: 'kpis ads-kpis' }, kpi('طلب جابه الفريق', w.orders), kpi('قيمتها', money(w.value)), kpi('تواصل', w.contacts), kpi('شكاوى', w.complaints, w.complaints ? 'neg' : '')),
     table(['الموظف', 'أيام شغل', 'تواصل', 'طلبات مؤكدة', 'قيمتها', 'رضا', 'شكاوى'], w.reps.map(r => h('tr', {}, h('td', {}, r.name), h('td', {}, `${r.activeDays}/6`), h('td', {}, r.contacts),
-      h('td', {}, r.orders ? h('button', { onclick: () => sales(r) }, r.orders) : 0), h('td', {}, money(r.salesValue, 'SAR')),
+      h('td', {}, r.orders ? h('button', { onclick: () => sales(r) }, r.orders) : 0), h('td', {}, money(r.salesValue)),
       h('td', {}, r.satRated ? `${r.satRated} · ${r.satAvg}★` : '—'), h('td', { class: r.complaints ? 'neg' : '' }, r.complaints)))),
-    h('p', { class: 'small muted' }, `🛒 السلات اللي رجعت اشترت: ${w.cartsByReps} بعد تواصل الفريق (${fmt(w.cartsByRepsValue)} ر.س) · ${w.cartsAlone} اشترت لوحدها (${fmt(w.cartsAloneValue)} ر.س) — ${w.cartsPct}% جت بعد التواصل`),
+    h('p', { class: 'small muted' }, `🛒 السلات اللي رجعت اشترت: ${w.cartsByReps} بعد تواصل الفريق (${fmt(w.cartsByRepsValue)} ${curSign()}) · ${w.cartsAlone} اشترت لوحدها (${fmt(w.cartsAloneValue)} ${curSign()}) — ${w.cartsPct}% جت بعد التواصل`),
     h('h3', {}, 'الشهر ده — التارجت والترتيب'),
-    mo.length ? table(['#', 'الموظف', 'التواصل', 'الطلبات', 'المبيعات ر.س', 'نسبة البيع', 'رد السلات', 'رضا العملاء'], mo.map((d, i) => h('tr', {}, h('td', {}, i === 0 && d.rev ? '🥇' : i + 1), h('td', {}, h('b', {}, d.n)),
+    mo.length ? table(['#', 'الموظف', 'التواصل', 'الطلبات', 'المبيعات ' + curSign(), 'نسبة البيع', 'رد السلات', 'رضا العملاء'], mo.map((d, i) => h('tr', {}, h('td', {}, i === 0 && d.rev ? '🥇' : i + 1), h('td', {}, h('b', {}, d.n)),
       h('td', {}, prog(d.c, d.tg.contacts)), h('td', {}, prog(d.o, d.tg.orders)), h('td', {}, prog(d.rev, d.tg.revenue)), h('td', {}, d.conv + '%'), h('td', {}, d.resp ? M.fmtDur(d.resp) : '—'), h('td', {}, d.avg ? d.avg.toFixed(1) + ' ★' : '—')))) : empty('مفيش فريق.'),
     Object.keys(team.targets || {}).length ? null : h('p', { class: 'small muted' }, 'حط التارجت الشهري لكل موظف من تاب «🛠️ إدارة» عشان تظهر نسبة الإنجاز.'),
     h('h3', {}, 'أداء رسايل الواتساب (الشهر ده)'),
-    tp.length ? table(['الرسالة', 'اتبعتت', 'جابت طلب', 'النسبة', 'مبيعات ر.س'], tp.map((t, i) => h('tr', {}, h('td', {}, (i === 0 && t.s ? '⭐ ' : '') + t.name), h('td', {}, t.n), h('td', {}, t.s), h('td', {}, t.pct + '%'), h('td', {}, fmt(t.v))))) : empty('لسه مفيش بيانات الشهر ده.'));
+    tp.length ? table(['الرسالة', 'اتبعتت', 'جابت طلب', 'النسبة', 'مبيعات ' + curSign()], tp.map((t, i) => h('tr', {}, h('td', {}, (i === 0 && t.s ? '⭐ ' : '') + t.name), h('td', {}, t.n), h('td', {}, t.s), h('td', {}, t.pct + '%'), h('td', {}, fmt(t.v))))) : empty('لسه مفيش بيانات الشهر ده.'));
 }
 
 // ───── تقارير التواصل: بفترة وموظف، تنزيل إكسيل، الإثبات، تأكيد البيعة، والإضافة للمكتبة ─────
@@ -170,7 +172,7 @@ async function assign({ R, team, canWrite }, redraw) {
   const ord = h('input', { inputmode: 'numeric', dir: 'ltr', placeholder: 'رقم الطلب', style: 'flex:1;min-width:130px' }), rep = h('select', { style: 'flex:1;min-width:130px' }, repsOf(team).map(([e, n]) => h('option', { value: e }, n)));
   const note = h('input', { placeholder: 'ملاحظة (اختياري)', style: 'width:100%;margin-top:8px' });
   const go = async e => { const o = String(ord.value || '').replace(/\D/g, ''), em = rep.value, nm = repName(team, em);
-    if (o.length < 6) return toast('اكتب رقم طلب صحيح');
+    if (!orderOk(o)) return toast('اكتب رقم طلب صحيح');
     e.target.disabled = true;
     try { const ex = await R.list('leads', F.where('order', '==', o)), w = ex.find(l => l.status === 'won' && l.verified);
       if (w && w.rep === em) { toast('الطلب ده متسجل لـ' + nm + ' أصلاً'); return; }
@@ -181,10 +183,10 @@ async function assign({ R, team, canWrite }, redraw) {
       await b.commit(); toast('اتسجل ✓ — هيتكمّل مع المزامنة الجاية'); redraw();
     } catch (x) { toast('ما اتحفظش: ' + errTx(x)); } finally { e.target.disabled = false; } };
   const cancel = async (l, btn) => { btn.disabled = true; try { await F.deleteDoc(F.doc(R.db, 'leads', l.id)); redraw(); } catch (e) { btn.disabled = false; toast(errTx(e)); } };
-  return h('div', { class: 'card' }, h('h3', {}, '➕ سجّل طلب لموظف'), h('p', { class: 'small muted' }, 'اكتب رقم الطلب واختار الموظف. السيستم بيجيب بيانات الطلب من سلة في المزامنة الجاية ويسجّله بيعة باسمه، ورضا العميل بيروح له بعد التوصيل.'),
+  return h('div', { class: 'card' }, h('h3', {}, '➕ سجّل طلب لموظف'), h('p', { class: 'small muted' }, `اكتب رقم الطلب واختار الموظف. السيستم بيجيب بيانات الطلب من ${storeName()} في المزامنة الجاية ويسجّله بيعة باسمه، ورضا العميل بيروح له بعد التوصيل.`),
     canWrite ? h('div', {}, h('div', { class: 'chips' }, ord, rep, h('button', { class: 'primary', onclick: go }, 'سجّل')), note) : null,
-    pend.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, `⏳ مستني بيانات سلة (${pend.length})`), pend.map(l => h('div', { class: 'member-head' }, h('span', {}, `#${l.order} ← ${l.repName || repName(team, l.rep)}${l.note ? ' — ' + l.note : ''}`), canWrite ? h('button', { onclick: e => cancel(l, e.target) }, 'إلغاء') : null))) : null,
-    last.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, '✓ آخر اللي اتسجل'), last.map(l => h('div', {}, `#${l.order} ${l.n || ''} — ${fmt(l.value)} ر.س ← ${l.repName || repName(team, l.rep)}`))) : null);
+    pend.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, `⏳ مستني بيانات ${storeName()} (${pend.length})`), pend.map(l => h('div', { class: 'member-head' }, h('span', {}, `#${l.order} ← ${l.repName || repName(team, l.rep)}${l.note ? ' — ' + l.note : ''}`), canWrite ? h('button', { onclick: e => cancel(l, e.target) }, 'إلغاء') : null))) : null,
+    last.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, '✓ آخر اللي اتسجل'), last.map(l => h('div', {}, `#${l.order} ${l.n || ''} — ${fmt(l.value)} ${curSign()} ← ${l.repName || repName(team, l.rep)}`))) : null);
 }
 
 // ───── إعدادات الفريق: التارجت، العدد اليومي، آخر الدوام، مهلة السلة، تنبيه الفريق، وقوالب الواتساب ─────
@@ -203,7 +205,7 @@ function settings({ R, team, canWrite }, redraw) {
   const lock = el => { if (!canWrite) el.querySelectorAll('input,textarea,select').forEach(x => { x.disabled = true; }); return el; };
   return lock(h('div', { class: 'card' }, h('h3', {}, '⚙️ إعدادات الفريق'), h('p', { class: 'small muted' }, 'الفريق نفسه وأدواره من «الإدارة ← الفريق» في المنصة. الأرقام دي بتتطبق على كل الموظفين.'),
     h('b', {}, 'التارجت الشهري'),
-    reps.length ? table(['الموظف', 'عدد التواصل', 'عدد الطلبات', 'المبيعات ر.س'], reps.map(([e, n]) => h('tr', {}, h('td', {}, n), tg[e].map(i => h('td', {}, i))))) : empty('مفيش موظفين.'),
+    reps.length ? table(['الموظف', 'عدد التواصل', 'عدد الطلبات', 'المبيعات ' + curSign()], reps.map(([e, n]) => h('tr', {}, h('td', {}, n), tg[e].map(i => h('td', {}, i))))) : empty('مفيش موظفين.'),
     h('div', { class: 'chips', style: 'margin-top:10px' }, h('label', {}, 'عدد العملاء القدام لكل موظف في اليوم ', quota), h('label', {}, 'آخر الدوام ', end), h('label', {}, 'السلة لازم يتكلم فيها خلال (ساعات) ', sla)),
     h('label', { class: 'small', style: 'display:block;margin-top:10px' }, 'تنبيه للفريق — بيظهر لكل الموظفين أول ما يفتحوا ولازم يدوسوا «فهمت». كل سطر نقطة. سيبه فاضي لو مش عايز تنبيه', notice),
     h('label', { class: 'small', style: 'display:block;margin-top:10px' }, 'رسايل الواتساب — كل رسالة فقرة، أول سطر اسمها. المتغيرات: {الاسم} {المنتج} {الموظف}', tpl),

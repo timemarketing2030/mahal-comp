@@ -25,10 +25,11 @@ export function cleanReport(kind, r = {}) {
   return out;
 }
 
-const money = n => Math.round(num(n)).toLocaleString('en-US') + ' ر.س';
+const SIGNS = { SAR: 'ر.س', AED: 'د.إ', KWD: 'د.ك', QAR: 'ر.ق', BHD: 'د.ب', OMR: 'ر.ع', EGP: 'ج.م', USD: '$' }; // نفس src/core/currency.js
 
 // بيرجّع { title, body } أو null لو مفيش داعي لإشعار (الكل بدأ)
-export function formatReport(rep, brandName = '') {
+export function formatReport(rep, brandName = '', currency = 'SAR') {
+  const money = n => Math.round(num(n)).toLocaleString('en-US') + ' ' + (SIGNS[currency] || currency);
   const b = brandName ? ` ${brandName}` : '';
   if (rep.kind === 'start') {
     const late = rep.reps.filter(x => !x.contacts && !x.opened), on = rep.reps.filter(x => x.contacts || x.opened);

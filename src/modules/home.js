@@ -2,12 +2,14 @@ import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
+import { recentOrders } from './order-items.js';
+import { STATUS } from './orders.js';
 
 // طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
 const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
@@ -55,6 +57,13 @@ export async function render(ctx) {
         or === 'manager' ? kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null)));
   }
 
+  // آخر الطلبات بصور المنتجات والكمية والإجمالي (مدير البراند ومدير الطلبات ومدير النظام؛ المالك في owner.js)
+  if (or === 'manager' && seesOrders(member, brand)) {
+    const last = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
+    wrap.append(h('section', { class: 'card ro-card' }, h('h3', {}, 'آخر الطلبات ', h('a', { class: 'small', href: `#/${brand.id}/orders` }, 'كل الطلبات ←')), last));
+    recentOrders({ store, brand, list: orders, STATUS }).then(el => last.replaceChildren(el));
+  }
+
   // لوحة الصبح للمدير: مبيعات امبارح + مين من الفريق دخل النهارده
   if (member.isAdmin || member.isOwner) {
     const yo = live.filter(o => o.createdAt && ry(o.createdAt) === yday);
@@ -95,7 +104,7 @@ const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('s
 
 // ===== مهامي من كل الأنظمة =====
 // دخول تطبيق المبيعات بنفس الشخص (الدخول الموحد) عشان نقرا المستني منه بصلاحياته هو
-const salesDb = store => remoteDb(store, 'sales');
+const salesDb = (store, brand) => remoteDb(store, 'sales', brand);
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 // مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
 // قايمة المستني منك (مهام المدير + مهام الأنظمة)، نفس الشكل في الرئيسية وفي «صفحتي»
@@ -113,21 +122,30 @@ function handoffLinks(t, store) {
     /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null);
 }
 
+// طلب تحويل بنكي عمله الفريق: بدل «تم» واحدة، قرارين
+const CHOICES = [
+  { id: 'sure', cls: 'primary', label: '✅ متأكد من التحويل', title: 'متأكد إن الفلوس وصلت؟', text: 'الطلب هيبقى جاهز للإصدار على طول، من غير تأكيد المالك. اكتب ملاحظة لو تحب (اختياري).', ok: 'متأكد', after: 'متأكد، وراح للإصدار' },
+  { id: 'owner', cls: 'btn', label: '🏦 محتاج تأكيد المالك', title: 'محتاج تأكيد المالك؟', text: 'الطلب هيرجع لمسؤول التجهيز ومعاه رسالة المالك جاهزة، ومش هيتصدر قبل التأكيد. اكتب ملاحظة لو تحب (اختياري).', ok: 'ابعته للتأكيد', after: 'راح لتأكيد المالك' },
+];
 export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
-  const done = h('button', { class: 'primary', onclick: async () => {
-    const note = await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
+  const choose = isHandoff(t) && t.ref.what === 'teamTransfer';
+  const finish = (btn, c) => async () => {
+    const note = c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
     if (note === null) return;
-    done.disabled = true;
+    const lock = v => [...btn.parentNode.querySelectorAll('button')].forEach(b => { b.disabled = v; });
+    lock(true);
     try {
-      await store.call('teamTask', { action: 'done', id: t.id, note });
-      const was = [...li.childNodes], back = () => { done.disabled = false; li.replaceChildren(...was); };
+      await store.call('teamTask', { action: 'done', id: t.id, note, ...(c ? { decision: c.id } : {}) });
+      const was = [...li.childNodes], back = () => { lock(false); li.replaceChildren(...was); };
       doneToast(store, t, back);
-      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
+      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — ', c?.after || 'خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
     }
-    catch (e) { done.disabled = false; uiError(e.message); }
-  } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');
+    catch (e) { lock(false); uiError(e.message); }
+  };
+  const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
+  const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت')];
   // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
   const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
     seen.disabled = true;
@@ -143,7 +161,7 @@ export function taskRow(store, { task: t, icon }) {
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,
-      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: () => chatAboutTask(t) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, done));
+      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: () => chatAboutTask(t) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, ...done));
   return li;
 }
 
@@ -257,7 +275,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
-    const { F, db } = await salesDb(store);
+    const { F, db } = await salesDb(store, brand);
     const g = async q => { try { return (await F.getDocs(q)).docs.map(x => x.data()); } catch { return []; } };
     const today = ryDay(), href = `#/${brand.id}/sales`;
     const [carts, fus, leads] = await Promise.all([
@@ -307,6 +325,13 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     const LOW = 3, low = (d?.rows || []).filter(r => r.status !== 'out' && (r.variants?.length ? r.variants.some(v => v.qty != null && v.qty > 0 && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW));
     if (low.length) out.push({ icon: '🗃️', text: `منتجات قربت تخلص (${LOW} قطع أو أقل)`, count: low.length, href: `#/${brand.id}/stock`, ...(sk === 'manager' ? { kind: 'team' } : { warn: true }) });
   })().catch(() => {}));
+  // متابع الفريق: مهام فريق البراند المفتوحة والمتأخرة (غير اللي عليه هو)، وبتفتح «متابعة الفريق»
+  if (isFollower(member, brand.id)) jobs.push((async () => {
+    const l = (await store.call('teamTask', { action: 'open' })).filter(t => t.brandId === brand.id && String(t.assignee || '').toLowerCase() !== em);
+    const today = new Date().toISOString().slice(0, 10), late = l.filter(t => t.due && t.due < today).length;
+    if (l.length) out.push({ icon: '👁️', text: 'مهام مفتوحة عند الفريق', count: l.length, href: '#/all/follow', kind: 'team' });
+    if (late) out.push({ icon: '⏰', text: 'مهام متأخرة عند الفريق (فكّرهم)', count: late, href: '#/all/follow', warn: true, kind: 'team' });
+  })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)
   if (on('products') && pr) jobs.push(productTasks({ store, brand, member, em, pr, out }).catch(() => {}));
@@ -327,8 +352,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
     const href = `#/${brand.id}/content`, generic = { icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href };
-    // العدّاد من داتا الاستوديو نفسه (للبراند اللي عنده استوديو متوصل)، ولو ماتقراش يفضل السطر العام
-    if (!brand.modules?.content?.legacyUrl && !brand.modules?.content?.native) { out.push(generic); return; }
+    // العدّاد من داتا الاستوديو نفسه (من المنصة أو من الاستوديو القديم المربوط)، ولو ماتقراش يفضل السطر العام
     const c = await import('./content/mine.js').then(M => M.myCount(store, em, brand)).catch(() => undefined);
     if (c === undefined) { out.push(generic); return; }
     if (!c) return;

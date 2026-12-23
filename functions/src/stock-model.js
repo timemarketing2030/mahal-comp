@@ -35,10 +35,32 @@ export function nextQty(base, { mode, n }) {
   return base + v;
 }
 
-// صفوف الشاشة: من غير أي سعر أو تكلفة
-export function deskRows({ brand, settings = {}, items = [], remotes = [] }) {
+// أقسام المتجر: كل منتج ← [القسم الرئيسي، الفرعي اللي تحته مباشرة أو null]. tree = شجرة المتجر المحفوظة، وبنكمّلها من أقسام المنتجات نفسها.
+// قسم أبوه مش معروف بيتعامل كقسم رئيسي، والمنتج اللي عليه اسم قسم من غير رقم بياخد رقم من الاسم.
+export function catPlacer(tree = [], remotes = []) {
+  const nodes = new Map();
+  const add = c => { if (c?.id == null) return; const id = String(c.id), o = nodes.get(id); nodes.set(id, { id, name: c.name || o?.name || '', parent: c.parent ? String(c.parent) : o?.parent || null }); };
+  for (const r of remotes) (r.categories || []).forEach(add);
+  tree.forEach(add);
+  const chain = id => { const out = []; for (let x = nodes.get(String(id)), n = 0; x && n < 12 && !out.includes(x.id); x = x.parent ? nodes.get(x.parent) : null, n++) out.unshift(x.id); return out; };
+  const used = new Set();
+  const place = r => {
+    const ids = (r.categories || []).filter(c => c?.id != null).map(c => String(c.id));
+    ids.forEach((id, i) => nodes.has(id) || add(r.categories.filter(c => c?.id != null)[i]));
+    if (!ids.length && r.category) { const id = 'n:' + r.category; add({ id, name: r.category }); ids.push(id); }
+    let pairs = ids.map(chain).filter(c => c.length).map(c => [c[0], c[1] || null]);
+    pairs = pairs.filter(([m, s], i) => (s || !pairs.some(p => p[0] === m && p[1])) && pairs.findIndex(p => p[0] === m && p[1] === s) === i);
+    pairs.forEach(([m, s]) => { used.add(m); if (s) used.add(s); });
+    return pairs;
+  };
+  const cats = () => [...used].map(id => { const n = nodes.get(id), top = chain(id)[0] === id; return { id, name: n.name || 'قسم', parent: top ? null : chain(id)[0] }; });
+  return { place, cats };
+}
+
+// صفوف الشاشة: سعر البيع بس (شامل الضريبة، قبل الخصم وبعده). التكلفة والربح مابيطلعوش هنا خالص
+export function deskRows({ brand, settings = {}, items = [], remotes = [], tree = [] }) {
   const home = homeChannel(brand, settings);
-  if (!home) return { home: null, others: [], rows: [] };
+  if (!home) return { home: null, others: [], rows: [], cats: [] };
   const others = otherChannels(brand, settings), shared = !!settings.stock?.shared;
   const alive = items.filter(i => !i.deleted), by = t => remotes.filter(r => r.channel === t);
   const lists = Object.fromEntries(others.map(t => [t, by(t)]));
@@ -53,14 +75,15 @@ export function deskRows({ brand, settings = {}, items = [], remotes = [] }) {
   const main = alive.filter(i => !P.isVariant(i, home)), byRef = new Map(main.filter(i => i.links?.[home]?.ref).map(i => [String(i.links[home].ref), i])), mainSku = new Map(main.filter(i => i.sku).map(i => [P.skuKey(i.sku), i]));
   const pool = (it, q) => shared && it && P.toNum(it.qty) != null ? P.toNum(it.qty) : q ?? null;
   // المخفي من المتجر مابيظهرش في الشاشة خالص. cat: قسم المنتج على المتجر (أول قسم)
+  const C = catPlacer(tree, by(home));
   const rows = by(home).filter(r => r.status !== 'hidden').map(r => {
     const it = byRef.get(String(r.ref)) || (r.sku && mainSku.get(P.skuKey(r.sku))) || null;
     return {
-      ref: String(r.ref), name: r.name || '', cat: r.category || r.categories?.[0]?.name || null, image: r.images?.[0] || null, url: r.url || null, status: r.status, qty: r.qty ?? null, pool: pool(it, r.qty), on: where(it, r.sku), ...(r.variable ? { variable: true } : {}),
+      ref: String(r.ref), name: r.name || '', cat: r.category || r.categories?.[0]?.name || null, in: C.place(r), image: r.images?.[0] || null, url: r.url || null, status: r.status, price: r.price ?? null, sale: r.salePrice ?? null, qty: r.qty ?? null, pool: pool(it, r.qty), on: where(it, r.sku), ...(r.variable ? { variable: true } : {}),
       variants: (r.variants || []).map(v => { const vi = v.sku ? bySku.get(P.skuKey(v.sku)) : null; return { id: String(v.id), name: v.name || v.sku || '', known: v.qty !== undefined, qty: v.qty ?? null, pool: pool(vi, v.qty), on: where(vi, v.sku) }; }),
     };
   });
-  return { home, others, shared, rows };
+  return { home, others, shared, rows, cats: C.cats() };
 }
 
 // ─── إشعار «قرب يخلص»: المنتج (أو المقاس) اللي فاضل منه LOW أو أقل ولسه مانفدش ───
@@ -103,4 +126,25 @@ export function ideaRows(ideas, role, email) {
   const pend = x => x.status === 'new' || x.status === 'approving';
   return ideas.filter(x => role === 'manager' || x.by === email).sort((a, b) => pend(b) - pend(a) || String(b.at).localeCompare(String(a.at)))
     .map(({ id, name, image, price, notes, byName, at, status, reqCode, reason, decidedByName }) => ({ id, name: name || '', image: image || null, price: price ?? null, notes: notes || '', byName: byName || '', at, status: status === 'approving' ? 'new' : status, reqCode: reqCode || null, reason: reason || '', decidedByName: decidedByName || '' }));
+}
+
+// ─── طلب تعديل السعر: مسؤول المخزون يطلب، ومدير القسم يعتمد فالسعر يتغيّر على المتجر الأساسي ───
+// الأسعار كلها شاملة الضريبة زي ما العميل بيدفعها. sale = السعر بعد الخصم (فاضي = من غير خصم)
+export function cleanPrice(a = {}) {
+  const num = (v, label, must) => {
+    const raw = String(v ?? '').trim().slice(0, 20).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace('٫', '.');
+    if (!raw) { if (must) throw new Error(`اكتب ${label}.`); return null; }
+    if (!(/^\d{1,7}(\.\d{1,2})?$/.test(raw) && +raw > 0)) throw new Error(`${label} لازم يبقى رقم أكبر من صفر.`);
+    return +raw;
+  };
+  const price = num(a.price, 'السعر قبل الخصم', true), sale = num(a.sale, 'السعر بعد الخصم', false);
+  if (sale != null && sale >= price) throw new Error('السعر بعد الخصم لازم يبقى أقل من السعر قبل الخصم. لو مفيش خصم سيبه فاضي.');
+  return { price, sale, notes: String(a.notes ?? '').trim().slice(0, 300) };
+}
+export const samePrice = (a, b) => { const eq = (x, y) => (x == null && y == null) || (x != null && y != null && Math.abs(x - y) < 0.011); return eq(a?.price ?? null, b?.price ?? null) && eq(a?.sale ?? null, b?.sale ?? null); };
+// المدير يشوف الكل، وغيره طلباته بس. المستني أول، وبعده الأحدث
+export function priceRows(list, role, email) {
+  const pend = x => x.status === 'new' || x.status === 'approving';
+  return list.filter(x => role === 'manager' || x.by === email).sort((a, b) => pend(b) - pend(a) || String(b.at).localeCompare(String(a.at)))
+    .map(({ id, ref, name, image, from, to, notes, byName, at, status, reason, decidedByName }) => ({ id, ref: String(ref), name: name || '', image: image || null, from: from || {}, to: to || {}, notes: notes || '', byName: byName || '', at, status: status === 'approving' ? 'new' : status, reason: reason || '', decidedByName: decidedByName || '' }));
 }

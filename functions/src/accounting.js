@@ -100,7 +100,7 @@ export const shipKey = o => String(o.shipping?.provider || o.checks?.courier || 
 // ولو ليها ship: الشحن اللي العميل دفعه إيراد لينا (المنصة بتحوّله) والتكلفة ship على كل طلب.
 // الافتراضي لأي قناة من غير قاعدة محفوظة من CHANNEL_DEFAULTS (أرقام منشورة بمصدرها).
 export const CHANNEL_DEFAULTS = {
-  amazon: { pct: 15, fixed: 0, min: 1, label: 'أمازون — العطور 15% (أقل عمولة 1 ر.س)',
+  amazon: { pct: 15, fixed: 0, min: 1, label: 'أمازون — 15% (أغلب الأقسام، أقل عمولة 1 ر.س). راجع نسبة قسم منتجاتك',
     src: 'https://m.media-amazon.com/images/G/41/SA_Referral_Fee_Campaign/Amazonsa_NewSellersFeeReductionTermsandConditionsEnglish.pdf' },
 };
 export const MARKETPLACES = ['amazon', 'noon', 'trendyol', 'tiktok'];

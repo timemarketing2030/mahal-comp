@@ -99,7 +99,7 @@ export const TOOLS = [
   { name: 'ads_summary', description: 'أداء الإعلانات لبراند في فترة: الصرف والعائد والطلبات حسب المنصة وأهم الحملات، ومقارنة بالفترة اللي قبلها.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
   { name: 'tasks_list', description: 'مهام الفريق اللي جوه صلاحيته (المفتوحة افتراضيًا).', input_schema: S({ brandId: str('اختياري'), assignee: str('إيميل (اختياري)'), includeDone: { type: 'boolean' } }) },
   { name: 'products_status', description: 'المنتجات ورحلة المنتج في براند: كام منتج في كل مرحلة ومين عليها، والمنتجات الواقفة بقالها أكتر من 3 أيام، والطلبات الجديدة المفتوحة، والمنتجات اللي نفدت.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
-  { name: 'csbot_status', description: 'خدمة العملاء (أصيل على المتجر): التصعيدات المفتوحة ومين ماسكها وأولويتها، والأسئلة اللي ماتجاوبتش، وآخر تقرير أسبوعي.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
+  { name: 'csbot_status', description: 'خدمة العملاء (مساعد الشات على المتجر): التصعيدات المفتوحة ومين ماسكها وأولويتها، والأسئلة اللي ماتجاوبتش، وآخر تقرير أسبوعي.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'sales_status', description: 'فريق المبيعات وخدمة العملاء: آخر تقرير يومي وأسبوعي (تواصل، سلات اترجعت، مبيعات الموظفين، رضا العملاء، الشكاوى) من تطبيق المبيعات.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'team_activity', description: 'مين من الفريق دخل المنصة في يوم معين وقعد قد إيه (للمديرين).', input_schema: S({ date: date('اليوم') }, ['date']) },
   {
@@ -145,6 +145,9 @@ export function taskRef(r, brandId, module) {
 }
 // مين يشوف كل ملاحظات شغل معيّن: الإدارة ومدير البراند ومدير القسم. غيرهم بيشوف اللي منه أو ليه بس.
 export const seesAllNotes = (me, brandId, module) => isBoss(me) || brandManagerOf(me, brandId) || me?.brands?.[brandId]?.modules?.[module] === 'manager';
+// «متابع الفريق» (brands[b].follower): يشوف مهام فريق البراند ويفكّرهم بس. مابينزّلش ولا بيعتمد، والحسابات برّه
+export const followsBrand = (me, brandId) => !!brandId && me?.brands?.[brandId]?.follower === true;
+export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, module) || (followsBrand(me, brandId) && !PRIVATE_MODULES.includes(module));
 export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
 
 // تجهيز مهام assign_tasks: بيرجّع المهام النضيفة أو يرمي خطأ بالسبب
@@ -234,7 +237,7 @@ export function productsDigest(cfg, items, requests, { where, since, now = Date.
   };
 }
 
-// ملخص أصيل (خدمة العملاء) للمساعد: من غير أرقام أو إيميلات عملاء
+// ملخص مساعد الشات (خدمة العملاء) للمساعد: من غير أرقام أو إيميلات عملاء
 const PII = s => String(s || '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[إيميل]').replace(/\+?\d[\d\s-]{7,}\d/g, '[رقم]');
 export function csbotDigest(escalations, questions, report, now = Date.now()) {
   const es = escalations.map(e => ({ reason: e.reasonLabel || e.reason || 'محتاج رد', priority: e.priority || 2, status: e.status,
@@ -450,4 +453,16 @@ export function morningBrief(me, brands, stats, tasks, today) {
   if (mine.length) lines.push(`• مهام متأخرة عند فريقك: ${mine.length} (${[...new Set(mine.map(t => t.assigneeName || t.assignee))].slice(0, 4).join('، ')})`);
   if (!lines.length) return null;
   return { title: '☀️ ملخص الصبح', body: lines.join('\n') };
+}
+
+// مفتاح Gemini: القديم AIza…، والجديد من aistudio (مايو 2026) «مفتاح تفويض» بيبدأ بـ AQ. وفيه نقطة.
+export const geminiKeyShape = k => /^[\w.-]{30,200}$/.test(String(k || ''));
+// تجربة المفتاح على نفس الـ endpoint اللي المساعد بيستخدمه (x-goog-api-key). خطأ شبكة = throw (مانرفضش المفتاح بسببه).
+export async function testGeminiKey(apiKey, fetchImpl = fetch) {
+  const r = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': apiKey } });
+  if (r.ok) return { ok: true };
+  let msg = `HTTP ${r.status}`;
+  try { const j = await r.json(); msg = [j?.error?.status, j?.error?.message].filter(Boolean).join(': ').slice(0, 200) || msg; } catch {}
+  if (r.status === 400 || r.status === 401 || r.status === 403) return { ok: false, status: r.status, error: msg };
+  throw new Error(msg);
 }

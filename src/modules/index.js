@@ -61,10 +61,10 @@ export const MODULES = [
     // تابات: «الاستوديو» (النظام الحالي جوه إطار، لينكه legacyUrl لكل براند) + أي قسم parent: 'content' (زي البلوجرز)
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
-    config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
-      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
+    config: [{ legacy: true, id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
+      { legacy: true, id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
       { id: 'freshLabel', label: 'اسم فولدر المنتجات اللي صورها اتجددت في المكتبة (الافتراضي: منتجات 2027)' },
-      { id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
+      { legacy: true, id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
   },
   {
     // قسم لوحده في القايمة (قرار اسلام 21-12: منفصل عن المحتوى، وهيترْبط بحملات الإعلانات). بياناته: brands/<b>/m/influencers/…
@@ -86,10 +86,13 @@ export const MODULES = [
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
     config: [
-      { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
-      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده (من غير ما حد يفتح التطبيق القديم)' },
-      { id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
-      { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
+      { id: 'goods', dir: 'rtl', label: 'البراند بيبيع إيه (بيتكتب في رسايل العملاء، مثلًا: الأحذية والشنط. فاضي = «منتجاتنا»)' },
+      { id: 'installments', dir: 'rtl', label: 'شركات التقسيط اللي في المتجر (مثلًا: تمارا أو تابي. فاضي = رسالة التقسيط ماتظهرش)' },
+      { legacy: true, id: 'native', type: 'bool', label: '🏠 بيانات المبيعات جوه المنصة (من غير التطبيق القديم). لو البراند ليه تطبيق قديم، انقل البيانات الأول من تاب «نقل البيانات»' },
+      { legacy: true, id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من المتجر (سلة أو ووكومرس) لوحده' },
+      { legacy: true, id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
+      { legacy: true, id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
   },
   {
@@ -181,6 +184,16 @@ export const MODULES = [
     // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه (في أي براند ليه صلاحية فيه) ويتابع مين خلّص
     id: 'tasks', name: 'مهمة مباشرة', icon: '✅', scope: 'workspace', status: 'live', leaders: true, hub: true,
     roles: ['viewer'], load: () => import('./tasks.js'),
+  },
+  {
+    // متابعة الفريق: مهام الفريق المفتوحة مقسّمة بالشخص مع «⏰ فكّره». للقادة ولمتابع الفريق (brands[b].follower)
+    // فريق البراند: مدير البراند يضيف أعضاء لبراندُه ويوزّع أدوار أقسامه (السيرفر brandTeam هو اللي بيحكم)
+    id: 'brandteam', name: 'فريق البراند', icon: '👥', scope: 'brand', status: 'live', brandManager: true, always: true,
+    roles: ['viewer'], load: () => import('./brandteam.js'),
+  },
+  {
+    id: 'follow', name: 'متابعة الفريق', icon: '👁️', scope: 'workspace', status: 'live', followers: true, hub: true,
+    roles: ['viewer'], load: () => import('./follow.js'),
   },
   {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)

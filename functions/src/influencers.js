@@ -1,5 +1,6 @@
 // البلوجرز والمؤثرين (السيرفر): مبيعات أكواد الخصم من الطلبات، ونزول التعاون المدفوع في الحسابات، والباك أب للشيت.
 // الحسابات نفسها في influencers-model.js (نسخة من src/modules/influencers/model.js).
+import { APP_ORIGINS } from './origins.js';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -217,7 +218,6 @@ export const influencerProfiles = onCall({ region: 'europe-west1', timeoutSecond
 
 // ─────────── مكتبة البلوجرز: رفع الفيديو الخام على درايف البراند ───────────
 // الملف بيروح «<فولدر المحتوى>/البلوجرز/<اسم البلوجر>»، والسجل في m/influencers/media (المتصفح بيكتبه بعد ما الرفع يخلص).
-const ALLOWED_ORIGINS = ['https://timemarketing2030.github.io'];
 export const influencerUploadStart = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const { brandId, personId, name, mime, size, origin } = req.data || {};
   const role = await roleOf(req.auth, brandId);
@@ -229,7 +229,7 @@ export const influencerUploadStart = onCall({ region: 'europe-west1', timeoutSec
   if (!root) throw new HttpsError('failed-precondition', 'فولدر الدرايف للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).');
   const p = personId ? (await db().doc(`${B}/m/influencers/people/${personId}`).get()).data() : null;
   let r;
-  try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['البلوجرز', p?.name || 'عام'], name: String(name).slice(0, 200), mime: mime || 'application/octet-stream', size, origin: ALLOWED_ORIGINS.includes(origin) ? origin : null }); }
+  try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['البلوجرز', p?.name || 'عام'], name: String(name).slice(0, 200), mime: mime || 'application/octet-stream', size, origin: APP_ORIGINS.includes(origin) ? origin : null }); }
   catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
   if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أبدأ الرفع. (اتأكد إن إضافة uploadStart اتحطت في الوسيط)');
   return { url: r.url, folder: r.folder };

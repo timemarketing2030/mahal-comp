@@ -69,6 +69,12 @@ function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value 
 }
 
 export const uiConfirm = (text, o = {}) => open({ cancel: 'إلغاء', tone: 'ask', ...o, text, value: false, onOk: () => ({ value: true }) });
+// زرار بيعمل حاجة جوه الضغطة نفسها (زي طلب إذن الإشعارات اللي Safari بيرفضه لو اتأخر). لو فشلت الرسالة بتظهر جوه.
+export const uiAction = (text, run, o = {}) => open({ cancel: 'بعدين', tone: 'ask', ...o, text, value: false, onOk: b => {
+  b.disabled = true;
+  let p; try { p = Promise.resolve(run()); } catch (e) { p = Promise.reject(e); } // run() جوه الضغطة على طول
+  return p.then(() => ({ value: true }), e => { b.disabled = false; return { error: e.message || String(e) }; });
+} });
 export const uiAlert = (text, o = {}) => open({ ...o, text, onOk: () => ({ value: undefined }) });
 export const uiError = (text, o = {}) => uiAlert(text, { title: 'ماكملتش', tone: 'warn', ...o });
 

@@ -2,7 +2,7 @@
 // قبل ما المتصفح يطلب الكود، السيرفر بيتأكد إن الرقم لعضو في الفريق وبيربطه بحساب الدخول بتاع إيميله،
 // فالتوكن بيطلع بنفس الإيميل والقواعد والصلاحيات زي ما هي. اللي يعدّي من غير السيرفر بيطلعله حساب من غير إيميل، والقواعد رافضاه.
 import { createHash, randomBytes } from 'node:crypto';
-import { normalizePhone, phoneMemberId } from './phone-model.js';
+import { isPhoneMember, normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 import { claimPatch } from './password.js';
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -19,7 +19,7 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
   const orNull = p => p.catch(e => { if (e?.code === 'auth/user-not-found') return null; throw e; });
   const need = raw => {
     const phone = normalizePhone(raw);
-    if (!phone) throw new HttpsError('invalid-argument', 'اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
+    if (!phone) throw new HttpsError('invalid-argument', PHONE_HINT);
     return phone;
   };
 
@@ -40,28 +40,51 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
     await auth.revokeRefreshTokens(u.uid);
   }
 
-  // قبل إرسال الكود (من غير دخول)
+  // حساب الدخول بتاع العضو مربوط بإيميله ورقمه (بيتعمل أول مرة)، وبيرجّع الـ uid
+  async function link(email, name, phone) {
+    const holder = await orNull(auth.getUserByPhoneNumber(phone));
+    if (holder && holder.email?.toLowerCase() !== email) await release(holder);
+    const u = await orNull(auth.getUserByEmail(email));
+    if (!u) return (await auth.createUser({ email, emailVerified: true, phoneNumber: phone, displayName: name || undefined })).uid;
+    if (!u.emailVerified) await auth.updateUser(u.uid, { ...claimPatch(u), phoneNumber: phone });
+    else if (u.phoneNumber !== phone) await auth.updateUser(u.uid, { phoneNumber: phone });
+    return u.uid;
+  }
+
+  // قبل إرسال الكود (من غير دخول). mode: 'password' = بيدخل برقمه وكلمة مرور: بيرجّع هويته الداخلية بس ومفيش رسالة
   async function start(req) {
     const phone = need(req.data?.phone);
     if (await hit('ip_' + hash(ipOf(req)), HOUR, LIMITS.ipPerHour)) throw new HttpsError('resource-exhausted', 'محاولات كتير من عندك. استنى ساعة وجرّب تاني.');
     const docs = await find(phone);
     if (!docs.length) throw new HttpsError('not-found', 'الرقم ده مش متسجل في الفريق. ابعته لمدير النظام يضيفه.');
     if (docs.length > 1) throw new HttpsError('failed-precondition', 'الرقم ده متسجل لأكتر من عضو. كلّم مدير النظام.');
+    if (req.data?.mode === 'password') {
+      // إيميل حقيقي مابيتقالش لحد بيسأل برقم؛ الهوية الداخلية بس (مالهاش معنى بره المنصة)
+      if (!isPhoneMember(docs[0].id)) throw new HttpsError('failed-precondition', 'حسابك عليه إيميل. اكتب إيميلك بدل الرقم.');
+      return { email: docs[0].id };
+    }
     const over = await hit('tel_' + hash(phone), 24 * HOUR, LIMITS.perDay, LIMITS.gapMs);
     if (over === 'gap') throw new HttpsError('resource-exhausted', 'الكود لسه مبعوت. استنى دقيقة وجرّب تاني.');
     if (over) throw new HttpsError('resource-exhausted', 'طلبت أكواد كتير النهارده. ادخل بطريقة تانية أو كلّم مدير النظام.');
 
-    const email = docs[0].id, name = docs[0].data()?.name || undefined;
-    const holder = await orNull(auth.getUserByPhoneNumber(phone));
-    if (holder && holder.email?.toLowerCase() !== email) await release(holder);
-    const u = await orNull(auth.getUserByEmail(email));
-    if (!u) await auth.createUser({ email, emailVerified: true, phoneNumber: phone, displayName: name });
-    else if (!u.emailVerified) await auth.updateUser(u.uid, { ...claimPatch(u), phoneNumber: phone });
-    else if (u.phoneNumber !== phone) await auth.updateUser(u.uid, { phoneNumber: phone });
+    await link(docs[0].id, docs[0].data()?.name, phone);
     return { phone };
   }
 
   // مدير النظام: add = عضو جديد برقم من غير إيميل · set = رقم عضو موجود (فاضي = شيله)
+  // password = كلمة مرور لعضو من غير إيميل (اللي ليه إيميل بيعملها بنفسه من لينك على إيميله)
+  // مستند عضو جديد برقم موبايل. رقم سعودي ← نبرة المنصة سعودي من أول دخول (تتغير من خانة الجنسية)
+  async function create(who, phone, brands = {}) {
+    const id = phoneMemberId(randomBytes(6).toString('hex'));
+    await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands, ...(String(phone).startsWith('+966') ? { dialect: 'sa' } : {}) });
+    return id;
+  }
+  // إضافة عضو برقم من «فريق البراند» (مدير البراند): اللي بينادي هو اللي اتأكد من الصلاحية وبيسجّل الحركة
+  async function addPhoneMember({ name, phone: raw, brands }) {
+    const phone = need(raw), taken = (await find(phone))[0];
+    if (taken) throw new HttpsError('already-exists', `الرقم ده متسجل لـ ${taken.data()?.name || taken.id}.`);
+    return { email: await create(String(name).trim().slice(0, 80), phone, brands), phone };
+  }
   async function manage(req) {
     const by = await requireAdmin(req.auth);
     const { action, name, email } = req.data || {};
@@ -72,16 +95,24 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
     if (action === 'add') {
       const who = String(name || '').trim().slice(0, 80);
       if (!who) throw new HttpsError('invalid-argument', 'اكتب اسم العضو.');
-      const id = phoneMemberId(randomBytes(6).toString('hex'));
-      // رقم سعودي ← نبرة المنصة سعودي من أول دخول (تتغير من خانة الجنسية)
-      await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands: {}, ...(String(phone).startsWith('+966') ? { dialect: 'sa' } : {}) });
+      const id = await create(who, phone);
       await log(`ضاف ${who} للفريق برقم الموبايل`, by, id);
       return { email: id, phone };
     }
-    if (action !== 'set' || !email || String(email).includes('/')) throw new HttpsError('invalid-argument', 'طلب مش مفهوم.');
+    if (!['set', 'password'].includes(action) || !email || String(email).includes('/')) throw new HttpsError('invalid-argument', 'طلب مش مفهوم.');
     const ref = db.doc(`${WS}/members/${email}`), m = await ref.get();
     if (!m.exists) throw new HttpsError('not-found', 'العضو ده مش موجود.');
     const old = m.data()?.phone || null;
+    if (action === 'password') {
+      const pass = String(req.data?.password || '');
+      if (!isPhoneMember(email)) throw new HttpsError('failed-precondition', 'العضو ده ليه إيميل، فبيعمل كلمة المرور بنفسه من «نسيت كلمة المرور».');
+      if (!old) throw new HttpsError('failed-precondition', 'سجّل رقم موبايله الأول.');
+      if (pass.length < 8 || pass.length > 100) throw new HttpsError('invalid-argument', 'كلمة المرور لازم 8 حروف أو أكتر.');
+      const uid = await link(email, m.data()?.name, old);
+      await auth.updateUser(uid, { password: pass }); // Firebase بيقفل الجلسات القديمة لوحده
+      await log(`غيّر كلمة مرور ${m.data()?.name || email}`, by, email);
+      return { email, phone: old };
+    }
     if (old === phone) return { email, phone };
     await ref.update({ phone });
     const holder = old && await orNull(auth.getUserByPhoneNumber(old));
@@ -89,5 +120,5 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
     await log(`${phone ? (old ? 'غيّر' : 'سجّل') : 'شال'} رقم موبايل ${m.data()?.name || email}`, by, email);
     return { email, phone };
   }
-  return { start, manage };
+  return { start, manage, addPhoneMember };
 }

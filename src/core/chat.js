@@ -12,14 +12,15 @@ const seen = new Map(); // آخر رسالة شفناها في كل محادثة
 const emit = () => {
   // صوت لرسالة جديدة من حد تاني، في محادثة مش مكتومة ومش مفتوحة قدامك دلوقتي
   const all = [...state.channels.map(c => [c.id, state.chats[c.id]]), ...state.mine.map(c => [c.id, c])];
-  let ring = false;
+  let ring = false, ment = false;
   for (const [id, c] of all) {
     if (!c?.lastAt) continue;
     const prev = seen.get(id); seen.set(id, c.lastAt);
+    const mAt = c.mentionAt?.[state.email];
     const open = location.hash.startsWith('#/all/chat/') && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
-    if (prev && c.lastAt > prev && c.lastFrom !== state.email && !(state.prefs.muted || []).includes(id) && !open) ring = true;
+    if (prev && c.lastAt > prev && c.lastFrom !== state.email && !open) { if (mAt && mAt >= c.lastAt) ment = true; else if (!(state.prefs.muted || []).includes(id)) ring = true; }
   }
-  if (ring) chime('chat');
+  if (ment) chime('mention'); else if (ring) chime('chat');
   listeners.forEach(f => f(state));
 };
 export const chatState = () => state;
@@ -28,8 +29,18 @@ export function chatAboutTask(t) {
   const me = state.email, other = t.assignee === me ? t.by : t.assignee;
   if (!me || !other || other === 'system' || other === me) return false;
   const otherName = t.assignee === me ? (t.byName || other.split('@')[0]) : (t.assigneeName || other.split('@')[0]);
-  sessionStorage.setItem('mahal_chat_task', JSON.stringify({ to: other, toName: otherName, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } }));
-  location.hash = '#/all/chat/' + encodeURIComponent('dm~' + [me, other].sort().join('~'));
+  return chatAbout({ to: [other], names: { [other]: otherName }, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } });
+}
+// مين الطرف التاني في مهمة (عشان نعرف نظهر زرار 💬 ولا لأ)
+export const taskOther = t => { const me = state.email, o = t?.assignee === me ? t?.by : t?.assignee; return o && o !== 'system' && o !== me ? o : null; };
+// «💬» عن أي شغل: واحد = الخاص معاه، أكتر = غرفة (room) بمنشن للكل. link = مكان الشغل (بيفتح من الرسالة)
+export function chatAbout({ to = [], names = {}, task = null, link = null, room = null }) {
+  const me = state.email;
+  const ppl = [...new Set(to.map(e => String(e || '').toLowerCase()))].filter(e => e && e !== 'system' && e !== me);
+  if (!me || !ppl.length) return false;
+  const chat = ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || 'all');
+  sessionStorage.setItem('mahal_chat_task', JSON.stringify({ chat, to: ppl, names, task, link }));
+  location.hash = '#/all/chat/' + encodeURIComponent(chat);
   return true;
 }
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
@@ -60,9 +71,13 @@ export function startChat({ user, member, brands }) {
 export function stopChat() { offs.forEach(f => { try { f?.(); } catch {} }); offs = []; }
 
 export const isUnread = (id, c, s = state) => !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
+// حد عملك منشن في المحادثة دي ولسه مافتحتهاش (حتى لو كاتمها)
+export const isMentioned = (id, c, s = state) => { const at = c?.mentionAt?.[s.email]; return !!at && (!s.prefs.reads?.[id] || at > s.prefs.reads[id]); };
+// عدد المحادثات اللي فيها منشن ليك لسه ماشفتوش (لزرار الشات العايم)
+export const mentionedChats = (s = state) => [...s.channels.map(c => [c.id, s.chats[c.id]]), ...s.mine.map(c => [c.id, c])].filter(([id, c]) => isMentioned(id, c, s)).length;
 export function unreadChats(s = state) {
   let n = 0;
-  for (const c of s.channels) if (isUnread(c.id, s.chats[c.id], s)) n++;
-  for (const c of s.mine) if (isUnread(c.id, c, s)) n++;
+  for (const c of s.channels) if (isUnread(c.id, s.chats[c.id], s) || isMentioned(c.id, s.chats[c.id], s)) n++;
+  for (const c of s.mine) if (isUnread(c.id, c, s) || isMentioned(c.id, c, s)) n++;
   return n;
 }

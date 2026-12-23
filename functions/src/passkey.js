@@ -2,13 +2,10 @@
 // التسجيل: الموبايل بيدّينا المفتاح العام (getPublicKey) ونحفظه. الدخول: نتأكد من التوقيع بالمفتاح ده.
 // المتصفح بيسأل عن البصمة/الوش/قفل الشاشة بنفسه، والبصمة نفسها عمرها ما بتطلع من الجهاز.
 import { createHash, createPublicKey, verify as cverify, randomBytes } from 'node:crypto';
+import { APP_ORIGINS } from './origins.js';
 
 // المواقع اللي المنصة شغالة عليها. البصمة مربوطة بالدومين، فموقع تاني مايقدرش يستخدمها.
-export const ALLOWED_ORIGINS = [
-  'https://timemarketing2030.github.io',
-  'https://ajdad-products.web.app',
-  'https://ajdad-products.firebaseapp.com',
-];
+export const ALLOWED_ORIGINS = APP_ORIGINS;
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 const sha256 = b => createHash('sha256').update(b).digest();

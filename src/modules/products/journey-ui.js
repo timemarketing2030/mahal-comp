@@ -7,6 +7,7 @@ import * as J from './journey.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
 import { hasRoleIn } from '../../core/permissions.js';
+import { chatAbout } from '../../core/chat.js';
 
 const toast = msg => { const t = h('div', { class: 'ff-toast', style: 'white-space:pre-line' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
 const days = iso => iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : null;
@@ -18,6 +19,7 @@ const fileToB64 = f => new Promise((res, rej) => { const r = new FileReader(); r
 if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'jr-css' }, `
 .jr .task { display:flex; gap:10px; align-items:center; justify-content:space-between; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:8px 0; background:#fff; }
 .jr .task.ret { border-color:#d9822b; background:#fff8ef; }
+.jr .task > .chips { display:flex; gap:6px; align-items:center; flex:none; } .jr .jchat { flex:none; padding:2px 8px; min-width:0; }
 .jr .task .t1 { font-weight:700; } .jr .task .t2 { font-size:.85em; color:var(--muted); }
 .jr .chips { display:flex; flex-wrap:wrap; gap:4px; } .jr .chip { font-size:.78em; padding:2px 8px; border-radius:20px; background:#f1efe9; white-space:nowrap; }
 .jr .chip.done { background:#e5f3e8; color:#1e7a34; } .jr .chip.open { background:#fff1d6; color:#8a5a00; font-weight:600; } .jr .chip.ret { background:#fde3e1; color:#b3261e; font-weight:600; }
@@ -77,6 +79,10 @@ export function journeyTab(env) {
     : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
   // جاي من لينك في الشات على مرحلة: بعد الرسم ننزل لحد المرحلة دي ونعلّمها
+  // جاي من منشن شغل منتج في الشات: يفتح المنتج على مرحلته (لو تقدر تشتغل عليها)، وإلا ينزل للمرحلة
+  const jitem = sessionStorage.getItem('mahal_jitem');
+  if (jitem) { sessionStorage.removeItem('mahal_jitem'); const [iid, sid] = jitem.split(':'); const t = allOpen.find(x => x.kind === 'item' && String(x.id) === iid && (!sid || x.step.id === sid));
+    if (t && J.canStep(cfg, who, t.step.id)) setTimeout(() => stepDialog(env, cfg, who, t.kind, t.doc, t.step), 350); }
   const jstep = sessionStorage.getItem('mahal_jstep');
   if (jstep) { sessionStorage.removeItem('mahal_jstep'); setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
@@ -102,6 +108,15 @@ export function journeyTab(env) {
     body);
 }
 
+// 💬 عن منتج/طلب في الرحلة: الشات مع صاحب المرحلة (أو أصحابها في غرفة المنتجات) واللينك بيفتح المنتج نفسه
+const chatStep = (env, cfg, kind, doc, stepIds, to = null) => {
+  const ids = [].concat(stepIds || []), ppl = to || [...new Set(ids.flatMap(id => J.peopleOf(cfg, id)))];
+  const s = J.stepById(cfg, ids[0]) || {};
+  return chatAbout({ to: ppl, names: cfg.names || {}, room: `bm~${env.brand.id}~products`,
+    link: { brandId: env.brand.id, module: 'products', tab: 'journey:mine', ...(s.id ? { step: s.id } : {}), ...(kind === 'item' && doc.id ? { item: doc.id } : {}),
+      label: `${kind === 'item' ? (doc.sku || '') : (doc.code || '')} ${doc.name || ''}`.trim().slice(0, 80) || 'منتج', icon: s.icon || '🏷️' } });
+};
+const chatBtn = (fn, title = 'كلّمه في الشات عن ده (بمنشن)') => h('button', { type: 'button', class: 'btn small jchat', title, onclick: ev => { ev.stopPropagation(); fn(); } }, '💬');
 const stepChip = (cfg, doc, s) => {
   const st = J.stepState(cfg, doc, s), r = (doc.journey ? doc.journey.steps : doc.steps)?.[s.id]?.returned;
   return h('span', { class: 'chip ' + (r && st !== 'done' ? 'ret' : st), title: s.name + (st === 'done' ? ' ✓' : st === 'open' ? ' (دوره دلوقتي)' : ' (مستني)') }, (st === 'done' ? '✓ ' : r ? '↩️ ' : '') + s.icon + ' ' + s.name);
@@ -117,7 +132,12 @@ const taskCard = (env, cfg, who, t, label = 'افتح') => {
       h('div', { class: 't1' }, t.kind === 'item' ? h('span', { dir: 'ltr' }, t.doc.sku) : t.doc.code, ' · ', t.doc.name || ''),
       h('div', { class: 't2' }, t.kind === 'item' && t.doc.category ? t.doc.category.split('›').pop().trim() + ' · ' : '', t.done ? 'خلصتها ' + ago(t.since) : ['مستني ', ago(t.since), !t.done && stale > 0 && d >= stale ? h('b', { style: 'color:#b3261e' }, ' ⚠️ متأخر') : null]),
       ret ? h('div', { class: 'small', style: 'color:#b3261e' }, '↩️ رجعت لك: ', ret.note, ' — ', ret.byName || '') : null),
-    h('button', { class: t.done ? 'btn' : 'primary', onclick: () => stepDialog(env, cfg, who, t.kind, t.doc, t.step) }, label));
+    h('span', { class: 'chips' },
+      (() => { // اللي رجّعهالك بملاحظة، ولو انت متابع (مش عليها) أصحاب المرحلة
+        const to = ret?.by && ret.by !== 'system' ? [ret.by] : !J.peopleOf(cfg, t.step.id).includes(String(who.email || '').toLowerCase()) ? J.peopleOf(cfg, t.step.id) : [];
+        return to.some(e => e !== String(who.email || '').toLowerCase()) ? chatBtn(() => chatStep(env, cfg, t.kind, t.doc, t.step.id, to), ret?.by ? 'كلّم اللي رجّعهالك في الشات' : 'كلّم صاحب المرحلة في الشات (بمنشن)') : null;
+      })(),
+      h('button', { class: t.done ? 'btn' : 'primary', onclick: () => stepDialog(env, cfg, who, t.kind, t.doc, t.step) }, label)));
 };
 const bySteps = (cfg, list) => { const g = new Map(); for (const t of list) { if (!g.has(t.step.id)) g.set(t.step.id, []); g.get(t.step.id).push(t); } return [...g.values()]; };
 function mineView(env, cfg, who, mine) {
@@ -178,7 +198,8 @@ function progressView(env, cfg, who, allOpen) {
   const L = sel === 'fin' ? fin : /^s:/.test(sel) ? at[steps.findIndex(s => s.id === sel.slice(2))] || [] : /^c:/.test(sel) ? by[sel.slice(2)] || [] : null;
   const list = L ? h('div', { class: 'card psel-list' }, h('b', {}, sel === 'fin' ? '✓ اللي خلص' : /^s:/.test(sel) ? 'واقف عند: ' + (J.stepById(cfg, sel.slice(2))?.name || '') : '📁 ' + catName(sel.slice(2))), ` · ${L.length} منتج`,
     L.length ? null : h('p', { class: 'muted small', style: 'margin:6px 0 0' }, selStep ? 'مفيش منتج واقف عند المرحلة دي دلوقتي.' : 'مفيش منتجات هنا.'),
-    h('div', { class: 'late' }, L.slice(0, 80).map(i => h('div', canOpen ? { role: 'button', tabindex: 0, style: 'cursor:pointer', title: 'افتح ' + selStep.name, onclick: () => stepDialog(env, cfg, who, 'item', i, selStep) } : {}, h('span', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name), h('span', { class: 'small muted' }, i.status === 'journey' ? J.whereIs(cfg, i).label : i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'), h('span', { class: 'small' }, Math.round(pct(i) * 100) + '%'))))) : null;
+    h('div', { class: 'late' }, L.slice(0, 80).map(i => h('div', canOpen ? { role: 'button', tabindex: 0, style: 'cursor:pointer', title: 'افتح ' + selStep.name, onclick: () => stepDialog(env, cfg, who, 'item', i, selStep) } : {}, h('span', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name), h('span', { class: 'small muted' }, i.status === 'journey' ? J.whereIs(cfg, i).label : i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'), h('span', { class: 'small' }, Math.round(pct(i) * 100) + '%'),
+      (() => { const w = i.status === 'journey' ? J.whereIs(cfg, i).steps : []; return w.some(id => J.peopleOf(cfg, id).some(e => e !== String(who.email || '').toLowerCase())) ? chatBtn(() => chatStep(env, cfg, 'item', i, w), 'كلّم اللي واقف عندهم في الشات (بمنشن)') : null; })())))) : null;
   return h('div', {},
     h('div', { class: 'hero' }, h('div', { class: 'ringw' }, ring(all, 150, 14), h('div', { class: 'num' }, h('b', {}, Math.round(all * 100) + '%'), h('span', { class: 'small muted' }, 'الإنجاز'))),
       h('div', { class: 'kpis' }, h('div', {}, h('b', {}, P.length), 'منتج في الشغل'), h('div', {}, h('b', { style: 'color:#1e7a34' }, fin.length), 'خلص'), h('div', {}, h('b', { style: 'color:#8a5a00' }, way.length), 'في الطريق'), h('div', {}, h('b', { style: late.length ? 'color:#c0392b' : '' }, late.length), 'متأخر'))),

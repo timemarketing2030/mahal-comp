@@ -52,3 +52,11 @@ test('key: نفس الحاجة = إشعار واحد، ولما تتحل بيت�
   assert.equal(await clear('task:t1', { to: ['b@x.com'] }), 0);
   assert.equal(await clear('task:t1'), 1);
 });
+
+import { pushNudgeTargets, PUSH_TASK } from '../src/notify.js';
+test('مهمة «فعّل الإشعارات»: للي مالوش جهاز بس، ومن غير تكرار', () => {
+  const members = [{ email: 'a@x' }, { email: 'b@x' }, { email: 'c@x' }, { email: 'd@x', disabled: true }];
+  const devices = { 'a@x': 2 };
+  const open = [{ assignee: 'b@x', ref: { kind: PUSH_TASK }, done: false }, { assignee: 'c@x', ref: { kind: 'other' }, done: false }];
+  assert.deepEqual(pushNudgeTargets(members, devices, open).map(m => m.email), ['c@x']);
+});

@@ -3,6 +3,7 @@ import { h, money, dateShort, empty } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { skipSet, isMirror } from '../core/mirror.js';
+import { orderItems, piecesOf } from './order-items.js';
 
 export const STATUS = {
   pending_payment: ['مستني الدفع', 'gray'], new: ['جديد', 'blue'], on_hold: ['معلّق', 'gray'],
@@ -10,7 +11,7 @@ export const STATUS = {
   completed: ['مكتمل', 'green'], cancelled: ['ملغي', 'red'], refunded: ['مسترد', 'red'], failed: ['فشل', 'red'],
 };
 
-const PAGE = 100;
+const PAGE = 40; // كل طلب بصور منتجاته، فالصفحة أقصر
 // channel: منصة واحدة (فاضي = كل المنصات بفلتر المنصة)
 export function ordersTable({ store, brand, member, orders, channel = '' }) {
   if (channel) orders = orders.filter(o => o.channel === channel);
@@ -45,7 +46,7 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
   const draw = () => {
     const q = state.q.trim().toLowerCase();
     const rows = orders.filter(o => (!state.channel || o.channel === state.channel) && (!state.status || o.status === state.status) && (!q || String(o.number).includes(q) || String(o.customer?.name || '').toLowerCase().includes(q)));
-    tbody.replaceChildren(...(rows.length ? rows.slice(0, state.n).map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null, isMirror(o, skip), !!channel)) : [h('tr', {}, h('td', { colspan: 7 }, empty(orders.length ? 'مفيش طلبات بالفلتر ده' : 'مفيش طلبات اتسحبت من المنصة دي لسه.')))]));
+    tbody.replaceChildren(...(rows.length ? rows.slice(0, state.n).map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null, isMirror(o, skip), !!channel, store, brand.id)) : [h('tr', {}, h('td', { colspan: 8 }, empty(orders.length ? 'مفيش طلبات بالفلتر ده' : 'مفيش طلبات اتسحبت من المنصة دي لسه.')))]));
     more.replaceChildren(...(rows.length > state.n ? [h('button', { class: 'link', style: 'margin-top:8px', onclick: () => { state.n += PAGE; draw(); } }, `اعرض أكتر (${rows.length - state.n} كمان)`)] : []));
   };
 
@@ -60,15 +61,13 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
       h('input', { type: 'search', placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; state.n = PAGE; draw(); } }),
       h('span', { class: 'muted' }, `${orders.filter(o => !isMirror(o, skip)).length} طلب`)),
     h('div', { class: 'table-wrap orders-table' }, h('table', {},
-      h('thead', {}, h('tr', {}, [...(channel ? [] : ['المنصة']), 'رقم', 'التاريخ', 'العميل', ...(channel ? ['المنتجات'] : []), 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
+      h('thead', {}, h('tr', {}, [...(channel ? [] : ['المنصة']), 'رقم', 'التاريخ', 'العميل', 'المنتجات', 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
       tbody)), more);
   draw();
   return el;
 }
 
-const itemsText = o => Array.isArray(o.items) ? o.items.map(i => `${i.name || i.sku} ×${i.qty}`).join('، ') : '';
-
-function row(o, onStatus, mirror = false, oneChannel = false) {
+function row(o, onStatus, mirror = false, oneChannel = false, store, brandId) {
   const [label, color] = STATUS[o.status] || [o.status, 'gray'];
   const c = CONNECTORS[o.channel];
   const extra = [o.payment?.provider && (CONNECTORS[o.payment.provider]?.name || o.payment.provider),
@@ -78,10 +77,10 @@ function row(o, onStatus, mirror = false, oneChannel = false) {
     h('td', { class: 'o-no' }, '#', o.number),
     h('td', { class: 'o-dt' }, dateShort(o.createdAt)),
     h('td', { class: 'o-cu' }, o.customer?.name || '', h('small', { class: 'muted' }, ' ', o.customer?.city || '')),
-    oneChannel ? h('td', { class: 'o-it small', title: itemsText(o) }, itemsText(o)) : null,
+    h('td', { class: 'o-it' }, orderItems(store, brandId, o)),
     (() => { const td = h('td', { class: 'o-st' }, h('span', { class: `pill ${color}` }, label));
       if (onStatus) td.append(' ', h('button', { class: 'link small', title: 'غيّر الحالة في سلة', onclick: () => onStatus(o, td) }, '✏️'));
       return td; })(),
-    h('td', { class: 'o-tot' }, money(o.total, o.currency), mirror ? h('small', { class: 'pill gray', title: 'نسخة في المتجر لطلب منصة تانية: مابتتحسبش في المبيعات، والطلب الأصلي ظاهر من منصته' }, ' نسخة') : null),
+    h('td', { class: 'o-tot' }, h('span', { class: 'o-tl' }, 'إجمالي الطلب '), h('b', {}, money(o.total, o.currency)), piecesOf(o) ? h('small', { class: 'muted o-pc' }, `${piecesOf(o)} قطعة`) : null, mirror ? h('small', { class: 'pill gray', title: 'نسخة في المتجر لطلب منصة تانية: مابتتحسبش في المبيعات، والطلب الأصلي ظاهر من منصته' }, ' نسخة') : null),
     h('td', { class: 'muted o-ex' }, extra));
 }

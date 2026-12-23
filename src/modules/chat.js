@@ -2,8 +2,9 @@
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
-import { chatState, onChat, isUnread, chatAboutTask } from '../core/chat.js';
-import { isLeader, roleIn } from '../core/permissions.js';
+import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
+import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
+import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 
 const when = iso => {
@@ -35,6 +36,7 @@ function msgBody(m, people) {
 }
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(n / 1024)) + ' ك.ب';
 const fileIcon = t => /pdf/.test(t) ? '📕' : /sheet|excel|csv/.test(t) ? '📊' : /word|document/.test(t) ? '📝' : /video/.test(t) ? '🎬' : /audio/.test(t) ? '🎵' : /zip|rar|7z/.test(t) ? '🗜️' : '📎';
+const chatCloser = {}; let actId = null; // actId = الرسالة اللي أزرارها مفتوحة (عشان تفضل مفتوحة لو الرسايل اترسمت تاني) // الـ listener بتاع «اقفل لما تضغط بره» (واحد بس في المرة)
 const shortTime = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG', { timeStyle: 'short' }) : '';
 const listTime = iso => {
   if (!iso) return '';
@@ -81,17 +83,17 @@ export async function render({ store, member, user, brands = [] }) {
           isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null)),
       q, listBox);
     const itemEl = e => {
-      const unread = isUnread(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
+      const unread = isUnread(e.id, e.doc, s), ment = isMentioned(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
       const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
-      return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread ? ' unread' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
+      return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread || ment ? ' unread' : '') + (ment ? ' ment' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-name' },
           h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
           h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : 'لسه مفيش رسايل'),
-            mutedC ? h('small', {}, '🔕') : null, unread ? h('i', { class: 'dot' }) : null)));
+            mutedC ? h('small', {}, '🔕') : null, ment ? h('b', { class: 'ment-badge', title: 'حد عملك منشن هنا' }, '@ مطلوب') : unread ? h('i', { class: 'dot' }) : null)));
     };
     // الجديد الأول، وبعدين الأحدث
-    const order = items => items.sort((a, b) => (isUnread(b.id, b.doc, s) - isUnread(a.id, a.doc, s)) || sortKey(b).localeCompare(sortKey(a)));
+    const order = items => items.sort((a, b) => (isMentioned(b.id, b.doc, s) - isMentioned(a.id, a.doc, s)) || (isUnread(b.id, b.doc, s) - isUnread(a.id, a.doc, s)) || sortKey(b).localeCompare(sortKey(a)));
     const head = (t, items) => { const n = items.filter(e => isUnread(e.id, e.doc, s)).length; return h('small', { class: 'chat-group-t' }, t, n ? h('span', { class: 'chat-new' }, `${n} جديد`) : null); };
     const brandsN = new Set(list.filter(e => e.group === 'الأقسام').map(e => e.brandId)).size;
     listBox.replaceChildren(...groups.flatMap(g => {
@@ -112,7 +114,8 @@ export async function render({ store, member, user, brands = [] }) {
   }
 
   function openChat(id) {
-    active = id; offMsgs?.(); offMsgs = null; onDoc = null;
+    const hp = location.hash.split('/'); let wantThr = decodeURIComponent(hp[3] || '') === id ? decodeURIComponent(hp[4] || '') : ''; // جاي من إشعار رد في موضوع
+    active = id; offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
     history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();
@@ -122,7 +125,7 @@ export async function render({ store, member, user, brands = [] }) {
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
-    let last = [], replyTo = null, editing = null, filter = '', aboutTask = null, aboutLink = null;
+    let last = [], replyTo = null, editing = null, filter = '', aboutTask = null, aboutLink = null, aboutMulti = null; // aboutMulti = { links: [], tasks: [] } لما تختار أكتر من مهمة
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
     const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة…', maxlength: 4000 });
     const sendBtn = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
@@ -135,9 +138,10 @@ export async function render({ store, member, user, brands = [] }) {
     const ctxBar = h('div', { class: 'chat-ctx', hidden: true });
     const setCtx = () => {
       const m = editing || replyTo;
-      ctxBar.hidden = !m && !aboutTask && !aboutLink;
-      if (!m && aboutLink && !aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '🧭 رسالة عن'), h('small', {}, aboutLink.icon, ' ', aboutLink.label)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutLink = null; setCtx(); } }, '✕'));
-      if (!m && aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '📋 رسالة عن المهمة'), h('small', {}, aboutTask.title)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutTask = null; setCtx(); } }, '✕'));
+      ctxBar.hidden = !m && !aboutTask && !aboutLink && !aboutMulti;
+      if (!m && aboutMulti) { const n = aboutMulti.links.length + aboutMulti.tasks.length; return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, `📋 رسالة عن ${n} حاجة`), h('small', {}, [...aboutMulti.links.map(l => l.label), ...aboutMulti.tasks.map(t => t.title)].join(' · '))), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutMulti = null; setCtx(); } }, '✕')); }
+      if (!m && aboutLink && !aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '🧭 رسالة عن'), h('small', {}, aboutLink.icon, ' ', aboutLink.label)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutLink = null; aboutMulti = null; setCtx(); } }, '✕'));
+      if (!m && aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '📋 رسالة عن المهمة'), h('small', {}, aboutTask.title)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutTask = null; aboutMulti = null; setCtx(); } }, '✕'));
       if (!m) return ctxBar.replaceChildren();
       ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, editing ? '✏️ بتعدّل رسالتك' : '↩️ بترد على ' + (m.from === s.email ? 'نفسك' : m.name)), h('small', {}, m.sticker ? '🎭 ستيكر' : m.text)),
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
@@ -145,7 +149,8 @@ export async function render({ store, member, user, brands = [] }) {
     const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); };
     const post = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
-      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}) }); replyTo = null; if (!extra.sticker) { aboutTask = null; aboutLink = null; } setCtx(); return true; }
+      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}), ...(aboutMulti && !extra.sticker ? { ...(aboutMulti.links.length ? { links: aboutMulti.links } : {}), ...(aboutMulti.tasks[0] ? { taskId: aboutMulti.tasks[0].id } : {}) } : {}) });
+        if (aboutMulti && !extra.sticker) { const more = aboutMulti.tasks.slice(1); aboutMulti = null; for (const t of more) await store.chatSend(id, '📋 ' + t.title, e.name, { taskId: t.id }).catch(() => {}); } replyTo = null; if (!extra.sticker) { aboutTask = null; aboutLink = null; } setCtx(); return true; }
       catch (err) { fail(err); return false; }
       finally { sendBtn.disabled = false; }
     };
@@ -171,6 +176,16 @@ export async function render({ store, member, user, brands = [] }) {
     sendBtn.onclick = send;
     // لوحة الإيموجي/الستيكرات/المنشن (تحت الرسايل)
     const panel = h('div', { class: 'chat-panel', hidden: true });
+    const thr = h('div', { class: 'chat-thread', hidden: true }); // لوحة خيط الرد
+    // أي حاجة مفتوحة (قايمة إيموجي/منشن/مهام، أو أزرار رسالة) بتقفل لما تضغط في أي حتة تانية أو Esc
+    const closeOpen = ev => {
+      if (!pane.isConnected) return document.removeEventListener('pointerdown', closeOpen, true);
+      const t = ev.target;
+      if (!t.closest?.('.msg-row.act')) { actId = null; pane.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); }
+      if (!panel.hidden && !t.closest?.('.chat-panel, .chat-tools, .chat-input textarea')) panel.hidden = true;
+    };
+    document.removeEventListener('pointerdown', chatCloser.fn || (() => {}), true); chatCloser.fn = closeOpen;
+    document.addEventListener('pointerdown', closeOpen, true);
     const showPanel = (kind) => {
       if (!panel.hidden && panel.dataset.kind === kind) { panel.hidden = true; return; }
       panel.dataset.kind = kind; panel.hidden = false;
@@ -197,21 +212,53 @@ export async function render({ store, member, user, brands = [] }) {
         input.value = input.value.slice(0, start) + '@' + n + ' ' + input.value.slice(pos);
         picked.set(n, em); panel.hidden = true;
         input.selectionStart = input.selectionEnd = start + n.length + 2; input.focus();
-        if (isLeader(member)) tasksOf(em, n);
+        if (canNudge(member)) tasksOf(em, n);
       } }, avatar(n, em), n)));
     };
     // بعد منشن موظف (للقادة): مهامه المفتوحة، تختار واحدة فالرسالة تبقى كارت المهمة ويدوس «افتح»
+    // اختيار أكتر من مهمة: ☐ جنب كل سطر، والمختار بيتبعت مع بعض في رسالة واحدة (اللينكات) + كارت لكل مهمة فريق
+    const sel = new Map();
+    const selFoot = h('div', { class: 'mt-foot', hidden: true });
+    const paintFoot = () => { selFoot.hidden = !sel.size; selFoot.replaceChildren(h('span', {}, `☑ ${sel.size} مختارين`), h('button', { class: 'link', onclick: () => { sel.clear(); panel.querySelectorAll('.mt-ck.on').forEach(x => { x.classList.remove('on'); x.textContent = '☐'; }); paintFoot(); } }, 'شيل الاختيار'),
+      h('button', { class: 'primary small', onclick: () => useSel() }, 'تمام ✓')); };
+    const ck = (key, item) => { const b = h('span', { class: 'mt-ck' + (sel.has(key) ? ' on' : ''), role: 'checkbox', title: 'اختار أكتر من واحدة', onclick: ev => {
+      ev.stopPropagation(); ev.preventDefault(); if (sel.has(key)) sel.delete(key); else sel.set(key, item); b.classList.toggle('on', sel.has(key)); b.textContent = sel.has(key) ? '☑' : '☐'; paintFoot(); } }, sel.has(key) ? '☑' : '☐'); return b; };
+    const useSel = () => {
+      const items = [...sel.values()]; sel.clear(); paintFoot(); if (!items.length) return;
+      const pos = input.selectionStart ?? input.value.length, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) { const st = pos - m[2].length - 1; input.value = input.value.slice(0, st) + input.value.slice(pos); }
+      for (const it of items) for (const em of it.people || []) { const n = em !== s.email && people[em]; if (n) { picked.set(n, em); if (!input.value.includes('@' + n)) input.value = '@' + n + ' ' + input.value; } }
+      const links = items.filter(x => x.link).map(x => x.link).slice(0, 10), tasks = items.filter(x => x.task).map(x => x.task).slice(0, 10);
+      aboutTask = null; aboutLink = null; aboutMulti = null;
+      if (links.length + tasks.length === 1) { if (links[0]) aboutLink = links[0]; else aboutTask = tasks[0]; } else aboutMulti = { links, tasks };
+      setCtx(); grow(); panel.hidden = true; input.focus();
+    };
+    const openSel = kind => { if (panel.hidden || panel.dataset.kind !== kind) { sel.clear(); paintFoot(); } };
     const tasksOf = async (em, n) => {
+      openSel('mtasks');
       panel.dataset.kind = 'mtasks'; panel.hidden = false;
       panel.replaceChildren(h('small', { class: 'muted' }, `⏳ مهام ${n}…`));
-      let list = [];
-      try { list = await store.call('teamTask', { action: 'of', email: em }); } catch { list = []; }
+      // مهام الفريق + شغل رحلة المنتج اللي عليه (منتج واقف عند مرحلته)
+      const [list, jw] = await Promise.all([store.call('teamTask', { action: 'of', email: em }).catch(() => []), journeyWork().then(l => l.filter(t => t.people.includes(em))).catch(() => [])]);
       if (panel.dataset.kind !== 'mtasks') return;
-      if (!list.length) { panel.replaceChildren(h('small', { class: 'muted' }, `مفيش مهام مفتوحة لـ ${n} من عندك أو من فريقك.`)); setTimeout(() => { if (panel.dataset.kind === 'mtasks') panel.hidden = true; }, 2500); return; }
+      if (!list.length && !jw.length) { panel.replaceChildren(h('small', { class: 'muted' }, `مفيش مهام مفتوحة لـ ${n} من عندك أو من فريقك.`)); setTimeout(() => { if (panel.dataset.kind === 'mtasks') panel.hidden = true; }, 2500); return; }
       const today = new Date().toISOString().slice(0, 10);
+      const ago = iso => { const d = iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : 0; return d >= 1 ? `من ${d} يوم` : 'النهارده'; };
       panel.replaceChildren(h('div', { class: 'mt-head' }, h('b', {}, `📋 مهام ${n} المفتوحة`), h('button', { class: 'link', onclick: () => { panel.hidden = true; input.focus(); } }, 'من غير مهمة ✕')),
-        ...list.map(t => h('button', { class: 'mt-row', onclick: () => { aboutTask = t; aboutLink = null; setCtx(); panel.hidden = true; input.focus(); } },
-          h('span', {}, '📋 ', t.title), t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null)));
+        // شغل الرحلة متجمع بالمرحلة: تختار المرحلة كلها (مجمع) أو تفتح وتختار منتج واحد (مفرد)
+        ...(jw.length ? [h('small', { class: 'mt-brand' }, `🧭 رحلة المنتج (${jw.length})`), ...[...jw.reduce((m, t) => m.set(t.brandId + '|' + t.step.id, [...(m.get(t.brandId + '|' + t.step.id) || []), t]), new Map()).values()].flatMap(G => {
+          const st = G[0].step, jl = t => ({ brandId: t.brandId, module: 'products', tab: 'journey:mine', step: st.id, item: t.item, label: t.title.slice(0, 80), icon: st.icon || '🏷️' }), one = t => h('button', { class: 'mt-row mt-sub', onclick: () => {
+            aboutLink = jl(t); aboutTask = null; aboutMulti = null; setCtx(); panel.hidden = true; input.focus();
+          } }, h('span', {}, ck('j:' + t.id, { link: jl(t), people: t.people }), t.ret ? '↩️ ' : '🏷️ ', t.name || t.sku, t.sku && t.name ? h('small', { class: 'muted', dir: 'ltr' }, ' ' + t.sku) : null), h('small', { class: 'pill ' + (t.ret ? 'red' : 'gray') }, t.ret ? 'راجعة بملاحظة' : ago(t.since)));
+          if (G.length === 1) return [one(G[0])];
+          const subs = G.map(one), box = h('div', { class: 'mt-subs', hidden: G.length > 3 }, ...subs), back = G.filter(t => t.ret).length;
+          const tog = h('button', { class: 'link', onclick: ev => { ev.stopPropagation(); box.hidden = !box.hidden; tog.textContent = box.hidden ? `▾ اختار منتج (${G.length})` : '▴ اقفل'; } }, box.hidden ? `▾ اختار منتج (${G.length})` : '▴ اقفل');
+          const gl = { brandId: G[0].brandId, module: 'products', tab: 'journey:mine', step: st.id, label: `${st.name} · ${G.length} منتج`, icon: st.icon || '🧭' };
+          return [h('div', { class: 'mt-row mt-group' }, ck('g:' + G[0].brandId + st.id, { link: gl, people: G[0].people }), h('button', { class: 'link mt-all', onclick: () => {
+            aboutLink = gl; aboutTask = null; aboutMulti = null; setCtx(); panel.hidden = true; input.focus();
+          } }, h('span', {}, st.icon || '🧭', ' ', h('b', {}, st.name), ` · ${G.length} منتج`, back ? h('small', { style: 'color:#b3261e' }, ` (${back} راجعة)`) : null), h('small', { class: 'muted' }, ' كلهم مع بعض')), tog), box];
+        })] : []),
+        ...(list.length ? [jw.length ? h('small', { class: 'mt-brand' }, '✅ مهام الفريق') : null, ...list.map(t => h('button', { class: 'mt-row', onclick: () => { aboutTask = t; aboutLink = null; aboutMulti = null; setCtx(); panel.hidden = true; input.focus(); } },
+          h('span', {}, ck('t:' + t.id, { task: t, people: [t.assignee] }), '📋 ', t.title), t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null))] : []), selFoot);
     };
     // 🧭 مرحلة في رحلة المنتج (أو قسم): الرسالة فيها لينك بيودّي على الجزء ده، والناس اللي على المرحلة بيتعملهم منشن
     const stagesPick = async () => {
@@ -234,11 +281,11 @@ export async function render({ store, member, user, brands = [] }) {
       panel.replaceChildren(...(rows.length ? rows : [h('small', { class: 'muted' }, 'مفيش رحلة منتج متاحة ليك.')]));
     };
     // 📁 أي مكان في مكتبة الميديا: قسم (فيديوهات، كامبينات، خام…)، شهر خطة، أو قسم متجر/منتج في صور المنتجات. اللينك بيفتح الفولدر ده في المكتبة
-    const libBrands = brands.filter(b => b.modules?.content?.enabled && (b.modules.content.native || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
+    const libBrands = brands.filter(b => b.modules?.content?.enabled && (studioNative(b) || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
     const libPick = async (bid = null, sec = null, cat = null) => {
       if (bid == null && !panel.hidden && panel.dataset.kind === 'lib') { panel.hidden = true; return; }
       panel.dataset.kind = 'lib'; panel.hidden = false;
-      const choose = (b, lib, label, icon) => { aboutLink = { brandId: b.id, module: 'content', tab: 'content:content-media', lib, label: label.slice(0, 80), icon }; aboutTask = null; setCtx(); panel.hidden = true; input.focus(); };
+      const choose = (b, lib, label, icon) => { aboutLink = { brandId: b.id, module: 'content', tab: 'content:content-media', lib, label: label.slice(0, 80), icon }; aboutTask = null; aboutMulti = null; setCtx(); panel.hidden = true; input.focus(); };
       const row = (icon, text, hint, onclick) => h('button', { class: 'mt-row', onclick }, h('span', {}, icon, ' ', text), hint ? h('small', { class: 'muted' }, hint) : null);
       if (bid == null && libBrands.length !== 1) return panel.replaceChildren(h('small', { class: 'mt-brand' }, '📁 مكتبة الميديا'), ...libBrands.map(b => row('📚', b.name, '←', () => libPick(b.id))));
       const b = libBrands.find(x => x.id === (bid ?? libBrands[0]?.id)); if (!b) return panel.replaceChildren(h('small', { class: 'muted' }, 'مفيش مكتبة متاحة ليك.'));
@@ -278,26 +325,54 @@ export async function render({ store, member, user, brands = [] }) {
         ...prods.filter(p => p.category === cat).map(p => row('🖼️', p.name || p.sku, `${p.images.length} صورة`, () => choose(b, { sec, open: cat, prod: p.id }, `${secName(sec)} ← ${p.name || p.sku}`, '🖼️'))));
     };
     // 📋 أو # في الكتابة: كل المهام المفتوحة اللي تخصّك (نزّلتها، أو عليك، أو في فريقك). تختار واحدة فصاحبها بيتعمله منشن والرسالة بتبقى كارت المهمة
+    // شغل رحلة المنتج المفتوح (منتج واقف عند مرحلة): القادة ومدير المنتجات بيشوفوا الكل، والباقي اللي عليهم بس
+    const journeyWork = async () => {
+      const bs = brands.filter(b => b.modules?.products?.enabled && roleIn(member, b.id, 'products'));
+      if (!bs.length) return [];
+      const J = await import('./products/journey.js'), out = [];
+      await Promise.all(bs.map(async b => {
+        const [items, cfgs] = await Promise.all([store.mdocs(b.id, 'products', 'items').catch(() => []), store.mdocs(b.id, 'products', 'config').catch(() => [])]);
+        const raw = cfgs.find(x => x.id === 'journey'); if (!raw) return;
+        const cfg = J.normalize(raw), all = isLeader(member) || isFollower(member, b.id) || roleIn(member, b.id, 'products') === 'manager';
+        for (const t of J.myTasks(cfg, { email: s.email }, [], items.filter(i => !i.deleted && !i.journey?.pending), { all })) {
+          const ppl = J.peopleOf(cfg, t.step.id), ret = (t.doc.journey?.steps || {})[t.step.id]?.returned;
+          out.push({ kind: 'journey', id: `${b.id}:${t.id}:${t.step.id}`, brandId: b.id, item: t.id, step: t.step, sku: t.doc.sku || '', name: t.doc.name || '', since: t.since, ret: !!ret, people: ppl,
+            title: `${t.doc.name || t.doc.sku} ← ${t.step.name}`, who: ppl.map(e => people[e] || cfg.names?.[e] || e.split('@')[0]).join('، ') });
+        }
+      }));
+      return out.sort((a, z) => (z.ret - a.ret) || String(a.since || '').localeCompare(String(z.since || '')));
+    };
+    // 📋 أو # في الكتابة: كل المهام المفتوحة اللي تخصّك (نزّلتها، أو عليك، أو في فريقك) + شغل رحلة المنتج. تختار واحدة فصاحبها بيتعمله منشن
     const taskPick = async (q = '') => {
+      openSel('tpick');
       panel.dataset.kind = 'tpick'; panel.hidden = false;
-      if (!taskPick.list) { panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل المهام…')); try { taskPick.list = await store.call('teamTask', { action: 'open' }); } catch { taskPick.list = []; } setTimeout(() => { taskPick.list = null; }, 60000); }
+      if (!taskPick.list) { panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل المهام…'));
+        const [tt, jj] = await Promise.all([store.call('teamTask', { action: 'open' }).catch(() => []), journeyWork().catch(() => [])]);
+        taskPick.list = { tasks: tt || [], journey: jj }; setTimeout(() => { taskPick.list = null; }, 60000); }
       if (panel.dataset.kind !== 'tpick') return;
-      const today = new Date().toISOString().slice(0, 10), qq = q.toLowerCase();
-      const list = taskPick.list.filter(t => !qq || (t.title + ' ' + (t.assigneeName || t.assignee)).toLowerCase().includes(qq)).slice(0, 40);
+      const today = new Date().toISOString().slice(0, 10), qq = q.toLowerCase(), hit = t => !qq || [t.title, t.assigneeName, t.assignee, t.who, t.sku].join(' ').toLowerCase().includes(qq);
+      const tasks = taskPick.list.tasks.filter(hit).slice(0, 40), jw = taskPick.list.journey.filter(hit).slice(0, 60);
+      const clearHash = () => { const pos = input.selectionStart ?? input.value.length, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) { const st = pos - m[2].length - 1; input.value = input.value.slice(0, st) + input.value.slice(pos); } };
+      const mention = em => { const n = em !== s.email && people[em]; if (n) { picked.set(n, em); if (!input.value.includes('@' + n)) input.value = '@' + n + ' ' + input.value; } };
+      const done = () => { setCtx(); grow(); panel.hidden = true; input.focus(); };
+      const ago = iso => { const d = iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : 0; return d >= 1 ? `من ${d} يوم` : 'النهارده'; };
       panel.replaceChildren(h('div', { class: 'mt-head' }, h('b', {}, '📋 منشن مهمة'), h('button', { class: 'link', onclick: () => { panel.hidden = true; input.focus(); } }, '✕')),
-        ...(list.length ? list.map(t => h('button', { class: 'mt-row', onclick: () => {
-          const pos = input.selectionStart ?? input.value.length, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/);
-          if (m) { const st = pos - m[2].length - 1; input.value = input.value.slice(0, st) + input.value.slice(pos); }
-          const n = t.assignee !== s.email && (people[t.assignee] || t.assigneeName);
-          if (n) { picked.set(n, t.assignee); if (!input.value.includes('@' + n)) input.value = '@' + n + ' ' + input.value; }
-          aboutTask = t; aboutLink = null; setCtx(); grow(); panel.hidden = true; input.focus();
-        } }, h('span', {}, '📋 ', t.title, h('small', { class: 'muted' }, ' · ', t.assignee === s.email ? 'عليك' : (people[t.assignee] || t.assigneeName || t.assignee).split(' ')[0])),
-          t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null)) : [h('small', { class: 'muted' }, q ? 'مفيش مهمة بالاسم ده.' : 'مفيش مهام مفتوحة تخصّك.')]));
+        ...(jw.length ? [h('small', { class: 'mt-brand' }, '🧭 رحلة المنتج'), ...jw.map(t => { const jl = { brandId: t.brandId, module: 'products', tab: 'journey:mine', step: t.step.id, item: t.item, label: t.title.slice(0, 80), icon: t.step.icon || '🏷️' }; return h('button', { class: 'mt-row', onclick: () => {
+          clearHash(); t.people.forEach(mention);
+          aboutLink = jl; aboutTask = null; aboutMulti = null; done();
+        } }, h('span', {}, ck('j:' + t.id, { link: jl, people: t.people }), t.ret ? '↩️ ' : (t.step.icon || '🏷️') + ' ', t.title, h('small', { class: 'muted' }, t.who ? ' · ' + t.who.split('، ').map(x => x.split(' ')[0]).join('، ') : '')),
+          h('small', { class: 'pill ' + (t.ret ? 'red' : 'gray') }, t.ret ? 'راجعة بملاحظة' : ago(t.since))); })] : []),
+        ...(tasks.length ? [jw.length ? h('small', { class: 'mt-brand' }, '✅ مهام الفريق') : null, ...tasks.map(t => h('button', { class: 'mt-row', onclick: () => {
+          clearHash(); mention(t.assignee);
+          aboutTask = t; aboutLink = null; aboutMulti = null; done();
+        } }, h('span', {}, ck('t:' + t.id, { task: t, people: [t.assignee] }), '📋 ', t.title, h('small', { class: 'muted' }, ' · ', t.assignee === s.email ? 'عليك' : (people[t.assignee] || t.assigneeName || t.assignee).split(' ')[0])),
+          t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null))] : []),
+        ...(!tasks.length && !jw.length ? [h('small', { class: 'muted' }, q ? 'مفيش مهمة بالاسم ده.' : 'مفيش مهام مفتوحة تخصّك.')] : []), selFoot);
     };
     const hashAt = () => { const pos = input.selectionStart ?? 0, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) taskPick(m[2]); else if (panel.dataset.kind === 'tpick' && !panel.hidden) panel.hidden = true; };
     input.addEventListener('input', () => { mentionAt(); hashAt(); grow(); });
     input.addEventListener('keydown', ev => {
-      if (ev.key === 'Escape') { if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
+      if (ev.key === 'Escape') { actId = null; msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
       if (ev.key === 'ArrowUp' && !input.value && !editing) { // سهم لفوق = عدّل آخر رسالة ليك
         const mine = [...last].reverse().find(m => m.from === s.email && !m.deleted && !m.sticker);
         if (mine) { ev.preventDefault(); startEdit(mine); } return;
@@ -309,6 +384,13 @@ export async function render({ store, member, user, brands = [] }) {
     });
     // مرفقات: زرار 📎، أو لزق صورة، أو سحبها على المحادثة
     const fileIn = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { sendFiles([...fileIn.files]); fileIn.value = ''; } });
+    // سحب وإفلات: اسحب صور أو ملفات من الجهاز على المحادثة فتتبعت
+    const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
+    let dragN = 0;
+    pane.ondragenter = ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragN++; pane.classList.add('drop'); };
+    pane.ondragover = ev => { if (hasFiles(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } };
+    pane.ondragleave = () => { if (--dragN <= 0) { dragN = 0; pane.classList.remove('drop'); } };
+    pane.ondrop = ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragN = 0; pane.classList.remove('drop'); const fs = [...ev.dataTransfer.files]; if (fs.length) sendFiles(fs); };
     const sendFiles = async files => {
       for (const f of files.slice(0, 10)) {
         alertBox.textContent = `⏳ بيرفع ${f.name}…`;
@@ -410,7 +492,7 @@ export async function render({ store, member, user, brands = [] }) {
         h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
         h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute)),
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
-      recBar, inputRow, alertBox);
+      recBar, inputRow, alertBox, thr);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
     // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
@@ -440,23 +522,24 @@ export async function render({ store, member, user, brands = [] }) {
             mineT && st === 'done' && last ? back : null,
             judge && st === 'done' && last ? [ok, redo] : null,
             last ? undoOk : null,
-            !mineT && st === 'open' && isLeader(member) && last ? nudge : null,
+            !mineT && st === 'open' && canNudge(member) && last ? nudge : null,
             (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t); } }, '💬 كلّمه') : null,
             h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
           msgEl));
     };
     // لينك مكان الشغل: بيفتح القسم على التاب والمرحلة (رحلة المنتج ← «مطلوب مني» عند الجزء ده)
-    const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
+    const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.item) sessionStorage.setItem('mahal_jitem', `${l.item}:${l.step || ''}`); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
       h('span', {}, l.icon || '🔗'), h('b', {}, l.label), h('small', {}, 'افتح ←'));
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
-    const bubble = (m, first, lastOfRun) => {
+    const bubble = (m, first, lastOfRun, inThr = false) => {
       const mine = m.from === s.email;
       const reacts = Object.entries(m.reactions || {}).filter(([, l]) => l?.length);
       const bar = m.deleted ? null : h('div', { class: 'msg-acts' },
         REACTIONS.slice(0, 6).map(r => h('button', { title: 'تفاعل', onclick: ev => { ev.stopPropagation(); act(m, 'react', { emoji: r }); } }, r)),
-        h('button', { title: 'رد', onclick: ev => { ev.stopPropagation(); startReply(m); } }, '↩️'),
+        !inThr && !m.thread ? h('button', { title: 'رد في موضوع (الردود تتجمّع لوحدها)', onclick: ev => { ev.stopPropagation(); openThread(m); } }, '🧵') : null,
+        !inThr ? h('button', { title: 'رد بالاقتباس في الشات', onclick: ev => { ev.stopPropagation(); startReply(m); } }, '↩️') : null,
         !m.sticker ? h('button', { title: 'نسخ', onclick: ev => { ev.stopPropagation(); navigator.clipboard?.writeText(m.text); } }, '📋') : null,
-        mine && !m.sticker && Date.now() - new Date(m.at) < 86400000 ? h('button', { title: 'تعديل', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
+        mine && !m.sticker && !m.task && Date.now() - new Date(m.at) < 7 * 86400000 ? h('button', { title: 'عدّل الرسالة', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
         canPinHere ? h('button', { title: 'ثبّت فوق المحادثة', onclick: ev => { ev.stopPropagation(); act(m, 'pin'); } }, '📌') : null,
         isLeader(member) && !m.sticker ? h('button', { title: 'اعملها مهمة', onclick: ev => { ev.stopPropagation(); toTask(m); } }, '✅') : null,
         mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
@@ -468,19 +551,73 @@ export async function render({ store, member, user, brands = [] }) {
         : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
       const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },
         h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
-      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : ''), 'data-id': m.id },
+      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : '') + (actId === m.id ? ' act' : ''), 'data-id': m.id },
         !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
-        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); } },
+        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); actId = on ? null : m.id; } },
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
-          quote, body, m.link && !m.deleted ? linkChip(m.link) : null,
+          !inThr && m.thread && m.echo ? h('a', { class: 'msg-inthr', onclick: ev => { ev.stopPropagation(); openThread({ id: m.thread }); } }, '🧵 رد في موضوع · افتحه') : null,
+          quote, body, m.link && !m.deleted ? linkChip(m.link) : null, !m.deleted && Array.isArray(m.links) ? m.links.map(linkChip) : null,
           h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
             mine && !m.deleted ? ticks(m) : null),
-          mine && !m.deleted && !isDm ? seenLine(m) : null,
+          mine && !m.deleted && !isDm && !inThr ? seenLine(m) : null,
+          !inThr && m.threadN ? threadChip(m) : null,
           bar),
         );
+      // أي زرار في أزرار الرسالة (تفاعل، رد، تعديل…) بيقفلها بعد ما يشتغل
+      bar?.addEventListener('click', ev => { if (ev.target.closest('button')) { actId = null; setTimeout(() => row.classList.remove('act'), 0); } }, true);
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
     };
+    // ── خيط الرد: لوحة جنب الشات (شاشة كاملة على الموبايل) ──
+    let thrId = null, offThr = null, thrList = [];
+    const ago = t => { const d = (Date.now() - new Date(t)) / 60000; return d < 1 ? 'دلوقتي' : d < 60 ? `من ${Math.round(d)} د` : d < 1440 ? `من ${Math.round(d / 60)} س` : shortTime(t); };
+    const nReplies = n => n === 1 ? 'رد' : n === 2 ? 'ردّين' : `${n} ${n <= 10 ? 'ردود' : 'رد'}`;
+    const threadChip = m => h('button', { class: 'thr-chip', onclick: ev => { ev.stopPropagation(); openThread(m); } },
+      h('span', { class: 'thr-avs' }, (m.threadPeople || []).slice(-3).map(em => avatar(people[em] || em, em))),
+      h('b', {}, '💬 ' + nReplies(m.threadN)),
+      m.threadAt ? h('small', {}, 'آخر رد ' + ago(m.threadAt?.toDate?.() || m.threadAt)) : null);
+    const thrIn = h('textarea', { rows: 1, placeholder: 'رد في الموضوع…', maxlength: 4000 });
+    const thrEcho = h('input', { type: 'checkbox' });
+    const thrSend = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
+    const thrBody = h('div', { class: 'thr-msgs' });
+    const thrMentions = t => Object.entries(people).filter(([em, nm]) => em !== s.email && nm && t.includes('@' + nm)).map(([em]) => em).slice(0, 30);
+    const sendThr = async () => {
+      const t = thrIn.value.trim(); if (!t || !thrId) return;
+      thrSend.disabled = true;
+      try { await store.chatSend(id, t, e.name, { thread: thrId, ...(thrEcho.checked ? { echo: true } : {}), mentions: thrMentions(t) }); thrIn.value = ''; thrIn.style.height = 'auto'; thrEcho.checked = false; }
+      catch (err) { fail(err); }
+      finally { thrSend.disabled = false; thrIn.focus(); }
+    };
+    thrSend.onclick = sendThr;
+    thrIn.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ev.shiftKey && matchMedia('(min-width: 800px)').matches) { ev.preventDefault(); sendThr(); } if (ev.key === 'Escape') closeThread(); });
+    thrIn.addEventListener('input', () => { thrIn.style.height = 'auto'; thrIn.style.height = Math.min(thrIn.scrollHeight, 120) + 'px'; });
+    const paintThr = () => {
+      if (!thrId) return;
+      const root = last.find(x => x.id === thrId);
+      const atBottom = thrBody.scrollHeight - thrBody.scrollTop - thrBody.clientHeight < 80;
+      thrBody.replaceChildren(
+        root ? h('div', { class: 'thr-root' }, ...bubble(root, true, true, true)) : h('small', { class: 'muted thr-old' }, 'الرسالة الأصلية قديمة ومش ظاهرة هنا.'),
+        h('div', { class: 'thr-sep' }, thrList.length ? nReplies(thrList.length) : 'لسه مفيش ردود. ابدأ انت.'),
+        ...thrList.flatMap((m, i) => { const p = thrList[i - 1], n = thrList[i + 1]; return bubble(m, !p || p.from !== m.from, !n || n.from !== m.from, true); }));
+      if (atBottom || thrList.at(-1)?.from === s.email) thrBody.scrollTop = thrBody.scrollHeight;
+    };
+    const closeThread = () => {
+      offThr?.(); offThr = null; thrId = null; thr.hidden = true; pane.classList.remove('thr');
+      if (msgs.isConnected) history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
+    };
+    function openThread(m) {
+      offThr?.(); thrId = m.id; thrList = []; thr.hidden = false; pane.classList.add('thr');
+      history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id) + '/' + m.id);
+      thr.replaceChildren(
+        h('div', { class: 'thr-head' }, h('span', {}, h('b', {}, '🧵 الموضوع'), h('small', { class: 'muted' }, ' · ' + e.name)), h('button', { class: 'link', title: 'اقفل (Esc)', onclick: closeThread }, '✕')),
+        thrBody,
+        h('div', { class: 'thr-input' },
+          !isDm ? h('label', { class: 'thr-echo' }, thrEcho, ' ابعته للمحادثة كمان') : null,
+          h('div', { class: 'thr-row' }, thrIn, thrSend)));
+      paintThr();
+      offThr = store.watchThread(id, m.id, list => { if (!thr.isConnected) return offThr?.(); if (thrId !== m.id) return; thrList = list; paintThr(); });
+      setTimeout(() => { thrBody.scrollTop = thrBody.scrollHeight; if (matchMedia('(min-width: 800px)').matches) thrIn.focus(); }, 60);
+    }
     const other = e.dm, otherSeen = () => (other && find(id)?.doc?.seen?.[other]) || '';
     // مين شاف رسالتي: كل اللي وقت قرايته بعد الرسالة (غيري)
     const seenBy = m => Object.entries(find(id)?.doc?.seen || {}).filter(([em, t]) => em !== s.email && em !== m.from && t && t >= m.at).map(([em]) => people[em] || em.split('@')[0]);
@@ -506,7 +643,8 @@ export async function render({ store, member, user, brands = [] }) {
     };
     function paint() {
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
-      const list = filter ? last.filter(m => !m.deleted && ((m.text || '').toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter))) : last;
+      const main = last.filter(m => !m.thread || m.echo); // ردود الخيوط مابتظهرش في الشات الرئيسي
+      const list = filter ? main.filter(m => !m.deleted && ((m.text || '').toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter))) : main;
       let lastDay = '', prev = null;
       taskLast.clear(); for (const m of last) if (m.task && !m.deleted) taskLast.set(m.task.id, m.id);
       const out = list.flatMap((m, i) => {
@@ -523,16 +661,18 @@ export async function render({ store, member, user, brands = [] }) {
     }
     offMsgs = store.watchMessages(id, list => {
       if (!msgs.isConnected) return offMsgs?.();
-      last = list; paint(); markSeen();
+      last = list; paint(); paintThr(); markSeen();
+      if (wantThr && !thrId && /^[\w-]{1,40}$/.test(wantThr)) { const w = wantThr; wantThr = ''; openThread(last.find(x => x.id === w) || { id: w }); }
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
     });
     // جاية من «💬» في مهمة: منشن للطرف التاني والرسالة مربوطة بالمهمة
     try {
       const pf = JSON.parse(sessionStorage.getItem('mahal_chat_task') || 'null');
-      if (pf && isDm && e.dm === pf.to) {
+      if (pf && (pf.chat === id || (isDm && e.dm === pf.to))) {
         sessionStorage.removeItem('mahal_chat_task');
-        aboutTask = pf.task; const nm = people[pf.to] || pf.toName; picked.set(nm, pf.to);
-        input.value = '@' + nm + ' '; setCtx(); grow();
+        if (pf.task) aboutTask = pf.task; if (pf.link) aboutLink = pf.link;
+        const to = [].concat(pf.to || []), tags = to.map(em => { const nm = people[em] || pf.names?.[em] || pf.toName || em.split('@')[0]; picked.set(nm, em); return '@' + nm; });
+        input.value = tags.join(' ') + ' '; setCtx(); grow();
         setTimeout(() => { input.focus(); input.selectionStart = input.selectionEnd = input.value.length; }, 80);
       }
     } catch { }

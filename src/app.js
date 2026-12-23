@@ -1,16 +1,18 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
 import { store, iosNotInstalled, deviceName } from './core/store.js';
+import { setCurrency } from './core/currency.js';
+import { setStore } from './core/store-name.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
-import { uiPrompt } from './core/dialog.js';
+import { uiPrompt, uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
-import { normalizePhone } from './core/phone-model.js';
+import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
-import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
+import { startChat, stopChat, onChat, unreadChats, mentionedChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
@@ -171,16 +173,18 @@ async function route() {
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
+  setCurrency(brandId === 'all' ? 'SAR' : brand.currency); setStore(brand);
   applyTheme(brand);
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
   // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
   const mods = all.filter(m => !m.parent && !m.under && !((m.hub || m.hubPick) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
-  mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
+  const ord = m => MODULES.findIndex(x => x.id === m.id);
+  mods.sort((a, b) => ord(a) - ord(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
   const up = asked?.parent || asked?.under;
-  const mod = up ? moduleById(up) : asked || mods[0];
+  const mod = up ? mods.find(m => m.id === up) || moduleById(up) : asked || mods[0];
   const tab = up ? asked.id : null;
   if (location.hash !== `#/${brand.id}/${tab || mod.id}`) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
 
@@ -214,7 +218,7 @@ function firstRun() {
         const name = await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }); if (!name) return;
         const id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : null }) || '').trim().toLowerCase();
         if (!id) return;
-        add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} }, blank);
+        add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, rules: {} }, blank);
       },
     }, '+ براند جديد فاضي');
     templates.append(blank);
@@ -297,12 +301,18 @@ function renderShell(brand, mods, main, active) {
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
       h('button', { class: 'link', onclick: signOut }, 'خروج')));
 
-  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات' }, '🔔', h('b', { class: 'badge' }));
+  // الجرس بيفتح قايمة عايمة (آخر الإشعارات + امسح الكل + لينك الصفحة كلها)
+  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات', onclick: e => { e.preventDefault(); e.stopPropagation(); toggleNotePanel(bell, here); } }, '🔔', h('b', { class: 'badge' }));
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
-  const paintChat = () => { if (!chatB) return; const c = unreadChats(); chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; };
+  // زرار الشات العايم تحت في كل الشاشات (ماعدا الشات نفسه): عدد المحادثات الجديدة، و«@» حمرا لو حد عملك منشن
+  const fab = ctx.member ? h('a', { class: 'chat-fab', href: '#/all/chat', title: 'الشات' }, '💬', h('b', { class: 'fab-n' }), h('b', { class: 'fab-at', title: 'حد عملك منشن' }, '@')) : null;
+  const paintChat = () => { const c = unreadChats(), mn = mentionedChats();
+    if (chatB) { chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; }
+    if (fab) { fab.hidden = location.hash.startsWith('#/all/chat'); fab.querySelector('.fab-n').textContent = c > 99 ? '99+' : c || ''; fab.classList.toggle('has', c > 0); fab.classList.toggle('ment', mn > 0); fab.title = mn ? `الشات · ${mn} منشن ليك` : c ? `الشات · ${c} جديد` : 'الشات'; } };
   paintChat(); offChatBadge?.(); offChatBadge = onChat(paintChat);
+  if (fab) addEventListener('hashchange', () => { fab.hidden = location.hash.startsWith('#/all/chat'); });
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
@@ -310,29 +320,67 @@ function renderShell(brand, mods, main, active) {
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       ctx.viewAs ? null : pushBar(),
-      main)));
+      main), fab));
 }
 let offBell = null, offChatBadge = null;
 
-// شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل (أو الشخص يقول «بعدين» = يختفي 3 أيام)
+// القايمة العايمة بتاعة الجرس. بتتقفل بالضغط برّه، Esc، فتح إشعار، أو تغيير الصفحة.
+let notePanel = null;
+function closeNotePanel() { notePanel?.remove(); notePanel = null; }
+async function toggleNotePanel(bell, here) {
+  if (notePanel) return closeNotePanel();
+  const { noteList, clearAll } = await import('./modules/notifications.js');
+  const panel = notePanel = h('div', { class: 'note-pop', role: 'dialog', 'aria-label': 'الإشعارات', onclick: e => e.stopPropagation() },
+    h('div', { class: 'note-pop-head' }, h('b', {}, '🔔 الإشعارات'),
+      h('button', { class: 'link danger', onclick: () => clearAll(store) }, '🗑 امسح الكل'),
+      h('button', { class: 'link', title: 'اقفل', onclick: closeNotePanel }, '✕')),
+    h('div', { class: 'note-pop-body' }, noteList(store, { limit: 30, onGo: closeNotePanel })),
+    h('a', { class: 'note-pop-foot', href: `#/${here}/notifications`, onclick: closeNotePanel }, 'كل الإشعارات وإرسال إشعار ←'));
+  document.body.append(panel);
+  panel.style.top = Math.max(8, bell.getBoundingClientRect().bottom + 6) + 'px';
+  const away = e => { if (!panel.isConnected) return done(); if (!panel.contains(e.target) && !bell.contains(e.target)) closeNotePanel(); };
+  const esc = e => { if (e.key === 'Escape') closeNotePanel(); };
+  const done = () => { document.removeEventListener('click', away); document.removeEventListener('keydown', esc); window.removeEventListener('hashchange', closeNotePanel); };
+  document.addEventListener('click', away); document.addEventListener('keydown', esc); window.addEventListener('hashchange', closeNotePanel);
+  const obs = new MutationObserver(() => { if (!panel.isConnected) { done(); obs.disconnect(); } });
+  obs.observe(document.body, { childList: true });
+}
+
+// شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل.
+// اللي مالوش ولا جهاز متسجل خالص: الشريط مالوش «بعدين»، ورسالة بتطلع كل ما يفتح المنصة، ومهمته بتتقفل لوحدها أول ما يفعّل.
+// اللي عنده جهاز تاني متسجل: «بعدين» بيخفي الشريط 3 أيام زي الأول.
+let myDevices = null;
 function pushBar() {
   if (store.mode === 'demo' || !('Notification' in window && 'serviceWorker' in navigator) && !iosNotInstalled()) return null;
   const k = 'mahal_pushbar_' + ctx.user.email;
-  if (Date.now() < +(localStorage.getItem(k) || 0)) return null;
   const bar = h('div', { class: 'viewas-bar push-bar' });
-  const later = h('button', { class: 'ghost', onclick: () => { localStorage.setItem(k, Date.now() + 3 * 864e5); bar.remove(); } }, 'بعدين');
-  store.pushState().then(st => {
-    if (iosNotInstalled()) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later);
+  // بعد التفعيل: نسأل السيرفر تاني عشان يقفل مهمة «فعّل الإشعارات» لو موجودة
+  const enable = async () => { await store.enablePush(); myDevices = store.call('pushNudge', { action: 'me' }).catch(() => ({ devices: 1 })); };
+  myDevices ||= store.call('pushNudge', { action: 'me' }).catch(() => ({ devices: 1 })); // مرة واحدة في الفتحة، مش مع كل صفحة
+  Promise.all([store.pushState(), myDevices]).then(([st, { devices }]) => {
+    const must = !devices;
+    if (!must && Date.now() < +(localStorage.getItem(k) || 0)) return bar.remove();
+    const later = must ? null : h('button', { class: 'ghost', onclick: () => { localStorage.setItem(k, Date.now() + 3 * 864e5); bar.remove(); } }, 'بعدين');
+    const ios = iosNotInstalled();
+    if (ios) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later || '');
     else if (st === 'off') {
       const msg = h('span', {}, '🔔 فعّل الإشعارات على الجهاز ده عشان المهام والتنبيهات توصلك حتى والمنصة مقفولة.');
       const on = h('button', { onclick: async () => {
         on.disabled = true;
-        try { await store.enablePush(); msg.textContent = '✓ الإشعارات اتفعلت على الجهاز ده.'; on.remove(); later.remove(); setTimeout(() => bar.remove(), 4000); }
+        try { await enable(); msg.textContent = '✓ الإشعارات اتفعلت على الجهاز ده.'; on.remove(); later?.remove(); setTimeout(() => bar.remove(), 4000); }
         catch (e) { msg.textContent = '⚠️ ' + e.message; on.disabled = false; }
       } }, 'فعّل');
       bar.append(msg, h('span', { class: 'chips' }, on, later));
-    } else if (st === 'denied') bar.append(h('span', {}, '🔕 المتصفح مانع الإشعارات للمنصة. افتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.'), later);
-    else bar.remove();
+    } else if (st === 'denied') bar.append(h('span', {}, '🔕 المتصفح مانع الإشعارات للمنصة. افتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.'), later || '');
+    else return bar.remove();
+    // مرة كل فتحة للي مالوش ولا جهاز
+    if (must && !sessionStorage.getItem('mahal_pushask')) {
+      sessionStorage.setItem('mahal_pushask', '1');
+      if (ios || st === 'denied') uiAlert(ios ? 'فعّل الإشعارات على الآيفون\nمن غيرها المنشن والمهام والتذكيرات مش هتوصلك والمنصة مقفولة.\n- افتح المنصة من Safari\n- زرار المشاركة ⬆️ ← «إضافة إلى الصفحة الرئيسية»\n- افتحها من الأيقونة الجديدة ودوس «فعّل»'
+        : 'الإشعارات مقفولة للمنصة\nافتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات، وبعدين افتح المنصة تاني.', { tone: 'warn' });
+      else uiAction('فعّل الإشعارات على الجهاز ده؟\nمن غيرها المنشن والمهام والتذكيرات مش هتوصلك والمنصة مقفولة. الرسالة دي هتفضل تطلع لحد ما تفعّل.', enable, { ok: 'فعّل' })
+        .then(ok => { if (ok) bar.remove(); });
+    }
   });
   return bar;
 }
@@ -390,13 +438,14 @@ const or = () => h('div', { class: 'or' }, h('span', {}, 'أو'));
 // الإيميل والباسورد + «نسيت كلمة المرور» (نفس اللينك لأول مرة). مفيش تسجيل جديد: الإيميل لازم يكون في الفريق.
 function passwordForm(msg) {
   const last = localStorage.getItem('mahal_last_email') || '';
-  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', inputmode: 'email', dir: 'ltr', placeholder: 'الإيميل', value: last, required: true });
+  const email = h('input', { type: PHONE_LOGIN ? 'text' : 'email', name: 'email', autocomplete: 'username', autocapitalize: 'none', inputmode: 'email', dir: 'ltr', placeholder: PHONE_LOGIN ? 'الإيميل أو رقم الموبايل' : 'الإيميل', value: last, required: true });
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', dir: 'ltr', placeholder: 'الباسورد', required: true });
   const show = h('button', { type: 'button', class: 'link small', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; show.textContent = pass.type === 'password' ? 'إظهار' : 'إخفاء'; } }, 'إظهار');
   const go = h('button', { class: 'primary', type: 'submit' }, 'دخول');
   const forgot = h('button', { type: 'button', class: 'link small', onclick: async () => {
     const e = email.value.trim();
-    if (!e || !email.checkValidity()) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
+    if (normalizePhone(e)) { msg.textContent = 'مدير النظام هو اللي بيعمل كلمة مرور جديدة للي بيدخل برقمه. أو ادخل بكود من «📱 الدخول برقم الموبايل».'; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
     forgot.disabled = true; msg.textContent = 'بيبعت…';
     try { await store.passwordLink(e); localStorage.setItem('mahal_last_email', e.toLowerCase()); msg.textContent = `✓ لو ${e} متضاف في الفريق، هيوصله إيميل فيه لينك تعمل منه باسورد جديد. بُص في الـ Spam كمان.`; }
     catch (err) { msg.textContent = '⚠️ ' + err.message; }
@@ -426,7 +475,7 @@ function phoneForm(msg) {
   };
   const send = async () => {
     const phone = normalizePhone(num.value);
-    if (!phone) { msg.textContent = '⚠️ اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.'; num.focus(); return; }
+    if (!phone) { msg.textContent = '⚠️ ' + PHONE_HINT; num.focus(); return; }
     go.disabled = again.disabled = true; msg.textContent = 'بيبعت الكود…';
     try {
       confirm = await store.phoneCode(phone); localStorage.setItem('mahal_last_phone', phone);

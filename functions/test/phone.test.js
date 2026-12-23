@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { phoneHandlers, LIMITS } from '../src/phone.js';
-import { normalizePhone, isPhoneMember, phoneMemberId } from '../src/phone-model.js';
+import { localPhone, normalizePhone, isPhoneMember, phoneMemberId } from '../src/phone-model.js';
 import { claimPatch } from '../src/password.js';
 
 class HttpsError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
@@ -21,7 +21,7 @@ function fakes({ members = {}, users = [] } = {}) {
   const get = async f => { const u = list.find(f); if (!u) throw Object.assign(new Error('x'), { code: 'auth/user-not-found' }); return u; };
   const auth = {
     getUserByEmail: e => get(u => u.email === e), getUserByPhoneNumber: p => get(u => u.phoneNumber === p),
-    createUser: async u => { log.push(['create', u.email]); list.push({ uid: 'new', providerData: [], ...u }); },
+    createUser: async u => { log.push(['create', u.email]); const n = { uid: 'new', providerData: [], ...u }; list.push(n); return n; },
     updateUser: async (uid, v) => { log.push(['update', uid, v]); Object.assign(list.find(u => u.uid === uid), v); },
     deleteUser: async uid => { log.push(['delete', uid]); list.splice(list.findIndex(u => u.uid === uid), 1); },
     revokeRefreshTokens: async uid => { log.push(['revoke', uid]); },
@@ -31,14 +31,17 @@ function fakes({ members = {}, users = [] } = {}) {
     requireAdmin: async a => { if (!a?.admin) throw new HttpsError('permission-denied', 'x'); return 'admin@x.com'; } });
   const start = (phone, ip = '1.1.1.1') => h.start({ data: { phone }, rawRequest: { headers: { 'x-forwarded-for': ip } } });
   const manage = (data, admin = true) => h.manage({ data, auth: { admin } });
-  return { start, manage, docs, list, log, tick: ms => { t += ms; } };
+  const byPass = phone => h.start({ data: { phone, mode: 'password' }, rawRequest: { headers: { 'x-forwarded-for': '1' } } });
+  return { start, byPass, manage, docs, list, log, tick: ms => { t += ms; } };
 }
 const code = c => e => e.code === c;
 
 test('موبايل: توحيد شكل الرقم', () => {
   for (const v of ['0501234567', '501234567', '+966501234567', '00966 50 123 4567', '9660501234567', '٠٥٠١٢٣٤٥٦٧']) assert.equal(normalizePhone(v), SA, v);
   for (const v of ['01012345678', '1012345678', '+20 101 234 5678', '201012345678']) assert.equal(normalizePhone(v), EG, v);
-  for (const v of ['', null, '12345', '0112345678', '+15551234567', '+971501234567', 'a@x.com', '05012345678']) assert.equal(normalizePhone(v), null, String(v));
+  for (const v of ['771234567', '0771234567', '+967 771 234 567', '00967771234567', '٧٧١٢٣٤٥٦٧']) assert.equal(normalizePhone(v), '+967771234567', v);
+  assert.deepEqual([SA, EG, '+967771234567'].map(localPhone), ['0501234567', '01012345678', '771234567']);
+  for (const v of ['', null, '12345', '0112345678', '+15551234567', '+971501234567', 'a@x.com', '05012345678', '721234567', '+96777123456', '01771234567']) assert.equal(normalizePhone(v), null, String(v));
 });
 
 test('موبايل: نسخة المتصفح هي نفسها نسخة السيرفر', () => {
@@ -119,4 +122,20 @@ test('موبايل: عضو من غير إيميل بياخد هوية داخلي
   assert.ok(isPhoneMember(email));
   await f.start(SA);
   assert.equal(f.list[0].email, email); assert.equal(f.list[0].emailVerified, true);
+});
+
+test('موبايل: كلمة مرور لعضو من غير إيميل من مدير النظام بس، وبتشتغل برقمه من غير رسالة', async () => {
+  const f = fakes({ members: { 'a@x.com': { phone: EG } } });
+  const { email } = await f.manage({ action: 'add', name: 'مخزن', phone: SA });
+  await assert.rejects(f.manage({ action: 'password', email, password: 'abcd2345' }, false), code('permission-denied'));
+  await assert.rejects(f.manage({ action: 'password', email, password: 'short' }), code('invalid-argument'));
+  await f.manage({ action: 'password', email, password: 'abcd2345' });
+  assert.equal(f.list[0].email, email); assert.equal(f.list[0].password, 'abcd2345');
+  assert.ok(!JSON.stringify(f.log.filter(x => x[0] === 'log')).includes('abcd2345'), 'كلمة المرور ماتتسجلش في السجل');
+  assert.deepEqual(await f.byPass('0501234567'), { email });
+  assert.ok(![...f.docs.keys()].some(k => k.includes('/tel_')), 'مابيتحسبش من أكواد اليوم');
+  // عضو بإيميل حقيقي: لا كلمة مرور من المدير، ولا إيميله يطلع لحد بيسأل برقمه
+  await assert.rejects(f.manage({ action: 'password', email: 'a@x.com', password: 'abcd2345' }), code('failed-precondition'));
+  await assert.rejects(f.byPass(EG), e => e.code === 'failed-precondition' && !e.message.includes('a@x.com'));
+  await assert.rejects(f.byPass('0509999999'), code('not-found'));
 });

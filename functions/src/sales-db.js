@@ -8,8 +8,19 @@ import { hashPhone } from './normalize/order.js';
 
 const NAME = 'sales-read';
 export const salesFs = () => getFirestore(getApps().find(a => a.name === NAME) || initializeApp({ projectId: SSO_APPS.sales.projectId }, NAME));
-export function salesReader() {
-  const fs = salesFs();
+// بيانات المبيعات جوه المنصة (modules.sales.native): brands/<b>/m/sales/… بنفس شكل القاعدة القديمة، فالسحب والتقارير زي ما هي
+export const nativeFs = (db, WS, brandId) => { const base = db.doc(`${WS}/brands/${brandId}/m/sales`);
+  return { collection: c => base.collection(c), batch: () => db.batch(), runTransaction: f => db.runTransaction(f) }; };
+// بياناته في المنصة: مالوش تطبيق مبيعات قديم مربوط، أو اتنقل (native). نفس salesNative في src/core/remote.js
+export const salesNative = S => !!S && !!(S.native || !S.legacyUrl);
+export const salesOn = S => !!S?.enabled;
+// متجر البراند اللي المبيعات بتتسحب منه (sales-sync.js لسلة، sales-woo.js لووكومرس)
+export const salesSource = brand => ['salla', 'woocommerce'].find(t => (brand?.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status))) || null;
+// السحب من السيرفر: البراند اللي بدأ على المنصة ومتجره متوصل شغال من غير تفعيل (مفيش تطبيق قديم يتعارض معاه)، والباقي حسب الإعداد
+export const syncMode = brand => { const S = brand?.modules?.sales || {};
+  if (S.serverSync !== undefined || S.legacyUrl) return S.serverSync;
+  return !!salesSource(brand); };
+export function salesReader(fs = salesFs()) {
   return {
     // where: [حقل، علامة، قيمة]
     async list(col, ...where) { let q = fs.collection(col); for (const w of where) q = q.where(...w); return (await q.get()).docs.map(d => ({ id: d.id, ...d.data() })); },
@@ -24,7 +35,7 @@ export const readError = e => e?.code === 7 || /PERMISSION_DENIED|insufficient p
 export const attrRows = fus => fus.map(f => ({ order: String(f.order || f.id.replace(/^r/, '')), by: f.soldBy || f.rep, at: f.orderAt || null, phone: f.p || '' })).filter(r => r.order && r.by);
 export const cleanAttr = rows => (Array.isArray(rows) ? rows : [])
   .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
-  .filter(r => r.order.length >= 5 && r.by.includes('@'));
+  .filter(r => r.order.length >= 3 && r.by.includes('@'));
 
 // بيسجل الطلبات والكوبونات باسم الموظف في حسابات البراند (المنصة، مش تطبيق المبيعات). بيكتب اللي اتغيّر بس.
 export async function recordAttr(db, WS, brandId, rows) {

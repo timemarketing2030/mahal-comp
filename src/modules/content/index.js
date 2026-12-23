@@ -4,13 +4,14 @@
 import { h } from '../../core/ui.js';
 import { MODULES, modLabel } from '../index.js';
 import { roleIn } from '../../core/permissions.js';
+import { studioNative } from '../../core/remote.js';
 
 export async function render(ctx) {
   const { brand, member } = ctx;
   const studioUrl = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? brand.modules?.content?.legacyUrl : null;
   const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id)).map(m => ({ ...m, name: modLabel(brand, m) }));
   // الاستوديو جوه المنصة (native): التابات شغالة من قاعدة المنصة ودالة studio، وإطار النظام القديم بيختفي
-  const native = !!brand.modules?.content?.native && brand.modules?.content?.enabled && !!roleIn(member, brand.id, 'content');
+  const native = studioNative(brand) && brand.modules?.content?.enabled && !!roleIn(member, brand.id, 'content');
   const mine = native || (studioUrl && brand.modules?.content?.betaNative) ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') },
     { id: 'content-ideas', name: 'أفكاري', icon: '💡', local: true, load: () => import('./ideas.js') },
     { id: 'content-board', name: 'خط الإنتاج', icon: '🗂️', local: true, load: () => import('./board.js') },
@@ -19,7 +20,7 @@ export async function render(ctx) {
     { id: 'content-media', name: 'مكتبة الميديا', icon: '📚', local: true, load: () => import('./media.js') }] : [];
   // «النشر» (جدولة على حسابات البراند في OneUp): لأي حد ليه دور في الاستوديو، والجدولة نفسها للمعتمد والمدير
   const publish = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? [{ id: 'content-publish', name: 'النشر', icon: '🗓️', local: true, load: () => import('./publish.js') }] : [];
-  const move = member?.isAdmin && (studioUrl || native) ? [{ id: 'content-migrate', name: 'نقل الاستوديو', icon: '🚚', local: true, load: () => import('./migrate.js') }] : [];
+  const move = member?.isAdmin && studioUrl ? [{ id: 'content-migrate', name: 'نقل الاستوديو', icon: '🚚', local: true, load: () => import('./migrate.js') }] : [];
   const tabs = [...(studioUrl && !native ? [{ id: 'content', name: 'الاستوديو', icon: '🎬' }] : []), ...mine, ...publish, ...kids, ...move];
   if (!tabs.length) return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🎬'), h('h2', {}, 'استوديو المحتوى'), h('p', {}, 'القسم ده لسه مش متاح للبراند ده.'), h('span', { class: 'pill' }, 'قريبًا'));
   // الموظف بيبدأ من «مطلوب مني» (شغله هو)، والمدير من الاستوديو

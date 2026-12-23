@@ -68,6 +68,8 @@ export function payState(found, rules = RULE_DEFAULTS, bankOk = false) {
 }
 
 // طلب عمله حد من الفريق من لوحة المتجر (غالبًا إكمال طلب)، مش العميل من المتجر: تأكيد تحويله من الفريق نفسه
+// قرار الفريق على الطلب ده: «متأكد» بيخليه جاهز، و«محتاج المالك» بيرجّعه لتأكيد المالك زي طلب العميل
+const teamSaid = (done, what) => !!done?.teamTransfer && (done.teamTransfer.decision || 'sure') === what;
 export const teamMade = (found, rules = RULE_DEFAULTS) => rules.bankTeam !== 'owner' && found?.source === 'merchant-dashboard';
 
 // ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
@@ -245,8 +247,8 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (det && ships?.length) det = { ...det, shipments: ships };
     const extra = ISSUABLE.has(status) ? liveFlags(found, ships).filter(x => !String(o.flags || '').includes(x)) : [];
     o = { ...o, courier, tracking: o.tracking || liveTracking(ships), flags: [o.flags, ...extra].filter(Boolean).join(' '), note: notes.get(ref) || null };
-    const hx = handoffs.get(ref), did = hx?.done || {}, team = teamMade(found, rules) && /bank/i.test(found.payment_method || '');
-    const bankOkd = bankSet.has(ref) || (team && !!did.teamTransfer); // «تم» من الفريق على طلب عملوه هم = تأكيد
+    const hx = handoffs.get(ref), did = hx?.done || {}, made = teamMade(found, rules) && /bank/i.test(found.payment_method || ''), askOwner = made && teamSaid(did, 'owner'), team = made && !askOwner;
+    const bankOkd = bankSet.has(ref) || (team && teamSaid(did, 'sure')); // «متأكد» من الفريق على طلب عملوه هم = تأكيد
     const pickup = o.pickup = isPickup(found, ships, o.flags), pay = pickup ? payState(found, rules, bankOkd) : null;
     const cu = found.customer || det?.customer || {};
     // اسم الشركة البديلة نفسها ممكن يطابق قاعدة التحويل (سحاب اسمها «سحاب للحلول اللوجستية» و«لوجست» في القاعدة)، فاللي عليها أصلًا مابيتحولش
@@ -261,9 +263,10 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
       admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note, ...(pickup ? { pickup: true, ...pay } : {}) };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
-    const hold = ISSUABLE.has(status) ? holdReason(found, o, did.gift ? { ...rules, gift: 'issue' } : rules, bankOkd) : null;
+    const hold = ISSUABLE.has(status) ? holdReason(found, o, { ...rules, ...(did.gift ? { gift: 'issue' } : {}), ...(askOwner ? { bankTeam: 'owner' } : {}) }, bankOkd) : null;
     // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
     const atSupport = hx?.open && !(['transfer', 'teamTransfer'].includes(hx.open.kind) && bankSet.has(ref)) ? hx.open : null;
+    if (askOwner && /تأكيد المالك/.test(hold || '')) item.askedBy = did.teamTransfer.assigneeName || 'الفريق';
     if (team && /مستني تأكيدهم/.test(hold || '')) { // حتى لو عند خدمة العملاء. مين اللي عمله: أول سطر في سجل الطلب
       const h = (await salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null))?.body?.data;
       item.teamMade = true; item.teamBy = String((Array.isArray(h) ? h : []).at(-1)?.created_by?.name || '').trim();

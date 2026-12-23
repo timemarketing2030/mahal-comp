@@ -1,7 +1,7 @@
 // قسم المنتجات: الكتالوج الموحّد جوه المنصة ↔ منتجات كل منصة بيع (سلة، ووكومرس…).
 // «المنتج الموحّد» بنفس الشكل في الكتالوج وفي نسخة المنصة، فالمقارنة والرفع والاستيراد كلهم بيشتغلوا على نفس الحقول.
 // كل الأسعار في الكتالوج = السعر اللي العميل بيدفعه (شامل الضريبة). لو المنصة بتخزن السعر من غير ضريبة
-// (زي سلة أرض الأجداد) بنقسم/نضرب بـ taxPct من إعدادات القسم للمنصة دي.
+// (زي بعض متاجر سلة) بنقسم/نضرب بـ taxPct من إعدادات القسم للمنصة دي.
 
 export const FIELDS = [
   // id، الاسم، النوع، بيتقارن مع المنصة؟
@@ -51,7 +51,7 @@ export const fromChannel = {
     const optName = new Map((p.options || []).flatMap(o => (o.values || []).map(v => [String(v.id), text(v.name)]))); // اسم قيمة الخيار (المقاس)
     return {
       ref: String(p.id), channel: 'salla', sku: p.sku || null, name: text(p.name),
-      category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(c => ({ id: String(c.id), name: c.name || '' })),
+      category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(c => ({ id: String(c.id), name: c.name || '', ...(+c.parent_id ? { parent: String(c.parent_id) } : {}) })),
       price: withTax(regular, taxPct), salePrice: sale && sale < regular ? withTax(sale, taxPct) : null,
       cost: p.cost_price == null || p.cost_price === '' ? null : r2(p.cost_price),
       qty: p.unlimited_quantity ? null : (toNum(p.quantity) ?? 0),

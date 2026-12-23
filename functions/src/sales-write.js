@@ -26,7 +26,7 @@ const least = (list, load) => { const r = list.slice().sort((a, b) => load[a] - 
 const noWhatsapp = async (S, p) => { const L = await S.where('contacts', ['p', '==', p]), back = new Set(L.filter(c => c.st === 'undo').map(c => c.replaces)); return L.some(c => c.st === 'nowa' && !back.has(c.id)); };
 
 export async function applyCarts(S, team, { carts = [], won = {} }, now = Date.now()) {
-  const reps = repsWith(team, 'carts'); if (!reps.length) throw new Error('مفيش موظفين في تطبيق المبيعات.');
+  const reps = repsWith(team, 'carts'); if (!reps.length) throw new Error('مفيش موظفين في فريق المبيعات.');
   const min = +(team.cartMin ?? 100), iso = new Date(now).toISOString(), today = riyadh(now), out = { added: 0, won: 0, lost: 0, small: 0 };
   const open = await S.where('carts', ['outcome', '==', 'open']), load = Object.fromEntries(reps.map(r => [r, 0]));
   for (const k of open) if (k.rep in load) load[k.rep]++;
@@ -58,6 +58,20 @@ export async function applyCarts(S, team, { carts = [], won = {} }, now = Date.n
   S.set('config', 'sync', { carts: iso }, true);
   await S.commit();
   return out;
+}
+
+// ناس عندهم رقم في المتجر من غير طلب مكتمل (مسجّل، أو بدأ طلب وماكملش): بيدخلوا قايمة «عملاء اليوم» كعميل جديد. الموجود مابيتلمسش.
+export async function applyProspects(S, team, list = [], now = Date.now()) {
+  const reps = repsWith(team, 'cust'), load = Object.fromEntries(reps.map(r => [r, 0])); let n = 0;
+  if (!reps.length) return 0;
+  for (const x of new Map(list.filter(x => x.p).map(x => [x.p, x])).values()) {
+    if (await S.one('customers', x.p)) continue;
+    const own = await S.one('owners', x.p), rep = own && reps.includes(own.rep) ? own.rep : least(reps, load);
+    S.set('customers', x.p, { n: x.n || '—', c: x.c || '', e: x.e || '', o: 0, s: 0, x: 0, ls: '', pr: x.pr || '', cat: '', vip: false, seg: x.seg || 'عميل جديد', prio: 8e6 + n, rep, st: 'new', lc: '', ln: '', src: 'store', addedAt: new Date(now).toISOString() });
+    if (++n % 200 === 0) await S.commit();
+  }
+  await S.commit();
+  return n;
 }
 
 // معاد مكالمة الرضا: تاني يوم التسليم، ولو سلة ماسجّلتش «تم التوصيل» بعد 10 أيام من «تم التنفيذ»
@@ -129,7 +143,7 @@ const counted = (c, o) => (c.ls || '') > o.date || c.lastOrder === String(o.ref)
 const satLate = (o, today) => { const d = o.deliveredAt ? plus(1, riyadh(o.deliveredAt)) : o.completedAt ? plus(10, riyadh(o.completedAt)) : ''; return d < plus(-7, today); };
 
 export async function applyOrders(S, team, list, now = Date.now()) {
-  const reps = Object.keys(team.reps || {}); if (!reps.length) throw new Error('مفيش موظفين في تطبيق المبيعات.');
+  const reps = Object.keys(team.reps || {}); if (!reps.length) throw new Error('مفيش موظفين في فريق المبيعات.');
   const custReps = repsWith(team, 'cust'), satReps = repsWith(team, 'sat'), load = Object.fromEntries(reps.map(r => [r, 0])), satLoad = Object.fromEntries(satReps.map(r => [r, 0]));
   for (const f of await S.where('followups', ['status', 'in', ['open', 'wait']])) if (f.rep in satLoad) satLoad[f.rep]++;
   const iso = new Date(now).toISOString(), today = riyadh(now), windowMs = Math.max(1, +(team.leadDays || 3)) * DAY;
@@ -183,6 +197,7 @@ async function satFollowup(S, o, { seller, via, known, rep, reps, satReps, satLo
 // المواعيد زي التطبيق: السلات وطلبات النهارده كل ساعتين (قبل ما الشاشة تعلّم «متأخرة»)، والتحديث الكامل مرة في اليوم بعد 8 الصبح
 export function syncDue(s = {}, now = Date.now()) {
   if ((s.fullDay || '') < riyadh(now) && new Date(now + 3 * 36e5).getUTCHours() >= 8) return 'full';
+  if (s.src?.more) return 'carts'; // أول سحب لمتجر كبير بيتقسّم على لفّات ورا بعض
   return now - (Date.parse(s.carts || '') || 0) > 115 * 6e4 ? 'carts' : null;
 }
 // قفل مشترك مع التطبيق القديم (config/sync.autoLock، 12 دقيقة) عشان الاتنين مايسحبوش مع بعض
@@ -194,10 +209,10 @@ export async function runSync(fs, pull, { dry = false, now = Date.now() } = {}) 
   if (!mode) return null;
   const S = salesStore(fs, { dry });
   try {
-    const team = (await S.one('config', 'team')) || {}, open = await S.where('carts', ['outcome', '==', 'open']);
-    const d = await pull({ mode, openCarts: open.map(k => ({ id: k.id, cid: k.cid, created: k.created })) });
-    const log = { at: new Date().toISOString(), by: 'server', mode, carts: await applyCarts(S, team, d, now), orders: await applyOrders(S, team, d.orders || [], now), stats: d.stats || {} };
-    if (!dry) await ref.set({ autoLock: '', lastAuto: log, ...(mode === 'full' ? { fullDay: riyadh(now) } : {}) }, { merge: true });
+    const team = (await S.one('config', 'team')) || {}, state = (await S.one('config', 'sync'))?.src || {}, open = await S.where('carts', ['outcome', '==', 'open']);
+    const d = await pull({ mode, openCarts: open.map(k => ({ id: k.id, cid: k.cid, p: k.p || '', created: k.created })), state });
+    const log = { at: new Date().toISOString(), by: 'server', mode, carts: await applyCarts(S, team, d, now), orders: await applyOrders(S, team, d.orders || [], now), ...(d.prospects ? { prospects: await applyProspects(S, team, d.prospects, now) } : {}), stats: d.stats || {} };
+    if (!dry) await ref.set({ autoLock: '', lastAuto: log, ...(d.state && !(log.orders.failed && log.orders.failed === d.orders.length) ? { src: d.state } : {}), ...(mode === 'full' ? { fullDay: riyadh(now) } : {}) }, { merge: true });
     return { ...log, writes: S.writes, dry };
   } catch (e) {
     if (!dry) await ref.set({ autoLock: '', lastAutoErr: { at: new Date().toISOString(), msg: String(e.message || e).slice(0, 200) } }, { merge: true }).catch(() => {});
@@ -216,4 +231,18 @@ export async function libraryItems(R, max = 10) {
     out.push({ id: c.id, name: (c.n || '').trim(), city: c.c || '', rating: c.rating || 0, star: !!(c.star || c.inLib), rep: c.repName || '', day: c.at?.toDate ? riyadh(c.at.toDate()) : c.day || '', order: c.satOrder || '', note: c.note || '', files });
   }
   return out;
+}
+
+// ترتيب رسايل الواتساب حسب نسبة البيع في تواصل الشهر (رسالة اتبعتت 10 مرات أو أكتر). شاشة الموظف بتقترح الأولى أكتر من غيرها.
+export function rankTemplates(contacts) {
+  const T = {};
+  for (const c of contacts) if (c.tpl) { const t = (T[c.tpl] ??= { n: 0, sold: 0 }); t.n++; if (c.st === 'sold') t.sold++; }
+  return Object.entries(T).filter(([, t]) => t.n >= 10).sort((a, b) => b[1].sold / b[1].n - a[1].sold / a[1].n).map(([name]) => name);
+}
+// أول الشهر الأرقام قليلة: لو أقل من رسالتين يتقارنوا، الترتيب القديم بيفضل زي ما هو
+export async function updateTplRank(fs, R, today) {
+  const rank = rankTemplates(await R.list('contacts', ['day', '>=', today.slice(0, 8) + '01'])), team = (await R.one('config', 'team')) || {};
+  if (rank.length < 2 || rank.join('|') === (team.tplRank || []).join('|')) return null;
+  await fs.collection('config').doc('team').update({ tplRank: rank });
+  return rank;
 }

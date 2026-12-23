@@ -90,6 +90,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         const doc = (await ref.get()).data();
         if (a.op !== 'save') await event(a.brandId, who, `${doc?.sku || doc?.code || a.id}: ${res.log}`);
         if (a.op !== 'save') { const on = a.kind === 'item' ? 'product' : 'request'; await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, res.before, doc, on), doc, who.email)); }
+        if (a.op === 'done') await tell(a.brandId, who, J.fixedPlan(cfg, res.before, doc, a.step, who.email));
         // ملفات الدرايف (best-effort): الوصف / السيو / «📋 جاهز للرفع»
         if (a.kind === 'item' && a.op === 'done') {
           for (const f of J.driveFiles(a.step, { ...doc, id: a.id })) {

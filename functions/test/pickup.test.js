@@ -47,7 +47,7 @@ test('اللي دخل تجميعة مابيرجعش للقايمة، واللي 
 });
 test('سطر التجميعة وشاشة المجهز: علامة الاستلام والمبلغ لغير المدفوع بس', async () => {
   let saved; const q = { where: () => q, limit: () => q, get: async () => ({ docs: saved ? [{ data: () => saved }] : [] }), doc: id => ({ id, set: async x => { saved = x; } }) };
-  const db = { collection: () => ({ ...q, get: q.get }) };
+  const db = { collection: () => ({ ...q, get: q.get }), runTransaction: fn => fn({ get: r => r.get(), set: (r, x) => r.set(x) }) };
   await addToBundle(db, 'w', 'b', 'salla', [{ ref: '2', id: 1, total: 500, pickup: true, paid: true, due: 0 }, { ref: '3', id: 2, total: 100, pickup: true, paid: false, due: 100 }, { ref: '1', id: 3, total: 500, courier: 'سحاب' }], 'x');
   const v = packView('b1', saved).orders;
   assert.deepEqual(v.map(o => [o.pickup, o.paid, o.due]), [[true, true, 0], [true, false, 100], [undefined, undefined, undefined]]);
@@ -62,14 +62,14 @@ function store(D) {
     set: async (x, o) => { D[p] = o?.merge ? { ...D[p], ...x } : x; } });
   const query = (c, fs = []) => ({ doc: id => ref(`${c}/${id}`), limit: () => query(c, fs), where: (f, op, v) => query(c, [...fs, d => (op === 'in' ? v.includes(d[f]) : op === '>=' ? d[f] >= v : d[f] === v)]),
     get: async () => ({ docs: Object.keys(D).filter(k => k.startsWith(c + '/') && !k.slice(c.length + 1).includes('/') && fs.every(f => f(D[k]))).map(snap) }) });
-  const tx = { get: r => r.get(), update: (r, x) => { Object.assign(D[r.path], x); }, create: (r, x) => { assert.ok(!D[r.path]); D[r.path] = x; } };
+  const tx = { get: r => r.get(), set: (r, x) => { D[r.path] = x; }, update: (r, x) => { Object.assign(D[r.path], x); }, create: (r, x) => { assert.ok(!D[r.path]); D[r.path] = x; } };
   return { D, doc: ref, collection: c => query(c), runTransaction: fn => fn(tx) };
 }
 const now = new Date().toISOString();
 const world = (x = {}) => {
   const D = { 'w/brands/b/orders/salla_1002': { channel: 'salla', number: '2', externalId: '1002', rawStatus: 'under_review', status: 'new', createdAt: now, checks: { pickup: true }, items: [], ...x } };
   const db = store(D), calls = [], salla = { slug: 'under_review', fail: false, extra: {} };
-  const call = async (m, p, body) => { calls.push([m, p, body?.slug]); if (m === 'post') { if (salla.fail) return { status: 422, body: { error: { message: 'مرفوض' } } }; salla.slug = body.slug; return { status: 200, body: {} }; }
+  const call = async (m, p, body) => { calls.push([m, p, body?.slug]); if (p.endsWith('/shipments')) return { status: 200, body: { data: salla.ships || [{ type: 'pickup' }] } }; if (m === 'post') { if (salla.fail) return { status: 422, body: { error: { message: 'مرفوض' } } }; salla.slug = body.slug; return { status: 200, body: {} }; }
     return { status: 200, body: { data: { ...order('2'), status: { slug: salla.slug }, ...salla.extra } } }; };
   const plan = async (_d, _w, _b, os) => ({ plan: os.map(o => ({ ref: o.ref, id: 1002, status: 'under_review', pickup: true, paid: true, due: 0, ...salla.plan })) });
   const bundle = () => D[Object.keys(D).find(k => k.includes('/bundles/'))];
@@ -104,4 +104,37 @@ test('اتلغى في سلة وهو مستني: بيتشال من المفتوح
   const w = world(); w.salla.plan = { paid: false, due: 90 }; w.salla.extra = { payment_method: 'cod' }; await w.sweep(); assert.equal(w.bundle().orders[0].due, 90);
   w.salla.extra = {}; w.bundle().orders[0].tryAt = new Date(Date.now() - 31 * 60e3).toISOString(); await w.sweep(); assert.deepEqual([w.bundle().orders[0].paid, w.bundle().orders[0].due], [true, 0]);
   w.D['w/brands/b/orders/salla_1002'].rawStatus = 'canceled'; await w.sweep(); assert.equal(w.bundle().orders.length, 0);
+});
+test('اللي دخل قبل التغيير التلقائي (من غير was): حالته بتتغيّر طول ما التجميعة مفتوحة، واللي اتبعتت مابتتلمسش', async () => {
+  const w = world(); await w.sweep(); const old = () => { const { was, tryAt, doneAt, ...r } = w.bundle().orders[0]; w.bundle().orders = [r]; w.salla.slug = 'under_review'; w.calls.length = 0; };
+  old(); await w.sweep(); assert.equal(w.posts().length, 1); assert.deepEqual([w.bundle().orders[0].was, !!w.bundle().orders[0].doneAt], ['under_review', true]);
+  old(); w.bundle().status = 'sent'; await w.sweep(); assert.equal(w.posts().length, 0);
+});
+
+// ===== استلام اتقلب توصيل =====
+const ago = m => new Date(Date.now() - m * 60e3).toISOString();
+const flip = async (ships, slug) => { const w = world(); await w.sweep(); w.D['w/brands/b/orders/salla_1002'].checks.pickup = false; w.salla.ships = ships; if (slug) w.salla.slug = slug;
+  w.bundle().orders[0].tryAt = ago(11); w.calls.length = 0; return w; };
+test('اتقلب توصيل واتصدر: سطر واحد مكان الاستلام، والسطر المكرر القديم بيتشال لوحده', async () => {
+  const w = world(); await w.sweep();
+  await addToBundle(w.db, 'w', 'b', 'salla', [{ ref: '2', id: 1002, courier: 'سمسا', total: 130 }], 'x');
+  assert.deepEqual(w.bundle().orders.map(o => [o.ref, o.pickup, o.courier, o.total]), [['2', undefined, 'سمسا', 130]]);
+  w.bundle().orders.unshift({ ref: '2', id: 1002, pickup: true, paid: true, was: 'under_review', doneAt: now }); w.calls.length = 0;
+  await w.sweep(); assert.deepEqual(w.bundle().orders.map(o => o.courier), ['سمسا']); assert.equal(w.posts().length, 0);
+});
+test('اتقلب توصيل وليه بوليصة من سلة: سطره بيبقى توصيل بشركته ورقمها', async () => {
+  const w = await flip([{ type: 'shipment', courier_name: 'سمسا', tracking_number: '291767985343', status: 'created' }]); await w.sweep();
+  const [o] = w.bundle().orders; assert.deepEqual([o.pickup, o.courier, o.tracking, o.due], [undefined, 'سمسا', '291767985343', undefined]); assert.equal(w.posts().length, 0);
+});
+test('اتقلب توصيل ورجع للمراجعة: بيخرج من التجميعة من غير كتابة في سلة', async () => {
+  const w = await flip([{ type: 'shipment', courier_name: 'سمسا' }], 'under_review'); w.D['w/brands/b/orders/salla_1002'].rawStatus = 'under_review'; await w.sweep();
+  assert.equal(w.bundle().orders.length, 0); assert.equal(w.posts().length, 0);
+});
+test('اتقلب توصيل وهو «تم التنفيذ» من غير بوليصة: بنستنى لفّة وبعدها حالته بترجع ويخرج', async () => {
+  const w = await flip([{ type: 'shipment', courier_name: 'سمسا' }]); await w.sweep(); assert.equal(w.posts().length, 0); assert.ok(w.bundle().orders[0].movedAt);
+  await w.sweep(); assert.equal(w.bundle().orders.length, 1);
+  w.bundle().orders[0].tryAt = ago(11); await w.sweep(); assert.deepEqual(w.posts(), [['post', 'orders/1002/status', 'under_review']]); assert.equal(w.bundle().orders.length, 0);
+});
+test('الشحنة لسه استلام أو سلة ماردتش بشحنات: مابنلمسوش', async () => {
+  for (const ships of [[{ type: 'pickup' }], []]) { const w = await flip(ships); await w.sweep(); assert.equal(w.bundle().orders[0].pickup, true); assert.equal(w.posts().length, 0); }
 });

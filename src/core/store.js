@@ -3,7 +3,7 @@
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import * as PM from '../modules/products/model.js';
-import { normalizePhone, phoneMemberId } from './phone-model.js';
+import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
@@ -59,7 +59,8 @@ function demoStore() {
     async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
     async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
-    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
+    async mdoc(brandId, mod, coll, id) { const v = db.m?.[brandId]?.[mod]?.[coll]?.[id]; return v ? { id, ...v } : null; },
+    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => field.split('.').reduce((x, k) => x?.[k], d) === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...db.m[brandId][mod][coll][id], ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async doneTasks(email) { return db.tasks.filter(t => t.assignee === email && t.done); },
@@ -71,9 +72,23 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'brandTeam') { // التجريبي: نفس حدود السيرفر باختصار (براند واحد، من غير الحسابات والمديرين)
+        const b = data.brandId, lock = m => !!(m.isOwner || m.isAdmin || m.brands?.[b]?.manager), t = db.members.find(m => m.email === data.email);
+        if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands[b].modules || {}).filter(([k]) => k !== 'accounting')), follower: m.brands[b].follower === true, manager: m.brands[b].manager === true, locked: lock(m) }));
+        if (data.action === 'add') { const email = data.phone ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : String(data.email).toLowerCase(), old = db.members.find(m => m.email === email);
+          if (old?.brands?.[b]) throw new Error(`${old.name || email} موجود في الفريق فعلًا.`);
+          if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), brands: { [b]: { modules: {} } } }); }
+          save(); return { email, created: !old }; }
+        if (!t?.brands?.[b] || lock(t)) throw new Error('العضو ده أدواره من مدير النظام بس.');
+        if (data.action === 'role') { if (data.module === 'accounting') throw new Error('القسم ده مش متاح للتوزيع من هنا.'); if (data.role) (t.brands[b].modules ||= {})[data.module] = data.role; else delete t.brands[b].modules?.[data.module]; }
+        if (data.action === 'follower') { if (data.on) t.brands[b].follower = true; else delete t.brands[b].follower; }
+        if (data.action === 'remove') delete t.brands[b];
+        save(); return { ok: true };
+      }
       if (name === 'memberPhone') {
+        if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };
         const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
-        if (data.phone && !phone) throw new Error('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
+        if (data.phone && !phone) throw new Error(PHONE_HINT);
         if (dup) throw new Error(`الرقم ده متسجل لـ ${dup.name || dup.email}.`);
         const email = data.action === 'add' ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : data.email;
         if (data.action === 'add') db.members.push({ email, name: data.name, phone, brands: {} }); else db.members.find(m => m.email === email).phone = phone;
@@ -89,7 +104,7 @@ function demoStore() {
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
         if (data.action === 'done') {
-          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString();
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); if (data.decision) t.handoff.decision = data.decision;
           if (t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
             Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
@@ -262,16 +277,19 @@ function demoStore() {
     watchChat(id, cb) { const send = () => cb((db.chats || {})[id] || null); send(); const t = setInterval(() => { db = load(); send(); }, 3000); return () => clearInterval(t); },
     watchMyChats(email, cb) { const send = () => cb(Object.entries(db.chats || {}).filter(([, c]) => c.members?.includes(email)).map(([id, c]) => ({ id, ...c }))); send(); const t = setInterval(send, 3000); return () => clearInterval(t); },
     watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
+    watchThread(id, root, cb) { const send = () => cb(((db.chatMsgs || {})[id] || []).filter(m => m.thread === root)); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
       const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
       const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
-      list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
+      const { thread, echo, ...rest2 } = rest; const root = thread && list.find(x => x.id === thread); const rid = root ? (root.thread || root.id) : null; const rootM = rid && list.find(x => x.id === rid);
+      list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest2, ...(rid ? { thread: rid, ...(echo ? { echo: true } : {}) } : {}), ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
+      if (rootM) { rootM.threadN = (rootM.threadN || 0) + 1; rootM.threadAt = at; rootM.threadPeople = [...new Set([...(rootM.threadPeople || []), user.email])]; rootM.threadLast = { name, text: (text || '📎').slice(0, 120) }; if (!echo) { save(); return { id: list.at(-1).id }; } }
       if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : /^audio\//.test(extra.file.type) ? '🎤 رسالة صوتية' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
-      Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); save();
+      Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); if (rest.mentions?.length) c.mentionAt = { ...(c.mentionAt || {}), ...Object.fromEntries(rest.mentions.map(e => [e, at])) }; save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
@@ -308,7 +326,7 @@ function diffPaths(a, b, path, out) {
 // رسايل أخطاء الدخول بالباسورد بالعربي
 function authError(e) {
   const c = e?.code || '';
-  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return 'الإيميل أو الباسورد غلط. لو أول مرة أو ناسيه، دوس «نسيت كلمة المرور».';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return 'بيانات الدخول أو الباسورد غلط. لو أول مرة أو ناسيه، دوس «نسيت كلمة المرور».';
   if (/too-many-requests/.test(c)) return 'محاولات كتير. استنى شوية أو اعمل باسورد جديد من «نسيت كلمة المرور».';
   if (/invalid-email/.test(c)) return 'اكتب إيميل صحيح.';
   if (/user-disabled/.test(c)) return 'الحساب ده متوقف. كلّم مدير النظام.';
@@ -321,12 +339,13 @@ function phoneError(e) {
   if (/invalid-verification-code|missing-verification-code/.test(c)) return 'الكود غلط. راجعه وجرّب تاني.';
   if (/code-expired|session-expired/.test(c)) return 'الكود انتهى. اطلب كود جديد.';
   if (/too-many-requests|quota-exceeded/.test(c)) return 'محاولات كتير. استنى شوية أو ادخل بطريقة تانية.';
+  if (/error-code:-39/.test(c + e?.message)) return 'شبكة رقمك مابتستقبلش الكود دلوقتي. ادخل بكلمة مرور أو بجوجل، أو كلّم مدير النظام.';
   if (/captcha/.test(c)) return 'التحقق من المتصفح مانفعش. حدّث الصفحة وجرّب تاني.';
   if (/operation-not-allowed|billing-not-enabled/.test(c)) return 'الدخول برقم الموبايل مش متفعّل للرقم ده. كلّم مدير النظام.';
   return authError(e);
 }
 const tIso = v => v?.toDate?.().toISOString() || v || '';
-const chatIso = c => ({ ...c, lastAt: tIso(c.lastAt), ...(c.seen ? { seen: Object.fromEntries(Object.entries(c.seen).map(([k, v]) => [k, tIso(v)])) } : {}), ...(c.pinned ? { pinned: { ...c.pinned, at: tIso(c.pinned.at) } } : {}) });
+const chatIso = c => ({ ...c, lastAt: tIso(c.lastAt), ...(c.seen ? { seen: Object.fromEntries(Object.entries(c.seen).map(([k, v]) => [k, tIso(v)])) } : {}), ...(c.pinned ? { pinned: { ...c.pinned, at: tIso(c.pinned.at) } } : {}), ...(c.mentionAt ? { mentionAt: Object.fromEntries(Object.entries(c.mentionAt).map(([k, v]) => [k, tIso(v)])) } : {}) });
 // مرفق الشات: الصورة بتتصغّر (1600 بكسل، JPEG) قبل الرفع؛ الباقي زي ما هو. بيرجّع {name, type, data(base64), w, h}
 export async function prepChatFile(file) {
   const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
@@ -366,7 +385,10 @@ async function firebaseStore() {
     // select_account: جوجل يسأل كل مرة بأنهي حساب (عشان اللي على جهازه أكتر من حساب يقدر يبدّل)
     async signIn() { const p = new authM.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); await authM.signInWithPopup(auth, p); },
     // الإيميل والباسورد: مفيش تسجيل جديد من هنا. الباسورد بيتعمل من لينك على الإيميل (passwordLink).
+    // بدل الإيميل ينفع رقم الموبايل للعضو اللي مالوش إيميل (كلمة المرور بيعملها مدير النظام من كارته)
     async signInPassword(email, password) {
+      const phone = normalizePhone(email);
+      if (phone) email = (await this.call('phoneStart', { phone, mode: 'password' })).email;
       try { await authM.signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password); }
       catch (e) { throw new Error(authError(e)); }
     },
@@ -439,9 +461,17 @@ async function firebaseStore() {
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async backupStatus() { return all(ws('backup')); },
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
+    async mdoc(brandId, mod, coll, id) { const s = await fs.getDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id))); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
     async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
+    // قاعدة قسم كاملة لشاشة بتكتب استعلاماتها بنفسها (المبيعات): db = مستند القسم، فأي collection/doc جواه بيبقى تحت brands/<b>/m/<mod>/…
+    moduleDb(brandId, mod) {
+      const base = fs.doc(db, ws('brands', brandId, 'm', mod)), F = { ...fs, writeBatch: () => fs.writeBatch(db) };
+      return { F, db: base, native: true, email: auth.currentUser?.email?.toLowerCase(), token: () => auth.currentUser.getIdToken(),
+        list: (col, ...q) => all(ws('brands', brandId, 'm', mod, col), ...q),
+        async one(col, id) { const s = await fs.getDoc(fs.doc(base, col, String(id))); return s.exists() ? { id: s.id, ...s.data() } : null; } };
+    },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async doneTasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', true)); },
     // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)
@@ -549,6 +579,11 @@ async function firebaseStore() {
       return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.orderBy('at', 'desc'), fs.limit(150)),
         s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '', edited: !!d.data().edited })).reverse()), e => { console.warn('messages', e); cb([]); });
     },
+    // ردود خيط واحد (من غير orderBy عشان مايحتاجش index مركّب؛ الترتيب هنا)
+    watchThread(id, root, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.where('thread', '==', root), fs.limit(300)),
+        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '', edited: !!d.data().edited })).sort((a, b) => a.at < b.at ? -1 : 1)), e => { console.warn('thread', e); cb([]); });
+    },
     watchChatPrefs(email, cb) {
       return fs.onSnapshot(fs.doc(db, ws('chatPrefs', email)), d => {
         const x = d.data() || {}; cb({ muted: x.muted || [], reads: Object.fromEntries(Object.entries(x.reads || {}).map(([k, v]) => [k, v?.toDate?.().toISOString() || v])) });
@@ -604,7 +639,24 @@ async function demoStock(getDb, user, a, save) {
     R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
     Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
   }
-  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  if (a.action?.startsWith('price')) {
+    const me = db.members.find(m => m.email === user?.email) || {}, role = me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.manager ? 'manager' : me.brands?.[a.brandId]?.modules?.stock, L = (M.stock ||= {}).prices ||= {}, now = new Date().toISOString();
+    if (a.action === 'prices') return { prices: S.priceRows(Object.entries(L).map(([id, x]) => ({ id, ...x })), role, me.email) };
+    const home = S.homeChannel(brand, settings), rem = ref => remotes.find(x => x.channel === home && x.ref === ref);
+    if (a.action === 'priceNew') {
+      const to = S.cleanPrice(a), r = rem(a.ref), from = { price: r.price ?? null, sale: r.salePrice ?? null };
+      if (r.variants?.length) throw new Error('المنتج ده ليه مقاسات، وسعر كل مقاس بيتعدّل من لوحة المتجر.');
+      if (S.samePrice(from, to)) throw new Error('ده نفس السعر الحالي.');
+      if (Object.values(L).some(x => x.ref === a.ref && x.status === 'new')) throw new Error('فيه طلب تعديل سعر للمنتج ده مستني الاعتماد.');
+      const id = 'p' + Date.now(); L[id] = { ref: a.ref, name: r.name, image: r.images?.[0] || null, from, to: { price: to.price, sale: to.sale }, notes: to.notes, by: me.email, byName: me.name, at: now, status: 'new' }; save(); return { ok: true, id };
+    }
+    const x = L[a.id]; if (!x || x.status !== 'new') throw new Error('الطلب ده اتاخد فيه قرار قبل كده.');
+    if (a.ok) { const r = rem(x.ref); r.price = x.to.price; r.salePrice = x.to.sale ?? null; }
+    Object.assign(x, a.ok ? { status: 'approved', decidedByName: me.name } : { status: 'rejected', reason: a.reason || '', decidedByName: me.name }); save(); return { ok: true };
+  }
+  const view = ((M.stock ||= {}).config ||= {}).view ||= {};
+  if (a.action === 'homeCat') { view.homeCat = a.cat || null; save(); return { ok: true, homeCat: view.homeCat }; }
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes, tree: PR.config?.cats_salla?.list || [] }), homeCat: view.homeCat || null, at: new Date().toISOString() };
   const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
   const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
   if (state) r.status = state === 'out' ? 'out' : 'live';

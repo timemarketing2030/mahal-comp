@@ -7,9 +7,11 @@ export const REMOTE_APPS = {
   sales: { apiKey: 'AIzaSyDpEz0dfxRKBYGbPKUKIQUPDqaJZzg2P50', authDomain: 'ajdad-sales.firebaseapp.com', projectId: 'ajdad-sales', appId: '1:176114274142:web:bdc38922cb08f0a01ec9cf' },
 };
 const conns = {};
-// استوديو المحتوى جوه المنصة (brand.modules.content.native): نفس واجهة remoteDb بس من قاعدة المنصة نفسها
+// استوديو المحتوى جوه المنصة: أي براند مالوش استوديو قديم مربوط (legacyUrl)، أو اتنقل (content.native): نفس واجهة remoteDb بس من قاعدة المنصة نفسها
 // (brands/<b>/m/studio/…) من غير دخول على النظام القديم. الشرط الوحيد المدعوم هو اللي الشاشات بتستخدمه: == و >=.
-export const studioNative = brand => !!brand?.modules?.content?.native;
+const own = m => !!m && !!(m.native || !m.legacyUrl);
+export const studioNative = brand => own(brand?.modules?.content);
+const asked = new Set();
 function nativeStudio(store, brand, email) {
   const F = { where: (f, op, v) => ({ f, op, v }), Timestamp: { fromDate: d => d.toISOString() } };
   const val = v => v?.toDate ? v.toDate().toISOString() : v;
@@ -18,11 +20,25 @@ function nativeStudio(store, brand, email) {
     const docs = eq ? await store.mwhere(brand.id, 'studio', col, eq.f, eq.v) : await store.mdocs(brand.id, 'studio', col);
     return docs.filter(d => rest.every(x => x.op === '>=' ? val(d[x.f]) >= val(x.v) : x.op === '<=' ? val(d[x.f]) <= val(x.v) : true));
   };
-  const one = async (col, id) => (col === 'rows' && id.startsWith('team__') ? await list(col, F.where('s', '==', 'الفريق')) : await list(col)).find(d => d.id === id) || null;
+  const find = async (col, id) => (col === 'rows' && id.startsWith('team__') ? await list(col, F.where('s', '==', 'الفريق')) : await list(col)).find(d => d.id === id) || null;
+  // عضو ليه دور في القسم ولسه مالوش صف في فريق الاستوديو (براند جديد أو عضو جديد): السيرفر بيعمله من دوره، مرة واحدة في الجلسة
+  const one = async (col, id) => {
+    const r = await find(col, id), k = brand.id + id;
+    if (r || col !== 'rows' || !id.startsWith('team__') || !store.call || asked.has(k)) return r;
+    asked.add(k);
+    try { await store.call('studio', { brandId: brand.id, action: 'teamSync' }); } catch { return null; }
+    return find(col, id);
+  };
   return Promise.resolve({ F, list, one, email: String(email || '').toLowerCase(), native: true, brandId: brand.id, token: async () => { throw new Error('الإجراء ده لسه بيتنقل للمنصة.'); } });
 }
+// المبيعات جوه المنصة (مالوش تطبيق قديم مربوط، أو اتنقل: sales.native): نفس واجهة قاعدة التطبيق القديم { F, db, list, one } بس على
+// brands/<b>/m/sales/… في قاعدة المنصة وبدخول الشخص نفسه، فشاشات المبيعات مابتتغيرش.
+export const salesNative = brand => own(brand?.modules?.sales);
+// القسم ليه بيانات يقراها؟ (من المنصة، أو من تطبيق قديم مربوط بالبراند)
+export const salesReady = brand => !!brand?.modules?.sales;
 export function remoteDb(store, app, brand, email) {
   if (app === 'studio' && studioNative(brand)) return nativeStudio(store, brand, email);
+  if (app === 'sales' && salesNative(brand)) return store.moduleDb ? Promise.resolve(store.moduleDb(brand.id, 'sales')) : Promise.reject(new Error('المبيعات محتاجة دخول حقيقي (مش الوضع التجريبي).'));
   if (!conns[app]) conns[app] = (async () => {
     const cfg = REMOTE_APPS[app]; if (!cfg) throw new Error('نظام مش معروف');
     const [{ initializeApp, getApps }, A, F] = await Promise.all([import(`${FBV}/firebase-app.js`), import(`${FBV}/firebase-auth.js`), import(`${FBV}/firebase-firestore.js`)]);

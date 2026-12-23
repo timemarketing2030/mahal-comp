@@ -2,6 +2,8 @@
 // شاشة المتابعات، «عميل رد؟»، وتقرير المحادثات. الشكل والكلام زي تطبيق المبيعات القديم.
 // act: أفعال الموظف (فتح الواتساب، التسجيل...). المدير مابيبعتهاش، فالكارت بيبقى عرض + لينك المحادثة.
 import { h } from '../../core/ui.js';
+import { curSign } from '../../core/currency.js';
+import { storeName, isSalla } from '../../core/store-name.js';
 import { uiCopy } from '../../core/dialog.js';
 import * as M from './manage-model.js';
 import * as P from './rep-model.js';
@@ -63,7 +65,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       const L = M.undone(await R.list('contacts', F.where('p', '==', String(p)), ...(rep && !watch ? [F.where('rep', '==', rep)] : []))).sort((a, b) => M.atMs(b) - M.atMs(a));
       body.replaceChildren(...(L.length ? L.map(r => { const box = h('div', {});
         return h('div', { class: 'log' }, h('b', {}, ST[r.st] || r.st), ` · ${r.repName || repName(team, r.rep)}${r.rating ? ' · ' + stars(r.rating) : ''}`,
-          h('div', {}, whenTx(M.atMs(r)), r.order ? ` · طلب ${r.order}${r.verified ? ' (متأكد)' : ''}` : ''), r.cart ? h('div', {}, `سلة متروكة بـ ${fmt(r.cartTotal)} ر.س`) : null,
+          h('div', {}, whenTx(M.atMs(r)), r.order ? ` · طلب ${r.order}${r.verified ? ' (متأكد)' : ''}` : ''), r.cart ? h('div', {}, `سلة متروكة بـ ${fmt(r.cartTotal)} ${curSign()}`) : null,
           r.note ? h('div', { class: 'log-n' }, r.note) : null, r.interest ? h('div', {}, h('b', {}, 'مهتم بـ: '), r.interest) : null, r.objection ? h('div', {}, h('b', {}, 'الاعتراض: '), r.objection) : null,
           r.next ? h('div', {}, 'المتابعة الجاية: ' + r.next) : null, h('button', { class: 'btn small noprint', type: 'button', onclick: () => proof(r, box) }, 'الإثبات'), box); }) : ['مفيش تواصل مسجل مع العميل ده.']));
     } catch (e) { body.textContent = 'ما قدرنا نجيب السجل (' + (e.code || e.message) + ')'; }
@@ -73,7 +75,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
     const prods = (c.pr || '').split('،').map(x => x.trim()).filter(Boolean).slice(0, 4), late = c.next && c.next < today;
     return h('article', { class: 'cc' + (o.done ? ' done' : '') + (c.vip ? ' isvip' : '') },
       top(c.n, c.c || 'بدون مدينة', [c.vip ? tag('من الكبار', 'vip') : null, o.lateFrom ? tag(`متأخر ${P.daysBetween(o.lateFrom)} يوم`, 'due') : null, o.due ? tag('متابعة', 'due') : null, o.waiting ? tag('📨 مستني تقريرك', 'warn') : o.done ? tag('تم ✓', 'ok') : null]),
-      stats([[fmt(c.s), 'ر.س مشتريات'], [c.o || 0, c.o === 1 ? 'طلب' : 'طلبات'], [agoTx(c.ls), 'آخر شراء']]),
+      stats([[fmt(c.s), '' + curSign() + ' مشتريات'], [c.o || 0, c.o === 1 ? 'طلب' : 'طلبات'], [agoTx(c.ls), 'آخر شراء']]),
       o.plan && !o.done ? dl(o.lateFrom ? `⏰ كان المفروض يتكلم يوم ${o.lateFrom} — متأخر` : late ? `⏰ معاد المتابعة كان ${c.next} — متأخر ${P.daysBetween(c.next)} يوم` : `⏰ آخر معاد: النهارده الساعة ${end}`, o.lateFrom || late ? 'bad' : '') : null,
       c.seg ? h('div', { class: 'cc-seg' }, c.seg) : null, prods.length ? h('div', { class: 'cc-prods' }, prods.map(p => h('span', {}, p))) : null,
       c.st && c.st !== 'new' ? h('div', { class: 'cc-last' }, 'آخر حالة: ', h('b', {}, ST[c.st] || c.st), c.ln ? ' — ' + c.ln : '') : null,
@@ -91,7 +93,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
     const oc = k.outcome === 'won' ? (k.wonCheck === 'self' ? tag('اشترى لوحده') : tag(k.wonCheck === 'rep' ? (who ? 'اشترى بعد التواصل ✓' : 'اشترى بعد تواصلك ✓') : 'اشترى ✓', 'ok')) : k.outcome === 'lost' ? tag('ما اشترى') : tag('مفتوحة', 'due');
     return h('article', { class: 'cc' + (k.outcome === 'won' ? ' isvip' : '') + (open ? '' : ' closed') },
       top(k.n, `${k.c || ''}${k.created ? ' · ' + P.cartAge(k.created) : ''}${by(k.rep)}`, [oc, touched ? tag(ST[k.st] || k.st) : null]),
-      stats([[fmt(k.total), 'ر.س في السلة'], [items.reduce((a, x) => a + (+x.q || 1), 0), 'قطعة'], k.outcome === 'won' ? [k.wonOrder || '✓', 'رقم الطلب'] : [k.p ? 'عنده جوال' : '—', 'التواصل']]),
+      stats([[fmt(k.total), '' + curSign() + ' في السلة'], [items.reduce((a, x) => a + (+x.q || 1), 0), 'قطعة'], k.outcome === 'won' ? [k.wonOrder || '✓', 'رقم الطلب'] : [k.p ? 'عنده جوال' : '—', 'التواصل']]),
       h('div', { class: 'cart-items' }, items.slice(0, 6).map(x => h('div', {}, IMG.test(x.img || '') ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }), h('span', {}, x.n, x.q > 1 ? ` ×${x.q}` : ''))), items.length > 6 ? h('div', { class: 'sub' }, `+${items.length - 6} منتجات تانية`) : null),
       k.recent && open ? dl(`ℹ️ العميل ده اتكلم من ${P.daysBetween(k.recent.lc)} يوم من قايمة اليوم (${ST[k.recent.st] || k.recent.st})${k.recent.ln ? ' — ' + k.recent.ln : ''}. راجع تقرير المحادثات قبل ما تكلّمه.`, 'warn') : null,
       P.cartLines(k, team, today).map(([c, t]) => c.startsWith('note') ? h('div', { class: 'sub' + (c.includes('late') ? ' neg' : ''), style: 'margin-top:8px' }, t) : dl(t, c)),
@@ -99,7 +101,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       h('div', { class: 'cc-act' }, k.p ? (act.wa && open ? act.wa({ p: k.p, n: k.n, k: 'cart', ref: k.id }, act.cartMsg(k)) : chatBtn(k.p, 'واتساب')) : null,
         act.log && open && k.p ? h('button', { class: 'btn g', type: 'button', onclick: () => act.log({ id: k.p, n: k.n, c: k.c }, k) }, 'سجّل التواصل') : null,
         act.log && open && k.p && touched ? h('button', { class: 'btn p', type: 'button', ...wide, onclick: () => act.log({ id: k.p, n: k.n, c: k.c }, k, { st: 'sold' }) }, '💰 اشترى؟ حط رقم الطلب') : null,
-        k.n ? h('a', { class: 'btn', ...wide, href: 'https://s.salla.sa/marketing/carts?keyword=' + encodeURIComponent(k.n.trim()), target: '_blank', rel: 'noopener' }, '🛒 افتح السلة في سلة') : null,
+        k.n && isSalla() ? h('a', { class: 'btn', ...wide, href: 'https://s.salla.sa/marketing/carts?keyword=' + encodeURIComponent(k.n.trim()), target: '_blank', rel: 'noopener' }, '🛒 افتح السلة في سلة') : null,
         k.p && (who || touched) ? histBtn(k.p, k.n) : null));
   }
 
@@ -111,7 +113,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       top(f.n, `${f.c || ''} · طلب ${f.order || ''} · ${f.deliveredAt ? 'اتسلّم ' + new Date(f.deliveredAt).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' }) : f.orderAt || ''}${by(f.rep)}`, right),
       f.via ? h('div', { style: 'margin-top:8px' }, tag(`${VIA[f.via] || '🔁 بيعة من العملاء القدام'} — ${rep && f.soldBy === rep ? 'بيعتك انت' : repName(team, f.soldBy || f.rep)}`, f.via === 'cart' ? 'blue' : 'ok')) : null,
       f.prod ? h('div', { class: 'cc-prods' }, h('span', {}, f.prod)) : null,
-      f.assumed && open ? dl(`📦 حالته في سلة لسه «${f.sallaStatus || 'جاري التوصيل'}» من ${f.orderAt || ''} — غالباً وصل. اسأله الأول «وصلك الطلب؟» ولو ماوصلش سجّلها شكوى.`, 'warn') : null,
+      f.assumed && open ? dl(`📦 حالته في ${storeName()} لسه «${f.sallaStatus || 'جاري التوصيل'}» من ${f.orderAt || ''} — غالباً وصل. اسأله الأول «وصلك الطلب؟» ولو ماوصلش سجّلها شكوى.`, 'warn') : null,
       f.status === 'wait' ? h('div', { class: 'sub', style: 'margin-top:8px' }, '⏳ هيتحوّل لمستحق تلقائي تاني يوم ما المندوب يسلّم الطلب.') : null,
       open ? dl(`⏰ ${late ? `كان المفروض يتسأل يوم ${f.due}` : f.due === today ? `النهارده قبل الساعة ${end}` : `معادها ${f.due}`}${f.tries ? ` · محاولة ${f.tries + 1}` : ''}`, late ? 'bad' : f.due === today ? 'warn' : '') : null,
       f.status === 'done' && (f.comment || f.onTime === false || f.asExpected === false) ? h('div', { class: 'cc-last' }, f.onTime === false ? '⚠️ التوصيل اتأخر · ' : '', f.asExpected === false ? '⚠️ المنتج مش زي المتوقع · ' : '', f.comment || '') : null,
@@ -156,7 +158,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       h('div', { class: 'nums' }, big(B.open.length, 'مفتوحة'), big(B.won.length, 'اشتروا · 30 يوم'), big(fmt(B.revenue), 'ريال'), big(B.conv + '%', 'نسبة الشراء'), B.need.length ? big(B.need.length, 'محتاجين إثبات', 'neg') : null)),
     B.open.length || B.need.length ? h('div', { class: 'card stick' }, q, chips) : null, list,
     B.won.length ? h('div', { class: 'card' }, h('div', { class: 'nm' }, 'اشتروا · آخر 30 يوم'), B.won.map(l => { const [c, t] = P.checkState(l);
-      return h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, l.n || l.p), h('div', { class: 'sub' }, `طلب ${l.order || '—'} · ${l.value ? fmt(l.value) + ' ر.س' : 'القيمة هتتسحب من سلة'} · ${String(l.wonAt || '').slice(0, 10)}${by(l.rep)}`)), tag(t, c)); })) : null];
+      return h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, l.n || l.p), h('div', { class: 'sub' }, `طلب ${l.order || '—'} · ${l.value ? fmt(l.value) + ' ' + curSign() : 'القيمة هتتسحب من ' + storeName()} · ${String(l.wonAt || '').slice(0, 10)}${by(l.rep)}`)), tag(t, c)); })) : null];
   }
   return { cust, cart, sat, lead, need, needCard, leadsView, history, proofDialog };
 }

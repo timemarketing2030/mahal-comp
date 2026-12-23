@@ -69,7 +69,8 @@ test('تعديل ومسح الرسايل', () => {
   const now = Date.now(), m = { from: 'a@x.com', text: 'hi', at: new Date(now - 1000).toISOString() };
   assert.equal(canEditMsg(me, m, now), true);
   assert.equal(canEditMsg(boss, m, now), false);
-  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 2 * 86400000).toISOString() }, now), false);
+  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 8 * 86400000).toISOString() }, now), false);
+  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 3 * 86400000).toISOString() }, now), true);
   assert.equal(canDeleteMsg(me, m), true);
   assert.equal(canDeleteMsg(boss, m), true);
   assert.equal(canDeleteMsg({ email: 'z@x.com' }, m), false);
@@ -163,4 +164,26 @@ test('لينك مكتبة الميديا: sec/open/prod', () => {
   assert.deepEqual(l.lib, { sec: 'pimgs', open: 'عطور رجالي', prod: 'salla_9002' });
   assert.equal(chat.cleanLink({ brandId: 'b', module: 'content', lib: { sec: 'x/../y' }, label: 'x' }).lib, undefined);
   assert.equal(chat.cleanLink({ brandId: 'b', module: 'content', lib: { sec: 'pimgs', prod: 'a b' }, label: 'x' }).lib.prod, undefined);
+});
+
+test('لينك شغل منتج في الرحلة: item', () => {
+  assert.equal(chat.cleanLink({ brandId: 'b', module: 'products', tab: 'journey:mine', step: 'desc', item: 'it_123', label: 'عود ← الوصف' }).item, 'it_123');
+  assert.equal(chat.cleanLink({ brandId: 'b', module: 'products', item: 'a/b', label: 'x' }).item, undefined);
+});
+
+test('خيط الرد: الرد على رد بيروح لأصل الموضوع، والممسوحة لأ', async () => {
+  const { threadRoot } = await import('../src/chat.js');
+  assert.equal(threadRoot('m1', { text: 'x' }), 'm1');
+  assert.equal(threadRoot('m2', { text: 'x', thread: 'm1' }), 'm1');
+  assert.equal(threadRoot('m1', { deleted: true }), null);
+  assert.equal(threadRoot('m1', null), null);
+  assert.equal(threadRoot('../x', { text: 'x' }), null);
+});
+
+test('إشعار الخيط: صاحب الأصل واللي ردّوا بس، ماعدا الباعت واللي مايشوفش الشات', async () => {
+  const { threadRecipients } = await import('../src/chat.js');
+  const members = [{ email: 'a@x.c' }, { email: 'b@x.c' }, { email: 'c@x.c' }, { email: 'd@x.c' }];
+  const id = 'dm~a@x.c~b@x.c';
+  assert.deepEqual(threadRecipients({ from: 'a@x.c', threadPeople: ['b@x.c', 'c@x.c'] }, members, id, null, 'b@x.c'), ['a@x.c']);
+  assert.deepEqual(threadRecipients({ from: 'a@x.c', threadPeople: ['c@x.c'] }, members, 'all', null, 'd@x.c'), ['a@x.c', 'c@x.c']);
 });

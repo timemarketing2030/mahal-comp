@@ -1,4 +1,5 @@
 // ملفات التجميعة في المتصفح (مشتركة بين «تجهيز الطلبات» و«تجهيز المحل»)
+import { curSign } from '../core/currency.js';
 export const toFile = (b64, name, type) => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], name, { type }); };
 export const saveFiles = fs => fs.forEach(f => { const url = URL.createObjectURL(f), l = document.createElement('a'); l.href = url; l.download = f.name; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); });
 // ملف الإهداءات: صورة لكل طلب إهداء باسم رقمه
@@ -11,7 +12,7 @@ function wrap(ctx, text, maxW) {
   return out;
 }
 // كارت الاستلام من الفرع: بيتبعت مع التجميعة بدل البوليصة
-export const pickupPay = o => (o.paid ? '✅ مدفوع' : `💵 غير مدفوع — حصّل ${o.due} ر.س`);
+export const pickupPay = o => (o.paid ? '✅ مدفوع' : `💵 غير مدفوع — حصّل ${o.due} ${curSign()}`);
 export const pickupCard = o => giftCard({ ref: o.ref, title: '🏬 استلام من الفرع — ', file: `استلام ${o.ref}`, from: o.customer, city: o.city, images: [],
   texts: [pickupPay(o), ...(Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? i : `${i.name} × ${i.qty || 1}`)) : [])] });
 export async function giftCard(g) {

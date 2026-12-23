@@ -4,12 +4,14 @@ import { addressIncomplete } from './normalize/salla.js';
 
 export const HANDOFFS = {
   transfer: { label: 'تأكيد تحويل بنكي', todo: 'اطلب من العميل صورة إيصال التحويل. لما توصل دوس «تم» واكتب في الملاحظة إن الإيصال وصل. الطلب بيتصدر بعد ما المالك يأكد إن الفلوس وصلت.' },
-  teamTransfer: { label: 'تأكيد تحويل طلب عمله الفريق', todo: 'اتأكد إن الدفع تمام وبعدين دوس «تم»: الطلب بيرجع جاهز للإصدار على طول، من غير تأكيد المالك.' },
+  teamTransfer: { label: 'تأكيد تحويل طلب عمله الفريق', todo: 'لو متأكد إن التحويل وصل دوس «متأكد»: الطلب بيروح للإصدار على طول. لو مش متأكد دوس «محتاج تأكيد المالك»: الطلب بيرجع للتجهيز ومعاه رسالة المالك جاهزة.' },
   address: { label: 'عنوان ناقص', todo: 'خد العنوان الوطني المختصر من العميل، افتح الطلب في سلة وعدّل عنوان التوصيل واحفظ، وبعدين دوس «تم».' },
   delivery: { label: 'عنوان التوصيل', todo: 'الطلب متسجل «استلام من الفرع». لو العميل عايزه يتشحن: افتح الطلب في سلة، اختار «شحن وتوصيل»، واكتب العنوان الوطني المختصر وشركة الشحن وسعر الشحن اللي العميل دفعه، واحفظ، وبعدين دوس «تم».' },
   gift: { label: 'بيانات الإهداء', todo: 'خد من العميل اسم المُهدى إليه ورقمه وعبارة الكرت، وعدّلهم في سلة، وبعدين دوس «تم».' },
   support: { label: 'متابعة طلب', todo: 'تابع مع العميل، وبعدين دوس «تم».' },
 };
+// قرار اللي عمل الطلب بتحويل بنكي: متأكد إنه وصل، أو محتاج المالك يأكده
+export const DECISIONS = ['sure', 'owner'];
 export const kindOf = k => (Object.hasOwn(HANDOFFS, k) ? k : 'support');
 // الأنواع اللي «تم» فيها معناها إن العنوان في سلة بقى سليم
 export const ADDRESS_KINDS = ['address', 'delivery'];
@@ -22,7 +24,7 @@ export function handoffMap(tasks) {
   for (const t of [...(tasks || [])].sort((a, b) => ms(a.at) - ms(b.at))) {
     if (t.ref?.kind !== 'handoff' || !t.ref.order) continue;
     const key = String(t.ref.order), x = out.get(key) || { open: null, done: {} };
-    const v = { id: t.id, kind: kindOf(t.ref.what), label: HANDOFFS[kindOf(t.ref.what)].label, assigneeName: t.assigneeName || t.assignee || '', at: iso(t.at), doneAt: iso(t.doneAt), note: t.note || '' };
+    const v = { id: t.id, kind: kindOf(t.ref.what), label: HANDOFFS[kindOf(t.ref.what)].label, assigneeName: t.assigneeName || t.assignee || '', at: iso(t.at), doneAt: iso(t.doneAt), note: t.note || '', ...(t.handoff?.decision ? { decision: t.handoff.decision } : {}) };
     if (!t.done) x.open ||= v; else if (!t.cancelled) x.done[v.kind] = v;
     out.set(key, x);
   }

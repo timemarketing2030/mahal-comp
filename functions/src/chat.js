@@ -66,8 +66,19 @@ export function replyOf(id, m) {
   return { id: String(id), name: String(m.name || m.from || '').slice(0, 60), text: m.sticker ? '🎭 ستيكر' : String(m.text || '').slice(0, 120) };
 }
 
+// خيط الرد: الرد بيروح لأول رسالة في الموضوع (لو رديت على رد، بيروح لأصله). null = مش موجودة أو اتمسحت
+export function threadRoot(id, m) {
+  if (!m || m.deleted || !/^[\w-]{1,40}$/.test(String(id || ''))) return null;
+  return m.thread ? String(m.thread) : String(id);
+}
+// مين يتبلّغ برد في خيط: صاحب الرسالة الأصلية واللي ردّوا قبل كده (ويقدروا يشوفوا الشات)، ماعدا الباعت
+export function threadRecipients(root, members, id, chat, sender) {
+  const want = new Set([root?.from, ...(root?.threadPeople || [])].filter(Boolean));
+  return members.filter(m => want.has(m.email) && m.email !== sender && canChat(m, id, chat)).map(m => m.email);
+}
+
 // تعديل/مسح: صاحب الرسالة بس، والمسح كمان للمدير. التعديل خلال يوم.
-export const EDIT_WINDOW_MS = 24 * 3600 * 1000;
+export const EDIT_WINDOW_MS = 7 * 24 * 3600 * 1000; // تعديل رسالتك خلال أسبوع
 export function canEditMsg(me, m, now = Date.now()) {
   if (!m || m.deleted || m.sticker || m.from !== me?.email) return false;
   const at = m.at?.toMillis?.() ?? new Date(m.at).getTime();
@@ -144,7 +155,7 @@ export function cleanLink(l) {
   // lib = مكان في مكتبة الميديا: {sec, open, prod} (القسم، الفولدر أو قسم المتجر، id المنتج)
   const L = l.lib && typeof l.lib === 'object' ? l.lib : null;
   const lib = L && /^[a-z]{1,20}$/.test(String(L.sec || '')) ? { sec: String(L.sec), ...(L.open ? { open: cleanText(L.open).replace(/\n/g, ' ').slice(0, 80) } : {}), ...(/^[\w.-]{1,80}$/.test(String(L.prod || '')) ? { prod: String(L.prod) } : {}) } : null;
-  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), ...(lib ? { lib } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
+  return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), ...(lib ? { lib } : {}), ...(/^[\w.-]{1,80}$/.test(String(l.item || '')) ? { item: String(l.item) } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
 }
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
 export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);

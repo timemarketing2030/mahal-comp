@@ -7,7 +7,7 @@ import { relayCall } from '../salla-http.js';
 
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // عناوين أعمدة الشيت اللي السيرفر بيدوّر بيها (نفس SHEET_HEADS في plan-model.js، وفيه اختبار بيتأكد)
-export const HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['مراجعة منى للكابشن', 'الحالة (من المنصة)'] };
+export const HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['الحالة (من المنصة)'] };
 // بعد إرسال/إرجاع/اعتماد الخطة: الحالة تتكتب في شيت الشهر، وبعد الاعتماد النهائي الشيت يتقفل للقراية بس. مابتوقفش الإجراء لو فشلت.
 export function planSheetState(action, payload, stageAfter) {
   if (action === 'planUpload') return { state: 'اتبعتت للمراجعة', lock: false };

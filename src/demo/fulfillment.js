@@ -1,7 +1,7 @@
 // تجهيز الطلبات في الوضع التجريبي: طلبات وهمية بكل الحالات، والملاحظات وقفل اللوحة بتتحفظ محليًا.
 const ago = m => new Date(Date.now() - m * 60e3).toISOString();
 const PLAN = [
-  { ref: '900101', id: 1, customer: 'عميل تجريبي ١', city: 'الرياض', courier: 'سحاب', total: 260, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(50), items: [{ name: 'منتج تجريبي أ', qty: 2 }], flags: '' },
+  { ref: '900101', id: 1, customer: 'عميل تجريبي ١', city: 'الرياض', courier: 'سحاب', total: 260, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(50), items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'منتج تجريبي أ', qty: 1 }], flags: '' },
   { ref: '900102', id: 2, customer: 'عميل تجريبي ٢', city: 'جدة', courier: 'أرامكس', convert: true, convertTo: 'سحاب', total: 96, pay: 'apple_pay', statusName: 'قيد التنفيذ', at: ago(300), items: [{ name: 'منتج تجريبي ب', qty: 1 }], flags: '' },
   { ref: '900103', id: 3, customer: 'عميل تجريبي ٣', city: 'الدمام', courier: 'سحاب', total: 540, pay: 'bank', statusName: 'بإنتظار المراجعة', at: ago(1700), skip: true, ok: false, msg: 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت', items: [{ name: 'منتج تجريبي ج', qty: 1 }], flags: '' },
   { ref: '900104', id: 4, customer: 'عميل تجريبي ٤', city: 'الرياض', courier: '', total: 120, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(90), pickup: true, paid: true, due: 0, items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: 'استلام من الفرع' },
@@ -9,11 +9,20 @@ const PLAN = [
   { ref: '900106', id: 6, customer: 'عميل تجريبي ١٠', city: 'القريات', courier: 'سحاب', total: 126, pay: 'bank', statusName: 'بإنتظار المراجعة', at: ago(60), skip: true, ok: false, msg: 'تحويل بنكي — الطلب معمول من الفريق، مستني تأكيدهم', teamMade: true, teamBy: 'رحاب', items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: '' },
 ];
 const PDF = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>');
-const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'demo2'].map((id, k) => [id, { id, channel: 'salla', orders: [
+const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'salla-20261222-1412'].map((id, k) => [id, { id, channel: 'salla', orders: [
   { ref: `90020${k * 2 + 1}`, id: 1, customer: 'عميل تجريبي ٥', city: 'الرياض', courier: 'سحاب', tracking: '100000001', items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'منتج تجريبي ب', qty: 1 }] },
   { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] },
   { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] }],
   ...(k ? { pack: { status: 'new', at: ago(12), byName: 'إسلام', note: 'ابدأ بالرياض الأول', ticks: {} } } : {}) }])));
+// طلب عمله الفريق: مهمة لصاحبه، وقراره بيغيّر حالة الطلب (زي salla-issue.js)
+const teamState = (db, p) => {
+  if (!p.teamMade) return p;
+  const t = (db.tasks || []).filter(x => x.ref?.kind === 'handoff' && x.ref.order === p.ref).at(-1), handoff = t && { kind: 'teamTransfer', label: t.handoff.reason, assigneeName: t.assigneeName, at: t.at, doneAt: t.doneAt, note: '', decision: t.handoff.decision, status: t.done ? 'done' : 'open' };
+  if (!t) return p;
+  if (!t.done) return { ...p, handoff, msg: `عند خدمة العملاء (${t.assigneeName}) — ${t.handoff.reason}` };
+  const { teamMade, teamBy, skip, ok, msg, ...rest } = p;
+  return t.handoff.decision === 'owner' ? { ...rest, handoff, skip, ok, askedBy: t.assigneeName, msg: 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت' } : { ...rest, handoff };
+};
 export async function demoFulfillment(db, user, name, data, save) {
   const F = ((db.ff ||= {})[data.brandId] ||= { notes: {}, saved: {} }), b = db.brands.find(x => x.id === data.brandId);
   const mod = ((b.modules ||= {}).fulfillment ||= {}), on = mod.legacyBoard !== false, linked = !!mod.legacyUrl;
@@ -24,13 +33,20 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (open) for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !inB(p.ref)) open.orders.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, courier: '', pickup: true, paid: p.paid, due: p.due, items: p.items });
     const want = Array.isArray(data.refs) ? new Set(data.refs.map(String)) : null;
     return { dryRun: true, board: { linked, on }, health: { okAt: ago(3), hookAt: null, failSince: null, error: null, expires: new Date(Date.now() + 3.5 * 864e5).toISOString() },
-      plan: PLAN.filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...p, note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
+      plan: PLAN.map(p => ({ ...p, admin: `https://s.salla.sa/orders/order/demo${p.id}` })).filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
   }
   if (name === 'bundles') {
     if (data.action === 'list') return { bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
       pack: x.pack ? { ...x.pack, ready: Object.keys(x.pack.ticks).length } : null })), packers: mod.enabled !== false && b.modules.packing?.enabled ? db.members.filter(m => m.brands?.[b.id]?.modules?.packing === 'packer').map(m => m.name) : [] };
     if (data.action === 'labels' || data.action === 'originalInvoices') return { name: data.action === 'labels' ? 'بوليصات.pdf' : 'فواتير.pdf', pages: 1, missing: [], pdf: PDF };
     if (data.action === 'gifts') return { gifts: [{ ref: '900203', from: 'عميل', to: { name: 'هدية' }, texts: ['مبروك'], images: [] }], missing: [] };
+    if (data.action === 'handoff' && data.kind === 'teamTransfer') {
+      const { HANDOFFS } = await import('../../functions/src/handoff.js'), m = db.members.find(x => x.name === data.teamBy), { label, todo } = HANDOFFS.teamTransfer;
+      db.tasks.push({ id: 'h' + Date.now(), brandId: b.id, module: 'sales', assignee: m.email, assigneeName: m.name, title: `🔴 عاجل: ${label} — طلب #${data.ref} (${data.customer})`, details: data.text + '\n\n' + todo, priority: 'high',
+        ref: { kind: 'handoff', order: data.ref, what: 'teamTransfer', label: `طلب #${data.ref}` }, handoff: { reason: label, text: data.text, phone: '', salla: 'https://salla.sa/' }, by: user?.email, byName: user?.name, done: false, at: ago(0) });
+      save(); return { ok: true, assigneeName: m.name };
+    }
+    if (data.action === 'lines') return { lines: Object.fromEntries(PLAN.filter(p => (data.ids || []).includes(String(p.id))).map(p => [p.id, p.items.map((i, k) => ({ ...i, total: +(p.total / p.items.length).toFixed(2), image: k ? null : 'assets/icon-192.png' }))])) };
     if (data.action === 'collect') return { added: 0 };
     if (data.action === 'outside') return { orders: F.added ? [] : [{ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', at: ago(200) }] };
     if (data.action === 'addOutside') { F.added = true; packs(F).demo1.orders.push({ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }); save(); return { added: 1, id: 'demo1' }; }
@@ -43,7 +59,10 @@ export async function demoFulfillment(db, user, name, data, save) {
   if (name === 'packing') {
     const P = packs(F), x = P[data.id];
     if (data.action === 'list') { const { packView } = await import('../../functions/src/packing.js'); return { bundles: Object.values(P).filter(y => y.pack).map(y => packView(y.id, y)) }; }
-    if (data.action === 'tick') { if (data.on) x.pack.ticks[data.ref] = 1; else delete x.pack.ticks[data.ref]; }
+    if (data.action === 'shipped') { const { packView } = await import('../../functions/src/packing.js'); return { days: 90, bundles: Object.values(P).filter(y => y.pack && (y.pack.status === 'done' || Object.keys(y.pack.ticks).length)).map(y => packView(y.id, y)) }; }
+    if (data.action === 'images') return { images: Object.fromEntries(x.orders.map(o => [o.ref, o.items.map((_, k) => k ? [] : ['assets/icon-192.png'])])) };
+    if (data.action === 'tick') { if (data.on) x.pack.ticks[data.ref] = ago(0); else { if (x.pack.status === 'done') x.orders.forEach(o => { x.pack.ticks[o.ref] ||= x.pack.doneAt; }); delete x.pack.ticks[data.ref]; x.pack.status = 'new'; }
+      const all = !!data.on && x.orders.every(o => x.pack.ticks[o.ref]); if (all) Object.assign(x.pack, { status: 'done', doneAt: ago(0), doneBy: user?.name }); save(); return { ok: true, done: all }; }
     else if (data.action === 'done') Object.assign(x.pack, { status: 'done', doneAt: ago(0), doneBy: user?.name });
     else return data.action === 'gifts' ? { gifts: [{ ref: '900203', texts: ['مبروك'], images: [] }] } : { name: 'ملف.pdf', pdf: PDF, missing: [] };
     save(); return { ok: true };

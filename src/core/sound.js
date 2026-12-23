@@ -8,16 +8,16 @@ export const soundOn = () => localStorage.getItem('mahal_sound') !== 'off';
 export const setSound = on => on ? localStorage.removeItem('mahal_sound') : localStorage.setItem('mahal_sound', 'off');
 
 let last = 0;
-// kind: note (إشعار) نغمتين طالعين · chat (رسالة) نقرة خفيفة
+// kind: note (إشعار) نغمتين طالعين · chat (رسالة) نقرة خفيفة · mention (حد عملك منشن) تلات نغمات أعلى
 export function chime(kind = 'note') {
   if (!soundOn() || !ctx || Date.now() - last < 1500) return;
   last = Date.now();
-  const notes = kind === 'chat' ? [[880, 0, .09]] : [[660, 0, .12], [990, .13, .18]];
+  const notes = kind === 'chat' ? [[880, 0, .09]] : kind === 'mention' ? [[784, 0, .12], [988, .14, .12], [1319, .28, .25]] : [[660, 0, .12], [990, .13, .18]];
   for (const [f, t, d] of notes) {
     const o = ctx.createOscillator(), g = ctx.createGain(), at = ctx.currentTime + t;
     o.type = 'sine'; o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(0.25, at + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, at + d);
     o.connect(g).connect(ctx.destination); o.start(at); o.stop(at + d + 0.02);
   }
-  navigator.vibrate?.(kind === 'chat' ? 60 : [120, 60, 120]);
+  navigator.vibrate?.(kind === 'chat' ? 60 : kind === 'mention' ? [250, 100, 250, 100, 400] : [120, 60, 120]);
 }

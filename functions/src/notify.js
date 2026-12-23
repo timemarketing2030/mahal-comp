@@ -38,7 +38,7 @@ export function makeNotifier(db, WS) {
         // data بس (من غير notification) عشان sw.js هو اللي يعرض الإشعار مرة واحدة بشكل ثابت
         const r = await getMessaging().sendEachForMulticast({
           tokens: part,
-          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || n.key || '', 60) },
+          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || n.key || '', 60), ...(p.strong ? { strong: '1' } : {}) },
           webpush: { headers: { Urgency: 'high', TTL: '86400' } },
         });
         pushed += r.successCount;
@@ -92,6 +92,19 @@ export function recipients(members, target = {}) {
   }
   return [];
 }
+
+// مين محتاج مهمة «فعّل الإشعارات»: عضو مالوش ولا جهاز متسجل ومعندوش مهمة مفتوحة بالشكل ده
+export const PUSH_TASK = 'push-setup';
+export function pushNudgeTargets(members, devicesByEmail = {}, openTasks = []) {
+  const has = new Set(openTasks.filter(t => t.ref?.kind === PUSH_TASK && !t.done).map(t => t.assignee));
+  return members.filter(m => m.email && !m.disabled && !(devicesByEmail[m.email] > 0) && !has.has(m.email));
+}
+export const PUSH_STEPS = [
+  'من غير الإشعارات المنشن والمهام والتذكيرات مش هتوصلك والمنصة مقفولة.',
+  'على أندرويد أو الكمبيوتر: افتح المنصة ودوس «فعّل» في الشريط اللي فوق، ووافق لما المتصفح يسألك.',
+  'على الآيفون: افتح المنصة من Safari ← زرار المشاركة ⬆️ ← «إضافة إلى الصفحة الرئيسية» ← افتحها من الأيقونة الجديدة ← دوس «فعّل».',
+  'المهمة دي بتتقفل لوحدها أول ما جهازك يتسجل.',
+].join('\n');
 
 // سبب فشل الـ push بكلام مفهوم (زرار «جرّب» في حسابي)
 export function pushErrorText(code = '') {

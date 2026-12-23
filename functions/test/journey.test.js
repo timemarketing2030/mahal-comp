@@ -323,3 +323,18 @@ test('الطلب: صاحب البحث يعدّل الكلمات المفتاحي
   assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'req', step: 'research', op: 'save', values: {} }, q), /مش دورك/);
   assert.throws(() => J.act(cfg, W('seo@x.com'), { kind: 'req', step: 'research', op: 'save', values: {} }, { ...q, closed: true }), /اتقفل/);
 });
+
+test('اللي رجّع مرحلة بييجي له إشعار لما صاحبها يخلّصها تاني', () => {
+  const base = { sku: 'X_3', name: 'منتج', status: 'journey', journey: { data: {} } };
+  const before = { ...base, journey: { ...base.journey, steps: { desc: { done: false, returned: { note: 'الاسم مكرر', by: 'Boss@x.com', byName: 'المدير' } } } } };
+  const after = { ...base, journey: { ...base.journey, steps: { desc: { done: true, by: 'w@x.com', byName: 'الكاتبة' } } } };
+  const plan = J.fixedPlan(cfg, before, after, 'desc', 'w@x.com');
+  assert.deepEqual(plan[0].to, ['boss@x.com']);
+  assert.match(plan[0].title, /اتعدّل اللي رجّعته/); assert.match(plan[0].body, /الاسم مكرر/); assert.match(plan[0].body, /الكاتبة/);
+  // المنصة هي اللي رجّعت، أو اللي رجّع هو اللي خلّص، أو المرحلة ماكانتش راجعة، أو لسه ماخلصتش: مفيش إشعار
+  const sys = { ...before, journey: { ...before.journey, steps: { desc: { done: false, returned: { note: 'x', by: 'system' } } } } };
+  assert.deepEqual(J.fixedPlan(cfg, sys, after, 'desc', 'w@x.com'), []);
+  assert.deepEqual(J.fixedPlan(cfg, before, after, 'desc', 'boss@x.com'), []);
+  assert.deepEqual(J.fixedPlan(cfg, { ...base, journey: { ...base.journey, steps: {} } }, after, 'desc', 'w@x.com'), []);
+  assert.deepEqual(J.fixedPlan(cfg, before, before, 'desc', 'w@x.com'), []);
+});
