@@ -72,6 +72,19 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'brandTeam') { // التجريبي: نفس حدود السيرفر باختصار (براند واحد، من غير الحسابات والمديرين)
+        const b = data.brandId, lock = m => !!(m.isOwner || m.isAdmin || m.brands?.[b]?.manager), t = db.members.find(m => m.email === data.email);
+        if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands[b].modules || {}).filter(([k]) => k !== 'accounting')), follower: m.brands[b].follower === true, manager: m.brands[b].manager === true, locked: lock(m) }));
+        if (data.action === 'add') { const email = data.phone ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : String(data.email).toLowerCase(), old = db.members.find(m => m.email === email);
+          if (old?.brands?.[b]) throw new Error(`${old.name || email} موجود في الفريق فعلًا.`);
+          if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), brands: { [b]: { modules: {} } } }); }
+          save(); return { email, created: !old }; }
+        if (!t?.brands?.[b] || lock(t)) throw new Error('العضو ده أدواره من مدير النظام بس.');
+        if (data.action === 'role') { if (data.module === 'accounting') throw new Error('القسم ده مش متاح للتوزيع من هنا.'); if (data.role) (t.brands[b].modules ||= {})[data.module] = data.role; else delete t.brands[b].modules?.[data.module]; }
+        if (data.action === 'follower') { if (data.on) t.brands[b].follower = true; else delete t.brands[b].follower; }
+        if (data.action === 'remove') delete t.brands[b];
+        save(); return { ok: true };
+      }
       if (name === 'memberPhone') {
         if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };
         const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
