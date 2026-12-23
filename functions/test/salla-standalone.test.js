@@ -124,12 +124,12 @@ test('قفل اللوحة القديمة: ملاحظات المستني بتتن
 });
 
 // الإصدار من غير أي بيانات من اللوحة القديمة
-async function plan(t, { ships, order = {}, o = {}, notes }) {
-  const urls = []; const doc = p => ({ get: async () => ({ data: () => (/_salla$/.test(p) ? { accessToken: 't' } : undefined) }) });
+async function plan(t, { ships, order = {}, o = {}, notes, saved, rules = RULE_DEFAULTS }) {
+  const urls = []; const doc = p => ({ get: async () => ({ data: () => (/_salla$/.test(p) ? { accessToken: 't' } : /_salla_ship_/.test(p) ? saved : undefined) }) });
   t.mock.method(globalThis, 'fetch', async (_, i) => { const u = JSON.parse(i.body).url; urls.push(u);
-    const data = /shipments/.test(u) ? ships : /histories/.test(u) ? [] : [{ id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, ...order }];
+    const data = /shipments/.test(u) ? ships : /histories/.test(u) ? [] : /orders\/9$/.test(u) ? { id: 9 } : [{ id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, ...order }];
     return { status: 200, json: async () => ({ status: 200, body: { data } }) }; });
-  const p = (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', courier: '', flags: '', ...o }], { rules: RULE_DEFAULTS, relayInfo: { url: 'http://x', key: 'k' }, notes })).plan[0];
+  const p = (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', courier: '', flags: '', ...o }], { rules, relayInfo: { url: 'http://x', key: 'k' }, notes })).plan[0];
   return { p, urls };
 }
 const S = x => [{ type: 'shipment', courier_name: 'سحاب', ship_to: { short_address: 'RRRD2929', country_code: 'SA' }, ...x }];
@@ -155,4 +155,14 @@ test('التأكد من سلة: التوقيع أو السر نفسه، ومن �
   assert.equal(sallaVerified(g({ 'x-salla-security-strategy': 'Token', authorization: 'Bearer abc' }), s, sig), true);
   assert.equal(sallaVerified(g({ 'x-salla-security-strategy': 'Token', authorization: 'abd' }), s, sig), false);
   assert.equal(sallaVerified(g({ authorization: 'abc' }), s, sig), false); assert.equal(sallaVerified(g({}), s, sig), false);
+});
+
+test('رفض نقطة الخريطة: الطلب بيستنى لحد ما النقطة تتحدد في سلة، وبعدها بيرجع جاهز لوحده', async t => {
+  const rules = { ...RULE_DEFAULTS, convertMatch: 'شركة أ', convertToId: '7', convertToName: 'سحاب' }, saved = { addressFail: true, noPoint: true };
+  const at = p => [{ type: 'shipment', courier_name: 'شركة أ', ship_to: { country_id: 1, city_id: 2, short_address: 'ABCD1234', country_code: 'SA', ...p } }];
+  const a = (await plan(t, { ships: at({ latitude: 0, longitude: 0 }), saved, rules })).p;
+  assert.equal(a.skip, true); assert.match(a.msg, /نقطة على الخريطة.*ABCD1234/);
+  const b = (await plan(t, { ships: at({ latitude: 29.9, longitude: 40.2 }), saved, rules })).p;
+  assert.notEqual(b.ok, false); assert.equal(b.addressIssue, undefined);
+  const c = (await plan(t, { ships: at({ latitude: 0, longitude: 0 }), rules })).p; assert.notEqual(c.ok, false); // أول محاولة: مابنمنعهاش
 });

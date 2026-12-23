@@ -68,3 +68,16 @@ test('الرفض، والشركة القديمة، والإجمالي المتغ
   const none = await run(ok, null); assert.equal(none.ok, false); assert.equal(none.flipped, false);
   assert.match((await run({ status: 200, body: { data: { amounts: { total: { amount: 90 } } } } }, sahab)).msg, /الإجمالي اتغير/);
 });
+
+import { pointMissing, pointMsg } from '../src/salla-issue.js';
+test('عنوان كامل من غير نقطة على الخريطة (سلة بترجّع 0): بنقول الحل بدل كود الخطأ', async () => {
+  const shipTo = shipToOf({ shipments: [{ ship_to: { country_id: 1, city_id: 2, short_address: 'ABCD1234', latitude: 0, longitude: 0 } }] });
+  assert.equal(pointMissing(shipTo), true); assert.equal(shipTo.geo_coordinates, undefined);
+  const geo = { status: 422, body: { error: { message: 'alert.invalid_fields', fields: { 'ship_to.geo_coordinates': ['حقل الكود الجغرافي للشحن مطلوب'] } } } };
+  const c = await convertOrder(fake(geo, []).call, { ...convArgs, shipTo }, convRules);
+  assert.deepEqual([c.ok, c.noPoint, c.address], [false, true, true]); assert.match(c.msg, /ABCD1234/); assert.doesNotMatch(c.msg, /invalid_fields/);
+  // النقطة موجودة أو الرفض لسبب تاني: رسالة سلة زي ما هي
+  assert.match((await convertOrder(fake(geo, []).call, { ...convArgs, shipTo: { ...shipTo, geo_coordinates: { lat: 1, lng: 1 } } }, convRules)).msg, /اترفض/);
+  assert.equal((await convertOrder(fake({ status: 422, body: { error: { message: 'x' } } }, []).call, { ...convArgs, shipTo }, convRules)).noPoint, undefined);
+  assert.match(pointMsg({}, 'سحاب'), /بالحي والمدينة/);
+});
