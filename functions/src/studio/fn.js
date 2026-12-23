@@ -6,9 +6,9 @@ import { run, READ, WRITE, stageMoves, stageAfter } from './engine.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
+import { APP_ORIGINS } from '../origins.js';
 
 const IMPORT_COLS = ['rows', 'chat', 'chatMeta', 'reads', 'results', 'settings'];
-const ORIGINS = ['https://timemarketing2030.github.io'];
 // رفع الملفات على درايف البراند بالوسيط (نفس طريقة مكتبة البلوجرز): «<فولدر المحتوى>/الاستوديو/<القطعة أو عام>/<خام|نهائي>»
 async function fileAction(db, WS, brandId, action, p) {
   if (action === 'libUploadStart') {
@@ -20,7 +20,7 @@ async function fileAction(db, WS, brandId, action, p) {
     const clean = x => String(x || '').replace(/[\\/]/g, ' ').trim().slice(0, 80);
     const name = (p.id ? clean(p.id) + ' - ' : '') + clean(String(p.name).replace(/\.[A-Za-z0-9]{2,5}$/, '')) + (String(p.name).match(/\.[A-Za-z0-9]{2,5}$/) || [''])[0];
     let r;
-    try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['الاستوديو', clean(p.id) || 'عام', p.sub === 'raw' ? 'خام' : 'نهائي'], name, mime: p.mime || 'application/octet-stream', size: p.size, origin: ORIGINS.includes(p.origin) ? p.origin : null }); }
+    try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['الاستوديو', clean(p.id) || 'عام', p.sub === 'raw' ? 'خام' : 'نهائي'], name, mime: p.mime || 'application/octet-stream', size: p.size, origin: APP_ORIGINS.includes(p.origin) ? p.origin : null }); }
     catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
     if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أبدأ الرفع.');
     return { data: { url: r.url, name, folder: r.folder } };
