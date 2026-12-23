@@ -59,18 +59,16 @@ export async function render(ctx) {
   const inStore = p => { const u = p.admin || p.manual; return /^https:\/\//.test(u || '') ? h('a', { class: 'btn small', href: u, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null; };
 
   // «أصدر» = إصدار مباشر على سلة من السيرفر: معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
-  async function issue(refs = null, bankConfirmed = [], fraudAccepted = []) {
+  async function issue(refs = null, bankConfirmed = []) {
     let pre;
     // الاستلام من الفرع الجاهز بيدخل التجميعة مع أي إصدار
     if (refs) refs = [...new Set([...refs, ...readyList().filter(p => p.pickup).map(p => String(p.ref))])];
-    try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true, bankConfirmed, fraudAccepted }); }
+    try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true, bankConfirmed }); }
     catch (e) { toast('⚠️ ' + e.message); busy = false; draw(); return; }
     busy = false; draw();
     const go = pre.plan.filter(p => p.id && !p.skip && p.ok !== false), skip = pre.plan.filter(p => !go.includes(p) && !DONE.test(p.msg || ''));
     const conv = go.filter(p => p.convert).length, pick = go.filter(p => p.pickup), ship = go.filter(p => !p.pickup);
-    const risky = go.filter(p => fraudAccepted.includes(String(p.ref)));
     const why = [
-      risky.length ? h('p', { class: 'mdlg-note' }, `⚠️ على ${risky.map(p => `الطلب ${p.ref}`).join(' و')} تنبيه احتيال من سلة. لو صاحب البطاقة اشتكى، المسؤولية على المتجر.`) : null,
       uiRows('هيتصدر', ship.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '',
         tag: p.convert ? `${co(p.courier)} ← ${p.convertTo || 'الشركة البديلة'}` : p.courier ? now(p.courier) : 'شركة سلة' }))),
       uiRows('استلام من الفرع: هيدخل التجميعة من غير بوليصة', pick.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '', tag: pickupPay(p) }))),
@@ -78,7 +76,7 @@ export async function render(ctx) {
       conv ? h('p', { class: 'mdlg-note' }, `🚚 ${count(conv)} ${conv === 1 ? 'هتتغير شركته' : 'هتتغير شركتهم'} بنفس سعر الشحن.`) : null];
     if (!go.length) { uiAlert('مفيش طلبات جاهزة للإصدار دلوقتي.', { body: why, tone: 'warn' }); return; }
     await confirmRun(!ship.length ? `تضيف ${count(pick.length)} استلام من الفرع للتجميعة؟` : `تصدر ${count(ship.length)} على سلة${pick.length ? `، ومعاهم ${count(pick.length)} استلام من الفرع` : ''}؟`, { body: why, ok: ship.length ? `أصدر ${count(ship.length)}` : 'ضيفها للتجميعة' }, async () => {
-      const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed, fraudAccepted });
+      const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed });
       const ok = r.plan.filter(p => p.ok && !p.pickup), inB = r.plan.filter(p => p.ok && p.pickup), bad = r.plan.filter(p => p.ok === false && !p.skip);
       uiAlert([ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : ship.length ? 'مفيش بوليصة اتصدرت.' : '', inB.length ? `${count(inB.length)} استلام من الفرع دخل التجميعة.` : ''].filter(Boolean).join('\n') || 'مفيش حاجة اتصدرت.', { tone: bad.length || !(ok.length || inB.length) ? 'warn' : 'ok',
         body: uiRows('ماتصدرش', bad.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || ''}` })), 'off') });
@@ -485,7 +483,7 @@ export async function render(ctx) {
       team ? null : ownerBox(p, { cache: receipts, open: !!p.askedBy, phone: R.ownerPhone || '', wa, copy, toast, isMobile, fetchReceipt: o => store.call('bundles', { brandId: brand.id, action: 'receipt', id: String(o.id) }) }),
       team || p.askedBy ? null : msg('💬 رسالة الدعم للعميل', cust, p.phone, 'transfer'),
       isMgr || canIss ? h('div', { class: 'ff-files' },
-        canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref], fraudHold(p) && member?.isAdmin ? [ref] : []) }, '✅ اتأكد — صدّره') : null,
+        canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره') : null,
         isMgr ? h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(p) }, '❌ اتلغى') : null) : null);
   }
   // «حوّلها لخدمة العملاء»: مهمة عاجلة في «مهامي» لأقل حد عنده شغل بدور خدمة العملاء في البراند + تنبيه
@@ -577,12 +575,6 @@ export async function render(ctx) {
       role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => confirmRun(`ترجّع الطلب ${p.ref} لقايمة الإصدار من غير ما تستنى خدمة العملاء؟`, { ok: 'رجّعه' }, () => store.call('bundles', { brandId: brand.id, action: 'handoffBack', ref: String(p.ref) })) }, '↩️ رجّعه للقايمة') : null);
   }
 
-  // تنبيه احتيال من المتجر: القرار لمدير النظام، بعد ما يراجع العميل
-  const fraudHold = p => R.fraud === 'hold' && /احتيال/.test(p.flags || '');
-  const fraudBox = p => fraudHold(p) && /احتيال/.test(p.msg || '') && canIss && member?.isAdmin ? h('div', { class: 'ff-transfer' },
-    h('div', { class: 'small' }, 'راجع العميل والدفع الأول. ' + (p.convert ? `اقبله من هنا مش من سلة: سلة بتصدره أول ما تقبله على «${co(p.courier)}» من غير ما يتحول لـ${p.convertTo || 'الشركة البديلة'}.` : 'لو قبلته هيتصدر ويدخل التجميعة.')),
-    h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([String(p.ref)], [], [String(p.ref)]) }, p.pickup ? '✅ راجعته، ضيفه للتجميعة' : '✅ راجعته، صدّره'))) : null;
-
   function orderCard(p) {
     const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '') || p.handoff?.status === 'open' && p.handoff.kind === 'teamTransfer';
     return h('div', { class: 'ff-order' },
@@ -603,7 +595,7 @@ export async function render(ctx) {
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
       handoffLine(p),
-      bank && role !== 'viewer' ? transferBox(p) : null, fraudBox(p),
+      bank && role !== 'viewer' ? transferBox(p) : null,
       role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
       pickupBtn(p), noteBox(p),
       canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, p.pickup ? 'ضيفه للتجميعة دلوقتي' : 'صدّره دلوقتي') : null);

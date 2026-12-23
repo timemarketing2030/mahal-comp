@@ -203,9 +203,8 @@ export async function sallaOrderByRef(db, WS, brandId, ref) {
 
 // orders: [{ref, courier}] من المنصة. المرجع سلة نفسها: شركة الشحن والعنوان ورقم البوليصة من شحنة الطلب دلوقتي،
 // والمتخزن عندنا بديل بس لو سلة ماردّتش. notes: Map رقم الطلب ← ملاحظة التجهيز ({text, hold}). dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], fraudOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
-  const fraudSet = new Set((fraudOk || []).map(String)); // تنبيهات احتيال مدير النظام راجعها وقبلها
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) throw new Error('سلة مش متوصلة للبراند ده');
@@ -264,7 +263,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
       admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note, ...(pickup ? { pickup: true, ...pay } : {}) };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
-    const hold = ISSUABLE.has(status) ? holdReason(found, o, { ...rules, ...(did.gift ? { gift: 'issue' } : {}), ...(fraudSet.has(ref) ? { fraud: 'issue' } : {}), ...(askOwner ? { bankTeam: 'owner' } : {}) }, bankOkd) : null;
+    const hold = ISSUABLE.has(status) ? holdReason(found, o, { ...rules, ...(did.gift ? { gift: 'issue' } : {}), ...(askOwner ? { bankTeam: 'owner' } : {}) }, bankOkd) : null;
     // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
     const atSupport = hx?.open && !(['transfer', 'teamTransfer'].includes(hx.open.kind) && bankSet.has(ref)) ? hx.open : null;
     if (askOwner && /تأكيد المالك/.test(hold || '')) item.askedBy = did.teamTransfer.assigneeName || 'الفريق';

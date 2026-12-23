@@ -7,7 +7,6 @@ const PLAN = [
   { ref: '900104', id: 4, customer: 'عميل تجريبي ٤', city: 'الرياض', courier: '', total: 120, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(90), pickup: true, paid: true, due: 0, items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: 'استلام من الفرع' },
   { ref: '900105', id: 5, customer: 'عميل تجريبي ٧', city: 'الرياض', courier: '', total: 310, pay: 'cod', statusName: 'بإنتظار المراجعة', at: ago(40), pickup: true, paid: false, due: 310, items: [{ name: 'منتج تجريبي ب', qty: 1 }], flags: 'استلام من الفرع' },
   { ref: '900106', id: 6, customer: 'عميل تجريبي ١٠', city: 'القريات', courier: 'سحاب', total: 126, pay: 'bank', statusName: 'بإنتظار المراجعة', at: ago(60), skip: true, ok: false, msg: 'تحويل بنكي — الطلب معمول من الفريق، مستني تأكيدهم', teamMade: true, teamBy: 'رحاب', items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: '' },
-  { ref: '900107', id: 7, customer: 'عميل تجريبي ١١', city: 'الرياض', courier: 'أرامكس', convert: true, convertTo: 'سحاب', total: 96.6, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(60), skip: true, ok: false, msg: 'عليه «تنبيه احتيال» — مستني قرار مدير النظام', items: [{ name: 'منتج تجريبي ب', qty: 1 }], flags: 'تنبيه احتيال' },
 ];
 const PDF = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>');
 const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'salla-20261222-1412'].map((id, k) => [id, { id, channel: 'salla', orders: [
@@ -34,7 +33,7 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (open) for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !inB(p.ref)) open.orders.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, courier: '', pickup: true, paid: p.paid, due: p.due, items: p.items });
     const want = Array.isArray(data.refs) ? new Set(data.refs.map(String)) : null;
     return { dryRun: true, board: { linked, on }, health: { okAt: ago(3), hookAt: null, failSince: null, error: null, expires: new Date(Date.now() + 3.5 * 864e5).toISOString() },
-      plan: PLAN.map(p => ({ ...p, admin: `https://s.salla.sa/orders/order/demo${p.id}` })).filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), ...((data.fraudAccepted || []).includes(p.ref) ? { skip: false, ok: true, msg: '' } : {}), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
+      plan: PLAN.map(p => ({ ...p, admin: `https://s.salla.sa/orders/order/demo${p.id}` })).filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
   }
   if (name === 'bundles') {
     if (data.action === 'list') return { bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
