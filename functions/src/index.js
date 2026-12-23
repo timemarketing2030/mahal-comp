@@ -658,8 +658,11 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
 
 // ===== إصدار بوليصات سلة من المنصة (صلاحية الطلبات + الوسيط) =====
 export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
-  const { brandId, refs = null, dryRun = true, bankConfirmed = [], fresh = false } = req.data || {};
+  const { brandId, refs = null, dryRun = true, bankConfirmed = [], fraudAccepted = [], fresh = false } = req.data || {};
   const who = await fulfillmentRole(req.auth, brandId);
+  // قبول تنبيه الاحتيال قرار مدير النظام نفسه، وللطلبات المتحددة بالاسم بس
+  const fraudOk = (Array.isArray(fraudAccepted) ? fraudAccepted : []).map(String).filter(x => (refs || []).map(String).includes(x));
+  if (fraudOk.length && !who.sysAdmin) throw new HttpsError('permission-denied', 'قبول تنبيه الاحتيال لمدير النظام بس.');
   const rules = await loadRules(db, WS, brandId);
   // المعاينة (قايمة المستني الإصدار) لأي حد في القسم؛ الإصدار نفسه بقواعد البراند
   if (dryRun === false && !canIssueRule(rules, who)) throw new HttpsError('permission-denied', rules.issueWho === 'admin' ? 'الإصدار لمدير النظام بس (قواعد البراند).' : rules.issueWho === 'prep' ? 'الإصدار لموظف التجهيز ومدير النظام بس (قواعد البراند).' : 'الإصدار لمدير القسم بس (قواعد البراند).');
@@ -703,7 +706,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
   const [hand, notes, health, bundled] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {}), bundledRefs(db, WS, brandId)]);
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, bundled, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, bundled, handoffs: handoffMap(hand), fraudOk, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
@@ -727,7 +730,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     if (pick.length) try { const r = await addPickups(db, WS, brandId, pick, who.email); out.bundle ||= r.id; await settlePickups(db, WS, brandId); }
     catch (e) { console.warn('pickups', e.message); for (const p of out.plan) if (p.step === 'pickup') { p.ok = false; p.msg = 'مادخلش التجميعة، جرّب تاني'; } }
   }
-  if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
+  if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], fraudAccepted: fraudOk, result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return { ...out, board, health: { okAt: health.okAt || null, hookAt: health.hookAt || null, failSince: health.failSince || null, error: health.error || null, expires: health.expires || null } };
 });
 
