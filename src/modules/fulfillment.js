@@ -375,7 +375,7 @@ export async function render(ctx) {
   function myBundles() {
     const list = (mine || []).filter(b => b.status === 'open');
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
-      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. ' + (packers.length ? `«📥 ابعتها لـ ${packers.join(' و')}» بتوصّلها كاملة على شاشته وتقفلها، و«📤 واتساب» بيبعت نفس الملفات.` : '«📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.')),
+      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة، والاستلام من الفرع بيدخلها لوحده. ' + (packers.length ? `«📥 ابعتها لـ ${packers.join(' و')}» بتوصّلها كاملة على شاشته وتقفلها، و«📤 واتساب» بيبعت نفس الملفات.` : '«📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.')),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
       R.parcel ? h('div', { class: 'muted small' }, '📐 لو هتصدر بوليصة يدوي من المتجر: ' + R.parcel) : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
@@ -386,7 +386,8 @@ export async function render(ctx) {
       outsideBox(),
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
-        h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '') + (o.pickup ? ' 🏬 ' + pickupPay(o) : '')).join(' · ')),
+        h('div', { class: 'muted small' }, b.orders.filter(o => !o.pickup).map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
+        b.orders.filter(o => o.pickup).map(o => pickRow(b, o)),
         b.channel === 'amazon' ? b.orders.filter(o => o.tracking && !o.confirmed).map(o => h('div', { class: 'small', style: 'background:#fff4e0;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '📮 ' + o.ref + ': '), o.confirmError ? 'تأكيد الشحن على أمازون ماتمش: ' + o.confirmError : 'الشحن لسه ماتأكدش على أمازون',
           role !== 'viewer' ? h('button', { class: 'btn small', style: 'margin-inline-start:6px', onclick: async e => { const bt = e.currentTarget; bt.disabled = true;
@@ -500,6 +501,13 @@ export async function render(ctx) {
 
   // ملاحظة على الطلب، و«وقّف» بيمنع إصداره (من السيرفر كمان) لحد ما حد يفكّه
   const saveNote = async (p, text, hold) => { busy = true; draw(); try { await store.call('bundles', { brandId: brand.id, action: 'note', ref: String(p.ref), text, hold }); return true; } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
+  // استلام من الفرع دخل التجميعة لوحده: يتشال بضغطة، ويرجع من «تراجع» أو من «محتاج قرار»
+  const dropPick = async (b, o) => { busy = true; draw(); let r = null; toast('بيشيله من التجميعة…');
+    try { r = await store.call('bundles', { brandId: brand.id, action: 'dropPickup', id: b.id, ref: o.ref }); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); }
+    if (r) undoToast(`اتشال الطلب ${o.ref} من التجميعة`, () => saveNote(o, r.prev || '', false)); };
+  const pickRow = (b, o) => h('div', { class: 'ff-pickrow small' }, h('span', {}, h('b', {}, '🏬 ' + o.ref), o.customer ? ' · ' + o.customer : '', ' · استلام من الفرع · ' + pickupPay(o)),
+    o.statusError ? h('span', { class: 'ff-warn' }, '⚠️ حالته في سلة لسه ماتغيرتش لـ«تم التنفيذ»: ' + o.statusError + '. هنجرّب تاني لوحدنا.') : null,
+    b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => dropPick(b, o) }, 'شيله من التجميعة') : null);
   function noteBox(p) {
     const n = p.note, edit = role !== 'viewer';
     const ask = async hold => { const t = await uiPrompt(hold ? `توقف الطلب ${p.ref}؟ مش هيتصدر لحد ما حد يفكّه.` : `ملاحظة على الطلب ${p.ref}`, n?.text || '', { long: true, placeholder: hold ? 'السبب، مثلًا: مستنيين رد العميل' : 'مثلًا: غلّفه كويس', ok: hold ? 'وقّفه' : 'احفظ', check: v => (hold && !v ? 'اكتب السبب عشان اللي بعدك يعرف.' : null) });
@@ -507,7 +515,7 @@ export async function render(ctx) {
     return h('div', { class: 'ff-note' + (n?.hold ? ' hold' : '') },
       n ? h('div', { class: 'small' }, n.hold ? '⛔ ' : '📝 ', h('b', { dir: 'auto' }, n.text), h('span', { class: 'muted' }, ` — ${n.byName || ''} ${ago(n.at)}`)) : null,
       edit ? h('div', { class: 'ff-files' },
-        n?.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.text, false) }, '▶️ فكّ الوقف') : h('button', { class: 'btn small', disabled: busy, onclick: () => ask(true) }, '⛔ وقّف الطلب'),
+        n?.dropped ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.prev || '', false) }, '↩️ رجّعه للتجميعة') : n?.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.text, false) }, '▶️ فكّ الوقف') : h('button', { class: 'btn small', disabled: busy, onclick: () => ask(true) }, '⛔ وقّف الطلب'),
         h('button', { class: 'btn small', disabled: busy, onclick: () => ask(!!n?.hold) }, n ? '✏️ عدّل الملاحظة' : '📝 ملاحظة'),
         n && !n.hold ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { if (await saveNote(p, '', false)) undoToast(`اتشالت ملاحظة الطلب ${p.ref}`, () => saveNote(p, n.text, false)); } }, '✕ شيلها') : null) : null);
   }
@@ -564,7 +572,7 @@ export async function render(ctx) {
         /إهداء|اهداء/.test(p.flags || '') ? h('span', { class: 'chip' }, '🎁 إهداء') : null,
         isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
       p.items?.length ? h('div', { class: 'small' }, p.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
-      ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز — هيدخل التجميعة مع الإصدار، من غير بوليصة' : '✓ جاهز للإصدار')
+      ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز — هيدخل التجميعة لوحده، من غير بوليصة' : '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
       handoffLine(p),
