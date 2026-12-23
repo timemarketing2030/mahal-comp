@@ -2,7 +2,7 @@
 import { h, card, empty } from '../core/ui.js';
 import { notifications, onNotifications } from '../core/presence.js';
 import { MODULES } from './index.js';
-import { uiConfirm } from '../core/dialog.js';
+import { uiConfirm, uiError } from '../core/dialog.js';
 
 const TYPE_ICON = { chat: '💬', report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -100,8 +100,16 @@ function pushStatus(store) {
   store.call('pushStatus', {}).then(({ people }) => {
     people.sort((a, b) => a.devices.length - b.devices.length || (a.name || a.email).localeCompare(b.name || b.email, 'ar'));
     const off = people.filter(p => !p.devices.length).length;
+    // مهمة بالخطوات لكل واحد لسه، وبتتقفل لوحدها أول ما جهازه يتسجل (ومعاها رسالة بتطلعله كل ما يفتح)
+    const nudge = off ? h('button', { onclick: async () => {
+      if (!(await uiConfirm(`تنزّل مهمة «فعّل الإشعارات» للـ ${off} اللي لسه؟\nكل واحد هيوصله إشعار بالخطوات، والمهمة بتتقفل لوحدها أول ما يفعّل. اللي عنده المهمة أصلًا مش هتتكرر له.`, { ok: 'نزّل المهام' }))) return;
+      nudge.disabled = true;
+      try { const r = await store.call('pushNudge', { action: 'send' }); nudge.replaceWith(h('span', { class: 'small' }, r.sent ? `✓ اتنزّلت لـ ${r.names.join('، ')}` : '✓ كلهم عندهم المهمة أصلًا')); }
+      catch (e) { nudge.disabled = false; uiError(e.message); }
+    } }, '🔔 نزّل لهم مهمة «فعّل الإشعارات»') : null;
     body.replaceChildren(
       h('p', { class: 'small' }, off ? `⚠️ ${off} من ${people.length} لسه مافعّلوش على أي جهاز.` : '✓ الكل مفعّل على جهاز واحد على الأقل.'),
+      nudge,
       h('ul', { class: 'list' }, people.map(p => h('li', {},
         h('span', {}, p.devices.length ? '✅ ' : '⬜ ', h('b', {}, p.name || p.email), h('br'),
           h('small', { class: 'muted' }, p.devices.length ? p.devices.map(d => d.device || 'جهاز').join(' · ') : 'مفيش جهاز متسجل'))))));

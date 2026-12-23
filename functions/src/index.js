@@ -35,7 +35,7 @@ import { sallaTool } from './salla-tools.js';
 import { sallaEvent, sallaVerified, fetchSallaOrder, saveSallaOrder, forwardHook, healthRef } from './salla-live.js';
 import { mirrorToken } from './salla-token.js';
 import { legacyOn, notesCol, forwardRef, linkStatus, saveLink, setLegacy, sallaGuard } from './salla-admin.js';
-import { makeNotifier, makeClearer, recipients, pushErrorText } from './notify.js';
+import { makeNotifier, makeClearer, recipients, pushErrorText, pushNudgeTargets, PUSH_TASK, PUSH_STEPS } from './notify.js';
 import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
 import * as P from './products.js';
@@ -1120,6 +1120,36 @@ export const pushStatus = onCall({ region: 'europe-west1', timeoutSeconds: 60 },
   const by = {};
   tokens.docs.forEach(d => { const t = d.data(); (by[t.email] ||= []).push({ device: t.device || '', at: t.at?.toDate?.().toISOString() || '' }); });
   return { people: members.docs.map(d => ({ email: d.id, name: d.data().name || '', devices: by[d.id] || [] })) };
+});
+
+// تفعيل الإشعارات. {action:'me'}: عندي كام جهاز متسجل؟ ولو فيه، مهمة «فعّل الإشعارات» بتاعتي تتقفل لوحدها.
+// {action:'send'} (المالك ومدير النظام): مهمة بالخطوات لكل واحد مالوش ولا جهاز.
+export const pushNudge = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase();
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const me = await memberOf(email);
+  if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
+  const tasksOf = q => q.where('done', '==', false).get().then(s => s.docs.filter(d => d.data().ref?.kind === PUSH_TASK));
+  if (req.data?.action === 'send') {
+    if (!me.isOwner && !me.isAdmin) throw new HttpsError('permission-denied', 'للمديرين بس.');
+    const [members, tokens, open] = await Promise.all([db.collection(`${WS}/members`).get(), db.collection(`${WS}/pushTokens`).get(), tasksOf(db.collection(`${WS}/tasks`))]);
+    const devices = {}; tokens.docs.forEach(d => { const e = d.data().email; devices[e] = (devices[e] || 0) + 1; });
+    const targets = pushNudgeTargets(members.docs.map(d => ({ email: d.id, ...d.data() })), devices, open.map(d => d.data()));
+    const due = riyadhDay(), from = { email, name: me.name || '' };
+    for (const m of targets) {
+      const t = { assignee: m.email, assigneeName: m.name || m.email, title: '🔔 فعّل الإشعارات على موبايلك', details: PUSH_STEPS, due, priority: 'high', ref: { kind: PUSH_TASK }, by: email, byName: me.name || email, done: false, at: new Date() };
+      const ref = await db.collection(`${WS}/tasks`).add(t);
+      await notifyUsers([m.email], { type: 'task', key: 'task:' + ref.id, title: t.title, body: PUSH_STEPS, long: true, link: '#/all/me' }, from);
+    }
+    if (targets.length) await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل مهمة «فعّل الإشعارات» لـ ${targets.map(m => m.name || m.email).join('، ')}`, by: email, at: new Date() });
+    return { sent: targets.length, names: targets.map(m => m.name || m.email) };
+  }
+  const n = (await db.collection(`${WS}/pushTokens`).where('email', '==', email).limit(5).get()).size;
+  if (n) for (const d of await tasksOf(db.collection(`${WS}/tasks`).where('assignee', '==', email))) {
+    await d.ref.update({ done: true, doneAt: new Date(), note: 'اتقفلت لوحدها: الجهاز اتسجل' });
+    await clearNotices('task:' + d.id);
+  }
+  return { devices: n };
 });
 
 // ── الشات الداخلي ── (شوف functions/src/chat.js). القراية من المتصفح على طول، والكتابة من هنا عشان الـ push.
