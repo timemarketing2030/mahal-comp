@@ -27,7 +27,7 @@ import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js'
 import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
 import { orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
-import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
+import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { sallaEvent, sallaVerified, fetchSallaOrder, saveSallaOrder, forwardHook, healthRef } from './salla-live.js';
@@ -2519,13 +2519,16 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       const bad = so?.issuable ? addressProblem(so.order, so.shipments) : null;
       if (bad) throw new HttpsError('failed-precondition', bad + '، وبعدين دوس «تم» تاني.');
     }
-    await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null });
+    // طلب عمله الفريق بتحويل بنكي: لازم يختار، عشان «خلصت» من شاشة تانية ماتتحسبش تأكيد إن الفلوس وصلت
+    const decision = hand && t.ref.what === 'teamTransfer' ? String(req.data?.decision || '') : null;
+    if (decision !== null && !DECISIONS.includes(decision)) throw new HttpsError('failed-precondition', 'افتح المهمة من «مهامي» واختار: متأكد من التحويل، أو محتاج تأكيد المالك. لو الاختيارين مش ظاهرين حدّث الصفحة.');
+    await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
     await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
     if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
-    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: decision === 'owner' ? `🏦 محتاج تأكيد المالك على التحويل: ${t.ref.label} (${me.name || me.email})` : decision === 'sure' ? `✓ التحويل متأكد منه: ${t.ref.label} (${me.name || me.email})` : hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   // «↩️ رجّعها مفتوحة»: علّمها «خلصت» بالغلط. بترجع في مهامه، واللي نزّلها بيتبلّغ
@@ -2543,7 +2546,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       const e = (await db.doc(`${csBase(t.brandId)}/escalations/${String(t.ref.id || '').replace(/\//g, '')}`).get()).data();
       if (e && (e.resolveQueued || e.status === 'resolved')) throw new HttpsError('failed-precondition', 'التصعيد ده اتقفل خلاص. لو العميل لسه محتاج حاجة كلّمه على طول.');
     }
-    await ref.update({ done: false, doneAt: null, approvedAt: null, note: null, reopenedAt: new Date(), reopens: (t.reopens || 0) + 1 });
+    await ref.update({ done: false, doneAt: null, approvedAt: null, note: null, reopenedAt: new Date(), reopens: (t.reopens || 0) + 1, ...(t.handoff?.decision ? { 'handoff.decision': null } : {}) });
     await clearNotices('taskdone:' + ref.id);
     if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('reopen'), { push: false }).catch(e => console.warn('reopen talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== 'system' && e !== me.email);

@@ -14,6 +14,15 @@ const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'demo2'].map((id,
   { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] },
   { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] }],
   ...(k ? { pack: { status: 'new', at: ago(12), byName: 'إسلام', note: 'ابدأ بالرياض الأول', ticks: {} } } : {}) }])));
+// طلب عمله الفريق: مهمة لصاحبه، وقراره بيغيّر حالة الطلب (زي salla-issue.js)
+const teamState = (db, p) => {
+  if (!p.teamMade) return p;
+  const t = (db.tasks || []).filter(x => x.ref?.kind === 'handoff' && x.ref.order === p.ref).at(-1), handoff = t && { kind: 'teamTransfer', label: t.handoff.reason, assigneeName: t.assigneeName, at: t.at, doneAt: t.doneAt, note: '', decision: t.handoff.decision, status: t.done ? 'done' : 'open' };
+  if (!t) return p;
+  if (!t.done) return { ...p, handoff, msg: `عند خدمة العملاء (${t.assigneeName}) — ${t.handoff.reason}` };
+  const { teamMade, teamBy, skip, ok, msg, ...rest } = p;
+  return t.handoff.decision === 'owner' ? { ...rest, handoff, skip, ok, askedBy: t.assigneeName, msg: 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت' } : { ...rest, handoff };
+};
 export async function demoFulfillment(db, user, name, data, save) {
   const F = ((db.ff ||= {})[data.brandId] ||= { notes: {}, saved: {} }), b = db.brands.find(x => x.id === data.brandId);
   const mod = ((b.modules ||= {}).fulfillment ||= {}), on = mod.legacyBoard !== false, linked = !!mod.legacyUrl;
@@ -24,13 +33,19 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (open) for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !inB(p.ref)) open.orders.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, courier: '', pickup: true, paid: p.paid, due: p.due, items: p.items });
     const want = Array.isArray(data.refs) ? new Set(data.refs.map(String)) : null;
     return { dryRun: true, board: { linked, on }, health: { okAt: ago(3), hookAt: null, failSince: null, error: null, expires: new Date(Date.now() + 3.5 * 864e5).toISOString() },
-      plan: PLAN.filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...p, note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
+      plan: PLAN.filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
   }
   if (name === 'bundles') {
     if (data.action === 'list') return { bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
       pack: x.pack ? { ...x.pack, ready: Object.keys(x.pack.ticks).length } : null })), packers: mod.enabled !== false && b.modules.packing?.enabled ? db.members.filter(m => m.brands?.[b.id]?.modules?.packing === 'packer').map(m => m.name) : [] };
     if (data.action === 'labels' || data.action === 'originalInvoices') return { name: data.action === 'labels' ? 'بوليصات.pdf' : 'فواتير.pdf', pages: 1, missing: [], pdf: PDF };
     if (data.action === 'gifts') return { gifts: [{ ref: '900203', from: 'عميل', to: { name: 'هدية' }, texts: ['مبروك'], images: [] }], missing: [] };
+    if (data.action === 'handoff' && data.kind === 'teamTransfer') {
+      const { HANDOFFS } = await import('../../functions/src/handoff.js'), m = db.members.find(x => x.name === data.teamBy), { label, todo } = HANDOFFS.teamTransfer;
+      db.tasks.push({ id: 'h' + Date.now(), brandId: b.id, module: 'sales', assignee: m.email, assigneeName: m.name, title: `🔴 عاجل: ${label} — طلب #${data.ref} (${data.customer})`, details: data.text + '\n\n' + todo, priority: 'high',
+        ref: { kind: 'handoff', order: data.ref, what: 'teamTransfer', label: `طلب #${data.ref}` }, handoff: { reason: label, text: data.text, phone: '', salla: 'https://salla.sa/' }, by: user?.email, byName: user?.name, done: false, at: ago(0) });
+      save(); return { ok: true, assigneeName: m.name };
+    }
     if (data.action === 'collect') return { added: 0 };
     if (data.action === 'outside') return { orders: F.added ? [] : [{ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', at: ago(200) }] };
     if (data.action === 'addOutside') { F.added = true; packs(F).demo1.orders.push({ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }); save(); return { added: 1, id: 'demo1' }; }

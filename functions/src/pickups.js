@@ -53,7 +53,8 @@ async function editRow(db, ref, orderRef, fn) {
 export async function settlePickups(db, WS, brandId, { call, log = async () => {} } = {}) {
   const docs = (await bundlesCol(db, WS, brandId).where('createdAt', '>=', new Date(Date.now() - 14 * 864e5)).get()).docs
     .filter(d => (d.data().orders || []).some(o => o.pickup && (d.data().status === 'open' || (o.was && !o.doneAt))));
-  for (const d of docs) for (const o of d.data().orders.filter(o => o.pickup && o.id && o.was)) {
+  // اللي دخل التجميعة قبل ما الحالة تتغيّر تلقائي مالوش was: طول ما تجميعته مفتوحة بياخد نفس الدورة
+  for (const d of docs) for (const o of d.data().orders.filter(o => o.pickup && o.id && (o.was || d.data().status === 'open'))) {
     const open = d.data().status === 'open', now = Date.now();
     const mirror = (await orderDoc(db, WS, brandId, o.id).get()).data()?.rawStatus;
     const drop = async () => { if (open && await editRow(db, d.ref, o.ref, (_r, b) => (b.status === 'open' ? null : undefined))) await log(`اتشال الطلب ${o.ref} من التجميعة ${d.id} لأنه اتلغى في سلة`); };
@@ -79,7 +80,7 @@ export async function settlePickups(db, WS, brandId, { call, log = async () => {
         }
         done = true;
       }
-      await editRow(db, d.ref, o.ref, r => { const { statusError, ...rest } = r; return { ...rest, ...(done && !r.doneAt ? { doneAt: new Date().toISOString(), was: PENDING.includes(slug) ? slug : r.was } : {}), ...(paid ? { paid: true, due: 0 } : {}) }; });
+      await editRow(db, d.ref, o.ref, r => { const { statusError, ...rest } = r; return { ...rest, ...(done && !r.doneAt ? { doneAt: new Date().toISOString(), was: PENDING.includes(slug) ? slug : r.was || null } : {}), ...(paid ? { paid: true, due: 0 } : {}) }; });
     } catch (e) {
       if (!o.doneAt) await editRow(db, d.ref, o.ref, r => ({ ...r, statusError: String(e.message || e).slice(0, 200) })).catch(() => null);
       console.warn('pickup status', brandId, o.ref, e.message);

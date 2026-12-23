@@ -21,8 +21,8 @@ async function receiptFile({ data, type, ref }) {
 }
 
 // cache: بيفضل بين إعادات الرسم عشان الإيصال مايتحمّلش تاني والتاريخ المكتوب مايضيعش
-export function ownerBox(p, { cache, fetchReceipt, phone, wa, copy, toast, isMobile }) {
-  const ref = String(p.ref), s = cache.get(ref) || { day: riyadhDay(p.at), state: 'idle', open: false }; cache.set(ref, s);
+export function ownerBox(p, { cache, fetchReceipt, phone, wa, copy, toast, isMobile, open = false }) {
+  const ref = String(p.ref), s = cache.get(ref) || { day: riyadhDay(p.at), state: 'idle', open }; cache.set(ref, s);
   const body = h('div', { class: 'ff-owner' });
   const text = () => ownerText({ ref, customer: p.customer, total: p.total, day: s.day, receipt: !!s.file });
   const load = async () => {
