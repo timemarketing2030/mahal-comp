@@ -81,18 +81,7 @@ function setup() {
   if (!team) {
     team = ss.insertSheet(SH_TEAM);
     team.getRange(1, 1, 1, 4).setValues([['email', 'الاسم', 'الأدوار', 'نشط']]).setFontWeight('bold').setBackground('#efe6d6');
-    // الإيميلات دي أماكن فاضية — اكتب الإيميل الحقيقي لكل واحد
-    const rows = [
-      ['', 'إسلام', 'admin', 'نعم'],
-      ['', 'أبو علي', 'approver', 'نعم'],
-      ['', 'عليا', 'writer', 'نعم'],
-      ['', 'منى', 'reviewer,shooter', 'نعم'],
-      ['', 'أحمد عبدالله', 'designer', 'نعم'],
-      ['', 'رحاب', 'publisher', 'نعم'],
-      ['', 'أحمد سلام', 'manager', 'نعم'],
-      ['', 'عبدالله', 'member', 'نعم']
-    ];
-    team.getRange(2, 1, rows.length, 4).setValues(rows);
+    // الناس بتيجي من أدوار المنصة (team.js)، مفيش أسماء في الكود
     team.setFrozenRows(1);
     team.setRightToLeft(true);
   }
@@ -1010,7 +999,7 @@ function campList() {
   const v = sh.getDataRange().getValues();
   return v.slice(1).filter(r => r[0]).map(r => { const o = {}; CAMP_HEAD.forEach((h, i) => { let x = r[i]; if (x instanceof Date) x = Utilities.formatDate(x, 'Asia/Riyadh', 'yyyy-MM-dd'); o[h] = x === undefined ? '' : String(x); }); return o; });
 }
-// يفتح كامبين: أبو علي، أبو فهد، إسلام، عبدالله، أحمد سلام
+// يفتح كامبين: المعتمد والمتابعة والإعلانات والمالك
 function canCamp(user) { return can(user, 'approver') || can(user, 'manager') || can(user, 'ads') || can(user, 'owner'); }
 function campCreate(user, p) {
   if (!canCamp(user)) throw new Error('فتح الكامبين للإدارة والتسويق والمحتوى والمتابعة بس');
@@ -1024,7 +1013,7 @@ function campCreate(user, p) {
   pieces.forEach(x => campAdd(user, Object.assign({}, x, { campaign: id })));
   return { campaigns: campList(), id: id };
 }
-// أي حد من الفريق يضيف قطعة/فكرة جوه الكامبين — بتبدأ عند عليا على طول
+// أي حد من الفريق يضيف قطعة/فكرة جوه الكامبين — بتبدأ عند الكتابة على طول
 function campAdd(user, p) {
   const c = campList().filter(x => x.id === p.campaign)[0];
   if (!c) throw new Error('الكامبين مش موجودة');
@@ -1174,7 +1163,7 @@ function ideaNote(user, p) {
   o.log.push(logEntry(user, '💬 ملاحظة: ' + String(p.note).slice(0, 500)));
   return writeIdea(g.row, o);
 }
-// إيقاف/تشغيل قطعة: أبو علي وأبو فهد (والأدمن)
+// إيقاف/تشغيل قطعة: المعتمد والمالك (والأدمن)
 function campHold(user, p) {
   if (!can(user, 'approver') && !can(user, 'owner')) throw new Error('الإيقاف لـ' + whoS('approver') + ' و' + whoS('owner'));
   const g = getIdea(p.id), o = g.obj;
@@ -1393,7 +1382,7 @@ function extraDigest(m, ideas) {
   return h;
 }
 
-// ======= الهاشتاجات (إضافات عبدالله وكرستينا — مش بيوقف عليها شغل) =======
+// ======= الهاشتاجات (إضافات السيو والإعلانات — مش بيوقف عليها شغل) =======
 function addTags(user, p) {
   const t = String(p.text || '').trim();
   if (!t) throw new Error('اكتب الهاشتاجات');

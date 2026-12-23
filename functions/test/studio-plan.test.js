@@ -193,7 +193,7 @@ test('الخطة على جوجل شيت: السحب بيحدّث نفس السط
   assert.equal(M.sheetIdOf('https://docs.google.com/spreadsheets/d/1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc/edit?gid=0'), '1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc');
 });
 
-test('شيت الخطة: عمود مراجعة منى بيبقى هو الكابشن، وعمود الحالة مابيتقراش كمحتوى', async () => {
+test('شيت الخطة: عمود المراجعة بيبقى هو الكابشن، وعمود الحالة مابيتقراش كمحتوى', async () => {
   const S = await import('../src/studio/sheet.js');
   assert.deepEqual(M.SHEET_HEADS, S.HEADS);
   const head = M.sheetHeader(), ci = k => M.SHEET_COLS.findIndex(c => c[0] === k);

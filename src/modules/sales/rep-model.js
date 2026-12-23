@@ -1,6 +1,7 @@
 // قواعد كروت وشاشات موظف المبيعات (من غير واجهة): أولوية السلة، المواعيد، كود الخصم، فلاتر المتابعات، والتعديل على التقرير.
 // نفس أرقام وكلام تطبيق المبيعات القديم بالظبط، ومتجربة في functions/test/sales-rep.test.js.
 import { ymd, addDays, fmtDur } from './manage-model.js';
+import { curSign } from '../../core/currency.js';
 
 const num = v => Math.round(+v || 0).toLocaleString('en');
 export const daysBetween = (from, to = ymd()) => Math.max(0, Math.round((Date.parse(String(to).slice(0, 10)) - Date.parse(String(from).slice(0, 10))) / 864e5));
@@ -36,7 +37,7 @@ export function couponInfo(c, now = Date.now()) {
   if (!c?.code) return null;
   const exp = c.exp ? Date.parse(String(c.exp).replace(' ', 'T') + (/[zZ]|[+-]\d\d:\d\d$/.test(c.exp) ? '' : '+03:00')) || 0 : 0, left = exp ? exp - now : 1;
   return { code: String(c.code), live: left > 0, exp,
-    what: ([c.pct ? `خصم ${c.pct}%` : '', c.ship ? 'شحن مجاني' : ''].filter(Boolean).join(' + ') || 'كود خصم') + (c.min ? ` للطلب فوق ${num(c.min)} ر.س` : ''),
+    what: ([c.pct ? `خصم ${c.pct}%` : '', c.ship ? 'شحن مجاني' : ''].filter(Boolean).join(' + ') || 'كود خصم') + (c.min ? ` للطلب فوق ${num(c.min)} ${curSign()}` : ''),
     note: left <= 0 ? 'الكود خلص — ممكن تطلب له كود جديد من الإدارة' : exp ? `ينتهي ${new Date(exp).toLocaleString('ar-EG-u-nu-latn', { weekday: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' })} (فاضل ${fmtDur(left)}) — لو حابب ابعتهوله` : 'لو حابب ابعتهوله' };
 }
 
@@ -76,7 +77,7 @@ export function rulesText(team) {
   const lead = Math.max(1, +(team.leadDays || 3));
   return [
     ['👥 العملاء القدام', `${+team.quota || 30} عميل في اليوم لكل موظف سيلز — ثابتين، السلات والرضا بييجوا زيادة. اللي اتكلم بيتابَع من «متابعاتي» بس، ومايرجعش للقائمة غير بعد 3 شهور من آخر كلام. الترتيب: المتأجل من امبارح، بعده اللي عدّى عليه 3 شهور، بعده الجداد (الأهم الأول).`],
-    ['🛒 السلات المتروكة', `من ${+(team.cartMin ?? 100)} ر.س وطالع بس، بتتوزع على موظفين السيلز حسب الحمل. السلة بتتحسب للموظف لو كلّم العميل قبل الطلب وخلال ${lead * 24} ساعة، غير كده «اشترى لوحده».`],
+    ['🛒 السلات المتروكة', `من ${+(team.cartMin ?? 100)} ${curSign()} وطالع بس، بتتوزع على موظفين السيلز حسب الحمل. السلة بتتحسب للموظف لو كلّم العميل قبل الطلب وخلال ${lead * 24} ساعة، غير كده «اشترى لوحده».`],
     ['⭐ رضا العملاء', `بعد وصول الطلب بس. بيروح للموظف اللي باع، وغير كده للي عنده أقل. حد يومي ${+(team.satDaily || 10)} لكل موظف، واللي يعدّي عليه ${+(team.satExpire || 7)} أيام بيتقفل.`],
     ['🔁 المتابعات', `أي عميل اتكلّم بيفضل في متابعات الموظف ${lead} أيام، ولو اشترى خلالها البيعة له.`],
     ['💰 البيعة', 'بتتحسب مرة واحدة: رقم طلب كتبه الموظف واتأكد، أو سلة كلّمها واشترى بعدها، أو متابعة السيستم لقى طلبها، أو طلب الإدارة سجّلته باسمه.'],

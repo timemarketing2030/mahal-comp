@@ -105,7 +105,7 @@ export const CONNECT_FIELDS = {
   woocommerce: {
     help: 'من لوحة ووردبريس: WooCommerce ← Settings ← Advanced ← REST API ← Add key. اختار مستخدم أدمن وصلاحية Read/Write.',
     fields: [
-      { id: 'url', label: 'لينك المتجر', placeholder: 'https://broaq.com' },
+      { id: 'url', label: 'لينك المتجر', placeholder: 'https://example.com' },
       { id: 'consumerKey', label: 'Consumer key', placeholder: 'ck_...' },
       { id: 'consumerSecret', label: 'Consumer secret', placeholder: 'cs_...', secret: true },
     ],
@@ -132,7 +132,7 @@ export const CONNECT_FIELDS = {
     ],
   },
   amazon: {
-    help: 'من Solution Provider Portal (بحساب بائع أجداد): Develop Apps ← تطبيق «Mahal Comp» ← عمود LWA credentials ← View، وانسخ Client identifier و Client secret. وبعدين من السهم جنب Edit App ← Authorize ← Authorize app، وانسخ الـ Refresh token. الزق التلاتة هنا مرة واحدة (أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة).',
+    help: 'من Solution Provider Portal (بحساب البائع اللي عليه التطبيق): Develop Apps ← تطبيق «Mahal Comp» ← عمود LWA credentials ← View، وانسخ Client identifier و Client secret. وبعدين من السهم جنب Edit App ← Authorize ← Authorize app، وانسخ الـ Refresh token. الزق التلاتة هنا مرة واحدة (أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة).',
     fields: [
       { id: 'clientId', label: 'Client identifier', placeholder: 'amzn1.application-oa2-client.…' },
       { id: 'clientSecret', label: 'Client secret', placeholder: 'amzn1.oa2-cs.v1.…', secret: true },

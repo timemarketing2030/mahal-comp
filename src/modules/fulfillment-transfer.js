@@ -1,5 +1,6 @@
 // رسالة المالك لتأكيد التحويل البنكي: باللهجة السعودية، ومعاها تاريخ التحويل وصورة الإيصال من طلب سلة.
 // سلة مابتسجّلش يوم التحويل نفسه، فالخانة بتبدأ بتاريخ الطلب واللي بيبعت بيراجعها على الإيصال.
+import { curSign } from '../core/currency.js';
 import { h } from '../core/ui.js';
 import { toFile, saveFiles } from './fulfillment-files.js';
 
@@ -7,7 +8,7 @@ const riyadhDay = iso => { const d = new Date(iso); return isNaN(d) ? '' : new I
 const longDay = day => new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(day + 'T12:00:00Z'));
 
 export function ownerText({ ref, customer, total, day, receipt }) {
-  return ['السلام عليكم ورحمة الله 🌿', 'طال عمرك، عندنا تحويل بنكي ننتظر تأكيدك:', '', `رقم الطلب: ${ref}`, customer ? `العميل: ${customer}` : '', total ? `المبلغ: ${total} ر.س` : '', day ? `تاريخ التحويل: ${longDay(day)}` : '',
+  return ['السلام عليكم ورحمة الله 🌿', 'طال عمرك، عندنا تحويل بنكي ننتظر تأكيدك:', '', `رقم الطلب: ${ref}`, customer ? `العميل: ${customer}` : '', total ? `المبلغ: ${total} ${curSign()}` : '', day ? `تاريخ التحويل: ${longDay(day)}` : '',
     receipt ? 'الإيصال مرفق مع الرسالة.' : '', '', 'تكرّم علينا وأكّد لنا، وصلك المبلغ؟ 🙏'].filter((l, i, a) => l || (a[i - 1] && i)).join('\n');
 }
 

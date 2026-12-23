@@ -11,7 +11,13 @@ export const salesFs = () => getFirestore(getApps().find(a => a.name === NAME) |
 // بيانات المبيعات جوه المنصة (modules.sales.native): brands/<b>/m/sales/… بنفس شكل القاعدة القديمة، فالسحب والتقارير زي ما هي
 export const nativeFs = (db, WS, brandId) => { const base = db.doc(`${WS}/brands/${brandId}/m/sales`);
   return { collection: c => base.collection(c), batch: () => db.batch(), runTransaction: f => db.runTransaction(f) }; };
-export const salesOn = S => !!S?.enabled && !!(S.native || S.legacyUrl);
+// بياناته في المنصة: مالوش تطبيق مبيعات قديم مربوط، أو اتنقل (native). نفس salesNative في src/core/remote.js
+export const salesNative = S => !!S && !!(S.native || !S.legacyUrl);
+export const salesOn = S => !!S?.enabled;
+// سحب سلة من السيرفر: البراند اللي بدأ على المنصة ومتجره سلة شغال من غير تفعيل (مفيش تطبيق قديم يتعارض معاه)، والباقي حسب الإعداد
+export const syncMode = brand => { const S = brand?.modules?.sales || {};
+  if (S.serverSync !== undefined || S.legacyUrl) return S.serverSync;
+  return (brand.channels || []).some(c => c.type === 'salla' && ['live', 'on'].includes(c.status)); };
 export function salesReader(fs = salesFs()) {
   return {
     // where: [حقل، علامة، قيمة]

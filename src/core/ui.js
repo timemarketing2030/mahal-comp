@@ -1,5 +1,6 @@
 // أدوات واجهة صغيرة من غير مكتبات.
 import { uiConfirm } from './dialog.js';
+import { curCode } from './currency.js';
 
 // لينك آمن: أي لينك جاي من بيانات (منتج، طلب، إعدادات) مايشغّلش كود لو حد كتبه javascript: أو data:text/html.
 // المسموح: http(s)، mailto/tel/wa، لينكات المنصة (# أو نسبي)، blob:، وصور data:image.
@@ -29,7 +30,7 @@ export function h(tag, attrs = {}, ...children) {
   return el;
 }
 
-export const money = (n, cur = 'SAR') =>
+export const money = (n, cur = curCode()) =>
   new Intl.NumberFormat('ar-EG-u-nu-latn', { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n || 0);
 
 export const dateShort = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' }).format(new Date(iso)) : '';

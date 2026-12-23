@@ -4,7 +4,8 @@
 // التحقق من سلة، العملاء اللي ردّوا والتحويل لصاحبهم، التعليمات، التشجيع، وتقرير اليوم.
 // كل الكتابات هي نفس كتابات التطبيق القديم (contacts/proofs/customers/carts/followups/leads/plans/sends/stats/pace/replies/dayreports).
 import { h, empty } from '../../core/ui.js';
-import { DEF_TPL, CART_TPL, SAT_TPL, REMIND_TPL } from './templates.js';
+import { curSign } from '../../core/currency.js';
+import { DEF_TPL, SAT_TPL, REMIND_TPL, cartTpls, fillBrand } from './templates.js';
 import { uiConfirm } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import { before, restoreNowa, NOTE as NOWA } from './nowa.js';
@@ -92,16 +93,16 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   // الرسايل
   const sig = t => t.includes(name) ? t : t + `\n— ${name} | ${brand.name}`;
   const vary = (t, p) => t.replace(/^هلا(?! والله)/, GREET[seedIdx(String(p).slice(-3), GREET.length)]);
-  const fillT = (t, x, prod) => t.replaceAll('{الاسم}', (x.n || '').split(' ')[0]).replaceAll('{الموظف}', name).replaceAll('{البراند}', brand.name).replaceAll('{المنتج}', prod || 'منتجاتنا');
-  const custTpl = team.tpl?.length ? team.tpl : DEF_TPL;
+  const fillT = (t, x, prod) => fillBrand(t, brand).replaceAll('{الاسم}', (x.n || '').split(' ')[0]).replaceAll('{الموظف}', name).replaceAll('{المنتج}', prod || 'منتجاتنا');
+  const cartTpl = cartTpls(brand), custTpl = team.tpl?.length ? team.tpl : DEF_TPL;
   const pickTpl = (p, L) => { const best = (team.tplRank || [])[0], bi = best ? L.findIndex(t => t.n === best) : -1; return bi >= 0 && seedIdx(String(p).slice(-4), 10) < 7 ? bi : seedIdx(p, L.length); };
   const remind = (x, p, prod, i) => sig(fillT(REMIND_TPL[i ?? seedIdx(p, REMIND_TPL.length)].t, x, prod));
   const custMsg = (c, i) => { const prod = (c.pr || '').split('،')[0].trim(); if (c.st === 'noanswer' && i == null) return remind(c, c.id, prod); const t = custTpl[i ?? pickTpl(c.id, custTpl)] || custTpl[0]; return sig(vary(fillT(t.t, c, prod), c.id)); };
   const cartMsg = (k, i) => {
     const pr = (k.items || []).slice(0, 3).map(x => x.n).join('، ');
     if (k.st === 'noanswer' && i == null) return remind(k, k.p, (k.items || []).slice(0, 2).map(x => x.n).join('، '));
-    const t = CART_TPL[i ?? seedIdx(k.p, CART_TPL.length)];
-    return sig(vary(fillT(t.t, k, pr).replaceAll('{المنتجات}', pr || 'منتجاتنا').replaceAll('{المبلغ}', fmt(k.total)), k.p)) + (k.url ? '\n\nرابط سلتك تكمّل منه الدفع مباشرة:\n' + k.url : '');
+    const t = cartTpl[i ?? seedIdx(k.p, cartTpl.length)];
+    return sig(vary(fillT(t.t, k, pr).replaceAll('{المنتجات}', pr || 'منتجاتنا').replaceAll('{المبلغ}', fmt(k.total)).replaceAll('{العملة}', curSign()), k.p)) + (k.url ? '\n\nرابط سلتك تكمّل منه الدفع مباشرة:\n' + k.url : '');
   };
   const satMsg = (f, i) => sig(vary(fillT(SAT_TPL[i ?? seedIdx(f.p, SAT_TPL.length)].t, f, f.prod || 'طلبك'), f.p));
 
@@ -202,7 +203,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     d.ontoggle = () => { if (!d.open || done) return; done = true;
       sallaApi('customer', { phone }).then(r => { if (!r.customer || !r.orders?.length) return body.replaceChildren('مفيش طلبات بالرقم ده في سلة.');
         body.replaceChildren(h('div', {}, `${r.customer.name || ''}${r.customer.city ? ' · ' + r.customer.city : ''} · ${r.orders.length} طلب`),
-          ...r.orders.map(o => h('div', { style: 'border-top:1px solid var(--line);padding:6px 0' }, h('b', {}, '#' + o.ref), ` · ${String(o.date).slice(0, 10)} · ${fmt(o.total)} ر.س · ${o.status || ''}${o.stage ? ' · ' + o.stage : ''}`,
+          ...r.orders.map(o => h('div', { style: 'border-top:1px solid var(--line);padding:6px 0' }, h('b', {}, '#' + o.ref), ` · ${String(o.date).slice(0, 10)} · ${fmt(o.total)} ${curSign()} · ${o.status || ''}${o.stage ? ' · ' + o.stage : ''}`,
             o.items ? h('div', {}, o.items) : null, o.tracking ? h('div', {}, `🚚 ${o.courier || ''} · تتبع: ${o.tracking}`) : null)));
       }).catch(e => { body.textContent = '⚠️ ' + e.message; done = false; }); };
     return d;
@@ -213,7 +214,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       tm = setTimeout(async () => { out.textContent = 'بيتأكد من سلة…';
         try { const r = await sallaApi('order', { ref: v, phone }); if (!r.found) { out.style.color = '#b3261e'; out.textContent = '⚠️ الرقم ده مش لاقيينه في سلة — راجعه'; return; }
           const o = r.order; out.style.color = r.sameCustomer ? '#2e7d32' : '#b3261e';
-          out.textContent = (r.sameCustomer ? '✓ الطلب موجود لنفس العميل' : `⚠️ الطلب موجود بس لعميل تاني (${r.customerName || ''})`) + ` · ${String(o.date).slice(0, 10)} · ${fmt(o.total)} ر.س · ${o.items || ''}`;
+          out.textContent = (r.sameCustomer ? '✓ الطلب موجود لنفس العميل' : `⚠️ الطلب موجود بس لعميل تاني (${r.customerName || ''})`) + ` · ${String(o.date).slice(0, 10)} · ${fmt(o.total)} ${curSign()} · ${o.items || ''}`;
         } catch (e) { out.textContent = '⚠️ ' + e.message; } }, 700); });
     return out;
   }
@@ -233,7 +234,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
 
   // تسجيل التواصل مع عميل أو سلة (logDialog في القديم)
   function logDialog(c, cart, opts = {}) {
-    const phone = cart ? cart.p : c.id, tpls = cart ? CART_TPL : custTpl;
+    const phone = cart ? cart.p : c.id, tpls = cart ? cartTpl : custTpl;
     const tplSel = h('select', {}, tpls.map((t, i) => h('option', { value: i }, t.n)));
     tplSel.value = String(cart ? seedIdx(cart.p, tpls.length) : pickTpl(c.id, tpls));
     const wa = waBtn({ p: phone, n: c.n, k: cart ? 'cart' : 'cust', ref: cart ? cart.id : '' }, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value), 'فتح واتساب', () => upd());
@@ -244,7 +245,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     { const d = new Date(opts.when || Date.now()); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); when.value = d.toISOString().slice(0, 16);
       const mn = new Date(Date.now() - 7 * 864e5); mn.setMinutes(mn.getMinutes() - mn.getTimezoneOffset()); when.min = mn.toISOString().slice(0, 16); }
     const next = h('input', { type: 'date' }), note = h('textarea', { rows: 4, placeholder: 'مثال: سأل عن مسك سلك وهل فيه حجم أكبر، قلتله متوفر 100مل بـ 96 ريال، قال هيطلب آخر الشهر بعد الراتب.' });
-    const interest = h('input', { placeholder: 'مثال: مسك سلك، بخور' }), obj = h('select', {}, OBJ.map(o => h('option', { value: o }, o || '— مفيش —')));
+    const interest = h('input', { placeholder: 'أسماء المنتجات اللي عجبته' }), obj = h('select', {}, OBJ.map(o => h('option', { value: o }, o || '— مفيش —')));
     const msg = h('p', { class: 'small', style: 'color:#b3261e' });
     let shot = null;
     const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ التواصل'), rest = h('div', { style: 'margin-top:8px' }), hint = h('p', { class: 'small', hidden: true }, NOWA_HINT);
@@ -514,7 +515,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     S.sales ||= Promise.all([get(F.query(col('contacts'), F.where('rep', '==', em), F.where('st', '==', 'sold'))), get(F.query(col('carts'), F.where('rep', '==', em), F.where('outcome', '==', 'won')))])
       .then(([contacts, carts]) => M.salesFrom({ contacts, carts, leads: D.leads }, em, from, today).list);
     const all = await S.sales, wk = all.filter(x => x.day >= w0), mo = all.filter(x => x.day >= m0), val = a => fmt(a.reduce((s, x) => s + x.value, 0));
-    host.replaceChildren(h('details', { class: 'card' }, h('summary', {}, h('b', {}, `💰 بيعاتك المؤكدة — الأسبوع: ${wk.length} بـ ${val(wk)} ر.س · الشهر: ${mo.length} بـ ${val(mo)}`)),
+    host.replaceChildren(h('details', { class: 'card' }, h('summary', {}, h('b', {}, `💰 بيعاتك المؤكدة — الأسبوع: ${wk.length} بـ ${val(wk)} ${curSign()} · الشهر: ${mo.length} بـ ${val(mo)}`)),
       h('div', { class: 'sub', style: 'margin-top:6px' }, 'بتتحسب بس بعد ما نتأكد من سلة — كل طلب مرة واحدة.'),
       mo.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('tr', {}, ['اليوم', 'العميل', 'الطلب', 'القيمة', 'اتحسبت إزاي'].map(x => h('th', {}, x))),
         mo.map(x => h('tr', {}, h('td', {}, x.day.slice(5)), h('td', {}, x.n.trim()), h('td', { dir: 'ltr' }, x.order), h('td', {}, fmt(x.value)), h('td', { class: 'small' }, x.how))))) : h('div', { class: 'sub' }, 'لسه مفيش بيعات مؤكدة الشهر ده — أول بيعة جاية 💪')));
@@ -666,10 +667,10 @@ function alerts(R, em, brand, refreshHub) {
   // أول قراية هي الموجود فعلًا، والتنبيه للي بييجي بعدها بس
   const watch = (q, fn) => { let first = true; try { F.onSnapshot(q, s => { if (first) { first = false; return; } fn(s); }, () => {}); } catch { /* التنبيه اختياري */ } };
   const fresh = (s, types = ['added']) => s.docChanges().filter(c => types.includes(c.type)).map(c => c.doc.data());
-  watch(F.query(col('carts'), mine, F.where('outcome', '==', 'open')), s => { const a = fresh(s); if (!a.length) return; tell(a.length > 1 ? `🛒 ${a.length} سلات متروكة جديدة` : '🛒 سلة متروكة جديدة', a.slice(0, 3).map(k => `${k.n || ''} — ${fmt(k.total)} ر.س`).join('\n'), 'carts'); onNew(); });
+  watch(F.query(col('carts'), mine, F.where('outcome', '==', 'open')), s => { const a = fresh(s); if (!a.length) return; tell(a.length > 1 ? `🛒 ${a.length} سلات متروكة جديدة` : '🛒 سلة متروكة جديدة', a.slice(0, 3).map(k => `${k.n || ''} — ${fmt(k.total)} ${curSign()}`).join('\n'), 'carts'); onNew(); });
   watch(F.query(col('followups'), mine, F.where('status', '==', 'open')), s => { const a = fresh(s); if (!a.length) return; tell(a.length > 1 ? `⭐ ${a.length} عملاء رضا جداد` : '⭐ عميل رضا جديد', a.slice(0, 3).map(f => `${f.n || ''}${f.prod ? ' — ' + f.prod : ''}`).join('\n'), 'sat'); onNew(); });
   watch(F.query(col('plans'), mine), s => fresh(s).filter(p => p.date === ymd() && p.ids?.length).forEach(p => tell('👥 خطة اليوم جاهزة', `${p.ids.length} عميل مستنيينك النهارده`, 'plan')));
-  watch(F.query(col('leads'), mine, F.where('status', '==', 'won')), s => fresh(s, ['added', 'modified']).filter(l => l.src === 'admin' && l.verified).forEach(l => tell('💰 اتسجلت لك بيعة', `طلب ${l.order} — ${l.n || ''} ${fmt(l.value)} ر.س`, 'sale' + l.order)));
+  watch(F.query(col('leads'), mine, F.where('status', '==', 'won')), s => fresh(s, ['added', 'modified']).filter(l => l.src === 'admin' && l.verified).forEach(l => tell('💰 اتسجلت لك بيعة', `طلب ${l.order} — ${l.n || ''} ${fmt(l.value)} ${curSign()}`, 'sale' + l.order)));
   let ver = null; // إعدادات الفريق بتتغير لأسباب تانية، فالتنبيه لما رقم نسخة التعليمات يتغير بس
   try { F.onSnapshot(F.doc(db, 'config', 'team'), s => { const t = s.data()?.notice || {}, v = String(t.v || ''); if (ver !== null && v !== ver && t.text) tell('📢 تنبيه من الإدارة', String(t.text).slice(0, 180), 'notice'); ver = v; }, () => {}); } catch { /* التنبيه اختياري */ }
 }
