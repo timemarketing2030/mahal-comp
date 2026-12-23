@@ -27,6 +27,9 @@ export const RULE_GROUPS = [
       { id: 'bank', label: 'الدفع بتحويل بنكي', def: 'hold', enforced: true, options: [
         ['hold', 'مايتصدرش لحد ما المالك يأكد إن الفلوس وصلت'],
         ['issue', 'يتصدر عادي'] ] },
+      { id: 'bankTeam', label: 'تحويل بنكي على طلب عمله حد من الفريق في سلة (مش العميل)', def: 'team', enforced: true, options: [
+        ['team', 'التأكيد من الفريق بس، من غير المالك'],
+        ['owner', 'زي أي تحويل: المالك يأكد'] ] },
       { id: 'cod', label: 'الدفع عند الاستلام', def: 'hold', enforced: true, options: [
         ['hold', 'مايتصدرش'],
         ['issue', 'يتصدر عادي'] ] },

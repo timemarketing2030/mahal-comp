@@ -9,6 +9,7 @@ import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/d
 import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
+import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -453,27 +454,30 @@ export async function render(ctx) {
   const first = n => String(n || '').trim().split(/\s+/).find(w => w.length > 1 && !/^(.)\1+$/.test(w)) || '';
   const wa = (phone, text) => `https://wa.me/${String(phone || '').replace(/\D/g, '').replace(/^05/, '9665')}?text=${encodeURIComponent(text)}`;
   const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { uiCopy('انسخها من هنا:', t); } };
+  const receipts = new Map();
   function transferBox(p) {
     const ref = String(p.ref), amt = p.total ? `${p.total} ر.س` : '';
-    const owner = ['السلام عليكم 🌿', 'تحويل بنكي مستني تأكيدك:', `طلب #${ref} — ${p.customer || ''}${amt ? ' — ' + amt : ''}`, 'وصل؟ 🙏'].join('\n');
     const cust = `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
     const msg = (label, text, phone, kind) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
       h('div', { class: 'ff-files' }, h('a', { class: 'btn small primary', href: wa(phone, text), target: '_blank', rel: 'noopener' }, '📲 افتح واتساب'), h('button', { class: 'btn small', onclick: () => copy(text, 'الرسالة') }, '📋 نسخ'),
         kind && p.handoff?.status !== 'open' ? handoffBtn(p, kind, text) : null));
+    const team = p.teamMade || p.handoff?.kind === 'teamTransfer';
     return h('div', { class: 'ff-transfer' },
-      msg('💬 رسالة المالك (تأكيد التحويل)' + (R.ownerPhone ? '' : ' — رقمه مش متسجل في القواعد'), owner, R.ownerPhone || ''),
-      msg('💬 رسالة الدعم للعميل', cust, p.phone, 'transfer'),
+      team ? h('div', { class: 'small' }, h('b', {}, `👥 الطلب ده معمول من الفريق${p.teamBy ? ` (${p.teamBy})` : ''}`), '، فالتأكيد منهم بس ومش محتاج المالك.') : null,
+      team && p.handoff?.status !== 'open' ? handoffBtn(p, 'teamTransfer', `الطلب #${ref}${p.customer ? ' — ' + p.customer : ''}${amt ? ' — ' + amt : ''} معمول من عندنا بتحويل بنكي. الدفع تمام؟`, `📌 اطلب التأكيد من ${p.teamBy || 'الفريق'}`) : null,
+      team ? null : ownerBox(p, { cache: receipts, phone: R.ownerPhone || '', wa, copy, toast, isMobile, fetchReceipt: o => store.call('bundles', { brandId: brand.id, action: 'receipt', id: String(o.id) }) }),
+      team ? null : msg('💬 رسالة الدعم للعميل', cust, p.phone, 'transfer'),
       isMgr || canIss ? h('div', { class: 'ff-files' },
         canIss ? h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([ref], [ref]) }, '✅ اتأكد — صدّره') : null,
         isMgr ? h('button', { class: 'btn small', disabled: busy, style: 'color:#b3261e', onclick: () => cancelOrder(p) }, '❌ اتلغى') : null) : null);
   }
   // «حوّلها لخدمة العملاء»: مهمة عاجلة في «مهامي» لأقل حد عنده شغل بدور خدمة العملاء في البراند + تنبيه
-  const handoffBtn = (p, kind, text) => h('button', { class: 'btn small', onclick: async e => {
+  const handoffBtn = (p, kind, text, label = '📌 حوّلها لخدمة العملاء (عاجل)') => h('button', { class: 'btn small', onclick: async e => {
     const b = e.currentTarget; b.disabled = true;
-    try { const r = await store.call('bundles', { brandId: brand.id, action: 'handoff', ref: String(p.ref), kind, text, phone: p.phone || '', customer: p.customer || '' });
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'handoff', ref: String(p.ref), kind, text, phone: p.phone || '', customer: p.customer || '', teamBy: p.teamBy || '' });
       b.textContent = r.already ? `✓ عند ${r.assigneeName} من قبل` : `✓ اتحولت لـ ${r.assigneeName}`; toast(b.textContent); load(); }
-    catch (x) { b.disabled = false; toast('⚠️ ' + x.message); } } }, '📌 حوّلها لخدمة العملاء (عاجل)');
+    catch (x) { b.disabled = false; toast('⚠️ ' + x.message); } } }, label);
   // رسايل الدعم الجاهزة للإهداء والعنوان الناقص (زي اللوحة القديمة): واتساب العميل مباشرة أو نسخ.
   const support = R.supportPhone ? `\nولو حاب تكلمنا مباشرة: واتساب ${R.supportPhone}` : '';
   function supportBox(p) {
@@ -557,7 +561,7 @@ export async function render(ctx) {
   }
 
   function orderCard(p) {
-    const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '');
+    const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '') || p.handoff?.status === 'open' && p.handoff.kind === 'teamTransfer';
     return h('div', { class: 'ff-order' },
       h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || '')),
       h('div', { class: 'ff-o-meta small' },
