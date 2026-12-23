@@ -617,7 +617,24 @@ async function demoStock(getDb, user, a, save) {
     R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
     Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
   }
-  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  if (a.action?.startsWith('price')) {
+    const me = db.members.find(m => m.email === user?.email) || {}, role = me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.manager ? 'manager' : me.brands?.[a.brandId]?.modules?.stock, L = (M.stock ||= {}).prices ||= {}, now = new Date().toISOString();
+    if (a.action === 'prices') return { prices: S.priceRows(Object.entries(L).map(([id, x]) => ({ id, ...x })), role, me.email) };
+    const home = S.homeChannel(brand, settings), rem = ref => remotes.find(x => x.channel === home && x.ref === ref);
+    if (a.action === 'priceNew') {
+      const to = S.cleanPrice(a), r = rem(a.ref), from = { price: r.price ?? null, sale: r.salePrice ?? null };
+      if (r.variants?.length) throw new Error('المنتج ده ليه مقاسات، وسعر كل مقاس بيتعدّل من لوحة المتجر.');
+      if (S.samePrice(from, to)) throw new Error('ده نفس السعر الحالي.');
+      if (Object.values(L).some(x => x.ref === a.ref && x.status === 'new')) throw new Error('فيه طلب تعديل سعر للمنتج ده مستني الاعتماد.');
+      const id = 'p' + Date.now(); L[id] = { ref: a.ref, name: r.name, image: r.images?.[0] || null, from, to: { price: to.price, sale: to.sale }, notes: to.notes, by: me.email, byName: me.name, at: now, status: 'new' }; save(); return { ok: true, id };
+    }
+    const x = L[a.id]; if (!x || x.status !== 'new') throw new Error('الطلب ده اتاخد فيه قرار قبل كده.');
+    if (a.ok) { const r = rem(x.ref); r.price = x.to.price; r.salePrice = x.to.sale ?? null; }
+    Object.assign(x, a.ok ? { status: 'approved', decidedByName: me.name } : { status: 'rejected', reason: a.reason || '', decidedByName: me.name }); save(); return { ok: true };
+  }
+  const view = ((M.stock ||= {}).config ||= {}).view ||= {};
+  if (a.action === 'homeCat') { view.homeCat = a.cat || null; save(); return { ok: true, homeCat: view.homeCat }; }
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes, tree: PR.config?.cats_salla?.list || [] }), homeCat: view.homeCat || null, at: new Date().toISOString() };
   const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
   const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
   if (state) r.status = state === 'out' ? 'out' : 'live';
