@@ -25,7 +25,7 @@ import { relayCall, sallaGet } from './salla-http.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { addToBundle, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -689,15 +689,15 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     // طلب مش في المستني (اتصدر أو أقدم من 30 يوم): بنجيبه بالرقم وسلة بتقول حالته
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
-  const [hand, notes, health] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {})]);
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const [hand, notes, health, bundled] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {}), bundledRefs(db, WS, brandId)]);
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, bundled, handoffs: handoffMap(hand), bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
   if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment' };
     live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
   // طلب اتصدر أو اتلغى وهو لسه عند خدمة العملاء: المهمة بتتقفل لوحدها
-  const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && p.step === 'issue' || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
+  const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && ['issue', 'pickup'].includes(p.step) || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
   if (gone.size) await closeHandoffs(hand.filter(t => !t.done && gone.has(String(t.ref.order))), 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
   if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
     const low = lowBalanceRefs(out);
@@ -708,8 +708,9 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     }
   }
   if (!out.dryRun) { // كل اللي اتبعت للإصدار بيدخل تجميعة سلة المفتوحة
-    const sent = out.plan.filter(p => p.ok && p.step === 'issue').map(p => ({ ...p, courier: p.convert ? (p.convertTo || p.courier) : p.courier, gift: /إهداء/.test(p.flags || '') }));
+    const sent = out.plan.filter(p => p.ok && ['issue', 'pickup'].includes(p.step)).map(p => ({ ...p, courier: p.convert ? (p.convertTo || p.courier) : p.courier, gift: /إهداء/.test(p.flags || '') }));
     out.bundle = await addToBundle(db, WS, brandId, 'salla', sent, who.email).catch(e => { console.warn('bundle', e.message); return null; });
+    if (sent.length && !out.bundle) for (const p of out.plan) if (p.step === 'pickup') { p.ok = false; p.msg = 'مادخلش التجميعة، جرّب تاني'; }
   }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return { ...out, board, health: { okAt: health.okAt || null, hookAt: health.hookAt || null, failSince: health.failSince || null, error: health.error || null, expires: health.expires || null } };

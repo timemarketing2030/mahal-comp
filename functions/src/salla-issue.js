@@ -50,21 +50,37 @@ export function shipToOf(det) {
   return out;
 }
 
+// استلام من الفرع؟ شحنة الطلب في سلة هي المرجع (type: pickup)، والعلامات بديل لو الشحنة ماوصلتش.
+export function isPickup(found, shipments, flags = '') {
+  const list = (Array.isArray(shipments) ? shipments : []).filter(s => s?.type && s.type !== 'return');
+  if (list.length) return list.some(s => s.type === 'pickup');
+  return !!found?.features?.pickable || /pickup/i.test(found?.shipping?.type || found?.delivery_method || '') || /استلام (من )?(ال)?فرع/.test(String(flags || ''));
+}
+const amountOf = found => Number(found?.total?.amount ?? found?.amounts?.total?.amount ?? 0) || 0;
+const isMirror = (found, rules) => (rules.mirrorPrice === 'real' ? !!rules.mirrorStatusId && String(found?.status?.customized?.id || found?.status?.id || '') === String(rules.mirrorStatusId) : amountOf(found) > 0 && amountOf(found) <= 1);
+// طلب الاستلام مدفوع ولا لأ، والباقي على العميل وقت الاستلام
+export function payState(found, rules = RULE_DEFAULTS, bankOk = false) {
+  const total = amountOf(found), pay = String(found?.payment_method || ''), rem = found?.payment_actions?.remaining_action;
+  if (rem?.has_remaining_amount) return { paid: false, due: Number(rem.remaining_amount?.amount ?? rem.remaining_amount) || total };
+  const unpaid = total > 0 && (found?.is_pending_payment || /^cod$|cash_on_delivery|^waiting$/i.test(pay) || (/bank/i.test(pay) && !bankOk && !isMirror(found, rules)));
+  return unpaid ? { paid: false, due: total } : { paid: true, due: 0 };
+}
+
 // ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
 export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   if (o.note?.hold) return `موقوف من المنصة: ${o.note.text || 'من غير سبب'}${o.note.byName ? ' — ' + o.note.byName : ''}`;
   const flags = String(o.flags || ''), courier = String(o.courier || ''), pay = String(found.payment_method || '');
   const intl = matcher(rules.internationalMatch);
-  const amt = Number(found.total?.amount ?? found.amounts?.total?.amount ?? 0);
-  const stId = String(found.status?.customized?.id || found.status?.id || '');
-  const mirror = rules.mirrorPrice === 'real' ? !!rules.mirrorStatusId && stId === String(rules.mirrorStatusId) : (amt > 0 && amt <= 1);
-  if (/استلام (من )?(ال)?فرع/.test(flags) || /pickup/i.test(found.shipping?.type || found.delivery_method || '') || found.features?.pickable) return 'استلام من الفرع — مالوش بوليصة';
+  const mirror = isMirror(found, rules);
+  // الاستلام من الفرع مالوش شحن ولا عنوان ولا تحصيل مع المندوب، فقواعد الدفع عند الاستلام والدولي والعنوان مش عليه
+  const pickup = o.pickup ?? isPickup(found, null, flags);
+  if (pickup && rules.pickup === 'hold') return 'استلام من الفرع — مستني قرار';
   if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror && !bankOk) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
-  if (rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
-  if (rules.international === 'hold' && ((intl && intl.test(courier)) || /شحن دولي/.test(flags))) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
+  if (!pickup && rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
+  if (!pickup && rules.international === 'hold' && ((intl && intl.test(courier)) || /شحن دولي/.test(flags))) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
   if (rules.fraud === 'hold' && /احتيال/.test(flags)) return 'عليه «تنبيه احتيال» — مستني قرار مدير النظام';
   if (rules.gift === 'hold' && /إهداء|اهداء|🎁/.test(flags)) return 'إهداء — مستني رسالة الدعم';
-  if (rules.address === 'hold' && /عنوان ناقص/.test(flags)) return 'عنوان ناقص — مستني العميل يكمّل العنوان الوطني (رسالة الدعم جاهزة)';
+  if (!pickup && rules.address === 'hold' && /عنوان ناقص/.test(flags)) return 'عنوان ناقص — مستني العميل يكمّل العنوان الوطني (رسالة الدعم جاهزة)';
   return null;
 }
 
@@ -175,7 +191,7 @@ export async function sallaOrderByRef(db, WS, brandId, ref) {
 
 // orders: [{ref, courier}] من المنصة. المرجع سلة نفسها: شركة الشحن والعنوان ورقم البوليصة من شحنة الطلب دلوقتي،
 // والمتخزن عندنا بديل بس لو سلة ماردّتش. notes: Map رقم الطلب ← ملاحظة التجهيز ({text, hold}). dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], handoffs = new Map(), notes = new Map(), relayInfo = null } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
@@ -218,10 +234,11 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (det && ships?.length) det = { ...det, shipments: ships };
     const extra = ISSUABLE.has(status) ? liveFlags(found, ships).filter(x => !String(o.flags || '').includes(x)) : [];
     o = { ...o, courier, tracking: o.tracking || liveTracking(ships), flags: [o.flags, ...extra].filter(Boolean).join(' '), note: notes.get(ref) || null };
+    const pickup = o.pickup = isPickup(found, ships, o.flags), pay = pickup ? payState(found, rules, bankSet.has(ref)) : null;
     const cu = found.customer || det?.customer || {};
     // اسم الشركة البديلة نفسها ممكن يطابق قاعدة التحويل (سحاب اسمها «سحاب للحلول اللوجستية» و«لوجست» في القاعدة)، فاللي عليها أصلًا مابيتحولش
     const needsConvert = c => !!CONVERT && !isTarget(c, rules) && CONVERT.test(c || '') && !(KEEP && KEEP.test(c || ''));
-    const convert = needsConvert(o.courier);
+    const convert = !pickup && needsConvert(o.courier);
     // خدمة العملاء خلصت العنوان: العلامة المتخزنة قديمة، فالمرجع العنوان اللي في سلة دلوقتي
     const hx = handoffs.get(ref), did = hx?.done || {};
     if (ISSUABLE.has(status) && ADDRESS_KINDS.some(k => did[k]) && dropAddressFlags(o.flags) !== String(o.flags || '').trim()) {
@@ -230,15 +247,16 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
       city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
-      admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note };
+      admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note, ...(pickup ? { pickup: true, ...pay } : {}) };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
     const hold = ISSUABLE.has(status) ? holdReason(found, o, did.gift ? { ...rules, gift: 'issue' } : rules, bankSet.has(ref)) : null;
     // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
     const atSupport = hx?.open && !(hx.open.kind === 'transfer' && bankSet.has(ref)) ? hx.open : null;
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
+    else if (pickup && bundled.has(ref)) { item.ok = false; item.skip = true; item.msg = 'استلام من الفرع — دخل التجميعة'; }
     else if (atSupport) { item.ok = false; item.skip = true; item.msg = `عند خدمة العملاء (${atSupport.assigneeName}) — ${atSupport.label}`; }
     else if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
-    else if (!o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة في شحنة الطلب في سلة — مايتصدرش عشان مايطلعش على شركة غلط'; }
+    else if (!pickup && !o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة في شحنة الطلب في سلة — مايتصدرش عشان مايطلعش على شركة غلط'; }
     else if (convert && !TARGET) { item.ok = false; item.skip = true; item.msg = 'الشركة دي المفروض تتحول بس رقم الشركة البديلة مش متحدد في قواعد البراند'; }
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
@@ -251,8 +269,13 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || dd?.urls?.admin || null;
         item.msg = `محتاج يتحول لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (عنوان الشحن ناقص أو مش متعرّف في سلة)، وبعدها يتصدر من هنا`; }
     }
+    // طلب شحن سلة قلبته استلام وهو بيتحول لشركة تانية: مايتعاملش كاستلام حقيقي
+    if (pickup && item.ok !== false && !item.skip && (await db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get()).data()?.flipped) {
+      item.ok = false; item.skip = true; item.flipped = true; item.manual = found.urls?.admin || null;
+      item.msg = 'كان شحن واتقلب «استلام من الفرع» وقت تحويل الشركة — رجّعه «شحن وتوصيل» من صفحة الطلب في سلة';
+    }
     // جاهز؟ نتأكد إن عنوانه في سلة مش ناقص، وإن سلة مارفضتوش قبل كده بسبب العنوان (وقت التحويل أو الإصدار)
-    if (item.ok !== false && !item.skip) {
+    if (!pickup && item.ok !== false && !item.skip) {
       const [hs, was] = await Promise.all([salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null),
         convert ? db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get().then(d => d.data(), () => null) : null]);
       const fixedAt = ADDRESS_KINDS.map(k => did[k]?.doneAt).filter(Boolean).sort().pop() || null;
@@ -285,9 +308,11 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (c.ok) { p.manual = null; await backup.delete().catch(() => null); continue; }
     p.ok = false; p.step = 'convert'; p.msg = c.msg;
     if (c.address) await backup.set({ addressFail: true }, { merge: true }).catch(() => null);
-    if (c.flipped) { stopped = true; p.msg += '. (العنوان القديم محفوظ، والتحويل الأوتوماتيك وقف لحد المراجعة)'; await breaker.set({ stopped: true, ref: p.ref, msg: c.msg, at: new Date() }); }
+    if (c.flipped) { stopped = true; await backup.set({ flipped: true }, { merge: true }).catch(() => null); p.msg += '. (العنوان القديم محفوظ، والتحويل الأوتوماتيك وقف لحد المراجعة)'; await breaker.set({ stopped: true, ref: p.ref, msg: c.msg, at: new Date() }); }
   }
-  const ids = plan.filter(p => p.id && p.ok !== false).map(p => p.id);
+  // الاستلام من الفرع مالوش بوليصة: بيدخل التجميعة مع اللي بيتصدر من غير ما نبعت لسلة حاجة
+  for (const p of plan.filter(p => p.id && p.pickup && p.ok !== false && !p.skip)) { p.ok = true; p.step = 'pickup'; p.msg = 'دخل التجميعة'; }
+  const ids = plan.filter(p => p.id && p.ok !== false && !p.pickup).map(p => p.id);
   if (!ids.length) return { plan, issued: 0 };
   const a = await salla(r, token, 'post', 'orders/actions', { operations: [{ action_name: 'create_shipping_policy' }], filters: { order_ids: ids } });
   const ops = a.body?.data || [];
