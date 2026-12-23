@@ -4,7 +4,7 @@ import { packersOf, packView, issuedOutside, sendToPack, packingHandlers } from 
 import { stockOnly, deskOf } from '../../src/core/permissions.js';
 import * as I from '../src/item-images.js';
 import * as C from '../../src/modules/order-items.js';
-import { bundleTitle, shippedOf } from '../../src/modules/packing.js';
+import { bundleTitle, shippedOf, liteShipped, packGroups } from '../../src/modules/packing.js';
 
 class HttpsError extends Error { constructor(code, m) { super(m); this.code = code; } }
 const WS = 'w', B = 'w/brands/b/bundles';
@@ -95,4 +95,12 @@ test('رجوع طلب من تجميعة اتقفلت من غير علامات ب
   await s.run(p, { brandId: 'b', action: 'done', id: 'b1' }); await s.run(p, { brandId: 'b', action: 'tick', id: 'b1', ref: '1', on: false });
   const { bundles: [x] } = await s.run(p, { brandId: 'b', action: 'shipped' });
   assert.equal(x.status, 'new'); assert.deepEqual(x.orders.map(o => o.ready), [false, true]);
+});
+test('«مشحونة» من سيرفر قديم: وقت القفل بيبقى وقت التجهيز، واللي لسه ماتعلّمش مايظهرش', () => {
+  const L = liteShipped([{ id: 'x', status: 'done', doneAt: '2026-12-22T10:00:00Z', orders: [{ ref: '1', ready: true }, { ref: '2', ready: false }] }, { id: 'y', status: 'new', orders: [{ ref: '3', ready: true }, { ref: '4', ready: false }] }]);
+  assert.deepEqual(shippedOf(L).flatMap(b => b.shipped.map(o => o.ref)), ['1', '2', '3']); assert.deepEqual(shippedOf(L, { day: '2026-12-22' }).flatMap(b => b.shipped.map(o => o.ref)), ['1', '2']);
+});
+test('مجموعات التجميعة: الشحن، والاستلام من الفرع لوحده، والإهداءات لوحدها', () => {
+  const g = packGroups([{ ref: '1' }, { ref: '2', gift: true }, { ref: '3', pickup: true }, { ref: '4', pickup: true, gift: true }]);
+  assert.deepEqual(g.map(x => [x.id, x.orders.map(o => o.ref)]), [['ship', ['1']], ['pickup', ['3', '4']], ['gift', ['2']]]); assert.deepEqual(packGroups([{ ref: '1' }]).map(x => x.id), ['ship']);
 });
