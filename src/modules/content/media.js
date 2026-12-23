@@ -55,7 +55,7 @@ export async function render(ctx) {
       let prods = [];
       if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
       const f = { q: '', sec: '', group: '', open: null, prod: null };
-      const P_SECS = { pimgs: ['📸', 'صور المنتجات', 'صور كل منتج بأقسام المتجر'], pnew: ['✨', String(ctx.brand.modules?.content?.freshLabel || 'منتجات 2027'), 'المنتجات اللي صورها اتجددت'] }; // pnew: اللي صورها جديدة بس، وأي منتج صوره تتعدل بيدخلها لوحده
+      const P_SECS = { pimgs: ['📸', 'صور المنتجات', 'باقي المنتجات بأقسام المتجر'], pnew: ['✨', String(ctx.brand.modules?.content?.freshLabel || 'منتجات 2027'), 'المنتجات اللي صورها اتجددت'] }; // pnew: اللي صورها جديدة بس، وأي منتج صوره تتعدل بيدخلها لوحده
       const bid = ctx.brand.id, infOn = !!ctx.brand.modules?.influencers?.enabled, infSee = infOn && !!roleIn(ctx.member, bid, 'influencers');
       const inf = c => infSee ? store.mdocs(bid, 'influencers', c).catch(() => []) : Promise.resolve([]);
       const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
@@ -109,15 +109,16 @@ export async function render(ctx) {
         // ───── صور المنتجات: قسم المتجر ← المنتج ← صوره ─────
         const pic = u => h('a', { class: 'md-card md-pic', href: u, target: '_blank', rel: 'noopener' }, h('div', { class: 'md-thumb' }, h('img', { src: u, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '🖼️')) })), h('span', { class: 'small' }, '↗ افتح الصورة'));
         const pFolder = (label, sub, cover, go) => h('button', { class: 'md-card md-folder', onclick: go }, h('div', { class: 'md-thumb' }, cover ? h('img', { src: cover, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '📁')) }) : h('span', {}, '📁')), h('b', {}, String(label).slice(0, 70)), h('span', { class: 'small muted' }, sub));
-        const pCard = p => pFolder(p.name || p.sku, [p.sku, `${p.images.length} صورة${p.fresh ? ' جديدة' : ''}`, p.soon ? 'لسه مانزلش المتجر' : p.hidden ? 'مخفي' : ''].filter(Boolean).join(' · '), p.images[0], () => { if (!P_SECS[f.sec]) f.sec = 'pimgs'; f.open = p.category; f.prod = p.id; fill(); });
-        const pOf = sec => (pimgs || []).filter(p => sec !== 'pnew' || p.fresh);
+        const pCard = p => pFolder(p.name || p.sku, [p.sku, `${p.images.length} صورة${p.own ? ' جديدة' : ''}`, p.soon ? 'لسه مانزلش المتجر' : p.hidden ? 'مخفي' : ''].filter(Boolean).join(' · '), p.images[0], () => { f.sec = p.fresh ? 'pnew' : 'pimgs'; f.open = p.category; f.prod = p.id; fill(); });
+        const pOf = sec => (pimgs || []).filter(p => (sec === 'pnew') === !!p.fresh); // المتجدد بيخرج من «صور المنتجات» ويبقى في فولدره بس
         const pTile = sec => h('button', { class: 'md-tile', onclick: () => { Object.assign(f, { sec, open: null, prod: null }); fill(); } }, h('span', { class: 'md-ico' }, P_SECS[sec][0]), h('b', {}, P_SECS[sec][1]), h('span', { class: 'small muted' }, P_SECS[sec][2]),
           h('span', { class: 'small' }, pimgs == null ? 'بيحمّل…' : pErr ? '⚠️ مش متاحة دلوقتي' : `${PM.productCats(pOf(sec)).length} قسم · ${pOf(sec).length} منتج`));
-        const fillP = () => { const [ico, title] = P_SECS[f.sec], list = pOf(f.sec).filter(p => PM.matchProduct(p, f.q)), cats = PM.productCats(list), cat = f.open != null ? cats.find(c => c.key === f.open) : null, prod = f.prod ? (pimgs || []).find(p => p.id === f.prod) : null;
+        const fillP = () => { const pp = f.prod && (pimgs || []).find(p => p.id === f.prod); if (pp) f.sec = pp.fresh ? 'pnew' : 'pimgs';
+          const [ico, title] = P_SECS[f.sec], list = pOf(f.sec).filter(p => PM.matchProduct(p, f.q)), cats = PM.productCats(list), cat = f.open != null ? cats.find(c => c.key === f.open) : null, prod = f.prod ? (pimgs || []).find(p => p.id === f.prod) : null;
           const sep = () => h('span', { class: 'muted' }, '‹'), to = (open, pr = null) => () => { f.open = open; f.prod = pr; fill(); };
           crumb.replaceChildren(h('button', { class: 'btn small', onclick: () => nav('') }, '📚 المكتبة'), sep(), f.open != null ? h('button', { class: 'btn small', onclick: to(null) }, `${ico} ${title}`) : h('b', {}, `${ico} ${title}`),
             ...(f.open != null ? [sep(), prod ? h('button', { class: 'btn small', onclick: to(f.open) }, `📁 ${f.open}`) : h('b', {}, '📁 ', f.open)] : []), ...(prod ? [sep(), h('b', {}, prod.name || prod.sku)] : []),
-            h('span', { class: 'small muted md-sum' }, prod ? `${prod.images.length} صورة${prod.fresh ? ' جديدة' : ''}` : `${(cat ? cat.products : list).length} منتج`));
+            h('span', { class: 'small muted md-sum' }, prod ? `${prod.images.length} صورة${prod.own ? ' جديدة' : ''}` : `${(cat ? cat.products : list).length} منتج`));
           if (pimgs == null) return body.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل صور المنتجات…'));
           if (pErr) return body.replaceChildren(empty('صور المنتجات مش متاحة دلوقتي: ' + pErr));
           if (prod) return body.replaceChildren(h('div', { class: 'small muted', style: 'margin-bottom:10px' }, [prod.sku, prod.category, prod.soon ? 'لسه مانزلش المتجر' : ''].filter(Boolean).join(' · '), prod.folder ? [' · ', h('a', { href: prod.folder, target: '_blank', rel: 'noopener' }, '📁 فولدره على الدرايف')] : null), h('div', { class: 'md-grid' }, prod.images.map(pic)),
