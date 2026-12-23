@@ -178,3 +178,16 @@ test('المخزون: طلب تعديل السعر (شامل الضريبة) و�
   const stuck = Object.assign(async () => {}, { get: async () => p });
   await assert.rejects(changePrice('salla', stuck, { taxPct: 15 }, '7', { price: 200, sale: null }), /ماثبّتش/);
 });
+
+test('المخزون: كمية لا نهائية على المتجر الأساسي', async () => {
+  let p = { id: 1, name: 'عود', status: 'out', quantity: 0, unlimited_quantity: false, price: { amount: 80 }, skus: [] }; const log = [];
+  const send = Object.assign(async (a, ref, x) => { log.push(x); if ('unlimited_quantity' in x) p.unlimited_quantity = x.unlimited_quantity; }, { get: async () => structuredClone(p), status: async (ref, s) => { p.status = s; } });
+  const r = await changeHome('salla', send, { ref: '1', mode: 'open' });
+  assert.deepEqual([r.from, r.to, p.status], [0, null, 'sale']); assert.deepEqual(log[0], { unlimited_quantity: true });
+  const stuck = Object.assign(async () => {}, { get: async () => ({ ...p, unlimited_quantity: false, quantity: 4 }), status: async () => {} });
+  await assert.rejects(changeHome('salla', stuck, { ref: '1', mode: 'open' }), /لا نهائية/);
+  const woo = async (a, id, x) => ({ id, ...x });
+  woo.get = async () => ({ id: 7, type: 'simple', manage_stock: true, stock_quantity: 3 });
+  const w = await changeHome('woocommerce', woo, { ref: '7', mode: 'open' });
+  assert.deepEqual([w.from, w.to, w.raw.manage_stock], [3, null, false]);
+});

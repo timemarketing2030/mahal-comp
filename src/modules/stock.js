@@ -41,6 +41,9 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-qty b { font-size:1.6em; line-height:1; color:#15803d; } .stk-qty.st-low b { color:#b45309; } .stk-qty.st-out b, .stk-qty.st-open b { font-size:1.15em; } .stk-qty.st-out b { color:#b91c1c; } .stk-qty.st-open b { color:var(--muted); font-weight:600; }
 .stk-card .stk-btn { width:auto; flex:none; min-height:40px; padding:6px 14px; }
 .stk-btn { border:1px solid var(--line); background:#fff; border-radius:10px; min-height:44px; padding:8px 12px; cursor:pointer; font-weight:600; width:100%; }
+.stk-step button.inf { font-size:1.15em; color:var(--muted); } .stk-card .stk-act { flex-wrap:wrap; }
+.stk-card.dirty { border-color:var(--accent); } .stk-card .stk-qty { align-items:center; }
+.stk-card .stk-step { gap:4px; } .stk-card .stk-step button { width:38px; height:40px; } .stk .stk-card .stk-step input { width:54px; height:40px; } .stk-card .stk-act > .stk-btn { width:auto; flex:none; padding:6px 10px; white-space:nowrap; }
 .stk-two-btn { display:flex; gap:6px; flex:none; } .stk-card .stk-two-btn .stk-btn { padding:6px 10px; white-space:nowrap; }
 .stk-btn.stop { color:#b91c1c; border-color:#f3c2c2; } .stk-btn.back { color:#15803d; border-color:#b9e2c5; }
 .stk-btn:disabled, .stk-step button:disabled { opacity:.5; cursor:default; }
@@ -56,7 +59,7 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-step button { width:44px; height:44px; border-radius:12px; border:1px solid var(--line); background:#fff; font-size:1.4em; line-height:1; cursor:pointer; }
 .stk .stk-step input { width:66px; height:44px; text-align:center; font-size:17px; font-weight:700; border:1px solid var(--line); border-radius:12px; background:#fff; padding:0; }
 .stk-step input.ch { border-color:var(--accent); background:#fffaf0; }
-.stk-save { position:fixed; bottom:14px; inset-inline:14px; margin:0 auto; max-width:520px; z-index:15; background:#1d1f23; color:#fff; border-radius:16px; padding:10px 12px 10px 14px; display:flex; gap:10px; align-items:center; justify-content:space-between; box-shadow:0 8px 28px rgba(0,0,0,.28); }
+.stk-save { position:fixed; bottom:14px; inset-inline:14px; margin:0 auto; max-width:520px; z-index:45; background:#1d1f23; color:#fff; border-radius:16px; padding:10px 12px 10px 14px; display:flex; gap:10px; align-items:center; justify-content:space-between; box-shadow:0 8px 28px rgba(0,0,0,.28); }
 .stk-save button { min-height:44px; border-radius:11px; border:0; padding:0 18px; font-weight:700; cursor:pointer; background:var(--accent); color:#1d1f23; }
 .stk-save button.no { background:none; color:#fff; padding:0 8px; font-weight:400; }
 .stk-toast { bottom:88px; }
@@ -190,9 +193,13 @@ export async function render({ store, brand, role }) {
       : !out ? h('div', { class: 'stk-two-btn' }, add, h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, '⛔ نفد'))
       : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, '↩️ رجّعه متوفر')
       : (add.textContent = '➕ زوّد الكمية', add);
-    return h('article', { class: 'stk-card st-' + state(r) }, pic(r), h('div', { class: 'stk-in' },
+    // المنتج اللي من غير مقاسات: العدد بيتعدّل من الكارت نفسه (− و+ أو يتكتب)، والحفظ من الشريط اللي تحت
+    const direct = can && !r.variable && !r.variants.length && !(out && r.qty !== 0);
+    const dirty = ui.edits.has(r.ref + '|');
+    return h('article', { class: 'stk-card st-' + state(r) + (dirty ? ' dirty' : '') }, pic(r), h('div', { class: 'stk-in' },
       h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name), priceLine(r),
-      h('div', { class: 'stk-act' }, qtyBox(r), btn)));
+      direct ? h('div', { class: 'stk-act' }, h('div', { class: 'stk-qty st-' + state(r) }, stepper(r), out ? h('b', {}, 'نفد') : r.qty == null ? 'مفتوحة' : ''), out ? null : h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, '⛔ نفد'))
+        : h('div', { class: 'stk-act' }, qtyBox(r), btn)));
   };
 
   // ─── المخزون ───
@@ -205,9 +212,16 @@ export async function render({ store, brand, role }) {
       if (nv == null || nv === base) ui.edits.delete(key);
       else ui.edits.set(key, { ref: r.ref, vid: v?.id || null, val: nv, base, name: r.name + (v ? ` · ${v.name}` : ''), on: [d.home, ...x.on], ...(mode === 'typed' || ui.edits.get(key)?.typed || base == null ? { typed: true } : {}) });
       inp.value = nv ?? ''; inp.classList.toggle('ch', ui.edits.has(key));
-      inp.closest('.stk-row')?.classList.toggle('dirty', [...ui.edits.keys()].some(k => k.startsWith(r.ref + '|'))); saveBar();
+      inp.closest('.stk-row, .stk-card')?.classList.toggle('dirty', [...ui.edits.keys()].some(k => k.startsWith(r.ref + '|'))); saveBar();
     };
     const label = x.name || r.name;
+    // لا نهائي: المتجر مابيعدّش المنتج. على المتجر الأساسي بس
+    const setOpen = () => {
+      if (base == null) ui.edits.delete(key);
+      else ui.edits.set(key, { ref: r.ref, vid: v?.id || null, val: null, open: true, base, name: r.name + (v ? ` · ${v.name}` : ''), on: [d.home] });
+      inp.value = ''; inp.classList.toggle('ch', ui.edits.has(key));
+      inp.closest('.stk-row, .stk-card')?.classList.toggle('dirty', [...ui.edits.keys()].some(k => k.startsWith(r.ref + '|'))); saveBar();
+    };
     const inp = h('input', { type: 'text', inputmode: 'numeric', class: e ? 'ch' : '', value: val ?? '', placeholder: '∞', disabled: !can || saving, 'aria-label': `كمية ${label}`,
       onfocus: ev => ev.target.select(),
       onchange: ev => { const s = ev.target.value.replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).trim(); if (s === '') return set(base); if (!/^\d{1,6}$/.test(s)) { toast('اكتب عدد صحيح'); return set(ui.edits.get(key)?.val ?? base); } set(+s, 'typed'); } });
@@ -215,7 +229,8 @@ export async function render({ store, brand, role }) {
     const bump = k => () => { const c = ui.edits.get(key)?.val ?? base; if (c == null) { toast('الكمية مفتوحة. اكتب العدد اللي عندك'); inp.focus(); return; } set(Math.max(0, c + k)); };
     return h('div', { class: 'stk-step' },
       h('button', { type: 'button', disabled: !can || saving, 'aria-label': `قلّل ${label}`, onclick: bump(-1) }, '−'), inp,
-      h('button', { type: 'button', disabled: !can || saving, 'aria-label': `زوّد ${label}`, onclick: bump(1) }, '+'));
+      h('button', { type: 'button', disabled: !can || saving, 'aria-label': `زوّد ${label}`, onclick: bump(1) }, '+'),
+      h('button', { type: 'button', class: 'inf', disabled: !can || saving, title: 'كمية لا نهائية', 'aria-label': `خلّي كمية ${label} لا نهائية`, onclick: setOpen }, '∞'));
   };
   const onText = (r, v = null) => { const x = v || r; return h('div', { class: 'stk-on' }, `على ${names([d.home, ...x.on])}`, x.pool == null ? ' · كمية مفتوحة' : x.pool === 0 ? ' · نفد' : ''); };
   const poolRow = r => h('article', { class: 'stk-row' + ([...ui.edits.keys()].some(k => k.startsWith(r.ref + '|')) ? ' dirty' : '') },
@@ -227,14 +242,14 @@ export async function render({ store, brand, role }) {
     const list = [...ui.edits.entries()], all = [...new Set(list.flatMap(([, e]) => e.on))];
     const ok = await uiConfirm(`الكميات دي هتتغيّر دلوقتي على ${names(all)}. اللي هتكتبه هو اللي العملاء هيقدروا يشتروه.`, {
       title: 'هتغيّر المخزون على كل المنصات', ok: 'أيوه، غيّر المخزون', tone: 'warn',
-      body: uiRows('التغييرات', list.map(([, e]) => ({ title: e.name, sub: names(e.on), tag: `${e.base ?? 'مفتوح'} ← ${e.val}` }))) });
+      body: uiRows('التغييرات', list.map(([, e]) => ({ title: e.name, sub: names(e.on), tag: `${e.base ?? 'مفتوح'} ← ${e.open ? 'لا نهائي' : e.val}` }))) });
     if (!ok) return;
     saving = true; draw();
     const bad = []; let done = 0;
     for (const [i, [key, e]] of list.entries()) {
       saveBar(`بيحفظ ${i + 1} من ${list.length}…`);
       try {
-        const res = await call('change', { ref: e.ref, vid: e.vid, ...(e.typed ? { mode: 'set', n: e.val } : { mode: 'add', n: e.val - e.base }) });
+        const res = await call('change', { ref: e.ref, vid: e.vid, ...(e.open ? { mode: 'open' } : e.typed ? { mode: 'set', n: e.val } : { mode: 'add', n: e.val - e.base }) });
         ui.edits.delete(key); done++;
         failed(res).forEach(x => bad.push(`${x} (${e.name})`));
       } catch (err) { bad.push(`• ${e.name}: ${err.message}`); }
@@ -245,7 +260,7 @@ export async function render({ store, brand, role }) {
   };
   function saveBar(text) {
     const n = ui.edits.size;
-    foot.replaceChildren(...(n && (ui.tab === 'pool' || saving) ? [h('div', { class: 'stk-save' }, h('span', { role: 'status' }, text || (n === 1 ? 'تعديل واحد لسه ماتحفظش' : n === 2 ? 'تعديلين لسه ماتحفظوش' : n <= 10 ? `${n} تعديلات لسه ماتحفظوش` : `${n} تعديل لسه ماتحفظوش`)),
+    foot.replaceChildren(...(n && (ui.tab !== 'ideas' || saving) ? [h('div', { class: 'stk-save' }, h('span', { role: 'status' }, text || (n === 1 ? 'تعديل واحد لسه ماتحفظش' : n === 2 ? 'تعديلين لسه ماتحفظوش' : n <= 10 ? `${n} تعديلات لسه ماتحفظوش` : `${n} تعديل لسه ماتحفظوش`)),
       saving ? null : h('div', {}, h('button', { class: 'no', onclick: () => { ui.edits.clear(); draw(); } }, 'إلغاء'), h('button', { onclick: save }, 'احفظ')))] : []));
   }
 
