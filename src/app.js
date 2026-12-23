@@ -10,7 +10,7 @@ import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
-import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
+import { startChat, stopChat, onChat, unreadChats, mentionedChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
@@ -302,8 +302,13 @@ function renderShell(brand, mods, main, active) {
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
-  const paintChat = () => { if (!chatB) return; const c = unreadChats(); chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; };
+  // زرار الشات العايم تحت في كل الشاشات (ماعدا الشات نفسه): عدد المحادثات الجديدة، و«@» حمرا لو حد عملك منشن
+  const fab = ctx.member ? h('a', { class: 'chat-fab', href: '#/all/chat', title: 'الشات' }, '💬', h('b', { class: 'fab-n' }), h('b', { class: 'fab-at', title: 'حد عملك منشن' }, '@')) : null;
+  const paintChat = () => { const c = unreadChats(), mn = mentionedChats();
+    if (chatB) { chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; }
+    if (fab) { fab.hidden = location.hash.startsWith('#/all/chat'); fab.querySelector('.fab-n').textContent = c > 99 ? '99+' : c || ''; fab.classList.toggle('has', c > 0); fab.classList.toggle('ment', mn > 0); fab.title = mn ? `الشات · ${mn} منشن ليك` : c ? `الشات · ${c} جديد` : 'الشات'; } };
   paintChat(); offChatBadge?.(); offChatBadge = onChat(paintChat);
+  if (fab) addEventListener('hashchange', () => { fab.hidden = location.hash.startsWith('#/all/chat'); });
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
@@ -311,7 +316,7 @@ function renderShell(brand, mods, main, active) {
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       ctx.viewAs ? null : pushBar(),
-      main)));
+      main), fab));
 }
 let offBell = null, offChatBadge = null;
 
@@ -413,13 +418,14 @@ const or = () => h('div', { class: 'or' }, h('span', {}, 'أو'));
 // الإيميل والباسورد + «نسيت كلمة المرور» (نفس اللينك لأول مرة). مفيش تسجيل جديد: الإيميل لازم يكون في الفريق.
 function passwordForm(msg) {
   const last = localStorage.getItem('mahal_last_email') || '';
-  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', inputmode: 'email', dir: 'ltr', placeholder: 'الإيميل', value: last, required: true });
+  const email = h('input', { type: PHONE_LOGIN ? 'text' : 'email', name: 'email', autocomplete: 'username', autocapitalize: 'none', inputmode: 'email', dir: 'ltr', placeholder: PHONE_LOGIN ? 'الإيميل أو رقم الموبايل' : 'الإيميل', value: last, required: true });
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', dir: 'ltr', placeholder: 'الباسورد', required: true });
   const show = h('button', { type: 'button', class: 'link small', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; show.textContent = pass.type === 'password' ? 'إظهار' : 'إخفاء'; } }, 'إظهار');
   const go = h('button', { class: 'primary', type: 'submit' }, 'دخول');
   const forgot = h('button', { type: 'button', class: 'link small', onclick: async () => {
     const e = email.value.trim();
-    if (!e || !email.checkValidity()) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
+    if (normalizePhone(e)) { msg.textContent = 'مدير النظام هو اللي بيعمل كلمة مرور جديدة للي بيدخل برقمه. أو ادخل بكود من «📱 الدخول برقم الموبايل».'; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
     forgot.disabled = true; msg.textContent = 'بيبعت…';
     try { await store.passwordLink(e); localStorage.setItem('mahal_last_email', e.toLowerCase()); msg.textContent = `✓ لو ${e} متضاف في الفريق، هيوصله إيميل فيه لينك تعمل منه باسورد جديد. بُص في الـ Spam كمان.`; }
     catch (err) { msg.textContent = '⚠️ ' + err.message; }
