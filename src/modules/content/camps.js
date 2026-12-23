@@ -7,6 +7,7 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, CAMP_ROLES, piecesFrom, rolesOf, studioApi, pieceInfo } from './mine.js';
 import * as M from './plan-model.js';
 import { loadShop, sectionPicker } from './section-pick.js';
+import { termsPicker } from './terms-pick.js';
 
 const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 const TYPES = ['ريل', 'بوست', 'ستوري', 'كاروسيل', 'تصميم مفرد', 'فيديو'];
@@ -87,10 +88,10 @@ export async function render(ctx) {
         };
 
         const newCamp = () => { const name = h('input', { placeholder: 'اسم الكامبين' }), pick = sectionPicker(shop), due = h('input', { type: 'date', min: today });
-          const note = h('textarea', { rows: 6, placeholder: 'الهدف، العرض أو الخصم، الجمهور، عدد القطع ونوعها ومقاساتها، وأي شرط لازم يتنفذ' }), msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, '📣 افتح الكامبين');
+          const terms = termsPicker(), msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, '📣 افتح الكامبين');
           let close; go.onclick = () => { if (!name.value.trim()) { msg.textContent = 'اكتب اسم الكامبين'; return; } if (!due.value) { msg.textContent = 'حدد ميعاد الكامبين'; return; }
-            run(go, msg, 'campCreate', { name: name.value.trim(), product: pick.value(), due: due.value, note: note.value.trim() }, () => close()); };
-          close = dialog(h('b', {}, 'كامبين جديدة'), field('الاسم', name), pick.el, field('الميعاد', due), field('شروط الكامبين وهدفها', note), go, msg); };
+            run(go, msg, 'campCreate', { name: name.value.trim(), product: pick.value(), due: due.value, note: terms.value() }, () => close()); };
+          close = dialog(h('b', {}, 'كامبين جديدة'), field('الاسم', name), pick.el, field('الميعاد', due), terms.el, go, msg); };
 
         root.replaceChildren(
           h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, `📣 الكامبينات الشغالة: ${act.length}`),

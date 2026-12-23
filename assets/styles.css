@@ -1047,3 +1047,5 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .sec-b small { opacity:.75; font-weight:400; }
 .sec-b.on { background:var(--brand); border-color:var(--brand); color:#fff; } .sec-b.in { border-color:var(--brand); box-shadow:0 0 0 1px var(--brand) inset; }
 .sec-sel .chip { max-width:100%; overflow-wrap:anywhere; background:#fff; color:var(--ink); } .sec-sel .x { min-width:28px; min-height:28px; }
+.tp-row { display:flex; align-items:center; gap:8px; } .tp-row .tp-t { flex:1 1 auto; } .tp-row .sec-b { width:40px; text-align:center; padding:4px; flex:none; } .tp-n { width:24px; text-align:center; flex:none; }
+.sw-dlg .tp-row select { width:84px; flex:none; padding:6px; } .tp-row:not(.on) .tp-n, .tp-row:not(.on) select { opacity:.5; }
