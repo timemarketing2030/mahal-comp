@@ -8,8 +8,11 @@ import { hashPhone } from './normalize/order.js';
 
 const NAME = 'sales-read';
 export const salesFs = () => getFirestore(getApps().find(a => a.name === NAME) || initializeApp({ projectId: SSO_APPS.sales.projectId }, NAME));
-export function salesReader() {
-  const fs = salesFs();
+// بيانات المبيعات جوه المنصة (modules.sales.native): brands/<b>/m/sales/… بنفس شكل القاعدة القديمة، فالسحب والتقارير زي ما هي
+export const nativeFs = (db, WS, brandId) => { const base = db.doc(`${WS}/brands/${brandId}/m/sales`);
+  return { collection: c => base.collection(c), batch: () => db.batch(), runTransaction: f => db.runTransaction(f) }; };
+export const salesOn = S => !!S?.enabled && !!(S.native || S.legacyUrl);
+export function salesReader(fs = salesFs()) {
   return {
     // where: [حقل، علامة، قيمة]
     async list(col, ...where) { let q = fs.collection(col); for (const w of where) q = q.where(...w); return (await q.get()).docs.map(d => ({ id: d.id, ...d.data() })); },

@@ -48,8 +48,8 @@ service cloud.firestore {
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
-          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series']);
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'ads', 'studio', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
+          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales']);
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
         }
         match /m/ads/{rest=**} { allow read: if canSee(b, 'ads'); allow write: if false; }
         // صفوف استوديو المحتوى (المنقولة من الاستوديو القديم): القراية لأهل قسم المحتوى، والكتابة من دالة studio بس
@@ -83,6 +83,36 @@ service cloud.firestore {
         match /m/series/{coll}/{id} {
           allow read: if canSee(b, 'series');
           allow write: if (coll == 'episodes' && serEdit(b)) || (coll == 'shows' && serMgr(b));
+        }
+        // المبيعات (أرقام العملاء صريحة): المدير بيشوف ويعدّل، والمشاهد يقرا، والموظف يشوف ويعدّل اللي باسمه بس وبحقول شغله بس.
+        // العميل وصاحبه (customers/owners) بيتفتحوا برقمه لأي موظف عشان «عميل رد؟» تقول العميل ده مع مين.
+        match /m/sales/{coll}/{id} {
+          function sMgr() { return boss() || (member() && role(b, 'sales') == 'manager'); }
+          function sRep() { return member() && role(b, 'sales') in ['agent', 'sales_agent', 'service_agent']; }
+          function sWatch() { return sMgr() || (member() && role(b, 'sales') == 'viewer'); }
+          function was(k) { return resource.data.get(k, '') == email(); }
+          function will(k) { return request.resource.data.get(k, '') == email(); }
+          function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+          allow read: if sWatch()
+            || (coll in ['config', 'stats', 'pace', 'status'] && sRep())
+            || (coll in ['customers', 'contacts', 'proofs', 'carts', 'followups', 'sends', 'leads', 'dayreports', 'plans'] && sRep() && resource.data.rep == email())
+            || (coll == 'replies' && sRep() && (resource.data.to == email() || resource.data.from == email()));
+          allow get: if coll in ['customers', 'owners'] && sRep();
+          allow create: if (coll != 'status' && sMgr())
+            || (coll in ['contacts', 'followups', 'leads', 'stats', 'dayreports', 'plans'] && sRep() && will('rep'))
+            || (coll == 'proofs' && sRep() && will('rep') && request.resource.data.proof is string && request.resource.data.proof.size() < 900000)
+            || (coll == 'sends' && sRep() && will('rep') && request.resource.data.logged == false)
+            || (coll == 'replies' && sRep() && will('from') && request.resource.data.status == 'open')
+            || (coll == 'pace' && sRep() && request.resource.data.keys().hasOnly(['at', 'by', 'p', 'day', 'n']));
+          allow update: if (coll != 'status' && sMgr())
+            || (coll == 'customers' && sRep() && was('rep') && only(['st', 'next', 'lc', 'ln']))
+            || (coll == 'carts' && sRep() && was('rep') && only(['st', 'lc', 'ln', 'repOrder', 'firstContact', 'next']))
+            || (coll == 'followups' && sRep() && was('rep') && only(['status', 'rating', 'onTime', 'asExpected', 'comment', 'complaint', 'complaintStatus', 'doneAt', 'due', 'tries']))
+            || (coll == 'sends' && sRep() && was('rep') && only(['logged', 'loggedAt']))
+            || (coll in ['leads', 'stats', 'dayreports', 'plans'] && sRep() && was('rep') && will('rep'))
+            || (coll == 'replies' && sRep() && was('to') && only(['status', 'doneAt']))
+            || (coll == 'pace' && sRep() && request.resource.data.keys().hasOnly(['at', 'by', 'p', 'day', 'n']));
+          allow delete: if coll != 'status' && sMgr();
         }
         // المساعد: المدير (مدير البراند/القسم/المبيعات) بيشوف كله؛ خدمة العملاء التصعيدات المتعينة له بس، والسيلز المهتمين اللي محدش أخدهم أو اللي معاه
         match /m/csbot/{coll}/{id} {

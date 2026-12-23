@@ -1,9 +1,9 @@
-// المبيعات وخدمة العملاء جوه المنصة: بيقرا نفس داتا تطبيق المبيعات (Firebase بتاعه) بدخول الشخص نفسه، فمفيش نقل داتا
-// والتطبيق القديم شغال جنبه. شاشات المتابعة هنا (السلات المتروكة، رضا العملاء)، وشاشات المدير في manage.js.
+// المبيعات وخدمة العملاء جوه المنصة. الداتا في brands/<b>/m/sales/… لما modules.sales.native، وقبل النقل (move.js) من قاعدة
+// التطبيق القديم بدخول الشخص نفسه. شاشات المتابعة هنا (السلات المتروكة، رضا العملاء)، وشاشات المدير في manage.js.
 // شغل الموظف اليومي اتنقل كله في «📋 شغلي» (mywork.js)، والتطبيق القديم تاب احتياطي.
 import { h, money, empty } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
-import { remoteDb } from '../../core/remote.js';
+import { remoteDb, salesNative, salesReady } from '../../core/remote.js';
 import { syncSalesTeam } from './team-sync.js';
 import { byPriority, cartLate, cartNew, cartTodo, slaHours, normP } from './rep-model.js';
 
@@ -18,13 +18,14 @@ const wa = p => p ? `https://wa.me/${String(p).replace(/\D/g, '')}` : null;
 
 export async function render(ctx) {
   const { store, brand, role } = ctx;
-  const legacy = brand.modules?.sales?.legacyUrl;
-  // داتا المبيعات جاية من تطبيق المبيعات المربوط بالبراند (legacyUrl)؛ براند من غيره مايقراش داتا براند تاني
-  if (!legacy) return empty('قسم المبيعات محتاج تطبيق مبيعات مربوط بالبراند ده (لينك التطبيق في الإدارة ← إعدادات المبيعات).');
+  const legacy = brand.modules?.sales?.legacyUrl, native = salesNative(brand);
+  // الداتا من قاعدة المنصة (native)، أو من تطبيق المبيعات القديم المربوط بالبراند (legacyUrl) لحد ما تتنقل
+  if (!salesReady(brand)) return empty('بيانات المبيعات لسه مش متفعّلة للبراند ده. فعّل «بيانات المبيعات جوه المنصة» من الإدارة ← البراند ← إعدادات المبيعات.');
   const tabs = [
     ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['week', '📅 الأسبوع والشهر'], ['report', '📑 تقارير التواصل'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء'], ['leads', '🔁 المتابعات'], ['search', '🔎 عميل رد؟'], ['manage', '🛠️ إدارة'], ['lib', '📚 المكتبة']] : []),
     ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', AGENT.has(role) ? '📋 شغلي' : '📋 شاشة الموظف']] : []),
-    ...(legacy && !brand.modules.sales.hideLegacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : [])];
+    ...(legacy && !native && !brand.modules.sales.hideLegacy ? [['app', AGENT.has(role) ? (nativeOn(brand, ctx.member, ctx.user?.email) ? '📱 التطبيق القديم (احتياطي)' : '📱 شغلي') : '📱 شغل الموظف القديم']] : []),
+    ...(legacy && ctx.member?.isAdmin && !ctx.viewAs ? [['move', '🚚 نقل البيانات']] : [])];
   if (!tabs.length) return empty('القسم ده لسه مش متاح للبراند ده.');
   if (!tabs.some(([k]) => k === ui.tab)) ui.tab = AGENT.has(role) && tabs.some(([k]) => k === 'mine') ? 'mine' : tabs[0][0];
   const bar = h('div', { class: 'tabs' }), body = h('div', { class: 'sales-body' });
@@ -40,9 +41,10 @@ export async function render(ctx) {
         h('button', { class: 'legacy-fab', title: 'قايمة المنصة', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰')));
       return;
     }
+    if (ui.tab === 'move') { body.replaceChildren((await import('./move.js')).moveView({ store, brand })); return; }
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
     try {
-      const R = await remoteDb(store, 'sales');
+      const R = await remoteDb(store, 'sales', brand);
       const team = (await R.one('config', 'team')) || {};
       if (ui.tab === 'mine') { const { el, bar: pick } = await board(R, team, brand, draw, ctx, !AGENT.has(role)); if (ui.tab === 'mine') body.replaceChildren(...[pick, el].filter(Boolean)); return; }
       const MG = { team: 'dayView', week: 'weekView', report: 'reportView', manage: 'manageView', lib: 'libView' }[ui.tab];
@@ -74,6 +76,7 @@ async function serverLine(store, brand, el) {
 // nativeMyWork=false بيرجّع القديم بس؛ betaReps (لو مكتوبة) بتقصره على موظفين معينين. المدير والمالك بيشوفوه دايمًا.
 function nativeOn(brand, member, email) {
   const c = brand.modules?.sales || {};
+  if (salesNative(brand)) return true; // البيانات في المنصة: مفيش قديم يرجعوله
   if (!c.legacyUrl && !c.betaMyWork) return false;
   if (member?.isAdmin || member?.isOwner) return true;
   if (c.nativeMyWork === false) return false;
@@ -170,13 +173,13 @@ async function searchTab(R, team, draw, { canWrite, name, K }) {
 
 async function teamSyncBox(store, brand, box) {
   try {
-    const r = await syncSalesTeam(store, brand.id);
+    const r = await syncSalesTeam(store, brand);
     if (r.ok) return;
-    if (r.problems) { box.replaceChildren(h('div', { class: 'acc-warn' }, h('p', {}, '⚠️ فريق المبيعات في المنصة ناقص فمش هيتنقل للتطبيق: ', r.problems.join(' '), ' (الإدارة ← الفريق ← «المبيعات وخدمة العملاء»).'))); return; }
+    if (r.problems) { box.replaceChildren(h('div', { class: 'acc-warn' }, h('p', {}, '⚠️ فريق المبيعات في المنصة ناقص فالتوزيع مش هيتحدّث: ', r.problems.join(' '), ' (الإدارة ← الفريق ← «المبيعات وخدمة العملاء»).'))); return; }
     if (r.needsAdopt) {
       const go = h('button', { class: 'primary', onclick: async () => {
         go.disabled = true;
-        try { await syncSalesTeam(store, brand.id, { force: true }); box.replaceChildren(h('p', { class: 'small' }, '✅ فريق التطبيق بقى بييجي من المنصة. أي تعديل في الإدارة ← الفريق بيوصله لوحده.')); }
+        try { await syncSalesTeam(store, brand, { force: true }); box.replaceChildren(h('p', { class: 'small' }, '✅ فريق التطبيق بقى بييجي من المنصة. أي تعديل في الإدارة ← الفريق بيوصله لوحده.')); }
         catch (e) { go.disabled = false; uiError(e.message); }
       } }, 'خلّي فريق المنصة هو الأساس');
       box.replaceChildren(h('div', { class: 'acc-warn' },

@@ -95,7 +95,7 @@ const kpi = (label, value) => h('div', { class: 'kpi' }, h('b', {}, value), h('s
 
 // ===== مهامي من كل الأنظمة =====
 // دخول تطبيق المبيعات بنفس الشخص (الدخول الموحد) عشان نقرا المستني منه بصلاحياته هو
-const salesDb = store => remoteDb(store, 'sales');
+const salesDb = (store, brand) => remoteDb(store, 'sales', brand);
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 // مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
 // قايمة المستني منك (مهام المدير + مهام الأنظمة)، نفس الشكل في الرئيسية وفي «صفحتي»
@@ -266,7 +266,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
-    const { F, db } = await salesDb(store);
+    const { F, db } = await salesDb(store, brand);
     const g = async q => { try { return (await F.getDocs(q)).docs.map(x => x.data()); } catch { return []; } };
     const today = ryDay(), href = `#/${brand.id}/sales`;
     const [carts, fus, leads] = await Promise.all([

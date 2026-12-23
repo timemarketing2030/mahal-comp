@@ -110,8 +110,8 @@ const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always && !m.
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
 const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
 // فريق تطبيق المبيعات بييجي من هنا: أي تغيير في أدوار المبيعات بيتنقل للتطبيق (لو البراند وافق إن المنصة هي الأساس)
-const syncSales = (store, brandId) => import('./sales/team-sync.js').then(x => x.syncSalesTeam(store, brandId)).then(r => {
-  if (r && !r.ok && r.problems) uiError(r.problems.join('\n'), { title: 'فريق المبيعات ماتنقلش للتطبيق' });
+const syncSales = (store, brand) => import('./sales/team-sync.js').then(x => x.syncSalesTeam(store, brand)).then(r => {
+  if (r && !r.ok && r.problems) uiError(r.problems.join('\n'), { title: 'فريق المبيعات ناقص' });
 }).catch(e => console.warn('sales sync', e));
 export const AD_TYPE = { meta_ads: 'meta', google_ads: 'google', tiktok_ads: 'tiktok', snap_ads: 'snap' };
 // القنوات اللي السيرفر بيسحب منها (طلبات، أو حركات دفع وشحن للحسابات)
@@ -446,7 +446,7 @@ function memberRoles(m, B, store) {
           if (cur(mod.id) === r) return;
           const x = touch(); if (r) x.modules[mod.id] = r; else delete x.modules[mod.id]; tidy(); paint(); sum.textContent = summary();
           await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${r ? l : 'مالوش دور'}`);
-          if (mod.id === 'sales') syncSales(store, B.id);
+          if (mod.id === 'sales') syncSales(store, B);
         } }, l)));
     paint();
     return [h('div', { class: 'mr-mod' }, mod.icon, ' ', mod.name), chips];
@@ -457,7 +457,7 @@ function memberRoles(m, B, store) {
     else delete x.manager;
     tidy();
     await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
-    if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B.id);
+    if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B);
     const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
   } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
   // «يركّز على»: أقسام معيّنة بس تبان له (القايمة وصفحتي) من غير ما صلاحيته تتغير. فاضي = كل أقسامه
@@ -525,7 +525,7 @@ async function team({ store, user }, redraw, go) {
           const old = m.email, { id, ...rest } = m;
           await store.saveMember({ ...rest, email: v }, isPhoneMember(old) ? `سجّل إيميل ${m.name || v}: ${v}` : `غيّر إيميل ${m.name || old} من ${old} لـ ${v}`);
           await store.deleteMember(old);
-          brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id));
+          brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b));
           ui.member = v; redraw();
         } })),
         phoneOn(store) ? field('رقم الموبايل (بيدخل بيه بكود)', h('input', { type: 'tel', value: m.phone || '', dir: 'ltr', placeholder: '05xxxxxxxx', onchange: async e => {
@@ -540,7 +540,7 @@ async function team({ store, user }, redraw, go) {
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
             if (e.target.checked && !await uiConfirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`, { ok: 'ادّيله الصلاحية', danger: true })) { e.target.checked = false; return; }
-            m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b.id)); redraw();
+            m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b)); redraw();
           } }), ' مدير نظام كامل')),
       m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : brandList.map(B => memberRoles(m, B, store)),
       hideModsBox(m, store, self, redraw),
@@ -621,7 +621,7 @@ async function perms({ store }, redraw) {
       const v = e.target.value; const x = touch(m);
       if (v) x.modules[mod.id] = v; else delete x.modules[mod.id]; tidy(m);
       await store.saveMember(m, `${m.name || m.email}: ${mod.name} في ${B.name} ← ${v ? ROLE_LABELS[v] || v : 'مالوش دور'}`);
-      if (mod.id === 'sales') syncSales(store, B.id);
+      if (mod.id === 'sales') syncSales(store, B);
     } }, h('option', { value: '' }, '—'), mod.roles.map(r => h('option', { value: r, title: ROLE_HELP[mod.id]?.[r] || '', selected: m.brands?.[B.id]?.modules?.[mod.id] === r }, ROLE_LABELS[r] || r)))))));
   // ملخص كل دور بيشوف إيه، عشان اللي بيوزّع الأدوار (خصوصًا في براند جديد) يفتكر
   const help = h('details', { class: 'rules-group', open: !staff.some(m => m.brands?.[B.id]) },
