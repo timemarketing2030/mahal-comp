@@ -1886,6 +1886,7 @@ export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نف�
 export { marketMessages } from './market-messages.js'; // رسايل عملاء أمازون من إيميل الوسيط كل 5 دقايق
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات
 export { platformBackup, backupNow } from './backup.js'; // الباك أب الموحّد: كل الأقسام وكل البراندات في شيتات الباك أب كل يوم
+export { chatBackup } from './chat-backup.js'; // نسخة زيادة من مرفقات قنوات الشات على فولدر الباك أب في الدرايف كل ساعة
 export { influencersRefresh, influencersDaily, influencersCatalog, influencerVideos, influencerProfiles, influencerUploadStart, influencerUploadChunk, influencerScripts } from './influencers.js'; // البلوجرز (تاب في المحتوى): أكواد الخصم + الحسابات + الباك أب
 export { libraryProducts } from './library.js'; // صور المنتجات جوه مكتبة الاستوديو (قراية بس)
 
