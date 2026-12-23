@@ -1176,7 +1176,9 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     if (t && chat.canTalkTask(me.email, t, ai.seesAllNotes(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
   }
   const link = sticker ? null : chat.cleanLink(req.data?.link);
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), at: now };
+  // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
+  const links = sticker || !Array.isArray(req.data?.links) ? [] : req.data.links.slice(0, 10).map(chat.cleanLink).filter(Boolean);
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email, ...(mentions.length ? { mentionAt: Object.fromEntries(mentions.map(e => [e, now])) } : {}) }, { merge: true });

@@ -942,3 +942,20 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 .chat-pane { position:relative; }
 .chat-pane.drop::after { content:'⬇️ سيب الملفات هنا تتبعت'; position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(184,134,47,.12); border:2px dashed var(--brand,#b8862f); border-radius:14px; font-weight:700; color:var(--brand,#b8862f); z-index:20; pointer-events:none; }
 .adm .field > button { padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink, #1f2328); font-size:1em; cursor:pointer; align-self:flex-start; } .adm .field > button:hover { border-color:var(--brand); }
+/* اختيار أكتر من مهمة في المنشن */
+.mt-ck { display:inline-block; min-width:1.4em; font-size:1.15em; color:#9a8f7a; cursor:pointer; margin-inline-end:4px; text-align:center; }
+.mt-ck.on { color:var(--brand,#b8862f); }
+.mt-foot { position:sticky; bottom:0; display:flex; align-items:center; gap:10px; justify-content:space-between; flex-wrap:wrap; background:#fff8ec; border-top:1px solid var(--line,#eee); padding:6px 8px; margin-top:4px; }
+.mt-foot[hidden] { display:none; }
+/* زرار الشات العايم (كل الشاشات ماعدا الشات) */
+.chat-fab { position:fixed; left:16px; bottom:calc(18px + env(safe-area-inset-bottom)); z-index:40; width:56px; height:56px; border-radius:50%; background:var(--brand,#b8862f); color:#fff; display:flex; align-items:center; justify-content:center; font-size:26px; text-decoration:none; box-shadow:0 4px 14px rgba(0,0,0,.22); transition:transform .15s; }
+.chat-fab:hover { transform:scale(1.07); }
+.chat-fab .fab-n { position:absolute; top:-4px; right:-4px; min-width:20px; height:20px; padding:0 5px; border-radius:10px; background:#1d1f23; color:#fff; font-size:12px; line-height:20px; text-align:center; display:none; }
+.chat-fab.has .fab-n { display:block; }
+.chat-fab .fab-at { position:absolute; bottom:-4px; right:-4px; width:22px; height:22px; border-radius:50%; background:#c62828; color:#fff; font-size:13px; line-height:22px; text-align:center; display:none; }
+.chat-fab.ment .fab-at { display:block; }
+.chat-fab.ment { animation:fabPulse 1.6s ease-in-out infinite; }
+@keyframes fabPulse { 0%,100% { box-shadow:0 4px 14px rgba(0,0,0,.22); } 50% { box-shadow:0 0 0 8px rgba(198,40,40,.25); } }
+body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
+.chat-fab[hidden] { display:none; }
+.shell > main { padding-bottom:84px; } /* مساحة لزرار الشات العايم */
