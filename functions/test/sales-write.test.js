@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyCarts, applyOrders, satDue, syncDue, runSync, salesStore, libraryItems } from '../src/sales-write.js';
+import { applyCarts, applyOrders, satDue, syncDue, runSync, salesStore, libraryItems, updateTplRank } from '../src/sales-write.js';
 
 const A = 'a@x.test', B = 'b@x.test', now = Date.parse('2027-01-10T09:00:00Z'), today = '2027-01-10';
 const team = { reps: { [A]: 'أ', [B]: 'ب' }, scope: { [A]: ['cust', 'carts', 'leads'], [B]: ['sat'] }, cartMin: 100, leadDays: 3 };
@@ -99,4 +99,14 @@ test('مكتبة الآراء: المختار اللي مااترفعش بس، �
   const P = { a: { proof: 'data:image/jpeg;base64,AA' }, a_a: { proof: 'data:audio/mpeg;base64,BB' } };
   const L = await libraryItems({ list: async () => C, one: async (_c, id) => P[id] || null });
   assert.deepEqual(L.map(x => [x.id, x.files.map(f => f.kind + f.ext)]), [['a', ['screenshotjpg', 'voicemp3']]]);
+});
+test('ترتيب الرسايل: الأعلى بيعًا الأول، واللي أقل من 10 مرات برّه، ومايتكتبش غير لو اتغيّر', async () => {
+  const many = (tpl, n, sold) => Array.from({ length: n }, (_, i) => ({ tpl, st: i < sold ? 'sold' : 'talked' }));
+  let C = [...many('أ', 10, 1), ...many('ب', 20, 6), ...many('ج', 9, 9), { st: 'sold' }], asked, writes = [];
+  const T = { tplRank: ['أ', 'ب'] }, R = { list: async (_c, w) => { asked = w; return C; }, one: async () => T };
+  const fs = { collection: c => ({ doc: id => ({ update: async v => { writes.push([c, id, v]); Object.assign(T, v); } }) }) };
+  assert.deepEqual(await updateTplRank(fs, R, today), ['ب', 'أ']); assert.deepEqual(asked, ['day', '>=', '2027-01-01']);
+  assert.equal(await updateTplRank(fs, R, today), null);
+  C = many('أ', 10, 5); assert.equal(await updateTplRank(fs, R, today), null);
+  assert.deepEqual(writes, [['config', 'team', { tplRank: ['ب', 'أ'] }]]);
 });

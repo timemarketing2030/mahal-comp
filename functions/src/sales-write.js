@@ -217,3 +217,17 @@ export async function libraryItems(R, max = 10) {
   }
   return out;
 }
+
+// ترتيب رسايل الواتساب حسب نسبة البيع في تواصل الشهر (رسالة اتبعتت 10 مرات أو أكتر). شاشة الموظف بتقترح الأولى أكتر من غيرها.
+export function rankTemplates(contacts) {
+  const T = {};
+  for (const c of contacts) if (c.tpl) { const t = (T[c.tpl] ??= { n: 0, sold: 0 }); t.n++; if (c.st === 'sold') t.sold++; }
+  return Object.entries(T).filter(([, t]) => t.n >= 10).sort((a, b) => b[1].sold / b[1].n - a[1].sold / a[1].n).map(([name]) => name);
+}
+// أول الشهر الأرقام قليلة: لو أقل من رسالتين يتقارنوا، الترتيب القديم بيفضل زي ما هو
+export async function updateTplRank(fs, R, today) {
+  const rank = rankTemplates(await R.list('contacts', ['day', '>=', today.slice(0, 8) + '01'])), team = (await R.one('config', 'team')) || {};
+  if (rank.length < 2 || rank.join('|') === (team.tplRank || []).join('|')) return null;
+  await fs.collection('config').doc('team').update({ tplRank: rank });
+  return rank;
+}
