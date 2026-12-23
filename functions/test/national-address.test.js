@@ -22,3 +22,9 @@ test('عطل الخدمة أو المفتاح: سبب مؤقت من غير ما 
   await assert.rejects(locate('KEY', to, async u => { throw new Error(u); }), e => !e.final && !/KEY/.test(e.message));
   await natTest('KEY', api([], G).f); await assert.rejects(natTest('KEY', api([], []).f));
 });
+test('الباقة المجانية (طلب كل 5 ثواني): بيستنى ويعيد بعد 429، وبيقف بعد مرتين', async () => {
+  const ok = api([A], G); let n = 0;
+  const limited = async u => (n++ % 2 ? ok.f(u) : { ok: false, status: 429, json: async () => ({}) });
+  assert.deepEqual(await locate('KEY', to, limited, 1), { lat: 29.9, lng: 40.2 }); assert.equal(n, 4);
+  let m = 0; await assert.rejects(locate('KEY', to, async () => { m++; return { ok: false, status: 429, json: async () => ({}) }; }, 1), e => !e.final); assert.equal(m, 3);
+});
