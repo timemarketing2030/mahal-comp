@@ -2,7 +2,7 @@
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
 import { salesSyncData } from './sales-sync.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
-import { runSync, libraryItems } from './sales-write.js';
+import { runSync, libraryItems, updateTplRank } from './sales-write.js';
 import { salesReader, salesFs, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -1902,7 +1902,12 @@ async function salesServerSync(brandId, on, ref, prev, R, now) {
     if (r) { await ref.set({ sync: { at, dry, mode: r.mode, carts: r.carts, orders: r.orders, writes: r.writes, error: null } }, { merge: true }); console.log('salesSync', brandId, JSON.stringify(r)); }
   } catch (e) { console.warn('salesSync', brandId, e.message); await ref.set({ sync: { at, dry, error: readError(e) } }, { merge: true }).catch(() => {}); }
   const day = new Date(now + 3 * 36e5).toISOString().slice(0, 10);
-  if (dry || prev.libDay === day) return;
+  if (dry) return;
+  if (prev.rankDay !== day) try {
+    const rank = await updateTplRank(salesFs(), R, day);
+    await ref.set({ rankDay: day }, { merge: true }); console.log('salesRank', brandId, JSON.stringify(rank));
+  } catch (e) { console.warn('salesRank', brandId, e.message); }
+  if (prev.libDay === day) return;
   try {
     const items = await libraryItems(R, 10); let done = 0;
     for (const it of items) { const x = await uploadReview(brandId, it.id, it, 'system'); await salesFs().collection('contacts').doc(it.id).update({ driveAt: new Date().toISOString(), driveLink: x.link || '' }); done++; }
