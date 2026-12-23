@@ -11,12 +11,9 @@ test('القيم الافتراضية زي بعض في الواجهة والسي
     if (r.options && r.type !== 'multi') assert.ok(r.options.some(([v]) => v === r.def), r.id + ': الافتراضي مش من الاختيارات');
 });
 
-test('براند من غير rules بيكمّل بالقيم القديمة، وبراند محفوظ بياخد قيمه', () => {
-  const old = mergeRules({ name: 'x' });
-  assert.equal(old.legacy, true);
-  assert.ok(matcher(old.convertMatch).test('لوجستي'));
+test('براند جديد (من غير rules) بياخد الافتراضي العام بس، وبراند محفوظ بياخد قيمه', () => {
+  for (const b of [null, { name: 'x' }, { rules: {} }]) assert.deepEqual(mergeRules(b), RULE_DEFAULTS); // مفيش شركة شحن ولا حالة متجر تاني بتتورّث
   const saved = mergeRules({ rules: { convertMatch: '', couponMax: 5 } });
-  assert.equal(saved.legacy, undefined);
   assert.equal(matcher(saved.convertMatch), null);
   assert.equal(saved.couponMax, 5);
   assert.equal(saved.bank, 'hold');

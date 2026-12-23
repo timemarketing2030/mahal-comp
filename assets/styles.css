@@ -966,3 +966,8 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .chat-fab[hidden] { display:none; }
 .shell > main { padding-bottom:84px; } /* مساحة لزرار الشات العايم */
+
+/* إعدادات الأقسام والبراند: الخانات ماتطلعش بره الكارت على الموبايل */
+.rules-group .row { min-width: 0; }
+.rules-group .field, .rules-group .field > span { min-width: 0; max-width: 100%; }
+.rules-group .field > input, .rules-group .field > select, .rules-group .field > textarea { max-width: 100%; min-width: 0; box-sizing: border-box; }

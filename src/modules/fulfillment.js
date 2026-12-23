@@ -3,6 +3,7 @@
 // وكل طلب بيتفحص بحالته الحقيقية في سلة وقواعد البراند. الإصدار مباشر على سلة من السيرفر، مفيش Claude ولا متصفح.
 // التجميعات من المنصة: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته، والبوليصات PDF من السيرفر والفواتير بتتطبع من هنا.
 // اللوحة القديمة اختيارية لكل براند (modules.fulfillment.legacyBoard، من «الإدارة»): طول ما هي مفتوحة تجميعاتها بتظهر تحت، ولما تتقفل مفيش أي اعتماد عليها.
+import { curSign } from '../core/currency.js';
 import qrcode from '../vendor/qrcode.js';
 import { h, empty } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/dialog.js';
@@ -363,7 +364,7 @@ export async function render(ctx) {
       <div class="cust">العميل: <b>${esc(i.customer.name)}</b> · ${esc(i.customer.city)} · <span dir="ltr">${esc(i.customer.phone)}</span></div>
       <table><thead><tr><th>المنتج</th><th>الكمية</th><th>السعر</th></tr></thead><tbody>${(i.items || []).map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.qty)}</td><td>${money(x.price)}</td></tr>`).join('')}</tbody></table>
       <table class="tot"><tr><td>المجموع قبل الضريبة</td><td>${money(i.subTotal)}</td></tr><tr><td>الشحن</td><td>${money(i.shipping)}</td></tr>${Number(i.discount) ? `<tr><td>الخصم</td><td>-${money(i.discount)}</td></tr>` : ''}
-      <tr><td>الضريبة ${esc(i.taxPct)}%</td><td>${money(i.tax)}</td></tr><tr class="g"><td>الإجمالي</td><td>${money(i.total)} ر.س</td></tr></table>
+      <tr><td>الضريبة ${esc(i.taxPct)}%</td><td>${money(i.tax)}</td></tr><tr class="g"><td>الإجمالي</td><td>${money(i.total)} ${curSign()}</td></tr></table>
       <footer>الدفع: ${esc(i.payment)}</footer></section>`;
     return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${list.length} فواتير ${esc(b.id)}</title><style>
       body{font-family:system-ui,Tahoma,sans-serif;margin:0;color:#222}.inv{page-break-after:always;padding:24px 28px;max-width:720px;margin:auto}
@@ -441,7 +442,7 @@ export async function render(ctx) {
     const file = (u, label) => u ? h('a', { class: 'btn small', href: '#', 'data-label': label, onclick: e => { e.preventDefault(); openFile(u, e.currentTarget); } }, label) : null;
     return h('div', { class: 'card' }, h('strong', {}, 'تجميعات اللوحة القديمة'), h('div', { class: 'muted small' }, 'تجميعات لوحة الطلبات القديمة (اللي اتعملت قبل الإصدار من المنصة).'),
       open.map(b => h('div', { class: 'ff-bundle' },
-        h('div', {}, h('b', {}, b['رقم التجميعة']), h('span', { class: 'muted small' }, ` · ${b['عدد الطلبات'] || 0} طلب · ${b['التكلفة'] || 0} ر.س · ${b['الحالة'] || ''}`)),
+        h('div', {}, h('b', {}, b['رقم التجميعة']), h('span', { class: 'muted small' }, ` · ${b['عدد الطلبات'] || 0} طلب · ${b['التكلفة'] || 0} ${curSign()} · ${b['الحالة'] || ''}`)),
         h('div', { class: 'ff-files' }, (() => { const us = [b['رابط البوليصات'], b['رابط الفواتير'], b['رابط التجهيز']].filter(Boolean); if (!us.length) return null; prefetch(us);
             const btn = h('button', { class: 'btn small primary', onclick: e => shareAll(us, e.currentTarget) });
             const label = () => { const n = us.filter(u => ready.has(u)).length; btn.textContent = n === us.length ? '📤 ابعت الكل' : `⏳ بيحمّل الملفات ${n}/${us.length}`; };
@@ -456,7 +457,7 @@ export async function render(ctx) {
   const copy = async (t, what) => { try { await navigator.clipboard.writeText(t); toast(`اتنسخت ${what} ✓`); } catch { uiCopy('انسخها من هنا:', t); } };
   const receipts = new Map();
   function transferBox(p) {
-    const ref = String(p.ref), amt = p.total ? `${p.total} ر.س` : '';
+    const ref = String(p.ref), amt = p.total ? `${p.total} ${curSign()}` : '';
     const cust = `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref}${amt ? ' بقيمة ' + amt : ''} بالتحويل البنكي، ولو تكرّمت أرسل لنا صورة إيصال التحويل عشان نأكده ونشحن طلبك على طول. شكرًا لك 🤍`;
     const msg = (label, text, phone, kind) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
       h('div', { class: 'ff-msg-text' }, text),
@@ -571,7 +572,7 @@ export async function render(ctx) {
         p.pickup ? h('span', { class: 'chip' }, '🏬 استلام من الفرع') : null,
         p.pickup ? h('span', { class: 'chip', style: p.paid ? 'background:#e6f4ea' : 'background:#fff4e0' }, pickupPay(p)) : null,
         p.pay ? h('span', { class: 'chip' }, '💳 ' + p.pay) : null,
-        p.total ? h('span', { class: 'chip' }, p.total + ' ر.س') : null,
+        p.total ? h('span', { class: 'chip' }, p.total + ' ' + curSign()) : null,
         p.statusName ? h('span', { class: 'chip' }, p.statusName) : null,
         p.at ? h('span', { class: 'muted' }, ago(p.at)) : null,
         /عنوان ناقص/.test(p.flags || '') ? h('span', { class: 'chip', style: 'background:#fdecea' }, '📍 عنوان ناقص') : null,

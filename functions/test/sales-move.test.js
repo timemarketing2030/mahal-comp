@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pagePlan, copyCol, salesMoveHandler, COLS } from '../src/sales-move.js';
 import { COLS as NAMES } from '../../src/modules/sales/move.js';
-import { salesOn, nativeFs } from '../src/sales-db.js';
+import { salesOn, salesNative, syncMode, nativeFs } from '../src/sales-db.js';
 import { SKIP_PATHS } from '../src/backup-model.js';
 
 const d = (id, at) => ({ id, at });
@@ -46,6 +46,10 @@ test('الشاشة والسيرفر على نفس الأقسام، وأرقام 
   for (const c of COLS.filter(c => !['config', 'stats', 'dayreports'].includes(c))) assert.ok(SKIP_PATHS.has('m/sales/' + c), c);
 });
 test('السيرفر بيشغّل المبيعات للبراند اللي بياناته في المنصة من غير لينك قديم', () => {
-  assert.ok(salesOn({ enabled: true, native: true })); assert.ok(salesOn({ enabled: true, legacyUrl: 'x' })); assert.ok(!salesOn({ enabled: true })); assert.ok(!salesOn({ native: true }));
+  assert.ok(salesOn({ enabled: true, native: true })); assert.ok(salesOn({ enabled: true, legacyUrl: 'x' })); assert.ok(salesOn({ enabled: true })); assert.ok(!salesOn({ native: true }));
+  assert.ok(salesNative({ enabled: true })); assert.ok(salesNative({ native: true, legacyUrl: 'x' })); assert.ok(!salesNative({ legacyUrl: 'x' })); assert.ok(!salesNative(undefined));
+  const on = (sales, ch = [{ type: 'salla', status: 'live' }]) => syncMode({ modules: { sales }, channels: ch });
+  assert.equal(on({}), true); assert.equal(on({}, [{ type: 'woocommerce', status: 'live' }]), false); assert.equal(on({ serverSync: false }), false);
+  assert.equal(on({ legacyUrl: 'x' }), undefined); assert.equal(on({ legacyUrl: 'x', serverSync: true }), true); // المربوط بقديم: تجربة لحد ما يتفعّل
   const seen = []; nativeFs({ doc: p => ({ collection: c => seen.push(p + '/' + c) }) }, 'w', 'b').collection('carts'); assert.deepEqual(seen, ['w/brands/b/m/sales/carts']);
 });

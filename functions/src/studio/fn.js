@@ -2,7 +2,8 @@
 // الصفوف في brands/<b>/m/studio/rows بنفس شكل القديم { s, o, v, u } عشان النقل يبقى نسخ، والكتابة من هنا بس (القواعد قافلاها).
 // كل إجراء = قراية كل الصفوف + تشغيل المنطق + كتابة التغييرات جوه transaction واحدة (بديل القفل والـ version القديم).
 import { HttpsError } from 'firebase-functions/v2/https';
-import { run, READ, WRITE, stageMoves, stageAfter } from './engine.js';
+import { run, READ, WRITE, COLS, stageMoves, stageAfter } from './engine.js';
+import { teamPlan, merge } from './team.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
@@ -59,15 +60,30 @@ export function studioHandler(db, WS, notifyUsers) {
       if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
       return fileAction(db, WS, brandId, action, payload || {});
     }
+    const people = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ ...d.data(), email: d.id }));
+    const putTeam = (tx, plan) => { const t = new Date().toISOString(); for (const { id, ...r } of plan) tx.set(db.doc(`${base}/rows/${id}`), { ...r, t }); };
+    // فريق الاستوديو من أدوار المنصة (team.js): الإدارة بتناديها بعد أي تغيير دور، والشاشة أول ما حد ليه دور ومالوش صف يفتحها
+    if (action === 'teamSync') {
+      const members = await people();
+      const n = await db.runTransaction(async tx => {
+        const rows = (await tx.get(db.collection(`${base}/rows`))).docs.map(d => ({ id: d.id, ...d.data() }));
+        const plan = teamPlan(rows, members, brandId, COLS); putTeam(tx, plan); return plan.length;
+      });
+      return { data: { changed: n } };
+    }
     if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
     if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
     const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
     const opts = { friday: !!brand.modules?.content?.planFriday };
     const out = await db.runTransaction(async tx => {
       const snap = await tx.get(db.collection(`${base}/rows`));
-      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      // أول إجراء في براند جديد أو من عضو لسه مضاف: الفريق والشيتات الأساسية بيتعملوا هنا
+      const plan = docs.some(d => d.id === 'team__' + email) && docs.some(d => d.id === 'ideas__#head') ? [] : teamPlan(docs, await people(), brandId, COLS);
+      docs = merge(docs, plan);
       const r = run(docs, action, payload, email, opts);
       if (!r.ok) return r;
+      putTeam(tx, plan.filter(p => !r.changes.some(c => c.id === p.id)));
       const t = new Date().toISOString();
       for (const c of r.changes) {
         const ref = db.doc(`${base}/rows/${c.id}`);

@@ -99,7 +99,7 @@ export const TOOLS = [
   { name: 'ads_summary', description: 'أداء الإعلانات لبراند في فترة: الصرف والعائد والطلبات حسب المنصة وأهم الحملات، ومقارنة بالفترة اللي قبلها.', input_schema: S({ brandId: str('معرّف البراند'), from: date('من'), to: date('لحد') }, ['brandId', 'from', 'to']) },
   { name: 'tasks_list', description: 'مهام الفريق اللي جوه صلاحيته (المفتوحة افتراضيًا).', input_schema: S({ brandId: str('اختياري'), assignee: str('إيميل (اختياري)'), includeDone: { type: 'boolean' } }) },
   { name: 'products_status', description: 'المنتجات ورحلة المنتج في براند: كام منتج في كل مرحلة ومين عليها، والمنتجات الواقفة بقالها أكتر من 3 أيام، والطلبات الجديدة المفتوحة، والمنتجات اللي نفدت.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
-  { name: 'csbot_status', description: 'خدمة العملاء (أصيل على المتجر): التصعيدات المفتوحة ومين ماسكها وأولويتها، والأسئلة اللي ماتجاوبتش، وآخر تقرير أسبوعي.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
+  { name: 'csbot_status', description: 'خدمة العملاء (مساعد الشات على المتجر): التصعيدات المفتوحة ومين ماسكها وأولويتها، والأسئلة اللي ماتجاوبتش، وآخر تقرير أسبوعي.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'sales_status', description: 'فريق المبيعات وخدمة العملاء: آخر تقرير يومي وأسبوعي (تواصل، سلات اترجعت، مبيعات الموظفين، رضا العملاء، الشكاوى) من تطبيق المبيعات.', input_schema: S({ brandId: str('معرّف البراند') }, ['brandId']) },
   { name: 'team_activity', description: 'مين من الفريق دخل المنصة في يوم معين وقعد قد إيه (للمديرين).', input_schema: S({ date: date('اليوم') }, ['date']) },
   {
@@ -234,7 +234,7 @@ export function productsDigest(cfg, items, requests, { where, since, now = Date.
   };
 }
 
-// ملخص أصيل (خدمة العملاء) للمساعد: من غير أرقام أو إيميلات عملاء
+// ملخص مساعد الشات (خدمة العملاء) للمساعد: من غير أرقام أو إيميلات عملاء
 const PII = s => String(s || '').replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[إيميل]').replace(/\+?\d[\d\s-]{7,}\d/g, '[رقم]');
 export function csbotDigest(escalations, questions, report, now = Date.now()) {
   const es = escalations.map(e => ({ reason: e.reasonLabel || e.reason || 'محتاج رد', priority: e.priority || 2, status: e.status,

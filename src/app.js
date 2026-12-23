@@ -1,6 +1,7 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
 import { store, iosNotInstalled, deviceName } from './core/store.js';
+import { setCurrency } from './core/currency.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { uiPrompt, uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf } from './core/permissions.js';
@@ -171,6 +172,7 @@ async function route() {
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
+  setCurrency(brandId === 'all' ? 'SAR' : brand.currency);
   applyTheme(brand);
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
@@ -214,7 +216,7 @@ function firstRun() {
         const name = await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }); if (!name) return;
         const id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : null }) || '').trim().toLowerCase();
         if (!id) return;
-        add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {} }, blank);
+        add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, rules: {} }, blank);
       },
     }, '+ براند جديد فاضي');
     templates.append(blank);

@@ -61,10 +61,10 @@ export const MODULES = [
     // تابات: «الاستوديو» (النظام الحالي جوه إطار، لينكه legacyUrl لكل براند) + أي قسم parent: 'content' (زي البلوجرز)
     id: 'content', name: 'استوديو المحتوى', icon: '🎬', scope: 'brand', status: 'live', sso: 'studio', hasLegacy: true,
     roles: ['viewer', 'member', 'approver', 'manager'], load: () => import('./content/index.js'),
-    config: [{ id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
-      { id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
+    config: [{ legacy: true, id: 'betaNative', type: 'bool', label: '📋 «مطلوب مني» جوه المنصة (القطع اللي مستنية كل واحد، بإجراءاتها)' },
+      { legacy: true, id: 'studioApi', label: 'لينك سيرفر الاستوديو القديم (Apps Script exec) — عشان الإجراءات من «مطلوب مني»' },
       { id: 'freshLabel', label: 'اسم فولدر المنتجات اللي صورها اتجددت في المكتبة (الافتراضي: منتجات 2027)' },
-      { id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
+      { legacy: true, id: 'native', type: 'bool', label: '🏠 الاستوديو جوه المنصة (من غير النظام القديم) — بعد ما تنقل الداتا من تاب «نقل الاستوديو»' }],
   },
   {
     // قسم لوحده في القايمة (قرار اسلام 21-12: منفصل عن المحتوى، وهيترْبط بحملات الإعلانات). بياناته: brands/<b>/m/influencers/…
@@ -86,11 +86,13 @@ export const MODULES = [
     id: 'sales', name: 'المبيعات وخدمة العملاء', icon: '📞', scope: 'brand', status: 'live', sso: 'sales', hasLegacy: true,
     roles: ['viewer', 'sales_agent', 'service_agent', 'agent', 'manager'], load: () => import('./sales/index.js'),
     config: [
-      { id: 'native', type: 'bool', label: '🏠 بيانات المبيعات جوه المنصة (من غير التطبيق القديم). لو البراند ليه تطبيق قديم، انقل البيانات الأول من تاب «نقل البيانات»' },
-      { id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
-      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده (من غير ما حد يفتح التطبيق القديم)' },
-      { id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
-      { id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
+      { id: 'goods', dir: 'rtl', label: 'البراند بيبيع إيه (بيتكتب في رسايل العملاء، مثلًا: الأحذية والشنط. فاضي = «منتجاتنا»)' },
+      { id: 'installments', dir: 'rtl', label: 'شركات التقسيط اللي في المتجر (مثلًا: تمارا أو تابي. فاضي = رسالة التقسيط ماتظهرش)' },
+      { legacy: true, id: 'native', type: 'bool', label: '🏠 بيانات المبيعات جوه المنصة (من غير التطبيق القديم). لو البراند ليه تطبيق قديم، انقل البيانات الأول من تاب «نقل البيانات»' },
+      { legacy: true, id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده' },
+      { legacy: true, id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
+      { legacy: true, id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
   },
   {

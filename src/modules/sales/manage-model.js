@@ -1,3 +1,4 @@
+import { curSign } from '../../core/currency.js';
 // حسابات شاشات مدير المبيعات (من غير واجهة ولا Firebase، عشان تتجرّب لوحدها).
 // نفس حسابات لوحة الإدارة في تطبيق المبيعات القديم بالظبط: تقدم الأقسام، البيعات المؤكدة، كارت الأسبوع، الشهر والتارجت، تقارير التواصل، اتصال فقط، المكتبة.
 
@@ -120,7 +121,7 @@ export function reportSummary(rows) {
 export function reportCsv(rows) {
   const H = ['التاريخ', 'الموظف', 'العميل', 'الجوال', 'المدينة', 'النتيجة', 'رقم الطلب', 'الطلب متأكد', 'المتابعة الجاية', 'تقرير المحادثة', 'مهتم بـ', 'الاعتراض', 'سلة متروكة'];
   const L = rows.map(r => [new Date(atMs(r)).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh' }), r.repName, r.n, '+' + r.p, r.c, ST[r.st] || r.st, r.order || '', r.st === 'sold' ? (r.verified ? 'نعم' : 'لسه') : '', r.next || '',
-    String(r.note || '').replace(/\n/g, ' '), r.interest || '', r.objection || '', r.cart ? Math.round(+r.cartTotal || 0) + ' ر.س' : '']);
+    String(r.note || '').replace(/\n/g, ' '), r.interest || '', r.objection || '', r.cart ? Math.round(+r.cartTotal || 0) + ' ' + curSign() : '']);
   return '\ufeff' + [H, ...L].map(a => a.map(x => `"${String(x ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
 }
 
@@ -128,7 +129,7 @@ export function reportCsv(rows) {
 export function callOnlyList({ nowa = [], carts = [], fus = [], owners = {} }) {
   const by = {};
   for (const c of undone(nowa)) { const x = (by[c.p] ||= { p: c.p, n: c.n, who: c.repName, at: c.when || '', items: [], marks: [] }); (x.marks ||= []).push(c); if ((c.when || '') > x.at) { x.at = c.when; x.who = c.repName; } }
-  for (const k of carts.filter(k => k.outcome === 'open')) { const x = (by[k.p] ||= { p: k.p, n: k.n, at: '', items: [] }); x.items.push({ t: 'cart', id: k.id, text: `🛒 سلة ${Math.round(+k.total || 0)} ر.س — ${(k.items || []).map(i => i.n).slice(0, 3).join('، ')}` }); }
+  for (const k of carts.filter(k => k.outcome === 'open')) { const x = (by[k.p] ||= { p: k.p, n: k.n, at: '', items: [] }); x.items.push({ t: 'cart', id: k.id, text: `🛒 سلة ${Math.round(+k.total || 0)} ${curSign()} — ${(k.items || []).map(i => i.n).slice(0, 3).join('، ')}` }); }
   for (const f of fus) { const x = (by[f.p] ||= { p: f.p, n: f.n, at: '', items: [] }); x.items.push({ t: 'sat', id: f.id, text: `⭐ اسأله عن تجربته — طلب ${f.order || ''} ${f.prod || ''}`.trim() }); }
   return Object.values(by).filter(x => x.items.length || !(owners[x.p]?.callDone && owners[x.p].callDone >= x.at));
 }

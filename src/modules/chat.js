@@ -4,6 +4,7 @@ import { h, card, empty } from '../core/ui.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
 import { isLeader, roleIn } from '../core/permissions.js';
+import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 
 const when = iso => {
@@ -278,7 +279,7 @@ export async function render({ store, member, user, brands = [] }) {
       panel.replaceChildren(...(rows.length ? rows : [h('small', { class: 'muted' }, 'مفيش رحلة منتج متاحة ليك.')]));
     };
     // 📁 أي مكان في مكتبة الميديا: قسم (فيديوهات، كامبينات، خام…)، شهر خطة، أو قسم متجر/منتج في صور المنتجات. اللينك بيفتح الفولدر ده في المكتبة
-    const libBrands = brands.filter(b => b.modules?.content?.enabled && (b.modules.content.native || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
+    const libBrands = brands.filter(b => b.modules?.content?.enabled && (studioNative(b) || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
     const libPick = async (bid = null, sec = null, cat = null) => {
       if (bid == null && !panel.hidden && panel.dataset.kind === 'lib') { panel.hidden = true; return; }
       panel.dataset.kind = 'lib'; panel.hidden = false;

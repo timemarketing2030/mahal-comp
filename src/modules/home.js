@@ -336,8 +336,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   const cr = roleIn(member, brand.id, 'content');
   if (on('content') && cr && cr !== 'viewer') jobs.push((async () => {
     const href = `#/${brand.id}/content`, generic = { icon: '🎬', text: cr === 'approver' || cr === 'manager' ? 'أفكار ومحتوى مستني قرارك' : 'مهامك في استوديو المحتوى', href };
-    // العدّاد من داتا الاستوديو نفسه (للبراند اللي عنده استوديو متوصل)، ولو ماتقراش يفضل السطر العام
-    if (!brand.modules?.content?.legacyUrl && !brand.modules?.content?.native) { out.push(generic); return; }
+    // العدّاد من داتا الاستوديو نفسه (من المنصة أو من الاستوديو القديم المربوط)، ولو ماتقراش يفضل السطر العام
     const c = await import('./content/mine.js').then(M => M.myCount(store, em, brand)).catch(() => undefined);
     if (c === undefined) { out.push(generic); return; }
     if (!c) return;

@@ -246,20 +246,21 @@ export const starRow = r => ({ name: r.name, onTimePct: r.onTimePct ?? null, del
 // ===== الخطة من شيت وإليه (قالب يتنزّل CSV ويتملى برّه، ثم يترفع أو يتلصق) =====
 // أعمدة القالب بالترتيب. أي شيت تاني بيتقري بأسماء الأعمدة (SHEET_ALIASES) حتى لو ترتيبه مختلف أو متقسم أقسام (البوستات / الريلز…).
 export const SHEET_COLS = [['date', 'التاريخ'], ['type', 'النوع'], ['shoot', 'تصميم ولا تصوير'], ['product', 'المنتج'], ['title', 'عنوان الفكرة'], ['design', 'الفكرة وشرح التصميم'],
-  ['tov', 'الكلام على التصميم أو في الفيديو'], ['caption', 'الكابشن'], ['fixed', 'مراجعة منى للكابشن'], ['ref', 'ريفيرنس'], ['notes', 'ملاحظات'], ['state', 'الحالة (من المنصة)'], ['rid', 'رقم السطر (ماتغيّروش)']];
+  ['tov', 'الكلام على التصميم أو في الفيديو'], ['caption', 'الكابشن'], ['fixed', 'مراجعة الكابشن'], ['ref', 'ريفيرنس'], ['notes', 'ملاحظات'], ['state', 'الحالة (من المنصة)'], ['rid', 'رقم السطر (ماتغيّروش)']];
 // عناوين بيدوّر بيها السيرفر على أعمدة الشيت (الشيتات القديمة بتتكمّل بالناقص)
-export const SHEET_HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['مراجعة منى للكابشن', 'الحالة (من المنصة)'] };
+export const SHEET_HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['الحالة (من المنصة)'] };
 const SHEET_ALIASES = {
   date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date'], type: ['النوع', 'نوع المحتوى', 'type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
   title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو'],
   hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
-  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة منى', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'], plink: ['لينك المنتج', 'رابط المنتج'],
+  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة الكابشن', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'], plink: ['لينك المنتج', 'رابط المنتج'],
 };
 const SECTION = [['كاروسيل', /كاروسيل|كروسيل|carousel/i], ['ريل', /ريل|فيديو|reel/i], ['ستوري', /ستوري|story/i], ['بوست', /بوست|تصميم|post/i]];
 const nrm = s => String(s ?? '').replace(/[\u200e\u200f]/g, '').trim();
 const cellVal = s => { const v = nrm(s); return /^[—–-]+$/.test(v) ? '' : v; };
 export const typeOf = s => { const v = nrm(s); return v ? (SECTION.find(([, re]) => re.test(v)) || [''])[0] : ''; };
-const colOf = head => { const hname = nrm(head).toLowerCase(); if (!hname) return null;
+export const colOf = head => { const hname = nrm(head).toLowerCase(); if (!hname) return null;
+  if (/^مراجعة\s.*(ال|لل)كابشن/.test(hname)) return 'fixed'; // الشيتات القديمة كان فيها اسم المراجع في العنوان
   for (const [k, al] of Object.entries(SHEET_ALIASES)) if (al.some(a => hname === a.toLowerCase())) return k;
   for (const [k, al] of Object.entries(SHEET_ALIASES)) if (al.some(a => hname.startsWith(a.toLowerCase()))) return k;
   return null; };
@@ -340,7 +341,7 @@ export const sheetIdOf = u => (String(u || '').match(/\/spreadsheets\/d\/([\w-]{
 
 // ===== شكل جوجل شيت الخطة (قريب من شيت الكاتب): عنوان، صف عناوين، وقسم لكل نوع (البوستات / الريلز / الكاروسيل / الستوري) =====
 export const G_COLS = [['n', 'م'], ['date', 'التاريخ'], ['title', 'تايتل الفكرة'], ['design', 'الفكرة وشرح التصميم'], ['hook', 'الهوك (أول 3 ثواني)'], ['script', 'النص المنطوق (مقسم مشاهد)'],
-  ['product', 'المنتج'], ['plink', 'لينك المنتج'], ['tov', 'TOV'], ['caption', 'الكابشن'], ['fixed', 'مراجعة منى للكابشن'], ['ref', 'ريفيرنس'], ['shoot', 'تصميم ولا تصوير'], ['notes', 'ملاحظات'],
+  ['product', 'المنتج'], ['plink', 'لينك المنتج'], ['tov', 'TOV'], ['caption', 'الكابشن'], ['fixed', 'مراجعة الكابشن'], ['ref', 'ريفيرنس'], ['shoot', 'تصميم ولا تصوير'], ['notes', 'ملاحظات'],
   ['state', 'الحالة (من المنصة)'], ['rid', 'رقم السطر (ماتغيّروش)']];
 export const G_SECTIONS = [['بوست', 'البوستات'], ['ريل', 'الريلز'], ['كاروسيل', 'الكاروسيل'], ['ستوري', 'الستوري']];
 const gi = k => G_COLS.findIndex(c => c[0] === k);

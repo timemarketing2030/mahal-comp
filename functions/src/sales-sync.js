@@ -3,15 +3,23 @@
 // قراءة بس من سلة.
 import { resolveSecret } from './sync.js';
 import { relay, salla } from './salla-issue.js';
+import { loadRules } from './rules.js';
 
-const BAD = new Set([624786152, 1998297577, 768374292, 338109418, 799940077]); // ملغي، مسترجع، قيد الإسترجاع، طلبات أمازون، بإنتظار الدفع
-const DELIVERED = 315475947, SHIPPING = [65331171, 1088469226, 1823139572]; // تم التوصيل | تم التنفيذ، جاري التوصيل، تم الشحن
+// أرقام حالات الطلب بتختلف من متجر لمتجر، فبنقراها من المتجر نفسه بنوعها (slug). حالة طلبات المنصات الخارجية من قواعد البراند (mirrorStatusId).
+const BAD = ['canceled', 'cancelled', 'deleted', 'restored', 'restoring', 'payment_pending', 'request_quote'];
+export function statusBook(list, rules = {}) {
+  const mirror = String(rules.mirrorStatusId || ''), slugOf = new Map((list || []).map(s => [String(s.id), s.slug]));
+  // كل حالات النوع ده في المتجر ما عدا حالة طلبات المنصات. طلب المنصات اللي سعره 1 بيبقى 1.15 بالضريبة.
+  const ids = slug => (list || []).filter(s => s.slug === slug && String(s.id) !== mirror).map(s => +s.id);
+  const slug = o => o.status?.slug || slugOf.get(String(o.status?.customized?.id || o.status?.id || '')) || '';
+  const isMirror = o => (!!mirror && String(o.status?.customized?.id || o.status?.id || '') === mirror) || (rules.mirrorPrice === 'one' && +(o.total?.amount ?? 0) > 0 && +o.total.amount < 1.2);
+  return { delivered: ids('delivered'), shipping: ['completed', 'delivering', 'shipped'].flatMap(ids),
+    isDelivered: o => slug(o) === 'delivered', isCanceled: o => ['canceled', 'cancelled', 'deleted'].includes(slug(o)),
+    skip: o => BAD.includes(slug(o)) || isMirror(o) || /عرض سعر/.test(o.status?.name || '') || (o.items || []).some(i => /[أا]مازون/.test(i.name || '')) };
+}
 const iso = d => { const s = typeof d === 'string' ? d : d?.date; return s ? s.slice(0, 19).replace(' ', 'T') + '+03:00' : ''; };
 const ryDay = (off = 0) => new Date(Date.now() + 3 * 36e5 + off * 864e5).toISOString().slice(0, 10);
 const phoneOf = c => c && c.mobile ? (String(c.mobile_code || '').replace(/\D/g, '') + String(c.mobile).replace(/\D/g, '')) : '';
-const sid = o => +(o.status?.customized?.id || o.status?.id || 0);
-const skipOrder = o => BAD.has(sid(o)) || ['canceled', 'deleted', 'restored', 'restoring'].includes(o.status?.slug) || /عرض سعر/.test(o.status?.name || '')
-  || (o.items || []).some(i => /[أا]مازون/.test(i.name || ''));
 
 async function pool(list, n, fn) { const out = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < list.length) { const k = i++; out[k] = await fn(list[k]); } })); return out; }
 
@@ -25,7 +33,7 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
       catch (e) { last = e; if (e.final) throw e; await new Promise(z => setTimeout(z, 1500 * (t + 1) + Math.random() * 800)); } }
     throw last; };
   const pages = async (base, stop) => { const all = []; for (let p = 1; p <= 40; p++) { const b = await S(base + (base.includes('?') ? '&' : '?') + 'page=' + p); const d = b?.data || []; all.push(...d); if (!d.length || p >= (b?.pagination?.totalPages || 1) || (stop && stop(d))) break; } return all; };
-  const stats = { calls: 0 };
+  const book = statusBook((await S('orders/statuses'))?.data, await loadRules(db, WS, brandId)), skipOrder = book.skip;
 
   // ---- السلات (زي مهمة «مزامنة السلات المتروكة» بالظبط)
   const now = Date.now(), cut26 = now - 26 * 36e5, cut3d = now - 3 * 864e5;
@@ -47,7 +55,7 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
   const toCheck = [...new Map([...openCarts.map(k => [String(k.id), { id: String(k.id), cid: k.cid, created: k.created }]), ...carts.map(k => [k.id, k])]).values()].filter(k => k.cid);
   await pool(toCheck, 3, async k => {
     try { const b = await S(`orders?customer_id=${k.cid}&from_date=${String(k.created).slice(0, 10)}&per_page=30`);
-      const t = Date.parse(k.created); const o = (b?.data || []).find(o => !['canceled', 'deleted'].includes(o.status?.slug) && sid(o) !== 624786152 && Date.parse(iso(o.date)) >= t);
+      const t = Date.parse(k.created); const o = (b?.data || []).find(o => !book.isCanceled(o) && Date.parse(iso(o.date)) >= t);
       if (o) won[k.id] = String(o.reference_id); } catch (e) {}
   });
 
@@ -56,12 +64,12 @@ export async function salesSyncData(db, WS, brandId, { mode = 'carts', openCarts
     total: +(o.total?.amount ?? 0), items: (o.items || []).slice(0, 4).map(i => i.name), delivered: false, p: phoneOf(o.customer), e: o.customer?.email || '', ...extra });
   const orders = new Map();
   const fromToday = await pages(`orders?from_date=${ryDay(mode === 'full' ? -3 : 0)}&per_page=30`);
-  for (const o of fromToday) if (!skipOrder(o) && phoneOf(o.customer)) orders.set(String(o.reference_id), slim(o, { delivered: sid(o) === DELIVERED }));
+  for (const o of fromToday) if (!skipOrder(o) && phoneOf(o.customer)) orders.set(String(o.reference_id), slim(o, { delivered: book.isDelivered(o) }));
   let assumedN = 0;
   if (mode === 'full') {
-    const del = await pages(`orders?status=${DELIVERED}&from_date=${ryDay(-21)}&per_page=30`);
-    const ship = [];
-    for (const s of SHIPPING) ship.push(...await pages(`orders?status=${s}&from_date=${ryDay(-30)}&to_date=${ryDay(-10)}&per_page=30`));
+    const del = [], ship = [];
+    for (const s of book.delivered) del.push(...await pages(`orders?status=${s}&from_date=${ryDay(-21)}&per_page=30`));
+    for (const s of book.shipping) ship.push(...await pages(`orders?status=${s}&from_date=${ryDay(-30)}&to_date=${ryDay(-10)}&per_page=30`));
     const hist = [...del.map(o => [o, false]), ...ship.map(o => [o, true])].filter(([o]) => !skipOrder(o) && phoneOf(o.customer));
     await pool(hist, 3, async ([o, assumed]) => {
       let deliveredAt = '', completedAt = '';

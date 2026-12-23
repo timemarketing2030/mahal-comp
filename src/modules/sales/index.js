@@ -125,10 +125,10 @@ async function cartsView(R, team, draw, { K }) {
   const byRep = !ui.rep && reps.length ? h('div', { class: 'table-wrap' }, h('table', {},
     h('thead', {}, h('tr', {}, ['الموظف', 'سلات', 'اتواصل', 'متأخرة', 'اشترى', 'قيمة المسترجع'].map(x => h('th', {}, x)))),
     h('tbody', {}, reps.map(([e, n]) => { const m = carts.filter(k => k.rep === e), w = m.filter(k => k.outcome === 'won');
-      return h('tr', {}, h('td', {}, n), h('td', {}, m.length), h('td', {}, m.filter(k => !cartNew(k)).length), h('td', { class: 'neg' }, m.filter(late).length), h('td', {}, w.length), h('td', {}, money(sum(w), 'SAR'))); })))) : null;
+      return h('tr', {}, h('td', {}, n), h('td', {}, m.length), h('td', {}, m.filter(k => !cartNew(k)).length), h('td', { class: 'neg' }, m.filter(late).length), h('td', {}, w.length), h('td', {}, money(sum(w)))); })))) : null;
   return h('div', {}, repChips(team, draw),
-    h('div', { class: 'kpis ads-kpis' }, kpi('قيمة السلات المفتوحة', money(sum(open), 'SAR')), kpi('سلة مفتوحة', open.length), kpi('سلة جديدة النهارده', carts.filter(k => k.created && new Date(Date.parse(k.created) + 3 * 36e5).toISOString().slice(0, 10) === today).length),
-      kpi('اشترت', `${won.length} · ${money(sum(won), 'SAR')}`), kpi('نسبة الاسترجاع', (carts.length ? Math.round(100 * won.length / carts.length) : 0) + '%'),
+    h('div', { class: 'kpis ads-kpis' }, kpi('قيمة السلات المفتوحة', money(sum(open))), kpi('سلة مفتوحة', open.length), kpi('سلة جديدة النهارده', carts.filter(k => k.created && new Date(Date.parse(k.created) + 3 * 36e5).toISOString().slice(0, 10) === today).length),
+      kpi('اشترت', `${won.length} · ${money(sum(won))}`), kpi('نسبة الاسترجاع', (carts.length ? Math.round(100 * won.length / carts.length) : 0) + '%'),
       kpi(`متأخرة (عدّى ${sla} ساعة من غير تواصل، أو معاد متابعتها فات)`, lists.late.length, lists.late.length ? 'neg' : '')),
     byRep, filters([['open', 'المفتوحة'], ['todo', 'محتاجة تواصل'], ['late', 'متأخرة'], ['won', 'اشترت'], ['lost', 'ما اشترتش'], ['all', 'الكل']].map(([k, l]) => [k, l, lists[k].length]), ui.cartF, k => { ui.cartF = k; draw(); }),
     cardList(lists[ui.cartF], C.cart, 'مفيش سلات هنا.'));

@@ -50,7 +50,7 @@ test('الاستوديو جوه المنصة: واجهة القراية بتفل
   const data = { rows: [{ id: 'team__w@x.test', s: 'الفريق', v: ['w@x.test'] }, { id: 'ideas__f1', s: 'الأفكار', v: [] }], chat: [{ id: 'a', at: '2027-01-05T10:00:00.000Z' }, { id: 'b', at: '2026-12-01T10:00:00.000Z' }] };
   const store = { mdocs: async (b, m, c) => (assert.equal(m, 'studio'), data[c] || []), mwhere: async (b, m, c, f, v) => (data[c] || []).filter(d => d[f] === v) };
   const brand = { id: 'b1', modules: { content: { native: true } } };
-  assert.equal(studioNative(brand), true); assert.equal(studioNative({ modules: { content: {} } }), false);
+  assert.equal(studioNative(brand), true); assert.equal(studioNative({ modules: { content: { enabled: true } } }), true); assert.equal(studioNative({ modules: { content: { legacyUrl: 'x' } } }), false); assert.equal(studioNative({ modules: {} }), false);
   const R = await remoteDb(store, 'studio', brand, 'W@x.test');
   assert.equal(R.native, true); assert.equal(R.email, 'w@x.test');
   assert.equal((await R.list('rows', R.F.where('s', '==', 'الأفكار'))).length, 1);

@@ -65,7 +65,7 @@ export async function render(ctx) {
   // الاستوديو (لو البراند ليه استوديو شغال): مرة واحدة لكل شهر، ولو الشخص مش داخل الاستوديو بيرجع null من غير ما يوقف الحساب
   const studioCache = {};
   function contentNumbers(ym, B) {
-    if (!(B.modules?.content?.enabled && (B.modules?.content?.legacyUrl || B.modules?.content?.native))) return Promise.resolve(null);
+    if (!B.modules?.content?.enabled) return Promise.resolve(null);
     return (studioCache[B.id + ym] ||= import('../content/score.js').then(m => m.starInputs(store, ym, B)).catch(() => null));
   }
   // أرقام براند واحد للشهر (R/B: قواعد وبراند تاني غير المفتوح، للترتيب المركزي)

@@ -2,6 +2,7 @@
 // شاشة المتابعات، «عميل رد؟»، وتقرير المحادثات. الشكل والكلام زي تطبيق المبيعات القديم.
 // act: أفعال الموظف (فتح الواتساب، التسجيل...). المدير مابيبعتهاش، فالكارت بيبقى عرض + لينك المحادثة.
 import { h } from '../../core/ui.js';
+import { curSign } from '../../core/currency.js';
 import { uiCopy } from '../../core/dialog.js';
 import * as M from './manage-model.js';
 import * as P from './rep-model.js';
@@ -63,7 +64,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       const L = M.undone(await R.list('contacts', F.where('p', '==', String(p)), ...(rep && !watch ? [F.where('rep', '==', rep)] : []))).sort((a, b) => M.atMs(b) - M.atMs(a));
       body.replaceChildren(...(L.length ? L.map(r => { const box = h('div', {});
         return h('div', { class: 'log' }, h('b', {}, ST[r.st] || r.st), ` · ${r.repName || repName(team, r.rep)}${r.rating ? ' · ' + stars(r.rating) : ''}`,
-          h('div', {}, whenTx(M.atMs(r)), r.order ? ` · طلب ${r.order}${r.verified ? ' (متأكد)' : ''}` : ''), r.cart ? h('div', {}, `سلة متروكة بـ ${fmt(r.cartTotal)} ر.س`) : null,
+          h('div', {}, whenTx(M.atMs(r)), r.order ? ` · طلب ${r.order}${r.verified ? ' (متأكد)' : ''}` : ''), r.cart ? h('div', {}, `سلة متروكة بـ ${fmt(r.cartTotal)} ${curSign()}`) : null,
           r.note ? h('div', { class: 'log-n' }, r.note) : null, r.interest ? h('div', {}, h('b', {}, 'مهتم بـ: '), r.interest) : null, r.objection ? h('div', {}, h('b', {}, 'الاعتراض: '), r.objection) : null,
           r.next ? h('div', {}, 'المتابعة الجاية: ' + r.next) : null, h('button', { class: 'btn small noprint', type: 'button', onclick: () => proof(r, box) }, 'الإثبات'), box); }) : ['مفيش تواصل مسجل مع العميل ده.']));
     } catch (e) { body.textContent = 'ما قدرنا نجيب السجل (' + (e.code || e.message) + ')'; }
@@ -73,7 +74,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
     const prods = (c.pr || '').split('،').map(x => x.trim()).filter(Boolean).slice(0, 4), late = c.next && c.next < today;
     return h('article', { class: 'cc' + (o.done ? ' done' : '') + (c.vip ? ' isvip' : '') },
       top(c.n, c.c || 'بدون مدينة', [c.vip ? tag('من الكبار', 'vip') : null, o.lateFrom ? tag(`متأخر ${P.daysBetween(o.lateFrom)} يوم`, 'due') : null, o.due ? tag('متابعة', 'due') : null, o.waiting ? tag('📨 مستني تقريرك', 'warn') : o.done ? tag('تم ✓', 'ok') : null]),
-      stats([[fmt(c.s), 'ر.س مشتريات'], [c.o || 0, c.o === 1 ? 'طلب' : 'طلبات'], [agoTx(c.ls), 'آخر شراء']]),
+      stats([[fmt(c.s), '' + curSign() + ' مشتريات'], [c.o || 0, c.o === 1 ? 'طلب' : 'طلبات'], [agoTx(c.ls), 'آخر شراء']]),
       o.plan && !o.done ? dl(o.lateFrom ? `⏰ كان المفروض يتكلم يوم ${o.lateFrom} — متأخر` : late ? `⏰ معاد المتابعة كان ${c.next} — متأخر ${P.daysBetween(c.next)} يوم` : `⏰ آخر معاد: النهارده الساعة ${end}`, o.lateFrom || late ? 'bad' : '') : null,
       c.seg ? h('div', { class: 'cc-seg' }, c.seg) : null, prods.length ? h('div', { class: 'cc-prods' }, prods.map(p => h('span', {}, p))) : null,
       c.st && c.st !== 'new' ? h('div', { class: 'cc-last' }, 'آخر حالة: ', h('b', {}, ST[c.st] || c.st), c.ln ? ' — ' + c.ln : '') : null,
@@ -91,7 +92,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
     const oc = k.outcome === 'won' ? (k.wonCheck === 'self' ? tag('اشترى لوحده') : tag(k.wonCheck === 'rep' ? (who ? 'اشترى بعد التواصل ✓' : 'اشترى بعد تواصلك ✓') : 'اشترى ✓', 'ok')) : k.outcome === 'lost' ? tag('ما اشترى') : tag('مفتوحة', 'due');
     return h('article', { class: 'cc' + (k.outcome === 'won' ? ' isvip' : '') + (open ? '' : ' closed') },
       top(k.n, `${k.c || ''}${k.created ? ' · ' + P.cartAge(k.created) : ''}${by(k.rep)}`, [oc, touched ? tag(ST[k.st] || k.st) : null]),
-      stats([[fmt(k.total), 'ر.س في السلة'], [items.reduce((a, x) => a + (+x.q || 1), 0), 'قطعة'], k.outcome === 'won' ? [k.wonOrder || '✓', 'رقم الطلب'] : [k.p ? 'عنده جوال' : '—', 'التواصل']]),
+      stats([[fmt(k.total), '' + curSign() + ' في السلة'], [items.reduce((a, x) => a + (+x.q || 1), 0), 'قطعة'], k.outcome === 'won' ? [k.wonOrder || '✓', 'رقم الطلب'] : [k.p ? 'عنده جوال' : '—', 'التواصل']]),
       h('div', { class: 'cart-items' }, items.slice(0, 6).map(x => h('div', {}, IMG.test(x.img || '') ? h('img', { src: x.img, alt: '', loading: 'lazy' }) : h('span', { class: 'noimg' }), h('span', {}, x.n, x.q > 1 ? ` ×${x.q}` : ''))), items.length > 6 ? h('div', { class: 'sub' }, `+${items.length - 6} منتجات تانية`) : null),
       k.recent && open ? dl(`ℹ️ العميل ده اتكلم من ${P.daysBetween(k.recent.lc)} يوم من قايمة اليوم (${ST[k.recent.st] || k.recent.st})${k.recent.ln ? ' — ' + k.recent.ln : ''}. راجع تقرير المحادثات قبل ما تكلّمه.`, 'warn') : null,
       P.cartLines(k, team, today).map(([c, t]) => c.startsWith('note') ? h('div', { class: 'sub' + (c.includes('late') ? ' neg' : ''), style: 'margin-top:8px' }, t) : dl(t, c)),
@@ -156,7 +157,7 @@ export function makeCards({ R, team, today = M.ymd(), rep = null, watch = false,
       h('div', { class: 'nums' }, big(B.open.length, 'مفتوحة'), big(B.won.length, 'اشتروا · 30 يوم'), big(fmt(B.revenue), 'ريال'), big(B.conv + '%', 'نسبة الشراء'), B.need.length ? big(B.need.length, 'محتاجين إثبات', 'neg') : null)),
     B.open.length || B.need.length ? h('div', { class: 'card stick' }, q, chips) : null, list,
     B.won.length ? h('div', { class: 'card' }, h('div', { class: 'nm' }, 'اشتروا · آخر 30 يوم'), B.won.map(l => { const [c, t] = P.checkState(l);
-      return h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, l.n || l.p), h('div', { class: 'sub' }, `طلب ${l.order || '—'} · ${l.value ? fmt(l.value) + ' ر.س' : 'القيمة هتتسحب من سلة'} · ${String(l.wonAt || '').slice(0, 10)}${by(l.rep)}`)), tag(t, c)); })) : null];
+      return h('div', { class: 'r line' }, h('div', { class: 'grow' }, h('b', {}, l.n || l.p), h('div', { class: 'sub' }, `طلب ${l.order || '—'} · ${l.value ? fmt(l.value) + ' ' + curSign() : 'القيمة هتتسحب من سلة'} · ${String(l.wonAt || '').slice(0, 10)}${by(l.rep)}`)), tag(t, c)); })) : null];
   }
   return { cust, cart, sat, lead, need, needCard, leadsView, history, proofDialog };
 }

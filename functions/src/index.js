@@ -3,7 +3,7 @@
 import { salesSyncData } from './sales-sync.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
 import { runSync, libraryItems, updateTplRank } from './sales-write.js';
-import { salesReader, salesFs, nativeFs, salesOn, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesReader, salesFs, nativeFs, salesOn, salesNative, syncMode, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
 import { salesMoveHandler } from './sales-move.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -950,7 +950,7 @@ async function sendSalesReport(brandId, kind, report, by) {
   const rep = cleanReport(kind, report), lock = reportLock(brandId, rep.kind, rep.date);
   try { await lock.create({ at: new Date(), by: by.email }); } catch (e) { if (e.code === 6 || /already exists/i.test(e.message)) return { dup: true }; throw e; }
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-  const f = formatReport(rep, brand.name || '');
+  const f = formatReport(rep, brand.name || '', brand.currency || 'SAR');
   if (!f) { await lock.set({ skipped: 'all-started', brandId, kind: rep.kind, date: rep.date, rep }, { merge: true }); return { sent: 0, skipped: true }; }
   const mem = await db.collection(`${WS}/members`).get();
   const to = mem.docs.filter(d => d.data().isAdmin).map(d => d.id);
@@ -994,7 +994,7 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.phone || '').replace(/\D/g, '') });
       const brandDoc = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
       // التتبع من طلبات المنصة، ولو البيانات لسه في التطبيق القديم فمن لوحة تجهيز الطلبات
-      if (brandDoc?.modules?.sales?.native) try {
+      if (salesNative(brandDoc?.modules?.sales)) try {
         const refs = out.orders.map(o => String(o.ref)).slice(0, 30);
         const mine = refs.length ? (await db.collection(`${WS}/brands/${brandId}/orders`).where('number', 'in', refs).get()).docs.map(d => d.data()) : [];
         for (const m of mine) { const o = out.orders.find(x => String(x.ref) === String(m.number)); if (o && m.shipping) { o.tracking = m.shipping.tracking || o.tracking || ''; o.courier = m.shipping.provider || o.courier || ''; } }
@@ -1967,10 +1967,12 @@ export const salesPull = onSchedule({ region: 'europe-west1', schedule: 'every 1
   for (const b of (await db.collection(`${WS}/brands`).get()).docs) {
     const brand = b.data(), S = brand.modules?.sales;
     if (brand.archived || !salesOn(S)) continue;
-    const fs = S.native ? nativeFs(db, WS, b.id) : salesFs(), R = salesReader(fs);
+    const native = salesNative(S), fs = native ? nativeFs(db, WS, b.id) : salesFs(), R = salesReader(fs);
+    // براند جديد لسه ماتحددش فريق مبيعاته: مفيش حاجة تتوزع ولا تقرير يتبعت
+    if (native && !Object.keys((await R.one('config', 'team').catch(() => null))?.reps || {}).length) continue;
     const ref = db.doc(`${WS}/brands/${b.id}/m/sales/status/server`), prev = (await ref.get()).data() || {};
-    if (S.native && !prev.native) await ref.set({ native: true, nativeAt: new Date(now).toISOString() }, { merge: true });
-    await salesServerSync(b.id, S.serverSync, ref, prev, fs, R, now);
+    if (native && !prev.native) await ref.set({ native: true, nativeAt: new Date(now).toISOString() }, { merge: true });
+    await salesServerSync(b.id, syncMode(brand), ref, prev, fs, R, now);
     try {
       if (!prev.ok || !(now - Date.parse(prev.attrAt || 0) < 55 * 60e3)) {
         const r = await recordAttr(db, WS, b.id, attrRows(await R.list('followups', ['src', '==', 'rep'])));

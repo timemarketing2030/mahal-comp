@@ -16,17 +16,8 @@ export const RULE_DEFAULTS = {
   campaignApprovers: ['admin', 'projectManager', 'ads'],
 };
 
-// براند اتعمل قبل ما القواعد تبقى إعدادات (مستنده مافيهوش rules): بيكمّل بالقيم اللي كانت مكتوبة في الكود وقتها،
-// لحد ما مدير النظام يفتح «قواعد الشغل» ويحفظ. أول حفظ بيكتب rules في المستند والقيم دي مابتتقراش تاني.
-const BEFORE_SETTINGS = {
-  convertMatch: 'لوجست|أرامكس|ارامكس|فاستلو|fastlo|aramex', convertToId: '2135451995', convertToName: 'سحاب',
-  mirrorStatusId: '338109418',
-};
-
-export function mergeRules(brand) {
-  if (!brand || brand.rules == null) return { ...RULE_DEFAULTS, ...BEFORE_SETTINGS, legacy: true };
-  return { ...RULE_DEFAULTS, ...brand.rules };
-}
+// قواعد البراند = الافتراضي العام + اللي اتحفظ في مستنده. البراند الجديد بيبدأ بالافتراضي بس (مفيش إعدادات متجر تاني بتتورّث).
+export const mergeRules = brand => ({ ...RULE_DEFAULTS, ...(brand?.rules || {}) });
 
 export async function loadRules(db, WS, brandId) {
   const s = await db.doc(`${WS}/brands/${brandId}`).get();
