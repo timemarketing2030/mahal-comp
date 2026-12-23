@@ -668,10 +668,11 @@ export async function render({ store, member, user, brands = [] }) {
     // جاية من «💬» في مهمة: منشن للطرف التاني والرسالة مربوطة بالمهمة
     try {
       const pf = JSON.parse(sessionStorage.getItem('mahal_chat_task') || 'null');
-      if (pf && isDm && e.dm === pf.to) {
+      if (pf && (pf.chat === id || (isDm && e.dm === pf.to))) {
         sessionStorage.removeItem('mahal_chat_task');
-        aboutTask = pf.task; const nm = people[pf.to] || pf.toName; picked.set(nm, pf.to);
-        input.value = '@' + nm + ' '; setCtx(); grow();
+        if (pf.task) aboutTask = pf.task; if (pf.link) aboutLink = pf.link;
+        const to = [].concat(pf.to || []), tags = to.map(em => { const nm = people[em] || pf.names?.[em] || pf.toName || em.split('@')[0]; picked.set(nm, em); return '@' + nm; });
+        input.value = tags.join(' ') + ' '; setCtx(); grow();
         setTimeout(() => { input.focus(); input.selectionStart = input.selectionEnd = input.value.length; }, 80);
       }
     } catch { }

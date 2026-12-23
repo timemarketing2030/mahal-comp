@@ -29,8 +29,18 @@ export function chatAboutTask(t) {
   const me = state.email, other = t.assignee === me ? t.by : t.assignee;
   if (!me || !other || other === 'system' || other === me) return false;
   const otherName = t.assignee === me ? (t.byName || other.split('@')[0]) : (t.assigneeName || other.split('@')[0]);
-  sessionStorage.setItem('mahal_chat_task', JSON.stringify({ to: other, toName: otherName, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } }));
-  location.hash = '#/all/chat/' + encodeURIComponent('dm~' + [me, other].sort().join('~'));
+  return chatAbout({ to: [other], names: { [other]: otherName }, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } });
+}
+// مين الطرف التاني في مهمة (عشان نعرف نظهر زرار 💬 ولا لأ)
+export const taskOther = t => { const me = state.email, o = t?.assignee === me ? t?.by : t?.assignee; return o && o !== 'system' && o !== me ? o : null; };
+// «💬» عن أي شغل: واحد = الخاص معاه، أكتر = غرفة (room) بمنشن للكل. link = مكان الشغل (بيفتح من الرسالة)
+export function chatAbout({ to = [], names = {}, task = null, link = null, room = null }) {
+  const me = state.email;
+  const ppl = [...new Set(to.map(e => String(e || '').toLowerCase()))].filter(e => e && e !== 'system' && e !== me);
+  if (!me || !ppl.length) return false;
+  const chat = ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || 'all');
+  sessionStorage.setItem('mahal_chat_task', JSON.stringify({ chat, to: ppl, names, task, link }));
+  location.hash = '#/all/chat/' + encodeURIComponent(chat);
   return true;
 }
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
