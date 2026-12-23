@@ -58,8 +58,10 @@ export async function demoFulfillment(db, user, name, data, save) {
   if (name === 'packing') {
     const P = packs(F), x = P[data.id];
     if (data.action === 'list') { const { packView } = await import('../../functions/src/packing.js'); return { bundles: Object.values(P).filter(y => y.pack).map(y => packView(y.id, y)) }; }
+    if (data.action === 'shipped') { const { packView } = await import('../../functions/src/packing.js'); return { days: 90, bundles: Object.values(P).filter(y => y.pack && (y.pack.status === 'done' || Object.keys(y.pack.ticks).length)).map(y => packView(y.id, y)) }; }
     if (data.action === 'images') return { images: Object.fromEntries(x.orders.map(o => [o.ref, o.items.map((_, k) => k ? [] : ['assets/icon-192.png'])])) };
-    if (data.action === 'tick') { if (data.on) x.pack.ticks[data.ref] = 1; else delete x.pack.ticks[data.ref]; }
+    if (data.action === 'tick') { if (data.on) x.pack.ticks[data.ref] = ago(0); else { if (x.pack.status === 'done') x.orders.forEach(o => { x.pack.ticks[o.ref] ||= x.pack.doneAt; }); delete x.pack.ticks[data.ref]; x.pack.status = 'new'; }
+      const all = !!data.on && x.orders.every(o => x.pack.ticks[o.ref]); if (all) Object.assign(x.pack, { status: 'done', doneAt: ago(0), doneBy: user?.name }); save(); return { ok: true, done: all }; }
     else if (data.action === 'done') Object.assign(x.pack, { status: 'done', doneAt: ago(0), doneBy: user?.name });
     else return data.action === 'gifts' ? { gifts: [{ ref: '900203', texts: ['مبروك'], images: [] }] } : { name: 'ملف.pdf', pdf: PDF, missing: [] };
     save(); return { ok: true };

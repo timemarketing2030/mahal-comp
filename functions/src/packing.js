@@ -5,6 +5,7 @@ import { bundleImages } from './item-images.js';
 
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
+export const SHIPPED_DAYS = 90; // «طلبات مشحونة» بترجع لحد كام يوم
 const iso = v => v?.toDate?.()?.toISOString() || (v instanceof Date ? v.toISOString() : v) || null;
 
 // المجهزين في البراند: دور «مجهز» الفعلي بس (مش كل مدير)
@@ -16,7 +17,9 @@ export function packView(id, b) {
   return { id, channel: b.channel, status: p.status || 'new', at: p.at || null, byName: p.byName || '', note: p.note || '', seenAt: p.seenAt || null, doneAt: p.doneAt || null, doneBy: p.doneBy || '',
     orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift,
       ...(o.pickup ? { pickup: true, paid: !!o.paid, due: o.due || 0 } : {}), // المبلغ بس للي هيتحصّل من العميل في المحل
-      items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : { name: i.name || '', qty: i.qty || 1 })) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)] })) };
+      items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : { name: i.name || '', qty: i.qty || 1 })) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)],
+      // وقت تجهيز الطلب: وقت علامته، ولو التجميعة اتقفلت من غير علامة يبقى وقت القفل
+      readyAt: typeof p.ticks?.[String(o.ref)] === 'string' ? p.ticks[String(o.ref)] : p.status === 'done' ? p.doneAt || null : null })) };
 }
 
 // اتصدر من لوحة المتجر نفسها ومش في أي تجميعة: «تم التنفيذ» ولسه شركة الشحن ماستلمتوش، ومش استلام من الفرع
@@ -74,6 +77,11 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
       if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
       return { bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
     }
+    // «طلبات مشحونة»: التجميعات اللي فيها طلب اتجهز على الأقل (الشاشة بتعرض اللي اتجهز منها بس، والبحث هناك)
+    if (action === 'shipped') {
+      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - SHIPPED_DAYS * 864e5)).get();
+      return { days: SHIPPED_DAYS, bundles: s.docs.filter(d => { const p = d.data().pack; return p && (p.status === 'done' || Object.keys(p.ticks || {}).length); }).map(d => packView(d.id, d.data())) };
+    }
     if (!id || /\//.test(String(id))) throw new HttpsError('invalid-argument', 'التجميعة ناقصة');
     const ref = col(brandId).doc(String(id)), b = (await ref.get()).data();
     if (!b?.pack) throw new HttpsError('not-found', 'التجميعة دي ماتبعتتش للتجهيز.');
@@ -83,16 +91,31 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
     // صور المنتجات: المجهز مالوش دور في المنتجات ولا الطلبات، فبتيجي من هنا (الصورة بس)
     if (action === 'images') return { images: await bundleImages(db, `${WS}/brands/${brandId}`, b) };
     if (role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+    const by = { email, name: me.name || '' };
+    // التجميعة خلصت: إشعار التجهيز بيتشال، واللي بعتها يعرف
+    const closed = async left => {
+      await clear(`pack:${brandId}:${id}`).catch(() => {});
+      if (b.pack.by !== email) await notify([b.pack.by], { type: 'order', title: `✅ التجميعة اتجهزت (${b.orders.length} طلب)`, body: `${me.name || email} قفل ${id}.${left.length ? ` من غير علامة «جهز»: ${left.join('، ')}` : ''}`, link: `#/${brandId}/fulfillment`, brandId }, by).catch(e => console.warn('pack done', e.message));
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text: `جهّز التجميعة ${id}` });
+    };
     if (action === 'tick') {
       const r = String(data.ref || '');
       if (!(b.orders || []).some(o => String(o.ref) === r)) throw new HttpsError('invalid-argument', 'الطلب مش في التجميعة دي');
-      await db.runTransaction(async tx => {
-        const p = (await tx.get(ref)).data().pack;
-        if (p.status === 'done') throw new HttpsError('failed-precondition', 'التجميعة اتقفلت خلاص.');
-        const ticks = { ...(p.ticks || {}) }; if (data.on) ticks[r] = new Date().toISOString(); else delete ticks[r];
-        tx.update(ref, { 'pack.ticks': ticks });
+      const st = await db.runTransaction(async tx => {
+        const p = (await tx.get(ref)).data().pack, was = p.status === 'done';
+        if (was && data.on) throw new HttpsError('failed-precondition', 'التجميعة اتقفلت خلاص.');
+        const ticks = { ...(p.ticks || {}) };
+        // تجميعة اتقفلت وفيها طلبات من غير علامة: دي اتجهزت مع القفل، فماترجعش للقايمة مع الطلب اللي بيترجّع
+        if (was) for (const o of b.orders) ticks[String(o.ref)] ||= p.doneAt || new Date().toISOString();
+        if (data.on) ticks[r] = new Date().toISOString(); else delete ticks[r];
+        // آخر طلب اتعلّم = التجميعة اتقفلت لوحدها، ورجوع طلب من «مشحونة» بيفتحها تاني
+        const done = !!data.on && b.orders.every(o => ticks[String(o.ref)]);
+        tx.update(ref, { 'pack.ticks': ticks, ...(done ? { 'pack.status': 'done', 'pack.doneAt': new Date().toISOString(), 'pack.doneBy': me.name || email } : {}), ...(was ? { 'pack.status': 'new', 'pack.doneAt': null, 'pack.doneBy': '' } : {}) });
+        return { done, reopened: was };
       });
-      return { ok: true };
+      if (st.done) await closed([]);
+      if (st.reopened && b.pack.by !== email) await notify([b.pack.by], { type: 'order', title: `↩️ طلب رجع للتجهيز (${r})`, body: `${me.name || email} رجّعه، والتجميعة ${id} اتفتحت تاني.`, link: `#/${brandId}/fulfillment`, brandId }, by).catch(e => console.warn('pack reopen', e.message));
+      return { ok: true, ...st };
     }
     if (action === 'done') {
       const left = await db.runTransaction(async tx => {
@@ -102,9 +125,7 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
         return (b.orders || []).map(o => String(o.ref)).filter(r => !p.ticks?.[r]);
       });
       if (!left) return { ok: true, already: true };
-      await clear(`pack:${brandId}:${id}`).catch(() => {});
-      if (b.pack.by !== email) await notify([b.pack.by], { type: 'order', title: `✅ التجميعة اتجهزت (${b.orders.length} طلب)`, body: `${me.name || email} قفل ${id}.${left.length ? ` من غير علامة «جهز»: ${left.join('، ')}` : ''}`, link: `#/${brandId}/fulfillment`, brandId }, { email, name: me.name || '' }).catch(e => console.warn('pack done', e.message));
-      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text: `جهّز التجميعة ${id}` });
+      await closed(left);
       return { ok: true, left };
     }
     throw new HttpsError('invalid-argument', 'أمر مش معروف');
