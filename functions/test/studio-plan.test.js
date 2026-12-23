@@ -281,7 +281,10 @@ test('صور المنتجات في المكتبة: منتجات المتجر ا�
   const ps = LM.productImages({ items, remotes, home: 'salla' });
   assert.deepEqual(ps.map(p => p.id).sort(), ['Dhn_001', 'salla_9001', 'salla_9002']);
   const oud = ps.find(p => p.id === 'salla_9001'); assert.deepEqual(oud.images, ['https://d/1.jpg']); assert.deepEqual(oud.old, ['https://s/1.jpg']); assert.equal(oud.fresh, true); // صور الكتالوج الجديدة بس، والقديمة في old
-  const mkh = ps.find(p => p.id === 'salla_9002'); assert.equal(mkh.fresh, false); assert.equal(LM.productImages({ items: [{ id: 'I', sku: 'Mkh', images: ['https://s/2.jpg'] }], remotes, home: 'salla' }).find(p => p.id === 'salla_9002').fresh, false); // مستورد بنفس صور المتجر = مش جديد assert.deepEqual(mkh.old, []); assert.deepEqual(mkh.images, ['https://s/2.jpg']); assert.equal(oud.folder, 'https://drive/f');
+  const mkh = ps.find(p => p.id === 'salla_9002'); assert.equal(mkh.fresh, false);
+  { const r2 = LM.productImages({ items: [{ id: 'J', sku: 'Mkh', images: [], journey: { steps: { images: { done: true } } } }, { id: 'K', sku: 'Kx', images: [], journey: { data: { images: ['https://d/k.jpg'] } } }], remotes, home: 'salla' }); const m2 = r2.find(p => p.id === 'salla_9002');
+    assert.equal(m2.fresh, true); assert.equal(m2.own, false); assert.deepEqual(m2.images, ['https://s/2.jpg']); assert.deepEqual(r2.find(p => p.id === 'K').images, ['https://d/k.jpg']); } // مرحلة الصور خلصت = متجدد حتى لو الروابط على الدرايف بس
+  assert.equal(LM.productImages({ items: [{ id: 'I', sku: 'Mkh', images: ['https://s/2.jpg'] }], remotes, home: 'salla' }).find(p => p.id === 'salla_9002').fresh, false); // مستورد بنفس صور المتجر = مش جديد assert.deepEqual(mkh.old, []); assert.deepEqual(mkh.images, ['https://s/2.jpg']); assert.equal(oud.folder, 'https://drive/f');
   assert.ok(ps.every(p => !('price' in p) && !('cost' in p) && !('qty' in p)));
   assert.equal(ps.find(p => p.id === 'Dhn_001').soon, true); assert.equal(ps.find(p => p.id === 'Dhn_001').category, 'دهن العود'); assert.equal(ps.find(p => p.id === 'salla_9002').hidden, true);
   const cats = LM.productCats(ps); assert.equal(cats.at(-1).key, LM.NO_CAT); assert.equal(cats.length, 3);
