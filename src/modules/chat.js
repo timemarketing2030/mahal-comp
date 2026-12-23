@@ -233,30 +233,69 @@ export async function render({ store, member, user, brands = [] }) {
       if (panel.dataset.kind !== 'stages') return;
       panel.replaceChildren(...(rows.length ? rows : [h('small', { class: 'muted' }, 'مفيش رحلة منتج متاحة ليك.')]));
     };
-    // 📁 مكان في مكتبة الميديا (صور المنتجات): قسم المتجر أو منتج، واللينك بيفتح الفولدر ده في المكتبة
+    // 📁 أي مكان في مكتبة الميديا: قسم (فيديوهات، كامبينات، خام…)، شهر خطة، أو قسم متجر/منتج في صور المنتجات. اللينك بيفتح الفولدر ده في المكتبة
     const libBrands = brands.filter(b => b.modules?.content?.enabled && (b.modules.content.native || b.modules.content.betaNative) && (roleIn(member, b.id, 'content') || roleIn(member, b.id, 'products')));
-    const libPick = async (bid = null, cat = null) => {
+    const libPick = async (bid = null, sec = null, cat = null) => {
       if (bid == null && !panel.hidden && panel.dataset.kind === 'lib') { panel.hidden = true; return; }
       panel.dataset.kind = 'lib'; panel.hidden = false;
-      const choose = (b, lib, label, icon) => { aboutLink = { brandId: b.id, module: 'content', tab: 'content:content-media', lib, label, icon }; aboutTask = null; setCtx(); panel.hidden = true; input.focus(); };
-      if (bid == null && libBrands.length !== 1) return panel.replaceChildren(h('small', { class: 'mt-brand' }, '📁 مكتبة الميديا'), ...libBrands.map(b => h('button', { class: 'mt-row', onclick: () => libPick(b.id) }, h('span', {}, '📚 ', b.name), h('small', { class: 'muted' }, '←'))));
+      const choose = (b, lib, label, icon) => { aboutLink = { brandId: b.id, module: 'content', tab: 'content:content-media', lib, label: label.slice(0, 80), icon }; aboutTask = null; setCtx(); panel.hidden = true; input.focus(); };
+      const row = (icon, text, hint, onclick) => h('button', { class: 'mt-row', onclick }, h('span', {}, icon, ' ', text), hint ? h('small', { class: 'muted' }, hint) : null);
+      if (bid == null && libBrands.length !== 1) return panel.replaceChildren(h('small', { class: 'mt-brand' }, '📁 مكتبة الميديا'), ...libBrands.map(b => row('📚', b.name, '←', () => libPick(b.id))));
       const b = libBrands.find(x => x.id === (bid ?? libBrands[0]?.id)); if (!b) return panel.replaceChildren(h('small', { class: 'muted' }, 'مفيش مكتبة متاحة ليك.'));
+      const L = await import('./content/library-model.js');
+      const P = { pimgs: ['📸', 'صور المنتجات'], pnew: ['✨', String(b.modules?.content?.freshLabel || 'منتجات 2027')] };
+      const secName = id => P[id]?.[1] || L.SECTIONS.find(x => x.id === id)?.name || id, secIcon = id => P[id]?.[0] || L.SECTIONS.find(x => x.id === id)?.icon || '📁';
+      const head = (title, back) => h('div', { class: 'mt-head' }, h('b', {}, title), back ? h('button', { class: 'link', onclick: back }, '→ رجوع') : null);
+      // الأقسام كلها
+      if (!sec) {
+        const infOk = b.modules?.influencers?.enabled && roleIn(member, b.id, 'influencers');
+        return panel.replaceChildren(head(`📚 مكتبة الميديا${libBrands.length > 1 ? ' · ' + b.name : ''}`, libBrands.length > 1 ? () => { panel.hidden = true; libPick(); } : null),
+          ...Object.keys(P).map(id => row(P[id][0], P[id][1], 'أقسام المتجر ←', () => libPick(b.id, id))),
+          ...L.SECTIONS.filter(x => x.id !== 'bloggers' || infOk).map(x => row(x.icon, x.name, x.group === 'plan' || x.group === 'month' ? 'بالشهر ←' : 'ابعت لينك', () => x.group === 'plan' || x.group === 'month' ? libPick(b.id, x.id) : choose(b, { sec: x.id }, `المكتبة ← ${x.name}`, x.icon))));
+      }
+      // بالشهر (البلانات والملفات): آخر 6 شهور والشهر الجاي
+      if (!P[sec]) {
+        const d = new Date(Date.now() + 3 * 36e5), months = [];
+        for (let i = 1; i >= -5; i--) { const x = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + i, 1)); months.push(x.toISOString().slice(0, 7)); }
+        const { monthName } = await import('./content/plan-model.js');
+        return panel.replaceChildren(head(`${secIcon(sec)} ${secName(sec)}`, () => libPick(b.id)), row(secIcon(sec), 'القسم كله', 'ابعت لينك القسم', () => choose(b, { sec }, `المكتبة ← ${secName(sec)}`, secIcon(sec))),
+          ...months.map(m => row('📁', monthName(m), '', () => choose(b, { sec, open: m }, `${secName(sec)} ← ${monthName(m)}`, '📁'))));
+      }
+      // صور المنتجات / الجديدة: أقسام المتجر ← المنتجات
       panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل صور المنتجات…'));
       let prods = [];
       try { prods = (await store.call('libraryProducts', { brandId: b.id })).products || []; } catch { prods = null; }
       if (panel.dataset.kind !== 'lib') return;
-      const top = h('div', { class: 'mt-head' }, h('b', {}, cat ? `📁 ${cat}` : `📸 صور المنتجات${libBrands.length > 1 ? ' · ' + b.name : ''}`),
-        cat ? h('button', { class: 'link', onclick: () => libPick(b.id) }, '→ الأقسام') : h('button', { class: 'link', onclick: () => choose(b, { sec: 'pimgs' }, 'المكتبة ← صور المنتجات', '📸') }, 'كل صور المنتجات'));
+      if (prods && sec === 'pnew') prods = prods.filter(p => p.fresh);
+      const top = head(cat ? `📁 ${cat}` : `${secIcon(sec)} ${secName(sec)}`, () => cat ? libPick(b.id, sec) : libPick(b.id));
       if (prods == null) return panel.replaceChildren(top, h('small', { class: 'muted' }, 'صور المنتجات مش متاحة دلوقتي.'));
       if (!cat) {
         const cats = [...prods.reduce((m, p) => m.set(p.category, (m.get(p.category) || 0) + 1), new Map())].sort((a, z) => z[1] - a[1]);
-        return panel.replaceChildren(top, ...(cats.length ? cats.map(([c, n]) => h('button', { class: 'mt-row', onclick: () => libPick(b.id, c) }, h('span', {}, '📁 ', c), h('small', { class: 'muted' }, `${n} منتج ←`))) : [h('small', { class: 'muted' }, 'لسه مفيش منتجات بصور.')]));
+        return panel.replaceChildren(top, row(secIcon(sec), 'القسم كله', 'ابعت لينك القسم', () => choose(b, { sec }, `المكتبة ← ${secName(sec)}`, secIcon(sec))),
+          ...(cats.length ? cats.map(([c, n]) => row('📁', c, `${n} منتج ←`, () => libPick(b.id, sec, c))) : [h('small', { class: 'muted' }, sec === 'pnew' ? 'لسه مفيش منتجات صورها اتجددت.' : 'لسه مفيش منتجات بصور.')]));
       }
-      panel.replaceChildren(top, h('button', { class: 'mt-row', onclick: () => choose(b, { sec: 'pimgs', open: cat }, `صور المنتجات ← ${cat}`, '📁') }, h('span', {}, '📁 القسم كله'), h('small', { class: 'muted' }, 'ابعت لينك القسم')),
-        ...prods.filter(p => p.category === cat).map(p => h('button', { class: 'mt-row', onclick: () => choose(b, { sec: 'pimgs', open: cat, prod: p.id }, `صور المنتجات ← ${p.name || p.sku}`, '🖼️') },
-          h('span', {}, '🖼️ ', p.name || p.sku), h('small', { class: 'muted' }, `${p.images.length} صورة`))));
+      panel.replaceChildren(top, row('📁', 'القسم كله', 'ابعت لينك القسم', () => choose(b, { sec, open: cat }, `${secName(sec)} ← ${cat}`, '📁')),
+        ...prods.filter(p => p.category === cat).map(p => row('🖼️', p.name || p.sku, `${p.images.length} صورة`, () => choose(b, { sec, open: cat, prod: p.id }, `${secName(sec)} ← ${p.name || p.sku}`, '🖼️'))));
     };
-    input.addEventListener('input', () => { mentionAt(); grow(); });
+    // 📋 أو # في الكتابة: كل المهام المفتوحة اللي تخصّك (نزّلتها، أو عليك، أو في فريقك). تختار واحدة فصاحبها بيتعمله منشن والرسالة بتبقى كارت المهمة
+    const taskPick = async (q = '') => {
+      panel.dataset.kind = 'tpick'; panel.hidden = false;
+      if (!taskPick.list) { panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل المهام…')); try { taskPick.list = await store.call('teamTask', { action: 'open' }); } catch { taskPick.list = []; } setTimeout(() => { taskPick.list = null; }, 60000); }
+      if (panel.dataset.kind !== 'tpick') return;
+      const today = new Date().toISOString().slice(0, 10), qq = q.toLowerCase();
+      const list = taskPick.list.filter(t => !qq || (t.title + ' ' + (t.assigneeName || t.assignee)).toLowerCase().includes(qq)).slice(0, 40);
+      panel.replaceChildren(h('div', { class: 'mt-head' }, h('b', {}, '📋 منشن مهمة'), h('button', { class: 'link', onclick: () => { panel.hidden = true; input.focus(); } }, '✕')),
+        ...(list.length ? list.map(t => h('button', { class: 'mt-row', onclick: () => {
+          const pos = input.selectionStart ?? input.value.length, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/);
+          if (m) { const st = pos - m[2].length - 1; input.value = input.value.slice(0, st) + input.value.slice(pos); }
+          const n = t.assignee !== s.email && (people[t.assignee] || t.assigneeName);
+          if (n) { picked.set(n, t.assignee); if (!input.value.includes('@' + n)) input.value = '@' + n + ' ' + input.value; }
+          aboutTask = t; aboutLink = null; setCtx(); grow(); panel.hidden = true; input.focus();
+        } }, h('span', {}, '📋 ', t.title, h('small', { class: 'muted' }, ' · ', t.assignee === s.email ? 'عليك' : (people[t.assignee] || t.assigneeName || t.assignee).split(' ')[0])),
+          t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null)) : [h('small', { class: 'muted' }, q ? 'مفيش مهمة بالاسم ده.' : 'مفيش مهام مفتوحة تخصّك.')]));
+    };
+    const hashAt = () => { const pos = input.selectionStart ?? 0, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) taskPick(m[2]); else if (panel.dataset.kind === 'tpick' && !panel.hidden) panel.hidden = true; };
+    input.addEventListener('input', () => { mentionAt(); hashAt(); grow(); });
     input.addEventListener('keydown', ev => {
       if (ev.key === 'Escape') { if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
       if (ev.key === 'ArrowUp' && !input.value && !editing) { // سهم لفوق = عدّل آخر رسالة ليك
@@ -323,6 +362,7 @@ export async function render({ store, member, user, brands = [] }) {
       h('button', { class: 'link', title: 'سجّل رسالة صوتية', onclick: () => startRec() }, '🎤'),
       brands.some(b => b.modules?.products?.enabled && roleIn(member, b.id, 'products')) ? h('button', { class: 'link', title: 'مرحلة في رحلة المنتج', onclick: () => stagesPick() }, '🧭') : null,
       libBrands.length ? h('button', { class: 'link', title: 'فولدر من مكتبة الميديا', onclick: () => libPick() }, '📁') : null,
+      h('button', { class: 'link', title: 'منشن مهمة (أو اكتب #)', onclick: () => (!panel.hidden && panel.dataset.kind === 'tpick') ? (panel.hidden = true) : taskPick() }, '📋'),
       h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
     const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
