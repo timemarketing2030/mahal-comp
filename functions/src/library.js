@@ -17,8 +17,10 @@ export const libraryProducts = onCall({ region: 'europe-west1', timeoutSeconds: 
   const [m, b] = (await Promise.all([db.doc(`${WS}/members/${email}`).get(), db.doc(B).get()])).map(x => x.data());
   const role = m && !m.disabled ? (b?.modules?.content?.enabled === true && modRole(m, brandId, 'content')) || (b?.modules?.products?.enabled === true && modRole(m, brandId, 'products')) : null;
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على مكتبة البراند ده.');
-  const fields = ['channel', 'ref', 'sku', 'name', 'category', 'images', 'status', 'deleted', 'variantOf', 'links', 'imagesFolder', 'journey.steps.images.done', 'journey.data.images'];
+  const fields = ['channel', 'ref', 'sku', 'name', 'category', 'categories', 'images', 'status', 'deleted', 'variantOf', 'links', 'imagesFolder', 'journey.steps.images.done', 'journey.data.images'];
   const home = homeChannel(b, await loadSettings(db, B));
   const [items, remotes] = (await Promise.all([db.collection(`${B}/m/products/items`).select(...fields).get(), db.collection(`${B}/m/products/remote`).select(...fields).get()])).map(s => s.docs.map(d => ({ id: d.id, ...d.data() })));
-  return { home, products: productImages({ items, remotes, home }) };
+  // شجرة أقسام المتجر (رئيسي وفرعي) لاختيار القسم في الكامبينات
+  const tree = home ? (await db.doc(`${B}/m/products/config/cats_${home}`).get()).data()?.list || [] : [];
+  return { home, tree, products: productImages({ items, remotes, home }) };
 });

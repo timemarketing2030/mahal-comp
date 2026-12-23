@@ -17,7 +17,7 @@ export function productImages({ items = [], remotes = [], home = null } = {}) {
     // لو الجديدة مش متسجلة روابط (على الدرايف بس) بتتعرض صور المتجر ومعاها فولدر الدرايف.
     const store = pics(r.images), differs = l => l.length && !(l.length === store.length && l.every(u => store.includes(u))), mine = pics(it?.images), jr = pics(it?.journey?.data?.images);
     const fresh = differs(mine) ? mine : differs(jr) ? jr : [], isFresh = !!fresh.length || it?.journey?.steps?.images?.done === true, images = fresh.length ? fresh : store, old = fresh.length ? store.filter(u => !fresh.includes(u)) : [];
-    if (images.length) out.push({ fresh: isFresh, own: !!fresh.length, old, id: `${home}_${r.ref}`, sku: String(r.sku || it?.sku || ''), name: String(r.name || it?.name || ''), category: cat(r.category || it?.category), images, folder: ok(it?.imagesFolder) ? it.imagesFolder : '', hidden: r.status === 'hidden' });
+    if (images.length) out.push({ fresh: isFresh, own: !!fresh.length, old, id: `${home}_${r.ref}`, sku: String(r.sku || it?.sku || ''), name: String(r.name || it?.name || ''), category: cat(r.category || it?.category), categories: r.categories || [], images, folder: ok(it?.imagesFolder) ? it.imagesFolder : '', hidden: r.status === 'hidden' });
   }
   // في الكتالوج ولسه مانزلش المتجر (في الرحلة أو جاهز للرفع)
   for (const it of alive) { if (used.has(it.id)) continue; const images = pics(it.images, it.journey?.data?.images);
@@ -31,3 +31,25 @@ export function productCats(products) {
   return [...m.values()].sort((a, b) => (a.key === NO_CAT) - (b.key === NO_CAT) || b.products.length - a.products.length || a.label.localeCompare(b.label, 'ar'));
 }
 export const matchProduct = (p, q) => !q || [p.name, p.sku, p.category].join(' ').toLowerCase().includes(String(q).toLowerCase());
+
+// أقسام المتجر: كل منتج ← [القسم الرئيسي، الفرعي اللي تحته مباشرة أو null]. tree = شجرة المتجر المحفوظة، وبنكمّلها من أقسام المنتجات نفسها.
+// قسم أبوه مش معروف بيتعامل كقسم رئيسي، والمنتج اللي عليه اسم قسم من غير رقم بياخد رقم من الاسم.
+export function catPlacer(tree = [], remotes = []) {
+  const nodes = new Map();
+  const add = c => { if (c?.id == null) return; const id = String(c.id), o = nodes.get(id); nodes.set(id, { id, name: c.name || o?.name || '', parent: c.parent ? String(c.parent) : o?.parent || null }); };
+  for (const r of remotes) (r.categories || []).forEach(add);
+  tree.forEach(add);
+  const chain = id => { const out = []; for (let x = nodes.get(String(id)), n = 0; x && n < 12 && !out.includes(x.id); x = x.parent ? nodes.get(x.parent) : null, n++) out.unshift(x.id); return out; };
+  const used = new Set();
+  const place = r => {
+    const ids = (r.categories || []).filter(c => c?.id != null).map(c => String(c.id));
+    ids.forEach((id, i) => nodes.has(id) || add(r.categories.filter(c => c?.id != null)[i]));
+    if (!ids.length && r.category) { const id = 'n:' + r.category; add({ id, name: r.category }); ids.push(id); }
+    let pairs = ids.map(chain).filter(c => c.length).map(c => [c[0], c[1] || null]);
+    pairs = pairs.filter(([m, s], i) => (s || !pairs.some(p => p[0] === m && p[1])) && pairs.findIndex(p => p[0] === m && p[1] === s) === i);
+    pairs.forEach(([m, s]) => { used.add(m); if (s) used.add(s); });
+    return pairs;
+  };
+  const cats = () => [...used].map(id => { const n = nodes.get(id), top = chain(id)[0] === id; return { id, name: n.name || 'قسم', parent: top ? null : chain(id)[0] }; });
+  return { place, cats };
+}
