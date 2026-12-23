@@ -679,7 +679,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
-    .map(o => ({ ref: o.number, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
+    .map(o => ({ ref: o.number, id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
       items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
   // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
   try {
@@ -710,7 +710,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
-  if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment' };
+  if (live.length) { const w = db.batch(); const ST = { completed: 'shipped', delivering: 'shipped', shipped: 'shipped', delivered: 'delivered', canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded', payment_pending: 'pending_payment', deleted: 'cancelled' };
     live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
   // طلب اتصدر أو اتلغى وهو لسه عند خدمة العملاء: المهمة بتتقفل لوحدها
   const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && ['issue', 'pickup'].includes(p.step) || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
