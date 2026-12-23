@@ -237,7 +237,13 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     }
     const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
-    if (!found) { plan.push({ ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' }); continue; }
+    if (!found) {
+      // متخزن عندنا وسلة مابترجعوش: نتأكد برقمه الداخلي. 404 بس يعني اتمسح؛ أي رد تاني ممكن يبقى عطل مؤقت فمانخرجوش من القايمة
+      const gone = o.id && (await salla(r, token, 'get', 'orders/' + o.id).catch(() => null))?.status === 404;
+      plan.push(gone ? { ref, id: o.id, ok: false, skip: true, step: 'find', status: 'deleted', statusName: 'ممسوح', msg: 'حالته في سلة «ممسوح»' }
+                     : { ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' });
+      continue;
+    }
     const status = found.status?.slug || '';
     // شحنة الطلب من سلة مرة واحدة لكل طلب لسه مستني الإصدار: منها الشركة والعنوان ورقم البوليصة
     const ship = ISSUABLE.has(status) ? await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null) : null;

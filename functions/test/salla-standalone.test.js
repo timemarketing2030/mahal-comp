@@ -142,6 +142,15 @@ test('ملاحظة «وقّف» بتمنع الإصدار، والملاحظة �
   const h = await plan(t, { ships: S(), notes: new Map([['1', { text: 'مستني العميل', hold: true, byName: 'سارة' }]]) }); assert.equal(h.p.skip, true); assert.match(h.p.msg, /موقوف من المنصة: مستني العميل — سارة/);
   const n = await plan(t, { ships: S(), notes: new Map([['1', { text: 'غلّفه كويس', hold: false }]]) }); assert.notEqual(n.p.ok, false); assert.equal(n.p.note.text, 'غلّفه كويس');
 });
+test('طلب اتمسح من سلة بيخرج من القايمة، والعطل المؤقت مابيخرجوش', async t => {
+  const run = async (status, id = '9') => {
+    t.mock.method(globalThis, 'fetch', async (_, i) => ({ status: 200, json: async () => /orders\/9$/.test(JSON.parse(i.body).url) ? { status, body: { data: null } } : { status: 200, body: { data: [] } } }));
+    const doc = p => ({ get: async () => ({ data: () => (/_salla$/.test(p) ? { accessToken: 't' } : undefined) }) });
+    return (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', id, courier: '', flags: '' }], { rules: RULE_DEFAULTS, relayInfo: { url: 'http://x', key: 'k' } })).plan[0];
+  };
+  const gone = await run(404); assert.deepEqual([gone.id, gone.status, gone.skip], ['9', 'deleted', true]); assert.match(gone.msg, /حالته في سلة/);
+  for (const p of [await run(500), await run(401), await run(200), await run(404, null)]) { assert.equal(p.status, undefined); assert.match(p.msg, /مش لاقيه/); }
+});
 test('مدير النظام قبل تنبيه الاحتيال: الطلب ده بس بيبقى جاهز، وباقي القواعد زي ما هي', async t => {
   const order = { features: { has_suspicious_alert: true } };
   assert.notEqual((await plan(t, { ships: S(), order, fraudOk: ['1'] })).p.ok, false);
