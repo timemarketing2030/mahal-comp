@@ -1179,7 +1179,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), at: now };
   const mref = await ref.collection('messages').add(msg);
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
-    lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email }, { merge: true });
+    lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email, ...(mentions.length ? { mentionAt: Object.fromEntries(mentions.map(e => [e, now])) } : {}) }, { merge: true });
   // push لكل اللي يقدر يشوف الشات، ماعدا الباعت واللي كاتمه
   const prefs = await db.collection(`${WS}/chatPrefs`).get();
   const muted = new Set(prefs.docs.filter(d => (d.data().muted || []).includes(id)).map(d => d.id));
@@ -1187,7 +1187,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const where = info.kind === 'dm' ? '' : ` · ${doc?.name || String(req.data?.title || '').slice(0, 60) || 'الشات'}`;
   notifyUsers(to, { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${me.name || me.email}${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
     .catch(e => console.warn('chat push', e.message));
-  if (mentions.length) await notifyUsers(mentions, { type: 'chat', tag: 'chat-' + id.slice(0, 50), title: `📣 ${me.name || me.email} عملك منشن${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
+  if (mentions.length) await notifyUsers(mentions, { type: 'chat', strong: true, tag: 'mention-' + id.slice(0, 50), title: `📣 ${me.name || me.email} عملك منشن${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
     .catch(e => console.warn('mention push', e.message));
   return { id: mref.id };
 });
@@ -1232,7 +1232,7 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
       if (!reactions) throw new HttpsError('invalid-argument', 'التفاعل ده مش متاح.');
       tx.update(mref, { reactions });
     } else if (act === 'edit') {
-      if (!chat.canEditMsg(me, { ...m, at: m.at?.toDate?.() || m.at })) throw new HttpsError('permission-denied', 'تقدر تعدّل رسايلك بس، وخلال يوم من بعتها.');
+      if (!chat.canEditMsg(me, { ...m, at: m.at?.toDate?.() || m.at })) throw new HttpsError('permission-denied', 'تقدر تعدّل رسايلك بس، وخلال أسبوع من بعتها.');
       const text = chat.cleanText(req.data?.text);
       if (!text) throw new HttpsError('invalid-argument', 'اكتب الرسالة.');
       tx.update(mref, { text, edited: new Date() });

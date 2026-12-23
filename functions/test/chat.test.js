@@ -69,7 +69,8 @@ test('تعديل ومسح الرسايل', () => {
   const now = Date.now(), m = { from: 'a@x.com', text: 'hi', at: new Date(now - 1000).toISOString() };
   assert.equal(canEditMsg(me, m, now), true);
   assert.equal(canEditMsg(boss, m, now), false);
-  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 2 * 86400000).toISOString() }, now), false);
+  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 8 * 86400000).toISOString() }, now), false);
+  assert.equal(canEditMsg(me, { ...m, at: new Date(now - 3 * 86400000).toISOString() }, now), true);
   assert.equal(canDeleteMsg(me, m), true);
   assert.equal(canDeleteMsg(boss, m), true);
   assert.equal(canDeleteMsg({ email: 'z@x.com' }, m), false);

@@ -38,7 +38,7 @@ export function makeNotifier(db, WS) {
         // data بس (من غير notification) عشان sw.js هو اللي يعرض الإشعار مرة واحدة بشكل ثابت
         const r = await getMessaging().sendEachForMulticast({
           tokens: part,
-          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || n.key || '', 60) },
+          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || n.key || '', 60), ...(p.strong ? { strong: '1' } : {}) },
           webpush: { headers: { Urgency: 'high', TTL: '86400' } },
         });
         pushed += r.successCount;
