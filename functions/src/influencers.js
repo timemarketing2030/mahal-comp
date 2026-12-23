@@ -276,7 +276,7 @@ export const influencerScripts = onCall({ region: 'europe-west1', timeoutSeconds
   if (!editor && !isWriter && !(role === 'viewer' && action === 'get')) throw new HttpsError('permission-denied', 'الجدول ده مش ليك.');
   const cs = (await db().collection(`${I}/collabs`).where('campaignId', '==', id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(c => !c.deleted && c.stage !== 'cancelled');
   const ids = [...new Set(cs.map(c => c.personId))].filter(pid => M.termsFor(camp, pid).mode === 'script'); // الجدول للي عليهم سكريبت بس
-  const link = `#/${brandId}/influencers`;
+  const link = '#/all/influencers'; // البيانات تحت البراند الأساسي، والكامبين ممكن يكون لبراند تاني
   const taskRef = db().collection(`${WS}/tasks`);
 
   if (action === 'get') {

@@ -152,8 +152,8 @@ async function route() {
     try {
       if (mod.hubPick) {
         // hubOne: القسم عام بقايمة واحدة لكل البراندات (زي البلوجرز)، فبيفتح دايمًا على «البراند الأساسي» (modules.<id>.home) من غير اختيار
-        const bs0 = pickBrands(mod), key = 'mahal_pick_' + mod.id;
-        const bs = mod.hubOne ? [bs0.find(x => x.modules?.[mod.id]?.home) || bs0[0]] : bs0;
+        const key = 'mahal_pick_' + mod.id;
+        const bs = mod.hubOne ? [hubHome(mod)] : pickBrands(mod);
         const b = bs.find(x => x.id === sessionStorage.getItem(key)) || bs[0];
         const bar = bs.length > 1 ? h('div', { class: 'chips pick-brand' }, bs.map(x => h('button', { class: x.id === b.id ? 'primary' : '', onclick: () => { sessionStorage.setItem(key, x.id); route(); } }, x.name))) : null;
         main.replaceWith(h('div', {}, bar, await renderModule(mod, b)));
@@ -166,7 +166,7 @@ async function route() {
   }
   // أقسام «hub» (المساعد، المهام) على مستوى المنصة كلها، مش جوه براند: بتفتح من «كل البراندات»
   const asked0 = moduleById(moduleId);
-  if (brandId !== 'all' && ctx.brands.length > 0 && (asked0?.hub || asked0?.hubPick)) {
+  if (brandId !== 'all' && ctx.brands.length > 0 && (asked0?.hub || (asked0?.hubPick && !asked0.hubOne))) {
     if (asked0.hubPick) sessionStorage.setItem('mahal_pick_' + moduleId, brandId); // لينك براند معيّن (زي تنبيه النتيجة) يفتح على نفس البراند
     history.replaceState(null, '', `#/all/${moduleId}`); return route();
   }
@@ -178,7 +178,8 @@ async function route() {
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
   // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
-  const mods = all.filter(m => !m.parent && !m.under && !((m.hub || m.hubPick) && ctx.brands.length > 0));
+  // وhubOne (البلوجرز) بيظهر في المكانين: من «صفحتي» بكل البراندات، ومن قايمة البراند بشغل البراند ده بس
+  const mods = all.filter(m => !m.parent && !m.under && !((m.hub || (m.hubPick && !m.hubOne)) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   const ord = m => MODULES.findIndex(x => x.id === m.id);
   mods.sort((a, b) => ord(a) - ord(b));
@@ -191,7 +192,7 @@ async function route() {
   const main = h('div', { class: 'loading' }, 'بيحمّل…');
   renderShell(brand, mods, main, mod);
   try {
-    main.replaceWith(await renderModule(mod, brand, tab));
+    main.replaceWith(await (mod.hubOne ? renderModule(mod, hubHome(mod) || brand, tab, brand) : renderModule(mod, brand, tab)));
   } catch (e) {
     console.error(e);
     main.replaceWith(empty('حصلت مشكلة في فتح القسم: ' + e.message));
@@ -244,7 +245,13 @@ addEventListener('message', async e => {
 });
 // الإطار حمّل ← نشيل رسالة «بيفتح النظام…» (حدث load مابيطلعش لفوق، فبنسمعه في الـ capture)
 document.addEventListener('load', e => { if (e.target?.tagName === 'IFRAME') e.target.closest('.legacy')?.classList.add('loaded'); }, true);
-async function renderModule(mod, brand, tab = null) {
+// «البراند الأساسي» لقسم hubOne: بياناته كلها تحته (modules.<id>.home)، وإلا أول براند الشخص شايف القسم فيه
+function hubHome(mod) {
+  const bs = ctx.brands.filter(b => modulesFor(ctx.member, b).some(x => x.id === mod.id));
+  return bs.find(x => x.modules?.[mod.id]?.home) || bs[0];
+}
+// focus: القسم مفتوح من جوه براند معيّن (hubOne)، فبيعرض شغل البراند ده بس
+async function renderModule(mod, brand, tab = null, focus = null) {
   const role = roleIn(ctx.member, brand.id, mod.id);
   const key = brand.id + '/' + mod.id;
   if (!opened.has(key)) { opened.add(key); store.log('open', 'فتح ' + mod.name, { brandId: brand.id, module: mod.id }); }
@@ -264,7 +271,7 @@ async function renderModule(mod, brand, tab = null) {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
   }
   const m = await mod.load();
-  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route });
+  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, focus, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route });
 }
 
 

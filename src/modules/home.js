@@ -294,7 +294,7 @@ export async function collectTasks({ store, brand, member, user, mine }) {
   if (on('influencers') && ir && ir !== 'viewer') jobs.push((async () => { // البلوجرز: المتأخر والشغال والمستني دفع
     const M = await import('./influencers/model.js');
     const cs = (await store.mdocs(brand.id, 'influencers', 'collabs').catch(() => [])).filter(c => !c.deleted);
-    const href = `#/${brand.id}/influencers`, day = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
+    const href = '#/all/influencers', day = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
     const late = cs.filter(c => M.isOverdue(c, day)).length;
     const going = cs.filter(c => !['done', 'cancelled'].includes(c.stage)).length;
     const unpaid = ir === 'manager' ? cs.filter(c => !c.paid && (M.n(c.fee) || M.n(c.commissionPct)) && ['published', 'done'].includes(c.stage)).length : 0;
