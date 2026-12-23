@@ -13,7 +13,8 @@ const PDF = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<<
 const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'salla-20261222-1412'].map((id, k) => [id, { id, channel: 'salla', orders: [
   { ref: `90020${k * 2 + 1}`, id: 1, customer: 'عميل تجريبي ٥', city: 'الرياض', courier: 'سحاب', tracking: '100000001', items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'منتج تجريبي ب', qty: 1 }] },
   { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] },
-  { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] }],
+  { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] },
+  ...(k ? [] : [{ ref: '900220', id: 4, customer: 'عميل تجريبي ١٢', city: 'صامطة', courier: 'سمسا', tracking: '100000003', noLabel: true, admin: 'https://s.salla.sa/orders/order/demo4', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }])],
   ...(k ? { pack: { status: 'new', at: ago(12), byName: 'إسلام', note: 'ابدأ بالرياض الأول', ticks: {} } } : {}) }])));
 // طلب عمله الفريق: مهمة لصاحبه، وقراره بيغيّر حالة الطلب (زي salla-issue.js)
 const teamState = (db, p) => {
@@ -48,6 +49,7 @@ export async function demoFulfillment(db, user, name, data, save) {
       save(); return { ok: true, assigneeName: m.name };
     }
     if (data.action === 'lines') return { lines: Object.fromEntries(PLAN.filter(p => (data.ids || []).includes(String(p.id))).map(p => [p.id, p.items.map((i, k) => ({ ...i, total: +(p.total / p.items.length).toFixed(2), image: k ? null : 'assets/icon-192.png' }))])) };
+    if (data.action === 'setLabel') { const o = packs(F)[data.id].orders.find(x => x.ref === data.ref); o.labelUrl = data.url; o.noLabel = false; save(); return { ok: true }; }
     if (data.action === 'collect') return { added: 0 };
     if (data.action === 'outside') return { orders: F.added ? [] : [{ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', at: ago(200) }] };
     if (data.action === 'addOutside') { F.added = true; packs(F).demo1.orders.push({ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }); save(); return { added: 1, id: 'demo1' }; }

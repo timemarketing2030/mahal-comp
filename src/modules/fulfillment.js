@@ -136,7 +136,7 @@ export async function render(ctx) {
     btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز البوليصات…';
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id });
       if (r.pdf) download(r.pdf, r.name);
-      if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' });
+      if (r.missing?.length) { uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); await load(); }
     } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
   async function invoices(b, btn) {
@@ -403,7 +403,7 @@ export async function render(ctx) {
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
         h('div', { class: 'muted small' }, b.orders.filter(o => !o.pickup).map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
-        b.orders.filter(o => o.pickup).map(o => pickRow(b, o)),
+        b.orders.filter(o => o.pickup).map(o => pickRow(b, o)), b.orders.filter(o => o.noLabel).map(o => labelRow(b, o)),
         b.channel === 'amazon' ? b.orders.filter(o => o.tracking && !o.confirmed).map(o => h('div', { class: 'small', style: 'background:#fff4e0;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '📮 ' + o.ref + ': '), o.confirmError ? 'تأكيد الشحن على أمازون ماتمش: ' + o.confirmError : 'الشحن لسه ماتأكدش على أمازون',
           role !== 'viewer' ? h('button', { class: 'btn small', style: 'margin-inline-start:6px', onclick: async e => { const bt = e.currentTarget; bt.disabled = true;
@@ -525,6 +525,14 @@ export async function render(ctx) {
   const dropPick = async (b, o) => { busy = true; draw(); let r = null; toast('بيشيله من التجميعة…');
     try { r = await store.call('bundles', { brandId: brand.id, action: 'dropPickup', id: b.id, ref: o.ref }); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); }
     if (r) undoToast(`اتشال الطلب ${o.ref} من التجميعة`, () => saveNote(o, r.prev || '', false)); };
+  // سلة ماادتش ملف البوليصة للمنصة: بيتحط رابطه بالإيد مرة واحدة
+  const labelRow = (b, o) => h('div', { class: 'ff-pickrow small' }, h('span', {}, h('b', {}, '🧾 ' + o.ref), ` · ملف بوليصة ${now(o.courier) || 'الشركة'} ناقص`),
+    /^https:\/\//.test(o.admin || '') ? h('a', { class: 'btn small', href: o.admin, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
+    role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: async () => {
+      const u = await uiPrompt(`رابط بوليصة الطلب ${o.ref}`, '', { long: true, placeholder: 'من سلة: «طباعة بوليصة الشحن»، وانسخ رابط الملف اللي هيفتح', ok: 'احفظ', check: v => (v.trim() ? '' : 'حط الرابط') });
+      if (u === null) return;
+      try { busy = true; draw(); await store.call('bundles', { brandId: brand.id, action: 'setLabel', id: b.id, ref: o.ref, url: u.trim() }); toast('اتحفظ، والبوليصة هتنزل مع التجميعة'); }
+      catch (e) { uiError(e.message); } finally { busy = false; await load(); } } }, '📎 حط رابط البوليصة') : null);
   const pickRow = (b, o) => h('div', { class: 'ff-pickrow small' }, h('span', {}, h('b', {}, '🏬 ' + o.ref), o.customer ? ' · ' + o.customer : '', ' · استلام من الفرع · ' + pickupPay(o)),
     o.statusError ? h('span', { class: 'ff-warn' }, '⚠️ حالته في سلة لسه ماتغيرتش لـ«تم التنفيذ»: ' + o.statusError + '. هنجرّب تاني لوحدنا.') : null,
     b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => dropPick(b, o) }, 'شيله من التجميعة') : null);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { labelUrlFor, trackingFromHistory } from '../src/bundles.js';
+import { labelUrlFor, trackingFromHistory, findLabelUrl, isSallaLabel, sallaLabel, setLabel } from '../src/bundles.js';
 
 test('رقم البوليصة من سجل الطلب في سلة', () => {
   const t = trackingFromHistory([{ note: 'تم ارسال الطلب الى شركة (سحاب)' }, { note: 'تم اصدار بوليصة شحن من شركة الشحن (سحاب للحلول اللوجستية (مبرد)) برقم شحنة (100576156528) ', created_by: { name: 'سحاب للحلول اللوجستية (مبرد)' } }]);
@@ -60,4 +60,24 @@ test('aramex: domestic vs international product, COD, notifications', () => {
 test('aramex notes: ERR75 explained in Arabic with code', () => {
   const t = notes({ Notifications: [{ Code: 'ERR75', Message: 'ClientInfo - Failed to login using Portal Service' }] });
   assert.match(t, /aramex\.com/); assert.match(t, /\(ERR75\)$/);
+});
+
+const PDF_URL = 'https://cdn.salla.sa/shipping-policy/307-4TdGb7ua.pdf';
+test('السجل مكتوب باسم المتجر: الشركة من النص مش من اسم المتجر', () => {
+  assert.deepEqual(trackingFromHistory([{ note: 'تم ارسال الطلب لشركة الشحن سمسا رقم الشحنة 291767985343 والخصم من المحفظة و رقم العملية 1723115928', created_by: { name: 'متجر تجريبي' } }]), { tracking: '291767985343', courier: 'سمسا' });
+});
+test('ملف البوليصة من سلة: من الشحنة، وإلا أمر الطباعة مرة واحدة، وإلا يفضل ناقص', async () => {
+  const run = async (ship, print, o = {}) => { const calls = []; const r = await sallaLabel(async (m, p) => { calls.push(m); return { status: 200, body: { data: m === 'get' ? [{ type: 'shipment', courier_name: 'سمسا', ...ship }] : print } }; }, { id: 9, ...o }); return [r.url, r.courier, calls.length]; };
+  assert.deepEqual(await run({ label: { url: PDF_URL } }), [PDF_URL, 'سمسا', 1]);
+  assert.deepEqual(await run({ label: null }, [{ message: PDF_URL }]), [PDF_URL, 'سمسا', 2]);
+  assert.deepEqual(await run({ label: null }, []), [null, 'سمسا', 2]);
+  assert.deepEqual(await run({ label: null }, [], { noLabel: true }), [null, 'سمسا', 1]);
+  assert.equal(findLabelUrl([{ type: 'return', label: { url: 'https://x.test/r.pdf' } }]), null);
+});
+test('الرابط بالإيد: ملفات بوليصات سلة بس', async () => {
+  assert.ok(isSallaLabel(PDF_URL)); for (const u of ['', 'http://127.0.0.1/a.pdf', 'https://evil.test/?u=' + PDF_URL, PDF_URL + '@evil.test/']) assert.equal(isSallaLabel(u), false);
+  let doc = { orders: [{ ref: '1', noLabel: true }, { ref: '2', pickup: true }] };
+  const db = { doc: () => ({}), runTransaction: fn => fn({ get: async () => ({ data: () => doc }), update: (_r, x) => { doc = { ...doc, ...x }; } }) };
+  await setLabel(db, 'w', 'b', 'x', '1', PDF_URL); assert.deepEqual(doc.orders[0], { ref: '1', noLabel: false, labelUrl: PDF_URL });
+  await assert.rejects(setLabel(db, 'w', 'b', 'x', '2', PDF_URL)); await assert.rejects(setLabel(db, 'w', 'b', 'x', '1', 'https://evil.test/a.pdf'));
 });
