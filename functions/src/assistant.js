@@ -145,6 +145,9 @@ export function taskRef(r, brandId, module) {
 }
 // مين يشوف كل ملاحظات شغل معيّن: الإدارة ومدير البراند ومدير القسم. غيرهم بيشوف اللي منه أو ليه بس.
 export const seesAllNotes = (me, brandId, module) => isBoss(me) || brandManagerOf(me, brandId) || me?.brands?.[brandId]?.modules?.[module] === 'manager';
+// «متابع الفريق» (brands[b].follower): يشوف مهام فريق البراند ويفكّرهم بس. مابينزّلش ولا بيعتمد، والحسابات برّه
+export const followsBrand = (me, brandId) => !!brandId && me?.brands?.[brandId]?.follower === true;
+export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, module) || (followsBrand(me, brandId) && !PRIVATE_MODULES.includes(module));
 export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
 
 // تجهيز مهام assign_tasks: بيرجّع المهام النضيفة أو يرمي خطأ بالسبب
