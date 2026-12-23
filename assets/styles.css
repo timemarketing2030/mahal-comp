@@ -930,3 +930,14 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 
 /* خانات الإدارة ماتخرجش بره الكارت على الموبايل */
 .adm input, .adm select, .adm textarea { max-width: 100%; box-sizing: border-box; }
+.mt-group { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.mt-group .mt-all { text-decoration:none; color:inherit; text-align:start; flex:1; min-width:0; padding:0; }
+.mt-subs { padding-inline-start:14px; border-inline-start:2px solid var(--line,#eee); margin:0 6px 4px; }
+.mt-subs[hidden] { display:none; }
+.mt-row.mt-sub { font-size:.95em; }
+/* منشن ماتقراش: علامة «@ مطلوب» على المحادثة من بره */
+.chat-item.ment { background:#fff4f2; }
+.ment-badge { background:#c62828; color:#fff; font-size:.72em; padding:1px 7px; border-radius:10px; white-space:nowrap; margin-inline-start:4px; }
+/* سحب وإفلات ملفات على المحادثة */
+.chat-pane { position:relative; }
+.chat-pane.drop::after { content:'⬇️ سيب الملفات هنا تتبعت'; position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(184,134,47,.12); border:2px dashed var(--brand,#b8862f); border-radius:14px; font-weight:700; color:var(--brand,#b8862f); z-index:20; pointer-events:none; }

@@ -67,7 +67,7 @@ export function replyOf(id, m) {
 }
 
 // تعديل/مسح: صاحب الرسالة بس، والمسح كمان للمدير. التعديل خلال يوم.
-export const EDIT_WINDOW_MS = 24 * 3600 * 1000;
+export const EDIT_WINDOW_MS = 7 * 24 * 3600 * 1000; // تعديل رسالتك خلال أسبوع
 export function canEditMsg(me, m, now = Date.now()) {
   if (!m || m.deleted || m.sticker || m.from !== me?.email) return false;
   const at = m.at?.toMillis?.() ?? new Date(m.at).getTime();

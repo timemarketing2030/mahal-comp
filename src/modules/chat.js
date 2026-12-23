@@ -2,7 +2,7 @@
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
-import { chatState, onChat, isUnread, chatAboutTask } from '../core/chat.js';
+import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
 import { isLeader, roleIn } from '../core/permissions.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 
@@ -81,17 +81,17 @@ export async function render({ store, member, user, brands = [] }) {
           isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null)),
       q, listBox);
     const itemEl = e => {
-      const unread = isUnread(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
+      const unread = isUnread(e.id, e.doc, s), ment = isMentioned(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
       const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
-      return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread ? ' unread' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
+      return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread || ment ? ' unread' : '') + (ment ? ' ment' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-name' },
           h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
           h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : 'لسه مفيش رسايل'),
-            mutedC ? h('small', {}, '🔕') : null, unread ? h('i', { class: 'dot' }) : null)));
+            mutedC ? h('small', {}, '🔕') : null, ment ? h('b', { class: 'ment-badge', title: 'حد عملك منشن هنا' }, '@ مطلوب') : unread ? h('i', { class: 'dot' }) : null)));
     };
     // الجديد الأول، وبعدين الأحدث
-    const order = items => items.sort((a, b) => (isUnread(b.id, b.doc, s) - isUnread(a.id, a.doc, s)) || sortKey(b).localeCompare(sortKey(a)));
+    const order = items => items.sort((a, b) => (isMentioned(b.id, b.doc, s) - isMentioned(a.id, a.doc, s)) || (isUnread(b.id, b.doc, s) - isUnread(a.id, a.doc, s)) || sortKey(b).localeCompare(sortKey(a)));
     const head = (t, items) => { const n = items.filter(e => isUnread(e.id, e.doc, s)).length; return h('small', { class: 'chat-group-t' }, t, n ? h('span', { class: 'chat-new' }, `${n} جديد`) : null); };
     const brandsN = new Set(list.filter(e => e.group === 'الأقسام').map(e => e.brandId)).size;
     listBox.replaceChildren(...groups.flatMap(g => {
@@ -112,7 +112,7 @@ export async function render({ store, member, user, brands = [] }) {
   }
 
   function openChat(id) {
-    active = id; offMsgs?.(); offMsgs = null; onDoc = null;
+    active = id; offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
     history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();
@@ -204,14 +204,27 @@ export async function render({ store, member, user, brands = [] }) {
     const tasksOf = async (em, n) => {
       panel.dataset.kind = 'mtasks'; panel.hidden = false;
       panel.replaceChildren(h('small', { class: 'muted' }, `⏳ مهام ${n}…`));
-      let list = [];
-      try { list = await store.call('teamTask', { action: 'of', email: em }); } catch { list = []; }
+      // مهام الفريق + شغل رحلة المنتج اللي عليه (منتج واقف عند مرحلته)
+      const [list, jw] = await Promise.all([store.call('teamTask', { action: 'of', email: em }).catch(() => []), journeyWork().then(l => l.filter(t => t.people.includes(em))).catch(() => [])]);
       if (panel.dataset.kind !== 'mtasks') return;
-      if (!list.length) { panel.replaceChildren(h('small', { class: 'muted' }, `مفيش مهام مفتوحة لـ ${n} من عندك أو من فريقك.`)); setTimeout(() => { if (panel.dataset.kind === 'mtasks') panel.hidden = true; }, 2500); return; }
+      if (!list.length && !jw.length) { panel.replaceChildren(h('small', { class: 'muted' }, `مفيش مهام مفتوحة لـ ${n} من عندك أو من فريقك.`)); setTimeout(() => { if (panel.dataset.kind === 'mtasks') panel.hidden = true; }, 2500); return; }
       const today = new Date().toISOString().slice(0, 10);
+      const ago = iso => { const d = iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : 0; return d >= 1 ? `من ${d} يوم` : 'النهارده'; };
       panel.replaceChildren(h('div', { class: 'mt-head' }, h('b', {}, `📋 مهام ${n} المفتوحة`), h('button', { class: 'link', onclick: () => { panel.hidden = true; input.focus(); } }, 'من غير مهمة ✕')),
-        ...list.map(t => h('button', { class: 'mt-row', onclick: () => { aboutTask = t; aboutLink = null; setCtx(); panel.hidden = true; input.focus(); } },
-          h('span', {}, '📋 ', t.title), t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null)));
+        // شغل الرحلة متجمع بالمرحلة: تختار المرحلة كلها (مجمع) أو تفتح وتختار منتج واحد (مفرد)
+        ...(jw.length ? [h('small', { class: 'mt-brand' }, `🧭 رحلة المنتج (${jw.length})`), ...[...jw.reduce((m, t) => m.set(t.brandId + '|' + t.step.id, [...(m.get(t.brandId + '|' + t.step.id) || []), t]), new Map()).values()].flatMap(G => {
+          const st = G[0].step, one = t => h('button', { class: 'mt-row mt-sub', onclick: () => {
+            aboutLink = { brandId: t.brandId, module: 'products', tab: 'journey:mine', step: st.id, item: t.item, label: t.title.slice(0, 80), icon: st.icon || '🏷️' }; aboutTask = null; setCtx(); panel.hidden = true; input.focus();
+          } }, h('span', {}, t.ret ? '↩️ ' : '🏷️ ', t.name || t.sku, t.sku && t.name ? h('small', { class: 'muted', dir: 'ltr' }, ' ' + t.sku) : null), h('small', { class: 'pill ' + (t.ret ? 'red' : 'gray') }, t.ret ? 'راجعة بملاحظة' : ago(t.since)));
+          if (G.length === 1) return [one(G[0])];
+          const subs = G.map(one), box = h('div', { class: 'mt-subs', hidden: G.length > 3 }, ...subs), back = G.filter(t => t.ret).length;
+          const tog = h('button', { class: 'link', onclick: ev => { ev.stopPropagation(); box.hidden = !box.hidden; tog.textContent = box.hidden ? `▾ اختار منتج (${G.length})` : '▴ اقفل'; } }, box.hidden ? `▾ اختار منتج (${G.length})` : '▴ اقفل');
+          return [h('div', { class: 'mt-row mt-group' }, h('button', { class: 'link mt-all', onclick: () => {
+            aboutLink = { brandId: G[0].brandId, module: 'products', tab: 'journey:mine', step: st.id, label: `${st.name} · ${G.length} منتج`, icon: st.icon || '🧭' }; aboutTask = null; setCtx(); panel.hidden = true; input.focus();
+          } }, h('span', {}, st.icon || '🧭', ' ', h('b', {}, st.name), ` · ${G.length} منتج`, back ? h('small', { style: 'color:#b3261e' }, ` (${back} راجعة)`) : null), h('small', { class: 'muted' }, ' كلهم مع بعض')), tog), box];
+        })] : []),
+        ...(list.length ? [jw.length ? h('small', { class: 'mt-brand' }, '✅ مهام الفريق') : null, ...list.map(t => h('button', { class: 'mt-row', onclick: () => { aboutTask = t; aboutLink = null; setCtx(); panel.hidden = true; input.focus(); } },
+          h('span', {}, '📋 ', t.title), t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null))] : []));
     };
     // 🧭 مرحلة في رحلة المنتج (أو قسم): الرسالة فيها لينك بيودّي على الجزء ده، والناس اللي على المرحلة بيتعملهم منشن
     const stagesPick = async () => {
@@ -336,6 +349,13 @@ export async function render({ store, member, user, brands = [] }) {
     });
     // مرفقات: زرار 📎، أو لزق صورة، أو سحبها على المحادثة
     const fileIn = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { sendFiles([...fileIn.files]); fileIn.value = ''; } });
+    // سحب وإفلات: اسحب صور أو ملفات من الجهاز على المحادثة فتتبعت
+    const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
+    let dragN = 0;
+    pane.ondragenter = ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragN++; pane.classList.add('drop'); };
+    pane.ondragover = ev => { if (hasFiles(ev)) { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; } };
+    pane.ondragleave = () => { if (--dragN <= 0) { dragN = 0; pane.classList.remove('drop'); } };
+    pane.ondrop = ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragN = 0; pane.classList.remove('drop'); const fs = [...ev.dataTransfer.files]; if (fs.length) sendFiles(fs); };
     const sendFiles = async files => {
       for (const f of files.slice(0, 10)) {
         alertBox.textContent = `⏳ بيرفع ${f.name}…`;
@@ -483,7 +503,7 @@ export async function render({ store, member, user, brands = [] }) {
         REACTIONS.slice(0, 6).map(r => h('button', { title: 'تفاعل', onclick: ev => { ev.stopPropagation(); act(m, 'react', { emoji: r }); } }, r)),
         h('button', { title: 'رد', onclick: ev => { ev.stopPropagation(); startReply(m); } }, '↩️'),
         !m.sticker ? h('button', { title: 'نسخ', onclick: ev => { ev.stopPropagation(); navigator.clipboard?.writeText(m.text); } }, '📋') : null,
-        mine && !m.sticker && Date.now() - new Date(m.at) < 86400000 ? h('button', { title: 'تعديل', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
+        mine && !m.sticker && !m.task && Date.now() - new Date(m.at) < 7 * 86400000 ? h('button', { title: 'عدّل الرسالة', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
         canPinHere ? h('button', { title: 'ثبّت فوق المحادثة', onclick: ev => { ev.stopPropagation(); act(m, 'pin'); } }, '📌') : null,
         isLeader(member) && !m.sticker ? h('button', { title: 'اعملها مهمة', onclick: ev => { ev.stopPropagation(); toTask(m); } }, '✅') : null,
         mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
