@@ -35,6 +35,7 @@ function msgBody(m, people) {
 }
 const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(n / 1024)) + ' ك.ب';
 const fileIcon = t => /pdf/.test(t) ? '📕' : /sheet|excel|csv/.test(t) ? '📊' : /word|document/.test(t) ? '📝' : /video/.test(t) ? '🎬' : /audio/.test(t) ? '🎵' : /zip|rar|7z/.test(t) ? '🗜️' : '📎';
+const chatCloser = {}; let actId = null; // actId = الرسالة اللي أزرارها مفتوحة (عشان تفضل مفتوحة لو الرسايل اترسمت تاني) // الـ listener بتاع «اقفل لما تضغط بره» (واحد بس في المرة)
 const shortTime = iso => iso ? new Date(iso).toLocaleTimeString('ar-EG', { timeStyle: 'short' }) : '';
 const listTime = iso => {
   if (!iso) return '';
@@ -173,6 +174,15 @@ export async function render({ store, member, user, brands = [] }) {
     sendBtn.onclick = send;
     // لوحة الإيموجي/الستيكرات/المنشن (تحت الرسايل)
     const panel = h('div', { class: 'chat-panel', hidden: true });
+    // أي حاجة مفتوحة (قايمة إيموجي/منشن/مهام، أو أزرار رسالة) بتقفل لما تضغط في أي حتة تانية أو Esc
+    const closeOpen = ev => {
+      if (!pane.isConnected) return document.removeEventListener('pointerdown', closeOpen, true);
+      const t = ev.target;
+      if (!t.closest?.('.msg-row.act')) { actId = null; msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); }
+      if (!panel.hidden && !t.closest?.('.chat-panel, .chat-tools, .chat-input textarea')) panel.hidden = true;
+    };
+    document.removeEventListener('pointerdown', chatCloser.fn || (() => {}), true); chatCloser.fn = closeOpen;
+    document.addEventListener('pointerdown', closeOpen, true);
     const showPanel = (kind) => {
       if (!panel.hidden && panel.dataset.kind === kind) { panel.hidden = true; return; }
       panel.dataset.kind = kind; panel.hidden = false;
@@ -359,7 +369,7 @@ export async function render({ store, member, user, brands = [] }) {
     const hashAt = () => { const pos = input.selectionStart ?? 0, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) taskPick(m[2]); else if (panel.dataset.kind === 'tpick' && !panel.hidden) panel.hidden = true; };
     input.addEventListener('input', () => { mentionAt(); hashAt(); grow(); });
     input.addEventListener('keydown', ev => {
-      if (ev.key === 'Escape') { if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
+      if (ev.key === 'Escape') { actId = null; msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); if (!panel.hidden) panel.hidden = true; else cancelCtx(); return; }
       if (ev.key === 'ArrowUp' && !input.value && !editing) { // سهم لفوق = عدّل آخر رسالة ليك
         const mine = [...last].reverse().find(m => m.from === s.email && !m.deleted && !m.sticker);
         if (mine) { ev.preventDefault(); startEdit(mine); } return;
@@ -537,9 +547,9 @@ export async function render({ store, member, user, brands = [] }) {
         : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
       const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },
         h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
-      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : ''), 'data-id': m.id },
+      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : '') + (actId === m.id ? ' act' : ''), 'data-id': m.id },
         !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
-        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); } },
+        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); actId = on ? null : m.id; } },
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           quote, body, m.link && !m.deleted ? linkChip(m.link) : null, !m.deleted && Array.isArray(m.links) ? m.links.map(linkChip) : null,
           h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
@@ -547,6 +557,8 @@ export async function render({ store, member, user, brands = [] }) {
           mine && !m.deleted && !isDm ? seenLine(m) : null,
           bar),
         );
+      // أي زرار في أزرار الرسالة (تفاعل، رد، تعديل…) بيقفلها بعد ما يشتغل
+      bar?.addEventListener('click', ev => { if (ev.target.closest('button')) { actId = null; setTimeout(() => row.classList.remove('act'), 0); } }, true);
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
     };
