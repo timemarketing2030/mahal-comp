@@ -166,3 +166,28 @@ test('رفض نقطة الخريطة: الطلب بيستنى لحد ما الن
   assert.notEqual(b.ok, false); assert.equal(b.addressIssue, undefined);
   const c = (await plan(t, { ships: at({ latitude: 0, longitude: 0 }), rules })).p; assert.notEqual(c.ok, false); // أول محاولة: مابنمنعهاش
 });
+
+test('الإصدار الفعلي: نقطة العنوان بتتجاب من العنوان الوطني وبتتبعت مع التحويل، ولو ماتجابتش بيقف بالسبب', async t => {
+  const rules = { ...RULE_DEFAULTS, convertMatch: 'شركة أ', convertToId: '7', convertToName: 'سحاب' };
+  const run = async post => {
+    const db = mem({ 'w/secrets/b_salla': { accessToken: 't' }, 'w/secrets/b_nat': { apiKey: 'KEY' }, 'w/brands/b': { channels: [{ type: 'national_address', status: 'live', secretKey: 'b_nat' }] } });
+    let put = null; const acts = [];
+    t.mock.method(globalThis, 'fetch', async (u, i) => {
+      if (/address\.gov\.sa/.test(u)) return { ok: true, status: 200, json: async () => ({ success: true, Addresses: [{ PostCode: post, Latitude: '29.9', Longitude: '40.2' }] }) };
+      const { url, method, payload } = JSON.parse(i.body); const R = (data, status = 200) => ({ status: 200, json: async () => ({ status, body: status < 300 ? { data } : data }) });
+      if (method === 'put') { put = payload; return payload.ship_to.geo_coordinates ? R({ amounts: { total: { amount: 50 } } }) : R({ error: { message: 'alert.invalid_fields', fields: { 'ship_to.geo_coordinates': ['مطلوب'] } } }, 422); }
+      if (/orders\/actions/.test(url)) { acts.push(payload); return R([{ status: 'ok' }]); }
+      if (/shipments$/.test(url)) return R([{ type: 'shipment', courier_id: put?.ship_to.geo_coordinates ? 7 : 1, courier_name: put?.ship_to.geo_coordinates ? 'سحاب' : 'شركة أ', ship_to: { country_id: 1, city_id: 2, country_code: 'SA', short_address: 'ABCD1234', postal_code: '11111', latitude: 0, longitude: 0 } }]);
+      if (/histories/.test(url)) return R([]);
+      const o = { id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, amounts: { shipping_cost: { amount: 24 } } };
+      return R(/orders\/9$/.test(url) ? o : [o]);
+    });
+    const go = dryRun => issueOnSalla(db, 'w', 'b', [{ ref: '1', courier: '', flags: '' }], { dryRun, rules, relayInfo: { url: 'http://x', key: 'k' } });
+    return { p: (await go(false)).plan[0], put, acts, go, db };
+  };
+  const a = await run('11111');
+  assert.equal(a.p.ok, true, a.p.msg); assert.deepEqual(a.put.ship_to.geo_coordinates, { lat: 29.9, lng: 40.2 }); assert.equal(a.put.shipping_cost, 24); assert.equal(a.acts.length, 1);
+  const b = await run('99999');
+  assert.equal(b.p.ok, false); assert.match(b.p.msg, /مش مطابق.*نقطة على الخريطة/); assert.equal(b.acts.length, 0);
+  assert.match((await b.go(true)).plan[0].msg, /مش مطابق/); assert.equal((await b.go(true)).plan[0].skip, true);
+});
