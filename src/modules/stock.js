@@ -252,8 +252,8 @@ export async function render({ store, brand, role }) {
   }
 
   // الأقسام: الرئيسي زي ما هو على المتجر، ومنه الفرعي. ui.cat = القسم الرئيسي ('' = الكل)، ui.sub = الفرعي جواه
-  const NONE = '-', nameOf = id => id === NONE ? 'من غير قسم' : (d.cats || []).find(c => c.id === id)?.name || 'قسم';
-  const mainsOf = r => r.in?.length ? [...new Set(r.in.map(p => p[0]))] : [NONE];
+  const NONE = '-', nameOf = id => id === NONE ? 'من غير قسم' : (d.cats || []).find(c => c.id === id)?.name || (id.startsWith('n:') ? id.slice(2) : 'قسم');
+  const mainsOf = r => r.in?.length ? [...new Set(r.in.map(p => p[0]))] : r.cat ? ['n:' + r.cat] : [NONE]; // السيرفر القديم بيبعت cat بس
   const subsOf = (r, m) => { const l = (r.in || []).filter(p => p[0] === m).map(p => p[1] || NONE); return l.length ? l : [NONE]; };
   const tally = (rows, keys) => { const m = new Map(); rows.forEach(r => keys(r).forEach(k => m.set(k, (m.get(k) || 0) + 1))); return [...m].sort((a, b) => (a[0] === NONE) - (b[0] === NONE) || b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0]), 'ar')); };
   const mains = () => tally(d.rows, mainsOf);
@@ -299,7 +299,7 @@ export async function render({ store, brand, role }) {
           [['', 'كل الأقسام', d.rows.length], ...all.map(([c, n]) => [c, nameOf(c), n])].map(([k, l, n]) => h('option', { value: k, selected: ui.cat === k }, `${l} (${n})`))) : null),
       sb.length > 1 ? h('div', { class: 'stk-subs', role: 'group', 'aria-label': 'الأقسام الفرعية' }, [['', 'الكل', M.length], ...sb.map(([c, n]) => [c, c === NONE ? 'من غير قسم فرعي' : nameOf(c), n])]
         .map(([k, l, n]) => h('button', { type: 'button', class: ui.sub === k ? 'on' : '', 'aria-pressed': String(ui.sub === k), onclick: () => { ui.sub = k; ui.n = PAGE; draw(); } }, l, h('small', {}, String(n))))) : '',
-      role === 'manager' && ui.cat && ui.cat !== NONE ? h('div', { class: 'stk-home small' }, d.homeCat === ui.cat
+      role === 'manager' && Array.isArray(d.cats) && ui.cat && ui.cat !== NONE ? h('div', { class: 'stk-home small' }, d.homeCat === ui.cat
         ? [h('span', {}, '⭐ الشاشة بتفتح على القسم ده عند الكل'), h('button', { class: 'link', onclick: () => setHome('') }, 'شيله')]
         : h('button', { class: 'link', onclick: () => setHome(ui.cat) }, '☆ خلّي الشاشة تفتح على القسم ده')) : '',
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
