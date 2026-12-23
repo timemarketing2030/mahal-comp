@@ -297,7 +297,8 @@ function renderShell(brand, mods, main, active) {
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
       h('button', { class: 'link', onclick: signOut }, 'خروج')));
 
-  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات' }, '🔔', h('b', { class: 'badge' }));
+  // الجرس بيفتح قايمة عايمة (آخر الإشعارات + امسح الكل + لينك الصفحة كلها)
+  const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات', onclick: e => { e.preventDefault(); e.stopPropagation(); toggleNotePanel(bell, here); } }, '🔔', h('b', { class: 'badge' }));
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
@@ -313,6 +314,28 @@ function renderShell(brand, mods, main, active) {
       main)));
 }
 let offBell = null, offChatBadge = null;
+
+// القايمة العايمة بتاعة الجرس. بتتقفل بالضغط برّه، Esc، فتح إشعار، أو تغيير الصفحة.
+let notePanel = null;
+function closeNotePanel() { notePanel?.remove(); notePanel = null; }
+async function toggleNotePanel(bell, here) {
+  if (notePanel) return closeNotePanel();
+  const { noteList, clearAll } = await import('./modules/notifications.js');
+  const panel = notePanel = h('div', { class: 'note-pop', role: 'dialog', 'aria-label': 'الإشعارات', onclick: e => e.stopPropagation() },
+    h('div', { class: 'note-pop-head' }, h('b', {}, '🔔 الإشعارات'),
+      h('button', { class: 'link danger', onclick: () => clearAll(store) }, '🗑 امسح الكل'),
+      h('button', { class: 'link', title: 'اقفل', onclick: closeNotePanel }, '✕')),
+    h('div', { class: 'note-pop-body' }, noteList(store, { limit: 30, onGo: closeNotePanel })),
+    h('a', { class: 'note-pop-foot', href: `#/${here}/notifications`, onclick: closeNotePanel }, 'كل الإشعارات وإرسال إشعار ←'));
+  document.body.append(panel);
+  panel.style.top = Math.max(8, bell.getBoundingClientRect().bottom + 6) + 'px';
+  const away = e => { if (!panel.isConnected) return done(); if (!panel.contains(e.target) && !bell.contains(e.target)) closeNotePanel(); };
+  const esc = e => { if (e.key === 'Escape') closeNotePanel(); };
+  const done = () => { document.removeEventListener('click', away); document.removeEventListener('keydown', esc); window.removeEventListener('hashchange', closeNotePanel); };
+  document.addEventListener('click', away); document.addEventListener('keydown', esc); window.addEventListener('hashchange', closeNotePanel);
+  const obs = new MutationObserver(() => { if (!panel.isConnected) { done(); obs.disconnect(); } });
+  obs.observe(document.body, { childList: true });
+}
 
 // شريط «فعّل الإشعارات»: بيفضل ظاهر لحد ما الجهاز يتسجل (أو الشخص يقول «بعدين» = يختفي 3 أيام)
 function pushBar() {

@@ -2,27 +2,55 @@
 import { h, card, empty } from '../core/ui.js';
 import { notifications, onNotifications } from '../core/presence.js';
 import { MODULES } from './index.js';
+import { uiConfirm } from '../core/dialog.js';
 
 const TYPE_ICON = { chat: '💬', report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
-export async function render({ store, member, brands, user }) {
-  const list = h('ul', { class: 'list notes' });
-  const draw = items => list.replaceChildren(...(items.length ? items.map(n => h('li', { class: n.read ? '' : 'unread' },
-    h('div', { class: 'note-body', onclick: () => { if (!n.read) store.readNotification(n.id).catch(() => {}); if (n.link) location.hash = n.link.replace(/^#/, ''); } },
-      h('b', {}, TYPE_ICON[n.type] || '🔔', ' ', n.title),
-      n.body ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, n.body) : null,
-      h('small', { class: 'muted' }, when(n.at), n.from?.name ? ' · من ' + n.from.name : '')),
-    h('div', { class: 'chips' },
-      /^https:\/\//.test(n.url || '') ? h('a', { class: 'btn', href: n.url, target: '_blank', rel: 'noopener', onclick: () => { if (!n.read) store.readNotification(n.id).catch(() => {}); } }, '↗ افتحه على المنصة') : null,
-      !n.read && h('button', { class: 'link', onclick: () => store.readNotification(n.id) }, 'اتقرا'),
-      h('button', { class: 'link danger', onclick: () => store.deleteNotification(n.id) }, 'امسح'))))
-    : [h('li', {}, empty('مفيش إشعارات لسه.'))]));
-  draw(notifications());
-  const off = onNotifications(items => { if (!list.isConnected) return off(); draw(items); });
-  const readAll = h('button', { onclick: () => notifications().filter(n => !n.read).forEach(n => store.readNotification(n.id).catch(() => {})) }, '✓ علّم الكل مقروء');
+// مجرد ما تشوف الإشعارات بتتعلّم مقروءة (مفيش زرار «اتقرا»). اللي كانت جديدة تفضل منوّرة لحد ما تقفل القايمة.
+export function markSeen(store) {
+  const fresh = notifications().filter(n => !n.read);
+  fresh.forEach(n => store.readNotification(n.id).catch(() => {}));
+  return new Set(fresh.map(n => n.id));
+}
 
-  const out = h('div', { class: 'grid' }, card('الإشعارات', h('div', { class: 'chips' }, readAll, h('a', { class: 'btn', href: '#/all/me' }, '📱 فعّل الإشعارات على موبايلك')), list));
+export async function clearAll(store) {
+  const all = notifications();
+  if (!all.length) return;
+  if (!(await uiConfirm(`تمسح الإشعارات كلها (${all.length})؟`, { ok: 'امسح الكل', danger: true }))) return;
+  await Promise.all(all.map(n => store.deleteNotification(n.id).catch(() => {})));
+}
+
+// قايمة الإشعارات (في الصفحة وفي القايمة العايمة). onGo: بيتنده لما تفتح إشعار (القايمة العايمة بتقفل).
+export function noteList(store, { limit = 0, onGo } = {}) {
+  const list = h('ul', { class: 'list notes' });
+  let fresh = markSeen(store);
+  const draw = all => {
+    const items = limit ? all.slice(0, limit) : all;
+    list.replaceChildren(...(items.length ? items.map(n => h('li', { class: n.read && !fresh.has(n.id) ? '' : 'unread' },
+      h('div', { class: 'note-body', onclick: () => { if (!n.read) store.readNotification(n.id).catch(() => {}); onGo?.(); if (n.link) location.hash = n.link.replace(/^#/, ''); } },
+        h('b', {}, TYPE_ICON[n.type] || '🔔', ' ', n.title),
+        n.body ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, n.body) : null,
+        h('small', { class: 'muted' }, when(n.at), n.from?.name ? ' · من ' + n.from.name : '')),
+      h('div', { class: 'chips' },
+        /^https:\/\//.test(n.url || '') ? h('a', { class: 'btn', href: n.url, target: '_blank', rel: 'noopener' }, '↗ افتحه على المنصة') : null,
+        h('button', { class: 'link danger', title: 'امسح', onclick: e => { e.stopPropagation(); store.deleteNotification(n.id); } }, '✕'))))
+      : [h('li', {}, empty('مفيش إشعارات.'))]));
+  };
+  draw(notifications());
+  // إشعار جديد وصل والقايمة مفتوحة ← يتعلّم مقري هو كمان ويفضل منوّر
+  const off = onNotifications(items => {
+    if (!list.isConnected) return off();
+    markSeen(store).forEach(id => fresh.add(id));
+    draw(items);
+  });
+  return list;
+}
+
+export async function render({ store, member, brands, user }) {
+  const list = noteList(store);
+  const wipe = h('button', { class: 'danger', onclick: () => clearAll(store) }, '🗑 امسح الكل');
+  const out = h('div', { class: 'grid' }, card('الإشعارات', h('div', { class: 'chips' }, wipe, h('a', { class: 'btn', href: '#/all/me' }, '📱 فعّل الإشعارات على موبايلك')), list));
   const box = composer({ store, member, brands, user });
   if (box) out.append(box);
   if ((member.isOwner || member.isAdmin) && store.mode !== 'demo') out.append(pushStatus(store));
