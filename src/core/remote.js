@@ -21,8 +21,14 @@ function nativeStudio(store, brand, email) {
   const one = async (col, id) => (col === 'rows' && id.startsWith('team__') ? await list(col, F.where('s', '==', 'الفريق')) : await list(col)).find(d => d.id === id) || null;
   return Promise.resolve({ F, list, one, email: String(email || '').toLowerCase(), native: true, brandId: brand.id, token: async () => { throw new Error('الإجراء ده لسه بيتنقل للمنصة.'); } });
 }
+// المبيعات جوه المنصة (brand.modules.sales.native): نفس واجهة قاعدة التطبيق القديم { F, db, list, one } بس على
+// brands/<b>/m/sales/… في قاعدة المنصة وبدخول الشخص نفسه، فشاشات المبيعات مابتتغيرش.
+export const salesNative = brand => !!brand?.modules?.sales?.native;
+// القسم ليه بيانات يقراها؟ (من المنصة، أو من تطبيق قديم مربوط بالبراند)
+export const salesReady = brand => salesNative(brand) || !!brand?.modules?.sales?.legacyUrl;
 export function remoteDb(store, app, brand, email) {
   if (app === 'studio' && studioNative(brand)) return nativeStudio(store, brand, email);
+  if (app === 'sales' && salesNative(brand)) return store.moduleDb ? Promise.resolve(store.moduleDb(brand.id, 'sales')) : Promise.reject(new Error('المبيعات محتاجة دخول حقيقي (مش الوضع التجريبي).'));
   if (!conns[app]) conns[app] = (async () => {
     const cfg = REMOTE_APPS[app]; if (!cfg) throw new Error('نظام مش معروف');
     const [{ initializeApp, getApps }, A, F] = await Promise.all([import(`${FBV}/firebase-app.js`), import(`${FBV}/firebase-auth.js`), import(`${FBV}/firebase-firestore.js`)]);

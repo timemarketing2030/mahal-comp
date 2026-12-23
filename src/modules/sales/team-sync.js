@@ -1,7 +1,7 @@
 // فريق تطبيق المبيعات بقى بيتعمل من فريق المنصة (الإدارة ← الفريق) بدل شاشته اللي جوه التطبيق.
 // دور القسم في المنصة ← دور التطبيق: مدير القسم أو مدير النظام = مدير النظام، المالك أو مشاهد = مالك (قراية بس)،
 // سيلز / خدمة عملاء / الاتنين = موظف بالاختصاصات دي. بيتكتب في config/team (managedBy: 'mahal')، والتطبيق بيعرض الفريق قراية بس.
-import { remoteDb } from '../../core/remote.js';
+import { remoteDb, salesReady } from '../../core/remote.js';
 
 const ALL = ['cust', 'carts', 'sat', 'leads'];
 // الموظف اللي من غير اختصاصات في التطبيق = كل الاختصاصات (زي التطبيق نفسه)
@@ -40,14 +40,16 @@ export function teamDiff(cur, want) {
   return out;
 }
 
-export async function syncSalesTeam(store, brandId, { force = false } = {}) {
-  const R = await remoteDb(store, 'sales');
-  const cur = (await R.one('config', 'team')) || {};
-  const { team, problems } = wantedTeam(await store.members(), brandId, cur);
+export async function syncSalesTeam(store, brand, { force = false } = {}) {
+  if (!salesReady(brand)) return { ok: true, changed: false };
+  const R = await remoteDb(store, 'sales', brand), old = await R.one('config', 'team'), cur = old || {};
+  if (R.native && !old) force = true; // براند جديد على المنصة: مفيش فريق قديم نسأل عنه
+  const { team, problems } = wantedTeam(await store.members(), brand.id, cur);
   const same = canon(cur) === canon(team);
   if (same && cur.managedBy === 'mahal') return { ok: true, changed: false };
   if (problems.length) return { ok: false, problems };
   if (cur.managedBy !== 'mahal' && !force) return { ok: false, needsAdopt: true, diff: teamDiff(cur, team) };
-  await R.F.updateDoc(R.F.doc(R.db, 'config', 'team'), { ...team, managedBy: 'mahal', syncedAt: new Date().toISOString() });
+  const ref = R.F.doc(R.db, 'config', 'team'), data = { ...team, managedBy: 'mahal', syncedAt: new Date().toISOString() };
+  await (old ? R.F.updateDoc(ref, data) : R.F.setDoc(ref, data));
   return { ok: true, changed: true };
 }

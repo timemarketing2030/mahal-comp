@@ -10,6 +10,9 @@ export const BATCH_BYTES = 4e6;    // حجم الطلب الواحد للوسي�
 export const SKIP_COLLECTIONS = new Set(['secrets', 'orders_raw', 'sessions', 'notifications', 'pushTokens', 'passkeys',
   'passkeyChallenges', 'pwreq', 'aiUsage', 'aiChats', 'chatPrefs', 'backup']);
 
+// نفس الفكرة لمسارات بعينها: بيانات عملاء المبيعات فيها أرقامهم صريحة وصور محادثاتهم، فمابتروحش شيت
+export const SKIP_PATHS = new Set(['carts', 'contacts', 'customers', 'followups', 'leads', 'owners', 'pace', 'plans', 'proofs', 'replies', 'sends'].map(c => `m/sales/${c}`));
+
 // أي حقل اسمه شبه مفتاح/توكن/باسورد بيتشال في أي مستوى
 const SECRET_KEY = /(token|secret|password|passwd|apikey|api_key|private_?key|client_?secret|credential|^key$|refresh)/i;
 

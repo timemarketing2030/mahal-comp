@@ -28,7 +28,7 @@ const PRETTY = {
 
 // بيلف على مجموعة ومجموعاتها الفرعية، ويجمّع المستندات حسب «شكل المسار» (معرّفات المستندات بتبقى *)
 async function walk(col, rel, groups, depth = 0, skip = new Set()) {
-  if (B.SKIP_COLLECTIONS.has(col.id) || skip.has(rel)) return;
+  if (B.SKIP_COLLECTIONS.has(col.id) || B.SKIP_PATHS.has(rel) || skip.has(rel)) return;
   const snap = col.id === 'events' && depth === 0
     ? await col.where('at', '>=', new Date(Date.now() - EVENTS_DAYS * 864e5)).get()
     : await col.get();

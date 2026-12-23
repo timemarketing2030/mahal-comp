@@ -26,7 +26,7 @@ const least = (list, load) => { const r = list.slice().sort((a, b) => load[a] - 
 const noWhatsapp = async (S, p) => { const L = await S.where('contacts', ['p', '==', p]), back = new Set(L.filter(c => c.st === 'undo').map(c => c.replaces)); return L.some(c => c.st === 'nowa' && !back.has(c.id)); };
 
 export async function applyCarts(S, team, { carts = [], won = {} }, now = Date.now()) {
-  const reps = repsWith(team, 'carts'); if (!reps.length) throw new Error('مفيش موظفين في تطبيق المبيعات.');
+  const reps = repsWith(team, 'carts'); if (!reps.length) throw new Error('مفيش موظفين في فريق المبيعات.');
   const min = +(team.cartMin ?? 100), iso = new Date(now).toISOString(), today = riyadh(now), out = { added: 0, won: 0, lost: 0, small: 0 };
   const open = await S.where('carts', ['outcome', '==', 'open']), load = Object.fromEntries(reps.map(r => [r, 0]));
   for (const k of open) if (k.rep in load) load[k.rep]++;
@@ -129,7 +129,7 @@ const counted = (c, o) => (c.ls || '') > o.date || c.lastOrder === String(o.ref)
 const satLate = (o, today) => { const d = o.deliveredAt ? plus(1, riyadh(o.deliveredAt)) : o.completedAt ? plus(10, riyadh(o.completedAt)) : ''; return d < plus(-7, today); };
 
 export async function applyOrders(S, team, list, now = Date.now()) {
-  const reps = Object.keys(team.reps || {}); if (!reps.length) throw new Error('مفيش موظفين في تطبيق المبيعات.');
+  const reps = Object.keys(team.reps || {}); if (!reps.length) throw new Error('مفيش موظفين في فريق المبيعات.');
   const custReps = repsWith(team, 'cust'), satReps = repsWith(team, 'sat'), load = Object.fromEntries(reps.map(r => [r, 0])), satLoad = Object.fromEntries(satReps.map(r => [r, 0]));
   for (const f of await S.where('followups', ['status', 'in', ['open', 'wait']])) if (f.rep in satLoad) satLoad[f.rep]++;
   const iso = new Date(now).toISOString(), today = riyadh(now), windowMs = Math.max(1, +(team.leadDays || 3)) * DAY;

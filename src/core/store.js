@@ -442,6 +442,13 @@ async function firebaseStore() {
     // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
     async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
+    // قاعدة قسم كاملة لشاشة بتكتب استعلاماتها بنفسها (المبيعات): db = مستند القسم، فأي collection/doc جواه بيبقى تحت brands/<b>/m/<mod>/…
+    moduleDb(brandId, mod) {
+      const base = fs.doc(db, ws('brands', brandId, 'm', mod)), F = { ...fs, writeBatch: () => fs.writeBatch(db) };
+      return { F, db: base, native: true, email: auth.currentUser?.email?.toLowerCase(), token: () => auth.currentUser.getIdToken(),
+        list: (col, ...q) => all(ws('brands', brandId, 'm', mod, col), ...q),
+        async one(col, id) { const s = await fs.getDoc(fs.doc(base, col, String(id))); return s.exists() ? { id: s.id, ...s.data() } : null; } };
+    },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async doneTasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', true)); },
     // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)

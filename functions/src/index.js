@@ -3,7 +3,8 @@
 import { salesSyncData } from './sales-sync.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
 import { runSync, libraryItems, updateTplRank } from './sales-write.js';
-import { salesReader, salesFs, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesReader, salesFs, nativeFs, salesOn, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesMoveHandler } from './sales-move.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
 import { initializeApp } from 'firebase-admin/app';
@@ -978,7 +979,10 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
   res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type'); res.set('Access-Control-Allow-Methods', 'POST');
   if (req.method === 'OPTIONS') return res.status(204).send('');
   try {
-    const tok = await verifyFor('sales', String(req.get('authorization') || '').replace(/^Bearer /, ''));
+    // الدخول بمفتاح المنصة، أو بمفتاح التطبيق القديم لحد ما يتقفل
+    const jwt = String(req.get('authorization') || '').replace(/^Bearer /, '');
+    const tok = await getAuth().verifyIdToken(jwt).catch(() => verifyFor('sales', jwt));
+    if (!tok.email_verified) return res.status(401).json({ error: 'لازم تسجّل دخول.' });
     const email = String(tok.email || '').toLowerCase();
     const m = email && (await db.doc(`${WS}/members/${email}`).get()).data();
     const brandId = await salesAppBrand(req);
@@ -988,8 +992,14 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     const { action, args = {} } = req.body || {};
     if (action === 'customer') {
       const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.phone || '').replace(/\D/g, '') });
-      // التتبع والمرحلة من لوحة تجهيز الطلبات (سلة مابتديش الشحنات لتطبيقنا)
-      try {
+      const brandDoc = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+      // التتبع من طلبات المنصة، ولو البيانات لسه في التطبيق القديم فمن لوحة تجهيز الطلبات
+      if (brandDoc?.modules?.sales?.native) try {
+        const refs = out.orders.map(o => String(o.ref)).slice(0, 30);
+        const mine = refs.length ? (await db.collection(`${WS}/brands/${brandId}/orders`).where('number', 'in', refs).get()).docs.map(d => d.data()) : [];
+        for (const m of mine) { const o = out.orders.find(x => String(x.ref) === String(m.number)); if (o && m.shipping) { o.tracking = m.shipping.tracking || o.tracking || ''; o.courier = m.shipping.provider || o.courier || ''; } }
+      } catch (e) { out.boardError = e.message; }
+      else try {
         const cfg = await boardConfig(db, WS, brandId);
         const board = await boardCall(cfg, { role: 'manager', name: 'المبيعات' }, 'getData', []) // قراءة بس;
         const by = new Map((board.orders || []).map(o => [String(o['رقم الطلب']), o]));
@@ -1891,39 +1901,44 @@ export const salesAttr = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   return { ok: true, ...await recordAttr(db, WS, brandId, (Array.isArray(rows) ? rows : []).slice(0, 3000)) };
 });
 
+// نقل بيانات المبيعات من التطبيق القديم لقاعدة المنصة (مدير النظام بس، شاشة «نقل البيانات»)
+export const salesMove = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '1GiB' }, salesMoveHandler(db, WS));
+
 // سحب سلة لقاعدة المبيعات ومكتبة الآراء من السيرفر (كانوا شغالين من التطبيق القديم وهو مفتوح).
 // modules.sales.serverSync: true = شغال، false = مقفول، ولسه مااتحددش = تجربة من غير أي كتابة (الأعداد في m/sales/status/server).
-async function salesServerSync(brandId, on, ref, prev, R, now) {
+async function salesServerSync(brandId, on, ref, prev, fs, R, now) {
   if (on === false) return;
   const at = new Date(now).toISOString(), dry = on !== true;
   if (dry && now - Date.parse(prev.sync?.at || 0) < 55 * 60e3) return; // التجربة مابتغيّرش مواعيد السحب، فمرة في الساعة كفاية
   try {
-    const r = await runSync(salesFs(), a => salesSyncData(db, WS, brandId, a), { dry, now });
+    const r = await runSync(fs, a => salesSyncData(db, WS, brandId, a), { dry, now });
     if (r) { await ref.set({ sync: { at, dry, mode: r.mode, carts: r.carts, orders: r.orders, writes: r.writes, error: null } }, { merge: true }); console.log('salesSync', brandId, JSON.stringify(r)); }
   } catch (e) { console.warn('salesSync', brandId, e.message); await ref.set({ sync: { at, dry, error: readError(e) } }, { merge: true }).catch(() => {}); }
   const day = new Date(now + 3 * 36e5).toISOString().slice(0, 10);
   if (dry) return;
   if (prev.rankDay !== day) try {
-    const rank = await updateTplRank(salesFs(), R, day);
+    const rank = await updateTplRank(fs, R, day);
     await ref.set({ rankDay: day }, { merge: true }); console.log('salesRank', brandId, JSON.stringify(rank));
   } catch (e) { console.warn('salesRank', brandId, e.message); }
   if (prev.libDay === day) return;
   try {
     const items = await libraryItems(R, 10); let done = 0;
-    for (const it of items) { const x = await uploadReview(brandId, it.id, it, 'system'); await salesFs().collection('contacts').doc(it.id).update({ driveAt: new Date().toISOString(), driveLink: x.link || '' }); done++; }
+    for (const it of items) { const x = await uploadReview(brandId, it.id, it, 'system'); await fs.collection('contacts').doc(it.id).update({ driveAt: new Date().toISOString(), driveLink: x.link || '' }); done++; }
     await ref.set({ lib: { at, done, error: null }, ...(items.length < 10 ? { libDay: day } : {}) }, { merge: true });
   } catch (e) { console.warn('salesLib', brandId, e.message); await ref.set({ libDay: day, lib: { at, error: String(e.message).slice(0, 200) } }, { merge: true }).catch(() => {}); }
 }
 
-// السيرفر بيقرا قاعدة تطبيق المبيعات بنفسه (قراية بس، sales-db.js): نسب البيع كل ساعة، والتقارير في مواعيدها.
-// لأي براند مربوط بتطبيق مبيعات (legacyUrl). حالة آخر قراية في m/sales/status/server وبتظهر في قسم المبيعات.
+// السيرفر بيشغّل المبيعات لوحده (sales-db.js): سحب سلة، نسب البيع كل ساعة، والتقارير في مواعيدها.
+// لأي براند بياناته في المنصة (native) أو لسه في تطبيق مبيعات قديم مربوط بيه (legacyUrl). حالة آخر قراية في m/sales/status/server وبتظهر في قسم المبيعات.
 export const salesPull = onSchedule({ region: 'europe-west1', schedule: 'every 15 minutes', timeoutSeconds: 540, memory: '512MiB' }, async () => {
-  const now = Date.now(), R = salesReader();
+  const now = Date.now();
   for (const b of (await db.collection(`${WS}/brands`).get()).docs) {
     const brand = b.data(), S = brand.modules?.sales;
-    if (brand.archived || !S?.enabled || !S.legacyUrl) continue;
+    if (brand.archived || !salesOn(S)) continue;
+    const fs = S.native ? nativeFs(db, WS, b.id) : salesFs(), R = salesReader(fs);
     const ref = db.doc(`${WS}/brands/${b.id}/m/sales/status/server`), prev = (await ref.get()).data() || {};
-    await salesServerSync(b.id, S.serverSync, ref, prev, R, now);
+    if (S.native && !prev.native) await ref.set({ native: true, nativeAt: new Date(now).toISOString() }, { merge: true });
+    await salesServerSync(b.id, S.serverSync, ref, prev, fs, R, now);
     try {
       if (!prev.ok || !(now - Date.parse(prev.attrAt || 0) < 55 * 60e3)) {
         const r = await recordAttr(db, WS, b.id, attrRows(await R.list('followups', ['src', '==', 'rep'])));
