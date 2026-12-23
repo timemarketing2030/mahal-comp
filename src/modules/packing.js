@@ -3,7 +3,7 @@
 import { h, empty } from '../core/ui.js';
 import { uiConfirm, uiError, uiAlert } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
-import { giftCard, toFile, saveFiles } from './fulfillment-files.js';
+import { giftCard, pickupPay, toFile, saveFiles } from './fulfillment-files.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
@@ -35,13 +35,14 @@ export async function render({ store, brand, role }) {
   }
 
   const fileRow = b => h('div', { class: 'pk-files' },
-    b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'labels', e.currentTarget) }, '🏷️ البوليصات') : null,
+    (b.channel === 'salla' && b.orders.some(o => !o.pickup)) || b.orders.some(o => o.tracking) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'labels', e.currentTarget) }, '🏷️ البوليصات') : null,
     b.channel === 'salla' ? h('button', { class: 'pk-btn', onclick: e => files(b, 'invoices', e.currentTarget) }, '🧾 الفواتير') : null,
     b.channel === 'salla' && b.orders.some(o => o.gift) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'gifts', e.currentTarget) }, '🎁 الإهداءات') : null);
   const order = (b, o, live) => h(live ? 'label' : 'div', { class: 'pk-order' + (o.ready ? ' on' : '') },
     live ? h('input', { type: 'checkbox', checked: o.ready, disabled: !can, 'aria-label': `طلب ${o.ref} جهز`, onchange: e => tick(b, o, e.target.checked) }) : h('span', {}, o.ready ? '✅' : '▫️'),
     h('div', {}, h('div', { class: 'pk-ref' }, h('b', {}, o.ref), o.gift ? ' 🎁' : '', h('span', { class: 'muted small' }, [o.customer, o.city].filter(Boolean).map(x => ' · ' + x).join(''))),
       o.items.map(i => h('div', { class: 'pk-item' }, i.name, h('b', { dir: 'ltr' }, `× ${i.qty}`))),
+      o.pickup ? h('div', { class: 'pk-pick' + (o.paid ? '' : ' due') }, '🏬 استلام من الفرع · ' + pickupPay(o)) : null,
       o.courier || o.tracking ? h('div', { class: 'muted small' }, '🚚 ', [o.courier, o.tracking].filter(Boolean).join(' · ')) : null));
   const chan = b => CONNECTORS[b.channel]?.name || b.channel;
   const liveCard = b => { const n = b.orders.filter(o => o.ready).length;

@@ -4,12 +4,14 @@ const PLAN = [
   { ref: '900101', id: 1, customer: 'عميل تجريبي ١', city: 'الرياض', courier: 'سحاب', total: 260, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(50), items: [{ name: 'منتج تجريبي أ', qty: 2 }], flags: '' },
   { ref: '900102', id: 2, customer: 'عميل تجريبي ٢', city: 'جدة', courier: 'أرامكس', convert: true, convertTo: 'سحاب', total: 96, pay: 'apple_pay', statusName: 'قيد التنفيذ', at: ago(300), items: [{ name: 'منتج تجريبي ب', qty: 1 }], flags: '' },
   { ref: '900103', id: 3, customer: 'عميل تجريبي ٣', city: 'الدمام', courier: 'سحاب', total: 540, pay: 'bank', statusName: 'بإنتظار المراجعة', at: ago(1700), skip: true, ok: false, msg: 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت', items: [{ name: 'منتج تجريبي ج', qty: 1 }], flags: '' },
-  { ref: '900104', id: 4, customer: 'عميل تجريبي ٤', city: 'الرياض', courier: '', total: 120, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(90), skip: true, ok: false, msg: 'استلام من الفرع — مالوش بوليصة', items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: 'استلام من الفرع' },
+  { ref: '900104', id: 4, customer: 'عميل تجريبي ٤', city: 'الرياض', courier: '', total: 120, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(90), pickup: true, paid: true, due: 0, items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: 'استلام من الفرع' },
+  { ref: '900105', id: 5, customer: 'عميل تجريبي ٧', city: 'الرياض', courier: '', total: 310, pay: 'cod', statusName: 'بإنتظار المراجعة', at: ago(40), pickup: true, paid: false, due: 310, items: [{ name: 'منتج تجريبي ب', qty: 1 }], flags: 'استلام من الفرع' },
 ];
 const PDF = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>');
 const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'demo2'].map((id, k) => [id, { id, channel: 'salla', orders: [
   { ref: `90020${k * 2 + 1}`, id: 1, customer: 'عميل تجريبي ٥', city: 'الرياض', courier: 'سحاب', tracking: '100000001', items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'منتج تجريبي ب', qty: 1 }] },
-  { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] }],
+  { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] },
+  { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] }],
   ...(k ? { pack: { status: 'new', at: ago(12), byName: 'إسلام', note: 'ابدأ بالرياض الأول', ticks: {} } } : {}) }])));
 export async function demoFulfillment(db, user, name, data, save) {
   const F = ((db.ff ||= {})[data.brandId] ||= { notes: {}, saved: {} }), b = db.brands.find(x => x.id === data.brandId);

@@ -6,7 +6,7 @@ export const GEO_DEF = 'افتح الطلب في المتجر ← «تعديل �
 export const WRONG_DEF = 'افتح الطلب في المتجر ← السهم جنب «طباعة بوليصة الشحن» ← «إلغاء بوليصة الشحن» ← غيّر الحالة لـ«قيد التنفيذ» (من غير رسالة للعميل) لأن المتجر مابيسمحش بتعديل الشحن في «تم التنفيذ» ← حوّل الشركة للبديلة بنفس سعر الشحن ← ارجع صدّره من هنا (الحالة بترجع «تم التنفيذ» لوحدها).';
 
 export const RULE_DEFAULTS = {
-  issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', afterStatus: 'keep',
+  issueWho: 'manager', issueDays: 'any', bank: 'hold', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', pickup: 'bundle', afterStatus: 'keep',
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '', shipFromName: '', shipFromPhone: '', shipFromCity: '', shipFromLine: '',
   mirrorPrice: 'one', mirrorStatusId: '',
   bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,

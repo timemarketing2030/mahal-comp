@@ -9,10 +9,10 @@ import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/d
 import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
-import { giftCard, toFile } from './fulfillment-files.js';
+import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
-const DONE = /حالته في سلة|ليه بوليصة|واتصدر/;
+const DONE = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتكتب «لوجستيك ← سحاب» في نفس الخانة
 const now = c => { const m = String(c || '').match(/←\s*(.+)$/); return (m ? m[1] : String(c || '')).trim(); }; // الشركة اللي عليها الطلب دلوقتي
@@ -47,21 +47,24 @@ export async function render(ctx) {
   // «أصدر» = إصدار مباشر على سلة من السيرفر: معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
   async function issue(refs = null, bankConfirmed = []) {
     let pre;
+    // الاستلام من الفرع الجاهز بيدخل التجميعة مع أي إصدار
+    if (refs) refs = [...new Set([...refs, ...readyList().filter(p => p.pickup).map(p => String(p.ref))])];
     try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true, bankConfirmed }); }
     catch (e) { toast('⚠️ ' + e.message); busy = false; draw(); return; }
     busy = false; draw();
     const go = pre.plan.filter(p => p.id && !p.skip && p.ok !== false), skip = pre.plan.filter(p => !go.includes(p) && !DONE.test(p.msg || ''));
-    const conv = go.filter(p => p.convert).length;
+    const conv = go.filter(p => p.convert).length, pick = go.filter(p => p.pickup), ship = go.filter(p => !p.pickup);
     const why = [
-      uiRows('هيتصدر', go.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '',
+      uiRows('هيتصدر', ship.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '',
         tag: p.convert ? `${co(p.courier)} ← ${p.convertTo || 'الشركة البديلة'}` : p.courier ? now(p.courier) : 'شركة سلة' }))),
+      uiRows('استلام من الفرع: هيدخل التجميعة من غير بوليصة', pick.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '', tag: pickupPay(p) }))),
       uiRows('مش هيتصدر', skip.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || 'مش جاهز'}` })), 'off'),
       conv ? h('p', { class: 'mdlg-note' }, `🚚 ${count(conv)} ${conv === 1 ? 'هتتغير شركته' : 'هتتغير شركتهم'} بنفس سعر الشحن.`) : null];
     if (!go.length) { uiAlert('مفيش طلبات جاهزة للإصدار دلوقتي.', { body: why, tone: 'warn' }); return; }
-    await confirmRun(`تصدر ${count(go.length)} على سلة؟`, { body: why, ok: `أصدر ${count(go.length)}` }, async () => {
+    await confirmRun(!ship.length ? `تضيف ${count(pick.length)} استلام من الفرع للتجميعة؟` : `تصدر ${count(ship.length)} على سلة${pick.length ? `، ومعاهم ${count(pick.length)} استلام من الفرع` : ''}؟`, { body: why, ok: ship.length ? `أصدر ${count(ship.length)}` : 'ضيفها للتجميعة' }, async () => {
       const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed });
-      const ok = r.plan.filter(p => p.ok), bad = r.plan.filter(p => p.ok === false && !p.skip);
-      uiAlert(ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : 'مفيش بوليصة اتصدرت.', { tone: bad.length || !ok.length ? 'warn' : 'ok',
+      const ok = r.plan.filter(p => p.ok && !p.pickup), inB = r.plan.filter(p => p.ok && p.pickup), bad = r.plan.filter(p => p.ok === false && !p.skip);
+      uiAlert([ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : ship.length ? 'مفيش بوليصة اتصدرت.' : '', inB.length ? `${count(inB.length)} استلام من الفرع دخل التجميعة.` : ''].filter(Boolean).join('\n') || 'مفيش حاجة اتصدرت.', { tone: bad.length || !(ok.length || inB.length) ? 'warn' : 'ok',
         body: uiRows('ماتصدرش', bad.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || ''}` })), 'off') });
     });
   }
@@ -152,6 +155,7 @@ export async function render(ctx) {
       fs.push(toFile(orig.pdf, orig.name, 'application/pdf'));
     }
     const gf = await giftFiles(b).catch(e => ({ files: [], missing: ['الإهداءات: ' + e.message] })); fs.push(...gf.files);
+    fs.push(...await Promise.all(b.orders.filter(o => o.pickup).map(pickupCard)));
     if (!fs.length) throw new Error('مفيش ملفات جاهزة للتجميعة دي');
     bundleFiles.set(`${b.id}:${b.n}`, fs);
     return [...(l.missing || []), ...gf.missing];
@@ -382,7 +386,7 @@ export async function render(ctx) {
       outsideBox(),
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
-        h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
+        h('div', { class: 'muted small' }, b.orders.map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '') + (o.pickup ? ' 🏬 ' + pickupPay(o) : '')).join(' · ')),
         b.channel === 'amazon' ? b.orders.filter(o => o.tracking && !o.confirmed).map(o => h('div', { class: 'small', style: 'background:#fff4e0;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '📮 ' + o.ref + ': '), o.confirmError ? 'تأكيد الشحن على أمازون ماتمش: ' + o.confirmError : 'الشحن لسه ماتأكدش على أمازون',
           role !== 'viewer' ? h('button', { class: 'btn small', style: 'margin-inline-start:6px', onclick: async e => { const bt = e.currentTarget; bt.disabled = true;
@@ -395,7 +399,7 @@ export async function render(ctx) {
           packBtn(b),
           b.channel === 'salla' ? h('button', { class: 'btn small' + (packers.length ? '' : ' primary'), onclick: e => shareBundle(b, e.currentTarget) }, packers.length ? '📤 واتساب' : '📤 ابعت الكل') : null,
           b.channel !== 'salla' && R.amazonPrep !== 'off' ? h('button', { class: 'btn small primary', onclick: e => prepBtn(e.currentTarget, b.channel) }, `📦 ملف تجهيز ${CONNECTORS[b.channel]?.name || b.channel}`) : null,
-          b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
+          (b.channel === 'salla' && b.orders.some(o => !o.pickup)) || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
           b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
             try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
             catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null,
@@ -418,11 +422,12 @@ export async function render(ctx) {
             h('b', {}, o.ref), o.customer ? ' · ' + o.customer : '', o.city ? ' · ' + o.city : '',
             o.tracking ? h('span', { class: 'chip', style: 'margin-inline-start:6px' }, '🚚 ' + (o.courier ? o.courier.replace(/\s*\(.*\)$/, '') + ' ' : '') + o.tracking) : null,
             o.gift ? ' 🎁' : '',
+            o.pickup ? h('span', { class: 'chip', style: 'margin-inline-start:6px' }, '🏬 ' + pickupPay(o)) : null,
             Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
             o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null))),
           h('div', { class: 'ff-files' }, packBtn(b),
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : null,
-            b.channel === 'salla' || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
+            (b.channel === 'salla' && b.orders.some(o => !o.pickup)) || b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
               try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
               catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null)) : null)) : null);
@@ -475,7 +480,7 @@ export async function render(ctx) {
     const out = [];
     const hello = `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. `;
     if (p.addressIssue || /عنوان ناقص|عنوان الشحن ناقص/.test(flags)) out.push(['address', '💬 رسالة العنوان للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. طلبك رقم ${ref} جاهز للشحن، بس العنوان ناقص (الحي/الشارع/العنوان الوطني المختصر). ممكن ترسل لنا العنوان الوطني أو موقعك على الخريطة عشان نشحن لك على طول؟ شكرًا لك 🤍${support}`]);
-    else if (/استلام من الفرع/.test(flags)) out.push(['delivery', '💬 المفروض يتشحن؟ رسالة عنوان التوصيل', `${hello}بخصوص طلبك رقم ${ref}، ممكن ترسل لنا العنوان الوطني المختصر عشان نأكد التوصيل ونشحن لك على طول؟ شكرًا لك 🤍${support}`]);
+    else if (p.flipped) out.push(['delivery', '💬 رسالة عنوان التوصيل للعميل', `${hello}بخصوص طلبك رقم ${ref}، ممكن ترسل لنا العنوان الوطني المختصر عشان نأكد التوصيل ونشحن لك على طول؟ شكرًا لك 🤍${support}`]);
     if (/إهداء|اهداء|🎁/.test(flags)) out.push(['gift', '💬 رسالة الإهداء للعميل', `هلا ${first(p.customer)} 🌿\nمعك خدمة عملاء ${brand.name}. وصلنا طلبك رقم ${ref} كإهداء 🎁 ممكن تأكد لنا اسم المُهدى إليه ورقمه، والعبارة اللي تحب نكتبها في كرت الإهداء؟ شكرًا لك 🤍${support}`]);
     if (!out.length) return null;
     return h('div', { class: 'ff-transfer' }, out.map(([kind, label, text]) => h('details', { class: 'ff-msg' }, h('summary', {}, label),
@@ -506,8 +511,8 @@ export async function render(ctx) {
         h('button', { class: 'btn small', disabled: busy, onclick: () => ask(!!n?.hold) }, n ? '✏️ عدّل الملاحظة' : '📝 ملاحظة'),
         n && !n.hold ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { if (await saveNote(p, '', false)) undoToast(`اتشالت ملاحظة الطلب ${p.ref}`, () => saveNote(p, n.text, false)); } }, '✕ شيلها') : null) : null);
   }
-  // استلام من الفرع: مالوش بوليصة، فالمطلوب فاتورته بس
-  const pickupBtn = p => p.id && /استلام من الفرع/.test(`${p.msg || ''} ${p.flags || ''}`) ? h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: async e => {
+  // استلام من الفرع: مالوش بوليصة، وفاتورته بتنزل لوحدها كمان لو العميل جه قبل التجميعة
+  const pickupBtn = p => p.id && p.pickup ? h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: async e => {
     const bt = e.currentTarget, t = bt.textContent; bt.disabled = true; bt.textContent = '⏳ بيجيب الفاتورة…';
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'invoiceOne', id: String(p.id), ref: String(p.ref) }); if (!r.pdf) throw new Error((r.missing || []).join(' · ') || 'سلة ماطلعتش الفاتورة'); download(r.pdf, r.name); }
     catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فاتورة الاستلام من الفرع')) : null;
@@ -549,6 +554,8 @@ export async function render(ctx) {
       h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || '')),
       h('div', { class: 'ff-o-meta small' },
         p.courier ? h('span', { class: 'chip' }, '🚚 ' + (p.convert ? co(p.courier) + ' ← ' + (p.convertTo || 'الشركة البديلة') : now(p.courier))) : null,
+        p.pickup ? h('span', { class: 'chip' }, '🏬 استلام من الفرع') : null,
+        p.pickup ? h('span', { class: 'chip', style: p.paid ? 'background:#e6f4ea' : 'background:#fff4e0' }, pickupPay(p)) : null,
         p.pay ? h('span', { class: 'chip' }, '💳 ' + p.pay) : null,
         p.total ? h('span', { class: 'chip' }, p.total + ' ر.س') : null,
         p.statusName ? h('span', { class: 'chip' }, p.statusName) : null,
@@ -557,7 +564,7 @@ export async function render(ctx) {
         /إهداء|اهداء/.test(p.flags || '') ? h('span', { class: 'chip' }, '🎁 إهداء') : null,
         isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
       p.items?.length ? h('div', { class: 'small' }, p.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
-      ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, '✓ جاهز للإصدار')
+      ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز — هيدخل التجميعة مع الإصدار، من غير بوليصة' : '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
       handoffLine(p),
@@ -565,7 +572,7 @@ export async function render(ctx) {
       bank && role !== 'viewer' ? transferBox(p) : null,
       role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
       pickupBtn(p), noteBox(p),
-      canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, 'صدّره دلوقتي') : null);
+      canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, p.pickup ? 'ضيفه للتجميعة دلوقتي' : 'صدّره دلوقتي') : null);
   }
 
   function orders() {

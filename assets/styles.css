@@ -137,6 +137,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .pk-order { display:grid; grid-template-columns:28px minmax(0,1fr); gap:12px; align-items:start; padding:12px 4px; border-top:1px solid var(--line); } label.pk-order { cursor:pointer; }
 .pk-order input { width:26px; height:26px; margin:0; accent-color:#15803d; } .pk-order.on { background:#f1faf4; } .pk-ref { overflow-wrap:anywhere; }
 .pk-item { display:flex; justify-content:space-between; gap:10px; line-height:1.6; overflow-wrap:anywhere; } .pk-item b { flex:none; }
+.pk-pick { margin-top:4px; padding:4px 10px; border-radius:8px; background:#eaf7ee; font-weight:600; overflow-wrap:anywhere; } .pk-pick.due { background:#fff4e0; color:#7a4b00; }
 .pk-go { min-height:52px; border:0; border-radius:12px; background:#15803d; color:#fff; font-weight:700; font-size:1.05em; cursor:pointer; } .pk-go:disabled { opacity:.55; }
 .pk-old { padding:8px 0; border-top:1px solid var(--line); display:grid; gap:8px; }
 .ff-toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#1d1f23; color:#fff; padding:10px 16px; border-radius:10px; z-index:50; max-width:90vw; }
@@ -902,3 +903,25 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 .inf-tf { display:flex; flex-direction:column; gap:2px; min-width:0; } .inf-tf span { font-size:12px; color:var(--muted, #777); }
 .inf-tf input { min-width:0; width:100%; box-sizing:border-box; min-height:38px; }
 @media (max-width:760px) { .inf-terms2 { grid-template-columns:1fr 1fr; } .inf-terms2 .inf-tf:last-child { grid-column:1 / -1; } }
+
+/* جداول الموبايل (src/core/tables.js): الجدول الأعرض من الشاشة = كروت، كل خانة قدامها اسم عمودها */
+@media (max-width:640px) {
+  table.tbl-stack, table.tbl-stack > tbody, table.tbl-stack > tfoot { display:block; width:100%; }
+  table.tbl-stack > thead, table.tbl-stack > tbody > tr.tbl-head { display:none; }
+  table.tbl-stack > * > tr { display:block; padding:8px 12px; border-bottom:1px solid var(--line); }
+  table.tbl-stack > *:last-child > tr:last-child { border-bottom:0; }
+  table.tbl-stack > * > tr > td, table.tbl-stack > tbody > tr > th { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:5px 0; border:0; white-space:normal; text-align:end; min-width:0 !important; max-width:none !important; width:auto !important; position:static !important; background:none; overflow-wrap:anywhere; direction:rtl; }
+  table.tbl-stack > * > tr > td::before { content:attr(data-l); flex:0 0 auto; max-width:46%; color:var(--muted); font-size:.85em; font-weight:400; text-align:start; }
+  table.tbl-stack > * > tr > td[data-l=""]::before { content:none; }
+  table.tbl-stack > * > tr > td:first-child { font-weight:600; font-size:1.02em; justify-content:flex-start; text-align:start; }
+  table.tbl-stack > * > tr > td:first-child::before { content:none; }
+  table.tbl-stack > * > tr > td.tbl-blank { display:none; }
+  table.tbl-stack > * > tr.tbl-full > td { display:block; text-align:start; font-weight:400; font-size:1em; }
+  table.tbl-stack > * > tr > td > input:not([type=checkbox]):not([type=radio]), table.tbl-stack > * > tr > td > select, table.tbl-stack > * > tr > td > textarea { min-width:0; max-width:58%; flex:0 1 58%; }
+  table.tbl-stack > tfoot > tr { background:#faf9f6; }
+  /* جدول من غير عناوين (بيان وقيمته): الكلام ينزل سطر بدل ما يزق القيمة بره */
+  main table:not(.tbl-stack) td, dialog table:not(.tbl-stack) td { white-space:normal; }
+  /* لمس: أصغر زرار أو لينك نصي ياخد ارتفاع يتداس بالإصبع */
+  main button.link, main .btn.small, main .tabs button { min-height:34px; }
+  main button.link { padding:6px 4px; }
+}

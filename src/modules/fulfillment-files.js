@@ -10,11 +10,15 @@ function wrap(ctx, text, maxW) {
     if (line) out.push(line); }
   return out;
 }
+// كارت الاستلام من الفرع: بيتبعت مع التجميعة بدل البوليصة
+export const pickupPay = o => (o.paid ? '✅ مدفوع' : `💵 غير مدفوع — حصّل ${o.due} ر.س`);
+export const pickupCard = o => giftCard({ ref: o.ref, title: '🏬 استلام من الفرع — ', file: `استلام ${o.ref}`, from: o.customer, city: o.city, images: [],
+  texts: [pickupPay(o), ...(Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? i : `${i.name} × ${i.qty || 1}`)) : [])] });
 export async function giftCard(g) {
   const W = 1080, H = 1350, c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.direction = 'rtl'; x.textAlign = 'right'; x.fillStyle = '#222';
   let y = 90; const R0 = W - 70;
-  x.font = 'bold 52px Tahoma, sans-serif'; x.fillText('🎁 إهداء — طلب ' + g.ref, R0, y); y += 70;
+  x.font = 'bold 52px Tahoma, sans-serif'; x.fillText((g.title || '🎁 إهداء — طلب ') + g.ref, R0, y); y += 70;
   x.font = '36px Tahoma, sans-serif'; x.fillStyle = '#555';
   if (g.to?.name || g.to?.phone) { x.fillText('إلى: ' + [g.to.name, g.to.phone].filter(Boolean).join(' · '), R0, y); y += 52; }
   if (g.from) { x.fillText('من: ' + g.from + (g.city ? ' · ' + g.city : ''), R0, y); y += 52; }
@@ -26,5 +30,5 @@ export async function giftCard(g) {
     const room = H - y - 40; if (room < 150) break; const sc = Math.min((W - 140) / im.width, room / im.height, 1);
     const w = im.width * sc, h = im.height * sc; x.drawImage(im, (W - w) / 2, y + 10, w, h); y += h + 30; }
   const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
-  return new File([blob], g.ref + '.png', { type: 'image/png' });
+  return new File([blob], (g.file || g.ref) + '.png', { type: 'image/png' });
 }
