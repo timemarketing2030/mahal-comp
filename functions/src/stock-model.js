@@ -1,5 +1,7 @@
 // منطق شاشة المخزون من غير سيرفر (بيستخدمه stock-desk.js والوضع التجريبي): المتجر الأساسي، ربط المنتج بالكتالوج وبباقي المنصات، وحساب الكمية الجديدة.
 import * as P from './products.js';
+import { catPlacer } from './library-model.js';
+export { catPlacer };
 
 const live = brand => P.PRODUCT_CHANNELS.filter(t => (brand?.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status)));
 // المتجر الأساسي (سلة أو ووكومرس): مخزونه هو اللي بيظهر في الشاشة
@@ -33,28 +35,6 @@ export function nextQty(base, { mode, n }) {
   if (base == null) throw new Error('المنتج ده كميته مفتوحة. اكتب العدد اللي عندك بدل الزيادة والتقليل.');
   if (base + v < 0) throw new Error(`مفيش غير ${base} دلوقتي، ماينفعش تقلّل ${-v}.`);
   return base + v;
-}
-
-// أقسام المتجر: كل منتج ← [القسم الرئيسي، الفرعي اللي تحته مباشرة أو null]. tree = شجرة المتجر المحفوظة، وبنكمّلها من أقسام المنتجات نفسها.
-// قسم أبوه مش معروف بيتعامل كقسم رئيسي، والمنتج اللي عليه اسم قسم من غير رقم بياخد رقم من الاسم.
-export function catPlacer(tree = [], remotes = []) {
-  const nodes = new Map();
-  const add = c => { if (c?.id == null) return; const id = String(c.id), o = nodes.get(id); nodes.set(id, { id, name: c.name || o?.name || '', parent: c.parent ? String(c.parent) : o?.parent || null }); };
-  for (const r of remotes) (r.categories || []).forEach(add);
-  tree.forEach(add);
-  const chain = id => { const out = []; for (let x = nodes.get(String(id)), n = 0; x && n < 12 && !out.includes(x.id); x = x.parent ? nodes.get(x.parent) : null, n++) out.unshift(x.id); return out; };
-  const used = new Set();
-  const place = r => {
-    const ids = (r.categories || []).filter(c => c?.id != null).map(c => String(c.id));
-    ids.forEach((id, i) => nodes.has(id) || add(r.categories.filter(c => c?.id != null)[i]));
-    if (!ids.length && r.category) { const id = 'n:' + r.category; add({ id, name: r.category }); ids.push(id); }
-    let pairs = ids.map(chain).filter(c => c.length).map(c => [c[0], c[1] || null]);
-    pairs = pairs.filter(([m, s], i) => (s || !pairs.some(p => p[0] === m && p[1])) && pairs.findIndex(p => p[0] === m && p[1] === s) === i);
-    pairs.forEach(([m, s]) => { used.add(m); if (s) used.add(s); });
-    return pairs;
-  };
-  const cats = () => [...used].map(id => { const n = nodes.get(id), top = chain(id)[0] === id; return { id, name: n.name || 'قسم', parent: top ? null : chain(id)[0] }; });
-  return { place, cats };
 }
 
 // صفوف الشاشة: سعر البيع بس (شامل الضريبة، قبل الخصم وبعده). التكلفة والربح مابيطلعوش هنا خالص
