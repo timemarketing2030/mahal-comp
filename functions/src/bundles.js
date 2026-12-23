@@ -432,20 +432,31 @@ export async function bundleOriginalInvoices(db, WS, brandId, id) {
 }
 
 // فواتير سلة الأصلية لأي طلبات [{ref, id}] في ملف واحد (التجميعة، أو طلب استلام من الفرع مالوش بوليصة)
-export async function originalInvoices(db, WS, brandId, orders, name) {
+// سلة بتحدّ عدد الطلبات في الدقيقة: 429 (أو عطل 5xx) = استنى وجرّب تاني بدل ما الفاتورة تتعلّم ناقصة
+export async function again(call, wait = 2000, tries = 4) {
+  let r;
+  for (let i = 0; i < tries; i++) {
+    r = await call();
+    if (r.status !== 429 && !(r.status >= 500 && r.status < 599)) return r;
+    if (i < tries - 1) await new Promise(ok => setTimeout(ok, wait * (i + 1)));
+  }
+  return r;
+}
+
+export async function originalInvoices(db, WS, brandId, orders, name, wait) {
   const ctx = await sallaCtx(db, WS, brandId), out = await PDFDocument.create(), missing = [];
   for (const o of orders) {
     if (!o.id) { missing.push(o.ref + ': مالوش رقم في سلة'); continue; }
-    const r = await salla(ctx.r, ctx.token, 'post', `orders/${o.id}/print-invoice`, {}).catch(e => ({ status: 599, body: { message: e.message } }));
+    const r = await again(() => salla(ctx.r, ctx.token, 'post', `orders/${o.id}/print-invoice`, {}).catch(e => ({ status: 599, body: { message: e.message } })), wait);
     let url = r.body?.data?.url || r.body?.data?.link || '';
     if (r.status >= 300 || !url) { missing.push(`${o.ref}: سلة ماطلعتش الفاتورة (${r.status}) ${String(r.body?.error?.message || (typeof r.body?.error === 'string' ? r.body.error : '') || r.body?.message || JSON.stringify(r.body || '')).slice(0, 160)}`); continue; }
     if (!/^https?:/.test(url)) url = 'https://cdn.salla.sa/' + url.replace(/^\/+/, '');
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      const res = await again(() => fetch(url, { signal: AbortSignal.timeout(30000) }), wait);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const src = await PDFDocument.load(Buffer.from(await res.arrayBuffer()), { ignoreEncryption: true });
       for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
-    } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتحمّلش (${String(e.message || e).slice(0, 60)})`); }
+    } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتحمّلش (${/429/.test(String(e.message)) ? 'سلة بتقول «براحة»، جرّب بعد دقيقة' : String(e.message || e).slice(0, 60)})`); }
   }
   const pages = out.getPageCount();
   return { name, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
