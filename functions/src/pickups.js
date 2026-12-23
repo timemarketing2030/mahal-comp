@@ -1,7 +1,7 @@
 // طلبات «استلام من الفرع»: أول ما الطلب يوصل ويبقى جاهز (مدفوع أو هيتحصّل في الفرع) بيدخل تجميعة سلة المفتوحة لوحده ويستنى فيها،
 // وحالته في سلة بتبقى «تم التنفيذ». اللي بيجهّز يقدر يشيله من التجميعة، فحالته بترجع زي ما كانت ويفضل واقف لحد ما يترجّع.
 // اللي محتاج قرار (تحويل بنكي مستني التأكيد، احتيال، ملاحظة وقف) مابيدخلش لحد ما يتحل.
-import { issueOnSalla, payState, relay, salla } from './salla-issue.js';
+import { courierOf, isPickup, issueOnSalla, liveTracking, payState, relay, salla } from './salla-issue.js';
 import { bundledRefs, bundleId, bundleRow } from './bundles.js';
 import { notesCol } from './salla-admin.js';
 import { resolveSecret } from './sync.js';
@@ -49,17 +49,48 @@ async function editRow(db, ref, orderRef, fn) {
   });
 }
 
+// استلام اتقلب توصيل في سلة وهو في التجميعة المفتوحة. ليه بوليصة = سطره بيبقى توصيل بشركته ورقمها،
+// ومالوش = بيخرج من التجميعة ويرجع لقايمة الإصدار (وحالته بترجع لو إحنا اللي كنا قافلينها). بترجّع true لو اتقلب فعلًا.
+async function turned(db, WS, brandId, ref, o, x, call, log) {
+  const s = await call('get', `orders/${o.id}/shipments`), ships = s.status < 300 && Array.isArray(s.body?.data) ? s.body.data.filter(i => i?.type && i.type !== 'return') : [];
+  if (!ships.length || isPickup(x, ships)) return false; // الشحنات هي المرجع، ومن غيرها مابنحكمش
+  const tracking = liveTracking(ships), slug = x.status?.slug || '';
+  if (tracking) {
+    const total = Number(x.total?.amount ?? x.amounts?.total?.amount) || o.total;
+    const did = await editRow(db, ref, o.ref, (r, b) => { if (b.status !== 'open' || !r.pickup) return undefined;
+      const { pickup, paid, due, was, doneAt, tryAt, movedAt, statusError, ...rest } = r; return { ...rest, courier: courierOf({ shipments: ships }) || '', tracking: String(tracking), total }; });
+    if (did) await log(`الطلب ${o.ref} اتقلب من استلام لتوصيل، وسطره في التجميعة ${ref.id} اتحدّث`);
+    return true;
+  }
+  if (!PENDING.includes(slug)) {
+    // «تم التنفيذ» من غير بوليصة: ممكن تكون بتطلع دلوقتي، فبنستنى لفّة قبل ما نرجّع الحالة عشان مايتصدرش مرتين
+    if (!o.movedAt) { await editRow(db, ref, o.ref, r => (r.pickup ? { ...r, movedAt: new Date().toISOString() } : undefined)); return true; }
+    if (slug !== 'completed' || !o.doneAt || !o.was) return true;
+    const p = await call('post', `orders/${o.id}/status`, { slug: o.was });
+    if (!(p.status < 300)) throw new Error(errOf(p));
+    await orderDoc(db, WS, brandId, o.id).set({ rawStatus: o.was, status: MIRROR[o.was] || 'new' }, { merge: true });
+  }
+  if (await editRow(db, ref, o.ref, (r, b) => (b.status === 'open' && r.pickup ? null : undefined))) await log(`الطلب ${o.ref} اتقلب من استلام لتوصيل، فخرج من التجميعة ${ref.id} ورجع لقايمة الإصدار`);
+  return true;
+}
+
 // حالة اللي دخلوا في سلة: «تم التنفيذ» مرة واحدة، واللي اتلغى وهو مستني بيتشال، وغير المدفوع لو اتدفع بيتحدّث
 export async function settlePickups(db, WS, brandId, { call, log = async () => {} } = {}) {
   const docs = (await bundlesCol(db, WS, brandId).where('createdAt', '>=', new Date(Date.now() - 14 * 864e5)).get()).docs
     .filter(d => (d.data().orders || []).some(o => o.pickup && (d.data().status === 'open' || (o.was && !o.doneAt))));
+  // طلب بسطرين (استلام قديم وتوصيل جديد): القديم بيتشال، والتوصيل هو الصح
+  for (const d of docs) if (d.data().status === 'open') await db.runTransaction(async tx => {
+    const b = (await tx.get(d.ref)).data(), ship = new Set((b?.orders || []).filter(o => !o.pickup).map(o => String(o.ref)));
+    const orders = (b?.orders || []).filter(o => !(o.pickup && ship.has(String(o.ref))));
+    if (b?.status === 'open' && orders.length < b.orders.length) tx.update(d.ref, { orders, updatedAt: new Date() });
+  });
   // اللي دخل التجميعة قبل ما الحالة تتغيّر تلقائي مالوش was: طول ما تجميعته مفتوحة بياخد نفس الدورة
   for (const d of docs) for (const o of d.data().orders.filter(o => o.pickup && o.id && (o.was || d.data().status === 'open'))) {
     const open = d.data().status === 'open', now = Date.now();
-    const mirror = (await orderDoc(db, WS, brandId, o.id).get()).data()?.rawStatus;
+    const own = (await orderDoc(db, WS, brandId, o.id).get()).data(), mirror = own?.rawStatus, moved = open && own?.checks?.pickup === false;
     const drop = async () => { if (open && await editRow(db, d.ref, o.ref, (_r, b) => (b.status === 'open' ? null : undefined))) await log(`اتشال الطلب ${o.ref} من التجميعة ${d.id} لأنه اتلغى في سلة`); };
     if (GONE.includes(mirror)) { await drop(); continue; }
-    const due = !o.doneAt ? !(o.tryAt && now - Date.parse(o.tryAt) < RETRY) : open && !o.paid && !(o.tryAt && now - Date.parse(o.tryAt) < RECHECK);
+    const due = !o.doneAt ? !(o.tryAt && now - Date.parse(o.tryAt) < RETRY) : open && (!o.paid && !(o.tryAt && now - Date.parse(o.tryAt) < RECHECK) || moved && !(o.tryAt && now - Date.parse(o.tryAt) < RETRY));
     if (!due) continue;
     // الحجز الأول: لو اتنين شغالين مع بعض، واحد بس اللي بيغيّر الحالة
     const mine = await editRow(db, d.ref, o.ref, r => (r.tryAt === o.tryAt && r.doneAt === o.doneAt ? { ...r, tryAt: new Date(now).toISOString() } : undefined));
@@ -70,6 +101,7 @@ export async function settlePickups(db, WS, brandId, { call, log = async () => {
       if (!(g.status < 300) || !x) throw new Error(errOf(g));
       const slug = x.status?.slug || '';
       if (GONE.includes(slug)) { await drop(); continue; }
+      if (moved && await turned(db, WS, brandId, d.ref, o, x, call, log)) continue;
       const paid = !o.paid && x.payment_method && payState(x).paid;
       let done = !!o.doneAt;
       if (!done) {

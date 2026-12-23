@@ -10,6 +10,7 @@ import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/d
 import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
+import { orderItems } from './order-items.js';
 import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 
@@ -43,8 +44,19 @@ export async function render(ctx) {
     if (bb.status === 'fulfilled') packers = bb.value.packers || [];
     if (p.status === 'fulfilled') { plan = p.value.plan || []; link = p.value.board || null; health = p.value.health || null; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
     board = b.status === 'fulfilled' ? b.value || null : null;
-    draw();
+    draw(); loadLines();
   }
+  // منتجات كل طلب من سلة (صورة وسعر) بتيجي بعد القايمة عشان ماتأخرهاش. لو ماجتش: الاسم والكمية، والصورة من قسم المنتجات
+  const lines = new Map(); let linesBusy = false;
+  async function loadLines() {
+    const ids = open_().map(p => p.id && String(p.id)).filter(id => id && !lines.has(id));
+    if (!ids.length || linesBusy) return;
+    linesBusy = true;
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'lines', ids }); for (const [id, l] of Object.entries(r.lines || {})) lines.set(id, l); if (Object.keys(r.lines || {}).length && !busy) draw(); }
+    catch (e) { console.warn('order lines', e.message); } finally { linesBusy = false; }
+  }
+  const linesOf = p => lines.get(String(p.id)) || (Array.isArray(p.items) ? p.items : []);
+  const inStore = p => { const u = p.admin || p.manual; return /^https:\/\//.test(u || '') ? h('a', { class: 'btn small', href: u, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null; };
 
   // «أصدر» = إصدار مباشر على سلة من السيرفر: معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
   async function issue(refs = null, bankConfirmed = []) {
@@ -566,24 +578,23 @@ export async function render(ctx) {
   function orderCard(p) {
     const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '') || p.handoff?.status === 'open' && p.handoff.kind === 'teamTransfer';
     return h('div', { class: 'ff-order' },
-      h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || '')),
+      h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || ''), inStore(p)),
       h('div', { class: 'ff-o-meta small' },
         p.courier ? h('span', { class: 'chip' }, '🚚 ' + (p.convert ? co(p.courier) + ' ← ' + (p.convertTo || 'الشركة البديلة') : now(p.courier))) : null,
         p.pickup ? h('span', { class: 'chip' }, '🏬 استلام من الفرع') : null,
         p.pickup ? h('span', { class: 'chip', style: p.paid ? 'background:#e6f4ea' : 'background:#fff4e0' }, pickupPay(p)) : null,
         p.pay ? h('span', { class: 'chip' }, '💳 ' + p.pay) : null,
-        p.total ? h('span', { class: 'chip' }, p.total + ' ' + curSign()) : null,
+        p.total ? h('span', { class: 'chip' }, 'الإجمالي ' + p.total + ' ' + curSign()) : null,
         p.statusName ? h('span', { class: 'chip' }, p.statusName) : null,
         p.at ? h('span', { class: 'muted' }, ago(p.at)) : null,
         /عنوان ناقص/.test(p.flags || '') ? h('span', { class: 'chip', style: 'background:#fdecea' }, '📍 عنوان ناقص') : null,
         /إهداء|اهداء/.test(p.flags || '') ? h('span', { class: 'chip' }, '🎁 إهداء') : null,
         isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
-      p.items?.length ? h('div', { class: 'small' }, p.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
+      linesOf(p).length ? orderItems(store, brand.id, { channel: 'salla', items: linesOf(p) }, 4, curSign()) : null,
       ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز — هيدخل التجميعة لوحده، من غير بوليصة' : '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
       handoffLine(p),
-      p.manual ? h('a', { class: 'btn small', href: p.manual, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
       bank && role !== 'viewer' ? transferBox(p) : null,
       role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
       pickupBtn(p), noteBox(p),

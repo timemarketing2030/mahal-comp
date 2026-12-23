@@ -2,13 +2,13 @@
 // التجميعة بتفضل مفتوحة لحد ما حد يدوس «اتبعتت»، وأي طلب يتصدر بعدها يبدأ تجميعة جديدة.
 // الملفات بتتعمل من السيرفر وقت الطلب: البوليصات PDF واحد بنفس ترتيب الطلبات، والفواتير بيانات بتتطبع في المتصفح.
 import { PDFDocument } from 'pdf-lib';
-import { FieldValue } from 'firebase-admin/firestore';
 import { relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
 import { spGet, spPost, AMAZON, amazonShipmentBody } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate } from './aramex.js';
 import { packState } from './packing.js';
+import { orderLines } from './order-lines.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
 // السطر: كلمة من اسم الشركة => رابط فيه {tracking}
@@ -60,12 +60,15 @@ export const bundleRow = i => ({ ref: String(i.ref), id: i.id || null, customer:
 export async function addToBundle(db, WS, brandId, channel, items, by) {
   if (!items?.length) return null;
   const col = db.collection(`${WS}/brands/${brandId}/bundles`);
-  const open = (await col.where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
-  const ref = open ? open.ref : col.doc(bundleId(channel));
-  const rows = items.map(bundleRow);
-  if (open) await ref.update({ orders: FieldValue.arrayUnion(...rows), updatedAt: new Date() });
-  else await ref.set({ id: ref.id, brandId, channel, status: 'open', orders: rows, createdAt: new Date(), updatedAt: new Date(), by: by || null });
-  return ref.id;
+  const rows = items.map(bundleRow), refs = new Set(rows.map(o => o.ref)), at = new Date();
+  // الطلب بسطر واحد: لو كان في التجميعة استلام من الفرع واتقلب توصيل (أو بوليصته اتعادت)، السطر الجديد بياخد مكان القديم
+  return db.runTransaction(async tx => {
+    const open = (await tx.get(col.where('status', '==', 'open').where('channel', '==', channel).limit(1))).docs[0];
+    const ref = open ? open.ref : col.doc(bundleId(channel));
+    if (open) tx.update(ref, { orders: [...(open.data().orders || []).filter(o => !refs.has(String(o.ref))), ...rows], updatedAt: at });
+    else tx.set(ref, { id: ref.id, brandId, channel, status: 'open', orders: rows, createdAt: at, updatedAt: at, by: by || null });
+    return ref.id;
+  });
 }
 
 // أرقام الطلبات اللي في تجميعات آخر شهرين (المفتوحة واللي اتبعتت)
@@ -217,6 +220,7 @@ export async function collectIssued(db, WS, brandId, by, days = 3) {
     const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('number', '==', ref).limit(1).get();
     const o = q.docs[0]?.data() || {};
     if (o.checks?.pickup) continue; // بيدخل لوحده (pickups.js)، ولو اتشال بإيد حد مايرجعش من هنا
+    if (['under_review', 'in_progress'].includes(o.rawStatus)) continue; // لسه مستني الإصدار (زي استلام اتقلب توصيل)
     const id = o.externalId || String(q.docs[0]?.id || '').replace(/^salla_/, '');
     items.push({ ref, id: id || null, customer: o.customer?.name || '', city: o.customer?.city || '', total: o.total || 0, items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })), gift: !!o.checks?.gift });
   }
@@ -239,6 +243,10 @@ async function imgData(url, max = 1.5e6) {
 
 // إيصال التحويل البنكي اللي العميل رفعه على الطلب. من ملفات سلة بس، والمتصفح مابيقدرش يقراه لوحده (CORS).
 const SALLA_FILES = /(^|\.)salla\.(sa|network|dev)$/;
+export async function sallaLines(db, WS, brandId, ids) {
+  const { r, token } = await sallaCtx(db, WS, brandId);
+  return orderLines(path => salla(r, token, 'get', path), ids);
+}
 export async function orderReceipt(db, WS, brandId, id, { ctx } = {}) {
   const { r, token } = ctx || await sallaCtx(db, WS, brandId);
   const g = await salla(r, token, 'get', `orders/${id}`);

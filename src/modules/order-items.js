@@ -43,7 +43,10 @@ function zoom(src, name) {
   document.body.append(d); d.showModal();
 }
 
-export const itemPic = (store, brandId, channel, i) => picBox(itemImages(store, brandId, channel, i), i.name || i.sku || '');
+export const itemPic = (store, brandId, channel, i) => picBox(okUrl(i.image) ? Promise.resolve([i.image]) : itemImages(store, brandId, channel, i), i.name || i.sku || '');
+// سعر السطر زي ما العميل دفعه، ومعاه سعر الواحدة لو أكتر من واحدة. من غير سعر معروف مابيظهرش حاجة
+export const linePrice = (i, cur) => { const f = n => `${+n.toFixed(2)} ${cur}`;
+  return typeof i.total !== 'number' ? '' : f(i.total) + (+i.qty > 1 ? ` (الواحدة ${f(i.total / i.qty)})` : ''); };
 // images: وعد بقايمة صور المنتج (الأولى اللي بتفتح هي اللي بتظهر)
 export function picBox(images, name) {
   const box = h('span', { class: 'oi-pic', 'aria-hidden': 'true' }, '📦');
@@ -62,12 +65,13 @@ export function picBox(images, name) {
 export const piecesOf = o => Array.isArray(o.items) ? o.items.reduce((n, i) => n + (+i.qty || 0), 0) : +o.items || 0;
 
 // قايمة منتجات الطلب: صورة + اسم + الكمية. الأكتر من max بيتفتح بزرار
-export function orderItems(store, brandId, o, max = 3) {
+export function orderItems(store, brandId, o, max = 3, cur = '') {
   const all = Array.isArray(o.items) ? o.items : [];
   if (!all.length) return h('span', { class: 'muted small' }, piecesOf(o) ? `${piecesOf(o)} قطعة` : '—');
   const line = i => h('div', { class: 'oi' }, itemPic(store, brandId, o.channel, i),
     h('span', { class: 'oi-t' }, h('span', { class: 'oi-n', dir: 'auto', title: i.name || i.sku || '' }, i.name || i.sku || 'منتج'),
-      h('span', { class: 'oi-q' + (+i.qty > 1 ? ' many' : '') }, 'الكمية: ', h('b', {}, i.qty ?? 1))));
+      h('span', { class: 'oi-q' + (+i.qty > 1 ? ' many' : '') }, 'الكمية: ', h('b', {}, i.qty ?? 1)),
+      cur && linePrice(i, cur) ? h('span', { class: 'oi-p' }, 'السعر: ', h('b', {}, linePrice(i, cur))) : null));
   const el = h('div', { class: 'oi-list' }, all.slice(0, max).map(line));
   if (all.length > max) {
     const more = h('button', { class: 'link small', onclick: () => more.replaceWith(...all.slice(max).map(line)) }, `+${all.length - max} منتج كمان`);

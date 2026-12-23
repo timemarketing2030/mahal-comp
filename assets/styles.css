@@ -184,6 +184,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .oi-t { min-width:0; display:flex; flex-direction:column; gap:3px; align-items:flex-start; }
 .oi-n { font-size:.92em; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 .oi-q { font-size:.82em; opacity:.8; } .oi-q.many { opacity:1; background:#fff3e0; color:#8a5200; border-radius:8px; padding:1px 8px; }
+.oi-p { font-size:.86em; }
 .oi-zoom { border:0; padding:0; background:transparent; color:#fff; text-align:center; max-width:94vw; cursor:zoom-out; } .oi-zoom::backdrop { background:rgba(0,0,0,.85); }
 .oi-zoom img { max-width:94vw; max-height:82vh; border-radius:12px; } .oi-zoom div { padding:8px; }
 .orders-table .o-it { min-width:220px; max-width:340px; white-space:normal; } .o-tl { display:none; } .o-pc { display:block; } .orders-table .o-ex { white-space:normal; min-width:90px; max-width:150px; } .orders-table .o-cu { white-space:normal; }
