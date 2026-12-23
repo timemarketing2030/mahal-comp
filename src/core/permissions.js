@@ -89,6 +89,8 @@ export function modulesFor(member, brand) {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
     if (only && ['orders', 'channels'].includes(m.id)) return true;
+    // brandManager: قسم جوه البراند لمدير البراند ده ومدير النظام بس (فريق البراند)، من غير تفعيل ولا دور بيتوزّع
+    if (m.brandManager) return !!(member?.isAdmin || member?.brands?.[brand.id]?.manager === true);
     if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
@@ -96,7 +98,6 @@ export function modulesFor(member, brand) {
       if (m.anyRole) return !!(member?.isAdmin || member?.isOwner || Object.values(member?.brands || {}).some(b => b?.modules?.[m.anyRole]));
       if (m.leaders) return isLeader(member);
       if (m.followers) return canNudge(member);
-      if (m.brandManagers) return Object.values(member?.brands || {}).some(b => b?.manager === true);
       return true;
     }
     // «المنصات»: لأي حد بيشوف الطلبات، أو بيشوف منتجات منصة (مديرها أو مسؤولها) حتى لو مالوش دور في الطلبات
@@ -133,5 +134,3 @@ export const isFollower = (member, brandId) => brandId ? member?.brands?.[brandI
 // يقدر يشوف مهام غيره ويفكّره: القائد أو متابع الفريق
 export const canNudge = member => isLeader(member) || isFollower(member);
 
-// البراندات اللي العضو «مدير براند» فيها (brands[b].manager). المالك ومدير النظام عندهم الإدارة كلها فمش محتاجين القسم ده.
-export const managedBrands = (member, brands) => (brands || []).filter(b => member?.brands?.[b.id]?.manager === true);
