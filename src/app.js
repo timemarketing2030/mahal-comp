@@ -10,7 +10,7 @@ import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
-import { startChat, stopChat, onChat, unreadChats } from './core/chat.js';
+import { startChat, stopChat, onChat, unreadChats, mentionedChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
@@ -301,8 +301,13 @@ function renderShell(brand, mods, main, active) {
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
-  const paintChat = () => { if (!chatB) return; const c = unreadChats(); chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; };
+  // زرار الشات العايم تحت في كل الشاشات (ماعدا الشات نفسه): عدد المحادثات الجديدة، و«@» حمرا لو حد عملك منشن
+  const fab = ctx.member ? h('a', { class: 'chat-fab', href: '#/all/chat', title: 'الشات' }, '💬', h('b', { class: 'fab-n' }), h('b', { class: 'fab-at', title: 'حد عملك منشن' }, '@')) : null;
+  const paintChat = () => { const c = unreadChats(), mn = mentionedChats();
+    if (chatB) { chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; }
+    if (fab) { fab.hidden = location.hash.startsWith('#/all/chat'); fab.querySelector('.fab-n').textContent = c > 99 ? '99+' : c || ''; fab.classList.toggle('has', c > 0); fab.classList.toggle('ment', mn > 0); fab.title = mn ? `الشات · ${mn} منشن ليك` : c ? `الشات · ${c} جديد` : 'الشات'; } };
   paintChat(); offChatBadge?.(); offChatBadge = onChat(paintChat);
+  if (fab) addEventListener('hashchange', () => { fab.hidden = location.hash.startsWith('#/all/chat'); });
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
@@ -310,7 +315,7 @@ function renderShell(brand, mods, main, active) {
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       ctx.viewAs ? null : pushBar(),
-      main)));
+      main), fab));
 }
 let offBell = null, offChatBadge = null;
 
