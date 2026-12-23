@@ -208,6 +208,7 @@ tr.muted td { color:var(--muted); }
 .rules-group .field { display:flex; flex-direction:column; gap:4px; margin:8px 0; }
 
 .ff-transfer { margin-top:8px; padding:8px; border-radius:10px; background:#fff8e6; border:1px solid #f1dca5; display:grid; gap:6px; }
+.ff-owner { display:grid; gap:6px; margin-top:6px; } .ff-owner .ff-msg-text { margin:0; overflow-wrap:anywhere; } .ff-day { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; } .ff-day input { padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; font:inherit; } .ff-receipt { justify-self:start; } .ff-receipt img { display:block; max-width:100%; max-height:260px; border:1px solid var(--line); border-radius:8px; }
 .ff-msg summary { cursor:pointer; font-weight:700; font-size:.92em; }
 .ff-msg-text { white-space:pre-wrap; background:#fff; border:1px solid var(--line); border-radius:8px; padding:8px; margin:6px 0; font-size:.9em; }
 
