@@ -971,3 +971,6 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .rules-group .row { min-width: 0; }
 .rules-group .field, .rules-group .field > span { min-width: 0; max-width: 100%; }
 .rules-group .field > input, .rules-group .field > select, .rules-group .field > textarea { max-width: 100%; min-width: 0; box-sizing: border-box; }
+
+/* متابعة الفريق */
+.fl-person { margin-bottom:12px; } .fl-person h3 { margin:0 0 6px; } .fl-row.late .tk-title { color:#b91c1c; } .fl-row .tk-main { flex:1; min-width:0; } .fl-row .tk-side { display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end; }

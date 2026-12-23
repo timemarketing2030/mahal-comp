@@ -2,7 +2,7 @@ import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -315,6 +315,13 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     const d = await store.call('stockDesk', { brandId: brand.id, action: 'list' });
     const LOW = 3, low = (d?.rows || []).filter(r => r.status !== 'out' && (r.variants?.length ? r.variants.some(v => v.qty != null && v.qty > 0 && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW));
     if (low.length) out.push({ icon: '🗃️', text: `منتجات قربت تخلص (${LOW} قطع أو أقل)`, count: low.length, href: `#/${brand.id}/stock`, ...(sk === 'manager' ? { kind: 'team' } : { warn: true }) });
+  })().catch(() => {}));
+  // متابع الفريق: مهام فريق البراند المفتوحة والمتأخرة (غير اللي عليه هو)، وبتفتح «متابعة الفريق»
+  if (isFollower(member, brand.id)) jobs.push((async () => {
+    const l = (await store.call('teamTask', { action: 'open' })).filter(t => t.brandId === brand.id && String(t.assignee || '').toLowerCase() !== em);
+    const today = new Date().toISOString().slice(0, 10), late = l.filter(t => t.due && t.due < today).length;
+    if (l.length) out.push({ icon: '👁️', text: 'مهام مفتوحة عند الفريق', count: l.length, href: '#/all/follow', kind: 'team' });
+    if (late) out.push({ icon: '⏰', text: 'مهام متأخرة عند الفريق (فكّرهم)', count: late, href: '#/all/follow', warn: true, kind: 'team' });
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)

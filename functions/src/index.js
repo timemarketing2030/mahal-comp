@@ -1206,7 +1206,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   let task = null;
   if (!sticker && /^[\w-]{1,60}$/.test(tid)) {
     const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
-    if (t && chat.canTalkTask(me.email, t, ai.seesAllNotes(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
+    if (t && chat.canTalkTask(me.email, t, ai.seesTeamTasks(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
   }
   const link = sticker ? null : chat.cleanLink(req.data?.link);
   // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
@@ -2644,7 +2644,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (action === 'remind') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.done || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة أو خلصت.');
-    if (t.by !== me.email && !ai.seesAllNotes(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
+    if (t.by !== me.email && !ai.seesTeamTasks(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
     const last = t.nudgedAt?.toMillis?.() || 0;
     if (Date.now() - last < 3600000) throw new HttpsError('resource-exhausted', 'لسه مفكّره من أقل من ساعة.');
     await postReminder(t.assignee, { id: ref.id, ...t }, chat.reminderText('nudge', t, { from: me.name || me.email }), { from: { email: me.email, name: me.name || me.email } });
@@ -2674,7 +2674,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // كل المهام المفتوحة اللي تخصّني (نزّلتها، أو عليّ، أو في فريقي) عشان منشن المهمة في الشات
   if (action === 'open') {
     const s = await db.collection(`${WS}/tasks`).where('done', '==', false).limit(500).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesAllNotes(me, t.brandId, t.module)))
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
@@ -2682,7 +2682,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const email = String(req.data?.email || '').toLowerCase();
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new HttpsError('invalid-argument', 'الشخص مش معروف.');
     const s = await db.collection(`${WS}/tasks`).where('assignee', '==', email).where('done', '==', false).limit(100).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesAllNotes(me, t.brandId, t.module)))
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', at: t.at?.toDate?.().toISOString() || null }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 30);
   }

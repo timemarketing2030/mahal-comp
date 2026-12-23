@@ -186,6 +186,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./tasks.js'),
   },
   {
+    // متابعة الفريق: مهام الفريق المفتوحة مقسّمة بالشخص مع «⏰ فكّره». للقادة ولمتابع الفريق (brands[b].follower)
+    id: 'follow', name: 'متابعة الفريق', icon: '👁️', scope: 'workspace', status: 'live', followers: true, hub: true,
+    roles: ['viewer'], load: () => import('./follow.js'),
+  },
+  {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
     id: 'finance', ownerMain: true, name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
     roles: ['viewer'], load: () => import('./finance.js'),
