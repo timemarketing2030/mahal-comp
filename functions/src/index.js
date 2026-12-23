@@ -19,7 +19,7 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
-import { syncChannel, syncAll, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
+import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -276,6 +276,9 @@ export const syncOrders = onSchedule({ region: 'europe-west1', schedule: 'every 
   if (g.some(x => x.error || x.token !== 'none' || x.stalled)) console.log('sallaGuard', JSON.stringify(g));
   const r = await syncAll(db, WS);
   console.log(JSON.stringify(r));
+  // آخر سطر في اللفة: كل حاجة اتحفظت خلاص. جوجل بتسجّل اللفة دي «فشلت» في الـ scheduler ومابتعيدهاش
+  const blocked = blockedByHost(r);
+  if (blocked.length) { console.warn('syncOrders: المتجر حاجب عنوان السيرفر، اللفة الجاية من نسخة جديدة', blocked.join()); await new Promise(z => setTimeout(z, 500)); process.exit(1); }
 });
 
 // طلبات سلة الجديدة وتغيّر حالتها كل دقيقتين (من غير تنبيهات سلة)
