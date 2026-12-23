@@ -941,3 +941,4 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 /* سحب وإفلات ملفات على المحادثة */
 .chat-pane { position:relative; }
 .chat-pane.drop::after { content:'⬇️ سيب الملفات هنا تتبعت'; position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(184,134,47,.12); border:2px dashed var(--brand,#b8862f); border-radius:14px; font-weight:700; color:var(--brand,#b8862f); z-index:20; pointer-events:none; }
+.adm .field > button { padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink, #1f2328); font-size:1em; cursor:pointer; align-self:flex-start; } .adm .field > button:hover { border-color:var(--brand); }
