@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { phoneHandlers, LIMITS } from '../src/phone.js';
-import { normalizePhone, isPhoneMember, phoneMemberId } from '../src/phone-model.js';
+import { localPhone, normalizePhone, isPhoneMember, phoneMemberId } from '../src/phone-model.js';
 import { claimPatch } from '../src/password.js';
 
 class HttpsError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
@@ -39,7 +39,9 @@ const code = c => e => e.code === c;
 test('موبايل: توحيد شكل الرقم', () => {
   for (const v of ['0501234567', '501234567', '+966501234567', '00966 50 123 4567', '9660501234567', '٠٥٠١٢٣٤٥٦٧']) assert.equal(normalizePhone(v), SA, v);
   for (const v of ['01012345678', '1012345678', '+20 101 234 5678', '201012345678']) assert.equal(normalizePhone(v), EG, v);
-  for (const v of ['', null, '12345', '0112345678', '+15551234567', '+971501234567', 'a@x.com', '05012345678']) assert.equal(normalizePhone(v), null, String(v));
+  for (const v of ['771234567', '0771234567', '+967 771 234 567', '00967771234567', '٧٧١٢٣٤٥٦٧']) assert.equal(normalizePhone(v), '+967771234567', v);
+  assert.deepEqual([SA, EG, '+967771234567'].map(localPhone), ['0501234567', '01012345678', '771234567']);
+  for (const v of ['', null, '12345', '0112345678', '+15551234567', '+971501234567', 'a@x.com', '05012345678', '721234567', '+96777123456', '01771234567']) assert.equal(normalizePhone(v), null, String(v));
 });
 
 test('موبايل: نسخة المتصفح هي نفسها نسخة السيرفر', () => {

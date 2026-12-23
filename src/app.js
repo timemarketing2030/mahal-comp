@@ -10,7 +10,7 @@ import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
-import { normalizePhone } from './core/phone-model.js';
+import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { startChat, stopChat, onChat, unreadChats, mentionedChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
@@ -475,7 +475,7 @@ function phoneForm(msg) {
   };
   const send = async () => {
     const phone = normalizePhone(num.value);
-    if (!phone) { msg.textContent = '⚠️ اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.'; num.focus(); return; }
+    if (!phone) { msg.textContent = '⚠️ ' + PHONE_HINT; num.focus(); return; }
     go.disabled = again.disabled = true; msg.textContent = 'بيبعت الكود…';
     try {
       confirm = await store.phoneCode(phone); localStorage.setItem('mahal_last_phone', phone);

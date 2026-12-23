@@ -3,7 +3,7 @@
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import * as PM from '../modules/products/model.js';
-import { normalizePhone, phoneMemberId } from './phone-model.js';
+import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
@@ -88,7 +88,7 @@ function demoStore() {
       if (name === 'memberPhone') {
         if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };
         const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
-        if (data.phone && !phone) throw new Error('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
+        if (data.phone && !phone) throw new Error(PHONE_HINT);
         if (dup) throw new Error(`الرقم ده متسجل لـ ${dup.name || dup.email}.`);
         const email = data.action === 'add' ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : data.email;
         if (data.action === 'add') db.members.push({ email, name: data.name, phone, brands: {} }); else db.members.find(m => m.email === email).phone = phone;
@@ -336,6 +336,7 @@ function phoneError(e) {
   if (/invalid-verification-code|missing-verification-code/.test(c)) return 'الكود غلط. راجعه وجرّب تاني.';
   if (/code-expired|session-expired/.test(c)) return 'الكود انتهى. اطلب كود جديد.';
   if (/too-many-requests|quota-exceeded/.test(c)) return 'محاولات كتير. استنى شوية أو ادخل بطريقة تانية.';
+  if (/error-code:-39/.test(c + e?.message)) return 'شبكة رقمك مابتستقبلش الكود دلوقتي. ادخل بكلمة مرور أو بجوجل، أو كلّم مدير النظام.';
   if (/captcha/.test(c)) return 'التحقق من المتصفح مانفعش. حدّث الصفحة وجرّب تاني.';
   if (/operation-not-allowed|billing-not-enabled/.test(c)) return 'الدخول برقم الموبايل مش متفعّل للرقم ده. كلّم مدير النظام.';
   return authError(e);

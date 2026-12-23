@@ -2,7 +2,7 @@
 // قبل ما المتصفح يطلب الكود، السيرفر بيتأكد إن الرقم لعضو في الفريق وبيربطه بحساب الدخول بتاع إيميله،
 // فالتوكن بيطلع بنفس الإيميل والقواعد والصلاحيات زي ما هي. اللي يعدّي من غير السيرفر بيطلعله حساب من غير إيميل، والقواعد رافضاه.
 import { createHash, randomBytes } from 'node:crypto';
-import { isPhoneMember, normalizePhone, phoneMemberId } from './phone-model.js';
+import { isPhoneMember, normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 import { claimPatch } from './password.js';
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -19,7 +19,7 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
   const orNull = p => p.catch(e => { if (e?.code === 'auth/user-not-found') return null; throw e; });
   const need = raw => {
     const phone = normalizePhone(raw);
-    if (!phone) throw new HttpsError('invalid-argument', 'اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
+    if (!phone) throw new HttpsError('invalid-argument', PHONE_HINT);
     return phone;
   };
 
