@@ -124,12 +124,12 @@ test('قفل اللوحة القديمة: ملاحظات المستني بتتن
 });
 
 // الإصدار من غير أي بيانات من اللوحة القديمة
-async function plan(t, { ships, order = {}, o = {}, notes }) {
-  const urls = []; const doc = p => ({ get: async () => ({ data: () => (/_salla$/.test(p) ? { accessToken: 't' } : undefined) }) });
+async function plan(t, { ships, order = {}, o = {}, notes, saved, rules = RULE_DEFAULTS }) {
+  const urls = []; const doc = p => ({ get: async () => ({ data: () => (/_salla$/.test(p) ? { accessToken: 't' } : /_salla_ship_/.test(p) ? saved : undefined) }) });
   t.mock.method(globalThis, 'fetch', async (_, i) => { const u = JSON.parse(i.body).url; urls.push(u);
-    const data = /shipments/.test(u) ? ships : /histories/.test(u) ? [] : [{ id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, ...order }];
+    const data = /shipments/.test(u) ? ships : /histories/.test(u) ? [] : /orders\/9$/.test(u) ? { id: 9 } : [{ id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, ...order }];
     return { status: 200, json: async () => ({ status: 200, body: { data } }) }; });
-  const p = (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', courier: '', flags: '', ...o }], { rules: RULE_DEFAULTS, relayInfo: { url: 'http://x', key: 'k' }, notes })).plan[0];
+  const p = (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', courier: '', flags: '', ...o }], { rules, relayInfo: { url: 'http://x', key: 'k' }, notes })).plan[0];
   return { p, urls };
 }
 const S = x => [{ type: 'shipment', courier_name: 'سحاب', ship_to: { short_address: 'RRRD2929', country_code: 'SA' }, ...x }];
@@ -155,4 +155,39 @@ test('التأكد من سلة: التوقيع أو السر نفسه، ومن �
   assert.equal(sallaVerified(g({ 'x-salla-security-strategy': 'Token', authorization: 'Bearer abc' }), s, sig), true);
   assert.equal(sallaVerified(g({ 'x-salla-security-strategy': 'Token', authorization: 'abd' }), s, sig), false);
   assert.equal(sallaVerified(g({ authorization: 'abc' }), s, sig), false); assert.equal(sallaVerified(g({}), s, sig), false);
+});
+
+test('رفض نقطة الخريطة: الطلب بيستنى لحد ما النقطة تتحدد في سلة، وبعدها بيرجع جاهز لوحده', async t => {
+  const rules = { ...RULE_DEFAULTS, convertMatch: 'شركة أ', convertToId: '7', convertToName: 'سحاب' }, saved = { addressFail: true, noPoint: true };
+  const at = p => [{ type: 'shipment', courier_name: 'شركة أ', ship_to: { country_id: 1, city_id: 2, short_address: 'ABCD1234', country_code: 'SA', ...p } }];
+  const a = (await plan(t, { ships: at({ latitude: 0, longitude: 0 }), saved, rules })).p;
+  assert.equal(a.skip, true); assert.match(a.msg, /نقطة على الخريطة.*ABCD1234/);
+  const b = (await plan(t, { ships: at({ latitude: 29.9, longitude: 40.2 }), saved, rules })).p;
+  assert.notEqual(b.ok, false); assert.equal(b.addressIssue, undefined);
+  const c = (await plan(t, { ships: at({ latitude: 0, longitude: 0 }), rules })).p; assert.notEqual(c.ok, false); // أول محاولة: مابنمنعهاش
+});
+
+test('الإصدار الفعلي: نقطة العنوان بتتجاب من العنوان الوطني وبتتبعت مع التحويل، ولو ماتجابتش بيقف بالسبب', async t => {
+  const rules = { ...RULE_DEFAULTS, convertMatch: 'شركة أ', convertToId: '7', convertToName: 'سحاب' };
+  const run = async post => {
+    const db = mem({ 'w/secrets/b_salla': { accessToken: 't' }, 'w/secrets/b_nat': { apiKey: 'KEY' }, 'w/brands/b': { channels: [{ type: 'national_address', status: 'live', secretKey: 'b_nat' }] } });
+    let put = null; const acts = [];
+    t.mock.method(globalThis, 'fetch', async (u, i) => {
+      if (/address\.gov\.sa/.test(u)) return { ok: true, status: 200, json: async () => ({ success: true, Addresses: [{ PostCode: post, Latitude: '29.9', Longitude: '40.2' }] }) };
+      const { url, method, payload } = JSON.parse(i.body); const R = (data, status = 200) => ({ status: 200, json: async () => ({ status, body: status < 300 ? { data } : data }) });
+      if (method === 'put') { put = payload; return payload.ship_to.geo_coordinates ? R({ amounts: { total: { amount: 50 } } }) : R({ error: { message: 'alert.invalid_fields', fields: { 'ship_to.geo_coordinates': ['مطلوب'] } } }, 422); }
+      if (/orders\/actions/.test(url)) { acts.push(payload); return R([{ status: 'ok' }]); }
+      if (/shipments$/.test(url)) return R([{ type: 'shipment', courier_id: put?.ship_to.geo_coordinates ? 7 : 1, courier_name: put?.ship_to.geo_coordinates ? 'سحاب' : 'شركة أ', ship_to: { country_id: 1, city_id: 2, country_code: 'SA', short_address: 'ABCD1234', postal_code: '11111', latitude: 0, longitude: 0 } }]);
+      if (/histories/.test(url)) return R([]);
+      const o = { id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, amounts: { shipping_cost: { amount: 24 } } };
+      return R(/orders\/9$/.test(url) ? o : [o]);
+    });
+    const go = dryRun => issueOnSalla(db, 'w', 'b', [{ ref: '1', courier: '', flags: '' }], { dryRun, rules, relayInfo: { url: 'http://x', key: 'k' } });
+    return { p: (await go(false)).plan[0], put, acts, go, db };
+  };
+  const a = await run('11111');
+  assert.equal(a.p.ok, true, a.p.msg); assert.deepEqual(a.put.ship_to.geo_coordinates, { lat: 29.9, lng: 40.2 }); assert.equal(a.put.shipping_cost, 24); assert.equal(a.acts.length, 1);
+  const b = await run('99999');
+  assert.equal(b.p.ok, false); assert.match(b.p.msg, /مش مطابق.*نقطة على الخريطة/); assert.equal(b.acts.length, 0);
+  assert.match((await b.go(true)).plan[0].msg, /مش مطابق/); assert.equal((await b.go(true)).plan[0].skip, true);
 });

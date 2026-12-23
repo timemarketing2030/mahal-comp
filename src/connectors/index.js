@@ -65,6 +65,7 @@ export const CONNECTORS = {
   // Fastlo مالهاش API مفتوح للتجار: الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO
   fastlo: { kind: 'shipping', name: 'Fastlo', icon: '📦', auth: 'via', capabilities: ['tracking', 'costs'] },
   aramex: { kind: 'shipping', name: 'أرامكس', icon: '🚛', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
+  national_address: { kind: 'shipping', name: 'العنوان الوطني (سبل)', icon: '📍', auth: 'api_key', capabilities: [] },
   smsa: { kind: 'shipping', name: 'سمسا', icon: '🚐', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
 
   // ─── التواصل والنشر ───
@@ -150,6 +151,10 @@ export const CONNECT_FIELDS = {
   oto: {
     help: 'من لوحة OTO (app.tryoto.com): Settings ← API Integrations ← Connect، وانسخ الـ Refresh token. ده بيجيب كل شحنة بشركة الشحن وتكلفتها الفعلية (بعد الوزن).',
     fields: [{ id: 'refreshToken', label: 'Refresh token', placeholder: '', secret: true }],
+  },
+  national_address: {
+    help: 'عشان المنصة تحدد نقطة العنوان على الخريطة لوحدها وقت الإصدار. سجّل في api.address.gov.sa، اشترك في خدمة العنوان الوطني، وانسخ المفتاح من «Your Subscriptions» في صفحة حسابك.',
+    fields: [{ id: 'apiKey', label: 'مفتاح الـ API', placeholder: '', secret: true, required: true }],
   },
   aramex: {
     help: 'عقد أرامكس المباشر: اطلب من مدير حسابك في أرامكس «بيانات Shipping API»: إيميل وباسورد حسابك على aramex.com، رقم الحساب (Account Number)، الـ PIN، وكود الفرع (Account Entity زي RUH أو JED). بعد الربط زرار «🚚 أرامكس» بيظهر في تجهيز طلبات المنصات.',
