@@ -4,6 +4,7 @@
 import { h, money, empty } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
 import { remoteDb, salesNative, salesReady } from '../../core/remote.js';
+import { storeName } from '../../core/store-name.js';
 import { syncSalesTeam } from './team-sync.js';
 import { byPriority, cartLate, cartNew, cartTodo, slaHours, normP } from './rep-model.js';
 
@@ -69,7 +70,7 @@ async function serverLine(store, brand, el) {
   if (!s) return;
   const late = !s.attrAt || Date.now() - Date.parse(s.attrAt) > 3 * 36e5;
   el.classList.toggle('err', !s.ok || late);
-  el.textContent = s.ok && !late ? `🤖 السيرفر قرا المبيعات ${dt(s.attrAt)} · ${s.orders} طلب باسم الموظفين${s.sync && !s.sync.dry ? (s.sync.error ? ' · ⚠️ سحب سلة وقف: ' + s.sync.error : ' · سحب سلة ' + dt(s.sync.at)) : ''}` : `⚠️ السيرفر مش قادر يقرا داتا المبيعات${s.attrAt ? ' من ' + dt(s.attrAt) : ''}. ${s.error || ''}`;
+  el.textContent = s.ok && !late ? `🤖 السيرفر قرا المبيعات ${dt(s.attrAt)} · ${s.orders} طلب باسم الموظفين${s.sync && !s.sync.dry ? (s.sync.error ? ' · ⚠️ سحب ' + storeName() + ' وقف: ' + s.sync.error : ' · سحب ' + storeName() + ' ' + dt(s.sync.at)) : ''}` : `⚠️ السيرفر مش قادر يقرا داتا المبيعات${s.attrAt ? ' من ' + dt(s.attrAt) : ''}. ${s.error || ''}`;
 }
 
 // «شغلي» جوه المنصة: أساسي للموظفين لما البراند عنده تطبيق مبيعات، والقديم بيفضل تاب احتياطي.
