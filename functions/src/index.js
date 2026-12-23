@@ -1213,7 +1213,30 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
   const links = sticker || !Array.isArray(req.data?.links) ? [] : req.data.links.slice(0, 10).map(chat.cleanLink).filter(Boolean);
   const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), at: now };
+  // خيط: الرد بيتحفظ مربوط بأول رسالة في الموضوع، ومابيظهرش في الشات الرئيسي إلا لو echo
+  const tReq = String(req.data?.thread || '');
+  let root = null, rootId = null;
+  if (tReq && !sticker) {
+    const rs = /^[\w-]{1,40}$/.test(tReq) ? await ref.collection('messages').doc(tReq).get() : null;
+    rootId = chat.threadRoot(tReq, rs?.data());
+    if (!rootId) throw new HttpsError('not-found', 'الرسالة اللي بترد عليها اتمسحت.');
+    root = rootId === tReq ? rs.data() : (await ref.collection('messages').doc(rootId).get()).data();
+    if (!root || root.deleted) throw new HttpsError('not-found', 'الرسالة اللي بترد عليها اتمسحت.');
+    msg.thread = rootId; if (req.data?.echo === true) msg.echo = true;
+  }
   const mref = await ref.collection('messages').add(msg);
+  if (rootId) {
+    await ref.collection('messages').doc(rootId).update({ threadN: FieldValue.increment(1), threadAt: now, threadPeople: FieldValue.arrayUnion(me.email), threadLast: { name: me.name || me.email, text: preview.slice(0, 120) } });
+    if (!msg.echo) { // رد في الموضوع بس: الإشعار لأصحاب الموضوع، والشات الرئيسي مايتحركش
+      const to = chat.threadRecipients(root, members, id, doc, me.email).filter(e => !mentions.includes(e));
+      const where = info.kind === 'dm' ? '' : ` · ${doc?.name || String(req.data?.title || '').slice(0, 60) || 'الشات'}`;
+      const tl = { type: 'chat', tag: 'thread-' + rootId, link: '#/all/chat/' + encodeURIComponent(id) + '/' + rootId };
+      if (to.length) notifyUsers(to, { ...tl, pushOnly: true, title: `🧵 ${me.name || me.email} ردّ في موضوع${where}`, body: preview.slice(0, 300) }, { email: me.email, name: me.name || '' }).catch(e => console.warn('thread push', e.message));
+      if (mentions.length) await notifyUsers(mentions, { ...tl, strong: true, tag: 'mention-' + id.slice(0, 50), title: `📣 ${me.name || me.email} عملك منشن في موضوع${where}`, body: preview.slice(0, 300) }, { email: me.email, name: me.name || '' }).catch(e => console.warn('mention push', e.message));
+      if (mentions.length) await ref.set({ mentionAt: Object.fromEntries(mentions.map(e => [e, now])) }, { merge: true });
+      return { id: mref.id };
+    }
+  }
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
     lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email, ...(mentions.length ? { mentionAt: Object.fromEntries(mentions.map(e => [e, now])) } : {}) }, { merge: true });
   // push لكل اللي يقدر يشوف الشات، ماعدا الباعت واللي كاتمه

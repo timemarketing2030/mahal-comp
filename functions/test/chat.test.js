@@ -170,3 +170,20 @@ test('لينك شغل منتج في الرحلة: item', () => {
   assert.equal(chat.cleanLink({ brandId: 'b', module: 'products', tab: 'journey:mine', step: 'desc', item: 'it_123', label: 'عود ← الوصف' }).item, 'it_123');
   assert.equal(chat.cleanLink({ brandId: 'b', module: 'products', item: 'a/b', label: 'x' }).item, undefined);
 });
+
+test('خيط الرد: الرد على رد بيروح لأصل الموضوع، والممسوحة لأ', async () => {
+  const { threadRoot } = await import('../src/chat.js');
+  assert.equal(threadRoot('m1', { text: 'x' }), 'm1');
+  assert.equal(threadRoot('m2', { text: 'x', thread: 'm1' }), 'm1');
+  assert.equal(threadRoot('m1', { deleted: true }), null);
+  assert.equal(threadRoot('m1', null), null);
+  assert.equal(threadRoot('../x', { text: 'x' }), null);
+});
+
+test('إشعار الخيط: صاحب الأصل واللي ردّوا بس، ماعدا الباعت واللي مايشوفش الشات', async () => {
+  const { threadRecipients } = await import('../src/chat.js');
+  const members = [{ email: 'a@x.c' }, { email: 'b@x.c' }, { email: 'c@x.c' }, { email: 'd@x.c' }];
+  const id = 'dm~a@x.c~b@x.c';
+  assert.deepEqual(threadRecipients({ from: 'a@x.c', threadPeople: ['b@x.c', 'c@x.c'] }, members, id, null, 'b@x.c'), ['a@x.c']);
+  assert.deepEqual(threadRecipients({ from: 'a@x.c', threadPeople: ['c@x.c'] }, members, 'all', null, 'd@x.c'), ['a@x.c', 'c@x.c']);
+});

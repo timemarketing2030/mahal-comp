@@ -66,6 +66,17 @@ export function replyOf(id, m) {
   return { id: String(id), name: String(m.name || m.from || '').slice(0, 60), text: m.sticker ? '🎭 ستيكر' : String(m.text || '').slice(0, 120) };
 }
 
+// خيط الرد: الرد بيروح لأول رسالة في الموضوع (لو رديت على رد، بيروح لأصله). null = مش موجودة أو اتمسحت
+export function threadRoot(id, m) {
+  if (!m || m.deleted || !/^[\w-]{1,40}$/.test(String(id || ''))) return null;
+  return m.thread ? String(m.thread) : String(id);
+}
+// مين يتبلّغ برد في خيط: صاحب الرسالة الأصلية واللي ردّوا قبل كده (ويقدروا يشوفوا الشات)، ماعدا الباعت
+export function threadRecipients(root, members, id, chat, sender) {
+  const want = new Set([root?.from, ...(root?.threadPeople || [])].filter(Boolean));
+  return members.filter(m => want.has(m.email) && m.email !== sender && canChat(m, id, chat)).map(m => m.email);
+}
+
 // تعديل/مسح: صاحب الرسالة بس، والمسح كمان للمدير. التعديل خلال يوم.
 export const EDIT_WINDOW_MS = 7 * 24 * 3600 * 1000; // تعديل رسالتك خلال أسبوع
 export function canEditMsg(me, m, now = Date.now()) {
