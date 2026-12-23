@@ -78,9 +78,11 @@ export function journeyTab(env) {
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
   // جاي من لينك في الشات على مرحلة: بعد الرسم ننزل لحد المرحلة دي ونعلّمها
   const jstep = sessionStorage.getItem('mahal_jstep');
-  if (jstep) { sessionStorage.removeItem('mahal_jstep'); setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
+  if (jstep) { sessionStorage.removeItem('mahal_jstep'); setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
   if (want?.startsWith('journey:')) { sessionStorage.removeItem('mahal_tab'); ui.view = want.slice(8); }
+  // لينك مرحلة واللي فاتحه مالوش شغل عليها (متابع أو إدارة): يفتح «الإنجاز» على منتجات المرحلة دي بدل صفحة فاضية
+  if (jstep && !mine.some(t => t.step.id === jstep) && views.some(([k]) => k === 'progress')) { ui.view = 'progress'; ui.psel = 's:' + jstep; }
   // «يترفع فين؟» و«اللي خلصت» للإدارة بقوا في «المنتجات» جوه المتجر الأساسي: اللينك القديم يوديه هناك
   if (can.full && !can.lite && env.home && ['where', 'done'].includes(ui.view)) { const v = ui.view; ui.view = 'mine'; goHome(env, v); }
   if (!views.some(([k]) => k === ui.view)) ui.view = can.full && !can.lite ? (mine.length ? 'mine' : 'progress') : views[0][0];
@@ -170,10 +172,13 @@ function progressView(env, cfg, who, allOpen) {
   const late = way.filter(i => stale > 0 && (days(J.since(i)) || 0) >= stale).sort((a, b) => String(J.since(a)).localeCompare(String(J.since(b))));
   const by = {}; P.forEach(i => (by[i.category || ''] ||= []).push(i));
   const sel = ui.psel || '';
-  const pick = k => { ui.psel = sel === k ? '' : k; env.redraw(false); };
+  // بعد الضغط ننزل للقايمة (على الموبايل بتبقى تحت الشاشة فيبان إن مفيش حاجة فتحت)
+  const pick = k => { ui.psel = sel === k ? '' : k; env.redraw(false); if (ui.psel) setTimeout(() => document.querySelector('.jr .psel-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 60); };
+  const selStep = /^s:/.test(sel) ? J.stepById(cfg, sel.slice(2)) : null, canOpen = selStep && (who.isMgr || J.canStep(cfg, who, selStep.id));
   const L = sel === 'fin' ? fin : /^s:/.test(sel) ? at[steps.findIndex(s => s.id === sel.slice(2))] || [] : /^c:/.test(sel) ? by[sel.slice(2)] || [] : null;
-  const list = L ? h('div', { class: 'card' }, h('b', {}, sel === 'fin' ? '✓ اللي خلص' : /^s:/.test(sel) ? 'واقف عند: ' + (J.stepById(cfg, sel.slice(2))?.name || '') : '📁 ' + catName(sel.slice(2))), ` · ${L.length} منتج`,
-    h('div', { class: 'late' }, L.slice(0, 80).map(i => h('div', {}, h('span', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name), h('span', { class: 'small muted' }, i.status === 'journey' ? J.whereIs(cfg, i).label : i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'), h('span', { class: 'small' }, Math.round(pct(i) * 100) + '%'))))) : null;
+  const list = L ? h('div', { class: 'card psel-list' }, h('b', {}, sel === 'fin' ? '✓ اللي خلص' : /^s:/.test(sel) ? 'واقف عند: ' + (J.stepById(cfg, sel.slice(2))?.name || '') : '📁 ' + catName(sel.slice(2))), ` · ${L.length} منتج`,
+    L.length ? null : h('p', { class: 'muted small', style: 'margin:6px 0 0' }, selStep ? 'مفيش منتج واقف عند المرحلة دي دلوقتي.' : 'مفيش منتجات هنا.'),
+    h('div', { class: 'late' }, L.slice(0, 80).map(i => h('div', canOpen ? { role: 'button', tabindex: 0, style: 'cursor:pointer', title: 'افتح ' + selStep.name, onclick: () => stepDialog(env, cfg, who, 'item', i, selStep) } : {}, h('span', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name), h('span', { class: 'small muted' }, i.status === 'journey' ? J.whereIs(cfg, i).label : i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر'), h('span', { class: 'small' }, Math.round(pct(i) * 100) + '%'))))) : null;
   return h('div', {},
     h('div', { class: 'hero' }, h('div', { class: 'ringw' }, ring(all, 150, 14), h('div', { class: 'num' }, h('b', {}, Math.round(all * 100) + '%'), h('span', { class: 'small muted' }, 'الإنجاز'))),
       h('div', { class: 'kpis' }, h('div', {}, h('b', {}, P.length), 'منتج في الشغل'), h('div', {}, h('b', { style: 'color:#1e7a34' }, fin.length), 'خلص'), h('div', {}, h('b', { style: 'color:#8a5a00' }, way.length), 'في الطريق'), h('div', {}, h('b', { style: late.length ? 'color:#c0392b' : '' }, late.length), 'متأخر'))),
@@ -485,6 +490,20 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
       h('textarea', { rows: 2, placeholder: 'إيه اللي محتاج يتعدل؟', style: 'width:100%', onchange: e => { note = e.target.value; } }),
       h('button', { class: 'btn', onclick: e => send('return', { to, note }, e.target) }, '↩️ رجّع'));
   })() : null;
+  // المدير فاتح مرحلة خلصت: يرجّعها لصاحبها بملاحظة من هنا على طول (من غير ما يستنى دور المراجعة أو الاعتماد)
+  const via = J.stepsOn(cfg, step.on).find(s => s.kind === 'approve' && s.id !== step.id) || J.stepsOn(cfg, step.on).find(s => s.id !== step.id);
+  const mgrRet = who.isMgr && st === 'done' && via && step.kind !== 'approve' && (isItem ? doc.status === 'journey' : !doc.closed) ? (() => {
+    let note = '';
+    return h('details', { class: 'ret' }, h('summary', {}, '↩️ رجّع الشغل ده لصاحبه بملاحظة'),
+      h('p', { class: 'muted small', style: 'margin:4px 0' }, `«${step.name}» هترجع مفتوحة عند صاحبها ومعاها ملاحظتك، واللي اتراجع بعدها هيتراجع تاني.`),
+      h('textarea', { rows: 3, placeholder: 'إيه اللي محتاج يتعدل؟', style: 'width:100%', onchange: e => { note = e.target.value; } }),
+      h('button', { class: 'btn', onclick: async e => {
+        if (!note.trim()) return toast('⚠️ اكتب الملاحظة الأول');
+        e.target.disabled = true;
+        try { await call(env, { act: 'step', kind, id: isItem ? doc.id : doc.code, step: via.id, op: 'return', to: step.id, note }); toast('↩️ رجعت'); dirty = false; box.touched = false; box.close(); try { await env.reload?.(); } catch {} env.redraw(); }
+        catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
+      } }, '↩️ رجّع'));
+  })() : null;
   const head = isItem
     ? h('div', { class: 'ro' }, h('b', { dir: 'ltr' }, doc.sku), ' · ', doc.name, doc.category ? ' · ' + doc.category : '',
         doc.price ? [' · ', money(doc.salePrice || doc.price, brand.currency || 'SAR')] : '', doc.journey?.data?.size ? ' · ' + doc.journey.data.size : '',
@@ -530,6 +549,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step) {
     !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, isItem ? 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.' : 'خلصت. تقدر تعدّل وتحفظ طول ما الطلب مفتوح.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
     fixBoxes,
     retBox,
+    mgrRet,
     h('div', { class: 'bar' },
       editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
       editable && st !== 'done' ? h('button', { class: 'primary', onclick: e => send('done', {}, e.target) }, step.kind === 'approve' ? '✅ اعتمد (جاهز للرفع)' : step.kind === 'review' ? '✅ تمام، اتراجع' : '✅ خلصت') : null,
