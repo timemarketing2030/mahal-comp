@@ -180,10 +180,11 @@ async function route() {
   // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
   const mods = all.filter(m => !m.parent && !m.under && !((m.hub || m.hubPick) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
-  mods.sort((a, b) => MODULES.indexOf(a) - MODULES.indexOf(b));
+  const ord = m => MODULES.findIndex(x => x.id === m.id);
+  mods.sort((a, b) => ord(a) - ord(b));
   const asked = all.find(m => m.id === moduleId) || mods.find(m => m.id === moduleId);
   const up = asked?.parent || asked?.under;
-  const mod = up ? moduleById(up) : asked || mods[0];
+  const mod = up ? mods.find(m => m.id === up) || moduleById(up) : asked || mods[0];
   const tab = up ? asked.id : null;
   if (location.hash !== `#/${brand.id}/${tab || mod.id}`) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
 

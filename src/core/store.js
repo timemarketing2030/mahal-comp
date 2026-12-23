@@ -59,7 +59,8 @@ function demoStore() {
     async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
     async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
-    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
+    async mdoc(brandId, mod, coll, id) { const v = db.m?.[brandId]?.[mod]?.[coll]?.[id]; return v ? { id, ...v } : null; },
+    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => field.split('.').reduce((x, k) => x?.[k], d) === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...db.m[brandId][mod][coll][id], ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async doneTasks(email) { return db.tasks.filter(t => t.assignee === email && t.done); },
@@ -443,6 +444,7 @@ async function firebaseStore() {
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async backupStatus() { return all(ws('backup')); },
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
+    async mdoc(brandId, mod, coll, id) { const s = await fs.getDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id))); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
     async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },

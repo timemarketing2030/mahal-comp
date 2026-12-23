@@ -63,6 +63,7 @@ export const SEED = {
     { email: 'admin@demo', name: 'إسلام', isAdmin: true },
     { email: 'rehab@demo', name: 'رحاب', brands: { ajdad: { modules: { sales: 'agent', content: 'member', orders: 'viewer', products: 'writer', inbox: 'agent' } } } },
     { email: 'packer@demo', name: 'المجهز', brands: { ajdad: { modules: { orders: 'fulfillment', fulfillment: 'fulfillment' } }, broaq: { modules: { orders: 'fulfillment' } } } },
+    { email: 'manager@demo', name: 'مدير البراند', brands: { ajdad: { manager: true, focus: ['products', 'content'], modules: {} } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
     { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper', packing: 'packer' } } } },
     { email: 'follow@demo', name: 'المتابع', brands: { ajdad: { follower: true, modules: { sales: 'agent', products: 'viewer', content: 'viewer', orders: 'viewer' } } } },
@@ -71,9 +72,9 @@ export const SEED = {
 
   // طلبات موحّدة: نفس الشكل مهما كانت المنصة (شوف functions/src/normalize)
   orders: [
-    { id: 'salla_1001', brandId: 'ajdad', channel: 'salla', number: '1001', status: 'new', total: 840, currency: 'SAR', items: 2, customer: { name: 'عميل تجريبي 1', city: 'الرياض' }, createdAt: day(0), payment: { provider: 'salla', method: 'mada' }, coupons: ['LULU10'] },
-    { id: 'salla_1000', brandId: 'ajdad', channel: 'salla', number: '1000', status: 'preparing', total: 315, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 2', city: 'جدة' }, createdAt: day(1), coupons: ['LULU10'] },
-    { id: 'amazon_402', brandId: 'ajdad', channel: 'amazon', number: '402-77', status: 'shipped', total: 260, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 3', city: 'الدمام' }, createdAt: day(2) },
+    { id: 'salla_1001', brandId: 'ajdad', channel: 'salla', number: '1001', status: 'new', total: 840, currency: 'SAR', items: [{ sku: 'Dhn_009', name: 'دهن عود هندي معتّق تجربة اسم طويل شوية عشان يبان على الموبايل', qty: 1, productRef: '9004' }, { sku: 'Atr_001', name: 'عطر شيرو', qty: 3, productRef: '9005' }, { sku: 'Oud_001', name: 'عود مروكي فاخر', qty: 1, productRef: '9001' }, { sku: 'Mkh_001', name: 'مبخرة نحاس', qty: 1, productRef: '9003' }], customer: { name: 'عميل تجريبي 1', city: 'الرياض' }, createdAt: day(0), payment: { provider: 'salla', method: 'mada' }, coupons: ['LULU10'] },
+    { id: 'salla_1000', brandId: 'ajdad', channel: 'salla', number: '1000', status: 'preparing', total: 315, currency: 'SAR', items: [{ sku: 'Atr_001', name: 'عطر شيرو', qty: 2, productRef: '9005' }], customer: { name: 'عميل تجريبي 2', city: 'جدة' }, createdAt: day(1), coupons: ['LULU10'] },
+    { id: 'amazon_402', brandId: 'ajdad', channel: 'amazon', number: '402-77', status: 'shipped', total: 260, currency: 'SAR', items: [{ sku: 'Dhn_009', name: 'Aged Hindi Dehn Oud', qty: 1, productRef: 'B0DEMO' }], customer: { name: 'عميل تجريبي 3', city: 'الدمام' }, createdAt: day(2) },
     { id: 'woocommerce_2766', brandId: 'broaq', channel: 'woocommerce', number: '2766', status: 'completed', total: 107, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 4', city: 'الرياض' }, createdAt: day(3),
       payment: { provider: 'moyasar', method: 'apple_pay' }, shipping: { provider: 'fastlo', tracking: 'DEMO123' }, attribution: { source: 'instagram', medium: 'social' } },
     { id: 'woocommerce_4171', brandId: 'broaq', channel: 'woocommerce', number: '4171', status: 'refunded', total: 72, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 5', city: 'مكة' }, createdAt: day(5),

@@ -3,8 +3,10 @@
 // التفاصيل موجودة لو حب: كل مربع بيفتح صفحته، وباقي الأقسام متطوية في القايمة.
 // عامة لأي مالك في أي براند (مفيش أسماء ولا براندات ثابتة). مدير النظام مش مراقب، فبيفضل على الشاشات العادية.
 import { h, money, brandLogo } from '../core/ui.js';
-import { roleIn, hasRoleIn } from '../core/permissions.js';
+import { roleIn, hasRoleIn, seesOrders } from '../core/permissions.js';
 import { collectTasks } from './home.js';
+import { recentOrders } from './order-items.js';
+import { STATUS } from './orders.js';
 import { brandSuccess, successText, managersOf } from './star/brand-success.js';
 
 export const isObserver = m => !!(m?.isOwner && !m?.isAdmin);
@@ -99,6 +101,13 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   };
   const tSold = tile(moneyHref, 'باع', 'النهارده'), tSpent = tile(moneyHref, 'صرف', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
   dash.append(h('div', { class: 'dash-tiles' }, tSold.el, tSpent.el, tNet.el, tTeam.el));
+
+  // آخر الطلبات بصور المنتجات والكمية والإجمالي (طلب اسلام 23-12)
+  for (const b of brands.filter(x => seesOrders(member, x))) {
+    const last = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحمّل…'));
+    dash.append(h('section', { class: 'dash-box' }, h('h3', {}, brands.length > 1 ? `آخر طلبات ${b.name}` : 'آخر الطلبات', (member.hideMods || []).includes('channels') ? null : h('a', { href: `#/${b.id}/orders` }, 'كل الطلبات ←')), last));
+    recentOrders({ store, brand: b, max: brands.length > 1 ? 3 : 6, STATUS }).then(el => last.replaceChildren(el), () => last.replaceChildren(h('div', { class: 'dash-dim' }, 'الطلبات مش متاحة دلوقتي.')));
+  }
 
   const where = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحسب…'));
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `الفلوس راحت فين في ${mon}؟`, moneyHref ? h('a', { href: moneyHref }, 'التفاصيل ←') : null), where));
