@@ -658,10 +658,10 @@ async function demoStock(getDb, user, a, save) {
   if (a.action === 'homeCat') { view.homeCat = a.cat || null; save(); return { ok: true, homeCat: view.homeCat }; }
   if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes, tree: PR.config?.cats_salla?.list || [] }), homeCat: view.homeCat || null, at: new Date().toISOString() };
   const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
-  const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
+  const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : a.mode === 'open' ? null : S.nextQty(from, a);
   if (state) r.status = state === 'out' ? 'out' : 'live';
-  else { x.qty = to; if (!v) r.status = to > 0 ? 'live' : 'out'; if (it) PR.items[it.id].qty = to; }
-  const others = S.otherChannels(brand, settings).flatMap(t => { const o = S.onChannel(it, x.sku, remotes.filter(y => y.channel === t), t); if (!o || state === 'sale') return []; o.qty = to; o.status = to > 0 ? 'live' : 'out'; return [{ type: t, ok: true, qty: to }]; });
+  else { x.qty = to; if (!v) r.status = to == null || to > 0 ? 'live' : 'out'; if (it) PR.items[it.id].qty = to; }
+  const others = S.otherChannels(brand, settings).flatMap(t => { const o = S.onChannel(it, x.sku, remotes.filter(y => y.channel === t), t); if (!o || state === 'sale' || a.mode === 'open') return []; o.qty = to; o.status = to > 0 ? 'live' : 'out'; return [{ type: t, ok: true, qty: to }]; });
   ((M.stock ||= {}).moves ||= {})['m' + Date.now()] = { at: new Date().toISOString(), byName: user?.name, name: r.name + (v ? ` (${v.name})` : ''), act: a.mode, from, to, state, others };
   save(); return { from, to, state, others };
 }

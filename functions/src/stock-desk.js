@@ -34,6 +34,16 @@ export async function changeHome(type, send, { ref, vid = null, mode, n, base = 
     return { from: cur, to: mode === 'back' ? read(after) : 0, state: to, raw: after };
   }
   if (!vid && skus.length) throw new Error('المنتج ليه مقاسات. غيّر كمية المقاس نفسه.');
+  // كمية لا نهائية: المتجر مابيعدّش المنتج ده وبيفضل متاح
+  if (mode === 'open') {
+    const put = extra => v ? send.variant(ref, { id: String(vid) }, { unlimited_quantity: true, ...extra }) : send('update', ref, { unlimited_quantity: true, ...extra });
+    const x = v || raw, keep = { price: amt(x.regular_price) || amt(x.price), sale_price: amt(x.sale_price) };
+    await put({}).catch(e => { if (!/ 422/.test(e.message)) throw e; return put(v ? { sku: v.sku || undefined, ...keep } : { name: raw.name, ...keep }); });
+    let after = await send.get(ref);
+    if (after.status === 'out') { await send.status(ref, 'sale'); after = await send.get(ref); }
+    if (read(after) !== null) throw new Error('المتجر ماخلّاش الكمية لا نهائية. جرّب تاني أو غيّرها من لوحة المتجر.');
+    return { from: cur, to: null, raw: after };
+  }
   const from = base ?? cur, to = nextQty(from, { mode, n });
   // الكمية بس. لو سلة طلبت باقي الحقول بنبعت قيمها الحالية زي ما هي
   const x = v || raw, keep = { price: amt(x.regular_price) || amt(x.price), sale_price: amt(x.sale_price) };
@@ -47,6 +57,7 @@ export async function changeHome(type, send, { ref, vid = null, mode, n, base = 
 async function changeWoo(send, raw, { mode, n, base }) {
   if (raw.type === 'variable') throw new Error('المنتج ده ليه مقاسات على ووكومرس، فكميته بتتغير من ووكومرس نفسه.');
   const cur = raw.manage_stock ? +raw.stock_quantity || 0 : null;
+  if (mode === 'open') return { from: cur, to: null, raw: await send('update', raw.id, { manage_stock: false, stock_status: 'instock' }) };
   if (mode === 'back' || (mode === 'out' && cur == null && base == null)) {
     const after = await send('update', raw.id, { stock_status: mode === 'back' ? 'instock' : 'outofstock' });
     return { from: cur, to: mode === 'back' ? cur : 0, state: mode === 'back' ? 'sale' : 'out', raw: after };
@@ -81,14 +92,14 @@ export async function changeStock(db, ws, brandId, req, who, deps = io) {
   await save(home, now);
 
   // 2) الكتالوج. المنتج المفتوح اللي اتعلّم «نفد» بيفضل مفتوح في الكتالوج (الحالة هي اللي اتغيرت)
-  if (item && !r.state) await db.doc(`${B}/m/products/items/${item.id}`).update({ qty: pooled ? FieldValue.increment(r.to - r.from) : r.to, stockAt: new Date().toISOString() });
+  if (item && !r.state) await db.doc(`${B}/m/products/items/${item.id}`).update({ qty: pooled && r.to != null ? FieldValue.increment(r.to - r.from) : r.to, stockAt: new Date().toISOString() });
 
   // 3) باقي المنصات: أي منصة تقع بترجع باسمها ومابتوقفش الباقي
   const memo = db.doc(`${B}/m/stock/out/${home}_${ref}`), old = r.state === 'sale' ? (await memo.get()).data()?.prev || {} : {};
   // المنتج اللي ليه مقاسات: «نفد» بيقفل كل مقاس على باقي المنصات، و«رجع» بيرجّع كميته
   const targets = [[item, sku], ...(r.state && !vid ? (remote.variants || []).map(v => [findItem(items, remote, home, v), v.sku]) : [])];
   const prev = {}, others = [], done = new Set();
-  for (const type of otherChannels(brand, settings)) {
+  for (const type of mode === 'open' ? [] : otherChannels(brand, settings)) { // «لا نهائي» على المتجر الأساسي بس: باقي المنصات لازم ليها عدد
     let c = null;
     for (const [it, s] of targets) {
       const x = onChannel(it, s, of(type), type), key = x && `${type}:${x.ref}`;
@@ -114,7 +125,7 @@ export async function changeStock(db, ws, brandId, req, who, deps = io) {
   const name = remote.name + (variant?.name ? ` · ${variant.name}` : '');
   const move = { at: new Date().toISOString(), by: who.email, byName: who.name, ref: String(ref), vid, name, act: mode, from: r.from, to: r.to, state: r.state || null, others };
   await db.collection(`${B}/m/stock/moves`).add(move);
-  await db.collection(`${ws}/events`).add({ type: 'stock', text: `${name}: ${mode === 'out' ? 'نفدت الكمية' : mode === 'back' ? 'رجع متوفر' : `المخزون ${r.from ?? 'مفتوح'} ← ${r.to}`}`, brandId, by: who.email, byName: who.name, at: new Date(), result: others });
+  await db.collection(`${ws}/events`).add({ type: 'stock', text: `${name}: ${mode === 'out' ? 'نفدت الكمية' : mode === 'back' ? 'رجع متوفر' : `المخزون ${r.from ?? 'مفتوح'} ← ${r.to ?? 'لا نهائي'}`}`, brandId, by: who.email, byName: who.name, at: new Date(), result: others });
   return { from: r.from, to: r.to, state: r.state || null, others };
 }
 
@@ -260,7 +271,7 @@ export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
     if (action === 'change') {
       if (!['keeper', 'manager'].includes(role)) throw new HttpsError('permission-denied', 'تغيير المخزون لمسؤول المخزون بس.');
       const { ref, vid, mode, n } = req.data;
-      if (!/^\d{1,20}$/.test(String(ref || '')) || (vid && !/^\d{1,20}$/.test(String(vid))) || !['add', 'set', 'out', 'back'].includes(mode)) throw new HttpsError('invalid-argument', 'الطلب ناقص.');
+      if (!/^\d{1,20}$/.test(String(ref || '')) || (vid && !/^\d{1,20}$/.test(String(vid))) || !['add', 'set', 'out', 'back', 'open'].includes(mode)) throw new HttpsError('invalid-argument', 'الطلب ناقص.');
       return await changeStock(db, WS, brandId, { ref: String(ref), vid: vid ? String(vid) : null, mode, n }, { email, name: m.name || email });
     }
     if (action.startsWith('price')) return await prices(db, brandId, b, role, { email, name: m.name || email }, req.data);
