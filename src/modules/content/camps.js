@@ -6,6 +6,8 @@ import { uiConfirm } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, CAMP_ROLES, piecesFrom, rolesOf, studioApi, pieceInfo } from './mine.js';
 import * as M from './plan-model.js';
+import { loadShop, sectionPicker } from './section-pick.js';
+import { termsPicker } from './terms-pick.js';
 
 const ryToday = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 const TYPES = ['ريل', 'بوست', 'ستوري', 'كاروسيل', 'تصميم مفرد', 'فيديو'];
@@ -25,8 +27,7 @@ export async function render(ctx) {
       const team = (await sheet('الفريق')).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
       const owners = st => team.filter(t => t.roles.includes(STAGES[st]?.[1])).map(t => t.name).join('، ');
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
-      let prods = [];
-      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
+      const shop = loadShop(ctx); // أقسام المتجر ومنتجاته لاختيار «الكامبين على إيه»
       const today = ryToday(), openSet = new Set();
       let showDone = false;
       const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
@@ -78,18 +79,19 @@ export async function render(ctx) {
           return h('div', { class: 'card camp-card' },
             h('div', { class: 'ff-o-head' }, h('b', { style: 'font-size:1.05em' }, '📣 ', c.name), h('span', { class: 'chip', style: active ? '' : 'color:#1b7a3d' }, active ? 'شغالة' : 'مقفولة ✓'),
               g.late ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, `${g.late} متأخرة`) : null, g.held ? h('span', { class: 'chip', style: 'color:#b3261e' }, `⏸ ${g.held} موقوفة`) : null),
-            h('div', { class: 'small muted' }, [c.product, M.day(c.due) ? 'الميعاد ' + M.day(c.due) + (overdue ? ' (فات)' : '') : '', c.by_name ? 'فتحها ' + c.by_name : ''].filter(Boolean).join(' · ')),
+            h('div', { class: 'small muted' }, [M.day(c.due) ? 'الميعاد ' + M.day(c.due) + (overdue ? ' (فات)' : '') : '', c.by_name ? 'فتحها ' + c.by_name : ''].filter(Boolean).join(' · ')),
+            c.product ? h('div', { class: 'small' }, '🏷️ ', String(c.product)) : null,
             c.note ? h('div', { class: 'small pre' }, String(c.note)) : null,
             h('div', { class: 'camp-bar' }, h('i', { style: `width:${g.pct}%` })), h('div', { class: 'small muted' }, `${g.done} من ${g.total} اترفعت على الإعلانات (${g.pct}%)`),
             ro ? null : h('div', { class: 'ff-files' }, active ? h('button', { class: 'btn small primary', onclick: () => addPiece(c) }, '➕ قطعة جديدة') : null, canCamp ? closeB : null, msg),
             det);
         };
 
-        const newCamp = () => { const name = h('input', { placeholder: 'اسم الكامبين' }), prod = h('input', { list: 'cpProds', placeholder: 'المنتج أو القسم' }), due = h('input', { type: 'date', min: today });
-          const note = h('textarea', { rows: 6, placeholder: 'الهدف، العرض أو الخصم، الجمهور، عدد القطع ونوعها ومقاساتها، وأي شرط لازم يتنفذ' }), msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, '📣 افتح الكامبين');
+        const newCamp = () => { const name = h('input', { placeholder: 'اسم الكامبين' }), pick = sectionPicker(shop), due = h('input', { type: 'date', min: today });
+          const terms = termsPicker(), msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, '📣 افتح الكامبين');
           let close; go.onclick = () => { if (!name.value.trim()) { msg.textContent = 'اكتب اسم الكامبين'; return; } if (!due.value) { msg.textContent = 'حدد ميعاد الكامبين'; return; }
-            run(go, msg, 'campCreate', { name: name.value.trim(), product: prod.value.trim(), due: due.value, note: note.value.trim() }, () => close()); };
-          close = dialog(h('b', {}, 'كامبين جديدة'), h('datalist', { id: 'cpProds' }, prods.map(n => h('option', { value: n }))), field('الاسم', name), field('المنتج', prod), field('الميعاد', due), field('شروط الكامبين وهدفها', note), go, msg); };
+            run(go, msg, 'campCreate', { name: name.value.trim(), product: pick.value(), due: due.value, note: terms.value() }, () => close()); };
+          close = dialog(h('b', {}, 'كامبين جديدة'), field('الاسم', name), pick.el, field('الميعاد', due), terms.el, go, msg); };
 
         root.replaceChildren(
           h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, `📣 الكامبينات الشغالة: ${act.length}`),
