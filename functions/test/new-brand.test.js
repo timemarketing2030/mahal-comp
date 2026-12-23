@@ -1,4 +1,5 @@
 // براند جديد لازم يشتغل من أول يوم بالأدوار بس: من غير بيانات منقولة ولا أسماء ناس ولا أرقام متجر تاني.
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -82,7 +83,8 @@ test('شيت الخطة القديم اللي فيه اسم المراجع لس�
 
 // أسماء البراندات مسموحة في الأنظمة القديمة المربوطة لحد ما تتقفل، وفي البيانات التجريبية بس
 test('مفيش اسم براند أو رقم متجر في كود النواة', () => {
-  const root = new URL('../../', import.meta.url).pathname, skip = /\/(demo|node_modules)\/|core\/(remote|store|config|ui)\.js$|functions\/src\/(sso|sync|index|seo|origins|hooks|backup)[\w-]*\.js$/;
+  // fileURLToPath: على ويندوز pathname بيرجّع «/E:/…» والمسار بيطلع غلط
+  const root = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/'), skip = /\/(demo|node_modules)\/|core\/(remote|store|config|ui)\.js$|functions\/src\/(sso|sync|index|seo|origins|hooks|backup)[\w-]*\.js$/;
   const walk = d => readdirSync(d).flatMap(f => { const p = d + '/' + f; return statSync(p).isDirectory() ? walk(p) : /\.(js|cjs)$/.test(p) ? [p] : []; });
   const bad = [...walk(root + 'src'), ...walk(root + 'functions/src')].filter(p => !skip.test(p)).flatMap(p => readFileSync(p, 'utf8').split('\n')
     .map((l, i) => [l.replace(/ajdad-products/g, ''), i + 1]).filter(([l]) => /أرض الأجداد|بائع أجداد|بروق|broaq|\bajdad\b|أصيل|2135451995|338109418|315475947/i.test(l)).map(([, i]) => `${p.replace(root, '')}:${i}`));
