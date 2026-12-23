@@ -278,21 +278,48 @@ export async function render({ store, member, user, brands = [] }) {
         ...prods.filter(p => p.category === cat).map(p => row('🖼️', p.name || p.sku, `${p.images.length} صورة`, () => choose(b, { sec, open: cat, prod: p.id }, `${secName(sec)} ← ${p.name || p.sku}`, '🖼️'))));
     };
     // 📋 أو # في الكتابة: كل المهام المفتوحة اللي تخصّك (نزّلتها، أو عليك، أو في فريقك). تختار واحدة فصاحبها بيتعمله منشن والرسالة بتبقى كارت المهمة
+    // شغل رحلة المنتج المفتوح (منتج واقف عند مرحلة): القادة ومدير المنتجات بيشوفوا الكل، والباقي اللي عليهم بس
+    const journeyWork = async () => {
+      const bs = brands.filter(b => b.modules?.products?.enabled && roleIn(member, b.id, 'products'));
+      if (!bs.length) return [];
+      const J = await import('./products/journey.js'), out = [];
+      await Promise.all(bs.map(async b => {
+        const [items, cfgs] = await Promise.all([store.mdocs(b.id, 'products', 'items').catch(() => []), store.mdocs(b.id, 'products', 'config').catch(() => [])]);
+        const raw = cfgs.find(x => x.id === 'journey'); if (!raw) return;
+        const cfg = J.normalize(raw), all = isLeader(member) || roleIn(member, b.id, 'products') === 'manager';
+        for (const t of J.myTasks(cfg, { email: s.email }, [], items.filter(i => !i.deleted && !i.journey?.pending), { all })) {
+          const ppl = J.peopleOf(cfg, t.step.id), ret = (t.doc.journey?.steps || {})[t.step.id]?.returned;
+          out.push({ kind: 'journey', id: `${b.id}:${t.id}:${t.step.id}`, brandId: b.id, item: t.id, step: t.step, sku: t.doc.sku || '', name: t.doc.name || '', since: t.since, ret: !!ret, people: ppl,
+            title: `${t.doc.name || t.doc.sku} ← ${t.step.name}`, who: ppl.map(e => people[e] || cfg.names?.[e] || e.split('@')[0]).join('، ') });
+        }
+      }));
+      return out.sort((a, z) => (z.ret - a.ret) || String(a.since || '').localeCompare(String(z.since || '')));
+    };
+    // 📋 أو # في الكتابة: كل المهام المفتوحة اللي تخصّك (نزّلتها، أو عليك، أو في فريقك) + شغل رحلة المنتج. تختار واحدة فصاحبها بيتعمله منشن
     const taskPick = async (q = '') => {
       panel.dataset.kind = 'tpick'; panel.hidden = false;
-      if (!taskPick.list) { panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل المهام…')); try { taskPick.list = await store.call('teamTask', { action: 'open' }); } catch { taskPick.list = []; } setTimeout(() => { taskPick.list = null; }, 60000); }
+      if (!taskPick.list) { panel.replaceChildren(h('small', { class: 'muted' }, '⏳ بيحمّل المهام…'));
+        const [tt, jj] = await Promise.all([store.call('teamTask', { action: 'open' }).catch(() => []), journeyWork().catch(() => [])]);
+        taskPick.list = { tasks: tt || [], journey: jj }; setTimeout(() => { taskPick.list = null; }, 60000); }
       if (panel.dataset.kind !== 'tpick') return;
-      const today = new Date().toISOString().slice(0, 10), qq = q.toLowerCase();
-      const list = taskPick.list.filter(t => !qq || (t.title + ' ' + (t.assigneeName || t.assignee)).toLowerCase().includes(qq)).slice(0, 40);
+      const today = new Date().toISOString().slice(0, 10), qq = q.toLowerCase(), hit = t => !qq || [t.title, t.assigneeName, t.assignee, t.who, t.sku].join(' ').toLowerCase().includes(qq);
+      const tasks = taskPick.list.tasks.filter(hit).slice(0, 40), jw = taskPick.list.journey.filter(hit).slice(0, 60);
+      const clearHash = () => { const pos = input.selectionStart ?? input.value.length, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) { const st = pos - m[2].length - 1; input.value = input.value.slice(0, st) + input.value.slice(pos); } };
+      const mention = em => { const n = em !== s.email && people[em]; if (n) { picked.set(n, em); if (!input.value.includes('@' + n)) input.value = '@' + n + ' ' + input.value; } };
+      const done = () => { setCtx(); grow(); panel.hidden = true; input.focus(); };
+      const ago = iso => { const d = iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : 0; return d >= 1 ? `من ${d} يوم` : 'النهارده'; };
       panel.replaceChildren(h('div', { class: 'mt-head' }, h('b', {}, '📋 منشن مهمة'), h('button', { class: 'link', onclick: () => { panel.hidden = true; input.focus(); } }, '✕')),
-        ...(list.length ? list.map(t => h('button', { class: 'mt-row', onclick: () => {
-          const pos = input.selectionStart ?? input.value.length, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/);
-          if (m) { const st = pos - m[2].length - 1; input.value = input.value.slice(0, st) + input.value.slice(pos); }
-          const n = t.assignee !== s.email && (people[t.assignee] || t.assigneeName);
-          if (n) { picked.set(n, t.assignee); if (!input.value.includes('@' + n)) input.value = '@' + n + ' ' + input.value; }
-          aboutTask = t; aboutLink = null; setCtx(); grow(); panel.hidden = true; input.focus();
+        ...(jw.length ? [h('small', { class: 'mt-brand' }, '🧭 رحلة المنتج'), ...jw.map(t => h('button', { class: 'mt-row', onclick: () => {
+          clearHash(); t.people.forEach(mention);
+          aboutLink = { brandId: t.brandId, module: 'products', tab: 'journey:mine', step: t.step.id, item: t.item, label: t.title.slice(0, 80), icon: t.step.icon || '🏷️' }; aboutTask = null; done();
+        } }, h('span', {}, t.ret ? '↩️ ' : (t.step.icon || '🏷️') + ' ', t.title, h('small', { class: 'muted' }, t.who ? ' · ' + t.who.split('، ').map(x => x.split(' ')[0]).join('، ') : '')),
+          h('small', { class: 'pill ' + (t.ret ? 'red' : 'gray') }, t.ret ? 'راجعة بملاحظة' : ago(t.since))))] : []),
+        ...(tasks.length ? [jw.length ? h('small', { class: 'mt-brand' }, '✅ مهام الفريق') : null, ...tasks.map(t => h('button', { class: 'mt-row', onclick: () => {
+          clearHash(); mention(t.assignee);
+          aboutTask = t; aboutLink = null; done();
         } }, h('span', {}, '📋 ', t.title, h('small', { class: 'muted' }, ' · ', t.assignee === s.email ? 'عليك' : (people[t.assignee] || t.assigneeName || t.assignee).split(' ')[0])),
-          t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null)) : [h('small', { class: 'muted' }, q ? 'مفيش مهمة بالاسم ده.' : 'مفيش مهام مفتوحة تخصّك.')]));
+          t.due ? h('small', { class: 'pill ' + (t.due < today ? 'red' : 'gray') }, t.due < today ? 'متأخرة' : String(t.due).slice(5, 10)) : null))] : []),
+        ...(!tasks.length && !jw.length ? [h('small', { class: 'muted' }, q ? 'مفيش مهمة بالاسم ده.' : 'مفيش مهام مفتوحة تخصّك.')] : []));
     };
     const hashAt = () => { const pos = input.selectionStart ?? 0, m = input.value.slice(0, pos).match(/(^|\s)#([^\s#]{0,30})$/); if (m) taskPick(m[2]); else if (panel.dataset.kind === 'tpick' && !panel.hidden) panel.hidden = true; };
     input.addEventListener('input', () => { mentionAt(); hashAt(); grow(); });
@@ -446,7 +473,7 @@ export async function render({ store, member, user, brands = [] }) {
           msgEl));
     };
     // لينك مكان الشغل: بيفتح القسم على التاب والمرحلة (رحلة المنتج ← «مطلوب مني» عند الجزء ده)
-    const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
+    const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.item) sessionStorage.setItem('mahal_jitem', `${l.item}:${l.step || ''}`); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
       h('span', {}, l.icon || '🔗'), h('b', {}, l.label), h('small', {}, 'افتح ←'));
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
     const bubble = (m, first, lastOfRun) => {

@@ -23,6 +23,7 @@ import * as acc from './accounting.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
+import { APP_ORIGINS } from './origins.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
@@ -927,7 +928,6 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
 });
 
 // ===== تطبيق المبيعات وخدمة العملاء: بيانات سلة للموظف (ملف العميل وطلباته وتتبعها، والتأكد من رقم طلب) =====
-const SALES_ORIGINS = ['https://timemarketing2030.github.io'];
 // تطبيق المبيعات بتاع أنهي براند: brandId لو التطبيق بعته، وإلا البراند اللي لينك تطبيقه (modules.sales.legacyUrl)
 // هو اللي الطلب جاي منه، وإلا البراند الوحيد اللي قسم المبيعات مفعّل فيه. (من غير اسم براند ثابت في الكود)
 let salesBrands = null;
@@ -975,7 +975,7 @@ async function uploadReview(brandId, id, it, by) {
 }
 export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async (req, res) => {
   const origin = req.get('origin') || '';
-  if (SALES_ORIGINS.includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
+  if (APP_ORIGINS.includes(origin)) { res.set('Access-Control-Allow-Origin', origin); res.set('Vary', 'Origin'); }
   res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type'); res.set('Access-Control-Allow-Methods', 'POST');
   if (req.method === 'OPTIONS') return res.status(204).send('');
   try {
@@ -3426,3 +3426,4 @@ export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'ever
   }
   console.log('morningBrief', today, sent);
 });
+export { site } from './site.js'; // العنوان التاني للمنصة (ajdad-products.web.app) للي شبكته قافلة GitHub Pages

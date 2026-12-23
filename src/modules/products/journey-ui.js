@@ -77,6 +77,10 @@ export function journeyTab(env) {
     : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
   // جاي من لينك في الشات على مرحلة: بعد الرسم ننزل لحد المرحلة دي ونعلّمها
+  // جاي من منشن شغل منتج في الشات: يفتح المنتج على مرحلته (لو تقدر تشتغل عليها)، وإلا ينزل للمرحلة
+  const jitem = sessionStorage.getItem('mahal_jitem');
+  if (jitem) { sessionStorage.removeItem('mahal_jitem'); const [iid, sid] = jitem.split(':'); const t = allOpen.find(x => x.kind === 'item' && String(x.id) === iid && (!sid || x.step.id === sid));
+    if (t && J.canStep(cfg, who, t.step.id)) setTimeout(() => stepDialog(env, cfg, who, t.kind, t.doc, t.step), 350); }
   const jstep = sessionStorage.getItem('mahal_jstep');
   if (jstep) { sessionStorage.removeItem('mahal_jstep'); setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
