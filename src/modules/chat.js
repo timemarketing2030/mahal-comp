@@ -3,7 +3,7 @@
 import { h, card, empty } from '../core/ui.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
-import { isLeader, roleIn } from '../core/permissions.js';
+import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 
@@ -210,7 +210,7 @@ export async function render({ store, member, user, brands = [] }) {
         input.value = input.value.slice(0, start) + '@' + n + ' ' + input.value.slice(pos);
         picked.set(n, em); panel.hidden = true;
         input.selectionStart = input.selectionEnd = start + n.length + 2; input.focus();
-        if (isLeader(member)) tasksOf(em, n);
+        if (canNudge(member)) tasksOf(em, n);
       } }, avatar(n, em), n)));
     };
     // بعد منشن موظف (للقادة): مهامه المفتوحة، تختار واحدة فالرسالة تبقى كارت المهمة ويدوس «افتح»
@@ -331,7 +331,7 @@ export async function render({ store, member, user, brands = [] }) {
       await Promise.all(bs.map(async b => {
         const [items, cfgs] = await Promise.all([store.mdocs(b.id, 'products', 'items').catch(() => []), store.mdocs(b.id, 'products', 'config').catch(() => [])]);
         const raw = cfgs.find(x => x.id === 'journey'); if (!raw) return;
-        const cfg = J.normalize(raw), all = isLeader(member) || roleIn(member, b.id, 'products') === 'manager';
+        const cfg = J.normalize(raw), all = isLeader(member) || isFollower(member, b.id) || roleIn(member, b.id, 'products') === 'manager';
         for (const t of J.myTasks(cfg, { email: s.email }, [], items.filter(i => !i.deleted && !i.journey?.pending), { all })) {
           const ppl = J.peopleOf(cfg, t.step.id), ret = (t.doc.journey?.steps || {})[t.step.id]?.returned;
           out.push({ kind: 'journey', id: `${b.id}:${t.id}:${t.step.id}`, brandId: b.id, item: t.id, step: t.step, sku: t.doc.sku || '', name: t.doc.name || '', since: t.since, ret: !!ret, people: ppl,
@@ -520,7 +520,7 @@ export async function render({ store, member, user, brands = [] }) {
             mineT && st === 'done' && last ? back : null,
             judge && st === 'done' && last ? [ok, redo] : null,
             last ? undoOk : null,
-            !mineT && st === 'open' && isLeader(member) && last ? nudge : null,
+            !mineT && st === 'open' && canNudge(member) && last ? nudge : null,
             (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t); } }, '💬 كلّمه') : null,
             h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
           msgEl));

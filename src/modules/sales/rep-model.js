@@ -2,6 +2,7 @@
 // نفس أرقام وكلام تطبيق المبيعات القديم بالظبط، ومتجربة في functions/test/sales-rep.test.js.
 import { ymd, addDays, fmtDur } from './manage-model.js';
 import { curSign } from '../../core/currency.js';
+import { storeName } from '../../core/store-name.js';
 
 const num = v => Math.round(+v || 0).toLocaleString('en');
 export const daysBetween = (from, to = ymd()) => Math.max(0, Math.round((Date.parse(String(to).slice(0, 10)) - Date.parse(String(from).slice(0, 10))) / 864e5));
@@ -56,12 +57,12 @@ export function leadBoard(L, today = ymd()) {
 export const LEAD_F = [['all', 'الكل'], ['need', 'محتاجين إثبات'], ['last', 'آخر يوم'], ['interested', 'مهتم'], ['later', 'يتواصل لاحقاً'], ['talked', 'تواصلت معاه'], ['today', 'كلّمته النهارده']];
 export function findLeads(L, q) { q = String(q || '').trim(); if (!q) return L; const d = q.replace(/\D/g, ''); return L.filter(l => (l.n || '').includes(q) || (d.length >= 3 && String(l.p).includes(d))); }
 
-const CHECK = { ok: 'اتأكد من سلة ✓', other_customer: '⚠️ رقم الطلب لعميل تاني', before_contact: '⚠️ الطلب اتعمل قبل التواصل', too_late: '⚠️ اشترى بعد فترة المتابعة', claimed: '⚠️ الطلب محسوب لموظف تاني', no_contact: '⚠️ مفيش تواصل مسجّل قبله' };
+const CHECK = { other_customer: '⚠️ رقم الطلب لعميل تاني', before_contact: '⚠️ الطلب اتعمل قبل التواصل', too_late: '⚠️ اشترى بعد فترة المتابعة', claimed: '⚠️ الطلب محسوب لموظف تاني', no_contact: '⚠️ مفيش تواصل مسجّل قبله' };
 export function checkState(x, now = Date.now()) {
   if (x.check && x.check !== 'ok') return ['due', CHECK[x.check] || '⚠️ فيه ملاحظة'];
-  if (x.verified) return ['ok', CHECK.ok];
+  if (x.verified) return ['ok', `اتأكد من ${storeName()} ✓`];
   const t = Date.parse(x.wonAt || '') || 0;
-  return t && now - t > 3 * 864e5 ? ['due', '⚠️ الرقم مش لاقيينه في سلة'] : ['', 'مستني تأكيد سلة'];
+  return t && now - t > 3 * 864e5 ? ['due', `⚠️ الرقم مش لاقيينه في ${storeName()}`] : ['', 'مستني تأكيد ' + storeName()];
 }
 
 // ───── تقريري ─────

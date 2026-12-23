@@ -90,7 +90,7 @@ export const MODULES = [
       { id: 'installments', dir: 'rtl', label: 'شركات التقسيط اللي في المتجر (مثلًا: تمارا أو تابي. فاضي = رسالة التقسيط ماتظهرش)' },
       { legacy: true, id: 'native', type: 'bool', label: '🏠 بيانات المبيعات جوه المنصة (من غير التطبيق القديم). لو البراند ليه تطبيق قديم، انقل البيانات الأول من تاب «نقل البيانات»' },
       { legacy: true, id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
-      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده' },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من المتجر (سلة أو ووكومرس) لوحده' },
       { legacy: true, id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
       { legacy: true, id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],
@@ -184,6 +184,16 @@ export const MODULES = [
     // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه (في أي براند ليه صلاحية فيه) ويتابع مين خلّص
     id: 'tasks', name: 'مهمة مباشرة', icon: '✅', scope: 'workspace', status: 'live', leaders: true, hub: true,
     roles: ['viewer'], load: () => import('./tasks.js'),
+  },
+  {
+    // متابعة الفريق: مهام الفريق المفتوحة مقسّمة بالشخص مع «⏰ فكّره». للقادة ولمتابع الفريق (brands[b].follower)
+    // فريق البراند: مدير البراند يضيف أعضاء لبراندُه ويوزّع أدوار أقسامه (السيرفر brandTeam هو اللي بيحكم)
+    id: 'brandteam', name: 'فريق البراند', icon: '👥', scope: 'workspace', status: 'live', brandManagers: true, hub: true,
+    roles: ['viewer'], load: () => import('./brandteam.js'),
+  },
+  {
+    id: 'follow', name: 'متابعة الفريق', icon: '👁️', scope: 'workspace', status: 'live', followers: true, hub: true,
+    roles: ['viewer'], load: () => import('./follow.js'),
   },
   {
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)

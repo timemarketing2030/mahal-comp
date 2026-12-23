@@ -26,7 +26,7 @@ export function liveRoles(member, brand) {
 export function hasRoleIn(member, brand) {
   if (!member || !brand) return false;
   if (member.isOwner || member.isAdmin) return true;
-  return !!(member.brands?.[brand.id]?.manager || Object.keys(liveRoles(member, brand)).length);
+  return !!(member.brands?.[brand.id]?.manager || member.brands?.[brand.id]?.follower || Object.keys(liveRoles(member, brand)).length);
 }
 
 // شغله في كل برانداته شاشات المحل بس (المخزون و/أو تجهيز المحل)؟ بيرجّع أول براند (المنصة بتفتحله على شاشته على طول)
@@ -79,16 +79,24 @@ export function inFocus(member, brandId, moduleId) {
 }
 // الشخص متحددله أقسام يركّز عليها في البراند ده (شاشته مبسّطة: متابعة أكتر من إدارة)
 export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwner && Array.isArray(member?.brands?.[brandId]?.focus) && member.brands[brandId].focus.length > 0;
+// مدير البراند بيشوف طلبات برانده دايمًا، حتى لو «يركّز على» أقسام تانية (قرار اسلام 23-12).
+// لو «المنصات» مش من أقسام تركيزه بيشوف الطلبات بس، من غير المنتجات ولا النظرة العامة. القاعدة على الدور، لأي براند.
+export const ordersOnly = (member, brand) => !!member?.brands?.[brand?.id]?.manager && !inFocus(member, brand.id, 'channels') && seesOrders(member, brand);
+const ORDERS_NAV = { name: 'الطلبات', icon: '📦' };
 export function modulesFor(member, brand) {
+  const only = ordersOnly(member, brand);
   return MODULES.filter(m => {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
+    if (only && ['orders', 'channels'].includes(m.id)) return true;
     if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
       if (m.anyRole) return !!(member?.isAdmin || member?.isOwner || Object.values(member?.brands || {}).some(b => b?.modules?.[m.anyRole]));
       if (m.leaders) return isLeader(member);
+      if (m.followers) return canNudge(member);
+      if (m.brandManagers) return Object.values(member?.brands || {}).some(b => b?.manager === true);
       return true;
     }
     // «المنصات»: لأي حد بيشوف الطلبات، أو بيشوف منتجات منصة (مديرها أو مسؤولها) حتى لو مالوش دور في الطلبات
@@ -98,7 +106,7 @@ export function modulesFor(member, brand) {
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
     return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);
-  });
+  }).map(m => only && m.id === 'channels' ? { ...m, nav: ORDERS_NAV } : m);
 }
 
 export function can(member, brandId, moduleId, minRole) {
@@ -117,3 +125,13 @@ export function isLeader(member) {
   if (member.isOwner || member.isAdmin) return true;
   return Object.values(member.brands || {}).some(b => b?.manager || Object.values(b?.modules || {}).includes('manager'));
 }
+
+// «متابع الفريق» (brands[b].follower): يشوف مهام كل فريق البراند ويفكّرهم، من غير ما ينزّل مهام أو يعتمد أو يعدّل.
+// دور عام على مستوى البراند بيتدّي من الإدارة ← أدوار العضو، وأقسام المتابعة نفسها بتفضل بدور «مشاهد» في كل قسم.
+// من غير brandId: متابع في أي براند. نفس قرار followsBrand في السيرفر (functions/src/assistant.js).
+export const isFollower = (member, brandId) => brandId ? member?.brands?.[brandId]?.follower === true : Object.values(member?.brands || {}).some(b => b?.follower === true);
+// يقدر يشوف مهام غيره ويفكّره: القائد أو متابع الفريق
+export const canNudge = member => isLeader(member) || isFollower(member);
+
+// البراندات اللي العضو «مدير براند» فيها (brands[b].manager). المالك ومدير النظام عندهم الإدارة كلها فمش محتاجين القسم ده.
+export const managedBrands = (member, brands) => (brands || []).filter(b => member?.brands?.[b.id]?.manager === true);

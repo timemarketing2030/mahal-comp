@@ -213,3 +213,19 @@ test('اللي مالوش دور في البراند مايتوجّهلوش في
   assert.equal(ai.canDirect(admin, w, 'b1', 'content'), false);
   assert.equal(ai.canDirect(admin, { email: 'a2@x', isAdmin: true }, 'b1', null), false);
 });
+
+test('متابع الفريق: يشوف مهام فريق براندُه ويفكّرهم بس، والحسابات والبراند التاني برّه', async () => {
+  const ai = await import('../src/assistant.js');
+  const f = { email: 'f@x', brands: { a: { follower: true, modules: { products: 'viewer' } }, b: { modules: { sales: 'agent' } } } };
+  assert.equal(ai.followsBrand(f, 'a'), true);
+  assert.equal(ai.followsBrand(f, 'b'), false);
+  assert.equal(ai.seesTeamTasks(f, 'a', 'content'), true);
+  assert.equal(ai.seesTeamTasks(f, 'a', null), true);
+  assert.equal(ai.seesTeamTasks(f, 'a', 'accounting'), false);
+  assert.equal(ai.seesTeamTasks(f, 'b', 'sales'), false);
+  assert.equal(ai.seesTeamTasks(f, null, null), false);
+  // مش قائد: مايستخدمش المساعد، مايعتمدش، ومايوجّهش مهام
+  assert.equal(ai.canUseAssistant(f), false);
+  assert.equal(ai.seesAllNotes(f, 'a', 'content'), false);
+  assert.equal(ai.canDirect(f, { email: 't@x', brands: { a: { modules: { content: 'member' } } } }, 'a', 'content'), false);
+});

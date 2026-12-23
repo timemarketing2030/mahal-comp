@@ -1,9 +1,10 @@
 // السيرفر (Cloud Functions). بيتنشر لما مشروع Firebase على Blaze يبقى جاهز.
 // كل موصّل بيستقبل تنبيهات منصته على /hooks/<connector>/<brandId> ويكتب الطلب الموحّد.
 import { salesSyncData } from './sales-sync.js';
+import { wooSales, wooTool, wooClient, wooSecret } from './sales-woo.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
 import { runSync, libraryItems, updateTplRank } from './sales-write.js';
-import { salesReader, salesFs, nativeFs, salesOn, salesNative, syncMode, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
 import { salesMoveHandler } from './sales-move.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -45,6 +46,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
+import { brandTeamHandlers } from './brand-team.js';
 import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
@@ -990,9 +992,10 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     const role = modRole(m, brandId, 'sales');
     if (!role) return res.status(403).json({ error: 'إيميلك مش متضاف في المنصة لقسم المبيعات. كلّم الإدارة.' });
     const { action, args = {} } = req.body || {};
+    const brandDoc = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+    const storeTool = async (act, a, rules) => salesSource(brandDoc) === 'woocommerce' ? wooTool(wooClient((await wooSecret(db, WS, brandDoc)).sec), act, a, rules) : sallaTool(db, WS, brandId, act, a, rules);
     if (action === 'customer') {
-      const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.phone || '').replace(/\D/g, '') });
-      const brandDoc = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
+      const out = await storeTool('customer', { q: String(args.phone || '').replace(/\D/g, '') });
       // التتبع من طلبات المنصة، ولو البيانات لسه في التطبيق القديم فمن لوحة تجهيز الطلبات
       if (salesNative(brandDoc?.modules?.sales)) try {
         const refs = out.orders.map(o => String(o.ref)).slice(0, 30);
@@ -1009,6 +1012,7 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
     }
     if (action === 'syncData') {
       if (role !== 'manager') return res.status(403).json({ error: 'المزامنة للإدارة بس' });
+      if (salesSource(brandDoc) === 'woocommerce') return res.status(400).json({ error: 'السحب بتاع المتجر ده بيشتغل من السيرفر لوحده.' });
       return res.json(await salesSyncData(db, WS, brandId, { mode: args.mode === 'full' ? 'full' : 'carts', openCarts: Array.isArray(args.openCarts) ? args.openCarts.slice(0, 500) : [] }));
     }
     if (action === 'coupon') { // كوبون للعميل من تطبيق المبيعات، بنفس قواعد البراند (مين، أقصى نسبة، حد اليوم)
@@ -1022,7 +1026,7 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
         counter = db.doc(`${WS}/counters/coupon_${brandId}_${email}_${new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)}`);
         if (((await counter.get()).data()?.n || 0) >= perDay) return res.status(429).json({ error: `خلصت حد الكوبونات النهارده (${perDay}).` });
       }
-      const out = await sallaTool(db, WS, brandId, 'coupon', { amount: +args.amount, days: Math.min(+args.days || 3, 7), customerId: args.customerId || undefined }, rules);
+      const out = await storeTool('coupon', { amount: +args.amount, days: Math.min(+args.days || 3, 7), customerId: args.customerId || undefined }, rules);
       if (counter) await counter.set({ n: FieldValue.increment(1), at: new Date() }, { merge: true });
       if (out?.code) await db.doc(`${WS}/brands/${brandId}/m/accounting/attrib/c_${String(out.code).toUpperCase().replace(/[^\w-]/g, '').slice(0, 60)}`)
         .set({ by: email, name: m.name || email, via: 'coupon', at: new Date() }, { merge: true }).catch(() => {});
@@ -1050,7 +1054,7 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       catch (e) { return res.status(e.status || 502).json({ error: e.message }); }
     }
     if (action === 'order') {
-      const out = await sallaTool(db, WS, brandId, 'customer', { q: String(args.ref || '').replace(/\D/g, '') });
+      const out = await storeTool('customer', { q: String(args.ref || '').replace(/\D/g, ''), kind: 'order' });
       const o = out.orders.find(x => String(x.ref) === String(args.ref)) || null;
       const want = String(args.phone || '').replace(/\D/g, '').slice(-9);
       return res.json({ found: !!o, order: o, sameCustomer: !!(o && want && out.customer?.phone.slice(-9) === want), customerName: o ? out.customer?.name : '' });
@@ -1203,7 +1207,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   let task = null;
   if (!sticker && /^[\w-]{1,60}$/.test(tid)) {
     const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
-    if (t && chat.canTalkTask(me.email, t, ai.seesAllNotes(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
+    if (t && chat.canTalkTask(me.email, t, ai.seesTeamTasks(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
   }
   const link = sticker ? null : chat.cleanLink(req.data?.link);
   // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
@@ -1330,6 +1334,10 @@ const phoneCall = (name, fn) => onCall({ region: 'europe-west1', timeoutSeconds:
 });
 export const phoneStart = phoneCall('phoneStart', phones.start);
 export const memberPhone = phoneCall('memberPhone', phones.manage);
+// فريق البراند بإيد مدير البراند: إضافة أعضاء لبراندُه وتوزيع أدوار أقسامه (التفاصيل والحدود في brand-team.js)
+const brandTeams = brandTeamHandlers({ db, WS, HttpsError, addPhoneMember: phones.addPhoneMember,
+  log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
+export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.
@@ -1938,13 +1946,13 @@ export const salesMove = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
 
 // سحب سلة لقاعدة المبيعات ومكتبة الآراء من السيرفر (كانوا شغالين من التطبيق القديم وهو مفتوح).
 // modules.sales.serverSync: true = شغال، false = مقفول، ولسه مااتحددش = تجربة من غير أي كتابة (الأعداد في m/sales/status/server).
-async function salesServerSync(brandId, on, ref, prev, fs, R, now) {
+async function salesServerSync(brandId, source, on, ref, prev, fs, R, now) {
   if (on === false) return;
   const at = new Date(now).toISOString(), dry = on !== true;
   if (dry && now - Date.parse(prev.sync?.at || 0) < 55 * 60e3) return; // التجربة مابتغيّرش مواعيد السحب، فمرة في الساعة كفاية
   try {
-    const r = await runSync(fs, a => salesSyncData(db, WS, brandId, a), { dry, now });
-    if (r) { await ref.set({ sync: { at, dry, mode: r.mode, carts: r.carts, orders: r.orders, writes: r.writes, error: null } }, { merge: true }); console.log('salesSync', brandId, JSON.stringify(r)); }
+    const r = await runSync(fs, a => (source === 'woocommerce' ? wooSales : salesSyncData)(db, WS, brandId, a), { dry, now });
+    if (r) { await ref.set({ sync: { at, dry, mode: r.mode, carts: r.carts, orders: r.orders, prospects: r.prospects ?? null, writes: r.writes, error: null } }, { merge: true }); console.log('salesSync', brandId, JSON.stringify(r)); }
   } catch (e) { console.warn('salesSync', brandId, e.message); await ref.set({ sync: { at, dry, error: readError(e) } }, { merge: true }).catch(() => {}); }
   const day = new Date(now + 3 * 36e5).toISOString().slice(0, 10);
   if (dry) return;
@@ -1972,7 +1980,7 @@ export const salesPull = onSchedule({ region: 'europe-west1', schedule: 'every 1
     if (native && !Object.keys((await R.one('config', 'team').catch(() => null))?.reps || {}).length) continue;
     const ref = db.doc(`${WS}/brands/${b.id}/m/sales/status/server`), prev = (await ref.get()).data() || {};
     if (native && !prev.native) await ref.set({ native: true, nativeAt: new Date(now).toISOString() }, { merge: true });
-    await salesServerSync(b.id, syncMode(brand), ref, prev, fs, R, now);
+    await salesServerSync(b.id, salesSource(brand), syncMode(brand), ref, prev, fs, R, now);
     try {
       if (!prev.ok || !(now - Date.parse(prev.attrAt || 0) < 55 * 60e3)) {
         const r = await recordAttr(db, WS, b.id, attrRows(await R.list('followups', ['src', '==', 'rep'])));
@@ -2641,7 +2649,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (action === 'remind') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.done || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة أو خلصت.');
-    if (t.by !== me.email && !ai.seesAllNotes(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
+    if (t.by !== me.email && !ai.seesTeamTasks(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
     const last = t.nudgedAt?.toMillis?.() || 0;
     if (Date.now() - last < 3600000) throw new HttpsError('resource-exhausted', 'لسه مفكّره من أقل من ساعة.');
     await postReminder(t.assignee, { id: ref.id, ...t }, chat.reminderText('nudge', t, { from: me.name || me.email }), { from: { email: me.email, name: me.name || me.email } });
@@ -2671,7 +2679,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // كل المهام المفتوحة اللي تخصّني (نزّلتها، أو عليّ، أو في فريقي) عشان منشن المهمة في الشات
   if (action === 'open') {
     const s = await db.collection(`${WS}/tasks`).where('done', '==', false).limit(500).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesAllNotes(me, t.brandId, t.module)))
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
@@ -2679,7 +2687,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const email = String(req.data?.email || '').toLowerCase();
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new HttpsError('invalid-argument', 'الشخص مش معروف.');
     const s = await db.collection(`${WS}/tasks`).where('assignee', '==', email).where('done', '==', false).limit(100).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesAllNotes(me, t.brandId, t.module)))
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', at: t.at?.toDate?.().toISOString() || null }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 30);
   }

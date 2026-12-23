@@ -2,12 +2,14 @@ import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
+import { recentOrders } from './order-items.js';
+import { STATUS } from './orders.js';
 
 // طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
 const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
@@ -53,6 +55,13 @@ export async function render(ctx) {
         kpi('طلبات النهارده', todays.length),
         or === 'manager' ? kpi('مبيعات النهارده', money(todays.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null,
         or === 'manager' ? kpi('آخر 200 طلب', money(live.reduce((s, o) => s + (+o.total || 0), 0), brand.currency)) : null)));
+  }
+
+  // آخر الطلبات بصور المنتجات والكمية والإجمالي (مدير البراند ومدير الطلبات ومدير النظام؛ المالك في owner.js)
+  if (or === 'manager' && seesOrders(member, brand)) {
+    const last = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
+    wrap.append(h('section', { class: 'card ro-card' }, h('h3', {}, 'آخر الطلبات ', h('a', { class: 'small', href: `#/${brand.id}/orders` }, 'كل الطلبات ←')), last));
+    recentOrders({ store, brand, list: orders, STATUS }).then(el => last.replaceChildren(el));
   }
 
   // لوحة الصبح للمدير: مبيعات امبارح + مين من الفريق دخل النهارده
@@ -315,6 +324,13 @@ export async function collectTasks({ store, brand, member, user, mine }) {
     const d = await store.call('stockDesk', { brandId: brand.id, action: 'list' });
     const LOW = 3, low = (d?.rows || []).filter(r => r.status !== 'out' && (r.variants?.length ? r.variants.some(v => v.qty != null && v.qty > 0 && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW));
     if (low.length) out.push({ icon: '🗃️', text: `منتجات قربت تخلص (${LOW} قطع أو أقل)`, count: low.length, href: `#/${brand.id}/stock`, ...(sk === 'manager' ? { kind: 'team' } : { warn: true }) });
+  })().catch(() => {}));
+  // متابع الفريق: مهام فريق البراند المفتوحة والمتأخرة (غير اللي عليه هو)، وبتفتح «متابعة الفريق»
+  if (isFollower(member, brand.id)) jobs.push((async () => {
+    const l = (await store.call('teamTask', { action: 'open' })).filter(t => t.brandId === brand.id && String(t.assignee || '').toLowerCase() !== em);
+    const today = new Date().toISOString().slice(0, 10), late = l.filter(t => t.due && t.due < today).length;
+    if (l.length) out.push({ icon: '👁️', text: 'مهام مفتوحة عند الفريق', count: l.length, href: '#/all/follow', kind: 'team' });
+    if (late) out.push({ icon: '⏰', text: 'مهام متأخرة عند الفريق (فكّرهم)', count: late, href: '#/all/follow', warn: true, kind: 'team' });
   })().catch(() => {}));
   const pr = roleIn(member, brand.id, 'products');
   // المتابع (viewer) ممكن يكون اسمه على مرحلة في رحلة المنتج، فشغله لازم يبان له برضه (العدّ باسمه على المرحلة مش بدوره)

@@ -59,7 +59,8 @@ function demoStore() {
     async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
     async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
-    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] === value); },
+    async mdoc(brandId, mod, coll, id) { const v = db.m?.[brandId]?.[mod]?.[coll]?.[id]; return v ? { id, ...v } : null; },
+    async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => field.split('.').reduce((x, k) => x?.[k], d) === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...db.m[brandId][mod][coll][id], ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async doneTasks(email) { return db.tasks.filter(t => t.assignee === email && t.done); },
@@ -71,6 +72,19 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'brandTeam') { // التجريبي: نفس حدود السيرفر باختصار (براند واحد، من غير الحسابات والمديرين)
+        const b = data.brandId, lock = m => !!(m.isOwner || m.isAdmin || m.brands?.[b]?.manager), t = db.members.find(m => m.email === data.email);
+        if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands[b].modules || {}).filter(([k]) => k !== 'accounting')), follower: m.brands[b].follower === true, manager: m.brands[b].manager === true, locked: lock(m) }));
+        if (data.action === 'add') { const email = data.phone ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : String(data.email).toLowerCase(), old = db.members.find(m => m.email === email);
+          if (old?.brands?.[b]) throw new Error(`${old.name || email} موجود في الفريق فعلًا.`);
+          if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), brands: { [b]: { modules: {} } } }); }
+          save(); return { email, created: !old }; }
+        if (!t?.brands?.[b] || lock(t)) throw new Error('العضو ده أدواره من مدير النظام بس.');
+        if (data.action === 'role') { if (data.module === 'accounting') throw new Error('القسم ده مش متاح للتوزيع من هنا.'); if (data.role) (t.brands[b].modules ||= {})[data.module] = data.role; else delete t.brands[b].modules?.[data.module]; }
+        if (data.action === 'follower') { if (data.on) t.brands[b].follower = true; else delete t.brands[b].follower; }
+        if (data.action === 'remove') delete t.brands[b];
+        save(); return { ok: true };
+      }
       if (name === 'memberPhone') {
         if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };
         const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
@@ -444,6 +458,7 @@ async function firebaseStore() {
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async backupStatus() { return all(ws('backup')); },
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
+    async mdoc(brandId, mod, coll, id) { const s = await fs.getDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id))); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
     async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
@@ -616,7 +631,24 @@ async function demoStock(getDb, user, a, save) {
     R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
     Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
   }
-  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  if (a.action?.startsWith('price')) {
+    const me = db.members.find(m => m.email === user?.email) || {}, role = me.isAdmin || me.isOwner || me.brands?.[a.brandId]?.manager ? 'manager' : me.brands?.[a.brandId]?.modules?.stock, L = (M.stock ||= {}).prices ||= {}, now = new Date().toISOString();
+    if (a.action === 'prices') return { prices: S.priceRows(Object.entries(L).map(([id, x]) => ({ id, ...x })), role, me.email) };
+    const home = S.homeChannel(brand, settings), rem = ref => remotes.find(x => x.channel === home && x.ref === ref);
+    if (a.action === 'priceNew') {
+      const to = S.cleanPrice(a), r = rem(a.ref), from = { price: r.price ?? null, sale: r.salePrice ?? null };
+      if (r.variants?.length) throw new Error('المنتج ده ليه مقاسات، وسعر كل مقاس بيتعدّل من لوحة المتجر.');
+      if (S.samePrice(from, to)) throw new Error('ده نفس السعر الحالي.');
+      if (Object.values(L).some(x => x.ref === a.ref && x.status === 'new')) throw new Error('فيه طلب تعديل سعر للمنتج ده مستني الاعتماد.');
+      const id = 'p' + Date.now(); L[id] = { ref: a.ref, name: r.name, image: r.images?.[0] || null, from, to: { price: to.price, sale: to.sale }, notes: to.notes, by: me.email, byName: me.name, at: now, status: 'new' }; save(); return { ok: true, id };
+    }
+    const x = L[a.id]; if (!x || x.status !== 'new') throw new Error('الطلب ده اتاخد فيه قرار قبل كده.');
+    if (a.ok) { const r = rem(x.ref); r.price = x.to.price; r.salePrice = x.to.sale ?? null; }
+    Object.assign(x, a.ok ? { status: 'approved', decidedByName: me.name } : { status: 'rejected', reason: a.reason || '', decidedByName: me.name }); save(); return { ok: true };
+  }
+  const view = ((M.stock ||= {}).config ||= {}).view ||= {};
+  if (a.action === 'homeCat') { view.homeCat = a.cat || null; save(); return { ok: true, homeCat: view.homeCat }; }
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes, tree: PR.config?.cats_salla?.list || [] }), homeCat: view.homeCat || null, at: new Date().toISOString() };
   const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
   const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
   if (state) r.status = state === 'out' ? 'out' : 'live';

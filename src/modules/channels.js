@@ -6,7 +6,7 @@
 // أكتر المنتجات مبيعًا، والمنتجات اللي لسه مااترفعتش عليها. عام لكل براند: بيتبني من brand.channels.
 import { h, money, dateShort, empty } from '../core/ui.js';
 import { CONNECTORS, CAPABILITY_LABELS } from '../connectors/index.js';
-import { roleIn, productChannels, seesOrders } from '../core/permissions.js';
+import { roleIn, productChannels, seesOrders, ordersOnly } from '../core/permissions.js';
 import { STATUS, ordersTable } from './orders.js';
 import { pendingOn } from './products/model.js';
 import { skipSet, isMirror } from '../core/mirror.js';
@@ -32,7 +32,8 @@ export function openAt(want, tab, types) {
 export async function render(ctx) {
   const { store, brand, member, user, tab } = ctx;
   // اللي مالوش دور في الطلبات (مدير منتجات أو مسؤول منصة بس) بيشوف منصات منتجاته من غير طلبات ولا أرقام بيع
-  const withOrders = seesOrders(member, brand), prodOn = productChannels(member, brand);
+  const only = ordersOnly(member, brand); // مدير براند مركّز على أقسام تانية: الطلبات بس
+  const withOrders = seesOrders(member, brand), prodOn = only ? [] : productChannels(member, brand);
   const chans = salesChannels(brand).filter(c => withOrders || prodOn.includes(c.type));
   const want = sessionStorage.getItem('mahal_tab'), mine = /^(orders|channels|products):/.test(want || '');
   if (mine) sessionStorage.removeItem('mahal_tab');
@@ -74,10 +75,10 @@ export async function render(ctx) {
     if (ui.tab === ALL) return body.replaceChildren(ordersTable({ store, brand, member, orders }));
     const ch = chans.find(c => key(c) === ui.tab);
     const show = (v, c = null) => () => { ui.view = v; cmp = c; draw(); };
-    const views = [withOrders && ['orders', '📦 الطلبات'], prodOn.includes(ch.type) && ['products', '🏷️ المنتجات'], withOrders && ['stats', '📊 نظرة عامة']].filter(Boolean);
+    const views = [withOrders && ['orders', '📦 الطلبات'], prodOn.includes(ch.type) && ['products', '🏷️ المنتجات'], withOrders && !only && ['stats', '📊 نظرة عامة']].filter(Boolean);
     const view = views.some(v => v[0] === ui.view) ? ui.view : views[0][0];
     const box = h('div', {});
-    body.replaceChildren(h('div', { class: 'tabs ch-sub' }, views.map(([v, l]) => h('button', { class: view === v ? 'on' : '', onclick: show(v) }, l))), box);
+    body.replaceChildren(views.length < 2 ? '' : h('div', { class: 'tabs ch-sub' }, views.map(([v, l]) => h('button', { class: view === v ? 'on' : '', onclick: show(v) }, l))), box);
     if (view === 'products') {
       box.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
       const open = cmp; cmp = null;
