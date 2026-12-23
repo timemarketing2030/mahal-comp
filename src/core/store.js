@@ -89,7 +89,7 @@ function demoStore() {
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
         if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
         if (data.action === 'done') {
-          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString();
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); if (data.decision) t.handoff.decision = data.decision;
           if (t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
             Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }

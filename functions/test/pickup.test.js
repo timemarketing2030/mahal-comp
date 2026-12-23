@@ -105,3 +105,8 @@ test('اتلغى في سلة وهو مستني: بيتشال من المفتوح
   w.salla.extra = {}; w.bundle().orders[0].tryAt = new Date(Date.now() - 31 * 60e3).toISOString(); await w.sweep(); assert.deepEqual([w.bundle().orders[0].paid, w.bundle().orders[0].due], [true, 0]);
   w.D['w/brands/b/orders/salla_1002'].rawStatus = 'canceled'; await w.sweep(); assert.equal(w.bundle().orders.length, 0);
 });
+test('اللي دخل قبل التغيير التلقائي (من غير was): حالته بتتغيّر طول ما التجميعة مفتوحة، واللي اتبعتت مابتتلمسش', async () => {
+  const w = world(); await w.sweep(); const old = () => { const { was, tryAt, doneAt, ...r } = w.bundle().orders[0]; w.bundle().orders = [r]; w.salla.slug = 'under_review'; w.calls.length = 0; };
+  old(); await w.sweep(); assert.equal(w.posts().length, 1); assert.deepEqual([w.bundle().orders[0].was, !!w.bundle().orders[0].doneAt], ['under_review', true]);
+  old(); w.bundle().status = 'sent'; await w.sweep(); assert.equal(w.posts().length, 0);
+});

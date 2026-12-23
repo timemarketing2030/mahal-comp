@@ -30,12 +30,15 @@ test('طلب عمله الفريق: تأكيده منهم، و«تم» بتخل�
       : p.endsWith('/histories') ? [{ created_by: { name: 'غيره' } }, { created_by: { name: 'رحاب ' } }] : [];
     return { status: 200, json: async () => ({ status: 200, body: { data } }) }; };
   const db = { doc: p => ({ get: async () => ({ data: () => (p.endsWith('/b_salla') ? { accessToken: 't' } : undefined) }) }) };
-  const run = async (done, rules = {}) => (await issueOnSalla(db, 'w', 'b', [{ ref: '5', courier: '', flags: '' }], { rules: { ...RULE_DEFAULTS, ...rules }, relayInfo: ctx.r, handoffs: new Map(done ? [['5', { open: null, done: { [done]: { kind: done, doneAt: 'x' } } }]] : []) })).plan[0];
+  const run = async (done, rules = {}, decision) => (await issueOnSalla(db, 'w', 'b', [{ ref: '5', courier: '', flags: '' }], { rules: { ...RULE_DEFAULTS, ...rules }, relayInfo: ctx.r, handoffs: new Map(done ? [['5', { open: null, done: { [done]: { kind: done, doneAt: 'x', assigneeName: 'رحاب', decision } } }]] : []) })).plan[0];
   try {
     const a = await run(); assert.match(a.msg, /مستني تأكيدهم/); assert.deepEqual([a.teamMade, a.teamBy], [true, 'رحاب']);
     assert.notEqual((await run('teamTransfer')).skip, true);
     assert.match((await run('transfer')).msg, /مستني تأكيدهم/); // «الإيصال وصل» مش تأكيد
     assert.match((await run('teamTransfer', { bankTeam: 'owner' })).msg, /المالك/);
+    // اختيار الفريق: «متأكد» جاهز، و«محتاج المالك» يرجع لتأكيد المالك ومايتصدرش
+    assert.notEqual((await run('teamTransfer', {}, 'sure')).skip, true);
+    const o = await run('teamTransfer', {}, 'owner'); assert.match(o.msg, /تأكيد المالك/); assert.deepEqual([o.skip, o.askedBy, o.teamMade], [true, 'رحاب', undefined]);
     source = 'store'; const c = await run('teamTransfer'); assert.match(c.msg, /المالك/); assert.equal(c.teamMade, undefined);
   } finally { globalThis.fetch = real; }
 });

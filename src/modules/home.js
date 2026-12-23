@@ -113,21 +113,30 @@ function handoffLinks(t, store) {
     /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null);
 }
 
+// طلب تحويل بنكي عمله الفريق: بدل «تم» واحدة، قرارين
+const CHOICES = [
+  { id: 'sure', cls: 'primary', label: '✅ متأكد من التحويل', title: 'متأكد إن الفلوس وصلت؟', text: 'الطلب هيبقى جاهز للإصدار على طول، من غير تأكيد المالك. اكتب ملاحظة لو تحب (اختياري).', ok: 'متأكد', after: 'متأكد، وراح للإصدار' },
+  { id: 'owner', cls: 'btn', label: '🏦 محتاج تأكيد المالك', title: 'محتاج تأكيد المالك؟', text: 'الطلب هيرجع لمسؤول التجهيز ومعاه رسالة المالك جاهزة، ومش هيتصدر قبل التأكيد. اكتب ملاحظة لو تحب (اختياري).', ok: 'ابعته للتأكيد', after: 'راح لتأكيد المالك' },
+];
 export function taskRow(store, { task: t, icon }) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
-  const done = h('button', { class: 'primary', onclick: async () => {
-    const note = await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
+  const choose = isHandoff(t) && t.ref.what === 'teamTransfer';
+  const finish = (btn, c) => async () => {
+    const note = c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
     if (note === null) return;
-    done.disabled = true;
+    const lock = v => [...btn.parentNode.querySelectorAll('button')].forEach(b => { b.disabled = v; });
+    lock(true);
     try {
-      await store.call('teamTask', { action: 'done', id: t.id, note });
-      const was = [...li.childNodes], back = () => { done.disabled = false; li.replaceChildren(...was); };
+      await store.call('teamTask', { action: 'done', id: t.id, note, ...(c ? { decision: c.id } : {}) });
+      const was = [...li.childNodes], back = () => { lock(false); li.replaceChildren(...was); };
       doneToast(store, t, back);
-      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
+      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — ', c?.after || 'خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
     }
-    catch (e) { done.disabled = false; uiError(e.message); }
-  } }, isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت');
+    catch (e) { lock(false); uiError(e.message); }
+  };
+  const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
+  const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت')];
   // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
   const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
     seen.disabled = true;
@@ -143,7 +152,7 @@ export function taskRow(store, { task: t, icon }) {
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,
-      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: () => chatAboutTask(t) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, done));
+      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: () => chatAboutTask(t) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, ...done));
   return li;
 }
 
