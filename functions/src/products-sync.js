@@ -83,6 +83,28 @@ const SOURCES = { trendyol: s => trendyolPages(s), noon: (s, o) => noonPages(s, 
 const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'Content-Type': 'application/json' });
 
 // سحب منتجات منصة واحدة لنسخة المنصة. اللي اتشال من المنصة بيتشال من النسخة.
+// شجرة أقسام المتجر (رئيسي وفرعي) عشان الشاشات تعرض القسم الرئيسي وتدخل منه. لو المتجر ماردّش بنكمّل من غيرها.
+export const flatCats = (list, parent = null, out = []) => { for (const c of list || []) { if (c?.id == null) continue; out.push({ id: String(c.id), name: String(c.name || '').trim(), parent: +c.parent_id ? String(c.parent_id) : +c.parent ? String(c.parent) : parent }); flatCats(c.items || c.sub_categories, String(c.id), out); } return out; };
+async function categoryTree(type, s) {
+  const out = [];
+  if (type === 'salla') {
+    for (let page = 1; page <= 20; page++) {
+      const r = await sallaGet(`https://api.salla.dev/admin/v2/categories?with=items&per_page=50&page=${page}`, s.accessToken);
+      if (r.status !== 200) throw new Error(`سلة ردت ${r.status}`);
+      flatCats(r.body?.data, null, out);
+      if (!(r.body?.data || []).length || page >= (r.body?.pagination?.totalPages || 1)) break;
+    }
+  } else if (type === 'woocommerce') {
+    for (let page = 1; page <= 20; page++) {
+      const r = await fetch(`${s.url}/wp-json/wc/v3/products/categories?per_page=100&page=${page}`, { headers: wooH(s), signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`ووكومرس رد ${r.status}`);
+      const list = await r.json(); flatCats(list, null, out);
+      if (!list.length || page >= (+r.headers.get('x-wp-totalpages') || 1)) break;
+    }
+  }
+  return [...new Map(out.map(c => [c.id, c])).values()];
+}
+
 export async function pullChannel(db, WS, brandId, type) {
   const B = `${WS}/brands/${brandId}`;
   const brand = (await db.doc(B).get()).data();
@@ -110,6 +132,7 @@ export async function pullChannel(db, WS, brandId, type) {
     await batch.commit();
   }
   await db.doc(`${B}/m/products/config/pull_${type}`).set({ at: now, count: list.length });
+  if (['salla', 'woocommerce'].includes(type)) await categoryTree(type, s).then(cats => cats.length && db.doc(`${B}/m/products/config/cats_${type}`).set({ list: cats.slice(0, 3000), at: now })).catch(e => console.warn('categoryTree', brandId, type, e.message));
   return { channel: type, count: list.length, removed: ops.filter(o => o[0] === 'del').length, list };
 }
 

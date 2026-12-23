@@ -4,10 +4,11 @@
 // كله من السيرفر (functions/src/stock-desk.js) من غير أسعار ولا تكلفة.
 import { h, empty } from '../core/ui.js';
 import { uiConfirm, uiError, uiAlert, uiRows, uiPrompt } from '../core/dialog.js';
+import { undoToast } from '../core/undo.js';
 import { CONNECTORS } from '../connectors/index.js';
 
 const LOW = 3, PAGE = 40, STALE = 15 * 60e3;
-const ui = { tab: 'shop', q: '', f: 'all', cat: '', brand: null, edits: new Map(), n: PAGE };
+const ui = { tab: 'shop', q: '', f: 'all', cat: '', sub: '', init: false, brand: null, edits: new Map(), n: PAGE };
 const cname = t => CONNECTORS[t]?.name || t;
 const names = ts => ts.map(cname).join(' و');
 const toast = m => { const t = h('div', { class: 'ff-toast stk-toast', role: 'status' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
@@ -75,6 +76,10 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-h { margin:0 0 10px; font-size:1em; }
 .stk-bar select { flex:0 1 240px; min-width:0; max-width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:16px; font-family:inherit; cursor:pointer; text-overflow:ellipsis; }
 .stk-bar select.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); font-weight:600; }
+.stk-subs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
+.stk-subs button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 13px; min-height:40px; cursor:pointer; font-size:.92em; max-width:100%; }
+.stk-subs button small { color:var(--muted); margin-inline-start:5px; } .stk-subs button.on { background:var(--ink); color:#fff; border-color:var(--ink); } .stk-subs button.on small { color:#fff; opacity:.75; }
+.stk-home { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:-4px 0 10px; color:var(--muted); }
 .stk-sec { display:flex; align-items:baseline; gap:8px; margin:18px 0 8px; font-size:1.05em; font-weight:700; } .stk-sec:first-child { margin-top:2px; } .stk-sec small { color:var(--muted); font-weight:400; }
 .stk-n { display:inline-block; min-width:20px; padding:0 6px; border-radius:10px; background:#d23b3b; color:#fff; font-size:.75em; line-height:20px; margin-inline-start:6px; }
 @media (max-width:640px) {
@@ -93,13 +98,14 @@ const pic = r => {
 };
 
 export async function render({ store, brand, role }) {
-  if (ui.brand !== brand.id) Object.assign(ui, { brand: brand.id, tab: 'shop', q: '', f: 'all', cat: '', n: PAGE, edits: new Map() });
+  if (ui.brand !== brand.id) Object.assign(ui, { brand: brand.id, tab: 'shop', q: '', f: 'all', cat: '', sub: '', init: true, n: PAGE, edits: new Map() });
   const can = role === 'keeper' || role === 'manager';
   const call = (action, x = {}) => store.call('stockDesk', { brandId: brand.id, action, ...x });
   let d = await call('list'), refreshing = false, saving = false;
   const root = h('div', { class: 'stk' });
   if (!d.home) { root.append(empty('مفيش متجر أساسي (سلة أو ووكومرس) متربط بالبراند ده لسه. الربط من الإدارة ← البراند ← القنوات.')); return root; }
   const shop = cname(d.home);
+  if (ui.init) { ui.cat = d.homeCat || ''; ui.sub = ''; ui.init = false; } // أول فتحة: على القسم الافتراضي للبراند لو متحدد
   const top = h('div'), body = h('div'), foot = h('div');
   root.append(top, body, foot);
 
@@ -131,7 +137,7 @@ export async function render({ store, brand, role }) {
     return h('div', { class: 'stk-qty st-' + st }, st === 'out' ? h('b', {}, 'نفد') : r.qty == null ? h('b', {}, r.variable || r.variants.length ? 'حسب المقاس' : 'كمية مفتوحة') : [h('b', {}, String(r.qty)), 'في المخزون']); };
   const shopCard = r => {
     const out = isOut(r), open = r.qty == null || r.variants.length > 0;
-    const toPool = () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; draw(); };
+    const toPool = () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; ui.sub = ''; draw(); };
     const add = h('button', { class: 'stk-btn back', onclick: toPool }, '➕ زوّد');
     // المتوفر: الاتنين مع بعض. اللي نفد: «زوّد» بس (والمفتوح أو أبو مقاسات: «رجّعه متوفر»)
     const btn = !can || r.variable ? null
@@ -245,19 +251,32 @@ export async function render({ store, brand, role }) {
       ...(ideas == null ? [h('div', { class: 'loading' }, 'بيحمّل…')] : role === 'manager' ? sec('اللي اتاخد فيه قرار', rest) : sec('اقتراحاتي', ideas)));
   }
 
-  // الأقسام: قسم المنتج على المتجر. الأكتر منتجات أول، واللي من غير قسم آخر حاجة
-  const NOCAT = 'من غير قسم', catOf = r => r.cat || NOCAT;
-  const cats = () => { const m = new Map(); d.rows.forEach(r => m.set(catOf(r), (m.get(catOf(r)) || 0) + 1)); return [...m].sort((a, b) => (a[0] === NOCAT) - (b[0] === NOCAT) || b[1] - a[1] || a[0].localeCompare(b[0], 'ar')); };
-  const inCat = () => ui.cat ? d.rows.filter(r => catOf(r) === ui.cat) : d.rows;
+  // الأقسام: الرئيسي زي ما هو على المتجر، ومنه الفرعي. ui.cat = القسم الرئيسي ('' = الكل)، ui.sub = الفرعي جواه
+  const NONE = '-', nameOf = id => id === NONE ? 'من غير قسم' : (d.cats || []).find(c => c.id === id)?.name || 'قسم';
+  const mainsOf = r => r.in?.length ? [...new Set(r.in.map(p => p[0]))] : [NONE];
+  const subsOf = (r, m) => { const l = (r.in || []).filter(p => p[0] === m).map(p => p[1] || NONE); return l.length ? l : [NONE]; };
+  const tally = (rows, keys) => { const m = new Map(); rows.forEach(r => keys(r).forEach(k => m.set(k, (m.get(k) || 0) + 1))); return [...m].sort((a, b) => (a[0] === NONE) - (b[0] === NONE) || b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0]), 'ar')); };
+  const mains = () => tally(d.rows, mainsOf);
+  const inMain = () => ui.cat ? d.rows.filter(r => mainsOf(r).includes(ui.cat)) : d.rows;
+  const subs = () => ui.cat ? tally(inMain(), r => subsOf(r, ui.cat)) : [];
+  const inCat = () => ui.cat && ui.sub ? inMain().filter(r => subsOf(r, ui.cat).includes(ui.sub)) : inMain();
+  const groupOf = r => ui.cat ? ui.sub || subsOf(r, ui.cat)[0] : mainsOf(r)[0];
+  const secName = k => ui.cat && k === NONE ? `${nameOf(ui.cat)} (من غير قسم فرعي)` : nameOf(k);
+  const setHome = async cat => {
+    const prev = d.homeCat || '', put = async c => { await call('homeCat', { cat: c }); d.homeCat = c || null; draw(); };
+    try { await put(cat); undoToast(cat ? `الشاشة هتفتح على «${nameOf(cat)}» عند الكل` : 'الشاشة هتفتح على كل الأقسام', () => put(prev)); }
+    catch (e) { uiError(e.message); }
+  };
   const list = h('div');
   function drawList() {
-    const q = norm(ui.q).trim(), pool = ui.tab === 'pool', order = new Map(cats().map(([c], i) => [c, i]));
-    const rows = inCat().filter(r => (!q || norm(r.name + ' ' + r.variants.map(v => v.name).join(' ')).includes(q)) && (ui.f === 'all' || (ui.f === 'out' ? isOut(r) : !isOut(r) && low(r))))
-      .map((r, i) => [r, i]).sort((a, b) => order.get(catOf(a[0])) - order.get(catOf(b[0])) || a[1] - b[1]).map(x => x[0]);
+    const q = norm(ui.q).trim(), pool = ui.tab === 'pool';
+    const hit = inCat().filter(r => (!q || norm(r.name + ' ' + r.variants.map(v => v.name).join(' ')).includes(q)) && (ui.f === 'all' || (ui.f === 'out' ? isOut(r) : !isOut(r) && low(r))));
+    const order = new Map(tally(hit, r => [groupOf(r)]).map(([c], i) => [c, i]));
+    const rows = hit.map((r, i) => [r, i]).sort((a, b) => order.get(groupOf(a[0])) - order.get(groupOf(b[0])) || a[1] - b[1]).map(x => x[0]);
     // كل قسم بعنوانه وعدده، و«اعرض كمان» بيكمّل من مكان ما وقف
-    const total = new Map(); rows.forEach(r => total.set(catOf(r), (total.get(catOf(r)) || 0) + 1));
-    const groups = []; rows.slice(0, ui.n).forEach(r => { const c = catOf(r), g = groups.at(-1); g && g[0] === c ? g[1].push(r) : groups.push([c, [r]]); });
-    list.replaceChildren(...(rows.length ? groups.flatMap(([c, l]) => [h('h3', { class: 'stk-sec', dir: 'auto' }, c, h('small', {}, String(total.get(c)))), h('div', { class: pool ? 'stk-list' : 'stk-grid' }, l.map(pool ? poolRow : shopCard))])
+    const total = new Map(); rows.forEach(r => total.set(groupOf(r), (total.get(groupOf(r)) || 0) + 1));
+    const groups = []; rows.slice(0, ui.n).forEach(r => { const c = groupOf(r), g = groups.at(-1); g && g[0] === c ? g[1].push(r) : groups.push([c, [r]]); });
+    list.replaceChildren(...(rows.length ? groups.flatMap(([c, l]) => [h('h3', { class: 'stk-sec', dir: 'auto' }, secName(c), h('small', {}, String(total.get(c)))), h('div', { class: pool ? 'stk-list' : 'stk-grid' }, l.map(pool ? poolRow : shopCard))])
       : [empty(d.rows.length ? 'مفيش منتجات بالبحث ده.' : 'القايمة فاضية. دوس «حدّث».')]),
       ...(rows.length > ui.n ? [h('button', { class: 'stk-btn', style: 'margin-top:12px', onclick: () => { ui.n += PAGE; drawList(); } }, `اعرض كمان (${rows.length - ui.n})`)] : []));
   }
@@ -266,8 +285,9 @@ export async function render({ store, brand, role }) {
     const tabs = h('div', { class: 'tabs main' }, h('button', { class: ui.tab === 'shop' ? 'on' : '', onclick: go('shop') }, `${CONNECTORS[d.home]?.icon || '🛍️'} منتجات ${shop}`), h('button', { class: pool ? 'on' : '', onclick: go('pool') }, '🗃️ المخزون'),
       h('button', { class: ui.tab === 'ideas' ? 'on' : '', onclick: go('ideas') }, '➕ إضافة منتج', role === 'manager' && pending() ? h('span', { class: 'stk-n' }, String(pending())) : null));
     if (ui.tab === 'ideas') { top.replaceChildren(tabs); body.replaceChildren(ideasView()); saveBar(); return; }
-    const all = cats(); if (ui.cat && !all.some(([c]) => c === ui.cat)) ui.cat = '';
-    const R = inCat();
+    const all = mains(); if (ui.cat && !all.some(([c]) => c === ui.cat)) { ui.cat = ''; ui.sub = ''; }
+    const sb = subs(); if (ui.sub && !sb.some(([c]) => c === ui.sub)) ui.sub = '';
+    const R = inCat(), M = inMain();
     top.replaceChildren(
       tabs,
       pool ? h('div', { class: 'stk-warn', role: 'note' }, h('b', {}, '⚠️ خلي بالك: '), d.others.length ? `المخزون ده بيغذّي كل منصات البراند (${names([d.home, ...d.others])}). أي زيادة أو تقليل بتنزل عليهم كلهم.` : `أي زيادة أو تقليل هنا بتنزل على ${shop} على طول.`,
@@ -275,8 +295,13 @@ export async function render({ store, brand, role }) {
       h('div', { class: 'stk-stats' }, [['all', ui.cat ? 'منتجات القسم' : 'كل المنتجات', R.length], ['low', 'قرب يخلص', R.filter(r => !isOut(r) && low(r)).length], ['out', 'نفد', R.filter(isOut).length]]
         .map(([k, l, n]) => h('button', { type: 'button', class: `stk-stat st-${k}` + (ui.f === k ? ' on' : ''), 'aria-pressed': String(ui.f === k), onclick: () => { ui.f = k; ui.n = PAGE; draw(); } }, h('b', {}, String(n)), h('span', {}, l)))),
       h('div', { class: 'stk-bar' }, h('input', { type: 'search', placeholder: '🔍 دوّر باسم المنتج', value: ui.q, 'aria-label': 'بحث', oninput: e => { ui.q = e.target.value; ui.n = PAGE; drawList(); } }),
-        all.length > 1 ? h('select', { class: ui.cat ? 'on' : '', 'aria-label': 'القسم', onchange: e => { ui.cat = e.target.value; ui.n = PAGE; draw(); } },
-          [['', 'كل الأقسام', d.rows.length], ...all.map(([c, n]) => [c, c, n])].map(([k, l, n]) => h('option', { value: k, selected: ui.cat === k }, `${l} (${n})`))) : null),
+        all.length > 1 ? h('select', { class: ui.cat ? 'on' : '', 'aria-label': 'القسم', onchange: e => { ui.cat = e.target.value; ui.sub = ''; ui.n = PAGE; draw(); } },
+          [['', 'كل الأقسام', d.rows.length], ...all.map(([c, n]) => [c, nameOf(c), n])].map(([k, l, n]) => h('option', { value: k, selected: ui.cat === k }, `${l} (${n})`))) : null),
+      sb.length > 1 ? h('div', { class: 'stk-subs', role: 'group', 'aria-label': 'الأقسام الفرعية' }, [['', 'الكل', M.length], ...sb.map(([c, n]) => [c, c === NONE ? 'من غير قسم فرعي' : nameOf(c), n])]
+        .map(([k, l, n]) => h('button', { type: 'button', class: ui.sub === k ? 'on' : '', 'aria-pressed': String(ui.sub === k), onclick: () => { ui.sub = k; ui.n = PAGE; draw(); } }, l, h('small', {}, String(n))))) : '',
+      role === 'manager' && ui.cat && ui.cat !== NONE ? h('div', { class: 'stk-home small' }, d.homeCat === ui.cat
+        ? [h('span', {}, '⭐ الشاشة بتفتح على القسم ده عند الكل'), h('button', { class: 'link', onclick: () => setHome('') }, 'شيله')]
+        : h('button', { class: 'link', onclick: () => setHome(ui.cat) }, '☆ خلّي الشاشة تفتح على القسم ده')) : '',
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
     drawList(); body.replaceChildren(list, ...(pool && role === 'manager' ? [moves()] : [])); saveBar();
   }

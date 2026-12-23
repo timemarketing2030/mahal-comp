@@ -617,7 +617,9 @@ async function demoStock(getDb, user, a, save) {
     R[code] = { code, ...S.ideaRequest(x), category: null, image: x.image, idea: { id: a.id, by: x.by, byName: x.byName, price: x.price }, createdAt: now, createdBy: me.email, createdByName: me.name, steps: {}, data: {}, lines: [], closed: false };
     Object.assign(x, { status: 'approved', reqCode: code, decidedByName: me.name }); save(); return { ok: true, code };
   }
-  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes }), at: new Date().toISOString() };
+  const view = ((M.stock ||= {}).config ||= {}).view ||= {};
+  if (a.action === 'homeCat') { view.homeCat = a.cat || null; save(); return { ok: true, homeCat: view.homeCat }; }
+  if (a.action !== 'change') return { ...S.deskRows({ brand, settings, items, remotes, tree: PR.config?.cats_salla?.list || [] }), homeCat: view.homeCat || null, at: new Date().toISOString() };
   const home = S.homeChannel(brand, settings), r = remotes.find(x => x.channel === home && x.ref === a.ref), v = a.vid ? r.variants.find(x => x.id === a.vid) : null, x = v || r, it = S.findItem(items, r, home, v);
   const from = x.qty ?? null, state = a.mode === 'back' ? 'sale' : a.mode === 'out' && !v && (from == null || r.variants?.length) ? 'out' : null, to = state === 'sale' ? from : S.nextQty(from, a);
   if (state) r.status = state === 'out' ? 'out' : 'live';

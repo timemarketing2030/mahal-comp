@@ -202,12 +202,19 @@ export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
       if (role !== 'manager') throw new HttpsError('permission-denied', 'السجل لمدير القسم.');
       return { moves: (await db.collection(`${B}/m/stock/moves`).orderBy('at', 'desc').limit(40).get()).docs.map(d => d.data()) };
     }
+    if (action === 'homeCat') {
+      if (role !== 'manager') throw new HttpsError('permission-denied', 'القسم الافتراضي لمدير القسم.');
+      const cat = String(req.data.cat || '').slice(0, 120);
+      await db.doc(`${B}/m/stock/config/view`).set({ homeCat: cat || null, by: email, at: new Date().toISOString() }, { merge: true });
+      return { ok: true, homeCat: cat || null };
+    }
     const settings = await loadSettings(db, B), home = homeChannel(b, settings);
-    if (!home) return { home: null, others: [], rows: [] };
+    if (!home) return { home: null, others: [], rows: [], cats: [] };
     const pullAt = async () => (await db.doc(`${B}/m/products/config/pull_${home}`).get()).data()?.at || null;
     let at = await pullAt();
     if (action === 'refresh' && !(at && Date.now() - Date.parse(at) < FRESH)) { await pullChannel(db, WS, brandId, home); at = await pullAt(); await alertLow(db, WS, brandId).catch(e => console.warn('alertLow', brandId, e.message)); }
     const [items, remotes] = (await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).get()])).map(s => s.docs.map(d => ({ id: d.id, ...d.data() })));
-    return { ...deskRows({ brand: b, settings, items, remotes }), at };
+    const [tree, view] = (await Promise.all([db.doc(`${B}/m/products/config/cats_${home}`).get(), db.doc(`${B}/m/stock/config/view`).get()])).map(x => x.data() || {});
+    return { ...deskRows({ brand: b, settings, items, remotes, tree: tree.list || [] }), homeCat: view.homeCat || null, at };
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
 });

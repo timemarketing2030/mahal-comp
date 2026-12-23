@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as P from '../src/products.js';
-import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows, lowList, lowNews } from '../src/stock-model.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows, lowList, lowNews, catPlacer } from '../src/stock-model.js';
 import { changeHome, changeStock } from '../src/stock-desk.js';
 import { stockOnly } from '../../src/core/permissions.js';
 
@@ -141,4 +141,19 @@ test('المخزون: إشعار «قرب يخلص» للجديد بس', () => {
   assert.equal(n.fresh.length, 1); assert.match(n.title, /منتج قرب يخلص/); assert.match(n.body, /د · تولة \(فاضل 1\)/);
   const many = lowNews([], Array.from({ length: 6 }, (_, i) => ({ key: String(i), name: 'م' + i, qty: 2 })));
   assert.match(many.title, /6 منتجات/); assert.match(many.body, /و3 غيرهم/);
+});
+
+test('المخزون: القسم الرئيسي والفرعي من شجرة المتجر', () => {
+  const tree = [{ id: '1', name: 'منتجات', parent: null }, { id: '2', name: 'عطور', parent: '1' }, { id: '3', name: 'نسائي', parent: '2' }, { id: '9', name: 'عروض', parent: null }];
+  const C = catPlacer(tree, [{ categories: [{ id: '5', name: 'مسك', parent: '1' }] }]);
+  assert.deepEqual(C.place({ categories: [{ id: '3', name: 'نسائي', parent: '2' }, { id: '9', name: 'عروض' }] }), [['1', '2'], ['9', null]]);
+  assert.deepEqual(C.place({ categories: [{ id: '1', name: 'منتجات' }, { id: '5', name: 'مسك', parent: '1' }] }), [['1', '5']], 'الرئيسي لوحده بيتشال لو المنتج في فرعي منه');
+  assert.deepEqual(C.place({ categories: [{ id: '1', name: 'منتجات' }] }), [['1', null]]);
+  assert.deepEqual(C.place({ category: 'قديم', categories: [] }), [['n:قديم', null]]);
+  assert.deepEqual(C.place({ categories: [{ id: '70', name: 'يتيم', parent: '404' }] }), [['70', null]], 'أب مش معروف = قسم رئيسي');
+  assert.deepEqual(C.place({}), []);
+  const cats = Object.fromEntries(C.cats().map(c => [c.id, c]));
+  assert.equal(cats['2'].parent, '1'); assert.equal(cats['5'].parent, '1'); assert.equal(cats['1'].parent, null); assert.equal(cats['3'], undefined); assert.equal(cats['n:قديم'].name, 'قديم');
+  const v = deskRows({ brand: { channels: [{ type: 'salla', status: 'live' }] }, tree, remotes: [{ ref: '1', channel: 'salla', name: 'أ', status: 'live', categories: [{ id: '3', name: 'نسائي', parent: '2' }] }] });
+  assert.deepEqual(v.rows[0].in, [['1', '2']]); assert.deepEqual(v.cats.map(c => c.name).sort(), ['عطور', 'منتجات']);
 });
