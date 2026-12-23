@@ -925,3 +925,6 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
   main button.link, main .btn.small, main .tabs button { min-height:34px; }
   main button.link { padding:6px 4px; }
 }
+
+/* خانات الإدارة ماتخرجش بره الكارت على الموبايل */
+.adm input, .adm select, .adm textarea { max-width: 100%; box-sizing: border-box; }

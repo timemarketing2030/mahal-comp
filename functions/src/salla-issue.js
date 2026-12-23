@@ -6,6 +6,7 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
 import { RULE_DEFAULTS, matcher } from './rules.js';
+import { locate } from './national-address.js';
 import { ADDRESS_KINDS, addressProblem, addressRejected, dropAddressFlags, handoffView, liveIncomplete } from './handoff.js';
 
 const API = 'https://api.salla.dev/admin/v2/';
@@ -123,6 +124,11 @@ export function liveFlags(found, shipments) {
   return [found?.features?.has_suspicious_alert && 'تنبيه احتيال', (found?.features?.is_international || (to.country_code && String(to.country_code).toUpperCase() !== 'SA')) && 'شحن دولي'].filter(Boolean);
 }
 
+// عنوان مكتوب كامل بس من غير نقطة على الخريطة (سلة بترجّع latitude/longitude = 0): سلة بترفض تحويل الشركة عليه بـ ship_to.geo_coordinates.
+// النقطة بتتجاب من العنوان الوطني المختصر لو البراند رابط «العنوان الوطني»، وإلا بتتحدد من خريطة سلة. مابنخمّنش إحداثيات.
+const GEO_FIELD = /geo_coordinates|الكود الجغرافي/i;
+export const pointMissing = shipTo => !!shipTo && !shipTo.geo_coordinates;
+export const pointMsg = (shipTo, name) => `العنوان مكتوب بس مالوش نقطة على الخريطة، وسلة محتاجاها عشان تحوّله لـ${name}. افتح الطلب في سلة ← «تعديل عنوان التوصيل» ← دوّر في الخريطة ${shipTo?.short_address ? `بـ ${shipTo.short_address}` : 'بالحي والمدينة'} ← اتأكد من المدينة والحي ← احفظ، وارجع حدّث وصدّره من هنا`;
 const ADDRESS_FIELD = /ship_to|address|العنوان|الجغرافي|الحي|district/i;
 // تحويل طلب واحد لشركة الشحن البديلة، وبعده بنتأكد من سلة نفسها إن الطلب فضل «شحن» على الشركة الصح بنفس الإجمالي.
 // مابنبعتش branch_id: مع delivery_method=shipping الطلب 307692261 اتقلب «استلام من الفرع» واتمسح عنوانه (2026-12-22)،
@@ -130,6 +136,7 @@ const ADDRESS_FIELD = /ship_to|address|العنوان|الجغرافي|الحي|
 // call(method, path, body) = نداء سلة. بيرجّع {ok, msg, flipped, status}. flipped = سلة غيّرت نوع التوصيل أو الشركة غلط.
 export async function convertOrder(call, { id, target, name, shippingCost, shipTo, total }, rules) {
   const u = await call('put', 'orders/' + id, { delivery_method: 'shipping', courier_id: target, shipping_cost: shippingCost, ship_to: shipTo });
+  if (u.status >= 300 && pointMissing(shipTo) && GEO_FIELD.test(errMsg(u.body))) return { ok: false, status: u.status, address: true, noPoint: true, msg: pointMsg(shipTo, name) };
   if (u.status >= 300) return { ok: false, status: u.status, address: ADDRESS_FIELD.test(errMsg(u.body)), msg: `تحويل الشركة لـ${name} اترفض: ` + errMsg(u.body) };
   const s = (await call('get', `orders/${id}/shipments`).catch(() => null))?.body?.data;
   const list = Array.isArray(s) ? s.filter(x => x?.type !== 'return') : [];
@@ -200,6 +207,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   // لو تحويل قلب طلب قبل كده، التحويل الأوتوماتيك بيقف للبراند ده لحد ما السبب يتصلح (المستند ده بيتمسح)
   const breaker = db.doc(`${WS}/secrets/_salla_convert_${brandId}`);
   const convertStopped = !!(await breaker.get()).data()?.stopped;
+  const natKey = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.channels?.find(c => c.type === 'national_address' && c.status === 'live' && c.secretKey)?.secretKey || null;
   const plan = []; let amazonList = null;
   for (let o of orders) {
     const ref = String(o.ref).trim();
@@ -279,8 +287,12 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       const [hs, was] = await Promise.all([salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null),
         convert ? db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get().then(d => d.data(), () => null) : null]);
       const fixedAt = ADDRESS_KINDS.map(k => did[k]?.doneAt).filter(Boolean).sort().pop() || null;
-      if (rules.address === 'hold' && ships && liveIncomplete(ships)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
-      else if ((was?.addressFail && !(fixedAt && Date.parse(fixedAt) > (was.at?.toMillis?.() || 0))) || (Array.isArray(hs?.body?.data) && addressRejected(hs.body.data, fixedAt))) item.addressIssue = 'سلة رفضت الطلب ده قبل كده بسبب العنوان';
+      // الرفض كان عشان نقطة الخريطة: لو اتحددت خلاص الرفض القديم اتحل، ولو لسه مانعيدش محاولة هتترفض تاني
+      const to = was?.noPoint ? shipToOf({ shipments: ships || [] }) : null, stillNoPoint = pointMissing(to), pointFixed = !!to && !stillNoPoint;
+      const geoFail = was?.geoFail && was.shipTo?.short_address === to?.short_address ? was.geoFail : null; // العنوان اتغير في سلة = نجرّب تاني
+      if (stillNoPoint && (!natKey || geoFail)) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || null; item.msg = (geoFail ? geoFail + '. ' : '') + pointMsg(to, rules.convertToName || 'الشركة البديلة'); }
+      else if (rules.address === 'hold' && ships && liveIncomplete(ships)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
+      else if ((was?.addressFail && !pointFixed && !stillNoPoint && !(fixedAt && Date.parse(fixedAt) > (was.at?.toMillis?.() || 0))) || (Array.isArray(hs?.body?.data) && addressRejected(hs.body.data, fixedAt))) item.addressIssue = 'سلة رفضت الطلب ده قبل كده بسبب العنوان';
     }
     plan.push(item);
   }
@@ -302,12 +314,17 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const shippingCost = Number(d.amounts?.shipping_cost?.amount ?? d.amounts?.shipping_cost ?? 0) || 0;
     // نسخة من العنوان قبل التعديل في مكان مقفول، عشان لو سلة مسحته نقدر نرجّعه. بتتمسح أول ما التحويل ينجح.
     const backup = db.doc(`${WS}/secrets/_salla_ship_${brandId}_${p.id}`);
+    let geoFail = null, geoWhy = '';
+    if (natKey && pointMissing(to)) {
+      try { to.geo_coordinates = await locate((await db.doc(`${WS}/secrets/${natKey}`).get()).data()?.apiKey, to); }
+      catch (e) { geoWhy = e.userMessage || 'تحديد النقطة فشل'; if (e.final) geoFail = geoWhy; }
+    }
     await backup.set({ ref: p.ref, shipTo: to, shippingCost, courier: p.courier, at: new Date() });
     const c = await convertOrder((m, path, body) => salla(r, token, m, path, body), { id: p.id, target: TARGET, name, shippingCost, shipTo: to, total: p.total }, rules);
     p.convertStatus = c.status;
     if (c.ok) { p.manual = null; await backup.delete().catch(() => null); continue; }
-    p.ok = false; p.step = 'convert'; p.msg = c.msg;
-    if (c.address) await backup.set({ addressFail: true }, { merge: true }).catch(() => null);
+    p.ok = false; p.step = 'convert'; p.msg = (c.noPoint && geoWhy ? geoWhy + '. ' : '') + c.msg;
+    if (c.address) await backup.set({ addressFail: true, noPoint: !!c.noPoint, geoFail }, { merge: true }).catch(() => null);
     if (c.flipped) { stopped = true; await backup.set({ flipped: true }, { merge: true }).catch(() => null); p.msg += '. (العنوان القديم محفوظ، والتحويل الأوتوماتيك وقف لحد المراجعة)'; await breaker.set({ stopped: true, ref: p.ref, msg: c.msg, at: new Date() }); }
   }
   // الاستلام من الفرع مالوش بوليصة: بيدخل التجميعة مع اللي بيتصدر من غير ما نبعت لسلة حاجة

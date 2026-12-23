@@ -5,6 +5,7 @@ import { sallaGet } from '../salla-http.js';
 import { trendyolOrders, parseNoonKey, noonSession, noonCanExportOrders, spGet, AMAZON } from '../marketplaces.js';
 import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
 import { aramexTest } from '../aramex.js';
+import { natTest } from '../national-address.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
 
@@ -138,6 +139,13 @@ export const TESTERS = {
     const b = await otoGet(s, '/shipmentTransactions', { perPage: '100', page: '1', minDate: from, maxDate: today });
     const carriers = [...new Set((b.shipments || []).map(x => x.deliveryCompanyName).filter(Boolean))];
     return { secret: s, info: { account: 'OTO', shipments30d: (b.shipments || []).length, carriers: carriers.slice(0, 20) } };
+  },
+  // العنوان الوطني (سبل): نقطة العنوان على الخريطة وقت الإصدار
+  async national_address(f) {
+    const apiKey = String(f.apiKey || '').trim();
+    if (!apiKey) fail('محتاج مفتاح الـ API.');
+    await natTest(apiKey);
+    return { secret: { apiKey }, info: { account: 'العنوان الوطني' } };
   },
   // أرامكس المباشر (عقد البراند): بيانات Shipping API من مدير الحساب في أرامكس
   async aramex(f) {
