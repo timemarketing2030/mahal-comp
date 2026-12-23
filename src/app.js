@@ -390,13 +390,14 @@ const or = () => h('div', { class: 'or' }, h('span', {}, 'أو'));
 // الإيميل والباسورد + «نسيت كلمة المرور» (نفس اللينك لأول مرة). مفيش تسجيل جديد: الإيميل لازم يكون في الفريق.
 function passwordForm(msg) {
   const last = localStorage.getItem('mahal_last_email') || '';
-  const email = h('input', { type: 'email', name: 'email', autocomplete: 'username', inputmode: 'email', dir: 'ltr', placeholder: 'الإيميل', value: last, required: true });
+  const email = h('input', { type: PHONE_LOGIN ? 'text' : 'email', name: 'email', autocomplete: 'username', autocapitalize: 'none', inputmode: 'email', dir: 'ltr', placeholder: PHONE_LOGIN ? 'الإيميل أو رقم الموبايل' : 'الإيميل', value: last, required: true });
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', dir: 'ltr', placeholder: 'الباسورد', required: true });
   const show = h('button', { type: 'button', class: 'link small', onclick: () => { pass.type = pass.type === 'password' ? 'text' : 'password'; show.textContent = pass.type === 'password' ? 'إظهار' : 'إخفاء'; } }, 'إظهار');
   const go = h('button', { class: 'primary', type: 'submit' }, 'دخول');
   const forgot = h('button', { type: 'button', class: 'link small', onclick: async () => {
     const e = email.value.trim();
-    if (!e || !email.checkValidity()) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
+    if (normalizePhone(e)) { msg.textContent = 'مدير النظام هو اللي بيعمل كلمة مرور جديدة للي بيدخل برقمه. أو ادخل بكود من «📱 الدخول برقم الموبايل».'; return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) { msg.textContent = '⚠️ اكتب إيميلك الأول وبعدين دوس «نسيت كلمة المرور».'; email.focus(); return; }
     forgot.disabled = true; msg.textContent = 'بيبعت…';
     try { await store.passwordLink(e); localStorage.setItem('mahal_last_email', e.toLowerCase()); msg.textContent = `✓ لو ${e} متضاف في الفريق، هيوصله إيميل فيه لينك تعمل منه باسورد جديد. بُص في الـ Spam كمان.`; }
     catch (err) { msg.textContent = '⚠️ ' + err.message; }
