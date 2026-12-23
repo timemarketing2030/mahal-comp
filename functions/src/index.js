@@ -2603,6 +2603,13 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     return { ok: true, state: 'open' };
   }
   // مهام شخص مفتوحة (للمنشن في الشات): اللي نزّلتها أنا أو اللي في فريقي
+  // كل المهام المفتوحة اللي تخصّني (نزّلتها، أو عليّ، أو في فريقي) عشان منشن المهمة في الشات
+  if (action === 'open') {
+    const s = await db.collection(`${WS}/tasks`).where('done', '==', false).limit(500).get();
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesAllNotes(me, t.brandId, t.module)))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' }))
+      .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
+  }
   if (action === 'of') {
     const email = String(req.data?.email || '').toLowerCase();
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new HttpsError('invalid-argument', 'الشخص مش معروف.');

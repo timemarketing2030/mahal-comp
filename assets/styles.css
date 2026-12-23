@@ -751,7 +751,7 @@ main img, main video { max-width:100%; }
 .rec-dot { width:10px; height:10px; border-radius:50%; background:#e53935; animation:recblink 1s infinite; }
 @keyframes recblink { 50% { opacity:.25; } }
 .chat-rec[hidden], .chat-input[hidden] { display:none; }
-@media (max-width: 420px) { .chat-tools button { font-size:1.1em; padding:4px 2px; } .chat-tools button[title="منشن"] { display:none; } }
+@media (max-width: 420px) { .chat-input { flex-wrap:wrap; } .chat-input .chat-tools { order:-1; flex-basis:100%; justify-content:space-around; } .chat-tools button { font-size:1.15em; padding:2px 4px; } }
 
 /* ─────────── رسايل المنصة (src/core/dialog.js): كارت في النص على الكمبيوتر، ومن تحت على الموبايل ─────────── */
 .mdlg { --tone:var(--brand); --soft:#f1efe9; border:0; padding:0; margin:auto; width:min(460px, calc(100vw - 32px)); max-height:min(86vh, 720px); border-radius:20px; background:#fff; color:var(--ink); box-shadow:0 24px 60px rgba(20,18,14,.28); overflow:hidden; line-height:1.6; text-align:start; }
