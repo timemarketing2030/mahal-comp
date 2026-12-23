@@ -18,9 +18,12 @@ export async function demoFulfillment(db, user, name, data, save) {
   const mod = ((b.modules ||= {}).fulfillment ||= {}), on = mod.legacyBoard !== false, linked = !!mod.legacyUrl;
   if (name === 'sallaIssue') {
     if (data.dryRun === false) throw new Error('الإصدار مش متاح في الوضع التجريبي.');
+    // الاستلام من الفرع بيدخل التجميعة المفتوحة لوحده، إلا الموقوف
+    const open = Object.values(packs(F)).find(x => !x.pack), inB = r => Object.values(packs(F)).some(x => x.orders.some(o => o.ref === r));
+    if (open) for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !inB(p.ref)) open.orders.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, courier: '', pickup: true, paid: p.paid, due: p.due, items: p.items });
     const want = Array.isArray(data.refs) ? new Set(data.refs.map(String)) : null;
     return { dryRun: true, board: { linked, on }, health: { okAt: ago(3), hookAt: null, failSince: null, error: null, expires: new Date(Date.now() + 3.5 * 864e5).toISOString() },
-      plan: PLAN.filter(p => !want || want.has(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...p, note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
+      plan: PLAN.filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...p, note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
   }
   if (name === 'bundles') {
     if (data.action === 'list') return { bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
@@ -31,6 +34,7 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (data.action === 'outside') return { orders: F.added ? [] : [{ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', at: ago(200) }] };
     if (data.action === 'addOutside') { F.added = true; packs(F).demo1.orders.push({ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }); save(); return { added: 1, id: 'demo1' }; }
     if (data.action === 'toPack') { packs(F)[data.id].pack = { status: 'new', at: ago(0), byName: user?.name, note: data.note || '', ticks: {} }; save(); return { ok: true, to: db.members.filter(m => m.brands?.[b.id]?.modules?.packing === 'packer').map(m => m.name) }; }
+    if (data.action === 'dropPickup') { const x = packs(F)[data.id], prev = F.notes[data.ref]?.text || ''; x.orders = x.orders.filter(o => o.ref !== data.ref); F.notes[data.ref] = { text: 'اتشال من التجميعة', hold: true, dropped: true, prev, byName: user?.name || '', at: new Date().toISOString() }; save(); return { ok: true, prev }; }
     if (data.action === 'note') { if (data.text) F.notes[data.ref] = { text: data.text, hold: !!data.hold, byName: user?.name || '', at: new Date().toISOString() }; else delete F.notes[data.ref]; save(); return { ok: true }; }
     throw new Error('مش متاح في الوضع التجريبي.');
   }

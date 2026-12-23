@@ -52,15 +52,17 @@ export function diagnose(histories, courier, rules = {}) {
 }
 
 const riyadh = d => new Date(d.getTime() + 3 * 36e5);
-const bundleId = (channel, d = new Date()) => { const r = riyadh(d).toISOString(); return `${channel}-${r.slice(0, 10).replace(/-/g, '')}-${r.slice(11, 16).replace(':', '')}`; };
+export const bundleId = (channel, d = new Date()) => { const r = riyadh(d).toISOString(); return `${channel}-${r.slice(0, 10).replace(/-/g, '')}-${r.slice(11, 16).replace(':', '')}`; };
+
+export const bundleRow = i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, admin: i.admin || null, at: new Date().toISOString(),
+  ...(i.pickup ? { pickup: true, paid: !!i.paid, due: i.paid ? 0 : i.due || 0, courier: '' } : {}) });
 
 export async function addToBundle(db, WS, brandId, channel, items, by) {
   if (!items?.length) return null;
   const col = db.collection(`${WS}/brands/${brandId}/bundles`);
   const open = (await col.where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
   const ref = open ? open.ref : col.doc(bundleId(channel));
-  const rows = items.map(i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, admin: i.admin || null, at: new Date().toISOString(),
-    ...(i.pickup ? { pickup: true, paid: !!i.paid, due: i.paid ? 0 : i.due || 0, courier: '' } : {}) }));
+  const rows = items.map(bundleRow);
   if (open) await ref.update({ orders: FieldValue.arrayUnion(...rows), updatedAt: new Date() });
   else await ref.set({ id: ref.id, brandId, channel, status: 'open', orders: rows, createdAt: new Date(), updatedAt: new Date(), by: by || null });
   return ref.id;
@@ -105,7 +107,13 @@ async function fillTracking(db, WS, brandId, b, ctx, rules = {}) {
     if (!o.admin) { const x = await salla(ctx.r, ctx.token, 'get', `orders/${o.id}`).catch(() => null); o.admin = x?.body?.data?.urls?.admin || null; }
     changed = true;
   }
-  if (changed) await db.doc(`${WS}/brands/${brandId}/bundles/${b.id}`).update({ orders: b.orders });
+  // بنكتب بيانات البوليصة بس فوق آخر نسخة: ممكن طلب يكون دخل التجميعة لوحده وإحنا بنسأل سلة
+  if (changed) { const ref = db.doc(`${WS}/brands/${brandId}/bundles/${b.id}`), got = new Map(b.orders.map(o => [String(o.ref), o]));
+    await db.runTransaction(async tx => {
+      const cur = (await tx.get(ref)).data()?.orders || [];
+      tx.update(ref, { orders: cur.map(o => { const g = got.get(String(o.ref)); if (!g || o.pickup) return o;
+        const { tracking, courier, problem, problemKind, checked, admin } = g; return { ...o, ...Object.fromEntries(Object.entries({ tracking, courier, problem, problemKind, checked, admin }).filter(([, v]) => v !== undefined)) }; }) });
+    }); }
 }
 
 export async function bundleLabels(db, WS, brandId, id, rules = {}) {
@@ -208,9 +216,11 @@ export async function collectIssued(db, WS, brandId, by, days = 3) {
   for (const ref of refs) {
     const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('number', '==', ref).limit(1).get();
     const o = q.docs[0]?.data() || {};
+    if (o.checks?.pickup) continue; // بيدخل لوحده (pickups.js)، ولو اتشال بإيد حد مايرجعش من هنا
     const id = o.externalId || String(q.docs[0]?.id || '').replace(/^salla_/, '');
     items.push({ ref, id: id || null, customer: o.customer?.name || '', city: o.customer?.city || '', total: o.total || 0, items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })), gift: !!o.checks?.gift });
   }
+  if (!items.length) return { added: 0 };
   const id = await addToBundle(db, WS, brandId, 'salla', items, by);
   return { added: items.length, id };
 }
