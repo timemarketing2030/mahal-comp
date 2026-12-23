@@ -903,7 +903,7 @@ function couponPerEmployee(b, store, draft, save) {
 // Gemini للخفيف (الخطة المجانية)، وClaude للتقيل (التحليل والتوزيع).
 async function aiSettings({ store }) {
   const info = h('div', { class: 'muted small' }, 'بيحمّل…');
-  const gKey = h('input', { type: 'password', placeholder: 'مفتاح Gemini (AIza…)', autocomplete: 'off' });
+  const gKey = h('input', { type: 'password', placeholder: 'مفتاح Gemini (AIza… أو AQ.…)', autocomplete: 'off' });
   const gModel = h('input', { placeholder: 'gemini-3.8-flash' });
   const cKey = h('input', { type: 'password', placeholder: 'مفتاح Claude (sk-ant-…)', autocomplete: 'off' });
   const cModel = h('input', { placeholder: 'claude-opus-5-5' });

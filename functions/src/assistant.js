@@ -454,3 +454,15 @@ export function morningBrief(me, brands, stats, tasks, today) {
   if (!lines.length) return null;
   return { title: '☀️ ملخص الصبح', body: lines.join('\n') };
 }
+
+// مفتاح Gemini: القديم AIza…، والجديد من aistudio (مايو 2026) «مفتاح تفويض» بيبدأ بـ AQ. وفيه نقطة.
+export const geminiKeyShape = k => /^[\w.-]{30,200}$/.test(String(k || ''));
+// تجربة المفتاح على نفس الـ endpoint اللي المساعد بيستخدمه (x-goog-api-key). خطأ شبكة = throw (مانرفضش المفتاح بسببه).
+export async function testGeminiKey(apiKey, fetchImpl = fetch) {
+  const r = await fetchImpl('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': apiKey } });
+  if (r.ok) return { ok: true };
+  let msg = `HTTP ${r.status}`;
+  try { const j = await r.json(); msg = [j?.error?.status, j?.error?.message].filter(Boolean).join(': ').slice(0, 200) || msg; } catch {}
+  if (r.status === 400 || r.status === 401 || r.status === 403) return { ok: false, status: r.status, error: msg };
+  throw new Error(msg);
+}
