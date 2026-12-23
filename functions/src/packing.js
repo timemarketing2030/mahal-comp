@@ -14,6 +14,7 @@ export function packView(id, b) {
   const p = b.pack || {};
   return { id, channel: b.channel, status: p.status || 'new', at: p.at || null, byName: p.byName || '', note: p.note || '', seenAt: p.seenAt || null, doneAt: p.doneAt || null, doneBy: p.doneBy || '',
     orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift,
+      ...(o.pickup ? { pickup: true, paid: !!o.paid, due: o.due || 0 } : {}), // المبلغ بس للي هيتحصّل من العميل في المحل
       items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : { name: i.name || '', qty: i.qty || 1 })) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)] })) };
 }
 

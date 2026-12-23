@@ -59,10 +59,17 @@ export async function addToBundle(db, WS, brandId, channel, items, by) {
   const col = db.collection(`${WS}/brands/${brandId}/bundles`);
   const open = (await col.where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
   const ref = open ? open.ref : col.doc(bundleId(channel));
-  const rows = items.map(i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, admin: i.admin || null, at: new Date().toISOString() }));
+  const rows = items.map(i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, admin: i.admin || null, at: new Date().toISOString(),
+    ...(i.pickup ? { pickup: true, paid: !!i.paid, due: i.paid ? 0 : i.due || 0, courier: '' } : {}) }));
   if (open) await ref.update({ orders: FieldValue.arrayUnion(...rows), updatedAt: new Date() });
   else await ref.set({ id: ref.id, brandId, channel, status: 'open', orders: rows, createdAt: new Date(), updatedAt: new Date(), by: by || null });
   return ref.id;
+}
+
+// أرقام الطلبات اللي في تجميعات آخر شهرين (المفتوحة واللي اتبعتت)
+export async function bundledRefs(db, WS, brandId, days = 60) {
+  const s = await db.collection(`${WS}/brands/${brandId}/bundles`).where('createdAt', '>=', new Date(Date.now() - days * 864e5)).get();
+  return new Set(s.docs.flatMap(d => (d.data().orders || []).map(o => String(o.ref))));
 }
 
 export async function listBundles(db, WS, brandId) {
@@ -88,7 +95,7 @@ async function sallaCtx(db, WS, brandId) {
 async function fillTracking(db, WS, brandId, b, ctx, rules = {}) {
   let changed = false;
   for (const o of b.orders) {
-    if (!o.id || (o.tracking && o.checked)) continue;
+    if (!o.id || o.pickup || (o.tracking && o.checked)) continue;
     const h = await salla(ctx.r, ctx.token, 'get', `orders/${o.id}/histories`).catch(() => null);
     const list = h?.body?.data || [];
     const t = trackingFromHistory(list);
@@ -107,7 +114,8 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   b.id = id;
   if (b.channel === 'salla') await fillTracking(db, WS, brandId, b, await sallaCtx(db, WS, brandId), rules);
   const out = await PDFDocument.create(), missing = [];
-  for (const o of b.orders) {
+  const ship = b.orders.filter(o => !o.pickup); // الاستلام من الفرع مالوش بوليصة
+  for (const o of ship) {
     if (o.problem) { missing.push(`${o.ref}: ${o.problem}`); if (o.problemKind !== 'wrong') continue; }
     const url = o.labelUrl || labelUrlFor(o.courier, o.tracking, rules.labelUrls);
     if (!url) { missing.push(`${o.ref}: ${o.tracking ? 'مش عارف رابط بوليصة «' + (o.courier || 'الشركة') + '»' : 'البوليصة لسه ماطلعتش'}`); continue; }
@@ -119,7 +127,7 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
     } catch (e) { missing.push(`${o.ref}: الملف ماتحمّلش (${String(e.message || e).slice(0, 60)})`); }
   }
   const pages = out.getPageCount();
-  return { name: `${b.orders.length} بوليصات ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
+  return { name: `${ship.length} بوليصات ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
 // بيانات الفواتير (الفاتورة الضريبية من سلة + أصناف الطلب) والمتصفح بيطبعها بنفس ترتيب الطلبات

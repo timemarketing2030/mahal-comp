@@ -33,7 +33,10 @@ test('فحص الإصدار بقواعد البراند', () => {
   assert.match(holdReason(order({ payment_method: 'bank' }), {}, R), /تحويل بنكي/);
   assert.equal(holdReason(order({ payment_method: 'bank', total: { amount: 1 } }), {}, R), null); // طلب منصة خارجية بريال
   assert.match(holdReason(order({ payment_method: 'cod' }), {}, R), /عند الاستلام/);
-  assert.match(holdReason(order(), { flags: '🏪 استلام فرع' }, R), /الفرع/);
+  assert.equal(holdReason(order(), { flags: '🏪 استلام فرع' }, R), null);
+  assert.equal(holdReason(order({ payment_method: 'cod' }), { flags: 'استلام من الفرع عنوان ناقص' }, R), null); // بيتحصّل في الفرع
+  assert.match(holdReason(order({ payment_method: 'bank' }), { flags: 'استلام من الفرع' }, R), /تحويل بنكي/);
+  assert.match(holdReason(order(), { flags: 'استلام من الفرع' }, mergeRules({ rules: { pickup: 'hold' } })), /الفرع/);
   assert.match(holdReason(order(), { courier: 'شحن دولي' }, R), /دولي/);
   assert.match(holdReason(order(), { flags: '⚠️ تنبيه احتيال' }, R), /مدير النظام/);
   assert.equal(holdReason(order(), { flags: '🎁 إهداء' }, R), null);

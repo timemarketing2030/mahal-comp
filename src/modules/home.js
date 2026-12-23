@@ -10,7 +10,7 @@ import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
 
 // طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
-const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر/;
+const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
 
 // قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
 const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
