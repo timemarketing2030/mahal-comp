@@ -237,6 +237,25 @@ async function imgData(url, max = 1.5e6) {
   } catch { return null; }
 }
 
+// إيصال التحويل البنكي اللي العميل رفعه على الطلب. من ملفات سلة بس، والمتصفح مابيقدرش يقراه لوحده (CORS).
+const SALLA_FILES = /(^|\.)salla\.(sa|network|dev)$/;
+export async function orderReceipt(db, WS, brandId, id, { ctx } = {}) {
+  const { r, token } = ctx || await sallaCtx(db, WS, brandId);
+  const g = await salla(r, token, 'get', `orders/${id}`);
+  if (!(g.status < 300) || !g.body?.data) throw new Error('سلة ماردّتش بتفاصيل الطلب');
+  const url = g.body.data.receipt_image;
+  if (!url) return { data: null };
+  const ok = u => { try { const x = new URL(u); return x.protocol === 'https:' && SALLA_FILES.test(x.hostname); } catch { return false; } };
+  if (!ok(url)) throw new Error('رابط الإيصال مش من سلة');
+  const f = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!f.ok || (f.url && !ok(f.url))) throw new Error('ملف الإيصال مافتحش من سلة');
+  const type = String(f.headers.get('content-type') || '').split(';')[0].trim();
+  if (!/^image\/(?!svg)|^application\/pdf$/.test(type)) throw new Error('الإيصال مش صورة ولا PDF');
+  const buf = Buffer.from(await f.arrayBuffer());
+  if (buf.length > 7e6) throw new Error('ملف الإيصال كبير، افتحه من سلة');
+  return { data: buf.toString('base64'), type };
+}
+
 // بيانات الإهداء من تفاصيل الطلب: المتجر بيحطها في أماكن مختلفة (الهدية، المستلم، خيارات المنتج، الملاحظات)، فبندوّر في الكل
 export function giftOf(od = {}) {
   const texts = [], images = [];

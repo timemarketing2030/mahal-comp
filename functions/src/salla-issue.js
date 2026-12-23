@@ -67,6 +67,9 @@ export function payState(found, rules = RULE_DEFAULTS, bankOk = false) {
   return unpaid ? { paid: false, due: total } : { paid: true, due: 0 };
 }
 
+// طلب عمله حد من الفريق من لوحة المتجر (غالبًا إكمال طلب)، مش العميل من المتجر: تأكيد تحويله من الفريق نفسه
+export const teamMade = (found, rules = RULE_DEFAULTS) => rules.bankTeam !== 'owner' && found?.source === 'merchant-dashboard';
+
 // ليه الطلب مايتصدرش حسب قواعد البراند (أو null). found = الطلب من سلة، o = سطره في لوحة الطلبات.
 export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   if (o.note?.hold) return `موقوف من المنصة: ${o.note.text || 'من غير سبب'}${o.note.byName ? ' — ' + o.note.byName : ''}`;
@@ -76,7 +79,7 @@ export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
   // الاستلام من الفرع مالوش شحن ولا عنوان ولا تحصيل مع المندوب، فقواعد الدفع عند الاستلام والدولي والعنوان مش عليه
   const pickup = o.pickup ?? isPickup(found, null, flags);
   if (pickup && rules.pickup === 'hold') return 'استلام من الفرع — مستني قرار';
-  if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror && !bankOk) return 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
+  if (rules.bank === 'hold' && /bank/i.test(pay) && !mirror && !bankOk) return teamMade(found, rules) ? 'تحويل بنكي — الطلب معمول من الفريق، مستني تأكيدهم' : 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت';
   if (!pickup && rules.cod === 'hold' && (/^cod$|cash_on_delivery/i.test(pay) || /دفع عند الاستلام/.test(flags))) return 'دفع عند الاستلام — مايتصدرش';
   if (!pickup && rules.international === 'hold' && ((intl && intl.test(courier)) || /شحن دولي/.test(flags))) return 'شحن دولي — مايتصدرش لحد ما شركة الدولي تتفعّل';
   if (rules.fraud === 'hold' && /احتيال/.test(flags)) return 'عليه «تنبيه احتيال» — مستني قرار مدير النظام';
@@ -242,13 +245,14 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (det && ships?.length) det = { ...det, shipments: ships };
     const extra = ISSUABLE.has(status) ? liveFlags(found, ships).filter(x => !String(o.flags || '').includes(x)) : [];
     o = { ...o, courier, tracking: o.tracking || liveTracking(ships), flags: [o.flags, ...extra].filter(Boolean).join(' '), note: notes.get(ref) || null };
-    const pickup = o.pickup = isPickup(found, ships, o.flags), pay = pickup ? payState(found, rules, bankSet.has(ref)) : null;
+    const hx = handoffs.get(ref), did = hx?.done || {}, team = teamMade(found, rules) && /bank/i.test(found.payment_method || '');
+    const bankOkd = bankSet.has(ref) || (team && !!did.teamTransfer); // «تم» من الفريق على طلب عملوه هم = تأكيد
+    const pickup = o.pickup = isPickup(found, ships, o.flags), pay = pickup ? payState(found, rules, bankOkd) : null;
     const cu = found.customer || det?.customer || {};
     // اسم الشركة البديلة نفسها ممكن يطابق قاعدة التحويل (سحاب اسمها «سحاب للحلول اللوجستية» و«لوجست» في القاعدة)، فاللي عليها أصلًا مابيتحولش
     const needsConvert = c => !!CONVERT && !isTarget(c, rules) && CONVERT.test(c || '') && !(KEEP && KEEP.test(c || ''));
     const convert = !pickup && needsConvert(o.courier);
     // خدمة العملاء خلصت العنوان: العلامة المتخزنة قديمة، فالمرجع العنوان اللي في سلة دلوقتي
-    const hx = handoffs.get(ref), did = hx?.done || {};
     if (ISSUABLE.has(status) && ADDRESS_KINDS.some(k => did[k]) && dropAddressFlags(o.flags) !== String(o.flags || '').trim()) {
       if (ship?.status < 300 && !addressProblem(found, ships)) o = { ...o, flags: dropAddressFlags(o.flags) };
     }
@@ -257,9 +261,13 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
       admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note, ...(pickup ? { pickup: true, ...pay } : {}) };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
-    const hold = ISSUABLE.has(status) ? holdReason(found, o, did.gift ? { ...rules, gift: 'issue' } : rules, bankSet.has(ref)) : null;
+    const hold = ISSUABLE.has(status) ? holdReason(found, o, did.gift ? { ...rules, gift: 'issue' } : rules, bankOkd) : null;
     // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
-    const atSupport = hx?.open && !(hx.open.kind === 'transfer' && bankSet.has(ref)) ? hx.open : null;
+    const atSupport = hx?.open && !(['transfer', 'teamTransfer'].includes(hx.open.kind) && bankSet.has(ref)) ? hx.open : null;
+    if (team && /مستني تأكيدهم/.test(hold || '')) { // حتى لو عند خدمة العملاء. مين اللي عمله: أول سطر في سجل الطلب
+      const h = (await salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null))?.body?.data;
+      item.teamMade = true; item.teamBy = String((Array.isArray(h) ? h : []).at(-1)?.created_by?.name || '').trim();
+    }
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
     else if (pickup && bundled.has(ref)) { item.ok = false; item.skip = true; item.msg = 'استلام من الفرع — دخل التجميعة'; }
     else if (atSupport) { item.ok = false; item.skip = true; item.msg = `عند خدمة العملاء (${atSupport.assigneeName}) — ${atSupport.label}`; }

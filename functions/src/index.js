@@ -26,7 +26,7 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -770,6 +770,11 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       if (!/^\d+$/.test(oid)) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
       return await originalInvoices(db, WS, brandId, [{ id: oid, ref }], `فاتورة ${ref || oid}.pdf`);
     }
+    if (action === 'receipt') { // إيصال التحويل البنكي من طلب سلة، لرسالة المالك
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      if (!/^\d+$/.test(String(id || ''))) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      return await orderReceipt(db, WS, brandId, String(id));
+    }
     if (action === 'note') { // ملاحظة على الطلب، وممكن توقفه عن الإصدار لحد ما حد يفكّها
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       const ref = String(req.data?.ref || ''), text = String(req.data?.text || '').trim().slice(0, 500), hold = req.data?.hold === true;
@@ -817,14 +822,17 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const members = await allMembers();
       const { agents, watchers } = handoffPeople(members, await loadRules(db, WS, brandId), cs.agentsFor(members, brandId, {}, 'service'));
       const load = {}; open.forEach(t => { load[t.assignee] = (load[t.assignee] || 0) + 1; });
-      const agent = cs.pickAgent(agents, load);
+      // طلب عمله الفريق: اللي عمله أولى واحد يأكده، لو اسمه معروف في فريق البراند
+      const w1 = s => String(s || '').trim().split(/\s+/)[0], by = kind === 'teamTransfer' && w1(req.data?.teamBy);
+      const maker = by ? members.filter(m => w1(m.name) === by && (m.isAdmin || m.brands?.[brandId])) : [];
+      const agent = maker.length === 1 ? maker[0] : cs.pickAgent(agents, load);
       if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
       const { label, todo } = HANDOFFS[kind];
       const so = await sallaOrderByRef(db, WS, brandId, String(ref)).catch(e => { console.warn('handoff link', e.message); return null; });
       const cu = so?.order?.customer || {}, phone = req.data?.phone || String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '');
       const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
         title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
-        details: [`ابعت للعميل${phone ? ' على ' + phone : ''}:`, text, '', todo].join('\n'),
+        details: [...(kind === 'teamTransfer' ? [] : [`ابعت للعميل${phone ? ' على ' + phone : ''}:`]), text, '', todo].join('\n'),
         due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high', watchers,
         ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}` }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null },
         by: who.email, byName: who.name || who.email, done: false, at: new Date() };
