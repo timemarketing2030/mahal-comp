@@ -43,10 +43,11 @@ function zoom(src, name) {
   document.body.append(d); d.showModal();
 }
 
-export function itemPic(store, brandId, channel, i) {
-  const name = i.name || i.sku || '';
+export const itemPic = (store, brandId, channel, i) => picBox(itemImages(store, brandId, channel, i), i.name || i.sku || '');
+// images: وعد بقايمة صور المنتج (الأولى اللي بتفتح هي اللي بتظهر)
+export function picBox(images, name) {
   const box = h('span', { class: 'oi-pic', 'aria-hidden': 'true' }, '📦');
-  itemImages(store, brandId, channel, i).then(list => {
+  images.then(list => {
     const next = k => { // الصورة اللي ماتفتحش بيتجرب اللي بعدها
       if (!list[k]) return box.replaceChildren('📦');
       const img = h('img', { src: list[k], alt: name, loading: 'lazy', decoding: 'async', onerror: () => next(k + 1) });

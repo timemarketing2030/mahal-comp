@@ -9,7 +9,7 @@ const PLAN = [
   { ref: '900106', id: 6, customer: 'عميل تجريبي ١٠', city: 'القريات', courier: 'سحاب', total: 126, pay: 'bank', statusName: 'بإنتظار المراجعة', at: ago(60), skip: true, ok: false, msg: 'تحويل بنكي — الطلب معمول من الفريق، مستني تأكيدهم', teamMade: true, teamBy: 'رحاب', items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: '' },
 ];
 const PDF = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>');
-const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'demo2'].map((id, k) => [id, { id, channel: 'salla', orders: [
+const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'salla-20261222-1412'].map((id, k) => [id, { id, channel: 'salla', orders: [
   { ref: `90020${k * 2 + 1}`, id: 1, customer: 'عميل تجريبي ٥', city: 'الرياض', courier: 'سحاب', tracking: '100000001', items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'منتج تجريبي ب', qty: 1 }] },
   { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] },
   { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] }],
@@ -58,6 +58,7 @@ export async function demoFulfillment(db, user, name, data, save) {
   if (name === 'packing') {
     const P = packs(F), x = P[data.id];
     if (data.action === 'list') { const { packView } = await import('../../functions/src/packing.js'); return { bundles: Object.values(P).filter(y => y.pack).map(y => packView(y.id, y)) }; }
+    if (data.action === 'images') return { images: Object.fromEntries(x.orders.map(o => [o.ref, o.items.map((_, k) => k ? [] : ['assets/icon-192.png'])])) };
     if (data.action === 'tick') { if (data.on) x.pack.ticks[data.ref] = 1; else delete x.pack.ticks[data.ref]; }
     else if (data.action === 'done') Object.assign(x.pack, { status: 'done', doneAt: ago(0), doneBy: user?.name });
     else return data.action === 'gifts' ? { gifts: [{ ref: '900203', texts: ['مبروك'], images: [] }] } : { name: 'ملف.pdf', pdf: PDF, missing: [] };

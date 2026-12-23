@@ -1,6 +1,7 @@
 // «تجهيز المحل»: التجميعة (بوليصات + فواتير + إهداءات) بتتبعت من «تجهيز الطلبات» للمجهز في المحل، وهو يعلّم اللي جهزه ويقفلها.
 // الحالة جوه مستند التجميعة نفسه (bundles/{id}.pack). اللي دوره هنا بس مابيشوفش أسعار ولا مستني الإصدار، والتجميعات اللي ماتبعتتلوش مش بتتفتح.
 import { modRole } from './roles.js';
+import { bundleImages } from './item-images.js';
 
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
@@ -79,6 +80,8 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
     if (['labels', 'invoices', 'gifts'].includes(action)) {
       try { return await files[action](brandId, String(id)); } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
     }
+    // صور المنتجات: المجهز مالوش دور في المنتجات ولا الطلبات، فبتيجي من هنا (الصورة بس)
+    if (action === 'images') return { images: await bundleImages(db, `${WS}/brands/${brandId}`, b) };
     if (role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
     if (action === 'tick') {
       const r = String(data.ref || '');

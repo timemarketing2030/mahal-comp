@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { packersOf, packView, issuedOutside, sendToPack, packingHandlers } from '../src/packing.js';
 import { stockOnly, deskOf } from '../../src/core/permissions.js';
+import * as I from '../src/item-images.js';
+import * as C from '../../src/modules/order-items.js';
+import { bundleTitle } from '../../src/modules/packing.js';
 
 class HttpsError extends Error { constructor(code, m) { super(m); this.code = code; } }
 const WS = 'w', B = 'w/brands/b/bundles';
@@ -53,4 +56,22 @@ test('اتصدر من سلة نفسها: تم التنفيذ، مش في تجم�
 test('اللي شغله في المحل بيفتح على شاشته', () => {
   const b = { id: 'b', modules: { stock: { enabled: true }, packing: { enabled: true } } }, m = x => ({ brands: { b: { modules: x } } });
   assert.equal(stockOnly(m({ stock: 'keeper', packing: 'packer' }), [b]), b); assert.equal(deskOf(m({ stock: 'keeper', packing: 'packer' }), b), 'packing'); assert.equal(deskOf(m({ stock: 'keeper' }), b), 'stock');
+});
+
+test('صور التجميعة: من كود المنتج في الطلب نفسه، والمنتج من غير صورة مايوقفش الباقي', async () => {
+  const P = 'w/brands/b', D = { [`${P}/orders/salla_7`]: { channel: 'salla', number: '1', items: [{ name: 'ب', sku: 'B', productRef: '20' }, { name: 'أ', sku: 'A', productRef: '10' }] },
+    [`${P}/m/products/remote/salla_10`]: { name: 'أ', images: ['https://x/a.jpg'] }, [`${P}/m/products/remote/salla_30`]: { name: 'ج', images: ['https://x/c.jpg'] } };
+  const doc = p => ({ get: async () => ({ data: () => D[p] }) });
+  const db = { collection: c => ({ doc: id => doc(`${c}/${id}`), where: (f, op, v) => ({ limit: () => ({ get: async () => ({ docs: Object.keys(D).filter(k => k.startsWith(c + '/') && f.split('.').reduce((o, s) => o?.[s], D[k]) === v).map(k => ({ data: () => D[k] })) }) }) }) }) };
+  const r = await I.bundleImages(db, P, { channel: 'salla', orders: [{ ref: '1', id: 7, items: [{ name: 'أ', qty: 2 }, { name: 'ب', qty: 1 }] }, { ref: '9', items: [{ name: 'ج' }] }, { ref: '8' }] });
+  assert.deepEqual(r, { 1: [['https://x/a.jpg'], []], 9: [['https://x/c.jpg']], 8: [] });
+});
+test('ترتيب البحث عن الصورة زي بعض في الواجهة والسيرفر', () => {
+  for (const i of [{ productRef: '9', sku: 'Oud 1', name: 'عطر - 50 مل' }, { sku: 'a/b' }, { name: 'x' }, {}]) for (const c of ['salla', 'woocommerce']) {
+    assert.deepEqual(I.imageDocs(c, i), C.imageDocs(c, i)); assert.deepEqual(I.imageQueries(c, i), C.imageQueries(c, i)); }
+});
+test('اسم التجميعة: اليوم والساعة بتوقيت الرياض من المعرّف', () => {
+  const t = bundleTitle({ id: 'salla-20261222-1412', at: '2026-12-23T01:00:00Z' });
+  assert.match(t.day, /22/); assert.match(t.time, /2:12/); assert.equal(t.no, 'salla-20261222-1412');
+  assert.match(bundleTitle({ id: 'x', at: '2026-12-22T22:30:00Z' }).day, /23/); assert.equal(bundleTitle({ id: 'x' }).day, '');
 });
