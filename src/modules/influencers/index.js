@@ -26,6 +26,9 @@ export async function render(ctx) {
   const allBrands = (ctx.brands?.length ? ctx.brands : [brand]).filter(Boolean);
   const brandName = id => allBrands.find(b => b.id === (id || brand.id))?.name || '';
   const multiBrand = allBrands.length > 1;
+  // مفتوح من جوه براند: الكامبينات والتعاونات بتاعته بس (قايمة البلوجرز واحدة)، والجديد بيتسجل عليه
+  const focus = ctx.focus || null, newFor = (focus || brand).id;
+  if (ui.focus !== (focus?.id || '')) { ui.focus = focus?.id || ''; ui.edit = null; ui.sel.clear(); }
   const isMgr = !!(member.isAdmin || member.isOwner || role === 'manager');
   const canEdit = isMgr || role === 'coordinator';
   const cur = brand.currency || 'SAR';
@@ -39,10 +42,11 @@ export async function render(ctx) {
       store.mdocs(brand.id, 'influencers', 'people'), store.mdocs(brand.id, 'influencers', 'collabs'), store.mdocs(brand.id, 'influencers', 'stats').catch(() => []),
       store.mdocs(brand.id, 'influencers', 'media').catch(() => []), store.mdocs(brand.id, 'influencers', 'campaigns').catch(() => []),
     ]);
-    campaigns = cp.filter(x => !x.deleted).sort((a, b) => (b.date || b.at || '').localeCompare(a.date || a.at || ''));
+    const here = x => !x.deleted && (!focus || (x.brandId || brand.id) === focus.id);
+    campaigns = cp.filter(here).sort((a, b) => (b.date || b.at || '').localeCompare(a.date || a.at || ''));
     media = md.filter(x => !x.deleted);
     people = p.filter(x => !x.deleted).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ar'));
-    collabs = c.filter(x => !x.deleted);
+    collabs = c.filter(here);
     stats = s.find(x => x.id === 'coupons') || {};
     backup = s.find(x => x.id === 'backup') || null;
   }
@@ -296,7 +300,7 @@ export async function render(ctx) {
     const mine = v.id ? collabs.filter(c => c.personId === v.id).sort((a, b) => (b.dueDate || '').localeCompare(a.dueDate || '')) : [];
     const pr = v.id ? M.promoted(v.id, collabs, stats) : [];
     const sugBox = h('div', {}, h('p', { class: 'muted small' }, 'بيجهّز الاقتراحات…'));
-    if (v.id) getCatalog().then(cat => {
+    if (v.id) getCatalog(newFor).then(cat => {
       const sug = M.suggestProducts(v.id, collabs, cat, stats);
       sugBox.replaceChildren(sug.length ? h('ul', { class: 'list' }, sug.map(x => h('li', {}, h('b', {}, x.name || x.sku), x.sku ? h('small', { class: 'muted', dir: 'ltr' }, ' ' + x.sku) : null, ' · ', h('span', { class: 'muted small' }, x.why),
         canEdit ? h('button', { class: 'btn small', style: 'margin-inline-start:8px', onclick: () => open('collab', { personId: v.id, personName: v.name, type: 'paid', stage: 'contacted', products: [{ name: x.name, sku: x.sku, qty: 1, cost: x.cost, price: x.price }], results: {} }) }, '+ تعاون بيه') : null)))
@@ -347,7 +351,7 @@ export async function render(ctx) {
     const R = ui.rec, out = h('div', { class: 'inf-stack' });
     const dl = h('datalist', { id: 'inf-rec-cat' });
     let cat = [];
-    getCatalog().then(c => { cat = c; dl.replaceChildren(...c.map(x => h('option', { value: x.name }, x.sku))); });
+    getCatalog(newFor).then(c => { cat = c; dl.replaceChildren(...c.map(x => h('option', { value: x.name }, x.sku))); });
     const run = () => {
       const pv = String(R.product || '').trim();
       const product = pv ? (cat.find(x => x.name === pv || (x.sku && x.sku.toLowerCase() === pv.toLowerCase())) || usedProducts().find(x => x.name === pv || x.sku === pv) || { name: pv, sku: '' }) : null;
@@ -422,7 +426,7 @@ export async function render(ctx) {
 
   function campaignForm(item) {
     const v = structuredClone(item); v.products ||= []; v.script ||= { mode: 'free', text: '' }; v.pay ||= { kind: 'product', amount: '' };
-    v.brandId ||= brand.id; v.delivery ||= 'ship';
+    v.brandId ||= v.id ? brand.id : newFor; v.delivery ||= 'ship';
     const chosen = new Set(v.id ? campColl(v).map(x => x.personId) : (v.peopleIds || []));
     // شروط كل بلوجر: الاستلام والسكريبت والمقابل (الجديد بياخد شروط آخر واحد اتضاف)
     v.terms = Object.fromEntries([...chosen].map(pid => { const t = M.termsFor(v, pid); return [pid, { ...t, amount: t.amount || '' }]; }));
@@ -534,7 +538,7 @@ export async function render(ctx) {
     const st = h('select', { onchange: e => { ui.stage = e.target.value; fill(); } }, h('option', { value: '' }, 'كل المراحل'), h('option', { value: 'late', selected: ui.stage === 'late' }, '⏰ المتأخر بس'),
       M.STAGES.map(([k, l]) => h('option', { value: k, selected: ui.stage === k }, l)));
     const q = h('input', { placeholder: 'بحث بالبلوجر أو العنوان أو الكود…', value: ui.q, oninput: e => { ui.q = e.target.value; fill(); } });
-    wrap.append(campaignsBlock(), h('div', { class: 'filters' }, q, st, canEdit ? h('button', { class: 'btn', onclick: () => open('collab', { type: 'paid', stage: 'contacted', products: [], results: {}, brandId: brand.id }) }, '+ تعاون لوحده') : null));
+    wrap.append(campaignsBlock(), h('div', { class: 'filters' }, q, st, canEdit ? h('button', { class: 'btn', onclick: () => open('collab', { type: 'paid', stage: 'contacted', products: [], results: {}, brandId: newFor }) }, '+ تعاون لوحده') : null));
     function fill() {
       const s = ui.q.trim().toLowerCase(), today = riyadh();
       const rows = collabs.filter(c => (!ui.stage || (ui.stage === 'late' ? M.isOverdue(c, today) : c.stage === ui.stage))
@@ -547,7 +551,7 @@ export async function render(ctx) {
   }
 
   function collabForm(item) {
-    const v = structuredClone(item); v.products ||= []; v.results ||= {}; v.brandId ||= brand.id; v.script ||= { mode: '', text: '' };
+    const v = structuredClone(item); v.products ||= []; v.results ||= {}; v.brandId ||= v.id ? brand.id : newFor; v.script ||= { mode: '', text: '' };
     v.videos = v.videos?.length ? v.videos : v.contentUrl ? [{ url: v.contentUrl }] : [];
     const ro = !canEdit;
     const msg = h('span', { class: 'small' });
@@ -720,5 +724,6 @@ export async function render(ctx) {
   }
 
   await draw();
-  return h('div', { class: 'inf' }, bar, body);
+  const scope = focus && multiBrand ? h('p', { class: 'muted small' }, `بتشوف كامبينات وتعاونات ${focus.name} بس، وقايمة البلوجرز واحدة لكل البراندات. `, h('a', { href: '#/all/influencers' }, 'اعرض كل البراندات')) : null;
+  return h('div', { class: 'inf' }, bar, scope, body);
 }

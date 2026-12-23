@@ -18,7 +18,7 @@ export const SEED = {
         orders: { enabled: true },
         products: { enabled: true }, stock: { enabled: true }, packing: { enabled: true },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
-        influencers: { enabled: true }, series: { enabled: true, label: 'أصيل' },
+        influencers: { enabled: true, home: true }, series: { enabled: true, label: 'أصيل' },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
         fulfillment: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-orders/' },
         ads: { enabled: true },
@@ -53,7 +53,8 @@ export const SEED = {
         { type: 'oto', label: 'OTO', status: 'on' },
         { type: 'fastlo', label: 'Fastlo', status: 'on' },
       ],
-      modules: { orders: { enabled: true }, accounting: { enabled: true }, suppliers: { enabled: true } },
+      modules: {
+        influencers: { enabled: true }, orders: { enabled: true }, accounting: { enabled: true }, suppliers: { enabled: true } },
       extensions: [],
     },
   ],
@@ -68,7 +69,7 @@ export const SEED = {
     { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper', packing: 'packer' } } } },
     { email: 'bmgr@demo', name: 'مدير براند', brands: { ajdad: { manager: true, modules: {} } } },
     { email: 'follow@demo', name: 'المتابع', brands: { ajdad: { follower: true, modules: { sales: 'agent', products: 'viewer', content: 'viewer', orders: 'viewer' } } } },
-    { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } } } },
+    { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } }, broaq: { modules: { influencers: 'manager' } } } },
   ],
 
   // طلبات موحّدة: نفس الشكل مهما كانت المنصة (شوف functions/src/normalize)
@@ -100,7 +101,7 @@ export const SEED = {
         collabs: {
           c1: { personId: 'p1', personName: 'لولو', title: 'تجربة عود مروكي', type: 'paid', stage: 'published', platform: 'tiktok', deliverables: 'ريل + 3 ستوري', products: [{ name: 'عود مروكي فاخر', sku: 'Oud_001', qty: 1, cost: 95 }], fee: 1500, shipCost: 25, couponCode: 'LULU10', dueDate: '2026-12-10', publishedAt: '2026-12-10', contentUrl: 'https://www.tiktok.com/@its.lulee', results: { views: 86000, likes: 5200, comments: 310 }, paid: true, paidAt: '2026-12-11', rating: 5, deleted: false },
           c2: { personId: 'p2', personName: 'نجلاء', title: 'دهن العود', type: 'gift', stage: 'shipped', platform: 'tiktok', products: [{ name: 'دهن عود كمبودي', sku: 'Dhn_001', qty: 1, cost: 380 }], shipCost: 25, couponCode: 'NAJLA', dueDate: '2026-12-15', results: {}, paid: false, deleted: false },
-          c3: { personId: 'p3', personName: 'غيمة نجد', title: 'زيارة المحل', type: 'paid', stage: 'negotiating', platform: 'instagram', fee: 9000, results: {}, paid: false, deleted: false },
+          c3: { personId: 'p3', personName: 'غيمة نجد', title: 'زيارة المحل', brandId: 'broaq', type: 'paid', stage: 'negotiating', platform: 'instagram', fee: 9000, results: {}, paid: false, deleted: false },
         },
       },
       products: {
