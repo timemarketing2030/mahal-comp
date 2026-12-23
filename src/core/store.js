@@ -277,13 +277,16 @@ function demoStore() {
     watchChat(id, cb) { const send = () => cb((db.chats || {})[id] || null); send(); const t = setInterval(() => { db = load(); send(); }, 3000); return () => clearInterval(t); },
     watchMyChats(email, cb) { const send = () => cb(Object.entries(db.chats || {}).filter(([, c]) => c.members?.includes(email)).map(([id, c]) => ({ id, ...c }))); send(); const t = setInterval(send, 3000); return () => clearInterval(t); },
     watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
+    watchThread(id, root, cb) { const send = () => cb(((db.chatMsgs || {})[id] || []).filter(m => m.thread === root)); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
       const at = new Date().toISOString(); const name = user.name || user.email;
       const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
       const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
-      list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest, ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
+      const { thread, echo, ...rest2 } = rest; const root = thread && list.find(x => x.id === thread); const rid = root ? (root.thread || root.id) : null; const rootM = rid && list.find(x => x.id === rid);
+      list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest2, ...(rid ? { thread: rid, ...(echo ? { echo: true } : {}) } : {}), ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
+      if (rootM) { rootM.threadN = (rootM.threadN || 0) + 1; rootM.threadAt = at; rootM.threadPeople = [...new Set([...(rootM.threadPeople || []), user.email])]; rootM.threadLast = { name, text: (text || '📎').slice(0, 120) }; if (!echo) { save(); return { id: list.at(-1).id }; } }
       if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : /^audio\//.test(extra.file.type) ? '🎤 رسالة صوتية' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); if (rest.mentions?.length) c.mentionAt = { ...(c.mentionAt || {}), ...Object.fromEntries(rest.mentions.map(e => [e, at])) }; save();
@@ -575,6 +578,11 @@ async function firebaseStore() {
     watchMessages(id, cb) {
       return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.orderBy('at', 'desc'), fs.limit(150)),
         s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '', edited: !!d.data().edited })).reverse()), e => { console.warn('messages', e); cb([]); });
+    },
+    // ردود خيط واحد (من غير orderBy عشان مايحتاجش index مركّب؛ الترتيب هنا)
+    watchThread(id, root, cb) {
+      return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.where('thread', '==', root), fs.limit(300)),
+        s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '', edited: !!d.data().edited })).sort((a, b) => a.at < b.at ? -1 : 1)), e => { console.warn('thread', e); cb([]); });
     },
     watchChatPrefs(email, cb) {
       return fs.onSnapshot(fs.doc(db, ws('chatPrefs', email)), d => {
