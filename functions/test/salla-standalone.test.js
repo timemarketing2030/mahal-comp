@@ -124,12 +124,12 @@ test('قفل اللوحة القديمة: ملاحظات المستني بتتن
 });
 
 // الإصدار من غير أي بيانات من اللوحة القديمة
-async function plan(t, { ships, order = {}, o = {}, notes, saved, rules = RULE_DEFAULTS }) {
+async function plan(t, { ships, order = {}, o = {}, notes, saved, rules = RULE_DEFAULTS, fraudOk }) {
   const urls = []; const doc = p => ({ get: async () => ({ data: () => (/_salla$/.test(p) ? { accessToken: 't' } : /_salla_ship_/.test(p) ? saved : undefined) }) });
   t.mock.method(globalThis, 'fetch', async (_, i) => { const u = JSON.parse(i.body).url; urls.push(u);
     const data = /shipments/.test(u) ? ships : /histories/.test(u) ? [] : /orders\/9$/.test(u) ? { id: 9 } : [{ id: 9, reference_id: 1, status: { slug: 'under_review' }, payment_method: 'mada', total: { amount: 50 }, ...order }];
     return { status: 200, json: async () => ({ status: 200, body: { data } }) }; });
-  const p = (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', courier: '', flags: '', ...o }], { rules, relayInfo: { url: 'http://x', key: 'k' }, notes })).plan[0];
+  const p = (await issueOnSalla({ doc }, 'w', 'b', [{ ref: '1', courier: '', flags: '', ...o }], { rules, relayInfo: { url: 'http://x', key: 'k' }, notes, fraudOk })).plan[0];
   return { p, urls };
 }
 const S = x => [{ type: 'shipment', courier_name: 'سحاب', ship_to: { short_address: 'RRRD2929', country_code: 'SA' }, ...x }];
@@ -141,6 +141,12 @@ test('الشركة من شحنة سلة: جاهز من غير اللوحة، و�
 test('ملاحظة «وقّف» بتمنع الإصدار، والملاحظة العادية لأ', async t => {
   const h = await plan(t, { ships: S(), notes: new Map([['1', { text: 'مستني العميل', hold: true, byName: 'سارة' }]]) }); assert.equal(h.p.skip, true); assert.match(h.p.msg, /موقوف من المنصة: مستني العميل — سارة/);
   const n = await plan(t, { ships: S(), notes: new Map([['1', { text: 'غلّفه كويس', hold: false }]]) }); assert.notEqual(n.p.ok, false); assert.equal(n.p.note.text, 'غلّفه كويس');
+});
+test('مدير النظام قبل تنبيه الاحتيال: الطلب ده بس بيبقى جاهز، وباقي القواعد زي ما هي', async t => {
+  const order = { features: { has_suspicious_alert: true } };
+  assert.notEqual((await plan(t, { ships: S(), order, fraudOk: ['1'] })).p.ok, false);
+  assert.match((await plan(t, { ships: S(), order, fraudOk: ['2'] })).p.msg, /احتيال/);
+  assert.match((await plan(t, { ships: S(), order: { ...order, payment_method: 'bank' }, fraudOk: ['1'] })).p.msg, /تحويل بنكي/);
 });
 test('الاحتيال والدولي والبوليصة الموجودة من سلة نفسها', async t => {
   assert.match((await plan(t, { ships: S(), order: { features: { has_suspicious_alert: true } } })).p.msg, /احتيال/);
