@@ -72,6 +72,7 @@ function demoStore() {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
       if (name === 'memberPhone') {
+        if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };
         const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);
         if (data.phone && !phone) throw new Error('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.');
         if (dup) throw new Error(`الرقم ده متسجل لـ ${dup.name || dup.email}.`);
@@ -308,7 +309,7 @@ function diffPaths(a, b, path, out) {
 // رسايل أخطاء الدخول بالباسورد بالعربي
 function authError(e) {
   const c = e?.code || '';
-  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return 'الإيميل أو الباسورد غلط. لو أول مرة أو ناسيه، دوس «نسيت كلمة المرور».';
+  if (/invalid-credential|wrong-password|user-not-found|invalid-login/.test(c)) return 'بيانات الدخول أو الباسورد غلط. لو أول مرة أو ناسيه، دوس «نسيت كلمة المرور».';
   if (/too-many-requests/.test(c)) return 'محاولات كتير. استنى شوية أو اعمل باسورد جديد من «نسيت كلمة المرور».';
   if (/invalid-email/.test(c)) return 'اكتب إيميل صحيح.';
   if (/user-disabled/.test(c)) return 'الحساب ده متوقف. كلّم مدير النظام.';
@@ -366,7 +367,10 @@ async function firebaseStore() {
     // select_account: جوجل يسأل كل مرة بأنهي حساب (عشان اللي على جهازه أكتر من حساب يقدر يبدّل)
     async signIn() { const p = new authM.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); await authM.signInWithPopup(auth, p); },
     // الإيميل والباسورد: مفيش تسجيل جديد من هنا. الباسورد بيتعمل من لينك على الإيميل (passwordLink).
+    // بدل الإيميل ينفع رقم الموبايل للعضو اللي مالوش إيميل (كلمة المرور بيعملها مدير النظام من كارته)
     async signInPassword(email, password) {
+      const phone = normalizePhone(email);
+      if (phone) email = (await this.call('phoneStart', { phone, mode: 'password' })).email;
       try { await authM.signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password); }
       catch (e) { throw new Error(authError(e)); }
     },
