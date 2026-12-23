@@ -13,8 +13,8 @@ import { googleConnectView } from './google-connect.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
-import { PHONE_LOGIN } from '../core/config.js';
-import { isPhoneMember, normalizePhone } from '../core/phone-model.js';
+import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
+import { isPhoneMember, localPhone, needsAltSite, normalizePhone, PHONE_HINT } from '../core/phone-model.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: القسم المفتوح، تاب البراند، العضو المفتوح.
 const ui = { sec: 'team', btab: 'identity', member: null, permBrand: null, q: '' };
@@ -571,7 +571,7 @@ async function team({ store, user }, redraw, go) {
         } })),
         phoneOn(store) ? field('رقم الموبايل (بيدخل بيه بكود)', h('input', { type: 'tel', value: m.phone || '', dir: 'ltr', placeholder: '05xxxxxxxx', onchange: async e => {
           const v = e.target.value.trim(), back = () => { e.target.value = m.phone || ''; };
-          if (v && !normalizePhone(v)) { uiAlert('اكتب رقم موبايل سعودي (05…) أو مصري (01…) صحيح.', { tone: 'warn' }); return back(); }
+          if (v && !normalizePhone(v)) { uiAlert(PHONE_HINT, { tone: 'warn' }); return back(); }
           if (v && normalizePhone(v) === m.phone) return back();
           if (!v && isPhoneMember(m.email)) { uiAlert('ده طريقة دخوله الوحيدة. اكتب رقم تاني، أو سجّل له إيميل الأول.', { tone: 'warn' }); return back(); }
           if (m.phone && !await uiConfirm(v ? `تغيّر رقم ${m.name || m.email}؟ القديم مش هيدخل تاني، وهيخرج من الأجهزة المفتوحة.` : `تشيل رقم ${m.name || m.email}؟ مش هيقدر يدخل بيه تاني.`, { ok: v ? 'غيّر الرقم' : 'شيل الرقم' })) return back();
@@ -581,7 +581,7 @@ async function team({ store, user }, redraw, go) {
           const pass = (await uiPrompt(`كلمة مرور ${m.name || ''}؟ دي مقترحة وتقدر تغيّرها. لو كان داخل على جهاز هيدخل من جديد.`, newPass(), { ltr: true, ok: 'احفظها', check: v => v.length < 8 ? 'لازم 8 حروف أو أكتر.' : null }))?.trim();
           if (!pass) return;
           try { await store.call('memberPhone', { action: 'password', email: m.email, password: pass }); } catch (err) { return uiError(err); }
-          uiCopy('اتحفظت. انسخها وابعتهاله، مش هتظهر تاني.', [location.origin + location.pathname, `رقم الموبايل: ${m.phone.replace(/^\+966/, '0').replace(/^\+20/, '0')}`, `كلمة المرور: ${pass}`].join('\n'));
+          uiCopy('اتحفظت. انسخها وابعتهاله، مش هتظهر تاني.', [siteFor(m), `رقم الموبايل: ${localPhone(m.phone)}`, `كلمة المرور: ${pass}`].join('\n'));
         } }, '🔑 اعمل كلمة مرور')) : null,
         field('الجنسية (المنصة والمساعد بيكلّموه باللهجة السعودية لو سعودي)', nat),
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
@@ -733,7 +733,7 @@ function inviteText(m, brandList) {
   return [
     `السلام عليكم${first ? ' ' + first : ''} 🌿`,
     'الشغل بقى من المنصة الجديدة، لينك واحد لكل حاجة:',
-    location.origin + location.pathname,
+    siteFor(m),
     isPhoneMember(m.email) ? `1) دوس «📱 الدخول برقم الموبايل» واكتب رقمك ${m.phone || ''}، وهيوصلك كود في رسالة. ولو معاك كلمة مرور، اكتب رقمك مكان الإيميل` : `1) ادخل بزرار جوجل بإيميلك ${m.email}`,
     '2) أول ما تدخل دوس «🔔 فعّل الإشعارات» عشان المهام توصلك على الموبايل.',
     '3) افتح «صفحتي»: هتلاقي فيها كل اللي مستنيك' + (mods.length ? '، وأقسامك: ' + [...new Set(mods)].join('، ') : '') + '.',
@@ -811,6 +811,7 @@ async function connectors() {
 // التجريبي بيعرض الخانة دايمًا؛ في المنصة بتظهر لما الدخول بالموبايل يتفعّل
 // كلمة مرور سهلة تتكتب (من غير حروف بتتلخبط زي l و1 وO و0)
 const newPass = () => [...crypto.getRandomValues(new Uint32Array(10))].map(n => 'abcdefghjkmnpqrstuvwxyz23456789'[n % 31]).join('');
+const siteFor = m => needsAltSite(m.phone) && ALT_SITE ? ALT_SITE : location.origin + location.pathname;
 const phoneOn = store => PHONE_LOGIN || store.mode === 'demo';
 const field = (label, input) => h('label', { class: 'field' }, h('span', {}, label), input);
 
