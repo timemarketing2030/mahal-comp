@@ -471,6 +471,17 @@ export function notifyPlan(cfg, steps, doc, actor) {
     return { to: peopleOf(cfg, s.id).filter(e => e !== String(actor || '').toLowerCase()), title: ret ? `↩️ رجع لك: ${s.name}` : `📦 جالك شغل: ${s.name}`, body: label + (ret?.note ? `\n${ret.note}` : '') };
   }).filter(x => x.to.length);
 }
+// اللي رجّع مرحلة بملاحظة بييجي له إشعار أول ما صاحبها يخلّصها تاني (مش لو المنصة هي اللي رجّعتها، ولا لو هو نفسه اللي خلّصها)
+export function fixedPlan(cfg, before, after, stepId, actor) {
+  const ret = stepsOf(before)[stepId]?.returned, s = stepById(cfg, stepId);
+  const to = String(ret?.by || '').toLowerCase();
+  if (!s || !ret || !to.includes('@') || to === String(actor || '').toLowerCase() || !isDone(after, stepId)) return [];
+  const label = [after?.sku || after?.code, after?.name].filter(Boolean).join(' · ');
+  const by = stepsOf(after)[stepId]?.byName || '';
+  return [{ to: [to], title: `✅ اتعدّل اللي رجّعته: ${s.name}`, body: label + (by ? `
+${by} خلّص التعديل` : '') + (ret.note ? `
+ملاحظتك: ${String(ret.note).slice(0, 200)}` : '') }];
+}
 // تذكير الواقف: لكل شخص الحاجات اللي دوره فيها بقالها أكتر من rules.staleDays يوم (0 = من غير تذكير)
 export function remindPlan(cfg, requests, items, now = Date.now()) {
   const limit = +(cfg.rules?.staleDays ?? 3); if (!(limit > 0)) return [];
