@@ -164,3 +164,8 @@ test('لينك مكتبة الميديا: sec/open/prod', () => {
   assert.equal(chat.cleanLink({ brandId: 'b', module: 'content', lib: { sec: 'x/../y' }, label: 'x' }).lib, undefined);
   assert.equal(chat.cleanLink({ brandId: 'b', module: 'content', lib: { sec: 'pimgs', prod: 'a b' }, label: 'x' }).lib.prod, undefined);
 });
+
+test('لينك شغل منتج في الرحلة: item', () => {
+  assert.equal(chat.cleanLink({ brandId: 'b', module: 'products', tab: 'journey:mine', step: 'desc', item: 'it_123', label: 'عود ← الوصف' }).item, 'it_123');
+  assert.equal(chat.cleanLink({ brandId: 'b', module: 'products', item: 'a/b', label: 'x' }).item, undefined);
+});
