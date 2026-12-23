@@ -2,7 +2,7 @@
 // التجميعة بتفضل مفتوحة لحد ما حد يدوس «اتبعتت»، وأي طلب يتصدر بعدها يبدأ تجميعة جديدة.
 // الملفات بتتعمل من السيرفر وقت الطلب: البوليصات PDF واحد بنفس ترتيب الطلبات، والفواتير بيانات بتتطبع في المتصفح.
 import { PDFDocument } from 'pdf-lib';
-import { relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
+import { courierOf, relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
 import { spGet, spPost, AMAZON, amazonShipmentBody } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
@@ -29,7 +29,10 @@ export function labelUrlFor(courier, tracking, extra = '') {
 export function trackingFromHistory(list) {
   for (const h of list || []) {
     const m = String(h?.note || '').match(/(?:رقم شحنة|رقم الشحنة|رقم البوليصة|tracking)[^\d]{0,6}(\d{6,})/i);
-    if (m) return { tracking: m[1], courier: String(h?.created_by?.name || '').trim() };
+    if (!m) continue;
+    // الشركة من نص السجل نفسه: ساعات اللي بيكتب السطر هو المتجر مش الشركة («… لشركة الشحن سمسا رقم الشحنة …»)
+    const by = String(h?.created_by?.name || '').trim(), named = String(h.note).match(/شركة الشحن\s+([^(\d][^\d]*?)\s+(?:رقم|برقم)/);
+    return { tracking: m[1], courier: by && h.note.includes(by) ? by : named ? named[1].trim() : '' };
   }
   return null;
 }
@@ -119,17 +122,58 @@ async function fillTracking(db, WS, brandId, b, ctx, rules = {}) {
     }); }
 }
 
+// ملف البوليصة اللي سلة عملته للطلب (لأي شركة شحن): https://cdn.salla.sa/shipping-policy/….pdf
+const SALLA_LABEL = /https:\/\/cdn\.salla\.sa\/shipping-policy\/[\w.-]+\.pdf/i;
+export const isSallaLabel = u => new RegExp(`^${SALLA_LABEL.source}$`, 'i').test(String(u || ''));
+export const findLabelUrl = data => JSON.stringify(data ?? '').match(SALLA_LABEL)?.[0]
+  || (Array.isArray(data) ? data : []).filter(s => s?.type !== 'return').map(s => (typeof s?.label === 'string' ? s.label : s?.label?.url)).find(u => /^https:\/\//.test(u || '')) || null;
+// من شحنة الطلب الأول، ولو مش فيها أمر «طباعة البوليصة» مرة واحدة بس لكل طلب
+export async function sallaLabel(call, o) {
+  const s = await call('get', `orders/${o.id}/shipments`).catch(() => null), ships = s?.status < 300 && Array.isArray(s.body?.data) ? s.body.data : [];
+  let url = findLabelUrl(ships);
+  if (!url && !o.noLabel) url = findLabelUrl((await call('post', 'orders/actions', { operations: [{ action_name: 'print_shipping_policy' }], filters: { order_ids: [o.id] } }).catch(() => null))?.body);
+  return { url, courier: courierOf({ shipments: ships }) };
+}
+// تعديل سطور في التجميعة فوق آخر نسخة منها
+async function patchRows(db, ref, patch) {
+  return db.runTransaction(async tx => {
+    const cur = (await tx.get(ref)).data()?.orders || [];
+    if (!cur.some(o => patch.has(String(o.ref)) && !o.pickup)) return false;
+    tx.update(ref, { orders: cur.map(o => (o.pickup || !patch.has(String(o.ref)) ? o : { ...o, ...patch.get(String(o.ref)) })) });
+    return true;
+  });
+}
+// رابط بوليصة بإيد اللي بيجهّز، لو سلة ماادتهوش للمنصة
+export async function setLabel(db, WS, brandId, id, orderRef, url) {
+  const u = String(url || '').trim();
+  if (!isSallaLabel(u)) throw new Error('ده مش رابط بوليصة من سلة. افتح الطلب في سلة، دوس «طباعة بوليصة الشحن»، وانسخ رابط الملف اللي هيفتح.');
+  if (!await patchRows(db, db.doc(`${WS}/brands/${brandId}/bundles/${id}`), new Map([[String(orderRef), { labelUrl: u, noLabel: false }]]))) throw new Error('الطلب مش في التجميعة دي');
+  return { ok: true };
+}
+
 export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
   if (!b) throw new Error('التجميعة مش موجودة');
   b.id = id;
-  if (b.channel === 'salla') await fillTracking(db, WS, brandId, b, await sallaCtx(db, WS, brandId), rules);
+  if (b.channel === 'salla') {
+    const ctx = await sallaCtx(db, WS, brandId), patch = new Map();
+    await fillTracking(db, WS, brandId, b, ctx, rules);
+    // شركة مالهاش رابط معروف: الملف من سلة نفسها، وبيتحفظ في التجميعة
+    for (const o of b.orders.filter(o => o.id && !o.pickup && o.tracking && !o.labelUrl && !labelUrlFor(o.courier, o.tracking, rules.labelUrls))) {
+      const l = await sallaLabel((m, p, body) => salla(ctx.r, ctx.token, m, p, body), o);
+      if (l.courier) o.courier = l.courier;
+      if (l.url) o.labelUrl = l.url;
+      const known = l.url || labelUrlFor(o.courier, o.tracking, rules.labelUrls);
+      patch.set(String(o.ref), { courier: o.courier || '', noLabel: !known, ...(l.url ? { labelUrl: l.url } : {}) });
+    }
+    if (patch.size) await patchRows(db, db.doc(`${WS}/brands/${brandId}/bundles/${id}`), patch);
+  }
   const out = await PDFDocument.create(), missing = [];
   const ship = b.orders.filter(o => !o.pickup); // الاستلام من الفرع مالوش بوليصة
   for (const o of ship) {
     if (o.problem) { missing.push(`${o.ref}: ${o.problem}`); if (o.problemKind !== 'wrong') continue; }
     const url = o.labelUrl || labelUrlFor(o.courier, o.tracking, rules.labelUrls);
-    if (!url) { missing.push(`${o.ref}: ${o.tracking ? 'مش عارف رابط بوليصة «' + (o.courier || 'الشركة') + '»' : 'البوليصة لسه ماطلعتش'}`); continue; }
+    if (!url) { missing.push(`${o.ref}: ${o.tracking ? 'سلة ماادتش المنصة ملف بوليصة «' + (o.courier || 'الشركة') + '». حط رابطه من التجميعة' : 'البوليصة لسه ماطلعتش'}`); continue; }
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error('HTTP ' + res.status);

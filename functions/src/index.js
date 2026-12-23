@@ -29,7 +29,7 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -770,6 +770,12 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       return r;
     }
     if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
+    if (action === 'setLabel') {
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const r = await setLabel(db, WS, brandId, String(id), String(req.data?.ref || ''), req.data?.url);
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `حط رابط بوليصة الطلب ${req.data?.ref} في التجميعة ${id}` });
+      return r;
+    }
     if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
     if (action === 'invoiceOne') { // فاتورة طلب استلام من الفرع: مالوش بوليصة ولا تجميعة
