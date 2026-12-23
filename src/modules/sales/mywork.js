@@ -5,7 +5,8 @@
 // كل الكتابات هي نفس كتابات التطبيق القديم (contacts/proofs/customers/carts/followups/leads/plans/sends/stats/pace/replies/dayreports).
 import { h, empty } from '../../core/ui.js';
 import { curSign } from '../../core/currency.js';
-import { DEF_TPL, SAT_TPL, REMIND_TPL, cartTpls, fillBrand } from './templates.js';
+import { storeName, orderOk, orderSample } from '../../core/store-name.js';
+import { DEF_TPL, NEW_TPL, isProspect, SAT_TPL, REMIND_TPL, cartTpls, fillBrand } from './templates.js';
 import { uiConfirm } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import { before, restoreNowa, NOTE as NOWA } from './nowa.js';
@@ -94,10 +95,10 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   const sig = t => t.includes(name) ? t : t + `\n— ${name} | ${brand.name}`;
   const vary = (t, p) => t.replace(/^هلا(?! والله)/, GREET[seedIdx(String(p).slice(-3), GREET.length)]);
   const fillT = (t, x, prod) => fillBrand(t, brand).replaceAll('{الاسم}', (x.n || '').split(' ')[0]).replaceAll('{الموظف}', name).replaceAll('{المنتج}', prod || 'منتجاتنا');
-  const cartTpl = cartTpls(brand), custTpl = team.tpl?.length ? team.tpl : DEF_TPL;
+  const cartTpl = cartTpls(brand), custTpl = team.tpl?.length ? team.tpl : DEF_TPL, tplsOf = c => isProspect(c) ? NEW_TPL : custTpl;
   const pickTpl = (p, L) => { const best = (team.tplRank || [])[0], bi = best ? L.findIndex(t => t.n === best) : -1; return bi >= 0 && seedIdx(String(p).slice(-4), 10) < 7 ? bi : seedIdx(p, L.length); };
   const remind = (x, p, prod, i) => sig(fillT(REMIND_TPL[i ?? seedIdx(p, REMIND_TPL.length)].t, x, prod));
-  const custMsg = (c, i) => { const prod = (c.pr || '').split('،')[0].trim(); if (c.st === 'noanswer' && i == null) return remind(c, c.id, prod); const t = custTpl[i ?? pickTpl(c.id, custTpl)] || custTpl[0]; return sig(vary(fillT(t.t, c, prod), c.id)); };
+  const custMsg = (c, i) => { const prod = (c.pr || '').split('،')[0].trim(); if (c.st === 'noanswer' && i == null) return remind(c, c.id, prod); const L = tplsOf(c), t = L[i ?? pickTpl(c.id, L)] || L[0]; return sig(vary(fillT(t.t, c, prod), c.id)); };
   const cartMsg = (k, i) => {
     const pr = (k.items || []).slice(0, 3).map(x => x.n).join('، ');
     if (k.st === 'noanswer' && i == null) return remind(k, k.p, (k.items || []).slice(0, 2).map(x => x.n).join('، '));
@@ -199,9 +200,9 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     return box; };
   function sallaBox(phone) {
     const body = h('div', { class: 'small muted' }, 'بيحمّل…'); let done = false;
-    const d = h('details', { class: 'card' }, h('summary', {}, h('b', {}, '📦 طلباته من سلة')), body);
+    const d = h('details', { class: 'card' }, h('summary', {}, h('b', {}, '📦 طلباته من ' + storeName())), body);
     d.ontoggle = () => { if (!d.open || done) return; done = true;
-      sallaApi('customer', { phone }).then(r => { if (!r.customer || !r.orders?.length) return body.replaceChildren('مفيش طلبات بالرقم ده في سلة.');
+      sallaApi('customer', { phone }).then(r => { if (!r.customer || !r.orders?.length) return body.replaceChildren(`مفيش طلبات بالرقم ده في ${storeName()}.`);
         body.replaceChildren(h('div', {}, `${r.customer.name || ''}${r.customer.city ? ' · ' + r.customer.city : ''} · ${r.orders.length} طلب`),
           ...r.orders.map(o => h('div', { style: 'border-top:1px solid var(--line);padding:6px 0' }, h('b', {}, '#' + o.ref), ` · ${String(o.date).slice(0, 10)} · ${fmt(o.total)} ${curSign()} · ${o.status || ''}${o.stage ? ' · ' + o.stage : ''}`,
             o.items ? h('div', {}, o.items) : null, o.tracking ? h('div', {}, `🚚 ${o.courier || ''} · تتبع: ${o.tracking}`) : null)));
@@ -210,9 +211,9 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   }
   function orderCheck(ordInput, phone) {
     const out = h('div', { class: 'small' }); let tm;
-    ordInput.addEventListener('input', () => { clearTimeout(tm); out.textContent = ''; const v = ordInput.value.replace(/\D/g, ''); if (v.length < 8) return;
-      tm = setTimeout(async () => { out.textContent = 'بيتأكد من سلة…';
-        try { const r = await sallaApi('order', { ref: v, phone }); if (!r.found) { out.style.color = '#b3261e'; out.textContent = '⚠️ الرقم ده مش لاقيينه في سلة — راجعه'; return; }
+    ordInput.addEventListener('input', () => { clearTimeout(tm); out.textContent = ''; const v = ordInput.value.replace(/\D/g, ''); if (!orderOk(v)) return;
+      tm = setTimeout(async () => { out.textContent = `بيتأكد من ${storeName()}…`;
+        try { const r = await sallaApi('order', { ref: v, phone }); if (!r.found) { out.style.color = '#b3261e'; out.textContent = `⚠️ الرقم ده مش لاقيينه في ${storeName()} — راجعه`; return; }
           const o = r.order; out.style.color = r.sameCustomer ? '#2e7d32' : '#b3261e';
           out.textContent = (r.sameCustomer ? '✓ الطلب موجود لنفس العميل' : `⚠️ الطلب موجود بس لعميل تاني (${r.customerName || ''})`) + ` · ${String(o.date).slice(0, 10)} · ${fmt(o.total)} ${curSign()} · ${o.items || ''}`;
         } catch (e) { out.textContent = '⚠️ ' + e.message; } }, 700); });
@@ -221,7 +222,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   function couponBtn(c, cart, note) {
     const out = h('div', { class: 'small' });
     const b = h('button', { class: 'btn small', type: 'button', style: 'width:100%' }, '🎟️ اعمل كوبون خصم 10% للعميل ده (صالح 3 أيام، مرة واحدة)');
-    b.onclick = async () => { b.disabled = true; out.textContent = 'بيعمل الكوبون في سلة…';
+    b.onclick = async () => { b.disabled = true; out.textContent = `بيعمل الكوبون في ${storeName()}…`;
       try { const r = await sallaApi('coupon', { amount: 10, days: 3, phone: c.id });
         const msg = `هلا ${(c.n || '').split(' ')[0]} 🌿\nجهزت لك كود خصم خاص 10% على طلبك: ${r.code}\nصالح لين ${r.expiry} ولمرة واحدة.${cart?.url ? '\n\nرابط سلتك:\n' + cart.url : ''}`;
         out.replaceChildren(h('div', { class: 'card', style: 'margin-top:6px' }, h('b', {}, `الكود: ${r.code} · صالح لحد ${r.expiry}`),
@@ -234,13 +235,13 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
 
   // تسجيل التواصل مع عميل أو سلة (logDialog في القديم)
   function logDialog(c, cart, opts = {}) {
-    const phone = cart ? cart.p : c.id, tpls = cart ? cartTpl : custTpl;
+    const phone = cart ? cart.p : c.id, tpls = cart ? cartTpl : tplsOf(c);
     const tplSel = h('select', {}, tpls.map((t, i) => h('option', { value: i }, t.n)));
     tplSel.value = String(cart ? seedIdx(cart.p, tpls.length) : pickTpl(c.id, tpls));
     const wa = waBtn({ p: phone, n: c.n, k: cart ? 'cart' : 'cust', ref: cart ? cart.id : '' }, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value), 'فتح واتساب', () => upd());
     tplSel.onchange = () => { wa.href = waHref(phone, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value)); };
     const sel = h('select', {}, Object.entries(ST).map(([k, v]) => h('option', { value: k }, v)));
-    const ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: 302799589' });
+    const ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: ' + orderSample() });
     const when = h('input', { type: 'datetime-local' });
     { const d = new Date(opts.when || Date.now()); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); when.value = d.toISOString().slice(0, 16);
       const mn = new Date(Date.now() - 7 * 864e5); mn.setMinutes(mn.getMinutes() - mn.getTimezoneOffset()); when.min = mn.toISOString().slice(0, 16); }
@@ -260,7 +261,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       if (st === 'nowa') { close(); return cart ? noWa('cart', cart.id, phone, c.n) : noWa('cust', c.id, phone, c.n); }
       if (n.length < 15 && !['noanswer', 'wrong'].includes(st)) return msg.textContent = 'اكتب تقرير المحادثة: العميل قال إيه وإنت رديت بإيه (سطر على الأقل).';
       if (!shot && !opened(phone)) return msg.textContent = 'افتح الواتساب للعميل من زرار التطبيق الأول — أو ارفع سكرين شوت من المحادثة.';
-      if (st === 'sold' && !/^\d{6,12}$/.test(o)) return msg.textContent = 'اكتب رقم الطلب من سلة صح (أرقام بس، زي 302799589).';
+      if (st === 'sold' && !orderOk(o)) return msg.textContent = `اكتب رقم الطلب من ${storeName()} صح (أرقام بس، زي ${orderSample()}).`;
       const wD = new Date(when.value || Date.now());
       if (isNaN(wD) || wD > new Date(Date.now() + 6e4)) return msg.textContent = 'وقت التواصل مش مظبوط.';
       const w = wD.toISOString(), wDay = ymd(wD);
@@ -287,7 +288,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       field('رسالة الواتساب', tplSel), h('div', { class: 'ff-files' }, wa),
       field('النتيجة', sel), hint, rest, save, msg);
     rest.append(couponBtn({ id: phone, n: c.n }, cart, note), sallaBox(phone),
-      field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها «اشترى» — والقيمة والمنتجات بنسحبها من سلة ونتأكد منها'), orderCheck(ord, phone),
+      field('💰 لو اشترى: رقم الطلب في ' + storeName(), ord, `كتابة الرقم بتسجّلها «اشترى» — والقيمة والمنتجات بنسحبها من ${storeName()} ونتأكد منها`), orderCheck(ord, phone),
       field('وقت التواصل الفعلي (لو كلمته قبل كده غيّره)', when), field('يرجع لقائمة العملاء يوم (المتابعة الأيام الجاية بتبقى من «متابعاتي»)', next),
       h('div', { class: 'ff-files' }, chatBtn(phone, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el,
       h('div', { class: 'f' }, '⚡ تقرير جاهز (دوسة واحدة)', quick(note, v => { if (ST[v]) { sel.value = v; upd(); } })),
@@ -311,7 +312,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   // متابعة عميل اتكلم قبل كده (followDialog)
   function followDialog(l, preset) {
     let st = preset || 'talked', shot = null;
-    const chips = h('div', { class: 'fchips' }), ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: 302799589' });
+    const chips = h('div', { class: 'fchips' }), ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: ' + orderSample() });
     const note = h('textarea', { rows: 3, placeholder: 'مثال: لسه ماردّش على العرض، قال هيطلب بعد الراتب.' }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
     const setSt = v => { st = v; chips.replaceChildren(...[...FST, ['nowa', '📵 مفيهوش واتساب']].map(([k, t]) => h('button', { type: 'button', class: 'fchip' + (k === 'sold' ? ' sold' : '') + (k === v ? ' on' : ''), onclick: () => setSt(k) }, k === 'sold' ? '💰 اشترى' : t)));
       const no = v === 'nowa'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ المتابعة'; };
@@ -323,7 +324,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       const n = note.value.trim().slice(0, 1500), o = ord.value.replace(/\D/g, '');
       if (st === 'nowa') { close(); return noWa('lead', l.id, l.p, l.n); }
       if (st !== 'noanswer' && n.length < 8) return msg.textContent = 'اكتب لقيت إيه (سطر صغير).';
-      if (st === 'sold' && !/^\d{6,12}$/.test(o)) return msg.textContent = 'اكتب رقم الطلب من سلة صح.';
+      if (st === 'sold' && !orderOk(o)) return msg.textContent = `اكتب رقم الطلب من ${storeName()} صح.`;
       save.disabled = true; msg.textContent = 'جاري الحفظ…';
       const now = new Date().toISOString();
       try {
@@ -343,7 +344,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     close = dialog(h('b', { style: 'font-size:1.15em' }, l.n || l.p), h('div', { class: 'muted small' }, `${l.c || ''} · ${ST[l.lastSt] || 'تواصلت معاه'}${l.lastNote ? ' — ' + l.lastNote : ''}`),
       h('div', { class: 'ff-files' }, chatBtn(l.p, 'افتح المحادثة وشوف وصلت لفين')),
       h('div', { class: 'f' }, 'العميل وصل لإيه؟', chips), hint, rest, save, msg);
-    rest.append(field('💰 لو اشترى: رقم الطلب في سلة', ord, 'كتابة الرقم بتسجّلها بيعة — والقيمة والمنتجات بنسحبها من سلة'), orderCheck(ord, l.p),
+    rest.append(field('💰 لو اشترى: رقم الطلب في ' + storeName(), ord, 'كتابة الرقم بتسجّلها بيعة — والقيمة والمنتجات بنسحبها من ' + storeName()), orderCheck(ord, l.p),
       h('div', { class: 'f' }, '⚡ تقرير جاهز (دوسة واحدة)', quick(note, v => { if (FST.some(x => x[0] === v)) setSt(v); })),
       field('لقيت إيه؟ (التقرير)', note), zone.el);
   }
@@ -373,7 +374,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       if (af) { if (af.size > 650000) return msg.textContent = 'الفويس كبير (أكتر من دقيقتين تقريباً) — اكتب قال إيه وصوّر الشات بدل ما ترفعه.';
         audio = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej; fr.readAsDataURL(af); }); }
       const isStar = star.checked && a === 'yes', nOrd = nOrdI.value.replace(/\D/g, '');
-      if (nOrd && !/^\d{6,12}$/.test(nOrd)) return msg.textContent = 'رقم الطلب الجديد مش مظبوط.';
+      if (nOrd && !orderOk(nOrd)) return msg.textContent = 'رقم الطلب الجديد مش مظبوط.';
       if (nOrd && nOrd === String(f.order || '')) return msg.textContent = 'ده رقم الطلب القديم — اكتب رقم الطلب الجديد.';
       save.disabled = true;
       try {
@@ -397,7 +398,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       field('رسالة الواتساب', tplSel), h('div', { class: 'ff-files' }, wa), field('رد العميل؟', ans), form, hint, rest, save, msg);
     rest.append(field('🎤 العميل قيّم بفويس؟ ارفعه (اختياري)', aud, 'من الواتساب: دوس مطوّل على الفويس ← مشاركة ← احفظه في الملفات، وارفعه من هنا.'),
       h('label', { class: 'f', style: 'flex-direction:row;gap:8px;align-items:center' }, star, '⭐ تقييم مميز — ينفع نستخدمه في التسويق'),
-      field('💰 طلب تاني؟ رقم الطلب الجديد في سلة (لو فيه)', nOrdI, 'بيتحسب بيعة ليك بعد ما نتأكد منه من سلة'), field('تقرير المحادثة (إجباري)', note),
+      field(`💰 طلب تاني؟ رقم الطلب الجديد في ${storeName()} (لو فيه)`, nOrdI, 'بيتحسب بيعة ليك بعد ما نتأكد منه من ' + storeName()), field('تقرير المحادثة (إجباري)', note),
       h('div', { class: 'ff-files' }, chatBtn(f.p, '💬 افتح المحادثة عشان تصوّرها', '')), zone.el);
   }
   // الرقم مفيهوش واتساب
@@ -516,7 +517,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       .then(([contacts, carts]) => M.salesFrom({ contacts, carts, leads: D.leads }, em, from, today).list);
     const all = await S.sales, wk = all.filter(x => x.day >= w0), mo = all.filter(x => x.day >= m0), val = a => fmt(a.reduce((s, x) => s + x.value, 0));
     host.replaceChildren(h('details', { class: 'card' }, h('summary', {}, h('b', {}, `💰 بيعاتك المؤكدة — الأسبوع: ${wk.length} بـ ${val(wk)} ${curSign()} · الشهر: ${mo.length} بـ ${val(mo)}`)),
-      h('div', { class: 'sub', style: 'margin-top:6px' }, 'بتتحسب بس بعد ما نتأكد من سلة — كل طلب مرة واحدة.'),
+      h('div', { class: 'sub', style: 'margin-top:6px' }, `بتتحسب بس بعد ما نتأكد من ${storeName()} — كل طلب مرة واحدة.`),
       mo.length ? h('div', { class: 'table-wrap' }, h('table', {}, h('tr', {}, ['اليوم', 'العميل', 'الطلب', 'القيمة', 'اتحسبت إزاي'].map(x => h('th', {}, x))),
         mo.map(x => h('tr', {}, h('td', {}, x.day.slice(5)), h('td', {}, x.n.trim()), h('td', { dir: 'ltr' }, x.order), h('td', {}, fmt(x.value)), h('td', { class: 'small' }, x.how))))) : h('div', { class: 'sub' }, 'لسه مفيش بيعات مؤكدة الشهر ده — أول بيعة جاية 💪')));
   }
@@ -556,7 +557,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     if (k === 'cust') { const lateS = new Set(plan.late || []), dueS = new Set(plan.due || []), done = new Set(plan.done || []), rank = c => lateS.has(c.id) ? 0 : dueS.has(c.id) ? 1 : 2;
       const card = c => C.cust(c, { plan: true, done: done.has(c.id), waiting: !done.has(c.id) && sentSet().has(c.id), due: dueS.has(c.id), lateFrom: lateS.has(c.id) ? (plan.lateFrom || {})[c.id] : null });
       const hit = G.cust.hit, rest = G.cust.all.filter(c => !hit.includes(c)).sort((a, b) => rank(a) - rank(b));
-      return [back('👥 عملاء اليوم', `خلّصت ${hit.length} من ${G.cust.all.length}`), intro('عملاء اشتروا مننا قبل كده.', 'كلّمهم نرجّعهم يشتروا تاني: عرّفهم بالجديد أو بالمنتج اللي بيحبوه.'), ...split(hit, rest, card, 'خلّصتهم كلهم 👏')]; }
+      return [back('👥 عملاء اليوم', `خلّصت ${hit.length} من ${G.cust.all.length}`), G.cust.all.some(isProspect) ? intro('عملاء اشتروا قبل كده، وعملاء لسه مااشتروش.', 'اللي مكتوب عنده «ما اشترى» رحّب بيه وساعده في أول طلب، والباقي عرّفهم بالجديد أو بالمنتج اللي بيحبوه.') : intro('عملاء اشتروا مننا قبل كده.', 'كلّمهم نرجّعهم يشتروا تاني: عرّفهم بالجديد أو بالمنتج اللي بيحبوه.'), ...split(hit, rest, card, 'خلّصتهم كلهم 👏')]; }
     if (k === 'carts') { const hit = G.carts.hit, rest = P.byPriority(G.carts.all.filter(x => !hit.includes(x)));
       return [back('🛒 السلات المتروكة', `خلّصت ${hit.length} من ${G.carts.all.length}`), intro('دول عملاء حطوا منتجات في السلة وماكملوش الطلب.', 'اسألهم لو فيه حاجة وقّفتهم (الشحن، الدفع، سؤال عن المنتج) وساعدهم يكمّلوا.'), ...split(hit, rest, C.cart, 'مفيش سلات مستنية 👏')]; }
     if (k === 'sat') { const hit = G.sat.hit, rest = G.sat.all.filter(x => !hit.includes(x));

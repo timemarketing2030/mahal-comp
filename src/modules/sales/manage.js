@@ -4,6 +4,7 @@
 // env: { R, team, draw, canWrite } — canWrite: مدير القسم بنفسه (مش «شوف بعينه» ولا المالك المراقب).
 import { h, money, empty } from '../../core/ui.js';
 import { curSign } from '../../core/currency.js';
+import { storeName, orderOk } from '../../core/store-name.js';
 import { uiConfirm, uiCopy } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import * as M from './manage-model.js';
@@ -54,7 +55,7 @@ export async function dayView({ R, team, draw }) {
   return h('div', {},
     h('div', { class: 'kpis ads-kpis' }, kpi('تواصل النهارده', T('logged')), kpi('اتباع من التواصل', T('sold')),
       kpi('سلات رجعت اشترت', wonCarts.filter(k => isToday(k.wonAt)).length), kpi('تقييمات اتعملت', fuDone.filter(f => isToday(f.doneAt)).length)),
-    h('p', { class: 'small ' + (cartsLate || ordLate ? 'err' : 'muted') }, `🔄 آخر سحب للسلات: ${ago(SY.carts)} · آخر تحديث لطلبات سلة: ${ago(SY.orders)}`, cartsLate || ordLate ? ' — ⚠️ المزامنة متأخرة' : '',
+    h('p', { class: 'small ' + (cartsLate || ordLate ? 'err' : 'muted') }, `🔄 آخر سحب للسلات: ${ago(SY.carts)} · آخر تحديث لطلبات ${storeName()}: ${ago(SY.orders)}`, cartsLate || ordLate ? ' — ⚠️ المزامنة متأخرة' : '',
       team.shiftEnd ? ` · ⏰ الدوام لحد ${team.shiftEnd}` : ''),
     rows.length ? h('div', { class: 'grid' }, rows.map((r, i) => { const x = per[i], ld = x.ld;
       return h('div', { class: 'card' },
@@ -171,7 +172,7 @@ async function assign({ R, team, canWrite }, redraw) {
   const ord = h('input', { inputmode: 'numeric', dir: 'ltr', placeholder: 'رقم الطلب', style: 'flex:1;min-width:130px' }), rep = h('select', { style: 'flex:1;min-width:130px' }, repsOf(team).map(([e, n]) => h('option', { value: e }, n)));
   const note = h('input', { placeholder: 'ملاحظة (اختياري)', style: 'width:100%;margin-top:8px' });
   const go = async e => { const o = String(ord.value || '').replace(/\D/g, ''), em = rep.value, nm = repName(team, em);
-    if (o.length < 6) return toast('اكتب رقم طلب صحيح');
+    if (!orderOk(o)) return toast('اكتب رقم طلب صحيح');
     e.target.disabled = true;
     try { const ex = await R.list('leads', F.where('order', '==', o)), w = ex.find(l => l.status === 'won' && l.verified);
       if (w && w.rep === em) { toast('الطلب ده متسجل لـ' + nm + ' أصلاً'); return; }
@@ -182,9 +183,9 @@ async function assign({ R, team, canWrite }, redraw) {
       await b.commit(); toast('اتسجل ✓ — هيتكمّل مع المزامنة الجاية'); redraw();
     } catch (x) { toast('ما اتحفظش: ' + errTx(x)); } finally { e.target.disabled = false; } };
   const cancel = async (l, btn) => { btn.disabled = true; try { await F.deleteDoc(F.doc(R.db, 'leads', l.id)); redraw(); } catch (e) { btn.disabled = false; toast(errTx(e)); } };
-  return h('div', { class: 'card' }, h('h3', {}, '➕ سجّل طلب لموظف'), h('p', { class: 'small muted' }, 'اكتب رقم الطلب واختار الموظف. السيستم بيجيب بيانات الطلب من سلة في المزامنة الجاية ويسجّله بيعة باسمه، ورضا العميل بيروح له بعد التوصيل.'),
+  return h('div', { class: 'card' }, h('h3', {}, '➕ سجّل طلب لموظف'), h('p', { class: 'small muted' }, `اكتب رقم الطلب واختار الموظف. السيستم بيجيب بيانات الطلب من ${storeName()} في المزامنة الجاية ويسجّله بيعة باسمه، ورضا العميل بيروح له بعد التوصيل.`),
     canWrite ? h('div', {}, h('div', { class: 'chips' }, ord, rep, h('button', { class: 'primary', onclick: go }, 'سجّل')), note) : null,
-    pend.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, `⏳ مستني بيانات سلة (${pend.length})`), pend.map(l => h('div', { class: 'member-head' }, h('span', {}, `#${l.order} ← ${l.repName || repName(team, l.rep)}${l.note ? ' — ' + l.note : ''}`), canWrite ? h('button', { onclick: e => cancel(l, e.target) }, 'إلغاء') : null))) : null,
+    pend.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, `⏳ مستني بيانات ${storeName()} (${pend.length})`), pend.map(l => h('div', { class: 'member-head' }, h('span', {}, `#${l.order} ← ${l.repName || repName(team, l.rep)}${l.note ? ' — ' + l.note : ''}`), canWrite ? h('button', { onclick: e => cancel(l, e.target) }, 'إلغاء') : null))) : null,
     last.length ? h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, '✓ آخر اللي اتسجل'), last.map(l => h('div', {}, `#${l.order} ${l.n || ''} — ${fmt(l.value)} ${curSign()} ← ${l.repName || repName(team, l.rep)}`))) : null);
 }
 

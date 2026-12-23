@@ -2,6 +2,7 @@
 // اللينك: #/<brandId>/<moduleId>
 import { store, iosNotInstalled, deviceName } from './core/store.js';
 import { setCurrency } from './core/currency.js';
+import { setStore } from './core/store-name.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { uiPrompt, uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf } from './core/permissions.js';
@@ -172,7 +173,7 @@ async function route() {
   const brand = ctx.brands.find(b => b.id === brandId) || ctx.brands[0];
   if (!brand) return renderShell(null, [], (ctx.member.isAdmin || ctx.member.isOwner) ? firstRun() : empty('مفيش براندات متاحة ليك لسه. كلّم مدير النظام.'));
   ctx.brand = brand;
-  setCurrency(brandId === 'all' ? 'SAR' : brand.currency);
+  setCurrency(brandId === 'all' ? 'SAR' : brand.currency); setStore(brand);
   applyTheme(brand);
   const all = modulesFor(ctx.member, brand);
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
@@ -360,7 +361,7 @@ function pushBar() {
     if (!must && Date.now() < +(localStorage.getItem(k) || 0)) return bar.remove();
     const later = must ? null : h('button', { class: 'ghost', onclick: () => { localStorage.setItem(k, Date.now() + 3 * 864e5); bar.remove(); } }, 'بعدين');
     const ios = iosNotInstalled();
-    if (ios) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later);
+    if (ios) bar.append(h('span', {}, '📲 عشان توصلك الإشعارات على الآيفون: دوس زرار المشاركة ⬆️ تحت ← «إضافة إلى الصفحة الرئيسية»، وافتح المنصة من الأيقونة الجديدة.'), later || '');
     else if (st === 'off') {
       const msg = h('span', {}, '🔔 فعّل الإشعارات على الجهاز ده عشان المهام والتنبيهات توصلك حتى والمنصة مقفولة.');
       const on = h('button', { onclick: async () => {
@@ -369,7 +370,7 @@ function pushBar() {
         catch (e) { msg.textContent = '⚠️ ' + e.message; on.disabled = false; }
       } }, 'فعّل');
       bar.append(msg, h('span', { class: 'chips' }, on, later));
-    } else if (st === 'denied') bar.append(h('span', {}, '🔕 المتصفح مانع الإشعارات للمنصة. افتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.'), later);
+    } else if (st === 'denied') bar.append(h('span', {}, '🔕 المتصفح مانع الإشعارات للمنصة. افتحها من إعدادات الموقع (القفل 🔒 جنب اللينك) أو إعدادات الموبايل ← الإشعارات.'), later || '');
     else return bar.remove();
     // مرة كل فتحة للي مالوش ولا جهاز
     if (must && !sessionStorage.getItem('mahal_pushask')) {

@@ -49,7 +49,7 @@ test('السيرفر بيشغّل المبيعات للبراند اللي بي�
   assert.ok(salesOn({ enabled: true, native: true })); assert.ok(salesOn({ enabled: true, legacyUrl: 'x' })); assert.ok(salesOn({ enabled: true })); assert.ok(!salesOn({ native: true }));
   assert.ok(salesNative({ enabled: true })); assert.ok(salesNative({ native: true, legacyUrl: 'x' })); assert.ok(!salesNative({ legacyUrl: 'x' })); assert.ok(!salesNative(undefined));
   const on = (sales, ch = [{ type: 'salla', status: 'live' }]) => syncMode({ modules: { sales }, channels: ch });
-  assert.equal(on({}), true); assert.equal(on({}, [{ type: 'woocommerce', status: 'live' }]), false); assert.equal(on({ serverSync: false }), false);
+  assert.equal(on({}), true); assert.equal(on({}, [{ type: 'woocommerce', status: 'live' }]), true); assert.equal(on({}, [{ type: 'noon', status: 'live' }]), false); assert.equal(on({ serverSync: false }), false);
   assert.equal(on({ legacyUrl: 'x' }), undefined); assert.equal(on({ legacyUrl: 'x', serverSync: true }), true); // المربوط بقديم: تجربة لحد ما يتفعّل
   const seen = []; nativeFs({ doc: p => ({ collection: c => seen.push(p + '/' + c) }) }, 'w', 'b').collection('carts'); assert.deepEqual(seen, ['w/brands/b/m/sales/carts']);
 });

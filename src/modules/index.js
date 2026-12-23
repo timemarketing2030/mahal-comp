@@ -90,7 +90,7 @@ export const MODULES = [
       { id: 'installments', dir: 'rtl', label: 'شركات التقسيط اللي في المتجر (مثلًا: تمارا أو تابي. فاضي = رسالة التقسيط ماتظهرش)' },
       { legacy: true, id: 'native', type: 'bool', label: '🏠 بيانات المبيعات جوه المنصة (من غير التطبيق القديم). لو البراند ليه تطبيق قديم، انقل البيانات الأول من تاب «نقل البيانات»' },
       { legacy: true, id: 'nativeMyWork', type: 'bool', label: '📋 «شغلي» جوه المنصة للموظفين (شيل العلامة = يرجعوا للتطبيق القديم بس)', def: true },
-      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من سلة لوحده' },
+      { id: 'serverSync', type: 'bool', label: '🔄 السيرفر يسحب السلات والطلبات من المتجر (سلة أو ووكومرس) لوحده' },
       { legacy: true, id: 'hideLegacy', type: 'bool', label: '🚪 اقفل تاب التطبيق القديم (الشغل كله من المنصة)' },
       { legacy: true, id: 'betaReps', type: 'text', label: 'قصر «شغلي» الجديد على موظفين معينين (إيميلات مفصولة بفاصلة، فاضي = الكل)' },
     ],

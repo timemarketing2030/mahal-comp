@@ -60,6 +60,20 @@ export async function applyCarts(S, team, { carts = [], won = {} }, now = Date.n
   return out;
 }
 
+// ناس عندهم رقم في المتجر من غير طلب مكتمل (مسجّل، أو بدأ طلب وماكملش): بيدخلوا قايمة «عملاء اليوم» كعميل جديد. الموجود مابيتلمسش.
+export async function applyProspects(S, team, list = [], now = Date.now()) {
+  const reps = repsWith(team, 'cust'), load = Object.fromEntries(reps.map(r => [r, 0])); let n = 0;
+  if (!reps.length) return 0;
+  for (const x of new Map(list.filter(x => x.p).map(x => [x.p, x])).values()) {
+    if (await S.one('customers', x.p)) continue;
+    const own = await S.one('owners', x.p), rep = own && reps.includes(own.rep) ? own.rep : least(reps, load);
+    S.set('customers', x.p, { n: x.n || '—', c: x.c || '', e: x.e || '', o: 0, s: 0, x: 0, ls: '', pr: x.pr || '', cat: '', vip: false, seg: x.seg || 'عميل جديد', prio: 8e6 + n, rep, st: 'new', lc: '', ln: '', src: 'store', addedAt: new Date(now).toISOString() });
+    if (++n % 200 === 0) await S.commit();
+  }
+  await S.commit();
+  return n;
+}
+
 // معاد مكالمة الرضا: تاني يوم التسليم، ولو سلة ماسجّلتش «تم التوصيل» بعد 10 أيام من «تم التنفيذ»
 export function satDue(o, today) { const d = o.deliveredAt ? plus(1, riyadh(o.deliveredAt)) : o.completedAt ? plus(10, riyadh(o.completedAt)) : today; return d > today ? d : today; }
 const timeOf = x => Date.parse(x.when || '') || (x.at?.toMillis ? x.at.toMillis() : 0) || Date.parse((x.day || '') + 'T12:00:00+03:00') || 0;
@@ -183,6 +197,7 @@ async function satFollowup(S, o, { seller, via, known, rep, reps, satReps, satLo
 // المواعيد زي التطبيق: السلات وطلبات النهارده كل ساعتين (قبل ما الشاشة تعلّم «متأخرة»)، والتحديث الكامل مرة في اليوم بعد 8 الصبح
 export function syncDue(s = {}, now = Date.now()) {
   if ((s.fullDay || '') < riyadh(now) && new Date(now + 3 * 36e5).getUTCHours() >= 8) return 'full';
+  if (s.src?.more) return 'carts'; // أول سحب لمتجر كبير بيتقسّم على لفّات ورا بعض
   return now - (Date.parse(s.carts || '') || 0) > 115 * 6e4 ? 'carts' : null;
 }
 // قفل مشترك مع التطبيق القديم (config/sync.autoLock، 12 دقيقة) عشان الاتنين مايسحبوش مع بعض
@@ -194,10 +209,10 @@ export async function runSync(fs, pull, { dry = false, now = Date.now() } = {}) 
   if (!mode) return null;
   const S = salesStore(fs, { dry });
   try {
-    const team = (await S.one('config', 'team')) || {}, open = await S.where('carts', ['outcome', '==', 'open']);
-    const d = await pull({ mode, openCarts: open.map(k => ({ id: k.id, cid: k.cid, created: k.created })) });
-    const log = { at: new Date().toISOString(), by: 'server', mode, carts: await applyCarts(S, team, d, now), orders: await applyOrders(S, team, d.orders || [], now), stats: d.stats || {} };
-    if (!dry) await ref.set({ autoLock: '', lastAuto: log, ...(mode === 'full' ? { fullDay: riyadh(now) } : {}) }, { merge: true });
+    const team = (await S.one('config', 'team')) || {}, state = (await S.one('config', 'sync'))?.src || {}, open = await S.where('carts', ['outcome', '==', 'open']);
+    const d = await pull({ mode, openCarts: open.map(k => ({ id: k.id, cid: k.cid, p: k.p || '', created: k.created })), state });
+    const log = { at: new Date().toISOString(), by: 'server', mode, carts: await applyCarts(S, team, d, now), orders: await applyOrders(S, team, d.orders || [], now), ...(d.prospects ? { prospects: await applyProspects(S, team, d.prospects, now) } : {}), stats: d.stats || {} };
+    if (!dry) await ref.set({ autoLock: '', lastAuto: log, ...(d.state && !(log.orders.failed && log.orders.failed === d.orders.length) ? { src: d.state } : {}), ...(mode === 'full' ? { fullDay: riyadh(now) } : {}) }, { merge: true });
     return { ...log, writes: S.writes, dry };
   } catch (e) {
     if (!dry) await ref.set({ autoLock: '', lastAutoErr: { at: new Date().toISOString(), msg: String(e.message || e).slice(0, 200) } }, { merge: true }).catch(() => {});
