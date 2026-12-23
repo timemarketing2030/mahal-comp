@@ -3,16 +3,16 @@
 import { h, card, empty } from '../core/ui.js';
 import { uiConfirm, uiError, uiForm } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
-import { managedBrands } from '../core/permissions.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP } from './index.js';
 
 const PRIVATE = ['accounting'];
 const tel = v => /^[+\d٠-٩][\d٠-٩\s-]{7,}$/.test(String(v || '').trim());
 
-export async function render({ store, member, brands, user }) {
-  const mine = managedBrands(member, brands);
-  if (!mine.length) return card('فريق البراند', empty('القسم ده لمدير البراند بس.'));
-  const ui = { brand: mine[0].id, open: null };
+export async function render({ store, member, brand, user }) {
+  // القسم جوه كل براند: مدير البراند بيشوف فريق البراند اللي هو فاتحه (ومدير النظام أي براند)
+  if (!brand || !(member?.isAdmin || member?.brands?.[brand.id]?.manager === true)) return card('فريق البراند', empty('القسم ده لمدير البراند بس.'));
+  const mine = [brand];
+  const ui = { brand: brand.id, open: null };
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
   const readOnly = !!user?.realEmail; // «شوف بعينه»: فرجة بس
   let team = [];
