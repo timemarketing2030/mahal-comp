@@ -9,6 +9,7 @@ import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate } from './aramex.js';
 import { packState } from './packing.js';
+import { orderLines } from './order-lines.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
 // السطر: كلمة من اسم الشركة => رابط فيه {tracking}
@@ -239,6 +240,10 @@ async function imgData(url, max = 1.5e6) {
 
 // إيصال التحويل البنكي اللي العميل رفعه على الطلب. من ملفات سلة بس، والمتصفح مابيقدرش يقراه لوحده (CORS).
 const SALLA_FILES = /(^|\.)salla\.(sa|network|dev)$/;
+export async function sallaLines(db, WS, brandId, ids) {
+  const { r, token } = await sallaCtx(db, WS, brandId);
+  return orderLines(path => salla(r, token, 'get', path), ids);
+}
 export async function orderReceipt(db, WS, brandId, id, { ctx } = {}) {
   const { r, token } = ctx || await sallaCtx(db, WS, brandId);
   const g = await salla(r, token, 'get', `orders/${id}`);

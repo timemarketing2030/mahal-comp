@@ -1,7 +1,7 @@
 // تجهيز الطلبات في الوضع التجريبي: طلبات وهمية بكل الحالات، والملاحظات وقفل اللوحة بتتحفظ محليًا.
 const ago = m => new Date(Date.now() - m * 60e3).toISOString();
 const PLAN = [
-  { ref: '900101', id: 1, customer: 'عميل تجريبي ١', city: 'الرياض', courier: 'سحاب', total: 260, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(50), items: [{ name: 'منتج تجريبي أ', qty: 2 }], flags: '' },
+  { ref: '900101', id: 1, customer: 'عميل تجريبي ١', city: 'الرياض', courier: 'سحاب', total: 260, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(50), items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'منتج تجريبي أ', qty: 1 }], flags: '' },
   { ref: '900102', id: 2, customer: 'عميل تجريبي ٢', city: 'جدة', courier: 'أرامكس', convert: true, convertTo: 'سحاب', total: 96, pay: 'apple_pay', statusName: 'قيد التنفيذ', at: ago(300), items: [{ name: 'منتج تجريبي ب', qty: 1 }], flags: '' },
   { ref: '900103', id: 3, customer: 'عميل تجريبي ٣', city: 'الدمام', courier: 'سحاب', total: 540, pay: 'bank', statusName: 'بإنتظار المراجعة', at: ago(1700), skip: true, ok: false, msg: 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت', items: [{ name: 'منتج تجريبي ج', qty: 1 }], flags: '' },
   { ref: '900104', id: 4, customer: 'عميل تجريبي ٤', city: 'الرياض', courier: '', total: 120, pay: 'mada', statusName: 'بإنتظار المراجعة', at: ago(90), pickup: true, paid: true, due: 0, items: [{ name: 'منتج تجريبي أ', qty: 1 }], flags: 'استلام من الفرع' },
@@ -33,7 +33,7 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (open) for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !inB(p.ref)) open.orders.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, courier: '', pickup: true, paid: p.paid, due: p.due, items: p.items });
     const want = Array.isArray(data.refs) ? new Set(data.refs.map(String)) : null;
     return { dryRun: true, board: { linked, on }, health: { okAt: ago(3), hookAt: null, failSince: null, error: null, expires: new Date(Date.now() + 3.5 * 864e5).toISOString() },
-      plan: PLAN.filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
+      plan: PLAN.map(p => ({ ...p, admin: `https://s.salla.sa/orders/order/demo${p.id}` })).filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
   }
   if (name === 'bundles') {
     if (data.action === 'list') return { bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
@@ -46,6 +46,7 @@ export async function demoFulfillment(db, user, name, data, save) {
         ref: { kind: 'handoff', order: data.ref, what: 'teamTransfer', label: `طلب #${data.ref}` }, handoff: { reason: label, text: data.text, phone: '', salla: 'https://salla.sa/' }, by: user?.email, byName: user?.name, done: false, at: ago(0) });
       save(); return { ok: true, assigneeName: m.name };
     }
+    if (data.action === 'lines') return { lines: Object.fromEntries(PLAN.filter(p => (data.ids || []).includes(String(p.id))).map(p => [p.id, p.items.map((i, k) => ({ ...i, total: +(p.total / p.items.length).toFixed(2), image: k ? null : 'assets/icon-192.png' }))])) };
     if (data.action === 'collect') return { added: 0 };
     if (data.action === 'outside') return { orders: F.added ? [] : [{ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', at: ago(200) }] };
     if (data.action === 'addOutside') { F.added = true; packs(F).demo1.orders.push({ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }); save(); return { added: 1, id: 'demo1' }; }
