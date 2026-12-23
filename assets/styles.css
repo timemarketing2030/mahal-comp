@@ -136,7 +136,11 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .pk-files { display:flex; gap:8px; } .pk-btn { flex:1 1 0; min-width:0; min-height:48px; border:1px solid var(--line); background:#fff; border-radius:12px; font-weight:600; cursor:pointer; padding:6px; } .pk-btn:disabled { opacity:.6; }
 .pk-order { display:grid; grid-template-columns:28px minmax(0,1fr); gap:12px; align-items:start; padding:12px 4px; border-top:1px solid var(--line); } label.pk-order { cursor:pointer; }
 .pk-order input { width:26px; height:26px; margin:0; accent-color:#15803d; } .pk-order.on { background:#f1faf4; } .pk-ref { overflow-wrap:anywhere; }
-.pk-item { display:flex; justify-content:space-between; gap:10px; line-height:1.6; overflow-wrap:anywhere; } .pk-item b { flex:none; }
+.pk-item { display:flex; align-items:center; gap:10px; line-height:1.5; padding:6px 0; } .pk-n { flex:1; min-width:0; overflow-wrap:anywhere; } .pk-item .oi-pic { width:64px; height:64px; }
+.pk-q { flex:none; min-width:52px; text-align:center; border:1px solid var(--line); border-radius:10px; padding:4px 8px; font-size:1.25em; line-height:1.2; background:#fff; } .pk-q small { display:block; font-size:.55em; font-weight:400; } .pk-q.many { background:#fff3e0; border-color:#f0b35a; color:#8a5200; }
+.pk-title { font-size:1.1em; overflow-wrap:anywhere; } .pk-back { margin-top:8px; } .pk-wide { grid-column:1 / -1; justify-self:start; }
+.pk-find { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; margin:0 0 12px; } .pk-find label { display:grid; gap:4px; flex:1 1 150px; min-width:0; max-width:340px; } .pk-find input { width:100%; min-width:0; min-height:44px; box-sizing:border-box; padding:6px 10px; border:1px solid var(--line); border-radius:10px; background:#fff; font:inherit; } .pk-find .btn { min-height:44px; } .pk-find .btn, .pk-back { padding:8px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:inherit; font:inherit; font-size:.92em; cursor:pointer; } .pk-back { min-height:40px; }
+@media (max-width:640px) { .pk-find label:first-child { flex-basis:100%; max-width:none; } }
 .pk-pick { margin-top:4px; padding:4px 10px; border-radius:8px; background:#eaf7ee; font-weight:600; overflow-wrap:anywhere; } .pk-pick.due { background:#fff4e0; color:#7a4b00; }
 .pk-go { min-height:52px; border:0; border-radius:12px; background:#15803d; color:#fff; font-weight:700; font-size:1.05em; cursor:pointer; } .pk-go:disabled { opacity:.55; }
 .pk-old { padding:8px 0; border-top:1px solid var(--line); display:grid; gap:8px; }
@@ -180,8 +184,8 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .oi-q { font-size:.82em; opacity:.8; } .oi-q.many { opacity:1; background:#fff3e0; color:#8a5200; border-radius:8px; padding:1px 8px; }
 .oi-zoom { border:0; padding:0; background:transparent; color:#fff; text-align:center; max-width:94vw; cursor:zoom-out; } .oi-zoom::backdrop { background:rgba(0,0,0,.85); }
 .oi-zoom img { max-width:94vw; max-height:82vh; border-radius:12px; } .oi-zoom div { padding:8px; }
-.orders-table .o-it { min-width:220px; max-width:340px; white-space:normal; } .o-tl { display:none; } .o-pc { display:block; }
-@media (max-width: 640px) { .orders-table .o-it { min-width:0; max-width:none; } }
+.orders-table .o-it { min-width:220px; max-width:340px; white-space:normal; } .o-tl { display:none; } .o-pc { display:block; } .orders-table .o-ex { white-space:normal; min-width:90px; max-width:150px; } .orders-table .o-cu { white-space:normal; }
+@media (max-width: 640px) { .orders-table .o-it, .orders-table .o-ex { min-width:0; max-width:none; } }
 .ro { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr)); gap:10px; } .ro-card { grid-column:1 / -1; }
 .ro-o { border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; min-width:0; }
 .ro-h, .ro-f { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .ro-h .pill { margin-inline-start:auto; } .ro-f { justify-content:space-between; margin-top:auto; font-size:.92em; } .ro-dim { opacity:.7; font-size:.85em; }
