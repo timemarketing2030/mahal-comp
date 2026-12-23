@@ -71,3 +71,17 @@ test('morningBrief: كل مدير على قد صلاحيته', () => {
   assert.ok(!/طلب/.test(salesMgr.body)); assert.match(salesMgr.body, /2 تصعيد مفتوح \(1 متأخر\)/); assert.ok(!/ب2/.test(salesMgr.body)); assert.match(salesMgr.body, /مهام متأخرة/);
   assert.equal(morningBrief({ email: 'w@x', brands: { b1: { modules: { sales: 'agent' } } } }, brands, stats, tasks, '2026-12-22'), null);
 });
+
+import { geminiKeyShape, testGeminiKey } from '../src/assistant.js';
+
+test('مفتاح Gemini: الشكل القديم والجديد', async () => {
+  assert.ok(geminiKeyShape('AIzaSy' + 'a'.repeat(33)));
+  assert.ok(geminiKeyShape('AQ.' + 'Ab3_-x'.repeat(9)));
+  assert.ok(!geminiKeyShape('AQ. مسافة' + 'a'.repeat(40)));
+  assert.ok(!geminiKeyShape('short'));
+  const ok = await testGeminiKey('k', async (u, o) => { assert.equal(o.headers['x-goog-api-key'], 'k'); return { ok: true }; });
+  assert.deepEqual(ok, { ok: true });
+  const bad = await testGeminiKey('k', async () => ({ ok: false, status: 401, json: async () => ({ error: { status: 'UNAUTHENTICATED', message: 'ACCESS_TOKEN_TYPE_UNSUPPORTED' } }) }));
+  assert.equal(bad.ok, false); assert.match(bad.error, /ACCESS_TOKEN_TYPE_UNSUPPORTED/);
+  await assert.rejects(testGeminiKey('k', async () => ({ ok: false, status: 503, json: async () => ({}) })));
+});
