@@ -5,6 +5,7 @@ import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
 import { isLeader } from './permissions.js';
 import { doneToast, reopenBtn } from './task-undo.js';
+import { chatAboutTask, taskOther } from './chat.js';
 
 const fmt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso)) : '';
 export const noteState = t => t.done ? '✓ خلصت' : t.seenAt ? '👁️ استلم' : '⏳ لسه ماشافهاش';
@@ -23,7 +24,8 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
     list.replaceChildren(...rows.map(t => {
       const li = h('li', {}, h('b', {}, t.byName || t.by, ' ← ', t.assigneeName || t.assignee, ': '), t.title,
         t.details ? h('div', { style: { whiteSpace: 'pre-line' } }, t.details) : null,
-        h('div', { class: 'muted' }, fmt(t.at), ' · ', noteState(t), t.note ? ' · 💬 ' + t.note : ''));
+        h('div', { class: 'muted' }, fmt(t.at), ' · ', noteState(t), t.note ? ' · 💬 ' + t.note : '',
+          taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'link', title: 'كلّمه في الشات عن الملاحظة دي (بمنشن)', onclick: () => chatAboutTask(t) }, ' · 💬 كلّمه') : null));
       if (t.assignee === me && !t.done) li.append(h('div', { class: 'chips' },
         t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; } } }, '👁️ استلمت'),
         h('button', { class: 'primary', onclick: async e => {
