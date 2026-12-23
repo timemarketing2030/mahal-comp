@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as P from '../src/products.js';
-import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows, lowList, lowNews, catPlacer } from '../src/stock-model.js';
+import { homeChannel, otherChannels, findItem, onChannel, channelQty, nextQty, deskRows, cleanIdea, ideaRequest, ideaRows, lowList, lowNews, catPlacer, cleanPrice, samePrice, priceRows } from '../src/stock-model.js';
+import { changePrice } from '../src/stock-desk.js';
 import { changeHome, changeStock } from '../src/stock-desk.js';
 import { stockOnly } from '../../src/core/permissions.js';
 
@@ -33,7 +34,7 @@ test('المخزون: المتجر الأساسي والمنصات والربط�
   assert.equal(onChannel(it, null, [{ ref: 'x', channel: 'amazon', sku: 'Oud_1', managedStock: true }], 'amazon'), null);
   const v = deskRows({ brand, items: [{ ...it, qty: 7, cost: 3 }], settings: { stock: { shared: true } }, remotes: [{ ref: '1', channel: 'salla', sku: 'Oud_1', name: 'عود', price: 9, cost: 3, qty: 5, status: 'live', images: [] }, { ref: 'T', channel: 'trendyol', sku: 'oud_1', qty: 5 }] });
   assert.equal(v.rows[0].qty, 5); assert.equal(v.rows[0].pool, 7); assert.deepEqual(v.rows[0].on, ['trendyol']);
-  assert.ok(!/price|cost/i.test(JSON.stringify(v)), 'مفيش سعر ولا تكلفة في الشاشة');
+  assert.ok(!/cost|profit|margin/i.test(JSON.stringify(v)), 'مفيش تكلفة ولا ربح في الشاشة (سعر البيع بس)');
   const c = deskRows({ brand, remotes: [{ ref: '1', channel: 'salla', name: 'أ', category: 'عود', status: 'live' }, { ref: '2', channel: 'salla', name: 'ب', category: 'عود', status: 'hidden' }, { ref: '3', channel: 'salla', name: 'ج', categories: [{ id: '9', name: 'مباخر' }], status: 'out' }, { ref: '4', channel: 'salla', name: 'د', status: 'live' }] });
   assert.deepEqual(c.rows.map(r => [r.ref, r.cat]), [['1', 'عود'], ['3', 'مباخر'], ['4', null]], 'المخفي مابيظهرش، وكل منتج بقسمه');
 });
@@ -156,4 +157,24 @@ test('المخزون: القسم الرئيسي والفرعي من شجرة ا�
   assert.equal(cats['2'].parent, '1'); assert.equal(cats['5'].parent, '1'); assert.equal(cats['1'].parent, null); assert.equal(cats['3'], undefined); assert.equal(cats['n:قديم'].name, 'قديم');
   const v = deskRows({ brand: { channels: [{ type: 'salla', status: 'live' }] }, tree, remotes: [{ ref: '1', channel: 'salla', name: 'أ', status: 'live', categories: [{ id: '3', name: 'نسائي', parent: '2' }] }] });
   assert.deepEqual(v.rows[0].in, [['1', '2']]); assert.deepEqual(v.cats.map(c => c.name).sort(), ['عطور', 'منتجات']);
+});
+
+test('المخزون: طلب تعديل السعر (شامل الضريبة) والكتابة على المتجر', async () => {
+  assert.deepEqual(cleanPrice({ price: '١٥٠', sale: ' 120.5 ', notes: ' x ' }), { price: 150, sale: 120.5, notes: 'x' });
+  assert.deepEqual(cleanPrice({ price: 99 }), { price: 99, sale: null, notes: '' });
+  assert.throws(() => cleanPrice({ sale: 5 }), /قبل الخصم/); assert.throws(() => cleanPrice({ price: 100, sale: 100 }), /أقل/); assert.throws(() => cleanPrice({ price: '-3' }), /رقم/);
+  assert.ok(samePrice({ price: 99, sale: null }, { price: 99.005 })); assert.ok(!samePrice({ price: 99, sale: 80 }, { price: 99, sale: null }));
+  const rows = priceRows([{ id: 'a', ref: 1, by: 'k@x', at: '1', status: 'approved', cost: 5 }, { id: 'b', ref: 2, by: 'o@x', at: '2', status: 'approving' }], 'keeper', 'k@x');
+  assert.deepEqual(rows.map(r => [r.id, r.status]), [['a', 'approved']]); assert.equal(rows[0].cost, undefined);
+  assert.equal(priceRows([{ id: 'b', ref: 2, by: 'o@x', at: '2', status: 'approving' }], 'manager', 'm@x')[0].status, 'new');
+  const v = deskRows({ brand: { channels: [{ type: 'salla', status: 'live' }] }, remotes: [{ ref: '1', channel: 'salla', name: 'أ', status: 'live', price: 115, salePrice: 92, cost: 40 }] }).rows[0];
+  assert.deepEqual([v.price, v.sale, v.cost], [115, 92, undefined]);
+  // سلة بتخزن من غير ضريبة: 115 شامل = 100
+  let p = { id: 7, name: 'أ', price: { amount: 100 }, regular_price: { amount: 100 }, sale_price: { amount: 0 }, status: 'sale' }; const sent = [];
+  const send = Object.assign(async (a, ref, x) => { sent.push(x); p = { ...p, regular_price: { amount: x.price }, price: { amount: x.sale_price || x.price }, sale_price: { amount: x.sale_price } }; }, { get: async () => p });
+  const now = await changePrice('salla', send, { taxPct: 15 }, '7', { price: 138, sale: 115 });
+  assert.deepEqual(sent[0], { name: 'أ', price: 120, sale_price: 100 }); assert.deepEqual([now.price, now.salePrice], [138, 115]);
+  await changePrice('salla', send, { taxPct: 15 }, '7', { price: 99, sale: null }); assert.equal(sent[1].sale_price, 0);
+  const stuck = Object.assign(async () => {}, { get: async () => p });
+  await assert.rejects(changePrice('salla', stuck, { taxPct: 15 }, '7', { price: 200, sale: null }), /ماثبّتش/);
 });

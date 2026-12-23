@@ -3,7 +3,7 @@
 // 2) المخزون: يزوّد أو يقلّل، والتغيير بينزل على كل منصات البراند، فمابيتحفظش غير بعد تحذير واحد واضح.
 // كله من السيرفر (functions/src/stock-desk.js) من غير أسعار ولا تكلفة.
 import { h, empty } from '../core/ui.js';
-import { uiConfirm, uiError, uiAlert, uiRows, uiPrompt } from '../core/dialog.js';
+import { uiConfirm, uiError, uiAlert, uiRows, uiPrompt, uiForm } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { CONNECTORS } from '../connectors/index.js';
 
@@ -76,6 +76,10 @@ if (!document.getElementById('stk-css')) document.head.append(h('style', { id: '
 .stk-h { margin:0 0 10px; font-size:1em; }
 .stk-bar select { flex:0 1 240px; min-width:0; max-width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:12px; background:#fff; color:var(--ink); font-size:16px; font-family:inherit; cursor:pointer; text-overflow:ellipsis; }
 .stk-bar select.on { border-color:var(--ink); box-shadow:0 0 0 1px var(--ink); font-weight:600; }
+.stk-price { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:baseline; font-size:.9em; color:var(--muted); min-width:0; }
+.stk-price b { color:var(--ink); font-size:1.08em; } .stk-price s { opacity:.7; } .stk-price small { font-size:.82em; } .stk-wait { color:#b45309; }
+.stk-prices { background:var(--card); border:1px solid var(--line); border-radius:var(--r); padding:10px 12px; margin-bottom:12px; }
+.stk-prices summary { cursor:pointer; font-weight:700; min-height:32px; display:flex; align-items:center; gap:8px; } .stk-prices[open] summary { margin-bottom:10px; }
 .stk-subs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
 .stk-subs button { border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 13px; min-height:40px; cursor:pointer; font-size:.92em; max-width:100%; }
 .stk-subs button small { color:var(--muted); margin-inline-start:5px; } .stk-subs button.on { background:var(--ink); color:#fff; border-color:var(--ink); } .stk-subs button.on small { color:#fff; opacity:.75; }
@@ -135,6 +139,48 @@ export async function render({ store, brand, role }) {
   const state = r => isOut(r) ? 'out' : low(r) ? 'low' : r.qty == null && !r.variants.length ? 'open' : 'ok';
   const qtyBox = r => { const st = state(r);
     return h('div', { class: 'stk-qty st-' + st }, st === 'out' ? h('b', {}, 'نفد') : r.qty == null ? h('b', {}, r.variable || r.variants.length ? 'حسب المقاس' : 'كمية مفتوحة') : [h('b', {}, String(r.qty)), 'في المخزون']); };
+  // ─── السعر (شامل الضريبة) وطلب تعديله. التعديل بيتنفذ على المتجر بعد اعتماد مدير القسم ───
+  let prices = null;
+  const loadPrices = async () => { try { prices = (await call('prices')).prices; } catch { prices = null; } draw(); }; // السيرفر القديم مابيعرفهاش: القسم مابيظهرش
+  const money = n => String(Math.round(n * 100) / 100);
+  const priceText = p => p.sale != null ? [h('s', {}, money(p.price)), ' ', h('b', {}, money(p.sale))] : h('b', {}, money(p.price));
+  const waiting = r => (prices || []).find(x => x.ref === r.ref && x.status === 'new');
+  const askPrice = async r => {
+    const f = (v, ph) => h('input', { type: 'text', inputmode: 'decimal', dir: 'ltr', maxlength: 10, value: v ?? '', placeholder: ph });
+    const v = await uiForm(`«${r.name}»: اكتب السعر شامل الضريبة. الطلب بيروح للاعتماد، والسعر مابيتغيّرش على ${shop} غير بعده.`,
+      { price: ['السعر قبل الخصم', f(r.price, '0')], sale: ['السعر بعد الخصم (سيبه فاضي لو مفيش خصم)', f(r.sale, '')], notes: ['السبب (اختياري)', h('input', { type: 'text', maxlength: 300, placeholder: 'المورد زوّد السعر…' })] },
+      { title: 'تطلب تعديل السعر؟', ok: 'ابعت الطلب', check: x => !x.price ? 'اكتب السعر قبل الخصم.' : '' });
+    if (!v) return;
+    try { await call('priceNew', { ref: r.ref, ...v }); toast('✅ طلب تعديل السعر اتبعت للاعتماد'); await loadPrices(); }
+    catch (e) { uiError(e.message); }
+  };
+  const priceLine = r => {
+    if (r.price == null) return null;
+    const w = waiting(r);
+    return h('div', { class: 'stk-price' }, h('span', {}, 'السعر ', priceText(r), h('small', {}, ' شامل الضريبة')),
+      w ? h('span', { class: 'stk-wait' }, '⏳ مطلوب ', priceText(w.to))
+        : can && prices && !r.variable && !r.variants.length ? h('button', { class: 'link', onclick: () => askPrice(r) }, '✏️ اطلب تعديل') : null);
+  };
+  const decidePrice = async (x, ok, btn) => {
+    let reason = '';
+    if (ok) { if (!await uiConfirm(`«${x.name}» سعره هيتغيّر على ${shop} دلوقتي والعملاء هيشوفوه: ${x.to.sale != null ? `${money(x.to.price)} وبعد الخصم ${money(x.to.sale)}` : money(x.to.price)} شامل الضريبة.`, { title: 'تعتمد السعر الجديد؟', ok: 'اعتمد وغيّره' })) return; }
+    else { reason = await uiPrompt('السبب هيوصل لصاحب الطلب (اختياري).', '', { title: 'ترفض تعديل السعر؟', ok: 'ارفض', danger: true }); if (reason == null) return; }
+    btn.disabled = true; btn.textContent = 'بيتنفّذ…';
+    try { await call('priceDecide', { id: x.id, ok, reason }); toast(ok ? `✅ السعر اتغيّر على ${shop}` : 'اترفض'); d = await call('list'); await loadPrices(); }
+    catch (e) { draw(); uiError(e.message); }
+  };
+  const priceCard = x => h('article', { class: 'stk-idea' }, pic(x), h('div', { class: 'stk-in' },
+    h('div', { class: 'stk-name', dir: 'auto' }, x.name),
+    h('div', { class: 'stk-price' }, h('span', {}, priceText(x.from), ' ← ', priceText(x.to), h('small', {}, ' شامل الضريبة'))),
+    h('div', { class: 'muted small', dir: 'auto' }, [x.byName, x.notes].filter(Boolean).join(' · ')),
+    x.status === 'new' ? (role === 'manager' ? h('div', { class: 'stk-act' }, h('button', { class: 'stk-btn yes', onclick: e => decidePrice(x, true, e.target) }, '✅ اعتمد'), h('button', { class: 'stk-btn', onclick: e => decidePrice(x, false, e.target) }, 'ارفض')) : h('span', { class: 'pill' }, '⏳ مستني الاعتماد'))
+      : h('div', { class: 'muted small', dir: 'auto' }, x.status === 'approved' ? `✅ اتعدّل${x.decidedByName ? ` · ${x.decidedByName}` : ''}` : `✖️ اترفض${x.reason ? ` · ${x.reason}` : ''}`)));
+  const pricePanel = () => {
+    if (!prices?.length) return '';
+    const wait = prices.filter(x => x.status === 'new'), rest = prices.filter(x => x.status !== 'new').slice(0, 12);
+    return h('details', { class: 'stk-prices', open: role === 'manager' && wait.length > 0 }, h('summary', {}, '🏷️ طلبات تعديل السعر', wait.length ? h('span', { class: 'stk-n' }, String(wait.length)) : null),
+      h('div', { class: 'stk-ideas' }, [...wait, ...rest].map(priceCard)));
+  };
   const shopCard = r => {
     const out = isOut(r), open = r.qty == null || r.variants.length > 0;
     const toPool = () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; ui.sub = ''; draw(); };
@@ -145,7 +191,7 @@ export async function render({ store, brand, role }) {
       : open && r.qty !== 0 ? h('button', { class: 'stk-btn back', onclick: e => flip(r, 'back', e.target) }, '↩️ رجّعه متوفر')
       : (add.textContent = '➕ زوّد الكمية', add);
     return h('article', { class: 'stk-card st-' + state(r) }, pic(r), h('div', { class: 'stk-in' },
-      h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name),
+      h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name), priceLine(r),
       h('div', { class: 'stk-act' }, qtyBox(r), btn)));
   };
 
@@ -302,6 +348,7 @@ export async function render({ store, brand, role }) {
       role === 'manager' && Array.isArray(d.cats) && ui.cat && ui.cat !== NONE ? h('div', { class: 'stk-home small' }, d.homeCat === ui.cat
         ? [h('span', {}, '⭐ الشاشة بتفتح على القسم ده عند الكل'), h('button', { class: 'link', onclick: () => setHome('') }, 'شيله')]
         : h('button', { class: 'link', onclick: () => setHome(ui.cat) }, '☆ خلّي الشاشة تفتح على القسم ده')) : '',
+      pool ? '' : pricePanel(),
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
     drawList(); body.replaceChildren(list, ...(pool && role === 'manager' ? [moves()] : [])); saveBar();
   }
@@ -314,6 +361,7 @@ export async function render({ store, brand, role }) {
     } }, h('summary', {}, '🧾 آخر الحركات'), ul);
   }
   draw();
+  loadPrices();
   if (role === 'manager') loadIdeas(); // عدّاد «مستني اعتمادك» على التاب
   // القايمة قديمة؟ تتحدّث لوحدها والشاشة مفتوحة
   if (!d.at || Date.now() - Date.parse(d.at) > STALE) refresh(true);
