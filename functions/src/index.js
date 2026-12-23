@@ -2732,7 +2732,11 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   const gk = String(d.geminiKey || '').trim(), gm = String(d.geminiModel || '').trim();
   if (ck && !/^sk-ant-[\w-]{20,300}$/.test(ck)) throw new HttpsError('invalid-argument', 'مفتاح Claude شكله مش مظبوط (بيبدأ بـ sk-ant-).');
   if (cm && !/^claude-[\w.-]{3,60}$/.test(cm)) throw new HttpsError('invalid-argument', 'اسم موديل Claude مش مظبوط.');
-  if (gk && !/^[\w-]{30,120}$/.test(gk)) throw new HttpsError('invalid-argument', 'مفتاح Gemini شكله مش مظبوط (من aistudio.google.com).');
+  if (gk && !ai.geminiKeyShape(gk)) throw new HttpsError('invalid-argument', 'مفتاح Gemini شكله مش مظبوط (من aistudio.google.com، بيبدأ بـ AIza أو AQ.).');
+  if (gk) { // نجرّبه عند جوجل قبل ما نحفظه، عشان المفتاح المرفوض مايتحفظش ساكت
+    const t = await ai.testGeminiKey(gk).catch(e => ({ ok: true, skipped: e.message }));
+    if (!t.ok) throw new HttpsError('invalid-argument', `جوجل رفضت مفتاح Gemini: ${t.error}`);
+  }
   if (gm && !/^gemini-[\w.-]{3,60}$/.test(gm)) throw new HttpsError('invalid-argument', 'اسم موديل Gemini مش مظبوط.');
   const S = k => db.doc(`${WS}/secrets/${k}`), log = text => db.collection(`${WS}/events`).add({ type: 'brand', text, by: email, at: new Date() });
   if (ck || cm) { await S('_anthropic').set({ ...(ck ? { apiKey: ck } : {}), ...(cm ? { model: cm } : {}), by: email, at: new Date() }, { merge: true }); await log(ck ? 'اتحفظ مفتاح Claude للمساعد' : `موديل Claude بقى ${cm}`); }
