@@ -530,6 +530,37 @@ export async function render({ store, member, user, brands = [] }) {
     // لينك مكان الشغل: بيفتح القسم على التاب والمرحلة (رحلة المنتج ← «مطلوب مني» عند الجزء ده)
     const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.item) sessionStorage.setItem('mahal_jitem', `${l.item}:${l.step || ''}`); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
       h('span', {}, l.icon || '🔗'), h('b', {}, l.label), h('small', {}, 'افتح ←'));
+    // لمس زي واتساب: ضغطة مطوّلة = أزرار الرسالة، وسحبها يمين = رد بالاقتباس
+    const SWIPE_GO = 56;
+    const gestures = (el, row, m, inThr) => {
+      if (m.deleted) return;
+      let x0 = 0, y0 = 0, dx = 0, pid = null, timer = null, swiping = false, longed = false;
+      const stop = () => { clearTimeout(timer); timer = null; };
+      const reset = () => { stop(); pid = null; if (swiping) { el.style.transition = 'transform .18s'; el.style.transform = ''; row.classList.remove('swipe', 'swipe-go'); } swiping = false; };
+      const openActs = () => { (row.closest('.chat-pane') || msgs).querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.add('act'); actId = m.id; };
+      el.addEventListener('pointerdown', ev => {
+        if (ev.button || ev.target.closest('a,button,audio,input,textarea')) return;
+        x0 = ev.clientX; y0 = ev.clientY; dx = 0; pid = ev.pointerId; longed = false; el.style.transition = '';
+        timer = setTimeout(() => { timer = null; if (swiping) return; longed = true; navigator.vibrate?.(15); openActs(); }, 450);
+      });
+      el.addEventListener('pointermove', ev => {
+        if (ev.pointerId !== pid) return;
+        const mx = ev.clientX - x0, my = ev.clientY - y0;
+        if (!swiping) {
+          if (Math.abs(mx) > 8 || Math.abs(my) > 8) stop();
+          if (ev.pointerType === 'mouse' || inThr || mx < 14 || Math.abs(my) > Math.abs(mx)) return;
+          swiping = true; row.classList.add('swipe'); try { el.setPointerCapture(pid); } catch {}
+        }
+        dx = Math.min(Math.max(mx, 0), 90); el.style.transform = `translateX(${dx}px)`;
+        const go = dx > SWIPE_GO;
+        if (go !== row.classList.contains('swipe-go')) { row.classList.toggle('swipe-go', go); if (go) navigator.vibrate?.(10); }
+      });
+      const end = ev => { if (ev.pointerId !== pid) return; const go = swiping && dx > SWIPE_GO; if (swiping) longed = true; reset(); if (go) startReply(m); };
+      el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+      // بعد ضغطة مطوّلة أو سحبة، الـ click اللي بعدها مايقفلش الأزرار
+      el.addEventListener('click', ev => { if (longed) { ev.stopImmediatePropagation(); longed = false; } }, true);
+      el.addEventListener('contextmenu', ev => { if (matchMedia('(hover: none)').matches) ev.preventDefault(); });
+    };
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
     const bubble = (m, first, lastOfRun, inThr = false) => {
       const mine = m.from === s.email;
@@ -565,6 +596,7 @@ export async function render({ store, member, user, brands = [] }) {
         );
       // أي زرار في أزرار الرسالة (تفاعل، رد، تعديل…) بيقفلها بعد ما يشتغل
       bar?.addEventListener('click', ev => { if (ev.target.closest('button')) { actId = null; setTimeout(() => row.classList.remove('act'), 0); } }, true);
+      gestures(row.querySelector('.msg'), row, m, inThr);
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
     };
