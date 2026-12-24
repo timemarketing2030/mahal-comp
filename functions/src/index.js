@@ -1135,7 +1135,7 @@ export const pushStatus = onCall({ region: 'europe-west1', timeoutSeconds: 60 },
   if (!me?.isOwner && !me?.isAdmin) throw new HttpsError('permission-denied', 'للمديرين بس.');
   const [members, tokens] = await Promise.all([db.collection(`${WS}/members`).get(), db.collection(`${WS}/pushTokens`).get()]);
   const by = {};
-  tokens.docs.forEach(d => { const t = d.data(); (by[t.email] ||= []).push({ device: t.device || '', at: t.at?.toDate?.().toISOString() || '' }); });
+  tokens.docs.forEach(d => { const t = d.data(); (by[t.email] ||= []).push({ device: t.device || '', muted: !!t.muted, at: t.at?.toDate?.().toISOString() || '' }); });
   return { people: members.docs.map(d => ({ email: d.id, name: d.data().name || '', devices: by[d.id] || [] })) };
 });
 

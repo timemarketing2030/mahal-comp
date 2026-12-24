@@ -112,7 +112,7 @@ function pushStatus(store) {
       nudge,
       h('ul', { class: 'list' }, people.map(p => h('li', {},
         h('span', {}, p.devices.length ? '✅ ' : '⬜ ', h('b', {}, p.name || p.email), h('br'),
-          h('small', { class: 'muted' }, p.devices.length ? p.devices.map(d => d.device || 'جهاز').join(' · ') : 'مفيش جهاز متسجل'))))));
+          h('small', { class: 'muted' }, p.devices.length ? p.devices.map(d => (d.device || 'جهاز') + (d.muted ? ' 🔕' : '')).join(' · ') : 'مفيش جهاز متسجل'))))));
   }).catch(e => body.replaceChildren(empty('⚠️ ' + e.message)));
   return card('📱 مين فعّل الإشعارات', body);
 }

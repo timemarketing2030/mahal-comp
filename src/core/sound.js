@@ -4,7 +4,8 @@ let ctx = null;
 const unlock = () => { try { ctx ||= new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.(); } catch {} };
 ['pointerdown', 'keydown', 'touchstart'].forEach(ev => addEventListener(ev, unlock, { passive: true, capture: true }));
 
-export const soundOn = () => localStorage.getItem('mahal_sound') !== 'off';
+export const soundOn = () => localStorage.getItem('mahal_sound') !== 'off' && localStorage.getItem('mahal_mute') !== '1'; // mahal_mute = الجهاز ده مكتوم
+export const soundPref = () => localStorage.getItem('mahal_sound') !== 'off'; // اختيار الصوت لوحده (من غير الكتم)
 export const setSound = on => on ? localStorage.removeItem('mahal_sound') : localStorage.setItem('mahal_sound', 'off');
 
 let last = 0;

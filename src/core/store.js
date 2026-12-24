@@ -9,6 +9,8 @@ import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const iosNotInstalled = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !isStandalone();
+// كتم الجهاز ده بس: بيفضل متسجل (فمش بيتحسب «مافعّلش»)، بس السيرفر مابيبعتلوش push ومفيش صوت جوه المنصة. باقي الأجهزة عادي.
+export const deviceMuted = () => localStorage.getItem('mahal_mute') === '1';
 // on: الجهاز ده متسجل · off: ممكن يتفعّل · denied: المتصفح مانع · unsupported: مفيش دعم (أو آيفون من غير الشاشة الرئيسية)
 function pushStateNow(email = '') {
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
@@ -267,6 +269,7 @@ function demoStore() {
     async myPasskeys() { return []; },
     async deletePasskey() {},
     async enablePush() { throw new Error('الإشعارات على الموبايل مش متاحة في الوضع التجريبي.'); },
+    async setDeviceMute(on) { on ? localStorage.setItem('mahal_mute', '1') : localStorage.removeItem('mahal_mute'); },
     async pushState() { return 'unconfigured'; },
     async registerPush() { return null; },
     async pushTest() { throw new Error('مش متاح في الوضع التجريبي.'); },
@@ -552,12 +555,17 @@ async function firebaseStore() {
       const email = auth.currentUser.email.toLowerCase();
       const key = 'mahal_push_' + email, old = localStorage.getItem(key);
       if (old && old !== token) await fs.deleteDoc(fs.doc(db, ws('pushTokens', old))).catch(() => {});
-      await fs.setDoc(fs.doc(db, ws('pushTokens', token)), { email, at: fs.serverTimestamp(), device: deviceName(), standalone: isStandalone() });
+      await fs.setDoc(fs.doc(db, ws('pushTokens', token)), { email, at: fs.serverTimestamp(), device: deviceName(), standalone: isStandalone(), muted: deviceMuted() });
       localStorage.setItem(key, token);
       return token;
     },
     // تجربة: السيرفر يبعتلي إشعار ويرجّع اتبعت لكام جهاز، وسبب الفشل لو فيه
     async pushTest() { return this.call('pushTest', {}); },
+    async setDeviceMute(on) {
+      on ? localStorage.setItem('mahal_mute', '1') : localStorage.removeItem('mahal_mute');
+      const t = localStorage.getItem('mahal_push_' + auth.currentUser.email.toLowerCase());
+      if (t) await fs.updateDoc(fs.doc(db, ws('pushTokens', t)), { muted: !!on }).catch(() => this.registerPush());
+    },
     async disablePush() {
       const email = auth.currentUser.email.toLowerCase();
       const t = localStorage.getItem('mahal_push_' + email); localStorage.removeItem('mahal_push_' + email);
