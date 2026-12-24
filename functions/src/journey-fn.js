@@ -91,9 +91,14 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         if (a.op !== 'save') await event(a.brandId, who, `${doc?.sku || doc?.code || a.id}: ${res.log}`);
         if (a.op !== 'save') { const on = a.kind === 'item' ? 'product' : 'request'; await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, res.before, doc, on), doc, who.email)); }
         if (a.op === 'done') await tell(a.brandId, who, J.fixedPlan(cfg, res.before, doc, a.step, who.email));
+        // تعديل مباشر من المراجع/المعتمد ← إشعار لمدير النظام
+        if (a.op === 'fix') {
+          const admins = (await D.collection(`${WS}/members`).where('isAdmin', '==', true).get().catch(() => ({ docs: [] }))).docs.map(d => d.id);
+          await tell(a.brandId, who, J.fixNotice(cfg, doc, a.target, who, a.values, admins));
+        }
         // ملفات الدرايف (best-effort): الوصف / السيو / «📋 جاهز للرفع»
-        if (a.kind === 'item' && a.op === 'done') {
-          for (const f of J.driveFiles(a.step, { ...doc, id: a.id })) {
+        if (a.kind === 'item' && (a.op === 'done' || a.op === 'fix')) {
+          for (const f of J.driveFiles(a.op === 'fix' ? a.target : a.step, { ...doc, id: a.id })) {
             try {
               const w = await writeDriveDoc(D, WS, a.brandId, { ...doc, id: a.id }, f.title, f.html);
               await ref.update({ [`journey.files.${f.key}`]: w.url, ...(w.folder ? { imagesFolder: doc.imagesFolder || w.folder } : {}) });
