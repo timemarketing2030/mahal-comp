@@ -330,9 +330,9 @@ export function act(cfg, who, a, doc, ctx = {}) {
   }
 
   if (a.op === 'fix') {
-    // «عدّل وأعتمد»: المراجع بيصلّح حاجة صغيرة في مرحلة بيراجعها (الوصف/السيو) من غير ما يرجّعها لصاحبها. نفس القواعد بتتشيك.
+    // «عدّل بنفسك»: المراجع أو المعتمد النهائي بيصلّح في مرحلة بيراجعها (الوصف/السيو) من غير ما يرجّعها لصاحبها. نفس القواعد بتتشيك.
     if (!canStep(cfg, who, step.id)) throw new Error('مش دورك في المرحلة دي.');
-    if (step.kind !== 'review' || stepState(cfg, doc, step) !== 'open') throw new Error('التعديل ده للمراجع وقت المراجعة بس.');
+    if (!['review', 'approve'].includes(step.kind) || stepState(cfg, doc, step) !== 'open') throw new Error('التعديل ده للمراجع أو المعتمد وقت دوره بس.');
     const to = stepById(cfg, a.target);
     if (!to || !step.after.includes(to.id) || !to.fields.length) throw new Error('المرحلة دي مش من اللي بتراجعها.');
     const patch = fieldsPatch(to, doc, a.values, isItem, cfg);
@@ -344,7 +344,7 @@ export function act(cfg, who, a, doc, ctx = {}) {
     patch[`${base}${to.id}.fixedBy`] = who.name || who.email; patch[`${base}${to.id}.fixedAt`] = at;
     // المراجع شاف الوصف الجديد واللينكات مع بعض، فبصمة الوصف تتحدّث ومرحلة الهيبرة ماترجعش
     if (isItem) for (const s2 of stepsOn(cfg, 'product')) if (isDone(doc, s2.id) && s2.fields.some(f => f.type === 'links')) patch[`${base}${s2.id}.descSig`] = descSig(after);
-    return { patch, log: `عدّل «${to.name}» وقت المراجعة` };
+    return { patch, log: `عدّل «${to.name}» بنفسه من «${step.name}»: ${to.fields.filter(f => f.key in (a.values || {})).map(f => f.label).join('، ').slice(0, 200)}` };
   }
 
   if (!canStep(cfg, who, step.id)) throw new Error('مش دورك في المرحلة دي.');
@@ -481,6 +481,15 @@ export function fixedPlan(cfg, before, after, stepId, actor) {
   return [{ to: [to], title: `✅ اتعدّل اللي رجّعته: ${s.name}`, body: label + (by ? `
 ${by} خلّص التعديل` : '') + (ret.note ? `
 ملاحظتك: ${String(ret.note).slice(0, 200)}` : '') }];
+}
+// المراجع أو المعتمد عدّل مرحلة بنفسه من غير ترجيع ← مدير النظام بييجي له إشعار باللي اتعدّل
+export function fixNotice(cfg, doc, stepId, who, values, admins) {
+  const s = stepById(cfg, stepId), me = String(who?.email || '').toLowerCase();
+  const to = [...new Set((admins || []).map(e => String(e || '').toLowerCase()))].filter(e => e && e !== me);
+  if (!s || !to.length) return [];
+  const label = [doc?.sku || doc?.code, doc?.name].filter(Boolean).join(' · ');
+  const fields = s.fields.filter(f => f.key in (values || {})).map(f => f.label).filter(Boolean);
+  return [{ to, title: `✏️ ${who?.name || me} عدّل «${s.name}» بنفسه`, body: label + (fields.length ? `\nاللي اتعدّل: ${fields.join('، ')}` : '') }];
 }
 // تذكير الواقف: لكل شخص الحاجات اللي دوره فيها بقالها أكتر من rules.staleDays يوم (0 = من غير تذكير)
 export function remindPlan(cfg, requests, items, now = Date.now()) {

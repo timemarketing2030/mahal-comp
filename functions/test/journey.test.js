@@ -291,6 +291,16 @@ test('خصائص التسعير، وزن تاني، تعديل المراجع، 
   assert.equal(fx.patch.seoTitle, 'عنوان جديد مظبوط');
   assert.equal(fx.patch['journey.steps.seo.fixedBy'], 'مراجع');
   assert.ok(!('journey.steps.seo' in fx.patch));
+  // المعتمد النهائي كمان بيعدّل السيو بنفسه من مرحلة الاعتماد، ومدير النظام بييجي له إشعار باللي اتعدّل
+  const cA = J.normalize({ people: { approve: ['boss@x'], seo: ['s@x'] }, rules: { seo: { titleMin: 5, titleMax: 60, descMin: 0, descMax: 500, tagsMin: 0, altMin: 0 }, minLinks: 0 } });
+  const bs = { email: 'boss@x', name: 'المعتمد' };
+  assert.throws(() => J.act(cA, bs, { kind: 'item', step: 'approve', op: 'fix', target: 'seo', values: { seoTitle: 'عنوان من المعتمد' } }, doc), /وقت دوره/);
+  const docA = { ...doc, journey: { ...doc.journey, steps: Object.fromEntries(['desc', 'images', 'store', 'seo', 'review'].map(k => [k, { done: true, at: d }])) } };
+  const fa = J.act(cA, bs, { kind: 'item', step: 'approve', op: 'fix', target: 'seo', values: { seoTitle: 'عنوان من المعتمد' } }, docA);
+  assert.equal(fa.patch.seoTitle, 'عنوان من المعتمد'); assert.match(fa.log, /بنفسه/); assert.ok(!('journey.steps.seo' in fa.patch));
+  const fn = J.fixNotice(cA, doc, 'seo', bs, { seoTitle: 'x' }, ['Admin@x', 'boss@x']);
+  assert.deepEqual(fn[0].to, ['admin@x']); assert.match(fn[0].title, /المعتمد عدّل «السيو»/); assert.match(fn[0].body, /S1/); assert.match(fn[0].body, /اللي اتعدّل/);
+  assert.deepEqual(J.fixNotice(cA, doc, 'seo', bs, {}, ['boss@x']), []);
 
   // ملخص الصبح
   const old = new Date(Date.now() - 5 * 864e5).toISOString();
