@@ -29,8 +29,7 @@ export function makeNotifier(db, WS) {
     const tokens = [];
     for (let i = 0; i < to.length; i += 30) {
       const s = await db.collection(`${WS}/pushTokens`).where('email', 'in', to.slice(i, i + 30)).get();
-      // جهاز مكتوم (من «حسابي» على الجهاز نفسه) مابيوصلوش push، إلا إشعار التجربة
-      s.docs.forEach(d => { if (!d.data().muted || p.tag === 'push-test') tokens.push(d.id); });
+      s.docs.forEach(d => tokens.push(d.id));
     }
     let pushed = 0; const errors = [];
     for (let i = 0; i < tokens.length; i += 500) {

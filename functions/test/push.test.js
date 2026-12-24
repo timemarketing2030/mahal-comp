@@ -60,11 +60,3 @@ test('مهمة «فعّل الإشعارات»: للي مالوش جهاز بس�
   const open = [{ assignee: 'b@x', ref: { kind: PUSH_TASK }, done: false }, { assignee: 'c@x', ref: { kind: 'other' }, done: false }];
   assert.deepEqual(pushNudgeTargets(members, devices, open).map(m => m.email), ['c@x']);
 });
-
-test('جهاز مكتوم: مابيوصلوش push (إلا التجربة)، والإشعار بيتسجل في الجرس عادي', async () => {
-  const db = fakeDb(), notify = makeNotifier(db, 'w');
-  db.rows.set('w/pushTokens/pc', { email: 'a@x.com', muted: true });
-  const r = await notify(['a@x.com'], { title: 'مهمة' });
-  assert.equal(r.devices, 0); // مفيش push للكمبيوتر المكتوم
-  assert.equal([...db.rows.values()].filter(x => x.title === 'مهمة').length, 1);
-});
