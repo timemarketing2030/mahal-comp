@@ -167,14 +167,16 @@ function bulkBtn(env, G) {
 }
 
 // ─────────── ✏️ قبل الاعتماد: شغلي اللي خلصته ولسه المنتج مااتعتمدش (أقدر أعدّله، والمراجعة بترجع تتراجع) ───────────
+// مراجعة خلصت والمراجع لسه يقدر يعدّل السيو منها بنفسه (لحد الاعتماد النهائي)
+const lateFix = (cfg, s) => s.after.some(id => J.stepById(cfg, id)?.checks === 'seo');
 function editList(cfg, who, items) {
   const out = [];
   for (const it of items) if (it.status === 'journey' && !it.deleted && !it.journey?.pending)
-    for (const s of J.stepsOn(cfg, 'product')) if (s.fields.length && !s.kind && J.isDone(it, s.id) && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
+    for (const s of J.stepsOn(cfg, 'product')) if ((s.kind === 'review' ? lateFix(cfg, s) && !J.approvedDoc(cfg, it) : s.fields.length && !s.kind) && J.isDone(it, s.id) && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
   return out.sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')));
 }
 function editView(env, cfg, who, list) {
-  return h('div', {}, h('p', { class: 'muted small' }, 'شغلك اللي خلصته ولسه المنتج مااتعتمدش. لو عدّلت حاجة، المراجعة بترجع تتراجع تاني.'),
+  return h('div', {}, h('p', { class: 'muted small' }, 'شغلك اللي خلصته ولسه المنتج مااتعتمدش. لو عدّلت حاجة، المراجعة بترجع تتراجع تاني. والمراجع يقدر يعدّل السيو بنفسه من مراجعته اللي خلصت.'),
     bySteps(cfg, list).map(G => [h('div', { class: 'sec' }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length)), G.map(t => taskCard(env, cfg, who, t, '✏️ عدّل'))]));
 }
 
@@ -538,7 +540,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
           doc.journey.filesError ? h('span', { class: 'muted' }, ' ⚠️ ', doc.journey.filesError) : null) : null)
     : h('div', { class: 'ro' }, h('b', {}, doc.code), ' · ', doc.name, doc.category ? ' · ' + doc.category : '', doc.notes ? h('div', {}, doc.notes) : null);
   // المراجع والمعتمد يعدّلوا مرحلة خلصت بنفسهم (الفورم الكامل بنفس القواعد) بدل ما يرجّعوها. مرحلة الصور بترجع لصاحبها
-  const canFix = s => !fix && mineStep && st === 'open' && step.after.includes(s.id) && !s.kind && !s.fields.some(f => f.type === 'images');
+  const canFix = s => !fix && mineStep && (st === 'open' || (step.kind === 'review' && st === 'done' && s.checks === 'seo' && !J.approvedDoc(cfg, doc, isItem))) && step.after.includes(s.id) && !s.kind && !s.fields.some(f => f.type === 'images');
   const prevSummary = isItem && !fix ? h('div', {},
     req ? readOnlyRequest(cfg, req) : null,
     J.stepsOn(cfg, 'product').filter(s => s.id !== step.id && (step.kind === 'review' || step.kind === 'approve') && J.isDone(doc, s.id) && s.fields.length).map(s => h('details', { class: 'ro', open: step.after.includes(s.id) }, h('summary', {}, s.icon, ' ', s.name, ' ✓ ', h('span', { class: 'muted small' }, doc.journey.steps[s.id]?.byName || '', doc.journey.steps[s.id]?.fixedBy ? ` · عدّلها ${doc.journey.steps[s.id].fixedBy}` : '')),
