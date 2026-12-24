@@ -332,8 +332,11 @@ export function act(cfg, who, a, doc, ctx = {}) {
   if (a.op === 'fix') {
     // «عدّل بنفسك»: المراجع أو المعتمد النهائي بيصلّح في مرحلة بيراجعها (الوصف/السيو) من غير ما يرجّعها لصاحبها. نفس القواعد بتتشيك.
     if (!canStep(cfg, who, step.id)) throw new Error('مش دورك في المرحلة دي.');
-    if (!['review', 'approve'].includes(step.kind) || stepState(cfg, doc, step) !== 'open') throw new Error('التعديل ده للمراجع أو المعتمد وقت دوره بس.');
     const to = stepById(cfg, a.target);
+    // المراجع بعد ما مراجعته خلصت: يعدّل السيو بس، ولحد الاعتماد النهائي
+    const stF = stepState(cfg, doc, step);
+    const late = step.kind === 'review' && stF === 'done' && to?.checks === 'seo' && !approvedDoc(cfg, doc, isItem);
+    if (!['review', 'approve'].includes(step.kind) || (stF !== 'open' && !late)) throw new Error(step.kind === 'review' && stF === 'done' ? 'بعد ما المراجعة خلصت، التعديل المباشر على السيو بس ولحد الاعتماد النهائي.' : 'التعديل ده للمراجع أو المعتمد وقت دوره بس.');
     if (!to || !step.after.includes(to.id) || !to.fields.length) throw new Error('المرحلة دي مش من اللي بتراجعها.');
     const patch = fieldsPatch(to, doc, a.values, isItem, cfg);
     if (!Object.keys(patch).length) throw new Error('مفيش تعديل.');
@@ -472,6 +475,12 @@ export function notifyPlan(cfg, steps, doc, actor) {
   }).filter(x => x.to.length);
 }
 // اللي رجّع مرحلة بملاحظة بييجي له إشعار أول ما صاحبها يخلّصها تاني (مش لو المنصة هي اللي رجّعتها، ولا لو هو نفسه اللي خلّصها)
+// المنتج اتعتمد نهائي (أو بقى جاهز/مرفوع)؟
+export function approvedDoc(cfg, doc, isItem = true) {
+  if (isItem && ['ready', 'live'].includes(doc.status)) return true;
+  return stepsOn(cfg, isItem ? 'product' : 'request').some(s => s.kind === 'approve' && isDone(doc, s.id));
+}
+
 export function fixedPlan(cfg, before, after, stepId, actor) {
   const ret = stepsOf(before)[stepId]?.returned, s = stepById(cfg, stepId);
   const to = String(ret?.by || '').toLowerCase();

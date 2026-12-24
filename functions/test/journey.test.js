@@ -291,6 +291,14 @@ test('خصائص التسعير، وزن تاني، تعديل المراجع، 
   assert.equal(fx.patch.seoTitle, 'عنوان جديد مظبوط');
   assert.equal(fx.patch['journey.steps.seo.fixedBy'], 'مراجع');
   assert.ok(!('journey.steps.seo' in fx.patch));
+  // بعد ما المراجعة خلصت: المراجع يعدّل السيو بس (مش الوصف)، ولحد الاعتماد النهائي
+  const docR = { ...doc, journey: { ...doc.journey, steps: { ...doc.journey.steps, review: { done: true, at: d } } } };
+  const fl = J.act(cR, rv, { kind: 'item', step: 'review', op: 'fix', target: 'seo', values: { seoTitle: 'عنوان بعد المراجعة' } }, docR);
+  assert.equal(fl.patch.seoTitle, 'عنوان بعد المراجعة');
+  assert.ok(!('journey.steps.review' in fl.patch));
+  assert.throws(() => J.act(cR, rv, { kind: 'item', step: 'review', op: 'fix', target: 'desc', values: { description: 'وصف' } }, docR), /على السيو بس/);
+  const docD = { ...docR, journey: { ...docR.journey, steps: { ...docR.journey.steps, approve: { done: true, at: d } } } };
+  assert.throws(() => J.act(cR, rv, { kind: 'item', step: 'review', op: 'fix', target: 'seo', values: { seoTitle: 'عنوان بعد الاعتماد' } }, docD), /على السيو بس|وقت دوره/);
   // المعتمد النهائي كمان بيعدّل السيو بنفسه من مرحلة الاعتماد، ومدير النظام بييجي له إشعار باللي اتعدّل
   const cA = J.normalize({ people: { approve: ['boss@x'], seo: ['s@x'] }, rules: { seo: { titleMin: 5, titleMax: 60, descMin: 0, descMax: 500, tagsMin: 0, altMin: 0 }, minLinks: 0 } });
   const bs = { email: 'boss@x', name: 'المعتمد' };
