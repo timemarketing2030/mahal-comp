@@ -1056,4 +1056,5 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .msg { touch-action:pan-y; }
 .msg-row.swipe .msg::before { content:'↩️'; position:absolute; right:calc(100% + 10px); top:50%; transform:translateY(-50%) scale(.7); opacity:.35; transition:opacity .12s, transform .12s; pointer-events:none; }
 .msg-row.swipe-go .msg::before { opacity:1; transform:translateY(-50%) scale(1); }
+.msg-row.swipe-l .msg::before { right:auto; left:calc(100% + 10px); }
 @media (hover:none) { .chat-msgs .msg, .thr-msgs .msg { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; } }
