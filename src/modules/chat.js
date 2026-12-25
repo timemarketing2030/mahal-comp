@@ -534,31 +534,49 @@ export async function render({ store, member, user, brands = [] }) {
     const SWIPE_GO = 56;
     const gestures = (el, row, m, inThr) => {
       if (m.deleted) return;
-      let x0 = 0, y0 = 0, dx = 0, pid = null, timer = null, swiping = false, longed = false;
+      let x0 = 0, y0 = 0, dx = 0, timer = null, swiping = false, down = false, longed = false, eatUntil = 0;
       const stop = () => { clearTimeout(timer); timer = null; };
-      const reset = () => { stop(); pid = null; if (swiping) { el.style.transition = 'transform .18s'; el.style.transform = ''; row.classList.remove('swipe', 'swipe-go'); } swiping = false; };
       const openActs = () => { (row.closest('.chat-pane') || msgs).querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.add('act'); actId = m.id; };
-      el.addEventListener('pointerdown', ev => {
-        if (ev.button || ev.target.closest('a,button,audio,input,textarea')) return;
-        x0 = ev.clientX; y0 = ev.clientY; dx = 0; pid = ev.pointerId; longed = false; el.style.transition = '';
-        timer = setTimeout(() => { timer = null; if (swiping) return; longed = true; navigator.vibrate?.(15); openActs(); }, 450);
-      });
-      el.addEventListener('pointermove', ev => {
-        if (ev.pointerId !== pid) return;
-        const mx = ev.clientX - x0, my = ev.clientY - y0;
+      const start = (x, y, target) => {
+        if (target.closest('a,button,audio,input,textarea')) return;
+        x0 = x; y0 = y; dx = 0; down = true; longed = false; swiping = false; el.style.transition = '';
+        timer = setTimeout(() => { timer = null; if (swiping || !down) return; longed = true; navigator.vibrate?.(15); openActs(); }, 450);
+      };
+      // بيرجع true لو السحبة بقت أفقية (عشان نمنع سكرول الصفحة)
+      const move = (x, y, canSwipe) => {
+        if (!down) return false;
+        const mx = x - x0, my = y - y0;
         if (!swiping) {
           if (Math.abs(mx) > 8 || Math.abs(my) > 8) stop();
-          if (ev.pointerType === 'mouse' || inThr || mx < 14 || Math.abs(my) > Math.abs(mx)) return;
-          swiping = true; row.classList.add('swipe'); try { el.setPointerCapture(pid); } catch {}
+          if (!canSwipe || inThr || Math.abs(mx) < 14 || Math.abs(my) > Math.abs(mx)) return false;
+          swiping = true; row.classList.add('swipe');
         }
-        dx = Math.min(Math.max(mx, 0), 90); el.style.transform = `translateX(${dx}px)`;
-        const go = dx > SWIPE_GO;
+        // يمين أو شمال الاتنين بيردّوا (الناس في العربي بتسحب في الاتجاهين)
+        dx = Math.max(-90, Math.min(90, mx)); el.style.transform = `translateX(${dx}px)`;
+        row.classList.toggle('swipe-l', dx < 0);
+        const go = Math.abs(dx) > SWIPE_GO;
         if (go !== row.classList.contains('swipe-go')) { row.classList.toggle('swipe-go', go); if (go) navigator.vibrate?.(10); }
-      });
-      const end = ev => { if (ev.pointerId !== pid) return; const go = swiping && dx > SWIPE_GO; if (swiping) longed = true; reset(); if (go) startReply(m); };
-      el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
-      // بعد ضغطة مطوّلة أو سحبة، الـ click اللي بعدها مايقفلش الأزرار
-      el.addEventListener('click', ev => { if (longed) { ev.stopImmediatePropagation(); longed = false; } }, true);
+        return true;
+      };
+      const end = () => {
+        if (!down) return; down = false; stop();
+        const go = swiping && Math.abs(dx) > SWIPE_GO;
+        if (swiping || longed) eatUntil = Date.now() + 400;
+        if (swiping) { el.style.transition = 'transform .18s'; el.style.transform = ''; row.classList.remove('swipe', 'swipe-go', 'swipe-l'); }
+        swiping = false; longed = false;
+        if (go) startReply(m);
+      };
+      // اللمس بأحداث touch (أثبت على أندرويد من pointer اللي بيتلغي لما المتصفح يفكّر إنه سكرول)
+      el.addEventListener('touchstart', ev => { if (ev.touches.length !== 1) return end(); const t = ev.touches[0]; start(t.clientX, t.clientY, ev.target); }, { passive: true });
+      el.addEventListener('touchmove', ev => { const t = ev.touches[0]; if (t && move(t.clientX, t.clientY, true) && ev.cancelable) ev.preventDefault(); }, { passive: false });
+      el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+      // الماوس: ضغطة مطوّلة بس
+      el.addEventListener('mousedown', ev => { if (ev.button || ev.sourceCapabilities?.firesTouchEvents) return; start(ev.clientX, ev.clientY, ev.target); });
+      el.addEventListener('mousemove', ev => move(ev.clientX, ev.clientY, false));
+      el.addEventListener('mouseup', end); el.addEventListener('mouseleave', () => { if (down) end(); });
+      // الـ click اللي بييجي فورًا بعد ضغطة مطوّلة أو سحبة مايقفلش الأزرار. أندرويد ساعات مابيبعتوش،
+      // فالبلع بوقت قصير بس ولا يلمس أي زرار جوه الرسالة (كان بيبلع ↩️ اللي بعدها)
+      el.addEventListener('click', ev => { if (Date.now() < eatUntil && !ev.target.closest('a,button')) ev.stopImmediatePropagation(); eatUntil = 0; }, true);
       el.addEventListener('contextmenu', ev => { if (matchMedia('(hover: none)').matches) ev.preventDefault(); });
     };
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
