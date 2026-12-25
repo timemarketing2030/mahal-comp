@@ -1050,3 +1050,10 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .tp-row { display:flex; align-items:center; gap:8px; } .tp-row .tp-t { flex:1 1 auto; } .tp-row .sec-b { width:40px; text-align:center; padding:4px; flex:none; } .tp-n { width:24px; text-align:center; flex:none; }
 .sw-dlg .tp-row select { width:84px; flex:none; padding:6px; } .tp-row:not(.on) .tp-n, .tp-row:not(.on) select { opacity:.5; }
 @media (max-width:380px) { .note-pop-head { font-size:.92em; } }
+
+/* لمس زي واتساب: سحب الرسالة يمين = رد، وضغطة مطوّلة = أزرارها */
+.chat-msgs, .thr-msgs { overflow-x:hidden; }
+.msg { touch-action:pan-y; }
+.msg-row.swipe .msg::before { content:'↩️'; position:absolute; right:calc(100% + 10px); top:50%; transform:translateY(-50%) scale(.7); opacity:.35; transition:opacity .12s, transform .12s; pointer-events:none; }
+.msg-row.swipe-go .msg::before { opacity:1; transform:translateY(-50%) scale(1); }
+@media (hover:none) { .chat-msgs .msg, .thr-msgs .msg { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; } }
