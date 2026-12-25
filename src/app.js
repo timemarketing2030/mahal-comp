@@ -1,6 +1,6 @@
 // تشغيل المنصة: دخول ← العضو ← البراندات ← القايمة ← القسم المفتوح.
 // اللينك: #/<brandId>/<moduleId>
-import { store, iosNotInstalled, deviceName } from './core/store.js';
+import { store, iosNotInstalled, deviceName, deviceMuted } from './core/store.js';
 import { setCurrency } from './core/currency.js';
 import { setStore } from './core/store-name.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
@@ -333,12 +333,23 @@ let offBell = null, offChatBadge = null;
 
 // القايمة العايمة بتاعة الجرس. بتتقفل بالضغط برّه، Esc، فتح إشعار، أو تغيير الصفحة.
 let notePanel = null;
+// 🔕 كتم الجهاز ده بس (زي «حسابي»): الإشعارات تفضل في الجرس، بس من غير صوت ولا تنبيه على الشاشة هنا
+function muteBtn() {
+  const b = h('button', { class: 'link', onclick: async () => {
+    const on = !deviceMuted(); b.disabled = true;
+    try { await store.setDeviceMute(on); } catch {}
+    b.disabled = false; paint();
+  } });
+  const paint = () => { const m = deviceMuted(); b.textContent = m ? '🔕 مكتوم هنا' : '🔕 اكتم هنا'; b.title = m ? 'الجهاز ده مكتوم: دوس عشان يرجع يرن. أجهزتك التانية بتوصلها عادي.' : 'اكتم الإشعارات على الجهاز ده بس. موبايلك وباقي أجهزتك يفضل يوصلها.'; };
+  paint(); return b;
+}
 function closeNotePanel() { notePanel?.remove(); notePanel = null; }
 async function toggleNotePanel(bell, here) {
   if (notePanel) return closeNotePanel();
   const { noteList, clearAll } = await import('./modules/notifications.js');
   const panel = notePanel = h('div', { class: 'note-pop', role: 'dialog', 'aria-label': 'الإشعارات', onclick: e => e.stopPropagation() },
     h('div', { class: 'note-pop-head' }, h('b', {}, '🔔 الإشعارات'),
+      muteBtn(),
       h('button', { class: 'link danger', onclick: () => clearAll(store) }, '🗑 امسح الكل'),
       h('button', { class: 'link', title: 'اقفل', onclick: closeNotePanel }, '✕')),
     h('div', { class: 'note-pop-body' }, noteList(store, { limit: 30, onGo: closeNotePanel })),
