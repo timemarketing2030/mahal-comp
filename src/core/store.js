@@ -9,6 +9,9 @@ import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const iosNotInstalled = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !isStandalone();
+// كتم الجهاز ده بس: تسجيله في الإشعارات بيتشال (فالسيرفر مابيبعتلوش push) ومفيش صوت جوه المنصة، ومابيتسجلش تاني لحد ما يرجع.
+// باقي أجهزة الشخص (الموبايل) بتوصلها عادي، والإشعارات بتفضل في الجرس.
+export const deviceMuted = () => localStorage.getItem('mahal_mute') === '1';
 // on: الجهاز ده متسجل · off: ممكن يتفعّل · denied: المتصفح مانع · unsupported: مفيش دعم (أو آيفون من غير الشاشة الرئيسية)
 function pushStateNow(email = '') {
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) return 'unsupported';
@@ -267,6 +270,7 @@ function demoStore() {
     async myPasskeys() { return []; },
     async deletePasskey() {},
     async enablePush() { throw new Error('الإشعارات على الموبايل مش متاحة في الوضع التجريبي.'); },
+    async setDeviceMute(on) { on ? localStorage.setItem('mahal_mute', '1') : localStorage.removeItem('mahal_mute'); },
     async pushState() { return 'unconfigured'; },
     async registerPush() { return null; },
     async pushTest() { throw new Error('مش متاح في الوضع التجريبي.'); },
@@ -543,6 +547,7 @@ async function firebaseStore() {
     },
     // بيتنادى كل ما التطبيق يتفتح: توكن FCM بيتغيّر مع الوقت، فلو الإذن موجود بنجدده من غير ما نسأل تاني.
     async registerPush(force = false) {
+      if (deviceMuted() && !force) return null;
       if (pushStateNow(auth.currentUser?.email) !== 'on' && !force) return null;
       if (Notification.permission !== 'granted') return null;
       const msgM = await import(`${FB}/firebase-messaging.js`);
@@ -558,6 +563,15 @@ async function firebaseStore() {
     },
     // تجربة: السيرفر يبعتلي إشعار ويرجّع اتبعت لكام جهاز، وسبب الفشل لو فيه
     async pushTest() { return this.call('pushTest', {}); },
+    async setDeviceMute(on) {
+      const email = auth.currentUser.email.toLowerCase(), key = 'mahal_push_' + email;
+      if (!on) { localStorage.removeItem('mahal_mute'); if (window.Notification?.permission === 'granted') await this.registerPush(true); return; }
+      localStorage.setItem('mahal_mute', '1');
+      const t = localStorage.getItem(key); localStorage.removeItem(key);
+      if (t) await fs.deleteDoc(fs.doc(db, ws('pushTokens', t))).catch(() => {});
+      const msgM = await import(`${FB}/firebase-messaging.js`).catch(() => null);
+      await msgM?.deleteToken(msgM.getMessaging(app)).catch(() => {});
+    },
     async disablePush() {
       const email = auth.currentUser.email.toLowerCase();
       const t = localStorage.getItem('mahal_push_' + email); localStorage.removeItem('mahal_push_' + email);

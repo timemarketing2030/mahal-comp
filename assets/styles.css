@@ -968,7 +968,7 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 .chat-pane.drop::after { content:'⬇️ سيب الملفات هنا تتبعت'; position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(184,134,47,.12); border:2px dashed var(--brand,#b8862f); border-radius:14px; font-weight:700; color:var(--brand,#b8862f); z-index:20; pointer-events:none; }
 /* قايمة الإشعارات العايمة (من الجرس) */
 .note-pop { position:fixed; top:58px; inset-inline-end:12px; z-index:60; width:min(400px, calc(100vw - 24px)); max-height:min(70vh, 560px); display:flex; flex-direction:column; background:var(--card); border:1px solid var(--line); border-radius:var(--r); box-shadow:0 12px 32px rgba(0,0,0,.18); overflow:hidden; }
-.note-pop-head { display:flex; align-items:center; gap:10px; padding:12px 14px; border-bottom:1px solid var(--line); }
+.note-pop-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:12px 12px; border-bottom:1px solid var(--line); }
 .note-pop-head b { margin-inline-end:auto; }
 .note-pop-body { overflow:auto; padding:4px 10px; flex:1; }
 .note-pop-body .notes li { padding-block:8px; }
@@ -1049,6 +1049,7 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .sec-sel .chip { max-width:100%; overflow-wrap:anywhere; background:#fff; color:var(--ink); } .sec-sel .x { min-width:28px; min-height:28px; }
 .tp-row { display:flex; align-items:center; gap:8px; } .tp-row .tp-t { flex:1 1 auto; } .tp-row .sec-b { width:40px; text-align:center; padding:4px; flex:none; } .tp-n { width:24px; text-align:center; flex:none; }
 .sw-dlg .tp-row select { width:84px; flex:none; padding:6px; } .tp-row:not(.on) .tp-n, .tp-row:not(.on) select { opacity:.5; }
+@media (max-width:380px) { .note-pop-head { font-size:.92em; } }
 
 /* لمس زي واتساب: سحب الرسالة يمين = رد، وضغطة مطوّلة = أزرارها */
 .chat-msgs, .thr-msgs { overflow-x:hidden; }
