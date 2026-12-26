@@ -904,7 +904,7 @@ export const packing = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
 // الكوبون لأي دور في المبيعات غير المشاهد (زي تطبيق المبيعات بالظبط)، وقواعد البراند بتقفله على المدير لو حابب
-const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], orderStates: ['fulfillment'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales'] };
+const TOOL_NEEDS = { statuses: ['fulfillment', 'sales'], setStatus: ['fulfillment:manager'], orderStates: ['fulfillment'], order: ['sales', 'fulfillment', 'orders', 'inbox'], carts: ['sales'], customer: ['sales', 'fulfillment'], coupon: ['sales'] };
 export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const { brandId, action, args = {} } = req.data || {};
   const email = req.auth?.token?.email?.toLowerCase();

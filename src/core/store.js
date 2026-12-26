@@ -60,6 +60,7 @@ function demoStore() {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
     async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
+    async orderByNumber(brandId, n) { return db.orders.filter(o => o.brandId === brandId && String(o.number) === String(n)); },
     async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
     async mdoc(brandId, mod, coll, id) { const v = db.m?.[brandId]?.[mod]?.[coll]?.[id]; return v ? { id, ...v } : null; },
@@ -469,6 +470,10 @@ async function firebaseStore() {
     },
     async orders(brandId, { limit = 100 } = {}) {
       return all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit));
+    },
+    // طلب برقمه (رقم الطلب في الشات بيفتح ملخصه)
+    async orderByNumber(brandId, n) {
+      return all(ws('brands', brandId, 'orders'), fs.where('number', '==', String(n)), fs.limit(3));
     },
     // طلبات فترة (كل المنصات) — شرط على حقل واحد فمش محتاج فهرس مركّب، والقناة بتتفلتر في الصفحة
     async ordersSince(brandId, since) {

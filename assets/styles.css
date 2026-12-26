@@ -1188,3 +1188,16 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .call-btn { border:0; background:#34383f; color:#fff; border-radius:14px; min-width:84px; min-height:56px; padding:6px 10px; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; } .call-btn span { font-size:1.25em; line-height:1.2; }
 .call-btn.off { background:#5a3a3a; } .call-btn.warn { background:var(--accent); color:#16181c; } .call-btn.end { background:#d93a3a; }
 @media (max-width:640px) { .call-grid[data-n="3"], .call-grid[data-n="4"], .call-grid[data-n="5"], .call-grid[data-n="6"], .call-grid[data-n="7"], .call-grid[data-n="8"], .call-grid[data-n="9"] { grid-template-columns:1fr 1fr; } .call-btn { flex:1 1 0; min-width:0; } }
+
+/* رقم طلب في الشات = لينك بيفتح ملخص الطلب (chat-order.js) */
+.ord-ref { all:unset; cursor:pointer; color:#027eb5; font-weight:600; border-bottom:1px dashed currentColor; white-space:nowrap; }
+.ord-ref:hover { color:#015d86; }
+.ord-pop { position:fixed; inset:0; z-index:60; background:rgba(11,20,26,.35); display:grid; place-items:center; padding:12px; }
+.ord-card { background:#fff; border-radius:14px; width:min(420px, 100%); max-height:calc(100dvh - 24px); overflow:auto; padding:14px 16px; box-shadow:0 8px 30px rgba(11,20,26,.25); display:flex; flex-direction:column; gap:8px; }
+.ord-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.ord-body > div { display:flex; flex-direction:column; gap:8px; }
+.ord-meta { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.ord-items { margin:0; padding-inline-start:18px; overflow-wrap:anywhere; }
+.ord-acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.ord-acts button { flex:1 1 140px; padding:9px 12px; border-radius:10px; border:1px solid var(--line); background:#fff; cursor:pointer; font-weight:600; }
+.ord-acts button:disabled { opacity:.6; }
