@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL } from '../src/calls.js';
 import { secretProblem } from '../src/calls-check.js';
 import { readFileSync } from 'node:fs';
+import { regionUrls, regionPicker } from '../../src/modules/calls-model.js';
 
 const K = { url: 'wss://demo-x1.livekit.cloud', key: 'APIabcdefgh12', secret: 's'.repeat(43) };
 const part = (t, i) => JSON.parse(Buffer.from(t.split('.')[i], 'base64url').toString());
@@ -70,4 +71,16 @@ test('نتيجة التجربة بتتنضّف قبل الحفظ', () => {
 test('نسخة الفحص في الواجهة هي هي بتاعة السيرفر', () => {
   const r = p => readFileSync(new URL(p, import.meta.url), 'utf8');
   assert.equal(r('../../src/modules/calls-check.js'), r('../src/calls-check.js'));
+});
+
+test('سيرفرات الخليج بس: أول محاولة واللي بعدها والرجوع بعد القطع', async () => {
+  const urls = regionUrls('wss://my-proj-1.livekit.cloud');
+  assert.equal(urls[0], 'wss://my-proj-1.ojeddah1a.production.livekit.cloud');
+  assert.ok(urls.every(u => /\.(ojeddah1|odubai1)[ab]\.production\.livekit\.cloud$/.test(u)));
+  const p = regionPicker(urls), got = [];
+  for (let u; (u = await p.getNextBestRegionUrl());) got.push(u);
+  assert.deepEqual(got, urls.slice(1));
+  p.setServerReportedRegions({ regionSettings: { regions: [{ url: 'wss://other' }] } }); p.resetAttempts();
+  assert.equal(await p.getNextBestRegionUrl(), urls[0]);
+  assert.deepEqual(regionUrls('ws://127.0.0.1:7880'), ['ws://127.0.0.1:7880']);
 });
