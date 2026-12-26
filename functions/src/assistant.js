@@ -9,6 +9,9 @@ import Anthropic from '@anthropic-ai/sdk';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 export const DEFAULT_GEMINI = 'gemini-3.8-flash';
+// لو موديل Gemini الأساسي عليه ضغط: موديلات أخف من نفس المفتاح ومجانية (اللي مش موجود بيتعدّى)
+export const GEMINI_BACKUPS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest'];
+export const geminiBusy = e => [429, 500, 503, 504, 404].includes(e?.status) && !isBillingError(e);
 const MAX_ROUNDS = 8;          // أقصى عدد لفّات أدوات في الرد الواحد
 const MAX_RESULT = 14000;      // أقصى طول لنتيجة أداة (حروف)
 
@@ -354,9 +357,11 @@ export async function runTurn({ apiKey, model = DEFAULT_MODEL, system, messages,
 const HEAVY = /وز[ّ]?ع|حل[ّ]?ل|تحليل|قارن|مقارن|خط[ةه]|تقرير|استراتيج|توق[ّ]?ع|ميزاني|ليه .*(قل|نزل|وقع|زاد)/;
 export function pickEngine({ text = '', heavy = false, keys = {}, defaultEngine = 'gemini' }) {
   const has = e => !!keys[e];
-  if (!has('claude') && !has('gemini')) return null;
-  const want = heavy || HEAVY.test(text) || text.length > 500 ? 'claude' : (defaultEngine === 'claude' ? 'claude' : 'gemini');
-  return has(want) ? want : (want === 'claude' ? 'gemini' : 'claude');
+  if (!has('claude') && !has('gemini') && !has('backup')) return null;
+  // الخفيف: المزوّد الاحتياطي (Groq) أساسي لو مفتاحه موجود، وبعده Gemini. التقيل: Claude.
+  const want = heavy || HEAVY.test(text) || text.length > 500 ? 'claude' : (defaultEngine === 'claude' ? 'claude' : 'light');
+  if (want === 'claude' && has('claude')) return 'claude';
+  return ['backup', 'gemini', 'claude'].find(has);
 }
 
 // المحادثة الواحدة ممكن تمشي على المحركين: كل محرك ليه سجله الخام، واللي فاته من الرسايل بيتضاف له نص بس قبل الرسالة الجديدة.
@@ -391,6 +396,7 @@ export function geminiSchema(x) {
 export const GEMINI_TOOLS = [{ functionDeclarations: TOOLS.map(t => ({ name: t.name, description: t.description,
   ...(Object.keys(t.input_schema.properties || {}).length ? { parameters: geminiSchema(t.input_schema) } : {}) })) }];
 
+const urlFor = m => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
 export class GeminiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
 // طلب Gemini بمهلة (من غير مهلة كان بيعلّق لحد 9 دقايق) وإعادة محاولة لو جوجل عليها ضغط (503/500)
@@ -412,11 +418,17 @@ export async function geminiPost(url, apiKey, body, { fetchImpl = fetch, timeout
 }
 
 export async function runTurnGemini({ apiKey, model = DEFAULT_GEMINI, system, contents, deps, fetchImpl = fetch, gopts = {} }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const proposals = [], usage = { input: 0, output: 0 };
   let text = '';
+  const models = [model, ...GEMINI_BACKUPS.filter(m => m !== model)];
+  let mi = 0;
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const j = await geminiPost(url, apiKey, { systemInstruction: { parts: [{ text: system }] }, contents, tools: GEMINI_TOOLS }, { fetchImpl, ...gopts });
+    let j;
+    for (;;) {
+      try { j = await geminiPost(urlFor(models[mi]), apiKey, { systemInstruction: { parts: [{ text: system }] }, contents, tools: GEMINI_TOOLS }, { fetchImpl, ...gopts }); break; }
+      // بنبدّل الموديل في أول جولة بس (بعدها السجل فيه توقيعات تفكير خاصة بالموديل الأول)
+      catch (e) { if (round === 0 && mi < models.length - 1 && geminiBusy(e)) { mi++; continue; } throw e; }
+    }
     usage.input += j.usageMetadata?.promptTokenCount || 0; usage.output += (j.usageMetadata?.candidatesTokenCount || 0) + (j.usageMetadata?.thoughtsTokenCount || 0);
     const cand = j.candidates?.[0];
     if (!cand?.content?.parts?.length) { text ||= cand?.finishReason === 'SAFETY' ? 'معلش، مقدرش أساعد في الطلب ده.' : '…'; break; }
@@ -443,15 +455,19 @@ export async function runTurnGemini({ apiKey, model = DEFAULT_GEMINI, system, co
     }));
     contents.push({ role: 'user', parts });
   }
-  return { text: text || '…', proposals, usage };
+  return { text: text || '…', proposals, usage, model: models[mi] };
 }
 
 // طلب واحد من غير أدوات (صياغة نص مثلاً): Gemini لو مفتاحه موجود، وإلا Claude. بيرجّع النص بس.
 export async function aiOnce({ cfg, system, prompt, fetchImpl = fetch }) {
   if (cfg.gemini?.apiKey) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.gemini.model || DEFAULT_GEMINI)}:generateContent`;
-      const j = await geminiPost(url, cfg.gemini.apiKey, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }, { fetchImpl });
+      const m0 = cfg.gemini.model || DEFAULT_GEMINI, models = [m0, ...GEMINI_BACKUPS.filter(m => m !== m0)];
+      let j;
+      for (let i = 0; ; i++) {
+        try { j = await geminiPost(urlFor(models[i]), cfg.gemini.apiKey, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }, { fetchImpl }); break; }
+        catch (e) { if (i < models.length - 1 && geminiBusy(e)) continue; throw e; }
+      }
       const t = (j.candidates?.[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
       if (t) return t;
       if (!cfg.claude?.apiKey) throw new GeminiError(500, 'Gemini مارجّعش نص.');
@@ -527,4 +543,57 @@ export function engineErrorText(engine, e) {
   if (e?.status === 504) return `${who} اتأخر في الرد. جرّب تاني بعد شوية أو علّم «تقيل».`;
   if (e?.status >= 500) return `${who} عليه ضغط أو واقع من عندهم دلوقتي. جرّب بعد دقيقة.`;
   return `المساعد مارَدّش (${who}${e?.status ? '، كود ' + e.status : ''}). جرّب تاني، ولو اتكرر بلّغ مدير النظام.`;
+}
+
+// ───────── مزوّد احتياطي تالت (واجهة OpenAI): Groq أو OpenRouter أو OpenAI ─────────
+export const BACKUP_PROVIDERS = {
+  groq: { label: 'Groq', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyRe: /^gsk_[\w-]{20,200}$/ },
+  openrouter: { label: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyRe: /^sk-or-[\w-]{20,200}$/ },
+  openai: { label: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-5-mini', keyRe: /^sk-[\w-]{20,300}$/ },
+};
+export const OPENAI_TOOLS = TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+
+// المحادثة اللي فاتت نص بس (من view)، وبعدين لفّات الأدوات زي Gemini
+export async function runTurnOpenAI({ provider, apiKey, model, system, view = [], userText, deps, fetchImpl = fetch, timeoutMs = 60e3 }) {
+  const P = BACKUP_PROVIDERS[provider];
+  if (!P) throw new GeminiError(400, 'مزوّد مش معروف.');
+  const messages = [{ role: 'system', content: system },
+    ...view.slice(-20).map(v => ({ role: v.role === 'user' ? 'user' : 'assistant', content: String(v.text || '…') })),
+    { role: 'user', content: userText }];
+  const proposals = [], usage = { input: 0, output: 0 };
+  let text = '';
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    let r, j;
+    try {
+      r = await fetchImpl(P.base + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify({ model: model || P.model, messages, tools: OPENAI_TOOLS }), signal: AbortSignal.timeout(timeoutMs) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new GeminiError(504, `${P.label} اتأخر في الرد.`);
+      throw e;
+    }
+    if (!r.ok) throw new GeminiError(r.status, j?.error?.message || `${P.label} ${r.status}`);
+    usage.input += j.usage?.prompt_tokens || 0; usage.output += j.usage?.completion_tokens || 0;
+    const m = j.choices?.[0]?.message;
+    if (!m) break;
+    messages.push({ role: 'assistant', content: m.content || '', ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) });
+    if (m.content?.trim()) text = text ? text + '\n\n' + m.content.trim() : m.content.trim();
+    if (!m.tool_calls?.length) break;
+    for (const c of m.tool_calls) {
+      let out, args = {};
+      try { args = JSON.parse(c.function?.arguments || '{}'); } catch {}
+      try {
+        if (WRITE_TOOLS.has(c.function.name)) {
+          const p = await deps.propose(c.function.name, args);
+          proposals.push(p);
+          out = `اتجهّز ومستني تأكيد الشخص (رقم ${p.id}): ${p.summary}`;
+        } else {
+          const s = JSON.stringify(await deps.runTool(c.function.name, args));
+          out = s.length > MAX_RESULT ? s.slice(0, MAX_RESULT) + ' …(اتقص)' : s;
+        }
+      } catch (e) { out = 'خطأ: ' + String(e.message || e).slice(0, 500); }
+      messages.push({ role: 'tool', tool_call_id: c.id, content: typeof out === 'string' ? out : JSON.stringify(out) });
+    }
+  }
+  return { text: text || '…', proposals, usage };
 }
