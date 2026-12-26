@@ -99,3 +99,17 @@ test('أخطاء المحرك بالعربي ومن غير النص الخام',
   const other = engineErrorText('gemini', { status: 400, message: 'Some English error' });
   assert.ok(!other.includes('English')); assert.match(other, /كود 400/);
 });
+
+import { geminiPost } from '../src/assistant.js';
+
+test('Gemini: إعادة محاولة عند 503 ومهلة', async () => {
+  let n = 0;
+  const f = async () => (++n < 3 ? { ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) } : { ok: true, status: 200, json: async () => ({ ok: 1 }) });
+  assert.deepEqual(await geminiPost('u', 'k', {}, { fetchImpl: f, wait: async () => {} }), { ok: 1 }); assert.equal(n, 3);
+  n = 0; const bad = async () => { n++; return { ok: false, status: 400, json: async () => ({}) }; };
+  await assert.rejects(geminiPost('u', 'k', {}, { fetchImpl: bad, wait: async () => {} }), e => e.status === 400); assert.equal(n, 1);
+  const slow = (u, o) => new Promise((_, rej) => o.signal.addEventListener('abort', () => rej(o.signal.reason)));
+  const keep = setTimeout(() => {}, 1000); // مؤقت AbortSignal.timeout مش ماسك الـ event loop
+  await assert.rejects(geminiPost('u', 'k', {}, { fetchImpl: slow, timeoutMs: 50 }), e => e.status === 504);
+  clearTimeout(keep);
+});
