@@ -4,7 +4,7 @@ import { uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { payOf } from '../core/order-info.js';
-import { orderItems, piecesOf } from './order-items.js';
+import { orderItems, piecesOf, showOrder } from './order-items.js';
 
 export const STATUS = {
   pending_payment: ['مستني الدفع', 'gray'], new: ['جديد', 'blue'], on_hold: ['معلّق', 'gray'],
@@ -49,7 +49,7 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
   const draw = () => {
     const q = state.q.trim().toLowerCase();
     const rows = orders.filter(o => (!state.channel || o.channel === state.channel) && (!state.status || o.status === state.status) && (!q || String(o.number).includes(q) || String(o.customer?.name || '').toLowerCase().includes(q)));
-    tbody.replaceChildren(...(rows.length ? rows.slice(0, state.n).map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null, isMirror(o, skip), !!channel, store, brand.id)) : [h('tr', {}, h('td', { colspan: 8 }, empty(orders.length ? 'مفيش طلبات بالفلتر ده' : 'مفيش طلبات اتسحبت من المنصة دي لسه.')))]));
+    tbody.replaceChildren(...(rows.length ? rows.slice(0, state.n).map(o => row(o, canSet && o.channel === 'salla' ? changeStatus : null, isMirror(o, skip), !!channel, store, brand, member)) : [h('tr', {}, h('td', { colspan: 8 }, empty(orders.length ? 'مفيش طلبات بالفلتر ده' : 'مفيش طلبات اتسحبت من المنصة دي لسه.')))]));
     more.replaceChildren(...(rows.length > state.n ? [h('button', { class: 'link', style: 'margin-top:8px', onclick: () => { state.n += PAGE; draw(); } }, `اعرض أكتر (${rows.length - state.n} كمان)`)] : []));
   };
 
@@ -70,17 +70,17 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
   return el;
 }
 
-function row(o, onStatus, mirror = false, oneChannel = false, store, brandId) {
+function row(o, onStatus, mirror = false, oneChannel = false, store, brand, member) {
   const [label, color] = STATUS[o.status] || [o.status, 'gray'];
   const c = CONNECTORS[o.channel];
   const extra = [payOf(o) && '💳 ' + payOf(o),
     o.shipping?.provider && (CONNECTORS[o.shipping.provider]?.name || o.shipping.provider)].filter(Boolean).join(' · ');
   return h('tr', {},
     oneChannel ? null : h('td', { class: 'o-ch' }, c?.icon || '', ' ', c?.name || o.channel),
-    h('td', { class: 'o-no' }, '#', o.number),
+    h('td', { class: 'o-no' }, h('button', { class: 'link', title: 'تفاصيل الطلب والتواصل مع العميل', onclick: () => showOrder(o, brand, { store, member }) }, '#', o.number)),
     h('td', { class: 'o-dt' }, dateShort(o.createdAt)),
     h('td', { class: 'o-cu' }, o.customer?.name || '', h('small', { class: 'muted' }, ' ', o.customer?.city || '')),
-    h('td', { class: 'o-it' }, orderItems(store, brandId, o)),
+    h('td', { class: 'o-it' }, orderItems(store, brand.id, o)),
     (() => { const td = h('td', { class: 'o-st' }, h('span', { class: `pill ${color}` }, label));
       if (onStatus) td.append(' ', h('button', { class: 'link small', title: 'غيّر الحالة في سلة', onclick: () => onStatus(o, td) }, '✏️'));
       return td; })(),

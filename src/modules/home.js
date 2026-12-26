@@ -63,7 +63,7 @@ export async function render(ctx) {
   if (or === 'manager' && seesOrders(member, brand)) {
     const last = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
     wrap.append(h('section', { class: 'card ro-card' }, h('h3', {}, 'آخر الطلبات ', h('a', { class: 'small', href: `#/${brand.id}/orders` }, 'كل الطلبات ←')), last));
-    recentOrders({ store, brand, list: orders, STATUS }).then(el => last.replaceChildren(el));
+    recentOrders({ store, member, brand, list: orders, STATUS }).then(el => last.replaceChildren(el));
   }
 
   // لوحة الصبح للمدير: مبيعات امبارح + مين من الفريق دخل النهارده

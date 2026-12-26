@@ -194,6 +194,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .ro { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,240px),1fr)); gap:10px; } .ro-card { grid-column:1 / -1; }
 .ro-o { border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:flex; flex-direction:column; gap:8px; min-width:0; }
 .ro-h, .ro-f { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .ro-h .pill { margin-inline-start:auto; } .ro-f { justify-content:space-between; margin-top:auto; font-size:.92em; } .ro-dim { opacity:.7; font-size:.85em; }
+.ro-pay { font-size:.92em; } .ro-more { font:inherit; font-size:.9em; font-weight:600; padding:9px 10px; border-radius:10px; border:0; background:#e7f7ed; color:#0b6b34; cursor:pointer; }
 .dash .ro-o { background:#1b2838; border-color:#223146; } .dash .oi-pic { background:#223146; border-color:#2d3f57; } .dash .ro .link { color:#9fc1ff; }
 
 /* الطلبات: كروت على الموبايل بدل الجدول */

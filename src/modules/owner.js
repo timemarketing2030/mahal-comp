@@ -106,7 +106,7 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   for (const b of brands.filter(x => seesOrders(member, x))) {
     const last = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحمّل…'));
     dash.append(h('section', { class: 'dash-box' }, h('h3', {}, brands.length > 1 ? `آخر طلبات ${b.name}` : 'آخر الطلبات', (member.hideMods || []).includes('channels') ? null : h('a', { href: `#/${b.id}/orders` }, 'كل الطلبات ←')), last));
-    recentOrders({ store, brand: b, max: brands.length > 1 ? 3 : 6, STATUS }).then(el => last.replaceChildren(el), () => last.replaceChildren(h('div', { class: 'dash-dim' }, 'الطلبات مش متاحة دلوقتي.')));
+    recentOrders({ store, member, brand: b, max: brands.length > 1 ? 3 : 6, STATUS }).then(el => last.replaceChildren(el), () => last.replaceChildren(h('div', { class: 'dash-dim' }, 'الطلبات مش متاحة دلوقتي.')));
   }
 
   const where = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحسب…'));
