@@ -906,12 +906,12 @@ function couponPerEmployee(b, store, draft, save) {
 // Gemini للخفيف (الخطة المجانية)، وClaude للتقيل (التحليل والتوزيع).
 async function aiSettings({ store }) {
   const info = h('div', { class: 'muted small' }, 'بيحمّل…');
-  const gKey = h('input', { type: 'password', placeholder: 'مفتاح Gemini (AIza… أو AQ.…)', autocomplete: 'off' });
+  const gKey = h('input', { type: 'password', placeholder: 'مفتاح Gemini (AIza… أو AQ.…)', autocomplete: 'new-password', name: 'mahal-gemini-key' });
   const gModel = h('input', { placeholder: 'gemini-3.8-flash' });
-  const cKey = h('input', { type: 'password', placeholder: 'مفتاح Claude (sk-ant-…)', autocomplete: 'off' });
+  const cKey = h('input', { type: 'password', placeholder: 'مفتاح Claude (sk-ant-…)', autocomplete: 'new-password', name: 'mahal-claude-key' });
   const cModel = h('input', { placeholder: 'claude-opus-5-5' });
   const bProv = h('select', {}, h('option', { value: '' }, '— من غير مزوّد احتياطي —'), h('option', { value: 'groq' }, 'Groq (مجاني)'), h('option', { value: 'openrouter' }, 'OpenRouter'), h('option', { value: 'openai' }, 'OpenAI (بالاستهلاك)'));
-  const bKey = h('input', { type: 'password', placeholder: 'مفتاح المزوّد (Groq بيبدأ بـ gsk_)', autocomplete: 'off' });
+  const bKey = h('input', { type: 'password', placeholder: 'مفتاح المزوّد (Groq بيبدأ بـ gsk_)', autocomplete: 'new-password', name: 'mahal-backup-key' });
   const bModel = h('input', { placeholder: 'openai/gpt-oss-120b' });
   let providers = {}, hadBackup = false;
   bProv.addEventListener('change', () => { bModel.placeholder = providers[bProv.value]?.model || ''; });
@@ -930,7 +930,11 @@ async function aiSettings({ store }) {
       h('div', { style: 'margin-top:6px' }, `الشهر ده: Gemini ${r.usage.gTurns} رسالة (مجاني)${r.usage.bTurns ? ` · الاحتياطي ${r.usage.bTurns}` : ''} · Claude ${r.usage.turns} رسالة ≈ ${usd.toFixed(2)}$`));
   };
   store.call('assistantKey', { status: true }).then(show).catch(e => info.replaceChildren('⚠️ ' + e.message));
+  // كروم ساعات بيملا خانات المفاتيح بباسورد محفوظ: لو الشكل مش شكل مفتاح، بنفضّيها وبنقول
+  const looks = { gemini: v => /^(AIza|AQ\.)/.test(v), claude: v => v.startsWith('sk-ant-'), backup: v => /^(gsk_|sk-)/.test(v) };
   const save = (btn, data) => async () => {
+    const odd = [[gKey, 'gemini', 'Gemini'], [cKey, 'claude', 'Claude'], [bKey, 'backup', 'المزوّد الاحتياطي']].filter(([el, k]) => el.value.trim() && !looks[k](el.value.trim()));
+    if (odd.length) { odd.forEach(([el]) => (el.value = '')); msg.textContent = ' ⚠️ فضّيت خانة ' + odd.map(x => x[2]).join(' و') + ' لأن اللي فيها مش شكل مفتاح (غالبًا المتصفح ملاها لوحده). اضغط احفظ تاني.'; return; }
     btn.disabled = true; msg.textContent = ' بيحفظ…';
     try { show(await store.call('assistantKey', data())); [gKey, gModel, cKey, cModel, bKey, bModel].forEach(x => (x.value = '')); msg.textContent = ' ✓ اتحفظ'; }
     catch (e) { msg.textContent = ' ⚠️ ' + e.message; }
