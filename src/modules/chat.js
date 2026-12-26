@@ -7,6 +7,7 @@ import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 import { undoToast } from '../core/undo.js';
+import { orderify, setOrderCtx } from './chat-order.js';
 
 const when = iso => {
   if (!iso) return '';
@@ -27,7 +28,7 @@ const colorOf = k => { let n = 0; for (const c of String(k)) n = (n * 31 + c.cod
 const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || ([...String(name || '?').trim()][0] || '?'));
 // اللينكات تبقى قابلة للضغط
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
-const linkify = t => String(t).split(URL_RE).map((p, i) => i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener' }, p) : p);
+const linkify = t => String(t).split(URL_RE).flatMap((p, i) => i % 2 ? [h('a', { href: p, target: '_blank', rel: 'noopener' }, p)] : orderify(p));
 // النص مع إبراز المنشن (@اسم) واللينكات
 function msgBody(m, people) {
   const names = (m.mentions || []).map(e => people[e]).filter(Boolean);
@@ -74,6 +75,7 @@ function onHold(el, fn) {
 
 export async function render({ store, member, user, brands = [] }) {
   const people = {};
+  setOrderCtx({ store, member, brands });
   store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; }); paintList(); }).catch(() => {});
   let active = currentId(), offMsgs = null, onDoc = null;
 
@@ -173,7 +175,7 @@ export async function render({ store, member, user, brands = [] }) {
 
   function openChat(id) {
     const hp = location.hash.split('/'); let wantThr = decodeURIComponent(hp[3] || '') === id ? decodeURIComponent(hp[4] || '') : ''; // جاي من إشعار رد في موضوع
-    active = id; offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
+    active = id; setOrderCtx({ chat: id || '' }); offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
     history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();

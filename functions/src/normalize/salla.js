@@ -16,6 +16,7 @@ export async function normalizeSallaOrder(o, { brandId }) {
   return {
     id: `salla_${o.id}`, brandId, channel: 'salla', externalId: String(o.id), number: String(o.reference_id || o.id),
     status: STATUS[slug] || 'on_hold', rawStatus: slug || null,
+    adminUrl: o.urls?.admin || null, // لينك الطلب في لوحة سلة (رقم مشفّر، مايتبنيش من الـ id)
     createdAt: o.date?.date ? new Date(o.date.date.replace(' ', 'T') + '+03:00').toISOString() : o.created_at || null,
     updatedAt: o.updated_at || null,
     currency: o.amounts?.total?.currency || o.currency || 'SAR',

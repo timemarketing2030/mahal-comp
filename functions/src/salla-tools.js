@@ -42,6 +42,12 @@ export async function sallaTool(db, WS, brandId, action, a = {}, rules = null) {
     }
     return out;
   }
+  if (action === 'order') { // طلب واحد برقمه (من رقم الطلب في الشات): ملخص + لينكه في لوحة سلة
+    const ref = String(a.ref || '').replace(/\D/g, '');
+    if (!/^\d{5,12}$/.test(ref)) throw new Error('رقم الطلب مش مظبوط');
+    const o = await findOrder(S, ref);
+    return o ? { ...slimOrder(o), admin: o.urls?.admin || null, customer: o.customer?.full_name || [o.customer?.first_name, o.customer?.last_name].filter(Boolean).join(' ') || '' } : null;
+  }
   if (action === 'orderStates') { // حالة طلبات في سلة دلوقتي (عشان نخفي من «محتاج تدخلك» اللي خلص)
     const refs = [...new Set((a.refs || []).map(String).filter(x => /^\d{6,12}$/.test(x)))].slice(0, 40);
     const out = {}; let i = 0;
