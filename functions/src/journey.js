@@ -7,7 +7,7 @@
 // المنتج: سطر في الكتالوج items/<id> بحالة status:'journey' و journey:{ req, line, steps:{…}, data:{…}, startedAt }
 //         ولما يتعتمد بيبقى status:'ready' (جاهز للرفع) ويفضل معاه journey للتاريخ.
 
-import { rulesOf, descChecks, seoChecks, linkChecks, linkify, plainOf, normAr, secN } from './checks.js';
+import { rulesOf, descChecks, seoChecks, linkChecks, linkify, plainOf, normAr, keywordsOf, secN } from './checks.js';
 export { rulesOf, rulesText, withWeight, sentenceChecks, normAr, keywordsOf } from './checks.js';
 
 export const FIELD_TYPES = ['text', 'area', 'html', 'list', 'url', 'money', 'num', 'rows', 'images', 'sections', 'links'];
@@ -307,6 +307,24 @@ export function applyPatch(doc, patch) {
   return d;
 }
 
+// بصمة خانات المرحلة: بتتسجّل وقت الترجيع عشان لما ترجع نقول للمراجع إيه اللي اتغيّر فعلًا
+const hash = v => { let n = 0; for (const c of typeof v === 'string' ? v.trim() : JSON.stringify(v ?? '')) n = (n * 31 + c.codePointAt(0)) >>> 0; return n.toString(36); };
+export const stepSig = (step, doc) => Object.fromEntries(step.fields.map(f => [f.key, f.type === 'sections' ? hash(doc?.journey?.data?.sections || doc?.data?.sections || getVal(doc, f.key)) : hash(getVal(doc, f.key))]));
+// أسماء الخانات اللي اتغيّرت من ساعة الترجيع. null = مش راجعة، أو راجعة من المنصة أو من قبل تسجيل البصمة (مانعرفش)
+export function changedSince(step, ret, doc) {
+  if (!ret?.was) return null;
+  const now = stepSig(step, doc);
+  return step.fields.filter(f => f.key in ret.was && ret.was[f.key] !== now[f.key]).map(f => f.label);
+}
+// الطلب المقفول: بيانات مراحله (زي الكلمات المفتاحية) بتفضل تتعدّل طول ما فيه منتج منه لسه في الرحلة، لأن قواعد الوصف والسيو ماشية عليها
+export const reqInUse = (code, items) => (items || []).some(i => i.journey?.req === code && i.status === 'journey' && !i.deleted);
+// طلبات تانية مكتوب لها نفس الكلمات المفتاحية بالظبط (غالبًا نسخ ولصق)
+export function sameKeywords(req, requests) {
+  const sig = r => uniq(keywordsOf(r?.data?.keywords || []).map(normAr)).sort().join('|');
+  const mine = sig(req);
+  return mine ? (requests || []).filter(r => (r.code || r.id) !== (req.code || req.id) && sig(r) === mine) : [];
+}
+
 export function act(cfg, who, a, doc, ctx = {}) {
   const isItem = a.kind === 'item';
   const step = stepById(cfg, a.step);
@@ -314,7 +332,7 @@ export function act(cfg, who, a, doc, ctx = {}) {
   if (step.on !== (isItem ? 'product' : 'request')) throw new Error('المرحلة دي مش على النوع ده.');
   if (!doc) throw new Error(isItem ? 'المنتج مش موجود.' : 'الطلب مش موجود.');
   if (isItem && doc.status !== 'journey') throw new Error('المنتج ده خلص الرحلة.');
-  if (!isItem && doc.closed) throw new Error('الطلب ده اتقفل.');
+  if (!isItem && doc.closed && !(a.op === 'save' && !step.kind && isDone(doc, step.id) && ctx.inUse)) throw new Error('الطلب ده اتقفل.');
   const base = isItem ? 'journey.steps.' : 'steps.';
   const at = nowIso();
 
@@ -324,7 +342,7 @@ export function act(cfg, who, a, doc, ctx = {}) {
     const to = stepById(cfg, a.to);
     if (!to || to.on !== step.on || to.id === step.id) throw new Error('اختار المرحلة اللي هترجع لها.');
     if (!text(a.note)) throw new Error('اكتب الملاحظة اللي محتاجة تتعدل.');
-    const patch = { [base + to.id]: { done: false, returned: { note: text(a.note).slice(0, 2000), by: who.email, byName: who.name || who.email, at } } };
+    const patch = { [base + to.id]: { done: false, returned: { note: text(a.note).slice(0, 2000), by: who.email, byName: who.name || who.email, at, was: stepSig(to, doc) } } };
     for (const d of dependents(cfg, to.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: who.email };
     return { patch, log: `رجّع «${to.name}» (${text(a.note).slice(0, 80)})` };
   }
@@ -376,7 +394,9 @@ export function act(cfg, who, a, doc, ctx = {}) {
     : stepChecks(cfg, step, after, ctx).filter(r => !r[2]));
   if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
   if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
-  patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at, ...(isItem && step.fields.some(f => f.type === 'links') ? { descSig: descSig(after) } : {}) };
+  // كانت راجعة بملاحظة: سجّل اللي اتغيّر (أو إنها رجعت زي ما هي) عشان المراجع يشوفه
+  const ret = stepsOf(doc)[step.id]?.returned, changed = changedSince(step, ret, after);
+  patch[base + step.id] = { done: true, by: who.email, byName: who.name || who.email, at, ...(changed ? { back: { note: ret.note || '', byName: ret.byName || '', at: ret.at || null, changed } } : {}), ...(isItem && step.fields.some(f => f.type === 'links') ? { descSig: descSig(after) } : {}) };
   // الوصف خلص ومرحلة الهيبرة كانت خلصت قبله من غير لينكات سليمة ← ترجع لصاحبها يحط اللينكات على الوصف النهائي
   if (isItem && step.checks === 'desc') {
     const now = applyPatch(after, { [base + step.id]: { done: true } });
@@ -486,8 +506,9 @@ export function fixedPlan(cfg, before, after, stepId, actor) {
   const to = String(ret?.by || '').toLowerCase();
   if (!s || !ret || !to.includes('@') || to === String(actor || '').toLowerCase() || !isDone(after, stepId)) return [];
   const label = [after?.sku || after?.code, after?.name].filter(Boolean).join(' · ');
-  const by = stepsOf(after)[stepId]?.byName || '';
-  return [{ to: [to], title: `✅ اتعدّل اللي رجّعته: ${s.name}`, body: label + (by ? `
+  const { byName: by = '', back } = stepsOf(after)[stepId] || {}, same = !!back && !back.changed.length;
+  return [{ to: [to], title: same ? `⚠️ خلصت من غير ما يتغيّر فيها حاجة: ${s.name}` : `✅ اتعدّل اللي رجّعته: ${s.name}`, body: label + (back?.changed.length ? `
+اللي اتغيّر: ${back.changed.join('، ')}` : '') + (by && !same ? `
 ${by} خلّص التعديل` : '') + (ret.note ? `
 ملاحظتك: ${String(ret.note).slice(0, 200)}` : '') }];
 }

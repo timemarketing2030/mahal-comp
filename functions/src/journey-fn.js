@@ -81,7 +81,9 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           // الطلب (فيه الكلمات المفتاحية) للقواعد
           const reqCode = a.kind === 'item' && cur?.journey?.req;
           const req = reqCode ? (await tx.get(D.doc(`${base}/requests/${String(reqCode).slice(0, 150)}`))).data() || null : null;
-          const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note, target: a.target }, cur, { req });
+          // طلب مقفول: لسه منه منتج في الرحلة؟ (يبقى الكلمات المفتاحية تتعدّل)
+          const inUse = a.kind !== 'item' && cur?.closed ? J.reqInUse(ref.id, (await tx.get(D.collection(`${base}/items`).where('journey.req', '==', ref.id))).docs.map(d => d.data())) : false;
+          const r = J.act(cfg, who, { kind: a.kind, step: a.step, op: a.op, values: a.values || {}, to: a.to, note: a.note, target: a.target }, cur, { req, inUse });
           // سجل المنتج/الطلب (مين عمل إيه) على المستند نفسه، غير سجل نشاط المنصة
           const logKey = a.kind === 'item' ? 'journey.log' : 'log';
           tx.update(ref, { ...r.patch, at: nowIso(), by: who.email, ...(a.op !== 'save' ? { [logKey]: FieldValue.arrayUnion({ at: nowIso(), by: who.email, byName: who.name, text: r.log }) } : {}) });
