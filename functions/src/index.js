@@ -47,6 +47,7 @@ import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
+import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -2688,6 +2689,22 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
 async function teamTaskRun(req) {
   const me = await aiCaller(req.auth);
   const { action } = req.data || {};
+  // التودو المشترك (shared-todo.js): {op: 'create' | 'add' | 'tick' | 'due' | 'drop' | 'step' | 'people' | 'leave' | 'delete', id?, …}، و sharePeople = اللي ينفع تشارك معاهم
+  if (action === 'sharePeople') return shareable(me, await allMembers()).map(m => ({ email: m.email, name: m.name || m.email }));
+  if (action === 'share') {
+    const op = req.data.op, id = String(req.data.id || '').replace(/\//g, ''), col = db.collection(`${WS}/sharedTodos`);
+    if (op !== 'create' && !id) throw new HttpsError('invalid-argument', 'القايمة مش معروفة.');
+    const ref = op === 'create' ? col.doc() : col.doc(id), people = ['create', 'people'].includes(op) ? shareable(me, await allMembers()) : [];
+    const { doc, tell } = await db.runTransaction(async tx => {
+      const old = (await tx.get(ref)).data() || null;
+      let r; try { r = applyShare(old, me, req.data, people); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+      r.doc ? tx.set(ref, r.doc) : tx.delete(ref);
+      return r;
+    });
+    if (!doc) await clearNotices('share:' + ref.id).catch(() => {});
+    if (tell?.to.length) await notifyUsers(tell.to, { type: 'task', key: 'share:' + ref.id, link: '#/all/todo', ...shareNotice(doc, tell, me) }).catch(e => console.warn('share notice', e.message));
+    return { ok: true, id: ref.id, doc };
+  }
   if (action === 'create') {
     const [members, brands] = await Promise.all([allMembers(), allBrands()]);
     let p; try { p = await prepareAction(me, 'assign_tasks', req.data, members, brands); } catch (e) { throw new HttpsError('permission-denied', e.message); }

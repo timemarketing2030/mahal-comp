@@ -138,6 +138,8 @@ service cloud.firestore {
       }
       // «قايمة النهارده»: البنود الشخصية لصاحبها بس (حتى المدير مابيشوفهاش)
       match /todos/{e} { allow read, write: if member() && e == email(); }
+      // التودو المشترك: أعضاء القايمة بس يقروها (حتى المدير لأ)، والكتابة من teamTask بس
+      match /sharedTodos/{id} { allow read: if member() && email() in resource.data.members; allow write: if false; }
       // علامات البنود الثابتة لكل يوم/أسبوع: صاحبها يكتبها، واللي بيدير أو بيتابع في البراند يقراها. الـ id = إيميل~براند~يوم
       match /todoDays/{id} {
         function leads(b) { return boss() || (member() && (brandMgr(b) || me().get('brands', {}).get(b, {}).get('follower', false) == true

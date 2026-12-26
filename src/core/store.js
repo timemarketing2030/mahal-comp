@@ -70,6 +70,7 @@ function demoStore() {
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...db.m[brandId][mod][coll][id], ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async doneTasks(email) { return db.tasks.filter(t => t.assignee === email && t.done); },
+    watchShared(email, cb) { const send = () => cb(structuredClone(Object.entries(db.sharedTodos || {}).filter(([, d]) => d.members.includes(email)).map(([id, d]) => ({ id, ...d })))); this._shared = send; setTimeout(send); return () => { this._shared = null; }; },
     async todoOwn(email) { return { ...(db.todos?.[email] || {}) }; },
     async setTodoOwn(email, patch) { const o = ((db.todos ||= {})[email] ||= {}); for (const [k, v] of Object.entries(patch)) v ? (o[k] = { ...o[k], ...v }) : delete o[k]; save(); },
     async todoDay(email, brandId, day) { return db.todoDays?.[`${email}~${brandId}~${day}`] || null; },
@@ -115,6 +116,12 @@ function demoStore() {
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
       if (name === 'teamTask') {
         if (data.action === 'people') return db.members;
+        if (data.action === 'share' || data.action === 'sharePeople') {
+          const S = await import('../../functions/src/shared-todo.js'), me = db.members.find(m => m.email === user?.email) || user, L = (db.sharedTodos ||= {}), people = S.shareable(me, db.members);
+          if (data.action === 'sharePeople') return people.map(m => ({ email: m.email, name: m.name || m.email }));
+          const id = data.op === 'create' ? 'sh' + Date.now().toString(36) : data.id, r = S.applyShare(L[id] || null, me, data, people);
+          r.doc ? (L[id] = r.doc) : delete L[id]; save(); this._shared?.(); return structuredClone({ ok: true, id, doc: r.doc });
+        }
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'open') return (db.tasks || []).filter(t => !t.done && !t.cancelled);
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
@@ -509,6 +516,8 @@ async function firebaseStore() {
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async doneTasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', true)); },
     // «قايمة النهارده» (core/todo-model.js): todos/<إيميل> = بنوده الشخصية (هو بس)، todoDays/<إيميل~براند~يوم> = علامات البنود الثابتة (والمدير بيقراها)
+    // التودو المشترك: لحظي لأعضاء القايمة. cb(null) = القواعد لسه مانزلتش
+    watchShared(email, cb) { return fs.onSnapshot(fs.query(fs.collection(db, ws('sharedTodos')), fs.where('members', 'array-contains', email)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => { console.warn('shared todos', e.code); cb(null); }); },
     async todoOwn(email) { const s = await fs.getDoc(fs.doc(db, ws('todos', email))); return s.exists() ? s.data().own || {} : {}; },
     async setTodoOwn(email, patch) { await fs.setDoc(fs.doc(db, ws('todos', email)), { own: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v || fs.deleteField()])) }, { merge: true }); },
     async todoDay(email, brandId, day) { const s = await fs.getDoc(fs.doc(db, ws('todoDays', `${email}~${brandId}~${day}`))); return s.exists() ? s.data() : null; },
