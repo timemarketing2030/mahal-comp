@@ -8,6 +8,7 @@ import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 import { undoToast } from '../core/undo.js';
 import { orderify, setOrderCtx } from './chat-order.js';
+import { newTodo, todoCard } from './chat-todo.js';
 
 const when = iso => {
   if (!iso) return '';
@@ -245,6 +246,11 @@ export async function render({ store, member, user, brands = [] }) {
       const t = (m.text || m.file?.name || '').trim();
       sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ title: t.split('\n')[0].slice(0, 140), details: `من الشات (${e.name}) · ${m.name}:\n${t}${m.file ? '\n' + m.file.url : ''}`.slice(0, 1500) }));
       location.hash = '#/all/tasks';
+    };
+    // 📝 تودو من الشات: لنفسك أو لحد في المحادثة (chat-todo.js)
+    const makeTodo = async (text = '') => {
+      here ||= new Set((await store.chatPeople(id).catch(() => [])).map(p => p.email));
+      return newTodo({ store, member, user, brands, chatId: id, here, text, send: (t, extra) => store.chatSend(id, t, e.name, extra) });
     };
     const act = (m, a, data = {}) => store.chatAct(id, m.id, a, data).catch(fail);
     const send = async () => {
@@ -564,6 +570,7 @@ export async function render({ store, member, user, brands = [] }) {
         attItem('📄', 'ملف أو صورة', '#7f66ff', () => fileIn.click()),
         attItem('📷', 'كاميرا', '#ff2e74', () => camIn.click()),
         attItem('🎭', 'ستيكر', '#ffbc38', () => showPanel('sticker')),
+        attItem('📝', 'تودو', '#0f9d58', async () => { const typed = input.value; if (await makeTodo(typed) && typed && input.value === typed) { input.value = ''; grow(); } }),
         attItem('📋', 'مهمة', '#00a884', () => taskPick()),
         hasJourney ? attItem('🧭', 'رحلة المنتج', '#02a698', () => stagesPick()) : null,
         libBrands.length ? attItem('📁', 'المكتبة', '#5157ae', () => libPick()) : null,
@@ -572,7 +579,7 @@ export async function render({ store, member, user, brands = [] }) {
     const pill = h('div', { class: 'chat-pill' },
       h('button', { class: 'link pill-ic', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
       input,
-      h('button', { class: 'link pill-ic', title: 'إرفاق: ملف، ستيكر، مهمة، منشن…', onclick: () => attachPanel() }, '📎'),
+      h('button', { class: 'link pill-ic', title: 'إرفاق: ملف، ستيكر، تودو، مهمة، منشن…', onclick: () => attachPanel() }, '📎'),
       h('button', { class: 'link pill-ic cam', title: 'صورة من الكاميرا', onclick: () => camIn.click() }, '📷'));
     const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
@@ -689,7 +696,7 @@ export async function render({ store, member, user, brands = [] }) {
     const selIds = new Map(); // id → الرسالة
     const note = t => { noteBox.textContent = t; noteBox.hidden = false; clearTimeout(note.t); note.t = setTimeout(() => { noteBox.hidden = true; }, 2200); };
     const canDel = m => !m.deleted && (m.from === s.email || boss);
-    const canEdit = m => m.from === s.email && !m.deleted && !m.sticker && !m.task && Date.now() - new Date(m.at) < 7 * 86400000;
+    const canEdit = m => m.from === s.email && !m.deleted && !m.sticker && !m.task && !m.tasks && Date.now() - new Date(m.at) < 7 * 86400000;
     const canFwd = m => !m.deleted && (m.sticker || m.text || m.file || m.link || m.links?.length || m.task);
     const copyMsgs = list => { const l = list.filter(m => m.text); if (!l.length) return; navigator.clipboard?.writeText(l.map(m => l.length > 1 ? `${m.name}: ${m.text}` : m.text).join('\n')).then(() => note(l.length > 1 ? `📋 اتنسخت ${l.length} رسايل` : '📋 اتنسخت'), () => {}); };
     const delMsgs = async list => {
@@ -728,6 +735,7 @@ export async function render({ store, member, user, brands = [] }) {
       m.text && { k: 'copy', icon: '📋', label: 'نسخ', run: () => copyMsgs([m]) },
       canPinHere && !inThr && { k: 'pin', icon: '📌', label: 'تثبيت', run: () => act(m, 'pin') },
       canEdit(m) && { k: 'edit', icon: '✏️', label: 'تعديل', run: () => startEdit(m) },
+      m.text && !m.tasks && { k: 'todo', icon: '📝', label: 'ضيفها للتودو', run: () => makeTodo(m.text) },
       isLeader(member) && !m.sticker && { k: 'task', icon: '✅', label: 'اعملها مهمة', run: () => toTask(m) },
       m.from === s.email && !isDm && !inThr && { k: 'info', icon: 'ℹ️', label: 'مين شافها', run: () => seenInfo(m) },
       !inThr && { k: 'select', icon: '☑️', label: 'تحديد', run: () => selToggle(m) },
@@ -924,6 +932,7 @@ export async function render({ store, member, user, brands = [] }) {
       const pop = sel && selIds.size === 1 ? h('div', { class: 'react-pop' }, REACTIONS.slice(0, 7).map(r => h('button', { class: (m.reactions?.[r] || []).includes(s.email) ? 'on' : '', onclick: ev => { ev.stopPropagation(); selClear(); act(m, 'react', { emoji: r }); } }, r))) : null;
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
+        : m.tasks?.length ? todoCard({ store, m, me: s.email, judge: m.tasks[0].by === s.email || (m.tasks[0].assignee !== s.email && isLeader(member)), errText })
         : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)
         : m.file ? [fileEl(m.file),
           m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null]

@@ -75,6 +75,8 @@ export const uiAction = (text, run, o = {}) => open({ cancel: 'بعدين', tone
   let p; try { p = Promise.resolve(run()); } catch (e) { p = Promise.reject(e); } // run() جوه الضغطة على طول
   return p.then(() => ({ value: true }), e => { b.disabled = false; return { error: e.message || String(e) }; });
 } });
+// حوار بمحتوى خاص (field) وحفظ جواه: onOk بيرجّع { value } أو { error }، والكلام مايضيعش لو الحفظ وقع
+export const uiSheet = (text, o = {}) => open({ cancel: 'إلغاء', tone: 'ask', value: null, ...o, text });
 export const uiAlert = (text, o = {}) => open({ ...o, text, onOk: () => ({ value: undefined }) });
 export const uiError = (text, o = {}) => uiAlert(text, { title: 'ماكملتش', tone: 'warn', ...o });
 
