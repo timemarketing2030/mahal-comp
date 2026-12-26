@@ -8,7 +8,8 @@ import { uiConfirm, uiError, uiPrompt } from './dialog.js';
 import { undoToast } from './undo.js';
 import { regionUrls, regionPicker, pathFrom } from '../modules/calls-model.js';
 
-export const CALL_TEXT = '📞 مكالمة'; // أول نص رسالة الرنة (core/chat.js بيعرف بيه إن فيه حد بيتصل)
+export const CALL_TEXT = '📞 مكالمة';
+const MISSED_TEXT = 'مكالمة فائتة 📞'; // أول نص رسالة الرنة (core/chat.js بيعرف بيه إن فيه حد بيتصل)
 const CALL_LINK = { brandId: 'all', module: 'chat', tab: 'call', label: 'ادخل المكالمة', icon: '📞' };
 export const isCallMsg = m => !m?.deleted && m?.link?.module === 'chat' && m.link.tab === 'call';
 // كل مكالمة = «اجتماع»: جروب اسمه بيبدأ بـ📞 فيه أعضاء المحادثة، وشات المكالمة هو شاته، فبيفضل محفوظ في الشات تحت تاب «📞 اجتماعات».
@@ -48,6 +49,8 @@ async function connect(C, auth, relay) {
   r.on('trackUnsubscribed', t => { if (t.kind === 'audio') t.detach().forEach(el => el.remove()); });
   r.on('participantConnected', () => { if (C.hand) sendHand(C); });
   r.on('participantDisconnected', p => C.hands.delete(p.identity));
+  // اتصال شخصي: الطرف التاني قفل = المكالمة خلصت (زي أي اتصال)
+  r.on('participantDisconnected', () => setTimeout(() => { if (cur === C && C.dm && C.met && !r.remoteParticipants.size) { end(); undoToast(`📞 المكالمة مع ${C.title} خلصت.`, () => startCall(C.chatId, C.title), { secs: 6, label: '📞 اتصل تاني' }); } }, 1500));
   r.on('dataReceived', (bytes, p) => { try { const d = JSON.parse(new TextDecoder().decode(bytes)); if (d.t === 'hand' && p) { C.hands[d.on ? 'add' : 'delete'](p.identity); if (cur === C) paint(); } } catch { /* رسالة مش لينا */ } });
   try { await r.connect(urls[0], auth.token, { peerConnectionTimeout: 20e3, websocketTimeout: 8e3, ...(relay ? { rtcConfig: { iceTransportPolicy: 'relay' } } : {}) }); return r; }
   catch (e) { r.disconnect(); throw e; }
@@ -60,7 +63,7 @@ export async function joinCall(chatId, title, { ring = '' } = {}) {
   if (cur && !await uiConfirm(`تسيب المكالمة اللي انت فيها؟\nانت دلوقتي في مكالمة «${cur.title}»، ولازم تخرج منها عشان تدخل دي.`, { ok: 'اخرج وادخل دي' })) return;
   if (cur) end();
   stopRing(); // دخلت مكالمة: شريط «بيتصل» مالوش لازمة
-  const C = cur = { chatId, title: title || 'مكالمة', room: null, LK: null, tiles: new Map(), hands: new Set(), hand: false, note: '', net: null, rang: 0, ringIn: ring || chatId, started: 0, timers: [], audio: h('div', { hidden: true }) };
+  const C = cur = { chatId, title: title || 'مكالمة', room: null, LK: null, tiles: new Map(), hands: new Set(), hand: false, note: '', net: null, rang: 0, ringIn: ring || chatId, dm: chatId.startsWith('dm~'), met: false, started: 0, timers: [], audio: h('div', { hidden: true }) };
   build(C); emit();
   const fail = msg => { if (cur === C) { end(); uiError(msg); } };
   let auth;
@@ -90,6 +93,8 @@ export async function joinCall(chatId, title, { ring = '' } = {}) {
 // meet = المحادثة نفسها اجتماع قديم، فالمكالمة بتكمل فيه من غير اجتماع جديد.
 export async function startCall(chatId, title, { meet = false } = {}) {
   if (cur?.chatId === chatId) return expand();
+  // الخاص = اتصال عادي: بيرن على طول من غير اسم ولا اجتماع، والمكالمة في المحادثة نفسها (الرنة بتتبعت بعد ما الاتصال يقوم، فـ«إلغاء» قبلها بيلغيها)
+  if (chatId.startsWith('dm~')) return joinCall(chatId, title, { ring: chatId });
   if (meet) return await uiConfirm(`تتصل بأعضاء «${title}» تاني؟\nهيوصلهم إشعار إنك بتتصل، وهتدخل بالمايك مفتوح والكاميرا مقفولة.`, { ok: '📞 اتصل' }) ? joinCall(chatId, title, { ring: chatId }) : null;
   const typed = await uiPrompt(`اسم الاجتماع؟\nهيوصل إشعار لكل أعضاء «${title}» إنك بتتصل، وهتدخل بالمايك مفتوح والكاميرا مقفولة. شات المكالمة هيتحفظ بالاسم ده تحت «📞 اجتماعات».`,
     `${title} · ${meetDate()}`.slice(0, 56), { ok: '📞 اتصل', check: v => v ? '' : 'اكتب اسم للاجتماع.' });
@@ -107,7 +112,7 @@ async function ringAll(C) {
   C.rang = Date.now(); C.note = '';
   try {
     const ppl = await store.chatPeople(C.ringIn), own = C.ringIn === C.chatId;
-    await store.chatSend(C.ringIn, `${CALL_TEXT} بدأت${own ? '' : ': ' + C.title}. دوس «ادخل المكالمة».`, '', { link: own ? CALL_LINK : { ...CALL_LINK, label: C.title.slice(0, 80), item: C.chatId.slice(2) }, mentions: (ppl || []).map(p => p.email).slice(0, 30) });
+    await store.chatSend(C.ringIn, C.dm ? `${CALL_TEXT} ليك. دوس «ادخل المكالمة» ورد.` : `${CALL_TEXT} بدأت${own ? '' : ': ' + C.title}. دوس «ادخل المكالمة».`, '', { link: own ? CALL_LINK : { ...CALL_LINK, label: C.title.slice(0, 80), item: C.chatId.slice(2) }, mentions: (ppl || []).map(p => p.email).slice(0, 30) });
   } catch (e) { C.rang = 0; C.note = 'الرنة ماوصلتش: ' + (e.message || 'جرّب تاني'); }
   if (cur === C) paint();
 }
@@ -175,6 +180,8 @@ function dragMini(C) {
 function end() {
   const C = cur; if (!C) return;
   cur = null;
+  // اتصال شخصي رنّيت فيه ومحدش رد: رسالة «مكالمة فائتة» (وبتوقّف الرنة عنده)
+  if (C.dm && C.rang && !C.met) store.chatSend(C.chatId, MISSED_TEXT, '').catch(() => {});
   C.timers.forEach(clearInterval); try { C.offTalk?.(); } catch { /* اتقفل */ } C.wake?.release?.().catch?.(() => {});
   const r = C.room; C.room = null; try { r?.disconnect(); } catch { /* اتقفلت خلاص */ }
   C.el.remove(); emit();
@@ -185,7 +192,8 @@ function top(C) {
   const r = C.room; if (!r) return;
   const n = r.remoteParticipants.size + 1, re = r.state === 'reconnecting' || r.state === 'signalReconnecting';
   C.state.textContent = re ? '🟡 النت ضعيف، بيرجع…' : '🟢 ' + clock(Math.round((Date.now() - C.started) / 1000));
-  C.count.textContent = n === 1 ? 'لسه محدش دخل معاك' : `${n} في المكالمة` + (C.net?.rtt > 300 ? ' · النت بطيء' : '');
+  if (n > 1) C.met = true;
+  C.count.textContent = n === 1 ? (C.dm && !C.met && C.rang ? (Date.now() - C.rang < 45e3 ? 'بيرن…' : 'مردش. دوس 🔔 ترن تاني') : C.met ? 'انت لوحدك دلوقتي' : 'لسه محدش دخل معاك') : `${n} في المكالمة` + (C.net?.rtt > 300 ? ' · النت بطيء' : '');
   C.warn.textContent = C.note ? '⚠️ ' + C.note : '';
 }
 const btn = (icon, label, run, cls = '') => h('button', { class: 'call-btn ' + cls, onclick: ev => { ev.stopPropagation(); run(); }, title: label }, h('span', {}, icon), h('small', {}, label));
@@ -243,7 +251,7 @@ function paint() {
 }
 
 // ── حد بيتصل (والمنصة مفتوحة): شريط فوق برنّة لحد 30 ثانية ──
-let ringEl = null, stopRing = () => {};
+let ringEl = null, ringChat = '', stopRing = () => {};
 // غرفة المكالمة من رسالة الرنة نفسها (آخر رنة في المحادثة)، ولو ماوصلتش في 4 ثواني يبقى المحادثة نفسها
 const lastRing = chatId => new Promise(ok => {
   let off = null, done = false;
@@ -252,15 +260,18 @@ const lastRing = chatId => new Promise(ok => {
   off = store.watchMessages(chatId, list => { const m = [...(list || [])].filter(isCallMsg).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0]; if (m) fin(m); });
 });
 const answer = async (chatId, title) => { const m = await lastRing(chatId); return joinCall(callRoom(m, chatId), callName(m, title)); };
+// المحادثة جالها رسالة تانية بعد الرنة (زي «مكالمة فائتة»): الرنة تقف
+export const ringOver = chatId => { if (ringChat === chatId) stopRing(); };
 // chatId = المحادثة اللي الرنة اتبعتت فيها · meet = اسم الاجتماع لو المكالمة في اجتماع
 export function incomingCall({ chatId, from, title, meet }) {
   const mine = () => cur && (cur.chatId === chatId || cur.ringIn === chatId);
   if (mine() || ringEl) return;
   let n = 0;
-  const stop = stopRing = () => { clearInterval(tm); ringEl?.remove(); ringEl = null; };
+  const stop = stopRing = () => { clearInterval(tm); ringEl?.remove(); ringEl = null; ringChat = ''; };
+  ringChat = chatId;
   const tm = setInterval(() => { if (++n > 11 || mine()) stop(); else chime('ring'); }, 2600);
   ringEl = h('div', { class: 'call-ring', role: 'alertdialog' }, h('span', { class: 'cr-ic' }, '📞'),
-    h('span', { class: 'cr-t' }, h('b', {}, `${from || 'حد'} بيتصل`), h('small', {}, meet ? `${meet} · ${title}` : title || '')),
+    h('span', { class: 'cr-t' }, h('b', {}, `${from || 'حد'} بيتصل${chatId.startsWith('dm~') ? ' بيك' : ''}`), h('small', {}, chatId.startsWith('dm~') ? 'اتصال شخصي' : meet ? `${meet} · ${title}` : title || '')),
     h('button', { class: 'cr-yes', onclick: () => { stop(); answer(chatId, title); } }, 'رد'),
     h('button', { class: 'cr-no', onclick: () => { stop(); undoToast('اتجاهلت المكالمة. تقدر تدخلها من المحادثة في أي وقت.', () => answer(chatId, title), { label: '📞 ادخل' }); } }, 'تجاهل'));
   document.body.append(ringEl); chime('ring');
@@ -270,6 +281,6 @@ export function incomingCall({ chatId, from, title, meet }) {
 export function callCard(m, chatId, title) {
   const room = callRoom(m, chatId), name = callName(m, title), on = cur?.chatId === room;
   return h('div', { class: 'msg-call' }, h('span', { class: 'mc-ic' }, '📞'),
-    h('span', { class: 'mc-t' }, h('b', {}, room === chatId ? 'مكالمة' : name), h('small', {}, on ? 'انت فيها دلوقتي' : 'بدأها ' + (m.name || 'عضو'))),
+    h('span', { class: 'mc-t' }, h('b', {}, room !== chatId ? name : chatId.startsWith('dm~') ? 'اتصال' : 'مكالمة'), h('small', {}, on ? 'انت فيها دلوقتي' : 'بدأها ' + (m.name || 'عضو'))),
     h('button', { class: 'mc-go', onclick: ev => { ev.stopPropagation(); joinCall(room, name); } }, on ? 'افتحها' : 'ادخل المكالمة'));
 }

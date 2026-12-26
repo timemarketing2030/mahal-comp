@@ -643,9 +643,9 @@ export async function render({ store, member, user, brands = [] }) {
     const inputRow = h('div', { class: 'chat-input' }, pill, sendBtn, fileIn, camIn);
     pane.ondrop = ev => { ev.preventDefault(); pane.classList.remove('drop'); const fs = [...(ev.dataTransfer?.files || [])]; if (fs.length) sendFiles(fs); };
     // 📞 مكالمة المحادثة: لو فيه رنة من آخر ساعة بندخل عليها من غير رنة جديدة (ومن جوه تقدر ترن تاني لو لقيت نفسك لوحدك)
-    const callTitle = e.full || e.name;
-    const liveCall = () => last.find(m => isCallMsg(m) && Date.now() - new Date(m.at) < 3600e3);
-    const callBtn = id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle)) : startCall(id, callTitle, { meet: !!e.meet }); } });
+    const callTitle = () => { const x = find(id) || e; return x.full || x.name; }; // وقت الضغطة: أسماء الخاص بتتحمّل بعد فتح المحادثة
+    const liveCall = () => isDm ? null : last.find(m => isCallMsg(m) && Date.now() - new Date(m.at) < 3600e3); // الخاص = اتصال عادي: كل ضغطة رنة
+    const callBtn = id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle())) : startCall(id, callTitle(), { meet: !!e.meet }); } });
     const paintCall = () => { if (!callBtn) return; const on = callNow() === id; callBtn.textContent = on ? '📞 في المكالمة' : '📞'; callBtn.title = on ? 'افتح المكالمة' : 'مكالمة صوت وصورة مع أعضاء المحادثة'; callBtn.classList.toggle('on', on); };
     paintCall(); offCall?.(); offCall = onCallChange(() => { if (active === id && callBtn?.isConnected) { paintCall(); paint(); } });
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
@@ -947,7 +947,7 @@ export async function render({ store, member, user, brands = [] }) {
           m.fwd && !m.deleted ? h('small', { class: 'msg-fwd' }, '↪️ محوّلة') : null,
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           !inThr && m.thread && m.echo ? h('a', { class: 'msg-inthr', onclick: ev => { ev.stopPropagation(); openThread({ id: m.thread }); } }, '🧵 رد في موضوع · افتحه') : null,
-          quote, body, m.link && !m.deleted ? (isCallMsg(m) ? callCard(m, id, callTitle) : linkChip(m.link)) : null, !m.deleted && Array.isArray(m.links) ? m.links.map(linkChip) : null,
+          quote, body, m.link && !m.deleted ? (isCallMsg(m) ? callCard(m, id, callTitle()) : linkChip(m.link)) : null, !m.deleted && Array.isArray(m.links) ? m.links.map(linkChip) : null,
           h('small', { class: 'msg-meta' }, !m.deleted && isStar(m) ? '⭐ ' : '', m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
             mine && !m.deleted ? ticks(m) : null),
           mine && !m.deleted && !isDm && !inThr ? seenLine(m) : null,
