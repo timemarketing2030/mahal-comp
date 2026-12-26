@@ -2542,12 +2542,7 @@ async function aiConfig() {
     defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
   };
 }
-const engineError = (engine, e) => {
-  const who = engine === 'claude' ? 'Claude' : 'Gemini';
-  if (e.status === 401 || e.status === 403) return `مفتاح ${who} مش شغال. مدير النظام يحط مفتاح جديد.`;
-  if (e.status === 429) return engine === 'gemini' ? 'الحد المجاني بتاع Gemini خلص للنهارده (أو دقيقة ضغط). جرّب بعد شوية أو اختار «تقيل» عشان يروح لـ Claude.' : 'ضغط كتير على Claude. جرّب بعد دقيقة.';
-  return `المساعد مارَدّش (${who}): ` + String(e.message || e).slice(0, 200);
-};
+const engineError = ai.engineErrorText;
 
 // رسالة للمساعد. {chatId?, text, heavy?} → {chatId, reply, actions:[{id, kind, summary}], engine}
 export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '512MiB' }, async req => {
@@ -2599,7 +2594,7 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
     console.error('assistant', engine, e.status, e.message);
     // Gemini وقع (الحد المجاني أو عطل) ولسه ماجهّزش حاجة: نكمّل على Claude لو مفتاحه موجود
     const other = engine === 'gemini' ? 'claude' : 'gemini';
-    if (!proposed.length && cfg[other].apiKey && e.status !== 400) {
+    if (!proposed.length && cfg[other].apiKey && (e.status !== 400 || ai.isBillingError(e))) {
       logs[engine] = JSON.parse((engine === 'claude' ? chat.raw : chat.graw) || '[]');
       try { r = await run(other); engine = other; fellBack = true; }
       catch (e2) { console.error('assistant fallback', other, e2.status, e2.message); throw new HttpsError('unavailable', engineError(engine, e)); }
