@@ -19,7 +19,8 @@ const dmName = (id, email, people) => { const other = id.split('~').slice(1).fin
 const EMOJIS = '😂 🤣 😍 🥰 😘 😊 😁 😅 😉 😎 🤩 🥳 😇 🙂 🙃 😏 🤔 🤭 🤫 😬 🙄 😴 🥱 😭 🥺 😢 😡 🤯 😱 😳 🤗 🫡 🤝 👍 👎 👏 🙏 💪 👌 ✌️ 🤞 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 💯 🔥 ✨ ⭐ 🌟 🎉 🎊 🎁 🏆 🚀 💰 💸 📦 🚚 📞 ✅ ❌ ⚠️ ⏰ 📌 📊 🛍️ 🌹 🌙 ☕ 🕌 🤲 🌴 🐪'.split(' ');
 const STICKERS = ['1f602', '1f923', '1f62d', '1f60d', '1f970', '1f618', '1f929', '1f973', '1f60e', '1f60a', '1f601', '1f605', '1f643', '1f60f', '1f914', '1f92d', '1f644', '1f97a', '1f631', '1f621', '1f92f', '1f971', '1f634', '1f480', '1f648', '1fae1', '1f917', '1f911', '1f4b8', '1f525', '2764_fe0f', '1f496', '1f44f', '1f44d', '1f64f', '1f4aa', '1f389', '1f38a', '1f381', '1f3c6', '1f680', '1f4af', '2728', '1f440', '1f4a5', '2615'];
 const stickerUrl = c => `https://fonts.gstatic.com/s/e/notoemoji/latest/${c}/512.webp`;
-const emojiOnly = t => t && t.length <= 12 && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s|\u200d|\ufe0f)+$/u.test(t);
+// إيموجي بس = بيتكبّر. الأرقام و# و* «مكوّنات إيموجي» في يونيكود، فرقم طلب زي #308454241 كان بيتكبّر؛ بنقبلهم بس جوه إيموجي الأرقام (1️⃣)
+const emojiOnly = t => t && t.length <= 12 && !/[#*0-9]/.test(t.replace(/[#*0-9]\ufe0f?\u20e3/g, '')) && /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s|\u200d|\ufe0f)+$/u.test(t);
 const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '✅'];
 // صورة الشخص: أول حرف من اسمه على لون ثابت ليه
