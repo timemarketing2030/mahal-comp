@@ -4,8 +4,8 @@ import { templateFor, normAr } from './journey.js';
 
 const text = s => String(s ?? '').trim();
 export const labKey = s => normAr(text(s).toLowerCase().replace(/^[^a-z\u0600-\u06FF]+/, '')).replace(/^ال/, '').replace(/[:：]$/, '').trim();
-// أقسام المكونات: النوتات، المحتويات، التركيبة…
-const MAIN = /^(مكون|محتوي|تركيب|نوت|مقدم|قلب|قاعد|قمه|خلط|زيوت|خامات)/;
+// أقسام المكونات: النوتات، المحتويات، التركيبة… والعود والدهن مكوّنهم نوعهم ومنشأهم وشكلهم ورائحتهم
+const MAIN = /^(مكون|محتوي|تركيب|نوت|مقدم|قلب|قاعد|قمه|خلط|زيوت|خامات|نوع|منشا|اصل|شكل|رائح|عائل|طابع)/;
 export const isMain = label => MAIN.test(labKey(label));
 
 // أزواج [عنوان، قيمة] من مصدر واحد: نفس العنوان المتكرر بيتجمع
@@ -22,9 +22,9 @@ export function splitNotes(notes) {
 // ← { main: [[عنوان، قيمة]], more: [[عنوان، قيمة]], note, from }
 export function makeup(cfg, item, { fields = [], html = [] } = {}) {
   const d = item?.journey?.data || {}, L = cfg?.rules?.sentence?.labels || {};
-  const skip = new Set([L.feature, L.suit, L.guarantee, L.sentence].filter(Boolean).map(labKey));   // خانات الجملة التسويقية
+  const skip = new Set([L.feature, L.suit, L.guarantee, L.sentence].filter(Boolean).map(text));   // خانات الجملة التسويقية
   const tpl = (cfg && templateFor(cfg, item?.category)) || [];
-  const secs = tpl.filter(s => !skip.has(labKey(s.label))).map(s => [s.label, d.sections?.[s.n]]);
+  const secs = tpl.filter(s => !skip.has(text(s.label))).map(s => [s.label, d.sections?.[s.n]]);
   const n = d.fragNotes || {}, notes = splitNotes(d.notes);
   const all = new Map();
   const add = pairs => { for (const [k, v] of group(pairs)) if (!all.has(k)) all.set(k, v); };
@@ -38,6 +38,7 @@ export function makeup(cfg, item, { fields = [], html = [] } = {}) {
 }
 
 // قطعة الاستوديو مكتوب فيها اسم المنتج بس: هات منتجها من الكتالوج (الاسم أو الكود بالظبط بعد توحيد الحروف)
+export const nameParts = name => [...new Set([text(name), ...text(name).split(/[،,\n]/).map(text)])].filter(Boolean);
 const nameKey = s => normAr(text(s).toLowerCase()).replace(/\s+/g, ' ');
 export function findByName(items, name) {
   const one = q => { const k = nameKey(q); return k ? items.find(i => !i.deleted && (nameKey(i.name) === k || nameKey(i.sku) === k)) : null; };
