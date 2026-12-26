@@ -1,7 +1,7 @@
 // «قايمة النهارده»: البنود بتيجي من الدور، والبند بيتعلّم لوحده لما العدد يبقى صفر مؤكد بس.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TODO_ROLES, parseRoutines, brandItems, todoKeys, dayKey, weekKey, itemState, progress, ownList, staleOwn } from '../../src/core/todo-model.js';
+import { TODO_ROLES, parseRoutines, brandItems, todoKeys, dayKey, weekKey, itemState, progress, ownList, staleOwn, parseWork, stepsLeft, stepsLine, placeOf } from '../../src/core/todo-model.js';
 import { MODULES } from '../../src/modules/index.js';
 
 const on = (...m) => Object.fromEntries(m.map(x => [x, { enabled: true }]));
@@ -52,4 +52,17 @@ test('البنود الشخصية: اللي خلص امبارح بيختفي، �
   const t = Date.parse('2026-12-26T12:00:00Z'), own = { a: { text: 'أ', at: '1' }, b: { text: 'ب', at: '2', done: '2026-12-26T08:00:00Z' }, c: { text: 'ج', at: '3', done: '2026-12-25T08:00:00Z' }, d: { text: 'د', at: '0', done: '2026-12-01T08:00:00Z' } };
   assert.deepEqual(ownList(own, t).map(x => x.id), ['a', 'b']);
   assert.deepEqual(staleOwn(own, t), ['d']);
+});
+test('كلام ملزوق كذا سطر = كذا مهمة، والشرطة = مرحلة', () => {
+  assert.deepEqual(parseWork('1. راجع الإعلانات\nنقل المحل\n- تغليف\n• تحميل\n\n٣) كلّم المورد'), [
+    { title: 'راجع الإعلانات', steps: [] }, { title: 'نقل المحل', steps: ['تغليف', 'تحميل'] }, { title: 'كلّم المورد', steps: [] }]);
+  assert.equal(parseWork('5 كراتين')[0].title, '5 كراتين');
+});
+test('وصل لفين في المراحل، ومكان كل بند', () => {
+  const t = { steps: [{ id: 's1', text: 'تغليف', done: 'x' }, { id: 's2', text: 'تحميل', done: null }] };
+  assert.equal(stepsLeft(t), 1); assert.equal(stepsLine(t), '1 من 2 مراحل · دلوقتي: تحميل'); assert.equal(stepsLine({}), '');
+  assert.equal(placeOf({ id: 'sales_carts', src: 'sales.carts' }, 'x', 'sales'), '#/x/sales');
+  assert.equal(placeOf({ id: 'ch_open', src: 'channel.open', mod: 'orders' }, 'x'), '#/x/orders');
+  assert.equal(placeOf({ id: 'fl_late', src: 'team.late' }, 'x'), '#/all/follow');
+  assert.equal(placeOf({ id: 'p1' }, 'x'), null);
 });

@@ -68,22 +68,24 @@ export async function render(ctx) {
     wrap.append(await own.renderHome(ctx));
     return wrap;
   }
-  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) فوق مهامه
-  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   // قايمة النهارده: الثابت بالدور + اللي كاتبه لنفسه. العدّادات بتوصلها من نفس قراية لوحات البراندات تحت
-  const todo = await todoCard(ctx).catch(e => { console.warn('todo', e); return null; });
-  if (todo) wrap.append(todo.el);
   const tasks = await store.tasks(user.email).catch(() => []);
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
   const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
+  // مهام المدير جوه القايمة (تتقفل وتتفتح منها). الطلبات المحوّلة من التجهيز بتفضل فوق في لوحة البراند (أهمية قصوى)
+  const inList = t => t.ref?.kind !== 'handoff';
+  const todo = await todoCard({ ...ctx, tasks: open.filter(inList) }).catch(e => { console.warn('todo', e); return null; });
+  if (todo) wrap.append(todo.el);
+  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) تحت القايمة
+  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   // مهام عامة (من غير براند) في كارت لوحدها، ومهام كل براند جوه لوحته
-  const general = open.filter(t => !t.brandId);
+  const general = open.filter(t => !t.brandId && !(todo && inList(t)));
   if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,
     h('ul', { class: 'list tasks' }, general.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' })))));
   // لوحة لكل براند: أقسامك بعدّاد، وشغلك مقسّم حسب القسم، وكل سطر بيودّي على مكانه
   for (const b of brands) {
-    const mine = open.filter(t => t.brandId === b.id);
+    const mine = open.filter(t => t.brandId === b.id && !(todo && inList(t)));
     const box = h('div', {}, taskBoard(store, b, member, [], { loading: true }), h('div', { class: 'muted small' }, '⏳ بيجمع المستني منك من الأقسام…'));
     const c = card(null, h('h3', { class: 'my-brand' }, h('a', { href: `#/${b.id}/home` }, brandLogo(b, 28), ' ', b.name), brands.length > 1 ? null : h('span', { class: 'muted small' }, ' · شغلك النهارده')), box);
     c.style.gridColumn = '1 / -1';

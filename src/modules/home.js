@@ -8,6 +8,7 @@ import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
+import { taskSteps } from '../core/task-steps.js';
 import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
 
@@ -127,7 +128,8 @@ const CHOICES = [
   { id: 'sure', cls: 'primary', label: '✅ متأكد من التحويل', title: 'متأكد إن الفلوس وصلت؟', text: 'الطلب هيبقى جاهز للإصدار على طول، من غير تأكيد المالك. اكتب ملاحظة لو تحب (اختياري).', ok: 'متأكد', after: 'متأكد، وراح للإصدار' },
   { id: 'owner', cls: 'btn', label: '🏦 محتاج تأكيد المالك', title: 'محتاج تأكيد المالك؟', text: 'الطلب هيرجع لمسؤول التجهيز ومعاه رسالة المالك جاهزة، ومش هيتصدر قبل التأكيد. اكتب ملاحظة لو تحب (اختياري).', ok: 'ابعته للتأكيد', after: 'راح لتأكيد المالك' },
 ];
-export function taskRow(store, { task: t, icon }) {
+// onState(done): اللي عارض السطر بيرسم نفسه (قايمة النهارده). inList: العنوان والمراحل معروضين فوق السطر، فهنا التفاصيل بس
+export function taskRow(store, { task: t, icon }, { onState = null, inList = false } = {}) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
   const choose = isHandoff(t) && t.ref.what === 'teamTransfer';
@@ -138,6 +140,7 @@ export function taskRow(store, { task: t, icon }) {
     lock(true);
     try {
       await store.call('teamTask', { action: 'done', id: t.id, note, ...(c ? { decision: c.id } : {}) });
+      if (onState) { doneToast(store, t, () => onState(false)); return onState(true); }
       const was = [...li.childNodes], back = () => { lock(false); li.replaceChildren(...was); };
       doneToast(store, t, back);
       li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — ', c?.after || 'خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
@@ -152,12 +155,13 @@ export function taskRow(store, { task: t, icon }) {
     try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; uiError(e.message); }
   } }, '👁️ استلمت') : null;
   li.append(h('div', {},
-    h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
+    inList ? (t.brandId ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
       : t.ref && !isHandoff(t) && t.ref.kind !== 'escalation' ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
     isHandoff(t) || t.contact ? handoffLinks(t, store) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
+    !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,

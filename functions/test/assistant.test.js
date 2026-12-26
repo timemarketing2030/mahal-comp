@@ -195,14 +195,16 @@ test('مهمة عامة من غير براند: للمالك ومدير النظ
   assert.equal(ai.prepareTasks(mgr, [boss, mgr, w], brands, { tasks: [{ assignee: 'w@x', title: 'x', brandId: 'b1' }] })[0].brandId, 'b1');
 });
 
-test('المالك مايتوجّهلوش مهام، ومدير البراند بياخد تذكير مش مهمة', () => {
+test('المالك مايتوجّهلوش مهام، ومدير البراند بياخد مهام من المدير بس', () => {
   const owner = { email: 'o@x', isOwner: true }, admin = { email: 'a@x', isAdmin: true };
   const bm = { email: 'bm@x', brands: { b1: { manager: true } } }, mm = { email: 'mm@x', brands: { b1: { modules: { orders: 'manager' } } } };
   const brands = [{ id: 'b1', name: 'B1' }];
   assert.equal(ai.canDirect(admin, owner, 'b1', null), false);
   assert.equal(ai.canDirect(bm, owner, 'b1', null), false);
   assert.throws(() => ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'o@x', title: 'x', brandId: 'b1' }] }));
-  assert.throws(() => ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'bm@x', title: 'x', brandId: 'b1' }] }), /تذكير/);
+  const bm2 = { email: 'bm2@x', brands: { b1: { manager: true } } };
+  assert.equal(ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'bm@x', title: 'x', brandId: 'b1' }] }).length, 1);
+  assert.throws(() => ai.prepareTasks(bm2, [owner, admin, bm, bm2], brands, { tasks: [{ assignee: 'bm@x', title: 'x', brandId: 'b1' }] }), /تذكير/);
   assert.equal(ai.prepareTasks(admin, [owner, admin, bm, mm], brands, { tasks: [{ assignee: 'mm@x', title: 'x', brandId: 'b1' }] }).length, 1);
 });
 
@@ -228,4 +230,20 @@ test('متابع الفريق: يشوف مهام فريق براندُه ويف�
   assert.equal(ai.canUseAssistant(f), false);
   assert.equal(ai.seesAllNotes(f, 'a', 'content'), false);
   assert.equal(ai.canDirect(f, { email: 't@x', brands: { a: { modules: { content: 'member' } } } }, 'a', 'content'), false);
+});
+
+test('مراحل المهمة: بتتنضف، وصاحب المهمة بس بيعلّمها، ومدير البراند بياخد مهمة من مدير النظام بس', () => {
+  const boss = { email: 'b@x', isAdmin: true }, mgr = { email: 'm@x', name: 'مدير', brands: { a: { manager: true, modules: { ads: 'manager' } } } }, w = { email: 'w@x', brands: { a: { modules: { ads: 'manager' } } } };
+  const B = [{ id: 'a', name: 'أ' }], mk = me => ai.prepareTasks(me, [boss, mgr, w], B, { tasks: [{ assignee: 'm@x', title: 'نقل', brandId: 'a', module: 'ads', steps: ['تغليف', ' ', { text: 'تحميل' }] }] })[0];
+  const t = mk(boss);
+  assert.deepEqual(t.steps, [{ id: 's1', text: 'تغليف', done: null }, { id: 's2', text: 'تحميل', done: null }]);
+  assert.throws(() => mk(w), /تذكير/);
+  assert.equal(ai.markStep(t, 'm@x', 's1', true, 'T')[0].done, 'T');
+  assert.equal(ai.markStep({ ...t, steps: ai.markStep(t, 'm@x', 's1', true, 'T') }, 'm@x', 's1', false)[0].done, null);
+  assert.throws(() => ai.markStep(t, 'b@x', 's1', true), /مش موجودة/);
+  assert.throws(() => ai.markStep({ ...t, done: true }, 'm@x', 's1', true), /اتقفلت/);
+});
+test('كذا مهمة لنفس الشخص = تنبيه واحد', () => {
+  const l = ai.newTaskNotices([{ assignee: 'm@x', title: 'أ', brandId: 'a' }, { assignee: 'm@x', title: 'ب', brandId: 'a', due: '2026-12-26' }, { assignee: 'w@x', title: 'ج', brandId: 'a', steps: [{ text: 'تغليف' }] }], ['1', '2', '3'], 'إسلام');
+  assert.equal(l.length, 2); assert.equal(l[0].title, '📋 2 مهام جديدة من إسلام'); assert.match(l[0].body, /• ب \(لحد 2026-12-26\)/); assert.equal(l[1].body, '1. تغليف');
 });
