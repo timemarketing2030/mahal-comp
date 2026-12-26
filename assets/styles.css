@@ -1308,3 +1308,12 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .mc-t { flex:1; min-width:0; display:flex; flex-direction:column; } .mc-t b { overflow-wrap:anywhere; } .mc-t small { color:var(--muted); }
 .mc-go { border:0; border-radius:10px; min-height:40px; padding:0 12px; background:#1f9d55; color:#fff; cursor:pointer; font:inherit; font-weight:700; white-space:nowrap; }
 .chat-call.on { background:#1f9d55; color:#fff !important; border-radius:14px; padding:2px 10px; font-size:.85em; white-space:nowrap; }
+
+/* طلبات الدخول باللينك جوه المكالمة */
+.callx-knock{display:flex;flex-direction:column;gap:6px;padding:0 10px 8px}
+.callx.mini .callx-knock{display:none}
+.cx-knock{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#1d2a3a;color:#fff;border:1px solid #2f81f7;border-radius:12px;padding:8px 12px;font-size:14px}
+.cx-knock span{flex:1 1 160px;min-width:0;overflow-wrap:anywhere}
+.cx-knock button{border:0;border-radius:999px;padding:7px 16px;font:inherit;font-weight:700;cursor:pointer;color:#fff}
+.cx-knock .ck-yes{background:#16a34a}.cx-knock .ck-no{background:#475569}
+.cx-knock button:disabled{opacity:.5}

@@ -3657,10 +3657,32 @@ export const callToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, 
   }
   const id = String(req.data?.chatId || ''), c = chat.parseChatId(id);
   if (!c || c.kind === 'me') throw new HttpsError('invalid-argument', 'المحادثة مش معروفة.');
-  const doc = c.kind === 'group' ? (await db.doc(`${WS}/chats/${id}`).get()).data() || null : null;
-  if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'المكالمة دي لأعضاء المحادثة بس.');
+  const ref = db.doc(`${WS}/chats/${id}`), doc = (await ref.get()).data() || null;
+  const inChat = chat.canChat(me, id, doc), name = me.name || me.email.split('@')[0];
+  // عضو بيرد على طلب دخول: سماح (ولو المحادثة اجتماع بيتضاف لأعضائه فيشوف شاته) أو رفض
+  if (req.data?.admit) {
+    if (!inChat) throw new HttpsError('permission-denied', 'السماح لأعضاء المحادثة بس.');
+    const key = String(req.data.admit), k = doc?.callKnocks?.[key];
+    if (!/^k[0-9a-f]{16}$/.test(key) || !k?.email) throw new HttpsError('not-found', 'الطلب ده مابقاش موجود.');
+    const yes = req.data.ok === true;
+    await ref.update({ [`callKnocks.${key}`]: { email: k.email, name: k.name || '', at: new Date(), by: me.email, ...(yes ? { ok: true } : { no: true }) },
+      ...(yes && c.kind === 'group' && doc.meeting ? { members: FieldValue.arrayUnion(k.email) } : {}) });
+    return { ok: true };
+  }
+  let guest = false;
+  if (!inChat) {
+    if (c.kind === 'dm') throw new HttpsError('permission-denied', 'ده اتصال شخصي بين اتنين بس.');
+    const st = calls.knockState(doc, me.email);
+    if (st === 'no') return { denied: true };
+    if (st !== 'ok') {
+      if (!req.data?.knock) return { ask: true };
+      if (st !== 'wait') await ref.set({ callKnocks: { [calls.knockKey(me.email)]: { email: me.email, name, at: new Date() } } }, { merge: true });
+      return { wait: true };
+    }
+    guest = true;
+  }
   const keys = (await LK().get()).data();
   if (!keys) throw new HttpsError('failed-precondition', 'المكالمات لسه مش متربطة. مدير النظام بيربطها من الإدارة ← المكالمات.');
-  return { url: keys.url, token: calls.joinToken(keys, { chatId: id, email: me.email, name: me.name || me.email.split('@')[0], device: req.data?.device }) };
+  return { url: keys.url, token: calls.joinToken(keys, { chatId: id, email: me.email, name, device: req.data?.device }), ...(guest ? { guest: true } : {}), ...(c.kind === 'group' && doc?.name ? { title: String(doc.name).replace(/^📞\s*/, '') } : {}) };
 });
 export { site } from './site.js'; // العنوان التاني للمنصة (ajdad-products.web.app) للي شبكته قافلة GitHub Pages

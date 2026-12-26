@@ -4,7 +4,7 @@
 import { h } from './ui.js';
 import { store } from './store.js';
 import { chime } from './sound.js';
-import { uiConfirm, uiError, uiPrompt } from './dialog.js';
+import { uiConfirm, uiError, uiPrompt, uiCopy } from './dialog.js';
 import { undoToast } from './undo.js';
 import { regionUrls, regionPicker, pathFrom } from '../modules/calls-model.js';
 
@@ -20,7 +20,7 @@ export const callName = (m, title) => (m?.link?.item && m.link.label) || title;
 export const meetDate = (d = new Date()) => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d);
 
 let cur = null, lib = null, myEmail = '';
-export const setCallUser = email => { myEmail = email || ''; };
+export const setCallUser = email => { myEmail = email || ''; if (myEmail) setTimeout(joinFromHash, 800); };
 const subs = new Set();
 const emit = () => subs.forEach(f => { try { f(cur?.chatId || ''); } catch { /* مستمع وقع */ } });
 export const callNow = () => cur?.chatId || '';
@@ -67,7 +67,25 @@ export async function joinCall(chatId, title, { ring = '' } = {}) {
   build(C); emit();
   const fail = msg => { if (cur === C) { end(); uiError(msg); } };
   let auth;
-  try { [C.LK, auth] = await Promise.all([loadLib(), store.call('callToken', { chatId, device: deviceId() })]); }
+  const ask = more => store.call('callToken', { chatId, device: deviceId(), ...more });
+  try {
+    [C.LK, auth] = await Promise.all([loadLib(), ask({})]);
+    // مش من أعضاء المكالمة (داخل باللينك): يطلب إذن، وبيستنى لحد ما حد من جواها يسمحله
+    if (auth.ask) {
+      if (!await uiConfirm('تطلب إذن الدخول؟\nانت مش من أعضاء المكالمة دي. اسمك هيظهر للي جواها، وأول ما حد يسمحلك هتدخل بالمايك مفتوح والكاميرا مقفولة.', { ok: 'اطلب إذن' })) { if (cur === C) end(); return; }
+      const t0 = Date.now();
+      do {
+        if (cur !== C) return;
+        if (Date.now() - t0 > 5 * 60e3) return fail('محدش رد على طلبك.\nجرّب تاني، أو كلّم حد من اللي في المكالمة يسمحلك.');
+        C.state.textContent = 'مستني حد يسمحلك…';
+        auth = await ask({ knock: true });
+        if (auth.wait) await new Promise(ok => setTimeout(ok, 3500));
+      } while (auth.wait);
+    }
+    if (auth.denied) return fail('طلبك اترفض.\nحد من اللي في المكالمة رفض دخولك. تقدر تطلب تاني بعد دقيقتين.');
+    if (auth.title) { C.title = auth.title; C.titleEl.textContent = '📞 ' + C.title; }
+    C.guest = !!auth.guest;
+  }
   catch (e) { return fail('المكالمة مابدأتش.\n' + (/internal|not-found/i.test(e.message) ? 'سيرفر المكالمات مش شغال دلوقتي.' : e.message)); }
   if (cur !== C) return;
   let r;
@@ -87,7 +105,7 @@ export async function joinCall(chatId, title, { ring = '' } = {}) {
   paint(); measure(C);
   C.timers.push(setInterval(() => top(C), 1000), setInterval(() => measure(C), 5000));
   if (ring) ringAll(C);
-  watchTalk(C);
+  if (!C.guest) { watchTalk(C); watchKnocks(C); }
 }
 // زرار 📞 في المحادثة: بيسأل عن اسم الاجتماع الأول (الرنة بتوصل للناس ومالهاش رجوع)، وبيعمل الاجتماع بأعضاء المحادثة.
 // meet = المحادثة نفسها اجتماع قديم، فالمكالمة بتكمل فيه من غير اجتماع جديد.
@@ -116,6 +134,31 @@ async function ringAll(C) {
   } catch (e) { C.rang = 0; C.note = 'الرنة ماوصلتش: ' + (e.message || 'جرّب تاني'); }
   if (cur === C) paint();
 }
+// ── طلبات الدخول باللينك: بتظهر لأعضاء المحادثة اللي في المكالمة ──
+function watchKnocks(C) {
+  if (C.dm) return;
+  const seen = new Set(), ms = at => at?.toMillis?.() ?? (at ? new Date(at).getTime() : 0);
+  const draw = d => {
+    if (cur !== C) return;
+    const list = Object.entries(d?.callKnocks || {}).filter(([, k]) => k && !k.ok && !k.no && Date.now() - ms(k.at) < 10 * 60e3);
+    if (list.some(([key]) => !seen.has(key))) { chime('mention'); expand(); }
+    list.forEach(([key]) => seen.add(key));
+    const reply = (key, ok, el) => { el.querySelectorAll('button').forEach(b => { b.disabled = true; }); store.call('callToken', { chatId: C.chatId, admit: key, ok }).catch(e => { C.note = 'الرد ماوصلش: ' + (e.message || 'جرّب تاني'); seen.delete(key); if (cur === C) top(C); }); };
+    C.knockBox.replaceChildren(...list.map(([key, k]) => { const el = h('div', { class: 'cx-knock' }, h('span', {}, '🚪 ', h('b', {}, k.name || 'عضو'), ' عايز يدخل المكالمة'),
+      h('button', { class: 'ck-yes', onclick: () => reply(key, true, el) }, 'اسمح'), h('button', { class: 'ck-no', onclick: () => reply(key, false, el) }, 'ارفض')); return el; }));
+    C.knockBox.hidden = !list.length;
+  };
+  C.offKnock = store.watchChat(C.chatId, draw);
+}
+const callLink = chatId => location.href.split('#')[0] + '#/all/chat/join~' + encodeURIComponent(chatId);
+// لينك الدعوة اتفتح: ادخل المكالمة (العضو بيدخل على طول، وغيره بيطلب إذن)
+function joinFromHash() {
+  const m = /^#\/all\/chat\/join~(.+)$/.exec(location.hash); if (!m || !myEmail) return;
+  let id = ''; try { id = decodeURIComponent(m[1]); } catch { /* لينك مكسور */ }
+  location.hash = '#/all/chat';
+  if (id && !id.startsWith('dm~') && !id.startsWith('me~')) joinCall(id, 'مكالمة');
+}
+addEventListener('hashchange', joinFromHash);
 async function measure(C) {
   const r = C.room; if (!r) return;
   for (const pc of [r.engine?.pcManager?.publisher, r.engine?.pcManager?.subscriber]) {
@@ -147,6 +190,7 @@ const toggleTalk = C => { C.talk.hidden = !C.talk.hidden; C.el.classList.toggle(
 // ── الشاشة ──
 function build(C) {
   C.state = h('span', {}, 'بيتصل…'); C.count = h('span', {}); C.warn = h('span', { class: 'call-note' });
+  C.knockBox = h('div', { class: 'callx-knock', hidden: true }); C.titleEl = h('b', {}, '📞 ' + C.title);
   C.grid = h('div', { class: 'call-grid' }); C.bar = h('div', { class: 'call-bar' }); C.miniBar = h('div', { class: 'callx-minibar' });
   C.shareV = h('video', { autoplay: true, playsinline: true, muted: true }); C.shareV.muted = true;
   C.shareName = h('small', {});
@@ -156,9 +200,9 @@ function build(C) {
     h('div', { class: 'cx-send' }, C.talkIn, h('button', { class: 'cx-go', title: 'ابعت', onclick: () => sendTalk(C) }, '➤')));
   C.main = h('div', { class: 'callx-main' }, C.shareBox, C.grid);
   C.el = h('div', { class: 'callx', role: 'dialog', 'aria-label': 'مكالمة ' + C.title },
-    h('div', { class: 'callx-top' }, h('span', { class: 'callx-title' }, h('b', {}, '📞 ' + C.title), h('span', { class: 'call-line' }, C.state, C.count, C.warn)),
+    h('div', { class: 'callx-top' }, h('span', { class: 'callx-title' }, C.titleEl, h('span', { class: 'call-line' }, C.state, C.count, C.warn)),
       h('button', { class: 'callx-min', title: 'صغّر المكالمة وكمّل شغلك', onclick: minimize }, '⤡ صغّر')),
-    h('div', { class: 'callx-body' }, C.main, C.talk), C.bar, C.miniBar, C.audio);
+    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.bar, C.miniBar, C.audio);
   document.body.append(C.el);
   dragMini(C); bars(C);
 }
@@ -182,7 +226,7 @@ function end() {
   cur = null;
   // اتصال شخصي رنّيت فيه ومحدش رد: رسالة «مكالمة فائتة» (وبتوقّف الرنة عنده)
   if (C.dm && C.rang && !C.met) store.chatSend(C.chatId, MISSED_TEXT, '').catch(() => {});
-  C.timers.forEach(clearInterval); try { C.offTalk?.(); } catch { /* اتقفل */ } C.wake?.release?.().catch?.(() => {});
+  C.timers.forEach(clearInterval); try { C.offTalk?.(); C.offKnock?.(); } catch { /* اتقفل */ } C.wake?.release?.().catch?.(() => {});
   const r = C.room; C.room = null; try { r?.disconnect(); } catch { /* اتقفلت خلاص */ }
   C.el.remove(); emit();
 }
@@ -208,9 +252,10 @@ function bars(C) {
     mic,
     me.isCameraEnabled ? btn('📷', 'اقفل الكاميرا', set('setCameraEnabled', false, 'الكاميرا')) : btn('🚫', 'افتح الكاميرا', set('setCameraEnabled', true, 'الكاميرا'), 'off'),
     canShare() ? (me.isScreenShareEnabled ? btn('🖥️', 'وقّف المشاركة', set('setScreenShareEnabled', false, 'مشاركة الشاشة'), 'warn') : btn('🖥️', 'شارك شاشتك', set('setScreenShareEnabled', true, 'مشاركة الشاشة', { audio: true }))) : null,
-    btn('💬', C.talk.hidden ? 'الشات' : 'اقفل الشات', () => toggleTalk(C), C.talkNew ? 'warn' : ''),
+    C.guest ? null : btn('💬', C.talk.hidden ? 'الشات' : 'اقفل الشات', () => toggleTalk(C), C.talkNew ? 'warn' : ''),
     btn('✋', C.hand ? 'نزّل إيدك' : 'ارفع إيدك', () => { C.hand = !C.hand; sendHand(C); paint(); }, C.hand ? 'warn' : ''),
-    r.remoteParticipants.size ? null : btn('🔔', Date.now() - C.rang < 60e3 ? 'الرنة اتبعتت' : 'رن عليهم', () => ringAll(C), Date.now() - C.rang < 60e3 ? 'off' : ''),
+    r.remoteParticipants.size || C.guest ? null : btn('🔔', Date.now() - C.rang < 60e3 ? 'الرنة اتبعتت' : 'رن عليهم', () => ringAll(C), Date.now() - C.rang < 60e3 ? 'off' : ''),
+    C.dm ? null : btn('🔗', 'لينك الدعوة', () => uiCopy('لينك المكالمة\nابعته لأي حد من الفريق. اللي من أعضاء المكالمة بيدخل على طول، وغيره بيطلب إذن وانت تسمحله من هنا.', callLink(C.chatId))),
     btn('📞', 'اخرج', end, 'end')].filter(Boolean));
   C.miniBar.replaceChildren(mic2, btn('⤢', 'كبّر', expand), btn('📞', 'اخرج', end, 'end'));
 }

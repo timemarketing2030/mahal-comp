@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL } from '../src/calls.js';
+import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL, knockKey, knockState, openKnocks, KNOCK_WAIT, KNOCK_NO, KNOCK_OK } from '../src/calls.js';
 import { secretProblem } from '../src/calls-check.js';
 import { readFileSync } from 'node:fs';
 import { meetingOf } from '../src/chat.js';
@@ -95,4 +95,23 @@ test('اجتماع المكالمة: أي عضو من محادثة هو فيها
   assert.equal(meetingOf(a, { name: 'x', members: ['b@x.test'], from: 'me~a@x.test' }, null, team), null);
   assert.equal(meetingOf(a, { name: 'كل الفريق', members: ['b@x.test', 'c@x.test', 'z@x.test'], from: 'all' }, null, team).members.length, 3);
   assert.equal(meetingOf(a, { name: 'x', members: ['c@x.test'], from: 'g~1' }, { members: ['a@x.test', 'b@x.test'] }, team), null); // c مش في الجروب، فمفيش حد غيره
+});
+
+test('دخول باللينك: طلب الإذن بيستنى، بيتسمح أو يترفض، وبيخلص بوقته', () => {
+  const now = Date.parse('2026-12-26T18:00:00Z'), e = 'guest@x.test', key = knockKey(e);
+  assert.match(key, /^k[0-9a-f]{16}$/);
+  assert.notEqual(key, knockKey('other@x.test'));
+  const chat = k => ({ callKnocks: { [key]: { email: e, name: 'ضيف', at: new Date(now - 60e3), ...k } } });
+  assert.equal(knockState(null, e, now), 'none');
+  assert.equal(knockState(chat({}), e, now), 'wait');
+  assert.equal(knockState(chat({ ok: true }), e, now), 'ok');
+  assert.equal(knockState(chat({ no: true }), e, now), 'no');
+  assert.equal(knockState(chat({}), e, now + KNOCK_WAIT), 'none');
+  assert.equal(knockState(chat({ no: true }), e, now + KNOCK_NO), 'none');
+  assert.equal(knockState(chat({ ok: true }), e, now + KNOCK_OK), 'none');
+  // طلب محطوط تحت مفتاح حد تاني مايتحسبش
+  assert.equal(knockState({ callKnocks: { [key]: { email: 'other@x.test', at: new Date(now), ok: true } } }, e, now), 'none');
+  assert.deepEqual(openKnocks(chat({}), now), [{ key, email: e, name: 'ضيف' }]);
+  assert.deepEqual(openKnocks(chat({ ok: true }), now), []);
+  assert.deepEqual(openKnocks(chat({}), now + KNOCK_WAIT), []);
 });
