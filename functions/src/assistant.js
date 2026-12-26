@@ -554,12 +554,14 @@ export const BACKUP_PROVIDERS = {
 export const OPENAI_TOOLS = TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
 
 // المحادثة اللي فاتت نص بس (من view)، وبعدين لفّات الأدوات زي Gemini
-export async function runTurnOpenAI({ provider, apiKey, model, system, view = [], userText, deps, fetchImpl = fetch, timeoutMs = 60e3 }) {
+export async function runTurnOpenAI({ provider, apiKey, model, system, view = [], userText, deps, dialect = '', fetchImpl = fetch, timeoutMs = 60e3 }) {
   const P = BACKUP_PROVIDERS[provider];
   if (!P) throw new GeminiError(400, 'مزوّد مش معروف.');
   const messages = [{ role: 'system', content: system },
     ...view.slice(-20).map(v => ({ role: v.role === 'user' ? 'user' : 'assistant', content: String(v.text || '…') })),
-    { role: 'user', content: userText }];
+    { role: 'user', content: userText },
+    // الموديلات المفتوحة بتنسى اللهجة لو التعليمات في الأول بس: تذكير قصير بعد رسالة الشخص
+    { role: 'system', content: (dialect === 'sa' ? 'رد باللهجة السعودية البيضاء.' : 'رد بالعامية المصرية زي ما المصريين بيتكلموا (مش فصحى): "عندك"، "دلوقتي"، "إيه"، "مفيش".') + ' من غير عناوين أو جداول، وماتكتبش معرّفات داخلية زي brandId.' }];
   const proposals = [], usage = { input: 0, output: 0 };
   let text = '';
   for (let round = 0; round < MAX_ROUNDS; round++) {

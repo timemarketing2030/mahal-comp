@@ -147,7 +147,7 @@ test('المزوّد الاحتياطي (Groq): أدوات ومقترحات وم
   const r = await runTurnOpenAI({ provider: 'groq', apiKey: 'gsk_x', system: 's', view: [{ role: 'user', text: 'قبل' }, { role: 'assistant', text: 'رد' }], userText: 'سؤال', deps, fetchImpl: f });
   assert.equal(r.text, 'خلاص'); assert.equal(r.proposals.length, 1); assert.deepEqual(r.usage, { input: 15, output: 3 });
   assert.match(calls[0].url, /api\.groq\.com\/openai\/v1\/chat\/completions$/); assert.equal(calls[0].auth, 'Bearer gsk_x');
-  assert.equal(calls[0].b.model, 'openai/gpt-oss-120b'); assert.equal(calls[0].b.messages.length, 4);
+  assert.equal(calls[0].b.model, 'openai/gpt-oss-120b'); assert.equal(calls[0].b.messages.length, 5); assert.match(calls[0].b.messages[4].content, /المصرية/);
   const tools = calls[1].b.messages.filter(m => m.role === 'tool');
   assert.equal(tools.length, 2); assert.match(tools[1].content, /مستني تأكيد/);
   const bad = async () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'over capacity' } }) });

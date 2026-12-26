@@ -27,9 +27,15 @@ export async function render({ store, member, brands, user }) {
   const heavyBox = h('label', { class: 'small ai-heavy', title: 'للتحليل والتوزيع والخطط. من غيره المساعد بيختار لوحده.' }, heavy, ' 🧠 تقيل (Claude)');
   const histSel = h('select', { class: 'ai-hist' });
 
-  const ENGINE = { claude: '🧠 Claude', gemini: '⚡ Gemini', backup: '🛟 احتياطي' };
+  const ENGINE = { claude: '🧠 Claude', gemini: '⚡ Gemini', backup: '⚡ Groq' };
+  // ماركداون بسيط من غير HTML: **عريض** و«- » في أول السطر بتبقى «• »، و# العناوين بتتشال
+  const rich = text => String(text || '').split('\n').flatMap((line, i) => {
+    const l = line.replace(/^\s*#{1,6}\s+/, '').replace(/^(\s*)[-*]\s+/, '$1• ');
+    const parts = l.split(/\*\*(.+?)\*\*/g).map((t, j) => (j % 2 ? h('b', {}, t) : t.replace(/\*\*/g, '')));
+    return i ? ['\n', ...parts] : parts;
+  });
   const bubble = (role, text, actions = [], engine = null) => h('div', { class: 'ai-msg ' + role },
-    h('div', { class: 'ai-text' }, text),
+    h('div', { class: 'ai-text' }, ...(role === 'assistant' ? rich(text) : [text])),
     ...actions.map(a => actionCard(a)),
     engine ? h('div', { class: 'ai-engine' }, ENGINE[engine] || engine) : null);
 
