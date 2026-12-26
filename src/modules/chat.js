@@ -653,7 +653,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
     // 📞 مكالمة المحادثة: لو فيه رنة من آخر ساعة بندخل عليها من غير رنة جديدة (ومن جوه تقدر ترن تاني لو لقيت نفسك لوحدك)
     const callTitle = () => { const x = find(id) || e; return x.full || x.name; }; // وقت الضغطة: أسماء الخاص بتتحمّل بعد فتح المحادثة
     const liveCall = () => isDm ? null : last.find(m => isCallMsg(m) && Date.now() - new Date(m.at) < 3600e3); // الخاص = اتصال عادي: كل ضغطة رنة
-    const callBtn = embed || id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle())) : startCall(id, callTitle(), { meet: !!e.meet }); } });
+    const callBtn = embed || id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle()), { pre: true }) : startCall(id, callTitle(), { meet: !!e.meet }); } });
     const paintCall = () => { if (!callBtn) return; const on = callNow() === id; callBtn.textContent = on ? '📞 في المكالمة' : '📞'; callBtn.title = on ? 'افتح المكالمة' : 'مكالمة صوت وصورة مع أعضاء المحادثة'; callBtn.classList.toggle('on', on); };
     paintCall(); offCall?.(); offCall = onCallChange(() => { if (active === id && callBtn?.isConnected) { paintCall(); paint(); } });
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
