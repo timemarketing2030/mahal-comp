@@ -1,7 +1,7 @@
 // «تجربة المكالمات»: صفحة بسيطة نعرف منها إن الصوت والصورة بيعدّوا من كل بلد من غير VPN، قبل ما نبني المكالمات جوه الشات.
 // المكتبة بتتحمل أول ما تدوس «ادخل» بس. الغرفة = محادثة «الكل»، وبتتقفل لوحدها أول ما تسيب الصفحة.
 import { h, card } from '../core/ui.js';
-import { trialText, pathFrom, speedOf } from './calls-model.js';
+import { trialText, pathFrom, speedOf, regionUrls, regionPicker } from './calls-model.js';
 
 const CHAT = 'all';
 let lib;
@@ -44,7 +44,8 @@ export async function render({ store }) {
     r.on('disconnected', () => { if (room === r) ended('المكالمة اتقطعت. جرّب تدخل تاني.'); });
     for (const ev of ['participantConnected', 'participantDisconnected', 'trackSubscribed', 'trackUnsubscribed', 'trackMuted', 'trackUnmuted', 'localTrackPublished', 'localTrackUnpublished', 'activeSpeakersChanged', 'connectionStateChanged', 'audioPlaybackChanged'])
       r.on(ev, () => { if (room === r) paint(); });
-    try { await r.connect(auth.url, auth.token, { peerConnectionTimeout: 20e3, websocketTimeout: 15e3, ...(relay ? { rtcConfig: { iceTransportPolicy: 'relay' } } : {}) }); return r; }
+    const urls = regionUrls(auth.url); if (urls.length > 1) r.regionUrlProvider = regionPicker(urls);
+    try { await r.connect(urls[0], auth.token, { peerConnectionTimeout: 20e3, websocketTimeout: 8e3, ...(relay ? { rtcConfig: { iceTransportPolicy: 'relay' } } : {}) }); return r; }
     catch (e) { r.disconnect(); throw e; }
   }
 
