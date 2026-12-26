@@ -1267,3 +1267,8 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .chat-arch:hover { background:#f5f6f6; }
 .chat-arch.on { color:#027eb5; }
 .chat-arch.on b { color:var(--ink); text-align:end; }
+/* 📄 قارئ الملفات جوه الشات */
+.fv-stage { padding:0; }
+.fv-frame { width:100%; height:100%; border:0; background:#fff; }
+.fv-text { background:#fff; }
+.fv-media { max-width:100%; max-height:100%; }

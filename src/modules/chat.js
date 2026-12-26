@@ -651,7 +651,9 @@ export async function render({ store, member, user, brands = [] }) {
     const speedBtn = () => { const b = h('button', { class: 'aud-speed', title: 'سرعة التشغيل', onclick: ev => { ev.stopPropagation(); const a = b.parentNode.querySelector('audio'), r = { 1: 1.5, 1.5: 2, 2: 1 }[a.playbackRate] || 1; a.playbackRate = r; b.textContent = r + 'x'; } }, '1x'); return b; };
     const fileEl = f => /^audio\//.test(f.type) ? h('div', { class: 'msg-audio' }, h('span', {}, '🎤'), h('audio', { controls: true, preload: 'metadata', src: f.url }), speedBtn(), f.dur ? h('small', { class: 'muted' }, fmtDur(f.dur)) : null)
       : /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener', onclick: ev => { if (selIds.size || ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); viewImg(f.url); } }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
-      : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name }, h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))), h('span', { class: 'dl' }, '⬇'));
+      : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name, onclick: ev => { if (selIds.size || ev.ctrlKey || ev.metaKey || ev.target.closest('.dl')) return; ev.preventDefault(); viewFile(f); } },
+          h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))),
+          h('span', { class: 'dl', title: 'نزّل' }, '⬇'));
     const taskCardEl = (m, fileEl) => {
       const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
       const live = taskLive.get(t.id), last = taskLast.get(t.id) === m.id, st = (last && live?.mid === m.id && live.st) || t.state || 'open'; // كارت أجدد بيلغي اللي اتعمل من هنا
@@ -768,6 +770,34 @@ export async function render({ store, member, user, brands = [] }) {
     const escSel = ev => { if (!pane.isConnected) return document.removeEventListener('keydown', escSel); if (ev.key === 'Escape') { if (menuEl) closeMenu(); else selClear(); } };
     document.addEventListener('keydown', escSel);
     // ↪️ تحويل لمحادثة أو أكتر (لحد 5): المحتوى بيتنقل من الرسالة الأصلية على السيرفر
+    // 📄 الملف بيتفتح جوه الشات (PDF ووورد وإكسل وباوربوينت وفيديو ونص) من غير ما يطلّعك لصفحة تانية
+    function viewFile(f) {
+      document.querySelector('.img-view')?.remove();
+      const m = last.find(x => x.file?.url === f.url);
+      const t = f.type || '', name = f.name || 'ملف', ext = (name.split('.').pop() || '').toLowerCase();
+      const office = /word|excel|sheet|powerpoint|presentation|officedocument|msword|opendocument/.test(t) || ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods'].includes(ext);
+      const pdf = /pdf/.test(t) || ext === 'pdf', text = /^text\//.test(t) || ['txt', 'csv', 'json'].includes(ext);
+      // الكمبيوتر بيعرض الـ PDF بنفسه؛ الموبايل (أندرويد بالذات) لأ، فبنعرضه بقارئ جوجل. ملفات أوفيس بقارئ مايكروسوفت
+      const gview = u => 'https://docs.google.com/viewer?embedded=true&url=' + encodeURIComponent(u);
+      const body = /^video\//.test(t) ? h('video', { class: 'fv-media', src: f.url, controls: true, playsinline: true })
+        : pdf ? h('iframe', { class: 'fv-frame', title: name, src: matchMedia('(hover:hover) and (pointer:fine)').matches ? f.url : gview(f.url) })
+        : office ? h('iframe', { class: 'fv-frame', title: name, src: 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(f.url) })
+        : text ? h('iframe', { class: 'fv-frame fv-text', title: name, src: f.url })
+        : h('div', { class: 'sv-file' }, h('div', { class: 'big' }, fileIcon(t)), h('b', {}, name), h('small', {}, fmtSize(f.size || 0)), h('small', { class: 'iv-n' }, 'الملف ده مايتفتحش هنا، نزّله وافتحه.'));
+      let closed = false;
+      const close = (fromBack = false) => { if (closed) return; closed = true; view.remove(); document.removeEventListener('keydown', key); window.removeEventListener('popstate', onBack); if (!fromBack && history.state?.imgView) history.back(); };
+      const onBack = () => close(true), key = e => { if (e.key === 'Escape') close(); };
+      const view = h('div', { class: 'img-view file-view', role: 'dialog', 'aria-label': name },
+        h('div', { class: 'iv-head' },
+          h('button', { class: 'iv-btn', title: 'رجوع', onclick: () => close() }, '✕'),
+          h('div', { class: 'iv-who' }, h('b', {}, name), h('small', {}, [m ? (m.from === s.email ? 'إنت' : m.name || '') + ' · ' + when(m.at) : '', fmtSize(f.size || 0)].filter(Boolean).join(' · '))),
+          m && canFwd(m) ? h('button', { class: 'iv-btn', title: 'حوّله', onclick: () => { close(); forwardPick([m]); } }, '↪️') : null,
+          m ? h('button', { class: 'iv-btn', title: 'روح للرسالة', onclick: () => { close(); jump(m.id); } }, '💬') : null,
+          h('a', { class: 'iv-btn', title: 'نزّل', href: f.url, download: name, target: '_blank', rel: 'noopener' }, '⬇️')),
+        h('div', { class: 'iv-stage fv-stage' }, body));
+      document.body.append(view); document.addEventListener('keydown', key);
+      history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
+    }
     // 🖼️ الصورة بتفتح كبيرة جوه الشات (زي واتساب): تقليب بين صور المحادثة بالسحب أو الأسهم، تنزيل، تحويل، ورجوع بزرار الرجوع أو ✕ أو Esc
     function viewImg(url) {
       document.querySelector('.img-view')?.remove();
