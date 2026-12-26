@@ -67,7 +67,7 @@ export async function render(ctx) {
     catch (e) { console.warn('order lines', e.message); } finally { linesBusy = false; }
   }
   const linesOf = p => lines.get(String(p.id)) || (Array.isArray(p.items) ? p.items : []);
-  const inStore = p => { const u = p.admin || p.manual; return /^https:\/\//.test(u || '') ? h('a', { class: 'btn small', href: u, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null; };
+  const inStore = (p, cls = '') => { const u = p.admin || p.manual; return /^https:\/\//.test(u || '') ? h('a', { class: 'btn small ' + cls, href: u, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null; };
 
   // «أصدر» = إصدار مباشر على سلة من السيرفر: معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
   async function issue(refs = null, bankConfirmed = [], fraudAccepted = []) {
@@ -604,7 +604,7 @@ export async function render(ctx) {
   function orderCard(p) {
     const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '') || p.handoff?.status === 'open' && p.handoff.kind === 'teamTransfer';
     return h('div', { class: 'ff-order' },
-      h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || ''), inStore(p)),
+      h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || ''), ok ? inStore(p) : null),
       h('div', { class: 'ff-o-meta small' },
         p.courier ? h('span', { class: 'chip' }, '🚚 ' + (p.convert ? co(p.courier) + ' ← ' + (p.convertTo || 'الشركة البديلة') : now(p.courier))) : null,
         p.pickup ? h('span', { class: 'chip' }, '🏬 استلام من الفرع') : null,
@@ -620,6 +620,8 @@ export async function render(ctx) {
       ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز — هيدخل التجميعة لوحده، من غير بوليصة' : '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
+      // اللي محتاج قرار: الزرار تحت سبب الوقفة على طول، مش فوق جنب الاسم
+      ok ? null : h('div', { class: 'ff-files' }, inStore(p, 'primary')),
       handoffLine(p),
       bank && role !== 'viewer' ? transferBox(p) : null, fraudBox(p),
       role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
