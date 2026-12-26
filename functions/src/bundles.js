@@ -626,9 +626,14 @@ export async function amazonConfirm(db, WS, brandId, number, by) {
     const sec = (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data();
     const id = encodeURIComponent(String(number));
     const items = (await spGet(sec, sec, `/orders/v0/orders/${id}/orderItems`)).OrderItems || [];
+    // اتأكد بإيدنا من لوحة أمازون قبل كده: نسجّلها متأكدة بدل ما نبعت تأكيد تاني
+    if (items.length && items.every(i => Number(i.QuantityOrdered) - Number(i.QuantityShipped || 0) <= 0)) {
+      await mark({ confirmed: new Date().toISOString(), confirmError: null });
+      return { ok: true, already: true };
+    }
     const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'amazon').where('number', '==', String(number)).limit(1).get();
     const marketplaceId = q.docs[0]?.data()?.ext?.amazon?.marketplaceId || AMAZON.marketplaces.SA;
-    const body = amazonShipmentBody({ marketplaceId, items, tracking: row.tracking, carrier: /أرامكس|aramex/i.test(row.courier || '') ? 'Aramex' : (row.courier || 'Aramex'), shipDate: row.at || new Date() });
+    const body = amazonShipmentBody({ marketplaceId, items, tracking: row.tracking, carrier: row.courier, shipDate: row.at || new Date() });
     await spPost(sec, sec, `/orders/v0/orders/${id}/shipmentConfirmation`, body);
     await mark({ confirmed: new Date().toISOString(), confirmError: null });
     await db.collection(`${WS}/events`).add({ type: 'amazon_confirm', brandId, by: by || null, at: new Date(), text: `تأكيد شحن أمازون ${number} برقم ${row.tracking}` });

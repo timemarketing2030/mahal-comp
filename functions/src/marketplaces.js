@@ -216,13 +216,19 @@ export async function amazonPatchOffer(s, sellerId, sku, payload) {
 }
 
 // جسم confirmShipment (Orders v0): كل منتجات الطلب في طرد واحد برقم تتبع الناقل.
-// أرامكس مش مضمونة في قايمة CarrierCode بتاعة أمازون، فبنبعت Other + الاسم (أمازون بتقبل ده في كل الأسواق).
+// الناقل لازم يبقى باسمه في قايمة أمازون: السعودية بترفض Other بـ InvalidCarrier (اتجرّب 26-12-2026). الاسم اللي برّه القايمة بيتبعت Other.
+const AMAZON_CARRIERS = ['Aramex', 'SMSA', 'DHL', 'FedEx', 'UPS', 'NAQEL EXPRESS', 'Saudi Post', 'iMile', 'JT Express', 'AJEX Logistics', 'Starlinks', 'SHIPA', 'ZAJEL Courier Services'];
+const CARRIER_AR = [[/أرامكس|ارامكس|aramex/i, 'Aramex'], [/سمسا|smsa/i, 'SMSA'], [/ناقل|naqel/i, 'NAQEL EXPRESS'], [/سبل|saudi post|spl/i, 'Saudi Post']];
+export function amazonCarrier(name) {
+  const n = String(name || 'Aramex').trim(), hit = CARRIER_AR.find(([re]) => re.test(n))?.[1] || AMAZON_CARRIERS.find(c => c.toLowerCase() === n.toLowerCase());
+  return hit ? { carrierCode: hit, carrierName: hit } : { carrierCode: 'Other', carrierName: n };
+}
 export function amazonShipmentBody({ marketplaceId, items, tracking, carrier = 'Aramex', method = 'Standard', shipDate = new Date() }) {
   const list = (items || []).filter(i => i.OrderItemId && Number(i.QuantityOrdered) - Number(i.QuantityShipped || 0) > 0)
     .map(i => ({ orderItemId: String(i.OrderItemId), quantity: Number(i.QuantityOrdered) - Number(i.QuantityShipped || 0) }));
   if (!list.length) fail('مفيش منتجات في الطلب لسه ماتشحنتش (يمكن اتأكد قبل كده).');
   if (!tracking) fail('ناقص رقم التتبع');
-  return { marketplaceId, packageDetail: { packageReferenceId: '1', carrierCode: 'Other', carrierName: carrier, shippingMethod: method,
+  return { marketplaceId, packageDetail: { packageReferenceId: '1', ...amazonCarrier(carrier), shippingMethod: method,
     trackingNumber: String(tracking), shipDate: new Date(shipDate).toISOString(), orderItems: list } };
 }
 
