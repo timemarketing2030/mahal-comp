@@ -293,6 +293,16 @@ export async function syncAll(db, WS) {
 // بين اللفّات، فالحل إنها تقفل بعد ما تخلص، واللفة الجاية تبدأ من نسخة جديدة بعنوان غالبًا مختلف.
 export const blockedByHost = results => (results || []).filter(r => r.type === 'woocommerce' && /HTTP 403\b/.test(r.error || '')).map(r => r.brandId);
 
+// الطلبات اللي اتمسحت من سلة قبل ما نعرف الحالة دي اتحفظت «معلّق»، فكانت بتتعدّ مفتوحة ومبيعات. بتتصلّح مرة مع أول تشغيلة لكل نسخة سيرفر.
+const healed = new Set();
+export async function healDeleted(db, WS, brandId) {
+  if (healed.has(brandId)) return 0;
+  const l = (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', '==', 'deleted').get()).docs.filter(d => d.data().status !== 'cancelled');
+  for (let i = 0; i < l.length; i += 400) { const w = db.batch(); l.slice(i, i + 400).forEach(d => w.update(d.ref, { status: 'cancelled' })); await w.commit(); }
+  healed.add(brandId);
+  return l.length;
+}
+
 // سلة «شبه لحظي»: كل دقيقتين بنقرا أول صفحة طلبات من سلة (طلب واحد للوسيط)، وأي طلب جديد أو حالته اتغيّرت
 // بنجيب تفاصيله وشحنته ونحفظه. شغال حتى لو تنبيهات سلة لسه رايحة لمكان تاني أو وقفت، وبيسجّل صحة الوصلة (healthRef).
 // الطلب «المش نضيف» اللي محتاج حد يبص عليه قبل الإصدار (زي إشعار لوحة الطلبات القديمة)
@@ -310,6 +320,7 @@ export async function sallaQuick(db, WS) {
       if (ch.type !== 'salla' || ch.status !== 'live' || !ch.secretKey) continue;
       const mark = async r => { try { const h = healthRef(db, WS, b.id), p = healthPatch((await h.get()).data(), r); if (p) await h.set(p, { merge: true }); } catch (e) { console.warn('salla health', e.message); } };
       try {
+        await healDeleted(db, WS, b.id).catch(e => console.warn('salla deleted', e.message));
         const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
         if (!s?.accessToken) continue;
         const r = await sallaGet('https://api.salla.dev/admin/v2/orders?per_page=30&page=1', s.accessToken);

@@ -7,6 +7,7 @@ const STATUS = {
   payment_pending: 'pending_payment', under_review: 'new', in_progress: 'preparing',
   completed: 'shipped', delivering: 'shipped', delivered: 'delivered', shipped: 'shipped',
   canceled: 'cancelled', cancelled: 'cancelled', refunded: 'refunded', restored: 'refunded',
+  deleted: 'cancelled', // اتمسح من لوحة سلة: مش مفتوح ومش مبيعات
 };
 
 const amount = v => num(typeof v === 'object' && v ? v.amount : v);

@@ -390,6 +390,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     if (!c) return;
     // اللي يقدر يفتح كامبين (الميديا باير ومديري البراند ومدير النظام): فتح الكامبين لازم يبان له حتى لو مفيش قطعة عنده دلوقتي
     if (c.camps) out.push({ icon: '📣', text: c.camps.active ? 'كامبينات شغالة تتابعها' : 'مفيش كامبين مفتوح دلوقتي — افتح كامبين جديدة', count: c.camps.active, href, tab: 'content:content-camps' });
+    for (const w of c.others) out.push({ icon: '🎬', text: `قطع محتوى واقفة عند «${w.name}»${w.who.length ? ' (' + w.who.join('، ') + ')' : ''}`, count: w.n, href, warn: w.late > 0, kind: 'team' });
     if (!c.n) return;
     if (c.late) out.push({ icon: '⏰', text: 'قطع محتوى متأخرة عن ميعادها عندك', count: c.late, href, warn: true });
     out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late });

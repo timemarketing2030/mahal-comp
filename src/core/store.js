@@ -7,6 +7,8 @@ import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 
 // اسم الجهاز في السجل (من غير تفاصيل زيادة)
 export const deviceName = () => { const u = navigator.userAgent; const os = u.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || ''; const br = /Edg\//.test(u) ? 'Edge' : /SamsungBrowser/.test(u) ? 'Samsung' : /CriOS|Chrome\//.test(u) ? 'Chrome' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /Safari/.test(u) ? 'Safari' : ''; return [os, br].filter(Boolean).join(' · '); };
+// طلب اتمسح من سلة ومحفوظ «معلّق»: مش مفتوح ولا مبيعات
+const trueStatus = o => o.rawStatus === 'deleted' && o.status !== 'cancelled' ? { ...o, status: 'cancelled' } : o;
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 export const iosNotInstalled = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !isStandalone();
 // كتم الجهاز ده بس: تسجيله في الإشعارات بيتشال (فالسيرفر مابيبعتلوش push) ومفيش صوت جوه المنصة، ومابيتسجلش تاني لحد ما يرجع.
@@ -489,15 +491,15 @@ async function firebaseStore() {
       return (await all(ws('events'), fs.orderBy('at', 'desc'), fs.limit(limit))).map(e => ({ ...e, at: e.at?.toDate?.().toISOString() || '' }));
     },
     async orders(brandId, { limit = 100 } = {}) {
-      return all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit));
+      return (await all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit))).map(trueStatus);
     },
     // طلب برقمه (رقم الطلب في الشات بيفتح ملخصه)
     async orderByNumber(brandId, n) {
-      return all(ws('brands', brandId, 'orders'), fs.where('number', '==', String(n)), fs.limit(3));
+      return (await all(ws('brands', brandId, 'orders'), fs.where('number', '==', String(n)), fs.limit(3))).map(trueStatus);
     },
     // طلبات فترة (كل المنصات) — شرط على حقل واحد فمش محتاج فهرس مركّب، والقناة بتتفلتر في الصفحة
     async ordersSince(brandId, since) {
-      return all(ws('brands', brandId, 'orders'), fs.where('createdAt', '>=', since), fs.orderBy('createdAt', 'desc'), fs.limit(5000));
+      return (await all(ws('brands', brandId, 'orders'), fs.where('createdAt', '>=', since), fs.orderBy('createdAt', 'desc'), fs.limit(5000))).map(trueStatus);
     },
     // بيانات الأقسام: brands/<b>/m/<module>/<collection>/<id>
     async backupStatus() { return all(ws('backup')); },
