@@ -1,6 +1,6 @@
-// «قايمة النهارده» في صفحتي (الثابت بالدور + اللي العضو بيكتبه لنفسه)، و«إنجاز قوايم الفريق» في متابعة الفريق.
+// «التودو»: بند لوحده تحت «صفحتي»، فيه «قايمة النهارده» (الثابت بالدور + اللي العضو بيكتبه لنفسه)، و«إنجاز قوايم الفريق» في متابعة الفريق.
 // البنود والمواعيد في core/todo-model.js، والتعديل من الإدارة ← قوايم الشغل (todo-admin.js).
-import { h } from '../core/ui.js';
+import { h, card, empty } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { doneToast, reopen } from '../core/task-undo.js';
@@ -130,6 +130,21 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
       save(g, i, v).catch(e => console.warn('todo auto', e));
     }
   } };
+}
+
+// صفحة «التودو»: القايمة، والعدّادات بتوصلها من نفس قراية لوحات البراندات في «صفحتي»
+export async function render(ctx) {
+  const { store, user, member, brands } = ctx, wrap = h('div', { class: 'grid' });
+  const open = (await store.tasks(user.email).catch(() => [])).filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
+    .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
+  const hand = open.filter(t => t.ref?.kind === 'handoff'), todo = await todoCard({ ...ctx, tasks: open.filter(t => !hand.includes(t)) });
+  // طلب محوّل من التجهيز بيتقفل بقرار (مش علامة)، فمكانه لوحة البراند في «صفحتي»
+  if (hand.length) wrap.append(card(null, h('a', { class: 'td-open', href: '#/all/mytasks' }, `🔴 ${hand.length === 1 ? 'طلب واقف' : hand.length + ' طلبات واقفة'} على ردك. افتحها من «صفحتي» ←`)));
+  if (!todo) { wrap.append(card('📝 التودو', empty('مفيش قايمة ليك لسه.'))); return wrap; }
+  wrap.append(todo.el);
+  const { collectTasks } = await import('./home.js');
+  for (const b of brands) { const stat = new Map(); collectTasks({ store, brand: b, member, user, mine: [], stat }).then(() => todo.stats(b.id, stat)).catch(e => console.warn('todo stats', e)); }
+  return wrap;
 }
 
 // كل عضو خلّص كام من قايمته النهارده والأسبوع ده، والفاضل عليه. بنوده الشخصية مابتظهرش.
