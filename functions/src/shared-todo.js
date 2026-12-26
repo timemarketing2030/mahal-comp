@@ -1,5 +1,5 @@
 // التودو المشترك: قايمة باسم حاجة معيّنة بين اتنين أو أكتر، وكلهم يعلّموا ويضيفوا. من غير firebase عشان الوضع التجريبي يستخدم نفس المنطق.
-// المستند: { title, by, byName, members: [إيميلات], names: { إيميل: اسم }, items: [{ id, text, due?, done, doneBy, by, steps?: [{ id, text, done }] }], updatedAt }
+// المستند: { title, by, byName, members: [إيميلات], names: { إيميل: اسم }, items: [{ id, text, due?, done, doneBy, by, steps?: [{ id, text, done }] }], updatedAt, seen: { إيميل: امتى فتحها } }
 // القراية لأعضائها بس (firestore.rules)، والكتابة من teamTask action 'share' بس.
 export const SHARE_MAX = { items: 50, steps: 20, people: 20, text: 140 };
 const clean = v => String(v ?? '').trim().slice(0, SHARE_MAX.text);
@@ -33,7 +33,7 @@ export function applyShare(doc, me, a = {}, people = [], now = new Date().toISOS
     if (!w.length) fail('اختار حد واحد على الأقل.');
     if (w.length >= SHARE_MAX.people) fail(`أقصى حاجة ${SHARE_MAX.people} شخص في القايمة.`);
     if (items.length > SHARE_MAX.items) fail(`أقصى حاجة ${SHARE_MAX.items} بند في القايمة.`);
-    return { doc: { title, by: me.email, byName: nameOf(me), members: [me.email, ...w.map(p => p.email)], names: Object.fromEntries([me, ...w].map(p => [p.email, nameOf(p)])), items, updatedAt: now }, tell: { to: w.map(p => p.email), kind: 'new' } };
+    return { doc: { title, by: me.email, byName: nameOf(me), members: [me.email, ...w.map(p => p.email)], names: Object.fromEntries([me, ...w].map(p => [p.email, nameOf(p)])), items, seen: { [me.email]: now }, updatedAt: now }, tell: { to: w.map(p => p.email), kind: 'new' } };
   }
   if (!doc || !doc.members?.includes(me.email)) fail('القايمة مش موجودة أو مابقتش متشاركة معاك.');
   const own = doc.by === me.email, d = { ...doc, updatedAt: now }, item = () => doc.items.find(i => i.id === a.item) || fail('البند ده اتشال.');
@@ -41,6 +41,7 @@ export function applyShare(doc, me, a = {}, people = [], now = new Date().toISOS
   // تعليم آخر بند بيبلّغ الباقي إن القايمة خلصت
   const closed = n => (sharedLeft(doc) && !sharedLeft(n) ? { doc: n, tell: { to: others(n), kind: 'done' } } : { doc: n });
   switch (a.op) {
+    case 'seen': return { doc: doc.seen?.[me.email] ? doc : { ...doc, seen: { ...doc.seen, [me.email]: now } } };
     case 'add': {
       const i = cleanItem(a, me.email); if (!i.text) fail('اكتب البند.');
       if (doc.items.length >= SHARE_MAX.items) fail(`أقصى حاجة ${SHARE_MAX.items} بند في القايمة.`);
@@ -62,7 +63,7 @@ export function applyShare(doc, me, a = {}, people = [], now = new Date().toISOS
       const want = [...new Set((Array.isArray(a.with) ? a.with : []).map(e => String(e).toLowerCase()))].filter(e => e !== me.email), keep = want.filter(e => doc.members.includes(e)), w = pick(want.filter(e => !doc.members.includes(e)));
       if (!keep.length && !w.length) fail('اختار حد واحد على الأقل، أو امسح القايمة.');
       if (keep.length + w.length >= SHARE_MAX.people) fail(`أقصى حاجة ${SHARE_MAX.people} شخص في القايمة.`);
-      return { doc: { ...d, members: [me.email, ...keep, ...w.map(p => p.email)], names: { ...doc.names, ...Object.fromEntries(w.map(p => [p.email, nameOf(p)])) } }, ...(w.length ? { tell: { to: w.map(p => p.email), kind: 'new' } } : {}) };
+      return { doc: { ...d, members: [me.email, ...keep, ...w.map(p => p.email)], seen: Object.fromEntries(Object.entries(doc.seen || {}).filter(([e]) => e === me.email || keep.includes(e))), names: { ...doc.names, ...Object.fromEntries(w.map(p => [p.email, nameOf(p)])) } }, ...(w.length ? { tell: { to: w.map(p => p.email), kind: 'new' } } : {}) };
     }
     case 'leave': { const members = others(doc); if (!members.length) return { doc: null }; // اللي عملها لو خرج، أول واحد بعده بياخد مكانه
       return { doc: { ...d, members, ...(own ? { by: members[0], byName: doc.names?.[members[0]] || members[0] } : {}) } }; }

@@ -48,6 +48,7 @@ import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
+import { gotPatch, stageTimes } from './task-stage.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -2680,7 +2681,7 @@ export const assistantAct = onCall({ region: 'europe-west1', timeoutSeconds: 120
 });
 
 // مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'step', id, step, done | drop | add} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
-const TODO_SYNC = ['done', 'step', 'reopen', 'approve', 'unapprove', 'rework'];
+const TODO_SYNC = ['done', 'seen', 'step', 'reopen', 'approve', 'unapprove', 'rework'];
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const r = await teamTaskRun(req), id = String(req.data?.id || '').replace(/\//g, '');
   if (id && TODO_SYNC.includes(req.data?.action)) await syncTodoCard(id);
@@ -2723,7 +2724,7 @@ async function teamTaskRun(req) {
     // طلب عمله الفريق بتحويل بنكي: لازم يختار، عشان «خلصت» من شاشة تانية ماتتحسبش تأكيد إن الفلوس وصلت
     const decision = hand && t.ref.what === 'teamTransfer' ? String(req.data?.decision || '') : null;
     if (decision !== null && !DECISIONS.includes(decision)) throw new HttpsError('failed-precondition', 'افتح المهمة من «مهامي» واختار: متأكد من التحويل، أو محتاج تأكيد المالك. لو الاختيارين مش ظاهرين حدّث الصفحة.');
-    await ref.update({ done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
+    await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
     await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
@@ -2739,7 +2740,7 @@ async function teamTaskRun(req) {
     return db.runTransaction(async tx => {
       const t = (await tx.get(ref)).data();
       let steps; try { steps = req.data?.add != null ? ai.addStep(t, me.email, req.data.add) : req.data?.drop === true ? ai.dropStep(t, me.email, String(req.data?.step || '')) : ai.markStep(t, me.email, String(req.data?.step || ''), req.data?.done === true); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
-      tx.update(ref, { steps });
+      tx.update(ref, { steps, ...(t.assignee === me.email ? { ...gotPatch(t, new Date()), ...(req.data?.done === true ? { stepAt: new Date() } : {}) } : {}) });
       return { ok: true, steps };
     });
   }
@@ -2775,10 +2776,20 @@ async function teamTaskRun(req) {
     return { ok: true, state: 'done' };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
+  // view + ids: المهام ظهرت على شاشته («شافها»)، من غير ما يدوس حاجة
+  if (action === 'seen' && req.data?.view === true) {
+    const ids = [...new Set((Array.isArray(req.data.ids) ? req.data.ids : []).map(String))].filter(x => /^[\w-]{1,60}$/.test(x)).slice(0, 50);
+    if (!ids.length) return { ok: true };
+    const docs = (await db.getAll(...ids.map(i => db.doc(`${WS}/tasks/${i}`)))).filter(d => d.exists && d.data().assignee === me.email && !d.data().done && !d.data().viewedAt);
+    if (docs.length) { const b = db.batch(); docs.forEach(d => b.update(d.ref, gotPatch(d.data(), new Date(), true))); await b.commit(); }
+    const cards = new Map(docs.filter(d => d.data().talk?.msg).map(d => [d.data().talk.msg, d.id])); // كذا بند في نفس الكارت = تحديث واحد
+    await Promise.all([...cards.values()].map(syncTodoCard));
+    return { ok: true };
+  }
   if (action === 'seen') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
-    if (!t.seenAt) await ref.update({ seenAt: new Date() });
+    const up = gotPatch(t, new Date()); if (up) await ref.update(up);
     return { ok: true };
   }
   // ملاحظات شغل معيّن في قسم (منتج، قطعة محتوى…)
@@ -2788,7 +2799,7 @@ async function teamTaskRun(req) {
     const s = await db.collection(`${WS}/tasks`).where('ref.key', '==', r.key).limit(100).get();
     const iso = v => v?.toDate?.().toISOString() || null;
     return ai.notesFor(me, req.data.brandId, req.data.module, s.docs.map(d => ({ id: d.id, ...d.data() })))
-      .map(t => ({ id: t.id, title: t.title, details: t.details || '', assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, note: t.note || null, approved: !!t.approvedAt, cancelled: !!t.cancelled, at: iso(t.at), seenAt: iso(t.seenAt), doneAt: iso(t.doneAt) }))
+      .map(t => ({ id: t.id, title: t.title, details: t.details || '', assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, note: t.note || null, approved: !!t.approvedAt, cancelled: !!t.cancelled, at: iso(t.at), seenAt: iso(t.seenAt), viewedAt: iso(t.viewedAt), doneAt: iso(t.doneAt) }))
       .sort((a, b) => String(b.at).localeCompare(String(a.at)));
   }
   if (action === 'people') {
@@ -2820,7 +2831,7 @@ async function teamTaskRun(req) {
       return { ok: true, state: 'approved' };
     }
     if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
-    await ref.update({ done: false, doneAt: null, approvedAt: null, reworkNote: note, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
+    await ref.update({ done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
@@ -2828,9 +2839,12 @@ async function teamTaskRun(req) {
   // مهام شخص مفتوحة (للمنشن في الشات): اللي نزّلتها أنا أو اللي في فريقي
   // كل المهام المفتوحة اللي تخصّني (نزّلتها، أو عليّ، أو في فريقي) عشان منشن المهمة في الشات
   if (action === 'open') {
-    const s = await db.collection(`${WS}/tasks`).where('done', '==', false).limit(500).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' , ...(t.steps ? { steps: t.steps } : {}) }))
+    // brandId: براند واحد بس. review: ومعاهم اللي خلص آخر أسبوعين ولسه مااتعتمدش
+    const T = db.collection(`${WS}/tasks`), only = String(req.data?.brandId || '');
+    const [s, fin] = await Promise.all([T.where('done', '==', false).limit(500).get(), req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
+    const seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
+    return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   if (action === 'of') {
@@ -2843,7 +2857,7 @@ async function teamTaskRun(req) {
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).map(t => ({ ...t, at: t.at?.toDate?.().toISOString() || null, doneAt: t.doneAt?.toDate?.().toISOString() || null, approvedAt: t.approvedAt?.toDate?.().toISOString() || null }))
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).map(t => ({ ...t, ...stageTimes(t) }))
       .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
   }
   throw new HttpsError('invalid-argument', 'طلب مش معروف.');

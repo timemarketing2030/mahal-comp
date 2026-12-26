@@ -1343,3 +1343,7 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .st-lists { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:12px; margin-top:12px; align-items:start; } .st-list { border:1px solid var(--line); border-radius:14px; padding:12px; min-width:0; } .st-list h4 { margin:0; font-size:1.05em; color:var(--ink); overflow-wrap:anywhere; } .st-with { margin:4px 0; overflow-wrap:anywhere; } .st-items { list-style:none; margin:0; padding:0; } .st-card .td-steps { flex:0 0 100%; } .st-list .td-bar { margin:8px 0; }
 /* التودو المشترك مش متاح (القواعد لسه مانزلتش): مايظهرش هو ولا زرار 👥 على البنود */
 .st-card[hidden], .grid:has(> .st-card[hidden]) .td-share { display:none; }
+/* وضع المهمة: واقفة فين ومين استلم */
+.tk-stage { margin-top:4px; font-size:.9em; min-width:0; } .tk-stage summary { cursor:pointer; list-style:none; overflow-wrap:anywhere; } .tk-stage summary::-webkit-details-marker { display:none; } .tk-stage summary::after { content:' ▾'; color:var(--muted); font-size:.85em; } .tk-stage[open] summary::after { content:' ▴'; }
+.tk-stage ul { list-style:none; margin:6px 0 2px; padding:0 10px 0 0; border-inline-start:2px solid var(--line); padding-inline-start:10px; } .tk-stage li { padding:2px 0; overflow-wrap:anywhere; }
+.td-got { flex:none; border:1px solid var(--line); background:var(--card); cursor:pointer; font:inherit; font-size:.82em; color:inherit; min-height:32px; } .st-seen { display:block; }

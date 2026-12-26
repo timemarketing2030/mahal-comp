@@ -7,6 +7,7 @@ import { moduleById } from './index.js';
 import { modulesFor } from '../core/permissions.js';
 import { isSaudi } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
+import { markViewed } from '../core/task-stage.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
 const LINES = [
@@ -75,6 +76,7 @@ export async function render(ctx) {
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
   const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
+  markViewed(store, user, open);
   // مهام عامة (من غير براند) في كارت لوحدها، ومهام كل براند جوه لوحته
   const general = open.filter(t => !t.brandId);
   if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,

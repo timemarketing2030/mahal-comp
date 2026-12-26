@@ -153,7 +153,7 @@ export function taskCard(t) {
 }
 // سطر في كارت «📝 تودو» (كذا مهمة لنفس الشخص في رسالة واحدة): الكارت + المهام الفرعية بحالتها
 export const TODO_LINES = 20;
-export const todoLine = t => ({ ...taskCard(t), ...(t.cancelled ? { cancelled: true } : {}), ...(t.steps?.length ? { steps: t.steps.slice(0, 30).map(s => ({ id: String(s.id), text: String(s.text || '').slice(0, 140), done: !!s.done })) } : {}) });
+export const todoLine = t => ({ ...taskCard(t), ...(t.cancelled ? { cancelled: true } : {}), ...(t.seenAt ? { got: 'got' } : t.viewedAt ? { got: 'viewed' } : {}), ...(t.steps?.length ? { steps: t.steps.slice(0, 30).map(s => ({ id: String(s.id), text: String(s.text || '').slice(0, 140), done: !!s.done })) } : {}) });
 export const todoIds = ids => [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter(x => /^[\w-]{1,60}$/.test(x)).slice(0, TODO_LINES);
 // القايمة بتتبعت من اللي نزّل مهامها بس، وكلها لنفس الشخص، وهو لازم يكون شايف المحادثة
 export const todoLines = (tasks, email, sees) => tasks.length && tasks.every(t => t && !t.cancelled && t.by === email && t.assignee === tasks[0].assignee) && sees(tasks[0].assignee) ? tasks.map(todoLine) : null;

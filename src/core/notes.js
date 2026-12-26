@@ -6,9 +6,10 @@ import { uiError, uiPrompt } from './dialog.js';
 import { isLeader } from './permissions.js';
 import { doneToast, reopenBtn } from './task-undo.js';
 import { chatAboutTask, taskOther } from './chat.js';
+import { markViewed } from './task-stage.js';
 
 const fmt = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso)) : '';
-export const noteState = t => t.done ? '✓ خلصت' : t.seenAt ? '👁️ استلم' : '⏳ لسه ماشافهاش';
+export const noteState = t => t.done ? '✓ خلصت' : t.seenAt ? '✋ استلمها' : t.viewedAt ? '👁️ شافها' : '⏳ لسه ماشافهاش';
 
 export function workNotes({ store, member, user, brand, module, ref, suggest = [] }) {
   const me = String(user?.email || member?.email || '').toLowerCase();
@@ -20,14 +21,14 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
     let rows = [];
     try { rows = await store.call('teamTask', { action: 'ref', brandId: brand.id, module, id: ref.id }); } catch { rows = []; }
     sum.textContent = `📝 ملاحظات على الشغل ده${rows.length ? ` (${rows.length})` : ''}`;
-    if (rows.some(t => !t.done && t.assignee === me)) box.open = true;
+    if (rows.some(t => !t.done && t.assignee === me)) { box.open = true; markViewed(store, user, rows); }
     list.replaceChildren(...rows.map(t => {
       const li = h('li', {}, h('b', {}, t.byName || t.by, ' ← ', t.assigneeName || t.assignee, ': '), t.title,
         t.details ? h('div', { style: { whiteSpace: 'pre-line' } }, t.details) : null,
         h('div', { class: 'muted' }, fmt(t.at), ' · ', noteState(t), t.note ? ' · 💬 ' + t.note : '',
           taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'link', title: 'كلّمه في الشات عن الملاحظة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, ' · 💬 كلّمه') : null));
       if (t.assignee === me && !t.done) li.append(h('div', { class: 'chips' },
-        t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; } } }, '👁️ استلمت'),
+        t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; } } }, '✋ استلمت'),
         h('button', { class: 'primary', onclick: async e => {
           const note = await uiPrompt('تحب ترد بكلمة؟ (اختياري)', '', { long: true, ok: '✓ خلصت' }); if (note === null) return;
           e.target.disabled = true; try { await store.call('teamTask', { action: 'done', id: t.id, note }); load(); doneToast(store, t, load); } catch (x) { uiError(x.message); e.target.disabled = false; }

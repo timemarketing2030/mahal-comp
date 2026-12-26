@@ -72,13 +72,18 @@ export function sharedBox({ store, user }) {
       inp.disabled = true; try { await act({ op: 'add', id, text, due: due.value }); inp.value = ''; due.value = ''; } catch (x) { uiError(x.message); } inp.disabled = false; inp.focus(); } },
       h('div', { class: 'td-add' }, inp, h('button', { class: 'primary' }, 'ضيف')), h('div', { class: 'td-opts' }, h('label', { class: 'td-due' }, '📅', due)));
     forms.set(id, f); return f; };
+  // مين فتح القايمة ومين لسه (اللي عملها معروف إنه شايفها)
+  const seenLine = d => { const l = d.members.filter(e => e !== me && e !== d.by), n = e => d.names?.[e] || e, y = l.filter(e => d.seen?.[e]), no = l.filter(e => !d.seen?.[e]);
+    return [y.length ? h('span', { class: 'st-seen' }, ` 👁️ شافها: ${y.map(n).join('، ')}`) : null, no.length ? h('span', { class: 'st-seen' }, ` ⏳ لسه ماشافهاش: ${no.map(n).join('، ')}`) : null]; };
+  const told = new Set();
+  const tell = () => { if (document.hidden) return; for (const d of lists) if (!d.seen?.[me] && !told.has(d.id)) { told.add(d.id); store.call('teamTask', { action: 'share', op: 'seen', id: d.id }).catch(e => console.warn('shared seen', e.message)); } };
   const listEl = d => {
     const n = d.items.length, k = d.items.filter(i => i.done).length, own = d.by === me;
     const leave = safe(async () => { if (await uiConfirm(`«${d.title}» هتختفي من عندك، وهتفضل عند الباقي.`, { title: 'تخرج من القايمة؟', ok: 'اخرج', danger: true })) await act({ op: 'leave', id: d.id }); });
     const del = safe(async () => { if (await uiConfirm(`«${d.title}» هتتمسح من عند الكل ومش هترجع تاني.`, { title: 'تمسح القايمة؟', ok: 'امسح', danger: true })) await act({ op: 'delete', id: d.id }); });
     return h('div', { class: 'st-list', 'data-id': d.id },
       h('div', { class: 'td-head' }, h('h4', {}, d.title), h('span', { class: 'td-count' }, n ? `${k} من ${n}` : '')),
-      h('p', { class: 'muted small st-with' }, '👥 ', names(d, me).length ? 'مع ' + names(d, me).join('، ') : 'إنت بس دلوقتي', own ? '' : ` · عملها ${d.byName}`),
+      h('p', { class: 'muted small st-with' }, '👥 ', names(d, me).length ? 'مع ' + names(d, me).join('، ') : 'إنت بس دلوقتي', own ? '' : ` · عملها ${d.byName}`, seenLine(d)),
       h('div', { class: 'td-bar' }, h('i', { style: `width:${n ? Math.round(k / n * 100) : 0}%` })),
       h('ul', { class: 'st-items' }, [...d.items].sort((a, b) => !!a.done - !!b.done).map(i => itemRow(d, i))), addForm(d.id),
       h('div', { class: 'td-opts' }, own ? [chip('👥 غيّر الناس', false, () => editPeople(d)), chip('🗑️ امسح القايمة', false, del)] : chip('🚪 اخرج منها', false, leave)));
@@ -100,9 +105,10 @@ export function sharedBox({ store, user }) {
   const stop = store.watchShared(me, l => {
     if (l === null) { el.hidden = true; return; } // القواعد لسه مانزلتش على السيرفر
     lists = l; el.hidden = false;
-    busy() ? (waiting = true) : draw();
+    busy() ? (waiting = true) : draw(); tell();
   });
-  const bye = () => setTimeout(() => { if (el.isConnected) return; stop(); removeEventListener('hashchange', bye); }, 1000);
+  document.addEventListener('visibilitychange', tell);
+  const bye = () => setTimeout(() => { if (el.isConnected) return; stop(); removeEventListener('hashchange', bye); document.removeEventListener('visibilitychange', tell); }, 1000);
   addEventListener('hashchange', bye);
   return { el, share };
 }
