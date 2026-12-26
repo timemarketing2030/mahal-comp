@@ -2,6 +2,7 @@
 // الحالة جوه مستند التجميعة نفسه (bundles/{id}.pack). اللي دوره هنا بس مابيشوفش أسعار ولا مستني الإصدار، والتجميعات اللي ماتبعتتلوش مش بتتفتح.
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
+import { CH_NAME } from './channel-issue-model.js';
 
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
@@ -15,7 +16,7 @@ export const packersOf = (members, brandId) => (members || []).filter(m => m.bra
 export function packView(id, b) {
   const p = b.pack || {};
   return { id, channel: b.channel, status: p.status || 'new', at: p.at || null, byName: p.byName || '', note: p.note || '', seenAt: p.seenAt || null, doneAt: p.doneAt || null, doneBy: p.doneBy || '',
-    orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift,
+    orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift, ...(o.invoice ? { invoice: true } : {}),
       ...(o.pickup ? { pickup: true, paid: !!o.paid, due: o.due || 0 } : {}), // المبلغ بس للي هيتحصّل من العميل في المحل
       items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : { name: i.name || '', qty: i.qty || 1 })) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)],
       // وقت تجهيز الطلب: وقت علامته، ولو التجميعة اتقفلت من غير علامة يبقى وقت القفل
@@ -41,16 +42,16 @@ export async function sendToPack(db, WS, brandId, id, who, { members, notify, no
   const to = packersOf(members, brandId);
   if (!to.length) throw new Error('مفيش حد بدور «مجهز المحل» في البراند ده. حدّده من الإدارة ← الفريق.');
   const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), at = new Date();
-  const n = await db.runTransaction(async tx => {
+  const { n, channel } = await db.runTransaction(async tx => {
     const b = (await tx.get(ref)).data();
     if (!b) throw new Error('التجميعة مش موجودة');
     if (b.pack) throw new Error('التجميعة دي اتبعتت للمجهز قبل كده');
     if (!b.orders?.length) throw new Error('التجميعة فاضية');
     tx.update(ref, { ...(b.status === 'sent' ? {} : { status: 'sent', sentAt: at, sentBy: who.email }),
       pack: { status: 'new', at: at.toISOString(), by: who.email, byName: who.name || who.email, to: to.map(t => t.email), note: String(note).trim().slice(0, 500), ticks: {} } });
-    return b.orders.length;
+    return { n: b.orders.length, channel: b.channel };
   });
-  await notify(to.map(t => t.email), { type: 'order', key: `pack:${brandId}:${id}`, title: `📦 تجميعة جديدة للتجهيز (${n} طلب)`, body: note || `من ${who.name || who.email}. البوليصات والفواتير جوه.`, link: `#/${brandId}/packing`, brandId }, { email: who.email, name: who.name || '' })
+  await notify(to.map(t => t.email), { type: 'order', key: `pack:${brandId}:${id}`, title: `📦 تجميعة ${CH_NAME[channel] || ''} جديدة للتجهيز (${n} طلب)`, body: note || `من ${who.name || who.email}. البوليصات والفواتير جوه.`, link: `#/${brandId}/packing`, brandId }, { email: who.email, name: who.name || '' })
     .catch(e => console.warn('pack notify', e.message));
   return { ok: true, n, to: to.map(t => t.name) };
 }

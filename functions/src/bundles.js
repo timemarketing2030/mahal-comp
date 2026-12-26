@@ -3,10 +3,11 @@
 // الملفات بتتعمل من السيرفر وقت الطلب: البوليصات PDF واحد بنفس ترتيب الطلبات، والفواتير بيانات بتتطبع في المتصفح.
 import { PDFDocument } from 'pdf-lib';
 import { courierOf, relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
-import { spGet, spPost, AMAZON, amazonShipmentBody } from './marketplaces.js';
+import { spGet, spPost, AMAZON, amazonShipmentBody, amazonRecipient } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF } from './rules.js';
 import { resolveSecret } from './sync.js';
-import { aramexCreate } from './aramex.js';
+import { aramexCreate, aramexCities } from './aramex.js';
+import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
 
@@ -58,7 +59,8 @@ const riyadh = d => new Date(d.getTime() + 3 * 36e5);
 export const bundleId = (channel, d = new Date()) => { const r = riyadh(d).toISOString(); return `${channel}-${r.slice(0, 10).replace(/-/g, '')}-${r.slice(11, 16).replace(':', '')}`; };
 
 export const bundleRow = i => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', courier: i.courier || '', total: i.total || 0, items: i.items || null, gift: !!i.gift, admin: i.admin || null, at: new Date().toISOString(),
-  ...(i.pickup ? { pickup: true, paid: !!i.paid, due: i.paid ? 0 : i.due || 0, courier: '' } : {}) });
+  ...(i.pickup ? { pickup: true, paid: !!i.paid, due: i.paid ? 0 : i.due || 0, courier: '' } : {}),
+  ...(i.label ? { tracking: i.label.tracking, labelUrl: i.label.labelUrl || null, checked: true } : {}) }); // بوليصة طلعت من المنصة نفسها
 
 export async function addToBundle(db, WS, brandId, channel, items, by) {
   if (!items?.length) return null;
@@ -173,7 +175,7 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   for (const o of ship) {
     if (o.problem) { missing.push(`${o.ref}: ${o.problem}`); if (o.problemKind !== 'wrong') continue; }
     const url = o.labelUrl || labelUrlFor(o.courier, o.tracking, rules.labelUrls);
-    if (!url) { missing.push(`${o.ref}: ${o.tracking ? 'سلة ماادتش المنصة ملف بوليصة «' + (o.courier || 'الشركة') + '». حط رابطه من التجميعة' : 'البوليصة لسه ماطلعتش'}`); continue; }
+    if (!url) { missing.push(`${o.ref}: ${o.tracking && b.channel !== 'salla' ? 'رابط ملف البوليصة مارجعش من شركة الشحن. اطبعها من موقعها برقم ' + o.tracking : o.tracking ? 'سلة ماادتش المنصة ملف بوليصة «' + (o.courier || 'الشركة') + '». حط رابطه من التجميعة' : 'البوليصة لسه ماطلعتش'}`); continue; }
     try {
       const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -182,7 +184,7 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
     } catch (e) { missing.push(`${o.ref}: الملف ماتحمّلش (${String(e.message || e).slice(0, 60)})`); }
   }
   const pages = out.getPageCount();
-  return { name: `${ship.length} بوليصات ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
+  return { name: `${ship.length} بوليصات ${CH_NAME[b.channel] || b.channel}.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
 // بيانات الفواتير (الفاتورة الضريبية من سلة + أصناف الطلب) والمتصفح بيطبعها بنفس ترتيب الطلبات
@@ -364,18 +366,11 @@ export const PREP_OPEN = ['new', 'preparing', 'on_hold'];
 export const selfShipped = o => (CHANNEL_PREP[o.channel]?.self || ['AFN', 'FBN']).includes(Object.values(o.ext || {})[0]?.fulfillment);
 export const prepOrderUrl = o => { const u = CHANNEL_PREP[o.channel]?.orderUrl; return u ? u.replace('{number}', encodeURIComponent(o.number)) : null; };
 
-// ملف تجهيز منصة: طلباتها اللي بنشحنها إحنا ولسه ماتشحنتش، بصورة كل منتج (كتالوج المنصة لو متاح، وإلا من متجر البراند بالـ SKU)
-export async function channelPrep(db, WS, brandId, channel = 'amazon') {
-  if (channel === 'salla') throw new Error('طلبات المتجر بتتجهز من الإصدار والتجميعة');
-  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-  const ch = (brand.channels || []).find(c => c.type === channel && c.status === 'live');
-  if (!ch) throw new Error('المنصة دي مش متوصلة للبراند ده');
-  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('status', 'in', PREP_OPEN).limit(80).get();
-  const orders = q.docs.map(d => d.data()).filter(o => !selfShipped(o)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
-  if (!orders.length) return { orders: [], missing: [] };
+// روابط صور منتجات المنصة (كتالوج المنصة لو متاح، وإلا من متجر البراند بالـ SKU)، وبتتحفظ عشان المرة الجاية وشاشة المجهز
+async function channelPics(db, WS, brandId, channel, ch) {
   const sec = CHANNEL_PREP[channel]?.catalog && ch.secretKey ? (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data() : null;
   const cache = db.doc(`${WS}/brands/${brandId}/m/${channel === 'amazon' ? 'amazonImages' : channel + 'Images'}`), known = (await cache.get()).data() || {};
-  let sctx = null; const missing = [], fresh = {};
+  let sctx = null; const fresh = {};
   const urlFor = async it => {
     const key = String(it.productRef || it.sku || '').replace(/[./]/g, '_');
     if (key && known[key]) return known[key];
@@ -393,6 +388,19 @@ export async function channelPrep(db, WS, brandId, channel = 'amazon') {
     if (key && url) fresh[key] = url;
     return url;
   };
+  return { urlFor, save: async () => { if (Object.keys(fresh).length) await cache.set(fresh, { merge: true }); } };
+}
+
+// ملف تجهيز منصة: طلباتها اللي بنشحنها إحنا ولسه ماتشحنتش، بصورة كل منتج (كتالوج المنصة لو متاح، وإلا من متجر البراند بالـ SKU)
+export async function channelPrep(db, WS, brandId, channel = 'amazon') {
+  if (channel === 'salla') throw new Error('طلبات المتجر بتتجهز من الإصدار والتجميعة');
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
+  const ch = (brand.channels || []).find(c => c.type === channel && c.status === 'live');
+  if (!ch) throw new Error('المنصة دي مش متوصلة للبراند ده');
+  const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('status', 'in', PREP_OPEN).limit(80).get();
+  const orders = q.docs.map(d => d.data()).filter(o => !selfShipped(o)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  if (!orders.length) return { orders: [], missing: [] };
+  const missing = [], { urlFor, save } = await channelPics(db, WS, brandId, channel, ch);
   const out = [];
   for (const o of orders) {
     const items = [];
@@ -404,7 +412,7 @@ export async function channelPrep(db, WS, brandId, channel = 'amazon') {
     }
     out.push({ number: o.number, at: o.createdAt, city: o.customer?.city || '', status: o.status, url: prepOrderUrl(o), items });
   }
-  if (Object.keys(fresh).length) await cache.set(fresh, { merge: true });
+  await save();
   return { orders: out, missing };
 }
 export const amazonPrep = (db, WS, brandId) => channelPrep(db, WS, brandId, 'amazon');
@@ -427,8 +435,40 @@ export async function addChannelOrders(db, WS, brandId, channel, numbers, by) {
 export async function bundleOriginalInvoices(db, WS, brandId, id) {
   const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
   if (!b) throw new Error('التجميعة مش موجودة');
-  if (b.channel !== 'salla') return { pdf: null, missing: ['القناة دي مالهاش فواتير متجر'] };
+  if (b.channel !== 'salla') return channelInvoices(db, WS, brandId, b);
   return originalInvoices(db, WS, brandId, b.orders, `${b.orders.length} فواتير سلة.pdf`);
+}
+
+// ===== فواتير منصة خارجية (أمازون): المنصة بتعملها بعد تأكيد الشحن ومابتديهاش في الـ API، فبتترفع PDF على الطلب مرة واحدة =====
+// الملف فيه بيانات العميل، فبيتحفظ أجزاء في مستندات القواعد قافلاها (السيرفر بس)، من غير رابط عام.
+const PART = 900 * 1024;
+const invDoc = (db, WS, brandId, channel, ref) => db.doc(`${WS}/brands/${brandId}/channelInvoices/${channel}_${String(ref).replace(/\//g, '_')}`);
+export async function setInvoice(db, WS, brandId, id, orderRef, b64) {
+  const bref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), b = (await bref.get()).data(), ref = String(orderRef);
+  if (!b || b.channel === 'salla' || !(b.orders || []).some(o => String(o.ref) === ref)) throw new Error('الطلب مش في التجميعة دي');
+  const buf = Buffer.from(String(b64 || ''), 'base64');
+  if (buf.length > 4 * 1024 * 1024) throw new Error('الملف كبير (الحد 4 ميجا)');
+  let pages = 0; try { if (buf.subarray(0, 5).toString() === '%PDF-') pages = (await PDFDocument.load(buf, { ignoreEncryption: true })).getPageCount(); } catch { /* مش PDF سليم */ }
+  if (!pages) throw new Error('ده مش ملف PDF سليم. نزّل الفاتورة من لوحة المنصة وارفعها زي ما هي.');
+  const d = invDoc(db, WS, brandId, b.channel, ref), n = Math.ceil(buf.length / PART), at = new Date().toISOString(), v = String(Date.now());
+  for (let k = 0; k < n; k++) await d.collection('parts').doc(`${v}_${k}`).set({ data: buf.subarray(k * PART, (k + 1) * PART) });
+  await d.set({ v, n, pages, at });
+  await patchRows(db, bref, new Map([[ref, { invoice: at }]]));
+  return { ok: true, pages };
+}
+async function channelInvoices(db, WS, brandId, b) {
+  const out = await PDFDocument.create(), missing = [], nm = CH_NAME[b.channel] || b.channel;
+  for (const o of b.orders || []) {
+    const d = invDoc(db, WS, brandId, b.channel, o.ref), m = o.invoice ? (await d.get()).data() : null;
+    if (!m) { missing.push(`${o.ref}: فاتورة ${nm} لسه ماترفعتش`); continue; }
+    try {
+      const ps = await Promise.all(Array.from({ length: m.n }, (_, k) => d.collection('parts').doc(`${m.v}_${k}`).get()));
+      const src = await PDFDocument.load(Buffer.concat(ps.map(p => Buffer.from(p.data().data))), { ignoreEncryption: true });
+      for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
+    } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتقراش، ارفعه تاني (${String(e.message || e).slice(0, 60)})`); }
+  }
+  const pages = out.getPageCount();
+  return { name: `${(b.orders || []).filter(o => o.invoice).length} فواتير ${nm}.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
 // فواتير سلة الأصلية لأي طلبات [{ref, id}] في ملف واحد (التجميعة، أو طلب استلام من الفرع مالوش بوليصة)
@@ -489,34 +529,82 @@ async function shipFrom(db, WS, brandId, rules = {}) {
   return f;
 }
 
-export async function aramexShip(db, WS, brandId, { channel, number, to = {}, cod = 0, pieces = 1, weight = 0.5 }, rules = {}, by) {
+const aramexOf = brand => (brand.channels || []).find(c => c.type === 'aramex' && c.status === 'live' && c.secretKey);
+const recentBundles = async (db, WS, brandId, channel) => (await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(80).get()).docs.map(d => d.data()).filter(b => b.channel === channel);
+
+// «أصدر» لمنصة (معاينة من غير أي إصدار): الطلبات اللي محتاجة بوليصة، وبيانات المستلم مليانة من المنصة لو بتديها، والمدينة باسمها عند شركة الشحن
+export async function channelPlan(db, WS, brandId, channel, rules = {}) {
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-  const ax = (brand.channels || []).find(c => c.type === 'aramex' && c.status === 'live' && c.secretKey);
+  const ax = aramexOf(brand), ch = (brand.channels || []).find(c => c.type === channel && c.status === 'live');
   if (!ax) throw new Error('أرامكس مش متوصلة للبراند ده (الإدارة ← البراند ← القنوات ← أرامكس)');
-  if (!channel || !number) throw new Error('ناقص المنصة أو رقم الطلب');
+  if (!ch) throw new Error('المنصة دي مش متوصلة للبراند ده');
+  const [q, bs, axSec, sec] = await Promise.all([
+    db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('status', 'in', PREP_OPEN).limit(80).get(), recentBundles(db, WS, brandId, channel),
+    db.doc(`${WS}/secrets/${ax.secretKey}`).get().then(d => d.data()), channel === 'amazon' && ch.secretKey ? db.doc(`${WS}/secrets/${ch.secretKey}`).get().then(d => d.data()) : null]);
+  const rows = bs.flatMap(b => (b.orders || []).map(o => ({ ref: String(o.ref), tracking: o.tracking, sent: b.status !== 'open' })));
+  const orders = q.docs.map(d => d.data()).filter(o => !selfShipped(o) && !rows.some(r => r.ref === String(o.number) && r.tracking)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  if (!orders.length) return { orders: [], cities: [], from: { missing: [] }, auto: null };
+  const [cities, from] = await Promise.all([aramexCities(axSec), shipFrom(db, WS, brandId, rules)]);
+  const { urlFor, save } = await channelPics(db, WS, brandId, channel, ch), out = [];
+  let auto = sec ? { ok: true } : { ok: false, why: 'role' }; // أول «ممنوع» = مانسألش على الباقي
+  for (const o of orders) {
+    let got = null;
+    if (auto.ok) try { got = await amazonRecipient(sec, o.number); if (!got) auto = { ok: false, why: 'role' }; } catch (e) { auto = { ok: false, why: 'error', error: String(e.userMessage || e.message).slice(0, 200) }; }
+    const country = (got?.country || o.customer?.country || 'SA').toUpperCase(), raw = got?.city || o.customer?.city || '';
+    const to = { name: got?.name || o.customer?.name || '', phone: got?.phone || '', city: country === 'SA' ? matchCity(raw, cities) : raw, line: got?.line || '', postCode: got?.postCode || '', country };
+    const items = []; for (const i of o.items || []) items.push({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) });
+    out.push({ number: String(o.number), at: o.createdAt || null, city: raw, total: o.total || 0, currency: o.currency || 'SAR', cod: o.checks?.cod || o.payment?.method === 'COD' ? o.total || 0 : 0, items, to, filled: !!got, hold: channelHold(o, rules), url: prepOrderUrl(o),
+      sent: rows.some(r => r.ref === String(o.number) && r.sent) }); // اتبعت قبل كده من غير بوليصة من هنا: مايتعلّمش لوحده
+  }
+  await save();
+  return { orders: out, cities, auto, from: { name: from.name, city: from.city, missing: fromGaps(from, cities) } };
+}
+
+// قفل لكل طلب عشان ضغطتين (أو شخصين) مايطلعوش بوليصتين. لو أرامكس طلّعت البوليصة وحاجة وقعت بعدها، المحاولة الجاية بتكمّل بنفس البوليصة.
+const LOCK_MS = 5 * 60e3, UNSURE_MS = 15 * 60e3;
+async function takeLock(db, ref, by) {
+  return db.runTransaction(async tx => {
+    const l = (await tx.get(ref)).data(), age = l ? Date.now() - Date.parse(l.at) : 0;
+    if (l?.awb) return l;
+    if (l?.unsure && age < UNSURE_MS) throw new Error('المحاولة اللي فاتت انقطعت قبل رد أرامكس، وممكن البوليصة تكون طلعت. راجع حسابك على aramex.com، ولو مش هناك جرّب تاني بعد ربع ساعة.');
+    if (l && !l.unsure && age < LOCK_MS) throw new Error('الطلب ده بيتصدر دلوقتي من ضغطة تانية. استنى شوية وحدّث.');
+    tx.set(ref, { at: new Date().toISOString(), by: by || null });
+    return null;
+  });
+}
+
+export async function aramexShip(db, WS, brandId, { channel, number, to = {}, cod = 0, pieces = 1, weight }, rules = {}, by) {
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {}, ax = aramexOf(brand);
+  if (!ax) throw new Error('أرامكس مش متوصلة للبراند ده (الإدارة ← البراند ← القنوات ← أرامكس)');
+  if (!channel || !number || /\//.test(`${channel}${number}`)) throw new Error('ناقص المنصة أو رقم الطلب');
   // ماتتصدرش مرتين: لو الطلب في أي تجميعة وعليه بوليصة
-  const prev = (await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(80).get()).docs
-    .filter(d => d.data().channel === channel).flatMap(d => d.data().orders || []).find(o => String(o.ref) === String(number) && o.tracking);
+  const prev = (await recentBundles(db, WS, brandId, channel)).flatMap(b => b.orders || []).find(o => String(o.ref) === String(number) && o.tracking);
   if (prev) throw new Error(`الطلب ${number} ليه بوليصة قبل كده (${prev.tracking})`);
   const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('number', '==', String(number)).limit(1).get();
   const o = q.docs[0]?.data();
   if (!o) throw new Error('الطلب مش موجود في المنصة');
   if (selfShipped(o)) throw new Error('الطلب ده المنصة نفسها بتشحنه');
-  const consignee = { name: to.name || o.customer?.name || '', phone: String(to.phone || '').replace(/\s/g, ''), city: to.city || o.customer?.city || '', line: to.line || '', country: (to.country || o.customer?.country || 'SA').toUpperCase(), postCode: to.postCode || '' };
-  if (!consignee.name || !consignee.phone || !consignee.city || !consignee.line) throw new Error('ناقص بيانات المستلم: الاسم والجوال والمدينة والعنوان');
-  const shipper = await shipFrom(db, WS, brandId, rules);
-  if (!shipper.phone || !shipper.city || !shipper.line) throw new Error('عنوان الشحن «من» ناقص: اكتبه في قواعد الشغل ← 🚚 شركات الشحن');
-  const sec = (await db.doc(`${WS}/secrets/${ax.secretKey}`).get()).data();
+  if (!PREP_OPEN.includes(o.status)) throw new Error('الطلب ده مابقاش مفتوح (اتشحن أو اتلغى)');
+  const hold = channelHold(o, rules);
+  if (hold) throw new Error(`الطلب ${number} موقوف: ${hold}`);
+  const consignee = { name: to.name || o.customer?.name || '', phone: cleanPhone(to.phone), city: to.city || o.customer?.city || '', line: to.line || '', country: (to.country || o.customer?.country || 'SA').toUpperCase(), postCode: to.postCode || '' };
+  const sec = (await db.doc(`${WS}/secrets/${ax.secretKey}`).get()).data(), cities = await aramexCities(sec), shipper = await shipFrom(db, WS, brandId, rules);
+  const gap = missingOf(consignee, cities);
+  if (gap.length) throw new Error('بيانات المستلم ناقصة: ' + gap.join('، '));
+  if (consignee.country === 'SA') consignee.city = matchCity(consignee.city, cities);
+  const fromGap = fromGaps(shipper, cities);
+  if (fromGap.length) throw new Error(`عنوان الشحن «من» ناقص (${fromGap.join('، ')}): اكتبه في قواعد الشغل ← 🚚 شركات الشحن`);
+  shipper.city = matchCity(shipper.city, cities);
   const desc = (o.items || []).map(i => `${i.name || i.sku} x${i.qty || 1}`).join(', ').slice(0, 100) || 'Goods';
-  const r = await aramexCreate(sec, { ref: `${channel}-${number}`, shipper, consignee, pieces, weight, desc, cod: Number(cod) || 0, value: o.total || 0, currency: o.currency || 'SAR' });
-  const row = { ref: String(number), id: null, customer: consignee.name, city: consignee.city, courier: 'أرامكس', tracking: r.awb, labelUrl: r.labelUrl, checked: true,
-    total: o.total || 0, items: (o.items || []).map(i => ({ name: i.name || i.sku, qty: i.qty || 1 })), admin: prepOrderUrl(o), at: new Date().toISOString() };
-  const col = db.collection(`${WS}/brands/${brandId}/bundles`);
-  const open = (await col.where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
-  let id;
-  if (open) { const list = (open.data().orders || []).filter(x => String(x.ref) !== String(number)); list.push(row); await open.ref.update({ orders: list, updatedAt: new Date() }); id = open.id; }
-  else id = await addToBundle(db, WS, brandId, channel, [row], by);
-  if (!open) { const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`); const b = (await ref.get()).data(); await ref.update({ orders: (b.orders || []).map(x => String(x.ref) === String(number) ? { ...x, ...row } : x) }); }
+  const lock = db.doc(`${WS}/brands/${brandId}/shipLocks/${channel}_${number}`);
+  let r = await takeLock(db, lock, by);
+  if (!r) {
+    try { r = await aramexCreate(sec, { ref: `${channel}-${number}`, shipper, consignee, pieces, weight: Number(weight) || Number(rules.shipWeight) || 0.5, desc, cod: Number(cod) || 0, value: o.total || 0, currency: o.currency || 'SAR' }); }
+    catch (e) { await (e.unknown ? lock.set({ at: new Date().toISOString(), by: by || null, unsure: true }) : lock.delete()).catch(() => {}); throw e; }
+    await lock.set({ at: new Date().toISOString(), by: by || null, awb: r.awb, labelUrl: r.labelUrl || null });
+  }
+  const id = await addToBundle(db, WS, brandId, channel, [{ ref: String(number), id: null, customer: consignee.name, city: consignee.city, courier: 'أرامكس', total: o.total || 0,
+    items: (o.items || []).map(i => ({ name: i.name || i.sku, qty: i.qty || 1 })), admin: prepOrderUrl(o), label: { tracking: r.awb, labelUrl: r.labelUrl } }], by);
   // أمازون: نأكد الشحن برقم التتبع على طول (لو فشل، البوليصة فاضلة والزرار في التجميعة يعيد)
   let confirm = null;
   if (channel === 'amazon' && rules.amazonConfirm !== 'off') confirm = await amazonConfirm(db, WS, brandId, number, by).catch(e => ({ ok: false, error: e.userMessage || e.message }));
@@ -531,7 +619,7 @@ export async function amazonConfirm(db, WS, brandId, number, by) {
   const hit = docs.find(d => (d.data().orders || []).some(o => String(o.ref) === String(number) && o.tracking));
   if (!hit) throw new Error(`الطلب ${number} مالوش بوليصة في تجميعات أمازون`);
   const row = hit.data().orders.find(o => String(o.ref) === String(number));
-  const mark = async patch => { const fresh = (await hit.ref.get()).data(); await hit.ref.update({ orders: (fresh.orders || []).map(o => String(o.ref) === String(number) ? { ...o, ...patch } : o), updatedAt: new Date() }); };
+  const mark = patch => patchRows(db, hit.ref, new Map([[String(number), patch]]));
   if (row.confirmed) return { ok: true, already: true };
   try {
     if (!ch) throw new Error('أمازون مش متوصلة للبراند ده (الإدارة ← البراند ← القنوات)');

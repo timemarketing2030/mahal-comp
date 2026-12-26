@@ -1,0 +1,169 @@
+// إصدار طلبات منصة غير المتجر الأساسي (أمازون وغيرها) + قواعد الإصدار لكل منصة. عام لأي براند وأي منصة.
+// «أصدر» بيفتح لوحة فيها كل الطلبات وبيانات المستلم (من المنصة لو بتديها، أو لصقة واحدة بتتوزع على الخانات)، وموافقة واحدة بتطلّع البوليصات كلها.
+// اللوحة <dialog> لوحدها عشان التحديث التلقائي للشاشة مايمسحش اللي بيتكتب فيها. التنفيذ كله على السيرفر (channelPlan / aramexShip في functions/src/bundles.js).
+import { h, empty } from '../core/ui.js';
+import { curSign } from '../core/currency.js';
+import { uiConfirm, uiError, uiRows } from '../core/dialog.js';
+import { RULE_GROUPS, rulesOf } from '../core/rules.js';
+import { CONNECTORS } from '../connectors/index.js';
+import { itemPic } from './order-items.js';
+import { channelRules, matchCity, missingOf, parseAddress } from '../../functions/src/channel-issue-model.js';
+
+export const chLabel = c => CONNECTORS[c]?.name || c;
+export const chIcon = c => `${CONNECTORS[c]?.icon || ''} ${chLabel(c)}`.trim();
+export const rulesFor = (brand, channel) => channelRules(rulesOf(brand), channel);
+const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
+const labels = n => n === 1 ? 'بوليصة واحدة' : n === 2 ? 'بوليصتين' : n <= 10 ? `${n} بوليصات` : `${n} بوليصة`;
+
+// ===== لوحة الإصدار =====
+// only: أرقام طلبات معينة (null = كل الجاهز). بترجّع اللي اتصدر [{ number, awb, confirm }]
+export function issuePanel({ store, brand, channel, only = null }) {
+  const nm = chLabel(channel), done = [];
+  let plan = null, rows = [], busy = false, timer = null;
+  return new Promise(resolve => {
+    const body = h('div', { class: 'ci-body' }, h('div', { class: 'loading' }, `بيجهّز طلبات ${nm} وبيانات العملاء…`)), foot = h('div', { class: 'ci-foot' });
+    const d = h('dialog', { class: 'ci', 'aria-label': `إصدار طلبات ${nm}`, oncancel: e => { if (busy) e.preventDefault(); }, onclose: () => { clearTimeout(timer); d.remove(); resolve(done); } },
+      h('div', { class: 'ci-head' }, h('h3', {}, `🚀 إصدار ${chIcon(channel)}`), h('button', { type: 'button', class: 'btn small', onclick: () => close() }, 'إغلاق')), body, foot);
+    const close = async () => {
+      if (busy) return;
+      if (rows.some(r => r.typed && !r.awb) && !await uiConfirm('تقفل من غير ما تصدر؟ البيانات اللي لصقتها أو عدّلتها مش هتتحفظ.', { ok: 'اقفل', cancel: 'كمّل' })) return;
+      d.close();
+    };
+    document.body.append(d); d.showModal();
+
+    const note = (cls, ...x) => h('div', { class: 'ci-note ' + cls }, ...x);
+    const picked = () => rows.filter(r => r.on.checked && !r.awb);
+    const good = () => picked().filter(r => !r.gap().length);
+
+    function makeRow(o) {
+      const inp = (label, value, x = {}) => h('input', { value: value ?? '', 'aria-label': label, autocomplete: 'off', oninput: () => { r.typed = true; r.check(); }, ...x });
+      const f = { name: inp('اسم المستلم', o.to.name), phone: inp('الجوال', o.to.phone, { dir: 'ltr', inputmode: 'tel', placeholder: '05…' }),
+        city: inp('المدينة', o.to.city, { oninput: () => { r.clash = ''; r.typed = true; r.check(); }, placeholder: o.city ? `مكتوبة في الطلب: ${o.city}` : 'اختار من القايمة', ...(o.to.country === 'SA' ? { list: 'ci-cities' } : {}) }),
+        line: inp('العنوان', o.to.line, { placeholder: 'الحي، الشارع، رقم المبنى' }), cod: inp('تحصيل عند الاستلام', o.cod || 0, { type: 'number', min: 0, step: '0.01', inputmode: 'decimal' }) };
+      const field = (label, el, cls = '') => h('label', { class: 'ci-f ' + cls }, h('span', {}, label), el);
+      const state = h('div', { class: 'ci-state', role: 'status' });
+      const r = { o, f, typed: false, awb: null, error: '', clash: '', postCode: o.to.postCode || '',
+        on: h('input', { type: 'checkbox', checked: !o.sent && !o.hold, disabled: !!o.hold, 'aria-label': `أصدر الطلب ${o.number}`, onchange: () => r.check() }),
+        to: () => ({ name: f.name.value.trim(), phone: f.phone.value.trim(), city: f.city.value.trim(), line: f.line.value.trim(), postCode: r.postCode, country: o.to.country }),
+        gap: () => [...missingOf(r.to(), plan.cities), r.clash && `تأكيد المدينة: العنوان اللي لصقته في ${r.clash} والطلب في ${o.city}. لو ده عنوان الطلب فعلًا اكتب المدينة بنفسك`, !(Number(f.cod.value || 0) >= 0) && 'مبلغ التحصيل'].filter(Boolean),
+        set(cls, text) { state.className = 'ci-state ' + cls; state.textContent = text; },
+        check() {
+          if (r.awb) return;
+          const g = r.gap();
+          if (o.hold) r.set('bad', '⛔ ' + o.hold);
+          else if (!r.on.checked) r.set('', o.sent ? 'اتبعت في تجميعة قبل كده من غير بوليصة من هنا. علّم عليه لو لسه محتاج بوليصة.' : 'مش هيتصدر دلوقتي');
+          else if (g.length) r.set('bad', (r.error ? `⚠️ ${r.error}\n` : '') + 'ناقص: ' + g.join('، '));
+          else r.set(r.error ? 'bad' : 'ok', r.error ? '⚠️ ' + r.error : '✓ جاهز للإصدار');
+          paintFoot();
+        } };
+      const paste = o.filled || o.hold ? null : h('label', { class: 'ci-f wide' }, h('span', {}, '📋 الصق العنوان هنا والخانات تتملي لوحدها'),
+        h('textarea', { rows: 3, dir: 'auto', placeholder: `انسخ «الشحن إلى» كله من صفحة الطلب في ${nm} والصقه`, oninput: e => {
+          const p = parseAddress(e.target.value, { list: plan.cities, hint: o.city });
+          for (const k of ['name', 'phone', 'city', 'line']) if (p[k]) f[k].value = p[k];
+          if (p.postCode) r.postCode = p.postCode;
+          r.clash = p.clash; r.typed = true; r.check(); } }));
+      r.el = h('section', { class: 'ci-order' + (o.hold ? ' off' : '') },
+        h('div', { class: 'ci-o-head' }, h('label', { class: 'ci-pick' }, r.on, h('b', { dir: 'ltr' }, o.number)),
+          h('span', { class: 'chip' }, `${o.total} ${curSign()}`), h('span', { class: 'chip' }, o.cod ? '💵 عند الاستلام' : '✓ مدفوع'),
+          o.url ? h('a', { class: 'btn small', href: o.url, target: '_blank', rel: 'noopener' }, `افتحه في ${nm} ↗`) : null),
+        h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name), h('b', {}, `× ${i.qty}`)))),
+        o.hold ? null : h('div', { class: 'ci-fields' }, paste, field('اسم المستلم', f.name), field('الجوال', f.phone), field('المدينة', f.city), field(`تحصيل عند الاستلام (${curSign()})`, f.cod), field('العنوان', f.line, 'wide')),
+        state);
+      return r;
+    }
+
+    function paintFoot() {
+      const p = picked(), g = good(), left = p.length - g.length;
+      foot.replaceChildren(...[
+        left && !busy ? h('div', { class: 'small muted' }, `${count(left)} لسه بياناته ناقصة ومش هيتصدر.`) : null,
+        done.length && !p.length ? h('button', { type: 'button', class: 'btn primary ci-go', onclick: () => d.close() }, 'تمام، افتح التجميعة')
+          : h('button', { type: 'button', class: 'btn primary ci-go', disabled: busy || !g.length || plan.from.missing.length > 0, onclick: run }, busy ? '⏳ بيصدر…' : `🚀 أصدر ${labels(g.length || 0)}`)].filter(Boolean));
+    }
+
+    async function run() {
+      const go = good(); if (!go.length) return;
+      const cod = go.reduce((n, r) => n + (Number(r.f.cod.value) || 0), 0);
+      if (!await uiConfirm(`تصدر ${labels(go.length)} أرامكس لطلبات ${nm}؟ هتتحسب على حساب أرامكس بتاع ${brand.name}، وتدخل تجميعة ${nm}.`, { ok: `أصدر ${labels(go.length)}`,
+        body: [uiRows('هيتصدر', go.map(r => ({ title: r.f.name.value.trim(), sub: `طلب ${r.o.number}`, tag: matchCity(r.f.city.value, plan.cities) || r.f.city.value }))),
+          cod ? h('p', { class: 'mdlg-note' }, `💵 أرامكس هتحصّل ${+cod.toFixed(2)} ${curSign()} عند الاستلام.`) : null] })) return;
+      busy = true; d.classList.add('busy'); rows.forEach(r => r.el.toggleAttribute('inert', true)); paintFoot();
+      for (const r of go) { // واحدة واحدة: لو واحدة وقعت الباقي بيكمّل
+        r.error = ''; r.set('wait', '⏳ بيطلّع البوليصة…'); r.el.scrollIntoView({ block: 'nearest' });
+        try {
+          const x = await store.call('bundles', { brandId: brand.id, action: 'aramexShip', channel, number: r.o.number, to: r.to(), cod: Number(r.f.cod.value) || 0 });
+          r.awb = x.awb; done.push({ number: r.o.number, awb: x.awb, bundle: x.bundle, confirm: x.confirm });
+          r.on.disabled = true; r.el.classList.add('done'); r.el.querySelector('.ci-fields')?.remove();
+          r.set(x.confirm && !x.confirm.ok ? 'bad' : 'ok', `✓ البوليصة ${x.awb} دخلت التجميعة` + (x.confirm ? x.confirm.ok ? `، والشحن اتأكد على ${nm}` : `\n⚠️ تأكيد الشحن على ${nm} ماتمش: ${x.confirm.error}. الزرار في التجميعة بيعيده.` : ''));
+        } catch (e) { r.error = e.message; }
+      }
+      busy = false; d.classList.remove('busy'); rows.forEach(r => { r.el.toggleAttribute('inert', false); r.check(); }); paintFoot();
+    }
+
+    (async () => {
+      try { plan = await store.call('bundles', { brandId: brand.id, action: 'channelPlan', channel }); }
+      catch (e) { plan = null; body.replaceChildren(empty('⚠️ ' + e.message)); return; }
+      if (!plan?.orders) { body.replaceChildren(empty('⚠️ السيرفر لسه ماتحدّثش للإصدار بالشكل ده. جرّب بعد ما التحديث ينزل.')); return; }
+      const list = plan.orders.filter(o => !only || only.includes(o.number));
+      if (!list.length) { body.replaceChildren(empty(`مفيش طلبات ${nm} محتاجة بوليصة دلوقتي ✓`)); return; }
+      rows = list.map(makeRow);
+      const hand = list.some(o => !o.filled && !o.hold);
+      body.replaceChildren(...[
+        plan.from.missing.length ? note('bad', h('b', {}, 'مش هينفع نصدر: عنوان المحل ناقص. '), `${plan.from.missing.join('، ')}. اكتبه من الإدارة، قواعد الشغل، «🚚 شركات الشحن».`) : null,
+        hand && plan.auto?.why === 'error' ? note('bad', `${nm} ماردتش ببيانات العملاء (${plan.auto.error}). الصقها بنفسك، أو اقفل وجرّب بعد شوية.`)
+          : hand ? note('', `${nm} مش بتبعت للمنصة اسم العميل وجواله وعنوانه، فالصقهم مرة واحدة لكل طلب. لو الصلاحية اتفتحت الخانات هتيجي مليانة لوحدها.`) : null,
+        h('datalist', { id: 'ci-cities' }, plan.cities.map(c => h('option', { value: c }))), ...rows.map(r => r.el)].filter(Boolean));
+      rows.forEach(r => r.check()); paintFoot();
+    })();
+  });
+}
+
+// ===== قواعد الإصدار لكل منصة =====
+const BASE = Object.fromEntries(RULE_GROUPS.flatMap(g => g.rules.map(r => [r.id, r])));
+const STORE_IDS = ['issueWho', 'issueDays', 'bank', 'bankTeam', 'cod', 'fraud', 'international', 'gift', 'address', 'pickup', 'lateHours'];
+export function channelRuleList(channel) {
+  if (channel === 'salla') return STORE_IDS.map(id => BASE[id]);
+  return [
+    { id: 'shipBy', label: 'البوليصة بتطلع منين', options: [['aramex', 'من هنا بعقد أرامكس بتاع البراند'], ['platform', 'من لوحة المنصة نفسها، وهنا بنجمّع الطلبات بس']] },
+    BASE.issueWho, BASE.issueDays,
+    { ...BASE.cod, options: [['issue', 'يتصدر والمبلغ يتحصّل عند الاستلام'], ['hold', 'مايتصدرش']] },
+    { ...BASE.international, options: [['hold', 'مايتصدرش'], ['issue', 'يتصدر عادي']] },
+    channel === 'amazon' ? { ...BASE.amazonConfirm, label: 'تأكيد الشحن على أمازون بعد البوليصة', options: [['auto', 'لوحده برقم التتبع'], ['off', 'يدوي من لوحة أمازون']] } : null,
+    { id: 'platformInvoice', label: 'فاتورة المنصة مع الطرد', options: [['need', 'لازم تترفع قبل ما التجميعة تكمل'], ['off', 'مش مطلوبة']] },
+    { id: 'shipWeight', type: 'number', label: 'وزن الشحنة على البوليصة (كيلو)' }, BASE.lateHours,
+    { id: 'steps', type: 'text', label: 'خطوات تجهيز المنصة اللي بتظهر فوق الطلبات' },
+  ].filter(Boolean);
+}
+// خطوات المنصة: اللي مكتوب في قواعدها، وإلا سطرها في القاعدة العامة channelSteps
+export const stepsOf = (R, channel) => { if (R.steps) return R.steps;
+  const line = String(R.channelSteps || '').split('\n').find(l => l.split('=>')[0].trim().toLowerCase() === channel); return line ? line.split('=>').slice(1).join('=>').trim() : ''; };
+const optText = (r, v) => r.options?.find(([k]) => k === v)?.[1] || (v === '' || v == null ? 'مش محدد' : String(v));
+
+// بترجّع true لو اتحفظ تغيير. الحفظ لمدير النظام بس (مستند البراند)، والباقي بيشوفها.
+export function rulesPanel({ store, brand, channel, canEdit }) {
+  const R = rulesFor(brand, channel), list = channelRuleList(channel), val = r => r.id === 'steps' ? stepsOf(R, channel) : R[r.id] ?? r.def ?? '';
+  return new Promise(resolve => {
+    let saved = false;
+    const input = r => r.options ? h('select', {}, r.options.map(([v, l]) => h('option', { value: v, selected: val(r) === v }, l)))
+      : r.type === 'number' ? h('input', { type: 'number', min: 0, step: 'any', inputmode: 'decimal', value: val(r) }) : h('textarea', { rows: 4, dir: 'auto' }, val(r));
+    const els = new Map(list.map(r => [r, canEdit ? input(r) : h('div', { class: 'ci-val' }, optText(r, val(r)))]));
+    const d = h('dialog', { class: 'ci', 'aria-label': `قواعد إصدار ${chLabel(channel)}`, onclose: () => { d.remove(); resolve(saved); } },
+      h('div', { class: 'ci-head' }, h('h3', {}, `⚙️ قواعد إصدار ${chIcon(channel)}`), h('button', { type: 'button', class: 'btn small', onclick: () => d.close() }, 'إغلاق')),
+      h('div', { class: 'ci-body' },
+        h('p', { class: 'muted small' }, (channel === 'salla' ? 'القواعد دي على طلبات سلة، والمنصات التانية بتبدأ منها.' : `القواعد دي على طلبات ${chLabel(channel)} بس، ومابتغيّرش أي منصة تانية.`) + (canEdit ? '' : ' التعديل لمدير النظام.')),
+        h('div', { class: 'ci-fields' }, list.map(r => h('label', { class: 'ci-f wide' }, h('span', {}, r.label), els.get(r)))),
+        channel === 'salla' && canEdit ? h('a', { class: 'small', href: `#/${brand.id}/admin`, onclick: () => d.close() }, 'باقي القواعد (شركات الشحن والفواتير والرسايل) في الإدارة ←') : null),
+      canEdit ? h('div', { class: 'ci-foot' }, h('button', { type: 'button', class: 'btn primary ci-go', onclick: async e => {
+        const btn = e.currentTarget, patch = {};
+        for (const [r, el] of els) { const v = r.type === 'number' ? Number(el.value) : el.value.trim();
+          if (r.type === 'number' && !(v > 0)) return uiError(`«${r.label}» لازم يبقى رقم أكبر من صفر.`);
+          if (String(v) !== String(val(r))) patch[r.id] = v; }
+        if (!Object.keys(patch).length) return d.close();
+        const old = brand.rules, base = old || {};
+        brand.rules = channel === 'salla' ? { ...base, ...patch } : { ...base, channels: { ...(base.channels || {}), [channel]: { ...(base.channels?.[channel] || {}), ...patch } } };
+        btn.disabled = true;
+        try { await store.saveBrand(brand, `${brand.name}: قواعد إصدار ${chLabel(channel)} — ${list.filter(r => r.id in patch).map(r => r.label).join('، ')}`); saved = true; d.close(); }
+        catch (x) { brand.rules = old; btn.disabled = false; uiError(x.message); }
+      } }, 'احفظ القواعد')) : null);
+    document.body.append(d); d.showModal();
+  });
+}

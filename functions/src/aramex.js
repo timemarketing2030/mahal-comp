@@ -16,7 +16,7 @@ const tx = ref => ({ Reference1: String(ref || ''), Reference2: '', Reference3: 
 async function call(path, body) {
   let r;
   try { r = await fetch(`${BASE}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000) }); }
-  catch (e) { fail('مقدرتش أوصل لأرامكس: ' + (e.message || e)); }
+  catch (e) { const x = new Error('مقدرتش أوصل لأرامكس: ' + (e.message || e)); x.userMessage = x.message; x.unknown = true; throw x; } // ممكن يكون الطلب وصل
   const text = await r.text();
   let j; try { j = JSON.parse(text); } catch {
     const why = (text.match(/exception message is '([^']{0,200})/i) || [])[1] || text.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
@@ -41,6 +41,18 @@ export async function aramexTest(s) {
   const j = await call('Location/Service_1_0.svc/json/FetchCities', { ClientInfo: ci, CountryCode: ci.AccountCountryCode, State: null, NameStartsWith: null, Transaction: tx('mahal-test') });
   if (j.HasErrors) fail('أرامكس رفضت: ' + (notes(j) || 'من غير تفاصيل'));
   return { cities: (j.Cities || []).length };
+}
+
+// أسامي المدن زي ما أرامكس عايزاها (بتتحفظ 6 ساعات عشان مانسألش كل بوليصة)
+const cityCache = new Map();
+export async function aramexCities(s, country = 'SA') {
+  const ci = clientInfo(s), k = `${ci.AccountNumber}|${country}`, hit = cityCache.get(k);
+  if (hit && Date.now() - hit.at < 6 * 36e5) return hit.list;
+  const j = await call('Location/Service_1_0.svc/json/FetchCities', { ClientInfo: ci, CountryCode: country, State: null, NameStartsWith: null, Transaction: tx('mahal-cities') });
+  if (j.HasErrors) fail('أرامكس رفضت: ' + (notes(j) || 'من غير تفاصيل'));
+  const list = (j.Cities || []).map(c => String(c?.Name || c || '').trim()).filter(Boolean);
+  cityCache.set(k, { at: Date.now(), list });
+  return list;
 }
 
 const party = (p, acct) => ({

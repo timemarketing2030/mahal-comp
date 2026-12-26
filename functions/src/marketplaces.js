@@ -2,6 +2,7 @@
 // المفاتيح بتيجي من secrets على السيرفر بس، ومابترجعش للمتصفح.
 import { createSign, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
+import { amazonRecipientOf } from './channel-issue-model.js';
 
 const UA = 'MahalComp/1.0';
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
@@ -112,6 +113,19 @@ export async function spPost(s, app, path, body) {
     fail(`أمازون رفضت تأكيد الشحن (${r.status}): ${msg}`);
   }
   fail('أمازون بتقول «براحة» (429). جرّب تأكيد الشحن كمان شوية.');
+}
+// بيانات المستلم لطلب بنشحنه احنا (Orders API v2026-01-01). محتاجة دور «Direct-to-Consumer Shipping (Restricted)» في التطبيق بس، من غير توكن مقيّد.
+// null = أمازون مابتديهاش لتطبيقنا (الدور مش معتمد)، والعنوان بيتلزق من Seller Central.
+export async function amazonRecipient(s, number) {
+  for (let i = 0; i < 4; i++) {
+    const token = await amazonAccess(s, s);
+    const r = await call(`${AMAZON.endpoint}/orders/2026-01-01/orders/${encodeURIComponent(number)}?includedData=RECIPIENT`, { headers: { 'x-amz-access-token': token, 'User-Agent': UA, Accept: 'application/json' } });
+    if (r.status === 429) { await sleep(2000 * (i + 1)); continue; }
+    if (r.status === 403) return null;
+    if (r.status !== 200) fail(`أمازون ردت بخطأ وقت قراية العنوان (${r.status}): ${String(r.body?.errors?.[0]?.message || '').slice(0, 150)}`);
+    return amazonRecipientOf(r.body);
+  }
+  fail('أمازون بتقول «براحة» (429). جرّب كمان دقيقة.');
 }
 // أي طلب على SP-API (PATCH/PUT/POST/GET) بنفس إعادة المحاولة. بيرجّع الرد كامل والغلطة برسالة أمازون.
 export async function spCall(s, app, method, path, q = null, body = null, what = 'الطلب') {
