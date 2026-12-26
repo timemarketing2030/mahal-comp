@@ -76,17 +76,18 @@ function onHold(el, fn) {
   el.addEventListener('contextmenu', e => { e.preventDefault(); if (matchMedia('(hover: hover)').matches) fn(e.clientX, e.clientY); });
 }
 
-export async function render({ store, member, user, brands = [] }) {
+// embed = رقم محادثة: المحادثة دي بس بكل خصائصها جوه مكان تاني (شات المكالمة)، من غير قايمة المحادثات ومن غير ما تغيّر عنوان الصفحة
+export async function render({ store, member, user, brands = [], embed = '' }) {
   const people = {};
   setOrderCtx({ store, member, brands });
   store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; }); paintList(); }).catch(() => {});
-  let active = currentId(), offMsgs = null, onDoc = null, offCall = null;
+  let active = embed || currentId(), offMsgs = null, onDoc = null, offCall = null;
 
   const side = h('div', { class: 'chat-side' });
   const listBox = h('div', { class: 'chat-list' });
   const q = h('input', { class: 'chat-search', type: 'search', placeholder: '🔍 دوّر على محادثة…', oninput: () => paintList() });
   const pane = h('div', { class: 'chat-pane' });
-  const wrap = h('div', { class: 'chat' + (active ? ' open' : '') }, side, pane);
+  const wrap = h('div', { class: 'chat' + (active ? ' open' : '') + (embed ? ' chat-embed' : '') }, side, pane);
 
   const entries = () => {
     const s = chatState();
@@ -197,9 +198,9 @@ export async function render({ store, member, user, brands = [] }) {
   }
 
   function openChat(id) {
-    const hp = location.hash.split('/'); let wantThr = decodeURIComponent(hp[3] || '') === id ? decodeURIComponent(hp[4] || '') : ''; // جاي من إشعار رد في موضوع
+    const hp = embed ? [] : location.hash.split('/'); let wantThr = decodeURIComponent(hp[3] || '') === id ? decodeURIComponent(hp[4] || '') : ''; // جاي من إشعار رد في موضوع
     active = id; setOrderCtx({ chat: id || '' }); offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
-    history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
+    if (!embed) history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();
     if (!id) return pane.replaceChildren(h('div', { class: 'chat-blank' }, h('div', { class: 'big' }, '💬'), h('b', {}, 'اختار محادثة'), h('small', { class: 'muted' }, 'أو ابدأ رسالة خاصة مع حد من الفريق.')));
@@ -652,7 +653,7 @@ export async function render({ store, member, user, brands = [] }) {
     // 📞 مكالمة المحادثة: لو فيه رنة من آخر ساعة بندخل عليها من غير رنة جديدة (ومن جوه تقدر ترن تاني لو لقيت نفسك لوحدك)
     const callTitle = () => { const x = find(id) || e; return x.full || x.name; }; // وقت الضغطة: أسماء الخاص بتتحمّل بعد فتح المحادثة
     const liveCall = () => isDm ? null : last.find(m => isCallMsg(m) && Date.now() - new Date(m.at) < 3600e3); // الخاص = اتصال عادي: كل ضغطة رنة
-    const callBtn = id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle())) : startCall(id, callTitle(), { meet: !!e.meet }); } });
+    const callBtn = embed || id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle())) : startCall(id, callTitle(), { meet: !!e.meet }); } });
     const paintCall = () => { if (!callBtn) return; const on = callNow() === id; callBtn.textContent = on ? '📞 في المكالمة' : '📞'; callBtn.title = on ? 'افتح المكالمة' : 'مكالمة صوت وصورة مع أعضاء المحادثة'; callBtn.classList.toggle('on', on); };
     paintCall(); offCall?.(); offCall = onCallChange(() => { if (active === id && callBtn?.isConnected) { paintCall(); paint(); } });
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
@@ -1001,11 +1002,11 @@ export async function render({ store, member, user, brands = [] }) {
     };
     const closeThread = () => {
       offThr?.(); offThr = null; thrId = null; thr.hidden = true; pane.classList.remove('thr');
-      if (msgs.isConnected) history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
+      if (msgs.isConnected && !embed) history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     };
     function openThread(m) {
       offThr?.(); thrId = m.id; thrList = []; thr.hidden = false; pane.classList.add('thr');
-      history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id) + '/' + m.id);
+      if (!embed) history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id) + '/' + m.id);
       thr.replaceChildren(
         h('div', { class: 'thr-head' }, h('span', {}, h('b', {}, '🧵 الموضوع'), h('small', { class: 'muted' }, ' · ' + e.name)), h('button', { class: 'link', title: 'اقفل (Esc)', onclick: closeThread }, '✕')),
         thrBody,
