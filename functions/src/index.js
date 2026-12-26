@@ -2619,7 +2619,7 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
       const messages = ai.pushText(ai.bridgeClaude(logs.claude, view0, synced.claude), 'user', userText);
       return ai.runTurn({ apiKey: cfg.claude.apiKey, model: cfg.claude.model, system, messages, deps });
     }
-    if (eng === 'backup') return ai.runTurnOpenAI({ provider: cfg.backup.provider, apiKey: cfg.backup.apiKey, model: cfg.backup.model, system, view: view0, userText, deps });
+    if (eng === 'backup') return ai.runTurnOpenAI({ provider: cfg.backup.provider, apiKey: cfg.backup.apiKey, model: cfg.backup.model, system, view: view0, userText, deps, dialect: me.dialect });
     const contents = ai.bridgeGemini(logs.gemini, [...view0.slice(synced.gemini), { role: 'user', text: userText }], 0);
     return ai.runTurnGemini({ apiKey: cfg.gemini.apiKey, model: cfg.gemini.model, system, contents, deps });
   };
