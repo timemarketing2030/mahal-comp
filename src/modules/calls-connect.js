@@ -3,6 +3,7 @@
 import { h, card } from '../core/ui.js';
 import { uiConfirm } from '../core/dialog.js';
 import { trialText } from './calls-model.js';
+import { tidy, secretProblem } from './calls-check.js';
 
 const wrap = 'overflow-wrap:anywhere;min-width:0;max-width:100%';
 const when = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) : '';
@@ -12,9 +13,14 @@ export async function callsConnectView({ store }, draw) {
   try { info = await store.call('callConnect', { action: 'status' }); } catch (e) {
     return card('📞 المكالمات', h('p', { class: 'small err' }, /internal|not-found/i.test(e.message) ? '⚠️ سيرفر المكالمات لسه مااتنشرش. الشاشة هتشتغل بعد النشر على طول.' : '⚠️ ' + e.message));
   }
-  const inp = (ph, type = 'text') => h('input', { type, placeholder: ph, dir: 'ltr', autocomplete: 'off', spellcheck: 'false', style: 'width:100%' });
-  const url = inp('wss://my-project.livekit.cloud'), key = inp('APIxxxxxxxx'), secret = inp('••••••••', 'password');
-  url.value = info.url || ''; secret.autocomplete = 'new-password';
+  const inp = ph => h('input', { type: 'text', placeholder: ph, dir: 'ltr', autocomplete: 'one-time-code', 'data-lpignore': 'true', spellcheck: 'false', style: 'width:100%' });
+  const url = inp('wss://my-project.livekit.cloud'), key = inp('APIxxxxxxxx'), secret = inp('بيظهر أول ما تعمل المفتاح بس');
+  url.value = info.url || '';
+  // متغطي بالستايل مش type=password: كروم كان ممكن يملاه لوحده بباسورد محفوظ
+  secret.classList.add('masked');
+  const eye = h('button', { class: 'btn small', type: 'button', onclick: () => { const on = secret.classList.toggle('masked'); eye.textContent = on ? '👁 اظهر' : '🙈 اخفي'; } }, '👁 اظهر');
+  const count = h('small', { class: 'muted' }, 'لسه فاضية');
+  secret.addEventListener('input', () => { const n = tidy(secret.value).length; count.textContent = n ? `${n} حرف` : 'لسه فاضية'; });
   const out = h('div', { style: wrap });
   const run = async (btn, action, data = {}) => {
     btn.disabled = true; out.replaceChildren(h('p', { class: 'muted small' }, action === 'save' ? 'بيجرّب المفاتيح مع LiveKit…' : 'بيفصل…'));
@@ -22,9 +28,13 @@ export async function callsConnectView({ store }, draw) {
   };
   const form = info.canSave ? h('div', {},
     h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px' },
-      h('label', { style: 'min-width:0' }, 'لينك المشروع (URL)', url), h('label', { style: 'min-width:0' }, 'API Key', key), h('label', { style: 'min-width:0' }, 'API Secret', secret)),
+      h('label', { style: 'min-width:0' }, 'لينك المشروع (URL)', url), h('label', { style: 'min-width:0' }, 'API Key', key), h('label', { style: 'min-width:0' }, 'API Secret', secret, h('span', { style: 'display:flex;gap:8px;align-items:center;margin-top:4px' }, eye, count))),
     h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:10px' },
-      h('button', { class: 'btn primary', onclick: e => run(e.currentTarget, 'save', { url: url.value, key: key.value, secret: secret.value }) }, info.connected ? '💾 جرّب وبدّل المفاتيح' : '💾 جرّب واحفظ'),
+      h('button', { class: 'btn primary', onclick: e => {
+        const d = { url: tidy(url.value), key: tidy(key.value), secret: tidy(secret.value) }, bad = secretProblem(d.secret, d.key);
+        if (bad) return out.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + bad));
+        run(e.currentTarget, 'save', d);
+      } }, info.connected ? '💾 جرّب وبدّل المفاتيح' : '💾 جرّب واحفظ'),
       info.connected ? h('button', { class: 'btn', onclick: async e => { const b = e.currentTarget; if (await uiConfirm('تفصل المكالمات؟\nمحدش هيقدر يدخل مكالمة لحد ما تتربط تاني، والمفاتيح هتتمسح من السيرفر.', { ok: 'افصل', danger: true })) run(b, 'off'); } }, 'افصل') : null),
     out) : null;
   const link = `${location.origin}${location.pathname}#/all/calls`;

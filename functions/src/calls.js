@@ -1,6 +1,7 @@
 // المكالمات: الصوت والصورة على LiveKit، والشاشات والصلاحيات من المنصة.
 // المفتاح والسر في secrets/_livekit (السيرفر بس)، والمتصفح بياخد إذن دخول قصير لغرفة واحدة.
 import { createHash, createHmac } from 'node:crypto';
+import { tidy, secretProblem } from './calls-check.js';
 
 export const TOKEN_TTL = 10 * 60; // ثواني: كفاية للدخول، والمكالمة نفسها بتكمل بعده
 
@@ -10,11 +11,12 @@ const hash = s => createHash('sha256').update(s).digest('hex');
 // بيانات المشروع من لوحة LiveKit. بيرجّع { url, key, secret } أو { error }
 export function cleanKeys(d = {}) {
   let host;
-  try { host = new URL(String(d.url || '').trim().replace(/^(?!\w+:\/\/)/, 'wss://')); } catch { return { error: 'لينك المشروع مش مظبوط. شكله: wss://اسم-المشروع.livekit.cloud' }; }
+  try { host = new URL(tidy(d.url).replace(/^(?!\w+:\/\/)/, 'wss://')); } catch { return { error: 'لينك المشروع مش مظبوط. شكله: wss://اسم-المشروع.livekit.cloud' }; }
   if (!/^(wss|https):$/.test(host.protocol) || host.port || !/^[a-z0-9.-]+\.livekit\.cloud$/.test(host.hostname)) return { error: 'لينك المشروع لازم يكون من LiveKit Cloud: wss://اسم-المشروع.livekit.cloud' };
-  const key = String(d.key || '').trim(), secret = String(d.secret || '').trim();
+  const key = tidy(d.key), secret = tidy(d.secret);
   if (!/^[A-Za-z0-9]{8,64}$/.test(key)) return { error: 'الـ API Key ناقص أو مش مظبوط (بيبدأ غالبًا بـ API).' };
-  if (!/^[A-Za-z0-9_-]{20,200}$/.test(secret)) return { error: 'الـ API Secret ناقص أو مش مظبوط.' };
+  const bad = secretProblem(secret, key);
+  if (bad) return { error: bad };
   return { url: `wss://${host.hostname}`, key, secret };
 }
 
