@@ -5,7 +5,7 @@ import { MODULES } from '../modules/index.js';
 import { roleIn } from './permissions.js';
 import { chime } from './sound.js';
 import { h } from './ui.js';
-import { incomingCall, leaveCall, setCallUser, CALL_TEXT } from './call.js';
+import { incomingCall, ringOver, leaveCall, setCallUser, CALL_TEXT } from './call.js';
 
 let state = { channels: [], chats: {}, mine: [], prefs: {}, email: '' };
 let offs = [];
@@ -27,6 +27,7 @@ const emit = () => {
       incomingCall({ chatId: id, from: c.lastName, title: id.startsWith('dm~') ? c.lastName : (c.name || ch?.full || ch?.name || 'الشات'), meet });
       continue;
     }
+    if (prev && c.lastAt !== prev) ringOver(id);
     if (prev && c.lastAt > prev && c.lastFrom !== state.email && !open) { if (mAt && mAt >= c.lastAt) ment = true; else if (!(state.prefs.muted || []).includes(id)) ring = true; }
   }
   if (ment) chime('mention'); else if (ring) chime('chat');

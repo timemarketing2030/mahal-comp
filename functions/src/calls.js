@@ -61,3 +61,21 @@ export const cleanTrial = d => ({
   mic: d?.mic === true, cam: d?.cam === true, heard: d?.heard === true,
   region: str(d?.region, 40), tz: str(d?.tz, 40), host: str(d?.host, 60), device: str(d?.device, 40), error: d?.ok === true ? '' : str(d?.error, 200),
 });
+
+// ── دخول باللينك بطلب إذن (زي جوجل ميت) ──
+// اللي معاه لينك المكالمة ومش من أعضاء المحادثة بيطلب إذن، وأي عضو يسمحله أو يرفض. الطلبات على مستند المحادثة (callKnocks) فالأعضاء بيشوفوها لحظيًا.
+export const KNOCK_WAIT = 10 * 60e3, KNOCK_OK = 12 * 3600e3, KNOCK_NO = 2 * 60e3;
+export const knockKey = email => 'k' + hash('knock|' + email).slice(0, 16); // مفتاح من غير نقط
+const ms = at => at?.toMillis?.() ?? (at ? new Date(at).getTime() : 0);
+// 'ok' اتسمحله · 'no' اترفض من شوية · 'wait' طلبه لسه مستني · 'none'
+export function knockState(chat, email, now = Date.now()) {
+  const k = chat?.callKnocks?.[knockKey(email)];
+  if (!k || k.email !== email) return 'none';
+  const age = now - ms(k.at);
+  if (k.ok) return age < KNOCK_OK ? 'ok' : 'none';
+  if (k.no) return age < KNOCK_NO ? 'no' : 'none';
+  return age < KNOCK_WAIT ? 'wait' : 'none';
+}
+// الطلبات اللي لسه مستنية رد (للي في المكالمة)
+export const openKnocks = (chat, now = Date.now()) => Object.entries(chat?.callKnocks || {})
+  .filter(([, k]) => k && !k.ok && !k.no && now - ms(k.at) < KNOCK_WAIT).map(([key, k]) => ({ key, email: k.email, name: k.name || 'عضو' }));
