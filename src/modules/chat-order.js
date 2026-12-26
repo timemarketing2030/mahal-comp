@@ -4,7 +4,7 @@ import { uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { STATUS } from './orders.js';
 import { payOf, payName, sallaOrderUrl } from '../core/order-info.js';
-import { itemOpts } from './order-items.js';
+import { itemOpts, canContact } from './order-items.js';
 import { roleIn } from '../core/permissions.js';
 
 // #رقم (4 أرقام وأكتر) أو رقم لوحده 8–9 أرقام مش بيبدأ بـ 0 أو 5 (عشان مايمسكش أرقام الموبايل)
@@ -33,12 +33,24 @@ let box = null;
 const close = () => { box?.remove(); box = null; document.removeEventListener('keydown', esc); };
 const esc = e => { if (e.key === 'Escape') close(); };
 
-async function open(n) {
+// الكارت نفسه من أي شاشة معاها الطلب (كروت الرئيسية، جدول الطلبات)
+export function openOrder(o, b, { store, member }) {
+  setOrderCtx({ store, member });
+  shell(o.number).replaceChildren(summary(o, b));
+}
+
+function shell(n) {
   close();
-  const body = h('div', { class: 'ord-body' }, h('p', { class: 'muted' }, 'بيدوّر على الطلب…'));
+  const body = h('div', { class: 'ord-body' });
   box = h('div', { class: 'ord-pop', onclick: e => { if (e.target === box) close(); } },
     h('div', { class: 'ord-card', role: 'dialog' }, h('div', { class: 'ord-head' }, h('b', {}, `📦 طلب #${n}`), h('button', { class: 'link', 'aria-label': 'اقفل', onclick: close }, '✕')), body));
   document.body.append(box); document.addEventListener('keydown', esc);
+  return body;
+}
+
+async function open(n) {
+  const body = shell(n);
+  body.replaceChildren(h('p', { class: 'muted' }, 'بيدوّر على الطلب…'));
   const list = brandsFor();
   let found = null;
   for (const b of list) {
@@ -91,7 +103,7 @@ function summary(o, b) {
   const pay = h('div', {}), contact = h('div', { class: 'ord-contact' });
   const setPay = v => pay.replaceChildren(...(v ? ['💳 طريقة الدفع: ', h('b', {}, v)] : []));
   setPay(payOf(o));
-  const m = ctx.member, seesPhone = m?.isAdmin || m?.isOwner || ['sales', 'fulfillment'].some(k => { const r = roleIn(m, b.id, k); return r && r !== 'viewer'; });
+  const seesPhone = canContact(ctx.member, b.id, o);
   if (o.channel === 'salla' && (seesPhone || !payOf(o) || !o.itemsFull)) {
     if (seesPhone) contact.replaceChildren(h('small', { class: 'muted' }, 'بيجيب رقم العميل من سلة…'));
     live().then(s => {
