@@ -59,6 +59,7 @@ import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import * as social from './social.js';
+import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
@@ -104,6 +105,12 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
       const r = await adConnect(st.platform, String(req.query.code), st.by);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
     } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    return;
+  }
+  // ملفات النشر المباشر: المنصات بتسحبها من هنا وقت النشر
+  if (parts[0] === 'media') {
+    try { await pub.serveMedia(parts.slice(1), req, res, { bucket: getStorage().bucket(CHAT_BUCKET), getPost: async id => (await db.doc(`${WS}/socialPosts/${id}`).get()).data(), getCfg: async () => (await socCfg.get()).data() }); }
+    catch (e) { console.error('media', e.message); if (!res.headersSent) res.status(500).end(); else res.destroy(); }
     return;
   }
   // جسر مساعد خدمة العملاء: /hooks/csbot/<brandId>/<pull|push|ack> بمفتاح البراند في x-mahal-key
@@ -3374,10 +3381,20 @@ async function socialFinish(st, code) {
   for (const a of list) {
     const key = socKey(a.net, a.id), ref = db.doc(`${WS}/socialAccounts/${key}`), prev = (await ref.get()).data();
     await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
-    await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
+    await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, canPublish: a.canPublish ?? null, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
   }
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتربط ${list.map(a => `${social.NET_AR[a.net]} ${a.name}`).join('، ')}`, by: st.by, at: new Date() });
   return list.length;
+}
+// ينفّذ بتوكن الحساب (بيتجدد لوحده)، ولو الربط وقع السبب بيظهر لمدير النظام في الإدارة
+async function socRun(a, fn) {
+  const ref = db.doc(`${WS}/socialAccounts/${a.key}`);
+  try {
+    const saved = (await socTok(a.key).get()).data(); if (!saved?.accessToken) throw new social.SocialError('الحساب محتاج يتربط تاني.', 'auth');
+    const { refreshed, ...tok } = await social.freshToken(a.net, saved, saved.refreshToken ? await adSecret(social.CONNECT[social.connOf(a.net)].app) : null);
+    if (refreshed) await socTok(a.key).set(tok, { merge: true });
+    const out = await fn(tok); if (a.lastError) await ref.set({ lastError: null }, { merge: true }); return out;
+  } catch (e) { if (e.kind === 'auth') await ref.set({ lastError: e.message }, { merge: true }).catch(() => {}); throw e; }
 }
 export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
   const email = await requireAdmin(req.auth), d = req.data || {}, act = String(d.action || 'status');
@@ -3387,11 +3404,29 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
     const v = String(d.configId || '').trim(); if (!/^\d{6,30}$/.test(v)) throw new HttpsError('invalid-argument', 'رقم التكوين أرقام بس.');
     await socCfg.set({ metaConfigId: v }, { merge: true }); return { ok: true };
   }
+  // «المنصة وافقت»: تيك توك على صلاحية النشر، وسناب على التطبيق
+  if (act === 'flag') {
+    const f = String(d.flag || ''); if (!['ttPublish', 'snapReady'].includes(f)) throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+    await socCfg.set({ [f]: !!d.on }, { merge: true }); return { ok: true };
+  }
+  if (act === 'verifyMedia') {
+    try { await pub.verifyTiktokUrl(adsApi.AD_PLATFORMS.tiktok.clientId, await adSecret('tiktok'), x => socCfg.set(x, { merge: true })); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    await socCfg.set({ ttVerified: true }, { merge: true }); return { ok: true };
+  }
+  // الحساب ده بينشر من المنصة مباشرة ولا من OneUp
+  if (act === 'direct') {
+    const { ref, x } = await accRef(), on = !!d.on;
+    if (on && !pub.canPublish(x)) throw new HttpsError('failed-precondition', 'الربط الحالي مافيهوش صلاحية النشر. جدّد الربط الأول.');
+    await ref.set({ direct: on }, { merge: true });
+    await db.collection(`${WS}/events`).add({ type: 'brand', brandId: x.brandId || null, text: `السوشيال ${social.NET_AR[x.net]} ${x.name}: النشر بقى ${on ? 'من المنصة مباشرة' : 'عن طريق OneUp'}`, by: email, at: new Date() });
+    return { ok: true };
+  }
   if (act === 'start') {
-    const c = connId();
+    const c = connId(), cfg = (await socCfg.get()).data() || {}, flag = social.CONNECT[c].needsFlag;
+    if (flag && !cfg[flag]) throw new HttpsError('failed-precondition', 'المنصة لسه ماوافقتش على التطبيق.');
     if (!(await adAppRef(social.CONNECT[c].app).get()).data()?.clientSecret) throw new HttpsError('failed-precondition', 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
     const nonce = randomBytes(18).toString('hex');
-    let url; try { url = social.authUrl(c, nonce, { configId: (await socCfg.get()).data()?.metaConfigId }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    let url; try { url = social.authUrl(c, nonce, { configId: cfg.metaConfigId, ttPublish: !!cfg.ttPublish }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
     await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: 'social:' + c, brandId: 'all', by: email, exp: Date.now() + 15 * 60e3 });
     return { url };
   }
@@ -3408,10 +3443,31 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
     return { ok: true };
   }
   const accts = (await db.collection(`${WS}/socialAccounts`).get()).docs.map(x => ({ key: x.id, ...x.data() })), cfg = (await socCfg.get()).data() || {};
-  return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig,
+  return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, ttPublish: !!cfg.ttPublish, ttVerified: !!cfg.ttVerified, snapReady: !!cfg.snapReady, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig, needsFlag: c.needsFlag || null,
     hasSecret: !!(await adAppRef(c.app).get()).data()?.clientSecret,
-    accounts: accts.filter(a => c.nets.includes(a.net)).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null })) }))) };
+    accounts: accts.filter(a => c.nets.includes(a.net)).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
 });
+
+// ─────────── النشر المباشر على السوشيال (بديل OneUp لكل حساب متفعّل عليه): شوف social-publish.js ───────────
+const pubEngine = () => pub.publisher({ db, WS, bucket: () => getStorage().bucket(CHAT_BUCKET), token: a => socRun(a, async t => t), notify: (...a) => notifyUsers(...a),
+  log: (brandId, by, text) => db.collection(`${WS}/events`).add({ type: 'brand', brandId, by, at: new Date(), text }).catch(e => console.warn('publish log', e.message)) });
+export const socialPublish = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '1GiB' }, async req => {
+  const d = req.data || {}, act = String(d.action || ''), who = await contentRole(req.auth, d.brandId), canSchedule = ['approver', 'manager'].includes(who.role), E = pubEngine();
+  if (act === 'accounts') return { canSchedule, accounts: (await E.owned(d.brandId)).filter(a => a.direct && pub.canPublish(a)).map(a => ({ key: a.key, net: a.net, network: social.NET_AR[a.net], name: a.name })) };
+  if (act === 'posts') return { canSchedule, posts: await E.list(d.brandId) };
+  if (!canSchedule) throw new HttpsError('permission-denied', 'الجدولة للمعتمد أو مدير الاستوديو.');
+  const id = String(d.id || '');
+  if (act !== 'schedule' && !/^[A-Za-z0-9]{10,40}$/.test(id)) throw new HttpsError('invalid-argument', 'المنشور مش محدد.');
+  try {
+    if (act === 'schedule') return await E.schedule(d, who);
+    if (act === 'cancel') await E.cancel(id, d.brandId);
+    else if (act === 'resume') await E.resume(id, d.brandId, d.when);
+    else if (act === 'retry') await E.retry(id, d.brandId);
+    else throw new Error('طلب مش معروف.');
+    return { ok: true };
+  } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+});
+export const socialPublishTick = onSchedule({ region: 'europe-west1', schedule: 'every 2 minutes', timeoutSeconds: 540, memory: '1GiB' }, async () => { await pubEngine().tick(); });
 
 export const socialDash = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
   const d = req.data || {}, act = String(d.action || ''), brandId = String(d.brandId || '');
@@ -3421,18 +3477,9 @@ export const socialDash = onCall({ region: 'europe-west1', timeoutSeconds: 180 }
   const m = (await db.doc(`${WS}/members/${email}`).get()).data(), role = modRole(m, brandId, 'inbox');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على قسم السوشيال في البراند ده.');
   const canReply = ['agent', 'manager'].includes(role) && !(m.isOwner && !m.isAdmin);
-  const owned = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off);
+  const owned = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off && a.net !== 'snapchat'); // سناب مربوط للنشر بس، وأرقامه من البروفايل العام أو OneUp
   const accounts = owned.map(a => ({ key: a.key, net: a.net, name: a.name }));
-  // توكن الحساب (بيتجدد لوحده)، ولو الربط وقع السبب بيظهر لمدير النظام في الإدارة
-  const run = async (a, fn) => {
-    const ref = db.doc(`${WS}/socialAccounts/${a.key}`);
-    try {
-      const saved = (await socTok(a.key).get()).data(); if (!saved?.accessToken) throw new social.SocialError('الحساب محتاج يتربط تاني.', 'auth');
-      const { refreshed, ...tok } = await social.freshToken(a.net, saved, saved.refreshToken ? await adSecret(social.CONNECT[social.connOf(a.net)].app) : null);
-      if (refreshed) await socTok(a.key).set(tok, { merge: true });
-      const out = await fn(tok); if (a.lastError) await ref.set({ lastError: null }, { merge: true }); return out;
-    } catch (e) { if (e.kind === 'auth') await ref.set({ lastError: e.message }, { merge: true }).catch(() => {}); throw e; }
-  };
+  const run = socRun;
   const pick = nets => { const a = owned.find(x => x.key === String(d.key || '')); if (!a || !nets.includes(a.net)) throw new HttpsError('invalid-argument', 'الحساب مش تبع البراند ده.'); return a; };
   const textOf = max => { if (!canReply) throw new HttpsError('permission-denied', 'الرد لخدمة العملاء ومدير القسم.'); const t = String(d.text || '').trim(); if (!t) throw new HttpsError('invalid-argument', 'اكتب الرد.'); if (t.length > max) throw new HttpsError('invalid-argument', `الرد أطول من ${max} حرف.`); return t; };
   const log = text => db.collection(`${WS}/events`).add({ type: 'brand', brandId, by: email, at: new Date(), text }).catch(e => console.warn('social log', e.message)); // الرد اتبعت خلاص؛ السجل مايوقعهوش
