@@ -2,7 +2,7 @@ import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders, leadsBrand } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -39,7 +39,8 @@ export async function render(ctx) {
 
   const wrap = h('div', { class: 'grid' });
   wrap.append(card(`أهلاً ${member.name || ''} 👋`,
-    h('p', { class: 'muted' }, `${brand.name}${brand.tagline ? ' · ' + brand.tagline : ''}`)));
+    h('p', { class: 'muted' }, `${brand.name}${brand.tagline ? ' · ' + brand.tagline : ''}`),
+    leadsBrand(member, brand) && !user.realEmail ? h('a', { class: 'btn primary', href: `#/${brand.id}/brandtasks` }, '✅ نزّل مهمة لفريقك') : null));
 
   // «مهامي»: المستني منك في كل نظام (تجهيز الطلبات والمبيعات من بياناتهم الحقيقية، والباقي لينك مباشر)
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك من الأنظمة…'));
@@ -239,7 +240,7 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   const el = h('div', { class: 'my-board' });
   if (tiles && mods.length) {
     // أقسام شغله الأول (مرتبة بالمستني)، وبعدها أقسام المتابعة (قراية بس)
-    const role = m => roleIn(member, brand.id, m.id) || (m.follows && roleIn(member, brand.id, m.follows));
+    const role = m => (m.brandLeaders ? 'manager' : null) || roleIn(member, brand.id, m.id) || (m.follows && roleIn(member, brand.id, m.follows));
     const watch = m => role(m) === 'viewer' || !role(m);
     const sorted = [...mods].sort((a, b) => watch(a) - watch(b) || num(b.id) - num(a.id));
     const tile = m => h('a', { class: 'my-tile' + (watch(m) ? ' watch' : '') + (hot(m.id) ? ' hot' : ''), href: `#/${brand.id}/${m.id}`, title: watch(m) ? 'متابعة (قراية بس)' : 'قسم شغلك' },

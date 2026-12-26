@@ -1320,3 +1320,4 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .cx-knock button{border:0;border-radius:999px;padding:7px 16px;font:inherit;font-weight:700;cursor:pointer;color:#fff}
 .cx-knock .ck-yes{background:#16a34a}.cx-knock .ck-no{background:#475569}
 .cx-knock button:disabled{opacity:.5}
+.tk-team-h { margin:22px 0 6px; }

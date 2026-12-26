@@ -1,11 +1,13 @@
 // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه من غير المساعد، ويتابع مين خلّص اللي نزّله (بإيده أو بالمساعد).
+// بتتفتح من مكانين: «مهمة مباشرة» على مستوى المنصة، و«مهام الفريق» جوه البراند (brand موجود: فريق البراند ده ومهامه بس + متابعته).
 // على مستوى المنصة: تختار الشخص الأول، وبعدين البراند والقسم اللي ليك صلاحية توجّهه فيهم (والسيرفر بيتأكد تاني).
 import { h, card, empty } from '../core/ui.js';
 import { uiError, uiPrompt } from '../core/dialog.js';
 import { MODULES } from './index.js';
-import { isLeader } from '../core/permissions.js';
+import { isLeader, leadsBrand } from '../core/permissions.js';
 import { chatAboutTask } from '../core/chat.js';
 import { stepsLine, parseWork } from '../core/todo-model.js';
+import { teamWork } from './follow.js';
 import { approveToast, canUnapprove, unapproveBtn } from '../core/task-undo.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
@@ -37,12 +39,16 @@ const avatar = (p, cls = '') => h('span', { class: 'tk-av ' + cls }, initial(p))
 const seg = (items, cur, pick) => h('div', { class: 'tk-seg' }, items.map(([v, label]) =>
   h('button', { type: 'button', class: v === cur ? 'on' : '', onclick: () => pick(v) }, label)));
 
-export async function render({ store, member, brands, user }) {
-  if (!isLeader(member)) return card('مهمة مباشرة', empty('القسم ده للمديرين بس.'));
-  if (user.realEmail) return card('مهمة مباشرة', empty('إنت فاتح المنصة بعين حد تاني. اقفل «شوف بعينه» الأول.'));
+export async function render({ store, member, brands, user, brand = null }) {
+  const name = brand ? 'مهام الفريق' : 'مهمة مباشرة';
+  if (brand) brands = [brand];
+  if (brand ? !leadsBrand(member, brand) : !isLeader(member)) return card(name, empty('القسم ده للمديرين بس.'));
+  if (user.realEmail) return card(name, empty('إنت فاتح المنصة بعين حد تاني. اقفل «شوف بعينه» الأول.'));
   const wrap = h('div', { class: 'tk-page' });
   const list = h('section', { class: 'card tk-list' }, h('div', { class: 'muted small' }, 'بيحمّل…'));
-  wrap.append(form({ store, member, brands, onDone: () => refreshMine() }), list);
+  const add = form({ store, member, brands, inBrand: !!brand, onDone: () => { refreshMine(); team?.refresh(); } });
+  let team = null;
+  wrap.append(add.el, list);
 
   const ui = { tab: 'open' };
   let all = [];
@@ -83,15 +89,18 @@ export async function render({ store, member, brands, user }) {
           ui.tab === 'late' ? 'مفيش حاجة متأخرة' : ui.tab === 'done' ? 'لسه محدش خلّص حاجة' : all.length ? 'كل المهام اتقفلت 🎉' : 'لسه مانزّلتش مهام. اختار حد من الفريق وابدأ.'));
   }
   async function refreshMine() {
-    try { all = await store.call('teamTask', { action: 'mine' }); draw(); }
+    try { all = (await store.call('teamTask', { action: 'mine' })).filter(t => !brand || t.brandId === brand.id); draw(); }
     catch (e) { list.replaceChildren(h('h3', {}, '📤 مهام نزّلتها'), empty('⚠️ ' + e.message)); }
   }
   refreshMine();
-  return wrap;
+  if (!brand) return wrap;
+  // جوه البراند: شغل الفريق المفتوح وإنجاز التودو تحت الفورم على طول
+  team = teamWork({ store, member, brands, user, brandId: brand.id, give: who => { add.pick(who, today()); add.el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+  return h('div', {}, wrap, h('h3', { class: 'tk-team-h' }, '👁️ شغل الفريق المفتوح'), team.el);
 }
 
 // الشخص ← البراند (اختياري للمالك ومدير النظام) ← القسم ← المهمة
-function form({ store, member, brands, onDone }) {
+function form({ store, member, brands, onDone, inBrand = false }) {
   const st = { who: '', brand: '', mod: '', due: '', prio: 'normal', kind: 'task' };
   let people = [], targets = [];
   const q = h('input', { type: 'search', class: 'tk-search', placeholder: '🔍 دوّر على حد من الفريق' });
@@ -141,7 +150,7 @@ function form({ store, member, brands, onDone }) {
     const p = people.find(x => x.email === st.who);
     if (!p) return whereBox.replaceChildren(h('div', { class: 'muted small' }, 'اختار الشخص الأول.'));
     targets = targetsFor(member, p, brands);
-    const bOpts = [...targets.map(t => [t.brand.id, t.brand.name]), ...(boss(member) ? [['', '🗂️ عامة']] : [])];
+    const bOpts = [...targets.map(t => [t.brand.id, t.brand.name]), ...(boss(member) && !inBrand ? [['', '🗂️ عامة']] : [])];
     if (st.brand === null || !bOpts.some(([v]) => v === st.brand)) st.brand = bOpts[0]?.[0] ?? '';
     const t = targets.find(x => x.brand.id === st.brand);
     const mOpts = !t || reminder() ? [] : [...(t.general ? [['', 'عام']] : []), ...t.mods.map(m => [m.id, m.icon + ' ' + m.name])];
@@ -171,7 +180,7 @@ function form({ store, member, brands, onDone }) {
 
   // الفريق اللي تقدر توجّهه (السيرفر بيقصّه على صلاحيتك، لأن القواعد مابتسمحش لغير المدير يقرا الأعضاء)
   store.call('teamTask', { action: 'people' }).then(ms => {
-    people = ms.filter(p => p.email !== member.email && !p.isOwner && (boss(member) || targetsFor(member, p, brands).length))
+    people = ms.filter(p => p.email !== member.email && !p.isOwner && ((boss(member) && !inBrand) || targetsFor(member, p, brands).length))
       .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'ar'));
     if (st.pre && people.some(p => p.email === st.pre)) { st.who = st.pre; st.brand = null; }
     drawPeople(); drawWhere(); drawMode();
@@ -198,11 +207,13 @@ function form({ store, member, brands, onDone }) {
     } catch (e) { msg.className = 'tk-msg bad'; msg.textContent = '⚠️ ' + e.message; }
     btn.disabled = false;
   } }, '📨 نزّل المهمة');
-  return h('section', { class: 'card tk-form' },
+  const pick = (who, due) => { if (!people.some(p => p.email === who)) return; st.who = who; st.brand = null; st.mod = ''; st.due = due || ''; q.value = ''; drawPeople(); drawWhere(); drawDue(); drawMode(); };
+  const el = h('section', { class: 'card tk-form' },
     head,
     step(1, 'لمين؟', q, peopleBox, kindBox),
     step(2, 'فين؟', whereBox),
     step(3, reqLabel, workBox),
     step(4, 'الميعاد والأهمية', dueBox, prioBox),
     btn, msg);
+  return { el, pick };
 }

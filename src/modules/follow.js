@@ -13,6 +13,11 @@ const lateDays = t => dueDay(t) && dueDay(t) < today() ? Math.max(1, Math.round(
 
 export async function render({ store, member, brands, user }) {
   if (!canNudge(member)) return card('متابعة الفريق', empty('القسم ده للمديرين ومتابع الفريق بس.'));
+  return teamWork({ store, member, brands, user }).el;
+}
+
+// brandId: مهام البراند ده بس («مهام الفريق» جوه البراند). give(email): «نزّله شغل» يملا الفورم اللي في نفس الصفحة
+export function teamWork({ store, member, brands, user, brandId = null, give = null }) {
   const me = String(user?.email || member?.email || '').toLowerCase();
   const ui = { only: 'all' };
   const box = h('div', { class: 'fl' }, h('div', { class: 'muted small' }, 'بيحمّل…'));
@@ -30,7 +35,7 @@ export async function render({ store, member, brands, user }) {
     };
     return h('li', { class: 'tk-row fl-row' + (d ? ' late' : '') },
       h('div', { class: 'tk-main' }, h('div', { class: 'tk-title' }, t.title),
-        h('small', { class: 'muted' }, [brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', stepsLine(t), dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد'].filter(Boolean).join(' · '))),
+        h('small', { class: 'muted' }, [brandId ? '' : brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', stepsLine(t), dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد'].filter(Boolean).join(' · '))),
       h('div', { class: 'tk-side' }, st, taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'pill', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null, user?.realEmail ? null : b));
   };
 
@@ -50,7 +55,8 @@ export async function render({ store, member, brands, user }) {
         : [empty(ui.only === 'late' ? '👌 مفيش مهام متأخرة عند الفريق.' : 'مفيش مهام مفتوحة عند الفريق دلوقتي.')]));
   }
 
-  store.call('teamTask', { action: 'open' }).then(l => { all = Array.isArray(l) ? l : []; draw(); })
+  const refresh = () => store.call('teamTask', { action: 'open' }).then(l => { all = (Array.isArray(l) ? l : []).filter(t => !brandId || t.brandId === brandId); draw(); })
     .catch(e => box.replaceChildren(empty('⚠️ ' + (e.message || 'المهام ماحمّلتش'))));
-  return h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق المفتوحة اللي تقدر تتابعها. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), teamTodos({ store, member, brands }), box);
+  refresh();
+  return { refresh, el: h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق المفتوحة اللي تقدر تتابعها. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), teamTodos({ store, member, brands, give }), box) };
 }

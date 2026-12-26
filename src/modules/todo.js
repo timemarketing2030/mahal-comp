@@ -183,7 +183,7 @@ export async function render(ctx) {
 }
 
 // كل عضو خلّص كام من قايمته النهارده والأسبوع ده، والفاضل عليه. بنوده الشخصية مابتظهرش.
-export function teamTodos({ store, member, brands }) {
+export function teamTodos({ store, member, brands, give: onGive = null }) {
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
   (async () => {
     const [ws, people] = await Promise.all([store.workspace().catch(() => ({})), store.call('teamTask', { action: 'people' }).catch(() => [])]);
@@ -205,7 +205,7 @@ export function teamTodos({ store, member, brands }) {
       rows.sort((x, y) => (x.d.total ? x.d.done / x.d.total : 1) - (y.d.total ? y.d.done / y.d.total : 1));
       secs.push(h('div', {}, brands.length > 1 ? h('h4', {}, b.name) : null, h('ul', { class: 'td-team' }, rows.map(r => {
         const nums = h('span', { class: 'td-nums' }, r.d.total ? h('span', { class: 'pill ' + (r.d.done >= r.d.total ? 'green' : r.d.done ? 'orange' : 'gray') }, `النهارده ${r.d.done} من ${r.d.total}`) : null, r.w.total ? h('span', { class: 'pill gray' }, `الأسبوع ${r.w.done} من ${r.w.total}`) : null);
-        const give = r.email && isLeader(member) ? h('a', { class: 'btn small td-give', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: r.email, due: dayKey() })) }, '＋ نزّله شغل النهارده') : null;
+        const give = r.email && onGive ? h('button', { type: 'button', class: 'btn small td-give', onclick: () => onGive(r.email) }, '＋ نزّله شغل النهارده') : r.email && isLeader(member) ? h('a', { class: 'btn small td-give', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: r.email, due: dayKey() })) }, '＋ نزّله شغل النهارده') : null;
         return h('li', {}, r.left.length ? h('details', {}, h('summary', {}, h('b', {}, r.name), nums), h('ul', {}, r.left.map(i => h('li', {}, i.text, i.every === 'week' ? h('small', { class: 'muted' }, ' · أسبوعي') : null))), give) : h('div', { class: 'td-full' }, h('b', {}, r.name), nums, give));
       }))));
     }
