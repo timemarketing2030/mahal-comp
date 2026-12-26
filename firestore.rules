@@ -136,6 +136,20 @@ service cloud.firestore {
         allow update: if member() && resource.data.assignee == email()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'doneAt']);
       }
+      // «قايمة النهارده»: البنود الشخصية لصاحبها بس (حتى المدير مابيشوفهاش)
+      match /todos/{e} { allow read, write: if member() && e == email(); }
+      // علامات البنود الثابتة لكل يوم/أسبوع: صاحبها يكتبها، واللي بيدير أو بيتابع في البراند يقراها. الـ id = إيميل~براند~يوم
+      match /todoDays/{id} {
+        function leads(b) { return boss() || (member() && (brandMgr(b) || me().get('brands', {}).get(b, {}).get('follower', false) == true
+          || me().get('brands', {}).get(b, {}).get('modules', {}).values().hasAny(['manager']))); }
+        allow get: if boss() || (member() && id.split('~')[0] == email());
+        allow read: if resource != null && leads(resource.data.brandId);
+        allow create, update: if member() && request.resource.data.email == email()
+          && id == email() + '~' + request.resource.data.brandId + '~' + request.resource.data.day
+          && inBrand(request.resource.data.brandId)
+          && request.resource.data.keys().hasOnly(['email', 'name', 'brandId', 'day', 'total', 'marks', 'at']);
+        allow delete: if false;
+      }
       // سجل النشاط: المتصفح يكتب باسمه وبوقت السيرفر، والأنواع اللي السيرفر بيكتبها (طلبات/إصدار/كوبونات) مايتزوّروش
       match /events/{id} {
         allow read: if boss();

@@ -6,6 +6,7 @@ import { taskRow, taskBoard, collectTasks } from './home.js';
 import { moduleById } from './index.js';
 import { isSaudi } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
+import { todoCard } from './todo.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
 const LINES = [
@@ -69,6 +70,9 @@ export async function render(ctx) {
   }
   // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) فوق مهامه
   if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
+  // قايمة النهارده: الثابت بالدور + اللي كاتبه لنفسه. العدّادات بتوصلها من نفس قراية لوحات البراندات تحت
+  const todo = await todoCard(ctx).catch(e => { console.warn('todo', e); return null; });
+  if (todo) wrap.append(todo.el);
   const tasks = await store.tasks(user.email).catch(() => []);
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
   const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
@@ -84,7 +88,8 @@ export async function render(ctx) {
     const c = card(null, h('h3', { class: 'my-brand' }, h('a', { href: `#/${b.id}/home` }, brandLogo(b, 28), ' ', b.name), brands.length > 1 ? null : h('span', { class: 'muted small' }, ' · شغلك النهارده')), box);
     c.style.gridColumn = '1 / -1';
     wrap.append(c);
-    collectTasks({ store, brand: b, member, user, mine }).then(items => box.replaceChildren(taskBoard(store, b, member, items)))
+    const stat = new Map();
+    collectTasks({ store, brand: b, member, user, mine, stat }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); todo?.stats(b.id, stat); })
       .catch(() => box.lastChild?.remove());
   }
   wrap.append(doneBox(store, user, () => window.dispatchEvent(new HashChangeEvent('hashchange'))));

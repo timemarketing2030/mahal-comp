@@ -1210,3 +1210,19 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .tabs.sub-tabs { margin-top:-4px; padding:6px 8px; background:#faf6ee; border:1px solid var(--line); border-radius:12px; }
 .tabs.sub-tabs button { padding:5px 12px; font-size:.9em; border-radius:10px; background:transparent; border-color:transparent; }
 .tabs.sub-tabs button.on { background:#fff; color:var(--brand); border-color:var(--brand); font-weight:700; }
+
+/* قايمة النهارده (todo.js) وقوايم الشغل في الإدارة (todo-admin.js) */
+.td-head { display:flex; justify-content:space-between; align-items:center; gap:10px; } .td-head h3 { margin:0; } .td-count { font-weight:700; }
+.td-bar { height:6px; border-radius:6px; background:var(--line); overflow:hidden; margin:10px 0 14px; } .td-bar i { display:block; height:100%; background:#16a34a; transition:width .25s; }
+.td-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr)); gap:14px 24px; } .td-sec { min-width:0; } .td-sec h4 { margin:0 0 4px; color:var(--muted); font-size:.9em; }
+.td-sec ul, .td-team, .td-team ul, .td-edits { list-style:none; margin:0; padding:0; }
+.td-item { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--line); min-width:0; } .td-item:last-child { border:0; }
+.td-tick { flex:1; min-width:0; min-height:44px; display:flex; align-items:center; gap:10px; padding:6px 0; border:0; background:none; font:inherit; color:inherit; text-align:start; cursor:pointer; } .td-tick:disabled { cursor:default; opacity:1; color:inherit; }
+.td-box { flex:none; width:22px; height:22px; border:2px solid #a8a296; border-radius:7px; display:grid; place-items:center; font-size:14px; font-weight:700; color:#fff; line-height:1; }
+.td-item.done .td-box { background:#16a34a; border-color:#16a34a; } .td-item.done .td-text { color:var(--muted); text-decoration:line-through; } .td-item.done small { display:inline-block; text-decoration:none; } .td-text { min-width:0; overflow-wrap:anywhere; }
+.td-del { flex:none; width:40px; height:40px; border:0; background:none; color:var(--muted); font:inherit; cursor:pointer; border-radius:8px; } .td-del:hover { color:#b91c1c; background:var(--bg); }
+.td-add { display:flex; gap:8px; margin-top:8px; } .td-input { flex:1; min-width:0; min-height:40px; padding:6px 10px; border:1px solid var(--line); border-radius:10px; font:inherit; }
+.td-team > li { border-top:1px solid var(--line); padding:4px 0; } .td-team > li:first-child { border:0; } .td-team summary, .td-full { min-height:40px; display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; } .td-team summary { cursor:pointer; } .td-nums { display:flex; flex-wrap:wrap; gap:6px; margin-inline-start:auto; } .td-team details ul { padding:2px 14px 8px; } .td-team details li { padding:4px 0; }
+.td-fold { border-top:1px solid var(--line); padding:4px 0; } .td-fold > summary { cursor:pointer; min-height:36px; padding:6px 0; overflow-wrap:anywhere; }
+.td-edit { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:6px 0; } .td-edit > input { flex:1 1 220px; min-width:0; } .td-edit input, .td-edit select { min-height:40px; padding:6px 10px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; max-width:100%; } .td-edit small { flex-basis:100%; }
+.td-gap { margin-bottom:12px; } .td-admin { display:grid; gap:12px; min-width:0; } .td-admin > * { min-width:0; }

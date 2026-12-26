@@ -4,6 +4,7 @@ import { h, card, empty } from '../core/ui.js';
 import { canNudge } from '../core/permissions.js';
 import { MODULES } from './index.js';
 import { chatAboutTask, taskOther } from '../core/chat.js';
+import { teamTodos } from './todo.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const dueDay = t => String(t.due || '').slice(0, 10);
@@ -50,5 +51,5 @@ export async function render({ store, member, brands, user }) {
 
   store.call('teamTask', { action: 'open' }).then(l => { all = Array.isArray(l) ? l : []; draw(); })
     .catch(e => box.replaceChildren(empty('⚠️ ' + (e.message || 'المهام ماحمّلتش'))));
-  return h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق المفتوحة اللي تقدر تتابعها. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), box);
+  return h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق المفتوحة اللي تقدر تتابعها. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), teamTodos({ store, member, brands }), box);
 }
