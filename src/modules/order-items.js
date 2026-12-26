@@ -3,6 +3,8 @@
 import { h, money, dateShort } from '../core/ui.js';
 import { itemId } from './products/model.js';
 import { skipSet, isMirror } from '../core/mirror.js';
+import { roleIn } from '../core/permissions.js';
+import { payOf } from '../core/order-info.js';
 
 const okUrl = u => typeof u === 'string' && /^(https:\/\/|assets\/)/.test(u);
 const idOk = id => !!id && !/\//.test(id);
@@ -87,8 +89,14 @@ export function orderItems(store, brandId, o, max = 3, cur = '') {
   return el;
 }
 
+// كارت تفاصيل الطلب (الدفع، التواصل مع العميل، محتوى البوكس، لينك سلة). بيتحمّل ساعة الضغطة عشان chat-order بيستورد الملف ده
+export const showOrder = (o, brand, ctx) => import('./chat-order.js').then(m => m.openOrder(o, brand, ctx));
+
+// مين يشوف رقم العميل: الإدارة والمبيعات والتجهيز، ولطلبات سلة بس (نفس شرط السيرفر في sallaTools)
+export const canContact = (m, brandId, o) => o.channel === 'salla' && !!(m?.isAdmin || m?.isOwner || ['sales', 'fulfillment'].some(k => { const r = roleIn(m, brandId, k); return r && r !== 'viewer'; }));
+
 // «آخر الطلبات» بالصور في الرئيسية (المالك ومدير البراند ومدير الطلبات). list = طلبات البراند لو متحمّلة
-export async function recentOrders({ store, brand, list = null, max = 5, STATUS }) {
+export async function recentOrders({ store, member, brand, list = null, max = 5, STATUS }) {
   const skip = skipSet(brand);
   const os = (list || await store.orders(brand.id, { limit: 30 })).filter(o => !isMirror(o, skip)).slice(0, max);
   if (!os.length) return h('div', { class: 'muted small' }, 'مفيش طلبات لسه.');
@@ -96,5 +104,7 @@ export async function recentOrders({ store, brand, list = null, max = 5, STATUS 
     return h('div', { class: 'ro-o' },
       h('div', { class: 'ro-h' }, h('b', {}, '#', o.number), h('span', { class: 'ro-dim' }, dateShort(o.createdAt)), h('span', { class: `pill ${color}` }, st)),
       orderItems(store, brand.id, o, 2),
-      h('div', { class: 'ro-f' }, h('span', { class: 'ro-dim' }, n ? `${n} قطعة` : ''), h('span', {}, 'إجمالي الطلب ', h('b', {}, money(o.total, o.currency))))); }));
+      h('div', { class: 'ro-f' }, h('span', { class: 'ro-dim' }, n ? `${n} قطعة` : ''), h('span', {}, 'إجمالي الطلب ', h('b', {}, money(o.total, o.currency)))),
+      payOf(o) ? h('div', { class: 'ro-pay' }, '💳 ', h('span', { class: 'ro-dim' }, 'الدفع: '), h('b', {}, payOf(o))) : null,
+      h('button', { class: 'ro-more', onclick: () => showOrder(o, brand, { store, member }) }, canContact(member, brand.id, o) ? '💬 التفاصيل والتواصل مع العميل' : '📦 تفاصيل الطلب')); }));
 }
