@@ -19,6 +19,12 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./home.js'),
   },
   {
+    // «مهمة مباشرة» جوه البراند: مدير البراند أو مدير أي قسم فيه ينزّل مهمة لفريقه هنا بس، ويتابع المفتوح والتودو (طلب اسلام 2026-12-26)
+    // brandLeaders: شوف leadsBrand في permissions.js. نفس شاشة tasks، والسيرفر canDirect هو اللي بيحكم
+    id: 'brandtasks', name: 'مهام الفريق', icon: '✅', scope: 'brand', status: 'live', brandLeaders: true, always: true,
+    roles: ['viewer'], load: () => import('./tasks.js'),
+  },
+  {
     // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة
     id: 'orders', under: 'channels', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./channels.js'),

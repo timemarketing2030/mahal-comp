@@ -91,6 +91,8 @@ export function modulesFor(member, brand) {
     if (only && ['orders', 'channels'].includes(m.id)) return true;
     // brandManager: قسم جوه البراند لمدير البراند ده ومدير النظام بس (فريق البراند)، من غير تفعيل ولا دور بيتوزّع
     if (m.brandManager) return !!(member?.isAdmin || member?.brands?.[brand.id]?.manager === true);
+    // brandLeaders: مدير البراند ده، أو مدير أي قسم مفعّل فيه (مهام الفريق)
+    if (m.brandLeaders) return leadsBrand(member, brand);
     if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
@@ -127,6 +129,9 @@ export function isLeader(member) {
   if (member.isOwner || member.isAdmin) return true;
   return Object.values(member.brands || {}).some(b => b?.manager || Object.values(b?.modules || {}).includes('manager'));
 }
+
+// قائد في البراند ده بالذات: يقدر ينزّل مهام لفريقه فيه
+export const leadsBrand = (member, brand) => !!member && !!(member.isOwner || member.isAdmin || member.brands?.[brand?.id]?.manager || Object.values(liveRoles(member, brand)).includes('manager'));
 
 // «متابع الفريق» (brands[b].follower): يشوف مهام كل فريق البراند ويفكّرهم، من غير ما ينزّل مهام أو يعتمد أو يعدّل.
 // دور عام على مستوى البراند بيتدّي من الإدارة ← أدوار العضو، وأقسام المتابعة نفسها بتفضل بدور «مشاهد» في كل قسم.

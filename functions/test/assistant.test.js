@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as ai from '../src/assistant.js';
-import { isLeader } from '../../src/core/permissions.js';
+import { isLeader, leadsBrand, modulesFor } from '../../src/core/permissions.js';
 
 const owner = { email: 'o@x.com', name: 'المالك', isOwner: true };
 const bm = { email: 'bm@x.com', name: 'مدير براند', brands: { a: { manager: true, modules: {} } } };
@@ -255,4 +255,17 @@ test('المهام الفرعية: صاحب المهمة أو اللي نزّل�
   assert.throws(() => ai.addStep({ ...t, done: true }, 'm@x', 'أ'), /اتقفلت/);
   assert.equal(ai.dropStep({ ...t, steps: l }, 'm@x', 's4').length, 2);
   assert.throws(() => ai.dropStep({ ...t, steps: l }, 'm@x', 's1'), /اللي إنت ضفته/);
+});
+
+test('مهام الفريق جوه البراند: لمدير البراند ومدير قسم مفعّل فيه بس، والموظف والمتابع لأ', () => {
+  const b = { id: 'b1', modules: { ads: { enabled: true }, seo: { enabled: false } } }, b2 = { id: 'b2', modules: { ads: { enabled: true } } };
+  const on = (brands, x = {}) => ({ email: 'a@x.test', brands, ...x }), has = (m, br) => modulesFor(m, br).some(x => x.id === 'brandtasks');
+  const mgr = on({ b1: { manager: true, focus: ['ads'], modules: {} }, b2: { modules: { ads: 'media_buyer' } } });
+  assert.ok(leadsBrand(mgr, b) && has(mgr, b)); // حتى لو بيركّز على أقسام معيّنة
+  assert.ok(!leadsBrand(mgr, b2) && !has(mgr, b2)); // مدير في براند وموظف في التاني
+  assert.ok(has(on({ b1: { modules: { ads: 'manager' } } }), b));
+  assert.ok(!has(on({ b1: { modules: { seo: 'manager' } } }), b)); // قسم مقفول في البراند
+  assert.ok(!has(on({ b1: { modules: { ads: 'media_buyer' } } }), b));
+  assert.ok(!has(on({ b1: { follower: true, modules: { ads: 'viewer' } } }), b));
+  assert.ok(has(on({}, { isAdmin: true }), b));
 });
