@@ -152,6 +152,21 @@ export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAl
 
 // مراحل المهمة بالترتيب: [{ id, text, done }]. done = وقت ما خلصت، أو null
 export const cleanSteps = l => (Array.isArray(l) ? l : []).map(x => String(x?.text ?? x ?? '').trim().slice(0, 140)).filter(Boolean).slice(0, 20).map((text, i) => ({ id: 's' + (i + 1), text, done: null }));
+// مهمة فرعية جديدة: صاحب المهمة أو اللي نزّلها. by = اللي ضافها (وهو بس اللي يقدر يشيلها)
+export function addStep(t, email, text) {
+  if (!t || (t.assignee !== email && t.by !== email)) throw new Error('المهمة مش موجودة.');
+  if (t.done || t.cancelled) throw new Error('المهمة اتقفلت. رجّعها مفتوحة الأول.');
+  const l = t.steps || [], v = String(text || '').trim().slice(0, 140);
+  if (!v) throw new Error('اكتب المهمة الفرعية.');
+  if (l.length >= 20) throw new Error('أقصى حاجة 20 مهمة فرعية تحت المهمة.');
+  return [...l, { id: 's' + (Math.max(0, ...l.map(s => +String(s.id).slice(1) || 0)) + 1), text: v, done: null, by: email }];
+}
+export function dropStep(t, email, id) {
+  if (!t || (t.assignee !== email && t.by !== email)) throw new Error('المهمة مش موجودة.');
+  if (t.done || t.cancelled) throw new Error('المهمة اتقفلت. رجّعها مفتوحة الأول.');
+  if (!(t.steps || []).some(s => s.id === id && s.by === email)) throw new Error('تقدر تشيل اللي إنت ضفته بس.');
+  return t.steps.filter(s => s.id !== id);
+}
 // تعليم مرحلة: صاحب المهمة بس، والمهمة لسه مفتوحة. بيرجّع المراحل الجديدة أو يرمي السبب
 export function markStep(t, email, id, done, now = new Date().toISOString()) {
   if (!t || t.assignee !== email) throw new Error('المهمة مش موجودة.');

@@ -54,6 +54,13 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
       count > 0 ? h('b', { class: 'ff-count', title: 'المستني دلوقتي' }, count) : null, extra, under);
   };
 
+  // المهام الفرعية تحت بند شخصي: محفوظة جوه البند نفسه
+  const ownSubs = x => taskSteps(store, { steps: x.steps || [], done: x.done }, { me: null, add: opened.has(x.id),
+    save: async (op, s) => { const l = mine[x.id].steps || []; const next = op === 'add' ? [...l, { id: 's' + Date.now().toString(36), text: s, done: null }] : op === 'drop' ? l.filter(y => y.id !== s.id) : l.map(y => y.id === s.id ? { ...y, done: op === 'on' ? new Date().toISOString() : null } : y);
+      await setOwn(x.id, { steps: next }); return next; },
+    after: async op => { const y = mine[x.id]; if (op === 'on' && y && !y.done && !stepsLeft(y)) await tickOwn({ ...y, id: x.id }); } });
+  const toggle = id => ({ on: opened.has(id), toggle: () => { opened.has(id) ? opened.delete(id) : opened.add(id); draw(); } });
+
   // ===== مهمة من مدير =====
   const setTask = (t, done) => { Object.assign(t, { done, doneAt: done ? new Date().toISOString() : null }); draw(); };
   const finish = async t => { await store.call('teamTask', { action: 'done', id: t.id, note: '' }); setTask(t, true); doneToast(store, t, () => setTask(t, false)); };
@@ -61,18 +68,18 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
     const left = stepsLeft(t);
     try {
       if (t.done) { if (await uiConfirm(`«${t.title}» هترجع في مهامك${t.by && t.by !== 'system' ? `، و${t.byName || 'اللي نزّلها'} هيوصله إنها لسه ماخلصتش` : ''}.`, { title: 'ترجّعها مفتوحة؟', ok: 'رجّعها' })) { await reopen(store, t); setTask(t, false); } return; }
-      if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مرحلة واحدة' : left + ' مراحل'} ماتعلّمتش.`, { title: 'تقفل المهمة كلها؟', ok: 'اقفلها' })) return;
+      if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مهمة فرعية واحدة' : left + ' مهام فرعية'} ماتعلّمتش.`, { title: 'تقفل المهمة كلها؟', ok: 'اقفلها' })) return;
       await finish(t);
     } catch (e) { uiError(e.message); }
   }
   const today = dayKey();
   const taskLine = t => {
     const b = t.brandId && brands.find(x => x.id === t.brandId), on = opened.has(t.id), n = t.steps?.length || 0;
-    const steps = n && !t.done ? taskSteps(store, t, { off: view, after: async () => { draw(); if (!stepsLeft(t) && !t.done) await finish(t); } }) : null;
+    const steps = (n || on) && !t.done ? taskSteps(store, t, { off: view, me: email, add: on && !view, after: async op => { draw(); if (op === 'on' && !stepsLeft(t) && !t.done) await finish(t); } }) : null;
     const more = on ? h('ul', { class: 'list tasks td-more' }, t.done ? h('li', {}, h('div', {}, t.details || 'المهمة خلصت.', ' ', b ? h('a', { class: 'td-open', href: `#/${b.id}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null)) : taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { inList: true, onState: d => setTask(t, d) })) : null;
     return line({ done: !!t.done, text: (t.priority === 'high' ? '🔥 ' : '') + t.title, onclick: t.approvedAt ? null : () => tickTask(t),
       sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : t.due ? (t.due < today ? '⚠️ متأخرة' : t.due === today ? 'النهارده' : 'لحد ' + t.due.slice(5)) : ''].filter(Boolean).join(' · '),
-      open: { on, toggle: () => { on ? opened.delete(t.id) : opened.add(t.id); draw(); } }, under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
+      open: toggle(t.id), under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
   };
 
   async function tick(g, i) {
@@ -109,7 +116,8 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
     listEl.replaceChildren(...[
       work.length ? h('div', { class: 'td-work' }, sec('مطلوب منك', work.map(taskLine))) : null,
       h('div', { class: 'td-cols' }, ...[sec('كل يوم', day.map(x => row(...x))), sec('الأسبوع ده', week.map(x => row(...x))),
-        own === null || view ? null : sec('بتاعتي (بتظهرلك إنت بس)', o.map(x => line({ done: !!x.done, text: x.text, onclick: () => tickOwn(x),
+        own === null || view ? null : sec('بتاعتي (بتظهرلك إنت بس)', o.map(x => line({ done: !!x.done, text: x.text, onclick: () => tickOwn(x), sub: x.steps?.length ? `${x.steps.length - stepsLeft(x)} من ${x.steps.length}` : '',
+          open: x.done ? null : toggle(x.id), under: !x.done && (x.steps?.length || opened.has(x.id)) ? h('div', { class: 'td-under' }, ownSubs(x)) : null,
           extra: h('button', { type: 'button', class: 'td-del', title: 'امسح البند', 'aria-label': 'امسح ' + x.text, onclick: async () => {
             if (!await uiConfirm(`تمسح «${x.text}»؟ مش هيرجع تاني.`, { ok: 'امسح', danger: true })) return;
             try { await setOwn(x.id, null); } catch (e) { uiError(e.message); }

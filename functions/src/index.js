@@ -2647,7 +2647,7 @@ export const assistantAct = onCall({ region: 'europe-west1', timeoutSeconds: 120
   }
 });
 
-// مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'step', id, step, done} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
+// مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'step', id, step, done | drop | add} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await aiCaller(req.auth);
   const { action } = req.data || {};
@@ -2678,12 +2678,12 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: decision === 'owner' ? `🏦 محتاج تأكيد المالك على التحويل: ${t.ref.label} (${me.name || me.email})` : decision === 'sure' ? `✓ التحويل متأكد منه: ${t.ref.label} (${me.name || me.email})` : hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
-  // تعليم مرحلة من مراحل المهمة (صاحبها بس)
+  // المهام الفرعية: تعليم (صاحبها بس)، وإضافة add وشيل drop (صاحبها أو اللي نزّلها)
   if (action === 'step') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`);
     return db.runTransaction(async tx => {
       const t = (await tx.get(ref)).data();
-      let steps; try { steps = ai.markStep(t, me.email, String(req.data?.step || ''), req.data?.done === true); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+      let steps; try { steps = req.data?.add != null ? ai.addStep(t, me.email, req.data.add) : req.data?.drop === true ? ai.dropStep(t, me.email, String(req.data?.step || '')) : ai.markStep(t, me.email, String(req.data?.step || ''), req.data?.done === true); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
       tx.update(ref, { steps });
       return { ok: true, steps };
     });

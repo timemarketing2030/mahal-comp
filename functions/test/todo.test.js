@@ -60,7 +60,7 @@ test('كلام ملزوق كذا سطر = كذا مهمة، والشرطة = م�
 });
 test('وصل لفين في المراحل، ومكان كل بند', () => {
   const t = { steps: [{ id: 's1', text: 'تغليف', done: 'x' }, { id: 's2', text: 'تحميل', done: null }] };
-  assert.equal(stepsLeft(t), 1); assert.equal(stepsLine(t), '1 من 2 مراحل · دلوقتي: تحميل'); assert.equal(stepsLine({}), '');
+  assert.equal(stepsLeft(t), 1); assert.equal(stepsLine(t), '1 من 2 فرعية · دلوقتي: تحميل'); assert.equal(stepsLine({}), '');
   assert.equal(placeOf({ id: 'sales_carts', src: 'sales.carts' }, 'x', 'sales'), '#/x/sales');
   assert.equal(placeOf({ id: 'ch_open', src: 'channel.open', mod: 'orders' }, 'x'), '#/x/orders');
   assert.equal(placeOf({ id: 'fl_late', src: 'team.late' }, 'x'), '#/all/follow');

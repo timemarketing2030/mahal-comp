@@ -115,7 +115,7 @@ export const staleOwn = (own, t = Date.now()) => Object.entries(own || {}).filte
 // ===== مهام فيها مراحل =====
 export const stepsLeft = t => (t?.steps || []).filter(s => !s.done).length;
 // «2/4 · دلوقتي: تغليف» للي بيتابع
-export const stepsLine = t => { const l = t?.steps || []; if (!l.length) return ''; const n = l.find(s => !s.done); return `${l.length - stepsLeft(t)} من ${l.length} مراحل` + (n && !t.done ? ` · دلوقتي: ${n.text}` : ''); };
+export const stepsLine = t => { const l = t?.steps || []; if (!l.length) return ''; const n = l.find(s => !s.done); return `${l.length - stepsLeft(t)} من ${l.length} فرعية` + (n && !t.done ? ` · دلوقتي: ${n.text}` : ''); };
 // كلام ملزوق كذا سطر = كذا مهمة، والسطر اللي أوله شرطة أو نقطة = مرحلة في اللي قبله
 export function parseWork(text) {
   const out = [];
