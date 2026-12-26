@@ -128,7 +128,7 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
       const under = s.done ? null : [rows.length ? liveRows(rows, on, key) : null,
         can && (subs.length || on) ? ownSubs({ ...mine[key], id: key, done: '' }, { seen, after: async op => { if (op === 'on' && !(n > 0) && !stepsLeft({ steps: seen(mine[key]?.steps) }) && !itemState(g.marks[i.id], n).done) await tick(g, i); } }) : null,
         on && i.go ? h('a', { class: 'td-open td-place', href: i.go }, 'افتح مكان الشغل ←') : null].filter(Boolean);
-      return line({ done: s.done, text: i.text, sub: [gs.length > 1 ? g.b.name : '', subs.length && !s.done ? `${subs.length - stepsLeft({ steps: subs })} من ${subs.length}` : '', s.auto ? 'خلص لوحده' : ''].filter(Boolean).join(' · '), count: n,
+      return line({ done: s.done, text: i.text, sub: [gs.length > 1 ? g.b.name : '', subs.length && !s.done ? `${subs.length - stepsLeft({ steps: subs })} من ${subs.length}` : '', s.auto ? 'خلص لوحده' : '', !s.done && n === undefined && g.stat.has(listKey(i)) && !rows.length ? 'مفيش حاجة واقفة دلوقتي' : ''].filter(Boolean).join(' · '), count: n,
         href: view || !s.done ? null : i.go, open: view || s.done ? null : toggle(key), under: under?.length ? h('div', { class: 'td-under' }, under) : null, onclick: s.auto && n === 0 ? null : () => tick(g, i) }); };
     const of = every => gs.flatMap(g => g.items.filter(i => i.every === every).map(i => [g, i]));
     const day = of('day'), week = of('week'), o = ownList(mine);
@@ -148,9 +148,14 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
   }
   el.append(h('div', { class: 'td-head' }, h('h3', {}, '✅ قايمة النهارده'), count), h('div', { class: 'td-bar' }, bar), listEl);
   draw();
+  // العدّادات بتوصل قسم قسم: لو بيكتب في القايمة دلوقتي الرسم بيستنى لحد ما يخلص، عشان الكلام مايضيعش
+  const typing = () => listEl.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName) || [...listEl.querySelectorAll('.td-subadd input')].some(i => i.value.trim());
+  let waiting = false;
+  const calmDraw = () => { if (typing()) { waiting = true; return; } waiting = false; draw(); };
+  listEl.addEventListener('focusout', () => setTimeout(() => { if (waiting) calmDraw(); }, 200));
   return { el, stats(brandId, stat) {
     const g = gs.find(x => x.b.id === brandId); if (!g) return;
-    g.stat = stat; draw();
+    g.stat = stat; calmDraw();
     if (view) return;
     // اللي خلص لوحده (أو رجع عليه شغل) بيتسجل عشان المدير يشوفه
     for (const i of g.items) {
@@ -173,7 +178,7 @@ export async function render(ctx) {
   if (!todo) { wrap.append(card('📝 التودو', empty('مفيش قايمة ليك لسه.'))); return wrap; }
   wrap.append(todo.el);
   const { collectTasks } = await import('./home.js');
-  for (const b of brands) { const stat = new Map(); collectTasks({ store, brand: b, member, user, mine: [], stat }).then(() => todo.stats(b.id, stat)).catch(e => console.warn('todo stats', e)); }
+  for (const b of brands) { const stat = new Map(); const put = () => todo.stats(b.id, stat); collectTasks({ store, brand: b, member, user, mine: [], stat, onPart: put }).then(put).catch(e => console.warn('todo stats', e)); }
   return wrap;
 }
 
