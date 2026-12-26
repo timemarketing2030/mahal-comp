@@ -302,7 +302,13 @@ function demoStore() {
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); if (rest.mentions?.length) c.mentionAt = { ...(c.mentionAt || {}), ...Object.fromEntries(rest.mentions.map(e => [e, at])) }; save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
-    async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
+    async chatPeople(chat) {
+      // زي canChat في السيرفر: مع id المحادثة نرجّع اللي يقدروا يشوفوها بس
+      const p = String(chat || '').split('~'), c = (db.chats || {})[chat];
+      const ok = m => !chat || chat === 'all' || ((p[0] === 'dm' || p[0] === 'me') ? p.slice(1).includes(m.email) : p[0] === 'g' ? !!c?.members?.includes(m.email)
+        : (m.isOwner || m.isAdmin) ? true : !m.brands?.[p[1]] ? false : p[0] === 'b' ? true : !!(m.brands[p[1]].manager || m.brands[p[1]].modules?.[p[2]]));
+      return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email }));
+    },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
@@ -623,7 +629,7 @@ async function firebaseStore() {
     },
     async chatSend(chatId, text, title, extra = {}) { return this.call('chatSend', { chatId, text, title, ...extra }); },
     async chatGroup(data) { return this.call('chatGroup', data); },
-    async chatPeople() { return this.call('chatPeople', {}); },
+    async chatPeople(chat) { return this.call('chatPeople', chat ? { chat } : {}); },
     async chatAct(chatId, msgId, act, data = {}) { return this.call('chatAct', { chatId, msgId, act, ...data }); },
     async chatUpload(chatId, file) {
       const p = await prepChatFile(file);

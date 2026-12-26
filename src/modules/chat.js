@@ -180,6 +180,8 @@ export async function render({ store, member, user, brands = [] }) {
     if (!id) return pane.replaceChildren(h('div', { class: 'chat-blank' }, h('div', { class: 'big' }, '💬'), h('b', {}, 'اختار محادثة'), h('small', { class: 'muted' }, 'أو ابدأ رسالة خاصة مع حد من الفريق.')));
     const e = find(id);
     if (!e) return pane.replaceChildren(empty('المحادثة دي مش متاحة ليك.'));
+    // اللي يقدروا يشوفوا المحادثة دي بس (قايمة @ والأعضاء)؛ لحد ما ترجع بنستخدم كل الفريق
+    let here = null; store.chatPeople(id).then(l => { if (active === id && Array.isArray(l)) here = new Set(l.map(p => p.email)); }).catch(() => {});
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
@@ -268,7 +270,7 @@ export async function render({ store, member, user, brands = [] }) {
       const m = before.match(/(^|\s)@([^\s@]{0,20})$/);
       if (!m) { if (panel.dataset.kind === 'mention') panel.hidden = true; return; }
       const qq = m[2].toLowerCase();
-      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).sort((a, b) => a[1].localeCompare(b[1], 'ar'));
+      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (!here || here.has(em)) && (n + em).toLowerCase().includes(qq)).sort((a, b) => a[1].localeCompare(b[1], 'ar'));
       if (!list.length) { panel.hidden = true; return; }
       panel.dataset.kind = 'mention'; panel.hidden = false;
       panel.replaceChildren(...list.map(([em, n]) => h('button', { class: 'men', onclick: () => {
@@ -564,7 +566,7 @@ export async function render({ store, member, user, brands = [] }) {
       const imgs = all.filter(m => /^image\//.test(m.file?.type || '')), files = all.filter(m => m.file && !/^image\//.test(m.file.type || ''));
       const links = all.flatMap(m => (String(m.text || '').match(URL_RE) || []).map(u => ({ u, m })));
       const stars = all.filter(isStar), hid = hiddenHere(), hidMsgs = last.filter(m => hid.includes(m.id));
-      const members = e.doc?.members || (isDm ? id.split('~').slice(1) : []);
+      const members = e.doc?.members || (isDm ? id.split('~').slice(1) : here ? [...here] : []);
       const tabs = [['media', `🖼️ الوسائط (${imgs.length})`], ['files', `📎 الملفات (${files.length})`], ['links', `🔗 اللينكات (${links.length})`], ['star', `⭐ المميزة (${stars.length})`], members.length ? ['people', `👥 الأعضاء (${members.length})`] : null, hid.length ? ['hidden', `🙈 مخفية عندك (${hid.length})`] : null].filter(Boolean);
       const go = mid => { box.remove(); jump(mid); };
       const row = (m, child) => h('button', { class: 'ci-row', onclick: () => go(m.id) }, child, h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)));
@@ -838,7 +840,7 @@ export async function render({ store, member, user, brands = [] }) {
     const thrEcho = h('input', { type: 'checkbox' });
     const thrSend = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
     const thrBody = h('div', { class: 'thr-msgs' });
-    const thrMentions = t => Object.entries(people).filter(([em, nm]) => em !== s.email && nm && t.includes('@' + nm)).map(([em]) => em).slice(0, 30);
+    const thrMentions = t => Object.entries(people).filter(([em, nm]) => em !== s.email && (!here || here.has(em)) && nm && t.includes('@' + nm)).map(([em]) => em).slice(0, 30);
     const sendThr = async () => {
       const t = thrIn.value.trim(); if (!t || !thrId) return;
       thrSend.disabled = true;

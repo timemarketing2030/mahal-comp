@@ -1375,8 +1375,17 @@ export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
 });
 // أسماء الفريق (للرسايل الخاصة والجروبات): الاسم والإيميل بس
 export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
-  await chatMember(req);
-  return (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, name: d.data().name || d.id }));
+  const me = await chatMember(req);
+  const all = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  // chat = id المحادثة: نرجّع بس اللي يقدروا يشوفوها (قايمة @ في جروب/غرفة مايبقاش فيها كل الفريق)
+  const id = String(req.data?.chat || '');
+  let list = all;
+  if (id && chat.parseChatId(id)) {
+    const doc = (await db.doc(`${WS}/chats/${id}`).get()).data() || null;
+    if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك.');
+    list = all.filter(m => chat.canChat(m, id, doc));
+  }
+  return list.map(m => ({ email: m.email, name: m.name || m.email }));
 });
 
 const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });
