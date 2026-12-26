@@ -187,3 +187,17 @@ test('إشعار الخيط: صاحب الأصل واللي ردّوا بس، م
   assert.deepEqual(threadRecipients({ from: 'a@x.c', threadPeople: ['b@x.c', 'c@x.c'] }, members, id, null, 'b@x.c'), ['a@x.c']);
   assert.deepEqual(threadRecipients({ from: 'a@x.c', threadPeople: ['c@x.c'] }, members, 'all', null, 'd@x.c'), ['a@x.c', 'c@x.c']);
 });
+
+test('forwardOf: بينقل النص والمرفق من نفس المحادثة بس، ومش المسموح', () => {
+  const B = 'bkt';
+  const url = `https://firebasestorage.googleapis.com/v0/b/${B}/o/${encodeURIComponent('chat/all/')}x.png?alt=media&token=abcdefghijklmnopqrstuvwxyz`;
+  assert.equal(chat.forwardOf(null, 'all', B), null);
+  assert.equal(chat.forwardOf({ deleted: true, text: 'x' }, 'all', B), null);
+  assert.deepEqual(chat.forwardOf({ text: 'أهلا', task: { title: 'x' } }, 'all', B), { text: 'أهلا' });
+  assert.deepEqual(chat.forwardOf({ sticker: '1f602', text: '' }, 'all', B), { text: '', sticker: '1f602' });
+  const f = chat.forwardOf({ text: '', file: { url, name: 'x.png', type: 'image/png', size: 10 } }, 'all', B);
+  assert.equal(f.file.url, url);
+  // مرفق من محادثة تانية غير اللي جاية منها = مايتنقلش
+  assert.equal(chat.forwardOf({ text: '', file: { url, name: 'x.png', type: 'image/png', size: 10 } }, 'b~ajdad', B), null);
+  assert.deepEqual(chat.forwardOf({ text: '', task: { title: 'صور العود' } }, 'all', B), { text: '📋 صور العود' });
+});

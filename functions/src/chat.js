@@ -66,6 +66,20 @@ export function replyOf(id, m) {
   return { id: String(id), name: String(m.name || m.from || '').slice(0, 60), text: m.sticker ? '🎭 ستيكر' : String(m.text || '').slice(0, 120) };
 }
 
+// تحويل رسالة (↪️ زي واتساب): بنقل المحتوى من الرسالة الأصلية على السيرفر، مش من المتصفح.
+// المرفق لازم يكون من المحادثة الأصلية على البكت بتاعنا، والمهمة مابتتنقلش (الكارت بتاع صاحبه)
+export function forwardOf(m, srcChatId, bucket) {
+  if (!m || m.deleted) return null;
+  const sticker = cleanSticker(m.sticker);
+  if (sticker) return { text: '', sticker };
+  const file = cleanFile(m.file, srcChatId, bucket);
+  const text = cleanText(m.text || (m.task?.title ? '📋 ' + m.task.title : ''));
+  const link = cleanLink(m.link);
+  const links = Array.isArray(m.links) ? m.links.slice(0, 10).map(cleanLink).filter(Boolean) : [];
+  if (!text && !file && !link && !links.length) return null;
+  return { text, ...(file ? { file } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}) };
+}
+
 // خيط الرد: الرد بيروح لأول رسالة في الموضوع (لو رديت على رد، بيروح لأصله). null = مش موجودة أو اتمسحت
 export function threadRoot(id, m) {
   if (!m || m.deleted || !/^[\w-]{1,40}$/.test(String(id || ''))) return null;

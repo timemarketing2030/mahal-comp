@@ -285,6 +285,8 @@ function demoStore() {
     watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
     async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
     async chatSend(id, text, title, extra = {}) {
+      if (extra.fwd) { const src = ((db.chatMsgs || {})[extra.fwd.chat] || []).find(x => x.id === extra.fwd.id); if (!src || src.deleted) throw new Error('الرسالة اللي بتحوّلها اتمسحت.');
+        const { fwd: _f, ...ex } = extra; text = src.sticker ? '' : (src.text || (src.task ? '📋 ' + src.task.title : '')); extra = { ...ex, fwd: true, ...(src.sticker ? { sticker: src.sticker } : {}), ...(src.file ? { file: src.file } : {}), ...(src.link ? { link: src.link } : {}), ...(src.links ? { links: src.links } : {}) }; }
       const at = new Date().toISOString(); const name = user.name || user.email;
       const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
       const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);

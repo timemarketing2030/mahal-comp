@@ -4,6 +4,7 @@ import { store } from './store.js';
 import { MODULES } from '../modules/index.js';
 import { roleIn } from './permissions.js';
 import { chime } from './sound.js';
+import { h } from './ui.js';
 
 let state = { channels: [], chats: {}, mine: [], prefs: {}, email: '' };
 let offs = [];
@@ -25,22 +26,53 @@ const emit = () => {
 };
 export const chatState = () => state;
 // «💬» من المهمة: بيفتح الخاص مع الطرف التاني (صاحب المهمة أو اللي نزّلها) والرسالة فيها منشن له ومربوطة بالمهمة
-export function chatAboutTask(t) {
+export function chatAboutTask(t, ev = null) {
   const me = state.email, other = t.assignee === me ? t.by : t.assignee;
   if (!me || !other || other === 'system' || other === me) return false;
   const otherName = t.assignee === me ? (t.byName || other.split('@')[0]) : (t.assigneeName || other.split('@')[0]);
-  return chatAbout({ to: [other], names: { [other]: otherName }, task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } });
+  return chatAbout({ to: [other], names: { [other]: otherName }, ...(t.brandId && t.module ? { room: `bm~${t.brandId}~${t.module}` } : t.brandId ? { room: `b~${t.brandId}` } : {}),
+    task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' } }, ev);
 }
 // مين الطرف التاني في مهمة (عشان نعرف نظهر زرار 💬 ولا لأ)
 export const taskOther = t => { const me = state.email, o = t?.assignee === me ? t?.by : t?.assignee; return o && o !== 'system' && o !== me ? o : null; };
 // «💬» عن أي شغل: واحد = الخاص معاه، أكتر = غرفة (room) بمنشن للكل. link = مكان الشغل (بيفتح من الرسالة)
-export function chatAbout({ to = [], names = {}, task = null, link = null, room = null }) {
+// ev = الضغطة: لو موجودة بتظهر قايمة «تبعتها فين؟» (الخاص مع كل واحد، غرفة القسم، فريق البراند، جروباتك، كل الفريق)
+export function chatAbout({ to = [], names = {}, task = null, link = null, room = null, chat = null }, ev = null) {
   const me = state.email;
   const ppl = [...new Set(to.map(e => String(e || '').toLowerCase()))].filter(e => e && e !== 'system' && e !== me);
   if (!me || !ppl.length) return false;
-  const chat = ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || 'all');
+  if (ev && !chat) return pickWhere(ev, { ppl, names, task, link, room });
+  chat ||= ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || 'all');
   sessionStorage.setItem('mahal_chat_task', JSON.stringify({ chat, to: ppl, names, task, link }));
   location.hash = '#/all/chat/' + encodeURIComponent(chat);
+  return true;
+}
+// قايمة «تبعتها فين؟»: بتظهر جنب الزرار، واللي مش من حقك تكتب فيه مابيظهرش
+let pickEl = null;
+const closePick = () => { pickEl?.remove(); pickEl = null; document.removeEventListener('pointerdown', outPick, true); };
+const outPick = e => { if (!e.target.closest?.('.chat-where')) closePick(); };
+function pickWhere(ev, { ppl, names, task, link, room }) {
+  ev.stopPropagation?.(); ev.preventDefault?.(); closePick();
+  const me = state.email, nm = e => names[e] || e.split('@')[0];
+  const bid = room?.split('~')[1] || link?.brandId || '';
+  const ch = id => state.channels.find(c => c.id === id);
+  const go = chat => { closePick(); chatAbout({ to: ppl, names, task, link, chat }); };
+  const opts = [
+    ...ppl.slice(0, 5).map(e => ['👤', 'خاص مع ' + nm(e), 'dm~' + [me, e].sort().join('~')]),
+    room && room !== `b~${bid}` && ch(room) ? [ch(room).icon || '🏷️', ch(room).full || ch(room).name, room] : null,
+    bid && ch(`b~${bid}`) ? [ch(`b~${bid}`).icon || '🏢', ch(`b~${bid}`).name, `b~${bid}`] : null,
+    ...state.mine.filter(c => c.kind === 'group').slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
+    ['🌐', 'كل الفريق', 'all'],
+  ].filter(Boolean);
+  pickEl = h('div', { class: 'msg-menu chat-where', role: 'menu' },
+    h('small', { class: 'cw-t' }, '💬 تبعتها فين؟', ppl.length ? ' · منشن ' + ppl.map(e => nm(e).split(' ')[0]).join('، ') : ''),
+    opts.map(([icon, label, id]) => h('button', { class: 'mm-row', role: 'menuitem', onclick: () => go(id) }, h('span', {}, icon), label)));
+  document.body.append(pickEl);
+  const b = (ev.currentTarget || ev.target)?.getBoundingClientRect?.() || { left: ev.clientX || 10, bottom: ev.clientY || 10, right: ev.clientX || 10 };
+  const r = pickEl.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  pickEl.style.left = Math.max(6, Math.min(b.right - r.width, W - r.width - 6)) + 'px';
+  pickEl.style.top = Math.max(6, Math.min(b.bottom + 4, H - r.height - 6)) + 'px';
+  setTimeout(() => document.addEventListener('pointerdown', outPick, true), 0);
   return true;
 }
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
