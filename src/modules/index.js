@@ -212,6 +212,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./chat.js'),
   },
   {
+    // تجربة اتصال المكالمات: بتفتح بلينك بس لحد ما المكالمات تدخل الشات نفسه
+    id: 'calls', name: 'تجربة المكالمات', icon: '📞', scope: 'workspace', status: 'live', hub: true, unlisted: true,
+    roles: ['viewer'], load: () => import('./calls.js'),
+  },
+  {
     id: 'notifications', ownerMain: true, name: 'الإشعارات', icon: '🔔', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./notifications.js'),
   },

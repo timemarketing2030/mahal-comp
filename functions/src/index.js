@@ -45,6 +45,7 @@ import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
+import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
 import { brandTeamHandlers } from './brand-team.js';
@@ -3538,5 +3539,38 @@ export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'ever
     sent++;
   }
   console.log('morningBrief', today, sent);
+});
+// ─────────── المكالمات (LiveKit) ─────────── (شوف functions/src/calls.js)
+const LK = () => db.doc(`${WS}/secrets/_livekit`);
+// الإدارة ← «📞 المكالمات»: الحالة ونتايج التجربة (المالك ومدير النظام)، والحفظ والفصل لمدير النظام بس. السر مابيرجعش للمتصفح أبدًا.
+export const callConnect = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const me = await chatMember(req), action = req.data?.action || 'status';
+  if (!me.isAdmin && !(me.isOwner && action === 'status')) throw new HttpsError('permission-denied', 'ربط المكالمات لمدير النظام بس.');
+  if (action === 'save') {
+    const keys = calls.cleanKeys(req.data);
+    if (keys.error) throw new HttpsError('invalid-argument', keys.error);
+    const t = await calls.testKeys(keys);
+    if (!t.ok) throw new HttpsError('failed-precondition', t.error);
+    await LK().set({ ...keys, by: me.email, at: new Date() });
+  } else if (action === 'off') await LK().delete();
+  else if (action !== 'status') throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+  const k = (await LK().get()).data();
+  const trials = (await db.collection(`${WS}/callTrials`).get()).docs.map(d => ({ ...d.data(), at: d.data().at?.toDate?.().toISOString() || null })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { connected: !!k, url: k?.url || '', keyEnd: k ? k.key.slice(-4) : '', at: k?.at?.toDate?.().toISOString() || null, canSave: !!me.isAdmin, trials };
+});
+// إذن دخول مكالمة محادثة: لأعضاء المحادثة بس (نفس قاعدة الشات). ومعاه تسجيل نتيجة تجربة الاتصال (report).
+export const callToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {
+  const me = await chatMember(req);
+  if (req.data?.report) {
+    await db.doc(`${WS}/callTrials/${me.email}`).set({ ...calls.cleanTrial(req.data.report), name: me.name || me.email, at: new Date() });
+    return { ok: true };
+  }
+  const id = String(req.data?.chatId || ''), c = chat.parseChatId(id);
+  if (!c || c.kind === 'me') throw new HttpsError('invalid-argument', 'المحادثة مش معروفة.');
+  const doc = c.kind === 'group' ? (await db.doc(`${WS}/chats/${id}`).get()).data() || null : null;
+  if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'المكالمة دي لأعضاء المحادثة بس.');
+  const keys = (await LK().get()).data();
+  if (!keys) throw new HttpsError('failed-precondition', 'المكالمات لسه مش متربطة. مدير النظام بيربطها من الإدارة ← المكالمات.');
+  return { url: keys.url, token: calls.joinToken(keys, { chatId: id, email: me.email, name: me.name || me.email.split('@')[0], device: req.data?.device }) };
 });
 export { site } from './site.js'; // العنوان التاني للمنصة (ajdad-products.web.app) للي شبكته قافلة GitHub Pages
