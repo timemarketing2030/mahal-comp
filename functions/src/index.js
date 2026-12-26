@@ -37,6 +37,7 @@ import { sallaTool } from './salla-tools.js';
 import { sallaEvent, sallaVerified, fetchSallaOrder, saveSallaOrder, forwardHook, healthRef } from './salla-live.js';
 import { mirrorToken } from './salla-token.js';
 import { legacyOn, notesCol, forwardRef, linkStatus, saveLink, setLegacy, sallaGuard } from './salla-admin.js';
+import { purgePlatformPii } from './platform-pii.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText, pushNudgeTargets, PUSH_TASK, PUSH_STEPS } from './notify.js';
 import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
@@ -1135,6 +1136,7 @@ export const cleanupNotifications = onSchedule({ region: 'europe-west1', schedul
     const batch = db.batch(); s.docs.forEach(d => batch.delete(d.ref)); await batch.commit(); n += s.size;
   }
   console.log('cleanupNotifications', n);
+  console.log('platformPii', await purgePlatformPii(db, WS));
 });
 
 // مين مفعّل الإشعارات على أنهي أجهزة (للمالك ومدير النظام): عشان يتابع مع اللي لسه مافعّلش.

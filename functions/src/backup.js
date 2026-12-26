@@ -7,6 +7,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
 import * as B from './backup-model.js';
+import { bundleForBackup } from './platform-pii.js';
 import * as INF from './influencers-model.js';
 
 const WS = 'workspaces/mahal';
@@ -35,7 +36,7 @@ async function walk(col, rel, groups, depth = 0, skip = new Set()) {
   const g = groups.get(rel) || { rel, docs: [], multi: false };
   if (groups.has(rel)) g.multi = true;
   groups.set(rel, g);
-  for (const d of snap.docs) g.docs.push({ id: d.id, path: d.ref.path.split('/').slice(-4).join('/'), data: d.data() });
+  for (const d of snap.docs) g.docs.push({ id: d.id, path: d.ref.path.split('/').slice(-4).join('/'), data: rel === 'bundles' ? bundleForBackup(d.data()) : d.data() });
   if (depth >= 4 || snap.size > SCAN_SUBS_UNDER) return;
   const refs = await col.listDocuments(); // فيها المستندات «الفاضية» اللي ليها مجموعات بس (زي m/<قسم>)
   for (const ref of refs.slice(0, SCAN_SUBS_UNDER)) {
