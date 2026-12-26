@@ -7,6 +7,7 @@ import { CONNECTORS } from '../connectors/index.js';
 import { undoToast } from '../core/undo.js';
 import { picBox } from './order-items.js';
 import { giftCard, pickupCard, toFile, saveFiles } from './fulfillment-files.js';
+import { rulesFor, chIcon } from './channel-issue.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
@@ -40,9 +41,9 @@ export const liteShipped = bundles => (bundles || []).map(b => ({ ...b, orders: 
 export async function render({ store, brand, role }) {
   const can = role !== 'viewer', root = h('div', { class: 'pk' });
   const call = (action, x = {}) => store.call('packing', { brandId: brand.id, action, ...x });
-  let list = null, err = '', tab = 'todo', ship = null, shipErr = '', days = 90, pending = 0;
+  let list = null, err = '', tab = 'todo', first = true, ship = null, shipErr = '', days = 90, pending = 0;
   const find = { q: '', day: '', n: 20 }, results = h('div', { class: 'pk-live' });
-  const load = async () => { try { const r = await call('list'); if (pending) return; list = r.bundles || []; err = ''; } catch (e) { err = e.message; } if (tab === 'todo' || !ship) draw(); };
+  const load = async () => { try { const r = await call('list'); if (pending) return; list = r.bundles || []; err = ''; } catch (e) { err = e.message; } if (tab !== 'shipped' || !ship) draw(); };
   // السيرفر لسه من غير أكشن «shipped»: القايمة بتتبني من «list» (آخر 14 يوم)، وتجميعة اتقفلت مابتتفتحش من هناك
   let lite = false;
   const loadShip = async () => {
@@ -89,7 +90,7 @@ export async function render({ store, brand, role }) {
 
   const fileRow = b => h('div', { class: 'pk-files' },
     (b.channel === 'salla' && b.orders.some(o => !o.pickup)) || b.orders.some(o => o.tracking) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'labels', e.currentTarget) }, '🏷️ البوليصات') : null,
-    b.channel === 'salla' ? h('button', { class: 'pk-btn', onclick: e => files(b, 'invoices', e.currentTarget) }, '🧾 الفواتير') : null,
+    b.channel === 'salla' || b.orders.some(o => o.invoice) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'invoices', e.currentTarget) }, '🧾 الفواتير') : null,
     b.orders.some(o => o.pickup) ? h('button', { class: 'pk-btn', onclick: e => pickups(b, e.currentTarget) }, '🏬 استلام الفرع') : null,
     b.channel === 'salla' && b.orders.some(o => o.gift) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'gifts', e.currentTarget) }, '🎁 الإهداءات') : null);
   const order = (b, o, live, k = b.orders.indexOf(o)) => h(live ? 'label' : 'div', { class: 'pk-order' + (live ? '' : ' on') },
@@ -129,12 +130,18 @@ export async function render({ store, brand, role }) {
 
   function draw() {
     if (!list) return root.replaceChildren(err ? empty('⚠️ ' + err) : empty('بيحمّل التجميعات…'));
-    const live = list.filter(b => b.status !== 'done'), todo = live.reduce((n, b) => n + b.orders.filter(o => !o.ready).length, 0);
-    const go = t => () => { tab = t; if (t === 'shipped') ship = null; draw(); };
-    const tabs = h('div', { class: 'tabs' }, h('button', { class: tab === 'todo' ? 'on' : '', onclick: go('todo') }, '📥 للتجهيز', todo ? h('span', { class: 'ch-badge' }, todo) : null), h('button', { class: tab === 'shipped' ? 'on' : '', onclick: go('shipped') }, '🚚 طلبات مشحونة'));
+    // كل منصة بتشحن من عندنا ليها خانة لوحدها جنب المتجر، وبتفتح على اللي فيها شغل
+    const all = list.filter(b => b.status !== 'done'), left = c => all.filter(b => b.channel === c).reduce((n, b) => n + b.orders.filter(o => !o.ready).length, 0);
+    const sellers = (brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type), main = !sellers.length || sellers.includes('salla') ? 'salla' : sellers[0];
+    const chans = [...new Set([main, ...(brand.channels || []).filter(c => sellers.includes(c.type) && c.type !== 'salla' && (c.status === 'live' || store.mode === 'demo') && rulesFor(brand, c.type).shipBy === 'aramex').map(c => c.type), ...all.map(b => b.channel)])];
+    if (tab !== 'shipped' && !chans.includes(tab)) tab = main;
+    if (first) { first = false; if (!all.some(b => b.channel === tab)) tab = chans.find(c => all.some(b => b.channel === c)) || tab; }
+    const live = all.filter(b => b.channel === tab), go = t => () => { tab = t; if (t === 'shipped') ship = null; draw(); };
+    const tabs = h('div', { class: 'tabs' }, chans.map(c => h('button', { class: tab === c ? 'on' : '', onclick: go(c) }, chans.length > 1 ? chIcon(c) : '📥 للتجهيز', left(c) ? h('span', { class: 'ch-badge' }, left(c)) : null)),
+      h('button', { class: tab === 'shipped' ? 'on' : '', onclick: go('shipped') }, '🚚 طلبات مشحونة'));
     if (tab === 'shipped') { root.replaceChildren(tabs, search, results); if (!ship) loadShip(); return paint(); }
     root.replaceChildren(...[tabs, err ? h('div', { class: 'pk-note' }, '⚠️ ' + err) : null,
-      live.length ? h('div', { class: 'pk-live' }, live.map(liveCard)) : empty('مفيش تجميعات مستنياك. أول ما تجميعة تتبعتلك هتظهر هنا ويوصلك إشعار.')].filter(Boolean));
+      live.length ? h('div', { class: 'pk-live' }, live.map(liveCard)) : empty(`مفيش تجميعات${chans.length > 1 ? ' ' + chan({ channel: tab }) : ''} مستنياك. أول ما تجميعة تتبعتلك هتظهر هنا ويوصلك إشعار.`)].filter(Boolean));
   }
   draw(); await load();
   const timer = setInterval(() => { if (!root.isConnected) return clearInterval(timer); if (!document.hidden && !pending && !document.querySelector('dialog[open]')) load(); }, 60000);

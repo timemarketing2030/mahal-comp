@@ -28,8 +28,11 @@ export async function itemImages(db, brandPath, channel, i) {
 // صور طلبات تجميعة: { <رقم الطلب>: [[صور المنتج الأول], …] } بنفس ترتيب منتجات الطلب في التجميعة.
 // التجميعة فيها الاسم والكمية بس، فبنجيب كود المنتج من الطلب نفسه. طلب أو منتج مش موجود = من غير صورة، ومايوقفش الباقي.
 export async function bundleImages(db, brandPath, b) {
+  // صور كتالوج المنصة اللي اتجابت وقت الإصدار (channelPics في bundles.js) للمنتج اللي مش مربوط بالكتالوج
+  const saved = b.channel === 'salla' ? {} : await db.doc(`${brandPath}/m/${b.channel}Images`).get().then(s => s.data() || {}, () => ({}));
+  const fallback = i => [saved[String(i.productRef || i.sku || '').replace(/[./]/g, '_')]].filter(okUrl);
   const memo = new Map(), key = v => String(v || '').trim();
-  const one = i => { const k = [i.productRef, i.sku, i.name].join('|'); if (!memo.has(k)) memo.set(k, itemImages(db, brandPath, b.channel, i).catch(e => { console.warn('item image', e.message); return []; })); return memo.get(k); };
+  const one = i => { const k = [i.productRef, i.sku, i.name].join('|'); if (!memo.has(k)) memo.set(k, itemImages(db, brandPath, b.channel, i).catch(e => { console.warn('item image', e.message); return []; }).then(l => (l.length ? l : fallback(i)))); return memo.get(k); };
   const rows = await Promise.all((b.orders || []).map(async o => {
     const items = (Array.isArray(o.items) ? o.items : o.items ? [o.items] : []).map(i => (typeof i === 'object' ? i : { name: String(i) }));
     let full = [];

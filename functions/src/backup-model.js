@@ -8,7 +8,7 @@ export const BATCH_BYTES = 4e6;    // حجم الطلب الواحد للوسي�
 
 // مجموعات مابتتنسخش: أسرار، نسخ خام من المنصات (فيها بيانات العميل صريحة)، وحاجات مؤقتة
 export const SKIP_COLLECTIONS = new Set(['secrets', 'orders_raw', 'sessions', 'notifications', 'pushTokens', 'passkeys',
-  'passkeyChallenges', 'pwreq', 'aiUsage', 'aiChats', 'chatPrefs', 'backup']);
+  'passkeyChallenges', 'pwreq', 'aiUsage', 'aiChats', 'chatPrefs', 'backup', 'channelInvoices', 'shipLocks']);
 
 // نفس الفكرة لمسارات بعينها: بيانات عملاء المبيعات فيها أرقامهم صريحة وصور محادثاتهم، فمابتروحش شيت
 export const SKIP_PATHS = new Set(['carts', 'contacts', 'customers', 'followups', 'leads', 'owners', 'pace', 'plans', 'proofs', 'replies', 'sends'].map(c => `m/sales/${c}`));

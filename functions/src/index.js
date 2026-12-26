@@ -28,8 +28,9 @@ import { APP_ORIGINS } from './origins.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
+import { channelRules } from './channel-issue-model.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -779,6 +780,12 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `حط رابط بوليصة الطلب ${req.data?.ref} في التجميعة ${id}` });
       return r;
     }
+    if (action === 'setInvoice') { // فاتورة المنصة (أمازون) بتترفع PDF على الطلب، وبتنزل مع التجميعة عند المجهز
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const r = await setInvoice(db, WS, brandId, String(id), String(req.data?.ref || ''), req.data?.pdf);
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `رفع فاتورة الطلب ${req.data?.ref} في التجميعة ${id}` });
+      return r;
+    }
     if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
     if (action === 'invoiceOne') { // فاتورة طلب استلام من الفرع: مالوش بوليصة ولا تجميعة
@@ -811,9 +818,12 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'gifts') return await bundleGifts(db, WS, brandId, String(id));
     if (action === 'amazonPrep') return await amazonPrep(db, WS, brandId);
     if (action === 'prep') return await channelPrep(db, WS, brandId, String(req.data?.channel || 'amazon'));
-    if (action === 'aramexShip') { // بوليصة أرامكس مباشر: المجهز أو مدير النظام بس (زي الإصدار)، والضغطة نفسها هي الموافقة
-      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const r = await aramexShip(db, WS, brandId, req.data || {}, await loadRules(db, WS, brandId), who.email);
+    if (action === 'aramexShip' || action === 'channelPlan') { // إصدار طلبات منصة بأرامكس المباشر: نفس قاعدة «مين يقدر يصدر» (المعاينة فيها بيانات العملاء)
+      const rules = channelRules(await loadRules(db, WS, brandId), String(req.data?.channel || ''));
+      if (!canIssueRule(rules, who)) throw new HttpsError('permission-denied', 'الإصدار على المنصة دي مش من صلاحياتك (قواعد إصدارها).');
+      if (action === 'aramexShip' && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد المنصة: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
+      if (action === 'channelPlan') return await channelPlan(db, WS, brandId, String(req.data?.channel || ''), rules);
+      const r = await aramexShip(db, WS, brandId, req.data || {}, rules, who.email);
       await db.collection(`${WS}/events`).add({ type: 'aramex_ship', brandId, by: who.email, at: new Date(), text: `بوليصة أرامكس ${r.awb} لطلب ${req.data?.channel} ${req.data?.number}` });
       return r;
     }

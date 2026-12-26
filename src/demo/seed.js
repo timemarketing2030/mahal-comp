@@ -11,7 +11,7 @@ export const SEED = {
       currency: 'SAR',
       channels: [
         { type: 'salla', label: 'ajdad2030.com', status: 'on' },
-        { type: 'amazon', label: 'أمازون السعودية', status: 'on' },
+        { type: 'amazon', label: 'أمازون السعودية', status: 'on' }, { type: 'noon', label: 'نون', status: 'on' }, { type: 'aramex', label: 'أرامكس', status: 'on' },
         { type: 'google_ads', label: 'حساب جوجل', status: 'on' },
       ],
       modules: {
@@ -76,6 +76,8 @@ export const SEED = {
   orders: [
     { id: 'salla_1001', brandId: 'ajdad', channel: 'salla', number: '1001', status: 'new', total: 840, currency: 'SAR', items: [{ sku: 'Dhn_009', name: 'دهن عود هندي معتّق تجربة اسم طويل شوية عشان يبان على الموبايل', qty: 1, productRef: '9004' }, { sku: 'Atr_001', name: 'عطر شيرو', qty: 3, productRef: '9005' }, { sku: 'Oud_001', name: 'عود مروكي فاخر', qty: 1, productRef: '9001' }, { sku: 'Mkh_001', name: 'مبخرة نحاس', qty: 1, productRef: '9003' }], customer: { name: 'عميل تجريبي 1', city: 'الرياض' }, createdAt: day(0), payment: { provider: 'salla', method: 'mada' }, coupons: ['LULU10'] },
     { id: 'salla_1000', brandId: 'ajdad', channel: 'salla', number: '1000', status: 'preparing', total: 315, currency: 'SAR', items: [{ sku: 'Atr_001', name: 'عطر شيرو', qty: 2, productRef: '9005' }], customer: { name: 'عميل تجريبي 2', city: 'جدة' }, createdAt: day(1), coupons: ['LULU10'] },
+    ...[['402-5550001-0000001', 'جدة', 143, 'منتج تجريبي أمازون باسم طويل عشان نشوف السطر', 1, false, 5], ['402-5550002-0000002', 'الرياض', 286, 'منتج تجريبي أ', 2, true, 30]].map(([number, city, total, name, qty, cod, hrs]) => ({ id: 'amazon_' + number, brandId: 'ajdad', channel: 'amazon', number, status: 'new', total, currency: 'SAR', items: [{ sku: 'DEMO', name, qty, total }], customer: { name: '', city, country: 'SA' }, payment: { method: cod ? 'COD' : 'Other' }, checks: { cod }, ext: { amazon: { fulfillment: 'MFN' } }, createdAt: new Date(Date.now() - hrs * 36e5).toISOString() })),
+    { id: 'noon_1', brandId: 'ajdad', channel: 'noon', number: 'NSAD0001', status: 'new', total: 120, currency: 'SAR', items: [{ sku: 'DEMO', name: 'منتج تجريبي ب', qty: 1, total: 120 }], customer: { name: '', city: 'الدمام', country: 'SA' }, payment: {}, checks: {}, ext: { noon: { fulfillment: 'FBP' } }, createdAt: new Date(Date.now() - 2 * 36e5).toISOString() },
     { id: 'amazon_402', brandId: 'ajdad', channel: 'amazon', number: '402-77', status: 'shipped', total: 260, currency: 'SAR', items: [{ sku: 'Dhn_009', name: 'Aged Hindi Dehn Oud', qty: 1, productRef: 'B0DEMO' }], customer: { name: 'عميل تجريبي 3', city: 'الدمام' }, createdAt: day(2) },
     { id: 'woocommerce_2766', brandId: 'broaq', channel: 'woocommerce', number: '2766', status: 'completed', total: 107, currency: 'SAR', items: 1, customer: { name: 'عميل تجريبي 4', city: 'الرياض' }, createdAt: day(3),
       payment: { provider: 'moyasar', method: 'apple_pay' }, shipping: { provider: 'fastlo', tracking: 'DEMO123' }, attribution: { source: 'instagram', medium: 'social' } },

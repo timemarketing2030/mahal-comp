@@ -10,6 +10,7 @@ import { makeNotifier, recipients } from './notify.js';
 import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeNoonFbnOrder, noonRowsToOrders, normalizeAmazonOrder } from './normalize/marketplaces.js';
 import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } from './marketplaces.js';
 import { LEDGERS } from './ledgers.js';
+import { CH_NAME } from './channel-issue-model.js';
 import { normalizeTikTokOrder } from './normalize/tiktok.js';
 import { ttsCall, ttsOrderFees } from './tiktok-shop.js';
 import { fetchSallaOrder, saveSallaOrder, healthRef, healthPatch } from './salla-live.js';
@@ -242,7 +243,6 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
 }
 
 // ─────────── تنبيه «طلب جديد» على منصة بيع ───────────
-const CH_NAME = { amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok_shop: 'تيك توك شوب', woocommerce: 'المتجر', salla: 'سلة' };
 // رابط الطلب على لوحة المنصة نفسها (للرد أو التأكيد من هناك)
 export function orderPanelUrl(type, o) {
   const n = encodeURIComponent(o.number || '');
