@@ -75,6 +75,8 @@ export function parseAddress(text, { list = [], hint = '' } = {}) {
     out.city = cityIn(ps[k]);
     out.postCode = (rest[i].match(/\b\d{5}\b/) || [''])[0];
     const left = k ? ps.slice(0, k) : i ? [] : ps.slice(1);
+    const nat = (rest[i].match(/\b[A-Z]{4}\d{4}\b/i) || [''])[0]; // العنوان الوطني المختصر بييجي بعد المنطقة
+    if (nat && !left.some(x => x.includes(nat))) left.push(nat);
     if (left.length) rest[i] = left.join('، '); else rest.splice(i, 1);
     break;
   }

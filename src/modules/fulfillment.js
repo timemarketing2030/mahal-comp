@@ -670,7 +670,9 @@ export async function render(ctx) {
   async function issueChannel(c, only = null) {
     const done = await issuePanel({ store, brand, channel: c, only });
     if (!done.length) return;
-    await load(); await askSend(c, done[0].bundle);
+    // التجميعة الأول لوحدها: مراجعة طلبات المتجر في load بتاخد وقت، والطلب كان بيفضل باين إنه لسه ماتصدرش
+    try { mine = (await store.call('bundles', { brandId: brand.id, action: 'list' })).bundles || mine; draw(); } catch (e) { console.warn('bundles', e.message); }
+    load(); await askSend(c, done[0].bundle);
   }
   async function askSend(c, id) {
     const b = openOf(c).find(x => x.id === id);

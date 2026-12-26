@@ -25,6 +25,7 @@ test('العنوان الملصوق بيتوزع، والمدينة من الط�
   const b = parseAddress('Demo Buyer\nKing Rd 5\nRiyadh 12345\nPhone: +966501112222', { list: LIST, hint: 'جدة' });
   assert.equal(b.city, 'Jeddah'); assert.equal(b.clash, 'Riyadh');
   assert.equal(parseAddress('Demo Buyer\nKing Rd 5\nRiyadh 12345', { list: LIST }).city, 'Riyadh');
+  assert.match(parseAddress('عميل تجريبي\nشارع التحلية 12\nحي السلامة, جدة, مكة المكرمة ABCD1234', { list: LIST, hint: 'جدة' }).line, /حي السلامة، ABCD1234/);
 });
 
 test('رد أمازون بالعنوان بيملى الخانات، ومن غير الصلاحية بيرجع فاضي', () => {
