@@ -126,7 +126,10 @@ export async function render({ store, member, user, brands = [] }) {
           h('button', { class: 'pill', title: 'رسالة خاصة', onclick: () => newDm() }, '✉️ خاص'),
           isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null)),
       q, chipsRow, listBox);
-    chipsRow.replaceChildren(...FILTERS.map(([k, t]) => h('button', { class: 'chat-chip' + (lf === k ? ' on' : ''), onclick: () => { lf = k; paintList(); } }, t,
+    // فلتر لكل براند (قنواته وأقسامه) جنب الفلاتر الأساسية
+    const bChips = [...new Map(entries().filter(e => e.brandId).map(e => [e.brandId, brands.find(b => b.id === e.brandId)?.name || e.brandName || e.brandId])).entries()].map(([bid, n]) => ['b:' + bid, '🏷️ ' + n]);
+    if (lf.startsWith('b:') && !bChips.some(([k]) => k === lf)) lf = 'all';
+    chipsRow.replaceChildren(...[...FILTERS, ...bChips].map(([k, t]) => h('button', { class: 'chat-chip' + (lf === k ? ' on' : ''), onclick: () => { lf = k; paintList(); } }, t,
       k === 'unread' ? (n => n ? h('b', {}, n) : null)(entries().filter(x => isUnread(x.id, x.doc, s) || isMentioned(x.id, x.doc, s)).length) : null)));
     const itemEl = e => {
       const unread = isUnread(e.id, e.doc, s), ment = isMentioned(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
@@ -160,9 +163,9 @@ export async function render({ store, member, user, brands = [] }) {
     }
     // الفلاتر التانية: قايمة واحدة بالأحدث
     if (lf !== 'all') {
-      const ok = e => lf === 'unread' ? isUnread(e.id, e.doc, s) || isMentioned(e.id, e.doc, s) : lf === 'dm' ? e.group === 'رسايل خاصة' : e.group === 'جروبات';
+      const ok = e => lf.startsWith('b:') ? e.brandId === lf.slice(2) : lf === 'unread' ? isUnread(e.id, e.doc, s) || isMentioned(e.id, e.doc, s) : lf === 'dm' ? e.group === 'رسايل خاصة' : e.group === 'جروبات';
       const l = order(list.filter(ok));
-      listBox.replaceChildren(...(l.length ? l.map(itemEl) : [h('p', { class: 'muted small', style: 'padding:14px' }, lf === 'unread' ? 'كله مقري 👌' : lf === 'dm' ? 'مفيش رسايل خاصة لسه.' : 'مفيش جروبات لسه.')]));
+      listBox.replaceChildren(...(l.length ? l.map(itemEl) : [h('p', { class: 'muted small', style: 'padding:14px' }, lf === 'unread' ? 'كله مقري 👌' : lf.startsWith('b:') ? 'مفيش محادثات للبراند ده.' : lf === 'dm' ? 'مفيش رسايل خاصة لسه.' : 'مفيش جروبات لسه.')]));
       return;
     }
     // 📌 المتثبتة فوق كل حاجة (لحد 5)
