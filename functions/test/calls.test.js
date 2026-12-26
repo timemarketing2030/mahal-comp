@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL, knockKey, knockState, openKnocks, KNOCK_WAIT, KNOCK_NO, KNOCK_OK } from '../src/calls.js';
+import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL, knockKey, knockState, openKnocks, KNOCK_WAIT, KNOCK_NO, KNOCK_OK, hostActions, hostRun } from '../src/calls.js';
 import { secretProblem } from '../src/calls-check.js';
 import { readFileSync } from 'node:fs';
 import { meetingOf } from '../src/chat.js';
@@ -114,4 +114,23 @@ test('دخول باللينك: طلب الإذن بيستنى، بيتسمح أ�
   assert.deepEqual(openKnocks(chat({}), now), [{ key, email: e, name: 'ضيف' }]);
   assert.deepEqual(openKnocks(chat({ ok: true }), now), []);
   assert.deepEqual(openKnocks(chat({}), now + KNOCK_WAIT), []);
+});
+
+test('تحكم المضيف: طلبات نضيفة بس، وإذن roomAdmin لغرفة المحادثة دي', async () => {
+  const id = 'u-0123456789abcdef-dev1';
+  assert.deepEqual(hostActions({ act: 'mute', targets: [{ identity: id, sid: 'TR_abc123' }] }), [{ path: 'MutePublishedTrack', body: { identity: id, track_sid: 'TR_abc123', muted: true } }]);
+  assert.deepEqual(hostActions({ act: 'kick', targets: [{ identity: id }] }), [{ path: 'RemoveParticipant', body: { identity: id } }]);
+  assert.deepEqual(hostActions({ act: 'mute', targets: [{ identity: id }] }), []); // كتم من غير رقم التراك
+  assert.deepEqual(hostActions({ act: 'kick', targets: [{ identity: 'x"}, {"room":"other' }] }), []);
+  assert.deepEqual(hostActions({ act: 'delete', targets: [{ identity: id }] }), []);
+  assert.deepEqual(hostActions({ act: 'kick' }), []);
+  const calls = [];
+  const keys = { url: 'wss://demo.livekit.cloud', key: 'APIabcdefgh', secret: 's'.repeat(40) };
+  const r = await hostRun(keys, 'g~abcd', hostActions({ act: 'kick', targets: [{ identity: id }] }), async (url, o) => { calls.push({ url, o }); return { ok: true }; });
+  assert.deepEqual(r, { ok: true, done: 1 });
+  assert.equal(calls[0].url, 'https://demo.livekit.cloud/twirp/livekit.RoomService/RemoveParticipant');
+  const body = JSON.parse(calls[0].o.body), grant = JSON.parse(Buffer.from(calls[0].o.headers.Authorization.split('.')[1], 'base64url').toString());
+  assert.equal(body.room, roomOf('g~abcd')); assert.equal(body.identity, id);
+  assert.deepEqual(grant.video, { room: roomOf('g~abcd'), roomAdmin: true });
+  assert.equal((await hostRun(keys, 'g~abcd', [{ path: 'RemoveParticipant', body: { identity: id } }], async () => { throw new Error('net'); })).ok, false);
 });

@@ -3701,6 +3701,16 @@ export const callToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, 
   if (!c || c.kind === 'me') throw new HttpsError('invalid-argument', 'المحادثة مش معروفة.');
   const ref = db.doc(`${WS}/chats/${id}`), doc = (await ref.get()).data() || null;
   const inChat = chat.canChat(me, id, doc), name = me.name || me.email.split('@')[0];
+  // المضيف = اللي عمل الاجتماع أو أي قائد (مدير نظام/براند/قسم) من أعضاء المحادثة: يكتم مايك حد أو يطلّعه
+  const host = inChat && c.kind !== 'dm' && (doc?.createdBy === me.email || chat.canMakeGroup(me));
+  if (req.data?.host) {
+    if (!host) throw new HttpsError('permission-denied', 'التحكم ده للمضيف بس.');
+    const acts = calls.hostActions(req.data.host);
+    if (!acts.length) throw new HttpsError('invalid-argument', 'الطلب مش مظبوط.');
+    const k = (await LK().get()).data();
+    if (!k) throw new HttpsError('failed-precondition', 'المكالمات لسه مش متربطة.');
+    return calls.hostRun(k, id, acts);
+  }
   // عضو بيرد على طلب دخول: سماح (ولو المحادثة اجتماع بيتضاف لأعضائه فيشوف شاته) أو رفض
   if (req.data?.admit) {
     if (!inChat) throw new HttpsError('permission-denied', 'السماح لأعضاء المحادثة بس.');
@@ -3725,6 +3735,6 @@ export const callToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, 
   }
   const keys = (await LK().get()).data();
   if (!keys) throw new HttpsError('failed-precondition', 'المكالمات لسه مش متربطة. مدير النظام بيربطها من الإدارة ← المكالمات.');
-  return { url: keys.url, token: calls.joinToken(keys, { chatId: id, email: me.email, name, device: req.data?.device }), ...(guest ? { guest: true } : {}), ...(c.kind === 'group' && doc?.name ? { title: String(doc.name).replace(/^📞\s*/, '') } : {}) };
+  return { url: keys.url, token: calls.joinToken(keys, { chatId: id, email: me.email, name, device: req.data?.device }), ...(guest ? { guest: true } : {}), ...(host ? { host: true } : {}), ...(c.kind === 'group' && doc?.name ? { title: String(doc.name).replace(/^📞\s*/, '') } : {}) };
 });
 export { site } from './site.js'; // العنوان التاني للمنصة (ajdad-products.web.app) للي شبكته قافلة GitHub Pages

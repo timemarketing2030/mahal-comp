@@ -42,7 +42,7 @@ const canShare = () => !!navigator.mediaDevices?.getDisplayMedia;
 async function connect(C, auth, relay) {
   const r = new C.LK.Room({ adaptiveStream: true, dynacast: true });
   const urls = regionUrls(auth.url); if (urls.length > 1) r.regionUrlProvider = regionPicker(urls);
-  r.on('disconnected', () => { if (cur === C && C.room === r) { end(); uiError('المكالمة اتقطعت.\nراجع النت وادخل تاني من زرار «ادخل المكالمة» في المحادثة.'); } });
+  r.on('disconnected', why => { if (cur === C && C.room === r) { end(); if (why === C.LK.DisconnectReason?.PARTICIPANT_REMOVED) return uiError('خرجت من المكالمة.\nالمضيف طلّعك منها. لو ده بالغلط كلّمه وادخل تاني.'); uiError('المكالمة اتقطعت.\nراجع النت وادخل تاني من زرار «ادخل المكالمة» في المحادثة.'); } });
   for (const ev of ['participantConnected', 'participantDisconnected', 'trackSubscribed', 'trackUnsubscribed', 'trackMuted', 'trackUnmuted', 'trackPublished', 'trackUnpublished', 'localTrackPublished', 'localTrackUnpublished', 'activeSpeakersChanged', 'connectionStateChanged', 'audioPlaybackChanged'])
     r.on(ev, () => { if (cur === C) paint(); });
   // صوت الناس (والصوت اللي مع مشاركة الشاشة) في عناصر لوحدها، مش مربوطة بمربعات الفيديو
@@ -52,7 +52,7 @@ async function connect(C, auth, relay) {
   r.on('participantDisconnected', p => C.hands.delete(p.identity));
   // اتصال شخصي: الطرف التاني قفل = المكالمة خلصت (زي أي اتصال)
   r.on('participantDisconnected', () => setTimeout(() => { if (cur === C && C.dm && C.met && !r.remoteParticipants.size) { end(); undoToast(`📞 المكالمة مع ${C.title} خلصت.`, () => startCall(C.chatId, C.title), { secs: 6, label: '📞 اتصل تاني' }); } }, 1500));
-  r.on('dataReceived', (bytes, p) => { try { const d = JSON.parse(new TextDecoder().decode(bytes)); if (d.t === 'hand' && p) { C.hands[d.on ? 'add' : 'delete'](p.identity); if (cur === C) paint(); } } catch { /* رسالة مش لينا */ } });
+  r.on('dataReceived', (bytes, p) => { try { const d = JSON.parse(new TextDecoder().decode(bytes)); if (d.t === 'muted' && d.to === r.localParticipant.identity) { C.note = 'المضيف كتم مايكك. افتحه لما تحب تتكلم.'; if (cur === C) paint(); } if (d.t === 'hand' && p) { C.hands[d.on ? 'add' : 'delete'](p.identity); if (cur === C) paint(); } } catch { /* رسالة مش لينا */ } });
   try { await r.connect(urls[0], auth.token, { peerConnectionTimeout: 20e3, websocketTimeout: 8e3, ...(relay ? { rtcConfig: { iceTransportPolicy: 'relay' } } : {}) }); return r; }
   catch (e) { r.disconnect(); throw e; }
 }
@@ -87,7 +87,7 @@ export async function joinCall(chatId, title, { ring = '', pre = false } = {}) {
     }
     if (auth.denied) return fail('طلبك اترفض.\nحد من اللي في المكالمة رفض دخولك. تقدر تطلب تاني بعد دقيقتين.');
     if (auth.title) { C.title = auth.title; C.titleEl.textContent = '📞 ' + C.title; }
-    C.guest = !!auth.guest;
+    C.guest = !!auth.guest; C.host = !!auth.host;
   }
   catch (e) { return fail('المكالمة مابدأتش.\n' + (/internal|not-found/i.test(e.message) ? 'سيرفر المكالمات مش شغال دلوقتي.' : e.message)); }
   if (cur !== C) return;
@@ -202,7 +202,7 @@ async function drawDevices(C) {
   }
   C.devBox.replaceChildren(h('div', { class: 'cx-head' }, h('b', {}, '🎧 الأجهزة'), h('button', { class: 'callx-min', title: 'اقفل الأجهزة', onclick: () => { C.devBox.hidden = true; } }, '✕')), ...rows);
 }
-const toggleDevices = C => { C.devBox.hidden = !C.devBox.hidden; if (!C.devBox.hidden) drawDevices(C); };
+const toggleDevices = C => { C.devBox.hidden = !C.devBox.hidden; C.hostBox.hidden = true; if (!C.devBox.hidden) drawDevices(C); };
 async function measure(C) {
   const r = C.room; if (!r) return;
   for (const pc of [r.engine?.pcManager?.publisher, r.engine?.pcManager?.subscriber]) {
@@ -237,7 +237,7 @@ async function toggleTalk(C, open = C.talk.hidden) {
 // ── الشاشة ──
 function build(C) {
   C.state = h('span', {}, 'بيتصل…'); C.count = h('span', {}); C.warn = h('span', { class: 'call-note' });
-  C.knockBox = h('div', { class: 'callx-knock', hidden: true }); C.devBox = h('div', { class: 'callx-dev', hidden: true }); C.titleEl = h('b', {}, '📞 ' + C.title);
+  C.knockBox = h('div', { class: 'callx-knock', hidden: true }); C.devBox = h('div', { class: 'callx-dev', hidden: true }); C.hostBox = h('div', { class: 'callx-dev', hidden: true }); C.titleEl = h('b', {}, '📞 ' + C.title);
   C.grid = h('div', { class: 'call-grid' }); C.bar = h('div', { class: 'call-bar' }); C.miniBar = h('div', { class: 'callx-minibar' });
   C.shareV = h('video', { autoplay: true, playsinline: true, muted: true }); C.shareV.muted = true;
   C.shareName = h('small', {});
@@ -248,7 +248,7 @@ function build(C) {
   C.el = h('div', { class: 'callx', role: 'dialog', 'aria-label': 'مكالمة ' + C.title },
     h('div', { class: 'callx-top' }, h('span', { class: 'callx-title' }, C.titleEl, h('span', { class: 'call-line' }, C.state, C.count, C.warn)),
       h('button', { class: 'callx-min', title: 'صغّر المكالمة وكمّل شغلك', onclick: minimize }, '⤡ صغّر')),
-    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.devBox, C.bar, C.miniBar, C.audio);
+    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.devBox, C.hostBox, C.bar, C.miniBar, C.audio);
   document.body.append(C.el);
   dragMini(C); bars(C);
 }
@@ -310,12 +310,34 @@ function bars(C) {
     btn('📞', 'اخرج', end, 'end')].filter(Boolean));
   C.miniBar.replaceChildren(mic2, btn('⤢', 'كبّر', expand), btn('📞', 'اخرج', end, 'end'));
 }
+// ── تحكم المضيف: ⋮ على مربع أي حد = اكتم مايكه / اكتم الكل / طلّعه ──
+async function hostDo(C, act, people) {
+  const targets = people.map(p => ({ identity: p.identity, sid: p.getTrackPublication('microphone')?.trackSid || '' })).filter(t => act === 'kick' || t.sid);
+  if (!targets.length) return;
+  C.note = '';
+  try {
+    await store.call('callToken', { chatId: C.chatId, host: { act, targets } });
+    if (act === 'mute') for (const t of targets) C.room?.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ t: 'muted', to: t.identity })), { reliable: true }).catch(() => {});
+  } catch (e) { C.note = 'ماتنفذش: ' + (e.message || 'جرّب تاني'); }
+  if (cur === C) paint();
+}
+function hostMenu(C, p) {
+  const name = p.name || 'عضو', others = () => [...C.room.remoteParticipants.values()];
+  const close = () => { C.hostBox.hidden = true; };
+  const row = (label, run, cls = '') => h('button', { class: 'ch-row ' + cls, onclick: () => { close(); run(); } }, label);
+  C.hostBox.replaceChildren(h('div', { class: 'cx-head' }, h('b', {}, '🛡️ ' + name), h('button', { class: 'callx-min', title: 'اقفل', onclick: close }, '✕')),
+    p.isMicrophoneEnabled ? row('🔇 اكتم مايكه', () => hostDo(C, 'mute', [p])) : h('p', { class: 'cd-row' }, h('small', {}, 'مايكه مقفول أصلًا.')),
+    others().length > 1 && others().some(x => x.isMicrophoneEnabled) ? row('🔇 اكتم الكل', () => hostDo(C, 'mute', others().filter(x => x.isMicrophoneEnabled))) : null,
+    row('🚪 طلّعه من المكالمة', async () => { if (await uiConfirm(`تطلّع ${name} من المكالمة؟\nهيخرج فورًا وهيعرف إن المضيف طلّعه. يقدر يدخل تاني من زرار المكالمة.`, { ok: 'طلّعه', danger: true })) hostDo(C, 'kick', [p]); }, 'danger'));
+  C.hostBox.hidden = false; C.devBox.hidden = true;
+}
 function tileOf(C, p) {
   let t = C.tiles.get(p.identity);
   if (!t) {
     const video = h('video', { autoplay: true, playsinline: true, muted: true }); video.muted = true;
     t = { video, name: h('span', {}), mic: h('span', {}), face: h('div', { class: 'call-face' }), track: null };
-    t.el = h('div', { class: 'call-tile' + (p === C.room.localParticipant ? ' me' : '') }, t.face, video, h('div', { class: 'call-name' }, t.mic, t.name));
+    t.el = h('div', { class: 'call-tile' + (p === C.room.localParticipant ? ' me' : '') }, t.face, video, h('div', { class: 'call-name' }, t.mic, t.name),
+      C.host && p !== C.room.localParticipant ? h('button', { class: 'call-more', title: 'تحكم المضيف', onclick: ev => { ev.stopPropagation(); hostMenu(C, p); } }, '⋮') : null);
     C.tiles.set(p.identity, t);
   }
   return t;

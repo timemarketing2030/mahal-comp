@@ -1356,3 +1356,8 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .callx-dev { background:#22252a; border-radius:14px; padding:0 0 8px; display:flex; flex-direction:column; gap:6px; max-height:46vh; overflow:auto; } .callx-dev[hidden], .callx.mini .callx-dev { display:none; }
 .cd-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0; padding:2px 12px; } .cd-row > span { flex:0 0 96px; } .cd-row small { flex:1 1 180px; color:#9aa3ad; }
 .cd-row select { flex:1 1 180px; min-width:0; max-width:100%; min-height:42px; border-radius:10px; border:0; background:#34383f; color:#fff; font:inherit; padding:0 8px; }
+/* تحكم المضيف على مربع العضو */
+.call-tile { position:relative; }
+.call-more { position:absolute; top:6px; inset-inline-end:6px; width:36px; height:36px; border:0; border-radius:50%; background:rgba(0,0,0,.55); color:#fff; font-size:1.2em; cursor:pointer; z-index:2; }
+.callx.mini .call-more, .callx-main.sharing .call-more { display:none; }
+.ch-row { border:0; background:#34383f; color:#fff; font:inherit; text-align:start; padding:10px 14px; margin:0 10px; border-radius:10px; cursor:pointer; min-height:44px; } .ch-row.danger { background:#5a2a2a; }
