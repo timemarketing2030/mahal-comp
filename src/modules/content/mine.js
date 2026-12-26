@@ -73,7 +73,8 @@ export async function myCount(store, email, brand) {
   // اللي يقدر يفتح كامبين (الميديا باير، المعتمد، المدير، المالك، مدير النظام): كام كامبين شغالة، حتى لو صفر، عشان فتح الكامبين يبان في صفحته
   let camps = null;
   if (CAMP_ROLES.some(r => roles.includes(r))) { const rows = await R.list('rows', R.F.where('s', '==', 'الكامبينات')).catch(() => null); if (rows) camps = { active: campRows(rows).filter(c => c.id && c.status === 'active').length }; }
-  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps };
+  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps,
+    list: mine.slice().sort((a, b) => isLate(b) - isLate(a) || String(a.stage_since).localeCompare(String(b.stage_since))).map(p => ({ text: String(p.final_idea || p.summary || p.id).slice(0, 120), sub: [STAGES[p.stage][0], p.deadlines?.[p.stage] ? (isLate(p) ? '⚠️ متأخرة من ' : 'لحد ') + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ') })) };
 }
 
 // تفاصيل القطعة وسجلها (قراية)

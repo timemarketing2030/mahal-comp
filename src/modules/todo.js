@@ -7,7 +7,7 @@ import { doneToast, reopen } from '../core/task-undo.js';
 import { taskSteps } from '../core/task-steps.js';
 import { inFocus, isLeader, roleIn } from '../core/permissions.js';
 import { moduleById } from './index.js';
-import { stepsLeft, parseRoutines, brandItems, periodOf, dayKey, weekKey, itemState, progress, ownList, staleOwn, TODO_MAX } from '../core/todo-model.js';
+import { stepsLeft, parseRoutines, brandItems, periodOf, dayKey, weekKey, itemState, progress, ownList, staleOwn, listKey, subsKey, freshSubs, dueText, dayText, weekEnd, isLater, TODO_MAX } from '../core/todo-model.js';
 
 // أسامي الناس على مراحل رحلة المنتج (عشان نعرف مين عليه مرحلة). اللي مالوش قراية في المنتجات = مفيش
 async function dutyCheck(store, brand) {
@@ -50,15 +50,21 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
     return h('li', { class: 'td-item' + (done ? ' done' : '') + (under ? ' td-has' : '') },
       h('button', { type: 'button', class: 'td-tick' + (split ? ' only' : ''), role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': text, disabled: off, onclick }, h('span', { class: 'td-box' }, done ? '✓' : ''), split ? null : words),
       href ? h('a', { class: 'td-go', href, title: 'افتح مكان الشغل' }, words, h('span', { class: 'td-arr' }, '‹')) : null,
-      open ? h('button', { type: 'button', class: 'td-go', 'aria-expanded': String(open.on), onclick: open.toggle }, words, h('span', { class: 'td-arr' }, open.on ? '▴' : '▾')) : null,
+      open ? h('button', { type: 'button', class: 'td-go', 'aria-expanded': String(open.on), onclick: open.toggle }, words, h('span', { class: 'td-arr td-more-b' }, open.on ? 'اقفل ▴' : 'فرعية ▾')) : null,
       count > 0 ? h('b', { class: 'ff-count', title: 'المستني دلوقتي' }, count) : null, extra, under);
   };
 
-  // المهام الفرعية تحت بند شخصي: محفوظة جوه البند نفسه
-  const ownSubs = x => taskSteps(store, { steps: x.steps || [], done: x.done }, { me: null, add: opened.has(x.id),
-    save: async (op, s) => { const l = mine[x.id].steps || []; const next = op === 'add' ? [...l, { id: 's' + Date.now().toString(36), text: s, done: null }] : op === 'drop' ? l.filter(y => y.id !== s.id) : l.map(y => y.id === s.id ? { ...y, done: op === 'on' ? new Date().toISOString() : null } : y);
+  // المهام الفرعية تحت بند شخصي: محفوظة جوه البند نفسه. seen: شكلها وقت العرض (تحت بند ثابت العلامة بتتجدد مع البند)
+  const ownSubs = (x, { seen = l => l, after = null } = {}) => taskSteps(store, { steps: seen(x.steps || []), done: x.done }, { me: null, add: opened.has(x.id),
+    save: async (op, s) => { const l = seen(mine[x.id]?.steps || []); const next = op === 'add' ? [...l, { id: 's' + Date.now().toString(36), text: s, done: null }] : op === 'drop' ? l.filter(y => y.id !== s.id) : l.map(y => y.id === s.id ? { ...y, done: op === 'on' ? new Date().toISOString() : null } : y);
       await setOwn(x.id, { steps: next }); return next; },
-    after: async op => { const y = mine[x.id]; if (op === 'on' && y && !y.done && !stepsLeft(y)) await tickOwn({ ...y, id: x.id }); } });
+    after: after || (async op => { const y = mine[x.id]; if (op === 'on' && y && !y.done && !stepsLeft(y)) await tickOwn({ ...y, id: x.id }); }) });
+  // الحاجات الفعلية تحت البند الثابت (كل منتج أو قطعة باسمها)، وكل واحدة بتفتح مكانها. المقفول بيعرض أول 3
+  const PEEK = 3, FULL = 20;
+  const jump = r => () => { if (r.tab) sessionStorage.setItem('mahal_tab', r.tab); if (r.item) sessionStorage.setItem('mahal_jitem', r.item); };
+  const liveRows = (rows, on, key) => { const n = on ? FULL : PEEK, left = rows.length - n;
+    return h('ul', { class: 'td-live' }, rows.slice(0, n).map(r => h('li', {}, h('a', { href: r.href, onclick: jump(r) }, h('span', { class: 'td-text' }, r.text, r.sub ? h('small', { class: 'muted' }, ' · ' + r.sub) : null), h('span', { class: 'td-arr' }, '‹')))),
+      left > 0 ? h('li', {}, on ? h('span', { class: 'muted small' }, `و${left} كمان في مكان الشغل`) : h('button', { type: 'button', class: 'td-rest', onclick: toggle(key).toggle }, `＋ ${left} كمان`)) : null); };
   const toggle = id => ({ on: opened.has(id), toggle: () => { opened.has(id) ? opened.delete(id) : opened.add(id); draw(); } });
 
   // ===== مهمة من مدير =====
@@ -72,13 +78,12 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
       await finish(t);
     } catch (e) { uiError(e.message); }
   }
-  const today = dayKey();
   const taskLine = t => {
     const b = t.brandId && brands.find(x => x.id === t.brandId), on = opened.has(t.id), n = t.steps?.length || 0;
     const steps = (n || on) && !t.done ? taskSteps(store, t, { off: view, me: email, add: on && !view, after: async op => { draw(); if (op === 'on' && !stepsLeft(t) && !t.done) await finish(t); } }) : null;
     const more = on ? h('ul', { class: 'list tasks td-more' }, t.done ? h('li', {}, h('div', {}, t.details || 'المهمة خلصت.', ' ', b ? h('a', { class: 'td-open', href: `#/${b.id}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null)) : taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { inList: true, onState: d => setTask(t, d) })) : null;
     return line({ done: !!t.done, text: (t.priority === 'high' ? '🔥 ' : '') + t.title, onclick: t.approvedAt ? null : () => tickTask(t),
-      sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : t.due ? (t.due < today ? '⚠️ متأخرة' : t.due === today ? 'النهارده' : 'لحد ' + t.due.slice(5)) : ''].filter(Boolean).join(' · '),
+      sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : dueText(t.due)].filter(Boolean).join(' · '),
       open: toggle(t.id), under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
   };
 
@@ -96,28 +101,45 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
     const done = x.done ? '' : new Date().toISOString();
     try { await setOwn(x.id, { done }); undoToast(done ? `«${x.text}» خلص` : `«${x.text}» رجع مفتوح`, () => setOwn(x.id, { done: x.done || '' })); } catch (e) { uiError(e.message); }
   }
+  const dueEdit = x => h('label', { class: 'td-due td-place' }, '📅 الميعاد', h('input', { type: 'date', value: x.due || '', onchange: e => setOwn(x.id, { due: e.target.value }).catch(err => uiError(err.message)) }));
+  // بند جديد لنفسه: الكلام، والميعاد، والمهام الفرعية من نفس المكان
   const input = h('input', { class: 'td-input', maxlength: TODO_MAX, placeholder: 'ضيف حاجة لنفسك…', 'aria-label': 'بند جديد لنفسك' });
-  const add = h('form', { class: 'td-add', onsubmit: async e => {
+  const due = h('input', { type: 'date', 'aria-label': 'الميعاد', onchange: () => drawDue() }), quick = h('span', { class: 'td-quick' }), subsBox = h('div', { class: 'td-newsubs' });
+  const setDue = v => { due.value = due.value === v ? '' : v; drawDue(); };
+  function drawDue() { quick.replaceChildren(...[['النهارده', dayKey()], ['بكرة', dayKey(Date.now() + 864e5)]].map(([l, v]) => h('button', { type: 'button', class: 'td-chip' + (due.value === v ? ' on' : ''), 'aria-pressed': String(due.value === v), onclick: () => setDue(v) }, l))); }
+  const subIn = () => [...subsBox.querySelectorAll('input')];
+  const addSub = () => { const i = h('input', { class: 'td-input', maxlength: TODO_MAX, placeholder: 'مهمة فرعية…', 'aria-label': 'مهمة فرعية', onkeydown: e => { if (e.key === 'Enter' && i.value.trim()) { e.preventDefault(); addSub(); } } });
+    const row = h('div', { class: 'td-newsub' }, i, h('button', { type: 'button', class: 'td-del', title: 'شيلها', 'aria-label': 'شيل المهمة الفرعية', onclick: () => row.remove() }, '✕')); subsBox.append(row); i.focus(); };
+  drawDue();
+  const add = h('form', { class: 'td-new', onsubmit: async e => {
     e.preventDefault(); const text = input.value.trim(); if (!text) return input.focus();
-    input.value = '';
-    try { await setOwn('o' + Date.now().toString(36), { text, at: new Date().toISOString(), done: '' }); } catch (x) { input.value = text; uiError(x.message); }
+    const now = Date.now().toString(36), steps = subIn().map(i => i.value.trim()).filter(Boolean).map((t, n) => ({ id: `s${now}${n}`, text: t, done: null })), day = due.value, rows = [...subsBox.children];
+    input.value = ''; due.value = ''; drawDue(); subsBox.replaceChildren();
+    try { await setOwn('o' + now, { text, at: new Date().toISOString(), done: '', ...(day ? { due: day } : {}), ...(steps.length ? { steps } : {}) }); }
+    catch (x) { input.value = text; due.value = day; drawDue(); subsBox.replaceChildren(...rows); uiError(x.message); }
     input.focus();
-  } }, input, h('button', { class: 'primary' }, 'ضيف'));
+  } }, h('div', { class: 'td-add' }, input, h('button', { class: 'primary' }, 'ضيف')), subsBox,
+    h('div', { class: 'td-opts' }, h('label', { class: 'td-due' }, '📅', due), quick, h('button', { type: 'button', class: 'td-chip', onclick: addSub }, '＋ مهمة فرعية')));
   const listEl = h('div', {}), count = h('span', { class: 'td-count' }), bar = h('i', {});
 
   function draw() {
     const row = (g, i) => { const n = g.stat.get(i.src), s = itemState(g.marks[i.id], n);
-      return line({ done: s.done, text: i.text, sub: [gs.length > 1 ? g.b.name : '', s.auto ? 'خلص لوحده' : ''].filter(Boolean).join(' · '), count: n, href: view ? null : i.go, onclick: s.auto && n === 0 ? null : () => tick(g, i) }); };
+      const key = subsKey(g.b.id, i), on = opened.has(key), rows = g.stat.get(listKey(i)) || [], can = own !== null && !view, seen = l => freshSubs(l, i), subs = seen(mine[key]?.steps);
+      const under = s.done ? null : [rows.length ? liveRows(rows, on, key) : null,
+        can && (subs.length || on) ? ownSubs({ ...mine[key], id: key, done: '' }, { seen, after: async op => { if (op === 'on' && !(n > 0) && !stepsLeft({ steps: seen(mine[key]?.steps) }) && !itemState(g.marks[i.id], n).done) await tick(g, i); } }) : null,
+        on && i.go ? h('a', { class: 'td-open td-place', href: i.go }, 'افتح مكان الشغل ←') : null].filter(Boolean);
+      return line({ done: s.done, text: i.text, sub: [gs.length > 1 ? g.b.name : '', subs.length && !s.done ? `${subs.length - stepsLeft({ steps: subs })} من ${subs.length}` : '', s.auto ? 'خلص لوحده' : ''].filter(Boolean).join(' · '), count: n,
+        href: view || !s.done ? null : i.go, open: view || s.done ? null : toggle(key), under: under?.length ? h('div', { class: 'td-under' }, under) : null, onclick: s.auto && n === 0 ? null : () => tick(g, i) }); };
     const of = every => gs.flatMap(g => g.items.filter(i => i.every === every).map(i => [g, i]));
     const day = of('day'), week = of('week'), o = ownList(mine);
-    const done = day.filter(([g, i]) => itemState(g.marks[i.id], g.stat.get(i.src)).done).length + o.filter(x => x.done).length + work.filter(t => t.done).length, all = day.length + o.length + work.length;
+    const done = day.filter(([g, i]) => itemState(g.marks[i.id], g.stat.get(i.src)).done).length + o.filter(x => x.done).length + work.filter(t => t.done).length, all = day.length + o.filter(x => !isLater(x)).length + work.length; // اللي ميعاده بعدين مش محسوب على النهارده
     count.textContent = all ? `${done} من ${all}` : ''; bar.style.width = (all ? Math.round(done / all * 100) : 0) + '%';
     const sec = (t, rows, note) => rows.length || note ? h('div', { class: 'td-sec' }, h('h4', {}, t), rows.length ? h('ul', {}, rows) : null, note) : null;
     listEl.replaceChildren(...[
       work.length ? h('div', { class: 'td-work' }, sec('مطلوب منك', work.map(taskLine))) : null,
-      h('div', { class: 'td-cols' }, ...[sec('كل يوم', day.map(x => row(...x))), sec('الأسبوع ده', week.map(x => row(...x))),
-        own === null || view ? null : sec('بتاعتي (بتظهرلك إنت بس)', o.map(x => line({ done: !!x.done, text: x.text, onclick: () => tickOwn(x), sub: x.steps?.length ? `${x.steps.length - stepsLeft(x)} من ${x.steps.length}` : '',
-          open: x.done ? null : toggle(x.id), under: !x.done && (x.steps?.length || opened.has(x.id)) ? h('div', { class: 'td-under' }, ownSubs(x)) : null,
+      h('div', { class: 'td-cols' }, ...[sec(`كل يوم · ${dayText(dayKey())}`, day.map(x => row(...x))), sec(`الأسبوع ده · لحد ${dayText(weekEnd())}`, week.map(x => row(...x))),
+        own === null || view ? null : sec('بتاعتي (بتظهرلك إنت بس)', o.map(x => line({ done: !!x.done, text: x.text, onclick: () => tickOwn(x), sub: [x.done ? '' : dueText(x.due), x.steps?.length ? `${x.steps.length - stepsLeft(x)} من ${x.steps.length}` : ''].filter(Boolean).join(' · '),
+          open: x.done ? null : toggle(x.id), under: !x.done && (x.steps?.length || opened.has(x.id)) ? h('div', { class: 'td-under' }, ownSubs(x), opened.has(x.id) ? dueEdit(x) : null) : null,
           extra: h('button', { type: 'button', class: 'td-del', title: 'امسح البند', 'aria-label': 'امسح ' + x.text, onclick: async () => {
             if (!await uiConfirm(`تمسح «${x.text}»؟ مش هيرجع تاني.`, { ok: 'امسح', danger: true })) return;
             try { await setOwn(x.id, null); } catch (e) { uiError(e.message); }

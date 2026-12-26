@@ -89,6 +89,11 @@ export function placeOf(i, brandId, roleMod = null) {
   const m = GO[i.src] || i.mod || roleMod || String(i.src || '').split('.')[0];
   return m ? `#/${brandId}/${m}` : null;
 }
+// اللي تحت البند فعلًا (كل منتج أو قطعة أو مهمة باسمها): المفتاح اللي collectTasks بيكتب بيه القايمة في stat
+export const listKey = i => 'list:' + (i.src || (i.id === 'mgr_stuck' ? 'products.stuck' : i.id));
+// المهام الفرعية اللي العضو بيكتبها تحت بند ثابت: محفوظة في بنوده الشخصية بالمفتاح ده، وبتتجدد مع البند (كل يوم أو كل أسبوع)
+export const subsKey = (brandId, i) => `r~${brandId}~${i.id}`;
+export const freshSubs = (steps, i, t = Date.now()) => (steps || []).map(s => ({ ...s, done: s.done && periodOf(i, Date.parse(s.done)) === periodOf(i, t) ? s.done : null }));
 export const personItems = (R, email) => cleanItems(R?.people?.[String(email || '').toLowerCase()]);
 
 // ===== المواعيد (الرياض، والأسبوع بيبدأ السبت) =====
@@ -104,11 +109,22 @@ export function itemState(mark, n) {
   if (n > 0) return { done: false, auto: false };
   return { done: mark === 'auto', auto: mark === 'auto' };
 }
+// الميعاد بكلام: متأخرة / النهارده / بكرة / اليوم والتاريخ
+export const dayText = d => new Date(d + 'T12:00:00Z').toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+export function dueText(due, t = Date.now()) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(due || '')) return '';
+  const today = dayKey(t);
+  return due < today ? `⚠️ متأخرة من ${dayText(due)}` : due === today ? '📅 النهارده' : due === dayKey(t + DAY) ? '📅 بكرة' : `📅 ${dayText(due)}`;
+}
+// آخر يوم في أسبوع الشغل (الجمعة)
+export const weekEnd = (t = Date.now()) => new Date(Date.parse(weekKey(t).slice(1)) + 6 * DAY).toISOString().slice(0, 10);
 // كام خلص من كام: بيعدّ البنود الحالية بس (علامة على بند اتشال ماتتحسبش)
 export const progress = (items, marks) => ({ total: items.length, done: items.filter(i => marks?.[i.id]).length });
-// بنود العضو الشخصية: المفتوح، واللي خلص النهارده بس
+// بنود العضو الشخصية: المفتوح، واللي خلص النهارده بس. اللي ميعاده جاي بعدين بينزل تحت، وبميعاده
 export const ownList = (own, t = Date.now()) => Object.entries(own || {}).map(([id, x]) => ({ id, ...x }))
-  .filter(x => x.text && (!x.done || dayKey(Date.parse(x.done)) === dayKey(t))).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  .filter(x => x.text && (!x.done || dayKey(Date.parse(x.done)) === dayKey(t))).sort((a, b) => later(a, t).localeCompare(later(b, t)) || String(a.at).localeCompare(String(b.at)));
+const later = (x, t) => x.due > dayKey(t) ? x.due : '';
+export const isLater = (x, t = Date.now()) => !x.done && !!later(x, t);
 // اللي خلص من أكتر من أسبوعين بيتمسح مع أول كتابة جديدة
 export const staleOwn = (own, t = Date.now()) => Object.entries(own || {}).filter(([, x]) => x?.done && Date.parse(x.done) < t - 14 * DAY).map(([id]) => id);
 

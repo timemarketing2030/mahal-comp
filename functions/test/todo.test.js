@@ -1,7 +1,7 @@
 // «قايمة النهارده»: البنود بتيجي من الدور، والبند بيتعلّم لوحده لما العدد يبقى صفر مؤكد بس.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TODO_ROLES, parseRoutines, brandItems, todoKeys, dayKey, weekKey, itemState, progress, ownList, staleOwn, parseWork, stepsLeft, stepsLine, placeOf } from '../../src/core/todo-model.js';
+import { TODO_ROLES, parseRoutines, brandItems, todoKeys, dayKey, weekKey, itemState, progress, ownList, staleOwn, parseWork, stepsLeft, stepsLine, placeOf, freshSubs, dueText, weekEnd, isLater, listKey } from '../../src/core/todo-model.js';
 import { MODULES } from '../../src/modules/index.js';
 
 const on = (...m) => Object.fromEntries(m.map(x => [x, { enabled: true }]));
@@ -65,4 +65,17 @@ test('وصل لفين في المراحل، ومكان كل بند', () => {
   assert.equal(placeOf({ id: 'ch_open', src: 'channel.open', mod: 'orders' }, 'x'), '#/x/orders');
   assert.equal(placeOf({ id: 'fl_late', src: 'team.late' }, 'x'), '#/all/follow');
   assert.equal(placeOf({ id: 'p1' }, 'x'), null);
+});
+test('الميعاد بكلام، واللي ميعاده بعدين بينزل تحت', () => {
+  const t = Date.parse('2026-12-26T12:00:00Z');
+  assert.equal(dueText('2026-12-26', t), '📅 النهارده'); assert.equal(dueText('2026-12-27', t), '📅 بكرة'); assert.equal(dueText('', t), '');
+  assert.match(dueText('2026-12-20', t), /متأخرة/); assert.equal(weekEnd(t), '2027-01-01');
+  const own = { a: { text: 'أ', at: '1', due: '2026-12-30' }, b: { text: 'ب', at: '2' }, c: { text: 'ج', at: '3', due: '2026-12-26' }, 'r~x~jr': { steps: [] } };
+  assert.deepEqual(ownList(own, t).map(x => x.id), ['b', 'c', 'a']);
+  assert.equal(isLater(own.a, t), true); assert.equal(isLater(own.c, t), false);
+});
+test('الفرعية تحت بند ثابت بتتجدد مع اليوم أو الأسبوع', () => {
+  const t = Date.parse('2026-12-27T12:00:00Z'), l = [{ id: 's', text: 'أ', done: '2026-12-26T12:00:00Z' }];
+  assert.equal(freshSubs(l, { every: 'day' }, t)[0].done, null); assert.ok(freshSubs(l, { every: 'week' }, t)[0].done);
+  assert.equal(listKey({ id: 'mgr_stuck' }), 'list:products.stuck'); assert.equal(listKey({ id: 'jr', src: 'products.mine' }), 'list:products.mine');
 });
