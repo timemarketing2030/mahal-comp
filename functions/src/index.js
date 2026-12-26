@@ -2550,10 +2550,11 @@ async function executeAction(me, kind, p) {
 
 // الإعدادات: secrets/_anthropic {apiKey, model} · secrets/_gemini {apiKey, model} · secrets/_aiconfig {defaultEngine, rules}
 async function aiConfig() {
-  const [c, g, x] = await Promise.all(['_anthropic', '_gemini', '_aiconfig'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
+  const [c, g, x, bk] = await Promise.all(['_anthropic', '_gemini', '_aiconfig', '_aibackup'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
   return {
     claude: { apiKey: c.apiKey || process.env.ANTHROPIC_API_KEY || '', model: c.model || ai.DEFAULT_MODEL },
     gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI, imageModel: g.imageModel || DEFAULT_IMAGE_MODEL },
+    backup: { provider: ai.BACKUP_PROVIDERS[bk.provider] ? bk.provider : '', apiKey: ai.BACKUP_PROVIDERS[bk.provider] ? bk.apiKey || '' : '', model: bk.model || ai.BACKUP_PROVIDERS[bk.provider]?.model || '' },
     defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
   };
 }
@@ -2566,7 +2567,7 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
   const text = String(req.data?.text || '').trim().slice(0, 4000);
   if (!text) throw new HttpsError('invalid-argument', 'اكتب رسالتك.');
   const cfg = await aiConfig();
-  let engine = ai.pickEngine({ text, heavy: !!req.data?.heavy, keys: { claude: cfg.claude.apiKey, gemini: cfg.gemini.apiKey }, defaultEngine: cfg.defaultEngine });
+  let engine = ai.pickEngine({ text, heavy: !!req.data?.heavy, keys: { claude: cfg.claude.apiKey, gemini: cfg.gemini.apiKey, backup: cfg.backup.apiKey }, defaultEngine: cfg.defaultEngine });
   if (!engine) throw new HttpsError('failed-precondition', 'المساعد لسه مش متفعّل: مدير النظام يحط مفتاح Gemini أو Claude من الإدارة.');
   const [members, brands] = await Promise.all([allMembers(), allBrands()]);
   let ref = req.data?.chatId ? db.doc(`${WS}/aiChats/${String(req.data.chatId).replace(/\//g, '')}`) : null;
@@ -2600,27 +2601,30 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
       const messages = ai.pushText(ai.bridgeClaude(logs.claude, view0, synced.claude), 'user', userText);
       return ai.runTurn({ apiKey: cfg.claude.apiKey, model: cfg.claude.model, system, messages, deps });
     }
+    if (eng === 'backup') return ai.runTurnOpenAI({ provider: cfg.backup.provider, apiKey: cfg.backup.apiKey, model: cfg.backup.model, system, view: view0, userText, deps });
     const contents = ai.bridgeGemini(logs.gemini, [...view0.slice(synced.gemini), { role: 'user', text: userText }], 0);
     return ai.runTurnGemini({ apiKey: cfg.gemini.apiKey, model: cfg.gemini.model, system, contents, deps });
   };
   let r, fellBack = false;
-  try { r = await run(engine); }
-  catch (e) {
-    console.error('assistant', engine, e.status, e.message);
-    // Gemini وقع (الحد المجاني أو عطل) ولسه ماجهّزش حاجة: نكمّل على Claude لو مفتاحه موجود
-    const other = engine === 'gemini' ? 'claude' : 'gemini';
-    if (!proposed.length && cfg[other].apiKey && (e.status !== 400 || ai.isBillingError(e))) {
-      logs[engine] = JSON.parse((engine === 'claude' ? chat.raw : chat.graw) || '[]');
-      try { r = await run(other); engine = other; fellBack = true; }
-      catch (e2) { console.error('assistant fallback', other, e2.status, e2.message); throw new HttpsError('unavailable', engineError(engine, e)); }
-    } else throw new HttpsError('unavailable', engineError(engine, e));
+  // الترتيب لما محرك يقع ولسه ماجهّزش حاجة: اللي اتختار، وبعده Groq ← Gemini ← Claude
+  const chain = [engine, ...['backup', 'gemini', 'claude'].filter(k => k !== engine)].filter(k => cfg[k].apiKey);
+  let firstErr;
+  for (const eng of chain) {
+    try { r = await run(eng); fellBack = eng !== engine; engine = eng; break; }
+    catch (e) {
+      console.error(firstErr ? 'assistant fallback' : 'assistant', eng, e.status, e.message);
+      firstErr ||= { eng, e };
+      if (eng === 'gemini' || eng === 'claude') logs[eng] = JSON.parse((eng === 'claude' ? chat.raw : chat.graw) || '[]');
+      if (proposed.length || (e.status === 400 && !ai.isBillingError(e))) break;
+    }
   }
+  if (!r) throw new HttpsError('unavailable', engineError(firstErr.eng, firstErr.e));
   const raw = JSON.stringify(logs.claude), graw = JSON.stringify(logs.gemini);
   if (raw.length + graw.length > 900000) throw new HttpsError('resource-exhausted', 'المحادثة طولت أوي. ابدأ محادثة جديدة.');
   const view = [...view0, { role: 'user', text, at: new Date() }, { role: 'assistant', text: r.text, actions: proposed, engine, at: new Date() }];
   await ref.set({ ...chat, raw, graw, view, synced: { ...synced, [engine]: view.length }, updated: new Date(), model: cfg[engine].model });
   await Promise.all(pend.filter(d => d.data().status !== 'pending').map(d => d.ref.update({ told: true })));
-  const pre = engine === 'claude' ? '' : 'g_';
+  const pre = engine === 'claude' ? '' : engine === 'backup' ? 'b_' : 'g_';
   await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).set({ [pre + 'input']: FieldValue.increment(r.usage.input), [pre + 'output']: FieldValue.increment(r.usage.output),
     ...(r.usage.cacheRead ? { cacheRead: FieldValue.increment(r.usage.cacheRead) } : {}), [pre + 'turns']: FieldValue.increment(1), turnsAll: FieldValue.increment(1),
     [`by.${me.email.replace(/\./g, '_')}`]: FieldValue.increment(1) }, { merge: true });
@@ -2817,9 +2821,18 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
     if (!t.ok) throw new HttpsError('invalid-argument', `جوجل رفضت مفتاح Gemini: ${t.error}`);
   }
   if (gm && !/^gemini-[\w.-]{3,60}$/.test(gm)) throw new HttpsError('invalid-argument', 'اسم موديل Gemini مش مظبوط.');
+  const bp = String(d.backupProvider || '').trim(), bkey = String(d.backupKey || '').trim(), bm = String(d.backupModel || '').trim();
+  if (bp && !ai.BACKUP_PROVIDERS[bp] && bp !== 'none') throw new HttpsError('invalid-argument', 'المزوّد ده مش موجود.');
+  if (bkey && !ai.BACKUP_PROVIDERS[bp]?.keyRe.test(bkey)) throw new HttpsError('invalid-argument', `مفتاح ${ai.BACKUP_PROVIDERS[bp]?.label || 'المزوّد'} شكله مش مظبوط.`);
+  if (bm && !/^[\w./:-]{2,80}$/.test(bm)) throw new HttpsError('invalid-argument', 'اسم الموديل مش مظبوط.');
   const S = k => db.doc(`${WS}/secrets/${k}`), log = text => db.collection(`${WS}/events`).add({ type: 'brand', text, by: email, at: new Date() });
   if (ck || cm) { await S('_anthropic').set({ ...(ck ? { apiKey: ck } : {}), ...(cm ? { model: cm } : {}), by: email, at: new Date() }, { merge: true }); await log(ck ? 'اتحفظ مفتاح Claude للمساعد' : `موديل Claude بقى ${cm}`); }
   if (gk || gm) { await S('_gemini').set({ ...(gk ? { apiKey: gk } : {}), ...(gm ? { model: gm } : {}), by: email, at: new Date() }, { merge: true }); await log(gk ? 'اتحفظ مفتاح Gemini للمساعد' : `موديل Gemini بقى ${gm}`); }
+  if (bp === 'none') { await S('_aibackup').set({ provider: '', apiKey: '', model: '', by: email, at: new Date() }); await log('شال المزوّد الاحتياطي للمساعد'); }
+  else if (bp) {
+    await S('_aibackup').set({ provider: bp, ...(bkey ? { apiKey: bkey } : {}), ...(bm ? { model: bm } : {}), by: email, at: new Date() }, { merge: true });
+    if (bkey) await log(`اتحفظ مفتاح ${ai.BACKUP_PROVIDERS[bp].label} كمزوّد احتياطي للمساعد`);
+  }
   if (d.defaultEngine || typeof d.rules === 'string') {
     await S('_aiconfig').set({ ...(['claude', 'gemini'].includes(d.defaultEngine) ? { defaultEngine: d.defaultEngine } : {}),
       ...(typeof d.rules === 'string' ? { rules: d.rules.slice(0, 6000) } : {}), by: email, at: new Date() }, { merge: true });
@@ -2828,8 +2841,9 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   const cfg = await aiConfig();
   const u = (await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).get()).data() || {};
   return { claude: { hasKey: !!cfg.claude.apiKey, model: cfg.claude.model }, gemini: { hasKey: !!cfg.gemini.apiKey, model: cfg.gemini.model },
+    backup: { provider: cfg.backup.provider, hasKey: !!cfg.backup.apiKey, model: cfg.backup.model }, providers: Object.fromEntries(Object.entries(ai.BACKUP_PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model }])),
     defaultEngine: cfg.defaultEngine, rules: cfg.rules,
-    usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0, gInput: u.g_input || 0, gOutput: u.g_output || 0, gTurns: u.g_turns || 0 } };
+    usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0, gInput: u.g_input || 0, gOutput: u.g_output || 0, gTurns: u.g_turns || 0, bTurns: u.b_turns || 0 } };
 });
 
 // ─────────── مساعد خدمة العملاء (شات المتجر) ───────────

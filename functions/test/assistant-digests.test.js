@@ -113,3 +113,52 @@ test('Gemini: إعادة محاولة عند 503 ومهلة', async () => {
   await assert.rejects(geminiPost('u', 'k', {}, { fetchImpl: slow, timeoutMs: 50 }), e => e.status === 504);
   clearTimeout(keep);
 });
+
+import { runTurnGemini, aiOnce, GEMINI_BACKUPS } from '../src/assistant.js';
+
+test('Gemini: لو الموديل الأساسي عليه ضغط بيروح لموديل أخف', async () => {
+  const seen = [];
+  const f = async url => { seen.push(url); return url.includes('gemini-3.8-flash')
+    ? { ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) }
+    : { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'تمام' }] } }] }) }; };
+  const r = await runTurnGemini({ apiKey: 'k', system: 's', contents: [{ role: 'user', parts: [{ text: 'x' }] }], deps: {}, fetchImpl: f, gopts: { wait: async () => {} } });
+  assert.equal(r.text, 'تمام'); assert.equal(r.model, GEMINI_BACKUPS[0]);
+  const t = await aiOnce({ cfg: { gemini: { apiKey: 'k' } }, system: 's', prompt: 'p', fetchImpl: f });
+  assert.equal(t, 'تمام');
+  // خطأ الرصيد مابيبدّلش الموديل
+  let n = 0; const pay = async () => { n++; return { ok: false, status: 402, json: async () => ({ error: { message: 'prepayment credits are depleted' } }) }; };
+  await assert.rejects(runTurnGemini({ apiKey: 'k', system: 's', contents: [], deps: {}, fetchImpl: pay }), e => e.status === 402); assert.equal(n, 1);
+});
+
+import { runTurnOpenAI, BACKUP_PROVIDERS } from '../src/assistant.js';
+
+test('المزوّد الاحتياطي (Groq): أدوات ومقترحات ومفتاح', async () => {
+  assert.ok(BACKUP_PROVIDERS.groq.keyRe.test('gsk_' + 'a'.repeat(40)));
+  assert.ok(!BACKUP_PROVIDERS.groq.keyRe.test('AIza' + 'a'.repeat(40)));
+  const calls = [];
+  const f = async (url, o) => {
+    const b = JSON.parse(o.body); calls.push({ url, b, auth: o.headers.authorization });
+    if (calls.length === 1) return { ok: true, json: async () => ({ choices: [{ message: { content: '', tool_calls: [
+      { id: 't1', type: 'function', function: { name: 'products_status', arguments: '{"brandId":"x"}' } },
+      { id: 't2', type: 'function', function: { name: 'assign_tasks', arguments: '{"tasks":[]}' } }] } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }) };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: 'خلاص' } }], usage: { prompt_tokens: 5, completion_tokens: 1 } }) };
+  };
+  const deps = { runTool: async (n, i) => ({ n, i }), propose: async () => ({ id: 'a1', summary: 'مهمة' }) };
+  const r = await runTurnOpenAI({ provider: 'groq', apiKey: 'gsk_x', system: 's', view: [{ role: 'user', text: 'قبل' }, { role: 'assistant', text: 'رد' }], userText: 'سؤال', deps, fetchImpl: f });
+  assert.equal(r.text, 'خلاص'); assert.equal(r.proposals.length, 1); assert.deepEqual(r.usage, { input: 15, output: 3 });
+  assert.match(calls[0].url, /api\.groq\.com\/openai\/v1\/chat\/completions$/); assert.equal(calls[0].auth, 'Bearer gsk_x');
+  assert.equal(calls[0].b.model, 'openai/gpt-oss-120b'); assert.equal(calls[0].b.messages.length, 4);
+  const tools = calls[1].b.messages.filter(m => m.role === 'tool');
+  assert.equal(tools.length, 2); assert.match(tools[1].content, /مستني تأكيد/);
+  const bad = async () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'over capacity' } }) });
+  await assert.rejects(runTurnOpenAI({ provider: 'groq', apiKey: 'k', system: 's', userText: 'x', deps, fetchImpl: bad }), e => e.status === 503);
+});
+
+test('Groq أساسي للخفيف وClaude للتقيل', async () => {
+  const { pickEngine } = await import('../src/assistant.js');
+  const keys = { backup: 'g', gemini: 'x', claude: 'c' };
+  assert.equal(pickEngine({ text: 'الأخبار؟', keys }), 'backup');
+  assert.equal(pickEngine({ text: 'الأخبار؟', heavy: true, keys }), 'claude');
+  assert.equal(pickEngine({ text: 'الأخبار؟', keys: { gemini: 'x' } }), 'gemini');
+  assert.equal(pickEngine({ text: 'الأخبار؟', heavy: true, keys: { backup: 'g' } }), 'backup');
+});
