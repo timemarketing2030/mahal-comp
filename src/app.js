@@ -277,6 +277,7 @@ async function renderModule(mod, brand, tab = null, focus = null) {
 
 // المالك مراقب: القايمة الأساسية فيها الأقسام اللي بتجاوب أسئلته بس (ownerMain)، والباقي متطوي تحت «باقي الأقسام»
 function navLinks(mods, here, active) {
+  mods = mods.filter(m => !m.unlisted); // unlisted: بيفتح بلينك بس (زي تجربة المكالمات)
   const link = m => h('a', { href: `#/${here}/${m.id}`, class: m.id === active?.id ? 'on' : '' },
     h('span', { class: 'ic' }, navOf(m).icon), h('span', {}, navOf(m).name),
     m.id === 'chat' && h('b', { class: 'nav-badge chat-badge' }),
