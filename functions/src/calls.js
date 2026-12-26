@@ -79,3 +79,29 @@ export function knockState(chat, email, now = Date.now()) {
 // الطلبات اللي لسه مستنية رد (للي في المكالمة)
 export const openKnocks = (chat, now = Date.now()) => Object.entries(chat?.callKnocks || {})
   .filter(([, k]) => k && !k.ok && !k.no && now - ms(k.at) < KNOCK_WAIT).map(([key, k]) => ({ key, email: k.email, name: k.name || 'عضو' }));
+
+// ── تحكم المضيف: يكتم مايك حد أو يطلّعه (LiveKit RoomService بإذن roomAdmin قصير لغرفة المحادثة دي بس) ──
+// d = { act: 'mute' | 'kick', targets: [{ identity, sid }] } · بيرجّع قايمة طلبات نضيفة (فاضية = الطلب مش مظبوط)
+export function hostActions(d = {}) {
+  const act = d.act === 'mute' || d.act === 'kick' ? d.act : '';
+  if (!act || !Array.isArray(d.targets)) return [];
+  const out = [];
+  for (const t of d.targets.slice(0, 60)) {
+    const identity = String(t?.identity || ''), sid = String(t?.sid || '');
+    if (!/^u-[0-9a-f]{16}-[a-z0-9]{1,12}$/i.test(identity)) return [];
+    if (act === 'mute') { if (!/^TR_[A-Za-z0-9]{4,40}$/.test(sid)) return []; out.push({ path: 'MutePublishedTrack', body: { identity, track_sid: sid, muted: true } }); }
+    else out.push({ path: 'RemoveParticipant', body: { identity } });
+  }
+  return out;
+}
+export async function hostRun(keys, chatId, actions, fetcher = fetch) {
+  const room = roomOf(chatId), auth = 'Bearer ' + mintToken(keys, { video: { room, roomAdmin: true }, ttl: 60 });
+  let done = 0;
+  for (const a of actions) {
+    try {
+      const r = await fetcher(`${keys.url.replace(/^ws/, 'http')}/twirp/livekit.RoomService/${a.path}`, { method: 'POST', body: JSON.stringify({ room, ...a.body }), signal: AbortSignal.timeout(10e3), headers: { 'Content-Type': 'application/json', Authorization: auth } });
+      if (r.ok) done++;
+    } catch { /* اللي خرج قبل ما الطلب يوصل */ }
+  }
+  return { ok: done > 0, done };
+}

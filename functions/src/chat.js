@@ -216,3 +216,17 @@ export function escalationTargets(members, t) {
   if (!to.filter(m => !skip.has(m.email)).length) to = members.filter(m => m.isAdmin);
   return [...new Set(to.map(m => m.email))].filter(e => !skip.has(e));
 }
+
+// ── اجتماع بميعاد ──
+// الميعاد لازم يكون جاي (بعد دقيقة على الأقل) وفي خلال 60 يوم. بيرجّع Date أو null
+export function meetTime(at, now = Date.now()) {
+  const t = new Date(at || '').getTime();
+  return Number.isFinite(t) && t > now + 60e3 && t < now + 60 * 864e5 ? new Date(t) : null;
+}
+// الاجتماعات اللي ميعادها خلال 10 دقايق (أو فات من أقل من 5) ولسه ماتبعتلهاش تذكير. chats = [{ id, ...doc }]
+export const REMIND_BEFORE = 10 * 60e3;
+export function dueMeetings(chats, now = Date.now()) {
+  const ms = at => at?.toMillis?.() ?? (at ? new Date(at).getTime() : 0);
+  return chats.filter(c => c?.meeting && c.meetAt && !c.meetReminded && ms(c.meetAt) - now <= REMIND_BEFORE && now - ms(c.meetAt) < 5 * 60e3 && Array.isArray(c.members) && c.members.length)
+    .map(c => ({ id: c.id, name: String(c.name || '').replace(/^📞\s*/, '') || 'اجتماع', members: c.members, mins: Math.max(0, Math.round((ms(c.meetAt) - now) / 60e3)) }));
+}

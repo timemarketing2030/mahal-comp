@@ -1347,3 +1347,21 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .tk-stage { margin-top:4px; font-size:.9em; min-width:0; } .tk-stage summary { cursor:pointer; list-style:none; overflow-wrap:anywhere; } .tk-stage summary::-webkit-details-marker { display:none; } .tk-stage summary::after { content:' ▾'; color:var(--muted); font-size:.85em; } .tk-stage[open] summary::after { content:' ▴'; }
 .tk-stage ul { list-style:none; margin:6px 0 2px; padding:0 10px 0 0; border-inline-start:2px solid var(--line); padding-inline-start:10px; } .tk-stage li { padding:2px 0; overflow-wrap:anywhere; }
 .td-got { flex:none; border:1px solid var(--line); background:var(--card); cursor:pointer; font:inherit; font-size:.82em; color:inherit; min-height:32px; } .st-seen { display:block; }
+
+/* المكالمات: شاشة قبل الدخول واختيار الأجهزة */
+.callx-main { position:relative; }
+.callx-pre { position:absolute; inset:0; z-index:3; background:#16181c; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:12px; text-align:center; overflow:auto; }
+.pj-view { position:relative; width:min(420px,100%); aspect-ratio:4/3; max-height:42vh; background:#22252a; border-radius:16px; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+.pj-view video { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); } .pj-view video[hidden], .pj-off[hidden] { display:none; }
+.pj-off { color:#9aa3ad; } .callx-pre small { color:#9aa3ad; max-width:420px; } .pj-note:empty { display:none; } .callx-pre .pj-note { color:#ffb4a8; }
+.pj-row { display:flex; gap:8px; flex-wrap:wrap; justify-content:center; width:min(420px,100%); }
+.pj-t { flex:1 1 150px; min-height:44px; border:0; border-radius:12px; background:#34383f; color:#fff; font:inherit; cursor:pointer; padding:6px 10px; } .pj-t.off { background:#5a2a2a; }
+.pj-go { width:min(420px,100%); min-height:48px; border:0; border-radius:14px; background:#16a34a; color:#fff; font:inherit; font-weight:700; cursor:pointer; }
+.callx-dev { background:#22252a; border-radius:14px; padding:0 0 8px; display:flex; flex-direction:column; gap:6px; max-height:46vh; overflow:auto; } .callx-dev[hidden], .callx.mini .callx-dev { display:none; }
+.cd-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0; padding:2px 12px; } .cd-row > span { flex:0 0 96px; } .cd-row small { flex:1 1 180px; color:#9aa3ad; }
+.cd-row select { flex:1 1 180px; min-width:0; max-width:100%; min-height:42px; border-radius:10px; border:0; background:#34383f; color:#fff; font:inherit; padding:0 8px; }
+/* تحكم المضيف على مربع العضو */
+.call-tile { position:relative; }
+.call-more { position:absolute; top:6px; inset-inline-end:6px; width:36px; height:36px; border:0; border-radius:50%; background:rgba(0,0,0,.55); color:#fff; font-size:1.2em; cursor:pointer; z-index:2; }
+.callx.mini .call-more, .callx-main.sharing .call-more { display:none; }
+.ch-row { border:0; background:#34383f; color:#fff; font:inherit; text-align:start; padding:10px 14px; margin:0 10px; border-radius:10px; cursor:pointer; min-height:44px; } .ch-row.danger { background:#5a2a2a; }
