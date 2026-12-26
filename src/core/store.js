@@ -288,7 +288,7 @@ function demoStore() {
     watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchThread(id, root, cb) { const send = () => cb(((db.chatMsgs || {})[id] || []).filter(m => m.thread === root)); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchChatPrefs(email, cb) { const f = () => cb({ ...(db.chatPrefs?.[email] || {}) }); (this._prefCbs ||= new Set()).add(f); f(); return () => this._prefCbs.delete(f); },
-    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; for (const k of ['pinned', 'starred', 'unread', 'hidden']) if (patch[k]) p[k] = patch[k]; save(); this._prefCbs?.forEach(f => f()); },
+    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; for (const k of ['pinned', 'starred', 'unread', 'hidden', 'archived']) if (patch[k]) p[k] = patch[k]; save(); this._prefCbs?.forEach(f => f()); },
     async chatSend(id, text, title, extra = {}) {
       if (extra.fwd) { const src = ((db.chatMsgs || {})[extra.fwd.chat] || []).find(x => x.id === extra.fwd.id); if (!src || src.deleted) throw new Error('الرسالة اللي بتحوّلها اتمسحت.');
         const { fwd: _f, ...ex } = extra; text = src.sticker ? '' : (src.text || (src.task ? '📋 ' + src.task.title : '')); extra = { ...ex, fwd: true, ...(src.sticker ? { sticker: src.sticker } : {}), ...(src.file ? { file: src.file } : {}), ...(src.link ? { link: src.link } : {}), ...(src.links ? { links: src.links } : {}) }; }
@@ -622,7 +622,7 @@ async function firebaseStore() {
       }, () => cb({}));
     },
     // reads: { [chatId]: true } = اتقرت دلوقتي
-    async setChatPrefs(email, { reads, muted, pinned, starred, unread, hidden }) {
+    async setChatPrefs(email, { reads, muted, pinned, starred, unread, hidden, archived }) {
       const data = {};
       if (reads) data.reads = Object.fromEntries(Object.keys(reads).map(k => [k, fs.serverTimestamp()]));
       if (muted) data.muted = muted;
@@ -630,6 +630,7 @@ async function firebaseStore() {
       if (pinned) data.pinned = pinned.slice(0, 10);
       if (starred) data.starred = starred.slice(-200);
       if (unread) data.unread = unread.slice(0, 50);
+      if (archived) data.archived = archived.slice(0, 100);
       if (hidden) data.hidden = Object.fromEntries(Object.entries(hidden).map(([k, v]) => [k, v.slice(-300)]));
       await fs.setDoc(fs.doc(db, ws('chatPrefs', email)), data, { merge: true });
     },
