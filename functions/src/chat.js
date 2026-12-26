@@ -43,6 +43,16 @@ export function chatRecipients(members, id, chat, sender, muted = new Set()) {
 // «قائد» يقدر يعمل جروب: المالك، مدير النظام، مدير براند، أو مدير قسم
 export const canMakeGroup = m => boss(m) || Object.values(m?.brands || {}).some(b => b?.manager || Object.values(b?.modules || {}).includes('manager'));
 
+// «اجتماع» = جروب المكالمة: أي عضو يعمله من محادثة يقدر يشوفها، وأعضاؤه من اللي شايفين المحادثة دي بس. بيرجّع { name, members } أو null
+export function meetingOf(me, { name, members = [], from }, fromChat, team) {
+  if (!me || !parseChatId(from) || parseChatId(from).kind === 'me' || !canChat(me, from, fromChat)) return null;
+  const clean = String(name || '').replace(/^📞\s*/, '').trim().slice(0, 56);
+  if (!clean) return null;
+  const ok = new Set(team.filter(m => canChat(m, from, fromChat)).map(m => m.email));
+  const list = [...new Set([me.email, ...members.map(e => String(e).toLowerCase())])].filter(e => ok.has(e)).slice(0, 60);
+  return list.length < 2 ? null : { name: '📞 ' + clean, members: list };
+}
+
 export const cleanText = t => String(t || '').replace(/\r/g, '').trim().slice(0, 4000);
 
 // ستيكر = كود إيموجي متحرك من Noto (زي 1f602 أو 1f44d_1f3fb)
