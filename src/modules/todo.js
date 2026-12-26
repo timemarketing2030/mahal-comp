@@ -3,8 +3,11 @@
 import { h } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
-import { inFocus, roleIn } from '../core/permissions.js';
-import { parseRoutines, brandItems, periodOf, dayKey, weekKey, itemState, progress, ownList, staleOwn, TODO_MAX } from '../core/todo-model.js';
+import { doneToast, reopen } from '../core/task-undo.js';
+import { taskSteps } from '../core/task-steps.js';
+import { inFocus, isLeader, roleIn } from '../core/permissions.js';
+import { moduleById } from './index.js';
+import { stepsLeft, parseRoutines, brandItems, periodOf, dayKey, weekKey, itemState, progress, ownList, staleOwn, TODO_MAX } from '../core/todo-model.js';
 
 // أسامي الناس على مراحل رحلة المنتج (عشان نعرف مين عليه مرحلة). اللي مالوش قراية في المنتجات = مفيش
 async function dutyCheck(store, brand) {
@@ -15,7 +18,8 @@ async function dutyCheck(store, brand) {
 }
 const itemsOf = (R, m, b, duty) => brandItems(R, m, b, { duty: duty(String(m.email || '').toLowerCase()), focus: id => inFocus(m, b.id, id) });
 
-export async function todoCard({ store, user, member, brands }) {
+// tasks: المهام المفتوحة اللي نزّلها مدير. نفس المهمة في كل حتة، فاللي يقفلها من مكانها بتتقفل هنا والعكس
+export async function todoCard({ store, user, member, brands, tasks = [] }) {
   const email = String(user.email || '').toLowerCase(), view = !!user.realEmail; // «شوف بعينه» = قراية بس
   const R = parseRoutines((await store.workspace().catch(() => ({})))?.routines), me = { ...member, email };
   const [own, ...groups] = await Promise.all([
@@ -30,15 +34,46 @@ export async function todoCard({ store, user, member, brands }) {
     })]);
   // القواعد لسه مانزلتش على السيرفر (أو القراية وقعت): الكارت مايظهرش بدل ما الضغطات تضيع
   const gs = groups.filter(g => g && !g.off);
-  if (own === null && !gs.length) return null;
+  if (own === null && !gs.length && !tasks.length) return null;
+  const { taskRow } = await import('./home.js'), opened = new Set();
+  let work = [...tasks];
+  // اللي خلص النهارده (من هنا أو من أي مكان تاني) بيفضل متعلّم لآخر اليوم
+  store.doneTasks(email).then(l => { const ms = v => v?.toDate ? v.toDate().getTime() : Date.parse(v || 0) || 0;
+    work.push(...l.filter(t => !t.cancelled && t.ref?.kind !== 'handoff' && dayKey(ms(t.doneAt)) === dayKey() && (!t.brandId || brands.some(b => b.id === t.brandId)) && !work.some(x => x.id === t.id))); draw(); }).catch(e => console.warn('todo done', e.message));
   const mine = own || {}, el = h('section', { class: 'card td-card', style: 'grid-column:1/-1' });
   const totalOf = (g, i) => g.items.filter(x => x.every === i.every).length;
   const save = (g, i, v) => store.markTodo({ email, name: member?.name || user.name || '', brandId: g.b.id, day: periodOf(i), total: totalOf(g, i) }, { [i.id]: v });
 
-  const line = ({ done, text, sub, count, onclick, extra }) => h('li', { class: 'td-item' + (done ? ' done' : '') },
-    h('button', { type: 'button', class: 'td-tick', role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': text, disabled: view || !onclick, onclick },
-      h('span', { class: 'td-box' }, done ? '✓' : ''), h('span', { class: 'td-text' }, text, sub ? h('small', { class: 'muted' }, ' · ' + sub) : null)),
-    count > 0 ? h('b', { class: 'ff-count', title: 'المستني دلوقتي' }, count) : null, extra);
+  // المربع بيعلّم، والكلام بيفتح الشغل نفسه (لينك المكان أو تفاصيل المهمة). اللي مالوش مكان السطر كله بيعلّم
+  const line = ({ done, text, sub, count, onclick, extra, href, open, under }) => {
+    const off = view || !onclick, words = h('span', { class: 'td-text' }, text, sub ? h('small', { class: 'muted' }, ' · ' + sub) : null), split = href || open;
+    return h('li', { class: 'td-item' + (done ? ' done' : '') + (under ? ' td-has' : '') },
+      h('button', { type: 'button', class: 'td-tick' + (split ? ' only' : ''), role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': text, disabled: off, onclick }, h('span', { class: 'td-box' }, done ? '✓' : ''), split ? null : words),
+      href ? h('a', { class: 'td-go', href, title: 'افتح مكان الشغل' }, words, h('span', { class: 'td-arr' }, '‹')) : null,
+      open ? h('button', { type: 'button', class: 'td-go', 'aria-expanded': String(open.on), onclick: open.toggle }, words, h('span', { class: 'td-arr' }, open.on ? '▴' : '▾')) : null,
+      count > 0 ? h('b', { class: 'ff-count', title: 'المستني دلوقتي' }, count) : null, extra, under);
+  };
+
+  // ===== مهمة من مدير =====
+  const setTask = (t, done) => { Object.assign(t, { done, doneAt: done ? new Date().toISOString() : null }); draw(); };
+  const finish = async t => { await store.call('teamTask', { action: 'done', id: t.id, note: '' }); setTask(t, true); doneToast(store, t, () => setTask(t, false)); };
+  async function tickTask(t) {
+    const left = stepsLeft(t);
+    try {
+      if (t.done) { if (await uiConfirm(`«${t.title}» هترجع في مهامك${t.by && t.by !== 'system' ? `، و${t.byName || 'اللي نزّلها'} هيوصله إنها لسه ماخلصتش` : ''}.`, { title: 'ترجّعها مفتوحة؟', ok: 'رجّعها' })) { await reopen(store, t); setTask(t, false); } return; }
+      if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مرحلة واحدة' : left + ' مراحل'} ماتعلّمتش.`, { title: 'تقفل المهمة كلها؟', ok: 'اقفلها' })) return;
+      await finish(t);
+    } catch (e) { uiError(e.message); }
+  }
+  const today = dayKey();
+  const taskLine = t => {
+    const b = t.brandId && brands.find(x => x.id === t.brandId), on = opened.has(t.id), n = t.steps?.length || 0;
+    const steps = n && !t.done ? taskSteps(store, t, { off: view, after: async () => { draw(); if (!stepsLeft(t) && !t.done) await finish(t); } }) : null;
+    const more = on ? h('ul', { class: 'list tasks td-more' }, t.done ? h('li', {}, h('div', {}, t.details || 'المهمة خلصت.', ' ', b ? h('a', { class: 'td-open', href: `#/${b.id}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null)) : taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { inList: true, onState: d => setTask(t, d) })) : null;
+    return line({ done: !!t.done, text: (t.priority === 'high' ? '🔥 ' : '') + t.title, onclick: t.approvedAt ? null : () => tickTask(t),
+      sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : t.due ? (t.due < today ? '⚠️ متأخرة' : t.due === today ? 'النهارده' : 'لحد ' + t.due.slice(5)) : ''].filter(Boolean).join(' · '),
+      open: { on, toggle: () => { on ? opened.delete(t.id) : opened.add(t.id); draw(); } }, under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
+  };
 
   async function tick(g, i) {
     const before = g.marks[i.id], next = itemState(before, g.stat.get(i.src)).done ? null : new Date().toISOString();
@@ -65,13 +100,14 @@ export async function todoCard({ store, user, member, brands }) {
 
   function draw() {
     const row = (g, i) => { const n = g.stat.get(i.src), s = itemState(g.marks[i.id], n);
-      return line({ done: s.done, text: i.text, sub: [gs.length > 1 ? g.b.name : '', s.auto ? 'خلص لوحده' : ''].filter(Boolean).join(' · '), count: n, onclick: s.auto && n === 0 ? null : () => tick(g, i) }); };
+      return line({ done: s.done, text: i.text, sub: [gs.length > 1 ? g.b.name : '', s.auto ? 'خلص لوحده' : ''].filter(Boolean).join(' · '), count: n, href: view ? null : i.go, onclick: s.auto && n === 0 ? null : () => tick(g, i) }); };
     const of = every => gs.flatMap(g => g.items.filter(i => i.every === every).map(i => [g, i]));
     const day = of('day'), week = of('week'), o = ownList(mine);
-    const done = day.filter(([g, i]) => itemState(g.marks[i.id], g.stat.get(i.src)).done).length + o.filter(x => x.done).length, all = day.length + o.length;
+    const done = day.filter(([g, i]) => itemState(g.marks[i.id], g.stat.get(i.src)).done).length + o.filter(x => x.done).length + work.filter(t => t.done).length, all = day.length + o.length + work.length;
     count.textContent = all ? `${done} من ${all}` : ''; bar.style.width = (all ? Math.round(done / all * 100) : 0) + '%';
     const sec = (t, rows, note) => rows.length || note ? h('div', { class: 'td-sec' }, h('h4', {}, t), rows.length ? h('ul', {}, rows) : null, note) : null;
     listEl.replaceChildren(...[
+      work.length ? h('div', { class: 'td-work' }, sec('مطلوب منك', work.map(taskLine))) : null,
       h('div', { class: 'td-cols' }, ...[sec('كل يوم', day.map(x => row(...x))), sec('الأسبوع ده', week.map(x => row(...x))),
         own === null || view ? null : sec('بتاعتي (بتظهرلك إنت بس)', o.map(x => line({ done: !!x.done, text: x.text, onclick: () => tickOwn(x),
           extra: h('button', { type: 'button', class: 'td-del', title: 'امسح البند', 'aria-label': 'امسح ' + x.text, onclick: async () => {
@@ -107,7 +143,7 @@ export function teamTodos({ store, member, brands }) {
       if (!day) continue;
       const doc = (l, e) => l.find(d => d.email === e);
       const pl = (Array.isArray(people) ? people : []).filter(p => p.brands?.[b.id] && !(p.isOwner && !p.isAdmin) && p.email !== member.email);
-      const rows = pl.map(p => { const items = itemsOf(R, p, b, duty); return { name: p.name || p.email, items, d: progress(items.filter(i => i.every === 'day'), doc(day, p.email)?.marks), w: progress(items.filter(i => i.every === 'week'), doc(week, p.email)?.marks),
+      const rows = pl.map(p => { const items = itemsOf(R, p, b, duty); return { email: p.email, name: p.name || p.email, items, d: progress(items.filter(i => i.every === 'day'), doc(day, p.email)?.marks), w: progress(items.filter(i => i.every === 'week'), doc(week, p.email)?.marks),
         left: items.filter(i => !doc(i.every === 'week' ? week : day, p.email)?.marks?.[i.id]) }; }).filter(r => r.items.length);
       // متابع الفريق مابيقراش أدوار الناس، فبيشوف اللي بدأ يعلّم في قايمته بس
       if (!pl.length) for (const e of new Set([...day, ...week].map(x => x.email))) {
@@ -119,7 +155,8 @@ export function teamTodos({ store, member, brands }) {
       rows.sort((x, y) => (x.d.total ? x.d.done / x.d.total : 1) - (y.d.total ? y.d.done / y.d.total : 1));
       secs.push(h('div', {}, brands.length > 1 ? h('h4', {}, b.name) : null, h('ul', { class: 'td-team' }, rows.map(r => {
         const nums = h('span', { class: 'td-nums' }, r.d.total ? h('span', { class: 'pill ' + (r.d.done >= r.d.total ? 'green' : r.d.done ? 'orange' : 'gray') }, `النهارده ${r.d.done} من ${r.d.total}`) : null, r.w.total ? h('span', { class: 'pill gray' }, `الأسبوع ${r.w.done} من ${r.w.total}`) : null);
-        return h('li', {}, r.left.length ? h('details', {}, h('summary', {}, h('b', {}, r.name), nums), h('ul', {}, r.left.map(i => h('li', {}, i.text, i.every === 'week' ? h('small', { class: 'muted' }, ' · أسبوعي') : null)))) : h('div', { class: 'td-full' }, h('b', {}, r.name), nums));
+        const give = r.email && isLeader(member) ? h('a', { class: 'btn small td-give', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: r.email, due: dayKey() })) }, '＋ نزّله شغل النهارده') : null;
+        return h('li', {}, r.left.length ? h('details', {}, h('summary', {}, h('b', {}, r.name), nums), h('ul', {}, r.left.map(i => h('li', {}, i.text, i.every === 'week' ? h('small', { class: 'muted' }, ' · أسبوعي') : null))), give) : h('div', { class: 'td-full' }, h('b', {}, r.name), nums, give));
       }))));
     }
     if (!secs.length) return box.remove();

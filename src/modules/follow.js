@@ -5,6 +5,7 @@ import { canNudge } from '../core/permissions.js';
 import { MODULES } from './index.js';
 import { chatAboutTask, taskOther } from '../core/chat.js';
 import { teamTodos } from './todo.js';
+import { stepsLine } from '../core/todo-model.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const dueDay = t => String(t.due || '').slice(0, 10);
@@ -29,7 +30,7 @@ export async function render({ store, member, brands, user }) {
     };
     return h('li', { class: 'tk-row fl-row' + (d ? ' late' : '') },
       h('div', { class: 'tk-main' }, h('div', { class: 'tk-title' }, t.title),
-        h('small', { class: 'muted' }, [brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد'].filter(Boolean).join(' · '))),
+        h('small', { class: 'muted' }, [brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', stepsLine(t), dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد'].filter(Boolean).join(' · '))),
       h('div', { class: 'tk-side' }, st, taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'pill', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null, user?.realEmail ? null : b));
   };
 

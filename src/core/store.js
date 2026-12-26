@@ -116,7 +116,8 @@ function demoStore() {
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'open') return (db.tasks || []).filter(t => !t.done && !t.cancelled);
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
-        if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
+        if (data.action === 'create') { for (const t of data.tasks) (db.tasks ||= []).push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.` }; }
+        if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); save(); return { ok: true, steps: t.steps }; }
         if (data.action === 'done') {
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); if (data.decision) t.handoff.decision = data.decision;
           if (t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';

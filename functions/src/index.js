@@ -2512,7 +2512,7 @@ async function executeAction(me, kind, p) {
     const batch = db.batch(), ids = [];
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
-    if (p.notify) for (const [i, t] of p.tasks.entries()) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ids[i], title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+    if (p.notify) for (const n of ai.newTaskNotices(p.tasks, ids, me.name || me.email)) await notifyUsers([n.to], { type: 'task', key: n.key, title: n.title, body: n.body, long: true, link: '#/all/mytasks', brandId: n.brandId }, from);
     for (const [i, t] of p.tasks.entries()) if (!t.ref && t.assignee !== me.email) await postReminder(t.assignee, { ...t, id: ids[i], by: me.email, byName: me.name || me.email }, `📋 مهمة جديدة من ${me.name || me.email}`, { push: false, from }).catch(e => console.warn('task card', e.message));
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
     return { done: `اتنزّلت ${p.tasks.length} مهمة${p.notify ? ' ووصل لكل واحد تنبيه' : ''}.`, ids };
@@ -2647,7 +2647,7 @@ export const assistantAct = onCall({ region: 'europe-west1', timeoutSeconds: 120
   }
 });
 
-// مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
+// مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'step', id, step, done} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await aiCaller(req.auth);
   const { action } = req.data || {};
@@ -2677,6 +2677,16 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
     if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: decision === 'owner' ? `🏦 محتاج تأكيد المالك على التحويل: ${t.ref.label} (${me.name || me.email})` : decision === 'sure' ? `✓ التحويل متأكد منه: ${t.ref.label} (${me.name || me.email})` : hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
+  }
+  // تعليم مرحلة من مراحل المهمة (صاحبها بس)
+  if (action === 'step') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`);
+    return db.runTransaction(async tx => {
+      const t = (await tx.get(ref)).data();
+      let steps; try { steps = ai.markStep(t, me.email, String(req.data?.step || ''), req.data?.done === true); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+      tx.update(ref, { steps });
+      return { ok: true, steps };
+    });
   }
   // «↩️ رجّعها مفتوحة»: علّمها «خلصت» بالغلط. بترجع في مهامه، واللي نزّلها بيتبلّغ
   if (action === 'reopen') {
@@ -2765,7 +2775,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (action === 'open') {
     const s = await db.collection(`${WS}/tasks`).where('done', '==', false).limit(500).get();
     return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' , ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   if (action === 'of') {

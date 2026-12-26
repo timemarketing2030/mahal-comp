@@ -51,7 +51,7 @@ export function canDirect(me, target, brandId, moduleId) {
 }
 
 // الناس اللي يقدر يوجّهلهم في البراند/القسم ده
-// مدير البراند (في أي براند): بيوصله «تذكير» مش مهمة (قرار اسلام 2026-12-20). مدير القسم بياخد مهام عادي.
+// مدير البراند (في أي براند): بيوصله «تذكير» مش مهمة، إلا من المالك ومدير النظام (2026-12-26). مدير القسم بياخد مهام عادي.
 export const isBrandManager = m => Object.values(m?.brands || {}).some(b => b?.manager);
 
 export function directable(me, members, brandId, moduleId) {
@@ -150,6 +150,25 @@ export const followsBrand = (me, brandId) => !!brandId && me?.brands?.[brandId]?
 export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, module) || (followsBrand(me, brandId) && !PRIVATE_MODULES.includes(module));
 export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
 
+// مراحل المهمة بالترتيب: [{ id, text, done }]. done = وقت ما خلصت، أو null
+export const cleanSteps = l => (Array.isArray(l) ? l : []).map(x => String(x?.text ?? x ?? '').trim().slice(0, 140)).filter(Boolean).slice(0, 20).map((text, i) => ({ id: 's' + (i + 1), text, done: null }));
+// تعليم مرحلة: صاحب المهمة بس، والمهمة لسه مفتوحة. بيرجّع المراحل الجديدة أو يرمي السبب
+export function markStep(t, email, id, done, now = new Date().toISOString()) {
+  if (!t || t.assignee !== email) throw new Error('المهمة مش موجودة.');
+  if (t.done || t.cancelled) throw new Error('المهمة اتقفلت. رجّعها مفتوحة الأول.');
+  if (!(t.steps || []).some(s => s.id === id)) throw new Error('المرحلة دي مش موجودة.');
+  return t.steps.map(s => s.id === id ? { ...s, done: done ? s.done || now : null } : s);
+}
+// تنبيه المهام الجديدة: اللي نزلتله كذا مهمة مع بعض بيوصله تنبيه واحد بيهم كلهم
+export function newTaskNotices(tasks, ids, byName) {
+  const groups = new Map();
+  tasks.forEach((t, i) => { const k = t.ref ? 'r' + i : t.assignee; groups.set(k, [...(groups.get(k) || []), { ...t, id: ids[i] }]); });
+  const lines = t => (t.steps || []).map((s, i) => `${i + 1}. ${s.text}`);
+  return [...groups.values()].map(l => { const t = l[0], due = t.due && `آخر ميعاد: ${t.due}`; return l.length === 1
+    ? { to: t.assignee, key: 'task:' + t.id, title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, ...lines(t), due].filter(Boolean).join('\n'), brandId: t.brandId }
+    : { to: t.assignee, key: 'task:' + t.id, title: `📋 ${l.length} مهام جديدة من ${byName}`, body: l.map(x => `• ${x.title}${x.due ? ` (لحد ${x.due})` : ''}`).join('\n'), brandId: l.every(x => x.brandId === t.brandId) ? t.brandId : null }; });
+}
+
 // تجهيز مهام assign_tasks: بيرجّع المهام النضيفة أو يرمي خطأ بالسبب
 export function prepareTasks(me, members, brands, input) {
   const list = Array.isArray(input?.tasks) ? input.tasks.slice(0, 30) : [];
@@ -167,13 +186,15 @@ export function prepareTasks(me, members, brands, input) {
     // ملاحظة مربوطة بشغل معيّن (منتج، قطعة محتوى…): بتروح لأي حد ليه دور في القسم، حتى مدير البراند
     const ref = taskRef(t.ref, brand.id, module);
     if (t.ref && !ref) throw new Error(`المهمة ${i + 1}: الملاحظة لازم تتربط بقسم وبشغل معروف.`);
-    if (isBrandManager(who) && !ref) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
+    // المالك ومدير النظام ينزّلوا مهام لمدير البراند عادي (طلب اسلام 2026-12-26)، وغيرهم بيبعتله تذكير
+    if (isBrandManager(who) && !ref && !isBoss(me)) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
+    const steps = cleanSteps(t.steps);
     return {
       assignee: email, assigneeName: who.name || email, title: String(t.title).trim().slice(0, 140), details: String(t.details || '').slice(0, 1500),
       brandId: brand.id, brandName: brand.name || null, module, due: t.due || null, priority: ['low', 'high'].includes(t.priority) ? t.priority : 'normal',
-      ...(ref ? { ref } : {}),
+      ...(ref ? { ref } : {}), ...(steps.length ? { steps } : {}),
     };
   });
 }

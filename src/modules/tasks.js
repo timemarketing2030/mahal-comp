@@ -5,10 +5,11 @@ import { uiError, uiPrompt } from '../core/dialog.js';
 import { MODULES } from './index.js';
 import { isLeader } from '../core/permissions.js';
 import { chatAboutTask } from '../core/chat.js';
+import { stepsLine, parseWork } from '../core/todo-model.js';
 import { approveToast, canUnapprove, unapproveBtn } from '../core/task-undo.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
-// مدير البراند بيوصله «تذكير» (إشعار) مش مهمة؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
+// مدير البراند: المالك ومدير النظام يختاروا «مهمة» أو «تذكير» (إشعار)، وغيرهم تذكير بس؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
 const isBrandMgr = p => Object.values(p?.brands || {}).some(b => b?.manager);
 
 // البراندات والأقسام اللي «أنا» أقدر أوجّه «هو» فيها. نفس منطق canDirect في functions/src/assistant.js
@@ -62,7 +63,7 @@ export async function render({ store, member, brands, user }) {
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
         h('div', { class: 'tk-title' }, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
-        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
+        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, stepsLine(t) ? h('span', { class: 'tk-prog' }, ' · 🪜 ' + stepsLine(t)) : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
           : t.due ? h('span', { class: 'pill ' + (t.due < t0 ? 'red' : t.due === t0 ? 'orange' : 'blue') }, t.due < t0 ? 'متأخرة · ' + t.due.slice(5) : t.due === t0 ? 'النهارده' : 'لحد ' + t.due.slice(5))
@@ -91,25 +92,49 @@ export async function render({ store, member, brands, user }) {
 
 // الشخص ← البراند (اختياري للمالك ومدير النظام) ← القسم ← المهمة
 function form({ store, member, brands, onDone }) {
-  const st = { who: '', brand: '', mod: '', due: '', prio: 'normal' };
+  const st = { who: '', brand: '', mod: '', due: '', prio: 'normal', kind: 'task' };
   let people = [], targets = [];
   const q = h('input', { type: 'search', class: 'tk-search', placeholder: '🔍 دوّر على حد من الفريق' });
   const peopleBox = h('div', { class: 'tk-people' }, h('div', { class: 'muted small' }, 'بيحمّل الفريق…'));
   const whereBox = h('div', {});
-  const title = h('input', { class: 'tk-input', placeholder: 'المطلوب إيه؟ مثلًا: راجع طلبات النهارده المتأخرة', maxlength: 140 });
-  const details = h('textarea', { class: 'tk-input', rows: 3, placeholder: 'تفاصيل أو لينكات (اختياري)', maxlength: 1500 });
-  // جاية من الشات («اعملها مهمة»): المطلوب والتفاصيل متكتبين
-  try { const pf = JSON.parse(sessionStorage.getItem('mahal_task_prefill') || 'null'); if (pf) { title.value = pf.title || ''; details.value = pf.details || ''; sessionStorage.removeItem('mahal_task_prefill'); } } catch { }
+  // شغل الشخص: كل بند مهمة لوحدها، وتحتها مراحل بالترتيب لو محتاجة. اللزق من كذا سطر بيتقسم لوحده
+  const blank = (x = {}) => ({ title: '', details: '', steps: [], more: !!x.details, ...x });
+  let work = [blank()];
+  const workBox = h('div', { class: 'tk-work' });
+  try { const pf = JSON.parse(sessionStorage.getItem('mahal_task_prefill') || 'null'); if (pf) { work = [blank({ title: pf.title || '', details: pf.details || '' })]; st.pre = pf.who || ''; st.due = pf.due || ''; sessionStorage.removeItem('mahal_task_prefill'); } } catch { }
+  const focusAt = sel => { const l = workBox.querySelectorAll(sel); l[l.length - 1]?.focus(); };
+  function drawWork() {
+    const rem = reminder();
+    if (rem) work = [Object.assign(work[0] || blank(), { more: true })];
+    workBox.replaceChildren(...work.map((w, i) => {
+      const title = h('input', { class: 'tk-input tk-title-in', value: w.title, maxlength: 140, 'aria-label': rem ? 'التذكير' : `المطلوب ${i + 1}`, placeholder: rem ? 'فكّره بإيه؟ مثلًا: تقرير الأسبوع مطلوب الخميس' : i ? 'مطلوب تاني لنفس الشخص' : 'المطلوب إيه؟ مثلًا: راجع طلبات النهارده المتأخرة',
+        oninput: e => { w.title = e.target.value; },
+        onkeydown: e => { if (e.key === 'Enter' && !rem && w.title.trim()) { e.preventDefault(); work.splice(i + 1, 0, blank()); drawWork(); workBox.querySelectorAll('.tk-title-in')[i + 1]?.focus(); } },
+        onpaste: e => { const l = parseWork(e.clipboardData?.getData('text')); if (rem || l.length + (l[0]?.steps.length || 0) < 2) return; e.preventDefault(); work.splice(i, 1, ...(w.title.trim() ? [w] : []), ...l.map(blank)); drawWork(); } });
+      const stepRow = (v, k) => h('div', { class: 'tk-stepline' }, h('span', { class: 'td-box' }, k + 1),
+        h('input', { class: 'tk-input tk-step-in', value: v, maxlength: 140, placeholder: 'المرحلة ' + (k + 1), 'aria-label': 'المرحلة ' + (k + 1), oninput: e => { w.steps[k] = e.target.value; },
+          onkeydown: e => { if (e.key === 'Enter' && w.steps[k].trim()) { e.preventDefault(); w.steps.splice(k + 1, 0, ''); drawWork(); workBox.children[i].querySelectorAll('.tk-step-in')[k + 1]?.focus(); } } }),
+        h('button', { type: 'button', class: 'td-del', 'aria-label': 'شيل المرحلة', onclick: () => { w.steps.splice(k, 1); drawWork(); } }, '✕'));
+      return h('div', { class: 'tk-item' },
+        h('div', { class: 'tk-stepline' }, title, work.length > 1 ? h('button', { type: 'button', class: 'td-del', 'aria-label': 'شيل المطلوب ده', onclick: () => { work.splice(i, 1); drawWork(); } }, '✕') : null),
+        w.more ? h('textarea', { class: 'tk-input', rows: 3, placeholder: 'تفاصيل أو لينكات (اختياري)', maxlength: 1500, oninput: e => { w.details = e.target.value; } }, w.details) : null,
+        w.steps.length ? h('div', { class: 'tk-steps' }, w.steps.map(stepRow)) : null,
+        rem ? null : h('div', { class: 'chips' },
+          h('button', { type: 'button', class: 'btn small', onclick: () => { w.steps.push(''); drawWork(); workBox.children[i].querySelectorAll('.tk-step-in')[w.steps.length - 1]?.focus(); } }, w.steps.length ? '＋ مرحلة كمان' : '🪜 قسّمها مراحل'),
+          w.more ? null : h('button', { type: 'button', class: 'btn small', onclick: () => { w.more = true; drawWork(); workBox.children[i].querySelector('textarea')?.focus(); } }, '📝 تفاصيل')));
+    }), ...(rem || work.length >= 30 ? [] : [h('button', { type: 'button', class: 'btn tk-more', onclick: () => { work.push(blank()); drawWork(); focusAt('.tk-title-in'); } }, '＋ مطلوب تاني لنفس الشخص')]));
+  }
   const dueBox = h('div', {}), prioBox = h('div', {});
   const msg = h('div', { class: 'tk-msg' });
   const step = (n, label, ...body) => h('div', { class: 'tk-step' }, h('div', { class: 'tk-step-h' }, h('span', { class: 'tk-n' }, n), label), ...body);
+  const kindBox = h('div', {});
   const head = h('h3', {}, '✅ مهمة جديدة'), reqLabel = h('span', {}, 'المطلوب');
 
   const drawPeople = () => {
     const f = q.value.trim();
     const list = people.filter(p => !f || (p.name || '').includes(f) || p.email.includes(f.toLowerCase()));
     peopleBox.replaceChildren(...(list.length ? list.map(p => h('button', { type: 'button', class: 'tk-person' + (st.who === p.email ? ' on' : ''), title: p.email,
-      onclick: () => { st.who = p.email; st.brand = null; st.mod = ''; drawPeople(); drawWhere(); drawMode(); } }, avatar(p), h('span', {}, p.name || p.email), isBrandMgr(p) ? h('small', { class: 'tk-tag' }, '👑 تذكير') : null))
+      onclick: () => { st.who = p.email; st.brand = null; st.mod = ''; drawPeople(); drawWhere(); drawMode(); } }, avatar(p), h('span', {}, p.name || p.email), isBrandMgr(p) ? h('small', { class: 'tk-tag' }, boss(member) ? '👑' : '👑 تذكير') : null))
       : [h('div', { class: 'muted small' }, people.length ? 'مفيش حد بالاسم ده' : 'مفيش حد تقدر تنزّله مهمة')]));
   };
   const drawWhere = () => {
@@ -119,7 +144,7 @@ function form({ store, member, brands, onDone }) {
     const bOpts = [...targets.map(t => [t.brand.id, t.brand.name]), ...(boss(member) ? [['', '🗂️ عامة']] : [])];
     if (st.brand === null || !bOpts.some(([v]) => v === st.brand)) st.brand = bOpts[0]?.[0] ?? '';
     const t = targets.find(x => x.brand.id === st.brand);
-    const mOpts = !t || isBrandMgr(p) ? [] : [...(t.general ? [['', 'عام']] : []), ...t.mods.map(m => [m.id, m.icon + ' ' + m.name])];
+    const mOpts = !t || reminder() ? [] : [...(t.general ? [['', 'عام']] : []), ...t.mods.map(m => [m.id, m.icon + ' ' + m.name])];
     if (!mOpts.some(([v]) => v === st.mod)) st.mod = mOpts[0]?.[0] ?? '';
     whereBox.replaceChildren(...[
       bOpts.length > 1 ? seg(bOpts, st.brand, v => { st.brand = v; drawWhere(); }) : h('div', { class: 'small muted' }, bOpts[0]?.[1] || ''),
@@ -130,49 +155,54 @@ function form({ store, member, brands, onDone }) {
     dueBox.replaceChildren(h('div', { class: 'tk-due' }, seg([['', 'من غير'], [today(), 'النهارده'], [plusDays(1), 'بكرة'], [plusDays(3), 'بعد 3 أيام']], st.due, v => { st.due = v; drawDue(); }), d));
   };
   const drawPrio = () => prioBox.replaceChildren(seg([['normal', 'عادية'], ['high', '🔥 مهمة']], st.prio, v => { st.prio = v; drawPrio(); }));
-  // مدير البراند: الشاشة بتتحول لـ «تذكير»
-  const reminder = () => isBrandMgr(people.find(x => x.email === st.who));
+  // مدير البراند: تذكير، أو مهمة لو اللي بيبعت المالك أو مدير النظام
+  const reminder = () => isBrandMgr(people.find(x => x.email === st.who)) && (!boss(member) || st.kind === 'note');
   const drawMode = () => {
     const r = reminder();
     head.textContent = r ? '⏰ تذكير لمدير البراند' : '✅ مهمة جديدة';
     reqLabel.textContent = r ? 'التذكير' : 'المطلوب';
-    title.placeholder = r ? 'فكّره بإيه؟ مثلًا: تقرير الأسبوع مطلوب الخميس' : 'المطلوب إيه؟ مثلًا: راجع طلبات النهارده المتأخرة';
+    kindBox.replaceChildren(...(boss(member) && isBrandMgr(people.find(x => x.email === st.who)) ? [seg([['task', '✅ مهمة في قايمته'], ['note', '⏰ تذكير بس']], st.kind, v => { st.kind = v; drawWhere(); drawMode(); })] : []));
+    drawWork();
     prioBox.hidden = r;
     btn.textContent = r ? '⏰ ابعت التذكير' : '📨 نزّل المهمة';
   };
   q.addEventListener('input', drawPeople);
-  drawWhere(); drawDue(); drawPrio();
+  drawWhere(); drawDue(); drawPrio(); drawWork();
 
   // الفريق اللي تقدر توجّهه (السيرفر بيقصّه على صلاحيتك، لأن القواعد مابتسمحش لغير المدير يقرا الأعضاء)
   store.call('teamTask', { action: 'people' }).then(ms => {
     people = ms.filter(p => p.email !== member.email && !p.isOwner && (boss(member) || targetsFor(member, p, brands).length))
       .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'ar'));
-    drawPeople();
+    if (st.pre && people.some(p => p.email === st.pre)) { st.who = st.pre; st.brand = null; }
+    drawPeople(); drawWhere(); drawMode();
   }).catch(e => peopleBox.replaceChildren(h('div', { class: 'small' }, '⚠️ ' + e.message)));
 
   const btn = h('button', { class: 'primary tk-send', onclick: async () => {
     if (!st.who) return (msg.textContent = '⚠️ اختار الشخص'), (msg.className = 'tk-msg bad');
-    if (!title.value.trim()) return (msg.textContent = '⚠️ اكتب المطلوب'), (msg.className = 'tk-msg bad'), title.focus();
+    const items = work.map(w => ({ title: w.title.trim(), details: w.details, steps: w.steps.map(x => x.trim()).filter(Boolean) }));
+    if (items.some(w => !w.title && (w.steps.length || w.details.trim()))) return (msg.textContent = '⚠️ فيه مطلوب من غير عنوان'), (msg.className = 'tk-msg bad');
+    const ready = items.filter(w => w.title);
+    if (!ready.length) return (msg.textContent = '⚠️ اكتب المطلوب'), (msg.className = 'tk-msg bad'), focusAt('.tk-title-in');
     btn.disabled = true; msg.className = 'tk-msg'; msg.textContent = 'بينزّل…';
     try {
       if (reminder()) {
-        const body = [details.value.trim(), st.due && `الميعاد: ${st.due}`].filter(Boolean).join('\n');
-        await store.call('sendNotice', { to: [st.who], type: 'notice', title: '⏰ تذكير: ' + title.value.trim(), body, brandId: st.brand || null });
+        const body = [ready[0].details.trim(), st.due && `الميعاد: ${st.due}`].filter(Boolean).join('\n');
+        await store.call('sendNotice', { to: [st.who], type: 'notice', title: '⏰ تذكير: ' + ready[0].title, body, brandId: st.brand || null });
         msg.className = 'tk-msg ok'; msg.textContent = '✓ التذكير وصل';
-        title.value = details.value = ''; st.due = ''; drawDue();
+        work = [blank()]; drawWork(); st.due = ''; drawDue();
         btn.disabled = false; return;
       }
-      const r = await store.call('teamTask', { action: 'create', notify: true, tasks: [{ assignee: st.who, title: title.value, details: details.value, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio === 'high' ? 'high' : 'normal' }] });
+      const r = await store.call('teamTask', { action: 'create', notify: true, tasks: ready.map(w => ({ assignee: st.who, ...w, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio === 'high' ? 'high' : 'normal' })) });
       msg.className = 'tk-msg ok'; msg.textContent = '✓ ' + r.done;
-      title.value = details.value = ''; st.due = ''; st.prio = 'normal'; drawDue(); drawPrio(); onDone();
+      work = [blank()]; drawWork(); st.due = ''; st.prio = 'normal'; drawDue(); drawPrio(); onDone();
     } catch (e) { msg.className = 'tk-msg bad'; msg.textContent = '⚠️ ' + e.message; }
     btn.disabled = false;
   } }, '📨 نزّل المهمة');
   return h('section', { class: 'card tk-form' },
     head,
-    step(1, 'لمين؟', q, peopleBox),
+    step(1, 'لمين؟', q, peopleBox, kindBox),
     step(2, 'فين؟', whereBox),
-    step(3, reqLabel, title, details),
+    step(3, reqLabel, workBox),
     step(4, 'الميعاد والأهمية', dueBox, prioBox),
     btn, msg);
 }

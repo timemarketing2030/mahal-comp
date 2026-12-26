@@ -76,11 +76,18 @@ export function brandItems(R, member, brand, { duty = false, focus = () => true 
       // نفس العدّاد مايتكررش (مدير براند وهو كمان عضو استوديو)
       if (!on(i.mod) || seen.has(i.id) || (i.src && seen.has(i.src))) continue;
       seen.add(i.id); if (i.src) seen.add(i.src);
-      out.push(i);
+      out.push({ ...i, go: placeOf(i, brand.id, role[2]) });
     }
   }
   out.push(...personItems(R, member?.email).filter(i => i.brand === brand.id));
   return out;
+}
+// مكان الشغل بتاع البند (الضغط على كلامه بيفتحه). متابعة الفريق على مستوى المنصة، والباقي جوه البراند
+const GO = { 'channel.open': 'orders', 'channel.left': 'products', 'team.late': null };
+export function placeOf(i, brandId, roleMod = null) {
+  if (i.src === 'team.late' || i.id === 'mgr_team') return '#/all/follow';
+  const m = GO[i.src] || i.mod || roleMod || String(i.src || '').split('.')[0];
+  return m ? `#/${brandId}/${m}` : null;
 }
 export const personItems = (R, email) => cleanItems(R?.people?.[String(email || '').toLowerCase()]);
 
@@ -104,3 +111,18 @@ export const ownList = (own, t = Date.now()) => Object.entries(own || {}).map(([
   .filter(x => x.text && (!x.done || dayKey(Date.parse(x.done)) === dayKey(t))).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 // اللي خلص من أكتر من أسبوعين بيتمسح مع أول كتابة جديدة
 export const staleOwn = (own, t = Date.now()) => Object.entries(own || {}).filter(([, x]) => x?.done && Date.parse(x.done) < t - 14 * DAY).map(([id]) => id);
+
+// ===== مهام فيها مراحل =====
+export const stepsLeft = t => (t?.steps || []).filter(s => !s.done).length;
+// «2/4 · دلوقتي: تغليف» للي بيتابع
+export const stepsLine = t => { const l = t?.steps || []; if (!l.length) return ''; const n = l.find(s => !s.done); return `${l.length - stepsLeft(t)} من ${l.length} مراحل` + (n && !t.done ? ` · دلوقتي: ${n.text}` : ''); };
+// كلام ملزوق كذا سطر = كذا مهمة، والسطر اللي أوله شرطة أو نقطة = مرحلة في اللي قبله
+export function parseWork(text) {
+  const out = [];
+  for (const raw of String(text || '').split(/\r?\n/)) {
+    const step = /^\s*[-–—•*]\s*/.test(raw), v = raw.replace(/^\s*(?:[-–—•*]|[\d٠-٩]+[.)\-])\s*/, '').trim().slice(0, TODO_MAX);
+    if (!v) continue;
+    if (step && out.length) out.at(-1).steps.push(v); else out.push({ title: v, steps: [] });
+  }
+  return out;
+}
