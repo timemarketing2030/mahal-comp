@@ -98,7 +98,7 @@ export async function joinCall(chatId, title, { ring = '' } = {}) {
     try { r = await connect(C, auth, true); } catch (e) { console.warn('call relay', e); return fail('المكالمة مابدأتش.\nالاتصال بسيرفر المكالمات ماكملش من الشبكة دي. جرّب تاني، أو من شبكة غيرها (واي فاي أو بيانات الموبايل).'); }
   }
   if (cur !== C) return r.disconnect(); // قفل وهو بيتصل
-  C.room = r; C.started = Date.now(); r.startAudio().catch(() => {});
+  C.room = r; C.started = 0; r.startAudio().catch(() => {});
   navigator.wakeLock?.request('screen').then(w => { if (cur === C) C.wake = w; else w.release(); }).catch(() => {});
   paint();
   await r.localParticipant.setMicrophoneEnabled(true).catch(e => { C.note = mediaErr(e, 'المايك'); });
@@ -238,9 +238,13 @@ export const leaveCall = end;
 function top(C) {
   const r = C.room; if (!r) return;
   const n = r.remoteParticipants.size + 1, re = r.state === 'reconnecting' || r.state === 'signalReconnecting';
-  C.state.textContent = re ? '🟡 النت ضعيف، بيرجع…' : '🟢 ' + clock(Math.round((Date.now() - C.started) / 1000));
-  if (n > 1) C.met = true;
-  C.count.textContent = n === 1 ? (C.dm && !C.met && C.rang ? (Date.now() - C.rang < 45e3 ? 'بيرن…' : 'مردش. دوس 🔔 ترن تاني') : C.met ? 'انت لوحدك دلوقتي' : 'لسه محدش دخل معاك') : `${n} في المكالمة` + (C.net?.rtt > 300 ? ' · النت بطيء' : '');
+  // العدّاد بيبدأ لما أول واحد يدخل معاك، مش من وقت ما رنّيت
+  if (n > 1 && !C.met) { C.met = true; C.started = Date.now(); }
+  const ringing = n === 1 && !C.met && C.rang && Date.now() - C.rang < 45e3;
+  C.state.textContent = re ? '🟡 النت ضعيف، بيرجع…' : C.started ? '🟢 ' + clock(Math.round((Date.now() - C.started) / 1000)) : ringing ? '📞' : '🟢 متصل';
+  C.count.textContent = n === 1 ? (ringing ? 'بيرن…' : !C.met && C.rang ? 'محدش رد. دوس 🔔 ترن تاني' : C.met ? 'انت لوحدك دلوقتي' : 'لسه محدش دخل معاك') : `${n} في المكالمة` + (C.net?.rtt > 300 ? ' · النت بطيء' : '');
+  C.el.classList.toggle('ringing', !!ringing);
+  if (ringing && Date.now() - (C.toneAt || 0) > 3000) { C.toneAt = Date.now(); chime('calling'); } // نغمة الانتظار عند المتصل
   C.warn.textContent = C.note ? '⚠️ ' + C.note : '';
 }
 const btn = (icon, label, run, cls = '') => h('button', { class: 'call-btn ' + cls, onclick: ev => { ev.stopPropagation(); run(); }, title: label }, h('span', {}, icon), h('small', {}, label));

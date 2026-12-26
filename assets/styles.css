@@ -1335,3 +1335,7 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .chat-embed .chat-thread, .chat-embed .chat-info { width:100%; inset-inline-start:0; box-shadow:none; border:0; }
 .chat-embed .chat-input { flex-wrap:wrap; } .chat-embed .chat-input .chat-tools { order:-1; flex-basis:100%; justify-content:space-around; }
 .undo-box, .msg-menu, .ord-pop, .note-pop { z-index:80; }
+.callx.ringing .call-line { color:#7ee2a8; animation:callPulse 1.2s ease-in-out infinite; }
+.callx.ringing .call-tile.me { box-shadow:0 0 0 2px #16a34a; animation:callPulse 1.2s ease-in-out infinite; }
+@keyframes callPulse { 50% { opacity:.45; } }
+@media (prefers-reduced-motion:reduce) { .callx.ringing .call-line, .callx.ringing .call-tile.me { animation:none; } }
