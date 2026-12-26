@@ -2,7 +2,7 @@
 // المالك مراقب (مالوش مهام): بيشوف نظرة على البراندات بدل المهام. مدير النظام: مهامه وتحتها النظرة.
 // وتحتها مهام الأنظمة نفسها (التجهيز، المبيعات…) من كل براند، زي رئيسية البراند.
 import { h, card, empty, brandLogo } from '../core/ui.js';
-import { taskRow, taskBoard, collectTasks } from './home.js';
+import { taskRow, taskBoard, collectTasks, stillLoading } from './home.js';
 import { moduleById } from './index.js';
 import { isSaudi } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
@@ -91,7 +91,7 @@ export async function render(ctx) {
     c.style.gridColumn = '1 / -1';
     wrap.append(c);
     const stat = new Map();
-    collectTasks({ store, brand: b, member, user, mine, stat }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); todo?.stats(b.id, stat); })
+    collectTasks({ store, brand: b, member, user, mine, stat, onPart: items => items.length && box.replaceChildren(taskBoard(store, b, member, items), stillLoading()) }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); todo?.stats(b.id, stat); })
       .catch(() => box.lastChild?.remove());
   }
   wrap.append(doneBox(store, user, () => window.dispatchEvent(new HashChangeEvent('hashchange'))));
