@@ -29,6 +29,7 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
 import { channelRules } from './channel-issue-model.js';
+import { slimItems } from './item-options.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
 import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
@@ -692,7 +693,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
-      items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) }));
+      items: slimItems(o.items) }));
   // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
   try {
     const live = await pendingOnSalla(db, WS, brandId);
@@ -899,6 +900,7 @@ const packingRun = packingHandlers({ db, WS, HttpsError, notify: (...a) => notif
   labels: async (b, id) => bundleLabels(db, WS, b, id, await loadRules(db, WS, b)),
   invoices: (b, id) => bundleOriginalInvoices(db, WS, b, id),
   gifts: (b, id) => bundleGifts(db, WS, b, id),
+  lines: (b, ids) => sallaLines(db, WS, b, ids),
 } });
 export const packing = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, req => packingRun(req.auth, req.data || {}));
 
@@ -954,6 +956,8 @@ export const sallaTools = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
   }
   try {
     const out = await sallaTool(db, WS, brandId, action, args, rules);
+    // رقم العميل لنفس اللي بيشوفوا ملفه (المبيعات والتجهيز) بس
+    if (action === 'order' && out && !admin && !TOOL_NEEDS.customer.some(k => { const r = roleOf(k); return r && r !== 'viewer'; })) delete out.phone;
     if (counter) await counter.set({ n: FieldValue.increment(1), at: new Date() }, { merge: true });
     if (['setStatus', 'coupon'].includes(action)) await db.collection(`${WS}/events`).add({ type: 'salla_' + action, brandId, by: email, at: new Date(), text: action === 'setStatus' ? `غيّر حالة ${(args.refs || []).join('، ')} في سلة` : `عمل كوبون ${out.code}` });
     return out;

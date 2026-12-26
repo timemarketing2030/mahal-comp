@@ -1,7 +1,7 @@
 // طلب سلة الواحد من سلة نفسها ← الطلب الموحّد، بطريقة واحدة لكل المصادر (السحب السريع، تنبيه سلة).
 // التنبيه نفسه مابنعتمدش على محتواه: بناخد منه رقم الطلب بس، ونسأل سلة عن حالته دلوقتي. فلو اتنين وصلوا بترتيب مقلوب النتيجة صح.
 import { timingSafeEqual } from 'node:crypto';
-import { normalizeSallaOrder } from './normalize/salla.js';
+import { normalizeSallaOrder, sallaItems } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 
 const API = 'https://api.salla.dev/admin/v2/';
@@ -16,23 +16,38 @@ export function sallaEvent(body = {}) {
   return { kind: 'other', orderId: null };
 }
 
-// get(url) ← {status, body}. row = سطر الطلب من القايمة لو معانا (فيه المنتجات اللي التفاصيل مابتجيبهاش).
+// get(url) ← {status, body}. row = سطر الطلب من القايمة لو معانا (اسم وكمية المنتجات، احتياطي لو سطور الطلب ماجتش).
 export async function fetchSallaOrder(get, id, row = null) {
   const [r, s, it] = await Promise.all([get(`${API}orders/${id}`), get(`${API}orders/${id}/shipments`).catch(() => null),
-    row?.items?.length ? null : get(`${API}orders/items?order_id=${id}`).catch(() => null)]);
+    get(`${API}orders/items?order_id=${id}`).catch(() => null)]);
   if (r.status === 404) return null;
   if (r.status !== 200 || !r.body?.data) throw new Error('HTTP ' + r.status);
   const det = r.body.data;
-  if (!det.items?.length) det.items = row?.items?.length ? row.items : (it?.status === 200 && it.body?.data) || [];
+  // سطور الطلب نفسها فيها اختيارات العميل (محتوى البوكس) والسعر؛ القايمة فيها الاسم والكمية بس، فهي الاحتياطي
+  const full = it?.status === 200 && Array.isArray(it.body?.data) && it.body.data.length ? it.body.data : null;
+  if (full) det.items = full; else if (!det.items?.length) det.items = row?.items || [];
+  det.itemsFull = !!full;
   // شركة الشحن ورقم البوليصة والعنوان مش في التفاصيل، بييجوا من شحنة الطلب
   if (s?.status === 200 && Array.isArray(s.body?.data) && s.body.data.length) det.shipments = s.body.data;
   return det;
 }
 
-export async function saveSallaOrder(db, WS, brandId, ch, det, batch) {
+// السحب الدوري من قايمة الطلبات (اسم وكمية بس): اللي منتجاته الكاملة محفوظة مابتتمسحش، واللي لسه بنجيبها مرة واحدة لكل طلب.
+// have = المستندات المحفوظة بنفس ترتيب orders، get(url) ← {status, body}. بيعدّل orders نفسها.
+export async function keepFullItems(get, orders, have, { at = 5, until = Infinity } = {}) {
+  const todo = orders.filter((o, k) => { if (have[k]?.itemsFull) delete o.items; return !have[k]?.itemsFull; });
+  await Promise.all(Array.from({ length: at }, async () => { for (let o; Date.now() < until && (o = todo.shift());) {
+    const r = await get(`${API}orders/items?order_id=${o.externalId}`).catch(() => null);
+    if (r?.status === 200 && Array.isArray(r.body?.data) && r.body.data.length) { o.items = sallaItems(r.body.data); o.itemsFull = true; }
+  } }));
+}
+
+// prev = الطلب المحفوظ لو معانا: لو سطور الطلب ماجتش دلوقتي، الكاملة اللي عندنا أحسن من اسم وكمية القايمة
+export async function saveSallaOrder(db, WS, brandId, ch, det, batch, prev = null) {
   const n = await normalizeSallaOrder(det, { brandId, metaMap: ch?.metaMap || {} });
   n.syncedAt = new Date().toISOString();
-  if (!n.items.length) delete n.items; // سلة ماردّتش بالمنتجات: مانمسحش اللي عندنا
+  if (det.itemsFull) n.itemsFull = true;
+  if (!n.items.length || (prev?.itemsFull && !det.itemsFull)) delete n.items; // سلة ماردّتش بالمنتجات: مانمسحش اللي عندنا
   batch.set(db.doc(`${WS}/brands/${brandId}/orders/${n.id}`), n, { merge: true });
   for (const t of transactionsFor({ items: [], ...n })) batch.set(db.doc(`${WS}/brands/${brandId}/transactions/${t.id}`), t, { merge: true });
   return n;

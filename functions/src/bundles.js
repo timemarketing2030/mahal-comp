@@ -10,6 +10,8 @@ import { aramexCreate, aramexCities } from './aramex.js';
 import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
+import { sallaOrderUrl } from './normalize/salla.js';
+import { slimItems, withOpts } from './item-options.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
 // السطر: كلمة من اسم الشركة => رابط فيه {tracking}
@@ -112,7 +114,7 @@ async function fillTracking(db, WS, brandId, b, ctx, rules = {}) {
     if (t) { o.tracking = t.tracking; if (t.courier) o.courier = t.courier; }
     const d = diagnose(t ? [] : list, t ? o.courier : null, rules);
     o.problem = d ? d.msg : null; o.problemKind = d ? d.kind : null; o.checked = !!t && !d;
-    if (!o.admin) { const x = await salla(ctx.r, ctx.token, 'get', `orders/${o.id}`).catch(() => null); o.admin = x?.body?.data?.urls?.admin || null; }
+    o.admin = sallaOrderUrl(o.id) || o.admin || null;
     changed = true;
   }
   // بنكتب بيانات البوليصة بس فوق آخر نسخة: ممكن طلب يكون دخل التجميعة لوحده وإحنا بنسأل سلة
@@ -268,7 +270,7 @@ export async function collectIssued(db, WS, brandId, by, days = 3) {
     if (o.checks?.pickup) continue; // بيدخل لوحده (pickups.js)، ولو اتشال بإيد حد مايرجعش من هنا
     if (['under_review', 'in_progress'].includes(o.rawStatus)) continue; // لسه مستني الإصدار (زي استلام اتقلب توصيل)
     const id = o.externalId || String(q.docs[0]?.id || '').replace(/^salla_/, '');
-    items.push({ ref, id: id || null, customer: o.customer?.name || '', city: o.customer?.city || '', total: o.total || 0, items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })), gift: !!o.checks?.gift });
+    items.push({ ref, id: id || null, customer: o.customer?.name || '', city: o.customer?.city || '', total: o.total || 0, items: slimItems(o.items), gift: !!o.checks?.gift });
   }
   if (!items.length) return { added: 0 };
   const id = await addToBundle(db, WS, brandId, 'salla', items, by);
@@ -426,7 +428,7 @@ export async function addChannelOrders(db, WS, brandId, channel, numbers, by) {
   const open = (await db.collection(`${WS}/brands/${brandId}/bundles`).where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
   const have = new Set((open?.data()?.orders || []).map(o => String(o.ref)));
   const items = list.filter(o => !have.has(String(o.number))).map(o => ({ ref: String(o.number), id: null, customer: o.customer?.name || '', city: o.customer?.city || '',
-    courier: o.shipping?.provider || '', total: o.total || 0, items: (o.items || []).map(i => ({ name: i.name || i.sku, qty: i.qty || 1 })), admin: prepOrderUrl(o) }));
+    courier: o.shipping?.provider || '', total: o.total || 0, items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts)), admin: prepOrderUrl(o) }));
   const id = await addToBundle(db, WS, brandId, channel, items, by);
   return { added: items.length, id };
 }
@@ -552,7 +554,7 @@ export async function channelPlan(db, WS, brandId, channel, rules = {}) {
     if (auto.ok) try { got = await amazonRecipient(sec, o.number); if (!got) auto = { ok: false, why: 'role' }; } catch (e) { auto = { ok: false, why: 'error', error: String(e.userMessage || e.message).slice(0, 200) }; }
     const country = (got?.country || o.customer?.country || 'SA').toUpperCase(), raw = got?.city || o.customer?.city || '';
     const to = { name: got?.name || o.customer?.name || '', phone: got?.phone || '', city: country === 'SA' ? matchCity(raw, cities) : raw, line: got?.line || '', postCode: got?.postCode || '', country };
-    const items = []; for (const i of o.items || []) items.push({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) });
+    const items = []; for (const i of o.items || []) items.push(withOpts({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) }, i.opts));
     out.push({ number: String(o.number), at: o.createdAt || null, city: raw, total: o.total || 0, currency: o.currency || 'SAR', cod: o.checks?.cod || o.payment?.method === 'COD' ? o.total || 0 : 0, items, to, filled: !!got, hold: channelHold(o, rules), url: prepOrderUrl(o),
       sent: rows.some(r => r.ref === String(o.number) && r.sent) }); // اتبعت قبل كده من غير بوليصة من هنا: مايتعلّمش لوحده
   }
@@ -604,7 +606,7 @@ export async function aramexShip(db, WS, brandId, { channel, number, to = {}, co
     await lock.set({ at: new Date().toISOString(), by: by || null, awb: r.awb, labelUrl: r.labelUrl || null });
   }
   const id = await addToBundle(db, WS, brandId, channel, [{ ref: String(number), id: null, customer: consignee.name, city: consignee.city, courier: 'أرامكس', total: o.total || 0,
-    items: (o.items || []).map(i => ({ name: i.name || i.sku, qty: i.qty || 1 })), admin: prepOrderUrl(o), label: { tracking: r.awb, labelUrl: r.labelUrl } }], by);
+    items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts)), admin: prepOrderUrl(o), label: { tracking: r.awb, labelUrl: r.labelUrl } }], by);
   // أمازون: نأكد الشحن برقم التتبع على طول (لو فشل، البوليصة فاضلة والزرار في التجميعة يعيد)
   let confirm = null;
   if (channel === 'amazon' && rules.amazonConfirm !== 'off') confirm = await amazonConfirm(db, WS, brandId, number, by).catch(e => ({ ok: false, error: e.userMessage || e.message }));

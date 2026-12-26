@@ -11,7 +11,8 @@ import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/d
 import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
-import { orderItems } from './order-items.js';
+import { payName, sallaOrderUrl } from '../core/order-info.js';
+import { orderItems, optsText } from './order-items.js';
 import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
@@ -22,6 +23,9 @@ const DONE = /حالته في سلة|ليه بوليصة|واتصدر|دخل ا�
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتكتب «لوجستيك ← سحاب» في نفس الخانة
 const now = c => { const m = String(c || '').match(/←\s*(.+)$/); return (m ? m[1] : String(c || '')).trim(); }; // الشركة اللي عليها الطلب دلوقتي
+
+const orderUrl = (b, o) => (b.channel === 'salla' ? sallaOrderUrl(o.id, o.admin) : o.admin || null);
+const itemLine = i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}${i.opts?.length ? ` (${optsText(i)})` : ''}`;
 
 export async function render(ctx) {
   const { brand, store, role, member } = ctx;
@@ -67,7 +71,7 @@ export async function render(ctx) {
     catch (e) { console.warn('order lines', e.message); } finally { linesBusy = false; }
   }
   const linesOf = p => lines.get(String(p.id)) || (Array.isArray(p.items) ? p.items : []);
-  const inStore = (p, cls = '') => { const u = p.admin || p.manual; return /^https:\/\//.test(u || '') ? h('a', { class: 'btn small ' + cls, href: u, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null; };
+  const inStore = (p, cls = '') => { const u = sallaOrderUrl(p.id, p.admin || p.manual); return /^https:\/\//.test(u || '') ? h('a', { class: 'btn small ' + cls, href: u, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null; };
 
   // «أصدر» = إصدار مباشر على سلة من السيرفر: معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
   async function issue(refs = null, bankConfirmed = [], fraudAccepted = []) {
@@ -421,7 +425,7 @@ export async function render(ctx) {
         h('div', { class: 'muted small' }, b.orders.filter(o => !o.pickup).map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
         b.orders.filter(o => o.pickup).map(o => pickRow(b, o)), b.orders.filter(o => o.noLabel).map(o => labelRow(b, o)),
         b.orders.filter(o => o.problem).map(o => h('div', { class: 'small', style: 'background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0' },
-          h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
+          h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, orderUrl(b, o) ? h('a', { href: orderUrl(b, o), target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
         h('div', { class: 'ff-files' },
           packBtn(b),
           b.channel === 'salla' ? h('button', { class: 'btn small' + (packers.length ? '' : ' primary'), onclick: e => shareBundle(b, e.currentTarget) }, packers.length ? '📤 واتساب' : '📤 ابعت الكل') : null,
@@ -449,8 +453,8 @@ export async function render(ctx) {
             o.tracking ? h('span', { class: 'chip', style: 'margin-inline-start:6px' }, '🚚 ' + (o.courier ? o.courier.replace(/\s*\(.*\)$/, '') + ' ' : '') + o.tracking) : null,
             o.gift ? ' 🎁' : '',
             o.pickup ? h('span', { class: 'chip', style: 'margin-inline-start:6px' }, '🏬 ' + pickupPay(o)) : null,
-            Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
-            o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null))),
+            Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : itemLine(i)).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
+            orderUrl(b, o) ? h('a', { href: orderUrl(b, o), target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null))),
           h('div', { class: 'ff-files' }, packBtn(b),
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : channelFiles(b),
             b.channel === 'salla' && b.orders.some(o => !o.pickup || o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
@@ -536,7 +540,7 @@ export async function render(ctx) {
     if (r) undoToast(`اتشال الطلب ${o.ref} من التجميعة`, () => saveNote(o, r.prev || '', false)); };
   // سلة ماادتش ملف البوليصة للمنصة: بيتحط رابطه بالإيد مرة واحدة
   const labelRow = (b, o) => h('div', { class: 'ff-pickrow small' }, h('span', {}, h('b', {}, '🧾 ' + o.ref), ` · ملف بوليصة ${now(o.courier) || 'الشركة'} ناقص`),
-    /^https:\/\//.test(o.admin || '') ? h('a', { class: 'btn small', href: o.admin, target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
+    orderUrl(b, o) ? h('a', { class: 'btn small', href: orderUrl(b, o), target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
     role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: async () => {
       const u = await uiPrompt(`رابط بوليصة الطلب ${o.ref}`, '', { long: true, placeholder: 'من سلة: «طباعة بوليصة الشحن»، وانسخ رابط الملف اللي هيفتح', ok: 'احفظ', check: v => (v.trim() ? '' : 'حط الرابط') });
       if (u === null) return;
@@ -609,7 +613,7 @@ export async function render(ctx) {
         p.courier ? h('span', { class: 'chip' }, '🚚 ' + (p.convert ? co(p.courier) + ' ← ' + (p.convertTo || 'الشركة البديلة') : now(p.courier))) : null,
         p.pickup ? h('span', { class: 'chip' }, '🏬 استلام من الفرع') : null,
         p.pickup ? h('span', { class: 'chip', style: p.paid ? 'background:#e6f4ea' : 'background:#fff4e0' }, pickupPay(p)) : null,
-        p.pay ? h('span', { class: 'chip' }, '💳 ' + p.pay) : null,
+        p.pay ? h('span', { class: 'chip' }, '💳 ' + payName(p.pay)) : null,
         p.total ? h('span', { class: 'chip' }, 'الإجمالي ' + p.total + ' ' + curSign()) : null,
         p.statusName ? h('span', { class: 'chip' }, p.statusName) : null,
         p.at ? h('span', { class: 'muted' }, ago(p.at)) : null,
@@ -697,7 +701,7 @@ export async function render(ctx) {
     return h('div', { class: 'ff-chrow small' },
       h('div', { class: 'ff-o-head' }, h('b', { dir: 'ltr' }, o.ref), o.customer ? h('span', {}, o.customer) : null, o.city ? h('span', { class: 'muted' }, o.city) : null,
         o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener' }, `افتحه في ${chLabel(c)} ↗`) : null),
-      Array.isArray(o.items) ? h('div', { class: 'muted' }, o.items.map(i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}`).join(' · ')) : null,
+      Array.isArray(o.items) ? h('div', { class: 'muted' }, o.items.map(i => itemLine(i)).join(' · ')) : null,
       h('div', { class: 'ff-steps' },
         r.shipBy === 'aramex' || o.tracking ? step(o.tracking, `البوليصة ${o.tracking}`, 'من غير بوليصة') : null,
         c === 'amazon' && o.tracking ? step(o.confirmed, 'الشحن متأكد', 'الشحن لسه ماتأكدش') : null,

@@ -5,7 +5,7 @@ import { uiConfirm, uiError, uiAlert } from '../core/dialog.js';
 import { curSign } from '../core/currency.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { undoToast } from '../core/undo.js';
-import { picBox } from './order-items.js';
+import { picBox, itemOpts } from './order-items.js';
 import { giftCard, pickupCard, toFile, saveFiles } from './fulfillment-files.js';
 import { rulesFor, chIcon } from './channel-issue.js';
 
@@ -54,7 +54,7 @@ export async function render({ store, brand, role }) {
   // صور التجميعة بتتجاب مرة واحدة؛ لو وقعت بيفضل 📦 مكانها وتتجرب تاني بعد دقيقة
   const pics = new Map();
   const picsOf = b => { const k = b.id + ':' + b.orders.length;
-    if (!pics.has(k)) pics.set(k, call('images', { id: b.id }).then(r => r.images || {}, () => { setTimeout(() => pics.delete(k), 55000); return {}; }));
+    if (!pics.has(k)) pics.set(k, call('images', { id: b.id }).then(r => r || {}, () => { setTimeout(() => pics.delete(k), 55000); return {}; }));
     return pics.get(k); };
 
   async function files(b, action, btn) {
@@ -93,11 +93,15 @@ export async function render({ store, brand, role }) {
     b.channel === 'salla' || b.orders.some(o => o.invoice) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'invoices', e.currentTarget) }, '🧾 الفواتير') : null,
     b.orders.some(o => o.pickup) ? h('button', { class: 'pk-btn', onclick: e => pickups(b, e.currentTarget) }, '🏬 استلام الفرع') : null,
     b.channel === 'salla' && b.orders.some(o => o.gift) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'gifts', e.currentTarget) }, '🎁 الإهداءات') : null);
+  // منتجات الطلب، ومحتوى البوكس لو التجميعة وصلت من غيره بييجي مع الصور
+  const itemsBox = (b, o) => { const box = h('div'), fill = () => box.replaceChildren(...o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(picsOf(b).then(m => m.images?.[o.ref]?.[n] || []), i.name), h('span', { class: 'pk-n' }, i.name), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i)))); fill();
+    picsOf(b).then(m => { const it = m.items?.[o.ref]; if (it && JSON.stringify(it) !== JSON.stringify(o.items)) { o.items = it; fill(); } });
+    return box; };
   const order = (b, o, live, k = b.orders.indexOf(o)) => h(live ? 'label' : 'div', { class: 'pk-order' + (live ? '' : ' on') },
     live ? h('input', { type: 'checkbox', checked: o.ready, disabled: !can, 'aria-label': `طلب ${o.ref} جهز`, onchange: e => tick(b, o, e.target.checked) }) : h('span', {}, '✅'),
     h('div', {}, h('div', { class: 'pk-ref' }, h('b', {}, o.ref), o.gift ? ' 🎁' : '', o.pickup ? h('span', { class: 'pk-paid' + (o.paid ? '' : ' due') }, o.paid ? '✅ مدفوع' : '💵 غير مدفوع') : null, h('span', { class: 'muted small' }, [o.customer, o.city].filter(Boolean).map(x => ' · ' + x).join(''))),
       live ? null : h('div', { class: 'small' }, o.readyAt ? `اتجهز ${fmt(o.readyAt, { weekday: 'long', day: 'numeric', month: 'long' })} · ${fmt(o.readyAt, { hour: 'numeric', minute: '2-digit' })}${o.ready ? '' : ' (اتقفل مع التجميعة من غير علامة)'}` : 'اتجهز'),
-      o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(picsOf(b).then(m => m[o.ref]?.[n] || []), i.name), h('span', { class: 'pk-n' }, i.name), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty))),
+      itemsBox(b, o),
       o.pickup ? h('div', { class: 'pk-pick' + (o.paid ? '' : ' due') }, o.paid ? '🏬 استلام من الفرع' : `🏬 استلام من الفرع · حصّل ${o.due} ${curSign()}`) : null,
       o.courier || o.tracking ? h('div', { class: 'muted small' }, '🚚 ', [o.courier, o.tracking].filter(Boolean).join(' · ')) : null,
       !live && can && !(lite && b.status === 'done') ? h('button', { class: 'btn small pk-back', onclick: () => tick(b, b.orders[k], false) }, '↩️ رجّعه للتجهيز') : null));

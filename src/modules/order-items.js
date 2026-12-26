@@ -64,12 +64,19 @@ export function picBox(images, name) {
 
 export const piecesOf = o => Array.isArray(o.items) ? o.items.reduce((n, i) => n + (+i.qty || 0), 0) : +o.items || 0;
 
+// اختيارات العميل جوه المنتج (محتوى البوكس، المقاس، نص مكتوب): كل اختيار باسمه، وكل قيمة في سطر عشان تتجهز بالعدد. opts من functions/src/item-options.js
+export const itemOpts = i => i?.opts?.length ? h('div', { class: 'oi-opts' }, i.opts.map(o => h('div', { class: 'oi-opt' },
+  h('span', { class: 'oi-ol' }, `${o.name || 'الاختيار'}${o.values.length > 1 ? ` (${o.values.length})` : ''}:`), o.values.map(v => h('span', { class: 'oi-ov', dir: 'auto' }, v))))) : null;
+// نفس الاختيارات كنص في سطر واحد (كارت الاستلام، التجميعات اللي اتبعتت)
+export const optsText = i => (i?.opts || []).map(o => `${o.name ? o.name + ': ' : ''}${o.values.join('، ')}`).join(' · ');
+
 // قايمة منتجات الطلب: صورة + اسم + الكمية. الأكتر من max بيتفتح بزرار
 export function orderItems(store, brandId, o, max = 3, cur = '') {
   const all = Array.isArray(o.items) ? o.items : [];
   if (!all.length) return h('span', { class: 'muted small' }, piecesOf(o) ? `${piecesOf(o)} قطعة` : '—');
   const line = i => h('div', { class: 'oi' }, itemPic(store, brandId, o.channel, i),
     h('span', { class: 'oi-t' }, h('span', { class: 'oi-n', dir: 'auto', title: i.name || i.sku || '' }, i.name || i.sku || 'منتج'),
+      itemOpts(i),
       h('span', { class: 'oi-q' + (+i.qty > 1 ? ' many' : '') }, 'الكمية: ', h('b', {}, i.qty ?? 1)),
       cur && linePrice(i, cur) ? h('span', { class: 'oi-p' }, 'السعر: ', h('b', {}, linePrice(i, cur))) : null));
   const el = h('div', { class: 'oi-list' }, all.slice(0, max).map(line));

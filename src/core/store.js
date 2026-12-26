@@ -222,6 +222,7 @@ function demoStore() {
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'sallaTools' && data.action === 'order') { const o = db.orders.find(x => x.brandId === data.brandId && String(x.number) === String(data.args?.ref)); return o ? { id: String(o.id).replace(/^salla_/, ''), ref: o.number, pay: 'tabby_installment', lines: o.items.map(({ name, qty, opts }) => ({ name, qty, ...(opts ? { opts } : {}) })), phone: '966500000000' } : null; }
       if (name === 'stockDesk') return demoStock(() => db, user, data, save);
       if (name === 'libraryProducts') { const [LM, S] = await Promise.all([import('../../functions/src/library-model.js'), import('../../functions/src/stock-model.js')]); const PR = db.m?.[data.brandId]?.products || {}, home = S.homeChannel(db.brands.find(b => b.id === data.brandId), PR.config?.settings || {});
         return { home, tree: PR.config?.['cats_' + home]?.list || [], products: LM.productImages({ items: Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes: Object.values(PR.remote || {}), home }) }; }

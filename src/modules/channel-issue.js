@@ -6,7 +6,7 @@ import { curSign } from '../core/currency.js';
 import { uiConfirm, uiError, uiRows } from '../core/dialog.js';
 import { RULE_GROUPS, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
-import { itemPic } from './order-items.js';
+import { itemPic, itemOpts } from './order-items.js';
 import { channelRules, matchCity, missingOf, parseAddress } from '../../functions/src/channel-issue-model.js';
 
 export const chLabel = c => CONNECTORS[c]?.name || c;
@@ -66,7 +66,7 @@ export function issuePanel({ store, brand, channel, only = null }) {
         h('div', { class: 'ci-o-head' }, h('label', { class: 'ci-pick' }, r.on, h('b', { dir: 'ltr' }, o.number)),
           h('span', { class: 'chip' }, `${o.total} ${curSign()}`), h('span', { class: 'chip' }, o.cod ? '💵 عند الاستلام' : '✓ مدفوع'),
           o.url ? h('a', { class: 'btn small', href: o.url, target: '_blank', rel: 'noopener' }, `افتحه في ${nm} ↗`) : null),
-        h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name), h('b', {}, `× ${i.qty}`)))),
+        h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name, itemOpts(i)), h('b', {}, `× ${i.qty}`)))),
         o.hold ? null : h('div', { class: 'ci-fields' }, paste, field('اسم المستلم', f.name), field('الجوال', f.phone), field('المدينة', f.city), field(`تحصيل عند الاستلام (${curSign()})`, f.cod), field('العنوان', f.line, 'wide')),
         state);
       return r;
