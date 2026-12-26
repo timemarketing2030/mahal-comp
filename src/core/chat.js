@@ -5,6 +5,7 @@ import { MODULES } from '../modules/index.js';
 import { roleIn } from './permissions.js';
 import { chime } from './sound.js';
 import { h } from './ui.js';
+import { incomingCall, leaveCall, setCallUser, CALL_TEXT } from './call.js';
 
 let state = { channels: [], chats: {}, mine: [], prefs: {}, email: '' };
 let offs = [];
@@ -19,6 +20,13 @@ const emit = () => {
     const prev = seen.get(id); seen.set(id, c.lastAt);
     const mAt = c.mentionAt?.[state.email];
     const open = location.hash.startsWith('#/all/chat/') && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
+    // رسالة رنة جديدة من حد تاني = شريط «بيتصل» (حتى لو المحادثة مفتوحة قدامك)
+    // (من غير شرط «كان فيه رسايل قبلها»: محادثة جديدة، أو فتحت المنصة من الإشعار في أول دقيقة)
+    if (c.lastAt !== prev && c.lastFrom !== state.email && String(c.lastText || '').startsWith(CALL_TEXT) && Date.now() - new Date(c.lastAt) < 90e3) {
+      const ch = state.channels.find(x => x.id === id), meet = /بدأت: (.+)\. دوس/.exec(c.lastText)?.[1];
+      incomingCall({ chatId: id, from: c.lastName, title: id.startsWith('dm~') ? c.lastName : (c.name || ch?.full || ch?.name || 'الشات'), meet });
+      continue;
+    }
     if (prev && c.lastAt > prev && c.lastFrom !== state.email && !open) { if (mAt && mAt >= c.lastAt) ment = true; else if (!(state.prefs.muted || []).includes(id)) ring = true; }
   }
   if (ment) chime('mention'); else if (ring) chime('chat');
@@ -94,13 +102,14 @@ export function channelsFor(member, brands) {
 export function startChat({ user, member, brands }) {
   stopChat();
   const email = (user.realEmail || user.email).toLowerCase();
+  setCallUser(email);
   // «🤖 تذكيراتي»: محادثة الشخص مع المنصة (تذكير المهام والتصعيد) أول القايمة
   state = { channels: [{ id: 'me~' + email, name: 'تذكيراتي', icon: '🤖', group: 'القنوات' }, ...channelsFor(member, brands)], chats: {}, mine: [], prefs: {}, email }; seen.clear();
   for (const c of state.channels) offs.push(store.watchChat(c.id, d => { state.chats[c.id] = d; emit(); }));
   offs.push(store.watchMyChats(email, list => { state.mine = list; emit(); }));
   offs.push(store.watchChatPrefs(email, p => { state.prefs = p || {}; emit(); }));
 }
-export function stopChat() { offs.forEach(f => { try { f?.(); } catch {} }); offs = []; }
+export function stopChat() { leaveCall(); offs.forEach(f => { try { f?.(); } catch {} }); offs = []; }
 
 export const isUnread = (id, c, s = state) => (s.prefs.unread || []).includes(id) || !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
 // حد عملك منشن في المحادثة دي ولسه مافتحتهاش (حتى لو كاتمها)

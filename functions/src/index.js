@@ -1362,20 +1362,29 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
 // جروب: القائد يعمله أو يعدّل اسمه وأعضاؤه (اللي عمله أو المدير)
 export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await chatMember(req);
-  const name = String(req.data?.name || '').trim().slice(0, 60);
+  let name = String(req.data?.name || '').trim().slice(0, 60);
   if (!name) throw new HttpsError('invalid-argument', 'اكتب اسم الجروب.');
-  const team = new Set((await db.collection(`${WS}/members`).get()).docs.map(d => d.id));
-  const list = [...new Set([me.email, ...[].concat(req.data?.members || []).map(e => String(e).toLowerCase())])].filter(e => team.has(e));
-  if (list.length < 2) throw new HttpsError('invalid-argument', 'اختار حد واحد على الأقل.');
+  const all = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+  const team = new Set(all.map(m => m.email));
+  let list = [...new Set([me.email, ...[].concat(req.data?.members || []).map(e => String(e).toLowerCase())])].filter(e => team.has(e));
   let id = req.data?.id;
+  // اجتماع مكالمة: أي عضو يعمله من محادثة هو فيها، بأعضائها بس
+  let meeting = null;
+  if (!id && req.data?.meeting === true) {
+    const from = String(req.data?.from || '');
+    const fdoc = chat.parseChatId(from)?.kind === 'group' ? (await db.doc(`${WS}/chats/${from}`).get()).data() || null : null;
+    meeting = chat.meetingOf(me, { name, members: list, from }, fdoc, all);
+    if (meeting) ({ name, members: list } = meeting);
+  }
+  if (list.length < 2) throw new HttpsError('invalid-argument', 'اختار حد واحد على الأقل.');
   if (id) {
     const d = (await db.doc(`${WS}/chats/${id}`).get()).data();
     if (!d || d.kind !== 'group' || (d.createdBy !== me.email && !me.isOwner && !me.isAdmin)) throw new HttpsError('permission-denied', 'اللي عمل الجروب أو المدير بس يعدّله.');
     await db.doc(`${WS}/chats/${id}`).update({ name, members: list });
   } else {
-    if (!chat.canMakeGroup(me)) throw new HttpsError('permission-denied', 'الجروبات بيعملها المديرين بس.');
+    if (!meeting && !chat.canMakeGroup(me)) throw new HttpsError('permission-denied', 'الجروبات بيعملها المديرين بس.');
     id = 'g~' + randomBytes(8).toString('hex');
-    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, lastAt: new Date(), lastText: `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
+    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, ...(meeting ? { meeting: true } : {}), lastAt: new Date(), lastText: meeting ? `${me.name || me.email} بدأ الاجتماع` : `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
   }
   return { id };
 });

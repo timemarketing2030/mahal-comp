@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL } from '../src/calls.js';
 import { secretProblem } from '../src/calls-check.js';
 import { readFileSync } from 'node:fs';
+import { meetingOf } from '../src/chat.js';
 import { regionUrls, regionPicker } from '../../src/modules/calls-model.js';
 
 const K = { url: 'wss://demo-x1.livekit.cloud', key: 'APIabcdefgh12', secret: 's'.repeat(43) };
@@ -83,4 +84,15 @@ test('سيرفرات الخليج بس: أول محاولة واللي بعده�
   p.setServerReportedRegions({ regionSettings: { regions: [{ url: 'wss://other' }] } }); p.resetAttempts();
   assert.equal(await p.getNextBestRegionUrl(), urls[0]);
   assert.deepEqual(regionUrls('ws://127.0.0.1:7880'), ['ws://127.0.0.1:7880']);
+});
+
+test('اجتماع المكالمة: أي عضو من محادثة هو فيها، وأعضاؤه من اللي شايفينها بس', () => {
+  const a = { email: 'a@x.test' }, b = { email: 'b@x.test' }, c = { email: 'c@x.test' }, team = [a, b, c];
+  const dm = 'dm~a@x.test~b@x.test';
+  assert.deepEqual(meetingOf(a, { name: '📞 متابعة', members: ['B@x.test', 'c@x.test'], from: dm }, null, team), { name: '📞 متابعة', members: ['a@x.test', 'b@x.test'] });
+  assert.equal(meetingOf(c, { name: 'x', members: ['a@x.test'], from: dm }, null, team), null); // مش في المحادثة
+  assert.equal(meetingOf(a, { name: ' ', members: ['b@x.test'], from: dm }, null, team), null);
+  assert.equal(meetingOf(a, { name: 'x', members: ['b@x.test'], from: 'me~a@x.test' }, null, team), null);
+  assert.equal(meetingOf(a, { name: 'كل الفريق', members: ['b@x.test', 'c@x.test', 'z@x.test'], from: 'all' }, null, team).members.length, 3);
+  assert.equal(meetingOf(a, { name: 'x', members: ['c@x.test'], from: 'g~1' }, { members: ['a@x.test', 'b@x.test'] }, team), null); // c مش في الجروب، فمفيش حد غيره
 });
