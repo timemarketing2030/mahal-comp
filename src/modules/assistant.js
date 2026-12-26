@@ -27,7 +27,7 @@ export async function render({ store, member, brands, user }) {
   const heavyBox = h('label', { class: 'small ai-heavy', title: 'للتحليل والتوزيع والخطط. من غيره المساعد بيختار لوحده.' }, heavy, ' 🧠 تقيل (Claude)');
   const histSel = h('select', { class: 'ai-hist' });
 
-  const ENGINE = { claude: '🧠 Claude', gemini: '⚡ Gemini' };
+  const ENGINE = { claude: '🧠 Claude', gemini: '⚡ Gemini', backup: '🛟 احتياطي' };
   const bubble = (role, text, actions = [], engine = null) => h('div', { class: 'ai-msg ' + role },
     h('div', { class: 'ai-text' }, text),
     ...actions.map(a => actionCard(a)),

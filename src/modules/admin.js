@@ -910,27 +910,35 @@ async function aiSettings({ store }) {
   const gModel = h('input', { placeholder: 'gemini-3.8-flash' });
   const cKey = h('input', { type: 'password', placeholder: 'مفتاح Claude (sk-ant-…)', autocomplete: 'off' });
   const cModel = h('input', { placeholder: 'claude-opus-5-5' });
+  const bProv = h('select', {}, h('option', { value: '' }, '— من غير مزوّد احتياطي —'), h('option', { value: 'groq' }, 'Groq (مجاني)'), h('option', { value: 'openrouter' }, 'OpenRouter'), h('option', { value: 'openai' }, 'OpenAI (بالاستهلاك)'));
+  const bKey = h('input', { type: 'password', placeholder: 'مفتاح المزوّد (Groq بيبدأ بـ gsk_)', autocomplete: 'off' });
+  const bModel = h('input', { placeholder: 'openai/gpt-oss-120b' });
+  let providers = {}, hadBackup = false;
+  bProv.addEventListener('change', () => { bModel.placeholder = providers[bProv.value]?.model || ''; });
   const engine = h('select', {}, h('option', { value: 'gemini' }, '⚡ Gemini للخفيف و🧠 Claude للتقيل (الموصى بيه)'), h('option', { value: 'claude' }, '🧠 Claude لكل حاجة'));
   const rules = h('textarea', { rows: 8, maxlength: 6000, placeholder: 'مثال:\n- رد باختصار وفي نقط.\n- أولوية الفريق النهارده: الطلبات المتأخرة في الشحن.\n- أي مهمة للتجهيز لازم ميعادها نفس اليوم.\n- ماتوزعش شغل على حد في إجازة (فلان من 1 لـ 5).' });
   const msg = h('span', { class: 'small' });
   const pill = (ok, l) => h('span', { class: 'pill ' + (ok ? 'green' : 'gray') }, ok ? l + ' متفعّل' : l + ': مستني المفتاح');
   const show = r => {
     gModel.placeholder = r.gemini.model; cModel.placeholder = r.claude.model; engine.value = r.defaultEngine;
+    providers = r.providers || {}; hadBackup = !!r.backup?.provider; bProv.value = r.backup?.provider || ''; bModel.placeholder = r.backup?.model || providers[bProv.value]?.model || '';
     if (document.activeElement !== rules) rules.value = r.rules || '';
     // تقريب Claude بسعر Opus 5.5 (4$ دخل / 20$ خرج لكل مليون توكن). Gemini على الخطة المجانية = 0
     const usd = (r.usage.input * 4 + r.usage.output * 20) / 1e6;
-    info.replaceChildren(h('div', { class: 'chips' }, pill(r.gemini.hasKey, '⚡ Gemini'), pill(r.claude.hasKey, '🧠 Claude')),
-      h('div', { style: 'margin-top:6px' }, `الشهر ده: Gemini ${r.usage.gTurns} رسالة (مجاني) · Claude ${r.usage.turns} رسالة ≈ ${usd.toFixed(2)}$`));
+    const bl = providers[r.backup?.provider]?.label;
+    info.replaceChildren(h('div', { class: 'chips' }, pill(r.gemini.hasKey, '⚡ Gemini'), ...(bl ? [pill(r.backup.hasKey, '🛟 ' + bl)] : []), pill(r.claude.hasKey, '🧠 Claude')),
+      h('div', { style: 'margin-top:6px' }, `الشهر ده: Gemini ${r.usage.gTurns} رسالة (مجاني)${r.usage.bTurns ? ` · الاحتياطي ${r.usage.bTurns}` : ''} · Claude ${r.usage.turns} رسالة ≈ ${usd.toFixed(2)}$`));
   };
   store.call('assistantKey', { status: true }).then(show).catch(e => info.replaceChildren('⚠️ ' + e.message));
   const save = (btn, data) => async () => {
     btn.disabled = true; msg.textContent = ' بيحفظ…';
-    try { show(await store.call('assistantKey', data())); [gKey, gModel, cKey, cModel].forEach(x => (x.value = '')); msg.textContent = ' ✓ اتحفظ'; }
+    try { show(await store.call('assistantKey', data())); [gKey, gModel, cKey, cModel, bKey, bModel].forEach(x => (x.value = '')); msg.textContent = ' ✓ اتحفظ'; }
     catch (e) { msg.textContent = ' ⚠️ ' + e.message; }
     btn.disabled = false;
   };
   const b1 = h('button', { class: 'primary' }, 'احفظ المفاتيح والمحرك');
-  b1.addEventListener('click', save(b1, () => ({ geminiKey: gKey.value.trim(), geminiModel: gModel.value.trim(), claudeKey: cKey.value.trim(), claudeModel: cModel.value.trim(), defaultEngine: engine.value })));
+  b1.addEventListener('click', save(b1, () => ({ geminiKey: gKey.value.trim(), geminiModel: gModel.value.trim(), claudeKey: cKey.value.trim(), claudeModel: cModel.value.trim(), defaultEngine: engine.value,
+    backupProvider: bProv.value || (hadBackup ? 'none' : ''), backupKey: bKey.value.trim(), backupModel: bModel.value.trim() })));
   const b2 = h('button', { class: 'primary' }, 'احفظ التعليمات');
   b2.addEventListener('click', save(b2, () => ({ rules: rules.value })));
   return h('div', { class: 'grid' },
@@ -945,6 +953,9 @@ async function aiSettings({ store }) {
         h('b', { class: 'small' }, '🧠 Claude (التقيل: التحليل والتوزيع والخطط)'),
         h('p', { class: 'muted small' }, 'المفتاح من console.anthropic.com ← API Keys، وتقدر تحط حد أقصى للصرف في الشهر من هناك. بيتستخدم لما تعلّم «تقيل» في الشات، أو الطلب فيه توزيع أو تحليل أو خطة، أو لما Gemini يقف.'),
         cKey, cModel,
+        h('b', { class: 'small' }, '🛟 مزوّد احتياطي (لما Gemini يقع)'),
+        h('p', { class: 'muted small' }, 'لو Gemini عليه ضغط، المساعد بيجرب موديل Gemini أخف، وبعده المزوّد ده، وبعده Claude. Groq مجاني: المفتاح من console.groq.com ← API Keys (حوالي 1000 رسالة في اليوم). الأسئلة والبيانات اللي بيقراها المساعد بتروح للمزوّد ده كمان.'),
+        bProv, bKey, bModel,
         h('div', {}, b1, msg))),
     card('📝 تعليمات المساعد',
       h('p', { class: 'muted small' }, 'دي «التربية»: أسلوب الرد، أولويات الفريق، قواعد التوزيع، أي حاجة عايزه يمشي عليها دايمًا. بيلتزم بيها مع Gemini وClaude، ومش بتفتح له صلاحيات زيادة.'),

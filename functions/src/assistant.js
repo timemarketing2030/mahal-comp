@@ -542,3 +542,56 @@ export function engineErrorText(engine, e) {
   if (e?.status >= 500) return `${who} عليه ضغط أو واقع من عندهم دلوقتي. جرّب بعد دقيقة.`;
   return `المساعد مارَدّش (${who}${e?.status ? '، كود ' + e.status : ''}). جرّب تاني، ولو اتكرر بلّغ مدير النظام.`;
 }
+
+// ───────── مزوّد احتياطي تالت (واجهة OpenAI): Groq أو OpenRouter أو OpenAI ─────────
+export const BACKUP_PROVIDERS = {
+  groq: { label: 'Groq', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyRe: /^gsk_[\w-]{20,200}$/ },
+  openrouter: { label: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyRe: /^sk-or-[\w-]{20,200}$/ },
+  openai: { label: 'OpenAI', base: 'https://api.openai.com/v1', model: 'gpt-5-mini', keyRe: /^sk-[\w-]{20,300}$/ },
+};
+export const OPENAI_TOOLS = TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }));
+
+// المحادثة اللي فاتت نص بس (من view)، وبعدين لفّات الأدوات زي Gemini
+export async function runTurnOpenAI({ provider, apiKey, model, system, view = [], userText, deps, fetchImpl = fetch, timeoutMs = 60e3 }) {
+  const P = BACKUP_PROVIDERS[provider];
+  if (!P) throw new GeminiError(400, 'مزوّد مش معروف.');
+  const messages = [{ role: 'system', content: system },
+    ...view.slice(-20).map(v => ({ role: v.role === 'user' ? 'user' : 'assistant', content: String(v.text || '…') })),
+    { role: 'user', content: userText }];
+  const proposals = [], usage = { input: 0, output: 0 };
+  let text = '';
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    let r, j;
+    try {
+      r = await fetchImpl(P.base + '/chat/completions', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify({ model: model || P.model, messages, tools: OPENAI_TOOLS }), signal: AbortSignal.timeout(timeoutMs) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new GeminiError(504, `${P.label} اتأخر في الرد.`);
+      throw e;
+    }
+    if (!r.ok) throw new GeminiError(r.status, j?.error?.message || `${P.label} ${r.status}`);
+    usage.input += j.usage?.prompt_tokens || 0; usage.output += j.usage?.completion_tokens || 0;
+    const m = j.choices?.[0]?.message;
+    if (!m) break;
+    messages.push({ role: 'assistant', content: m.content || '', ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) });
+    if (m.content?.trim()) text = text ? text + '\n\n' + m.content.trim() : m.content.trim();
+    if (!m.tool_calls?.length) break;
+    for (const c of m.tool_calls) {
+      let out, args = {};
+      try { args = JSON.parse(c.function?.arguments || '{}'); } catch {}
+      try {
+        if (WRITE_TOOLS.has(c.function.name)) {
+          const p = await deps.propose(c.function.name, args);
+          proposals.push(p);
+          out = `اتجهّز ومستني تأكيد الشخص (رقم ${p.id}): ${p.summary}`;
+        } else {
+          const s = JSON.stringify(await deps.runTool(c.function.name, args));
+          out = s.length > MAX_RESULT ? s.slice(0, MAX_RESULT) + ' …(اتقص)' : s;
+        }
+      } catch (e) { out = 'خطأ: ' + String(e.message || e).slice(0, 500); }
+      messages.push({ role: 'tool', tool_call_id: c.id, content: typeof out === 'string' ? out : JSON.stringify(out) });
+    }
+  }
+  return { text: text || '…', proposals, usage };
+}
