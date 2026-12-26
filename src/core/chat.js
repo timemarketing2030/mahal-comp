@@ -103,7 +103,7 @@ export function channelsFor(member, brands) {
 export function startChat({ user, member, brands }) {
   stopChat();
   const email = (user.realEmail || user.email).toLowerCase();
-  setCallUser(email);
+  setCallUser(email, { user, member, brands });
   // «🤖 تذكيراتي»: محادثة الشخص مع المنصة (تذكير المهام والتصعيد) أول القايمة
   state = { channels: [{ id: 'me~' + email, name: 'تذكيراتي', icon: '🤖', group: 'القنوات' }, ...channelsFor(member, brands)], chats: {}, mine: [], prefs: {}, email }; seen.clear();
   for (const c of state.channels) offs.push(store.watchChat(c.id, d => { state.chats[c.id] = d; emit(); }));

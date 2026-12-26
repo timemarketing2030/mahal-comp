@@ -19,8 +19,9 @@ export const callRoom = (m, chatId) => /^[\w.-]{4,80}$/.test(m?.link?.item || ''
 export const callName = (m, title) => (m?.link?.item && m.link.label) || title;
 export const meetDate = (d = new Date()) => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(d);
 
-let cur = null, lib = null, myEmail = '';
-export const setCallUser = email => { myEmail = email || ''; if (myEmail) setTimeout(joinFromHash, 800); };
+let cur = null, lib = null, myEmail = '', appCtx = null;
+// ctx = { user, member, brands } بتوع الشات: شات المكالمة بيتعرض بيهم بنفس شاشة الشات العادي
+export const setCallUser = (email, ctx = null) => { myEmail = email || ''; appCtx = ctx; if (myEmail) setTimeout(joinFromHash, 800); };
 const subs = new Set();
 const emit = () => subs.forEach(f => { try { f(cur?.chatId || ''); } catch { /* مستمع وقع */ } });
 export const callNow = () => cur?.chatId || '';
@@ -167,25 +168,28 @@ async function measure(C) {
 }
 
 // ── شات المكالمة = شات الاجتماع نفسه (بيتحفظ في الشات) ──
+// بيراقب الرسايل عشان علامة «جديد» على زرار الشات وهو مقفول
 function watchTalk(C) {
   let first = true;
   C.offTalk = store.watchMessages(C.chatId, list => {
     if (cur !== C) return;
-    const msgs = [...(list || [])].filter(m => !m.deleted && !m.thread).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-80);
-    const lastId = msgs[msgs.length - 1]?.id;
-    if (!first && lastId && lastId !== C.talkLast && C.talk.hidden && msgs[msgs.length - 1].from !== myEmail) { C.talkNew = true; bars(C); }
-    first = false; C.talkLast = lastId;
-    const near = C.talkList.scrollHeight - C.talkList.scrollTop - C.talkList.clientHeight < 80;
-    C.talkList.replaceChildren(...(msgs.length ? msgs.map(m => h('div', { class: 'cx-msg' }, h('b', {}, m.name || 'عضو'), h('span', {}, m.sticker ? '🎭 ستيكر' : isCallMsg(m) ? '📞 رن على الأعضاء' : (m.file ? '📎 ' + (m.file.name || 'مرفق') + ' ' : '') + (m.text || '')))) : [h('p', { class: 'cx-empty' }, 'اكتب هنا وانتم في المكالمة. الكلام بيتحفظ في الشات.')]));
-    if (near) C.talkList.scrollTop = C.talkList.scrollHeight;
+    const m = [...(list || [])].filter(x => !x.deleted).sort((x, y) => String(y.at).localeCompare(String(x.at)))[0];
+    if (!first && m && m.id !== C.talkLast && C.talk.hidden && m.from !== myEmail) { C.talkNew = true; bars(C); }
+    first = false; C.talkLast = m?.id;
   });
 }
-async function sendTalk(C) {
-  const text = C.talkIn.value.trim(); if (!text) return;
-  C.talkIn.value = '';
-  try { await store.chatSend(C.chatId, text, C.title); } catch (e) { C.talkIn.value = text; C.note = 'الرسالة ماتبعتتش: ' + (e.message || ''); top(C); }
+// اللوحة = شاشة المحادثة العادية نفسها (مرفقات، رد، منشن، تحويل، مهام…). بتتبني عند الفتح وبتتشال عند القفل
+async function toggleTalk(C, open = C.talk.hidden) {
+  C.talk.hidden = !open; C.el.classList.toggle('talking', open); C.talkNew = false; bars(C);
+  if (!open) return C.talkBox.replaceChildren();
+  if (C.talkBox.childNodes.length) return;
+  C.talkBox.replaceChildren(h('p', { class: 'cx-empty' }, 'بيحمّل الشات…'));
+  try {
+    const { render } = await import('../modules/chat.js');
+    const view = await render({ store, ...(appCtx || {}), embed: C.chatId });
+    if (cur === C && !C.talk.hidden) C.talkBox.replaceChildren(view);
+  } catch (e) { console.warn('call chat', e); if (cur === C) C.talkBox.replaceChildren(h('p', { class: 'cx-empty' }, 'الشات مافتحش. افتحه من قسم الشات.')); }
 }
-const toggleTalk = C => { C.talk.hidden = !C.talk.hidden; C.el.classList.toggle('talking', !C.talk.hidden); C.talkNew = false; bars(C); if (!C.talk.hidden) { C.talkList.scrollTop = C.talkList.scrollHeight; if (matchMedia('(min-width:900px)').matches) C.talkIn.focus(); } };
 
 // ── الشاشة ──
 function build(C) {
@@ -195,9 +199,8 @@ function build(C) {
   C.shareV = h('video', { autoplay: true, playsinline: true, muted: true }); C.shareV.muted = true;
   C.shareName = h('small', {});
   C.shareBox = h('div', { class: 'callx-share', hidden: true }, C.shareV, C.shareName);
-  C.talkList = h('div', { class: 'cx-list' }); C.talkIn = h('input', { class: 'cx-in', placeholder: 'اكتب رسالة…', 'aria-label': 'رسالة في شات المكالمة', onkeydown: ev => { if (ev.key === 'Enter') sendTalk(C); } });
-  C.talk = h('div', { class: 'callx-talk', hidden: true }, h('div', { class: 'cx-head' }, h('b', {}, '💬 شات المكالمة'), h('button', { class: 'callx-min', title: 'اقفل الشات', onclick: () => toggleTalk(C) }, '✕')), C.talkList,
-    h('div', { class: 'cx-send' }, C.talkIn, h('button', { class: 'cx-go', title: 'ابعت', onclick: () => sendTalk(C) }, '➤')));
+  C.talkBox = h('div', { class: 'cx-box' });
+  C.talk = h('div', { class: 'callx-talk', hidden: true }, h('div', { class: 'cx-head' }, h('b', {}, '💬 شات المكالمة'), h('button', { class: 'callx-min', title: 'اقفل الشات', onclick: () => toggleTalk(C, false) }, '✕')), C.talkBox);
   C.main = h('div', { class: 'callx-main' }, C.shareBox, C.grid);
   C.el = h('div', { class: 'callx', role: 'dialog', 'aria-label': 'مكالمة ' + C.title },
     h('div', { class: 'callx-top' }, h('span', { class: 'callx-title' }, C.titleEl, h('span', { class: 'call-line' }, C.state, C.count, C.warn)),
@@ -206,7 +209,7 @@ function build(C) {
   document.body.append(C.el);
   dragMini(C); bars(C);
 }
-const minimize = () => { const C = cur; if (!C) return; C.el.classList.add('mini'); if (C.pos) place(C, ...C.pos); };
+const minimize = () => { const C = cur; if (!C) return; if (!C.talk.hidden) toggleTalk(C, false); C.el.classList.add('mini'); if (C.pos) place(C, ...C.pos); };
 const expand = () => { const C = cur; if (!C) return; C.el.classList.remove('mini'); C.el.style.cssText = ''; };
 // النافذة المصغّرة بتتسحب لأي مكان (عشان ماتغطيش اللي بتشتغل عليه)، والضغطة عليها بتكبّرها
 function place(C, x, y) {

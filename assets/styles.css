@@ -1321,3 +1321,17 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .cx-knock .ck-yes{background:#16a34a}.cx-knock .ck-no{background:#475569}
 .cx-knock button:disabled{opacity:.5}
 .tk-team-h { margin:22px 0 6px; }
+
+/* شات المكالمة = شاشة المحادثة العادية جوه لوحة المكالمة */
+.callx-talk { flex-basis:400px; color:#1d1f23; }
+.callx-talk .cx-head { color:#fff; }
+.cx-box { flex:1; min-height:0; min-width:0; display:flex; flex-direction:column; background:#efeae2; }
+.cx-box .cx-empty { margin:auto; color:#6b6559; padding:16px; text-align:center; }
+.chat.chat-embed, .chat.chat-embed.open { position:static; display:flex; flex:1; height:auto; min-height:0; min-width:0; border:0; border-radius:0; z-index:auto; }
+.chat-embed .chat-side, .chat-embed .chat-back { display:none; }
+.chat-embed .chat-pane { flex:1; min-width:0; }
+.chat-embed .msg { max-width:88%; }
+.chat-embed .chat-pane.thr > :not(.chat-thread) { margin-inline-end:0; }
+.chat-embed .chat-thread, .chat-embed .chat-info { width:100%; inset-inline-start:0; box-shadow:none; border:0; }
+.chat-embed .chat-input { flex-wrap:wrap; } .chat-embed .chat-input .chat-tools { order:-1; flex-basis:100%; justify-content:space-around; }
+.undo-box, .msg-menu, .ord-pop, .note-pop { z-index:80; }
