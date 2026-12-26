@@ -1,11 +1,13 @@
 // الإدارة ← «حسابات السوشيال»: ربط مباشر بضغطة لكل منصة، وجنب كل حساب البراند بتاعه.
 import { h, card } from '../core/ui.js';
 import { uiConfirm } from '../core/dialog.js';
-const NET = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: 'تيك توك', youtube: 'يوتيوب' };
+import { undoToast } from '../core/undo.js';
+const NET = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: 'تيك توك', youtube: 'يوتيوب', snapchat: 'سناب' };
 const NOTE = {
   youtube: 'ادخل بالحساب اللي ماسك القناة، واختار القناة نفسها.',
   meta: 'بيجيب الصفحة وحساب إنستجرام المربوط بيها. قراية رسائل العملاء محتاجة موافقة من مراجعة ميتا الأول.',
-  tiktok: 'محتاج تيك توك يوافق على صلاحيات الحسابات لتطبيق Mahal Comp الأول.',
+  tiktok: 'ادخل بحساب تيك توك بتاع البراند ووافق على كل الصلاحيات.',
+  snapchat: 'للنشر على الستوري والسبوتلايت. بيشتغل بعد ما سناب يوافق على تطبيق Mahal Comp.',
 };
 export function socialReturnNotice() {
   const q = new URLSearchParams(location.search); if (!q.get('soc')) return null;
@@ -17,16 +19,26 @@ export async function socialAccountsView({ store }, redraw) {
   try { st = await store.call('socialConnect', { action: 'status' }); } catch (e) { return card('حسابات السوشيال (ربط مباشر)', notice, h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
   const brands = (await store.brands().catch(() => [])).filter(b => !b.archived), msg = h('p', { class: 'small err' });
   const act = async (el, data) => { el.disabled = true; msg.textContent = ''; try { const r = await store.call('socialConnect', data); if (r.url) location.href = r.url; else await redraw(); } catch (e) { msg.textContent = '⚠️ ' + e.message; el.disabled = false; } };
+  // طريق النشر لكل حساب: من المنصة مباشرة أو عن طريق OneUp
+  const direct = a => { if (!a.canPublish) return h('small', { class: 'muted soc-direct' }, 'النشر المباشر: محتاج تجدّد الربط بصلاحية النشر.');
+    const set = on => store.call('socialConnect', { action: 'direct', key: a.key, on }).then(() => { box.checked = on; });
+    const box = h('input', { type: 'checkbox', checked: a.direct, onchange: async () => { const on = box.checked; box.disabled = true; msg.textContent = '';
+      try { await set(on); undoToast(on ? `${NET[a.net]} بقى بينشر من المنصة مباشرة` : `${NET[a.net]} رجع ينشر عن طريق OneUp`, () => set(!on)); } catch (e) { box.checked = !on; msg.textContent = '⚠️ ' + e.message; } box.disabled = false; } });
+    return h('label', { class: 'soc-direct' }, box, ' النشر من المنصة مباشرة (بدل OneUp)'); };
+  const flag = (name, on, label) => { const box = h('input', { type: 'checkbox', checked: on, onchange: () => act(box, { action: 'flag', flag: name, on: box.checked }) }); return h('label', { class: 'soc-direct' }, box, ' ', label); };
+  const verify = h('button', { type: 'button', class: 'soc-b', onclick: () => act(verify, { action: 'verifyMedia' }) }, st.ttVerified ? '✓ عنوان الملفات متوثّق (وثّقه تاني)' : 'وثّق عنوان الملفات');
+  const more = c => c.id === 'tiktok' ? h('details', {}, h('summary', {}, 'إعداد النشر على تيك توك (مرة واحدة)'), h('p', { class: 'muted small' }, 'علّم هنا بعد ما تيك توك يوافق للتطبيق على صلاحية نشر المحتوى، وبعدها وثّق العنوان وجدّد ربط الحساب.'), flag('ttPublish', st.ttPublish, 'تيك توك وافق على صلاحية النشر'), h('div', { class: 'chips' }, verify))
+    : c.id === 'snapchat' ? flag('snapReady', st.snapReady, 'سناب وافق على التطبيق') : null;
   const row = a => { const sel = h('select', { 'aria-label': 'البراند', onchange: () => act(sel, { action: 'assign', key: a.key, off: sel.value === '_off', brandId: sel.value === '_off' ? '' : sel.value }) },
     h('option', { value: '' }, '— اختار البراند —'), brands.map(b => h('option', { value: b.id, selected: a.brandId === b.id }, b.name)), h('option', { value: '_off', selected: a.off }, '⛔ مش محتاجه'));
     const del = h('button', { class: 'soc-b', onclick: async () => { if (await uiConfirm(`تفصل ${a.name}؟ الأرقام والتعليقات هتقف لحد ما تربطه تاني.`, { ok: 'افصل', danger: true })) act(del, { action: 'remove', key: a.key }); } }, 'افصل');
-    return h('li', {}, h('span', {}, h('b', {}, NET[a.net]), ' ', a.name, a.lastError ? h('small', { class: 'err' }, ' ⚠️ ' + a.lastError) : null), ' ', sel, ' ', del); };
+    return h('li', {}, h('span', {}, h('b', {}, NET[a.net]), ' ', a.name, a.lastError ? h('small', { class: 'err' }, ' ⚠️ ' + a.lastError) : null), ' ', sel, ' ', del, direct(a)); };
   return card('حسابات السوشيال (ربط مباشر)', notice,
-    h('p', { class: 'muted small' }, 'من هنا بتيجي أرقام ومنشورات وتعليقات قسم «السوشيال» في كل براند. الموافقة بتتفتح بحسابك على المنصة نفسها، والمفاتيح بتفضل على السيرفر.'),
-    st.conns.map(c => { const go = h('button', { class: 'primary', disabled: !c.hasSecret || (c.needsConfig && !st.metaConfigId), onclick: () => act(go, { action: 'start', conn: c.id }) }, c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة');
+    h('p', { class: 'muted small' }, 'من هنا بتيجي أرقام ومنشورات وتعليقات قسم «السوشيال» في كل براند، والنشر المباشر من الاستوديو. الموافقة بتتفتح بحسابك على المنصة نفسها، والمفاتيح بتفضل على السيرفر.'),
+    st.conns.map(c => { const go = h('button', { class: 'primary', disabled: !c.hasSecret || (c.needsConfig && !st.metaConfigId) || (c.needsFlag && !st[c.needsFlag]), onclick: () => act(go, { action: 'start', conn: c.id }) }, c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة');
       const cfg = c.needsConfig ? h('input', { dir: 'ltr', inputmode: 'numeric', value: st.metaConfigId || '', placeholder: 'Configuration ID', 'aria-label': 'رقم تكوين ميتا' }) : null, save = cfg ? h('button', { class: 'soc-b', onclick: () => act(save, { action: 'config', configId: cfg.value.trim() }) }, 'احفظ الرقم') : null;
       return h('div', { class: 'connect-box' }, h('p', {}, h('b', {}, c.name)), h('p', { class: 'muted small' }, NOTE[c.id]), c.hasSecret ? null : h('p', { class: 'small err' }, 'لزق سيكرت التطبيق الأول من «حسابات الإعلانات».'),
         cfg ? h('details', { open: !st.metaConfigId }, h('summary', {}, 'رقم تكوين ميتا (مرة واحدة)'), h('p', { class: 'small' }, 'من تطبيق Mahal Comp في ', h('a', { href: 'https://developers.facebook.com/apps/', target: '_blank', rel: 'noopener' }, 'مطوّري ميتا ↗'), ': تسجيل الدخول للأعمال ← التكوينات ← تكوين جديد بتوكن «مستخدم نظام»، بالصلاحيات دي:'),
           h('p', { class: 'small', dir: 'ltr', style: 'overflow-wrap:anywhere' }, st.metaPerms.join(', ')), h('div', { class: 'chips' }, cfg, save)) : null,
-        h('div', { class: 'chips' }, go), c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null); }), msg);
+        more(c), h('div', { class: 'chips' }, go), c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null); }), msg);
 }

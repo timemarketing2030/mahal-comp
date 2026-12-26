@@ -3,7 +3,8 @@
 //   ميتا: صفحة فيسبوك + حساب إنستجرام المربوط بيها (Graph API بتوكن الصفحة). الرسائل محتاجة Advanced Access من مراجعة ميتا.
 //   يوتيوب: YouTube Data API + YouTube Analytics API. مفيش رسائل خاصة في يوتيوب.
 //   تيك توك: Accounts API في TikTok API for Business. الرسائل مش متاحة هنا.
-//   سناب: الربط بموافقة خاصة منهم، فبنقرا المتابعين من البروفايل العام بس.
+//   سناب: الربط (Public Profile API) بموافقة خاصة منهم وللنشر بس دلوقتي؛ الأرقام من البروفايل العام.
+// النشر نفسه في social-publish.js.
 // مفيش هنا أي حاجة خاصة ببراند. التوكنات مابتخرجش من السيرفر ومابتتكتبش في أي رسالة خطأ.
 import { AD_PLATFORMS, REDIRECT } from './ads-oauth.js';
 import { fetchProfileStats, compact } from './video-stats.js';
@@ -19,6 +20,7 @@ export const CONNECT = {
   youtube: { name: 'يوتيوب', app: 'google', nets: ['youtube'] },
   meta: { name: 'فيسبوك وإنستجرام', app: 'meta', nets: ['facebook', 'instagram'], needsConfig: true },
   tiktok: { name: 'تيك توك', app: 'tiktok', nets: ['tiktok'] },
+  snapchat: { name: 'سناب', app: 'snap', nets: ['snapchat'], needsFlag: 'snapReady' }, // مقفول لحد ما سناب يوافق على التطبيق
 };
 export const NET_AR = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: 'تيك توك', youtube: 'يوتيوب', snapchat: 'سناب' };
 export const connOf = net => Object.keys(CONNECT).find(c => CONNECT[c].nets.includes(net));
@@ -28,16 +30,20 @@ export const DAYS = [7, 30, 90];
 const YT_SCOPES = ['https://www.googleapis.com/auth/youtube.force-ssl', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 const TT_SCOPES = ['user.info.basic', 'user.info.username', 'user.info.stats', 'user.info.profile', 'user.insights', 'video.list', 'video.insights', 'comment.list', 'comment.list.manage'];
 export const META_PERMS = ['pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'pages_manage_engagement', 'pages_manage_metadata', 'read_insights', 'pages_messaging',
-  'instagram_basic', 'instagram_manage_insights', 'instagram_manage_comments', 'instagram_manage_messages', 'business_management'];
+  'instagram_basic', 'instagram_manage_insights', 'instagram_manage_comments', 'instagram_manage_messages', 'business_management',
+  'pages_manage_posts', 'instagram_content_publish']; // آخر اتنين للنشر
+const SNAP_AUTH = 'https://accounts.snapchat.com/login/oauth2';
 
-export function authUrl(conn, state, { configId } = {}) {
+// ttPublish: صلاحية النشر بتتطلب بعد ما تيك توك يوافق عليها للتطبيق بس، عشان طلبها قبل كده بيوقّع الربط كله
+export function authUrl(conn, state, { configId, ttPublish } = {}) {
   const id = AD_PLATFORMS[CONNECT[conn].app].clientId;
   if (conn === 'meta') {
     if (!/^\d{6,30}$/.test(String(configId || ''))) throw new Error('اكتب رقم تكوين ميتا (Configuration ID) الأول.');
     return `https://www.facebook.com/v25.0/dialog/oauth?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, state, config_id: configId, response_type: 'code', override_default_response_type: 'true' })}`;
   }
   if (conn === 'youtube') return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, response_type: 'code', scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state })}`;
-  return `https://www.tiktok.com/v2/auth/authorize/?${new URLSearchParams({ client_key: id, scope: TT_SCOPES.join(','), response_type: 'code', redirect_uri: REDIRECT, state })}`;
+  if (conn === 'snapchat') return `${SNAP_AUTH}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, response_type: 'code', scope: 'snapchat-profile-api', state })}`;
+  return `https://www.tiktok.com/v2/auth/authorize/?${new URLSearchParams({ client_key: id, scope: [...TT_SCOPES, ...(ttPublish ? ['video.publish'] : [])].join(','), response_type: 'code', redirect_uri: REDIRECT, state })}`;
 }
 
 // ─────────── النداءات ───────────
@@ -89,6 +95,11 @@ const ggl = async (params, secret, fetchFn = fetch) => {
   if (!ok || !j?.access_token) throw new SocialError(j?.error === 'invalid_grant' ? 'ربط يوتيوب خلص أو اتلغى. مدير النظام يربطه تاني.' : 'جوجل: ' + (j?.error_description || j?.error || 'رفض الربط'), 'auth');
   return { accessToken: j.access_token, refreshToken: j.refresh_token || params.refresh_token || null, expiresAt: Date.now() + (j.expires_in || 3600) * 1e3 };
 };
+const snapTok = async (params, secret, fetchFn) => {
+  const { ok, j } = await http('سناب', `${SNAP_AUTH}/access_token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...params, client_id: AD_PLATFORMS.snap.clientId, client_secret: secret }) }, fetchFn);
+  if (!ok || !j?.access_token) throw new SocialError(j?.error === 'invalid_grant' ? 'ربط سناب خلص أو اتلغى. مدير النظام يربطه تاني.' : 'سناب: ' + String(j?.error_description || j?.error || 'رفض الربط').slice(0, 200), 'auth');
+  return { accessToken: j.access_token, refreshToken: j.refresh_token || params.refresh_token || null, expiresAt: Date.now() + (j.expires_in || 1800) * 1e3 };
+};
 const ttTok = d => ({ accessToken: d.access_token, refreshToken: d.refresh_token || null, expiresAt: Date.now() + (d.expires_in || 86400) * 1e3 });
 
 export async function connect(conn, code, secret, { fetchFn = fetch } = {}) {
@@ -97,19 +108,27 @@ export async function connect(conn, code, secret, { fetchFn = fetch } = {}) {
     const token = await ggl({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, secret, fetchFn);
     const ch = (await google(YT, '/channels', token.accessToken, { ...o, params: { part: 'snippet', mine: true } })).items || [];
     if (!ch.length) throw new SocialError('الحساب ده مالوش قناة يوتيوب. اختار القناة نفسها في صفحة الموافقة.');
-    return ch.map(c => ({ net: 'youtube', id: c.id, name: c.snippet?.title || c.id, token }));
+    return ch.map(c => ({ net: 'youtube', id: c.id, name: c.snippet?.title || c.id, token, canPublish: true })); // force-ssl بتسمح بالرفع
   }
   if (conn === 'tiktok') {
     const d = await tiktok('/tt_user/oauth2/token/', null, { ...o, body: { client_id: id, client_secret: secret, grant_type: 'authorization_code', auth_code: code, redirect_uri: REDIRECT } });
     if (!d.access_token || !d.open_id) throw new SocialError('تيك توك مارجّعش توكن.');
     const me = await tiktok('/business/get/', d.access_token, { ...o, params: { business_id: d.open_id, fields: ['username', 'display_name'] } }).catch(() => ({}));
-    return [{ net: 'tiktok', id: String(d.open_id), name: me.username ? '@' + me.username : me.display_name || 'حساب تيك توك', token: ttTok(d) }];
+    return [{ net: 'tiktok', id: String(d.open_id), name: me.username ? '@' + me.username : me.display_name || 'حساب تيك توك', token: ttTok(d), canPublish: String(d.scope || '').split(',').map(x => x.trim()).includes('video.publish') }];
+  }
+  if (conn === 'snapchat') {
+    const token = await snapTok({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT }, secret, fetchFn);
+    const { ok, status, j } = await http('سناب', 'https://businessapi.snapchat.com/v1/public_profiles/my_profile', { headers: { Authorization: `Bearer ${token.accessToken}` } }, fetchFn), p = j?.public_profile;
+    if (!ok || !p?.id) throw new SocialError(status === 403 ? 'سناب لسه ماسمحش للتطبيق بالبروفايل العام.' : 'الحساب ده مالوش بروفايل عام على سناب.', status === 403 ? 'perm' : null);
+    return [{ net: 'snapchat', id: String(p.id), name: p.snap_user_name ? '@' + p.snap_user_name : p.display_name || 'حساب سناب', token, canPublish: true }];
   }
   const { ok, j } = await http('ميتا', `${GRAPH}/oauth/access_token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: id, client_secret: secret, redirect_uri: REDIRECT, code }) }, fetchFn);
   if (!ok || !j?.access_token) throw metaError(j?.error);
+  // الصلاحيات اللي اتوافق عليها فعلًا. null = ميتا مارجّعتهاش، فبنجرّب والنشر نفسه يقول
+  const perms = await meta('me/permissions', j.access_token, { ...o, params: { limit: 100 } }).then(r => new Set((r.data || []).filter(x => x.status === 'granted').map(x => x.permission)), () => null), may = p => perms?.size ? perms.has(p) : null;
   const pages = (await meta('me/accounts', j.access_token, { ...o, params: { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 } })).data || [];
   const out = pages.filter(p => p.access_token).flatMap(p => { const token = { accessToken: p.access_token, pageId: String(p.id) }, ig = p.instagram_business_account;
-    return [{ net: 'facebook', id: String(p.id), name: p.name || p.id, token }, ...(ig ? [{ net: 'instagram', id: String(ig.id), name: ig.username ? '@' + ig.username : p.name, token }] : [])]; });
+    return [{ net: 'facebook', id: String(p.id), name: p.name || p.id, token, canPublish: may('pages_manage_posts') }, ...(ig ? [{ net: 'instagram', id: String(ig.id), name: ig.username ? '@' + ig.username : p.name, token, canPublish: may('instagram_content_publish') }] : [])]; });
   if (!out.length) throw new SocialError('ميتا مارجّعتش أي صفحة. علّم على صفحة البراند وإنستجرام في صفحة الموافقة.');
   return out;
 }
@@ -117,6 +136,7 @@ export async function freshToken(net, tok, secret, { fetchFn = fetch } = {}) {
   if (!tok?.refreshToken || (tok.expiresAt && tok.expiresAt > Date.now() + 120e3)) return tok;
   if (net === 'youtube') return { ...tok, ...(await ggl({ grant_type: 'refresh_token', refresh_token: tok.refreshToken }, secret, fetchFn)), refreshed: true };
   if (net === 'tiktok') return { ...tok, ...ttTok(await tiktok('/tt_user/oauth2/refresh_token/', null, { fetchFn, body: { client_id: AD_PLATFORMS.tiktok.clientId, client_secret: secret, grant_type: 'refresh_token', refresh_token: tok.refreshToken } })), refreshed: true };
+  if (net === 'snapchat') return { ...tok, ...(await snapTok({ grant_type: 'refresh_token', refresh_token: tok.refreshToken }, secret, fetchFn)), refreshed: true };
   return tok;
 }
 
