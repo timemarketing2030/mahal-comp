@@ -113,3 +113,19 @@ test('Gemini: إعادة محاولة عند 503 ومهلة', async () => {
   await assert.rejects(geminiPost('u', 'k', {}, { fetchImpl: slow, timeoutMs: 50 }), e => e.status === 504);
   clearTimeout(keep);
 });
+
+import { runTurnGemini, aiOnce, GEMINI_BACKUPS } from '../src/assistant.js';
+
+test('Gemini: لو الموديل الأساسي عليه ضغط بيروح لموديل أخف', async () => {
+  const seen = [];
+  const f = async url => { seen.push(url); return url.includes('gemini-3.8-flash')
+    ? { ok: false, status: 503, json: async () => ({ error: { message: 'high demand' } }) }
+    : { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'تمام' }] } }] }) }; };
+  const r = await runTurnGemini({ apiKey: 'k', system: 's', contents: [{ role: 'user', parts: [{ text: 'x' }] }], deps: {}, fetchImpl: f, gopts: { wait: async () => {} } });
+  assert.equal(r.text, 'تمام'); assert.equal(r.model, GEMINI_BACKUPS[0]);
+  const t = await aiOnce({ cfg: { gemini: { apiKey: 'k' } }, system: 's', prompt: 'p', fetchImpl: f });
+  assert.equal(t, 'تمام');
+  // خطأ الرصيد مابيبدّلش الموديل
+  let n = 0; const pay = async () => { n++; return { ok: false, status: 402, json: async () => ({ error: { message: 'prepayment credits are depleted' } }) }; };
+  await assert.rejects(runTurnGemini({ apiKey: 'k', system: 's', contents: [], deps: {}, fetchImpl: pay }), e => e.status === 402); assert.equal(n, 1);
+});
