@@ -364,13 +364,13 @@ async function requestDialog(env, cfg, who, r) {
   await draw();
 }
 
-function readOnlyRequest(cfg, r) {
+function readOnlyRequest(cfg, r, noKeywords = false) {
   const d = r.data || {};
   const parts = [];
   if (d.suggestions?.length) parts.push(h('div', {}, h('b', {}, '💡 الاقتراحات: '), h('ul', {}, d.suggestions.map(s => h('li', {}, s.name || '', s.offer ? ` · ${s.offer}` : '', s.link ? [' · ', h('a', { href: s.link, target: '_blank', rel: 'noopener' }, 'لينك ↗')] : '')))));
   if (d.noteDesc) parts.push(h('div', {}, h('b', {}, 'على الوصف: '), d.noteDesc));
   if (d.noteSeo) parts.push(h('div', {}, h('b', {}, 'على السيو: '), d.noteSeo));
-  if (d.keywords?.length) parts.push(h('div', {}, h('b', {}, '🔑 الكلمات المفتاحية: '), d.keywords.join('، ')));
+  if (d.keywords?.length && !noKeywords) parts.push(h('div', {}, h('b', {}, '🔑 الكلمات المفتاحية: '), d.keywords.join('، ')));
   if (d.competitors?.length) parts.push(h('div', {}, h('b', {}, '🔎 المنافسين: '), d.competitors.map((u, i) => [i ? ' · ' : '', /^https?:/.test(u) ? h('a', { href: u, target: '_blank', rel: 'noopener' }, 'منافس ' + (i + 1)) : u])));
   return parts.length ? h('div', { class: 'ro' }, parts) : null;
 }
@@ -382,8 +382,9 @@ const draftGet = k => { try { const d = JSON.parse(localStorage.getItem(k) || 'n
 const draftSet = (k, vals) => { try { Object.keys(vals).length ? localStorage.setItem(k, JSON.stringify({ vals, at: new Date().toISOString() })) : localStorage.removeItem(k); } catch {} };
 const draftDel = k => { try { localStorage.removeItem(k); } catch {} };
 
+// back = يرجع لفورم المنتج بعد ما يقفل (لما يتفتح منه تعديل الكلمات المفتاحية)
 // fix = مرحلة المراجعة أو الاعتماد اللي فاتح منها: الفورم بيتفتح للتعديل المباشر على مرحلة خلصت من غير ترجيع (op: fix)
-export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
+export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = null) {
   const { state, brand } = env;
   const isItem = kind === 'item';
   // القايمة اللي اتفتح منها الفورم ممكن تكون مرسومة قبل آخر حفظ: خد أحدث نسخة من المستند عشان المحفوظ مايبانش ممسوح
@@ -392,8 +393,9 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
   const st = J.stepState(cfg, doc, step);
   const mineStep = J.canStep(cfg, who, step.id);
   // زي «قبل الاعتماد» في القديم: صاحب المرحلة يعدّل شغله اللي خلص طول ما المنتج مااتعتمدش
-  const ownDone = st === 'done' && !step.kind && (isItem ? doc.status === 'journey' : !doc.closed) && J.peopleOf(cfg, step.id).includes(who.email);
-  const editable = fix ? true : mineStep && (st === 'open' || ownDone || (who.isMgr && step.kind !== 'pricing'));
+  const reqOpen = isItem || !doc.closed || (st === 'done' && !step.kind && J.reqInUse(doc.code, state.items));
+  const ownDone = st === 'done' && !step.kind && (isItem ? doc.status === 'journey' : reqOpen) && J.peopleOf(cfg, step.id).includes(who.email);
+  const editable = fix ? true : mineStep && reqOpen && (st === 'open' || ownDone || (who.isMgr && step.kind !== 'pricing'));
   const vals = {};
   // رجّع المسودة اللي ماتحفظتش (لو فيه) فوق بيانات المستند
   const dKey = draftKey(env, who, kind, doc0, step);
@@ -489,6 +491,11 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
     return h('div', {}, lab, h('input', { value: cur ?? '', readonly: !editable, dir: f.type === 'url' || f.key === 'seoSlug' ? 'ltr' : 'auto', onchange: e => set(e.target.value) }));
   };
   const send = async (op, extra = {}, btn) => {
+    // راجعة بملاحظة ومفيش خانة اتغيّرت: اسأل قبل ما ترجع للمراجع زي ما هي
+    if (op === 'done' && ret?.was) {
+      let after = doc; try { after = J.applyPatch(doc, J.fieldsPatch(step, doc, vals, isItem, cfg)); } catch {}
+      if (!J.changedSince(step, ret, after)?.length && !await uiConfirm(`تخلّصها من غير تعديل؟\nالمرحلة رجعت لك بملاحظة «${ret.note}» ومفيش حاجة اتغيّرت فيها من ساعتها. المراجع هيشوف إنها رجعت زي ما هي.`, { ok: 'خلّصها زي ما هي', cancel: 'أرجع أعدّل' })) return;
+    }
     if (btn) btn.disabled = true;
     try {
       const r = await call(env, { act: 'step', kind, id: isItem ? doc.id : doc.code, step: step.id, op, values: vals, ...extra });
@@ -541,10 +548,24 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
     : h('div', { class: 'ro' }, h('b', {}, doc.code), ' · ', doc.name, doc.category ? ' · ' + doc.category : '', doc.notes ? h('div', {}, doc.notes) : null);
   // المراجع والمعتمد يعدّلوا مرحلة خلصت بنفسهم (الفورم الكامل بنفس القواعد) بدل ما يرجّعوها. مرحلة الصور بترجع لصاحبها
   const canFix = s => !fix && mineStep && (st === 'open' || (step.kind === 'review' && st === 'done' && s.checks === 'seo' && !J.approvedDoc(cfg, doc, isItem))) && step.after.includes(s.id) && !s.kind && !s.fields.some(f => f.type === 'images');
+  // 🔑 قواعد الوصف والسيو ماشية على كلمات الطلب: لو غلط، صاحبها يعدّلها من هنا حتى لو الطلب اتقفل
+  const kwStep = isItem && req && (step.checks || ['review', 'approve'].includes(step.kind)) ? J.stepsOn(cfg, 'request').find(s => s.fields.some(f => f.key === 'j:keywords')) : null;
+  const kwLine = kwStep && J.isDone(req, kwStep.id) && doc.status === 'journey' ? (() => {
+    const twins = J.sameKeywords(req, state.requests), names = J.peopleOf(cfg, kwStep.id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
+    return h('div', { class: twins.length ? 'ret' : 'ro' },
+      h('b', {}, '🔑 الكلمات المفتاحية: '), (req.data?.keywords || []).join('، ') || 'لسه مفيش',
+      twins.length ? h('div', { class: 'small' }, '⚠️ نفس الكلمات بالظبط مكتوبة لـ: ', twins.map(t => `${t.name} (${t.code})`).join(' · '), '. لو ده منتج مختلف تبقى منسوخة غلط ولازم تتعدّل الأول، لأن قواعد الوصف والسيو بتطلبها.') : null,
+      J.canStep(cfg, who, kwStep.id)
+        ? h('button', { class: 'btn small', style: 'margin-top:6px', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); } box.close(); stepDialog(env, cfg, who, 'req', req, kwStep, null, () => stepDialog(env, cfg, who, kind, doc0, step, fix)); } }, '✏️ عدّل الكلمات المفتاحية')
+        : names ? h('div', { class: 'small muted' }, 'لو الكلمات غلط، اللي بيعدّلها: ' + names) : null);
+  })() : null;
+  // المرحلة كانت راجعة وخلصت تاني: إيه اللي اتغيّر فيها
+  const backNote = s => { const b = doc.journey?.steps?.[s.id]?.back; return b ? h('div', { class: b.changed.length ? 'small' : 'ret small' }, b.changed.length ? `🔁 اتعدّل بعد الترجيع: ${b.changed.join('، ')}` : `⚠️ رجعت زي ما هي: مفيش حاجة اتغيّرت بعد الترجيع`, b.note ? h('div', { class: 'muted' }, 'الملاحظة كانت: ' + b.note) : null) : null; };
   const prevSummary = isItem && !fix ? h('div', {},
-    req ? readOnlyRequest(cfg, req) : null,
+    req ? readOnlyRequest(cfg, req, !!kwLine) : null,
     J.stepsOn(cfg, 'product').filter(s => s.id !== step.id && (step.kind === 'review' || step.kind === 'approve') && J.isDone(doc, s.id) && s.fields.length).map(s => h('details', { class: 'ro', open: step.after.includes(s.id) }, h('summary', {}, s.icon, ' ', s.name, ' ✓ ', h('span', { class: 'muted small' }, doc.journey.steps[s.id]?.byName || '', doc.journey.steps[s.id]?.fixedBy ? ` · عدّلها ${doc.journey.steps[s.id].fixedBy}` : '')),
       canFix(s) ? h('button', { class: 'btn small', style: 'margin:6px 0', onclick: () => { const go = () => { box.close(); stepDialog(env, cfg, who, kind, doc0, s, step); }; if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); } go(); } }, `✏️ عدّل «${s.name}» بنفسك من غير ترجيع`) : null,
+      backNote(s),
       s.fields.map(f => { const v = J.getVal(doc, f.key); return v == null || v === '' || (Array.isArray(v) && !v.length) ? null : h('div', {}, h('b', {}, f.label, ': '), f.type === 'images' ? h('span', {}, v.map(u => thumb(u))) : f.key === 'description' ? h('div', { class: 'desc-prev' }, ...htmlPreview(v)) : Array.isArray(v) ? v.map(x => typeof x === 'object' ? Object.values(x).filter(Boolean).join(' · ') : x).join('، ') : String(v)); })))) : null;
   const box = modal(h('div', { class: 'jr-form' },
     h('h3', {}, step.icon, ' ', step.name, st === 'done' ? ' ✓' : ''),
@@ -553,13 +574,14 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
       h('button', { class: 'link small', onclick: () => { clearTimeout(dTm); draftDel(dKey); dirty = false; box.close(); stepDialog(env, cfg, who, kind, doc0, step); } }, 'تجاهله وارجع للمحفوظ')) : null,
     ret && st !== 'done' ? h('div', { class: 'ret' }, '↩️ ', h('b', {}, 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
     prevSummary,
+    kwLine,
     workNotes({ store: env.store, member: env.member, user: env.user, brand, module: 'products', ref: { id: doc.id, label: (isItem ? doc.sku : doc.code) + ' · ' + doc.name }, suggest: J.peopleOf(cfg, step.id) }),
     rulesList,
     step.checks ? kwBox : null,
     step.fields.map(fieldEl),
     step.checks ? prevBox : null,
     step.checks ? chkBox : null,
-    fix ? h('p', { class: 'ret' }, `✏️ بتعدّل «${step.name}» بنفسك من «${fix.name}». التعديل بيتحفظ باسمك من غير ما المرحلة ترجع لصاحبها، وبيتسجّل في سجل المنتج ويوصل لمدير النظام.`) : !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, isItem ? 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.' : 'خلصت. تقدر تعدّل وتحفظ طول ما الطلب مفتوح.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
+    fix ? h('p', { class: 'ret' }, `✏️ بتعدّل «${step.name}» بنفسك من «${fix.name}». التعديل بيتحفظ باسمك من غير ما المرحلة ترجع لصاحبها، وبيتسجّل في سجل المنتج ويوصل لمدير النظام.`) : !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, isItem ? 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.' : 'خلصت. تقدر تعدّل وتحفظ طول ما الطلب مفتوح أو فيه منتج منه لسه في الرحلة.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
     retBox,
     mgrRet,
     h('div', { class: 'bar' },
@@ -571,7 +593,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null) {
       } }, '💾 احفظ التعديل') : null,
       !fix && editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
       !fix && editable && st !== 'done' ? h('button', { class: 'primary', onclick: e => send('done', {}, e.target) }, step.kind === 'approve' ? '✅ اعتمد (جاهز للرفع)' : step.kind === 'review' ? '✅ تمام، اتراجع' : '✅ خلصت') : null,
-      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته متشال مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); if (saved) env.redraw(false); if (fix) stepDialog(env, cfg, who, kind, doc0, fix); } }, fix ? 'رجوع من غير حفظ' : 'إغلاق'))));
+      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته متشال مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); if (saved) env.redraw(false); if (fix) stepDialog(env, cfg, who, kind, doc0, fix); else back?.(); } }, fix ? 'رجوع من غير حفظ' : back ? 'رجوع للمنتج' : 'إغلاق'))));
   // الضغط برّه الفورم مايقفلوش وفيه كتابة ماتحفظتش
   box.guard = () => dirty;
   {
