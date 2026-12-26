@@ -2,6 +2,8 @@
 // كل حاجة بتعدّي من وسيط سلة. الكتابة المسموحة في الوسيط: orders/actions، PUT orders/{id}، POST orders/{id}/status، POST coupons.
 import { resolveSecret } from './sync.js';
 import { relay, salla } from './salla-issue.js';
+import { sallaOrderUrl } from './normalize/salla.js';
+import { slimItems } from './item-options.js';
 
 const err = b => (b && (b.error?.message || b.message || JSON.stringify(b.error || b).slice(0, 200))) || '';
 const phone = c => c ? String((c.mobile_code || '') + (c.mobile || '')).replace(/\D/g, '') : '';
@@ -18,6 +20,17 @@ async function findOrder(S, ref) {
 }
 const slimOrder = o => ({ id: o.id, ref: o.reference_id, date: o.date?.date || o.created_at || '', status: o.status?.name || '', statusId: o.status?.customized?.id || o.status?.id,
   total: o.total?.amount ?? o.amounts?.total?.amount, currency: o.total?.currency || 'SAR', items: (o.items || []).map(i => `${i.name} × ${i.quantity}`).join('، ') });
+
+// طلب واحد برقمه (من رقم الطلب في الشات): ملخص + لينكه في لوحة سلة
+export async function orderCard(S, refIn) {
+  const ref = String(refIn || '').replace(/\D/g, '');
+  if (!/^\d{5,12}$/.test(ref)) throw new Error('رقم الطلب مش مظبوط');
+  const o = await findOrder(S, ref);
+  if (!o) return null;
+  // رقم العميل من تفاصيل الطلب (القايمة مابتبعتوش). index.js بيشيله من اللي مالوش يشوفه، ومابيتخزنش في المنصة
+  const [d, l] = (await Promise.all([`orders/${o.id}`, `orders/items?order_id=${o.id}`].map(p => S('get', p).catch(() => null)))).map(r => r?.body?.data);
+  return { ...slimOrder(o), pay: o.payment_method || '', lines: slimItems(l), phone: phone(d?.customer), admin: sallaOrderUrl(o.id), customer: o.customer?.full_name || [o.customer?.first_name, o.customer?.last_name].filter(Boolean).join(' ') || '' };
+}
 
 export async function sallaTool(db, WS, brandId, action, a = {}, rules = null) {
   const S = await conn(db, WS, brandId);
@@ -42,6 +55,7 @@ export async function sallaTool(db, WS, brandId, action, a = {}, rules = null) {
     }
     return out;
   }
+  if (action === 'order') return orderCard(S, a.ref);
   if (action === 'orderStates') { // حالة طلبات في سلة دلوقتي (عشان نخفي من «محتاج تدخلك» اللي خلص)
     const refs = [...new Set((a.refs || []).map(String).filter(x => /^\d{6,12}$/.test(x)))].slice(0, 40);
     const out = {}; let i = 0;

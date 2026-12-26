@@ -9,7 +9,7 @@
 //   createdAt, updatedAt (ISO)
 //   currency, subtotal, discount, shippingCharged, tax, total, refunded
 //   coupons:     ['CODE', …]  أكواد الخصم اللي اتستخدمت (كبيرة، من غير تكرار) — البلوجرز بيحسبوا مبيعاتهم منها
-//   items:       [{ sku, name, qty, price, total, productRef }]
+//   items:       [{ sku, name, qty, price, total, productRef, opts? }] — opts = اختيارات العميل (item-options.js)
 //   customer:    { name, phoneHash, city, country, externalId }   ← مفيش رقم أو إيميل صريح في الطلب
 //   payment?:    { provider, method, ref, status }
 //   shipping?:   { provider, method, tracking, trackingUrl, labelUrl, status }

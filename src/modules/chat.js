@@ -7,6 +7,7 @@ import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 import { undoToast } from '../core/undo.js';
+import { orderify, setOrderCtx } from './chat-order.js';
 
 const when = iso => {
   if (!iso) return '';
@@ -27,7 +28,7 @@ const colorOf = k => { let n = 0; for (const c of String(k)) n = (n * 31 + c.cod
 const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || ([...String(name || '?').trim()][0] || '?'));
 // اللينكات تبقى قابلة للضغط
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
-const linkify = t => String(t).split(URL_RE).map((p, i) => i % 2 ? h('a', { href: p, target: '_blank', rel: 'noopener' }, p) : p);
+const linkify = t => String(t).split(URL_RE).flatMap((p, i) => i % 2 ? [h('a', { href: p, target: '_blank', rel: 'noopener' }, p)] : orderify(p));
 // النص مع إبراز المنشن (@اسم) واللينكات
 function msgBody(m, people) {
   const names = (m.mentions || []).map(e => people[e]).filter(Boolean);
@@ -74,6 +75,7 @@ function onHold(el, fn) {
 
 export async function render({ store, member, user, brands = [] }) {
   const people = {};
+  setOrderCtx({ store, member, brands });
   store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; }); paintList(); }).catch(() => {});
   let active = currentId(), offMsgs = null, onDoc = null;
 
@@ -173,13 +175,15 @@ export async function render({ store, member, user, brands = [] }) {
 
   function openChat(id) {
     const hp = location.hash.split('/'); let wantThr = decodeURIComponent(hp[3] || '') === id ? decodeURIComponent(hp[4] || '') : ''; // جاي من إشعار رد في موضوع
-    active = id; offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
+    active = id; setOrderCtx({ chat: id || '' }); offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
     history.replaceState(null, '', '#/all/chat/' + encodeURIComponent(id));
     wrap.classList.toggle('open', !!id);
     paintList();
     if (!id) return pane.replaceChildren(h('div', { class: 'chat-blank' }, h('div', { class: 'big' }, '💬'), h('b', {}, 'اختار محادثة'), h('small', { class: 'muted' }, 'أو ابدأ رسالة خاصة مع حد من الفريق.')));
     const e = find(id);
     if (!e) return pane.replaceChildren(empty('المحادثة دي مش متاحة ليك.'));
+    // اللي يقدروا يشوفوا المحادثة دي بس (قايمة @ والأعضاء)؛ لحد ما ترجع بنستخدم كل الفريق
+    let here = null; store.chatPeople(id).then(l => { if (active === id && Array.isArray(l)) here = new Set(l.map(p => p.email)); }).catch(() => {});
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
@@ -268,7 +272,7 @@ export async function render({ store, member, user, brands = [] }) {
       const m = before.match(/(^|\s)@([^\s@]{0,20})$/);
       if (!m) { if (panel.dataset.kind === 'mention') panel.hidden = true; return; }
       const qq = m[2].toLowerCase();
-      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (n + em).toLowerCase().includes(qq)).sort((a, b) => a[1].localeCompare(b[1], 'ar'));
+      const list = Object.entries(people).filter(([em, n]) => em !== s.email && (!here || here.has(em)) && (n + em).toLowerCase().includes(qq)).sort((a, b) => a[1].localeCompare(b[1], 'ar'));
       if (!list.length) { panel.hidden = true; return; }
       panel.dataset.kind = 'mention'; panel.hidden = false;
       panel.replaceChildren(...list.map(([em, n]) => h('button', { class: 'men', onclick: () => {
@@ -564,7 +568,7 @@ export async function render({ store, member, user, brands = [] }) {
       const imgs = all.filter(m => /^image\//.test(m.file?.type || '')), files = all.filter(m => m.file && !/^image\//.test(m.file.type || ''));
       const links = all.flatMap(m => (String(m.text || '').match(URL_RE) || []).map(u => ({ u, m })));
       const stars = all.filter(isStar), hid = hiddenHere(), hidMsgs = last.filter(m => hid.includes(m.id));
-      const members = e.doc?.members || (isDm ? id.split('~').slice(1) : []);
+      const members = e.doc?.members || (isDm ? id.split('~').slice(1) : here ? [...here] : []);
       const tabs = [['media', `🖼️ الوسائط (${imgs.length})`], ['files', `📎 الملفات (${files.length})`], ['links', `🔗 اللينكات (${links.length})`], ['star', `⭐ المميزة (${stars.length})`], members.length ? ['people', `👥 الأعضاء (${members.length})`] : null, hid.length ? ['hidden', `🙈 مخفية عندك (${hid.length})`] : null].filter(Boolean);
       const go = mid => { box.remove(); jump(mid); };
       const row = (m, child) => h('button', { class: 'ci-row', onclick: () => go(m.id) }, child, h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)));
@@ -838,7 +842,7 @@ export async function render({ store, member, user, brands = [] }) {
     const thrEcho = h('input', { type: 'checkbox' });
     const thrSend = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
     const thrBody = h('div', { class: 'thr-msgs' });
-    const thrMentions = t => Object.entries(people).filter(([em, nm]) => em !== s.email && nm && t.includes('@' + nm)).map(([em]) => em).slice(0, 30);
+    const thrMentions = t => Object.entries(people).filter(([em, nm]) => em !== s.email && (!here || here.has(em)) && nm && t.includes('@' + nm)).map(([em]) => em).slice(0, 30);
     const sendThr = async () => {
       const t = thrIn.value.trim(); if (!t || !thrId) return;
       thrSend.disabled = true;

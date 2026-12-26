@@ -515,8 +515,8 @@ function channelSpace(env, channel) {
   const homeCat = primary && can.full;
   const fin = homeCat ? finishedOf(state.items || []) : [];
   const homeViews = homeCat ? [['catalog', `📋 الكتالوج (${(state.items || []).length})`], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(state.items, env.live).length})`], ['done', `✨ اللي خلصت (${fin.length})`]] : [];
-  const views = can.edit ? [...homeViews, ['all', `📦 منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ في الكتالوج ومش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
-    : [...homeViews, ['all', `📦 منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`]].filter(Boolean);
+  const views = can.edit ? [...homeViews, ['all', `📦 كل منتجاتها (${remotes.length})`], ['diff', `✏️ مختلف عن الكتالوج (${withDiff.length})`], ['remote', `🔗 مش مربوطة بالكتالوج (${onlyRemote.length})`], ['local', `🏷️ لسه مش عليها (${notThere.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`], can.settings && ['cfg', '⚙️ إعداداتها']].filter(Boolean)
+    : [...homeViews, ['all', `📦 كل منتجاتها (${remotes.length})`], !primary && ['prep', `🧩 تجهيز لـ ${nm} (${toPrep.length + edits.length})`], ['ready', `🛒 مستني الرفع (${ready.length + pend.length})`]].filter(Boolean);
   if (!views.some(v => v[0] === ui.cmp)) ui.cmp = homeCat ? 'catalog' : 'all';
   const take = async (it, remote, fields) => {
     const n = P.importRow(remote, it, fields);
@@ -577,11 +577,22 @@ function channelSpace(env, channel) {
 
   const toPush = P.CAPS[channel]?.push ? [...withDiff.filter(r => P.wantsOn(r.item, channel, brand, chSet) || !r.item.targets), ...(P.CAPS[channel].create ? notThere.filter(r => P.wantsOn(r.item, channel, brand, chSet) && prepped(r.item)) : [])].map(r => r.item.id) : [];
   const pushBtn = can.push && toPush.length ? h('button', { class: 'btn', onclick: () => pushDialog(env, toPush) }, `🚀 ارفع الفروق على ${CONNECTORS[channel]?.name} (${toPush.length})`) : null;
+  // التابات مجموعات: صف رئيسي قصير (الأصل ← الرفع ← المطابقة ← اللي خلصت ← الإعدادات)، وتحته تابات المجموعة المفتوحة بس
+  const has = k => views.find(v => v[0] === k);
+  const grp = (id, label, keys, n) => { const vs = keys.map(has).filter(Boolean); return vs.length ? { id, label, vs, n } : null; };
+  const upG = grp('up', '🚀 الرفع', ['ready', 'prep', 'where', 'local'], ready.length + pend.length + (primary ? 0 : toPrep.length + edits.length));
+  const matchG = grp('match', primary ? `🔄 المطابقة مع ${nm}` : `📦 منتجات ${nm}`, primary ? ['diff', 'remote', 'all'] : ['all', 'diff', 'remote'], primary ? withDiff.length : remotes.length);
+  const groups = [grp('catalog', `📋 الكتالوج`, ['catalog'], (state.items || []).length), ...(primary ? [upG, matchG] : [matchG, upG]), grp('done', '✨ اللي خلصت', ['done'], fin.length), grp('cfg', '⚙️ الإعدادات', ['cfg'], null)].filter(Boolean);
+  const cur = groups.find(g => g.vs.some(v => v[0] === ui.cmp)) || groups[0];
+  const subs = cur.vs.length > 1 ? h('div', { class: 'tabs sub-tabs' }, cur.vs.map(([k, l]) => h('button', { class: ui.cmp === k ? 'on' : '', onclick: () => { ui.cmp = k; redraw(false); } }, l))) : null;
+  // السحب ورفع الفروق مكانهم مجموعة المطابقة بس، عشان باقي الشاشات تفضل رايقة
+  const syncBar = cur.id === 'match' ? h('div', { class: 'bar' }, pullBtn, pushBtn, h('span', { class: 'small muted' }, pull ? `آخر سحب ${fmtAt(pull.at)} · ${pull.count} منتج` : 'لسه ماتسحبش', ' · ', capsNote(channel))) : null;
   return h('div', {},
-    h('div', { class: 'bar' }, pullBtn, pushBtn, h('span', { class: 'small muted' }, pull ? `آخر سحب ${fmtAt(pull.at)} · ${pull.count} منتج` : 'لسه ماتسحبش', ' · ', capsNote(channel))),
-    h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.cmp === k ? 'on' : '', onclick: () => { ui.cmp = k; redraw(false); } }, l))),
+    h('div', { class: 'tabs' }, groups.map(g => h('button', { class: cur === g ? 'on' : '', onclick: () => { ui.cmp = g.vs[0][0]; redraw(false); } }, g.label, g.n != null ? ` (${g.n})` : ''))),
+    subs,
+    syncBar,
     content,
-    h('p', { class: 'muted small' }, 'المقارنة بالرابط المحفوظ أو بالكود (SKU). الخانة الفاضية في الكتالوج مش بتتحسب فرق. «⬅️ خد» بيكتب قيمة المنصة في الكتالوج، و«🚀 ارفع» بيكتب قيمة الكتالوج على المنصة.'));
+    cur.id === 'match' ? h('p', { class: 'muted small' }, 'المقارنة بالرابط المحفوظ أو بالكود (SKU). الخانة الفاضية في الكتالوج مش بتتحسب فرق. «⬅️ خد» بيكتب قيمة المنصة في الكتالوج، و«🚀 ارفع» بيكتب قيمة الكتالوج على المنصة.') : null);
 }
 function remoteTable(list, sel, brand, showCost, linkCell = null) {
   const cur = brand.currency || 'SAR';

@@ -60,6 +60,7 @@ function demoStore() {
       return db.orders.filter(o => o.brandId === brandId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
     },
     async ordersSince(brandId, since) { return (await this.orders(brandId, { limit: 5000 })).filter(o => o.createdAt >= since); },
+    async orderByNumber(brandId, n) { return db.orders.filter(o => o.brandId === brandId && String(o.number) === String(n)); },
     async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
     async mdoc(brandId, mod, coll, id) { const v = db.m?.[brandId]?.[mod]?.[coll]?.[id]; return v ? { id, ...v } : null; },
@@ -75,6 +76,8 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'callConnect') { if (data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { connected: false, url: '', keyEnd: '', at: null, canSave: true, trials: [] }; }
+      if (name === 'callToken') throw new Error('المكالمات بتشتغل على المنصة الحقيقية بس.');
       if (name === 'brandTeam') { // التجريبي: نفس حدود السيرفر باختصار (براند واحد، من غير الحسابات والمديرين)
         const b = data.brandId, lock = m => !!(m.isOwner || m.isAdmin || m.brands?.[b]?.manager), t = db.members.find(m => m.email === data.email);
         if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands[b].modules || {}).filter(([k]) => k !== 'accounting')), follower: m.brands[b].follower === true, manager: m.brands[b].manager === true, locked: lock(m) }));
@@ -219,11 +222,13 @@ function demoStore() {
       if (name === 'productsPull') { const r = Object.values(db.m?.[data.brandId]?.products?.remote || {}).filter(x => x.channel === data.channel); await this.setMdoc(data.brandId, 'products', 'config', 'pull_' + data.channel, { at: new Date().toISOString(), count: r.length }); return { channel: data.channel, count: r.length, removed: 0 }; }
       // صور الدرايف في التجريبي: الرفع بيحفظ الصورة نفسها (data URL)، والسحب من الدرايف مالوش فولدرات
       // رحلة المنتج في التجريبي: نفس منطق السيرفر (journey.js) على البيانات المحلية
+      if (name === 'sallaTools' && data.action === 'order') { const o = db.orders.find(x => x.brandId === data.brandId && String(x.number) === String(data.args?.ref)); return o ? { id: String(o.id).replace(/^salla_/, ''), ref: o.number, pay: 'tabby_installment', lines: o.items.map(({ name, qty, opts }) => ({ name, qty, ...(opts ? { opts } : {}) })), phone: '966500000000' } : null; }
       if (name === 'stockDesk') return demoStock(() => db, user, data, save);
       if (name === 'libraryProducts') { const [LM, S] = await Promise.all([import('../../functions/src/library-model.js'), import('../../functions/src/stock-model.js')]); const PR = db.m?.[data.brandId]?.products || {}, home = S.homeChannel(db.brands.find(b => b.id === data.brandId), PR.config?.settings || {});
         return { home, tree: PR.config?.['cats_' + home]?.list || [], products: LM.productImages({ items: Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes: Object.values(PR.remote || {}), home }) }; }
       if (name === 'socialDash') { const m = db.members.find(x => x.email === user?.email); return (await import('../demo/social.js')).demoSocial(data, !(m?.isOwner && !m?.isAdmin) && m?.brands?.[data.brandId]?.modules?.inbox !== 'viewer'); }
-      if (name === 'socialConnect') { if (data.action && data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { metaConfigId: null, metaPerms: ['pages_read_engagement', 'instagram_basic'], conns: [['youtube', 'يوتيوب'], ['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك']].map(([id, name, needsConfig]) => ({ id, name, needsConfig: !!needsConfig, hasSecret: true, accounts: id === 'youtube' ? [{ key: 'youtube_demo', net: 'youtube', name: 'قناة المتجر', brandId: 'ajdad', off: false }] : [] })) }; }
+      if (name === 'oneup' || name === 'socialPublish') return (await import('../demo/publish.js')).demoPublish(name, data, user);
+      if (name === 'socialConnect') { if (data.action === 'direct') return { ok: true }; if (data.action && data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { metaConfigId: null, metaPerms: ['pages_read_engagement', 'instagram_basic'], conns: [['youtube', 'يوتيوب'], ['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك'], ['snapchat', 'سناب']].map(([id, name, needsConfig]) => ({ id, name, needsConfig: !!needsConfig, needsFlag: id === 'snapchat' ? 'snapReady' : null, hasSecret: true, accounts: id === 'youtube' ? [{ key: 'youtube_demo', net: 'youtube', name: 'قناة المتجر', brandId: 'ajdad', off: false, canPublish: true, direct: true }] : id === 'tiktok' ? [{ key: 'tiktok_demo', net: 'tiktok', name: '@demo.store', brandId: 'ajdad', off: false, canPublish: false }] : [] })) }; }
       if (name === 'seoSearch') return (await import('../demo/seo.js')).demoSeo(db, data, save);
       if (name === 'journeyAct') return demoJourney(db, user, data, save);
       if (name === 'journeyLegacy') { if (typeof data.sync === 'boolean') return { ok: true, sync: data.sync }; return { dryRun: data.dryRun !== false, stats: { products: 0, requests: 0, inJourney: 0, ready: 0, pending: 0, skippedMahal: 0, newInCatalog: 0 } }; }
@@ -299,7 +304,13 @@ function demoStore() {
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); if (rest.mentions?.length) c.mentionAt = { ...(c.mentionAt || {}), ...Object.fromEntries(rest.mentions.map(e => [e, at])) }; save();
     },
     async chatGroup({ id, name, members }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
-    async chatPeople() { return db.members.map(m => ({ email: m.email, name: m.name || m.email })); },
+    async chatPeople(chat) {
+      // زي canChat في السيرفر: مع id المحادثة نرجّع اللي يقدروا يشوفوها بس
+      const p = String(chat || '').split('~'), c = (db.chats || {})[chat];
+      const ok = m => !chat || chat === 'all' || ((p[0] === 'dm' || p[0] === 'me') ? p.slice(1).includes(m.email) : p[0] === 'g' ? !!c?.members?.includes(m.email)
+        : (m.isOwner || m.isAdmin) ? true : !m.brands?.[p[1]] ? false : p[0] === 'b' ? true : !!(m.brands[p[1]].manager || m.brands[p[1]].modules?.[p[2]]));
+      return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email }));
+    },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
@@ -461,6 +472,10 @@ async function firebaseStore() {
     async orders(brandId, { limit = 100 } = {}) {
       return all(ws('brands', brandId, 'orders'), fs.orderBy('createdAt', 'desc'), fs.limit(limit));
     },
+    // طلب برقمه (رقم الطلب في الشات بيفتح ملخصه)
+    async orderByNumber(brandId, n) {
+      return all(ws('brands', brandId, 'orders'), fs.where('number', '==', String(n)), fs.limit(3));
+    },
     // طلبات فترة (كل المنصات) — شرط على حقل واحد فمش محتاج فهرس مركّب، والقناة بتتفلتر في الصفحة
     async ordersSince(brandId, since) {
       return all(ws('brands', brandId, 'orders'), fs.where('createdAt', '>=', since), fs.orderBy('createdAt', 'desc'), fs.limit(5000));
@@ -620,7 +635,7 @@ async function firebaseStore() {
     },
     async chatSend(chatId, text, title, extra = {}) { return this.call('chatSend', { chatId, text, title, ...extra }); },
     async chatGroup(data) { return this.call('chatGroup', data); },
-    async chatPeople() { return this.call('chatPeople', {}); },
+    async chatPeople(chat) { return this.call('chatPeople', chat ? { chat } : {}); },
     async chatAct(chatId, msgId, act, data = {}) { return this.call('chatAct', { chatId, msgId, act, ...data }); },
     async chatUpload(chatId, file) {
       const p = await prepChatFile(file);

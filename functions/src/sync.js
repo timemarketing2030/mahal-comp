@@ -13,7 +13,7 @@ import { LEDGERS } from './ledgers.js';
 import { CH_NAME } from './channel-issue-model.js';
 import { normalizeTikTokOrder } from './normalize/tiktok.js';
 import { ttsCall, ttsOrderFees } from './tiktok-shop.js';
-import { fetchSallaOrder, saveSallaOrder, healthRef, healthPatch } from './salla-live.js';
+import { fetchSallaOrder, saveSallaOrder, keepFullItems, healthRef, healthPatch } from './salla-live.js';
 
 // مفتاح مشترك: سلة أرض الأجداد متوصلة أصلًا بتطبيق «لوحة طلبات أرض الأجداد»، والمفتاح بيتحفظ ويتجدد
 // في قاعدة (default) جوه نفس المشروع. بدل ما نغيّر Webhook التطبيق (ونقطع اللوحة القديمة) بنقرا نفس المفتاح.
@@ -208,6 +208,10 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
       for (const st of chunk.settlements || []) batch.set(db.doc(`${M}/settlements/${st.id}`), st, { merge: true });
       const normed = [];
       for (const raw of page) normed.push(await NORMALIZE[ch.type](raw, { brandId, metaMap: ch.metaMap || {} }));
+      if (ch.type === 'salla' && normed.length) {
+        const have = await db.getAll(...normed.map(o => db.doc(`${WS}/brands/${brandId}/orders/${o.id}`)));
+        await keepFullItems(url => sallaGet(url, secret.accessToken), normed, have.map(d => d.data()), { until: deadline });
+      }
       if (watchNew && normed.length) {
         const have = await db.getAll(...normed.map(o => db.doc(`${WS}/brands/${brandId}/orders/${o.id}`)));
         normed.forEach((o, k) => { if (!have[k].exists && isFreshOrder(o)) fresh.push(o); });
@@ -320,7 +324,7 @@ export async function sallaQuick(db, WS) {
         for (const o of changed) {
           const det = await fetchSallaOrder(url => sallaGet(url, s.accessToken), o.id, o).catch(() => null);
           if (!det) continue;
-          const n = await saveSallaOrder(db, WS, b.id, ch, det, batch);
+          const n = await saveSallaOrder(db, WS, b.id, ch, det, batch, have[list.indexOf(o)]?.data());
           const isNew = !have[list.indexOf(o)]?.exists, why = uncleanReasons(n.checks);
           if (isNew && why.length && ['new', 'preparing', 'on_hold'].includes(n.status)) unclean.push(`${n.number} (${why.join('، ')})`);
         }

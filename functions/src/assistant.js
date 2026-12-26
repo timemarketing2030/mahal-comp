@@ -466,3 +466,16 @@ export async function testGeminiKey(apiKey, fetchImpl = fetch) {
   if (r.status === 400 || r.status === 401 || r.status === 403) return { ok: false, status: r.status, error: msg };
   throw new Error(msg);
 }
+
+// رسالة الخطأ للمستخدم بالعربي (مفيش نص إنجليزي خام من جوجل أو Anthropic)
+export const isBillingError = e => e?.status === 402 || /prepayment|billing|credit balance|insufficient.?(funds|quota)/i.test(String(e?.message || ''));
+export function engineErrorText(engine, e) {
+  const who = engine === 'claude' ? 'Claude' : 'Gemini';
+  if (isBillingError(e)) return engine === 'gemini'
+    ? 'رصيد Gemini خلص: المفتاح متاخد من مشروع عليه فوترة مدفوعة مقدّمًا ورصيدها صفر. يا تشحن رصيد من aistudio.google.com ← Billing، يا مدير النظام يحط مفتاح من مشروع من غير فوترة عشان يرجع للخطة المجانية.'
+    : 'رصيد Claude خلص. مدير النظام يشحن الرصيد من console.anthropic.com ← Billing.';
+  if (e?.status === 401 || e?.status === 403) return `مفتاح ${who} مش شغال. مدير النظام يحط مفتاح جديد من الإدارة.`;
+  if (e?.status === 429) return engine === 'gemini' ? 'الحد المجاني بتاع Gemini خلص للنهارده (أو ضغط لحظي). جرّب بعد شوية أو علّم «تقيل» عشان يروح لـ Claude.' : 'ضغط كتير على Claude. جرّب بعد دقيقة.';
+  if (e?.status >= 500) return `${who} واقع دلوقتي من عندهم. جرّب بعد شوية.`;
+  return `المساعد مارَدّش (${who}${e?.status ? '، كود ' + e.status : ''}). جرّب تاني، ولو اتكرر بلّغ مدير النظام.`;
+}

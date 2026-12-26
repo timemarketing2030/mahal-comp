@@ -2,6 +2,7 @@
 // الحالة جوه مستند التجميعة نفسه (bundles/{id}.pack). اللي دوره هنا بس مابيشوفش أسعار ولا مستني الإصدار، والتجميعات اللي ماتبعتتلوش مش بتتفتح.
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
+import { slimItems, withOpts } from './item-options.js';
 import { CH_NAME } from './channel-issue-model.js';
 
 export const PACK_MOD = 'packing';
@@ -18,7 +19,7 @@ export function packView(id, b) {
   return { id, channel: b.channel, status: p.status || 'new', at: p.at || null, byName: p.byName || '', note: p.note || '', seenAt: p.seenAt || null, doneAt: p.doneAt || null, doneBy: p.doneBy || '',
     orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift, ...(o.invoice ? { invoice: true } : {}),
       ...(o.pickup ? { pickup: true, paid: !!o.paid, due: o.due || 0 } : {}), // المبلغ بس للي هيتحصّل من العميل في المحل
-      items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : { name: i.name || '', qty: i.qty || 1 })) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)],
+      items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : withOpts({ name: i.name || '', qty: i.qty || 1 }, i.opts))) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)],
       // وقت تجهيز الطلب: وقت علامته، ولو التجميعة اتقفلت من غير علامة يبقى وقت القفل
       readyAt: typeof p.ticks?.[String(o.ref)] === 'string' ? p.ticks[String(o.ref)] : p.status === 'done' ? p.doneAt || null : null })) };
 }
@@ -26,8 +27,13 @@ export function packView(id, b) {
 // اتصدر من لوحة المتجر نفسها ومش في أي تجميعة: «تم التنفيذ» ولسه شركة الشحن ماستلمتوش، ومش استلام من الفرع
 export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !o.checks?.pickup && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
 
+// التجميعة اللي اتعملت من غير اختيارات العميل (قايمة الطلبات في سلة مابتبعتهاش) بتتكمّل من سلة مرة واحدة وتتحفظ.
+// lines = { <رقم الطلب الداخلي>: [سطور order-lines.js] }. طلب سلة ماردّتش عليه بيفضل زي ما هو ويتجرب المرة الجاية.
+export const needsLines = b => (b.channel === 'salla' ? (b.orders || []).filter(o => o.id && !o.full).map(o => String(o.id)) : []);
+export const fillLines = (orders, lines) => (orders || []).map(o => (o.id && !o.full && lines?.[String(o.id)]?.length ? { ...o, items: slimItems(lines[String(o.id)]), full: true } : o));
+
 export const rowOf = o => ({ ref: String(o.number), id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || '', total: o.total || 0,
-  items: (Array.isArray(o.items) ? o.items : []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })), gift: !!o.checks?.gift });
+  items: slimItems(o.items), gift: !!o.checks?.gift });
 
 export async function outsideOrders(db, WS, brandId, now = Date.now()) {
   const since = new Date(now - 7 * 864e5), B = `${WS}/brands/${brandId}`;
@@ -90,7 +96,16 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
       try { return await files[action](brandId, String(id)); } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
     }
     // صور المنتجات: المجهز مالوش دور في المنتجات ولا الطلبات، فبتيجي من هنا (الصورة بس)
-    if (action === 'images') return { images: await bundleImages(db, `${WS}/brands/${brandId}`, b) };
+    // ومعاها محتوى كل منتج (اختيارات العميل)، لو التجميعة لسه ناقصاه
+    if (action === 'images') {
+      const need = files.lines ? needsLines(b) : [];
+      if (need.length) try {
+        const lines = await files.lines(brandId, need);
+        b.orders = fillLines(b.orders, lines);
+        if (Object.keys(lines).length) await db.runTransaction(async tx => { tx.update(ref, { orders: fillLines((await tx.get(ref)).data().orders, lines) }); });
+      } catch (e) { console.warn('pack lines', e.message); }
+      return { images: await bundleImages(db, `${WS}/brands/${brandId}`, b), items: Object.fromEntries(packView(id, b).orders.map(o => [o.ref, o.items])) };
+    }
     if (role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
     const by = { email, name: me.name || '' };
     // التجميعة خلصت: إشعار التجهيز بيتشال، واللي بعتها يعرف

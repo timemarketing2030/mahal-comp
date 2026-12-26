@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL } from '../src/calls.js';
+import { secretProblem } from '../src/calls-check.js';
+import { readFileSync } from 'node:fs';
+import { regionUrls, regionPicker } from '../../src/modules/calls-model.js';
+
+const K = { url: 'wss://demo-x1.livekit.cloud', key: 'APIabcdefgh12', secret: 's'.repeat(43) };
+const part = (t, i) => JSON.parse(Buffer.from(t.split('.')[i], 'base64url').toString());
+
+test('بيانات الربط: اللينك بأي شكل، وأي دومين تاني مرفوض', () => {
+  for (const url of [K.url, 'https://demo-x1.livekit.cloud/', ' demo-x1.livekit.cloud ']) assert.deepEqual(cleanKeys({ ...K, url }), K);
+  for (const url of ['', 'wss://evil.com', 'wss://livekit.cloud.evil.com', 'http://demo.livekit.cloud', 'wss://demo.livekit.cloud:8080', 'https://evil.com/a.livekit.cloud', 'https://a.livekit.cloud@evil.com']) assert.ok(cleanKeys({ ...K, url }).error, url);
+  assert.match(cleanKeys({ ...K, key: '' }).error, /Key/);
+  assert.match(cleanKeys({ ...K, secret: 'قصير' }).error, /Secret/);
+  // حروف مخفية ومسافات من النسخ بتتشال، وأي سر شكله مختلف بيعدّي لـ LiveKit يحكم
+  assert.deepEqual(cleanKeys({ url: '\u200f' + K.url + '\u200e', key: ' ' + K.key + '\u200b', secret: `\u202b"${K.secret}"\n` }), K);
+  assert.equal(secretProblem('aB3+/=.~'.repeat(5)), '');
+});
+
+test('رسالة السر بتقول الغلطة بالظبط من غير ما تعرضه', () => {
+  assert.match(secretProblem(''), /فاضية/);
+  assert.match(secretProblem(K.key, K.key), /هو الـ API Key/);
+  assert.match(secretProblem('APIzzzzzzzzzzzz', K.key), /هو الـ API Key/);
+  assert.match(secretProblem(mintToken(K, { video: {} })), /Token/);
+  assert.match(secretProblem(K.url), /لينك المشروع/);
+  assert.match(secretProblem('•'.repeat(40)), /متغطي/);
+  assert.match(secretProblem('سر'.repeat(20)), /مش إنجليزي/);
+  assert.match(secretProblem('abc12345'), /8 حرف/); assert.ok(!secretProblem('abc12345').includes('abc12345'));
+});
+
+test('إذن الدخول: توقيع صح، غرفة واحدة، ومدة قصيرة', () => {
+  const now = 1_800_000_000_000;
+  const t = joinToken(K, { chatId: 'dm~a@x.test~b@x.test', email: 'a@x.test', name: 'أحمد', device: 'dev1' }, now);
+  const [h, p, s] = t.split('.');
+  assert.equal(s, createHmac('sha256', K.secret).update(`${h}.${p}`).digest('base64url'));
+  const c = part(t, 1);
+  assert.equal(c.iss, K.key); assert.equal(c.name, 'أحمد');
+  assert.equal(c.exp, now / 1000 + TOKEN_TTL);
+  assert.equal(c.video.room, roomOf('dm~a@x.test~b@x.test'));
+  assert.ok(c.video.roomJoin); assert.equal(c.video.roomAdmin, undefined);
+  assert.ok(!JSON.stringify(c).includes('@')); // مفيش إيميل بيخرج برّه
+  assert.ok(!t.includes(K.secret));
+});
+
+test('الغرف والأجهزة مابتتخلطش', () => {
+  assert.notEqual(roomOf('all'), roomOf('b~nb'));
+  assert.equal(roomOf('all'), roomOf('all'));
+  assert.notEqual(identityOf('a@x.test', 'one'), identityOf('a@x.test', 'two'));
+  assert.notEqual(identityOf('a@x.test', 'one'), identityOf('b@x.test', 'one'));
+});
+
+test('تجربة المفاتيح بتفرّق بين مفتاح غلط ولينك مش واصل', async () => {
+  let seen;
+  const ok = await testKeys(K, async (u, o) => { seen = [u, o]; return { ok: true, status: 200 }; });
+  assert.deepEqual(ok, { ok: true });
+  assert.equal(seen[0], 'https://demo-x1.livekit.cloud/twirp/livekit.RoomService/ListRooms');
+  assert.equal(part(seen[1].headers.Authorization.slice(7), 1).video.roomList, true);
+  assert.match((await testKeys(K, async () => ({ ok: false, status: 401 }))).error, /رفض المفتاح/);
+  assert.match((await testKeys(K, async () => { throw new Error('x'); })).error, /ماقدرناش/);
+  assert.match((await testKeys(K, async () => ({ ok: false, status: 404 }))).error, /404/);
+});
+
+test('نتيجة التجربة بتتنضّف قبل الحفظ', () => {
+  const r = cleanTrial({ ok: true, path: 'relay-tls', proto: 'tls', rtt: 88.6, secs: -4, people: 'x', region: '<b>UAE', extra: 'زيادة', error: 'قديم' });
+  assert.equal(r.rtt, 89); assert.equal(r.secs, null); assert.equal(r.people, null); assert.equal(r.region, 'bUAE'); assert.equal(r.error, ''); assert.equal(r.extra, undefined);
+  assert.equal(cleanTrial({ path: 'zz' }).path, null); assert.equal(cleanTrial(null).ok, false);
+});
+
+test('نسخة الفحص في الواجهة هي هي بتاعة السيرفر', () => {
+  const r = p => readFileSync(new URL(p, import.meta.url), 'utf8');
+  assert.equal(r('../../src/modules/calls-check.js'), r('../src/calls-check.js'));
+});
+
+test('سيرفرات الخليج بس: أول محاولة واللي بعدها والرجوع بعد القطع', async () => {
+  const urls = regionUrls('wss://my-proj-1.livekit.cloud');
+  assert.equal(urls[0], 'wss://my-proj-1.ojeddah1a.production.livekit.cloud');
+  assert.ok(urls.every(u => /\.(ojeddah1|odubai1)[ab]\.production\.livekit\.cloud$/.test(u)));
+  const p = regionPicker(urls), got = [];
+  for (let u; (u = await p.getNextBestRegionUrl());) got.push(u);
+  assert.deepEqual(got, urls.slice(1));
+  p.setServerReportedRegions({ regionSettings: { regions: [{ url: 'wss://other' }] } }); p.resetAttempts();
+  assert.equal(await p.getNextBestRegionUrl(), urls[0]);
+  assert.deepEqual(regionUrls('ws://127.0.0.1:7880'), ['ws://127.0.0.1:7880']);
+});

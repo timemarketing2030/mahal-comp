@@ -85,3 +85,17 @@ test('مفتاح Gemini: الشكل القديم والجديد', async () => {
   assert.equal(bad.ok, false); assert.match(bad.error, /ACCESS_TOKEN_TYPE_UNSUPPORTED/);
   await assert.rejects(testGeminiKey('k', async () => ({ ok: false, status: 503, json: async () => ({}) })));
 });
+
+import { engineErrorText, isBillingError } from '../src/assistant.js';
+
+test('أخطاء المحرك بالعربي ومن غير النص الخام', () => {
+  const raw = 'Your prepayment credits are depleted. Please go to AI Studio';
+  assert.ok(isBillingError({ status: 402, message: raw }));
+  assert.ok(isBillingError({ status: 429, message: raw }));
+  const t = engineErrorText('gemini', { status: 402, message: raw });
+  assert.match(t, /رصيد Gemini خلص/); assert.ok(!t.includes('prepayment'));
+  assert.match(engineErrorText('gemini', { status: 429, message: 'quota' }), /الحد المجاني/);
+  assert.match(engineErrorText('claude', { status: 401 }), /مفتاح Claude/);
+  const other = engineErrorText('gemini', { status: 400, message: 'Some English error' });
+  assert.ok(!other.includes('English')); assert.match(other, /كود 400/);
+});

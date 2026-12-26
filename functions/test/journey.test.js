@@ -356,3 +356,30 @@ test('اللي رجّع مرحلة بييجي له إشعار لما صاحبه�
   assert.deepEqual(J.fixedPlan(cfg, { ...base, journey: { ...base.journey, steps: {} } }, after, 'desc', 'w@x.com'), []);
   assert.deepEqual(J.fixedPlan(cfg, before, before, 'desc', 'w@x.com'), []);
 });
+
+test('طلب مقفول ومنه منتج لسه في الرحلة: الكلمات المفتاحية تتعدّل (حفظ بس)', () => {
+  const q = { code: 'REQ-9', closed: true, steps: { suggest: { done: true }, research: { done: true } }, data: { keywords: ['بديل جادور'] } };
+  const a = { kind: 'req', step: 'research', op: 'save', values: { 'j:keywords': ['بديل ميس'] } };
+  assert.deepEqual(J.act(cfg, W('seo@x.com'), a, q, { inUse: true }).patch['data.keywords'], ['بديل ميس']);
+  assert.throws(() => J.act(cfg, W('seo@x.com'), a, q), /اتقفل/);
+  assert.throws(() => J.act(cfg, W('seo@x.com'), { ...a, op: 'done' }, q, { inUse: true }), /اتقفل/);
+  assert.throws(() => J.act(cfg, W('w@x.com'), a, q, { inUse: true }), /مش دورك/);
+  assert.equal(J.reqInUse('REQ-9', [{ status: 'journey', journey: { req: 'REQ-9' } }]), true);
+  assert.equal(J.reqInUse('REQ-9', [{ status: 'live', journey: { req: 'REQ-9' } }, { status: 'journey', deleted: true, journey: { req: 'REQ-9' } }]), false);
+  const all = [q, { code: 'REQ-8', data: { keywords: ['بديل جادور '] } }, { code: 'REQ-7', data: { keywords: ['حاجة تانية'] } }];
+  assert.deepEqual(J.sameKeywords(q, all).map(r => r.code), ['REQ-8']);
+  assert.deepEqual(J.sameKeywords({ code: 'X', data: {} }, [{ code: 'Y', data: {} }]), []);
+});
+
+test('مرحلة رجعت: بيتسجّل اللي اتغيّر، أو إنها خلصت زي ما هي', () => {
+  const c = J.normalize({ people: { seo: ['s@x'], review: ['rv@x'] }, rules: { seo: { titleMin: 1, titleMax: 60, descMin: 0, descMax: 500, tagsMin: 0, altMin: 0 }, minLinks: 0 } });
+  const doc = { sku: 'S', status: 'journey', seoTitle: 'جادور', seoSlug: 'j', seoDesc: 'وصف', tags: [], journey: { steps: { desc: { done: true }, seo: { done: true } }, data: { schema: '{"@type":"Product"}', alt: 'صورة ١\nصورة ٢\nصورة ٣' } } };
+  const back = J.applyPatch(doc, J.act(c, { email: 'rv@x', name: 'المراجع' }, { kind: 'item', step: 'review', op: 'return', to: 'seo', note: 'ده ميس مش جادور' }, doc).patch);
+  const done = v => J.applyPatch(back, J.act(c, { email: 's@x', name: 'السيو' }, { kind: 'item', step: 'seo', op: 'done', values: v }, back).patch);
+  const same = done({ seoTitle: 'جادور' }), ok = done({ seoTitle: 'ميس' });
+  assert.deepEqual(same.journey.steps.seo.back.changed, []);
+  assert.match(J.fixedPlan(c, back, same, 'seo', 's@x')[0].title, /من غير ما يتغيّر/);
+  assert.equal(ok.journey.steps.seo.back.changed.length, 1);
+  assert.match(J.fixedPlan(c, back, ok, 'seo', 's@x')[0].body, /اللي اتغيّر/);
+  assert.equal(J.changedSince(J.stepById(c, 'seo'), { note: 'قديمة' }, doc), null);
+});

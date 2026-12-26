@@ -3,6 +3,7 @@ import { h, money, dateShort, empty } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { skipSet, isMirror } from '../core/mirror.js';
+import { payOf } from '../core/order-info.js';
 import { orderItems, piecesOf } from './order-items.js';
 
 export const STATUS = {
@@ -15,7 +16,9 @@ const PAGE = 40; // كل طلب بصور منتجاته، فالصفحة أقص�
 // channel: منصة واحدة (فاضي = كل المنصات بفلتر المنصة)
 export function ordersTable({ store, brand, member, orders, channel = '' }) {
   if (channel) orders = orders.filter(o => o.channel === channel);
-  const state = { channel, status: '', q: '', n: PAGE };
+  // جاي من رقم طلب في الشات: الجدول يفتح متفلتر على الطلب ده
+  const q0 = sessionStorage.getItem('mahal_order_q') || ''; if (q0) sessionStorage.removeItem('mahal_order_q');
+  const state = { channel, status: '', q: q0, n: PAGE };
   // تغيير حالة طلب سلة من هنا: مدير النظام أو مدير التجهيز (نفس صلاحية السيرفر)
   const canSet = !!(member?.isAdmin || member?.isOwner || member?.brands?.[brand.id]?.modules?.fulfillment === 'manager');
   let statuses = null;
@@ -58,7 +61,7 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
     h('div', { class: 'filters' },
       channel ? null : sel('channel', channels.map(c => [c, CONNECTORS[c]?.name || c])),
       sel('status', Object.entries(STATUS).map(([k, [l]]) => [k, l])),
-      h('input', { type: 'search', placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; state.n = PAGE; draw(); } }),
+      h('input', { type: 'search', value: state.q, placeholder: 'دوّر برقم الطلب أو اسم العميل', oninput: e => { state.q = e.target.value; state.n = PAGE; draw(); } }),
       h('span', { class: 'muted' }, `${orders.filter(o => !isMirror(o, skip)).length} طلب`)),
     h('div', { class: 'table-wrap orders-table' }, h('table', {},
       h('thead', {}, h('tr', {}, [...(channel ? [] : ['المنصة']), 'رقم', 'التاريخ', 'العميل', 'المنتجات', 'الحالة', 'الإجمالي', 'دفع / شحن'].map(t => h('th', {}, t)))),
@@ -70,7 +73,7 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
 function row(o, onStatus, mirror = false, oneChannel = false, store, brandId) {
   const [label, color] = STATUS[o.status] || [o.status, 'gray'];
   const c = CONNECTORS[o.channel];
-  const extra = [o.payment?.provider && (CONNECTORS[o.payment.provider]?.name || o.payment.provider),
+  const extra = [payOf(o) && '💳 ' + payOf(o),
     o.shipping?.provider && (CONNECTORS[o.shipping.provider]?.name || o.shipping.provider)].filter(Boolean).join(' · ');
   return h('tr', {},
     oneChannel ? null : h('td', { class: 'o-ch' }, c?.icon || '', ' ', c?.name || o.channel),
