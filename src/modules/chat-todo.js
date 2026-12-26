@@ -16,31 +16,11 @@ export const MAX_ITEMS = 20;
 export const todoText = (name, items, due) => [`📝 تودو لـ @${name}${due ? ' · ' + dueText(due).replace(/^\S+\s/, '') : ''}`,
   ...items.flatMap(i => ['☐ ' + i.title, ...i.steps.map(s => '   - ' + s)])].join('\n');
 
-// here: إيميلات اللي في المحادثة. chatId: قناة قسم أو براند بتحدد «فين» لوحدها
-export async function newTodo({ store, member, user, brands, chatId, here, text = '', send }) {
-  const me = String(user.email).toLowerCase(), self = !(member?.isOwner && !member?.isAdmin); // المالك المراقب مالوش قايمة
-  if (user.realEmail) return uiError('إنت فاتح المنصة بعين حد تاني. اقفل «شوف بعينه» الأول.');
-  let people = [];
-  if (isLeader(member)) {
-    const all = await store.call('teamTask', { action: 'people' }).catch(() => []);
-    people = all.filter(p => p.email !== me && !p.isOwner && (!here || here.has(p.email)) && (boss(member) || (!isMgr(p) && targetsFor(member, p, brands).length)));
-  }
-  if (!self && !people.length) return uiError('مفيش حد في المحادثة دي تقدر تعمله تودو.');
-  const [kind, cb, cm] = String(chatId).split('~'), brandHint = kind === 'b' || kind === 'bm' ? cb : null;
-  const dm = kind === 'dm' && people.length === 1 ? people[0].email : null;
-  const st = { who: dm || (self ? me : people[0].email), brand: null, due: '' };
-  let work = parseWork(text).slice(0, MAX_ITEMS).map(w => ({ ...w })); if (!work.length) work = [{ title: '', steps: [] }];
-  const whoBox = h('div', {}), whereBox = h('div', {}), list = h('div', { class: 'ct-list' }), dueBox = h('div', { class: 'td-opts' });
-  const chip = (label, on, run) => h('button', { type: 'button', class: 'td-chip' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onclick: run }, label);
-  const where = () => { const p = people.find(x => x.email === st.who); if (!p) return [];
-    return [...targetsFor(member, p, brands).map(t => ({ id: t.brand.id, name: t.brand.name, t })), ...(boss(member) ? [{ id: '', name: '🗂️ عامة' }] : [])]; };
-  function drawWho() {
-    const l = [...(self ? [[me, '🙋 لنفسي']] : []), ...people.map(p => [p.email, p.name || p.email])];
-    whoBox.replaceChildren(h('b', { class: 'ct-h' }, 'لمين؟'), h('div', { class: 'td-quick' }, l.map(([e, n]) => chip(n, st.who === e, () => { st.who = e; st.brand = null; drawWho(); }))),
-      h('small', { class: 'muted' }, st.who === me ? 'بيظهرلك إنت بس في «التودو»، ومش بيتبعت في المحادثة.' : 'هينزل في التودو بتاعه، والقايمة هتظهر هنا للي في المحادثة.'));
-    const w = where(); if (st.brand === null) st.brand = (w.find(x => x.id === brandHint) || w[0])?.id ?? '';
-    whereBox.replaceChildren(...(w.length > 1 ? [h('b', { class: 'ct-h' }, 'فين؟'), h('div', { class: 'td-quick' }, w.map(x => chip(x.name, x.id === st.brand, () => { st.brand = x.id; drawWho(); })))] : []));
-  }
+export const chip = (label, on, run) => h('button', { type: 'button', class: 'td-chip' + (on ? ' on' : ''), 'aria-pressed': String(!!on), onclick: run }, label);
+// محرر البنود بمهامها الفرعية (التودو من الشات والتودو المشترك). read() = { ready: [{ title, steps }], error? }
+export function workEditor(start = []) {
+  let work = start.slice(0, MAX_ITEMS).map(w => ({ ...w, steps: [...w.steps] })); if (!work.length) work = [{ title: '', steps: [] }];
+  const list = h('div', { class: 'ct-list' });
   const focus = (i, k = null) => { const it = list.children[i]; (k === null ? it?.querySelector('.ct-title') : it?.querySelectorAll('.ct-sub')[k])?.focus(); };
   function drawList() {
     list.replaceChildren(...work.map((w, i) => h('div', { class: 'ct-item' },
@@ -54,19 +34,50 @@ export async function newTodo({ store, member, user, brands, chatId, here, text 
       h('button', { type: 'button', class: 'td-rest ct-addsub', onclick: () => { w.steps.push(''); drawList(); focus(i, w.steps.length - 1); } }, '＋ مهمة فرعية'))),
     ...(work.length < MAX_ITEMS ? [chip('＋ بند تاني', false, () => { work.push({ title: '', steps: [] }); drawList(); focus(work.length - 1); })] : []));
   }
+  drawList();
+  return { el: list, read() {
+    const items = work.map(w => ({ title: w.title.trim(), steps: w.steps.map(x => x.trim()).filter(Boolean) }));
+    if (items.some(i => !i.title && i.steps.length)) return { ready: [], error: 'فيه مهام فرعية من غير بند فوقها.' };
+    return { ready: items.filter(i => i.title) };
+  } };
+}
+
+// here: إيميلات اللي في المحادثة. chatId: قناة قسم أو براند بتحدد «فين» لوحدها
+export async function newTodo({ store, member, user, brands, chatId, here, text = '', send }) {
+  const me = String(user.email).toLowerCase(), self = !(member?.isOwner && !member?.isAdmin); // المالك المراقب مالوش قايمة
+  if (user.realEmail) return uiError('إنت فاتح المنصة بعين حد تاني. اقفل «شوف بعينه» الأول.');
+  let people = [];
+  if (isLeader(member)) {
+    const all = await store.call('teamTask', { action: 'people' }).catch(() => []);
+    people = all.filter(p => p.email !== me && !p.isOwner && (!here || here.has(p.email)) && (boss(member) || (!isMgr(p) && targetsFor(member, p, brands).length)));
+  }
+  if (!self && !people.length) return uiError('مفيش حد في المحادثة دي تقدر تعمله تودو.');
+  const [kind, cb, cm] = String(chatId).split('~'), brandHint = kind === 'b' || kind === 'bm' ? cb : null;
+  const dm = kind === 'dm' && people.length === 1 ? people[0].email : null;
+  const st = { who: dm || (self ? me : people[0].email), brand: null, due: '' };
+  const ed = workEditor(parseWork(text)), list = ed.el;
+  const whoBox = h('div', {}), whereBox = h('div', {}), dueBox = h('div', { class: 'td-opts' });
+  const where = () => { const p = people.find(x => x.email === st.who); if (!p) return [];
+    return [...targetsFor(member, p, brands).map(t => ({ id: t.brand.id, name: t.brand.name, t })), ...(boss(member) ? [{ id: '', name: '🗂️ عامة' }] : [])]; };
+  function drawWho() {
+    const l = [...(self ? [[me, '🙋 لنفسي']] : []), ...people.map(p => [p.email, p.name || p.email])];
+    whoBox.replaceChildren(h('b', { class: 'ct-h' }, 'لمين؟'), h('div', { class: 'td-quick' }, l.map(([e, n]) => chip(n, st.who === e, () => { st.who = e; st.brand = null; drawWho(); }))),
+      h('small', { class: 'muted' }, st.who === me ? 'بيظهرلك إنت بس في «التودو»، ومش بيتبعت في المحادثة.' : 'هينزل في التودو بتاعه، والقايمة هتظهر هنا للي في المحادثة.'));
+    const w = where(); if (st.brand === null) st.brand = (w.find(x => x.id === brandHint) || w[0])?.id ?? '';
+    whereBox.replaceChildren(...(w.length > 1 ? [h('b', { class: 'ct-h' }, 'فين؟'), h('div', { class: 'td-quick' }, w.map(x => chip(x.name, x.id === st.brand, () => { st.brand = x.id; drawWho(); })))] : []));
+  }
   function drawDue() {
     const set = v => { st.due = v; drawDue(); };
     dueBox.replaceChildren(h('label', { class: 'td-due' }, '📅', h('input', { type: 'date', value: st.due, 'aria-label': 'الميعاد', onchange: e => set(e.target.value) })),
       ...[['النهارده', dayKey()], ['بكرة', dayKey(Date.now() + 864e5)]].map(([l, v]) => chip(l, st.due === v, () => set(st.due === v ? '' : v))));
   }
-  drawWho(); drawList(); drawDue();
+  drawWho(); drawDue();
   // اتحفظت المهام والرسالة وقعت: الضغطة التانية بتبعت الرسالة بس، من غير ما تنزّل المهام مرتين
   let made = null;
   return uiSheet('📝 تودو جديد', { ok: 'ضيف للتودو', field: h('div', { class: 'ct-form' }, whoBox, whereBox, h('b', { class: 'ct-h' }, 'المطلوب'), list, h('b', { class: 'ct-h' }, 'الميعاد'), dueBox),
     onOk: async b => {
-      const items = work.map(w => ({ title: w.title.trim(), steps: w.steps.map(x => x.trim()).filter(Boolean) }));
-      if (items.some(i => !i.title && i.steps.length)) return { error: 'فيه مهام فرعية من غير بند فوقها.' };
-      const ready = items.filter(i => i.title); if (!ready.length) return { error: 'اكتب المطلوب.' };
+      const { ready, error } = ed.read(); if (error) return { error };
+      if (!ready.length) return { error: 'اكتب المطلوب.' };
       b.disabled = true;
       try {
         if (st.who === me && !made) {

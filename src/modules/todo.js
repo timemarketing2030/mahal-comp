@@ -1,6 +1,7 @@
 // «التودو»: بند لوحده تحت «صفحتي»، فيه «قايمة النهارده» (الثابت بالدور + اللي العضو بيكتبه لنفسه)، و«إنجاز قوايم الفريق» في متابعة الفريق.
 // البنود والمواعيد في core/todo-model.js، والتعديل من الإدارة ← قوايم الشغل (todo-admin.js).
 import { h, card, empty } from '../core/ui.js';
+import { sharedBox } from './shared-todo.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { doneToast, reopen } from '../core/task-undo.js';
@@ -19,7 +20,8 @@ async function dutyCheck(store, brand) {
 const itemsOf = (R, m, b, duty) => brandItems(R, m, b, { duty: duty(String(m.email || '').toLowerCase()), focus: id => inFocus(m, b.id, id) });
 
 // tasks: المهام المفتوحة اللي نزّلها مدير. نفس المهمة في كل حتة، فاللي يقفلها من مكانها بتتقفل هنا والعكس
-export async function todoCard({ store, user, member, brands, tasks = [] }) {
+// onShare(بند): زرار 👥 على البنود الشخصية، وبيرجّع true لو البند اتنقل لقايمة مشتركة
+export async function todoCard({ store, user, member, brands, tasks = [], onShare = null }) {
   const email = String(user.email || '').toLowerCase(), view = !!user.realEmail; // «شوف بعينه» = قراية بس
   const R = parseRoutines((await store.workspace().catch(() => ({})))?.routines), me = { ...member, email };
   const [own, ...groups] = await Promise.all([
@@ -140,10 +142,12 @@ export async function todoCard({ store, user, member, brands, tasks = [] }) {
       h('div', { class: 'td-cols' }, ...[sec(`كل يوم · ${dayText(dayKey())}`, day.map(x => row(...x))), sec(`الأسبوع ده · لحد ${dayText(weekEnd())}`, week.map(x => row(...x))),
         own === null || view ? null : sec('بتاعتي (بتظهرلك إنت بس)', o.map(x => line({ done: !!x.done, text: x.text, onclick: () => tickOwn(x), sub: [x.done ? '' : dueText(x.due), x.steps?.length ? `${x.steps.length - stepsLeft(x)} من ${x.steps.length}` : ''].filter(Boolean).join(' · '),
           open: x.done ? null : toggle(x.id), under: !x.done && (x.steps?.length || opened.has(x.id)) ? h('div', { class: 'td-under' }, ownSubs(x), opened.has(x.id) ? dueEdit(x) : null) : null,
-          extra: h('button', { type: 'button', class: 'td-del', title: 'امسح البند', 'aria-label': 'امسح ' + x.text, onclick: async () => {
+          extra: [onShare && !x.done ? h('button', { type: 'button', class: 'td-del td-share', title: 'شاركه مع حد', 'aria-label': 'شارك ' + x.text, onclick: async () => {
+            try { if (await onShare(x)) await setOwn(x.id, null); } catch (e) { uiError(e.message); }
+          } }, '👥') : null, h('button', { type: 'button', class: 'td-del', title: 'امسح البند', 'aria-label': 'امسح ' + x.text, onclick: async () => {
             if (!await uiConfirm(`تمسح «${x.text}»؟ مش هيرجع تاني.`, { ok: 'امسح', danger: true })) return;
             try { await setOwn(x.id, null); } catch (e) { uiError(e.message); }
-          } }, '✕') })), add)].filter(Boolean)),
+          } }, '✕')] })), add)].filter(Boolean)),
       view ? h('p', { class: 'muted small' }, 'إنت فاتح بعينه: قراية بس، واللي كاتبه لنفسه مابيظهرش.') : null].filter(Boolean));
   }
   el.append(h('div', { class: 'td-head' }, h('h3', {}, '✅ قايمة النهارده'), count), h('div', { class: 'td-bar' }, bar), listEl);
@@ -172,11 +176,12 @@ export async function render(ctx) {
   const { store, user, member, brands } = ctx, wrap = h('div', { class: 'grid' });
   const open = (await store.tasks(user.email).catch(() => [])).filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
-  const hand = open.filter(t => t.ref?.kind === 'handoff'), todo = await todoCard({ ...ctx, tasks: open.filter(t => !hand.includes(t)) });
+  const hand = open.filter(t => t.ref?.kind === 'handoff'), shared = user.realEmail ? null : sharedBox({ store, user });
+  const todo = await todoCard({ ...ctx, tasks: open.filter(t => !hand.includes(t)), onShare: shared && (x => shared.share(x)) });
   // طلب محوّل من التجهيز بيتقفل بقرار (مش علامة)، فمكانه لوحة البراند في «صفحتي»
   if (hand.length) wrap.append(card(null, h('a', { class: 'td-open', href: '#/all/mytasks' }, `🔴 ${hand.length === 1 ? 'طلب واقف' : hand.length + ' طلبات واقفة'} على ردك. افتحها من «صفحتي» ←`)));
-  if (!todo) { wrap.append(card('📝 التودو', empty('مفيش قايمة ليك لسه.'))); return wrap; }
-  wrap.append(todo.el);
+  wrap.append(todo ? todo.el : card('📝 التودو', empty('مفيش قايمة ليك لسه.')), shared?.el || '');
+  if (!todo) return wrap;
   const { collectTasks } = await import('./home.js');
   for (const b of brands) { const stat = new Map(); const put = () => todo.stats(b.id, stat); collectTasks({ store, brand: b, member, user, mine: [], stat, onPart: put }).then(put).catch(e => console.warn('todo stats', e)); }
   return wrap;

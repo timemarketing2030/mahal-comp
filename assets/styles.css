@@ -1321,3 +1321,5 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .cx-knock .ck-yes{background:#16a34a}.cx-knock .ck-no{background:#475569}
 .cx-knock button:disabled{opacity:.5}
 .tk-team-h { margin:22px 0 6px; }
+/* 👥 التودو المشترك */
+.st-lists { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:12px; margin-top:12px; align-items:start; } .st-list { border:1px solid var(--line); border-radius:14px; padding:12px; min-width:0; } .st-list h4 { margin:0; font-size:1.05em; color:var(--ink); overflow-wrap:anywhere; } .st-with { margin:4px 0; overflow-wrap:anywhere; } .st-items { list-style:none; margin:0; padding:0; } .st-card .td-steps { flex:0 0 100%; } .st-list .td-bar { margin:8px 0; }
