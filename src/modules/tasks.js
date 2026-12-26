@@ -97,7 +97,7 @@ function form({ store, member, brands, onDone }) {
   const q = h('input', { type: 'search', class: 'tk-search', placeholder: '🔍 دوّر على حد من الفريق' });
   const peopleBox = h('div', { class: 'tk-people' }, h('div', { class: 'muted small' }, 'بيحمّل الفريق…'));
   const whereBox = h('div', {});
-  // شغل الشخص: كل بند مهمة لوحدها، وتحتها مراحل بالترتيب لو محتاجة. اللزق من كذا سطر بيتقسم لوحده
+  // شغل الشخص: كل بند مهمة لوحدها، وتحتها مهام فرعية بالترتيب لو محتاجة. اللزق من كذا سطر بيتقسم لوحده
   const blank = (x = {}) => ({ title: '', details: '', steps: [], more: !!x.details, ...x });
   let work = [blank()];
   const workBox = h('div', { class: 'tk-work' });
@@ -112,15 +112,15 @@ function form({ store, member, brands, onDone }) {
         onkeydown: e => { if (e.key === 'Enter' && !rem && w.title.trim()) { e.preventDefault(); work.splice(i + 1, 0, blank()); drawWork(); workBox.querySelectorAll('.tk-title-in')[i + 1]?.focus(); } },
         onpaste: e => { const l = parseWork(e.clipboardData?.getData('text')); if (rem || l.length + (l[0]?.steps.length || 0) < 2) return; e.preventDefault(); work.splice(i, 1, ...(w.title.trim() ? [w] : []), ...l.map(blank)); drawWork(); } });
       const stepRow = (v, k) => h('div', { class: 'tk-stepline' }, h('span', { class: 'td-box' }, k + 1),
-        h('input', { class: 'tk-input tk-step-in', value: v, maxlength: 140, placeholder: 'المرحلة ' + (k + 1), 'aria-label': 'المرحلة ' + (k + 1), oninput: e => { w.steps[k] = e.target.value; },
+        h('input', { class: 'tk-input tk-step-in', value: v, maxlength: 140, placeholder: 'مهمة فرعية ' + (k + 1), 'aria-label': 'مهمة فرعية ' + (k + 1), oninput: e => { w.steps[k] = e.target.value; },
           onkeydown: e => { if (e.key === 'Enter' && w.steps[k].trim()) { e.preventDefault(); w.steps.splice(k + 1, 0, ''); drawWork(); workBox.children[i].querySelectorAll('.tk-step-in')[k + 1]?.focus(); } } }),
-        h('button', { type: 'button', class: 'td-del', 'aria-label': 'شيل المرحلة', onclick: () => { w.steps.splice(k, 1); drawWork(); } }, '✕'));
+        h('button', { type: 'button', class: 'td-del', 'aria-label': 'شيل المهمة الفرعية', onclick: () => { w.steps.splice(k, 1); drawWork(); } }, '✕'));
       return h('div', { class: 'tk-item' },
         h('div', { class: 'tk-stepline' }, title, work.length > 1 ? h('button', { type: 'button', class: 'td-del', 'aria-label': 'شيل المطلوب ده', onclick: () => { work.splice(i, 1); drawWork(); } }, '✕') : null),
         w.more ? h('textarea', { class: 'tk-input', rows: 3, placeholder: 'تفاصيل أو لينكات (اختياري)', maxlength: 1500, oninput: e => { w.details = e.target.value; } }, w.details) : null,
         w.steps.length ? h('div', { class: 'tk-steps' }, w.steps.map(stepRow)) : null,
         rem ? null : h('div', { class: 'chips' },
-          h('button', { type: 'button', class: 'btn small', onclick: () => { w.steps.push(''); drawWork(); workBox.children[i].querySelectorAll('.tk-step-in')[w.steps.length - 1]?.focus(); } }, w.steps.length ? '＋ مرحلة كمان' : '🪜 قسّمها مراحل'),
+          h('button', { type: 'button', class: 'btn small', onclick: () => { w.steps.push(''); drawWork(); workBox.children[i].querySelectorAll('.tk-step-in')[w.steps.length - 1]?.focus(); } }, '＋ مهمة فرعية'),
           w.more ? null : h('button', { type: 'button', class: 'btn small', onclick: () => { w.more = true; drawWork(); workBox.children[i].querySelector('textarea')?.focus(); } }, '📝 تفاصيل')));
     }), ...(rem || work.length >= 30 ? [] : [h('button', { type: 'button', class: 'btn tk-more', onclick: () => { work.push(blank()); drawWork(); focusAt('.tk-title-in'); } }, '＋ مطلوب تاني لنفس الشخص')]));
   }

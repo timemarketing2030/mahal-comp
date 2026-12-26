@@ -182,6 +182,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./mytasks.js'),
   },
   {
+    // التودو: قايمة كل واحد (المطلوب منه + الثابت بدوره + اللي كاتبه لنفسه). بند لوحده تحت «صفحتي» (طلب اسلام 2026-12-26). notOwner: المالك مراقب
+    id: 'todo', notOwner: true, name: 'التودو', icon: '📝', scope: 'workspace', status: 'live', hub: true,
+    roles: ['viewer'], load: () => import('./todo.js'),
+  },
+  {
     // مهمة مباشرة: القائد ينزّل مهمة لحد من فريقه (في أي براند ليه صلاحية فيه) ويتابع مين خلّص
     id: 'tasks', name: 'مهمة مباشرة', icon: '✅', scope: 'workspace', status: 'live', leaders: true, hub: true,
     roles: ['viewer'], load: () => import('./tasks.js'),
