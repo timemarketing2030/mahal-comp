@@ -4,7 +4,7 @@ import { createHmac } from 'node:crypto';
 import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL, knockKey, knockState, openKnocks, KNOCK_WAIT, KNOCK_NO, KNOCK_OK, hostActions, hostRun } from '../src/calls.js';
 import { secretProblem } from '../src/calls-check.js';
 import { readFileSync } from 'node:fs';
-import { meetingOf } from '../src/chat.js';
+import { meetingOf, meetTime, dueMeetings } from '../src/chat.js';
 import { regionUrls, regionPicker } from '../../src/modules/calls-model.js';
 
 const K = { url: 'wss://demo-x1.livekit.cloud', key: 'APIabcdefgh12', secret: 's'.repeat(43) };
@@ -133,4 +133,17 @@ test('تحكم المضيف: طلبات نضيفة بس، وإذن roomAdmin ل�
   assert.equal(body.room, roomOf('g~abcd')); assert.equal(body.identity, id);
   assert.deepEqual(grant.video, { room: roomOf('g~abcd'), roomAdmin: true });
   assert.equal((await hostRun(keys, 'g~abcd', [{ path: 'RemoveParticipant', body: { identity: id } }], async () => { throw new Error('net'); })).ok, false);
+});
+
+test('اجتماع بميعاد: الميعاد لازم جاي، والتذكير قبله بـ10 دقايق مرة واحدة', () => {
+  const now = Date.parse('2026-12-27T09:00:00Z');
+  assert.equal(meetTime('2026-12-27T08:00:00Z', now), null);
+  assert.equal(meetTime('كلام', now), null);
+  assert.equal(meetTime('2027-06-01T09:00:00Z', now), null);
+  assert.equal(meetTime('2026-12-27T10:00:00Z', now).toISOString(), '2026-12-27T10:00:00.000Z');
+  const c = (id, mins, more = {}) => ({ id, meeting: true, name: '📞 ' + id, members: ['a@x.test', 'b@x.test'], meetAt: new Date(now + mins * 60e3), ...more });
+  const due = dueMeetings([c('soon', 8), c('later', 30), c('done', 5, { meetReminded: true }), c('late', -3), c('old', -20), { ...c('plain', 5), meeting: false }], now);
+  assert.deepEqual(due.map(d => d.id), ['soon', 'late']);
+  assert.deepEqual(due[0], { id: 'soon', name: 'soon', members: ['a@x.test', 'b@x.test'], mins: 8 });
+  assert.equal(due[1].mins, 0);
 });

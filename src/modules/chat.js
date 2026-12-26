@@ -3,7 +3,7 @@
 import { h, card, empty } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiPrompt } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
-import { joinCall, startCall, callNow, onCallChange, isCallMsg, callCard, callRoom, callName, isMeet } from '../core/call.js';
+import { joinCall, startCall, callNow, onCallChange, isCallMsg, callCard, callRoom, callName, isMeet, meetDate } from '../core/call.js';
 import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
@@ -123,7 +123,8 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
     const all = entries().filter(e => !term || (e.full || e.name).toLowerCase().includes(term));
     // المؤرشفة برّه القايمة (إلا لو بتدوّر)، وليها صفحة لوحدها
     // الاجتماعات القديمة مكانها تاب «📞 اجتماعات»: في «الكل» بيظهر بتاع آخر يوم واللي فيه جديد بس
-    const oldMeet = e => e.meet && lf === 'all' && !term && e.id !== active && !isUnread(e.id, e.doc, s) && Date.now() - new Date(e.doc?.lastAt || 0) > 864e5;
+    const meetAt = e => { const t = e.doc?.meetAt; return t ? (t.toDate?.() || new Date(t)) : null; };
+    const oldMeet = e => e.meet && !(meetAt(e) > Date.now()) && lf === 'all' && !term && e.id !== active && !isUnread(e.id, e.doc, s) && Date.now() - new Date(e.doc?.lastAt || 0) > 864e5;
     const list = lf === 'archived' ? all.filter(e => arch.has(e.id)) : all.filter(e => term || (!arch.has(e.id) && !oldMeet(e)));
     const groups = ['القنوات', 'الأقسام', 'جروبات', 'رسايل خاصة'];
     const sortKey = e => e.doc?.lastAt || '';
@@ -596,7 +597,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
-    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.meet ? 'اجتماع · ' : ''}${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم · ' + (e.brandName || '') : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
+    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.meet ? (e.doc?.meetAt ? '📅 ' + meetDate(e.doc.meetAt.toDate?.() || new Date(e.doc.meetAt)) + ' · ' : 'اجتماع · ') : ''}${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم · ' + (e.brandName || '') : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
     const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
     syncSend();
     msgs.addEventListener('scroll', () => { closeMenu(); toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
