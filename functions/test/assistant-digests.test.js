@@ -153,3 +153,12 @@ test('المزوّد الاحتياطي (Groq): أدوات ومقترحات وم
   const bad = async () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'over capacity' } }) });
   await assert.rejects(runTurnOpenAI({ provider: 'groq', apiKey: 'k', system: 's', userText: 'x', deps, fetchImpl: bad }), e => e.status === 503);
 });
+
+test('Groq أساسي للخفيف وClaude للتقيل', async () => {
+  const { pickEngine } = await import('../src/assistant.js');
+  const keys = { backup: 'g', gemini: 'x', claude: 'c' };
+  assert.equal(pickEngine({ text: 'الأخبار؟', keys }), 'backup');
+  assert.equal(pickEngine({ text: 'الأخبار؟', heavy: true, keys }), 'claude');
+  assert.equal(pickEngine({ text: 'الأخبار؟', keys: { gemini: 'x' } }), 'gemini');
+  assert.equal(pickEngine({ text: 'الأخبار؟', heavy: true, keys: { backup: 'g' } }), 'backup');
+});

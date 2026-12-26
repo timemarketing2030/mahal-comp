@@ -2558,7 +2558,7 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
   const text = String(req.data?.text || '').trim().slice(0, 4000);
   if (!text) throw new HttpsError('invalid-argument', 'اكتب رسالتك.');
   const cfg = await aiConfig();
-  let engine = ai.pickEngine({ text, heavy: !!req.data?.heavy, keys: { claude: cfg.claude.apiKey, gemini: cfg.gemini.apiKey }, defaultEngine: cfg.defaultEngine });
+  let engine = ai.pickEngine({ text, heavy: !!req.data?.heavy, keys: { claude: cfg.claude.apiKey, gemini: cfg.gemini.apiKey, backup: cfg.backup.apiKey }, defaultEngine: cfg.defaultEngine });
   if (!engine) throw new HttpsError('failed-precondition', 'المساعد لسه مش متفعّل: مدير النظام يحط مفتاح Gemini أو Claude من الإدارة.');
   const [members, brands] = await Promise.all([allMembers(), allBrands()]);
   let ref = req.data?.chatId ? db.doc(`${WS}/aiChats/${String(req.data.chatId).replace(/\//g, '')}`) : null;
@@ -2597,8 +2597,8 @@ export const assistantChat = onCall({ region: 'europe-west1', timeoutSeconds: 54
     return ai.runTurnGemini({ apiKey: cfg.gemini.apiKey, model: cfg.gemini.model, system, contents, deps });
   };
   let r, fellBack = false;
-  // الترتيب لما محرك يقع ولسه ماجهّزش حاجة: Gemini ← المزوّد التالت ← Claude (أو Claude ← Gemini ← التالت)
-  const chain = (engine === 'gemini' ? ['gemini', 'backup', 'claude'] : ['claude', 'gemini', 'backup']).filter(k => cfg[k].apiKey);
+  // الترتيب لما محرك يقع ولسه ماجهّزش حاجة: اللي اتختار، وبعده Groq ← Gemini ← Claude
+  const chain = [engine, ...['backup', 'gemini', 'claude'].filter(k => k !== engine)].filter(k => cfg[k].apiKey);
   let firstErr;
   for (const eng of chain) {
     try { r = await run(eng); fellBack = eng !== engine; engine = eng; break; }

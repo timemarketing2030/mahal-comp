@@ -915,7 +915,7 @@ async function aiSettings({ store }) {
   const bModel = h('input', { placeholder: 'openai/gpt-oss-120b' });
   let providers = {}, hadBackup = false;
   bProv.addEventListener('change', () => { bModel.placeholder = providers[bProv.value]?.model || ''; });
-  const engine = h('select', {}, h('option', { value: 'gemini' }, '⚡ Gemini للخفيف و🧠 Claude للتقيل (الموصى بيه)'), h('option', { value: 'claude' }, '🧠 Claude لكل حاجة'));
+  const engine = h('select', {}, h('option', { value: 'gemini' }, '🛟 Groq ثم ⚡ Gemini للخفيف و🧠 Claude للتقيل (الموصى بيه)'), h('option', { value: 'claude' }, '🧠 Claude لكل حاجة'));
   const rules = h('textarea', { rows: 8, maxlength: 6000, placeholder: 'مثال:\n- رد باختصار وفي نقط.\n- أولوية الفريق النهارده: الطلبات المتأخرة في الشحن.\n- أي مهمة للتجهيز لازم ميعادها نفس اليوم.\n- ماتوزعش شغل على حد في إجازة (فلان من 1 لـ 5).' });
   const msg = h('span', { class: 'small' });
   const pill = (ok, l) => h('span', { class: 'pill ' + (ok ? 'green' : 'gray') }, ok ? l + ' متفعّل' : l + ': مستني المفتاح');
@@ -953,8 +953,8 @@ async function aiSettings({ store }) {
         h('b', { class: 'small' }, '🧠 Claude (التقيل: التحليل والتوزيع والخطط)'),
         h('p', { class: 'muted small' }, 'المفتاح من console.anthropic.com ← API Keys، وتقدر تحط حد أقصى للصرف في الشهر من هناك. بيتستخدم لما تعلّم «تقيل» في الشات، أو الطلب فيه توزيع أو تحليل أو خطة، أو لما Gemini يقف.'),
         cKey, cModel,
-        h('b', { class: 'small' }, '🛟 مزوّد احتياطي (لما Gemini يقع)'),
-        h('p', { class: 'muted small' }, 'لو Gemini عليه ضغط، المساعد بيجرب موديل Gemini أخف، وبعده المزوّد ده، وبعده Claude. Groq مجاني: المفتاح من console.groq.com ← API Keys (حوالي 1000 رسالة في اليوم). الأسئلة والبيانات اللي بيقراها المساعد بتروح للمزوّد ده كمان.'),
+        h('b', { class: 'small' }, '🛟 Groq (الأساسي للخفيف)'),
+        h('p', { class: 'muted small' }, 'لو متحط، الأسئلة الخفيفة بتروحله الأول، ولو وقع بيكمّل على Gemini وبعده Claude. Groq مجاني: المفتاح من console.groq.com ← API Keys (حوالي 1000 رسالة في اليوم). الأسئلة والبيانات اللي بيقراها المساعد بتروح للمزوّد ده كمان.'),
         bProv, bKey, bModel,
         h('div', {}, b1, msg))),
     card('📝 تعليمات المساعد',

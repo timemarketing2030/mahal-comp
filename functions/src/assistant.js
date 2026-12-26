@@ -357,9 +357,11 @@ export async function runTurn({ apiKey, model = DEFAULT_MODEL, system, messages,
 const HEAVY = /وز[ّ]?ع|حل[ّ]?ل|تحليل|قارن|مقارن|خط[ةه]|تقرير|استراتيج|توق[ّ]?ع|ميزاني|ليه .*(قل|نزل|وقع|زاد)/;
 export function pickEngine({ text = '', heavy = false, keys = {}, defaultEngine = 'gemini' }) {
   const has = e => !!keys[e];
-  if (!has('claude') && !has('gemini')) return null;
-  const want = heavy || HEAVY.test(text) || text.length > 500 ? 'claude' : (defaultEngine === 'claude' ? 'claude' : 'gemini');
-  return has(want) ? want : (want === 'claude' ? 'gemini' : 'claude');
+  if (!has('claude') && !has('gemini') && !has('backup')) return null;
+  // الخفيف: المزوّد الاحتياطي (Groq) أساسي لو مفتاحه موجود، وبعده Gemini. التقيل: Claude.
+  const want = heavy || HEAVY.test(text) || text.length > 500 ? 'claude' : (defaultEngine === 'claude' ? 'claude' : 'light');
+  if (want === 'claude' && has('claude')) return 'claude';
+  return ['backup', 'gemini', 'claude'].find(has);
 }
 
 // المحادثة الواحدة ممكن تمشي على المحركين: كل محرك ليه سجله الخام، واللي فاته من الرسايل بيتضاف له نص بس قبل الرسالة الجديدة.
