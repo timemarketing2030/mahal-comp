@@ -68,8 +68,6 @@ export async function render(ctx) {
     wrap.append(await own.renderHome(ctx));
     return wrap;
   }
-  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) فوق مهامه
-  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   // قايمة النهارده: الثابت بالدور + اللي كاتبه لنفسه. العدّادات بتوصلها من نفس قراية لوحات البراندات تحت
   const tasks = await store.tasks(user.email).catch(() => []);
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
@@ -79,6 +77,8 @@ export async function render(ctx) {
   const inList = t => t.ref?.kind !== 'handoff';
   const todo = await todoCard({ ...ctx, tasks: open.filter(inList) }).catch(e => { console.warn('todo', e); return null; });
   if (todo) wrap.append(todo.el);
+  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) تحت القايمة
+  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   // مهام عامة (من غير براند) في كارت لوحدها، ومهام كل براند جوه لوحته
   const general = open.filter(t => !t.brandId && !(todo && inList(t)));
   if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,
