@@ -73,7 +73,7 @@ export async function render({ store, member, brands, user }) {
         t.approvedAt ? h('span', { class: 'pill green', title: 'اتعتمدت' }, '👍') : null,
         // أول 10 دقايق بعد الاعتماد
         canUnapprove(t, user.email) ? unapproveBtn(store, t, refreshMine) : null,
-        !t.cancelled ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: () => chatAboutTask(t) }, '💬') : null));
+        !t.cancelled ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null));
     list.replaceChildren(
       h('h3', {}, '📤 مهام نزّلتها'),
       h('div', { class: 'tk-stats' }, stat('open', open.length, 'مفتوحة', 'blue'), stat('late', late.length, 'متأخرة', 'red'), stat('done', done.length, 'خلصت', 'green')),

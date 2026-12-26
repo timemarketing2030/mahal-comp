@@ -1206,9 +1206,20 @@ async function postTaskTalk(from, toEmail, t, text, { push = true } = {}) {
 export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
-  const sticker = chat.cleanSticker(req.data?.sticker);
-  const file = sticker ? null : chat.cleanFile(req.data?.file, id, CHAT_BUCKET);
-  const text = sticker ? '' : chat.cleanText(req.data?.text);
+  // ↪️ تحويل: المحتوى بييجي من الرسالة الأصلية، ولازم تكون تقدر تشوف المحادثة اللي جاية منها
+  let fwd = null;
+  const fq = req.data?.fwd;
+  if (fq && typeof fq === 'object') {
+    const fc = String(fq.chat || ''), fm = String(fq.id || '');
+    if (!chat.parseChatId(fc) || !/^[\w-]{1,40}$/.test(fm)) throw new HttpsError('invalid-argument', 'الرسالة اللي بتحوّلها مش معروفة.');
+    const fdoc = (await db.doc(`${WS}/chats/${fc}`).get()).data() || null;
+    if (!chat.canChat(me, fc, fdoc)) throw new HttpsError('permission-denied', 'مش من حقك تحوّل من المحادثة دي.');
+    fwd = chat.forwardOf((await db.doc(`${WS}/chats/${fc}/messages/${fm}`).get()).data(), fc, CHAT_BUCKET);
+    if (!fwd) throw new HttpsError('not-found', 'الرسالة اللي بتحوّلها اتمسحت.');
+  }
+  const sticker = fwd ? (fwd.sticker || '') : chat.cleanSticker(req.data?.sticker);
+  const file = fwd ? (fwd.file || null) : sticker ? null : chat.cleanFile(req.data?.file, id, CHAT_BUCKET);
+  const text = fwd ? fwd.text : sticker ? '' : chat.cleanText(req.data?.text);
   if (!text && !sticker && !file) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
   const preview = sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : /^audio\//.test(file.type) ? '🎤 رسالة صوتية' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
   const info = chat.parseChatId(id);
@@ -1232,10 +1243,10 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
     if (t && chat.canTalkTask(me.email, t, ai.seesTeamTasks(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
   }
-  const link = sticker ? null : chat.cleanLink(req.data?.link);
+  const link = fwd ? (fwd.link || null) : sticker ? null : chat.cleanLink(req.data?.link);
   // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
-  const links = sticker || !Array.isArray(req.data?.links) ? [] : req.data.links.slice(0, 10).map(chat.cleanLink).filter(Boolean);
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), at: now };
+  const links = fwd ? (fwd.links || []) : sticker || !Array.isArray(req.data?.links) ? [] : req.data.links.slice(0, 10).map(chat.cleanLink).filter(Boolean);
+  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), at: now };
   // خيط: الرد بيتحفظ مربوط بأول رسالة في الموضوع، ومابيظهرش في الشات الرئيسي إلا لو echo
   const tReq = String(req.data?.thread || '');
   let root = null, rootId = null;

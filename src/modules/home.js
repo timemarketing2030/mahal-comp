@@ -161,7 +161,7 @@ export function taskRow(store, { task: t, icon }) {
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,
-      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: () => chatAboutTask(t) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, ...done));
+      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, ...done));
   return li;
 }
 

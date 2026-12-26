@@ -25,7 +25,7 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
       const li = h('li', {}, h('b', {}, t.byName || t.by, ' ← ', t.assigneeName || t.assignee, ': '), t.title,
         t.details ? h('div', { style: { whiteSpace: 'pre-line' } }, t.details) : null,
         h('div', { class: 'muted' }, fmt(t.at), ' · ', noteState(t), t.note ? ' · 💬 ' + t.note : '',
-          taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'link', title: 'كلّمه في الشات عن الملاحظة دي (بمنشن)', onclick: () => chatAboutTask(t) }, ' · 💬 كلّمه') : null));
+          taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'link', title: 'كلّمه في الشات عن الملاحظة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, ' · 💬 كلّمه') : null));
       if (t.assignee === me && !t.done) li.append(h('div', { class: 'chips' },
         t.seenAt ? null : h('button', { class: 'btn', onclick: async e => { e.target.disabled = true; try { await store.call('teamTask', { action: 'seen', id: t.id }); load(); } catch (x) { uiError(x.message); e.target.disabled = false; } } }, '👁️ استلمت'),
         h('button', { class: 'primary', onclick: async e => {

@@ -1,7 +1,7 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { h, card, empty } from '../core/ui.js';
-import { uiConfirm, uiPrompt } from '../core/dialog.js';
+import { uiAlert, uiConfirm, uiPrompt } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
 import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
@@ -129,11 +129,15 @@ export async function render({ store, member, user, brands = [] }) {
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
     const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة…', maxlength: 4000 });
     const sendBtn = h('button', { class: 'chat-send', title: 'ابعت (Enter)' }, '➤');
+    // زي واتساب: الدايرة 🎤 لما مفيش كتابة، و➤ أول ما تكتب
+    const syncSend = () => { const txt = !!input.value.trim() || !!editing; sendBtn.classList.toggle('mic', !txt); sendBtn.textContent = txt ? '➤' : '🎤'; sendBtn.title = txt ? 'ابعت (Enter)' : 'سجّل رسالة صوتية'; };
     const picked = new Map(); // اسم → إيميل (المنشن اللي اختارهم من القايمة)
     const alertBox = h('small', { class: 'chat-alert' });
+    const noteBox = h('small', { class: 'chat-note', hidden: true });
+    const selHead = h('div', { class: 'chat-head sel-head', hidden: true });
     const errText = err => /internal|not-found|unavailable/i.test(err.code || err.message) && !/الرسالة/.test(err.message) ? 'السيرفر مش جاهز للخاصية دي لسه (بيتنشر). جرّب كمان شوية.' : err.message;
     const fail = err => { alertBox.textContent = '⚠️ ' + errText(err); setTimeout(() => { alertBox.textContent = ''; }, 6000); };
-    const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; };
+    const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 140) + 'px'; syncSend(); };
     // شريط «بترد على…» / «بتعدّل…» فوق مكان الكتابة
     const ctxBar = h('div', { class: 'chat-ctx', hidden: true });
     const setCtx = () => {
@@ -146,7 +150,7 @@ export async function render({ store, member, user, brands = [] }) {
       ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, editing ? '✏️ بتعدّل رسالتك' : '↩️ بترد على ' + (m.from === s.email ? 'نفسك' : m.name)), h('small', {}, m.sticker ? '🎭 ستيكر' : m.text)),
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
     };
-    const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); };
+    const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); syncSend(); };
     const post = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
       try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}), ...(aboutMulti && !extra.sticker ? { ...(aboutMulti.links.length ? { links: aboutMulti.links } : {}), ...(aboutMulti.tasks[0] ? { taskId: aboutMulti.tasks[0].id } : {}) } : {}) });
@@ -173,7 +177,7 @@ export async function render({ store, member, user, brands = [] }) {
       if (!await post(text, mentions.length ? { mentions } : {})) { input.value = text; grow(); } else picked.clear();
       input.focus();
     };
-    sendBtn.onclick = send;
+    sendBtn.onclick = () => sendBtn.classList.contains('mic') ? startRec() : send();
     // لوحة الإيموجي/الستيكرات/المنشن (تحت الرسايل)
     const panel = h('div', { class: 'chat-panel', hidden: true });
     const thr = h('div', { class: 'chat-thread', hidden: true }); // لوحة خيط الرد
@@ -181,8 +185,8 @@ export async function render({ store, member, user, brands = [] }) {
     const closeOpen = ev => {
       if (!pane.isConnected) return document.removeEventListener('pointerdown', closeOpen, true);
       const t = ev.target;
-      if (!t.closest?.('.msg-row.act')) { actId = null; pane.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); }
-      if (!panel.hidden && !t.closest?.('.chat-panel, .chat-tools, .chat-input textarea')) panel.hidden = true;
+      if (menuEl && !t.closest?.('.msg-menu')) closeMenu();
+      if (!panel.hidden && !t.closest?.('.chat-panel, .chat-pill button, .chat-input textarea')) panel.hidden = true;
     };
     document.removeEventListener('pointerdown', chatCloser.fn || (() => {}), true); chatCloser.fn = closeOpen;
     document.addEventListener('pointerdown', closeOpen, true);
@@ -437,15 +441,27 @@ export async function render({ store, member, user, brands = [] }) {
     input.addEventListener('paste', ev => { const fs = [...(ev.clipboardData?.files || [])]; if (fs.length) { ev.preventDefault(); sendFiles(fs); } });
     const startEdit = m => { replyTo = null; editing = m; input.value = m.text; setCtx(); grow(); input.focus(); };
     const startReply = m => { editing = null; replyTo = m; setCtx(); input.focus(); };
-    const tools = h('span', { class: 'chat-tools' },
-      h('button', { class: 'link', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
-      h('button', { class: 'link', title: 'ستيكرات', onclick: () => showPanel('sticker') }, '🎭'),
-      h('button', { class: 'link', title: 'صورة أو ملف', onclick: () => fileIn.click() }, '📎'), fileIn,
-      h('button', { class: 'link', title: 'سجّل رسالة صوتية', onclick: () => startRec() }, '🎤'),
-      brands.some(b => b.modules?.products?.enabled && roleIn(member, b.id, 'products')) ? h('button', { class: 'link', title: 'مرحلة في رحلة المنتج', onclick: () => stagesPick() }, '🧭') : null,
-      libBrands.length ? h('button', { class: 'link', title: 'فولدر من مكتبة الميديا', onclick: () => libPick() }, '📁') : null,
-      h('button', { class: 'link', title: 'منشن مهمة (أو اكتب #)', onclick: () => (!panel.hidden && panel.dataset.kind === 'tpick') ? (panel.hidden = true) : taskPick() }, '📋'),
-      h('button', { class: 'link', title: 'منشن', onclick: () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); } }, '@'));
+    // 📎 زي واتساب: كل الإضافات في لوحة واحدة (ملف، كاميرا، ستيكر، مهمة، رحلة، مكتبة، منشن)
+    const hasJourney = brands.some(b => b.modules?.products?.enabled && roleIn(member, b.id, 'products'));
+    const camIn = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: () => { sendFiles([...camIn.files]); camIn.value = ''; } });
+    const attItem = (icon, label, color, run) => h('button', { class: 'att', onclick: () => { panel.hidden = true; run(); } }, h('span', { class: 'att-ic', style: { background: color } }, icon), h('small', {}, label));
+    const attachPanel = () => {
+      if (!panel.hidden && panel.dataset.kind === 'attach') { panel.hidden = true; return; }
+      panel.dataset.kind = 'attach'; panel.hidden = false;
+      panel.replaceChildren(h('div', { class: 'att-grid' },
+        attItem('📄', 'ملف أو صورة', '#7f66ff', () => fileIn.click()),
+        attItem('📷', 'كاميرا', '#ff2e74', () => camIn.click()),
+        attItem('🎭', 'ستيكر', '#ffbc38', () => showPanel('sticker')),
+        attItem('📋', 'مهمة', '#00a884', () => taskPick()),
+        hasJourney ? attItem('🧭', 'رحلة المنتج', '#02a698', () => stagesPick()) : null,
+        libBrands.length ? attItem('📁', 'المكتبة', '#5157ae', () => libPick()) : null,
+        attItem('@', 'منشن', '#009de2', () => { insert(input.value && !/\s$/.test(input.value) ? ' @' : '@'); mentionAt(); })));
+    };
+    const pill = h('div', { class: 'chat-pill' },
+      h('button', { class: 'link pill-ic', title: 'إيموجي', onclick: () => showPanel('emoji') }, '😊'),
+      input,
+      h('button', { class: 'link pill-ic', title: 'إرفاق: ملف، ستيكر، مهمة، منشن…', onclick: () => attachPanel() }, '📎'),
+      h('button', { class: 'link pill-ic cam', title: 'صورة من الكاميرا', onclick: () => camIn.click() }, '📷'));
     const mute = h('button', { class: 'link', title: muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', onclick: async () => {
       const cur = chatState().prefs.muted || [];
       await store.setChatPrefs(s.email, { muted: muted ? cur.filter(x => x !== id) : [...cur, id] });
@@ -458,7 +474,8 @@ export async function render({ store, member, user, brands = [] }) {
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
     const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم · ' + (e.brandName || '') : id === 'all' ? 'كل اللي في المنصة' : 'كل فريق البراند';
     const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
-    msgs.addEventListener('scroll', () => { toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
+    syncSend();
+    msgs.addEventListener('scroll', () => { closeMenu(); toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
     // 📋 في الخاص: المهام المفتوحة اللي نزّلتها للشخص ده، وزرار «⏰ فكّره» لكل واحدة
     const tasksPanel = async () => {
       if (!panel.hidden && panel.dataset.kind === 'tasks') { panel.hidden = true; return; }
@@ -484,15 +501,15 @@ export async function render({ store, member, user, brands = [] }) {
     // سحب ملفات على المحادثة
     pane.ondragover = ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); pane.classList.add('drop'); } };
     pane.ondragleave = ev => { if (!pane.contains(ev.relatedTarget)) pane.classList.remove('drop'); };
-    const inputRow = h('div', { class: 'chat-input' }, tools, input, sendBtn);
+    const inputRow = h('div', { class: 'chat-input' }, pill, sendBtn, fileIn, camIn);
     pane.ondrop = ev => { ev.preventDefault(); pane.classList.remove('drop'); const fs = [...(ev.dataTransfer?.files || [])]; if (fs.length) sendFiles(fs); };
-    pane.replaceChildren(
-      h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
+    const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
-        h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute)),
+        h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute));
+    pane.replaceChildren(head, selHead,
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
-      recBar, inputRow, alertBox, thr);
+      recBar, inputRow, alertBox, noteBox, thr);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
     // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
@@ -523,24 +540,112 @@ export async function render({ store, member, user, brands = [] }) {
             judge && st === 'done' && last ? [ok, redo] : null,
             last ? undoOk : null,
             !mineT && st === 'open' && canNudge(member) && last ? nudge : null,
-            (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t); } }, '💬 كلّمه') : null,
+            (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t, ev); } }, '💬 كلّمه') : null,
             h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
           msgEl));
     };
     // لينك مكان الشغل: بيفتح القسم على التاب والمرحلة (رحلة المنتج ← «مطلوب مني» عند الجزء ده)
     const linkChip = l => h('a', { class: 'msg-link', href: `#/${l.brandId}/${l.module}`, onclick: () => { if (l.tab) sessionStorage.setItem('mahal_tab', l.tab); if (l.step) sessionStorage.setItem('mahal_jstep', l.step); if (l.item) sessionStorage.setItem('mahal_jitem', `${l.item}:${l.step || ''}`); if (l.lib) sessionStorage.setItem('mahal_lib', JSON.stringify(l.lib)); } },
       h('span', {}, l.icon || '🔗'), h('b', {}, l.label), h('small', {}, 'افتح ←'));
-    // لمس زي واتساب: ضغطة مطوّلة = أزرار الرسالة، وسحبها يمين = رد بالاقتباس
+    // ── زي واتساب: ضغطة مطوّلة = تحديد الرسالة وشريط أوامر فوق، وكليك يمين (أو ⌄) = قايمة الرسالة ──
+    const selIds = new Map(); // id → الرسالة
+    const note = t => { noteBox.textContent = t; noteBox.hidden = false; clearTimeout(note.t); note.t = setTimeout(() => { noteBox.hidden = true; }, 2200); };
+    const canDel = m => !m.deleted && (m.from === s.email || boss);
+    const canEdit = m => m.from === s.email && !m.deleted && !m.sticker && !m.task && Date.now() - new Date(m.at) < 7 * 86400000;
+    const canFwd = m => !m.deleted && (m.sticker || m.text || m.file || m.link || m.links?.length || m.task);
+    const copyMsgs = list => { const l = list.filter(m => m.text); if (!l.length) return; navigator.clipboard?.writeText(l.map(m => l.length > 1 ? `${m.name}: ${m.text}` : m.text).join('\n')).then(() => note(l.length > 1 ? `📋 اتنسخت ${l.length} رسايل` : '📋 اتنسخت'), () => {}); };
+    const delMsgs = async list => {
+      if (!list.length || !(await uiConfirm(list.length > 1 ? `تمسح ${list.length} رسايل عند الكل؟` : 'تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true }))) return;
+      for (const m of list) await act(m, 'delete');
+    };
+    const seenInfo = m => uiAlert(seenBy(m).length ? 'شافها: ' + seenBy(m).join('، ') : 'لسه محدش شافها.', { title: '👁 مين شاف رسالتك' });
+    // كل اللي ينفع يتعمل في رسالة (القايمة وشريط التحديد بياخدوا منها)
+    const actions = (m, inThr) => m.deleted ? [] : [
+      !inThr && { k: 'reply', icon: '↩️', label: 'رد', run: () => startReply(m) },
+      !inThr && !m.thread && { k: 'thread', icon: '🧵', label: 'رد في موضوع', run: () => openThread(m) },
+      canFwd(m) && { k: 'fwd', icon: '↪️', label: 'تحويل', run: () => forwardPick([m]) },
+      m.text && { k: 'copy', icon: '📋', label: 'نسخ', run: () => copyMsgs([m]) },
+      canPinHere && !inThr && { k: 'pin', icon: '📌', label: 'تثبيت', run: () => act(m, 'pin') },
+      canEdit(m) && { k: 'edit', icon: '✏️', label: 'تعديل', run: () => startEdit(m) },
+      isLeader(member) && !m.sticker && { k: 'task', icon: '✅', label: 'اعملها مهمة', run: () => toTask(m) },
+      m.from === s.email && !isDm && !inThr && { k: 'info', icon: 'ℹ️', label: 'مين شافها', run: () => seenInfo(m) },
+      !inThr && { k: 'select', icon: '☑️', label: 'تحديد', run: () => selToggle(m) },
+      canDel(m) && { k: 'del', icon: '🗑️', label: 'مسح', danger: true, run: () => delMsgs([m]) },
+    ].filter(Boolean);
+    // القايمة: تفاعلات فوق + الأوامر (زي واتساب ويب)
+    let menuEl = null;
+    const closeMenu = () => { menuEl?.remove(); menuEl = null; };
+    const openMenu = (m, inThr, x, y, only = null) => {
+      closeMenu(); if (m.deleted) return;
+      const list = actions(m, inThr).filter(a => !only || only.includes(a.k));
+      menuEl = h('div', { class: 'msg-menu', role: 'menu' },
+        only ? null : h('div', { class: 'mm-reacts' }, REACTIONS.map(r => h('button', { class: (m.reactions?.[r] || []).includes(s.email) ? 'on' : '', title: 'تفاعل', onclick: () => { closeMenu(); act(m, 'react', { emoji: r }); } }, r))),
+        list.map(a => h('button', { class: 'mm-row' + (a.danger ? ' danger' : ''), role: 'menuitem', onclick: () => { closeMenu(); a.run(); } }, h('span', {}, a.icon), a.label)));
+      document.body.append(menuEl);
+      const r = menuEl.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+      menuEl.style.left = Math.max(6, Math.min(x - (x > W / 2 ? r.width : 0), W - r.width - 6)) + 'px';
+      menuEl.style.top = Math.max(6, Math.min(y, H - r.height - 6)) + 'px';
+      menuEl.querySelector('button')?.focus({ preventScroll: true });
+    };
+    // التحديد (ضغطة مطوّلة على الموبايل، أو «☑️ تحديد»): الرسايل المختارة بتتلوّن والهيدر بيبقى أوامر
+    const selClear = () => { if (!selIds.size) return; selIds.clear(); paintSel(); };
+    function selToggle(m) { if (m.deleted) return; selIds.has(m.id) ? selIds.delete(m.id) : selIds.set(m.id, m); navigator.vibrate?.(10); paintSel(); }
+    const selBtn = (icon, title, run, danger) => h('button', { class: 'link' + (danger ? ' danger' : ''), title, onclick: run }, icon);
+    function paintSel() {
+      for (const [k, m] of selIds) { const cur = last.find(x => x.id === k); if (!cur || cur.deleted) selIds.delete(k); else selIds.set(k, cur); }
+      const l = [...selIds.values()].sort((a, b) => String(a.at).localeCompare(String(b.at))), one = l.length === 1 ? l[0] : null;
+      head.hidden = !!l.length; selHead.hidden = !l.length; pane.classList.toggle('selecting', !!l.length);
+      selHead.replaceChildren(!l.length ? '' : h('button', { class: 'link sel-x', title: 'إلغاء التحديد (Esc)', onclick: selClear }, '✕'), l.length ? h('b', { class: 'sel-n' }, l.length) : null,
+        h('span', { class: 'chat-head-tools' },
+          one ? selBtn('↩️', 'رد', () => { selClear(); startReply(one); }) : null,
+          l.length && l.every(canFwd) ? selBtn('↪️', 'تحويل', () => forwardPick(l)) : null,
+          l.some(m => m.text) ? selBtn('📋', 'نسخ', () => { copyMsgs(l); selClear(); }) : null,
+          one && canEdit(one) ? selBtn('✏️', 'تعديل', () => { selClear(); startEdit(one); }) : null,
+          l.length && l.every(canDel) ? selBtn('🗑️', 'مسح', async () => { await delMsgs(l); selClear(); }, true) : null,
+          one ? h('button', { class: 'link', title: 'أكتر', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); const m = one; selClear(); openMenu(m, false, r.left, r.bottom + 4, ['thread', 'pin', 'task', 'info']); } }, '⋮') : null));
+      paint();
+    }
+    const escSel = ev => { if (!pane.isConnected) return document.removeEventListener('keydown', escSel); if (ev.key === 'Escape') { if (menuEl) closeMenu(); else selClear(); } };
+    document.addEventListener('keydown', escSel);
+    // ↪️ تحويل لمحادثة أو أكتر (لحد 5): المحتوى بيتنقل من الرسالة الأصلية على السيرفر
+    const forwardPick = msgsToFwd => {
+      closeMenu();
+      const chosen = new Map(), fq = h('input', { type: 'search', class: 'chat-search', placeholder: '🔍 دوّر على محادثة…' });
+      const listEl = h('div', { class: 'fwd-list' }), foot = h('div', { class: 'fwd-foot' });
+      const pop = h('div', { class: 'fwd-pop' }, h('div', { class: 'fwd-box' },
+        h('div', { class: 'fwd-head' }, h('button', { class: 'link', title: 'إلغاء', onclick: () => pop.remove() }, '✕'), h('b', {}, msgsToFwd.length > 1 ? `↪️ تحويل ${msgsToFwd.length} رسايل لـ…` : '↪️ تحويل لـ…')),
+        fq, listEl, foot));
+      const drawF = () => {
+        const t = fq.value.trim().toLowerCase();
+        listEl.replaceChildren(...entries().filter(x => !t || (x.full || x.name).toLowerCase().includes(t)).sort((a, z) => String(z.doc?.lastAt || '').localeCompare(String(a.doc?.lastAt || ''))).slice(0, 80).map(x =>
+          h('button', { class: 'fwd-row' + (chosen.has(x.id) ? ' on' : ''), onclick: () => { if (chosen.has(x.id)) chosen.delete(x.id); else if (chosen.size < 5) chosen.set(x.id, x); else note('أقصى حاجة 5 محادثات'); drawF(); } },
+            x.dm ? avatar(x.name, x.dm) : avatar(x.name, x.id, x.icon), h('span', { class: 'fwd-name' }, h('b', {}, x.name), h('small', { class: 'muted' }, x.group || '')), h('span', { class: 'fwd-ck' }, chosen.has(x.id) ? '✓' : ''))));
+        foot.hidden = !chosen.size;
+        foot.replaceChildren(h('small', {}, [...chosen.values()].map(x => x.name).join('، ')), h('button', { class: 'chat-send', title: 'ابعت', onclick: sendF }, '➤'));
+      };
+      const sendF = async () => {
+        const to = [...chosen.values()], list = [...msgsToFwd].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+        foot.querySelector('button').disabled = true;
+        try { for (const c of to) for (const m of list) await store.chatSend(c.id, '', c.name, { fwd: { chat: id, id: m.id } }); }
+        catch (err) { pop.remove(); return fail(err); }
+        pop.remove(); selClear(); note(`↪️ اتحوّلت لـ ${to.map(x => x.name).join('، ')}`);
+        if (to.length === 1 && to[0].id !== id) openChat(to[0].id);
+      };
+      fq.addEventListener('input', drawF); drawF(); pane.append(pop);
+      if (matchMedia('(min-width: 800px)').matches) fq.focus();
+    };
+    // لمس زي واتساب: ضغطة مطوّلة = تحديد الرسالة، وسحبها يمين أو شمال = رد بالاقتباس
     const SWIPE_GO = 56;
+    let eatUntil = 0; // مشترك: الرسايل بتترسم من جديد بعد التحديد، فالـ click اللي بعد الضغطة المطوّلة بيقع على عنصر جديد
     const gestures = (el, row, m, inThr) => {
       if (m.deleted) return;
-      let x0 = 0, y0 = 0, dx = 0, timer = null, swiping = false, down = false, longed = false, eatUntil = 0;
+      let x0 = 0, y0 = 0, dx = 0, timer = null, swiping = false, down = false, longed = false;
       const stop = () => { clearTimeout(timer); timer = null; };
-      const openActs = () => { (row.closest('.chat-pane') || msgs).querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.add('act'); actId = m.id; };
+      const openActs = () => { if (inThr) { const r = el.getBoundingClientRect(); openMenu(m, true, r.left + r.width / 2, r.top); } else selToggle(m); };
       const start = (x, y, target) => {
         if (target.closest('a,button,audio,input,textarea')) return;
         x0 = x; y0 = y; dx = 0; down = true; longed = false; swiping = false; el.style.transition = '';
-        timer = setTimeout(() => { timer = null; if (swiping || !down) return; longed = true; navigator.vibrate?.(15); openActs(); }, 450);
+        timer = setTimeout(() => { timer = null; if (swiping || !down) return; longed = true; eatUntil = Date.now() + 1500; navigator.vibrate?.(15); openActs(); }, 420);
       };
       // بيرجع true لو السحبة بقت أفقية (عشان نمنع سكرول الصفحة)
       const move = (x, y, canSwipe) => {
@@ -570,28 +675,23 @@ export async function render({ store, member, user, brands = [] }) {
       el.addEventListener('touchstart', ev => { if (ev.touches.length !== 1) return end(); const t = ev.touches[0]; start(t.clientX, t.clientY, ev.target); }, { passive: true });
       el.addEventListener('touchmove', ev => { const t = ev.touches[0]; if (t && move(t.clientX, t.clientY, true) && ev.cancelable) ev.preventDefault(); }, { passive: false });
       el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
-      // الماوس: ضغطة مطوّلة بس
-      el.addEventListener('mousedown', ev => { if (ev.button || ev.sourceCapabilities?.firesTouchEvents) return; start(ev.clientX, ev.clientY, ev.target); });
-      el.addEventListener('mousemove', ev => move(ev.clientX, ev.clientY, false));
-      el.addEventListener('mouseup', end); el.addEventListener('mouseleave', () => { if (down) end(); });
       // الـ click اللي بييجي فورًا بعد ضغطة مطوّلة أو سحبة مايقفلش الأزرار. أندرويد ساعات مابيبعتوش،
       // فالبلع بوقت قصير بس ولا يلمس أي زرار جوه الرسالة (كان بيبلع ↩️ اللي بعدها)
-      el.addEventListener('click', ev => { if (Date.now() < eatUntil && !ev.target.closest('a,button')) ev.stopImmediatePropagation(); eatUntil = 0; }, true);
-      el.addEventListener('contextmenu', ev => { if (matchMedia('(hover: none)').matches) ev.preventDefault(); });
+      el.addEventListener('click', ev => { if (Date.now() < eatUntil && (!ev.target.closest('a,button') || ev.target.closest('.react-pop'))) { ev.stopImmediatePropagation(); ev.preventDefault(); } eatUntil = 0; }, true);
+      // كليك يمين = قايمة الرسالة (على الموبايل الضغطة المطوّلة بتعمل التحديد بدلها)
+      el.addEventListener('contextmenu', ev => { if (ev.target.closest('a[href]:not(.msg-quote), audio')) return; ev.preventDefault(); if (matchMedia('(hover: hover)').matches && !down) openMenu(m, inThr, ev.clientX, ev.clientY); });
+      // تاب وانت بتحدد = ضيف/شيل الرسالة
+      el.addEventListener('click', ev => { if (selIds.size && !inThr && !ev.target.closest('a,button,audio')) { ev.stopPropagation(); selToggle(m); } });
     };
     // رسالة واحدة: الفقاعة + الرد المقتبس + التفاعلات + أزرار (رد، تفاعل، تعديل، مسح، نسخ)
     const bubble = (m, first, lastOfRun, inThr = false) => {
       const mine = m.from === s.email;
       const reacts = Object.entries(m.reactions || {}).filter(([, l]) => l?.length);
-      const bar = m.deleted ? null : h('div', { class: 'msg-acts' },
-        REACTIONS.slice(0, 6).map(r => h('button', { title: 'تفاعل', onclick: ev => { ev.stopPropagation(); act(m, 'react', { emoji: r }); } }, r)),
-        !inThr && !m.thread ? h('button', { title: 'رد في موضوع (الردود تتجمّع لوحدها)', onclick: ev => { ev.stopPropagation(); openThread(m); } }, '🧵') : null,
-        !inThr ? h('button', { title: 'رد بالاقتباس في الشات', onclick: ev => { ev.stopPropagation(); startReply(m); } }, '↩️') : null,
-        !m.sticker ? h('button', { title: 'نسخ', onclick: ev => { ev.stopPropagation(); navigator.clipboard?.writeText(m.text); } }, '📋') : null,
-        mine && !m.sticker && !m.task && Date.now() - new Date(m.at) < 7 * 86400000 ? h('button', { title: 'عدّل الرسالة', onclick: ev => { ev.stopPropagation(); startEdit(m); } }, '✏️') : null,
-        canPinHere ? h('button', { title: 'ثبّت فوق المحادثة', onclick: ev => { ev.stopPropagation(); act(m, 'pin'); } }, '📌') : null,
-        isLeader(member) && !m.sticker ? h('button', { title: 'اعملها مهمة', onclick: ev => { ev.stopPropagation(); toTask(m); } }, '✅') : null,
-        mine || boss ? h('button', { title: 'مسح', onclick: async ev => { ev.stopPropagation(); if (await uiConfirm('تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true })) act(m, 'delete'); } }, '🗑️') : null);
+      const sel = !inThr && selIds.has(m.id);
+      // ⌄ على الكمبيوتر (بيظهر مع الماوس) بيفتح نفس قايمة الكليك يمين
+      const more = m.deleted ? null : h('button', { class: 'msg-more', title: 'خيارات', onclick: ev => { ev.stopPropagation(); const r = ev.currentTarget.getBoundingClientRect(); openMenu(m, inThr, r.left, r.bottom + 2); } }, '⌄');
+      // تفاعل سريع فوق الرسالة لما تكون هي بس المحددة (زي واتساب)
+      const pop = sel && selIds.size === 1 ? h('div', { class: 'react-pop' }, REACTIONS.slice(0, 7).map(r => h('button', { class: (m.reactions?.[r] || []).includes(s.email) ? 'on' : '', onclick: ev => { ev.stopPropagation(); selClear(); act(m, 'react', { emoji: r }); } }, r))) : null;
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
         : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)
@@ -600,20 +700,19 @@ export async function render({ store, member, user, brands = [] }) {
         : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
       const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },
         h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
-      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : '') + (actId === m.id ? ' act' : ''), 'data-id': m.id },
+      const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : '') + (sel ? ' sel' : ''), 'data-id': m.id },
         !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
-        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : ''), onclick: ev => { if (ev.target.closest('a,button')) return; const on = row.classList.contains('act'); msgs.querySelectorAll('.msg-row.act').forEach(x => x.classList.remove('act')); row.classList.toggle('act', !on); actId = on ? null : m.id; } },
+        h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : '') },
+          pop, more,
+          m.fwd && !m.deleted ? h('small', { class: 'msg-fwd' }, '↪️ محوّلة') : null,
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           !inThr && m.thread && m.echo ? h('a', { class: 'msg-inthr', onclick: ev => { ev.stopPropagation(); openThread({ id: m.thread }); } }, '🧵 رد في موضوع · افتحه') : null,
           quote, body, m.link && !m.deleted ? linkChip(m.link) : null, !m.deleted && Array.isArray(m.links) ? m.links.map(linkChip) : null,
           h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
             mine && !m.deleted ? ticks(m) : null),
           mine && !m.deleted && !isDm && !inThr ? seenLine(m) : null,
-          !inThr && m.threadN ? threadChip(m) : null,
-          bar),
+          !inThr && m.threadN ? threadChip(m) : null),
         );
-      // أي زرار في أزرار الرسالة (تفاعل، رد، تعديل…) بيقفلها بعد ما يشتغل
-      bar?.addEventListener('click', ev => { if (ev.target.closest('button')) { actId = null; setTimeout(() => row.classList.remove('act'), 0); } }, true);
       gestures(row.querySelector('.msg'), row, m, inThr);
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
