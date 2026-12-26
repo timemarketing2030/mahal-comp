@@ -378,15 +378,30 @@ export const GEMINI_TOOLS = [{ functionDeclarations: TOOLS.map(t => ({ name: t.n
 
 export class GeminiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export async function runTurnGemini({ apiKey, model = DEFAULT_GEMINI, system, contents, deps, fetchImpl = fetch }) {
+// طلب Gemini بمهلة (من غير مهلة كان بيعلّق لحد 9 دقايق) وإعادة محاولة لو جوجل عليها ضغط (503/500)
+export async function geminiPost(url, apiKey, body, { fetchImpl = fetch, timeoutMs = 60e3, tries = 3, wait = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+  for (let i = 1; ; i++) {
+    let r, j;
+    try {
+      r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeoutMs) });
+      j = await r.json().catch(() => ({}));
+    } catch (e) {
+      if (e?.name !== 'TimeoutError' && e?.name !== 'AbortError') throw e;
+      throw new GeminiError(504, 'Gemini اتأخر في الرد.');
+    }
+    if (r.ok) return j;
+    const err = new GeminiError(r.status, j?.error?.message || `Gemini ${r.status}`);
+    if (!(r.status === 503 || r.status === 500) || i >= tries) throw err;
+    await wait(1500 * i);
+  }
+}
+
+export async function runTurnGemini({ apiKey, model = DEFAULT_GEMINI, system, contents, deps, fetchImpl = fetch, gopts = {} }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const proposals = [], usage = { input: 0, output: 0 };
   let text = '';
   for (let round = 0; round < MAX_ROUNDS; round++) {
-    const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, tools: GEMINI_TOOLS }) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new GeminiError(r.status, j?.error?.message || `Gemini ${r.status}`);
+    const j = await geminiPost(url, apiKey, { systemInstruction: { parts: [{ text: system }] }, contents, tools: GEMINI_TOOLS }, { fetchImpl, ...gopts });
     usage.input += j.usageMetadata?.promptTokenCount || 0; usage.output += (j.usageMetadata?.candidatesTokenCount || 0) + (j.usageMetadata?.thoughtsTokenCount || 0);
     const cand = j.candidates?.[0];
     if (!cand?.content?.parts?.length) { text ||= cand?.finishReason === 'SAFETY' ? 'معلش، مقدرش أساعد في الطلب ده.' : '…'; break; }
@@ -421,10 +436,7 @@ export async function aiOnce({ cfg, system, prompt, fetchImpl = fetch }) {
   if (cfg.gemini?.apiKey) {
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.gemini.model || DEFAULT_GEMINI)}:generateContent`;
-      const r = await fetchImpl(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': cfg.gemini.apiKey },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }) });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new GeminiError(r.status, j?.error?.message || `Gemini ${r.status}`);
+      const j = await geminiPost(url, cfg.gemini.apiKey, { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt }] }] }, { fetchImpl });
       const t = (j.candidates?.[0]?.content?.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('').trim();
       if (t) return t;
       if (!cfg.claude?.apiKey) throw new GeminiError(500, 'Gemini مارجّعش نص.');
@@ -497,6 +509,7 @@ export function engineErrorText(engine, e) {
     : 'رصيد Claude خلص. مدير النظام يشحن الرصيد من console.anthropic.com ← Billing.';
   if (e?.status === 401 || e?.status === 403) return `مفتاح ${who} مش شغال. مدير النظام يحط مفتاح جديد من الإدارة.`;
   if (e?.status === 429) return engine === 'gemini' ? 'الحد المجاني بتاع Gemini خلص للنهارده (أو ضغط لحظي). جرّب بعد شوية أو علّم «تقيل» عشان يروح لـ Claude.' : 'ضغط كتير على Claude. جرّب بعد دقيقة.';
-  if (e?.status >= 500) return `${who} واقع دلوقتي من عندهم. جرّب بعد شوية.`;
+  if (e?.status === 504) return `${who} اتأخر في الرد. جرّب تاني بعد شوية أو علّم «تقيل».`;
+  if (e?.status >= 500) return `${who} عليه ضغط أو واقع من عندهم دلوقتي. جرّب بعد دقيقة.`;
   return `المساعد مارَدّش (${who}${e?.status ? '، كود ' + e.status : ''}). جرّب تاني، ولو اتكرر بلّغ مدير النظام.`;
 }
