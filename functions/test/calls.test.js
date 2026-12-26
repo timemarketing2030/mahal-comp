@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL } from '../src/calls.js';
+import { secretProblem } from '../src/calls-check.js';
+import { readFileSync } from 'node:fs';
 
 const K = { url: 'wss://demo-x1.livekit.cloud', key: 'APIabcdefgh12', secret: 's'.repeat(43) };
 const part = (t, i) => JSON.parse(Buffer.from(t.split('.')[i], 'base64url').toString());
@@ -11,6 +13,20 @@ test('بيانات الربط: اللينك بأي شكل، وأي دومين ت
   for (const url of ['', 'wss://evil.com', 'wss://livekit.cloud.evil.com', 'http://demo.livekit.cloud', 'wss://demo.livekit.cloud:8080', 'https://evil.com/a.livekit.cloud', 'https://a.livekit.cloud@evil.com']) assert.ok(cleanKeys({ ...K, url }).error, url);
   assert.match(cleanKeys({ ...K, key: '' }).error, /Key/);
   assert.match(cleanKeys({ ...K, secret: 'قصير' }).error, /Secret/);
+  // حروف مخفية ومسافات من النسخ بتتشال، وأي سر شكله مختلف بيعدّي لـ LiveKit يحكم
+  assert.deepEqual(cleanKeys({ url: '\u200f' + K.url + '\u200e', key: ' ' + K.key + '\u200b', secret: `\u202b"${K.secret}"\n` }), K);
+  assert.equal(secretProblem('aB3+/=.~'.repeat(5)), '');
+});
+
+test('رسالة السر بتقول الغلطة بالظبط من غير ما تعرضه', () => {
+  assert.match(secretProblem(''), /فاضية/);
+  assert.match(secretProblem(K.key, K.key), /هو الـ API Key/);
+  assert.match(secretProblem('APIzzzzzzzzzzzz', K.key), /هو الـ API Key/);
+  assert.match(secretProblem(mintToken(K, { video: {} })), /Token/);
+  assert.match(secretProblem(K.url), /لينك المشروع/);
+  assert.match(secretProblem('•'.repeat(40)), /متغطي/);
+  assert.match(secretProblem('سر'.repeat(20)), /مش إنجليزي/);
+  assert.match(secretProblem('abc12345'), /8 حرف/); assert.ok(!secretProblem('abc12345').includes('abc12345'));
 });
 
 test('إذن الدخول: توقيع صح، غرفة واحدة، ومدة قصيرة', () => {
@@ -49,4 +65,9 @@ test('نتيجة التجربة بتتنضّف قبل الحفظ', () => {
   const r = cleanTrial({ ok: true, path: 'relay-tls', proto: 'tls', rtt: 88.6, secs: -4, people: 'x', region: '<b>UAE', extra: 'زيادة', error: 'قديم' });
   assert.equal(r.rtt, 89); assert.equal(r.secs, null); assert.equal(r.people, null); assert.equal(r.region, 'bUAE'); assert.equal(r.error, ''); assert.equal(r.extra, undefined);
   assert.equal(cleanTrial({ path: 'zz' }).path, null); assert.equal(cleanTrial(null).ok, false);
+});
+
+test('نسخة الفحص في الواجهة هي هي بتاعة السيرفر', () => {
+  const r = p => readFileSync(new URL(p, import.meta.url), 'utf8');
+  assert.equal(r('../../src/modules/calls-check.js'), r('../src/calls-check.js'));
 });
