@@ -1235,7 +1235,16 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     .filter(e => e !== me.email && members.some(m => m.email === e && chat.canChat(m, id, doc))).slice(0, 30);
   // رد على رسالة: بناخد نسخة صغيرة منها من السيرفر (مش من المتصفح)
   const rid = String(req.data?.replyTo || '');
-  const reply = /^[\w-]{1,40}$/.test(rid) ? chat.replyOf(rid, (await ref.collection('messages').doc(rid).get()).data()) : null;
+  let reply = /^[\w-]{1,40}$/.test(rid) ? chat.replyOf(rid, (await ref.collection('messages').doc(rid).get()).data()) : null;
+  // «رد خاص» على رسالة في جروب/قناة: الاقتباس بييجي من المحادثة الأصلية (لازم تكون تقدر تشوفها)
+  const rf = req.data?.replyFrom;
+  if (!reply && rf && typeof rf === 'object') {
+    const rc = String(rf.chat || ''), rm = String(rf.id || '');
+    if (chat.parseChatId(rc) && rc !== id && /^[\w-]{1,40}$/.test(rm)) {
+      const rdoc = (await db.doc(`${WS}/chats/${rc}`).get()).data() || null;
+      if (chat.canChat(me, rc, rdoc)) { const q = chat.replyOf(rm, (await db.doc(`${WS}/chats/${rc}/messages/${rm}`).get()).data()); if (q) reply = { ...q, chat: rc, where: chat.cleanText(rf.where).slice(0, 60) }; }
+    }
+  }
   // رسالة عن مهمة (من «💬» في المهمة): بنربطها بكارت المهمة لو ليه علاقة بيها
   const tid = String(req.data?.taskId || '');
   let task = null;

@@ -102,7 +102,7 @@ export function startChat({ user, member, brands }) {
 }
 export function stopChat() { offs.forEach(f => { try { f?.(); } catch {} }); offs = []; }
 
-export const isUnread = (id, c, s = state) => !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
+export const isUnread = (id, c, s = state) => (s.prefs.unread || []).includes(id) || !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
 // حد عملك منشن في المحادثة دي ولسه مافتحتهاش (حتى لو كاتمها)
 export const isMentioned = (id, c, s = state) => { const at = c?.mentionAt?.[s.email]; return !!at && (!s.prefs.reads?.[id] || at > s.prefs.reads[id]); };
 // عدد المحادثات اللي فيها منشن ليك لسه ماشفتوش (لزرار الشات العايم)

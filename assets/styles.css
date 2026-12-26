@@ -1149,3 +1149,20 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 }
 .chat-where .cw-t { display:block; padding:4px 18px 6px; color:#667781; font-size:.78em; border-bottom:1px solid #eef0f1; margin-bottom:4px; }
 .chat-head[hidden] { display:none; }
+/* باقي مزايا واتساب */
+.chat-filters { display:flex; gap:6px; overflow-x:auto; padding:2px 10px 8px; scrollbar-width:none; } .chat-filters::-webkit-scrollbar { display:none; }
+.chat-chip { flex:none; border:0; background:#f0f2f5; color:#54656f; border-radius:16px; padding:5px 12px; font:inherit; font-size:.85em; cursor:pointer; white-space:nowrap; }
+.chat-chip.on { background:#d9fdd3; color:#008069; font-weight:700; } .chat-chip b { margin-inline-start:5px; background:#25d366; color:#fff; border-radius:10px; padding:0 6px; font-size:.85em; }
+.chat-item .pin-ic { font-size:.75em; opacity:.7; }
+.star-item .star-ic { width:38px; text-align:center; font-size:1.3em; flex:none; }
+.msg-quote.priv { border-inline-start-color:#00a884; } .msg-quote .q-where { font-weight:400; color:#667781; }
+.aud-speed { border:0; background:#e9edef; color:#54656f; border-radius:12px; padding:1px 7px; font:inherit; font-size:.75em; font-weight:700; cursor:pointer; flex:none; }
+.chat-title { cursor:pointer; }
+.chat-info { position:absolute; inset:0; z-index:19; background:#fff; display:flex; flex-direction:column; }
+@media (min-width: 1000px) { .chat-info { inset-inline-start:auto; width:380px; box-shadow:0 0 16px rgba(0,0,0,.15); } }
+.ci-tabs { display:flex; gap:6px; overflow-x:auto; padding:10px; border-bottom:1px solid #eef0f1; scrollbar-width:none; }
+.ci-body { flex:1; overflow:auto; padding:10px; display:flex; flex-direction:column; gap:2px; }
+.ci-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:4px; } .ci-grid img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:6px; display:block; }
+.ci-row { display:flex; justify-content:space-between; align-items:center; gap:10px; width:100%; padding:9px 6px; border:0; border-bottom:1px solid #f2f3f4; background:none; font:inherit; text-align:start; color:inherit; text-decoration:none; cursor:pointer; min-width:0; }
+.ci-row > span:first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; } .ci-row small { flex:none; }
+.ci-url { color:#027eb5; }

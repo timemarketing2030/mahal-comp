@@ -6,6 +6,7 @@ import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core
 import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
 import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
+import { undoToast } from '../core/undo.js';
 
 const when = iso => {
   if (!iso) return '';
@@ -47,6 +48,29 @@ const listTime = iso => {
 };
 
 const currentId = () => decodeURIComponent(location.hash.split('/')[3] || '');
+// قايمة صغيرة جنب الضغطة (كليك يمين أو ضغطة مطوّلة على محادثة): rows = [[أيقونة، كلمة، دالة، خطر؟]]
+let popEl = null;
+const popClose = () => { popEl?.remove(); popEl = null; document.removeEventListener('pointerdown', popOut, true); };
+const popOut = e => { if (!e.target.closest?.('.chat-pop')) popClose(); };
+function popMenu(x, y, rows, title) {
+  popClose();
+  popEl = h('div', { class: 'msg-menu chat-pop', role: 'menu' }, title ? h('small', { class: 'cw-t' }, title) : null,
+    rows.filter(Boolean).map(([icon, label, run, danger]) => h('button', { class: 'mm-row' + (danger ? ' danger' : ''), role: 'menuitem', onclick: () => { popClose(); run(); } }, h('span', {}, icon), label)));
+  document.body.append(popEl);
+  const r = popEl.getBoundingClientRect();
+  popEl.style.left = Math.max(6, Math.min(x - (x > innerWidth / 2 ? r.width : 0), innerWidth - r.width - 6)) + 'px';
+  popEl.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + 'px';
+  setTimeout(() => document.addEventListener('pointerdown', popOut, true), 0);
+}
+// ضغطة مطوّلة (لمس) أو كليك يمين على عنصر = fn(x, y)، والضغطة العادية اللي بعدها ماتتحسبش
+function onHold(el, fn) {
+  let t = null, x = 0, y = 0, held = false;
+  el.addEventListener('touchstart', e => { const p = e.touches[0]; x = p.clientX; y = p.clientY; held = false; t = setTimeout(() => { held = true; navigator.vibrate?.(15); fn(x, y); }, 450); }, { passive: true });
+  el.addEventListener('touchmove', e => { const p = e.touches[0]; if (Math.abs(p.clientX - x) + Math.abs(p.clientY - y) > 10) clearTimeout(t); }, { passive: true });
+  el.addEventListener('touchend', () => clearTimeout(t));
+  el.addEventListener('click', e => { if (held) { e.preventDefault(); e.stopImmediatePropagation(); held = false; } }, true);
+  el.addEventListener('contextmenu', e => { e.preventDefault(); if (matchMedia('(hover: hover)').matches) fn(e.clientX, e.clientY); });
+}
 
 export async function render({ store, member, user, brands = [] }) {
   const people = {};
@@ -70,6 +94,17 @@ export async function render({ store, member, user, brands = [] }) {
   const find = id => entries().find(e => e.id === id) || (id.startsWith('dm~') ? { id, name: dmName(id, chatState().email, people), dm: id.split('~').slice(1).find(x => x !== chatState().email), group: 'رسايل خاصة' } : null);
 
   const openRest = new Set(); // براندات فاتح فيها «باقي الأقسام»
+  // زي واتساب: فلاتر فوق القايمة، ومحادثات متثبتة، و«علّمها مش مقروءة»، والرسايل المميزة ⭐
+  let lf = 'all', pendingJump = '';
+  const prefs = () => chatState().prefs || {};
+  const savePrefs = patch => store.setChatPrefs(chatState().email, patch).catch(() => {});
+  const FILTERS = [['all', 'الكل'], ['unread', 'غير مقروءة'], ['dm', 'الخاص'], ['groups', 'الجروبات'], ['star', '⭐ المميزة']];
+  const chipsRow = h('div', { class: 'chat-filters' });
+  const togglePin = id => { const l = prefs().pinned || []; if (!l.includes(id) && l.length >= 5) return uiAlert('أقصى حاجة 5 محادثات متثبتة. شيل واحدة الأول.'); savePrefs({ pinned: l.includes(id) ? l.filter(x => x !== id) : [id, ...l] }); };
+  const markUnread = (id, on) => { const l = prefs().unread || []; savePrefs({ unread: on ? [...new Set([id, ...l])] : l.filter(x => x !== id) }); };
+  const toggleMute = id => { const l = prefs().muted || []; store.setChatPrefs(chatState().email, { muted: l.includes(id) ? l.filter(x => x !== id) : [...l, id] }).then(() => { if (id === active) openChat(id); }).catch(() => {}); };
+  const itemMenu = (e, x, y) => { const s = chatState(), pinned = (prefs().pinned || []).includes(e.id), unread = isUnread(e.id, e.doc, s), muted = (prefs().muted || []).includes(e.id);
+    popMenu(x, y, [[pinned ? '📍' : '📌', pinned ? 'شيل التثبيت' : 'ثبّتها فوق', () => togglePin(e.id)], [unread ? '✅' : '🔵', unread ? 'علّمها مقروءة' : 'علّمها مش مقروءة', () => unread ? (markUnread(e.id, false), store.setChatPrefs(s.email, { reads: { [e.id]: true } }).catch(() => {})) : markUnread(e.id, true)], [muted ? '🔔' : '🔕', muted ? 'شغّل الإشعارات' : 'اكتم الإشعارات', () => toggleMute(e.id)]], e.name); };
   function paintList() {
     if (!side.isConnected && side.childNodes.length) return;
     const s = chatState(), term = q.value.trim().toLowerCase();
@@ -81,23 +116,46 @@ export async function render({ store, member, user, brands = [] }) {
         h('span', { class: 'chips' },
           h('button', { class: 'pill', title: 'رسالة خاصة', onclick: () => newDm() }, '✉️ خاص'),
           isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null)),
-      q, listBox);
+      q, chipsRow, listBox);
+    chipsRow.replaceChildren(...FILTERS.map(([k, t]) => h('button', { class: 'chat-chip' + (lf === k ? ' on' : ''), onclick: () => { lf = k; paintList(); } }, t,
+      k === 'unread' ? (n => n ? h('b', {}, n) : null)(entries().filter(x => isUnread(x.id, x.doc, s) || isMentioned(x.id, x.doc, s)).length) : null)));
     const itemEl = e => {
       const unread = isUnread(e.id, e.doc, s), ment = isMentioned(e.id, e.doc, s), mutedC = (s.prefs.muted || []).includes(e.id);
       const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
-      return h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread || ment ? ' unread' : '') + (ment ? ' ment' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
+      const pinned = (prefs().pinned || []).includes(e.id);
+      const el = h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread || ment ? ' unread' : '') + (ment ? ' ment' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-name' },
           h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
           h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : 'لسه مفيش رسايل'),
-            mutedC ? h('small', {}, '🔕') : null, ment ? h('b', { class: 'ment-badge', title: 'حد عملك منشن هنا' }, '@ مطلوب') : unread ? h('i', { class: 'dot' }) : null)));
+            mutedC ? h('small', {}, '🔕') : null, pinned ? h('small', { class: 'pin-ic', title: 'متثبتة فوق' }, '📌') : null, ment ? h('b', { class: 'ment-badge', title: 'حد عملك منشن هنا' }, '@ مطلوب') : unread ? h('i', { class: 'dot' }) : null)));
+      onHold(el, (x, y) => itemMenu(e, x, y));
+      return el;
     };
     // الجديد الأول، وبعدين الأحدث
     const order = items => items.sort((a, b) => (isMentioned(b.id, b.doc, s) - isMentioned(a.id, a.doc, s)) || (isUnread(b.id, b.doc, s) - isUnread(a.id, a.doc, s)) || sortKey(b).localeCompare(sortKey(a)));
     const head = (t, items) => { const n = items.filter(e => isUnread(e.id, e.doc, s)).length; return h('small', { class: 'chat-group-t' }, t, n ? h('span', { class: 'chat-new' }, `${n} جديد`) : null); };
     const brandsN = new Set(list.filter(e => e.group === 'الأقسام').map(e => e.brandId)).size;
-    listBox.replaceChildren(...groups.flatMap(g => {
-      const items = list.filter(e => e.group === g);
+    // ⭐ المميزة: الرسايل اللي علّمتها، تدوس عليها تفتح المحادثة عندها
+    if (lf === 'star') {
+      const st = [...(prefs().starred || [])].reverse().filter(x => !term || (x.text + x.name + (find(x.chat)?.name || '')).toLowerCase().includes(term));
+      listBox.replaceChildren(...(st.length ? st.map(x => h('a', { class: 'chat-item star-item', onclick: () => { pendingJump = x.id; openChat(x.chat); } },
+        h('span', { class: 'star-ic' }, '⭐'), h('span', { class: 'chat-name' }, h('span', { class: 'row1' }, h('b', {}, x.name + ' · ' + (find(x.chat)?.name || '')), h('small', { class: 'tm' }, listTime(x.at))), h('span', { class: 'row2' }, h('small', { class: 'muted' }, x.text || '📎'))))) :
+        [h('p', { class: 'muted small', style: 'padding:14px' }, 'مفيش رسايل مميزة. اضغط مطوّل على أي رسالة (أو كليك يمين) واختار ⭐ تمييز.')]));
+      return;
+    }
+    // الفلاتر التانية: قايمة واحدة بالأحدث
+    if (lf !== 'all') {
+      const ok = e => lf === 'unread' ? isUnread(e.id, e.doc, s) || isMentioned(e.id, e.doc, s) : lf === 'dm' ? e.group === 'رسايل خاصة' : e.group === 'جروبات';
+      const l = order(list.filter(ok));
+      listBox.replaceChildren(...(l.length ? l.map(itemEl) : [h('p', { class: 'muted small', style: 'padding:14px' }, lf === 'unread' ? 'كله مقري 👌' : lf === 'dm' ? 'مفيش رسايل خاصة لسه.' : 'مفيش جروبات لسه.')]));
+      return;
+    }
+    // 📌 المتثبتة فوق كل حاجة (لحد 5)
+    const pins = (prefs().pinned || []).map(pid => list.find(e => e.id === pid)).filter(Boolean);
+    const pinBox = pins.length ? [h('div', { class: 'chat-group' }, h('small', { class: 'chat-group-t' }, '📌 متثبتة'), pins.map(itemEl))] : [];
+    listBox.replaceChildren(...pinBox, ...groups.flatMap(g => {
+      const items = list.filter(e => e.group === g && !pins.includes(e));
       if (!items.length) return [];
       if (g !== 'الأقسام') return [h('div', { class: 'chat-group' }, head(g, items), order(items).map(itemEl))];
       // الأقسام: كل براند لوحده، وأقسامك (أو اللي فيها جديد أو اللي فاتحها) ظاهرة، والباقي مقفول تحت «باقي الأقسام»
@@ -125,6 +183,7 @@ export async function render({ store, member, user, brands = [] }) {
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
+    let replyFrom = null; // 👤 رد خاص: { from: {chat,id,where}, q: {name,text} }
     let last = [], replyTo = null, editing = null, filter = '', aboutTask = null, aboutLink = null, aboutMulti = null; // aboutMulti = { links: [], tasks: [] } لما تختار أكتر من مهمة
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
     const input = h('textarea', { rows: 1, placeholder: 'اكتب رسالة…', maxlength: 4000 });
@@ -142,19 +201,20 @@ export async function render({ store, member, user, brands = [] }) {
     const ctxBar = h('div', { class: 'chat-ctx', hidden: true });
     const setCtx = () => {
       const m = editing || replyTo;
-      ctxBar.hidden = !m && !aboutTask && !aboutLink && !aboutMulti;
+      ctxBar.hidden = !m && !aboutTask && !aboutLink && !aboutMulti && !replyFrom;
       if (!m && aboutMulti) { const n = aboutMulti.links.length + aboutMulti.tasks.length; return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, `📋 رسالة عن ${n} حاجة`), h('small', {}, [...aboutMulti.links.map(l => l.label), ...aboutMulti.tasks.map(t => t.title)].join(' · '))), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutMulti = null; setCtx(); } }, '✕')); }
       if (!m && aboutLink && !aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '🧭 رسالة عن'), h('small', {}, aboutLink.icon, ' ', aboutLink.label)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutLink = null; aboutMulti = null; setCtx(); } }, '✕'));
       if (!m && aboutTask) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, '📋 رسالة عن المهمة'), h('small', {}, aboutTask.title)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { aboutTask = null; aboutMulti = null; setCtx(); } }, '✕'));
+      if (!m && replyFrom) return ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, `👤 رد خاص على ${replyFrom.q.name} · في ${replyFrom.from.where}`), h('small', {}, replyFrom.q.text)), h('button', { class: 'link', title: 'إلغاء', onclick: () => { replyFrom = null; setCtx(); } }, '✕'));
       if (!m) return ctxBar.replaceChildren();
       ctxBar.replaceChildren(h('span', { class: 'q' }, h('b', {}, editing ? '✏️ بتعدّل رسالتك' : '↩️ بترد على ' + (m.from === s.email ? 'نفسك' : m.name)), h('small', {}, m.sticker ? '🎭 ستيكر' : m.text)),
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
     };
-    const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; setCtx(); syncSend(); };
+    const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; replyFrom = null; setCtx(); syncSend(); };
     const post = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
-      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}), ...(aboutMulti && !extra.sticker ? { ...(aboutMulti.links.length ? { links: aboutMulti.links } : {}), ...(aboutMulti.tasks[0] ? { taskId: aboutMulti.tasks[0].id } : {}) } : {}) });
-        if (aboutMulti && !extra.sticker) { const more = aboutMulti.tasks.slice(1); aboutMulti = null; for (const t of more) await store.chatSend(id, '📋 ' + t.title, e.name, { taskId: t.id }).catch(() => {}); } replyTo = null; if (!extra.sticker) { aboutTask = null; aboutLink = null; } setCtx(); return true; }
+      try { await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : replyFrom && !extra.sticker ? { replyFrom: replyFrom.from } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}), ...(aboutMulti && !extra.sticker ? { ...(aboutMulti.links.length ? { links: aboutMulti.links } : {}), ...(aboutMulti.tasks[0] ? { taskId: aboutMulti.tasks[0].id } : {}) } : {}) });
+        if (aboutMulti && !extra.sticker) { const more = aboutMulti.tasks.slice(1); aboutMulti = null; for (const t of more) await store.chatSend(id, '📋 ' + t.title, e.name, { taskId: t.id }).catch(() => {}); } replyTo = null; if (!extra.sticker) { aboutTask = null; aboutLink = null; replyFrom = null; } setCtx(); return true; }
       catch (err) { fail(err); return false; }
       finally { sendBtn.disabled = false; }
     };
@@ -497,6 +557,29 @@ export async function render({ store, member, user, brands = [] }) {
       pinBar.replaceChildren(h('a', { class: 'q', onclick: () => jump(p.id) }, h('b', {}, '📌 مثبّتة · ' + p.name), h('small', {}, p.text)),
         canPinHere ? h('button', { class: 'link', title: 'شيل التثبيت', onclick: () => store.chatAct(id, p.id, 'unpin').catch(fail) }, '✕') : null);
     };
+    // ℹ️ معلومات المحادثة (زي واتساب): الوسائط، الملفات، اللينكات، المميزة، الأعضاء، والمخفية عندك
+    const infoPanel = (tab = 'media') => {
+      pane.querySelector('.chat-info')?.remove();
+      const all = last.filter(m => !m.deleted);
+      const imgs = all.filter(m => /^image\//.test(m.file?.type || '')), files = all.filter(m => m.file && !/^image\//.test(m.file.type || ''));
+      const links = all.flatMap(m => (String(m.text || '').match(URL_RE) || []).map(u => ({ u, m })));
+      const stars = all.filter(isStar), hid = hiddenHere(), hidMsgs = last.filter(m => hid.includes(m.id));
+      const members = e.doc?.members || (isDm ? id.split('~').slice(1) : []);
+      const tabs = [['media', `🖼️ الوسائط (${imgs.length})`], ['files', `📎 الملفات (${files.length})`], ['links', `🔗 اللينكات (${links.length})`], ['star', `⭐ المميزة (${stars.length})`], members.length ? ['people', `👥 الأعضاء (${members.length})`] : null, hid.length ? ['hidden', `🙈 مخفية عندك (${hid.length})`] : null].filter(Boolean);
+      const go = mid => { box.remove(); jump(mid); };
+      const row = (m, child) => h('button', { class: 'ci-row', onclick: () => go(m.id) }, child, h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)));
+      const body = tab === 'media' ? (imgs.length ? h('div', { class: 'ci-grid' }, imgs.map(m => h('a', { href: m.file.url, target: '_blank', rel: 'noopener' }, h('img', { src: m.file.url, loading: 'lazy', alt: '' })))) : h('p', { class: 'muted small' }, 'مفيش صور لسه.'))
+        : tab === 'files' ? (files.length ? files.map(m => h('a', { class: 'ci-row', href: m.file.url, target: '_blank', rel: 'noopener' }, h('span', {}, /^audio\//.test(m.file.type) ? '🎤 رسالة صوتية' : fileIcon(m.file.type) + ' ' + m.file.name), h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)))) : h('p', { class: 'muted small' }, 'مفيش ملفات لسه.'))
+        : tab === 'links' ? (links.length ? links.map(({ u, m }) => h('a', { class: 'ci-row', href: u, target: '_blank', rel: 'noopener' }, h('span', { dir: 'ltr', class: 'ci-url' }, u), h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)))) : h('p', { class: 'muted small' }, 'مفيش لينكات لسه.'))
+        : tab === 'star' ? (stars.length ? stars.map(m => row(m, h('span', {}, '⭐ ', m.text || m.file?.name || '📎'))) : h('p', { class: 'muted small' }, 'مفيش رسايل مميزة هنا. اضغط مطوّل على رسالة واختار ⭐.'))
+        : tab === 'people' ? members.map(em => h('div', { class: 'ci-row' }, h('span', { class: 'chat-person' }, avatar(people[em] || em, em), people[em] || em.split('@')[0]), em !== s.email && !isDm ? h('button', { class: 'pill', onclick: () => { box.remove(); openChat('dm~' + [s.email, em].sort().join('~')); } }, '✉️ خاص') : null))
+        : h('div', {}, h('button', { class: 'btn small', onclick: () => { savePrefs({ hidden: { [id]: [] } }); box.remove(); note('↩️ رجعت كل الرسايل المخفية'); } }, '↩️ رجّع الكل'), hidMsgs.map(m => h('div', { class: 'ci-row' }, h('span', {}, m.text || m.file?.name || '📎'), h('button', { class: 'pill', onclick: () => { savePrefs({ hidden: { [id]: hid.filter(x => x !== m.id) } }); box.remove(); } }, 'رجّعها'))));
+      const box = h('div', { class: 'chat-info' },
+        h('div', { class: 'fwd-head' }, h('button', { class: 'link', title: 'اقفل', onclick: () => box.remove() }, '✕'), h('b', {}, 'ℹ️ ' + e.name)),
+        h('div', { class: 'ci-tabs' }, tabs.map(([k, t]) => h('button', { class: 'chat-chip' + (k === tab ? ' on' : ''), onclick: () => infoPanel(k) }, t))),
+        h('div', { class: 'ci-body' }, body));
+      pane.append(box);
+    };
     const jump = mid => { const t = msgs.querySelector(`[data-id="${CSS.escape(mid)}"]`); if (!t) return fail(new Error('الرسالة قديمة ومش ظاهرة هنا.')); t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); };
     // سحب ملفات على المحادثة
     pane.ondragover = ev => { if ([...(ev.dataTransfer?.types || [])].includes('Files')) { ev.preventDefault(); pane.classList.add('drop'); } };
@@ -505,7 +588,7 @@ export async function render({ store, member, user, brands = [] }) {
     pane.ondrop = ev => { ev.preventDefault(); pane.classList.remove('drop'); const fs = [...(ev.dataTransfer?.files || [])]; if (fs.length) sendFiles(fs); };
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
-        h('span', { class: 'chat-title' }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
+        h('span', { class: 'chat-title', title: 'معلومات المحادثة: الوسائط والملفات واللينكات', onclick: () => infoPanel() }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
         h('span', { class: 'chat-head-tools' }, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute));
     pane.replaceChildren(head, selHead,
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
@@ -514,7 +597,8 @@ export async function render({ store, member, user, brands = [] }) {
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
     // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
     const taskLive = new Map(), taskLast = new Map();
-    const fileEl = f => /^audio\//.test(f.type) ? h('div', { class: 'msg-audio' }, h('span', {}, '🎤'), h('audio', { controls: true, preload: 'metadata', src: f.url }), f.dur ? h('small', { class: 'muted' }, fmtDur(f.dur)) : null)
+    const speedBtn = () => { const b = h('button', { class: 'aud-speed', title: 'سرعة التشغيل', onclick: ev => { ev.stopPropagation(); const a = b.parentNode.querySelector('audio'), r = { 1: 1.5, 1.5: 2, 2: 1 }[a.playbackRate] || 1; a.playbackRate = r; b.textContent = r + 'x'; } }, '1x'); return b; };
+    const fileEl = f => /^audio\//.test(f.type) ? h('div', { class: 'msg-audio' }, h('span', {}, '🎤'), h('audio', { controls: true, preload: 'metadata', src: f.url }), speedBtn(), f.dur ? h('small', { class: 'muted' }, fmtDur(f.dur)) : null)
       : /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
       : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name }, h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))), h('span', { class: 'dl' }, '⬇'));
     const taskCardEl = (m, fileEl) => {
@@ -558,19 +642,43 @@ export async function render({ store, member, user, brands = [] }) {
       if (!list.length || !(await uiConfirm(list.length > 1 ? `تمسح ${list.length} رسايل عند الكل؟` : 'تمسح الرسالة دي عند الكل؟', { ok: 'امسح عند الكل', danger: true }))) return;
       for (const m of list) await act(m, 'delete');
     };
+    // ⭐ تمييز (بيتحفظ عندك بس، وتلاقيه في «⭐ المميزة» فوق قايمة المحادثات)
+    const isStar = m => (prefs().starred || []).some(x => x.chat === id && x.id === m.id);
+    const toggleStar = list => {
+      const cur = prefs().starred || [], allOn = list.every(isStar);
+      const rest = cur.filter(x => !(x.chat === id && list.some(m => m.id === x.id)));
+      savePrefs({ starred: allOn ? rest : [...rest, ...list.map(m => ({ chat: id, id: m.id, name: m.name || '', text: (m.sticker ? '🎭 ستيكر' : m.text || m.file?.name || m.task?.title || '').slice(0, 140), at: m.at }))] });
+      note(allOn ? '✩ اتشال التمييز' : '⭐ اتميّزت');
+    };
+    // 🙈 امسح عندي بس: بتختفي من عندك، وترجع من «معلومات المحادثة» أو «تراجع»
+    const hiddenHere = () => prefs().hidden?.[id] || [];
+    const hideMsgs = list => {
+      const before = hiddenHere();
+      savePrefs({ hidden: { [id]: [...new Set([...before, ...list.map(m => m.id)])] } });
+      undoToast(list.length > 1 ? `🙈 اتمسحت ${list.length} رسايل عندك` : '🙈 اتمسحت عندك بس', () => store.setChatPrefs(s.email, { hidden: { [id]: before } }));
+    };
+    // 👤 رد خاص على رسالة في جروب/قناة: بيفتح الخاص مع صاحبها والاقتباس معاك
+    const replyPrivately = m => {
+      const dm = 'dm~' + [s.email, m.from].sort().join('~');
+      sessionStorage.setItem('mahal_chat_reply', JSON.stringify({ chat: dm, from: { chat: id, id: m.id, where: e.name }, q: { name: m.name, text: m.sticker ? '🎭 ستيكر' : (m.text || m.file?.name || '').slice(0, 120) } }));
+      openChat(dm);
+    };
     const seenInfo = m => uiAlert(seenBy(m).length ? 'شافها: ' + seenBy(m).join('، ') : 'لسه محدش شافها.', { title: '👁 مين شاف رسالتك' });
     // كل اللي ينفع يتعمل في رسالة (القايمة وشريط التحديد بياخدوا منها)
     const actions = (m, inThr) => m.deleted ? [] : [
       !inThr && { k: 'reply', icon: '↩️', label: 'رد', run: () => startReply(m) },
       !inThr && !m.thread && { k: 'thread', icon: '🧵', label: 'رد في موضوع', run: () => openThread(m) },
+      !inThr && !isDm && m.from !== s.email && m.from !== 'system' && { k: 'private', icon: '👤', label: 'رد خاص', run: () => replyPrivately(m) },
       canFwd(m) && { k: 'fwd', icon: '↪️', label: 'تحويل', run: () => forwardPick([m]) },
+      { k: 'star', icon: isStar(m) ? '✩' : '⭐', label: isStar(m) ? 'شيل التمييز' : 'تمييز', run: () => toggleStar([m]) },
       m.text && { k: 'copy', icon: '📋', label: 'نسخ', run: () => copyMsgs([m]) },
       canPinHere && !inThr && { k: 'pin', icon: '📌', label: 'تثبيت', run: () => act(m, 'pin') },
       canEdit(m) && { k: 'edit', icon: '✏️', label: 'تعديل', run: () => startEdit(m) },
       isLeader(member) && !m.sticker && { k: 'task', icon: '✅', label: 'اعملها مهمة', run: () => toTask(m) },
       m.from === s.email && !isDm && !inThr && { k: 'info', icon: 'ℹ️', label: 'مين شافها', run: () => seenInfo(m) },
       !inThr && { k: 'select', icon: '☑️', label: 'تحديد', run: () => selToggle(m) },
-      canDel(m) && { k: 'del', icon: '🗑️', label: 'مسح', danger: true, run: () => delMsgs([m]) },
+      { k: 'hide', icon: '🙈', label: 'امسح عندي بس', run: () => hideMsgs([m]) },
+      canDel(m) && { k: 'del', icon: '🗑️', label: 'مسح عند الكل', danger: true, run: () => delMsgs([m]) },
     ].filter(Boolean);
     // القايمة: تفاعلات فوق + الأوامر (زي واتساب ويب)
     let menuEl = null;
@@ -600,9 +708,10 @@ export async function render({ store, member, user, brands = [] }) {
           one ? selBtn('↩️', 'رد', () => { selClear(); startReply(one); }) : null,
           l.length && l.every(canFwd) ? selBtn('↪️', 'تحويل', () => forwardPick(l)) : null,
           l.some(m => m.text) ? selBtn('📋', 'نسخ', () => { copyMsgs(l); selClear(); }) : null,
+          l.length ? selBtn(l.every(isStar) ? '✩' : '⭐', l.every(isStar) ? 'شيل التمييز' : 'تمييز', () => { toggleStar(l); selClear(); }) : null,
           one && canEdit(one) ? selBtn('✏️', 'تعديل', () => { selClear(); startEdit(one); }) : null,
           l.length && l.every(canDel) ? selBtn('🗑️', 'مسح', async () => { await delMsgs(l); selClear(); }, true) : null,
-          one ? h('button', { class: 'link', title: 'أكتر', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); const m = one; selClear(); openMenu(m, false, r.left, r.bottom + 4, ['thread', 'pin', 'task', 'info']); } }, '⋮') : null));
+          one ? h('button', { class: 'link', title: 'أكتر', onclick: ev => { const r = ev.currentTarget.getBoundingClientRect(); const m = one; selClear(); openMenu(m, false, r.left, r.bottom + 4, ['private', 'thread', 'pin', 'task', 'info', 'hide']); } }, '⋮') : l.length > 1 ? selBtn('🙈', 'امسح عندي بس', () => { hideMsgs(l); selClear(); }) : null));
       paint();
     }
     const escSel = ev => { if (!pane.isConnected) return document.removeEventListener('keydown', escSel); if (ev.key === 'Escape') { if (menuEl) closeMenu(); else selClear(); } };
@@ -698,8 +807,8 @@ export async function render({ store, member, user, brands = [] }) {
         : m.file ? [fileEl(m.file),
           m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null]
         : h('div', { class: 'msg-text' + (emojiOnly(m.text) ? ' big' : '') + ((m.mentions || []).includes(s.email) ? ' me-mentioned' : '') }, msgBody(m, people));
-      const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote', onclick: ev => { ev.stopPropagation(); jump(m.reply.id); } },
-        h('b', {}, m.reply.name), h('small', {}, m.reply.text)) : null;
+      const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote' + (m.reply.chat ? ' priv' : ''), onclick: ev => { ev.stopPropagation(); if (m.reply.chat) { pendingJump = m.reply.id; openChat(m.reply.chat); } else jump(m.reply.id); } },
+        h('b', {}, m.reply.name, m.reply.chat ? h('small', { class: 'q-where' }, ` · 👤 رد خاص على رسالة في ${m.reply.where || 'جروب'}`) : null), h('small', {}, m.reply.text)) : null;
       const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : '') + (sel ? ' sel' : ''), 'data-id': m.id },
         !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
         h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : '') },
@@ -708,7 +817,7 @@ export async function render({ store, member, user, brands = [] }) {
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           !inThr && m.thread && m.echo ? h('a', { class: 'msg-inthr', onclick: ev => { ev.stopPropagation(); openThread({ id: m.thread }); } }, '🧵 رد في موضوع · افتحه') : null,
           quote, body, m.link && !m.deleted ? linkChip(m.link) : null, !m.deleted && Array.isArray(m.links) ? m.links.map(linkChip) : null,
-          h('small', { class: 'msg-meta' }, m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
+          h('small', { class: 'msg-meta' }, !m.deleted && isStar(m) ? '⭐ ' : '', m.edited && !m.deleted ? 'اتعدلت · ' : '', shortTime(m.at),
             mine && !m.deleted ? ticks(m) : null),
           mine && !m.deleted && !isDm && !inThr ? seenLine(m) : null,
           !inThr && m.threadN ? threadChip(m) : null),
@@ -783,16 +892,19 @@ export async function render({ store, member, user, brands = [] }) {
       const mine = find(id)?.doc?.seen?.[s.email] || '';
       if (lastOther && lastOther > mine && lastOther !== lastSeenMark) { lastSeenMark = lastOther; store.chatSeen(id, s.email).catch(() => {}); }
     };
-    let seenKey = '', pinKey = '';
+    let seenKey = '', pinKey = '', mineKey = '';
     onDoc = () => { // مستند المحادثة اتغير (✓✓ أو التثبيت)
       if (!msgs.isConnected) return;
       const d = find(id)?.doc, k = JSON.stringify(d?.seen || {}), pk = JSON.stringify(d?.pinned || null);
       if (pk !== pinKey) { pinKey = pk; drawPin(); }
+      const mk = JSON.stringify([hiddenHere(), (prefs().starred || []).filter(x => x.chat === id).map(x => x.id)]);
+      if (mk !== mineKey) { mineKey = mk; paint(); }
       if (k !== seenKey) { seenKey = k; paint(); }
     };
     function paint() {
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80;
-      const main = last.filter(m => !m.thread || m.echo); // ردود الخيوط مابتظهرش في الشات الرئيسي
+      const hid = hiddenHere();
+      const main = last.filter(m => (!m.thread || m.echo) && !hid.includes(m.id)); // ردود الخيوط مابتظهرش في الشات الرئيسي، واللي مسحتها عندك
       const list = filter ? main.filter(m => !m.deleted && ((m.text || '').toLowerCase().includes(filter) || (m.name || '').toLowerCase().includes(filter))) : main;
       let lastDay = '', prev = null;
       taskLast.clear(); for (const m of last) if (m.task && !m.deleted) taskLast.set(m.task.id, m.id);
@@ -811,9 +923,13 @@ export async function render({ store, member, user, brands = [] }) {
     offMsgs = store.watchMessages(id, list => {
       if (!msgs.isConnected) return offMsgs?.();
       last = list; paint(); paintThr(); markSeen();
+      if (pendingJump) { const j = pendingJump; pendingJump = ''; setTimeout(() => jump(j), 120); }
+      if ((prefs().unread || []).includes(id)) markUnread(id, false);
       if (wantThr && !thrId && /^[\w-]{1,40}$/.test(wantThr)) { const w = wantThr; wantThr = ''; openThread(last.find(x => x.id === w) || { id: w }); }
       store.setChatPrefs(s.email, { reads: { [id]: true } }).catch(() => {});
     });
+    // جاية من «👤 رد خاص» في جروب
+    try { const rp = JSON.parse(sessionStorage.getItem('mahal_chat_reply') || 'null'); if (rp?.chat === id) { sessionStorage.removeItem('mahal_chat_reply'); replyFrom = rp; setCtx(); setTimeout(() => input.focus(), 80); } } catch { }
     // جاية من «💬» في مهمة: منشن للطرف التاني والرسالة مربوطة بالمهمة
     try {
       const pf = JSON.parse(sessionStorage.getItem('mahal_chat_task') || 'null');
