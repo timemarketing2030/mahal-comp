@@ -8,6 +8,8 @@ import { CONNECTORS } from '../../connectors/index.js';
 import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
 import { hasRoleIn } from '../../core/permissions.js';
 import { chatAbout } from '../../core/chat.js';
+import { makeupCard } from './makeup.js';
+import { splitNotes } from './makeup-model.js';
 
 const toast = msg => { const t = h('div', { class: 'ff-toast', style: 'white-space:pre-line' }, msg); document.body.append(t); setTimeout(() => t.remove(), 4000); };
 const days = iso => iso ? Math.floor((Date.now() - Date.parse(iso)) / 864e5) : null;
@@ -535,12 +537,15 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
         catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
       } }, '↩️ رجّع'));
   })() : null;
+  // مرحلة الصور: المصمم بيشوف مكونات المنتج في كارت لوحده (بدل سطر النوتات والملاحظات)
+  const design = isItem && step.fields.some(f => f.type === 'images');
+  const jd = doc.journey?.data || {}, priceNote = design ? splitNotes(jd.notes).rest : jd.notes;
   const head = isItem
     ? h('div', { class: 'ro' }, h('b', { dir: 'ltr' }, doc.sku), ' · ', doc.name, doc.category ? ' · ' + doc.category : '',
         doc.price ? [' · ', money(doc.salePrice || doc.price, brand.currency || 'SAR')] : '', doc.journey?.data?.size ? ' · ' + doc.journey.data.size : '',
         Object.entries(doc.journey?.data?.props || {}).map(([k, x]) => ` · ${k}: ${x}`), doc.journey?.data?.sizeOf ? [' · 🧩 خيار جوه ', h('b', { dir: 'ltr' }, doc.journey.data.sizeOf), doc.size ? ` (${doc.size})` : ''] : null,
-        doc.journey?.data?.notes ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), doc.journey.data.notes) : null,
-        doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · '), doc.journey.data.notesFrom ? h('span', { class: 'muted small' }, ` (تلقائي من ${doc.journey.data.notesFrom}، راجعها)`) : null) : null,
+        priceNote ? h('div', {}, h('b', {}, 'ملاحظات التسعير: '), priceNote) : null,
+        !design && doc.journey?.data?.fragNotes ? h('div', {}, h('b', {}, '🌸 النوتات: '), ['top', 'heart', 'base'].map(k => doc.journey.data.fragNotes[k]).filter(Boolean).join(' · '), doc.journey.data.notesFrom ? h('span', { class: 'muted small' }, ` (تلقائي من ${doc.journey.data.notesFrom}، راجعها)`) : null) : null,
         who.isMgr && doc.journey?.log?.length ? h('details', { class: 'small' }, h('summary', {}, `🕓 سجل المنتج (${doc.journey.log.length})`), h('ul', {}, [...doc.journey.log].reverse().slice(0, 60).map(l => h('li', {}, fmt(l.at), ' · ', l.byName || l.by || '', ': ', l.text)))) : null,
         who.isMgr && (doc.journey?.files || doc.journey?.filesError || Object.keys(J.legacyFileLinks(doc)).length) ? h('div', { class: 'small' }, '📁 ملفات الدرايف: ',
           [['desc', '✍️ الوصف'], ['seo', '🔍 السيو'], ['final', '📋 جاهز للرفع']].map(([k, l]) => [l, doc.journey.files?.[k] || J.legacyFileLinks(doc)[k], !doc.journey.files?.[k]]).filter(x => x[1]).map(([l, u, old]) => h('a', { href: u, target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, l + (old ? ' (القديم)' : ''))),
@@ -573,6 +578,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
     draft ? h('div', { class: 'ret' }, '📝 رجّعنا اللي كنت كاتبه وماتحفظش (', fmt(draft.at), '). دوس «💾 احفظ» عشان يتسجّل. ',
       h('button', { class: 'link small', onclick: () => { clearTimeout(dTm); draftDel(dKey); dirty = false; box.close(); stepDialog(env, cfg, who, kind, doc0, step); } }, 'تجاهله وارجع للمحفوظ')) : null,
     ret && st !== 'done' ? h('div', { class: 'ret' }, '↩️ ', h('b', {}, 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
+    design ? makeupCard(cfg, doc, { fields: (state.settings?.fields || []).filter(f => f?.id && f.label) }) : null,
     prevSummary,
     kwLine,
     workNotes({ store: env.store, member: env.member, user: env.user, brand, module: 'products', ref: { id: doc.id, label: (isItem ? doc.sku : doc.code) + ' · ' + doc.name }, suggest: J.peopleOf(cfg, step.id) }),
@@ -685,7 +691,7 @@ function imagesField(env, doc, editable, set, lab) {
     z.addEventListener('drop', e => { if (dragFrom >= 0) return; e.preventDefault(); e.stopPropagation(); z.classList.remove('over'); const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) upload(fs); });
     return z;
   };
-  const draw = () => box.replaceChildren(lab,
+  const draw = () => box.replaceChildren(...[lab,
     imgs.length || pending.length ? h('div', { class: 'jimg-grid' }, imgs.map(tile), pending.map(p => h('figure', { class: 'jimg busy' }, h('img', { class: 'pic', src: p.src, alt: '' }), h('span', { class: 'wait' }, '⏳ بتترفع…'), editable ? h('div', { class: 'acts' }, h('span', { class: 'small muted' }, p.f.name.slice(0, 16))) : null)))
       : h('div', { class: 'small muted', style: 'margin:6px 0' }, editable ? '📭 لسه مفيش صور للمنتج ده.' : 'مفيش صور.'),
     editable && imgs.length > 1 ? h('div', { class: 'small muted' }, 'أول صورة هي الرئيسية على المتجر. رتّب بالسحب أو بالأسهم، و⭐ بتخلّي الصورة هي الرئيسية.') : null,
@@ -699,7 +705,7 @@ function imagesField(env, doc, editable, set, lab) {
         catch (err) { msg.textContent = '⚠️ ' + err.message; e.target.disabled = false; }
       } }, '📂 هات اللي في فولدر الدرايف'),
       doc.imagesFolder ? h('a', { href: doc.imagesFolder, target: '_blank', rel: 'noopener', class: 'btn' }, '📁 افتح الفولدر') : null) : null,
-    msg);
+    msg].filter(Boolean));
   if (editable) {   // صورة اتسحبت على أي حتة في الكارت ← تترفع (بدل ما المتصفح يفتحها)
     box.addEventListener('dragover', e => { if (dragFrom < 0 && [...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
     box.addEventListener('drop', e => { if (dragFrom >= 0) return; const fs = [...(e.dataTransfer?.files || [])]; if (!fs.length) return; e.preventDefault(); upload(fs); });

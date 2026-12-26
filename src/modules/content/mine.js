@@ -5,6 +5,7 @@ import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
+import { makeupFor } from '../products/makeup.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
 export const STAGES = {
@@ -108,8 +109,8 @@ export async function render(ctx) {
     try {
       const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email);
       const api = studioApi(ctx, R);
-      let prods = [];
-      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
+      let prods = [], items = null;
+      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { items = l; prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase(); // «شوف بعينه»: الشاشة قراية بس أصلاً
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
@@ -205,7 +206,7 @@ export async function render(ctx) {
       };
       // ───── حوار القطعة: الإجراءات حسب المرحلة ─────
       const dialog = (...kids) => { const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
-        d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), ...kids); document.body.append(d); d.showModal(); return close; };
+        d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), ...kids.filter(Boolean)); document.body.append(d); d.showModal(); return close; };
       const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
       const prodList = () => h('datalist', { id: 'stProds' }, prods.map(n => h('option', { value: n })));
       const run = async (btn, msg, action, payload, done) => {
@@ -274,7 +275,7 @@ export async function render(ctx) {
           };
           up = h('div', { class: 'card' }, h('b', {}, UPLOAD[p.stage] === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, ub);
         }
-        close = dialog(pieceInfo(p), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+        close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
       }
       await draw();
     } catch (e) { root.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا الاستوديو: ', e.message)); }
