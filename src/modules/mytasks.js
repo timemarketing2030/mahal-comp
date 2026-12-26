@@ -2,11 +2,11 @@
 // المالك مراقب (مالوش مهام): بيشوف نظرة على البراندات بدل المهام. مدير النظام: مهامه وتحتها النظرة.
 // وتحتها مهام الأنظمة نفسها (التجهيز، المبيعات…) من كل براند، زي رئيسية البراند.
 import { h, card, empty, brandLogo } from '../core/ui.js';
-import { taskRow, taskBoard, collectTasks } from './home.js';
+import { taskRow, taskBoard, collectTasks, stillLoading } from './home.js';
 import { moduleById } from './index.js';
+import { modulesFor } from '../core/permissions.js';
 import { isSaudi } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
-import { todoCard } from './todo.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
 const LINES = [
@@ -59,7 +59,8 @@ export async function render(ctx) {
   const { store, user, member, brands } = ctx;
   const wrap = h('div', { class: 'grid' });
   const first = String(member?.name || user.name || '').trim(); // الاسم كامل (عشان «أبو فهد» مايبقاش «أبو» بس)
-  const hello = card(`${greeting()}${first ? ' يا ' + first : ''} 👋`, h('p', { class: 'motto' }, lineOfDay()));
+  const hello = card(`${greeting()}${first ? ' يا ' + first : ''} 👋`, h('p', { class: 'motto' }, lineOfDay()),
+    modulesFor(member, { id: 'all', modules: {} }).some(m => m.id === 'todo') ? h('a', { class: 'btn td-give', href: '#/all/todo' }, '📝 افتح التودو بتاعك ←') : null);
   hello.style.gridColumn = '1 / -1';
   wrap.append(hello);
   // المالك مراقب: لوحة المالك (بعنا كام، كسبنا كام، فيه حاجة واقفة، الفريق) بدل المهام
@@ -68,30 +69,24 @@ export async function render(ctx) {
     wrap.append(await own.renderHome(ctx));
     return wrap;
   }
-  // قايمة النهارده: الثابت بالدور + اللي كاتبه لنفسه. العدّادات بتوصلها من نفس قراية لوحات البراندات تحت
+  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) فوق مهامه
+  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   const tasks = await store.tasks(user.email).catch(() => []);
   // مهمة على براند مالوش دور فيه ماتظهرلوش (قرار اسلام)
   const open = tasks.filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
-  // مهام المدير جوه القايمة (تتقفل وتتفتح منها). الطلبات المحوّلة من التجهيز بتفضل فوق في لوحة البراند (أهمية قصوى)
-  const inList = t => t.ref?.kind !== 'handoff';
-  const todo = await todoCard({ ...ctx, tasks: open.filter(inList) }).catch(e => { console.warn('todo', e); return null; });
-  if (todo) wrap.append(todo.el);
-  // مدير النظام: لوج حركة الفريق (مين فتح ومين قفل وقعد قد إيه) تحت القايمة
-  if (member?.isAdmin) { const { teamMoves } = await import('./team-moves.js'); wrap.append(teamMoves(ctx)); }
   // مهام عامة (من غير براند) في كارت لوحدها، ومهام كل براند جوه لوحته
-  const general = open.filter(t => !t.brandId && !(todo && inList(t)));
+  const general = open.filter(t => !t.brandId);
   if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,
     h('ul', { class: 'list tasks' }, general.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' })))));
   // لوحة لكل براند: أقسامك بعدّاد، وشغلك مقسّم حسب القسم، وكل سطر بيودّي على مكانه
   for (const b of brands) {
-    const mine = open.filter(t => t.brandId === b.id && !(todo && inList(t)));
+    const mine = open.filter(t => t.brandId === b.id);
     const box = h('div', {}, taskBoard(store, b, member, [], { loading: true }), h('div', { class: 'muted small' }, '⏳ بيجمع المستني منك من الأقسام…'));
     const c = card(null, h('h3', { class: 'my-brand' }, h('a', { href: `#/${b.id}/home` }, brandLogo(b, 28), ' ', b.name), brands.length > 1 ? null : h('span', { class: 'muted small' }, ' · شغلك النهارده')), box);
     c.style.gridColumn = '1 / -1';
     wrap.append(c);
-    const stat = new Map();
-    collectTasks({ store, brand: b, member, user, mine, stat }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); todo?.stats(b.id, stat); })
+    collectTasks({ store, brand: b, member, user, mine, onPart: items => items.length && box.replaceChildren(taskBoard(store, b, member, items), stillLoading()) }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); })
       .catch(() => box.lastChild?.remove());
   }
   wrap.append(doneBox(store, user, () => window.dispatchEvent(new HashChangeEvent('hashchange'))));

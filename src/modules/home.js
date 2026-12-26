@@ -44,8 +44,9 @@ export async function render(ctx) {
   // «مهامي»: المستني منك في كل نظام (تجهيز الطلبات والمبيعات من بياناتهم الحقيقية، والباقي لينك مباشر)
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيجمع المستني منك من الأنظمة…'));
   wrap.append(card('مهامي', box));
-  collectTasks({ store, brand, member, user, mine }).then(items => {
-    box.replaceChildren(items.length ? taskBoard(store, brand, member, items, { tiles: false, links: true }) : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
+  const board = items => taskBoard(store, brand, member, items, { tiles: false, links: true });
+  collectTasks({ store, brand, member, user, mine, onPart: items => items.length && box.replaceChildren(board(items), stillLoading()) }).then(items => {
+    box.replaceChildren(items.length ? board(items) : empty('مفيش حاجة مستنياك دلوقتي 🎉'));
   });
 
   // الفلوس للإدارة بس (مدير الطلبات، مدير البراند، المالك، مدير النظام). المتابع بيشوف العدد.
@@ -140,8 +141,9 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     lock(true);
     try {
       await store.call('teamTask', { action: 'done', id: t.id, note, ...(c ? { decision: c.id } : {}) });
+      t.done = true;
       if (onState) { doneToast(store, t, () => onState(false)); return onState(true); }
-      const was = [...li.childNodes], back = () => { lock(false); li.replaceChildren(...was); };
+      const was = [...li.childNodes], back = () => { t.done = false; lock(false); li.replaceChildren(...was); };
       doneToast(store, t, back);
       li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — ', c?.after || 'خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
     }
@@ -259,7 +261,9 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
 
 // stat (اختياري، Map): عدّادات «قايمة النهارده». بيتكتب فيها العدد حتى لو صفر، ولما القراية تفشل مابيتكتبش حاجة
 // (عشان البند مايتعلّمش «خلص» لوحده والعدد مش معروف).
-export async function collectTasks({ store, brand, member, user, mine, stat = null }) {
+// onPart(items): بيتنادى كل ما قسم يجاوب، عشان القسم البطيء (إصدار سلة مثلًا) مايوقّفش الباقي
+export const stillLoading = () => h('div', { class: 'muted small' }, '⏳ لسه بيجمع من باقي الأقسام…');
+export async function collectTasks({ store, brand, member, user, mine, stat = null, onPart = null }) {
   // مهام نزّلها مدير (بنفسه أو عن طريق المساعد): ليها تفاصيل وميعاد وزرار «خلصت»
   const out = mine.map(t => ({ icon: moduleById(t.module)?.icon || '📌', text: t.title, href: `#/${brand.id}/${t.module || 'home'}`, task: t }));
   const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true && inFocus(member, brand.id, id);
@@ -423,6 +427,10 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     if (!manual) return;
     out.push(missing ? { icon: '📊', text: `صرف ${which || 'الإعلانات'} بتاع امبارح لسه ماتسجلش`, count: '!', warn: true, tab: 'entry', href: `#/${brand.id}/ads` } : { icon: '📊', text: 'صرف امبارح متسجّل ✓ سجّل النهارده آخر اليوم', tab: 'entry', href: `#/${brand.id}/ads` });
   })());
+  // المهمة اللي اتعلّمت «خلصت» والباقي لسه بيحمّل ماترجعش تظهر
+  const sorted = () => out.filter(t => !t.task?.done).sort((a, b) => (b.count != null) - (a.count != null));
+  let left = jobs.length;
+  if (onPart) { if (out.length && left) onPart(sorted()); for (const j of jobs) j.catch(() => {}).then(() => { if (--left) onPart(sorted()); }); }
   await Promise.all(jobs);
-  return out.sort((a, b) => (b.count != null) - (a.count != null));
+  return sorted();
 }

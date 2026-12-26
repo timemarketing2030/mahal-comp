@@ -96,6 +96,7 @@ export function modulesFor(member, brand) {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
       if (m.anyRole) return !!(member?.isAdmin || member?.isOwner || Object.values(member?.brands || {}).some(b => b?.modules?.[m.anyRole]));
+      if (m.notOwner && member?.isOwner && !member?.isAdmin) return false;
       if (m.leaders) return isLeader(member);
       if (m.followers) return canNudge(member);
       return true;

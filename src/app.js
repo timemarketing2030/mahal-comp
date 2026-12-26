@@ -145,7 +145,7 @@ async function route() {
     // أقسام البراند اللي بتفتح من هنا باختيار البراند (hubPick): بتظهر لو الشخص ليه القسم ده في براند واحد على الأقل
     const pickBrands = m => ctx.brands.filter(b => modulesFor(ctx.member, b).some(x => x.id === m.id));
     const picks = MODULES.filter(m => m.hubPick && pickBrands(m).length);
-    const all = [...ws.filter(m => m.id === 'mytasks'), ...picks, ...ws.filter(m => m.id !== 'mytasks')];
+    const all = [...['mytasks', 'todo'].flatMap(id => ws.filter(m => m.id === id)), ...picks, ...ws.filter(m => !['mytasks', 'todo'].includes(m.id))];
     const mod = all.find(m => m.id === moduleId) || all[0];
     const main = h('div', { class: 'loading' }, 'بيحمّل…');
     renderShell(null, all, main, mod);

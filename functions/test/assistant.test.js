@@ -247,3 +247,12 @@ test('كذا مهمة لنفس الشخص = تنبيه واحد', () => {
   const l = ai.newTaskNotices([{ assignee: 'm@x', title: 'أ', brandId: 'a' }, { assignee: 'm@x', title: 'ب', brandId: 'a', due: '2026-12-26' }, { assignee: 'w@x', title: 'ج', brandId: 'a', steps: [{ text: 'تغليف' }] }], ['1', '2', '3'], 'إسلام');
   assert.equal(l.length, 2); assert.equal(l[0].title, '📋 2 مهام جديدة من إسلام'); assert.match(l[0].body, /• ب \(لحد 2026-12-26\)/); assert.equal(l[1].body, '1. تغليف');
 });
+test('المهام الفرعية: صاحب المهمة أو اللي نزّلها يضيف، وكل واحد يشيل اللي ضافه بس', () => {
+  const t = { assignee: 'm@x', by: 'b@x', steps: [{ id: 's1', text: 'أ', done: null }, { id: 's3', text: 'ب', done: null }] };
+  const l = ai.addStep(t, 'm@x', ' ج '); assert.deepEqual(l[2], { id: 's4', text: 'ج', done: null, by: 'm@x' });
+  assert.equal(ai.addStep({ ...t, steps: undefined }, 'b@x', 'أ')[0].id, 's1');
+  assert.throws(() => ai.addStep(t, 'z@x', 'أ'), /مش موجودة/); assert.throws(() => ai.addStep(t, 'm@x', ' '), /اكتب/);
+  assert.throws(() => ai.addStep({ ...t, done: true }, 'm@x', 'أ'), /اتقفلت/);
+  assert.equal(ai.dropStep({ ...t, steps: l }, 'm@x', 's4').length, 2);
+  assert.throws(() => ai.dropStep({ ...t, steps: l }, 'm@x', 's1'), /اللي إنت ضفته/);
+});
