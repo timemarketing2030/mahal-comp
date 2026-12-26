@@ -603,7 +603,7 @@ export async function render({ store, member, user, brands = [] }) {
     const taskLive = new Map(), taskLast = new Map();
     const speedBtn = () => { const b = h('button', { class: 'aud-speed', title: 'سرعة التشغيل', onclick: ev => { ev.stopPropagation(); const a = b.parentNode.querySelector('audio'), r = { 1: 1.5, 1.5: 2, 2: 1 }[a.playbackRate] || 1; a.playbackRate = r; b.textContent = r + 'x'; } }, '1x'); return b; };
     const fileEl = f => /^audio\//.test(f.type) ? h('div', { class: 'msg-audio' }, h('span', {}, '🎤'), h('audio', { controls: true, preload: 'metadata', src: f.url }), speedBtn(), f.dur ? h('small', { class: 'muted' }, fmtDur(f.dur)) : null)
-      : /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener' }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
+      : /^image\//.test(f.type) ? h('a', { class: 'msg-img', href: f.url, target: '_blank', rel: 'noopener', onclick: ev => { if (selIds.size || ev.ctrlKey || ev.metaKey) return; ev.preventDefault(); viewImg(f.url); } }, h('img', { src: f.url, alt: f.name, loading: 'lazy', style: f.w ? { aspectRatio: `${f.w} / ${f.h}` } : null }))
       : h('a', { class: 'msg-file', href: f.url, target: '_blank', rel: 'noopener', download: f.name }, h('span', { class: 'fi' }, fileIcon(f.type)), h('span', {}, h('b', {}, f.name), h('small', {}, fmtSize(f.size || 0))), h('span', { class: 'dl' }, '⬇'));
     const taskCardEl = (m, fileEl) => {
       const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
@@ -721,6 +721,45 @@ export async function render({ store, member, user, brands = [] }) {
     const escSel = ev => { if (!pane.isConnected) return document.removeEventListener('keydown', escSel); if (ev.key === 'Escape') { if (menuEl) closeMenu(); else selClear(); } };
     document.addEventListener('keydown', escSel);
     // ↪️ تحويل لمحادثة أو أكتر (لحد 5): المحتوى بيتنقل من الرسالة الأصلية على السيرفر
+    // 🖼️ الصورة بتفتح كبيرة جوه الشات (زي واتساب): تقليب بين صور المحادثة بالسحب أو الأسهم، تنزيل، تحويل، ورجوع بزرار الرجوع أو ✕ أو Esc
+    function viewImg(url) {
+      document.querySelector('.img-view')?.remove();
+      const hid = hiddenHere(), imgs = last.filter(m => !m.deleted && !hid.includes(m.id) && /^image\//.test(m.file?.type || ''));
+      let i = Math.max(0, imgs.findIndex(m => m.file.url === url));
+      if (!imgs.length) return;
+      const pic = h('img', { class: 'iv-img', alt: '' }), who = h('b', {}), at = h('small', {}), cap = h('div', { class: 'iv-cap' }), count = h('small', { class: 'iv-n' });
+      const dl = h('a', { class: 'iv-btn', title: 'نزّل', target: '_blank', rel: 'noopener' }, '⬇️');
+      const prev = h('button', { class: 'iv-nav iv-prev', title: 'اللي قبلها', onclick: ev => { ev.stopPropagation(); go(-1); } }, '›');
+      const next = h('button', { class: 'iv-nav iv-next', title: 'اللي بعدها', onclick: ev => { ev.stopPropagation(); go(1); } }, '‹');
+      const show = () => {
+        const m = imgs[i]; pic.src = m.file.url; pic.alt = m.file.name || '';
+        who.textContent = m.from === s.email ? 'إنت' : (m.name || ''); at.textContent = when(m.at);
+        cap.textContent = m.text || ''; cap.hidden = !m.text; count.textContent = imgs.length > 1 ? `${i + 1} / ${imgs.length}` : '';
+        dl.href = m.file.url; dl.setAttribute('download', m.file.name || 'صورة');
+        prev.hidden = i <= 0; next.hidden = i >= imgs.length - 1;
+      };
+      // الشات بالعربي (يمين لشمال): «بعدها» = الأحدث
+      const go = d => { const j = i + d; if (j < 0 || j >= imgs.length) return; i = j; show(); };
+      let closed = false;
+      const close = (fromBack = false) => { if (closed) return; closed = true; view.remove(); document.removeEventListener('keydown', key); window.removeEventListener('popstate', onBack); if (!fromBack && history.state?.imgView) history.back(); };
+      const onBack = () => close(true);
+      const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(1); else if (e.key === 'ArrowRight') go(-1); };
+      const view = h('div', { class: 'img-view', role: 'dialog', 'aria-label': 'الصورة' },
+        h('div', { class: 'iv-head' },
+          h('button', { class: 'iv-btn', title: 'رجوع', onclick: () => close() }, '✕'),
+          h('div', { class: 'iv-who' }, who, at), count,
+          h('button', { class: 'iv-btn', title: 'حوّلها', onclick: () => { const m = imgs[i]; close(); forwardPick([m]); } }, '↪️'),
+          h('button', { class: 'iv-btn', title: 'روح للرسالة', onclick: () => { const m = imgs[i]; close(); jump(m.id); } }, '💬'), dl),
+        h('div', { class: 'iv-stage', onclick: e => { if (e.target === e.currentTarget) close(); } }, pic, prev, next), cap);
+      // سحب يمين/شمال على اللمس يقلّب، وسحب لتحت يقفل
+      let x0 = null, y0 = 0;
+      view.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } else x0 = null; }, { passive: true });
+      view.addEventListener('touchend', e => { if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx > 0 ? 1 : -1); else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close(); });
+      document.body.append(view); document.addEventListener('keydown', key);
+      history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
+      show();
+    }
     const forwardPick = msgsToFwd => {
       closeMenu();
       const chosen = new Map(), fq = h('input', { type: 'search', class: 'chat-search', placeholder: '🔍 دوّر على محادثة…' });

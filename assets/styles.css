@@ -1210,3 +1210,20 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .tabs.sub-tabs { margin-top:-4px; padding:6px 8px; background:#faf6ee; border:1px solid var(--line); border-radius:12px; }
 .tabs.sub-tabs button { padding:5px 12px; font-size:.9em; border-radius:10px; background:transparent; border-color:transparent; }
 .tabs.sub-tabs button.on { background:#fff; color:var(--brand); border-color:var(--brand); font-weight:700; }
+
+/* 🖼️ عارض الصور جوه الشات (زي واتساب) */
+.img-view { position:fixed; inset:0; z-index:70; background:#0b141a; color:#fff; display:flex; flex-direction:column; height:100dvh; }
+.iv-head { display:flex; align-items:center; gap:6px; padding:8px 10px; background:rgba(0,0,0,.35); }
+.iv-who { flex:1; min-width:0; display:flex; flex-direction:column; }
+.iv-who b, .iv-who small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.iv-who small, .iv-n { color:#aebac1; }
+.iv-btn { all:unset; cursor:pointer; width:40px; height:40px; display:grid; place-items:center; border-radius:50%; font-size:1.15em; flex:none; }
+.iv-btn:hover { background:rgba(255,255,255,.12); }
+.iv-stage { flex:1; min-height:0; position:relative; display:grid; place-items:center; padding:8px; touch-action:pan-y pinch-zoom; }
+.iv-img { max-width:100%; max-height:100%; object-fit:contain; user-select:none; -webkit-user-drag:none; }
+.iv-nav { all:unset; cursor:pointer; position:absolute; top:50%; transform:translateY(-50%); width:44px; height:44px; border-radius:50%; background:rgba(0,0,0,.45); display:grid; place-items:center; font-size:2em; line-height:1; }
+.iv-nav[hidden] { display:none; }
+.iv-prev { right:10px; } .iv-next { left:10px; }
+.iv-cap { padding:10px 14px calc(10px + env(safe-area-inset-bottom)); text-align:center; background:rgba(0,0,0,.35); overflow-wrap:anywhere; max-height:25dvh; overflow:auto; }
+.iv-cap[hidden] { display:none; }
+@media (hover:none) { .iv-nav { display:none; } }
