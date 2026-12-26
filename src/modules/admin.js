@@ -12,6 +12,7 @@ import { socialAccountsView } from './social-accounts.js';
 import { googleConnectView } from './google-connect.js';
 import { callsConnectView } from './calls-connect.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
+import { routinesView } from './todo-admin.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
@@ -22,7 +23,7 @@ const ui = { sec: 'team', btab: 'identity', member: null, permBrand: null, q: ''
 
 // القايمة الجانبية: الشركة (الناس والربط والمتابعة) منفصلة عن إعدادات كل براند.
 const NAV = [
-  ['الناس', [['team', '👥', 'الفريق'], ['perms', '🔐', 'الصلاحيات'], ['boards', '🪟', 'لوحات الفريق']]],
+  ['الناس', [['team', '👥', 'الفريق'], ['perms', '🔐', 'الصلاحيات'], ['boards', '🪟', 'لوحات الفريق'], ['routines', '✅', 'قوايم الشغل']]],
   ['البراندات', 'brands'],
   ['الربط والمفاتيح', [['ads', '📊', 'حسابات الإعلانات'], ['social', '📱', 'حسابات السوشيال'], ['google', '🔎', 'سيرش كونسول وأناليتكس'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي'], ['guides', '📘', 'دليل الربط والمنصات']]],
   ['المتابعة', [['sessions', '🟢', 'الحضور والجلسات'], ['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
@@ -32,7 +33,7 @@ const BRAND_TABS = [['identity', 'الهوية واللوجو'], ['channels', '�
 const SEARCH = [
   ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق', 'team'],
   ['مدير البراند 👑', 'perms'], ['أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'perms'], ['اقتراح فريق لبراند جديد', 'perms'],
-  ['شوف بعينه / افتح لوحته', 'boards'], ['ملخص كل واحد في الفريق', 'boards'],
+  ['شوف بعينه / افتح لوحته', 'boards'], ['ملخص كل واحد في الفريق', 'boards'], ['قايمة النهارده / تودو ليست كل دور', 'routines'],
   ['ربط ميتا وجوجل وتيك توك وسناب', 'ads'], ['حسابات الإعلانات لكل براند', 'ads'],
   ['ربط OneUp / النشر والجدولة على السوشيال', 'social'], ['حسابات السوشيال لكل براند', 'social'], ['ربط فيسبوك وإنستجرام ويوتيوب وتيك توك', 'social'],
   ['ربط سيرش كونسول / جوجل أناليتكس', 'google'], ['السيو: بحث جوجل والزيارات لكل براند', 'google'],
@@ -91,7 +92,7 @@ export async function render(ctx) {
         ? [...brandList.map(b => btn('brand:' + b.id, brandLogo(b, 20), b.name)), btn('newbrand', '＋', 'براند جديد')]
         : items.map(([s, i, l]) => btn(s, i, l)))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, perms, boards, sessions: sessionsView, log, ads: adsConnectView, social: async (c, d) => h('div', {}, await socialAccountsView(c, d), await socialConnectView(c, d)), google: googleConnectView, calls: callsConnectView, ai: aiSettings, guides, newbrand: brands, backup: backupView };
+    const views = { team, perms, boards, routines: routinesView, sessions: sessionsView, log, ads: adsConnectView, social: async (c, d) => h('div', {}, await socialAccountsView(c, d), await socialConnectView(c, d)), google: googleConnectView, calls: callsConnectView, ai: aiSettings, guides, newbrand: brands, backup: backupView };
     main.replaceChildren(ui.sec.startsWith('brand:')
       ? brandEditor(brandList.find(b => 'brand:' + b.id === ui.sec), ctx.store, ctx.refresh, draw, go)
       : await views[ui.sec](ctx, draw, go));

@@ -68,6 +68,14 @@ function demoStore() {
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...db.m[brandId][mod][coll][id], ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
     async doneTasks(email) { return db.tasks.filter(t => t.assignee === email && t.done); },
+    async todoOwn(email) { return { ...(db.todos?.[email] || {}) }; },
+    async setTodoOwn(email, patch) { const o = ((db.todos ||= {})[email] ||= {}); for (const [k, v] of Object.entries(patch)) v ? (o[k] = { ...o[k], ...v }) : delete o[k]; save(); },
+    async todoDay(email, brandId, day) { return db.todoDays?.[`${email}~${brandId}~${day}`] || null; },
+    async todoTeam(brandId, day) { return Object.values(db.todoDays || {}).filter(d => d.brandId === brandId && d.day === day); },
+    async markTodo({ email, name, brandId, day, total }, patch) {
+      const d = ((db.todoDays ||= {})[`${email}~${brandId}~${day}`] ||= { email, brandId, day, marks: {} }); Object.assign(d, { name, total });
+      for (const [k, v] of Object.entries(patch)) v ? (d.marks[k] = v) : delete d.marks[k]; save();
+    },
     async aiChats() { return []; },
     async aiChat() { return null; },
     async deleteAiChat() { },
@@ -496,6 +504,15 @@ async function firebaseStore() {
     },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
     async doneTasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', true)); },
+    // «قايمة النهارده» (core/todo-model.js): todos/<إيميل> = بنوده الشخصية (هو بس)، todoDays/<إيميل~براند~يوم> = علامات البنود الثابتة (والمدير بيقراها)
+    async todoOwn(email) { const s = await fs.getDoc(fs.doc(db, ws('todos', email))); return s.exists() ? s.data().own || {} : {}; },
+    async setTodoOwn(email, patch) { await fs.setDoc(fs.doc(db, ws('todos', email)), { own: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v || fs.deleteField()])) }, { merge: true }); },
+    async todoDay(email, brandId, day) { const s = await fs.getDoc(fs.doc(db, ws('todoDays', `${email}~${brandId}~${day}`))); return s.exists() ? s.data() : null; },
+    async todoTeam(brandId, day) { return all(ws('todoDays'), fs.where('brandId', '==', brandId), fs.where('day', '==', day)); },
+    async markTodo({ email, name, brandId, day, total }, patch) {
+      await fs.setDoc(fs.doc(db, ws('todoDays', `${email}~${brandId}~${day}`)), { email, name: name || '', brandId, day, total,
+        marks: Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v || fs.deleteField()])), at: fs.serverTimestamp() }, { merge: true });
+    },
     // المساعد الذكي: محادثات الشخص (السيرفر بيكتبها، والقواعد بتقصر القراية على صاحبها)
     async aiChats(email) {
       const iso = d => d?.toDate?.().toISOString() || '';
