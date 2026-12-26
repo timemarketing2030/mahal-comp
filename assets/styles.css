@@ -1201,3 +1201,8 @@ body.legacy-on .chat-fab { bottom:calc(70px + env(safe-area-inset-bottom)); }
 .ord-acts { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
 .ord-acts button { flex:1 1 140px; padding:9px 12px; border-radius:10px; border:1px solid var(--line); background:#fff; cursor:pointer; font-weight:600; }
 .ord-acts button:disabled { opacity:.6; }
+
+/* تابات فرعية تحت تاب رئيسي: أصغر وأهدى عشان الفرق بين الرئيسي والفرعي يبان */
+.tabs.sub-tabs { margin-top:-4px; padding:6px 8px; background:#faf6ee; border:1px solid var(--line); border-radius:12px; }
+.tabs.sub-tabs button { padding:5px 12px; font-size:.9em; border-radius:10px; background:transparent; border-color:transparent; }
+.tabs.sub-tabs button.on { background:#fff; color:var(--brand); border-color:var(--brand); font-weight:700; }
