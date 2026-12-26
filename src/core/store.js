@@ -282,13 +282,14 @@ function demoStore() {
     watchMyChats(email, cb) { const send = () => cb(Object.entries(db.chats || {}).filter(([, c]) => c.members?.includes(email)).map(([id, c]) => ({ id, ...c }))); send(); const t = setInterval(send, 3000); return () => clearInterval(t); },
     watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchThread(id, root, cb) { const send = () => cb(((db.chatMsgs || {})[id] || []).filter(m => m.thread === root)); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
-    watchChatPrefs(email, cb) { cb(db.chatPrefs?.[email] || {}); return () => {}; },
-    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; save(); },
+    watchChatPrefs(email, cb) { const f = () => cb({ ...(db.chatPrefs?.[email] || {}) }); (this._prefCbs ||= new Set()).add(f); f(); return () => this._prefCbs.delete(f); },
+    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; for (const k of ['pinned', 'starred', 'unread', 'hidden']) if (patch[k]) p[k] = patch[k]; save(); this._prefCbs?.forEach(f => f()); },
     async chatSend(id, text, title, extra = {}) {
       if (extra.fwd) { const src = ((db.chatMsgs || {})[extra.fwd.chat] || []).find(x => x.id === extra.fwd.id); if (!src || src.deleted) throw new Error('الرسالة اللي بتحوّلها اتمسحت.');
         const { fwd: _f, ...ex } = extra; text = src.sticker ? '' : (src.text || (src.task ? '📋 ' + src.task.title : '')); extra = { ...ex, fwd: true, ...(src.sticker ? { sticker: src.sticker } : {}), ...(src.file ? { file: src.file } : {}), ...(src.link ? { link: src.link } : {}), ...(src.links ? { links: src.links } : {}) }; }
       const at = new Date().toISOString(); const name = user.name || user.email;
-      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, ...rest } = extra;
+      const list = ((db.chatMsgs ||= {})[id] ||= []); const { replyTo, taskId, replyFrom, ...rest } = extra;
+      if (replyFrom && !replyTo) { const q = ((db.chatMsgs || {})[replyFrom.chat] || []).find(x => x.id === replyFrom.id); if (q && !q.deleted) rest.reply = { id: q.id, name: q.name, text: q.sticker ? '🎭 ستيكر' : (q.text || '').slice(0, 120), chat: replyFrom.chat, where: String(replyFrom.where || '').slice(0, 60) }; }
       const tk = taskId && (db.tasks || []).find(x => x.id === taskId); if (tk) rest.task = { id: tk.id, title: tk.title, due: tk.due || null, assignee: tk.assignee, assigneeName: tk.assigneeName || '', by: tk.by, byName: tk.byName || '', state: tk.approvedAt ? 'approved' : tk.done ? 'done' : 'open' }; const r = replyTo && list.find(x => x.id === replyTo);
       const { thread, echo, ...rest2 } = rest; const root = thread && list.find(x => x.id === thread); const rid = root ? (root.thread || root.id) : null; const rootM = rid && list.find(x => x.id === rid);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest2, ...(rid ? { thread: rid, ...(echo ? { echo: true } : {}) } : {}), ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
@@ -606,10 +607,15 @@ async function firebaseStore() {
       }, () => cb({}));
     },
     // reads: { [chatId]: true } = اتقرت دلوقتي
-    async setChatPrefs(email, { reads, muted }) {
+    async setChatPrefs(email, { reads, muted, pinned, starred, unread, hidden }) {
       const data = {};
       if (reads) data.reads = Object.fromEntries(Object.keys(reads).map(k => [k, fs.serverTimestamp()]));
       if (muted) data.muted = muted;
+      // زي واتساب: محادثات متثبتة فوق، رسايل مميزة ⭐، «علّمها مش مقروءة»، و«امسح عندي» (كله على حسابك انت بس)
+      if (pinned) data.pinned = pinned.slice(0, 10);
+      if (starred) data.starred = starred.slice(-200);
+      if (unread) data.unread = unread.slice(0, 50);
+      if (hidden) data.hidden = Object.fromEntries(Object.entries(hidden).map(([k, v]) => [k, v.slice(-300)]));
       await fs.setDoc(fs.doc(db, ws('chatPrefs', email)), data, { merge: true });
     },
     async chatSend(chatId, text, title, extra = {}) { return this.call('chatSend', { chatId, text, title, ...extra }); },
