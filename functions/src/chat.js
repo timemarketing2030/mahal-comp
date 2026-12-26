@@ -151,6 +151,12 @@ export const taskState = t => t.approvedAt ? 'approved' : t.done ? 'done' : 'ope
 export function taskCard(t) {
   return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null, state: taskState(t) };
 }
+// سطر في كارت «📝 تودو» (كذا مهمة لنفس الشخص في رسالة واحدة): الكارت + المهام الفرعية بحالتها
+export const TODO_LINES = 20;
+export const todoLine = t => ({ ...taskCard(t), ...(t.cancelled ? { cancelled: true } : {}), ...(t.steps?.length ? { steps: t.steps.slice(0, 30).map(s => ({ id: String(s.id), text: String(s.text || '').slice(0, 140), done: !!s.done })) } : {}) });
+export const todoIds = ids => [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter(x => /^[\w-]{1,60}$/.test(x)).slice(0, TODO_LINES);
+// القايمة بتتبعت من اللي نزّل مهامها بس، وكلها لنفس الشخص، وهو لازم يكون شايف المحادثة
+export const todoLines = (tasks, email, sees) => tasks.length && tasks.every(t => t && !t.cancelled && t.by === email && t.assignee === tasks[0].assignee) && sees(tasks[0].assignee) ? tasks.map(todoLine) : null;
 // التراجع عن الضغطات اللي بالغلط. بيرجّعوا سبب الرفض، أو null لو ينفع.
 // «رجّعها مفتوحة»: صاحب المهمة بس، وقبل ما الشغل يتعتمد
 export function reopenBlock(t, email) {

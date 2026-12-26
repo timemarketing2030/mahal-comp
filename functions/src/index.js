@@ -1210,6 +1210,20 @@ async function postReminder(email, t, text, { push = true, from = null } = {}) {
   if (push) await notifyUsers([email], { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: text.slice(0, 80), body: String(t.title || ''), link: '#/all/chat/' + encodeURIComponent(id) }, from || { email: 'system', name: 'المنصة' }).catch(e => console.warn('reminder push', e.message));
 }
 // كارت مهمة في الخاص بين اتنين (خلصت/اتعتمدت/محتاج تعديل): بيظهر للاتنين بأزرار حسب حالتها
+// كارت «تودو» في الشات بيتحدّث لما مهمة فيه تتغيّر حالتها (من أي مكان). فشله مايوقفش الحفظ نفسه
+async function syncTodoCard(taskId) {
+  try {
+    const talk = (await db.doc(`${WS}/tasks/${taskId}`).get()).data()?.talk;
+    if (!talk?.chat || !talk?.msg) return;
+    const mref = db.doc(`${WS}/chats/${talk.chat}/messages/${talk.msg}`);
+    await db.runTransaction(async tx => {
+      const m = (await tx.get(mref)).data();
+      if (!m?.tasks?.length || m.deleted) return;
+      const docs = await tx.getAll(...m.tasks.map(t => db.doc(`${WS}/tasks/${t.id}`)));
+      tx.update(mref, { tasks: docs.map((d, i) => d.exists ? chat.todoLine({ id: d.id, ...d.data() }) : m.tasks[i]) });
+    });
+  } catch (e) { console.warn('todo card', e.message); }
+}
 async function postTaskTalk(from, toEmail, t, text, { push = true } = {}) {
   if (!toEmail || toEmail === 'system' || toEmail === from.email) return;
   const id = chat.dmId(from.email, toEmail), ref = db.doc(`${WS}/chats/${id}`), now = new Date(), name = from.name || from.email;
@@ -1269,7 +1283,10 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const link = fwd ? (fwd.link || null) : sticker ? null : chat.cleanLink(req.data?.link);
   // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
   const links = fwd ? (fwd.links || []) : sticker || !Array.isArray(req.data?.links) ? [] : req.data.links.slice(0, 10).map(chat.cleanLink).filter(Boolean);
-  const msg = { from: me.email, name: me.name || me.email, text, ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), at: now };
+  // «📝 تودو» من الشات: كذا مهمة لنفس الشخص في كارت واحد بيتحدّث لوحده
+  const tids = sticker || fwd ? [] : chat.todoIds(req.data?.taskIds);
+  const tasks = tids.length ? chat.todoLines((await db.getAll(...tids.map(x => db.doc(`${WS}/tasks/${x}`)))).map(d => d.exists ? { id: d.id, ...d.data() } : null), me.email, a => members.some(m => m.email === a && chat.canChat(m, id, doc))) : null;
+  const msg = { from: me.email, name: me.name || me.email, text, ...(tasks ? { tasks } : {}), ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), at: now };
   // خيط: الرد بيتحفظ مربوط بأول رسالة في الموضوع، ومابيظهرش في الشات الرئيسي إلا لو echo
   const tReq = String(req.data?.thread || '');
   let root = null, rootId = null;
@@ -1282,6 +1299,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     msg.thread = rootId; if (req.data?.echo === true) msg.echo = true;
   }
   const mref = await ref.collection('messages').add(msg);
+  if (tasks) { const w = db.batch(); for (const t of tasks) w.update(db.doc(`${WS}/tasks/${t.id}`), { talk: { chat: id, msg: mref.id } }); await w.commit().catch(e => console.warn('todo talk', e.message)); }
   if (rootId) {
     await ref.collection('messages').doc(rootId).update({ threadN: FieldValue.increment(1), threadAt: now, threadPeople: FieldValue.arrayUnion(me.email), threadLast: { name: me.name || me.email, text: preview.slice(0, 120) } });
     if (!msg.echo) { // رد في الموضوع بس: الإشعار لأصحاب الموضوع، والشات الرئيسي مايتحركش
@@ -2661,7 +2679,13 @@ export const assistantAct = onCall({ region: 'europe-west1', timeoutSeconds: 120
 });
 
 // مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'step', id, step, done | drop | add} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
+const TODO_SYNC = ['done', 'step', 'reopen', 'approve', 'unapprove', 'rework'];
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const r = await teamTaskRun(req), id = String(req.data?.id || '').replace(/\//g, '');
+  if (id && TODO_SYNC.includes(req.data?.action)) await syncTodoCard(id);
+  return r;
+});
+async function teamTaskRun(req) {
   const me = await aiCaller(req.auth);
   const { action } = req.data || {};
   if (action === 'create') {
@@ -2686,7 +2710,8 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
-    if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
+    // (المهمة اللي في كارت «تودو»: الكارت نفسه بيتعلّم، فمفيش رسالة لكل بند)
+    if (!hand && !t.talk && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
     if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: decision === 'owner' ? `🏦 محتاج تأكيد المالك على التحويل: ${t.ref.label} (${me.name || me.email})` : decision === 'sure' ? `✓ التحويل متأكد منه: ${t.ref.label} (${me.name || me.email})` : hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
@@ -2718,7 +2743,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     }
     await ref.update({ done: false, doneAt: null, approvedAt: null, note: null, reopenedAt: new Date(), reopens: (t.reopens || 0) + 1, ...(t.handoff?.decision ? { 'handoff.decision': null } : {}) });
     await clearNotices('taskdone:' + ref.id);
-    if (!hand && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('reopen'), { push: false }).catch(e => console.warn('reopen talk', e.message));
+    if (!hand && !t.talk && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('reopen'), { push: false }).catch(e => console.warn('reopen talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== 'system' && e !== me.email);
     if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: hand ? `↩️ رجع لخدمة العملاء: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `↩️ ${me.name || me.email} رجّعها مفتوحة: ${t.title}`, body: 'كانت اتعلّمت «خلصت» بالغلط، ولسه شغال عليها.', link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
@@ -2729,7 +2754,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     const no = chat.unapproveBlock(t, me.email);
     if (no) throw new HttpsError('failed-precondition', no);
     await ref.update({ approvedAt: null, approvedBy: null, approvedByName: null });
-    await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: null }, chat.taskTalkText('unapprove'));
+    if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: null }, chat.taskTalkText('unapprove'));
     return { ok: true, state: 'done' };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
@@ -2774,7 +2799,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     if (action === 'approve') {
       if (t.approvedAt) throw new HttpsError('failed-precondition', 'اتعتمدت قبل كده.');
       await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email });
-      await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
+      if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
       return { ok: true, state: 'approved' };
     }
     if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
@@ -2805,7 +2830,7 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
       .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
   }
   throw new HttpsError('invalid-argument', 'طلب مش معروف.');
-});
+}
 
 // مدير النظام: مفتاح Claude والموديل. {apiKey?, model?} — المفتاح مابيرجعش للمتصفح تاني.
 export const assistantKey = onCall({ region: 'europe-west1' }, async req => {

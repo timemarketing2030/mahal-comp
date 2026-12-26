@@ -201,3 +201,14 @@ test('forwardOf: بينقل النص والمرفق من نفس المحادثة
   assert.equal(chat.forwardOf({ text: '', file: { url, name: 'x.png', type: 'image/png', size: 10 } }, 'b~ajdad', B), null);
   assert.deepEqual(chat.forwardOf({ text: '', task: { title: 'صور العود' } }, 'all', B), { text: '📋 صور العود' });
 });
+
+test('كارت «تودو»: مهام اللي بيبعت بس، ولشخص واحد شايف المحادثة', () => {
+  const t = (id, x = {}) => ({ id, title: 'أ' + id, by: 'm@x.com', assignee: 's@x.com', steps: [{ id: 's1', text: 'ف', done: '2026-12-26' }], ...x }), yes = () => true;
+  assert.deepEqual(chat.todoIds(['a', 'a', 'b/c', null, 'd']), ['a', 'null', 'd']);
+  const l = chat.todoLines([t('1'), t('2', { done: true })], 'm@x.com', yes);
+  assert.deepEqual(l.map(x => x.state), ['open', 'done']); assert.deepEqual(l[0].steps, [{ id: 's1', text: 'ف', done: true }]);
+  assert.equal(chat.todoLines([t('1', { by: 'z@x.com' })], 'm@x.com', yes), null);
+  assert.equal(chat.todoLines([t('1'), t('2', { assignee: 'o@x.com' })], 'm@x.com', yes), null);
+  assert.equal(chat.todoLines([t('1')], 'm@x.com', () => false), null);
+  assert.equal(chat.todoLines([null], 'm@x.com', yes), null); assert.equal(chat.todoLines([], 'm@x.com', yes), null);
+});
