@@ -6,6 +6,7 @@ import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { doneToast, reopen } from '../core/task-undo.js';
 import { taskSteps } from '../core/task-steps.js';
+import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
 import { inFocus, isLeader, roleIn } from '../core/permissions.js';
 import { moduleById } from './index.js';
 import { stepsLeft, parseRoutines, brandItems, periodOf, dayKey, weekKey, itemState, progress, ownList, staleOwn, listKey, subsKey, freshSubs, dueText, dayText, weekEnd, isLater, TODO_MAX } from '../core/todo-model.js';
@@ -86,7 +87,7 @@ export async function todoCard({ store, user, member, brands, tasks = [], onShar
     const more = on ? h('ul', { class: 'list tasks td-more' }, t.done ? h('li', {}, h('div', {}, t.details || 'المهمة خلصت.', ' ', b ? h('a', { class: 'td-open', href: `#/${b.id}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null)) : taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { inList: true, onState: d => setTask(t, d) })) : null;
     return line({ done: !!t.done, text: (t.priority === 'high' ? '🔥 ' : '') + t.title, onclick: t.approvedAt ? null : () => tickTask(t),
       sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : dueText(t.due)].filter(Boolean).join(' · '),
-      open: toggle(t.id), under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
+      extra: !view && canGet(t) ? gotBtn(store, t, draw, 'pill td-got') : null, open: toggle(t.id), under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
   };
 
   async function tick(g, i) {
@@ -177,6 +178,7 @@ export async function render(ctx) {
   const open = (await store.tasks(user.email).catch(() => [])).filter(t => !t.done && !t.cancelled && (!t.brandId || brands.some(b => b.id === t.brandId)))
     .sort((a, b) => String(a.due || '9999').localeCompare(String(b.due || '9999')));
   const hand = open.filter(t => t.ref?.kind === 'handoff'), shared = user.realEmail ? null : sharedBox({ store, user });
+  markViewed(store, user, open);
   const todo = await todoCard({ ...ctx, tasks: open.filter(t => !hand.includes(t)), onShare: shared && (x => shared.share(x)) });
   // طلب محوّل من التجهيز بيتقفل بقرار (مش علامة)، فمكانه لوحة البراند في «صفحتي»
   if (hand.length) wrap.append(card(null, h('a', { class: 'td-open', href: '#/all/mytasks' }, `🔴 ${hand.length === 1 ? 'طلب واقف' : hand.length + ' طلبات واقفة'} على ردك. افتحها من «صفحتي» ←`)));

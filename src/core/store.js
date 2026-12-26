@@ -30,7 +30,7 @@ function demoStore() {
   const load = () => JSON.parse(localStorage.getItem(KEY) || 'null') || structuredClone(SEED);
   let db = load();
   // كارت «تودو» في الشات بيتحدّث مع حالة مهامه (زي syncTodoCard في السيرفر)
-  const todoLine = t => ({ id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: t.approvedAt ? 'approved' : t.done ? 'done' : 'open', ...(t.cancelled ? { cancelled: true } : {}), ...(t.steps?.length ? { steps: t.steps.map(s => ({ id: s.id, text: s.text, done: !!s.done })) } : {}) });
+  const todoLine = t => ({ id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: t.approvedAt ? 'approved' : t.done ? 'done' : 'open', ...(t.cancelled ? { cancelled: true } : {}), ...(t.seenAt ? { got: 'got' } : t.viewedAt ? { got: 'viewed' } : {}), ...(t.steps?.length ? { steps: t.steps.map(s => ({ id: s.id, text: s.text, done: !!s.done })) } : {}) });
   const save = () => { for (const l of Object.values(db.chatMsgs || {})) for (const m of l) if (m.tasks) m.tasks = m.tasks.map(x => { const t = db.tasks.find(y => y.id === x.id); return t ? todoLine(t) : x; }); localStorage.setItem(KEY, JSON.stringify(db)); };
   let user = JSON.parse(localStorage.getItem(KEY + '_user') || 'null');
   const subs = new Set();
@@ -123,12 +123,12 @@ function demoStore() {
           r.doc ? (L[id] = r.doc) : delete L[id]; save(); this._shared?.(); return structuredClone({ ok: true, id, doc: r.doc });
         }
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
-        if (data.action === 'open') return (db.tasks || []).filter(t => !t.done && !t.cancelled);
+        if (data.action === 'open') return (db.tasks || []).filter(t => !t.cancelled && (!t.done || (data.review && !t.approvedAt)) && (!data.brandId || t.brandId === data.brandId));
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
         if (data.action === 'create') { const n0 = (db.tasks ||= []).length; for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
-        if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = data.add ? [...(t.steps || []), { id: 's' + Date.now(), text: data.add, done: null, by: user?.email }] : data.drop ? t.steps.filter(s => s.id !== data.step) : t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); save(); return { ok: true, steps: t.steps }; }
+        if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = data.add ? [...(t.steps || []), { id: 's' + Date.now(), text: data.add, done: null, by: user?.email }] : data.drop ? t.steps.filter(s => s.id !== data.step) : t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); if (t.assignee === user?.email) { const n = new Date().toISOString(); t.seenAt ||= n; t.viewedAt ||= n; if (data.done) t.stepAt = n; } save(); return { ok: true, steps: t.steps }; }
         if (data.action === 'done') {
-          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); if (data.decision) t.handoff.decision = data.decision;
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); t.seenAt ||= t.doneAt; t.viewedAt ||= t.doneAt; if (data.decision) t.handoff.decision = data.decision;
           const carded = Object.values(db.chatMsgs || {}).some(l => l.some(m => m.tasks?.some(x => x.id === t.id)));
           if (!carded && t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
@@ -152,12 +152,12 @@ function demoStore() {
         }
         if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
-          if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note });
+          if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null });
           const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
           ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
           Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
         }
-        if (data.action === 'seen') { const t = (db.tasks || []).find(x => x.id === data.id); if (t) t.seenAt = new Date().toISOString(); save(); return { ok: true }; }
+        if (data.action === 'seen') { const n = new Date().toISOString(); for (const t of (db.tasks || []).filter(x => (data.view ? data.ids : [data.id]).includes(x.id) && x.assignee === user?.email)) { t.viewedAt ||= n; if (!data.view) t.seenAt ||= n; } save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);
       }
       if (name === 'csbotAct') throw new Error('مساعد خدمة العملاء بيتربط على المنصة الحقيقية بس (مش في الوضع التجريبي).');

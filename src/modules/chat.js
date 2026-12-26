@@ -944,7 +944,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
       const pop = sel && selIds.size === 1 ? h('div', { class: 'react-pop' }, REACTIONS.slice(0, 7).map(r => h('button', { class: (m.reactions?.[r] || []).includes(s.email) ? 'on' : '', onclick: ev => { ev.stopPropagation(); selClear(); act(m, 'react', { emoji: r }); } }, r))) : null;
       const body = m.deleted ? h('div', { class: 'msg-text gone' }, '🚫 الرسالة دي اتمسحت')
         : m.sticker ? h('img', { class: 'msg-sticker', src: stickerUrl(m.sticker), alt: '🎭' })
-        : m.tasks?.length ? todoCard({ store, m, me: s.email, judge: m.tasks[0].by === s.email || (m.tasks[0].assignee !== s.email && isLeader(member)), errText })
+        : m.tasks?.length ? todoCard({ store, m, me: s.email, ro: !!user.realEmail, judge: m.tasks[0].by === s.email || (m.tasks[0].assignee !== s.email && isLeader(member)), errText })
         : m.task ? taskCardEl(m, m.file ? fileEl(m.file) : null)
         : m.file ? [fileEl(m.file),
           m.text ? h('div', { class: 'msg-text' }, msgBody(m, people)) : null]

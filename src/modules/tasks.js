@@ -2,13 +2,13 @@
 // بتتفتح من مكانين: «مهمة مباشرة» على مستوى المنصة، و«مهام الفريق» جوه البراند (brand موجود: فريق البراند ده ومهامه بس + متابعته).
 // على مستوى المنصة: تختار الشخص الأول، وبعدين البراند والقسم اللي ليك صلاحية توجّهه فيهم (والسيرفر بيتأكد تاني).
 import { h, card, empty } from '../core/ui.js';
-import { uiError, uiPrompt } from '../core/dialog.js';
 import { MODULES } from './index.js';
 import { isLeader, leadsBrand } from '../core/permissions.js';
 import { chatAboutTask } from '../core/chat.js';
-import { stepsLine, parseWork } from '../core/todo-model.js';
+import { parseWork } from '../core/todo-model.js';
 import { teamWork } from './follow.js';
-import { approveToast, canUnapprove, unapproveBtn } from '../core/task-undo.js';
+import { stageLine, judgeBtns } from '../core/task-stage.js';
+import { canUnapprove, unapproveBtn } from '../core/task-undo.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 // مدير البراند: المالك ومدير النظام يختاروا «مهمة» أو «تذكير» (إشعار)، وغيرهم تذكير بس؛ مدير القسم والموظفين مهام عادي. المالك مراقب ومابيظهرش هنا.
@@ -58,25 +58,16 @@ export async function render({ store, member, brands, user, brand = null }) {
     const open = all.filter(t => !t.done && !t.cancelled), late = open.filter(t => t.due && t.due < t0), done = all.filter(t => t.done);
     const shown = ui.tab === 'open' ? open : ui.tab === 'late' ? late : done.slice(0, 30);
     const stat = (v, n, label, cls) => h('button', { type: 'button', class: 'tk-stat ' + cls + (ui.tab === v ? ' on' : ''), onclick: () => { ui.tab = v; draw(); } }, h('b', {}, n), h('span', {}, label));
-    const judge = async (e, t, action) => {
-      const b = e.currentTarget; // بيفضى بعد أي await
-      const note = action === 'rework' ? await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة وهيوصله في الشات.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }) : '';
-      if (note === null || (action === 'rework' && !note.trim())) return;
-      b.disabled = true;
-      try { await store.call('teamTask', { action, id: t.id, note }); await refreshMine(); if (action === 'approve') approveToast(store, t, refreshMine); } catch (err) { uiError(err.message); b.disabled = false; }
-    };
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
         h('div', { class: 'tk-title' }, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
-        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) + (t.done ? '' : t.seenAt ? ' · 👁️ استلم' : ' · ⏳ لسه ماشافهاش') : null, stepsLine(t) ? h('span', { class: 'tk-prog' }, ' · 🪜 ' + stepsLine(t)) : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null)),
+        h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null), t.cancelled ? null : stageLine(t)),
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
           : t.due ? h('span', { class: 'pill ' + (t.due < t0 ? 'red' : t.due === t0 ? 'orange' : 'blue') }, t.due < t0 ? 'متأخرة · ' + t.due.slice(5) : t.due === t0 ? 'النهارده' : 'لحد ' + t.due.slice(5))
           : h('span', { class: 'pill gray' }, 'من غير ميعاد'),
-        t.done && !t.approvedAt ? [
-          h('button', { type: 'button', class: 'tk-chat', title: 'اعتمد الشغل', onclick: e => judge(e, t, 'approve') }, '👍'),
-          h('button', { type: 'button', class: 'tk-chat', title: 'رجّعها للتعديل', onclick: e => judge(e, t, 'rework') }, '↩️')] : null,
+        t.done && !t.approvedAt ? judgeBtns(store, t, refreshMine) : null,
         t.approvedAt ? h('span', { class: 'pill green', title: 'اتعتمدت' }, '👍') : null,
         // أول 10 دقايق بعد الاعتماد
         canUnapprove(t, user.email) ? unapproveBtn(store, t, refreshMine) : null,
@@ -96,7 +87,7 @@ export async function render({ store, member, brands, user, brand = null }) {
   if (!brand) return wrap;
   // جوه البراند: شغل الفريق المفتوح وإنجاز التودو تحت الفورم على طول
   team = teamWork({ store, member, brands, user, brandId: brand.id, give: who => { add.pick(who, today()); add.el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
-  return h('div', {}, wrap, h('h3', { class: 'tk-team-h' }, '👁️ شغل الفريق المفتوح'), team.el);
+  return h('div', {}, wrap, h('h3', { class: 'tk-team-h' }, '👁️ شغل الفريق: واقف فين ومين استلم'), team.el);
 }
 
 // الشخص ← البراند (اختياري للمالك ومدير النظام) ← القسم ← المهمة

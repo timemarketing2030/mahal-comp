@@ -7,6 +7,7 @@ import { doneToast } from '../core/task-undo.js';
 import { isLeader } from '../core/permissions.js';
 import { parseWork, dueText, dayKey, TODO_MAX } from '../core/todo-model.js';
 import { targetsFor } from './tasks.js';
+import { markViewed } from '../core/task-stage.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 const isMgr = p => Object.values(p?.brands || {}).some(b => b?.manager);
@@ -101,8 +102,11 @@ export async function newTodo({ store, member, user, brands, chatId, here, text 
 }
 
 // كارت القايمة جوه المحادثة. الحالة جاية من السيرفر على الرسالة نفسها، فأي تعليم من التودو بيظهر هنا والعكس
-export function todoCard({ store, m, me, judge, errText = e => e.message }) {
+export function todoCard({ store, m, me, judge, ro = false, errText = e => e.message }) {
   const L = m.tasks || [], open = L.filter(t => t.state === 'open' && !t.cancelled), live = L.filter(t => !t.cancelled), mine = L[0]?.assignee === me;
+  if (mine) markViewed(store, { email: me, realEmail: ro }, open.map(t => ({ ...t, viewedAt: t.got })));
+  const wait = mine ? open.filter(t => !t.got || t.got === 'viewed') : [], G = open.map(t => t.got || (t.steps?.some(s => s.done) ? 'got' : ''));
+  const state = mine || !open.length ? '' : G.every(g => g === 'got') ? '✋ استلمها' : G.every(Boolean) ? '👁️ شافها' : '⏳ لسه ماشافهاش';
   const err = h('small', { class: 'ct-err', role: 'alert' });
   const run = async (b, data) => { b.disabled = true; err.textContent = ''; try { return await store.call('teamTask', data) || true; } catch (e) { err.textContent = '⚠️ ' + errText(e); b.disabled = false; return null; } };
   const tick = (on, label, off, onclick, n = '') => h('button', { type: 'button', class: 'td-tick', role: 'checkbox', 'aria-checked': String(on), disabled: off, onclick: ev => { ev.stopPropagation(); onclick(ev.currentTarget); } }, h('span', { class: 'td-box' }, on ? '✓' : n), h('span', { class: 'td-text' }, label));
@@ -122,8 +126,8 @@ export function todoCard({ store, m, me, judge, errText = e => e.message }) {
       }, i + 1)))) : null);
   };
   return h('div', { class: 'msg-task' }, h('div', { class: 'tcard ct-card' + (open.length ? '' : ' st-approved') },
-    h('b', {}, `📝 تودو ${mine ? 'ليك' : 'لـ' + (L[0]?.assigneeName || '')}`), h('small', { class: 'muted' }, [`${live.length - open.length} من ${live.length}`, open.length && L[0]?.due ? dueText(L[0].due) : ''].filter(Boolean).join(' · ')),
+    h('b', {}, `📝 تودو ${mine ? 'ليك' : 'لـ' + (L[0]?.assigneeName || '')}`), h('small', { class: 'muted' }, [`${live.length - open.length} من ${live.length}`, open.length && L[0]?.due ? dueText(L[0].due) : '', state].filter(Boolean).join(' · ')),
     h('div', { class: 'td-bar' }, h('i', { style: { width: (live.length ? Math.round((live.length - open.length) / live.length * 100) : 0) + '%' } })),
     h('ul', { class: 'ct-rows' }, L.map(row)), err,
-    h('span', { class: 'chips' }, h('a', { class: 'pill', href: mine ? '#/all/todo' : '#/all/tasks' }, mine ? 'افتح التودو' : 'متابعة المهام'))));
+    h('span', { class: 'chips' }, wait.length && !ro ? h('button', { type: 'button', class: 'pill ok', onclick: async ev => { ev.stopPropagation(); const b = ev.currentTarget; for (const t of wait) if (!await run(b, { action: 'seen', id: t.id })) return; b.remove(); } }, '✋ استلمت') : null, h('a', { class: 'pill', href: mine ? '#/all/todo' : '#/all/tasks' }, mine ? 'افتح التودو' : 'متابعة المهام'))));
 }

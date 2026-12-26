@@ -9,6 +9,7 @@ import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
 import { taskSteps } from '../core/task-steps.js';
+import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
 import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
 
@@ -29,6 +30,7 @@ export async function render(ctx) {
     roleIn(member, brand.id, 'orders') ? store.orders(brand.id, { limit: 200 }) : Promise.resolve([]),
   ]);
   const mine = tasks.filter(t => !t.brandId || t.brandId === brand.id); // مهمة من غير براند بتظهر في كل براند
+  markViewed(store, user, mine);
   const ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0, 10); // يوم الرياض
   const today = ry(Date.now()), yday = ry(Date.now() - 864e5);
   // طلبات «النسخة» (طلب منصة تانية متعمل في المتجر بريال) مابتتحسبش: الأصلي بييجي من منصته
@@ -152,11 +154,8 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   };
   const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
   const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت')];
-  // ملاحظة على شغل معيّن: «استلمت» بتعرّف اللي كتبها إنها وصلت
-  const seen = t.ref && !t.seenAt ? h('button', { class: 'btn', onclick: async () => {
-    seen.disabled = true;
-    try { await store.call('teamTask', { action: 'seen', id: t.id }); seen.replaceWith(h('span', { class: 'pill green' }, '👁️ استلمت')); } catch (e) { seen.disabled = false; uiError(e.message); }
-  } }, '👁️ استلمت') : null;
+  // «استلمت» بتعرّف اللي نزّلها إنها وصلت (في التودو الزرار على السطر نفسه)
+  const seen = canGet(t) && !inList ? gotBtn(store, t, b => b.replaceWith(h('span', { class: 'pill purple' }, '✋ استلمتها'))) : null;
   li.append(h('div', {},
     inList ? (t.brandId ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))

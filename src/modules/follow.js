@@ -1,11 +1,12 @@
 // متابعة الفريق: مهام الفريق المفتوحة مقسّمة بالشخص، والمتأخر فوق، مع «⏰ فكّره» لكل مهمة.
-// للقادة ولمتابع الفريق (brands[b].follower). قراية وتذكير بس: التنزيل والاعتماد من «مهمة مباشرة».
+// وكل مهمة قدامها وضعها: صاحبها شافها واستلمها ولا لأ، وواقفة عند إيه ومن امتى (core/task-stage.js)، من أي مكان اتنزّلت.
+// للقادة ولمتابع الفريق (brands[b].follower). المتابع قراية وتذكير بس، والاعتماد للي نزّلها أو قائد فريقها.
 import { h, card, empty } from '../core/ui.js';
 import { canNudge } from '../core/permissions.js';
 import { MODULES } from './index.js';
 import { chatAboutTask, taskOther } from '../core/chat.js';
 import { teamTodos } from './todo.js';
-import { stepsLine } from '../core/todo-model.js';
+import { stageLine, taskStage, judgeBtns, canJudge } from '../core/task-stage.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const dueDay = t => String(t.due || '').slice(0, 10);
@@ -26,7 +27,7 @@ export function teamWork({ store, member, brands, user, brandId = null, give = n
   const modName = id => { const m = MODULES.find(x => x.id === id); return m ? `${m.icon} ${m.name}` : ''; };
 
   const row = t => {
-    const d = lateDays(t), st = h('small', { class: 'muted' });
+    const d = t.done ? 0 : lateDays(t), st = h('small', { class: 'muted' });
     const b = h('button', { type: 'button', class: 'pill' }, '⏰ فكّره');
     b.onclick = async () => {
       b.disabled = true; st.textContent = '';
@@ -35,28 +36,29 @@ export function teamWork({ store, member, brands, user, brandId = null, give = n
     };
     return h('li', { class: 'tk-row fl-row' + (d ? ' late' : '') },
       h('div', { class: 'tk-main' }, h('div', { class: 'tk-title' }, t.title),
-        h('small', { class: 'muted' }, [brandId ? '' : brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', stepsLine(t), dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد'].filter(Boolean).join(' · '))),
-      h('div', { class: 'tk-side' }, st, taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'pill', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null, user?.realEmail ? null : b));
+        h('small', { class: 'muted' }, [brandId ? '' : brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', t.done ? '' : dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد'].filter(Boolean).join(' · ')), t.done && t.note ? h('small', { class: 'tk-note' }, ' · 💬 ', t.note) : null, stageLine(t)),
+      h('div', { class: 'tk-side' }, st, taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'pill', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null, user?.realEmail ? null : t.done ? canJudge(t, member, me) ? judgeBtns(store, t, () => refresh()) : null : b));
   };
 
   function draw() {
     const mine = all.filter(t => String(t.assignee || '').toLowerCase() !== me);
-    const late = mine.filter(lateDays), shown = ui.only === 'late' ? late : mine;
+    const open = mine.filter(t => !t.done), late = open.filter(lateDays), is = (...k) => t => k.includes(taskStage(t).key);
+    const sets = { all: open, late, wait: open.filter(is('new', 'viewed')), done: mine.filter(t => t.done) }, shown = sets[ui.only];
     const groups = new Map();
     for (const t of shown) groups.set(t.assignee, [...(groups.get(t.assignee) || []), t]);
-    const people = [...groups.entries()].map(([e, ts]) => ({ e, name: ts[0].assigneeName || e.split('@')[0], ts: ts.sort((a, b) => lateDays(b) - lateDays(a) || String(a.due || '9').localeCompare(String(b.due || '9'))), late: ts.filter(lateDays).length }))
+    const people = [...groups.entries()].map(([e, ts]) => ({ e, name: ts[0].assigneeName || e.split('@')[0], ts: ts.sort((a, b) => !!a.done - !!b.done || lateDays(b) - lateDays(a) || String(a.due || '9').localeCompare(String(b.due || '9'))), late: ts.filter(t => !t.done && lateDays(t)).length }))
       .sort((a, b) => b.late - a.late || b.ts.length - a.ts.length);
     box.replaceChildren(
-      h('div', { class: 'tabs' }, [['all', `كل المفتوح (${mine.length})`], ['late', `⏰ المتأخر (${late.length})`]].map(([k, l]) =>
+      h('div', { class: 'tabs' }, [['all', `كل المفتوح (${open.length})`], ['wait', `⏳ لسه مااستلمش (${sets.wait.length})`], ['late', `⏰ المتأخر (${late.length})`], ['done', `✅ مستني اعتماد (${sets.done.length})`]].map(([k, l]) =>
         h('button', { type: 'button', class: ui.only === k ? 'on' : '', onclick: () => { ui.only = k; draw(); } }, l))),
       ...(people.length ? people.map(p => h('section', { class: 'card fl-person' },
         h('h3', {}, p.name, ' ', h('small', { class: 'muted' }, `${p.ts.length} مهمة${p.late ? ` · ${p.late} متأخرة` : ''}`)),
         h('ul', { class: 'tk-rows' }, p.ts.map(row))))
-        : [empty(ui.only === 'late' ? '👌 مفيش مهام متأخرة عند الفريق.' : 'مفيش مهام مفتوحة عند الفريق دلوقتي.')]));
+        : [empty(ui.only === 'late' ? '👌 مفيش مهام متأخرة عند الفريق.' : ui.only === 'wait' ? '👌 كل المهام اتستلمت.' : ui.only === 'done' ? 'مفيش شغل مستني اعتماد.' : 'مفيش مهام مفتوحة عند الفريق دلوقتي.')]));
   }
 
-  const refresh = () => store.call('teamTask', { action: 'open' }).then(l => { all = (Array.isArray(l) ? l : []).filter(t => !brandId || t.brandId === brandId); draw(); })
+  const refresh = () => store.call('teamTask', { action: 'open', review: true, ...(brandId ? { brandId } : {}) }).then(l => { all = (Array.isArray(l) ? l : []).filter(t => !brandId || t.brandId === brandId); draw(); })
     .catch(e => box.replaceChildren(empty('⚠️ ' + (e.message || 'المهام ماحمّلتش'))));
   refresh();
-  return { refresh, el: h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق المفتوحة اللي تقدر تتابعها. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), teamTodos({ store, member, brands, give }), box) };
+  return { refresh, el: h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق اللي تقدر تتابعها من أي مكان اتنزّلت، وكل واحدة واقفة فين. دوس على الوضع تشوف خط السير بالأوقات. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), teamTodos({ store, member, brands, give }), box) };
 }
