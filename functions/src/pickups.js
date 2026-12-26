@@ -5,6 +5,7 @@ import { courierOf, isPickup, issueOnSalla, liveTracking, payState, relay, salla
 import { bundledRefs, bundleId, bundleRow } from './bundles.js';
 import { notesCol } from './salla-admin.js';
 import { resolveSecret } from './sync.js';
+import { slimItems } from './item-options.js';
 
 const PENDING = ['under_review', 'in_progress'], GONE = ['canceled', 'cancelled', 'refunded', 'restored'];
 const MIRROR = { under_review: 'new', in_progress: 'preparing', completed: 'shipped' };
@@ -133,7 +134,7 @@ export async function sweepPickups(db, WS, brandId, { rules, handoffs = async ()
     if (go.length) {
       const flags = c => [c.fraud && 'تنبيه احتيال', c.gift && 'إهداء', 'استلام من الفرع'].filter(Boolean).join(' ');
       const out = await plan(db, WS, brandId, go.map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', courier: '', tracking: '', flags: flags(o.checks), total: o.total, at: o.createdAt,
-        items: (o.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.qty })) })), { dryRun: true, rules, notes, handoffs: await handoffs(), bundled: have });
+        items: slimItems(o.items) })), { dryRun: true, rules, notes, handoffs: await handoffs(), bundled: have });
       const ready = out.plan.filter(p => p.pickup && p.id && p.ok !== false && !p.skip).map(p => ({ ...p, gift: /إهداء/.test(p.flags || '') }));
       const r = await addPickups(db, WS, brandId, ready, 'auto');
       added = r.added;

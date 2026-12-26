@@ -1,6 +1,7 @@
 // الحسابات: صافي ربح كل براند يوم بيوم وشهري، لوحده أو كل البراندات مع بعض.
 // الحساب على السيرفر (functions/src/accounting.js)، والقسم ده بيعرض ويدخّل التكلفة والمصاريف.
 // البيانات: brands/<b>/m/accounting/costs/<id> · brands/<b>/m/accounting/expenses/<id>
+import { PAY_NAMES } from '../../core/order-info.js';
 import { h, money, empty } from '../../core/ui.js';
 import { uiConfirm } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
@@ -559,8 +560,6 @@ async function costsTab({ store, brand }, canEdit, redraw) {
 
 // ─────────── عمولات الدفع وتكلفة الشحن (لكل براند) ───────────
 // m/accounting/config/fees: { payments: { <طريقة الدفع>: { pct, fixed } }, couriers: { <شركة الشحن>: تكلفة } }
-const PAY_NAMES = { tabby: 'تابي', tabby_installment: 'تابي', tamara: 'تمارا', tamara_installment: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمان', visa: 'فيزا', mastercard: 'ماستركارد',
-  apple_pay: 'Apple Pay', stc_pay: 'STC Pay', cod: 'الدفع عند الاستلام', bank: 'تحويل بنكي', moyasar: 'ميسّر', paypal: 'PayPal', unknown: 'مش معروفة' };
 const KNOWN_PAY = ['mada', 'credit_card', 'apple_pay', 'tabby_installment', 'tamara_installment', 'stc_pay', 'cod', 'bank'];
 
 async function feesTab({ store, brand }, canEdit, redraw) {

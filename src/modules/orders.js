@@ -3,6 +3,7 @@ import { h, money, dateShort, empty } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { skipSet, isMirror } from '../core/mirror.js';
+import { payOf } from '../core/order-info.js';
 import { orderItems, piecesOf } from './order-items.js';
 
 export const STATUS = {
@@ -72,7 +73,7 @@ export function ordersTable({ store, brand, member, orders, channel = '' }) {
 function row(o, onStatus, mirror = false, oneChannel = false, store, brandId) {
   const [label, color] = STATUS[o.status] || [o.status, 'gray'];
   const c = CONNECTORS[o.channel];
-  const extra = [o.payment?.provider && (CONNECTORS[o.payment.provider]?.name || o.payment.provider),
+  const extra = [payOf(o) && '💳 ' + payOf(o),
     o.shipping?.provider && (CONNECTORS[o.shipping.provider]?.name || o.shipping.provider)].filter(Boolean).join(' · ');
   return h('tr', {},
     oneChannel ? null : h('td', { class: 'o-ch' }, c?.icon || '', ' ', c?.name || o.channel),

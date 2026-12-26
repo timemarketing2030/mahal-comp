@@ -3,6 +3,8 @@
 // 1) لو شركة الشحن من اللي بتتحول (rules.convertMatch، مش الدولي) → نغيّرها للشركة المحددة بنفس سعر الشحن قبل الإصدار.
 // 2) «إنشاء بوليصة شحن» من أوامر الطلبات في سلة (POST orders/actions create_shipping_policy).
 // الطلبات اللي بتتصدر هي اللي في مرحلة «بانتظار الإصدار» في لوحة الطلبات، وبنفحصها تاني هنا بقواعد البراند.
+import { sallaOrderUrl } from './normalize/salla.js';
+import { slimItems } from './item-options.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
 import { RULE_DEFAULTS, matcher } from './rules.js';
@@ -103,7 +105,7 @@ export async function pendingOnSalla(db, WS, brandId, days = 30) {
       const at = x.date?.date ? new Date(x.date.date.replace(' ', 'T') + '+03:00') : null;
       if (ISSUABLE.has(x.status?.slug || '')) out.push({ ref: String(x.reference_id), customer: x.customer?.full_name?.trim() || '', city: x.customer?.city || '', total: Number(x.total?.amount || 0),
         at: at ? at.toISOString() : null, flags: [x.features?.has_suspicious_alert && 'تنبيه احتيال', x.features?.is_international && 'شحن دولي', x.features?.pickable && 'استلام من الفرع'].filter(Boolean).join(' '),
-        items: (x.items || []).slice(0, 8).map(i => ({ name: i.name, qty: i.quantity })) });
+        items: slimItems(x.items) });
     }
     const last = list[list.length - 1]?.date?.date;
     if (list.length < 50 || (last && new Date(last.replace(' ', 'T') + '+03:00').getTime() < cut)) break;
@@ -198,7 +200,7 @@ export async function sallaOrderByRef(db, WS, brandId, ref) {
   if (!order) return null;
   const s = await salla(r, sec.accessToken, 'get', `orders/${order.id}/shipments`);
   if (!(s.status < 300)) throw new Error('سلة ماردّتش بشحنة الطلب');
-  return { order, shipments: s.body?.data || [], issuable: ISSUABLE.has(order.status?.slug || ''), admin: order.urls?.admin || null };
+  return { order, shipments: s.body?.data || [], issuable: ISSUABLE.has(order.status?.slug || ''), admin: sallaOrderUrl(order.id) };
 }
 
 // orders: [{ref, courier}] من المنصة. المرجع سلة نفسها: شركة الشحن والعنوان ورقم البوليصة من شحنة الطلب دلوقتي،
@@ -268,7 +270,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const item = { ref, id: found.id, courier: o.courier || '', convert, convertTo: convert ? rules.convertToName || '' : '', status, statusName: found.status?.name || status,
       customer: o.customer || cu.full_name || [cu.first_name, cu.last_name].filter(Boolean).join(' ') || '', phone: String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '') || o.phone || '',
       city: o.city || cu.city || '', total: Number(found.total?.amount ?? found.amounts?.total?.amount ?? o.total ?? 0) || 0, pay: found.payment_method || '', items: o.items || null, at: o.at || null, flags: String(o.flags || ''),
-      admin: found.urls?.admin || null, handoff: handoffView(hx), note: o.note, ...(pickup ? { pickup: true, ...pay } : {}) };
+      admin: sallaOrderUrl(found.id), handoff: handoffView(hx), note: o.note, ...(pickup ? { pickup: true, ...pay } : {}) };
     // الحالة في سلة الأول: طلب اتصدر أو اتشحن مايتعرضش كـ«مستني تأكيد التحويل» ولا أي انتظار تاني
     const hold = ISSUABLE.has(status) ? holdReason(found, o, { ...rules, ...(did.gift ? { gift: 'issue' } : {}), ...(fraudSet.has(ref) ? { fraud: 'issue' } : {}), ...(askOwner ? { bankTeam: 'owner' } : {}) }, bankOkd) : null;
     // عند خدمة العملاء: مستني «تم»، إلا لو المالك أكد التحويل بنفسه في النص
@@ -287,17 +289,17 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     else if (o.tracking) { item.ok = false; item.skip = true; item.msg = 'ليه بوليصة قبل كده (' + o.tracking + ')'; }
     else if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
     if (item.convert && item.ok !== false && !item.skip && convertStopped) {
-      item.ok = false; item.skip = true; item.manual = found.urls?.admin || null;
+      item.ok = false; item.skip = true; item.manual = sallaOrderUrl(found.id);
       item.msg = `حوّله لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (قلم «شركة التوصيل»، بنفس سعر الشحن)، وبعدها اعمل تحديث هنا وصدّره`;
     }
     if (item.convert && item.ok !== false && !item.skip) { // التحويل محتاج عنوان الشحن؛ لو سلة مابتديهوش لتطبيقنا نقول من المعاينة
       const dd = det || (await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data || null;
-      if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || dd?.urls?.admin || null;
+      if (!(await resolveShipTo(r, token, dd))) { item.ok = false; item.skip = true; item.manual = sallaOrderUrl(found.id);
         item.msg = `محتاج يتحول لـ${rules.convertToName || 'الشركة البديلة'} من صفحة الطلب في سلة (عنوان الشحن ناقص أو مش متعرّف في سلة)، وبعدها يتصدر من هنا`; }
     }
     // طلب شحن سلة قلبته استلام وهو بيتحول لشركة تانية: مايتعاملش كاستلام حقيقي
     if (pickup && item.ok !== false && !item.skip && (await db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get()).data()?.flipped) {
-      item.ok = false; item.skip = true; item.flipped = true; item.manual = found.urls?.admin || null;
+      item.ok = false; item.skip = true; item.flipped = true; item.manual = sallaOrderUrl(found.id);
       item.msg = 'كان شحن واتقلب «استلام من الفرع» وقت تحويل الشركة — رجّعه «شحن وتوصيل» من صفحة الطلب في سلة';
     }
     // جاهز؟ نتأكد إن عنوانه في سلة مش ناقص، وإن سلة مارفضتوش قبل كده بسبب العنوان (وقت التحويل أو الإصدار)
@@ -308,7 +310,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       // الرفض كان عشان نقطة الخريطة: لو اتحددت خلاص الرفض القديم اتحل، ولو لسه مانعيدش محاولة هتترفض تاني
       const to = was?.noPoint ? shipToOf({ shipments: ships || [] }) : null, stillNoPoint = pointMissing(to), pointFixed = !!to && !stillNoPoint;
       const geoFail = was?.geoFail && was.shipTo?.short_address === to?.short_address ? was.geoFail : null; // العنوان اتغير في سلة = نجرّب تاني
-      if (stillNoPoint && (!natKey || geoFail)) { item.ok = false; item.skip = true; item.manual = found.urls?.admin || null; item.msg = (geoFail ? geoFail + '. ' : '') + pointMsg(to, rules.convertToName || 'الشركة البديلة'); }
+      if (stillNoPoint && (!natKey || geoFail)) { item.ok = false; item.skip = true; item.manual = sallaOrderUrl(found.id); item.msg = (geoFail ? geoFail + '. ' : '') + pointMsg(to, rules.convertToName || 'الشركة البديلة'); }
       else if (rules.address === 'hold' && ships && liveIncomplete(ships)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
       else if ((was?.addressFail && !pointFixed && !stillNoPoint && !(fixedAt && Date.parse(fixedAt) > (was.at?.toMillis?.() || 0))) || (Array.isArray(hs?.body?.data) && addressRejected(hs.body.data, fixedAt))) item.addressIssue = 'سلة رفضت الطلب ده قبل كده بسبب العنوان';
     }
@@ -321,7 +323,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   for (const p of plan.filter(p => p.id && p.convert && !p.skip)) {
     if (stopped) { p.ok = false; p.step = 'convert'; p.msg = `ماتحولش: التحويل الأوتوماتيك لـ${name} وقف بعد مشكلة في الطلب اللي قبله. الطلب ده زي ما هو`; continue; }
     const d = (await salla(r, token, 'get', 'orders/' + p.id).catch(() => null))?.body?.data || null;
-    p.manual = d?.urls?.admin || null;
+    p.manual = sallaOrderUrl(d?.id);
     const to = d && await resolveShipTo(r, token, d);
     if (!to) {
       p.ok = false; p.step = 'convert';

@@ -3,6 +3,8 @@ import { h, money, dateShort } from '../core/ui.js';
 import { uiError } from '../core/dialog.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { STATUS } from './orders.js';
+import { payOf, payName, sallaOrderUrl } from '../core/order-info.js';
+import { itemOpts } from './order-items.js';
 import { roleIn } from '../core/permissions.js';
 
 // #رقم (4 أرقام وأكتر) أو رقم لوحده 8–9 أرقام مش بيبدأ بـ 0 أو 5 (عشان مايمسكش أرقام الموبايل)
@@ -53,7 +55,7 @@ async function open(n) {
       const s = await ctx.store.call('sallaTools', { brandId: b.id, action: 'order', args: { ref: n } });
       if (!box) return;
       if (!s) return body.replaceChildren(h('p', { class: 'muted' }, 'مفيش طلب بالرقم ده.'));
-      return body.replaceChildren(summary({ number: s.ref, status: '', statusName: s.status, createdAt: s.date, customer: { name: s.customer }, total: s.total, currency: s.currency, itemsText: s.items, channel: 'salla', adminUrl: s.admin }, b));
+      return body.replaceChildren(summary({ number: s.ref, status: '', statusName: s.status, createdAt: s.date, customer: { name: s.customer }, total: s.total, currency: s.currency, itemsText: s.items, channel: 'salla', externalId: String(s.id || ''), payment: { method: s.pay }, live: s }, b));
     } catch (e) { if (box) body.replaceChildren(h('p', { class: 'muted' }, 'مش لاقيه: ' + (e.message || e))); }
     return;
   }
@@ -63,7 +65,8 @@ async function open(n) {
 function summary(o, b) {
   const [label, color] = STATUS[o.status] || [o.statusName || o.rawStatus || '', 'gray'];
   const c = CONNECTORS[o.channel];
-  const items = Array.isArray(o.items) ? o.items.map(i => h('li', {}, i.name, h('small', { class: 'muted' }, ` × ${i.qty}`))) : [];
+  const lines = l => l.map(i => h('li', {}, i.name, h('small', { class: 'muted' }, ` × ${i.qty}`), itemOpts(i)));
+  const has = o.live?.lines?.length ? o.live.lines : Array.isArray(o.items) ? o.items : [], list = h('ul', { class: 'ord-items' }, lines(has));
   const ship = o.shipping;
   const goOrders = () => {
     sessionStorage.setItem('mahal_tab', 'orders:' + (o.channel || ''));
@@ -71,22 +74,44 @@ function summary(o, b) {
     close(); location.hash = '#/' + b.id + '/channels';
   };
   const goSalla = async ev => {
-    if (o.adminUrl) return window.open(o.adminUrl, '_blank', 'noopener');
-    // اللينك في سلة رقم مشفّر: بنجيبه من سلة. التاب بيتفتح جوه الضغطة عشان المتصفح مايمنعوش
+    const url = sallaOrderUrl(o.externalId || String(o.id || '').replace(/^salla_/, ''));
+    if (url) return window.open(url, '_blank', 'noopener');
+    // من غير رقم داخلي: بنجيبه من سلة. التاب بيتفتح جوه الضغطة عشان المتصفح مايمنعوش
     const w = window.open('about:blank', '_blank'); const btn = ev.currentTarget; btn.disabled = true;
     try {
-      const s = await ctx.store.call('sallaTools', { brandId: b.id, action: 'order', args: { ref: o.number } });
-      if (!s?.admin) throw new Error('سلة مارجّعتش لينك الطلب');
-      o.adminUrl = s.admin; if (w) w.location.href = s.admin; else window.open(s.admin, '_blank', 'noopener');
+      const s = await live(), u = sallaOrderUrl(s?.id, s?.admin);
+      if (!u) throw new Error('سلة مارجّعتش لينك الطلب');
+      if (w) w.location.href = u; else window.open(u, '_blank', 'noopener');
     } catch (e) { w?.close(); uiError(e.message || String(e), { title: 'مقدرتش أفتحه في سلة' }); }
     btn.disabled = false;
   };
+  // رقم العميل مابيتخزنش في المنصة، فبييجي من سلة لحظة فتح الكارت، للي ليه يشوفه بس (المبيعات والتجهيز والإدارة)
+  let got = o.live ? Promise.resolve(o.live) : null;
+  const live = () => got ||= ctx.store.call('sallaTools', { brandId: b.id, action: 'order', args: { ref: o.number } });
+  const pay = h('div', {}), contact = h('div', { class: 'ord-contact' });
+  const setPay = v => pay.replaceChildren(...(v ? ['💳 طريقة الدفع: ', h('b', {}, v)] : []));
+  setPay(payOf(o));
+  const m = ctx.member, seesPhone = m?.isAdmin || m?.isOwner || ['sales', 'fulfillment'].some(k => { const r = roleIn(m, b.id, k); return r && r !== 'viewer'; });
+  if (o.channel === 'salla' && (seesPhone || !payOf(o) || !o.itemsFull)) {
+    if (seesPhone) contact.replaceChildren(h('small', { class: 'muted' }, 'بيجيب رقم العميل من سلة…'));
+    live().then(s => {
+      if (!payOf(o)) setPay(payName(s?.pay));
+      if (s?.lines?.length) list.replaceChildren(...lines(s.lines)); // طلب قديم محفوظ من غير محتوى البوكس
+      if (!seesPhone) return;
+      const p = String(s?.phone || '').replace(/\D/g, ''), name = String(o.customer?.name || '').trim();
+      if (!p) return contact.replaceChildren(h('small', { class: 'muted' }, 'رقم العميل مش راجع من سلة. افتح الطلب في سلة وكلّمه من هناك.'));
+      const text = `هلا ${name} 🌿\nمعك ${b.name}، بخصوص طلبك رقم ${o.number}.`;
+      contact.replaceChildren(h('a', { href: `https://wa.me/${p}?text=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' }, '💬 واتساب العميل'),
+        h('a', { href: 'tel:+' + p }, '📞 ', h('bdi', { dir: 'ltr' }, '+' + p)));
+    }).catch(e => { if (seesPhone) contact.replaceChildren(h('small', { class: 'muted' }, 'مقدرتش أجيب رقم العميل: ' + (e.message || e))); });
+  }
   return h('div', {},
     h('div', { class: 'ord-meta' }, c ? h('span', {}, c.icon, ' ', c.name) : null, label ? h('span', { class: `pill ${color}` }, label) : null,
       o.createdAt ? h('small', { class: 'muted' }, dateShort(o.createdAt)) : null),
     o.customer?.name ? h('div', {}, '👤 ', o.customer.name, o.customer.city ? h('small', { class: 'muted' }, ' · ', o.customer.city) : null) : null,
-    items.length ? h('ul', { class: 'ord-items' }, items) : o.itemsText ? h('p', { class: 'ord-items' }, o.itemsText) : null,
-    o.total != null ? h('div', {}, 'الإجمالي ', h('b', {}, money(o.total, o.currency))) : null,
+    contact,
+    has.length ? list : o.itemsText ? h('p', { class: 'ord-items' }, o.itemsText) : null,
+    o.total != null ? h('div', {}, 'الإجمالي ', h('b', {}, money(o.total, o.currency))) : null, pay,
     ship?.provider || ship?.tracking ? h('div', { class: 'muted' }, '🚚 ', ship.provider || '', ship.tracking ? ' · ' : '', ship.trackingUrl ? h('a', { href: ship.trackingUrl, target: '_blank', rel: 'noopener' }, ship.tracking) : (ship.tracking || '')) : null,
     h('div', { class: 'ord-acts' },
       o.id ? h('button', { onclick: goOrders }, '📦 افتحه في الطلبات') : null,

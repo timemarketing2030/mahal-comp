@@ -1,5 +1,6 @@
 // سلة ← الطلب الموحّد.
 // شكل الطلب من Salla Admin API v2 (orders/{id}) وتنبيه order.created / order.updated.
+import { sallaOpts, withOpts } from '../item-options.js';
 import { num, hashPhone, couponCodes } from './order.js';
 
 const STATUS = {
@@ -10,13 +11,18 @@ const STATUS = {
 
 const amount = v => num(typeof v === 'object' && v ? v.amount : v);
 
+// لوحة سلة الجديدة بتفتح الطلب برقمه الداخلي بس؛ urls.admin من الـ API بقى بيفتح قايمة الطلبات (اتجرب 2026-12-26). نفسها في src/core/order-info.js
+export const sallaOrderUrl = id => (/^\d+$/.test(String(id ?? '')) ? `https://s.salla.sa/orders/${id}` : null);
+
+export const sallaItems = items => (items || []).map(i => withOpts({ sku: i.sku || i.product?.sku || null, name: i.name, qty: i.quantity, price: amount(i.amounts?.price_without_tax ?? i.price), total: amount(i.amounts?.total ?? i.total), productRef: i.product_id || i.product?.id ? String(i.product_id || i.product?.id) : null }, sallaOpts(i)));
+
 export async function normalizeSallaOrder(o, { brandId }) {
   const slug = o.status?.slug || o.status?.customized?.slug || o.status;
   const ship = (Array.isArray(o.shipments) ? o.shipments : []).find(s => s?.type !== 'return') || o.shipping || {}; // المرتجع مش هو شحنة التوصيل
   return {
     id: `salla_${o.id}`, brandId, channel: 'salla', externalId: String(o.id), number: String(o.reference_id || o.id),
     status: STATUS[slug] || 'on_hold', rawStatus: slug || null,
-    adminUrl: o.urls?.admin || null, // لينك الطلب في لوحة سلة (رقم مشفّر، مايتبنيش من الـ id)
+    adminUrl: sallaOrderUrl(o.id), // لينك الطلب في لوحة سلة
     createdAt: o.date?.date ? new Date(o.date.date.replace(' ', 'T') + '+03:00').toISOString() : o.created_at || null,
     updatedAt: o.updated_at || null,
     currency: o.amounts?.total?.currency || o.currency || 'SAR',
@@ -24,7 +30,7 @@ export async function normalizeSallaOrder(o, { brandId }) {
     shippingCharged: amount(o.amounts?.shipping_cost), tax: amount(o.amounts?.tax?.amount), total: amount(o.amounts?.total ?? o.total),
     refunded: 0,
     coupons: couponCodes([...(o.amounts?.discounts || []).map(d => d?.code), o.coupon?.code, ...(o.coupons || []).map(c => typeof c === 'string' ? c : c?.code)]),
-    items: (o.items || []).map(i => ({ sku: i.sku || i.product?.sku || null, name: i.name, qty: i.quantity, price: amount(i.amounts?.price_without_tax ?? i.price), total: amount(i.amounts?.total ?? i.total), productRef: i.product_id || i.product?.id ? String(i.product_id || i.product?.id) : null })),
+    items: sallaItems(o.items),
     customer: {
       name: [o.customer?.first_name, o.customer?.last_name].filter(Boolean).join(' ') || o.customer?.name || null,
       phoneHash: await hashPhone(`${o.customer?.mobile_code || ''}${o.customer?.mobile || ''}`),
