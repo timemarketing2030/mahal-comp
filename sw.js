@@ -1,22 +1,25 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.180.0';
+const CACHE = 'mahal-v0.181.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));
 // الشبكة لو قطعت في ملف واحد (بتحصل كتير على النت الضعيف) كان القسم كله مابيفتحش. دلوقتي: النسخة المحفوظة لو موجودة،
 // ولو مش موجودة بنحاول مرتين كمان. ورد السيرفر الغلط مابيتحفظش عشان مايرجعش يتعرض بعدين.
+// ولو السيرفر مابيردش خالص (الاتصال معلّق من غير خطأ) بنقطع بعد 12 ثانية ونحاول تاني بدل ما الشاشة تفضل «بيحمّل…» للأبد.
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function load(req) {
   let bad = null;
   for (const pause of [0, 500, 1500]) {
     if (pause) await wait(pause);
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), 12e3);
     try {
       // no-cache: يسأل السيرفر كل مرة (رد 304 سريع لو مفيش تغيير)، فأي تحديث يوصل فورًا من غير ما يستنى كاش المتصفح.
-      const r = await fetch(req, { cache: 'no-cache' });
+      const r = await fetch(req, { cache: 'no-cache', signal: stop.signal });
+      clearTimeout(t); // بدأ يوصل: الملف الكبير ياخد وقته
       if (r.status === 200) { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)).catch(() => {}); }
       if (r.status < 500) return r;
       bad = r;
-    } catch { bad = null; }
+    } catch { clearTimeout(t); bad = null; }
     const kept = await caches.match(req);
     if (kept) return kept;
     if (!navigator.onLine) break;

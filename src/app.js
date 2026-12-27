@@ -23,6 +23,7 @@ const mark = k => { T[k] ??= Math.round(performance.now()); };
 let ctx = null; // { user, member, brands, brand }
 
 // أي خطأ وقت الفتح يبان للشخص برسالة وزرار «جرّب تاني» بدل ما الشاشة تفضل على «بيحمّل…» من غير ما حد يعرف ليه
+window.mahalStage = 'login';
 store.onAuth(user => boot(user).catch(e => {
   console.error(e);
   root.replaceChildren(h('div', { class: 'planned' }, h('div', { class: 'big' }, '⚠️'), h('h2', {}, 'المنصة ماعرفتش تفتح'),
@@ -38,6 +39,7 @@ async function boot(user) {
   if ((user.provider === 'password' && !user.verified) || !user.email) return renderNoAccess(user);
   // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
   const brandsP = store.brands().catch(() => null); // بيفشل للموظف (مش مدير)، وساعتها بنقرا برانداته بالـ ID تحت
+  window.mahalStage = 'data';
   const member = await store.member(user.email);
   mark('member');
   if (!member) return renderNoAccess(user);
@@ -140,6 +142,7 @@ function parseHash() {
 }
 
 async function route() {
+  window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
   if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
