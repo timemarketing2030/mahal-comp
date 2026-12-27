@@ -224,7 +224,7 @@ export async function render(ctx) {
     if (!outside) return null;
     if (!outside.length) return h('div', { class: 'muted small' }, 'مفيش طلبات «تم التنفيذ» برّه التجميعات (آخر 7 أيام).');
     return h('div', { class: 'ff-out' }, h('b', {}, 'اتصدروا من سلة ومش في تجميعة:'),
-      outside.map(o => h('label', {}, h('input', { type: 'checkbox', checked: picked.has(o.ref), onchange: e => { e.target.checked ? picked.add(o.ref) : picked.delete(o.ref); draw(); } }), h('span', {}, [o.ref, o.customer, o.city, ago(o.at)].filter(Boolean).join(' · ')))),
+      outside.map(o => h('label', {}, h('input', { type: 'checkbox', checked: picked.has(o.ref), onchange: e => { e.target.checked ? picked.add(o.ref) : picked.delete(o.ref); draw(); } }), h('span', {}, [o.ref, o.customer, o.city, ago(o.at), o.origin?.cs && '🎧 خدمة العملاء', !o.origin?.cs && o.origin?.source && 'المصدر: ' + o.origin.source].filter(Boolean).join(' · ')))),
       h('button', { class: 'btn small primary', disabled: busy || !picked.size, onclick: async () => {
         try { busy = true; draw(); const r = await store.call('bundles', { brandId: brand.id, action: 'addOutside', refs: [...picked] }); toast(`اتضاف ${count(r.added)} للتجميعة`); outside = null; picked = new Set(); }
         catch (e) { uiError(e.message); } finally { busy = false; await load(); } } }, `➕ ضيف ${picked.size ? count(picked.size) : ''} للتجميعة`));
@@ -610,11 +610,17 @@ export async function render(ctx) {
     h('div', { class: 'small' }, 'راجع العميل والدفع الأول. ' + (p.convert ? `اقبله من هنا مش من سلة: سلة بتصدره أول ما تقبله على «${co(p.courier)}» من غير ما يتحول لـ${p.convertTo || 'الشركة البديلة'}.` : 'لو قبلته هيتصدر ويدخل التجميعة.')),
     h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([String(p.ref)], [], [String(p.ref)]) }, p.pickup ? '✅ راجعته، ابعته للمحل' : '✅ راجعته، صدّره'))) : null;
 
+  // جه منين (إعلان، بحث، مباشر…)، ولو عن طريق خدمة العملاء: مين
+  const VIA = { made: 'عمل الطلب للعميل من لوحة المتجر', sold: 'العميل اشترى بعد التواصل معاه', coupon: 'العميل استخدم كوبون الموظف' };
+  const originChips = g => !g ? [] : [
+    g.cs ? h('span', { class: 'chip ff-cs', title: VIA[g.cs.via] || '' }, '🎧 خدمة العملاء' + (g.cs.by ? ': ' + g.cs.by : '')) : null,
+    g.source ? h('span', { class: 'chip ff-src' }, '🔗 المصدر: ', h('bdi', {}, g.source)) : null];
+
   function orderCard(p) {
     const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '') || p.handoff?.status === 'open' && p.handoff.kind === 'teamTransfer';
     return h('div', { class: 'ff-order' },
       h('div', { class: 'ff-o-head' }, h('b', {}, p.ref), h('span', {}, p.customer || ''), h('span', { class: 'muted small' }, p.city || ''), ok ? inStore(p) : null),
-      h('div', { class: 'ff-o-meta small' },
+      h('div', { class: 'ff-o-meta small' }, originChips(p.origin),
         p.courier ? h('span', { class: 'chip' }, '🚚 ' + (p.convert ? co(p.courier) + ' ← ' + (p.convertTo || 'الشركة البديلة') : now(p.courier))) : null,
         p.pickup ? h('span', { class: 'chip' }, '🏬 استلام من الفرع') : null,
         p.pickup ? h('span', { class: 'chip', style: p.paid ? 'background:#e6f4ea' : 'background:#fff4e0' }, pickupPay(p)) : null,
@@ -647,6 +653,7 @@ export async function render(ctx) {
       late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${late.length} طلب متأخر — محتاج تدخلك`),
         h('div', { class: 'muted small' }, `فاتوا ${Number(R.lateHours) || 24} ساعة من غير بوليصة: `, late.map(p => `${p.ref} (${p.msg ? p.msg.split('—')[0].trim() : 'جاهز'})`).join(' · '))) : null,
       h('div', { class: 'card' }, h('strong', {}, `🟢 جاهز للإصدار (${readyList().length})`),
+        (n => n ? h('div', { class: 'muted small' }, `🎧 منهم ${count(n)} عن طريق خدمة العملاء`) : null)(readyList().filter(p => p.origin?.cs).length),
         readyList().length ? readyList().map(orderCard) : empty('مفيش طلبات جاهزة دلوقتي ✓')),
       held().length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⚠️ محتاج قرار (${held().length})`),
         h('div', { class: 'muted small' }, 'مستنيين حاجة قبل الإصدار حسب قواعد البراند (تحويل بنكي، احتيال، إهداء، عنوان ناقص، دولي…).'), held().map(orderCard)) : null,
@@ -657,10 +664,11 @@ export async function render(ctx) {
   }
 
   // طلبات المنصات التانية (أمازون، نون، ترينديول…) اللي بتتشحن من عندنا ولسه مفتوحة. اللي المنصة بتشحنه بنفسها (FBA/FBN) مش هنا.
-  let others = null;
+  let others = null, originOf = null; // مصدر الطلب للمتاجر التانية (ووكومرس) بيتحسب هنا
   const OPEN = ['new', 'on_hold', 'preparing'], SELF = ['AFN', 'FBN'];
   const loadOthers = () => store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
     others = os.filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment)); if (!busy) draw();
+    if (!originOf && others.some(o => o.attribution)) import('../../functions/src/order-origin.js').then(m => { originOf = m.orderOrigin; if (!busy) draw(); }).catch(e => console.warn('origin', e.message));
     return loadShip();
   }).catch(e => { others ||= []; console.warn('channel orders', e.message); });
   // ميعاد الشحن: السيرفر (shipWatch) بينبّه ويسجّل، وهنا العدّاد ونسبة التأخير
@@ -772,7 +780,7 @@ export async function render(ctx) {
     const orderRow = ([o, why]) => h('div', { class: 'ff-order' },
       h('div', { class: 'ff-o-head' }, h('b', { dir: 'ltr' }, '#' + o.number), h('span', { class: 'muted small' }, [o.customer?.city, ago(o.createdAt)].filter(Boolean).join(' · ')),
         c === 'amazon' ? h('a', { class: 'btn small', href: `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}`, target: '_blank', rel: 'noopener' }, 'افتحه في أمازون ↗') : null),
-      h('div', { class: 'ff-o-meta small' }, o.total ? h('span', { class: 'chip' }, `الإجمالي ${o.total} ${curSign()}`) : null, o.checks?.cod || o.payment?.method === 'COD' ? h('span', { class: 'chip' }, '💵 عند الاستلام') : null,
+      h('div', { class: 'ff-o-meta small' }, originOf && o.attribution ? originChips(originOf(o)) : null, o.total ? h('span', { class: 'chip' }, `الإجمالي ${o.total} ${curSign()}`) : null, o.checks?.cod || o.payment?.method === 'COD' ? h('span', { class: 'chip' }, '💵 عند الاستلام') : null,
         o.shipDue ? dueChip(o, c) : late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
       orderItems(store, brand.id, o, 4, curSign()),
       why ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⛔ ' + why) : null,

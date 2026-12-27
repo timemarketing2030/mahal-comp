@@ -3,8 +3,9 @@
 // 1) لو شركة الشحن من اللي بتتحول (rules.convertMatch، مش الدولي) → نغيّرها للشركة المحددة بنفس سعر الشحن قبل الإصدار.
 // 2) «إنشاء بوليصة شحن» من أوامر الطلبات في سلة (POST orders/actions create_shipping_policy).
 // الطلبات اللي بتتصدر هي اللي في مرحلة «بانتظار الإصدار» في لوحة الطلبات، وبنفحصها تاني هنا بقواعد البراند.
-import { pickupShip, sallaOrderUrl } from './normalize/salla.js';
+import { pickupShip, sallaAttribution, sallaOrderUrl } from './normalize/salla.js';
 import { slimItems } from './item-options.js';
+import { TEAM_MADE, orderOrigin } from './order-origin.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
 import { RULE_DEFAULTS, matcher } from './rules.js';
@@ -205,7 +206,7 @@ export async function sallaOrderByRef(db, WS, brandId, ref) {
 
 // orders: [{ref, courier}] من المنصة. المرجع سلة نفسها: شركة الشحن والعنوان ورقم البوليصة من شحنة الطلب دلوقتي،
 // والمتخزن عندنا بديل بس لو سلة ماردّتش. notes: Map رقم الطلب ← ملاحظة التجهيز ({text, hold}). dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], fraudOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], fraudOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null, origins = false } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
   const fraudSet = new Set((fraudOk || []).map(String)); // تنبيهات احتيال مدير النظام راجعها وقبلها
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
@@ -250,6 +251,9 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     // شحنة الطلب من سلة مرة واحدة لكل طلب لسه مستني الإصدار: منها الشركة والعنوان ورقم البوليصة
     const ship = ISSUABLE.has(status) ? await salla(r, token, 'get', `orders/${found.id}/shipments`).catch(() => null) : null;
     const ships = ship?.status < 300 && Array.isArray(ship.body?.data) ? ship.body.data : null;
+    // سجل الطلب في سلة: بيتقري مرة واحدة لو احتجناه (مين عمل الطلب، ورفض العنوان)
+    let hist = null; const history = () => hist ||= salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null);
+    const makerName = async () => { const h = (await history())?.body?.data; return String((Array.isArray(h) ? h : []).at(-1)?.created_by?.name || '').trim(); };
     let det = null;
     let courier = courierOf({ shipments: ships }) || o.courier || courierOf(found);
     if (!courier && ISSUABLE.has(status)) { det = (await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data || null; courier = courierOf(det); }
@@ -277,8 +281,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     const atSupport = hx?.open && !(['transfer', 'teamTransfer'].includes(hx.open.kind) && bankSet.has(ref)) ? hx.open : null;
     if (askOwner && /تأكيد المالك/.test(hold || '')) item.askedBy = did.teamTransfer.assigneeName || 'الفريق';
     if (team && /مستني تأكيدهم/.test(hold || '')) { // حتى لو عند خدمة العملاء. مين اللي عمله: أول سطر في سجل الطلب
-      const h = (await salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null))?.body?.data;
-      item.teamMade = true; item.teamBy = String((Array.isArray(h) ? h : []).at(-1)?.created_by?.name || '').trim();
+      item.teamMade = true; item.teamBy = await makerName();
     }
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
     else if (pickup && bundled.has(ref)) { item.ok = false; item.skip = true; item.msg = 'استلام من الفرع — عند المحل'; }
@@ -304,7 +307,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     }
     // جاهز؟ نتأكد إن عنوانه في سلة مش ناقص، وإن سلة مارفضتوش قبل كده بسبب العنوان (وقت التحويل أو الإصدار)
     if (!pickup && item.ok !== false && !item.skip) {
-      const [hs, was] = await Promise.all([salla(r, token, 'get', `orders/${found.id}/histories`).catch(() => null),
+      const [hs, was] = await Promise.all([history(),
         convert ? db.doc(`${WS}/secrets/_salla_ship_${brandId}_${found.id}`).get().then(d => d.data(), () => null) : null]);
       const fixedAt = ADDRESS_KINDS.map(k => did[k]?.doneAt).filter(Boolean).sort().pop() || null;
       // الرفض كان عشان نقطة الخريطة: لو اتحددت خلاص الرفض القديم اتحل، ولو لسه مانعيدش محاولة هتترفض تاني
@@ -313,6 +316,13 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       if (stillNoPoint && (!natKey || geoFail)) { item.ok = false; item.skip = true; item.manual = sallaOrderUrl(found.id); item.msg = (geoFail ? geoFail + '. ' : '') + pointMsg(to, rules.convertToName || 'الشركة البديلة'); }
       else if (rules.address === 'hold' && ships && liveIncomplete(ships)) { item.ok = false; item.skip = true; item.msg = 'عنوان ناقص في سلة — حوّله لخدمة العملاء تكمّله من العميل'; }
       else if ((was?.addressFail && !pointFixed && !stillNoPoint && !(fixedAt && Date.parse(fixedAt) > (was.at?.toMillis?.() || 0))) || (Array.isArray(hs?.body?.data) && addressRejected(hs.body.data, fixedAt))) item.addressIssue = 'سلة رفضت الطلب ده قبل كده بسبب العنوان';
+    }
+    // جه منين وعن طريق مين (للعرض بس، مابيأثرش على الإصدار). طلب لسه تفاصيله ماوصلتش للمنصة: مصدره من سلة
+    if (origins && dryRun && ISSUABLE.has(status)) {
+      let a = o.attribution;
+      const team = TEAM_MADE.test(found.source || ''), mirror = isMirror(found, rules);
+      if (!a?.source && !team) a = sallaAttribution((await salla(r, token, 'get', 'orders/' + found.id).catch(() => null))?.body?.data?.source_details);
+      item.origin = orderOrigin({ attribution: a, coupons: o.coupons, made: team, mirror, maker: team && !mirror ? await makerName() : '', rep: o.rep });
     }
     plan.push(item);
   }

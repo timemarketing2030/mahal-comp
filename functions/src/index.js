@@ -4,7 +4,7 @@ import { salesSyncData } from './sales-sync.js';
 import { wooSales, wooTool, wooClient, wooSecret } from './sales-woo.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
 import { runSync, libraryItems, updateTplRank } from './sales-write.js';
-import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, adminRows, recordAttr, readNumbers } from './sales-db.js';
 import { salesMoveHandler } from './sales-move.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -21,6 +21,7 @@ import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
+import { orderOrigin } from './order-origin.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
@@ -706,6 +707,17 @@ export const ssoToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, a
   catch (e) { console.error('sso', app, e); throw new HttpsError('internal', 'مقدرتش أدخّلك النظام: ' + (e.message || e)); }
 });
 
+// الطلبات اللي باعها موظف (علّم العميل «اشترى» برقم الطلب، أو كوبونه عليها): نفس قاعدة الحسابات (acc.salesRep). بيقرا صفوف الطلبات دي بس.
+async function markReps(brandId, orders) {
+  const ids = [...new Set(orders.flatMap(o => ['o_' + o.ref, ...(o.coupons || []).map(c => 'c_' + String(c).toUpperCase())]))].filter(id => !id.includes('/')).slice(0, 400);
+  if (!ids.length) return;
+  try {
+    const col = db.collection(`${WS}/brands/${brandId}/m/accounting/attrib`);
+    const att = acc.attribIndex((await db.getAll(...ids.map(id => col.doc(id)))).filter(d => d.exists).map(d => ({ id: d.id, ...d.data() })));
+    for (const o of orders) o.rep = acc.salesRep({ number: o.ref, createdAt: o.at, coupons: o.coupons, customer: { phoneHash: o.phoneHash } }, att);
+  } catch (e) { console.warn('order reps', e.message); }
+}
+
 // ===== إصدار بوليصات سلة من المنصة (صلاحية الطلبات + الوسيط) =====
 export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
   const { brandId, refs = null, dryRun = true, bankConfirmed = [], fraudAccepted = [], fresh = false } = req.data || {};
@@ -730,12 +742,14 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
+      attribution: o.attribution || null, coupons: o.coupons || [], phoneHash: o.customer?.phoneHash || null,
       items: slimItems(o.items) }));
   // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
   try {
     const live = await pendingOnSalla(db, WS, brandId);
     if (live) { const have = new Set(mine.map(o => String(o.ref))); for (const o of live) if (!have.has(o.ref)) mine.push({ ...o, courier: '', tracking: '' }); }
   } catch (e) { console.warn('salla pending', e.message); }
+  if (dryRun !== false) await markReps(brandId, mine);
   // شركة الشحن والعنوان من شحنة الطلب في سلة نفسها (issueOnSalla). اللوحة القديمة، طول ما هي مفتوحة للبراند، بنقرا منها ملاحظات الفريق بس،
   // ولو ماردّتش القايمة بتكمّل من غيرها.
   const board = { linked: false, on: legacyOn(brand) };
@@ -756,7 +770,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
   const [hand, notes, health, bundled] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {}), bundledRefs(db, WS, brandId)]);
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, rules, notes, bundled, handoffs: handoffMap(hand), fraudOk, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, origins: true, rules, notes, bundled, handoffs: handoffMap(hand), fraudOk, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
@@ -805,7 +819,7 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const [list, members, brand, picks] = await Promise.all([listBundles(db, WS, brandId), allMembers(), db.doc(`${WS}/brands/${brandId}`).get(), listPickups(db, WS, brandId)]);
       return { bundles: list, pickups: picks.map(p => ({ ...pickupView(p), id: p.id, admin: p.admin })), packers: brand.data()?.modules?.packing?.enabled === true ? packersOf(members, brandId).map(p => p.name) : [] };
     }
-    if (action === 'outside') return { orders: (await outsideOrders(db, WS, brandId)).map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', at: o.createdAt })) };
+    if (action === 'outside') return { orders: (await outsideOrders(db, WS, brandId)).map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', at: o.createdAt, origin: orderOrigin({ attribution: o.attribution, coupons: o.coupons }) })) };
     if (action === 'addOutside') { // اتصدروا من لوحة المتجر نفسها: بيدخلوا تجميعة المتجر المفتوحة باختيار اللي بيبعت
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       const want = new Set((Array.isArray(req.data?.refs) ? req.data.refs : []).map(String));
@@ -2154,7 +2168,7 @@ export const salesPull = onSchedule({ region: 'europe-west1', schedule: 'every 1
     await salesServerSync(b.id, salesSource(brand), syncMode(brand), ref, prev, fs, R, now);
     try {
       if (!prev.ok || !(now - Date.parse(prev.attrAt || 0) < 55 * 60e3)) {
-        const r = await recordAttr(db, WS, b.id, attrRows(await R.list('followups', ['src', '==', 'rep'])));
+        const r = await recordAttr(db, WS, b.id, [...attrRows(await R.list('followups', ['src', '==', 'rep'])), ...adminRows(await R.list('leads', ['src', '==', 'admin']))]);
         await ref.set({ ok: true, error: null, attrAt: new Date(now).toISOString(), orders: r.orders }, { merge: true });
         console.log('salesPull', b.id, JSON.stringify(r));
       }
