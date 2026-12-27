@@ -8,7 +8,7 @@
 // requires  خصائص لازم البراند ياخدها من موصّلاته عشان القسم يظهر (اختياري)
 // ownerMain القسم بيظهر في القايمة الأساسية للمالك (مراقب)؛ الباقي تحت «باقي الأقسام» عشان القايمة ماتتوهوش
 // parent    القسم بيظهر تاب جوه قسم تاني (مش في القايمة) بس صلاحياته وبياناته لوحدها
-// bossOnly  للمالك ومدير النظام بس: مابيظهرش لحد تاني ومالوش دور يتوزّع (زي الموردين)
+// managersOnly  للمالك ومدير النظام ومدير البراند ده بس: مالوش دور يتوزّع (زي الموردين)
 // under     القسم اتدمج جوه قسم تاني: مش في القايمة ولينكه بيفتح القسم ده (زي الطلبات جوه المنصات)، بس دوره وتفعيله وقناة الشات بتاعته زي ما هي
 // status    live: مبني في المنصة · legacy: النظام القديم بيفتح جوه إطار (لينكه في brand.modules[id].legacyUrl، لكل براند لوحده) · planned: جاي
 // load      بيجيب كود القسم وقت ما يتفتح بس
@@ -177,9 +177,9 @@ export const MODULES = [
       { id: 'brandTerms', label: 'اسم البراند زي ما الناس بتكتبه في جوجل، بفاصلة (بيتفصل عن باقي الكلمات). فاضي = اسم البراند واسم الدومين' }],
   },
   {
-    // قايمة الموردين لكل براند. bossOnly: للمالك ومدير النظام بس (طلب اسلام 27-12)، مالهاش دور بيتوزّع ولا مدير البراند بيشوفها،
+    // قايمة الموردين لكل براند. managersOnly: للمالك ومدير النظام ومدير البراند بس (طلب اسلام 27-12)، مالهاش دور بيتوزّع،
     // ومن غير تفعيل: موجودة في كل براند وأي براند جديد. نفس القفل في firestore.rules (m/suppliers) و functions/src/roles.js
-    id: 'suppliers', ownerMain: true, name: 'الموردين', icon: '🤝', scope: 'brand', status: 'live', bossOnly: true, always: true,
+    id: 'suppliers', ownerMain: true, name: 'الموردين', icon: '🤝', scope: 'brand', status: 'live', managersOnly: true, always: true,
     roles: ['manager'], load: () => import('./suppliers/index.js'),
   },
   {
@@ -222,6 +222,11 @@ export const MODULES = [
     // تقرير الحسابات المجمّع لكل البراندات (بيظهر لأي حد ليه دور في «الحسابات» في براند واحد على الأقل)
     id: 'finance', ownerMain: true, name: 'الحسابات المجمّعة', icon: '💼', scope: 'workspace', status: 'live', anyRole: 'accounting', hub: true,
     roles: ['viewer'], load: () => import('./finance.js'),
+  },
+  {
+    // الموردين المجمّعة: موردين كل البراندات في لوحة واحدة، للمالك ومدير النظام (طلب اسلام 27-12)
+    id: 'suppliersHub', ownerMain: true, name: 'الموردين المجمّعة', icon: '🤝', scope: 'workspace', status: 'live', adminOnly: true, hub: true,
+    roles: ['viewer'], load: () => import('./suppliers/index.js').then(m => ({ render: m.renderAll })),
   },
   {
     // المنتجات المجمّعة: كل براند ومنصاته وحالة منتجات كل منصة، وبتفتح مساحة المنصة جوه البراند

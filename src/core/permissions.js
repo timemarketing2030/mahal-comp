@@ -41,7 +41,7 @@ export function stockOnly(member, brands) {
 export function roleIn(member, brandId, moduleId) {
   if (!member) return null;
   if (member.isOwner || member.isAdmin) return 'manager';
-  if (MODULES.find(m => m.id === moduleId)?.bossOnly) return null; // للمالك ومدير النظام بس، حتى لو فيه دور قديم مكتوب
+  if (MODULES.find(m => m.id === moduleId)?.managersOnly) return member.brands?.[brandId]?.manager ? 'manager' : null; // حتى لو فيه دور قديم مكتوب
   // مدير البراند = مدير كل الأقسام ما عدا الحسابات (نفس firestore.rules و functions/src/roles.js)
   if (member.brands?.[brandId]?.manager && moduleId !== 'accounting') return 'manager';
   const mods = member.brands?.[brandId]?.modules || {};
@@ -89,7 +89,8 @@ export function modulesFor(member, brand) {
   return MODULES.filter(m => {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
-    if (m.bossOnly) return !!(member?.isAdmin || member?.isOwner);
+    // managersOnly: للمالك ومدير النظام ومدير البراند ده دايمًا (حتى لو «يركّز على» أقسام تانية)
+    if (m.managersOnly) return roleIn(member, brand.id, m.id) === 'manager';
     if (only && ['orders', 'channels'].includes(m.id)) return true;
     // brandManager: قسم جوه البراند لمدير البراند ده ومدير النظام بس (فريق البراند)، من غير تفعيل ولا دور بيتوزّع
     if (m.brandManager) return !!(member?.isAdmin || member?.brands?.[brand.id]?.manager === true);

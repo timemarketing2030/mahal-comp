@@ -24,7 +24,9 @@ export function cleanLink(raw) {
   try { const x = new URL(u); return /^https?:$/.test(x.protocol) && x.hostname.includes('.') ? x.href : null; } catch { return null; }
 }
 
-const FIELDS = ['name', 'supplies', 'contact', 'phone', 'city', 'terms', 'link', 'notes'];
+export const isUrl = v => /^https?:\/\/\S+$/i.test(String(v || ''));
+
+const FIELDS = ['name', 'phone', 'supplies', 'city', 'email', 'contact', 'terms', 'link', 'notes'];
 // بيرجّع { error } أو { value }. others: باقي الموردين، عشان نفس الاسم أو الرقم مايتسجلش مرتين
 export function cleanSupplier(v, others = []) {
   const x = Object.fromEntries(FIELDS.map(k => [k, String(v[k] || '').trim()]));
@@ -33,10 +35,29 @@ export function cleanSupplier(v, others = []) {
   if (phone === null) return { error: 'رقم الموبايل مش مظبوط. لو المورد من برّه، ابدأ الرقم بـ + وكود الدولة.' };
   const link = cleanLink(x.link);
   if (link === null) return { error: 'اللينك مش مظبوط. اكتبه زي example.com' };
+  if (x.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email)) return { error: 'الإيميل مش مظبوط.' };
   const dup = others.find(o => norm(o.name) === norm(x.name)) || (phone && others.find(o => o.phone === phone));
   if (dup) return { error: `«${dup.name}» متسجل قبل كده بنفس ${norm(dup.name) === norm(x.name) ? 'الاسم' : 'الرقم'}${dup.stopped ? ' (في المتوقفين)' : ''}.` };
   return { value: { ...x, phone, link } };
 }
+
+// كارت جهة اتصال (.vcf) ← { name, tel: [] }. أول كارت في الملف بس
+export function parseVcard(text) {
+  const card = String(text || '').replace(/\r\n?/g, '\n').replace(/=\n/g, '').replace(/\n[ \t]/g, '').split(/END:VCARD/i)[0];
+  if (!/BEGIN:VCARD/i.test(card)) return null;
+  const out = { name: '', tel: [] };
+  for (const l of card.split('\n')) {
+    const i = l.indexOf(':'); if (i < 0) continue;
+    const [key, ...params] = l.slice(0, i).split(';'), k = key.replace(/^.*\./, '').toUpperCase();
+    let v = l.slice(i + 1).trim();
+    if (params.some(p => /QUOTED-PRINTABLE/i.test(p))) v = new TextDecoder().decode(Uint8Array.from(v.replace(/=([0-9A-F]{2})/gi, (_, x) => String.fromCharCode(parseInt(x, 16))), c => c.charCodeAt(0)));
+    if (k === 'FN') out.name = v.replace(/\\([,;\\])/g, '$1');
+    if (k === 'TEL' && v) out.tel.push(v.replace(/^tel:/i, ''));
+  }
+  return out;
+}
+// أرقام جهة الاتصال من غير تكرار (نفس الرقم بيتكرر بكذا شكل)
+export const uniqTel = tel => [...new Map((tel || []).map(t => String(t).trim()).filter(Boolean).map(t => [cleanPhone(t) || t, cleanPhone(t) || t])).values()];
 
 // بحث بيتجاهل الهمزات والتشكيل والتاء المربوطة
 export const norm = s => String(s || '').toLowerCase().replace(/[\u064b-\u065f\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim();

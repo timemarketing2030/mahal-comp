@@ -5,7 +5,7 @@ import { uiConfirm, uiError, uiForm } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP } from './index.js';
 
-const PRIVATE = ['accounting', 'suppliers'];
+const PRIVATE = ['accounting', 'suppliers']; // مابيتوزّعوش من هنا
 const tel = v => /^[+\d٠-٩][\d٠-٩\s-]{7,}$/.test(String(v || '').trim());
 
 export async function render({ store, member, brand, user }) {
