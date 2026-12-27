@@ -68,7 +68,7 @@ import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
-import { studioDue } from './studio/due.js';
+import { studioDaily } from './studio/tasks.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
@@ -2929,9 +2929,12 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   if (bp && !ai.BACKUP_PROVIDERS[bp] && bp !== 'none') throw new HttpsError('invalid-argument', 'المزوّد ده مش موجود.');
   if (bkey && !ai.BACKUP_PROVIDERS[bp]?.keyRe.test(bkey)) throw new HttpsError('invalid-argument', `مفتاح ${ai.BACKUP_PROVIDERS[bp]?.label || 'المزوّد'} شكله مش مظبوط.`);
   if (bm && !/^[\w./:-]{2,80}$/.test(bm)) throw new HttpsError('invalid-argument', 'اسم الموديل مش مظبوط.');
+  const wk = String(d.searchKey || '').trim();
+  if (wk && !/^tvly-[\w-]{16,200}$/.test(wk)) throw new HttpsError('invalid-argument', 'مفتاح بحث الويب شكله مش مظبوط (بيبدأ بـ tvly-).');
   const S = k => db.doc(`${WS}/secrets/${k}`), log = text => db.collection(`${WS}/events`).add({ type: 'brand', text, by: email, at: new Date() });
   if (ck || cm) { await S('_anthropic').set({ ...(ck ? { apiKey: ck } : {}), ...(cm ? { model: cm } : {}), by: email, at: new Date() }, { merge: true }); await log(ck ? 'اتحفظ مفتاح Claude للمساعد' : `موديل Claude بقى ${cm}`); }
   if (gk || gm) { await S('_gemini').set({ ...(gk ? { apiKey: gk } : {}), ...(gm ? { model: gm } : {}), by: email, at: new Date() }, { merge: true }); await log(gk ? 'اتحفظ مفتاح Gemini للمساعد' : `موديل Gemini بقى ${gm}`); }
+  if (wk) { await S('_websearch').set({ apiKey: wk, by: email, at: new Date() }); await log('اتحفظ مفتاح بحث الويب'); }
   if (bp === 'none') { await S('_aibackup').set({ provider: '', apiKey: '', model: '', by: email, at: new Date() }); await log('شال المزوّد الاحتياطي للمساعد'); }
   else if (bp) {
     await S('_aibackup').set({ provider: bp, ...(bkey ? { apiKey: bkey } : {}), ...(bm ? { model: bm } : {}), by: email, at: new Date() }, { merge: true });
@@ -2946,7 +2949,7 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   const u = (await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).get()).data() || {};
   return { claude: { hasKey: !!cfg.claude.apiKey, model: cfg.claude.model }, gemini: { hasKey: !!cfg.gemini.apiKey, model: cfg.gemini.model },
     backup: { provider: cfg.backup.provider, hasKey: !!cfg.backup.apiKey, model: cfg.backup.model }, providers: Object.fromEntries(Object.entries(ai.BACKUP_PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model }])),
-    defaultEngine: cfg.defaultEngine, rules: cfg.rules,
+    defaultEngine: cfg.defaultEngine, rules: cfg.rules, search: { hasKey: !!(await S('_websearch').get()).data()?.apiKey },
     usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0, gInput: u.g_input || 0, gOutput: u.g_output || 0, gTurns: u.g_turns || 0, bTurns: u.b_turns || 0 } };
 });
 
@@ -3416,9 +3419,9 @@ async function contentRole(auth, brandId) {
 }
 
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
-export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a)));
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k)));
 // مقترحات المنصة للاستوديو (studio/ideas.js): كل يوم 7:43 الصبح بنشوف مين ميعاده جه (modules.content.ideaEvery، الافتراضي يوم ويوم)
-const autoIdeas = ideasRunner({ db, WS, notifyUsers: (...a) => notifyUsers(...a),
+const autoIdeas = ideasRunner({ db, WS, webKey: async () => (await db.doc(`${WS}/secrets/_websearch`).get()).data()?.apiKey || '', notifyUsers: (...a) => notifyUsers(...a),
   ask: async x => { try { return await ai.aiOnce({ cfg: await aiConfig(), ...x }); } catch (e) { console.error('autoIdeas ai', e.message); throw new Error(e?.status ? engineError(e, 'gemini') : e.message); } },
   // البحث عام، فلو البراند مالوش قناة متربطة بنبحث بأي قناة متربطة بالمنصة
   withYoutube: async (brandId, fn) => {
@@ -3696,6 +3699,8 @@ export const socialDash = onCall({ region: 'europe-west1', timeoutSeconds: 180 }
 // ─────────── متابعة المهام وملخص الصبح (من غير AI) ───────────
 export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'every day 09:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 300 }, async () => {
   const today = riyadhDay();
+  // مهام خطة المحتوى بمواعيدها (كتابة/مراجعة/اعتماد/تصوير/تصميم) بتتظبط على وضع الاستوديو الأول، وبعدها التذكيرات زي أي مهمة
+  await studioDaily({ db, WS, notifyUsers, clearNotices }, today).catch(e => console.warn('studioDaily', e.message));
   const ts = (await db.collection(`${WS}/tasks`).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
   const { notes, mark } = ai.taskFollowups(ts, today);
   for (const n of notes) await notifyUsers(n.to, { type: 'task', key: n.key, title: n.title, body: n.body, link: n.boss ? '#/all/tasks' : '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('taskFollowup', e.message));
@@ -3715,9 +3720,7 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
       }
     } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
   }
-  // مواعيد خطة المحتوى (الخطة نفسها وتصوير/تصميم قطعها) لكل البراندات
-  const due = await studioDue(db, WS, notifyUsers, clearNotices, today).catch(e => { console.warn('studioDue', e.message); return 0; });
-  console.log('taskFollowup', today, notes.length, due);
+  console.log('taskFollowup', today, notes.length);
 });
 
 export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'every day 08:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {
