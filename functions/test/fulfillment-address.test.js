@@ -10,6 +10,10 @@ test('العنوان الناقص: سلة قالت أو مفيش حي ولا ش�
   assert.equal(addressIncomplete({}, { country_code: 'SA', city: 'الرياض', short_address: 'RRRD2929' }), false);
   assert.equal(addressIncomplete({}, { country_code: 'AE', city: 'دبي' }), false);
   assert.equal(addressIncomplete({}, {}), false);
+  // إهداء المستلم لسه ماكتبش عنوانه: المدينة والرموز بس
+  const line = address_line => addressIncomplete({}, { country_code: 'SA', city: 'Jeddah', district: null, short_address: '', address_line });
+  assert.equal(line('جدة, MQ, SA'), true); assert.equal(line('SA'), true);
+  assert.equal(line('6809, وسط المدينة, Unayzah, QA, SA'), false); assert.equal(line('حي النزهة شارع 5'), false); assert.equal(line('حي النزهة'), false); assert.equal(line('حي النزهة, جدة, MQ, SA'), false);
 });
 
 test('العنوان الناقص بيستنى حسب القاعدة', () => {
