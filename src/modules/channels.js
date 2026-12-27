@@ -200,7 +200,7 @@ function channelView(ch, os, items, brand, nameOf, openOrders, show) {
         h('button', { class: 'btn primary small', onclick: openOrders }, '📦 الطلبات'),
         show ? h('button', { class: 'btn small', onclick: show('products') }, '🏷️ المنتجات') : null,
         hasAds ? h('a', { class: 'btn small', href: `#/${brand.id}/ads` }, '📣 الإعلانات') : null),
-      ch.syncError || ch.lastError ? h('div', { class: 'err', style: 'flex-basis:100%' }, '⚠️ ', ch.syncError || ch.lastError) : null),
+      ch.syncError || ch.lastError ? h('div', { class: 'err', style: 'flex-basis:100%;overflow-wrap:anywhere' }, '⚠️ ', ch.syncError || ch.lastError, ch.syncError && ch.syncErrorSince ? ` (من ${new Date(ch.syncErrorSince).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })})` : null) : null),
 
     s.open ? h('button', { class: 'ch-alert', onclick: openOrders },
       h('b', {}, `⏳ ${s.open} طلب مفتوح`), h('span', {}, ' محتاج تجهيز أو متابعة'), h('span', { class: 'ch-go' }, 'افتح ←')) : null,
