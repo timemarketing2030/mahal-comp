@@ -1371,3 +1371,8 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .funnel-row i { display:block; height:12px; border-radius:6px; background:var(--line,#e5e0d6); overflow:hidden; } .funnel-row i b { display:block; height:100%; background:var(--accent,#c9a227); }
 @media (max-width:600px) { .funnel-row { grid-template-columns:minmax(0,1fr) auto 48px; } .funnel-row i { grid-column:1 / -1; grid-row:2; } }
 .btn.auto-go { min-height:38px; padding:5px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; }
+/* مهمة «نشر باليد» واختيار صاحبها من الإدارة */
+.hand-post { margin-top:8px; display:grid; gap:8px; min-width:0; } .hand-post .chips { display:flex; flex-wrap:wrap; gap:8px; } .hand-post a.btn, .hand-post button { min-height:40px; display:inline-flex; align-items:center; text-decoration:none; }
+.hand-text { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; white-space:pre-line; overflow-wrap:anywhere; max-height:180px; overflow:auto; font-size:.93em; }
+.hand-row { display:flex; align-items:center; gap:10px; margin-top:8px; } .hand-row > span { flex:0 0 80px; } .hand-row select { flex:1; min-width:0; max-width:320px; min-height:40px; }
+.hand-post .btn { padding:5px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; font:inherit; }
