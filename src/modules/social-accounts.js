@@ -14,6 +14,23 @@ export function socialReturnNotice() {
   const ok = q.get('soc') === 'ok'; history.replaceState(null, '', location.pathname + location.hash);
   return h('p', { class: ok ? 'small ok' : 'small err' }, ok ? `✅ اتربط ${q.get('n') || ''} حساب. اختار البراند جنب كل واحد.` : `⚠️ الربط ماكملش: ${q.get('m') || ''}`);
 }
+// «بينزل باليد»: المنصة اللي لسه مش مباشرة في البراند، مين من فريقه بيوصله المنشور مهمة جاهزة (modules.content.hand)
+async function handBox(store, brands, st, msg) {
+  const list = brands.filter(b => b.modules?.content?.enabled); if (!list.length) return null;
+  const members = await store.members().catch(() => []), live = (b, net) => st.conns.some(c => c.accounts.some(a => a.net === net && a.brandId === b.id && a.direct && !a.off));
+  const rows = list.map(b => {
+    const team = members.filter(m => !m.disabled && m.brands?.[b.id]).sort((x, y) => String(x.name).localeCompare(String(y.name)));
+    const nets = Object.keys(NET).filter(n => !live(b, n)); if (!nets.length || !team.length) return null;
+    const pick = net => { let cur = b.modules.content.hand?.[net] || '';
+      const set = async v => { const c = b.modules.content, hand = { ...c.hand, [net]: v }; if (!v) delete hand[net]; const old = c.hand; c.hand = hand;
+        try { await store.saveBrand(b, `${b.name}: ${v ? `نشر ${NET[net]} باليد على ${team.find(m => m.email === v)?.name || v}` : `وقف نشر ${NET[net]} باليد`}`); cur = v; sel.value = v; } catch (e) { if (old) c.hand = old; else delete c.hand; sel.value = cur; throw e; } };
+      const sel = h('select', { 'aria-label': `${b.name}: مين بينشر ${NET[net]}`, onchange: async () => { const was = cur, v = sel.value; sel.disabled = true; msg.textContent = '';
+        try { await set(v); undoToast(v ? `منشورات ${NET[net]} الجاية هتوصل ${team.find(m => m.email === v)?.name || v} كمهام` : `${NET[net]} مابقاش بينزل باليد`, () => set(was)); } catch (e) { msg.textContent = '⚠️ ' + e.message; } sel.disabled = false; } },
+        h('option', { value: '' }, '— محدش —'), team.map(m => h('option', { value: m.email, selected: m.email === cur }, m.name || m.email)));
+      return h('label', { class: 'hand-row' }, h('span', {}, NET[net]), sel); };
+    return h('details', { open: Object.values(b.modules.content.hand || {}).some(Boolean) }, h('summary', {}, b.name), nets.map(pick)); }).filter(Boolean);
+  return rows.length ? h('div', { class: 'connect-box' }, h('p', {}, h('b', {}, '📲 بينزل باليد مؤقتًا')), h('p', { class: 'muted small' }, 'المنصة اللي لسه مش مباشرة: اختار مين ينشر عليها. مع كل جدولة بيوصله مهمة وإشعار بالملف والنص والمكان والميعاد، وأول ما النشر المباشر يتفعّل المهام بتقف لوحدها.'), rows) : null;
+}
 export async function socialAccountsView({ store }, redraw) {
   const notice = socialReturnNotice(); let st;
   try { st = await store.call('socialConnect', { action: 'status' }); } catch (e) { return card('حسابات السوشيال (ربط مباشر)', notice, h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
@@ -40,5 +57,5 @@ export async function socialAccountsView({ store }, redraw) {
       return h('div', { class: 'connect-box' }, h('p', {}, h('b', {}, c.name)), h('p', { class: 'muted small' }, NOTE[c.id]), c.hasSecret ? null : h('p', { class: 'small err' }, 'لزق سيكرت التطبيق الأول من «حسابات الإعلانات».'),
         cfg ? h('details', { open: !st.metaConfigId }, h('summary', {}, 'رقم تكوين ميتا (مرة واحدة)'), h('p', { class: 'small' }, 'من تطبيق Mahal Comp في ', h('a', { href: 'https://developers.facebook.com/apps/', target: '_blank', rel: 'noopener' }, 'مطوّري ميتا ↗'), ': تسجيل الدخول للأعمال ← التكوينات ← تكوين جديد بتوكن «مستخدم نظام»، بالصلاحيات دي:'),
           h('p', { class: 'small', dir: 'ltr', style: 'overflow-wrap:anywhere' }, st.metaPerms.join(', ')), h('div', { class: 'chips' }, cfg, save)) : null,
-        more(c), h('div', { class: 'chips' }, go), c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null); }), msg);
+        more(c), h('div', { class: 'chips' }, go), c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null); }), await handBox(store, brands, st, msg), msg);
 }

@@ -230,3 +230,67 @@ export function dueMeetings(chats, now = Date.now()) {
   return chats.filter(c => c?.meeting && c.meetAt && !c.meetReminded && ms(c.meetAt) - now <= REMIND_BEFORE && now - ms(c.meetAt) < 5 * 60e3 && Array.isArray(c.members) && c.members.length)
     .map(c => ({ id: c.id, name: String(c.name || '').replace(/^📞\s*/, '') || 'اجتماع', members: c.members, mins: Math.max(0, Math.round((ms(c.meetAt) - now) / 60e3)) }));
 }
+
+// مين فاتح (زي واتساب): من الجلسات. المتصفح بينبض كل دقيقة والشاشة ظاهرة والشخص بيتحرك،
+// فآخر نبضة من أقل من دقيقتين ونص والجلسة ماتقفلتش = متصل دلوقتي. غير كده «آخر ظهور» = أحدث نبضة.
+export const ONLINE_MS = 150e3;
+export function presenceOf(sessions, now = Date.now()) {
+  const out = {};
+  for (const s of sessions || []) {
+    const em = String(s.email || '').toLowerCase(), at = s.lastSeen ? new Date(s.lastSeen).getTime() : 0;
+    if (!em || !at) continue;
+    const on = !s.end && now - at < ONLINE_MS, p = out[em];
+    if (!p || at > p.t) out[em] = { t: at, on: on || !!p?.on }; else if (on) p.on = true;
+  }
+  return Object.fromEntries(Object.entries(out).map(([em, p]) => [em, { seen: new Date(p.t).toISOString(), on: p.on }]));
+}
+
+// ── 📊 استطلاع رأي ── سؤال و2–10 اختيارات، والأصوات votes = { "رقم الاختيار": [إيميلات] } (Firestore مابيقبلش array جوه array)
+export function cleanPoll(p) {
+  if (!p || typeof p !== 'object') return null;
+  const q = cleanText(p.q).replace(/\n+/g, ' ').slice(0, 200);
+  const opts = [...new Set((Array.isArray(p.opts) ? p.opts : []).map(o => cleanText(o).replace(/\n+/g, ' ').slice(0, 80)).filter(Boolean))].slice(0, 10);
+  if (!q || opts.length < 2) return null;
+  return { q, opts, multi: p.multi === true, votes: {} };
+}
+// صوتك: picks = أرقام الاختيارات (واحد لو مش multi). [] = تشيل صوتك
+export function votePoll(poll, picks, email) {
+  if (!poll || !Array.isArray(poll.opts)) return null;
+  let ix = [...new Set((Array.isArray(picks) ? picks : [picks]).map(Number))].filter(i => Number.isInteger(i) && i >= 0 && i < poll.opts.length);
+  if (!poll.multi) ix = ix.slice(0, 1);
+  const votes = {};
+  poll.opts.forEach((_, i) => { const l = (poll.votes?.[i] || []).filter(e => e !== email); if (ix.includes(i)) l.push(email); if (l.length) votes[i] = l; });
+  return { ...poll, votes };
+}
+
+// ── ⏰ فكّرني بالرسالة ── ميعاد من دقيقة لـ 60 يوم قدام
+export function remindTime(at, now = Date.now()) {
+  const t = new Date(at).getTime();
+  return Number.isFinite(t) && t > now + 30e3 && t < now + 60 * 86400e3 ? new Date(t) : null;
+}
+
+// ── 🔗 معاينة اللينك ── أول لينك في الرسالة. السيرفر بيجيب الصفحة وبيقرا og:title/description/image.
+export const firstUrl = t => (String(t || '').match(/https?:\/\/[^\s<>"']+/i) || [])[0]?.replace(/[)\].,،!?؟]+$/, '') || '';
+// عناوين جوه الشبكة (والسيرفر نفسه ومعلوماته) ممنوعة عشان محدش يخلي السيرفر يقرا حاجة داخلية
+export function privateIp(ip) {
+  const s = String(ip || '').toLowerCase();
+  if (/^::ffff:/.test(s)) return privateIp(s.slice(7));
+  if (s.includes(':')) return s === '::1' || s === '::' || /^f[cd]/.test(s) || /^fe[89ab]/.test(s);
+  const p = s.split('.').map(Number);
+  if (p.length !== 4 || p.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = p;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
+const unent = s => String(s || '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/\s+/g, ' ').trim();
+export function parsePreview(html, url) {
+  const h = String(html || '').slice(0, 300000);
+  const meta = k => { for (const re of [new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]*content=["']([^"']*)["']`, 'i'), new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']${k}["']`, 'i')]) { const m = h.match(re); if (m) return unent(m[1]); } return ''; };
+  const title = (meta('og:title') || meta('twitter:title') || unent((h.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1])).slice(0, 140);
+  const desc = (meta('og:description') || meta('description') || meta('twitter:description')).slice(0, 200);
+  let img = meta('og:image') || meta('twitter:image');
+  try { img = img ? new URL(img, url).href : ''; } catch { img = ''; }
+  if (!/^https:\/\//.test(img) || img.length > 600) img = '';
+  let site = meta('og:site_name').slice(0, 60);
+  try { site ||= new URL(url).hostname.replace(/^www\./, ''); } catch { }
+  return title || desc ? { url: String(url).slice(0, 600), title, desc, ...(img ? { img } : {}), site } : null;
+}

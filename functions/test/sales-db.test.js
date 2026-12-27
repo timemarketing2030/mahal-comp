@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attrRows, cleanAttr, recordAttr, dayNumbers, weekNumbers, readNumbers, readError, salesReader, dStr } from '../src/sales-db.js';
+import { adminRows, attrRows, cleanAttr, recordAttr, dayNumbers, weekNumbers, readNumbers, readError, salesReader, dStr } from '../src/sales-db.js';
 import { cleanReport, formatReport } from '../src/sales-reports.js';
 import { hashPhone } from '../src/normalize/order.js';
 import * as M from '../../src/modules/sales/manage-model.js';
@@ -73,3 +73,8 @@ test('القراية بتطلب فترة التقرير بس، واليوم بت
 });
 
 test('رسالة الصلاحية الناقصة مفهومة', () => assert.match(readError({ code: 7, message: '7 PERMISSION_DENIED' }), /مالوش صلاحية/));
+
+test('طلب سجّلته الإدارة لموظف بيدخل نسب البيع بعد ما يتأكد بس', () => {
+  assert.deepEqual(adminRows([{ order: '308', rep: 'a@x.com', status: 'won', verified: true, orderDate: '2026-12-27', p: '9665' }, { order: '309', rep: 'a@x.com', status: 'pending' }, { order: '310', rep: 'a@x.com', status: 'moved', verified: false }]),
+    [{ order: '308', by: 'a@x.com', at: '2026-12-27', phone: '9665' }]);
+});

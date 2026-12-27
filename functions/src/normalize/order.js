@@ -7,6 +7,7 @@
 //   status:      واحدة من STATUSES
 //   rawStatus:   الحالة زي ما هي في المنصة
 //   createdAt, updatedAt (ISO)
+//   shipDue?:    آخر ميعاد لتأكيد الشحن عند المنصة (ISO) — ship-watch.js بيراقبه
 //   currency, subtotal, discount, shippingCharged, tax, total, refunded
 //   coupons:     ['CODE', …]  أكواد الخصم اللي اتستخدمت (كبيرة، من غير تكرار) — البلوجرز بيحسبوا مبيعاتهم منها
 //   items:       [{ sku, name, qty, price, total, productRef, opts? }] — opts = اختيارات العميل (item-options.js)

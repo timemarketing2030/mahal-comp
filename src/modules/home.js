@@ -1,5 +1,6 @@
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
+import { isHandPost, handPostBox } from '../core/hand-post.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
 import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders, leadsBrand } from '../core/permissions.js';
@@ -138,7 +139,7 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   const li = h('li', { class: 'task-own' });
   const choose = isHandoff(t) && t.ref.what === 'teamTransfer';
   const finish = (btn, c) => async () => {
-    const note = c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
+    const note = isHandPost(t) ? '' : c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
     if (note === null) return;
     const lock = v => [...btn.parentNode.querySelectorAll('button')].forEach(b => { b.disabled = v; });
     lock(true);
@@ -153,16 +154,17 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     catch (e) { lock(false); uiError(e.message); }
   };
   const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
-  const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : '✓ خلصت')];
+  const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : isHandPost(t) ? '✓ نزلت' : '✓ خلصت')];
   // «استلمت» بتعرّف اللي نزّلها إنها وصلت (في التودو الزرار على السطر نفسه)
   const seen = canGet(t) && !inList ? gotBtn(store, t, b => b.replaceWith(h('span', { class: 'pill purple' }, '✋ استلمتها'))) : null;
   li.append(h('div', {},
-    inList ? (t.brandId ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId ? 'a' : 'b', t.brandId ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
+    inList ? (t.brandId && !isHandPost(t) ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId && !isHandPost(t) ? 'a' : 'b', t.brandId && !isHandPost(t) ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
-      : t.ref && !isHandoff(t) && !['escalation', 'plan'].includes(t.ref.kind) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+      : t.ref && !isHandoff(t) && !['escalation', 'plan', 'socialHand'].includes(t.ref.kind) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
     isHandoff(t) || t.contact ? handoffLinks(t, store) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
+    isHandPost(t) ? handPostBox(t) : null,
     !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),

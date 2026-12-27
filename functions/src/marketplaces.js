@@ -161,7 +161,11 @@ export async function amazonListingsTsv(s, deadline = Date.now() + 200e3) {
     }
     if (Date.now() > deadline) fail('تقرير منتجات أمازون لسه بيتجهز. جرّب السحب كمان دقيقتين.');
   }
-  const doc = await spCall(s, s, 'GET', `${R}/documents/${rep.reportDocumentId}`, null, null, 'ملف تقرير المنتجات');
+  return amazonReportText(s, rep.reportDocumentId);
+}
+// ملف أي تقرير جاهز، نص
+export async function amazonReportText(s, documentId) {
+  const doc = await spCall(s, s, 'GET', `/reports/2021-06-30/documents/${documentId}`, null, null, 'ملف تقرير أمازون');
   let res;
   try { res = await fetch(doc.url, { signal: AbortSignal.timeout(60000) }); } catch (e) { fail('مقدرتش أنزّل ملف تقرير أمازون: ' + (e.cause?.code || e.message)); }
   if (!res.ok) fail(`ملف تقرير أمازون رد ${res.status}`);

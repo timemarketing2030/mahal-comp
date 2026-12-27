@@ -16,7 +16,7 @@ const GRAPH = 'https://graph.facebook.com/v25.0', TT = 'https://business-api.tik
 const YT = 'https://www.googleapis.com/youtube/v3', YT_UP = 'https://www.googleapis.com/upload/youtube/v3/videos';
 const MB = 1024 * 1024, MIN = 60e3, DAY = 864e5;
 export const MAX_VIDEO = 500 * MB, MAX_IMAGE = 30 * MB;
-export const STATUS_AR = { draft: 'مسودة', scheduled: 'متجدول', cancelled: 'ملغي', working: 'بينشر دلوقتي', sending: 'بينشر دلوقتي', processing: 'المنصة بتجهّزه', published: 'اتنشر', partial: 'نزل على شوية بس', failed: 'فشل', check: 'راجعه بنفسك' };
+export const STATUS_AR = { draft: 'مسودة', scheduled: 'متجدول', cancelled: 'ملغي', working: 'بينشر دلوقتي', sending: 'بينشر دلوقتي', processing: 'المنصة بتجهّزه', published: 'اتنشر', partial: 'نزل على شوية بس', failed: 'فشل', check: 'راجعه بنفسك', waiting: 'مستني ينزل باليد' };
 
 // الحساب جاهز للنشر؟ الربط القديم ليوتيوب صلاحيته بتسمح بالرفع، والباقي محتاج تجديد الربط بعد إضافة صلاحية النشر
 export const canPublish = a => a.canPublish === undefined ? a.net === 'youtube' : a.canPublish !== false;
@@ -61,18 +61,18 @@ export function buildPost(input, owned, { now = Date.now() } = {}) {
     if ((text.match(/#[\p{L}\p{N}_]+/gu) || []).length > 30) throw new Error('إنستجرام بيقبل 30 هاشتاج بالكتير.');
   }
   if (has('tiktok') && kind === 'video' && text.length > 2200) throw new Error('نص تيك توك أكتره 2200 حرف.');
-  if (has('snapchat') && kind === 'image' && urls.length > 1) throw new Error('سناب بيقبل صورة واحدة بس.');
+  if (keys.some(k => map.get(k).net === 'snapchat' && !map.get(k).hand) && kind === 'image' && urls.length > 1) throw new Error('سناب بيقبل صورة واحدة بس.');
   const at = draft && !input.when ? now + DAY : whenAt(input.when);
   if (!draft) checkWhen(at, now);
   const status = draft ? 'draft' : 'scheduled';
   return { kind, story, draft, text, title: title.slice(0, 100), firstComment: first, urls, when: new Date(at).toISOString(), status,
     opts: { igFeed: input.igFeed !== false, snap: story || kind === 'image' ? 'story' : ['both', 'spot', 'story'].includes(input.snap) ? input.snap : 'both',
       privacy: ['public', 'unlisted', 'private'].includes(input.youtubePrivacy) ? input.youtubePrivacy : 'public', ai: !!input.aiGenerated, promo: !!input.promo },
-    targets: Object.fromEntries(keys.map(k => [k, { net: map.get(k).net, name: map.get(k).name || '', status }])) };
+    targets: Object.fromEntries(keys.map(k => [k, { net: map.get(k).net, name: map.get(k).name || '', status, ...(map.get(k).hand ? { hand: map.get(k).hand } : {}) }])) };
 }
 // شروط كل منصة على الملف نفسه، بعد ما بقى عندنا وعرفنا مدته ومقاسه (اللي ماعرفناهوش بنسيبه للمنصة)
 export function checkMedia(post, media) {
-  const nets = new Set(Object.values(post.targets).map(t => t.net));
+  const nets = new Set(Object.values(post.targets).filter(t => !t.hand).map(t => t.net)); // اللي بينزل باليد حدوده من تطبيق المنصة نفسه
   for (const m of media) {
     if (m.type === 'image') {
       const r = m.w / m.h;
@@ -180,7 +180,9 @@ export async function serveMedia(parts, req, res, { getPost, getCfg, bucket }) {
   if (g && (g[1] || g[2])) { start = g[1] ? +g[1] : Math.max(0, m.size - +g[2]); end = g[1] && g[2] ? Math.min(end, +g[2]) : end;
     if (start > end) { res.status(416).set('Content-Range', `bytes */${m.size}`).end(); return; }
     res.status(206).set('Content-Range', `bytes ${start}-${end}/${m.size}`); }
-  res.set({ 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600', 'X-Robots-Tag': 'noindex' });
+  // dl=1: زرار «نزّل الملف» في مهمة النشر باليد، والـ CORS عشان «ابعته للتطبيق» يقرا الملف من صفحة المنصة
+  if (req.query?.dl) res.set('Content-Disposition', `attachment; filename="post.${m.type === 'video' ? 'mp4' : 'jpg'}"`);
+  res.set({ 'Access-Control-Allow-Origin': '*', 'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600', 'X-Robots-Tag': 'noindex' });
   // السيرفر بيقصّ أي رد أكبر من 32 ميجا لو حجمه متكتوب، فالكبير بيتبعت على أجزاء من غير حجم
   if (req.method === 'HEAD' || end - start < 30 * MB) res.set('Content-Length', String(end - start + 1));
   if (req.method === 'HEAD') { res.end(); return; }
@@ -381,10 +383,12 @@ export async function runTarget(postId, post, key, account, env) {
 }
 export const OPEN = ['scheduled', 'working', 'sending', 'processing'];
 export function summary(targets, now = Date.now()) {
-  const l = Object.values(targets), st = l.map(t => t.status), open = l.filter(t => OPEN.includes(t.status));
+  const l = Object.values(targets).filter(t => t.status !== 'cancelled'), st = l.map(t => t.status), open = l.filter(t => OPEN.includes(t.status));
   if (open.length) return { status: 'working', due: new Date(Math.max(now + 30e3, Math.min(...open.map(t => Date.parse(t.nextAt) || now)))).toISOString() };
-  const ok = st.filter(s => s === 'published').length;
-  return { status: ok === l.length ? 'published' : st.includes('check') ? 'check' : ok ? 'partial' : 'failed', due: null };
+  if (!l.length) return { status: 'cancelled', due: null };
+  const ok = st.filter(s => s === 'published').length, wait = st.includes('waiting');
+  if (wait && st.every(s => ['published', 'waiting'].includes(s))) return { status: 'waiting', due: null };
+  return { status: ok === l.length ? 'published' : st.includes('check') ? 'check' : ok || wait ? 'partial' : 'failed', due: null };
 }
 // إعادة المحاولة للي مانزلش بس: بتبدأ من الأول ومابتلمسش اللي اتنشر. سناب بيحتفظ باللي نزل منه (did)
 export function retryTargets(targets) {
@@ -392,31 +396,69 @@ export function retryTargets(targets) {
 }
 // اللي بيوصل للمتصفح: من غير جلسات الرفع والأرقام الداخلية
 export const view = (id, p) => ({ id, when: localOf(p.when), kind: p.kind, story: !!p.story, title: p.title || '', text: String(p.text || '').slice(0, 300), by: p.by, byName: p.byName || null, at: p.at, status: p.status, statusAr: STATUS_AR[p.status] || p.status, mediaGone: !!p.mediaGone,
-  targets: Object.values(p.targets || {}).map(t => ({ net: t.net, network: NET_AR[t.net], name: t.name, status: t.status, statusAr: STATUS_AR[t.status] || t.status, url: /^https:\/\//.test(t.url || '') ? t.url : null, error: t.error || null, warn: t.warn || null })) });
+  targets: Object.values(p.targets || {}).map(t => ({ net: t.net, network: NET_AR[t.net], name: t.name, status: t.status, statusAr: STATUS_AR[t.status] || t.status, hand: !!t.hand, url: /^https:\/\//.test(t.url || '') ? t.url : null, error: t.error || null, warn: t.warn || null })) });
+
+// ─────────── النشر باليد: المنصة اللي لسه مالهاش نشر مباشر بتوصل لحد من الفريق مهمة جاهزة ───────────
+// مين بينشر إيه: brand.modules.content.hand = { <المنصة>: <إيميل> } (من الإدارة ← حسابات السوشيال). أول ما المنصة تتفعّل مباشر الإعداد مابيتستخدمش.
+export function handAccounts(brand, members, direct) {
+  return Object.entries(brand?.modules?.content?.hand || {}).filter(([net, e]) => e && Object.hasOwn(NET_AR, net) && !direct.some(a => a.net === net)).map(([net, e]) => {
+    const m = members.find(x => x.email === e); return m && !m.disabled && (m.isOwner || m.isAdmin || m.brands?.[brand.id]) ? { key: 'hand_' + net, net, name: m.name || e, hand: e } : null; }).filter(Boolean);
+}
+export const handTaskId = (id, net) => `pub_${id}_${net}`;
+const clock = iso => { const [h, m] = localOf(iso).slice(11).split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'ص' : 'م'}`; };
+const placeOf = (p, net) => (net === 'snapchat' ? { both: 'سبوتلايت + ستوري', spot: 'سبوتلايت', story: 'ستوري' }[p.opts?.snap] : p.story ? 'ستوري' : p.kind === 'video' ? 'فيديو' : 'منشور') || 'منشور';
+export function handTask(id, p, key) {
+  const t = p.targets[key], day = localOf(p.when).slice(0, 10), place = placeOf(p, t.net), name = String(p.title || p.text || 'ستوري').split('\n')[0].slice(0, 60);
+  return { title: `${NET_AR[t.net]} ${clock(p.when)}: ${name}`, details: `ينزل على ${NET_AR[t.net]} (${place}) يوم ${+day.slice(8)}/${+day.slice(5, 7)} الساعة ${clock(p.when)} بتوقيت الرياض.`, assignee: t.hand, assigneeName: t.name, due: day, priority: 'normal',
+    brandId: p.brandId, module: 'content', ref: { kind: 'socialHand', id, target: key, label: name, key: `${p.brandId}/socialPost/${id}` },
+    hand: { net: t.net, network: NET_AR[t.net], place, text: p.text || '', files: (p.media || []).map(m => ({ url: `${MEDIA_BASE}${id}/${m.file}`, type: m.type })) }, done: false, cancelled: false, by: 'system', byName: null, at: new Date() };
+}
 
 // ─────────── المحرك فوق قاعدة البيانات ───────────
-export function publisher({ db, WS, bucket, token, notify, log, fetchFn, lookup, sleep }) {
+export function publisher({ db, WS, bucket, token, notify, clear = async () => {}, log, fetchFn, lookup, sleep }) {
   const col = db.collection(`${WS}/socialPosts`), iso = t => new Date(t).toISOString();
   const owned = async brandId => (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off);
   const change = (id, brandId, fn) => db.runTransaction(async tx => { const ref = col.doc(id), p = (await tx.get(ref)).data(); if (!p || p.brandId !== brandId) throw new Error('المنشور مش موجود.'); const next = fn(p); tx.update(ref, next); return { ...p, ...next }; });
   const all = (targets, from, to) => Object.fromEntries(Object.entries(targets).map(([k, t]) => [k, from.includes(t.status) ? { ...t, status: to } : t]));
+  const accounts = async brandId => {
+    const direct = (await owned(brandId)).filter(a => a.direct && canPublish(a)), b = (await db.collection(`${WS}/brands`).doc(brandId).get()).data();
+    if (!Object.values(b?.modules?.content?.hand || {}).some(Boolean)) return direct;
+    return [...direct, ...handAccounts({ ...b, id: brandId }, (await db.collection(`${WS}/members`).get()).docs.map(d => ({ ...d.data(), email: d.id })), direct)];
+  };
+  const taskDoc = tid => db.collection(`${WS}/tasks`).doc(tid), hands = p => Object.entries(p.targets).filter(([, t]) => t.hand);
+  const tell = (p, id, key, title) => { const t = p.targets[key], x = handTask(id, p, key); return notify([t.hand], { type: 'task', key: 'task:' + handTaskId(id, t.net), brandId: p.brandId, link: '#/all/mytasks', title: title(x), body: x.details }).catch(e => console.warn('hand notify', e.message)); };
+  // مهمة لكل منصة بتنزل باليد: بتتعمل مع الجدولة، وبتتلغي مع إلغائها
+  const openHands = async (id, p) => { for (const [k, t] of hands(p)) if (t.status === 'scheduled') { await taskDoc(handTaskId(id, t.net)).set(handTask(id, p, k)); await tell(p, id, k, x => `📲 عليك تنشر: ${x.title}`); } };
+  const closeHands = async (id, p) => { for (const [, t] of hands(p)) { const tid = handTaskId(id, t.net), ref = taskDoc(tid), x = (await ref.get()).data(); if (!x || x.done) continue;
+    await ref.update({ done: true, cancelled: true, doneAt: new Date(), note: 'النشر اتلغى.' }); for (const c of ['task:', 'taskdue:', 'taskoverdue:']) await clear(c + tid);
+    await notify([x.assignee], { type: 'task', brandId: p.brandId, link: '#/all/mytasks', title: `اتلغى، ماتنشروش: ${x.title}`, body: '' }).catch(e => console.warn('hand notify', e.message)); } };
   return {
-    owned,
+    owned, accounts,
+    // صاحب المهمة علّمها «نزلت» (published) أو رجّعها مفتوحة (open)، أو المدير لغاها (cancelled)
+    async handMark(task, to) {
+      const { id, target: k } = task.ref || {}; if (!id || !k) return;
+      await db.runTransaction(async tx => { const ref = col.doc(id), p = (await tx.get(ref)).data(), now = Date.now(); if (!p?.targets?.[k]?.hand || p.status === 'cancelled') return;
+        const later = Date.parse(p.when) > now, targets = { ...p.targets, [k]: { ...p.targets[k], status: to === 'open' ? (later ? 'scheduled' : 'waiting') : to, publishedAt: to === 'published' ? iso(now) : null } };
+        if (to === 'open' && later) return tx.update(ref, { targets, status: 'scheduled', due: p.when, runAt: p.when, mediaUntil: null });
+        if (Object.values(targets).some(t => OPEN.includes(t.status))) return tx.update(ref, { targets });
+        const s = summary(targets); tx.update(ref, { targets, ...s, mediaUntil: iso(now + (s.status === 'published' ? 2 : 30) * DAY) }); });
+    },
     async schedule(input, who) {
-      const post = buildPost(input, (await owned(input.brandId)).filter(a => a.direct && canPublish(a))), ref = col.doc(), id = ref.id;
+      const post = buildPost(input, await accounts(input.brandId)), ref = col.doc(), id = ref.id;
       let media;
       try { media = await storeMedia(id, post, bucket(), { fetchFn, lookup }); checkMedia(post, media); }
       catch (e) { if (post.urls.length) await dropMedia(id, bucket()).catch(() => {}); throw e; }
       const { urls, draft, ...rec } = post, now = Date.now();
       await ref.set({ ...rec, media, brandId: input.brandId, by: who.email, byName: who.name, at: iso(now), runAt: rec.when, due: draft ? null : rec.when, mediaUntil: draft ? iso(now + 60 * DAY) : null });
       await log(input.brandId, who.email, `النشر المباشر: ${draft ? 'مسودة' : 'جدولة'} ${localOf(rec.when)} على ${Object.values(rec.targets).map(t => `${NET_AR[t.net]} ${t.name}`).join('، ')}`);
+      if (!draft) await openHands(id, { ...rec, media, brandId: input.brandId });
       return { id };
     },
     async list(brandId) { return (await col.where('brandId', '==', brandId).get()).docs.map(x => [x.id, x.data()]).sort((a, b) => String(b[1].at).localeCompare(String(a[1].at))).slice(0, 40).map(([id, p]) => view(id, p)); },
-    cancel: (id, brandId) => change(id, brandId, p => { if (p.status !== 'scheduled') throw new Error('المنشور ده بدأ ينزل أو خلص، فمش هينفع يتلغي من هنا.'); return { status: 'cancelled', due: null, mediaUntil: iso(Date.now() + 30 * DAY), targets: all(p.targets, ['scheduled'], 'cancelled') }; }),
+    async cancel(id, brandId) { const p = await change(id, brandId, p => { if (p.status !== 'scheduled' && !(p.status === 'waiting' && !Object.values(p.targets).some(t => t.status === 'published'))) throw new Error('المنشور ده بدأ ينزل أو خلص، فمش هينفع يتلغي من هنا.'); return { status: 'cancelled', due: null, mediaUntil: iso(Date.now() + 30 * DAY), targets: all(p.targets, ['scheduled', 'waiting'], 'cancelled') }; }); await closeHands(id, p); return p; },
     // المسودة أو الملغي ← الجدول، بميعاده أو بميعاد جديد
-    resume: (id, brandId, when) => change(id, brandId, p => { if (!['cancelled', 'draft'].includes(p.status)) throw new Error('المنشور ده متجدول أو نزل خلاص.'); if (p.mediaGone) throw new Error('ملفات المنشور اتمسحت من عندنا. اعمله من جديد.');
-      const t = when ? whenAt(when) : Date.parse(p.when); checkWhen(t, Date.now()); return { status: 'scheduled', when: iso(t), runAt: iso(t), due: iso(t), mediaUntil: null, targets: all(p.targets, ['cancelled', 'draft'], 'scheduled') }; }),
+    async resume(id, brandId, when) { const p = await change(id, brandId, p => { if (!['cancelled', 'draft'].includes(p.status)) throw new Error('المنشور ده متجدول أو نزل خلاص.'); if (p.mediaGone) throw new Error('ملفات المنشور اتمسحت من عندنا. اعمله من جديد.');
+      const t = when ? whenAt(when) : Date.parse(p.when); checkWhen(t, Date.now()); return { status: 'scheduled', when: iso(t), runAt: iso(t), due: iso(t), mediaUntil: null, targets: all(p.targets, ['cancelled', 'draft'], 'scheduled') }; }); await openHands(id, p); return p; },
     retry: (id, brandId) => change(id, brandId, p => { if (!['failed', 'partial', 'check'].includes(p.status)) throw new Error('مفيش حاجة واقفة في المنشور ده.'); if (p.mediaGone) throw new Error('ملفات المنشور اتمسحت من عندنا. اعمله من جديد.');
       const now = iso(Date.now()); return { status: 'scheduled', runAt: now, due: now, mediaUntil: null, targets: retryTargets(p.targets) }; }),
     async runOne(id) {
@@ -426,13 +468,16 @@ export function publisher({ db, WS, bucket, token, notify, log, fetchFn, lookup,
       if (!post) return null;
       const put = (k, patch) => ref.set({ targets: { [k]: patch } }, { merge: true });
       const targets = { ...post.targets }, accs = new Map((await owned(post.brandId)).map(a => [a.key, a]));
+      for (const [k, t] of hands(post)) if (OPEN.includes(t.status)) { // ميعاده جه: التنبيه لصاحب المهمة، والحالة «مستني ينزل باليد» لحد ما يعلّم
+        const ref = taskDoc(handTaskId(id, t.net)); if (!(await ref.get()).data()) await ref.set(handTask(id, post, k));
+        await put(k, { status: 'waiting' }); targets[k] = { ...t, status: 'waiting' }; await tell(post, id, k, x => `⏰ دلوقتي ميعاد النشر: ${x.title}`); }
       await Promise.all(Object.entries(targets).filter(([, t]) => OPEN.includes(t.status) && !(Date.parse(t.nextAt) > now)).map(async ([k, t]) => {
         // السيرفر كان واقف والميعاد عدّى بكتير: مانفاجئش حد بمنشور متأخر
         if (!t.startedAt && now - Date.parse(post.runAt || post.when) > 6 * 36e5) { const x = { status: 'failed', error: 'الميعاد عدّى بأكتر من 6 ساعات والمنشور مانزلش. دوس «حاول تاني» لو لسه عايزه.' }; await put(k, x); targets[k] = { ...t, ...x }; return; }
         targets[k] = await runTarget(id, post, k, accs.get(k), { token, fetchFn, sleep, bucket: bucket().name, save: patch => put(k, patch), read: async (m, s, e) => (await bucket().file(dirOf(id) + m.file).download({ start: s, end: e }))[0] });
       }));
-      const s = summary(targets);
-      await ref.update({ ...s, ...(s.due ? {} : { mediaUntil: iso(Date.now() + (s.status === 'published' ? 2 : 14) * DAY) }) });
+      // من النسخة اللي على القاعدة: صاحب مهمة النشر باليد ممكن يكون علّم «نزلت» وإحنا بننشر الباقي
+      const s = await db.runTransaction(async tx => { const s = summary((await tx.get(ref)).data().targets); tx.update(ref, { ...s, ...(s.due ? {} : { mediaUntil: iso(Date.now() + (s.status === 'published' ? 2 : s.status === 'waiting' ? 30 : 14) * DAY) }) }); return s; });
       if (['failed', 'partial', 'check'].includes(s.status)) await notify([post.by], { type: 'task', key: 'socialpost:' + id, brandId: post.brandId, link: `#/${post.brandId}/content`, title: s.status === 'check' ? '⚠️ منشور محتاج تبص عليه' : '⚠️ منشور مانزلش على كل المنصات',
         body: `${(post.title || post.text || 'ستوري').slice(0, 80)}\n${Object.values(targets).filter(t => ['failed', 'check'].includes(t.status)).map(t => `${NET_AR[t.net]}: ${t.error}`).join('\n')}` }).catch(e => console.warn('socialPublish notify', e.message));
       return s;
