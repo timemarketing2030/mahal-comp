@@ -91,6 +91,16 @@ async function platformTabs() {
     tabs.push({ tab, header: t.header, rows: t.rows });
     index.push({ tab, source: g.rel, rows: t.rows.length, truncated: t.truncated, note: g.rel === 'events' ? `آخر ${EVENTS_DAYS} يوم` : '' });
   }
+  // الأقسام اللي للمالك ومدير النظام بس: تاب لكل قسم فيه كل البراندات
+  const brands = await db().collection(`${WS}/brands`).get();
+  for (const mod of B.BOSS_ONLY) {
+    const docs = [];
+    for (const b of brands.docs) for (const d of (await b.ref.collection('m').doc(mod).collection('list').get()).docs) docs.push({ id: d.id, data: { brandId: b.id, ...d.data() } });
+    if (!docs.length) continue;
+    const t = B.toTable(docs), tab = B.tabName(`m/${mod}`);
+    tabs.push({ tab, header: t.header, rows: t.rows });
+    index.push({ tab, source: `brands/*/m/${mod}/list`, rows: t.rows.length, truncated: t.truncated });
+  }
   const sheet = (await db().doc(`${WS}/backup/${PLATFORM}`).get()).data()?.sheet;
   return { tabs, index, sheetId: sheet?.id || null, name: 'المنصة' };
 }
