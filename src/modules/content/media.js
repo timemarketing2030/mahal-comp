@@ -10,7 +10,7 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import * as M from './plan-model.js';
 import * as L from './library-model.js';
-import * as PM from '../../../functions/src/library-model.js';
+import * as PM from '../../shared/library-model.js';
 import { roleIn } from '../../core/permissions.js';
 
 const CH = 8 * 1048576, ICON = { video: '🎬', image: '🖼️', file: '📄' };

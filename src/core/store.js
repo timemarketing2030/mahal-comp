@@ -3,6 +3,7 @@
 import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
+import { taskFlow } from '../shared/task-stage.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 
@@ -120,6 +121,7 @@ function demoStore() {
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
       if (name === 'teamTask') {
         if (data.action === 'people') return db.members;
+        if (data.action === 'flow') return taskFlow(db.tasks || [], data.days || 14).map((d, i) => ({ ...d, opened: d.opened + (db.taskFlow?.[i]?.[0] || 0), closed: d.closed + (db.taskFlow?.[i]?.[1] || 0) }));
         if (data.action === 'share' || data.action === 'sharePeople') {
           const S = await import('../../functions/src/shared-todo.js'), me = db.members.find(m => m.email === user?.email) || user, L = (db.sharedTodos ||= {}), people = S.shareable(me, db.members);
           if (data.action === 'sharePeople') return people.map(m => ({ email: m.email, name: m.name || m.email }));
@@ -415,6 +417,7 @@ export async function prepChatFile(file) {
   return { name: file.name, type: file.type || 'application/octet-stream', data: b64(await file.arrayBuffer()), size: file.size };
 }
 async function firebaseStore() {
+  window.mahalStage = 'google'; // لرسالة «واقفة عند إيه» في index.html
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
   ]);
@@ -530,6 +533,8 @@ async function firebaseStore() {
         async one(col, id) { const s = await fs.getDoc(fs.doc(base, col, String(id))); return s.exists() ? { id: s.id, ...s.data() } : null; } };
     },
     async tasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', false)); },
+    // كل المهام اللي نزلت أو اتقفلت آخر n يوم (مدير النظام بس بيقراها مباشرة؛ الباقي من teamTask flow)
+    async recentTasks(n = 14) { const since = new Date(Date.now() - n * 864e5), [a, d] = await Promise.all([all(ws('tasks'), fs.where('at', '>=', since)), all(ws('tasks'), fs.where('doneAt', '>=', since))]); return [...new Map([...a, ...d].map(t => [t.id, t])).values()]; },
     async doneTasks(email) { return all(ws('tasks'), fs.where('assignee', '==', email), fs.where('done', '==', true)); },
     // «قايمة النهارده» (core/todo-model.js): todos/<إيميل> = بنوده الشخصية (هو بس)، todoDays/<إيميل~براند~يوم> = علامات البنود الثابتة (والمدير بيقراها)
     // التودو المشترك: لحظي لأعضاء القايمة. cb(null) = القواعد لسه مانزلتش

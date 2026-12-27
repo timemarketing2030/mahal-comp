@@ -54,7 +54,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
-import { gotPatch, stageTimes } from './task-stage.js';
+import { gotPatch, stageTimes, taskFlow } from './task-stage.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -2655,7 +2655,7 @@ function aiTools(me, members, brands) {
       if (!includeDone) q = q.where('done', '==', false);
       const ts = (await q.limit(400).get()).docs.map(d => ({ id: d.id, ...d.data() }));
       return ts.filter(t => (!brandId || t.brandId === brandId) && (!assignee || t.assignee === String(assignee).toLowerCase()))
-        .filter(t => t.by === me.email || t.assignee === me.email || ai.isBoss(me) || ai.brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'))
+        .filter(t => t.by === me.email || t.assignee === me.email || ai.isBoss(me) || ai.headsTeam(me, t.brandId, t.module) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'))
         .slice(0, 80).map(t => ({ id: t.id, title: t.title, assignee: t.assigneeName || t.assignee, brandId: t.brandId, module: t.module, due: t.due, priority: t.priority, done: !!t.done, cancelled: !!t.cancelled, by: t.byName || t.by }));
     },
     products_status: async ({ brandId }) => {
@@ -2721,7 +2721,7 @@ async function prepareAction(me, kind, input, members, brands) {
   if (kind === 'update_task') {
     const ref = db.doc(`${WS}/tasks/${String(input.taskId || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t) throw new Error('المهمة مش موجودة.');
-    const owner = t.by === me.email || ai.isBoss(me) || ai.brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
+    const owner = t.by === me.email || ai.isBoss(me) || ai.headsTeam(me, t.brandId, t.module) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
     if (!owner) throw new Error('المهمة دي مش من صلاحيتك.');
     const p = { taskId: ref.id, title: t.title, done: !!input.done, cancel: !!input.cancel, due: input.due || null, assignee: null };
     if (p.due && !/^\d{4}-\d{2}-\d{2}$/.test(p.due)) throw new Error('الميعاد لازم YYYY-MM-DD.');
@@ -3050,6 +3050,13 @@ async function teamTaskRun(req) {
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
+  }
+  // «الإنجاز»: [{ date, opened, closed }] لآخر days يوم، من المهام اللي يحقله يتابعها بس (من غير مهامه هو)
+  if (action === 'flow') {
+    const n = Math.min(31, Math.max(7, Number(req.data?.days) || 14)), since = new Date(Date.now() - n * 864e5), T = db.collection(`${WS}/tasks`);
+    const [a, d] = await Promise.all([T.where('at', '>=', since).limit(2000).get(), T.where('doneAt', '>=', since).limit(2000).get()]);
+    const seen = new Set(), l = [...a.docs, ...d.docs].filter(x => !seen.has(x.id) && seen.add(x.id)).map(x => x.data());
+    return taskFlow(l.filter(t => t.assignee !== me.email && ai.seesTeamTasks(me, t.brandId, t.module)), n);
   }
   if (action === 'of') {
     const email = String(req.data?.email || '').toLowerCase();

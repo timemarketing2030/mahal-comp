@@ -2,7 +2,7 @@
 import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
 import { approveToast } from './task-undo.js';
-import { taskStage, msOf } from '../../functions/src/task-stage.js';
+import { taskStage, msOf } from '../shared/task-stage.js';
 
 export { taskStage };
 const CLS = { new: 'orange', viewed: 'blue', got: 'purple', doing: 'purple', done: 'green', approved: 'green', cancelled: 'gray' };
@@ -40,7 +40,7 @@ export function markViewed(store, user, tasks) {
 }
 
 // «👍 اعتمد» و«↩️ رجّعها للتعديل»: اللي نزّلها أو قائد فريقها (نفس seesAllNotes في السيرفر)
-export const canJudge = (t, member, me) => t.done && !t.approvedAt && !t.cancelled && (t.by === me || !!(member?.isOwner || member?.isAdmin) || !!member?.brands?.[t.brandId]?.manager || member?.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
+export const canJudge = (t, member, me) => t.done && !t.approvedAt && !t.cancelled && (t.by === me || !!(member?.isOwner || member?.isAdmin) || !!member?.brands?.[t.brandId]?.manager || (member?.brands?.[t.brandId]?.secretary === true && t.module !== 'accounting') || member?.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
 export function judgeBtns(store, t, after) {
   const run = action => async e => {
     const b = e.currentTarget; // بيفضى بعد أي await

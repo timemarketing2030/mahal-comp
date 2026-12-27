@@ -3,7 +3,7 @@ import { h, card, empty, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CH
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { studioNative } from '../core/remote.js';
-import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
+import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, SECRETARY_HELP } from './index.js';
 import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
@@ -447,7 +447,7 @@ function rolesLine(m, brandList) {
   const parts = brandList.map(b => {
     const x = m.brands?.[b.id]; if (!x) return null;
     const mods = Object.entries(x.modules || {}).map(([id, r]) => { const mod = brandModules.find(y => y.id === id); return mod ? `${mod.icon} ${mod.name}: ${ROLE_LABELS[r] || r}` : null; }).filter(Boolean);
-    return `${b.name}: ` + [x.manager ? '👑 مدير البراند' : null, x.follower ? '👁️ متابع الفريق' : null, ...mods].filter(Boolean).join(' · ');
+    return `${b.name}: ` + [x.manager ? '👑 مدير البراند' : null, x.secretary ? '🏛️ الأمين العام' : null, x.follower ? '👁️ متابع الفريق' : null, ...mods].filter(Boolean).join(' · ');
   }).filter(Boolean);
   return parts.length ? parts.join(' — ') : 'لسه مالوش أي دور';
 }
@@ -466,13 +466,13 @@ async function recentSessions(store, days) {
 function memberRoles(m, B, store) {
   const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
   const touch = () => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
-  const tidy = () => { const x = m.brands?.[B.id]; if (x && !x.manager && !x.follower && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
+  const tidy = () => { const x = m.brands?.[B.id]; if (x && !x.manager && !x.follower && !x.secretary && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
   const cur = id => m.brands?.[B.id]?.modules?.[id] || '';
   const summary = () => {
     const x = m.brands?.[B.id];
     if (!hasRole(m, B)) return 'مالوش دور';
     if (x?.manager) return '👑 مدير البراند';
-    return enabled.filter(mod => x?.modules?.[mod.id]).map(mod => `${mod.icon} ${ROLE_LABELS[x.modules[mod.id]] || x.modules[mod.id]}`).join(' · ');
+    return [x?.secretary ? '🏛️ الأمين العام' : null, ...enabled.filter(mod => x?.modules?.[mod.id]).map(mod => `${mod.icon} ${ROLE_LABELS[x.modules[mod.id]] || x.modules[mod.id]}`)].filter(Boolean).join(' · ');
   };
   const sum = h('small', { class: 'muted' }, summary());
   const help = h('p', { class: 'small muted mr-help' }, 'وقّف على أي دور تشوف بيشوف إيه.');
@@ -509,6 +509,13 @@ function memberRoles(m, B, store) {
     tidy();
     await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'متابع فريق' : 'من متابعة فريق'} ${B.name}`);
   } }), ' 👁️ متابع الفريق ', h('small', { class: 'muted' }, '(يشوف مهام الفريق ويفكّرهم بس)'));
+  // «الأمين العام»: فوق مديري البراند في متابعة الشغل (permissions.js ← isSecretary). بتتعلّم في كل براند عايزه يتابعه
+  const sec = h('label', { class: 'check mr-mgr', title: SECRETARY_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.secretary, onchange: async e => {
+    const x = touch();
+    if (e.target.checked) x.secretary = true; else delete x.secretary;
+    tidy(); sum.textContent = summary();
+    await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'الأمين العام في' : 'من الأمانة العامة في'} ${B.name}`);
+  } }), ' 🏛️ الأمين العام ', h('small', { class: 'muted' }, '(يتابع الفريق ومدير البراند، وينزّل مهام ويعتمد)'));
   // «يركّز على»: أقسام معيّنة بس تبان له (القايمة وصفحتي) من غير ما صلاحيته تتغير. فاضي = كل أقسامه
   const fset = new Set(m.brands?.[B.id]?.focus || []);
   const focusable = enabled.filter(mod => !mod.parent && !mod.under && !mod.central);
@@ -527,7 +534,7 @@ function memberRoles(m, B, store) {
   paintSpecs();
   const box = h('details', { class: 'mr-brand', open: hasRole(m, B) },
     h('summary', {}, h('b', {}, B.name), ' ', sum),
-    mgr, fol, focus,
+    mgr, sec, fol, focus,
     enabled.length ? h('div', { class: 'mr-grid' }, enabled.map(row)) : h('p', { class: 'muted small' }, 'مفيش أقسام مفعّلة في البراند ده.'),
     help, specs);
   return box;
@@ -643,7 +650,7 @@ async function perms({ store }, redraw) {
   const staff = members.filter(m => !m.isOwner && !m.isAdmin);
   const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
   const touch = m => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
-  const tidy = m => { const x = m.brands[B.id]; if (!x.manager && !x.follower && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
+  const tidy = m => { const x = m.brands[B.id]; if (!x.manager && !x.follower && !x.secretary && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
 
   // اقتراح: ناس شغالة في براند تاني ومالهمش دور هنا ← نفس أدوارهم في الأقسام المفعّلة هنا
   const cands = staff.filter(m => !m.brands?.[B.id]).map(m => {
@@ -693,6 +700,7 @@ async function perms({ store }, redraw) {
     h('summary', {}, '📖 كل دور بيشوف إيه'),
     h('p', { class: 'small' }, 'القاعدة: الموظف يشوف شغله وتخصصه بس. الإدارة (مدير القسم في قسمه، مدير البراند، المالك، مدير النظام) تشوف القسم كله. واحد ممكن ياخد أكتر من دور في أقسام مختلفة.'),
     h('p', { class: 'small' }, '👑 ', BRAND_MANAGER_HELP),
+    h('p', { class: 'small' }, '🏛️ ', SECRETARY_HELP),
     h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
       h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), h('th', {}, 'الأدوار'))),
       h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', modLabel(B, mod)),

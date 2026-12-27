@@ -20,7 +20,7 @@ export async function render({ store, member, brand, user }) {
   const mods = () => MODULES.filter(m => m.scope === 'brand' && !m.central && !m.parent && !PRIVATE.includes(m.id) && B().modules?.[m.id]?.enabled === true);
   const call = data => store.call('brandTeam', { brandId: ui.brand, ...data });
   const load = async () => { try { team = await call({ action: 'list' }); } catch (e) { box.replaceChildren(empty('⚠️ ' + (e.message || 'الفريق ماحمّلش'))); return; } draw(); };
-  const summary = p => p.manager ? '👑 مدير البراند' : [p.follower ? '👁️ متابع الفريق' : null, ...mods().filter(m => p.modules[m.id]).map(m => `${m.icon} ${ROLE_LABELS[p.modules[m.id]] || p.modules[m.id]}`)].filter(Boolean).join(' · ') || 'مالوش دور لسه';
+  const summary = p => p.manager ? '👑 مدير البراند' : [p.secretary ? '🏛️ الأمين العام' : null, p.follower ? '👁️ متابع الفريق' : null, ...mods().filter(m => p.modules[m.id]).map(m => `${m.icon} ${ROLE_LABELS[p.modules[m.id]] || p.modules[m.id]}`)].filter(Boolean).join(' · ') || 'مالوش دور لسه';
 
   async function setRole(p, mod, r) {
     const was = p.modules[mod.id] || null;

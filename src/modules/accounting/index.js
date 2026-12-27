@@ -584,7 +584,7 @@ async function feesTab({ store, brand }, canEdit, redraw) {
   } catch {}
   const inp = (val, on, ph) => h('input', { inputmode: 'decimal', dir: 'ltr', size: 7, value: val ?? '', placeholder: ph, disabled: !canEdit,
     oninput: e => on(e.target.value.trim() === '' ? null : num(e.target.value)) });
-  const { CHANNEL_DEFAULTS, MARKETPLACES } = await import('../../../functions/src/accounting.js');
+  const { CHANNEL_DEFAULTS, MARKETPLACES } = await import('../../shared/accounting.js');
   // كل قناة البراند عليها أو ظهرت في الطلبات، والمنصات الوسيطة (أمازون، نون…) قواعدها بتتطبق على أي براند يتربط بيها
   const chList = [...new Set([...Object.keys(chSeen), ...(brand.channels || []).map(c => c.type), ...Object.keys(fees.channels)])].filter(k => k && k !== 'unknown' && k !== 'sales' && (CH_NAMES[k] || chSeen[k]));
   const chTable = chList.length ? h('div', { class: 'table-wrap' }, h('table', {},

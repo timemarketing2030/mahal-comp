@@ -6,12 +6,12 @@ import { PRIVATE_MODULES, MANAGER_MODULES } from './roles.js';
 const ROLE = /^[a-z_]{2,24}$/, MOD = /^[a-z][a-z0-9_-]{1,30}$/, EMAIL = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/;
 export const isBoss = m => !!(m?.isOwner || m?.isAdmin);
 export const managesBrand = (me, brandId) => !!brandId && (isBoss(me) || me?.brands?.[brandId]?.manager === true);
-// عضو مدير البراند مايقدرش يغيّره: المالك ومدير النظام ومدير براند (هو نفسه أو غيره)
-export const locked = (target, brandId) => isBoss(target) || target?.brands?.[brandId]?.manager === true;
+// عضو مدير البراند مايقدرش يغيّره: المالك ومدير النظام والأمين العام ومدير براند (هو نفسه أو غيره)
+export const locked = (target, brandId) => isBoss(target) || target?.brands?.[brandId]?.manager === true || target?.brands?.[brandId]?.secretary === true;
 // القسم ينفع يتوزّع من مدير البراند: مفعّل في البراند ومش خاص (الحسابات)
 export const assignable = (brand, mod) => MOD.test(String(mod || '')) && !PRIVATE_MODULES.includes(mod) && !MANAGER_MODULES.includes(mod) && brand?.modules?.[mod]?.enabled === true;
 const view = (id, m, brandId) => ({ email: id, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands?.[brandId]?.modules || {}).filter(([k]) => !PRIVATE_MODULES.includes(k))),
-  follower: m.brands?.[brandId]?.follower === true, manager: m.brands?.[brandId]?.manager === true, locked: locked(m, brandId) });
+  follower: m.brands?.[brandId]?.follower === true, secretary: m.brands?.[brandId]?.secretary === true, manager: m.brands?.[brandId]?.manager === true, locked: locked(m, brandId) });
 
 export function brandTeamHandlers({ db, WS, HttpsError, log, addPhoneMember }) {
   const deny = (code, msg) => { throw new HttpsError(code, msg); };
@@ -28,7 +28,7 @@ export function brandTeamHandlers({ db, WS, HttpsError, log, addPhoneMember }) {
 
     if (action === 'list') {
       const s = await db.collection(`${WS}/members`).get();
-      const shown = x => x && (x.manager || x.follower || !Object.keys(x.modules || {}).length || Object.keys(x.modules).some(k => !PRIVATE_MODULES.includes(k)));
+      const shown = x => x && (x.manager || x.follower || x.secretary || !Object.keys(x.modules || {}).length || Object.keys(x.modules).some(k => !PRIVATE_MODULES.includes(k)));
       return s.docs.filter(d => shown(d.data()?.brands?.[brandId])).map(d => view(d.id, d.data(), brandId)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
     }
 

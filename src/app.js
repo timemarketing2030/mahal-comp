@@ -23,6 +23,7 @@ const mark = k => { T[k] ??= Math.round(performance.now()); };
 let ctx = null; // { user, member, brands, brand }
 
 // أي خطأ وقت الفتح يبان للشخص برسالة وزرار «جرّب تاني» بدل ما الشاشة تفضل على «بيحمّل…» من غير ما حد يعرف ليه
+window.mahalStage = 'login';
 store.onAuth(user => boot(user).catch(e => {
   console.error(e);
   root.replaceChildren(h('div', { class: 'planned' }, h('div', { class: 'big' }, '⚠️'), h('h2', {}, 'المنصة ماعرفتش تفتح'),
@@ -38,6 +39,7 @@ async function boot(user) {
   if ((user.provider === 'password' && !user.verified) || !user.email) return renderNoAccess(user);
   // العضو والبراندات مع بعض (كانوا ورا بعض وده كان بيبطّأ أول فتحة)
   const brandsP = store.brands().catch(() => null); // بيفشل للموظف (مش مدير)، وساعتها بنقرا برانداته بالـ ID تحت
+  window.mahalStage = 'data';
   const member = await store.member(user.email);
   mark('member');
   if (!member) return renderNoAccess(user);
@@ -124,12 +126,23 @@ async function pendingLink() {
   } catch {}
 }
 
+// ملف من ملفات القسم ماوصلش (النت قطع): المتصفح بيفضل فاكر إنه فشل لحد ما الصفحة تتحمّل من جديد،
+// فالتنقل بين الأقسام مابيحلهاش. بنقول السبب بالعربي ومعاه زرار بيعيد التحميل.
+const netFail = e => /dynamically imported module|importing a module script failed/i.test(e?.message || '');
+function openFail(e, lead) {
+  if (!netFail(e)) return empty(lead + e.message);
+  return h('div', { class: 'planned' }, h('div', { class: 'big' }, '📶'), h('h2', {}, 'النت قطع والصفحة بتفتح'),
+    h('p', {}, 'جزء من الصفحة ماوصلش. اتأكد إن النت شغال ودوس «جرّب تاني».'),
+    h('button', { class: 'primary', onclick: () => location.reload() }, 'جرّب تاني'));
+}
+
 function parseHash() {
   const [, brandId, moduleId] = location.hash.split('/');
   return { brandId, moduleId };
 }
 
 async function route() {
+  window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
   if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
@@ -161,7 +174,7 @@ async function route() {
       }
       const m = await mod.load();
       main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route }));
-    } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
+    } catch (e) { console.error(e); main.replaceWith(openFail(e, 'حصلت مشكلة: ')); }
     return;
   }
   // أقسام «hub» (المساعد، المهام) على مستوى المنصة كلها، مش جوه براند: بتفتح من «كل البراندات»
@@ -195,7 +208,7 @@ async function route() {
     main.replaceWith(await (mod.hubOne ? renderModule(mod, hubHome(mod) || brand, tab, brand) : renderModule(mod, brand, tab)));
   } catch (e) {
     console.error(e);
-    main.replaceWith(empty('حصلت مشكلة في فتح القسم: ' + e.message));
+    main.replaceWith(openFail(e, 'حصلت مشكلة في فتح القسم: '));
   }
 }
 

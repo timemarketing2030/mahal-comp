@@ -68,6 +68,7 @@ export const SEED = {
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
     { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper', packing: 'packer' } } } },
     { email: 'bmgr@demo', name: 'مدير براند', brands: { ajdad: { manager: true, modules: {} } } },
+    { email: 'secretary@demo', name: 'الأمين العام', brands: { ajdad: { secretary: true, modules: { products: 'viewer' } } } },
     { email: 'follow@demo', name: 'المتابع', brands: { ajdad: { follower: true, modules: { sales: 'agent', products: 'viewer', content: 'viewer', orders: 'viewer' } } } },
     { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } }, broaq: { modules: { influencers: 'manager' } } } },
   ],
@@ -90,7 +91,10 @@ export const SEED = {
     { id: 't2', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'كلّمي 4 سلات متروكة', due: day(0) },
     { id: 't3', brandId: 'ajdad', module: 'ads', assignee: 'abdullah@demo', title: 'سجّل صرف إمبارح', due: day(0) },
     { id: 't4', brandId: 'broaq', module: 'orders', assignee: 'packer@demo', title: 'راجع مرتجع 4171', due: day(1) },
+    { id: 't5', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'ردّي على شكوى عميل الأسبوع اللي فات', due: day(6), at: day(9) },
   ],
+  // رسمة «الإنجاز» في لوحة الأمين العام: [نزلت، اتقفلت] لكل يوم من آخر 14 يوم (تجريبي)
+  taskFlow: [[3, 1], [2, 2], [4, 2], [1, 3], [0, 1], [3, 2], [5, 2], [2, 4], [3, 3], [1, 2], [4, 1], [2, 3], [3, 2], [2, 1]],
   // قسم المنتجات: كتالوج تجريبي + نسخة «منصة» وهمية فيها فروق عشان المقارنة تبان
   m: {
     ajdad: {
