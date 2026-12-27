@@ -269,3 +269,18 @@ test('مهام الفريق جوه البراند: لمدير البراند و�
   assert.ok(!has(on({ b1: { follower: true, modules: { ads: 'viewer' } } }), b));
   assert.ok(has(on({}, { isAdmin: true }), b));
 });
+
+test('الأمين العام: ينزّل ويتابع ويعتمد لكل فريق برانده ومديره، من غير الحسابات ولا براند تاني', () => {
+  const g = { email: 'gs@x.com', brands: { a: { secretary: true, modules: {} }, b: { modules: { sales: 'agent' } } } };
+  const tm = l => ai.prepareTasks(g, [...members, g], brands, { tasks: l });
+  assert.ok(ai.canUseAssistant(g) && isLeader(g) && leadsBrand(g, { id: 'a', modules: {} }) && !leadsBrand(g, { id: 'b', modules: {} }));
+  assert.equal(tm([{ assignee: 'bm@x.com', brandId: 'a', title: 'راجع الخطة' }])[0].assignee, 'bm@x.com'); // مهمة لمدير البراند نفسه
+  assert.throws(() => tm([{ assignee: 'ob@x.com', brandId: 'b', title: 'x' }]));
+  assert.throws(() => tm([{ assignee: 'w@x.com', title: 'عامة' }]));
+  assert.ok(ai.seesAllNotes(g, 'a', 'content') && ai.seesTeamTasks(g, 'a', null));
+  assert.ok(!ai.seesAllNotes(g, 'a', 'accounting') && !ai.seesTeamTasks(g, 'b', 'sales') && !ai.seesTeamTasks(g, null, null));
+  assert.ok(!ai.canRead(g, 'a', 'products')); // المتابعة مابتفتحش بيانات قسم مالوش دور فيه
+  const nav = m => modulesFor(m, { id: 'a', modules: {} }), has = (m, id) => nav(m).some(x => x.id === id && !x.unlisted);
+  assert.ok(has(g, 'secretary') && !has(g, 'follow') && has({ isAdmin: true }, 'secretary'));
+  assert.ok(!has(bm, 'secretary') && has(bm, 'follow') && !has(owner, 'secretary'));
+});

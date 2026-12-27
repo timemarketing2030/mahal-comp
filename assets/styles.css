@@ -1440,3 +1440,12 @@ header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width
 .sup-h { display:flex; justify-content:space-between; align-items:start; gap:10px; } .sup-h b, .sup-h small { display:block; } .sup-h .pill { flex:none; }
 .sup-t { white-space:pre-line; overflow-wrap:anywhere; } .sup-ctx { overflow-wrap:anywhere; }
 .sup-rs { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; } .sup-rs > div { padding:10px 12px; border-radius:12px; background:#f7f5f0; min-width:0; } .sup-rs > .team { background:#e6f4ea; }
+
+/* لوحة الأمين العام */
+.sg { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; } .sg h3 { margin:0; } .sg-stats { grid-template-columns:repeat(4,minmax(0,1fr)); margin:0; }
+.sg-h { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; } .sg-h h3 { display:flex; align-items:center; gap:8px; }
+.sg-brands { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr)); gap:14px; align-items:start; } .sg-brand { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+.sg-mgr { background:var(--bg); border:1px solid var(--line); border-radius:12px; padding:10px 12px; display:grid; gap:8px; } .sg-who b, .sg-who small { display:block; overflow-wrap:anywhere; }
+.sg-nums { display:flex; flex-wrap:wrap; gap:6px; } .sg-nums .pill { border:0; font-family:inherit; cursor:pointer; min-height:32px; } .sg-stuck ul { margin:8px 0 0; padding-inline-start:18px; display:grid; gap:6px; } .sg-stuck summary { cursor:pointer; }
+.sg-mgr .btn { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:7px 12px; font:inherit; font-size:.88em; color:inherit; text-decoration:none; cursor:pointer; } .sg > .tabs { margin:0; } .sg > .tabs:empty { display:none; }
+@media (max-width:560px) { .sg-stats { grid-template-columns:repeat(2,minmax(0,1fr)); } }

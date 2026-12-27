@@ -2653,7 +2653,7 @@ function aiTools(me, members, brands) {
       if (!includeDone) q = q.where('done', '==', false);
       const ts = (await q.limit(400).get()).docs.map(d => ({ id: d.id, ...d.data() }));
       return ts.filter(t => (!brandId || t.brandId === brandId) && (!assignee || t.assignee === String(assignee).toLowerCase()))
-        .filter(t => t.by === me.email || t.assignee === me.email || ai.isBoss(me) || ai.brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'))
+        .filter(t => t.by === me.email || t.assignee === me.email || ai.isBoss(me) || ai.headsTeam(me, t.brandId, t.module) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'))
         .slice(0, 80).map(t => ({ id: t.id, title: t.title, assignee: t.assigneeName || t.assignee, brandId: t.brandId, module: t.module, due: t.due, priority: t.priority, done: !!t.done, cancelled: !!t.cancelled, by: t.byName || t.by }));
     },
     products_status: async ({ brandId }) => {
@@ -2719,7 +2719,7 @@ async function prepareAction(me, kind, input, members, brands) {
   if (kind === 'update_task') {
     const ref = db.doc(`${WS}/tasks/${String(input.taskId || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t) throw new Error('المهمة مش موجودة.');
-    const owner = t.by === me.email || ai.isBoss(me) || ai.brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
+    const owner = t.by === me.email || ai.isBoss(me) || ai.headsTeam(me, t.brandId, t.module) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
     if (!owner) throw new Error('المهمة دي مش من صلاحيتك.');
     const p = { taskId: ref.id, title: t.title, done: !!input.done, cancel: !!input.cancel, due: input.due || null, assignee: null };
     if (p.due && !/^\d{4}-\d{2}-\d{2}$/.test(p.due)) throw new Error('الميعاد لازم YYYY-MM-DD.');

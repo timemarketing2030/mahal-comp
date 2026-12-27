@@ -21,8 +21,9 @@ export function targetsFor(me, p, brands) {
     const his = p.brands?.[b.id];
     if (!his) continue; // اللي مالوش دور في البراند مايظهرلوش فيه (حتى لو مدير نظام)
     const enabled = MODULES.filter(m => m.scope === 'brand' && !m.always && b.modules?.[m.id]?.enabled);
-    if (boss(me) || me.brands?.[b.id]?.manager) {
-      out.push({ brand: b, general: true, mods: enabled.filter(m => his?.modules?.[m.id]) });
+    const sec = me.brands?.[b.id]?.secretary === true;
+    if (boss(me) || me.brands?.[b.id]?.manager || sec) {
+      out.push({ brand: b, general: true, mods: enabled.filter(m => his?.modules?.[m.id] && (boss(me) || me.brands[b.id].manager || m.id !== 'accounting')) });
       continue;
     }
     const mods = enabled.filter(m => me.brands?.[b.id]?.modules?.[m.id] === 'manager' && his?.modules?.[m.id]);
