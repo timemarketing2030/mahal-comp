@@ -417,6 +417,7 @@ export async function prepChatFile(file) {
   return { name: file.name, type: file.type || 'application/octet-stream', data: b64(await file.arrayBuffer()), size: file.size };
 }
 async function firebaseStore() {
+  window.mahalStage = 'google'; // لرسالة «واقفة عند إيه» في index.html
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
     import(`${FB}/firebase-app.js`), import(`${FB}/firebase-auth.js`), import(`${FB}/firebase-firestore.js`), import(`${FB}/firebase-functions.js`),
   ]);

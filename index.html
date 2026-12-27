@@ -33,6 +33,24 @@
   <div id="app"><div class="loading">بيحمّل…</div></div>
   <script type="module" src="src/app.js"></script>
   <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <script>
+  // «بيحمّل…» لو طوّلت أكتر من 20 ثانية: نقول واقفة عند إيه ونحط زرار، بدل ما الشخص يستنى من غير ما يعرف. هنا مش في app.js عشان تشتغل حتى لو ملفات المنصة نفسها ماوصلتش.
+  (() => {
+    const AT = { google: 'ملفات جوجل', login: 'تسجيل الدخول', data: 'قراية بياناتك', section: 'فتح القسم' }, seen = new WeakMap();
+    setInterval(() => {
+      const el = document.querySelector('#app .loading');
+      if (!el || document.hidden) return;
+      const n = (seen.get(el) || 0) + 1; seen.set(el, n);
+      if (n < 10 || el.querySelector('.slow-help')) return;
+      const box = document.createElement('div'), p = document.createElement('p'), b = document.createElement('button');
+      box.className = 'slow-help';
+      p.textContent = 'التحميل طوّل، وواقف عند: ' + (AT[window.mahalStage] || 'ملفات المنصة') + '. غالبًا النت أو الـ VPN بيقطع. جرّب نت تاني أو اقفل الـ VPN، ودوس «جرّب تاني».';
+      b.className = 'primary'; b.textContent = 'جرّب تاني';
+      b.onclick = async () => { b.disabled = true; try { for (const k of await caches.keys()) if (k !== 'mahal-pending') await caches.delete(k); } catch {} location.reload(); };
+      box.append(p, b); el.append(box);
+    }, 2000);
+  })();
+  </script>
   <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
   // زرار «نزّل التطبيق» على أندرويد/كروم أول ما المتصفح يسمح بالتثبيت
   addEventListener('beforeinstallprompt', e => { e.preventDefault(); if (document.getElementById('installBtn')) return;
