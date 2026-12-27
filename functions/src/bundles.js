@@ -81,8 +81,9 @@ export async function addToBundle(db, WS, brandId, channel, items, by) {
 
 // أرقام الطلبات اللي في تجميعات آخر شهرين (المفتوحة واللي اتبعتت)
 export async function bundledRefs(db, WS, brandId, days = 60) {
-  const s = await db.collection(`${WS}/brands/${brandId}/bundles`).where('createdAt', '>=', new Date(Date.now() - days * 864e5)).get();
-  return new Set(s.docs.flatMap(d => (d.data().orders || []).map(o => String(o.ref))));
+  const cut = new Date(Date.now() - days * 864e5), [s, p] = await Promise.all([db.collection(`${WS}/brands/${brandId}/bundles`).where('createdAt', '>=', cut).get(),
+    db.collection(`${WS}/brands/${brandId}/pickups`).where('at', '>=', cut.toISOString()).get()]); // والاستلام من الفرع اللي عند المحل (pickups.js)
+  return new Set([...s.docs.flatMap(d => (d.data().orders || []).map(o => String(o.ref))), ...p.docs.map(d => d.id)]);
 }
 
 export async function listBundles(db, WS, brandId) {
