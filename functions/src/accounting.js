@@ -406,10 +406,12 @@ export function adsFromAccounts(sources = [], days = {}, accounts = {}, currency
 export const AD_SLOT_PARTS = { meta: ['fbnew', 'fbre'] };
 export const sourceSlot = src => src.as || src.platform;
 // المنصة اللي ليها حساب متربط بتاخد رقم الحملات بدل الإدخال اليدوي في اليوم ده؛ والباقي يفضل زي ما هو
-export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = []) {
+// pulled: { '<المنصة>': Set(أيام اتسحبت فعلًا) }. اليوم اللي الربط ماسحبوش (قبل أول سحب، أو السحب واقف) بيفضل على المسجّل
+// يدوي أو في ملف الشهر، بدل ما يتحسب صفر. من غير pulled كل الأيام بتتاخد من الربط.
+export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = [], pulled = null) {
   const out = { ...adsDays };
-  const plats = new Set(platformsWithApi);
   for (const date of new Set([...Object.keys(adsDays), ...Object.keys(byDay)])) {
+    const plats = new Set(platformsWithApi.filter(p => !pulled || pulled[p]?.has(date)));
     const plat = { ...(adsDays[date]?.plat || {}) };
     for (const p of plats) for (const part of AD_SLOT_PARTS[p] || []) if (!plats.has(part) && plat[part]) plat[part] = { ...plat[part], spend: 0, replacedBy: p };
     // التعديل اليدوي (override) بيكسب على رقم الربط؛ غير كده رقم الربط هو اللي بيتحسب
@@ -420,6 +422,21 @@ export function mergeAds(adsDays = {}, byDay = {}, platformsWithApi = []) {
     out[date] = { ...(adsDays[date] || {}), plat };
   }
   return out;
+}
+
+// أيام كل منصة اتسحبت (أي حساب من حساباتها)، والأيام الناقصة (حساب واحد على الأقل ماتسحبش فيها) عشان الشاشة تنبّه.
+// النهارده مش بيتعدّ ناقص لأن السحب كل كام ساعة. sources: حسابات اتسحبت قبل كده بس.
+export function adsCoverage(sources = [], days = {}, from, to, today) {
+  const pulled = {}, gaps = {};
+  for (const src of sources) {
+    const slot = sourceSlot(src), got = days[`${src.platform}_${src.accountId}`] || {};
+    pulled[slot] ||= new Set();
+    for (const d of daysBetween(from, to)) {
+      if (got[d]) pulled[slot].add(d);
+      else if (d < today) (gaps[slot] ||= new Set()).add(d);
+    }
+  }
+  return { pulled, gaps: Object.entries(gaps).map(([platform, x]) => ({ platform, days: [...x].sort() })) };
 }
 
 // ─────────── الرواتب ───────────
