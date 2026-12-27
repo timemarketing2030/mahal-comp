@@ -18,10 +18,10 @@ export async function render({ store, member, brands, user }) {
 }
 
 // brandId: مهام البراند ده بس («مهام الفريق» جوه البراند). give(email): «نزّله شغل» يملا الفورم اللي في نفس الصفحة
-// onData(tasks): كل ما المهام تتحمّل (لوحة الأمين العام بتحسب منها). tag(email): علامة جنب الاسم. filter(id): براند واحد من اللي اتحمّل. show(k): التاب. todosLast: قوايم الفريق تحت المهام
+// onData(tasks): كل ما المهام تتحمّل (لوحة الأمين العام بتحسب منها). tag(email): علامة جنب الاسم. filter(id, who): براند واحد (وشخص واحد) من اللي اتحمّل. show(k): التاب. todosLast: قوايم الفريق تحت المهام
 export function teamWork({ store, member, brands, user, brandId = null, give = null, onData = null, tag = null, todosLast = false }) {
   const me = String(user?.email || member?.email || '').toLowerCase();
-  const ui = { only: 'all', brand: null };
+  const ui = { only: 'all', brand: null, who: null };
   const box = h('div', { class: 'fl' }, h('div', { class: 'muted small' }, 'بيحمّل…'));
   let all = [];
   const brandName = id => id ? brands.find(b => b.id === id)?.name || id : 'عامة';
@@ -42,7 +42,7 @@ export function teamWork({ store, member, brands, user, brandId = null, give = n
   };
 
   function draw() {
-    const mine = all.filter(t => (!ui.brand || t.brandId === ui.brand) && String(t.assignee || '').toLowerCase() !== me);
+    const mine = all.filter(t => (!ui.brand || t.brandId === ui.brand) && (!ui.who || String(t.assignee || '').toLowerCase() === ui.who) && String(t.assignee || '').toLowerCase() !== me);
     const open = mine.filter(t => !t.done), late = open.filter(lateDays), is = (...k) => t => k.includes(taskStage(t).key);
     const sets = { all: open, late, wait: open.filter(is('new', 'viewed')), done: mine.filter(t => t.done) }, shown = sets[ui.only];
     const groups = new Map();
@@ -62,5 +62,5 @@ export function teamWork({ store, member, brands, user, brandId = null, give = n
   const refresh = () => store.call('teamTask', { action: 'open', review: true, ...(brandId ? { brandId } : {}) }).then(l => { all = (Array.isArray(l) ? l : []).filter(t => !brandId || t.brandId === brandId); draw(); onData?.(all); })
     .catch(e => box.replaceChildren(empty('⚠️ ' + (e.message || 'المهام ماحمّلتش'))));
   refresh();
-  return { refresh, redraw: () => draw(), filter: id => { ui.brand = id; draw(); }, show: k => { ui.only = k; draw(); }, el: h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق اللي تقدر تتابعها من أي مكان اتنزّلت، وكل واحدة واقفة فين. دوس على الوضع تشوف خط السير بالأوقات. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), ...(todosLast ? [box, todos] : [todos, box])) };
+  return { refresh, redraw: () => draw(), filter: (id, who = null) => { ui.brand = id; ui.who = who; draw(); }, show: k => { ui.only = k; draw(); }, el: h('div', {}, h('p', { class: 'muted small' }, 'مهام الفريق اللي تقدر تتابعها من أي مكان اتنزّلت، وكل واحدة واقفة فين. دوس على الوضع تشوف خط السير بالأوقات. «⏰ فكّره» بيبعت للشخص تذكير في تذكيراته (مرة كل ساعة بالكتير).'), ...(todosLast ? [box, todos] : [todos, box])) };
 }
