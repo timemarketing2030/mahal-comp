@@ -119,18 +119,30 @@ export async function render({ store, brand, role }) {
       fileRow(b), left.length ? grouped(b, left, o => order(b, o, true)) : h('div', { class: 'muted' }, 'كل طلباتها جهزت. اقفلها عشان تخرج من القايمة.'),
       can ? h('button', { class: 'pk-go', onclick: e => done(b, e.currentTarget) }, !n ? '✅ جهزت كله' : left.length ? `✅ جهزت الباقي (${left.length})` : '✅ اقفل التجميعة') : null); };
 
+  // التجميعة المشحونة مطوية على سطر العنوان وبتتفتح بالضغط؛ بحث رقم/اسم بيفتح اللي لقاه لوحده. محتواها وصورها بيتجابوا أول ما تتفتح
+  const folds = new Map();
+  function shipCard(b) {
+    const body = h('div', { class: 'pk-body' }), arr = h('span', { class: 'pk-arr' }), some = b.shipped.length < b.orders.length;
+    const head = h('button', { type: 'button', class: 'pk-fold', onclick: () => { folds.set(b.id, body.hidden); set(body.hidden); } },
+      headOf(b, b.doneBy ? 'جهزها ' + b.doneBy : '', some ? `هنا منها ${b.shipped.length}` : ''), arr);
+    const set = on => { if (on && !body.firstChild) body.append(fileRow(b), grouped(b, b.shipped, o => order(b, o, false, o.k)));
+      body.hidden = !on; head.setAttribute('aria-expanded', String(on)); arr.textContent = on ? 'اقفل ▴' : 'افتح ▾'; };
+    set(folds.get(b.id) ?? !!find.q.trim());
+    return h('div', { class: 'card pk-card' }, head, body);
+  }
+
   // نتيجة البحث بتترسم لوحدها عشان الكتابة في الخانة ماتتقطعش
   function paint() {
     if (!ship) return results.replaceChildren(empty(shipErr ? '⚠️ ' + shipErr : 'بيحمّل الطلبات المشحونة…'));
     const found = shippedOf(ship, find), total = found.reduce((n, b) => n + b.shipped.length, 0);
     results.replaceChildren(...(found.length ? [h('div', { class: 'muted small pk-wide' }, `${count(total)} · آخر ${days} يوم`),
-      ...found.slice(0, find.n).map(b => h('div', { class: 'card pk-card' }, headOf(b, b.doneBy ? 'جهزها ' + b.doneBy : ''), fileRow(b), grouped(b, b.shipped, o => order(b, o, false, o.k)))),
+      ...found.slice(0, find.n).map(shipCard),
       found.length > find.n ? h('button', { class: 'link pk-wide', onclick: () => { find.n += 20; paint(); } }, `اعرض أكتر (${found.length - find.n} تجميعة كمان)`) : ''] : [empty(find.q || find.day ? 'مفيش طلب مشحون بالبحث ده.' : 'لسه مفيش طلبات مشحونة.')]));
   }
   const dayIn = h('input', { type: 'date', 'aria-label': 'تاريخ التجهيز', onchange: e => { find.day = e.target.value; find.n = 20; paint(); } });
-  const qIn = h('input', { type: 'search', placeholder: 'رقم الطلب أو اسم العميل', 'aria-label': 'رقم الطلب أو اسم العميل', oninput: e => { find.q = e.target.value; find.n = 20; paint(); } });
+  const qIn = h('input', { type: 'search', placeholder: 'رقم الطلب أو اسم العميل', 'aria-label': 'رقم الطلب أو اسم العميل', oninput: e => { find.q = e.target.value; find.n = 20; folds.clear(); paint(); } });
   const search = h('div', { class: 'pk-find' }, h('label', {}, h('span', { class: 'small' }, '🔍 بحث'), qIn), h('label', {}, h('span', { class: 'small' }, '📅 تاريخ التجهيز'), dayIn),
-    h('button', { class: 'btn small', onclick: () => { Object.assign(find, { q: '', day: '', n: 20 }); qIn.value = ''; dayIn.value = ''; paint(); } }, 'امسح البحث'));
+    h('button', { class: 'btn small', onclick: () => { Object.assign(find, { q: '', day: '', n: 20 }); folds.clear(); qIn.value = ''; dayIn.value = ''; paint(); } }, 'امسح البحث'));
 
   function draw() {
     if (!list) return root.replaceChildren(err ? empty('⚠️ ' + err) : empty('بيحمّل التجميعات…'));
