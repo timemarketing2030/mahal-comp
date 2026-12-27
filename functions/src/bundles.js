@@ -8,7 +8,7 @@ import { GEO_DEF, WRONG_DEF, loadRules } from './rules.js';
 import { addInvoice } from './invoice-pages.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate, aramexCities } from './aramex.js';
-import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules } from './channel-issue-model.js';
+import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules, noLabelYet } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
 import { pickupChecks, sallaOrderUrl } from './normalize/salla.js';
@@ -68,7 +68,11 @@ export const bundleRow = i => ({ ref: String(i.ref), id: i.id || null, customer:
 export async function addToBundle(db, WS, brandId, channel, items, by) {
   if (!items?.length) return null;
   const col = db.collection(`${WS}/brands/${brandId}/bundles`);
-  const rows = items.map(bundleRow), refs = new Set(rows.map(o => o.ref)), at = new Date();
+  // عند المجهز خلاص من غير بوليصة (اتبعتت ناقصة) واتصدر تاني: بوليصته بتظهر في نفس التجميعة عنده، فمايتكررش في واحدة جديدة
+  const sent = channel === 'salla' ? (await col.where('createdAt', '>=', new Date(Date.now() - 14 * 864e5)).get()).docs.filter(d => d.data().pack && d.data().pack.status !== 'done') : [];
+  const there = new Map(sent.flatMap(d => (d.data().orders || []).filter(o => noLabelYet(channel, o)).map(o => [String(o.ref), d.id])));
+  const rows = items.map(bundleRow).filter(o => !there.has(o.ref)), refs = new Set(rows.map(o => o.ref)), at = new Date();
+  if (!rows.length) return there.get(String(items[0].ref));
   // الطلب بسطر واحد: لو كان في التجميعة استلام من الفرع واتقلب توصيل (أو بوليصته اتعادت)، السطر الجديد بياخد مكان القديم
   return db.runTransaction(async tx => {
     const open = (await tx.get(col.where('status', '==', 'open').where('channel', '==', channel).limit(1))).docs[0];
@@ -188,7 +192,7 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
     } catch (e) { missing.push(`${o.ref}: الملف ماتحمّلش (${String(e.message || e).slice(0, 60)})`); }
   }
   const pages = out.getPageCount();
-  return { name: `${ship.length} بوليصات ${CH_NAME[b.channel] || b.channel}.pdf`, pages, missing, pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
+  return { name: `${ship.length} بوليصات ${CH_NAME[b.channel] || b.channel}.pdf`, pages, missing, waiting: ship.filter(o => noLabelYet(b.channel, o)).map(o => String(o.ref)), pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
 // بيانات الفواتير (الفاتورة الضريبية من سلة + أصناف الطلب) والمتصفح بيطبعها بنفس ترتيب الطلبات

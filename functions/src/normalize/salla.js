@@ -47,11 +47,15 @@ export async function normalizeSallaOrder(o, { brandId }) {
 }
 
 // العنوان ناقص = سلة قالت كده، أو عنوان داخل السعودية من غير حي ولا شارع ولا عنوان وطني مختصر (البوليصة بتترفض بـ«الكود الجغرافي مطلوب»).
+// طلب الإهداء اللي المستلم لسه ماكتبش عنوانه: سلة بتملا address_line بالمدينة والرموز بس («جدة, MQ, SA»)، وده مش عنوان
+const cityOnly = line => { const p = String(line ?? '').split(/[,،]/).map(x => x.trim()).filter(Boolean), n = p.length;
+  while (p.length && /^[A-Z]{2,3}$/.test(p.at(-1))) p.pop();
+  return !p.length || (p.length === 1 && n > 1 && !/\d/.test(p[0])); };
 export function addressIncomplete(o, to = {}) {
   if (o.address_incomplete) return true;
   if (!to || typeof to !== 'object' || !Object.keys(to).length) return false;
   if (to.country_code && to.country_code !== 'SA') return false;
-  const has = k => String(to[k] ?? '').trim().length > 0;
+  const has = k => (k === 'address_line' ? !cityOnly(to[k]) : String(to[k] ?? '').trim().length > 0);
   return !['district', 'street', 'street_number', 'short_address', 'address_line', 'block', 'geo_coordinates'].some(has);
 }
 
