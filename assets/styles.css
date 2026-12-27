@@ -123,6 +123,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .ff-o-head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
 .ff-o-meta { display:flex; gap:5px; flex-wrap:wrap; }
 .ff .chip.ff-cs { background:#e8f0fe; border-color:#c6d8fb; color:#1a4fa3; font-weight:700; white-space:normal; } .ff .chip.ff-src { white-space:normal; overflow-wrap:anywhere; }
+.ff .chip.ff-due { white-space:normal; } .ff-due.warn { background:#fffaf2; border-color:#f0b35a; color:#7a4b00; } .ff-due.urgent, .ff-due.missed { background:#fdecea; border-color:#f3b5ae; color:#b3261e; font-weight:700; } .ff-dueline { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; padding:5px 0; }
 .ff-bundle { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-direction:column; gap:6px; }
 .ff-files { display:flex; gap:6px; flex-wrap:wrap; }
 .ff .btn.small { padding:6px 10px; font-size:.85em; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; text-decoration:none; color:inherit; align-self:flex-start; }
