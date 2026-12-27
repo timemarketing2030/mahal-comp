@@ -489,7 +489,7 @@ export function taskFollowups(tasks, today) {
     else if (t.due < today) {
       const late = Math.round((Date.parse(today) - Date.parse(t.due)) / dayMs);
       out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
-      if (!t.overdueNotified && t.by && t.by !== t.assignee) {
+      if (!t.overdueNotified && t.by && t.by !== 'system' && t.by !== t.assignee) {
         out.push({ to: [t.by], key: `taskoverdue:${t.id}`, title: `⚠️ ${t.assigneeName || t.assignee} اتأخر في: ${t.title}`, body: `كان ميعادها ${t.due} ولسه ماخلصتش.`, id: t.id, boss: true });
         mark.push(t.id);
       }

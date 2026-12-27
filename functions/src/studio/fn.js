@@ -5,6 +5,7 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import { run, READ, WRITE, COLS, stageMoves, stageAfter } from './engine.js';
 import { teamPlan, merge } from './team.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
+import { syncPlanTasks, PLAN_ACTIONS, rowsAfter } from './tasks.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
 import { APP_ORIGINS } from '../origins.js';
@@ -34,7 +35,7 @@ async function fileAction(db, WS, brandId, action, p) {
 const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
 
 // autoIdeas: مقترحات المنصة (ideas.js)، للمعتمد ومدير القسم من زرار «اقترح دلوقتي»
-export function studioHandler(db, WS, notifyUsers, autoIdeas = null) {
+export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0) {
   return async req => {
     const email = req.auth?.token?.email?.toLowerCase();
     if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -97,6 +98,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null) {
       if (r.changes.length) tx.set(db.collection(`${base}/audit`).doc(), { at: t, by: email, action, ids: r.changes.map(c => c.id).slice(0, 20) });
       r.moves = stageMoves(docs, r.changes, email);
       r.stageAfter = stageAfter(r.changes);
+      if (r.changes.length && PLAN_ACTIONS.includes(action)) r.after = rowsAfter(docs, r.changes);
       return r;
     });
     if (!out.ok) throw new HttpsError(out.error === 'NEED_SERVER' ? 'unimplemented' : 'failed-precondition', out.error === 'NEED_SERVER' ? 'الإجراء ده لسه بيتنقل للمنصة.' : out.error);
@@ -110,6 +112,8 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null) {
         } else for (const mv of out.moves) await notifyUsers(mv.to, { type: 'content', title: `🎬 ${mv.label}: ${mv.id}`, body: mv.title, ...link, key: `studio:${brandId}:${mv.id}` }, email);
       } catch (e) { console.warn('studio notify', e.message); }
     }
+    // مهام الخطة في تودو كل واحد (بميعادها) بتتحدّث مع كل تسليم أو إرجاع أو توزيع
+    if (notifyUsers && out.after) await syncPlanTasks({ db, WS, notifyUsers, clearNotices }, brandId, brand, out.after, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)).catch(e => console.warn('plan tasks', e.message));
     // شيت الخطة على جوجل شيت: الحالة والقفل بعد الاعتماد
     if (action === 'planUpload' || action === 'planDecide') {
       try { const r = await syncPlanSheet(db, WS, brandId, payload?.month, planSheetState(action, payload, out.stageAfter)); if (r && !r.ok) console.warn('plan sheet state', r.error); }
