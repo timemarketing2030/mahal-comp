@@ -1,14 +1,32 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.177.0';
+const CACHE = 'mahal-v0.179.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));
+// الشبكة لو قطعت في ملف واحد (بتحصل كتير على النت الضعيف) كان القسم كله مابيفتحش. دلوقتي: النسخة المحفوظة لو موجودة،
+// ولو مش موجودة بنحاول مرتين كمان. ورد السيرفر الغلط مابيتحفظش عشان مايرجعش يتعرض بعدين.
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function load(req) {
+  let bad = null;
+  for (const pause of [0, 500, 1500]) {
+    if (pause) await wait(pause);
+    try {
+      // no-cache: يسأل السيرفر كل مرة (رد 304 سريع لو مفيش تغيير)، فأي تحديث يوصل فورًا من غير ما يستنى كاش المتصفح.
+      const r = await fetch(req, { cache: 'no-cache' });
+      if (r.status === 200) { const c = r.clone(); caches.open(CACHE).then(x => x.put(req, c)).catch(() => {}); }
+      if (r.status < 500) return r;
+      bad = r;
+    } catch { bad = null; }
+    const kept = await caches.match(req);
+    if (kept) return kept;
+    if (!navigator.onLine) break;
+  }
+  return bad || Response.error();
+}
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
-  // no-cache: يسأل السيرفر كل مرة (رد 304 سريع لو مفيش تغيير)، فأي تحديث يوصل فورًا من غير ما يستنى كاش المتصفح.
-  e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; })
-    .catch(() => caches.match(e.request)));
+  e.respondWith(load(e.request));
 });
 
 // إشعارات الموبايل (push من السيرفر، notify.js): بنعرضها احنا عشان تظهر مرة واحدة وبشكل ثابت.

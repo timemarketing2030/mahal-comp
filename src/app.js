@@ -124,6 +124,16 @@ async function pendingLink() {
   } catch {}
 }
 
+// ملف من ملفات القسم ماوصلش (النت قطع): المتصفح بيفضل فاكر إنه فشل لحد ما الصفحة تتحمّل من جديد،
+// فالتنقل بين الأقسام مابيحلهاش. بنقول السبب بالعربي ومعاه زرار بيعيد التحميل.
+const netFail = e => /dynamically imported module|importing a module script failed/i.test(e?.message || '');
+function openFail(e, lead) {
+  if (!netFail(e)) return empty(lead + e.message);
+  return h('div', { class: 'planned' }, h('div', { class: 'big' }, '📶'), h('h2', {}, 'النت قطع والصفحة بتفتح'),
+    h('p', {}, 'جزء من الصفحة ماوصلش. اتأكد إن النت شغال ودوس «جرّب تاني».'),
+    h('button', { class: 'primary', onclick: () => location.reload() }, 'جرّب تاني'));
+}
+
 function parseHash() {
   const [, brandId, moduleId] = location.hash.split('/');
   return { brandId, moduleId };
@@ -161,7 +171,7 @@ async function route() {
       }
       const m = await mod.load();
       main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route }));
-    } catch (e) { console.error(e); main.replaceWith(empty('حصلت مشكلة: ' + e.message)); }
+    } catch (e) { console.error(e); main.replaceWith(openFail(e, 'حصلت مشكلة: ')); }
     return;
   }
   // أقسام «hub» (المساعد، المهام) على مستوى المنصة كلها، مش جوه براند: بتفتح من «كل البراندات»
@@ -195,7 +205,7 @@ async function route() {
     main.replaceWith(await (mod.hubOne ? renderModule(mod, hubHome(mod) || brand, tab, brand) : renderModule(mod, brand, tab)));
   } catch (e) {
     console.error(e);
-    main.replaceWith(empty('حصلت مشكلة في فتح القسم: ' + e.message));
+    main.replaceWith(openFail(e, 'حصلت مشكلة في فتح القسم: '));
   }
 }
 
