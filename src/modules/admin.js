@@ -4,6 +4,7 @@ import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt } from '../core/dialog.js
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
 import { studioNative } from '../core/remote.js';
 import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, SECRETARY_HELP } from './index.js';
+import { SECRETARY_OPTS } from '../core/permissions.js';
 import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
@@ -512,10 +513,19 @@ function memberRoles(m, B, store) {
   // «الأمين العام»: فوق مديري البراند في متابعة الشغل (permissions.js ← isSecretary). بتتعلّم في كل براند عايزه يتابعه
   const sec = h('label', { class: 'check mr-mgr', title: SECRETARY_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.secretary, onchange: async e => {
     const x = touch();
-    if (e.target.checked) x.secretary = true; else delete x.secretary;
-    tidy(); sum.textContent = summary();
+    if (e.target.checked) x.secretary = true; else { delete x.secretary; delete x.secretaryOff; }
+    tidy(); sum.textContent = summary(); drawOpts();
     await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'الأمين العام في' : 'من الأمانة العامة في'} ${B.name}`);
   } }), ' 🏛️ الأمين العام ', h('small', { class: 'muted' }, '(يتابع الفريق ومدير البراند، وينزّل مهام ويعتمد)'));
+  // اختيارات الأمين العام في البراند ده: المتابعة والتذكير ثابتين، والباقي يتقفل ويتفتح من هنا (secretaryOff = المقفول)
+  const secOpts = h('div', { class: 'mr-secopts' });
+  const drawOpts = () => { const x = m.brands?.[B.id]; secOpts.hidden = !x?.secretary;
+    secOpts.replaceChildren(h('small', { class: 'muted' }, 'اختيارات الأمين العام هنا (المتابعة والتذكير ثابتين):'), ...SECRETARY_OPTS.map(([k, label]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !(x?.secretaryOff || []).includes(k), onchange: async e => {
+      const y = touch(), off = new Set(y.secretaryOff || []); e.target.checked ? off.delete(k) : off.add(k);
+      if (off.size) y.secretaryOff = [...off]; else delete y.secretaryOff;
+      await store.saveMember(m, `${e.target.checked ? 'فتح' : 'قفل'} «${label}» للأمين العام ${m.name || m.email} في ${B.name}`);
+    } }), ' ', label))); };
+  drawOpts();
   // «يركّز على»: أقسام معيّنة بس تبان له (القايمة وصفحتي) من غير ما صلاحيته تتغير. فاضي = كل أقسامه
   const fset = new Set(m.brands?.[B.id]?.focus || []);
   const focusable = enabled.filter(mod => !mod.parent && !mod.under && !mod.central);
@@ -534,7 +544,7 @@ function memberRoles(m, B, store) {
   paintSpecs();
   const box = h('details', { class: 'mr-brand', open: hasRole(m, B) },
     h('summary', {}, h('b', {}, B.name), ' ', sum),
-    mgr, sec, fol, focus,
+    mgr, sec, secOpts, fol, focus,
     enabled.length ? h('div', { class: 'mr-grid' }, enabled.map(row)) : h('p', { class: 'muted small' }, 'مفيش أقسام مفعّلة في البراند ده.'),
     help, specs);
   return box;

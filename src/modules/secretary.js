@@ -5,7 +5,7 @@
 // وتحت: المهام بالشخص (follow.js) مع فكّره / اعتمد / رجّعها. لمدير النظام على كل البراندات، ولأي حد عليه brands[b].secretary على برانداته.
 import { h, card, empty, brandLogo, money } from '../core/ui.js';
 import { uiConfirm, uiAlert, uiError, uiPrompt } from '../core/dialog.js';
-import { seesSecretary, isSecretary, roleIn } from '../core/permissions.js';
+import { seesSecretary, isSecretary, secretaryCan, roleIn } from '../core/permissions.js';
 import { taskStage } from '../core/task-stage.js';
 import { taskFlow } from '../shared/task-stage.js';
 import { needsHand, agendaText, HAND_AFTER } from './secretary-model.js';
@@ -35,6 +35,8 @@ export async function render({ store, member, brands: mine, user }) {
   if (!seesSecretary(member)) return card('الأمين العام', empty('اللوحة دي للأمين العام ومدير النظام بس.'));
   const brands = member.isAdmin ? mine : mine.filter(b => isSecretary(member, b.id));
   const me = low(user.email), ro = !!user.realEmail, day = today();
+  // اختيارات الأمين العام اللي مدير النظام ممكن يقفلها له في البراند (مدير النظام نفسه مفتوح له كل حاجة)
+  const may = (b, what) => member.isAdmin || secretaryCan(member, b, what), mayAny = what => brands.some(b => may(b.id, what));
   const stats = h('div', { class: 'sgd-tiles' }), charts = h('div', { class: 'sgd-charts' }), clock = h('span', { class: 'sgd-clock' }), cards = h('div', { class: 'sg-brands' }, h('div', { class: 'muted small' }, 'بيحمّل…')), tabs = h('div', { class: 'tabs' });
   const teamHead = h('h3', { class: 'tk-team-h' }, '👁️ المهام بالشخص');
   let tasks = [], people = [], ses = null, pick = null, who = null, acc = null, perf = [], margin, flow = null;
@@ -76,7 +78,7 @@ export async function render({ store, member, brands: mine, user }) {
         ok?.score != null ? h('small', { class: 'sg-ok' }, h('span', { class: 'pill ' + tone(ok.score) }, `نجاح البراند ${ok.score}`), ' ', h('span', { class: 'muted' }, successText(ok))) : null),
       ro || e === me ? null : h('div', { class: 'chips' },
         h('button', { type: 'button', class: 'btn small', onclick: () => chatAbout({ to: [e], names: { [e]: m.name || e } }) }, '💬 كلّمه'),
-        h('a', { class: 'btn small', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: m.email })) }, '＋ نزّله مهمة'),
+        may(b.id, 'assign') && may(b.id, 'managers') ? h('a', { class: 'btn small', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: m.email })) }, '＋ نزّله مهمة') : null,
         h('button', { type: 'button', class: 'btn small', title: 'نقط الاجتماع من الواقف في برانده، تراجعها وتتبعتله في الشات', onclick: () => agenda(b, m) }, '📋 أجندة اجتماع')));
   };
   // «أجندة اجتماع»: نقط المتابعة من الواقف في البراند. بتتبعت لمديره في الخاص، فبيراجعها ويوافق الأول
@@ -217,6 +219,6 @@ export async function render({ store, member, brands: mine, user }) {
   return h('div', { class: 'sg' },
     h('div', { class: 'sgd' }, h('div', { class: 'sgd-top' }, h('div', {}, h('h2', {}, brands.length > 1 ? 'كل البراندات' : brands[0]?.name || ''), h('div', { class: 'sgd-dim' }, dateLine)), clock), stats, charts, tipEl),
     handBox,
-    h('div', { class: 'sg-h' }, h('h3', {}, '👑 مدراء البراندات'), h('div', { class: 'chips' }, bulk, ro ? null : h('a', { class: 'btn primary', href: '#/all/tasks' }, '✅ نزّل مهمة'))),
+    h('div', { class: 'sg-h' }, h('h3', {}, '👑 مدراء البراندات'), h('div', { class: 'chips' }, bulk, ro || !mayAny('assign') ? null : h('a', { class: 'btn primary', href: '#/all/tasks' }, '✅ نزّل مهمة'))),
     cards, teamHead, tabs, team.el);
 }
