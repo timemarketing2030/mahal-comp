@@ -4,7 +4,7 @@ import { salesSyncData } from './sales-sync.js';
 import { wooSales, wooTool, wooClient, wooSecret } from './sales-woo.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
 import { runSync, libraryItems, updateTplRank } from './sales-write.js';
-import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, adminRows, recordAttr, readNumbers } from './sales-db.js';
 import { salesMoveHandler } from './sales-move.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -2160,7 +2160,7 @@ export const salesPull = onSchedule({ region: 'europe-west1', schedule: 'every 1
     await salesServerSync(b.id, salesSource(brand), syncMode(brand), ref, prev, fs, R, now);
     try {
       if (!prev.ok || !(now - Date.parse(prev.attrAt || 0) < 55 * 60e3)) {
-        const r = await recordAttr(db, WS, b.id, attrRows(await R.list('followups', ['src', '==', 'rep'])));
+        const r = await recordAttr(db, WS, b.id, [...attrRows(await R.list('followups', ['src', '==', 'rep'])), ...adminRows(await R.list('leads', ['src', '==', 'admin']))]);
         await ref.set({ ok: true, error: null, attrAt: new Date(now).toISOString(), orders: r.orders }, { merge: true });
         console.log('salesPull', b.id, JSON.stringify(r));
       }
