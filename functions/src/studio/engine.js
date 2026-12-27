@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 const require = createRequire(import.meta.url);
 const { FSBook, fsPrefix, fsKey } = require('./fsheet.cjs');
 const LOGIC = require('./logic.cjs');
+import { planTimes, planStageDue, pieceTimes, retime } from './times.js';
 export { fsPrefix, fsKey };
 
 const pad = n => String(n).padStart(2, '0');
@@ -15,14 +16,16 @@ const fmtDate = (d, tz, f) => { d = new Date(new Date(d).getTime() + 3 * 3600e3)
 // الإجراءات المسموحة من المنصة. القراية مابتكتبش حتى لو المنطق جهّز شيتات ناقصة.
 export const READ = ['me', 'list', 'boot', 'brand'];
 export const WRITE = ['addIdea', 'decide', 'merge', 'save', 'advance', 'sendBack', 'reschedule', 'snooze', 'archiveIdea', 'unarchiveIdea', 'reqCreate',
-  'planUpload', 'planEdit', 'planDraftSave', 'planDecide', 'addTags', 'ideaNote', 'campCreate', 'campAdd', 'campNote', 'campHold', 'campClose', 'campSheetSend',
+  'planUpload', 'planEdit', 'planDraftSave', 'planDecide', 'planRetime', 'addTags', 'ideaNote', 'campCreate', 'campAdd', 'campNote', 'campHold', 'campClose', 'campSheetSend',
   'libAdd', 'libMark', 'seasonAdd', 'seasonOff', 'prodRename'];
 
 export function run(docs, action, payload, email, opts = {}) {
   if (!READ.includes(action) && !WRITE.includes(action)) return { ok: false, error: 'إجراء غير معروف', changes: [], folders: [] };
   let book = null; const folders = [], mem = {};
   const need = () => new Error('NEED_SERVER');
+  const T = planTimes(opts.content), now = d => opts.today || d; // opts.today للاختبار
   const G = {
+    times: { piece: (pub, month, d) => pieceTimes(pub, month, now(d), T), stage: (month, st, d) => planStageDue(month, st, now(d), T), retime },
     book: () => book, wantFolder: id => folders.push(id), needServer: need, friday: !!opts.friday, site: opts.site || '',
     SpreadsheetApp: { openById() { throw need(); }, openByUrl() { throw need(); }, create() { throw need(); } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty() { throw need(); }, deleteProperty() {}, getProperties: () => ({}) }) },

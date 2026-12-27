@@ -66,6 +66,7 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { studioDue } from './studio/due.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
@@ -3660,7 +3661,9 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
       }
     } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
   }
-  console.log('taskFollowup', today, notes.length);
+  // مواعيد خطة المحتوى (الخطة نفسها وتصوير/تصميم قطعها) لكل البراندات
+  const due = await studioDue(db, WS, notifyUsers, clearNotices, today).catch(e => { console.warn('studioDue', e.message); return 0; });
+  console.log('taskFollowup', today, notes.length, due);
 });
 
 export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'every day 08:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {
