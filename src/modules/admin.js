@@ -363,7 +363,7 @@ function brandEditor(b, store, refresh, redraw, go) {
           h('button', { class: 'x', title: 'شيل القناة', onclick: async () => { if (await uiConfirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`, { ok: 'شيل القناة', danger: true })) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       h('small', { class: 'muted' }, info || caps),
       ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} ${unit})`) : null,
-      ch.syncError ? h('small', { class: 'err' }, ' ⚠️ ', ch.syncError) : null,
+      ch.syncError ? h('small', { class: 'err', style: 'overflow-wrap:anywhere' }, ' ⚠️ ', ch.syncError, ch.syncErrorSince ? ` (من ${new Date(ch.syncErrorSince).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })})` : null) : null,
       ch.lastError ? h('small', { class: 'err ch-err' }, ' ⚠️ ', ch.lastError) : null,
       panel);
   };

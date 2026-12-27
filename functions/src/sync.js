@@ -6,6 +6,7 @@ import { normalizeSallaOrder } from './normalize/salla.js';
 import { transactionsFor } from './normalize/order.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { sallaGet } from './salla-http.js';
+import { wooGet } from './woo-http.js';
 import { makeNotifier, recipients } from './notify.js';
 import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeNoonFbnOrder, noonRowsToOrders, normalizeAmazonOrder } from './normalize/marketplaces.js';
 import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } from './marketplaces.js';
@@ -42,19 +43,13 @@ export async function readShared(type) {
 const DAY = 864e5;
 const MAX_PAGES = 10;
 
-const get = async (url, headers) => {
-  const r = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  return { body: await r.json(), headers: r.headers };
-};
-
 const FETCHERS = {
   // ووكومرس: modified_after بيجيب الجديد والمتعدّل مع بعض
   async *woocommerce(s, since) {
     const H = { Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64') };
     for (let page = 1; page <= MAX_PAGES; page++) {
       const q = new URLSearchParams({ per_page: '100', page: String(page), orderby: 'modified', order: 'asc', modified_after: since.toISOString().slice(0, 19), dates_are_gmt: 'true' });
-      const { body, headers } = await get(`${s.url}/wp-json/wc/v3/orders?${q}`, H);
+      const { body, headers } = await wooGet(`${s.url}/wp-json/wc/v3/orders?${q}`, H);
       if (!body.length) return;
       yield body;
       if (page >= (+headers.get('x-wp-totalpages') || 1)) return;
@@ -239,6 +234,7 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
   if (c && c.type === ch.type) {
     const { syncing, ...cc } = c;
     cur.channels[index] = { ...cc, syncedUntil: last, lastSync: new Date().toISOString(), lastSyncCount: count, syncError: error,
+      syncErrorSince: error ? c.syncErrorSince || new Date().toISOString() : null, // واقف من إمتى (بيتمسح مع أول سحب ناجح)
       syncedTotal: (c.syncedTotal || 0) + count };
     await ref.update({ channels: cur.channels });
   }
@@ -291,7 +287,7 @@ export async function syncAll(db, WS) {
 
 // حماية استضافة المتجر ساعات بتحجب عنوان نسخة السيرفر الشغالة (403) والمفتاح نفسه سليم. النسخة بتفضل شغالة بنفس العنوان
 // بين اللفّات، فالحل إنها تقفل بعد ما تخلص، واللفة الجاية تبدأ من نسخة جديدة بعنوان غالبًا مختلف.
-export const blockedByHost = results => (results || []).filter(r => r.type === 'woocommerce' && /HTTP 403\b/.test(r.error || '')).map(r => r.brandId);
+export const blockedByHost = results => (results || []).filter(r => r.type === 'woocommerce' && /HTTP 403\b(?!: ووكومرس رفض)/.test(r.error || '')).map(r => r.brandId);
 
 // الطلبات اللي اتمسحت من سلة قبل ما نعرف الحالة دي اتحفظت «معلّق»، فكانت بتتعدّ مفتوحة ومبيعات. بتتصلّح مرة مع أول تشغيلة لكل نسخة سيرفر.
 const healed = new Set();
