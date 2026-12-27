@@ -241,6 +241,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./notifications.js'),
   },
   {
+    // ملاحظات على المنصة من أي حد (كلام، صوت، صور) لمدير النظام. زرار الإرسال 🛠️ جنب الجرس في كل الشاشات (core/support.js)
+    id: 'support', ownerMain: true, name: 'الدعم الفني', icon: '🛠️', scope: 'workspace', status: 'live', hub: true,
+    roles: ['viewer'], load: () => import('./support.js'),
+  },
+  {
     id: 'me', name: 'حسابي', icon: '👤', scope: 'workspace', status: 'live', hub: true,
     roles: ['viewer'], load: () => import('./me.js'),
   },

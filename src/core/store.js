@@ -90,6 +90,7 @@ function demoStore() {
     async call(name, data) {
       if (name === 'getAdsDay') { const d = db.m?.[data.brandId]?.ads?.daily?.[data.date] || null; return { saved: d, sheet: null, locked: (Date.now() - Date.parse(data.date)) / 864e5 > 3, apiSlots: [] }; }
       if (name === 'syncShares') return {};
+      if (name === 'support') return (await import('../demo/support.js')).demoSupport(db, user, data, save);
       if (name === 'callConnect') { if (data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { connected: false, url: '', keyEnd: '', at: null, canSave: true, trials: [] }; }
       if (name === 'callToken') throw new Error('المكالمات بتشتغل على المنصة الحقيقية بس.');
       if (name === 'brandTeam') { // التجريبي: نفس حدود السيرفر باختصار (براند واحد، من غير الحسابات والمديرين)
