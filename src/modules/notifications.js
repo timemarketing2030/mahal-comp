@@ -22,11 +22,13 @@ export async function clearAll(store) {
 }
 
 // قايمة الإشعارات (في الصفحة وفي القايمة العايمة). onGo: بيتنده لما تفتح إشعار (القايمة العايمة بتقفل).
-export function noteList(store, { limit = 0, onGo } = {}) {
+// onlyNew (القايمة العايمة): اللي ماشفتوش بس. اللي شفته قبل كده مابيطلعش تاني هنا، ومكانه صفحة «كل الإشعارات».
+export function noteList(store, { limit = 0, onGo, onlyNew = false } = {}) {
   const list = h('ul', { class: 'list notes' });
   let fresh = markSeen(store);
   const draw = all => {
-    const items = limit ? all.slice(0, limit) : all;
+    const shown = onlyNew ? all.filter(n => fresh.has(n.id)) : all;
+    const items = limit ? shown.slice(0, limit) : shown;
     list.replaceChildren(...(items.length ? items.map(n => h('li', { class: n.read && !fresh.has(n.id) ? '' : 'unread' },
       h('div', { class: 'note-body', onclick: () => { if (!n.read) store.readNotification(n.id).catch(() => {}); onGo?.(); if (n.link) location.hash = n.link.replace(/^#/, ''); } },
         h('b', {}, TYPE_ICON[n.type] || '🔔', ' ', n.title),
@@ -35,7 +37,7 @@ export function noteList(store, { limit = 0, onGo } = {}) {
       h('div', { class: 'chips' },
         /^https:\/\//.test(n.url || '') ? h('a', { class: 'btn', href: n.url, target: '_blank', rel: 'noopener' }, '↗ افتحه على المنصة') : null,
         h('button', { class: 'link danger', title: 'امسح', onclick: e => { e.stopPropagation(); store.deleteNotification(n.id); } }, '✕'))))
-      : [h('li', {}, empty('مفيش إشعارات.'))]));
+      : [h('li', {}, empty(onlyNew ? 'مفيش جديد. اللي شفته قبل كده في «كل الإشعارات» تحت.' : 'مفيش إشعارات.'))]));
   };
   draw(notifications());
   // إشعار جديد وصل والقايمة مفتوحة ← يتعلّم مقري هو كمان ويفضل منوّر
