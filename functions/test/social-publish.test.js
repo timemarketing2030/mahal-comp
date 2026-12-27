@@ -95,7 +95,7 @@ test('سناب: الملف بيتشفّر صح، ستوري وسبوتلايت،
   p.targets = P.retryTargets({ [a.key]: r }); const s = await run(a, p, f); assert.equal(s.status, 'published'); assert.equal(f.calls.filter(c => c.path.endsWith('/stories')).length, 1);
 });
 // قاعدة بيانات صغيرة في الذاكرة على قد اللي المحرك بيستخدمه
-const memDb = accs => { const D = { socialAccounts: Object.fromEntries(accs.map(a => [a.key, a])), socialPosts: {} }; let n = 0;
+const memDb = accs => { const D = { socialAccounts: Object.fromEntries(accs.map(a => [a.key, a])), socialPosts: {}, tasks: {}, brands: {}, members: {} }; let n = 0;
   const merge = (a, b) => { for (const [k, v] of Object.entries(b)) if (v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object') merge(a[k], v); else a[k] = v; };
   const col = c => { const T = D[c], ref = id => ({ id, get: async () => ({ data: () => structuredClone(T[id]) }), set: async (x, o) => { if (o?.merge) merge(T[id] ||= {}, structuredClone(x)); else T[id] = structuredClone(x); }, update: async x => { Object.assign(T[id], structuredClone(x)); } });
     const q = fs => ({ where: (k, op, v) => q([...fs, r => op === '==' ? r[k] === v : r[k] != null && r[k] <= v]), orderBy: () => q(fs), limit: () => q(fs), get: async () => { const d = Object.entries(T).filter(([, r]) => fs.every(f => f(r))).map(([id, r]) => ({ id, ref: ref(id), data: () => structuredClone(r) })); return { docs: d, size: d.length }; } });
@@ -117,6 +117,23 @@ test('المحرك: الجدولة والإلغاء والترجيع والنش�
   await E.retry(id, 'b1'); assert.equal(rec.targets.facebook_10.status, 'published'); await E.tick(); assert.equal(posts, 1);
   rec.mediaUntil = new Date(Date.now() - 1).toISOString(); await E.tick(); assert.equal(Object.keys(b.files).length, 0); await assert.rejects(E.retry(id, 'b1'), /اتمسحت/);
   const late = (await E.schedule({ ...base, keys: ['facebook_10'] }, { email: 'me@x' })).id, l = db.D.socialPosts[late]; l.due = l.runAt = new Date(Date.now() - 7 * 36e5).toISOString(); await E.tick(); assert.equal(l.status, 'failed'); assert.equal(posts, 1);
+});
+test('النشر باليد: مهمة جاهزة مع الجدولة، وتنبيه في الميعاد، وقفلها بيقفل المنشور، وبيقف لما المنصة تبقى مباشرة', async () => {
+  const db = memDb([A('facebook')]), b = memBucket(), notes = [], cleared = []; db.D.brands.b1 = { modules: { content: { hand: { snapchat: 'r@x', tiktok: 'gone@x' } } } }; db.D.members = { 'r@x': { name: 'سارة', brands: { b1: {} } }, 'gone@x': { brands: {} } };
+  const jpg = await sharp({ create: { width: 100, height: 100, channels: 3, background: '#aaa' } }).jpeg().toBuffer(), f = net({ '/i': () => res(jpg), '/10/photos': { id: '1', post_id: '10_1' }, '/10_1': { permalink_url: 'https://www.facebook.com/p' } });
+  const E = P.publisher({ db, WS: 'w', bucket: () => b, token: async () => ({ accessToken: 'T' }), notify: async (...a) => { notes.push(a); }, clear: async k => { cleared.push(k); }, log: async () => {}, fetchFn: f.fetchFn, lookup: look, sleep: async () => {} });
+  assert.deepEqual((await E.accounts('b1')).map(a => a.key), ['facebook_10', 'hand_snapchat']);
+  const base = { brandId: 'b1', kind: 'image', media: ['https://x.com/i'], text: 'نص المنشور', keys: ['facebook_10', 'hand_snapchat'], when: P.localOf(new Date(Date.now() + 3600e3).toISOString()) };
+  const draft = await E.schedule({ ...base, draft: true }, { email: 'me@x' }); assert.deepEqual(db.D.tasks, {}); assert.ok(draft.id);
+  const { id } = await E.schedule(base, { email: 'me@x' }), rec = db.D.socialPosts[id], T = () => db.D.tasks[P.handTaskId(id, 'snapchat')];
+  assert.equal(T().assignee, 'r@x'); assert.equal(T().hand.place, 'ستوري'); assert.equal(T().hand.text, 'نص المنشور'); assert.ok(T().hand.files[0].url.startsWith(P.MEDIA_BASE + id)); assert.deepEqual(notes.at(-1)[0], ['r@x']);
+  await E.cancel(id, 'b1'); assert.ok(T().cancelled); assert.match(notes.at(-1)[1].title, /ماتنشروش/); assert.ok(cleared.includes('task:' + P.handTaskId(id, 'snapchat'))); await E.resume(id, 'b1'); assert.ok(!T().done && !T().cancelled);
+  const past = () => { rec.when = rec.due = rec.runAt = new Date(Date.now() - 1000).toISOString(); };
+  past(); await E.tick(); assert.equal(rec.status, 'waiting'); assert.equal(rec.targets.facebook_10.status, 'published'); assert.match(notes.at(-1)[1].title, /دلوقتي/); await assert.rejects(E.cancel(id, 'b1'), /مش هينفع/);
+  await E.handMark(T(), 'published'); assert.equal(rec.status, 'published'); await E.handMark(T(), 'open'); assert.equal(rec.status, 'waiting'); await E.handMark(T(), 'cancelled'); assert.equal(rec.status, 'published');
+  const early = (await E.schedule(base, { email: 'me@x' })).id, e = db.D.socialPosts[early], et = db.D.tasks[P.handTaskId(early, 'snapchat')]; await E.handMark(et, 'published'); assert.equal(e.status, 'scheduled'); assert.ok(e.due); e.when = e.due = e.runAt = new Date(Date.now() - 1000).toISOString(); await E.tick(); assert.equal(e.status, 'published');
+  db.D.socialAccounts.snapchat_pp = A('snapchat', 'pp'); assert.deepEqual((await E.accounts('b1')).map(a => a.key), ['facebook_10', 'snapchat_pp']);
+  assert.equal(P.summary({ a: { status: 'failed' }, b: { status: 'waiting' } }).status, 'partial');
 });
 const web = () => { const o = { h: {}, code: 200, body: [] }; const r = new Writable({ write(c, _, cb) { o.body.push(c); cb(); } }); Object.assign(r, { status: c => { o.code = c; return r; }, set: (k, v) => { Object.assign(o.h, typeof k === 'string' ? { [k]: v } : k); return r; }, type: () => r, send: b => { o.body.push(Buffer.from(b)); r.end(); } }); return { r, o }; };
 test('hooks/media: الاسم الصح بس، والجزء المطلوب، وملف إثبات تيك توك', async () => {
@@ -141,4 +158,5 @@ test('الاستوديو: الحساب اللي نشره بقى مباشر ما�
   const { mergeAccounts } = await import('../../src/modules/content/publish.js');
   const r = mergeAccounts([{ key: 'youtube_1', network: 'يوتيوب', name: 'قناة' }, { key: 'instagram_1', network: 'إنستجرام', name: '@a' }], [{ id: '1', network: 'يوتيوب', name: '@other' }, { id: '2', network: 'إنستجرام', name: 'a' }, { id: '3', network: 'إنستجرام', name: 'b' }, { id: '4', network: 'سناب', name: 's' }]);
   assert.deepEqual(r.map(a => a.id), ['d:youtube_1', 'd:instagram_1', '3', '4']);
+  assert.deepEqual(mergeAccounts([{ key: 'hand_snapchat', network: 'سناب', name: 'سارة', hand: true }], [{ id: '4', network: 'سناب', name: 's' }, { id: '5', network: 'سناب', name: 'z' }]).map(a => a.id), ['d:hand_snapchat']);
 });

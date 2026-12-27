@@ -2647,6 +2647,7 @@ async function executeAction(me, kind, p) {
     if (p.due) up.due = p.due;
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
     await ref.update(up);
+    if (p.done || p.cancel) await handMark(t, p.cancel ? 'cancelled' : 'published');
     if (p.done || p.cancel || p.assignee) await Promise.all(['task:', 'taskdue:', 'taskoverdue:'].map(k => clearNotices(k + p.taskId)));
     if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
     else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
@@ -2811,6 +2812,7 @@ async function teamTaskRun(req) {
     const decision = hand && t.ref.what === 'teamTransfer' ? String(req.data?.decision || '') : null;
     if (decision !== null && !DECISIONS.includes(decision)) throw new HttpsError('failed-precondition', 'افتح المهمة من «مهامي» واختار: متأكد من التحويل، أو محتاج تأكيد المالك. لو الاختيارين مش ظاهرين حدّث الصفحة.');
     await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
+    await handMark(t, 'published');
     await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
@@ -2846,6 +2848,7 @@ async function teamTaskRun(req) {
       if (e && (e.resolveQueued || e.status === 'resolved')) throw new HttpsError('failed-precondition', 'التصعيد ده اتقفل خلاص. لو العميل لسه محتاج حاجة كلّمه على طول.');
     }
     await ref.update({ done: false, doneAt: null, approvedAt: null, note: null, reopenedAt: new Date(), reopens: (t.reopens || 0) + 1, ...(t.handoff?.decision ? { 'handoff.decision': null } : {}) });
+    await handMark(t, 'open');
     await clearNotices('taskdone:' + ref.id);
     if (!hand && !t.talk && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('reopen'), { push: false }).catch(e => console.warn('reopen talk', e.message));
     const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== 'system' && e !== me.email);
@@ -3654,11 +3657,13 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
 });
 
 // ─────────── النشر المباشر على السوشيال (بديل OneUp لكل حساب متفعّل عليه): شوف social-publish.js ───────────
-const pubEngine = () => pub.publisher({ db, WS, bucket: () => getStorage().bucket(CHAT_BUCKET), token: a => socRun(a, async t => t), notify: (...a) => notifyUsers(...a),
+// مهمة النشر باليد اتقفلت أو رجعت مفتوحة ← حالة المنشور نفسه في «النشر»
+const handMark = async (t, to) => { if (t.ref?.kind === 'socialHand') await pubEngine().handMark(t, to).catch(e => console.error('handMark', e.message)); };
+const pubEngine = () => pub.publisher({ db, WS, bucket: () => getStorage().bucket(CHAT_BUCKET), token: a => socRun(a, async t => t), notify: (...a) => notifyUsers(...a), clear: k => clearNotices(k),
   log: (brandId, by, text) => db.collection(`${WS}/events`).add({ type: 'brand', brandId, by, at: new Date(), text }).catch(e => console.warn('publish log', e.message)) });
 export const socialPublish = onCall({ region: 'europe-west1', timeoutSeconds: 540, memory: '1GiB' }, async req => {
   const d = req.data || {}, act = String(d.action || ''), who = await contentRole(req.auth, d.brandId), canSchedule = ['approver', 'manager'].includes(who.role), E = pubEngine();
-  if (act === 'accounts') return { canSchedule, accounts: (await E.owned(d.brandId)).filter(a => a.direct && pub.canPublish(a)).map(a => ({ key: a.key, net: a.net, network: social.NET_AR[a.net], name: a.name })) };
+  if (act === 'accounts') return { canSchedule, accounts: (await E.accounts(d.brandId)).map(a => ({ key: a.key, net: a.net, network: social.NET_AR[a.net], name: a.name, hand: !!a.hand })) };
   if (act === 'posts') return { canSchedule, posts: await E.list(d.brandId) };
   if (!canSchedule) throw new HttpsError('permission-denied', 'الجدولة للمعتمد أو مدير الاستوديو.');
   const id = String(d.id || '');
