@@ -2,7 +2,7 @@
 // بتتعمل لوحدها، وميعادها بيتغيّر مع الخطة، وبتتقفل لوحدها لما الشغل يتسلّم فعلًا في الاستوديو. اللي يعلّمها «خلصت» والشغل واقف بترجع مفتوحة.
 // التذكير يوم الميعاد والمتأخر والتصعيد لمدير البراند من taskFollowup زي أي مهمة. planTasks وdiffTasks صافيين ولهم اختبار.
 import { STAGES, COLS, apply } from './engine.js';
-import { planTimes, planDates, batchNo, PLAN_STAGES, addD } from './times.js';
+import { planTimes, planDates, batchOf, batchList, rulesFor, PLAN_STAGES, addD } from './times.js';
 
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
@@ -15,8 +15,9 @@ const DEAD = ['rejected', 'archived', 'merged'], AFTER = { shoot: ['edit', 'fina
 const slug = e => String(e).replace(/\//g, '_');
 
 // المهام المطلوبة دلوقتي من صفوف الاستوديو: [{ id, assignee, assigneeName, title, details, due, left, step, month }]
-export function planTasks(rows, content, brandId, today) {
-  const T = planTimes(content), ix = Object.fromEntries(COLS.map((c, i) => [c, i])), out = [];
+// rules = القواعد الشغالة للبراند (rulesFor في times.js)
+export function planTasks(rows, rules, brandId, today) {
+  const T = planTimes(rules), ix = Object.fromEntries(COLS.map((c, i) => [c, i])), out = [];
   const team = rows.filter(r => r.s === 'الفريق' && String(r.v?.[0] || '').includes('@') && String(r.v?.[3] || '').trim() !== 'لا')
     .map(r => ({ email: String(r.v[0]).toLowerCase().trim(), name: String(r.v[1] || r.v[0]), roles: String(r.v[2] || '').split(/[,،]/).map(x => x.trim()) }));
   const put = (role, key, t) => team.filter(p => p.roles.includes(role)).forEach(p => out.push({ id: slug(`plan~${brandId}~${t.month}~${key}~${p.email}`), assignee: p.email, assigneeName: p.name, ...t }));
@@ -35,8 +36,9 @@ export function planTasks(rows, content, brandId, today) {
   // 2) دفعات التنفيذ للخطط المعتمدة (من الشهر اللي فات لقدام)
   for (const month of [...new Set(items.map(i => i.plan))].filter(m => nextM(m + '-01') >= cur)) {
     const mine = items.filter(i => i.plan === month && !DEAD.includes(i.stage) && !PLAN_STAGES.includes(i.stage));
-    for (const n of [1, 2, 3]) for (const [k, label, role] of WORK) {
-      const set = mine.filter(i => (Number(i.deadlines.batch) || (i.publish_date ? batchNo(i.publish_date) : 1)) === n && (k !== 'shoot' || String(i.needs_shoot) !== 'لا'));
+    const N = T.batches.length;
+    for (const n of batchList(mine, N)) for (const [k, label, role] of WORK) {
+      const set = mine.filter(i => batchOf(i, N) === n && (k !== 'shoot' || String(i.needs_shoot) !== 'لا'));
       const left = set.filter(i => !AFTER[k].includes(i.stage)), due = (left.length ? left : set).map(i => String(i.deadlines[k] || '').slice(0, 10)).filter(Boolean).sort().pop();
       if (!set.length || !due) continue;
       put(role, `b${n}-${k}`, { month, left: left.length, due, title: `${label}: دفعة ${n} من خطة ${nm(month)} (${set.length} ${set.length > 10 || set.length < 3 ? 'قطعة' : 'قطع'})`,
@@ -59,7 +61,7 @@ export function diffTasks(want, have, brandId, today, now) {
     for (const [k, v] of Object.entries(core)) if (t[k] !== v) up[k] = v;
     if (w.left && (t.done || t.cancelled)) { Object.assign(up, { done: false, cancelled: false, doneAt: null, approvedAt: null, note: null, reopenedAt: now, overdueNotified: false, escalatedAt: null, due: w.step ? late : w.due }); say({ ...w, due: up.due, back: true }); }
     else if (!w.left && !t.done) { Object.assign(up, DONE); close.push(w.id); }
-    else if (w.left && !w.step && t.due !== w.due) { Object.assign(up, { due: w.due, overdueNotified: false, escalatedAt: null }); say(w); }
+    else if (w.left && t.due !== w.due && (!w.step || w.due > today)) { Object.assign(up, { due: w.due, overdueNotified: false, escalatedAt: null }); say(w); }
     if (Object.keys(up).length) patch.push({ id: w.id, up });
   }
   for (const t of have) if (!ids.has(t.id) && !t.done && !t.cancelled) { patch.push({ id: t.id, up: DONE }); close.push(t.id); }
@@ -69,26 +71,29 @@ export const tellText = (list, brandName) => ({ title: `📅 مواعيدك في
   body: list.slice().sort((a, b) => a.due.localeCompare(b.due)).map(t => `${t.back ? '↩️ لسه مفتوحة: ' : ''}${t.title} ← ${dayName(t.due)}`).join('\n') });
 
 // d = { db, WS, notifyUsers, clearNotices }. rows = صفوف الاستوديو لو موجودة عند اللي بينادي
-export async function syncPlanTasks({ db, WS, notifyUsers, clearNotices }, brandId, brand, rows, today) {
+export async function syncPlanTasks({ db, WS, notifyUsers, clearNotices }, brandId, brand, rows, today, general) {
+  general ||= (await db.doc(WS).get()).data()?.planRules;
   rows ||= (await db.collection(`${WS}/brands/${brandId}/m/studio/rows`).where('s', 'in', ['الفريق', 'الأفكار']).get()).docs.map(d => d.data());
   const col = db.collection(`${WS}/tasks`), now = new Date();
   const have = (await col.where('brandId', '==', brandId).where('ref.kind', '==', 'plan').get()).docs.map(d => ({ id: d.id, ...d.data() }));
-  const r = diffTasks(planTasks(rows, brand.modules?.content, brandId, today), have, brandId, today, now);
+  const r = diffTasks(planTasks(rows, rulesFor(general, brand.modules?.content), brandId, today), have, brandId, today, now);
   const ops = [...r.create.map(({ id, ...t }) => b => b.set(col.doc(id), t)), ...r.patch.map(p => b => b.update(col.doc(p.id), p.up))];
   for (let i = 0; i < ops.length; i += 400) { const b = db.batch(); ops.slice(i, i + 400).forEach(f => f(b)); await b.commit(); }
   for (const id of r.close) for (const k of ['taskdue:', 'taskoverdue:']) await clearNotices(k + id);
   for (const [e, l] of Object.entries(r.tell)) await notifyUsers([e], { type: 'task', key: `studio:dates:${brandId}:${e}`, ...tellText(l, brand.name || brandId), long: true, brandId, link: '#/all/todo' }, { email: 'system', name: 'خطة المحتوى' });
   return { created: r.create.length, changed: r.patch.length };
 }
-// كل يوم الصبح لكل البراندات (بيتنادى من taskFollowup قبل التذكيرات) + تنبيه «بكرة آخر ميعاد»
+// كل يوم الصبح لكل البراندات (بيتنادى من taskFollowup قبل التذكيرات) + تنبيه قبل الميعاد (planRemind، الافتراضي يوم)
 export async function studioDaily(d, today) {
+  const general = (await d.db.doc(d.WS).get()).data()?.planRules || {};
   for (const b of (await d.db.collection(`${d.WS}/brands`).get()).docs) {
     const brand = b.data(), c = brand.modules?.content;
     if (!c?.enabled || !(c.native || !c.legacyUrl)) continue;
     try {
-      await syncPlanTasks(d, b.id, brand, null, today);
-      const tom = (await d.db.collection(`${d.WS}/tasks`).where('brandId', '==', b.id).where('ref.kind', '==', 'plan').get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(t => !t.done && !t.cancelled && t.due === addD(today, 1));
-      for (const t of tom) await d.notifyUsers([t.assignee], { type: 'task', key: 'taskdue:' + t.id, title: `⏰ بكرة آخر ميعاد: ${t.title}`, body: t.details, brandId: b.id, link: '#/all/todo' }, { email: 'system', name: 'خطة المحتوى' });
+      await syncPlanTasks(d, b.id, brand, null, today, general);
+      const n = planTimes(rulesFor(general, c)).remind; if (!n) continue;
+      const tom = (await d.db.collection(`${d.WS}/tasks`).where('brandId', '==', b.id).where('ref.kind', '==', 'plan').get()).docs.map(x => ({ id: x.id, ...x.data() })).filter(t => !t.done && !t.cancelled && t.due === addD(today, n));
+      for (const t of tom) await d.notifyUsers([t.assignee], { type: 'task', key: 'taskdue:' + t.id, title: `⏰ ${n === 1 ? 'بكرة آخر ميعاد' : `باقي ${n === 2 ? 'يومين' : n + ' أيام'} على`}: ${t.title}`, body: t.details, brandId: b.id, link: '#/all/todo' }, { email: 'system', name: 'خطة المحتوى' });
     } catch (e) { console.warn('studioDaily', b.id, e.message); }
   }
 }
