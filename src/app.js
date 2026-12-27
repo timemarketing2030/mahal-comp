@@ -353,8 +353,8 @@ async function toggleNotePanel(bell, here) {
       muteBtn(),
       h('button', { class: 'link danger', onclick: () => clearAll(store) }, '🗑 امسح الكل'),
       h('button', { class: 'link', title: 'اقفل', onclick: closeNotePanel }, '✕')),
-    h('div', { class: 'note-pop-body' }, noteList(store, { limit: 30, onGo: closeNotePanel })),
-    h('a', { class: 'note-pop-foot', href: `#/${here}/notifications`, onclick: closeNotePanel }, 'كل الإشعارات وإرسال إشعار ←'));
+    h('div', { class: 'note-pop-body' }, noteList(store, { limit: 30, onGo: closeNotePanel, onlyNew: true })),
+    h('a', { class: 'note-pop-foot', href: `#/${here}/notifications`, onclick: closeNotePanel }, 'كل الإشعارات (القديمة كمان) ←'));
   document.body.append(panel);
   panel.style.top = Math.max(8, bell.getBoundingClientRect().bottom + 6) + 'px';
   const away = e => { if (!panel.isConnected) return done(); if (!panel.contains(e.target) && !bell.contains(e.target)) closeNotePanel(); };
