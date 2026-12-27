@@ -17,6 +17,9 @@ export const sallaOrderUrl = id => (/^\d+$/.test(String(id ?? '')) ? `https://s.
 
 export const sallaItems = items => (items || []).map(i => withOpts({ sku: i.sku || i.product?.sku || null, name: i.name, qty: i.quantity, price: amount(i.amounts?.price_without_tax ?? i.price), total: amount(i.amounts?.total ?? i.total), productRef: i.product_id || i.product?.id ? String(i.product_id || i.product?.id) : null }, sallaOpts(i)));
 
+// مصدر الطلب من تفاصيله في سلة (مش موجود في قايمة الطلبات). type: direct أو google أو coupon أو merchant-dashboard…
+export const sallaAttribution = d => (d ? { source: d.utm_source || d.type || null, medium: d.utm_medium || null, campaign: d.utm_campaign || null, device: d.device || null } : undefined);
+
 export async function normalizeSallaOrder(o, { brandId }) {
   const slug = o.status?.slug || o.status?.customized?.slug || o.status;
   const ship = (Array.isArray(o.shipments) ? o.shipments : []).find(s => s?.type !== 'return') || o.shipping || {}; // المرتجع مش هو شحنة التوصيل
@@ -39,8 +42,7 @@ export async function normalizeSallaOrder(o, { brandId }) {
       externalId: o.customer?.id ? String(o.customer.id) : null,
     },
     checks: sallaChecks(o, ship),
-    attribution: o.source_details ? { source: o.source_details.utm_source || o.source_details.type || null, medium: o.source_details.utm_medium || null,
-      campaign: o.source_details.utm_campaign || null, device: o.source_details.device || null } : undefined,
+    attribution: sallaAttribution(o.source_details),
     payment: o.payment_method ? { provider: 'salla', method: o.payment_method, ref: null, status: null } : undefined,
     shipping: ship.courier_name || ship.tracking_number ? { provider: ship.courier_name || ship.company || null, tracking: ship.tracking_number || null, trackingUrl: ship.tracking_link || null, labelUrl: ship.label?.url || null, status: ship.status || null } : undefined,
   };
