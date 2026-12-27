@@ -189,7 +189,7 @@ export async function render(ctx) {
       if (fs.length) bundleFiles.set(`${b.id}:${stamp(b)}`, fs);
       return [...bundleGaps(b, rulesFor(brand, b.channel)), ...bad];
     }
-    const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), fs = [];
+    const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), fs = []; b.waiting = l.waiting || [];
     if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
     // فواتير سلة الأصلية بس (قرار المالك: مفيش نسخة بديلة من المنصة)
     const orig = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }).catch(e => ({ missing: [e.message] }));
@@ -206,8 +206,11 @@ export async function render(ctx) {
     const t = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = '⏳ بيراجع الملفات…'; } else toast('بيراجع ملفات التجميعة…'); // من غير زرار = سؤال لوحده لما تكمل
     let miss = []; try { miss = await gather(b); } catch (e) { miss = [e.message]; }
     if (btn) { btn.disabled = false; btn.textContent = t; }
-    const who = packers.join(' و');
-    const note = await uiPrompt(`تبعت ${count(b.n)}${b.channel === 'salla' ? '' : ' ' + chLabel(b.channel)} لـ ${who}؟\n${miss.length ? 'فيه حاجة ناقصة:\n' + miss.map(m => '• ' + m).join('\n') : b.channel === 'salla' || b.orders.some(o => o.invoice) ? 'البوليصات والفواتير كاملة.' : 'التجميعة كاملة.'}${b.status === 'open' ? '\nالتجميعة هتتقفل، وأي طلب جديد هيبدأ تجميعة جديدة.' : ''}`, '',
+    const who = packers.join(' و'), wait = b.waiting || [], n = b.n - wait.length;
+    // من غير بوليصة = مايروحش للمجهز. الباقي بيتبعت، وده بيستنى في تجميعة مفتوحة
+    if (wait.length && !n) { uiAlert(`التجميعة ماتتبعتش دلوقتي: البوليصة لسه ماطلعتش في سلة\n${wait.map(r => '• ' + r).join('\n')}\nلو الإصدار من شوية، جرّب بعد دقيقة. ولو طوّل، راجع عنوان الطلب في سلة وأصدره تاني.`, { tone: 'warn' }); await load(); return; }
+    miss = miss.filter(m => !wait.some(r => m.startsWith(r + ':')));
+    const note = await uiPrompt(`تبعت ${count(n)}${b.channel === 'salla' ? '' : ' ' + chLabel(b.channel)} لـ ${who}؟\n${miss.length ? 'فيه حاجة ناقصة:\n' + miss.map(m => '• ' + m).join('\n') : b.channel === 'salla' || b.orders.some(o => o.invoice) ? 'البوليصات والفواتير كاملة.' : 'التجميعة كاملة.'}${wait.length ? `\nمش هيتبعت (بوليصته لسه ماطلعتش) وهيستنى في تجميعة مفتوحة: ${wait.join('، ')}` : ''}${b.status === 'open' ? '\nالتجميعة هتتقفل، وأي طلب جديد هيبدأ تجميعة جديدة.' : ''}`, '',
       { ok: miss.length ? 'ابعتها ناقصة' : 'ابعت', placeholder: 'ملاحظة للمجهز (اختياري)', tone: miss.length ? 'warn' : 'ask' });
     if (note === null) return;
     try { busy = true; draw(); const r = await store.call('bundles', { brandId: brand.id, action: 'toPack', id: b.id, note }); toast(`✓ وصلت لـ ${r.to.join(' و')}`); showSent = true; }

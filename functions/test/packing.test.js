@@ -15,7 +15,7 @@ function fakeDb(D) {
     where: (f, op, v) => ({ get: async () => ({ docs: await Promise.all(Object.keys(D).filter(k => k.startsWith(c + '/') && D[k][f] >= v).map(k => ref(k).get())) }) }) }),
     runTransaction: async fn => fn({ get: r => r.get(), update: (r, x) => upd(r.path, x) }) };
 }
-const bundle = () => ({ status: 'open', channel: 'salla', orders: [{ ref: '1', total: 500, admin: 'https://x', items: [{ name: 'أ', qty: 2 }] }, { ref: '2', gift: true }] });
+const bundle = () => ({ status: 'open', channel: 'salla', orders: [{ ref: '1', tracking: 'T1', total: 500, admin: 'https://x', items: [{ name: 'أ', qty: 2 }] }, { ref: '2', tracking: 'T2', gift: true }] });
 const packer = { email: 'p@x', name: 'مجهز', brands: { b: { modules: { packing: 'packer' } } } }, boss = { email: 'a@x', name: 'مدير', isAdmin: true };
 const auth = e => ({ token: { email: e, email_verified: true } });
 const setup = () => {
@@ -34,6 +34,16 @@ test('الإرسال بيقفل التجميعة مرة واحدة وبيبعت 
   assert.equal(s.db.D[`${B}/b1`].status, 'sent'); assert.deepEqual(s.sent[0].to, ['p@x']); assert.equal(s.sent[0].link, '#/b/packing');
   await assert.rejects(s.send(), /قبل كده/);
   await assert.rejects(sendToPack(s.db, WS, 'b', 'b2', boss, { members: [boss], notify: s.notify }), /مجهز المحل/);
+});
+test('طلب بوليصته لسه ماطلعتش مايروحش للمجهز: بيستنى في تجميعة مفتوحة، ولو هو لوحده مفيش إرسال', async () => {
+  const mk = orders => { const D = { b1: { status: 'open', channel: 'salla', orders } }, doc = id => ({ id });
+    const col = { doc, where: () => col }, db = { doc: p => doc(p.split('/').pop()), collection: () => col,
+      runTransaction: fn => fn({ get: async r => (r === col ? { docs: Object.entries(D).filter(([, d]) => d.status === 'open').map(([id, d]) => ({ id, ref: doc(id), data: () => d })) } : { data: () => D[r.id] }), set: (r, x) => { D[r.id] = x; }, update: (r, x) => Object.assign(D[r.id], x) }) };
+    return { D, send: () => sendToPack(db, WS, 'b', 'b1', { email: 'a@x' }, { members: [packer], notify: async () => {} }) }; };
+  const a = mk([{ ref: '1', tracking: 'T' }, { ref: '2' }, { ref: '3', labelUrl: 'u' }, { ref: '4', pickup: true }]), r = await a.send(), open = Object.values(a.D).filter(d => d.status === 'open');
+  assert.deepEqual([r.n, r.left, a.D.b1.orders.map(o => o.ref), a.D.b1.status], [3, ['2'], ['1', '3', '4'], 'sent']);
+  assert.deepEqual(open.map(d => d.orders.map(o => o.ref)), [['2']]);
+  const b = mk([{ ref: '2' }]); await assert.rejects(b.send(), /ماطلعتش/); assert.equal(b.D.b1.status, 'open');
 });
 test('المجهز: يشوف المبعوت له بس، يعلّم، ويقفل، واللي بعت يوصله إشعار', async () => {
   const s = setup(); await s.send(); const p = auth('p@x'), k = `${B}/b1`;
@@ -103,4 +113,11 @@ test('«مشحونة» من سيرفر قديم: وقت القفل بيبقى و
 test('مجموعات التجميعة: الشحن، والاستلام من الفرع لوحده، والإهداءات لوحدها', () => {
   const g = packGroups([{ ref: '1' }, { ref: '2', gift: true }, { ref: '3', pickup: true }, { ref: '4', pickup: true, gift: true }]);
   assert.deepEqual(g.map(x => [x.id, x.orders.map(o => o.ref)]), [['ship', ['1']], ['pickup', ['3', '4']], ['gift', ['2']]]); assert.deepEqual(packGroups([{ ref: '1' }]).map(x => x.id), ['ship']);
+});
+test('طلب اتبعت للمجهز من غير بوليصة واتصدر تاني: مايتكررش في تجميعة جديدة', async () => {
+  const { addToBundle } = await import('../src/bundles.js'); const D = { old: { status: 'sent', pack: { status: 'new' }, orders: [{ ref: '1' }, { ref: '2', tracking: 'T' }] } };
+  const col = { where: () => col, limit: () => col, doc: id => ({ id }), get: async () => ({ docs: [{ id: 'old', data: () => D.old }] }) }, none = { docs: [] };
+  const db = { collection: () => col, runTransaction: fn => fn({ get: async () => none, set: (r, x) => { D[r.id] = x; } }) };
+  assert.equal(await addToBundle(db, 'w', 'b', 'salla', [{ ref: '1', id: 1 }], 'x'), 'old'); assert.equal(Object.keys(D).length, 1);
+  const id = await addToBundle(db, 'w', 'b', 'salla', [{ ref: '1', id: 1 }, { ref: '3', id: 3 }], 'x'); assert.deepEqual(D[id].orders.map(o => o.ref), ['3']);
 });

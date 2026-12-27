@@ -1,7 +1,7 @@
 // فريق البراند بإيد مدير البراند (brands[b].manager): يضيف أعضاء لبراندُه ويوزّع أدوار أقسامه.
 // كل حاجة هنا على براند واحد: مابيلمسش أدوار العضو في براند تاني، ولا مدير النظام والمالك ومديري البراند،
 // ولا قسم الحسابات، ومابيدّيش «مدير براند» ولا «مدير نظام» (دول لمدير النظام بس من الإدارة).
-import { PRIVATE_MODULES } from './roles.js';
+import { PRIVATE_MODULES, MANAGER_MODULES } from './roles.js';
 
 const ROLE = /^[a-z_]{2,24}$/, MOD = /^[a-z][a-z0-9_-]{1,30}$/, EMAIL = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/;
 export const isBoss = m => !!(m?.isOwner || m?.isAdmin);
@@ -9,7 +9,7 @@ export const managesBrand = (me, brandId) => !!brandId && (isBoss(me) || me?.bra
 // عضو مدير البراند مايقدرش يغيّره: المالك ومدير النظام ومدير براند (هو نفسه أو غيره)
 export const locked = (target, brandId) => isBoss(target) || target?.brands?.[brandId]?.manager === true;
 // القسم ينفع يتوزّع من مدير البراند: مفعّل في البراند ومش خاص (الحسابات)
-export const assignable = (brand, mod) => MOD.test(String(mod || '')) && !PRIVATE_MODULES.includes(mod) && brand?.modules?.[mod]?.enabled === true;
+export const assignable = (brand, mod) => MOD.test(String(mod || '')) && !PRIVATE_MODULES.includes(mod) && !MANAGER_MODULES.includes(mod) && brand?.modules?.[mod]?.enabled === true;
 const view = (id, m, brandId) => ({ email: id, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands?.[brandId]?.modules || {}).filter(([k]) => !PRIVATE_MODULES.includes(k))),
   follower: m.brands?.[brandId]?.follower === true, manager: m.brands?.[brandId]?.manager === true, locked: locked(m, brandId) });
 

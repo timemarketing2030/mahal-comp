@@ -54,7 +54,7 @@ export const SEED = {
         { type: 'fastlo', label: 'Fastlo', status: 'on' },
       ],
       modules: {
-        influencers: { enabled: true }, orders: { enabled: true }, accounting: { enabled: true }, suppliers: { enabled: true } },
+        influencers: { enabled: true }, orders: { enabled: true }, accounting: { enabled: true } },
       extensions: [],
     },
   ],

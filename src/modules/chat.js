@@ -80,7 +80,22 @@ function onHold(el, fn) {
 export async function render({ store, member, user, brands = [], embed = '' }) {
   const people = {};
   setOrderCtx({ store, member, brands });
-  store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; }); paintList(); }).catch(() => {});
+  // مين فاتح (زي واتساب): chatPeople بيرجّع مع كل واحد آخر ظهور ومتصل ولا لأ، وبيتحدث كل دقيقة والشاشة ظاهرة
+  const pres = {}; let onPres = null;
+  const loadPeople = () => store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; pres[p.email] = { seen: p.seen || null, on: !!p.on }; }); paintList(); onPres?.(); }).catch(() => {});
+  loadPeople();
+  const presTimer = setInterval(() => { if (!wrap.isConnected) return clearInterval(presTimer); if (document.visibilityState === 'visible') loadPeople(); }, 60e3);
+  const isOn = em => !!em && em !== chatState().email && !!pres[em]?.on;
+  const lastSeenText = em => {
+    const p = pres[em]; if (!p) return '';
+    if (p.on) return '🟢 متصل دلوقتي';
+    if (!p.seen) return '';
+    const d = new Date(p.seen), now = new Date(), yest = new Date(now - 864e5);
+    const day = d.toDateString() === now.toDateString() ? 'النهارده' : d.toDateString() === yest.toDateString() ? 'امبارح' : listTime(p.seen);
+    return 'آخر ظهور ' + day + ' ' + shortTime(p.seen);
+  };
+  // صورة الشخص وعليها نقطة خضرا لو فاتح دلوقتي
+  const pav = (name, em) => { const a = avatar(name, em); if (isOn(em)) a.classList.add('on'); return a; };
   let active = embed || currentId(), offMsgs = null, onDoc = null, offCall = null;
 
   const side = h('div', { class: 'chat-side' });
@@ -144,7 +159,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
       const who = e.doc?.lastName && e.doc.kind !== 'dm' ? (e.doc.lastFrom === s.email ? 'انت' : e.doc.lastName.split(' ')[0]) + ': ' : (e.doc?.lastFrom === s.email ? 'انت: ' : '');
       const pinned = (prefs().pinned || []).includes(e.id);
       const el = h('a', { class: 'chat-item' + (e.id === active ? ' on' : '') + (unread || ment ? ' unread' : '') + (ment ? ' ment' : ''), title: e.full || e.name, onclick: () => openChat(e.id) },
-        e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
+        e.dm ? pav(e.name, e.dm) : avatar(e.name, e.id, e.icon),
         h('span', { class: 'chat-name' },
           h('span', { class: 'row1' }, h('b', {}, e.name), h('small', { class: 'tm' }, listTime(e.doc?.lastAt))),
           h('span', { class: 'row2' }, h('small', { class: 'muted' }, e.doc?.lastText ? who + e.doc.lastText : 'لسه مفيش رسايل'),
@@ -208,7 +223,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
     const e = find(id);
     if (!e) return pane.replaceChildren(empty('المحادثة دي مش متاحة ليك.'));
     // اللي يقدروا يشوفوا المحادثة دي بس (قايمة @ والأعضاء)؛ لحد ما ترجع بنستخدم كل الفريق
-    let here = null; store.chatPeople(id).then(l => { if (active === id && Array.isArray(l)) here = new Set(l.map(p => p.email)); }).catch(() => {});
+    let here = null; store.chatPeople(id).then(l => { if (active === id && Array.isArray(l)) { here = new Set(l.map(p => p.email)); onPres?.(); } }).catch(() => {});
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
@@ -637,7 +652,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
         : tab === 'files' ? (files.length ? files.map(m => h('a', { class: 'ci-row', href: m.file.url, target: '_blank', rel: 'noopener' }, h('span', {}, /^audio\//.test(m.file.type) ? '🎤 رسالة صوتية' : fileIcon(m.file.type) + ' ' + m.file.name), h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)))) : h('p', { class: 'muted small' }, 'مفيش ملفات لسه.'))
         : tab === 'links' ? (links.length ? links.map(({ u, m }) => h('a', { class: 'ci-row', href: u, target: '_blank', rel: 'noopener' }, h('span', { dir: 'ltr', class: 'ci-url' }, u), h('small', { class: 'muted' }, (m.name || '') + ' · ' + listTime(m.at)))) : h('p', { class: 'muted small' }, 'مفيش لينكات لسه.'))
         : tab === 'star' ? (stars.length ? stars.map(m => row(m, h('span', {}, '⭐ ', m.text || m.file?.name || '📎'))) : h('p', { class: 'muted small' }, 'مفيش رسايل مميزة هنا. اضغط مطوّل على رسالة واختار ⭐.'))
-        : tab === 'people' ? members.map(em => h('div', { class: 'ci-row' }, h('span', { class: 'chat-person' }, avatar(people[em] || em, em), people[em] || em.split('@')[0]), em !== s.email && !isDm ? h('button', { class: 'pill', onclick: () => { box.remove(); openChat('dm~' + [s.email, em].sort().join('~')); } }, '✉️ خاص') : null))
+        : tab === 'people' ? [...members].sort((a, b) => isOn(b) - isOn(a) || String(pres[b]?.seen || '').localeCompare(String(pres[a]?.seen || ''))).map(em => h('div', { class: 'ci-row' }, h('span', { class: 'chat-person' }, pav(people[em] || em, em), h('span', {}, people[em] || em.split('@')[0], em !== s.email && lastSeenText(em) ? h('small', { class: 'muted seen-at' + (isOn(em) ? ' on' : '') }, lastSeenText(em)) : null)), em !== s.email && !isDm ? h('button', { class: 'pill', onclick: () => { box.remove(); openChat('dm~' + [s.email, em].sort().join('~')); } }, '✉️ خاص') : null))
         : h('div', {}, h('button', { class: 'btn small', onclick: () => { savePrefs({ hidden: { [id]: [] } }); box.remove(); note('↩️ رجعت كل الرسايل المخفية'); } }, '↩️ رجّع الكل'), hidMsgs.map(m => h('div', { class: 'ci-row' }, h('span', {}, m.text || m.file?.name || '📎'), h('button', { class: 'pill', onclick: () => { savePrefs({ hidden: { [id]: hid.filter(x => x !== m.id) } }); box.remove(); } }, 'رجّعها'))));
       const box = h('div', { class: 'chat-info' },
         h('div', { class: 'fwd-head' }, h('button', { class: 'link', title: 'اقفل', onclick: () => box.remove() }, '✕'), h('b', {}, 'ℹ️ ' + e.name)),
@@ -657,10 +672,21 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
     const callBtn = embed || id.startsWith('me~') ? null : h('button', { class: 'link chat-call', onclick: () => { const m = liveCall(); m ? joinCall(callRoom(m, id), callName(m, callTitle()), { pre: true }) : startCall(id, callTitle(), { meet: !!e.meet }); } });
     const paintCall = () => { if (!callBtn) return; const on = callNow() === id; callBtn.textContent = on ? '📞 في المكالمة' : '📞'; callBtn.title = on ? 'افتح المكالمة' : 'مكالمة صوت وصورة مع أعضاء المحادثة'; callBtn.classList.toggle('on', on); };
     paintCall(); offCall?.(); offCall = onCallChange(() => { if (active === id && callBtn?.isConnected) { paintCall(); paint(); } });
+    // تحت الاسم: في الخاص «متصل دلوقتي / آخر ظهور»، وفي الجروب والغرفة عدد اللي فاتحين (ضغطة = الأعضاء)
+    const headAv = e.dm ? pav(e.name, e.dm) : avatar(e.name, e.id, e.icon);
+    const subEl = h('small', { class: 'muted' }, sub);
+    const onlineHere = () => here ? [...here].filter(isOn) : [];
+    const paintSub = () => {
+      if (e.dm) { const t = lastSeenText(e.dm); subEl.textContent = t || sub; subEl.classList.toggle('on', isOn(e.dm)); headAv.classList.toggle('on', isOn(e.dm)); return; }
+      if (id.startsWith('me~')) return;
+      const n = onlineHere().length; subEl.replaceChildren(sub, n ? h('span', { class: 'sub-on', title: 'مين فاتح دلوقتي', onclick: ev => { ev.stopPropagation(); infoPanel('people'); } }, ` · 🟢 ${n} فاتح`) : '');
+    };
+    onPres = () => { if (active === id) paintSub(); }; // من غير isConnected: الناس ممكن ترجع قبل ما الشاشة تتركّب
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
-        e.dm ? avatar(e.name, e.dm) : avatar(e.name, e.id, e.icon),
-        h('span', { class: 'chat-title', title: 'معلومات المحادثة: الوسائط والملفات واللينكات', onclick: () => infoPanel() }, h('b', {}, e.name), h('small', { class: 'muted' }, sub)),
+        headAv,
+        h('span', { class: 'chat-title', title: 'معلومات المحادثة: الوسائط والملفات واللينكات والأعضاء', onclick: () => infoPanel() }, h('b', {}, e.name), subEl),
         h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute));
+    paintSub();
     pane.replaceChildren(head, selHead,
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
       recBar, inputRow, alertBox, noteBox, thr);
@@ -952,7 +978,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
       const quote = m.reply && !m.deleted ? h('a', { class: 'msg-quote' + (m.reply.chat ? ' priv' : ''), onclick: ev => { ev.stopPropagation(); if (m.reply.chat) { pendingJump = m.reply.id; openChat(m.reply.chat); } else jump(m.reply.id); } },
         h('b', {}, m.reply.name, m.reply.chat ? h('small', { class: 'q-where' }, ` · 👤 رد خاص على رسالة في ${m.reply.where || 'جروب'}`) : null), h('small', {}, m.reply.text)) : null;
       const row = h('div', { class: 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : '') + (lastOfRun ? ' last' : '') + (sel ? ' sel' : ''), 'data-id': m.id },
-        !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : avatar(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
+        !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : pav(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
         h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : '') },
           pop, more,
           m.fwd && !m.deleted ? h('small', { class: 'msg-fwd' }, '↪️ محوّلة') : null,
@@ -965,6 +991,12 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
           !inThr && m.threadN ? threadChip(m) : null),
         );
       gestures(row.querySelector('.msg'), row, m, inThr);
+      // ضغطتين جنب الرسالة (أو على الفقاعة برّه الكلام) = رد عليها. على الكلام نفسه بتفضل تحدد الكلمة زي العادي
+      if (!m.deleted && !inThr) row.addEventListener('dblclick', ev => {
+        if (selIds.size || ev.target.closest('a,button,audio,video,input,textarea,.msg-text,.react-pop')) return;
+        window.getSelection?.()?.removeAllRanges(); startReply(m);
+        row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 500);
+      });
       return reacts.length ? [row, h('div', { class: 'msg-reacts' + (mine ? ' mine' : '') + (!mine && !isDm ? ' indent' : '') }, reacts.map(([r, l]) =>
         h('button', { class: 'react' + (l.includes(s.email) ? ' me' : ''), title: l.map(x => people[x] || x.split('@')[0]).join('، '), onclick: () => act(m, 'react', { emoji: r }) }, r, l.length > 1 ? h('small', {}, l.length) : null)))] : [row];
     };
@@ -1093,7 +1125,8 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
     const q = h('input', { placeholder: 'دوّر بالاسم…' });
     const ul = h('ul', { class: 'list' });
     const draw = () => ul.replaceChildren(...list.filter(p => p.email !== me && (p.name + p.email).toLowerCase().includes(q.value.toLowerCase()))
-      .map(p => h('li', { style: 'cursor:pointer', onclick: () => openChat('dm~' + [me, p.email].sort().join('~')) }, h('span', { class: 'chat-person' }, avatar(p.name, p.email), h('span', {}, h('b', {}, p.name), h('br'), h('small', { class: 'muted' }, p.email))))));
+      .sort((a, b) => isOn(b.email) - isOn(a.email))
+      .map(p => h('li', { style: 'cursor:pointer', onclick: () => openChat('dm~' + [me, p.email].sort().join('~')) }, h('span', { class: 'chat-person' }, pav(p.name, p.email), h('span', {}, h('b', {}, p.name), h('br'), h('small', { class: 'muted seen-at' + (isOn(p.email) ? ' on' : '') }, lastSeenText(p.email) || p.email))))));
     q.addEventListener('input', draw); draw();
     active = ''; wrap.classList.add('open'); paintList();
     pane.replaceChildren(card('رسالة خاصة لمين؟', h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→ رجوع'), q, ul));

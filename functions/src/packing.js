@@ -3,7 +3,8 @@
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
 import { slimItems, withOpts } from './item-options.js';
-import { CH_NAME } from './channel-issue-model.js';
+import { CH_NAME, noLabelYet } from './channel-issue-model.js';
+import { bundleId } from './bundles.js';
 import { pickupChecks } from './normalize/salla.js';
 import { listPickups, pickupView } from './pickup-view.js';
 
@@ -45,23 +46,31 @@ export async function outsideOrders(db, WS, brandId, now = Date.now()) {
   return issuedOutside(q.docs.map(d => d.data()), have, since.toISOString()).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
+// اللي بوليصته لسه ماطلعتش مابيتبعتش: بيستنى في التجميعة المفتوحة، والباقي بيروح.
 // بعت التجميعة للمجهز: بتتقفل (أي طلب جديد يبدأ تجميعة جديدة) وبتظهر عنده، وإشعار واحد
 export async function sendToPack(db, WS, brandId, id, who, { members, notify, note = '' }) {
   const to = packersOf(members, brandId);
   if (!to.length) throw new Error('مفيش حد بدور «مجهز المحل» في البراند ده. حدّده من الإدارة ← الفريق.');
   const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), at = new Date();
-  const { n, channel } = await db.runTransaction(async tx => {
+  const { n, channel, left } = await db.runTransaction(async tx => {
     const b = (await tx.get(ref)).data();
     if (!b) throw new Error('التجميعة مش موجودة');
     if (b.pack) throw new Error('التجميعة دي اتبعتت للمجهز قبل كده');
     if (!b.orders?.length) throw new Error('التجميعة فاضية');
-    tx.update(ref, { ...(b.status === 'sent' ? {} : { status: 'sent', sentAt: at, sentBy: who.email }),
+    const left = b.orders.filter(o => noLabelYet(b.channel, o)), go = b.orders.filter(o => !left.includes(o));
+    if (!go.length) throw new Error(`البوليصة لسه ماطلعتش في سلة (${left.map(o => o.ref).join('، ')})، فالتجميعة ماتبعتتش. راجع عنوان الطلب في سلة وأصدره تاني.`);
+    if (left.length) {
+      const col = db.collection(`${WS}/brands/${brandId}/bundles`), open = (await tx.get(col.where('status', '==', 'open').where('channel', '==', b.channel))).docs.find(d => d.id !== id);
+      if (open) { const have = new Set(open.data().orders.map(o => String(o.ref))); tx.update(open.ref, { orders: [...open.data().orders, ...left.filter(o => !have.has(String(o.ref)))], updatedAt: at }); }
+      else { let nid = bundleId(b.channel, at); if (nid === id) nid = bundleId(b.channel, new Date(at.getTime() + 60e3)); tx.set(col.doc(nid), { id: nid, brandId, channel: b.channel, status: 'open', orders: left, createdAt: at, updatedAt: at, by: who.email }); }
+    }
+    tx.update(ref, { ...(left.length ? { orders: go } : {}), ...(b.status === 'sent' ? {} : { status: 'sent', sentAt: at, sentBy: who.email }),
       pack: { status: 'new', at: at.toISOString(), by: who.email, byName: who.name || who.email, to: to.map(t => t.email), note: String(note).trim().slice(0, 500), ticks: {} } });
-    return { n: b.orders.length, channel: b.channel };
+    return { n: go.length, channel: b.channel, left: left.map(o => String(o.ref)) };
   });
   await notify(to.map(t => t.email), { type: 'order', key: `pack:${brandId}:${id}`, title: `📦 تجميعة ${CH_NAME[channel] || ''} جديدة للتجهيز (${n} طلب)`, body: note || `من ${who.name || who.email}. البوليصات والفواتير جوه.`, link: `#/${brandId}/packing`, brandId }, { email: who.email, name: who.name || '' })
     .catch(e => console.warn('pack notify', e.message));
-  return { ok: true, n, to: to.map(t => t.name) };
+  return { ok: true, n, left, to: to.map(t => t.name) };
 }
 
 export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pickup }) {

@@ -110,6 +110,9 @@ export function channelHold(o, R) {
   return null;
 }
 
+// طلب المتجر اللي سلة قبلت أمر إصداره ولسه ماعملتلوش بوليصة: مايروحش للمجهز، بيفضل في تجميعة مفتوحة لحد ما تطلع
+export const noLabelYet = (channel, o) => channel === 'salla' && !o.pickup && !o.tracking && !o.labelUrl;
+
 // اللي ناقص في التجميعة قبل ما تتبعت للمجهز (فاضي = كاملة)
 export function bundleGaps(b, R = {}) {
   return (b?.orders || []).flatMap(o => [

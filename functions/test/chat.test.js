@@ -212,3 +212,19 @@ test('كارت «تودو»: مهام اللي بيبعت بس، ولشخص وا
   assert.equal(chat.todoLines([t('1')], 'm@x.com', () => false), null);
   assert.equal(chat.todoLines([null], 'm@x.com', yes), null); assert.equal(chat.todoLines([], 'm@x.com', yes), null);
 });
+
+test('presenceOf: متصل = نبضة من أقل من دقيقتين ونص والجلسة مفتوحة، وآخر ظهور = أحدث نبضة', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z');
+  const p = chat.presenceOf([
+    { email: 'A@x.com', lastSeen: '2026-12-27T11:59:00Z', end: null },
+    { email: 'a@x.com', lastSeen: '2026-12-27T09:00:00Z', end: '2026-12-27T09:00:00Z' },
+    { email: 'b@x.com', lastSeen: '2026-12-27T11:59:30Z', end: '2026-12-27T11:59:30Z' }, // قفل (خروج)
+    { email: 'c@x.com', lastSeen: '2026-12-27T11:50:00Z', end: null }, // سايب التاب
+    { email: '', lastSeen: '2026-12-27T11:59:00Z' },
+  ], now);
+  assert.deepEqual(p['a@x.com'], { seen: '2026-12-27T11:59:00.000Z', on: true });
+  assert.equal(p['b@x.com'].on, false);
+  assert.equal(p['c@x.com'].on, false);
+  assert.equal(p['c@x.com'].seen, '2026-12-27T11:50:00.000Z');
+  assert.equal(Object.keys(p).length, 3);
+});

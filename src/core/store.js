@@ -1,5 +1,6 @@
 // طبقة البيانات: نفس الدوال في الوضع التجريبي وفي Firebase.
 // الأقسام بتكلم store بس، وماتعرفش البيانات جاية منين.
+import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import * as PM from '../modules/products/model.js';
@@ -335,7 +336,9 @@ function demoStore() {
       const p = String(chat || '').split('~'), c = (db.chats || {})[chat];
       const ok = m => !chat || chat === 'all' || ((p[0] === 'dm' || p[0] === 'me') ? p.slice(1).includes(m.email) : p[0] === 'g' ? !!c?.members?.includes(m.email)
         : (m.isOwner || m.isAdmin) ? true : !m.brands?.[p[1]] ? false : p[0] === 'b' ? true : !!(m.brands[p[1]].manager || m.brands[p[1]].modules?.[p[2]]));
-      return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email }));
+      // مين فاتح وآخر ظهور (زي presenceOf في السيرفر)
+      const pres = {}; for (const x of db.sessions || []) { const t = Date.parse(x.lastSeen || ''); if (!t) continue; const on = !x.end && Date.now() - t < 150e3, p = pres[x.email]; if (!p || t > p.t) pres[x.email] = { t, on: on || !!p?.on }; else if (on) p.on = true; }
+      return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email] ? { seen: new Date(pres[m.email].t).toISOString(), on: pres[m.email].on } : {}) }));
     },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
@@ -549,7 +552,7 @@ async function firebaseStore() {
     async call(name, data) {
       // المتصفح بيستنى لحد مهلة الدالة نفسها على السيرفر (لحد 9 دقايق): السحب من أمازون ونون بياخد دقيقتين (الافتراضي 70 ثانية بس)
       try { return (await fnM.httpsCallable(fnM.getFunctions(app, 'europe-west1'), name, { timeout: 540e3 })(data)).data; }
-      catch (e) { throw new Error(e.message?.replace(/^.*?: /, '') || 'حصل خطأ في السيرفر.'); }
+      catch (e) { throw new Error(callError(e)); }
     },
     // سجل النشاط: مين عمل إيه وإمتى. المدير بس اللي يقرأه (firestore.rules).
     async log(type, text, extra = {}) {
