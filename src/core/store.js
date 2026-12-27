@@ -211,7 +211,9 @@ function demoStore() {
       }
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة
+      if (name === 'storeReports') return { canConnect: true, connected: data.action !== 'off', src: 'store', lastSync: new Date().toISOString(), lastError: null };
       if (name === 'adsDashboard') {
+        const { aggregateStore } = await import('../../functions/src/store-agg.js');
         const ds = []; for (let d = data.from; d <= data.to; d = new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10)) ds.push(d);
         const byDay = {}, salesByDay = {}; let sp = 0, rv = 0, od = 0, pu = 0, va = 0;
         ds.forEach((d, i) => { const m = 900 + (i * 137) % 400, s = 300 + (i * 71) % 200, o = 12 + (i * 5) % 9;
@@ -222,6 +224,9 @@ function demoStore() {
           totals: { ...T(1), csOrders: 3, csRevenue: 930 }, prev: { ...T(0.9), roas: 2.2 }, byDay, salesByDay,
           platforms: [{ platform: 'meta', spend: sp * 0.7, purchases: pu * 0.6, value: va * 0.65, roas: 1.95, cpa: 95 }, { platform: 'snap', spend: sp * 0.3, purchases: pu * 0.4, value: va * 0.35, roas: 2.45, cpa: 60 }],
           campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
+          store: aggregateStore(Object.fromEntries(ds.map((d, i) => [d, { src: 'store', visits: 1200 + (i * 91) % 300, addToCart: 55 + i % 9, cartViews: 44 + i % 7, checkouts: 25 + i % 5, orders: 9 + i % 4,
+            sources: [{ name: 'google', visits: 470, orders: 5, sales: 1016.5 }, { name: 'direct', visits: 732, orders: 3, sales: 994.8 }], plats: { google: { visits: 238, orders: 5, sales: 1016.5 }, snap: { visits: 90, orders: 1, sales: 210 } },
+            cities: [{ name: 'الرياض', sales: 900 }, { name: 'جدة', sales: 640 }], pays: [{ name: 'مدى', orders: 5, sales: 1100 }, { name: 'تمارا', orders: 3, sales: 700 }] }])), data.from, data.to), prevStore: null,
           channels: [{ channel: 'salla', orders: od - 5, revenue: rv * 0.85 }, { channel: 'amazon', orders: 5, revenue: rv * 0.15 }], currencies: [], lastSync: new Date().toISOString(), errors: [] };
       }
       if (name === 'salesAttr') return { ok: true, orders: 0, coupons: 0 };

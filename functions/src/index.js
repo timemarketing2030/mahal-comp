@@ -66,6 +66,8 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
+import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDue } from './studio/due.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
@@ -132,6 +134,16 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     } catch (e) { console.error('csbot-oauth', e.message); res.redirect(`${APP_URL}?csbot=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
   }
+  // رجوع ربط تقارير المتجر (زيارات وخطوات الشراء في قسم الإعلانات)
+  if (parts[0] === 'store-reports') {
+    let back = '';
+    try {
+      const st = await reports.takeState(String(req.query.state || '')); back = `&b=${st.brandId}#/${st.brandId}/admin`;
+      if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
+      await reports.finish(st, String(req.query.code)); res.redirect(`${APP_URL}?reports=ok${back}`);
+    } catch (e) { console.error('store-reports', e.message); res.redirect(`${APP_URL}?reports=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    return;
+  }
   if (parts[0] === 'csbot') {
     try { await csbotBridge(parts[1], parts[2], req, res); }
     catch (e) { console.error('csbot', e); if (!res.headersSent) res.status(500).json({ error: String(e.message || e).slice(0, 200) }); }
@@ -145,7 +157,7 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
       const p = (await pref.get()).data();
       await pref.delete().catch(() => {});
       if (!p || p.exp < Date.now()) throw new Error('الموافقة اتأخرت. دوس «اربط بضغطة» تاني.');
-      back = `#/${p.brandId}/admin`;
+      back = `&b=${p.brandId}#/${p.brandId}/admin`;
       if (!req.query.code) throw new Error(String(req.query.error || 'مفيش موافقة'));
       const r = await ttsConnect(p, String(req.query.code));
       res.redirect(`${APP_URL}?ch=ok&n=${encodeURIComponent(r.account)}${back}`);
@@ -2259,12 +2271,33 @@ async function adsReport(brandId, from, to) {
   // الطلبات بتتحسب للحملات من أول يوم فيه داتا صرف متسحبة بس، عشان العائد مايطلعش أكبر من الحقيقة
   const firstAd = Object.values(days).flatMap(d => Object.keys(d)).sort()[0] || from;
   const attr = attribute(ads.campaigns, orders.filter(o => !isCS(o)), firstAd > from ? firstAd : from, to, skip, (await db.doc(`${WS}/brands/${brandId}/m/ads`).get()).data()?.utmMap || {});
-  return { currency, from, to, picked, attribution: { ...attr, from: firstAd > from ? firstAd : from }, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
+  const sd = await reports.read(brandId, pFrom, to, FieldPath.documentId()).catch(e => { console.warn('store days', e.message); return {}; });
+  return { currency, from, to, picked, store: aggregateStore(sd, from, to), prevStore: aggregateStore(sd, pFrom, pTo), attribution: { ...attr, from: firstAd > from ? firstAd : from }, accounts: keys.map(k => ({ key: k, platform: accounts[k]?.platform, name: accounts[k]?.name || k, lastSync: accounts[k]?.lastSync || null })),
     totals: adsTotals(ads, sales), prev: adsTotals(pAds, pSales), byDay: ads.byDay, salesByDay: sales.byDay, platforms: ads.platforms,
     campaigns: ads.campaigns.slice(0, 60), channels: sales.channels, currencies: ads.currencies, edits: ads.edits || [], lastSync, errors: errors.slice(0, 5),
     // ملاحظات اليوم (من «تسجيل الصرف») عشان تظهر على الرسم والجدول
     notes: Object.fromEntries(Object.entries(manual).filter(([d, x]) => d >= from && d <= to && String(x?.notes || '').trim()).map(([d, x]) => [d, String(x.notes).slice(0, 300)])) };
 }
+
+// ─────────── تقارير المتجر جوه الإعلانات (store-reports.js): الزيارات وخطوات الشراء والمصادر ───────────
+const reports = makeStoreReports({ db, WS, redirect: `${HOOKS_URL}/store-reports`, today: riyadhToday,
+  ga: async brand => { const p = gaPropertyOf(brand?.modules?.seo?.gaProperty); if (!p) return null; const token = await seoToken(), me = await serverEmail(); return body => gaRun(token, p, body).catch(e => { throw new Error(gaErrorText(e, p, me)); }); },
+  notifyAdmins: async msg => notifyUsers((await allMembers()).filter(m => m.isAdmin).map(m => m.email), msg) });
+export const storeReports = onCall({ region: 'europe-west1', timeoutSeconds: 540, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async req => {
+  const { brandId, action } = req.data || {};
+  if (!/^[\w-]{1,40}$/.test(brandId || '')) throw new HttpsError('invalid-argument', 'ناقص البراند.');
+  if (action === 'connect' || action === 'off') {
+    const email = await requireAdmin(req.auth);
+    try { return action === 'connect' ? { url: await reports.start(brandId, email) } : await reports.off(brandId); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+  }
+  const who = await adsRole(req.auth, brandId);
+  if (action === 'sync') { if (who.role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.'); const r = await reports.sync(brandId); return { ...r, ...(await reports.status(brandId)) }; }
+  return reports.status(brandId);
+});
+export const storeReportsSync = onSchedule({ region: 'europe-west1', schedule: 'every 6 hours', timeoutSeconds: 540, ...(SEO_SA ? { serviceAccount: SEO_SA } : {}) }, async () => {
+  const list = (await allBrands()).filter(b => b.modules?.ads?.enabled);
+  console.log('storeReports', JSON.stringify(await Promise.all(list.map(async b => [b.id, await reports.sync(b.id).catch(e => ({ error: e.message }))]))));
+});
 
 // ربط اسم حملة في الـ UTM (من طلبات المتجر) بحملة إعلانية، لما الاسمين مختلفين. campaignId فاضي = شيل الربط.
 export const adsUtmMap = onCall({ region: 'europe-west1' }, async req => {
@@ -3380,7 +3413,23 @@ async function contentRole(auth, brandId) {
 }
 
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
-export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a)));
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a)));
+// مقترحات المنصة للاستوديو (studio/ideas.js): كل يوم 7:43 الصبح بنشوف مين ميعاده جه (modules.content.ideaEvery، الافتراضي يوم ويوم)
+const autoIdeas = ideasRunner({ db, WS, notifyUsers: (...a) => notifyUsers(...a),
+  ask: async x => { try { return await ai.aiOnce({ cfg: await aiConfig(), ...x }); } catch (e) { console.error('autoIdeas ai', e.message); throw new Error(e?.status ? engineError(e, 'gemini') : e.message); } },
+  // البحث عام، فلو البراند مالوش قناة متربطة بنبحث بأي قناة متربطة بالمنصة
+  withYoutube: async (brandId, fn) => {
+    const all = (await db.collection(`${WS}/socialAccounts`).where('net', '==', 'youtube').get()).docs.map(d => ({ key: d.id, ...d.data() })).filter(a => !a.off);
+    const a = all.find(x => x.brandId === brandId) || all[0]; if (!a) throw new Error('مفيش قناة يوتيوب متربطة نبحث بيها (الإدارة ← حسابات السوشيال).');
+    return socRun(a, tok => fn(tok.accessToken));
+  } });
+export const studioIdeas = onSchedule({ region: 'europe-west1', schedule: 'every day 07:43', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  for (const b of await allBrands()) {
+    const cfg = ideaCfg(b); if (!b.modules?.content?.enabled || !cfg.on) continue;
+    const last = (await db.doc(`${WS}/brands/${b.id}/m/studio/meta/autoIdeas`).get()).data()?.at;
+    if (ideasDue(last, cfg.every)) try { console.log('studioIdeas', b.id, JSON.stringify(await autoIdeas(b.id))); } catch (e) { console.error('studioIdeas', b.id, e.message); }
+  }
+});
 // خطة الشهر على جوجل شيت (توليد وسحب): شوف src/studio/sheet.js
 export const planSheet = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, planSheetHandler(db, WS));
 

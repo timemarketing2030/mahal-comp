@@ -12,6 +12,7 @@ import { socialAccountsView } from './social-accounts.js';
 import { googleConnectView } from './google-connect.js';
 import { callsConnectView } from './calls-connect.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
+import { storeReportsLink } from './admin-store-reports.js';
 import { routinesView } from './todo-admin.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
@@ -53,7 +54,9 @@ export async function render(ctx) {
   const q = new URLSearchParams(location.search);
   if (q.get('ads')) ui.sec = 'ads';
   if (q.get('soc')) ui.sec = 'social';
-  if (q.get('ch') && ctx.brand) { ui.sec = 'brand:' + ctx.brand.id; ui.btab = 'channels'; }
+  // الإدارة مركزية (من غير براند في اللينك)، فالبراند اللي اتربط راجع في b
+  const linked = q.get('b') || ctx.brand?.id;
+  if ((q.get('ch') || q.get('reports')) && linked) { ui.sec = 'brand:' + linked; ui.btab = 'channels'; }
   const nav = h('nav', { class: 'adm-nav' });
   const main = h('div', { class: 'adm-main' });
   // المالك بيشوف الإدارة قراية بس (التعديل لمدير النظام): أي زرار أو خانة بيتقفل، ما عدا التنقل و«افتح لوحته»
@@ -418,7 +421,7 @@ function brandEditor(b, store, refresh, redraw, go) {
         h('input', { value: b.identity.logoUrl || '', placeholder: brandLogoUrl(b) ? 'اللوجو الافتراضي شغال — حط رابط صورة تانية لو عايز تغيّره' : 'رابط صورة اللوجو (https://…png)', dir: 'ltr', style: 'flex:1;min-width:220px',
           onchange: e => { const v = e.target.value.trim(); if (v && !/^https:\/\//.test(v)) { e.target.value = b.identity.logoUrl || ''; return uiAlert('الرابط لازم يبدأ بـ https://', { tone: 'warn' }); } b.identity.logoUrl = v; save(true, 'غيّر اللوجو'); } })),
       h('details', {}, h('summary', { class: 'small' }, 'الرمز الاحتياطي (لو صورة اللوجو ماحملتش)'), pick)],
-    channels: () => [channels, b.modules?.fulfillment?.enabled ? fulfillmentLink(b, store) : null,
+    channels: () => [channels, b.modules?.fulfillment?.enabled ? fulfillmentLink(b, store) : null, b.modules?.ads?.enabled ? storeReportsLink(b, store) : null,
       h('p', { class: 'muted small' }, '«ربط» بيجرّب البيانات على السيرفر، ولو نجحت الحالة بتبقى «متوصلة». «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.')],
     modules: () => [mods, ...modConfig],
     rules: () => [rulesBox(b, store, redraw)],
