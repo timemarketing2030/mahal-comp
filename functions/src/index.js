@@ -2023,6 +2023,7 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
+export { shipWatch } from './ship-watch.js'; // تنبيه قبل ميعاد شحن طلبات المنصات، وتصعيد اللي قرب يفوت
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
 export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نفدت الكمية» والزيادة والتقليل على كل المنصات
 export { marketMessages } from './market-messages.js'; // رسايل عملاء أمازون من إيميل الوسيط كل 5 دقايق

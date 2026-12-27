@@ -17,6 +17,7 @@ import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
 import { bundleGaps, channelHold } from '../../functions/src/channel-issue-model.js';
+import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../../functions/src/ship-watch-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
@@ -638,7 +639,7 @@ export async function render(ctx) {
     if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
     const done = (plan || []).filter(p => DONE.test(p.msg || ''));
     const late = open_().filter(isLate);
-    return h('div', {},
+    return h('div', {}, ...sellers.filter(c => c !== 'salla').map(nearBox),
       late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${late.length} طلب متأخر — محتاج تدخلك`),
         h('div', { class: 'muted small' }, `فاتوا ${Number(R.lateHours) || 24} ساعة من غير بوليصة: `, late.map(p => `${p.ref} (${p.msg ? p.msg.split('—')[0].trim() : 'جاهز'})`).join(' · '))) : null,
       h('div', { class: 'card' }, h('strong', {}, `🟢 جاهز للإصدار (${readyList().length})`),
@@ -656,12 +657,39 @@ export async function render(ctx) {
   const OPEN = ['new', 'on_hold', 'preparing'], SELF = ['AFN', 'FBN'];
   const loadOthers = () => store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
     others = os.filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment)); if (!busy) draw();
+    return loadShip();
   }).catch(e => { others ||= []; console.warn('channel orders', e.message); });
+  // ميعاد الشحن: السيرفر (shipWatch) بينبّه ويسجّل، وهنا العدّاد ونسبة التأخير
+  const ship = new Map();
+  async function loadShip() {
+    const cs = [...new Set([...sellers.filter(c => c !== 'salla' && liveCh(c)), ...others.filter(o => o.shipDue).map(o => o.channel)])], got = await Promise.all(cs.map(c => store.mdoc(brand.id, 'fulfillment', 'status', `ship_${c}`).catch(() => null)));
+    cs.forEach((c, k) => got[k] && ship.set(c, got[k])); if (got.some(Boolean) && !busy) draw();
+  }
+  const rowsOf = c => new Map((mine || []).filter(b => b.channel === c).flatMap(b => b.orders).filter(o => o.tracking || o.confirmed).map(o => [String(o.ref), o]));
+  // كل اللي لسه شحنه ماتأكدش، حتى اللي في التجميعة، والأقرب ميعاد الأول
+  const dueList = c => { const r = rowsOf(c); return (others || []).filter(o => o.channel === c && o.shipDue && !r.get(String(o.number))?.confirmed).map(o => ({ o, row: r.get(String(o.number)) })).sort((a, b) => a.o.shipDue.localeCompare(b.o.shipDue)); };
+  const dueChip = (o, c) => { const s = shipStage(o.shipDue, Date.now(), warnHours(rulesFor(brand, c)) || 12); return h('span', { class: 'chip ff-due ' + (s || '') }, `${s === 'missed' ? '❌' : s ? '⏳' : '🕒'} ${leftText(o.shipDue)} · ${dueText(o.shipDue)}`); };
+  const nearDue = c => { const w = warnHours(rulesFor(brand, c)); return w ? dueList(c).filter(x => shipStage(x.o.shipDue, Date.now(), w)) : []; };
+  const nearBox = c => { const l = nearDue(c); return !l.length ? null : h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏳ ${count(l.length)} ${chLabel(c)} لازم ${l.length === 1 ? 'يتأكد شحنه' : 'يتأكد شحنهم'} قبل الميعاد`),
+    l.map(({ o, row }) => h('div', { class: 'ff-line small ff-dueline' }, h('b', { dir: 'ltr' }, '#' + o.number), dueChip(o, c), row ? h('span', {}, 'البوليصة طالعة والشحن لسه ماتأكدش') : null))); };
+  const PERF = { amazon: 'https://sellercentral.amazon.sa/performance/dashboard' };
+  function shipCard(c) {
+    const d = ship.get(c), w = warnHours(rulesFor(brand, c)), l = dueList(c);
+    if (!d && !l.length) return null;
+    const own = lateStats(d?.log || []), off = d?.official?.late, rate = off ? off.rate : own.rate, bad = rate != null && rate >= (off?.target || RATE_TARGET);
+    const tile = (n, label, warn) => h('div', { class: 'ff-sum' + (warn ? ' warn' : '') }, h('b', {}, n), h('span', {}, label));
+    return h('div', { class: 'card' }, h('strong', {}, `⏱️ مواعيد الشحن على ${chLabel(c)}`),
+      h('div', { class: 'ff-sums' }, tile(l.length, 'مستني تأكيد الشحن'), tile(l.length ? leftText(l[0].o.shipDue).replace(/^فاضل /, '') : '—', l.length && shipStage(l[0].o.shipDue, Date.now(), 1) === 'missed' ? 'أقرب ميعاد فات' : 'لأقرب ميعاد', l.length && !!shipStage(l[0].o.shipDue, Date.now(), w || 12)),
+        tile(rate == null ? '—' : pct(rate), 'تأخير آخر 30 يوم', bad)),
+      h('div', { class: 'muted small' }, off ? `الرقم من ${chLabel(c)}: ${off.count} من ${off.orders} طلب اتأكدوا متأخر.` : own.n ? `محسوب من المنصة هنا: ${own.late} من ${own.n} طلب اتأكدوا متأخر من أول ما المراقبة اشتغلت.` : 'النسبة هتبدأ تظهر من أول طلب يتأكد شحنه بعد تشغيل المراقبة.', ` المسموح أقل من ${pct(off?.target || RATE_TARGET)}. المواعيد بتوقيت السعودية.`),
+      !w ? h('div', { class: 'ff-warn small' }, '⚠️ التنبيه قبل الميعاد مقفول من قواعد المنصة.') : d?.blind ? h('div', { class: 'ff-warn small' }, '⚠️ سحب الطلبات واقف، فممكن يكون فيه طلبات ميعادها مش باين هنا.') : null,
+      PERF[c] ? h('a', { class: 'btn small', href: PERF[c], target: '_blank', rel: 'noopener' }, `أداء الحساب في ${chLabel(c)} ↗`) : null);
+  }
   loadOthers();
 
   // طلب المنصة خرج من القايمة: في تجميعة مفتوحة، أو طلعتله بوليصة من هنا قبل كده
   const waiting = c => { const own = rulesFor(brand, c).shipBy === 'aramex', out = new Set((mine || []).filter(b => b.channel === c).flatMap(b => b.orders.filter(o => b.status === 'open' || o.tracking || !own).map(o => o.ref)));
-    return (others || []).filter(o => o.channel === c && !out.has(String(o.number))).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))); };
+    return (others || []).filter(o => o.channel === c && !out.has(String(o.number))).sort((a, b) => String(a.shipDue || '9').localeCompare(String(b.shipDue || '9')) || String(a.createdAt).localeCompare(String(b.createdAt))); };
   const openOf = c => (mine || []).filter(b => b.channel === c && b.status === 'open');
 
   // قواعد كل منصة من تابها: مدير النظام بيعدّل، والباقي بيشوفها
@@ -736,12 +764,12 @@ export async function render(ctx) {
 
   function channelView(c) {
     const r = rulesFor(brand, c), nm = chLabel(c), os = waiting(c), steps = stepsOf(r, c), own = r.shipBy === 'aramex', can = issuesOn(c) && role !== 'viewer';
-    const hold = os.map(o => [o, channelHold(o, r)]), ready = hold.filter(([, x]) => !x).map(([o]) => o), late = os.filter(o => late_(o.createdAt, r));
+    const hold = os.map(o => [o, channelHold(o, r)]), ready = hold.filter(([, x]) => !x).map(([o]) => o), late = os.filter(o => !o.shipDue && late_(o.createdAt, r)); // اللي ليه ميعاد شحن بيتراقب بميعاده
     const orderRow = ([o, why]) => h('div', { class: 'ff-order' },
       h('div', { class: 'ff-o-head' }, h('b', { dir: 'ltr' }, '#' + o.number), h('span', { class: 'muted small' }, [o.customer?.city, ago(o.createdAt)].filter(Boolean).join(' · ')),
         c === 'amazon' ? h('a', { class: 'btn small', href: `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}`, target: '_blank', rel: 'noopener' }, 'افتحه في أمازون ↗') : null),
       h('div', { class: 'ff-o-meta small' }, o.total ? h('span', { class: 'chip' }, `الإجمالي ${o.total} ${curSign()}`) : null, o.checks?.cod || o.payment?.method === 'COD' ? h('span', { class: 'chip' }, '💵 عند الاستلام') : null,
-        late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
+        o.shipDue ? dueChip(o, c) : late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
       orderItems(store, brand.id, o, 4, curSign()),
       why ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⛔ ' + why) : null,
       own && can && live('aramex') && !why ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'أصدر ده بس') : null);
@@ -755,12 +783,12 @@ export async function render(ctx) {
         rulesBtn(c), add,
         R.amazonPrep !== 'off' && live(c) && os.length ? h('button', { class: 'btn', onclick: e => prepBtn(e.currentTarget, c) }, `📦 ملف تجهيز ${nm}`) : null),
       own && !live('aramex') ? h('div', { class: 'card ff-sec warn' }, h('div', {}, `قواعد ${nm} بتقول البوليصة من أرامكس، وأرامكس مش متوصلة للبراند ده. وصّلها من الإدارة، القنوات والربط، أو غيّر القاعدة.`)) : null,
-      late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${count(late.length)} متأخر`), h('div', { class: 'muted small' }, `فاتوا ${Number(r.lateHours) || 24} ساعة من غير تجهيز: ${late.map(o => o.number).join(' · ')}`)) : null,
+      nearBox(c), late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${count(late.length)} متأخر`), h('div', { class: 'muted small' }, `فاتوا ${Number(r.lateHours) || 24} ساعة من غير تجهيز: ${late.map(o => o.number).join(' · ')}`)) : null,
       h('div', { class: 'card' }, h('strong', {}, `🟢 طلبات ${nm} (${os.length})`),
         h('div', { class: 'muted small' }, 'اللي بتتشحن من عندنا ولسه مفتوحة. اللي المنصة بتشحنه بنفسها مش هنا.'),
         steps ? h('details', { class: 'ff-msg' }, h('summary', {}, '🧭 خطوات التجهيز'), h('div', { class: 'ff-msg-text' }, steps)) : null,
         !others ? h('div', { class: 'loading' }, 'بيحمّل الطلبات…') : os.length ? hold.map(orderRow) : empty('مفيش طلبات مستنية دلوقتي ✓')),
-      channelBundles(c), sentBundles(),
+      channelBundles(c), shipCard(c), sentBundles(),
       h('div', { class: 'ff-foot' }, h('a', { class: 'link', href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'channels:' + c) }, `مساحة ${nm} كلها ←`))];
   }
 

@@ -101,7 +101,7 @@ export const OWN_COURIER = ['amazon', 'woocommerce', 'zid', 'shopify'];
 export function channelRules(rules = {}, channel = 'salla') {
   if (!channel || channel === 'salla') return rules;
   const own = Object.fromEntries(Object.entries(rules.channels?.[channel] || {}).filter(([, v]) => v !== '' && v != null));
-  return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: channel === 'amazon' ? 'need' : 'off', invoicePages: channel === 'amazon' ? 'one' : 'all', shipWeight: 0.5, ...own };
+  return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: channel === 'amazon' ? 'need' : 'off', invoicePages: channel === 'amazon' ? 'one' : 'all', shipWeight: 0.5, shipWarn: '12', ...own };
 }
 // سبب وقف طلب المنصة حسب قواعدها (null = يتصدر)
 export function channelHold(o, R) {

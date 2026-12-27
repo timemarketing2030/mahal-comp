@@ -69,7 +69,7 @@ export function normalizeAmazonOrder(o, { brandId }) {
   return {
     ...base('amazon', brandId, o.AmazonOrderId), number: o.AmazonOrderId,
     status: AMZ[o.OrderStatus] || 'on_hold', rawStatus: o.OrderStatus || null,
-    createdAt: iso(o.PurchaseDate), updatedAt: iso(o.LastUpdateDate || o.PurchaseDate),
+    createdAt: iso(o.PurchaseDate), updatedAt: iso(o.LastUpdateDate || o.PurchaseDate), shipDue: o.LatestShipDate ? iso(o.LatestShipDate) : null,
     currency: o.OrderTotal?.CurrencyCode || 'SAR',
     subtotal: num(items.reduce((s, i) => s + i.total, 0)), discount, shippingCharged, tax, total: money(o.OrderTotal),
     items,
