@@ -270,6 +270,17 @@ test('مهام الفريق جوه البراند: لمدير البراند و�
   assert.ok(has(on({}, { isAdmin: true }), b));
 });
 
+test('اختيارات الأمين العام: كل اختيار مقفول بيقفل حاجته بس، والمتابعة ثابتة', () => {
+  const sec = off => ({ email: 's@d', brands: { a: { secretary: true, ...(off ? { secretaryOff: off } : {}) } } });
+  const staff = { email: 'x@d', brands: { a: { modules: { sales: 'agent' } } } }, mgr = { email: 'm@d', brands: { a: { manager: true } } };
+  assert.ok(ai.canDirect(sec(), staff, 'a', null) && ai.canDirect(sec(), mgr, 'a', null) && ai.canJudgeTask(sec(), 'a', 'sales'));
+  assert.ok(!ai.canDirect(sec(['assign']), staff, 'a', null) && !ai.canDirect(sec(['assign']), mgr, 'a', null));
+  assert.ok(ai.canJudgeTask(sec(['assign']), 'a', 'sales') && ai.seesTeamTasks(sec(['assign', 'judge', 'managers']), 'a', 'sales'));
+  assert.ok(ai.canDirect(sec(['managers']), staff, 'a', null) && !ai.canDirect(sec(['managers']), mgr, 'a', null));
+  assert.ok(!ai.canJudgeTask(sec(['judge']), 'a', 'sales') && ai.canDirect(sec(['judge']), staff, 'a', null));
+  assert.ok(!ai.canJudgeTask(sec(), 'a', 'accounting') && ai.canJudgeTask(mgr, 'a', 'sales') && !ai.canJudgeTask(staff, 'a', 'sales'));
+});
+
 test('الأمين العام: ينزّل ويتابع ويعتمد لكل فريق برانده ومديره، من غير الحسابات ولا براند تاني', () => {
   const g = { email: 'gs@x.com', brands: { a: { secretary: true, modules: {} }, b: { modules: { sales: 'agent' } } } };
   const tm = l => ai.prepareTasks(g, [...members, g], brands, { tasks: l });

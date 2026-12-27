@@ -21,8 +21,13 @@ export const isBoss = m => !!(m?.isOwner || m?.isAdmin);
 export const brandManagerOf = (m, b) => !!m?.brands?.[b]?.manager;
 // «الأمين العام» (brands[b].secretary): متابعة وتوجيه واعتماد شغل كل فريق البراند، ومعاهم مدير البراند. بيانات الأقسام بأدواره فيها، والحسابات برّه
 export const secretaryOf = (m, b) => !!b && m?.brands?.[b]?.secretary === true;
-// بيقود شغل فريق البراند كله: مديره أو أمينه العام
-export const headsTeam = (m, b, mod = null) => brandManagerOf(m, b) || (secretaryOf(m, b) && !PRIVATE_MODULES.includes(mod));
+// اختيارات الأمين العام: مدير النظام يقدر يقفل أي واحدة منهم لكل براند (brands[b].secretaryOff = ['assign' | 'judge' | 'managers']). المتابعة والتذكير ثابتين
+export const SECRETARY_OPTS = ['assign', 'judge', 'managers'];
+export const secretaryCan = (m, b, what) => secretaryOf(m, b) && !(m.brands[b].secretaryOff || []).includes(what);
+// بيقود شغل فريق البراند كله: مديره أو أمينه العام. what = الاختيار اللي لازم يكون مفتوح للأمين (من غيره: المتابعة بس)
+export const headsTeam = (m, b, mod = null, what = null) => brandManagerOf(m, b) || ((what ? secretaryCan(m, b, what) : secretaryOf(m, b)) && !PRIVATE_MODULES.includes(mod));
+// يعتمد شغل المهمة أو يرجّعها: مدير النظام، مدير البراند، مدير القسم، أو الأمين العام لو «يعتمد» مفتوحة له
+export const canJudgeTask = (me, brandId, module) => isBoss(me) || headsTeam(me, brandId, module, 'judge') || me?.brands?.[brandId]?.modules?.[module] === 'manager';
 export const managedModules = (m, b) => Object.entries(m?.brands?.[b]?.modules || {}).filter(([, r]) => r === 'manager').map(([x]) => x);
 
 // يقدر يستخدم المساعد؟
@@ -53,7 +58,8 @@ export function canDirect(me, target, brandId, moduleId) {
   if (brandId && moduleId && !target.brands[brandId].modules?.[moduleId]) return false;
   if (isBoss(me)) return true;
   if (!brandId) return false;
-  if (headsTeam(me, brandId, moduleId)) return true;
+  // الأمين العام: لو «ينزّل مهام» مفتوحة له، ولمدير البراند نفسه لو «مدراء البراندات» مفتوحة كمان
+  if (headsTeam(me, brandId, moduleId, 'assign') && (brandManagerOf(me, brandId) || !brandManagerOf(target, brandId) || secretaryCan(me, brandId, 'managers'))) return true;
   if (!moduleId || me.brands?.[brandId]?.modules?.[moduleId] !== 'manager') return false;
   return !!target.brands?.[brandId]?.modules?.[moduleId];
 }
@@ -210,7 +216,7 @@ export function prepareTasks(me, members, brands, input) {
     const ref = taskRef(t.ref, brand.id, module);
     if (t.ref && !ref) throw new Error(`المهمة ${i + 1}: الملاحظة لازم تتربط بقسم وبشغل معروف.`);
     // المالك ومدير النظام والأمين العام ينزّلوا مهام لمدير البراند عادي (طلب اسلام 2026-12-26)، وغيرهم بيبعتله تذكير
-    if (isBrandManager(who) && !ref && !isBoss(me) && !secretaryOf(me, brand.id)) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
+    if (isBrandManager(who) && !ref && !isBoss(me) && !secretaryCan(me, brand.id, 'managers')) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
     const steps = cleanSteps(t.steps);

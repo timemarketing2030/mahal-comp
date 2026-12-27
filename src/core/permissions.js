@@ -147,6 +147,9 @@ export const isFollower = (member, brandId) => brandId ? member?.brands?.[brandI
 // (حتى مدير البراند)، يفكّر، ويعتمد أو يرجّع للتعديل. مابيديش صلاحية على بيانات الأقسام (دي بأدواره فيها) ولا الحسابات ولا الإدارة.
 // من غير brandId: أمين عام في أي براند. نفس قرار secretaryOf في السيرفر (functions/src/assistant.js).
 export const isSecretary = (member, brandId) => brandId ? member?.brands?.[brandId]?.secretary === true : Object.values(member?.brands || {}).some(b => b?.secretary === true);
+// اختياراته اللي مدير النظام يقدر يقفلها لكل براند (brands[b].secretaryOff). نفس secretaryCan في السيرفر. المتابعة والتذكير ثابتين
+export const SECRETARY_OPTS = [['assign', 'ينزّل مهام للفريق'], ['judge', 'يعتمد الشغل أو يرجّعه'], ['managers', 'ينزّل مهام لمدير البراند نفسه']];
+export const secretaryCan = (member, brandId, what) => isSecretary(member, brandId) && !!brandId && !(member.brands[brandId].secretaryOff || []).includes(what);
 // لوحته: لمدير النظام دايمًا (على كل البراندات)، ولأي حد عليه العلامة (على برانداته بس)
 export const seesSecretary = member => !!member?.isAdmin || isSecretary(member);
 // يقدر يشوف مهام غيره ويفكّره: القائد أو متابع الفريق

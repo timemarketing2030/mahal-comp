@@ -21,7 +21,8 @@ export function targetsFor(me, p, brands) {
     const his = p.brands?.[b.id];
     if (!his) continue; // اللي مالوش دور في البراند مايظهرلوش فيه (حتى لو مدير نظام)
     const enabled = MODULES.filter(m => m.scope === 'brand' && !m.always && b.modules?.[m.id]?.enabled);
-    const sec = me.brands?.[b.id]?.secretary === true;
+    // الأمين العام: لو «ينزّل مهام» مفتوحة له، ولمدير البراند لو «مدراء البراندات» مفتوحة كمان
+    const off = me.brands?.[b.id]?.secretaryOff || [], sec = me.brands?.[b.id]?.secretary === true && !off.includes('assign') && !(his.manager && off.includes('managers'));
     if (boss(me) || me.brands?.[b.id]?.manager || sec) {
       out.push({ brand: b, general: true, mods: enabled.filter(m => his?.modules?.[m.id] && (boss(me) || me.brands[b.id].manager || m.id !== 'accounting')) });
       continue;
