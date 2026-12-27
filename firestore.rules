@@ -14,7 +14,7 @@ service cloud.firestore {
       function inBrand(b) { return boss() || (member() && me().get('brands', {}).get(b, null) != null); }
       // مدير البراند (brands[b].manager) = مدير كل الأقسام ما عدا الحسابات، حتى الأقسام اللي اتفعّلت بعد ما اتعلّم
       function brandMgr(b) { return me().get('brands', {}).get(b, {}).get('manager', false) == true; }
-      function role(b, m) { return m != 'accounting' && brandMgr(b) ? 'manager' : me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
+      function role(b, m) { return m != 'accounting' && brandMgr(b) ? 'manager' : m == 'suppliers' ? null : me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
       function starMgr(b) { return boss() || (member() && role(b, 'star') == 'manager'); }
       function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
       // الكتابة في بيانات قسم: أي دور فيه غير «مشاهد»
@@ -48,9 +48,11 @@ service cloud.firestore {
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
-          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales']);
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock']); // stock: حركات المخزون السيرفر بس (stockDesk)
+          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'suppliers']);
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock', 'suppliers']); // stock: حركات المخزون السيرفر بس (stockDesk)
         }
+        // الموردين: المالك ومدير النظام ومدير البراند ده بس (ولا أي دور تاني). مفيش مسح نهائي: المتوقف بيترجّع
+        match /m/suppliers/{rest=**} { allow read, create, update: if boss() || (member() && brandMgr(b)); allow delete: if false; }
         match /m/ads/{rest=**} { allow read: if canSee(b, 'ads'); allow write: if false; }
         // صفوف استوديو المحتوى (المنقولة من الاستوديو القديم): القراية لأهل قسم المحتوى، والكتابة من دالة studio بس
         match /m/studio/{rest=**} { allow read: if canSee(b, 'content'); allow write: if false; }
