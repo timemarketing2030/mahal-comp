@@ -916,6 +916,7 @@ async function aiSettings({ store }) {
   const bProv = h('select', {}, h('option', { value: '' }, '— من غير مزوّد احتياطي —'), h('option', { value: 'groq' }, 'Groq (مجاني)'), h('option', { value: 'openrouter' }, 'OpenRouter'), h('option', { value: 'openai' }, 'OpenAI (بالاستهلاك)'));
   const bKey = h('input', { type: 'password', placeholder: 'مفتاح المزوّد (Groq بيبدأ بـ gsk_)', autocomplete: 'new-password', name: 'mahal-backup-key' });
   const bModel = h('input', { placeholder: 'openai/gpt-oss-120b' });
+  const sKey = h('input', { type: 'password', placeholder: 'مفتاح بحث الويب (tvly-…)', autocomplete: 'new-password', name: 'mahal-search-key' });
   let providers = {}, hadBackup = false;
   bProv.addEventListener('change', () => { bModel.placeholder = providers[bProv.value]?.model || ''; });
   const engine = h('select', {}, h('option', { value: 'gemini' }, '🛟 Groq ثم ⚡ Gemini للخفيف و🧠 Claude للتقيل (الموصى بيه)'), h('option', { value: 'claude' }, '🧠 Claude لكل حاجة'));
@@ -929,23 +930,23 @@ async function aiSettings({ store }) {
     // تقريب Claude بسعر Opus 5.5 (4$ دخل / 20$ خرج لكل مليون توكن). Gemini على الخطة المجانية = 0
     const usd = (r.usage.input * 4 + r.usage.output * 20) / 1e6;
     const bl = providers[r.backup?.provider]?.label;
-    info.replaceChildren(h('div', { class: 'chips' }, pill(r.gemini.hasKey, '⚡ Gemini'), ...(bl ? [pill(r.backup.hasKey, '🛟 ' + bl)] : []), pill(r.claude.hasKey, '🧠 Claude')),
+    info.replaceChildren(h('div', { class: 'chips' }, pill(r.gemini.hasKey, '⚡ Gemini'), ...(bl ? [pill(r.backup.hasKey, '🛟 ' + bl)] : []), pill(r.claude.hasKey, '🧠 Claude'), ...(r.search?.hasKey ? [pill(true, '🔎 بحث الويب')] : [])),
       h('div', { style: 'margin-top:6px' }, `الشهر ده: Gemini ${r.usage.gTurns} رسالة (مجاني)${r.usage.bTurns ? ` · الاحتياطي ${r.usage.bTurns}` : ''} · Claude ${r.usage.turns} رسالة ≈ ${usd.toFixed(2)}$`));
   };
   store.call('assistantKey', { status: true }).then(show).catch(e => info.replaceChildren('⚠️ ' + e.message));
   // كروم ساعات بيملا خانات المفاتيح بباسورد محفوظ: لو الشكل مش شكل مفتاح، بنفضّيها وبنقول
-  const looks = { gemini: v => /^(AIza|AQ\.)/.test(v), claude: v => v.startsWith('sk-ant-'), backup: v => /^(gsk_|sk-)/.test(v) };
+  const looks = { gemini: v => /^(AIza|AQ\.)/.test(v), claude: v => v.startsWith('sk-ant-'), backup: v => /^(gsk_|sk-)/.test(v), search: v => v.startsWith('tvly-') };
   const save = (btn, data) => async () => {
-    const odd = [[gKey, 'gemini', 'Gemini'], [cKey, 'claude', 'Claude'], [bKey, 'backup', 'المزوّد الاحتياطي']].filter(([el, k]) => el.value.trim() && !looks[k](el.value.trim()));
+    const odd = [[gKey, 'gemini', 'Gemini'], [cKey, 'claude', 'Claude'], [bKey, 'backup', 'المزوّد الاحتياطي'], [sKey, 'search', 'بحث الويب']].filter(([el, k]) => el.value.trim() && !looks[k](el.value.trim()));
     if (odd.length) { odd.forEach(([el]) => (el.value = '')); msg.textContent = ' ⚠️ فضّيت خانة ' + odd.map(x => x[2]).join(' و') + ' لأن اللي فيها مش شكل مفتاح (غالبًا المتصفح ملاها لوحده). اضغط احفظ تاني.'; return; }
     btn.disabled = true; msg.textContent = ' بيحفظ…';
-    try { show(await store.call('assistantKey', data())); [gKey, gModel, cKey, cModel, bKey, bModel].forEach(x => (x.value = '')); msg.textContent = ' ✓ اتحفظ'; }
+    try { show(await store.call('assistantKey', data())); [gKey, gModel, cKey, cModel, bKey, bModel, sKey].forEach(x => (x.value = '')); msg.textContent = ' ✓ اتحفظ'; }
     catch (e) { msg.textContent = ' ⚠️ ' + e.message; }
     btn.disabled = false;
   };
   const b1 = h('button', { class: 'primary' }, 'احفظ المفاتيح والمحرك');
   b1.addEventListener('click', save(b1, () => ({ geminiKey: gKey.value.trim(), geminiModel: gModel.value.trim(), claudeKey: cKey.value.trim(), claudeModel: cModel.value.trim(), defaultEngine: engine.value,
-    backupProvider: bProv.value || (hadBackup ? 'none' : ''), backupKey: bKey.value.trim(), backupModel: bModel.value.trim() })));
+    backupProvider: bProv.value || (hadBackup ? 'none' : ''), backupKey: bKey.value.trim(), backupModel: bModel.value.trim(), searchKey: sKey.value.trim() })));
   const b2 = h('button', { class: 'primary' }, 'احفظ التعليمات');
   b2.addEventListener('click', save(b2, () => ({ rules: rules.value })));
   return h('div', { class: 'grid' },
@@ -963,6 +964,9 @@ async function aiSettings({ store }) {
         h('b', { class: 'small' }, '🛟 Groq (الأساسي للخفيف)'),
         h('p', { class: 'muted small' }, 'لو متحط، الأسئلة الخفيفة بتروحله الأول، ولو وقع بيكمّل على Gemini وبعده Claude. Groq مجاني: المفتاح من console.groq.com ← API Keys (حوالي 1000 رسالة في اليوم). الأسئلة والبيانات اللي بيقراها المساعد بتروح للمزوّد ده كمان.'),
         bProv, bKey, bModel,
+        h('b', { class: 'small' }, '🔎 بحث الويب (اختياري، مجاني)'),
+        h('p', { class: 'muted small' }, 'بيلاقي فيديوهات تيك توك وسناب لاقتراحات الاستوديو. شغال من غير مفتاح على قد الاستخدام الخفيف، ولو ظهر إن الحد خلص حط مفتاح مجاني من tavily.com (1000 بحث في الشهر من غير بطاقة).'),
+        sKey,
         h('div', {}, b1, msg))),
     card('📝 تعليمات المساعد',
       h('p', { class: 'muted small' }, 'دي «التربية»: أسلوب الرد، أولويات الفريق، قواعد التوزيع، أي حاجة عايزه يمشي عليها دايمًا. بيلتزم بيها مع Gemini وClaude، ومش بتفتح له صلاحيات زيادة.'),
