@@ -39,25 +39,26 @@ async function scheduleCard({ store, brand, member }) {
   } catch (e) { return card('🗓️ جدول النشر', h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
 }
 
-// الحسابات من الطريقين في قايمة واحدة. الحساب اللي نشره بقى مباشر مابيظهرش تاني من OneUp، عشان المنشور ماينزلش مرتين.
+// الحسابات من كل الطرق في قايمة واحدة. المنصة اللي حد من الفريق بينشرها باليد (hand) مابتظهرش من OneUp. الحساب اللي نشره بقى مباشر مابيظهرش تاني من OneUp، عشان المنشور ماينزلش مرتين.
 const same = s => String(s || '').trim().replace(/^@/, '').toLowerCase();
 export function mergeAccounts(direct, oneup) {
   return [...direct.map(a => ({ ...a, id: 'd:' + a.key, direct: true })),
-    ...oneup.filter(a => { const d = direct.filter(x => x.network === a.network); return !d.length || (oneup.filter(x => x.network === a.network).length > 1 && !d.some(x => same(x.name) === same(a.name))); })];
+    ...oneup.filter(a => { const d = direct.filter(x => x.network === a.network); if (d.some(x => x.hand)) return false; return !d.length || (oneup.filter(x => x.network === a.network).length > 1 && !d.some(x => same(x.name) === same(a.name))); })];
 }
 
+const who = a => a.hand ? `مهمة على ${a.name}` : a.name;
 const TONE = { published: 'ok', failed: 'err', partial: 'err', check: 'err' };
 function directRow(p, act, can) {
   const btn = (label, fn) => { const b = h('button', { type: 'button', class: 'soc-b', onclick: async () => { b.disabled = true; try { await fn(); } catch (e) { uiError(e.message); } b.disabled = false; } }, label); return b; };
   const acts = [];
-  if (can && p.status === 'scheduled') acts.push(btn('إلغاء النشر', async () => { await act('cancel', p.id); undoToast('المنشور اتلغى ومش هينزل', () => act('resume', p.id)); }));
+  if (can && (p.status === 'scheduled' || (p.status === 'waiting' && !p.targets.some(t => t.status === 'published')))) acts.push(btn('إلغاء النشر', async () => { await act('cancel', p.id); undoToast('المنشور اتلغى ومش هينزل', () => act('resume', p.id)); }));
   if (can && ['cancelled', 'draft'].includes(p.status) && !p.mediaGone) acts.push(btn(p.status === 'draft' ? '🗓️ جدوله' : '↩️ رجّعه للجدول', async () => { if (await uiConfirm(`المنشور هينزل فعلًا ${p.when} على ${p.targets.map(t => t.network).join('، ')}.`, { ok: 'جدوله' })) await act('resume', p.id); }));
   if (can && ['failed', 'partial', 'check'].includes(p.status) && !p.mediaGone) acts.push(btn('🔁 حاول تاني', async () => { const l = p.targets.filter(t => ['failed', 'check'].includes(t.status));
     if (await uiConfirm(`ننشره تاني على ${l.map(t => t.network).join('، ')}؟\n${l.some(t => t.status === 'check') ? 'بص على الحساب الأول: لو كان نزل خلاص هيتكرر.' : 'هينزل خلال دقايق. اللي نزل قبل كده مش هيتكرر.'}`, { ok: 'انشر تاني' })) await act('retry', p.id); }));
   return h('li', { class: 'pub-row' },
     h('div', { class: 'pub-top' }, h('b', {}, p.title || p.text.slice(0, 60) || (p.story ? 'ستوري' : 'منشور')), h('span', { class: 'pill ' + (TONE[p.status] || '') }, p.statusAr)),
     h('small', { class: 'muted' }, `${p.when} · ${p.byName || p.by}`),
-    h('ul', { class: 'pub-nets' }, p.targets.map(t => h('li', {}, ICON[t.network] || '•', ' ', t.network, ' ', h('small', { class: 'muted' }, t.name), ': ', t.url ? h('a', { href: t.url, target: '_blank', rel: 'noopener' }, t.statusAr + ' ↗') : t.statusAr,
+    h('ul', { class: 'pub-nets' }, p.targets.map(t => h('li', {}, ICON[t.network] || '•', ' ', t.network, ' ', h('small', { class: 'muted' }, who(t)), ': ', t.url ? h('a', { href: t.url, target: '_blank', rel: 'noopener' }, t.statusAr + ' ↗') : t.statusAr,
       t.error && t.status !== 'published' ? h('small', { class: 'err' }, ' ⚠️ ' + t.error) : null, t.warn ? h('small', { class: 'muted' }, ' ' + t.warn) : null))),
     acts.length ? h('div', { class: 'chips' }, acts) : null);
 }
@@ -129,7 +130,7 @@ export async function render(ctx) {
 
   applyNets();
   const go = h('button', { class: 'primary', onclick: async () => {
-    const on = checks.filter(c => c.box.checked), names = on.map(c => `${c.a.network} ${c.a.name}`).join('، '), isDraft = draft.checked;
+    const on = checks.filter(c => c.box.checked), names = on.map(c => c.a.hand ? `${c.a.network} (${who(c.a)})` : `${c.a.network} ${c.a.name}`).join('، '), isDraft = draft.checked;
     if (!on.length) { msg.className = 'small err'; msg.textContent = '⚠️ اختار حساب واحد على الأقل.'; return; }
     if (!isDraft && !await uiConfirm(`تجدول المنشور؟ هينزل فعلًا على: ${names}\nالميعاد: ${at.value.replace('T', ' ')}`, { ok: 'جدول النشر' })) return;
     go.disabled = true; msg.className = 'small'; msg.textContent = media.value.trim() ? 'بيجهّز الملفات، ممكن ياخد دقيقة أو أكتر مع الفيديو…' : 'بيجدول…';
@@ -149,8 +150,8 @@ export async function render(ctx) {
 
   return h('div', {}, sched,
     card('جدولة منشور على السوشيال',
-      h('p', { class: 'muted small' }, `المنشور بينزل على حسابات البراند ده بس، والميعاد بتوقيت الرياض. «مسودة» بتتحفظ من غير ما تنزل.${viaOneup ? ' الحساب اللي جنبه OneUp بينزل عن طريق OneUp.' : ''}`),
-      field('الحسابات', h('div', {}, h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, a.name + (a.direct ? '' : ' · OneUp'))))), netHint)),
+      h('p', { class: 'muted small' }, `المنشور بينزل على حسابات البراند ده بس، والميعاد بتوقيت الرياض. «مسودة» بتتحفظ من غير ما تنزل.${viaOneup ? ' الحساب اللي جنبه OneUp بينزل عن طريق OneUp.' : ''}${info.accounts.some(a => a.hand) ? ' اللي جنبه «مهمة على…» بيوصل لصاحبه مهمة بالملف والنص والميعاد وينشره بنفسه.' : ''}`),
+      field('الحسابات', h('div', {}, h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, who(a) + (a.direct ? '' : ' · OneUp'))))), netHint)),
       field('النوع', kind), h('div', { class: 'chips' }, igFeedRow, snapRow), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
       field('يوتيوب', h('div', { class: 'chips' }, privacy, h('label', {}, short, ' شورت'))),
       h('div', { class: 'chips' }, h('label', {}, ai, ' محتوى معمول بالذكاء الاصطناعي'), promoRow, h('label', {}, draft, ' مسودة بس (مايتنشرش)')),

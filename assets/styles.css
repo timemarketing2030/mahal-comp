@@ -122,6 +122,8 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .ff-order { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-direction:column; gap:5px; }
 .ff-o-head { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
 .ff-o-meta { display:flex; gap:5px; flex-wrap:wrap; }
+.ff .chip.ff-cs { background:#e8f0fe; border-color:#c6d8fb; color:#1a4fa3; font-weight:700; white-space:normal; } .ff .chip.ff-src { white-space:normal; overflow-wrap:anywhere; }
+.ff .chip.ff-due { white-space:normal; } .ff-due.warn { background:#fffaf2; border-color:#f0b35a; color:#7a4b00; } .ff-due.urgent, .ff-due.missed { background:#fdecea; border-color:#f3b5ae; color:#b3261e; font-weight:700; } .ff-dueline { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; padding:5px 0; }
 .ff-bundle { border-top:1px solid var(--line); padding:10px 0; display:flex; flex-direction:column; gap:6px; }
 .ff-files { display:flex; gap:6px; flex-wrap:wrap; }
 .ff .btn.small { padding:6px 10px; font-size:.85em; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; text-decoration:none; color:inherit; align-self:flex-start; }
@@ -1392,6 +1394,11 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .chat-head .sub-on { color:#16a34a; cursor:pointer; white-space:nowrap; }
 .seen-at { display:block; font-size:.78em; }
 .seen-at.on { color:#16a34a; }
+/* مهمة «نشر باليد» واختيار صاحبها من الإدارة */
+.hand-post { margin-top:8px; display:grid; gap:8px; min-width:0; } .hand-post .chips { display:flex; flex-wrap:wrap; gap:8px; } .hand-post a.btn, .hand-post button { min-height:40px; display:inline-flex; align-items:center; text-decoration:none; }
+.hand-text { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px; white-space:pre-line; overflow-wrap:anywhere; max-height:180px; overflow:auto; font-size:.93em; }
+.hand-row { display:flex; align-items:center; gap:10px; margin-top:8px; } .hand-row > span { flex:0 0 80px; } .hand-row select { flex:1; min-width:0; max-width:320px; min-height:40px; }
+.hand-post .btn { padding:5px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; font:inherit; }
 /* ✍️ بيكتب… */
 .chat-head .chat-title small.typing { color:#16a34a; font-style:italic; }
 /* 📊 استطلاع */

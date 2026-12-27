@@ -14,6 +14,9 @@ export async function syncSalesAttrib(store, brand, { force = false } = {}) {
   const R = await remoteDb(store, 'sales', brand);
   const fus = await R.list('followups', R.F.where('src', '==', 'rep'));
   const rows = fus.map(f => ({ order: String(f.order || f.id.replace(/^r/, '')), by: f.soldBy || f.rep, at: f.orderAt || null, phone: f.p || '' })).filter(r => r.order && r.by);
+  // وطلبات «سجّل طلب لموظف» من الإدارة (زي adminRows في functions/src/sales-db.js)، في الآخر عشان قرار الإدارة يغلب
+  const adm = await R.list('leads', R.F.where('src', '==', 'admin'));
+  rows.push(...adm.filter(l => l.status === 'won' && l.verified && l.order && l.rep).map(l => ({ order: String(l.order), by: l.rep, at: l.orderDate || null, phone: l.p || '' })));
   const out = await store.call('salesAttr', { brandId: brand.id, rows });
   localStorage.setItem(key, String(Date.now()));
   return out;
