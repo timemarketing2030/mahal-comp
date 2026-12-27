@@ -1372,3 +1372,5 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .funnel-row i { display:block; height:12px; border-radius:6px; background:var(--line,#e5e0d6); overflow:hidden; } .funnel-row i b { display:block; height:100%; background:var(--accent,#c9a227); }
 @media (max-width:600px) { .funnel-row { grid-template-columns:minmax(0,1fr) auto 48px; } .funnel-row i { grid-column:1 / -1; grid-row:2; } }
 .btn.auto-go { min-height:38px; padding:5px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; }
+.cd-outs { flex:1 1 180px; display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+.cd-o { flex:1 1 120px; min-height:44px; border:2px solid transparent; border-radius:10px; background:#34383f; color:#fff; font:inherit; cursor:pointer; padding:4px 8px; overflow:hidden; text-overflow:ellipsis; } .cd-o.on { border-color:#16a34a; background:#1f3a2a; }
