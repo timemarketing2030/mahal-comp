@@ -33,6 +33,8 @@ export const readError = e => e?.code === 7 || /PERMISSION_DENIED|insufficient p
 // ───── نسب بيع السيلز ─────
 // الطلبات اللي الموظفين علّموها «اشترى» برقم الطلب (followups src=rep) ← صفوف التسجيل في الحسابات
 export const attrRows = fus => fus.map(f => ({ order: String(f.order || f.id.replace(/^r/, '')), by: f.soldBy || f.rep, at: f.orderAt || null, phone: f.p || '' })).filter(r => r.order && r.by);
+// «سجّل طلب لموظف» من الإدارة (leads src=admin) بعد ما اتأكد من المتجر: قرار الإدارة، فبيغلب اللي قبله (بييجي في الآخر)
+export const adminRows = leads => leads.filter(l => l.status === 'won' && l.verified && l.order && l.rep).map(l => ({ order: String(l.order), by: l.rep, at: l.orderDate || null, phone: l.p || '' }));
 export const cleanAttr = rows => (Array.isArray(rows) ? rows : [])
   .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
   .filter(r => r.order.length >= 3 && r.by.includes('@'));
