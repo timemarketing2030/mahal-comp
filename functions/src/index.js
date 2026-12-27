@@ -2926,9 +2926,12 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   if (bp && !ai.BACKUP_PROVIDERS[bp] && bp !== 'none') throw new HttpsError('invalid-argument', 'المزوّد ده مش موجود.');
   if (bkey && !ai.BACKUP_PROVIDERS[bp]?.keyRe.test(bkey)) throw new HttpsError('invalid-argument', `مفتاح ${ai.BACKUP_PROVIDERS[bp]?.label || 'المزوّد'} شكله مش مظبوط.`);
   if (bm && !/^[\w./:-]{2,80}$/.test(bm)) throw new HttpsError('invalid-argument', 'اسم الموديل مش مظبوط.');
+  const wk = String(d.searchKey || '').trim();
+  if (wk && !/^tvly-[\w-]{16,200}$/.test(wk)) throw new HttpsError('invalid-argument', 'مفتاح بحث الويب شكله مش مظبوط (بيبدأ بـ tvly-).');
   const S = k => db.doc(`${WS}/secrets/${k}`), log = text => db.collection(`${WS}/events`).add({ type: 'brand', text, by: email, at: new Date() });
   if (ck || cm) { await S('_anthropic').set({ ...(ck ? { apiKey: ck } : {}), ...(cm ? { model: cm } : {}), by: email, at: new Date() }, { merge: true }); await log(ck ? 'اتحفظ مفتاح Claude للمساعد' : `موديل Claude بقى ${cm}`); }
   if (gk || gm) { await S('_gemini').set({ ...(gk ? { apiKey: gk } : {}), ...(gm ? { model: gm } : {}), by: email, at: new Date() }, { merge: true }); await log(gk ? 'اتحفظ مفتاح Gemini للمساعد' : `موديل Gemini بقى ${gm}`); }
+  if (wk) { await S('_websearch').set({ apiKey: wk, by: email, at: new Date() }); await log('اتحفظ مفتاح بحث الويب'); }
   if (bp === 'none') { await S('_aibackup').set({ provider: '', apiKey: '', model: '', by: email, at: new Date() }); await log('شال المزوّد الاحتياطي للمساعد'); }
   else if (bp) {
     await S('_aibackup').set({ provider: bp, ...(bkey ? { apiKey: bkey } : {}), ...(bm ? { model: bm } : {}), by: email, at: new Date() }, { merge: true });
@@ -2943,7 +2946,7 @@ export const assistantKey = onCall({ region: 'europe-west1' }, async req => {
   const u = (await db.doc(`${WS}/aiUsage/${riyadhDay().slice(0, 7)}`).get()).data() || {};
   return { claude: { hasKey: !!cfg.claude.apiKey, model: cfg.claude.model }, gemini: { hasKey: !!cfg.gemini.apiKey, model: cfg.gemini.model },
     backup: { provider: cfg.backup.provider, hasKey: !!cfg.backup.apiKey, model: cfg.backup.model }, providers: Object.fromEntries(Object.entries(ai.BACKUP_PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model }])),
-    defaultEngine: cfg.defaultEngine, rules: cfg.rules,
+    defaultEngine: cfg.defaultEngine, rules: cfg.rules, search: { hasKey: !!(await S('_websearch').get()).data()?.apiKey },
     usage: { input: u.input || 0, output: u.output || 0, turns: u.turns || 0, gInput: u.g_input || 0, gOutput: u.g_output || 0, gTurns: u.g_turns || 0, bTurns: u.b_turns || 0 } };
 });
 
@@ -3415,7 +3418,7 @@ async function contentRole(auth, brandId) {
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
 export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a)));
 // مقترحات المنصة للاستوديو (studio/ideas.js): كل يوم 7:43 الصبح بنشوف مين ميعاده جه (modules.content.ideaEvery، الافتراضي يوم ويوم)
-const autoIdeas = ideasRunner({ db, WS, notifyUsers: (...a) => notifyUsers(...a),
+const autoIdeas = ideasRunner({ db, WS, webKey: async () => (await db.doc(`${WS}/secrets/_websearch`).get()).data()?.apiKey || '', notifyUsers: (...a) => notifyUsers(...a),
   ask: async x => { try { return await ai.aiOnce({ cfg: await aiConfig(), ...x }); } catch (e) { console.error('autoIdeas ai', e.message); throw new Error(e?.status ? engineError(e, 'gemini') : e.message); } },
   // البحث عام، فلو البراند مالوش قناة متربطة بنبحث بأي قناة متربطة بالمنصة
   withYoutube: async (brandId, fn) => {
