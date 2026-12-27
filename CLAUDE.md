@@ -12,3 +12,4 @@
 - الأنظمة القديمة لأرض الأجداد (ajdad-products/content/sales/orders/dashboard) بتفتح جوه إطار (status: 'legacy') لحد ما تتنقل.
 - قبل أي push: `cd functions && node --test test/*.test.js`، وغيّر رقم الكاش في `sw.js` و`APP_VERSION`.
 - أي شاشة تتعمل أو تتعدل لازم تتظبط على الموبايل والكمبيوتر مع بعض: نفس المحتوى على المقاسين، ومفيش حاجة تطلع بره عرض الشاشة (جرّب على 360 و390 و1280 قبل الـ push).
+- الواجهة ماتستوردش من `functions/src` (لينك web.app للي شبكته قافلة GitHub Pages بيقدّم `src` و`assets` بس). ملف مشترك مع السيرفر = الأصل في `functions/src` + اسمه في `functions/sync-shared.mjs`، وبعد أي تعديل `node functions/sync-shared.mjs`، والاستيراد من `src/shared/`.

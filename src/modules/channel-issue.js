@@ -7,7 +7,7 @@ import { uiConfirm, uiError, uiRows } from '../core/dialog.js';
 import { RULE_GROUPS, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { itemPic, itemOpts } from './order-items.js';
-import { channelRules, matchCity, missingOf, parseAddress } from '../../functions/src/channel-issue-model.js';
+import { channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
 
 export const chLabel = c => CONNECTORS[c]?.name || c;
 export const chIcon = c => `${CONNECTORS[c]?.icon || ''} ${chLabel(c)}`.trim();

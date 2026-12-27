@@ -1,5 +1,5 @@
 // أقسام المتجر لاختيار «الكامبين على إيه» (منطق صافي): القسم الرئيسي وتحته الفرعي بعدد منتجاته، وأسماء واضحة لو الاسم متكرر.
-import { catPlacer, NO_CAT } from '../../../functions/src/library-model.js';
+import { catPlacer, NO_CAT } from '../../shared/library-model.js';
 
 // products = [{ name, category, categories, img }]، tree = شجرة المتجر. بيرجّع { secs: [{ id, name, label, count, subs }], products: [{ name, img, places }] }
 export function shopSections(products = [], tree = []) {

@@ -17,8 +17,8 @@ import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
-import { bundleGaps, channelHold } from '../../functions/src/channel-issue-model.js';
-import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../../functions/src/ship-watch-model.js';
+import { bundleGaps, channelHold } from '../shared/channel-issue-model.js';
+import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const DONE = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة|عند المحل/;
@@ -668,7 +668,7 @@ export async function render(ctx) {
   const OPEN = ['new', 'on_hold', 'preparing'], SELF = ['AFN', 'FBN'];
   const loadOthers = () => store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
     others = os.filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment)); if (!busy) draw();
-    if (!originOf && others.some(o => o.attribution)) import('../../functions/src/order-origin.js').then(m => { originOf = m.orderOrigin; if (!busy) draw(); }).catch(e => console.warn('origin', e.message));
+    if (!originOf && others.some(o => o.attribution)) import('../shared/order-origin.js').then(m => { originOf = m.orderOrigin; if (!busy) draw(); }).catch(e => console.warn('origin', e.message));
     return loadShip();
   }).catch(e => { others ||= []; console.warn('channel orders', e.message); });
   // ميعاد الشحن: السيرفر (shipWatch) بينبّه ويسجّل، وهنا العدّاد ونسبة التأخير
