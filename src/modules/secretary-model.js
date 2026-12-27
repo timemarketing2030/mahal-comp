@@ -1,5 +1,5 @@
 // حسابات لوحة «الأمين العام» من غير واجهة (بتتختبر في functions/test/secretary.test.js)
-import { taskStage, msOf } from '../../functions/src/task-stage.js';
+import { taskStage, msOf } from '../shared/task-stage.js';
 
 const lateBy = (t, day) => t.due ? Math.round((Date.parse(day) - Date.parse(String(t.due).slice(0, 10))) / 864e5) : 0;
 const who = t => t.assigneeName || String(t.assignee || '').split('@')[0];

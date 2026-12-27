@@ -3,7 +3,7 @@
 import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
-import { taskFlow } from '../../functions/src/task-stage.js';
+import { taskFlow } from '../shared/task-stage.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 

@@ -7,7 +7,7 @@ import { h, card, empty, brandLogo, money } from '../core/ui.js';
 import { uiConfirm, uiAlert, uiError, uiPrompt } from '../core/dialog.js';
 import { seesSecretary, isSecretary, roleIn } from '../core/permissions.js';
 import { taskStage } from '../core/task-stage.js';
-import { taskFlow } from '../../functions/src/task-stage.js';
+import { taskFlow } from '../shared/task-stage.js';
 import { needsHand, agendaText, HAND_AFTER } from './secretary-model.js';
 import { chatAbout } from '../core/chat.js';
 import { isOnline } from './sessions-view.js';

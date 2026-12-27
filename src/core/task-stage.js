@@ -2,7 +2,7 @@
 import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
 import { approveToast } from './task-undo.js';
-import { taskStage, msOf } from '../../functions/src/task-stage.js';
+import { taskStage, msOf } from '../shared/task-stage.js';
 
 export { taskStage };
 const CLS = { new: 'orange', viewed: 'blue', got: 'purple', doing: 'purple', done: 'green', approved: 'green', cancelled: 'gray' };
