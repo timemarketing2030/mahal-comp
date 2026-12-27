@@ -55,6 +55,12 @@ export function addressIncomplete(o, to = {}) {
   return !['district', 'street', 'street_number', 'short_address', 'address_line', 'block', 'geo_coordinates'].some(has);
 }
 
+// المتجر ممكن يعمل «الاستلام من الفرع» كشركة شحن باسمها، فسلة بترجّع الشحنة type: shipment وpickable: false. الاسم هو العلامة الوحيدة.
+const PICKUP_NAME = /استلام\s+(من\s+)?(ال)?(فرع|محل|معرض|متجر)|(store|branch|local)\s*pick\s?-?up/i;
+export const pickupShip = s => s?.type !== 'return' && (s?.type === 'pickup' || PICKUP_NAME.test(String(s?.courier_name || '')));
+// على الطلب المحفوظ: السحب الدوري من القايمة مابيشوفش الشحنة فبيكتب pickup: false، واسم الشركة بيفضل محفوظ
+export const pickupChecks = c => !!c?.pickup || PICKUP_NAME.test(String(c?.courier || ''));
+
 // علامات الفرز للتجهيز (نفس قواعد لوحة الطلبات القديمة). مابنخزنش العنوان نفسه، بس النتيجة.
 const OK_COURIERS = /سحاب|لوجستيك|سمسا|smsa|sahab|logistic/i;
 function sallaChecks(o, ship) {
@@ -66,7 +72,7 @@ function sallaChecks(o, ship) {
     international: !!(o.features?.is_international || (to.country_code && to.country_code !== 'SA')),
     bankTransfer: pm === 'bank',
     cod: pm === 'cod',
-    pickup: !!(o.features?.pickable || o.shipping?.type === 'pickup' || o.delivery_method === 'pickup' || ship.type === 'pickup' || o.order_branches?.length),
+    pickup: !!(o.features?.pickable || o.shipping?.type === 'pickup' || o.delivery_method === 'pickup' || pickupShip(ship) || PICKUP_NAME.test(String(courier || '')) || o.order_branches?.length),
     gift: !!(o.receiver || o.urls?.gift_confirmation || o.is_gift),
     // مفيش بيانات شحن في الرد ده (السحب الدوري) = مانعرفش، فمانمسحش اللي اتعرف قبل كده من شحنة الطلب
     courier: courier ? (OK_COURIERS.test(String(courier)) ? null : String(courier)) : undefined,

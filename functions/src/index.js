@@ -16,7 +16,7 @@ import * as cs from './csbot.js';
 import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
-import { normalizeSallaOrder } from './normalize/salla.js';
+import { normalizeSallaOrder, pickupChecks } from './normalize/salla.js';
 import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
@@ -705,7 +705,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   if (dryRun !== false && !refs) await autoPickups(brandId, brand, rules).catch(e => console.warn('pickups', e.message));
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
   const snap = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', ['under_review', 'in_progress']).get();
-  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
+  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', pickupChecks(c) && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,

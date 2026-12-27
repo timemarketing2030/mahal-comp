@@ -4,6 +4,7 @@ import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
 import { slimItems, withOpts } from './item-options.js';
 import { CH_NAME } from './channel-issue-model.js';
+import { pickupChecks } from './normalize/salla.js';
 
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
@@ -25,7 +26,7 @@ export function packView(id, b) {
 }
 
 // اتصدر من لوحة المتجر نفسها ومش في أي تجميعة: «تم التنفيذ» ولسه شركة الشحن ماستلمتوش، ومش استلام من الفرع
-export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !o.checks?.pickup && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
+export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !pickupChecks(o.checks) && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
 
 // التجميعة اللي اتعملت من غير اختيارات العميل (قايمة الطلبات في سلة مابتبعتهاش) بتتكمّل من سلة مرة واحدة وتتحفظ.
 // lines = { <رقم الطلب الداخلي>: [سطور order-lines.js] }. طلب سلة ماردّتش عليه بيفضل زي ما هو ويتجرب المرة الجاية.

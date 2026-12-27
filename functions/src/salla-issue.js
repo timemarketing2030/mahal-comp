@@ -3,7 +3,7 @@
 // 1) لو شركة الشحن من اللي بتتحول (rules.convertMatch، مش الدولي) → نغيّرها للشركة المحددة بنفس سعر الشحن قبل الإصدار.
 // 2) «إنشاء بوليصة شحن» من أوامر الطلبات في سلة (POST orders/actions create_shipping_policy).
 // الطلبات اللي بتتصدر هي اللي في مرحلة «بانتظار الإصدار» في لوحة الطلبات، وبنفحصها تاني هنا بقواعد البراند.
-import { sallaOrderUrl } from './normalize/salla.js';
+import { pickupShip, sallaOrderUrl } from './normalize/salla.js';
 import { slimItems } from './item-options.js';
 import { getFirestore } from 'firebase-admin/firestore';
 import { resolveSecret } from './sync.js';
@@ -53,10 +53,10 @@ export function shipToOf(det) {
   return out;
 }
 
-// استلام من الفرع؟ شحنة الطلب في سلة هي المرجع (type: pickup)، والعلامات بديل لو الشحنة ماوصلتش.
+// استلام من الفرع؟ شحنة الطلب في سلة هي المرجع (type: pickup أو شركة شحن اسمها «الاستلام من الفرع»)، والعلامات بديل لو الشحنة ماوصلتش.
 export function isPickup(found, shipments, flags = '') {
   const list = (Array.isArray(shipments) ? shipments : []).filter(s => s?.type && s.type !== 'return');
-  if (list.length) return list.some(s => s.type === 'pickup');
+  if (list.length) return list.some(pickupShip);
   return !!found?.features?.pickable || /pickup/i.test(found?.shipping?.type || found?.delivery_method || '') || /استلام (من )?(ال)?فرع/.test(String(flags || ''));
 }
 const amountOf = found => Number(found?.total?.amount ?? found?.amounts?.total?.amount ?? 0) || 0;
