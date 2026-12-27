@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
 import { matchCity, parseAddress, amazonRecipientOf, missingOf, channelRules, channelHold, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
-import { aramexShip, channelPlan, setInvoice, bundleOriginalInvoices } from '../src/bundles.js';
+import { aramexShip, channelPlan, channelBoard, addChannelOrders, setInvoice, bundleOriginalInvoices } from '../src/bundles.js';
 import { packView } from '../src/packing.js';
 import { SKIP_COLLECTIONS } from '../src/backup-model.js';
 
@@ -100,6 +100,20 @@ test('قاعدة المنصة بتوقف الطلب من السيرفر، وال
     await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: { ...TO, phone: '' } }, RULES, 'me'), /الجوال/);
     assert.equal(sent.length, 0);
   });
+});
+
+test('ملاحظة على طلب المنصة: «وقّف» بيمنع إصداره وإضافته من السيرفر، ومابيتلخبطش مع رقم زيه في سلة', async () => {
+  const D = seed(), db = memDb(D), N = `${B}/m/fulfillment/notes`;
+  D[`${N}/402-1`] = { text: 'بتاع سلة', hold: true };
+  assert.deepEqual((await channelBoard(db, 'w', 'b', 'amazon')).notes, {});
+  D[`${N}/amazon_402-1`] = { text: 'مستنيين رد', hold: true, byName: 'رحاب' };
+  assert.equal((await channelBoard(db, 'w', 'b', 'amazon')).notes['402-1'].text, 'مستنيين رد');
+  await withAramex(okShip, async sent => {
+    assert.match((await channelPlan(db, 'w', 'b', 'amazon', RULES)).orders[0].hold, /مستنيين رد — رحاب/);
+    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /موقوف/);
+    assert.equal(sent.length, 0);
+  });
+  await assert.rejects(addChannelOrders(db, 'w', 'b', 'amazon', ['402-1'], 'me'), /موقوف/);
 });
 
 test('فاتورة المنصة بتترفع على الطلب، بتنزل مع التجميعة، ومابتدخلش النسخة الاحتياطية', async () => {
