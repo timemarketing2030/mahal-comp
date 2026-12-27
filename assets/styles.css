@@ -1424,3 +1424,19 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .lp-t .lp-site { color:#16a34a; -webkit-line-clamp:1; }
 .chat-toast { position:fixed; bottom:84px; left:50%; transform:translateX(-50%); background:#1f2937; color:#fff; padding:8px 16px; border-radius:20px; z-index:9999; font-size:.9em; max-width:90vw; }
 .seen-pill { min-width:36px; }
+
+/* الدعم الفني: زرار 🛠️ جنب الجرس، حوار الملاحظة، وصفحة الملاحظات */
+.sup-btn { margin-inline-start:auto; flex:none; min-height:38px; padding:4px 12px; border:1px solid var(--line); border-radius:20px; background:var(--card); color:inherit; cursor:pointer; white-space:nowrap; }
+header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width:0; }
+@media (max-width:640px) { .sup-btn { padding:4px 8px; border:0; background:none; font-size:1.2em; } .sup-btn span { display:none; } header.top { gap:8px; } }
+.sup-c { outline:0; } .sup-c textarea { box-sizing:border-box; } .sup-c .btn, .sup .btn { min-height:40px; padding:6px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; }
+.sup-c .btn.sup-rec { background:#b3261e; border-color:#b3261e; color:#fff; font-variant-numeric:tabular-nums; } .sup-c [hidden] { display:none; }
+.sup-err { color:#b3261e; font-size:.9em; margin-top:8px; }
+.sup-files { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; } .sup-files:empty { display:none; }
+.sup-f { position:relative; display:block; } .sup-f img { display:block; width:88px; height:88px; object-fit:cover; border-radius:10px; border:1px solid var(--line); }
+.sup-f.aud { display:flex; align-items:center; gap:8px; width:100%; max-width:420px; } .sup-f.aud span { flex:none; } .sup-f.aud audio { flex:1; width:0; min-width:0; height:38px; }
+.sup-x { width:30px; height:30px; padding:0; border:0; border-radius:50%; background:#2b2f36; color:#fff; cursor:pointer; flex:none; } .sup-f:not(.aud) .sup-x { position:absolute; top:3px; inset-inline-end:3px; }
+.sup, .sup-list { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0; } .sup-n { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0; }
+.sup-h { display:flex; justify-content:space-between; align-items:start; gap:10px; } .sup-h b, .sup-h small { display:block; } .sup-h .pill { flex:none; }
+.sup-t { white-space:pre-line; overflow-wrap:anywhere; } .sup-ctx { overflow-wrap:anywhere; }
+.sup-rs { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; } .sup-rs > div { padding:10px 12px; border-radius:12px; background:#f7f5f0; min-width:0; } .sup-rs > .team { background:#e6f4ea; }

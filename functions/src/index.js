@@ -53,6 +53,7 @@ import { modRole, anyRole } from './roles.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
+import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
 import { gotPatch, stageTimes } from './task-stage.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
@@ -1424,6 +1425,46 @@ export const chatUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, 
   await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: type,
     metadata: { contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(name)}`, metadata: { firebaseStorageDownloadTokens: token, by: me.email } } });
   return { url: `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`, name, type, size: buf.length };
+});
+// ملاحظات الدعم الفني (support.js): list | upload | send | reply | status. القراية من هنا كمان: مدير النظام الكل، وأي حد بتاعته بس
+const supportUrl = path => `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}`;
+export const support = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const me = await chatMember(req), d = req.data || {}, col = db.collection(`${WS}/supportNotes`);
+  if (d.action === 'list') {
+    const as = isSupport(me) ? String(d.as || '').toLowerCase() : me.email; // as: «شوف بعينه»
+    const docs = (await (as ? col.where('by', '==', as) : col.orderBy('at', 'desc').limit(300)).get()).docs;
+    return { notes: docs.map(x => ({ ...x.data(), id: x.id })).sort((a, b) => b.at.localeCompare(a.at)) };
+  }
+  if (d.action === 'upload') {
+    const buf = Buffer.from(String(d.data || ''), 'base64'), name = chat.cleanFileName(d.name), type = String(d.type || '').slice(0, 80);
+    const bad = checkSupportFile({ type, size: buf.length });
+    if (bad) throw new HttpsError('invalid-argument', bad);
+    const path = `support/${Date.now()}-${randomBytes(4).toString('hex')}-${name}`, token = randomUUID();
+    await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: type,
+      metadata: { contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(name)}`, metadata: { firebaseStorageDownloadTokens: token, by: me.email } } });
+    return { url: `${supportUrl(path)}?alt=media&token=${token}`, name, type, size: buf.length };
+  }
+  const isNew = d.action === 'send';
+  if (!isNew && !/^[\w-]{1,40}$/.test(String(d.id || ''))) throw new HttpsError('invalid-argument', 'ملاحظة مش معروفة.');
+  const ref = isNew ? col.doc() : col.doc(d.id);
+  const r = await db.runTransaction(async tx => {
+    const cur = isNew ? null : (await tx.get(ref)).data() || null;
+    let out; try { out = applySupport(cur, me, d, { prefix: supportUrl('support/') }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    tx.set(ref, out.doc); return out;
+  });
+  const key = 'support:' + ref.id, link = '#/all/support', from = { email: me.email, name: me.name || '' };
+  // الملاحظة خلاص اتحفظت: لو الإشعار وقع مانقولش للشخص إنها فشلت
+  try {
+    if (r.tell === 'support') {
+      const to = (await allMembers()).filter(m => isSupport(m) && !m.disabled && m.email !== me.email).map(m => m.email);
+      await notifyUsers(to, { type: 'support', key, title: `🛠️ ${isNew ? 'ملاحظة' : 'رد على ملاحظة'} من ${me.name || me.email}`, body: supportPreview(isNew ? r.doc : r.doc.replies.at(-1)), link }, from);
+    } else if (r.tell === 'owner') {
+      await notifyUsers([r.doc.by], { type: 'support', key, title: d.action === 'reply' ? '🛠️ الدعم الفني رد على ملاحظتك' : '✅ ملاحظتك اتصلّحت', body: supportPreview(d.action === 'reply' ? r.doc.replies.at(-1) : r.doc), link }, from);
+    }
+    if (d.action === 'status' && r.doc.status === 'done') await clearNotices(key, { to: (await allMembers()).filter(isSupport).map(m => m.email).filter(e => e !== r.doc.by) });
+    if (d.action === 'status' && r.doc.status !== 'done') await clearNotices(key, { to: [r.doc.by] }); // اتراجع عن «خلصت»
+  } catch (e) { console.warn('support notice', e.message); }
+  return { id: ref.id };
 });
 // تفاعل/تعديل/مسح رسالة: react (أي حد في الشات) · edit (صاحبها خلال يوم) · delete (صاحبها أو المدير)
 export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, async req => {

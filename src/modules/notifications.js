@@ -4,7 +4,7 @@ import { notifications, onNotifications } from '../core/presence.js';
 import { MODULES } from './index.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 
-const TYPE_ICON = { chat: '💬', report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔' };
+const TYPE_ICON = { chat: '💬', report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔', support: '🛠️' };
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
 // مجرد ما تشوف الإشعارات بتتعلّم مقروءة (مفيش زرار «اتقرا»). اللي كانت جديدة تفضل منوّرة لحد ما تقفل القايمة.

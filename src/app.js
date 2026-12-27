@@ -311,6 +311,8 @@ function renderShell(brand, mods, main, active) {
 
   // الجرس بيفتح قايمة عايمة (آخر الإشعارات + امسح الكل + لينك الصفحة كلها)
   const bell = h('a', { class: 'bell', href: `#/${here}/notifications`, title: 'الإشعارات', onclick: e => { e.preventDefault(); e.stopPropagation(); toggleNotePanel(bell, here); } }, '🔔', h('b', { class: 'badge' }));
+  // «شوف بعينه»: الإرسال مقفول عشان الملاحظة ماتطلعش باسم حد تاني
+  const sup = ctx.member && !ctx.viewAs ? h('button', { class: 'sup-btn', title: 'ملاحظة للدعم الفني', 'aria-label': 'ملاحظة للدعم الفني', onclick: () => import('./core/support.js').then(m => m.openSupport(store)).catch(e => uiAlert('⚠️ ماقدرناش نفتح الملاحظة. ' + e.message)) }, '🛠️', h('span', {}, ' ملاحظة')) : null;
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
@@ -324,7 +326,7 @@ function renderShell(brand, mods, main, active) {
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },
-      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${navOf(active).icon} ${navOf(active).name}` : ''), bell),
+      h('header', { class: 'top' }, menuBtn, brand ? brandLogo(brand, 30) : null, h('h1', {}, active ? `${navOf(active).icon} ${navOf(active).name}` : ''), sup, bell),
       ctx.viewAs ? h('div', { class: 'viewas-bar' }, `👁️ بتشوف المنصة بعين ${ctx.viewAs.name}. أي حركة هنا بتتسجل باسمك انت.`,
         h('button', { onclick: () => { sessionStorage.removeItem('mahal_viewas'); location.hash = '#/'; location.reload(); } }, 'رجوع لحسابي')) : null,
       ctx.viewAs ? null : pushBar(),
