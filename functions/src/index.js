@@ -1513,7 +1513,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => ({ id: d.id, ...d.data() })),
-    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
+    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms, api.pulled) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
     attrib: attrib.docs.map(d => ({ id: d.id, ...d.data() })),
@@ -1528,7 +1528,7 @@ async function brandSummary(brandId, from, to, light = false) {
     for (const mod of ['sales', 'influencers', 'ads', 'seo']) if (m.brands?.[brandId]?.modules?.[mod] === 'manager') (s.owners[mod] ||= []).push(m.name || d.id);
   }
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
-    adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };
+    adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [], adGaps: api?.gaps || [] };
 }
 
 // الحسابات الإعلانية المشتركة: workspaces/mahal/adAccounts/<platform>_<accountId>/days/<date> {campaigns:[…], currency}
@@ -1545,8 +1545,9 @@ async function adsFromAccountDays(brand, from, to) {
     days[k] = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
   }));
   // المنصة بتتحسب من الحملات بس لو حسابها اتسحب فعلًا، وإلا يفضل الإدخال اليدوي
-  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(acc.sourceSlot))];
-  return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms };
+  const synced = sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync);
+  const platforms = [...new Set(synced.map(acc.sourceSlot))];
+  return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms, ...acc.adsCoverage(synced, days, from, to, riyadhToday()) };
 }
 
 // الحملات اللي ظهرت في حساب إعلاني آخر 60 يوم (لشاشة اختيار الحملات)، والحسابات المتاحة
