@@ -230,3 +230,17 @@ export function dueMeetings(chats, now = Date.now()) {
   return chats.filter(c => c?.meeting && c.meetAt && !c.meetReminded && ms(c.meetAt) - now <= REMIND_BEFORE && now - ms(c.meetAt) < 5 * 60e3 && Array.isArray(c.members) && c.members.length)
     .map(c => ({ id: c.id, name: String(c.name || '').replace(/^📞\s*/, '') || 'اجتماع', members: c.members, mins: Math.max(0, Math.round((ms(c.meetAt) - now) / 60e3)) }));
 }
+
+// مين فاتح (زي واتساب): من الجلسات. المتصفح بينبض كل دقيقة والشاشة ظاهرة والشخص بيتحرك،
+// فآخر نبضة من أقل من دقيقتين ونص والجلسة ماتقفلتش = متصل دلوقتي. غير كده «آخر ظهور» = أحدث نبضة.
+export const ONLINE_MS = 150e3;
+export function presenceOf(sessions, now = Date.now()) {
+  const out = {};
+  for (const s of sessions || []) {
+    const em = String(s.email || '').toLowerCase(), at = s.lastSeen ? new Date(s.lastSeen).getTime() : 0;
+    if (!em || !at) continue;
+    const on = !s.end && now - at < ONLINE_MS, p = out[em];
+    if (!p || at > p.t) out[em] = { t: at, on: on || !!p?.on }; else if (on) p.on = true;
+  }
+  return Object.fromEntries(Object.entries(out).map(([em, p]) => [em, { seen: new Date(p.t).toISOString(), on: p.on }]));
+}

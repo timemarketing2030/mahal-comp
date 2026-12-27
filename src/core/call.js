@@ -207,6 +207,10 @@ function prejoin(C) {
 }
 // ── الأجهزة: السماعة (ومنها البلوتوث) والمايك والكاميرا ──
 const DEVS = [['audioinput', '🎤 المايك'], ['audiooutput', '🔊 السماعة'], ['videoinput', '📷 الكاميرا']];
+// اسم مفهوم لمخرج الصوت من اسم الجهاز اللي المتصفح بيديه
+export const outName = label => { const l = String(label || '');
+  return /bluetooth|airpods|buds|hands-?free|بلوتوث/i.test(l) ? '🎧 بلوتوث' + (/bluetooth$|^bluetooth/i.test(l.trim()) ? '' : ' · ' + l.replace(/\s*\(.*?\)\s*/g, ' ').trim().slice(0, 24))
+    : /earpiece|receiver|handset|سماعة الأذن/i.test(l) ? '📱 سماعة الجوال' : /speaker ?phone|speaker|مكبر/i.test(l) ? '🔊 سبيكر' : /wired|headphone|headset|usb/i.test(l) ? '🎧 سماعة سلك' : l; };
 async function drawDevices(C) {
   const r = C.room; if (!r) return;
   const rows = [];
@@ -214,7 +218,14 @@ async function drawDevices(C) {
     let list = [];
     try { list = (await C.LK.Room.getLocalDevices(kind, false)).filter(d => d.deviceId && d.label); } catch { /* المتصفح مابيعرضهاش */ }
     if (cur !== C) return;
-    if (!list.length) { rows.push(h('p', { class: 'cd-row' }, h('span', {}, label), h('small', {}, kind === 'audiooutput' ? 'الجهاز هو اللي بيختارها. وصّل سماعة البلوتوث من إعدادات الجهاز وهتتحوّل عليها.' : kind === 'videoinput' ? 'افتح الكاميرا مرة عشان الكاميرات تظهر هنا.' : 'افتح المايك مرة عشان المايكات تظهر هنا.'))); continue; }
+    // مخرج الصوت: أزرار كبيرة (سبيكر / سماعة الجوال / بلوتوث) بدل قايمة
+    if (kind === 'audiooutput' && list.length) {
+      const real = list.filter(d => d.deviceId !== 'default' && d.deviceId !== 'communications'), outs = real.length ? real : list, now = r.getActiveDevice(kind);
+      rows.push(h('div', { class: 'cd-row cd-out' }, h('span', {}, label), h('div', { class: 'cd-outs' }, outs.map(d => h('button', { class: 'cd-o' + (d.deviceId === now ? ' on' : ''), onclick: async () => { C.note = ''; try { await r.switchActiveDevice(kind, d.deviceId); } catch (e) { C.note = 'التبديل مانفعش: ' + (e?.message || 'جرّب تاني'); } if (cur === C) { top(C); drawDevices(C); } } }, outName(d.label))))));
+      if (outs.length < 2) rows.push(h('p', { class: 'cd-row' }, h('small', {}, 'المتصفح ده مش بيعرض غير مخرج واحد. للتبديل بين السبيكر وسماعة الجوال والبلوتوث استخدم إعدادات الصوت في الجهاز نفسه.')));
+      continue;
+    }
+    if (!list.length) { rows.push(h('p', { class: 'cd-row' }, h('span', {}, label), h('small', {}, kind === 'audiooutput' ? 'المتصفح ده مابيسمحش باختيار السماعة من جوه الصفحة. الصوت بيطلع من اللي الجهاز مختاره: وصّل البلوتوث وهيتحوّل عليه، ومن شريط الصوت في الجهاز تختار سبيكر أو سماعة الجوال.' : kind === 'videoinput' ? 'افتح الكاميرا مرة عشان الكاميرات تظهر هنا.' : 'افتح المايك مرة عشان المايكات تظهر هنا.'))); continue; }
     const sel = h('select', { 'aria-label': label, onchange: async () => { C.note = ''; try { await r.switchActiveDevice(kind, sel.value); } catch (e) { C.note = 'التبديل مانفعش: ' + (e?.message || 'جرّب جهاز تاني'); } if (cur === C) top(C); } }, list.map(d => h('option', { value: d.deviceId }, d.label)));
     const now = r.getActiveDevice(kind); if (now && list.some(d => d.deviceId === now)) sel.value = now;
     rows.push(h('label', { class: 'cd-row' }, h('span', {}, label), sel));

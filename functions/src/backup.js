@@ -91,6 +91,16 @@ async function platformTabs() {
     tabs.push({ tab, header: t.header, rows: t.rows });
     index.push({ tab, source: g.rel, rows: t.rows.length, truncated: t.truncated, note: g.rel === 'events' ? `آخر ${EVENTS_DAYS} يوم` : '' });
   }
+  // الأقسام اللي للإدارة بس (زي الموردين): تاب لكل قسم فيه كل البراندات
+  const brands = await db().collection(`${WS}/brands`).get();
+  for (const mod of B.MANAGERS_ONLY) {
+    const docs = [];
+    for (const b of brands.docs) for (const d of (await b.ref.collection('m').doc(mod).collection('list').get()).docs) { const { photos, ...x } = d.data(); docs.push({ id: d.id, data: { brandId: b.id, ...x, photos: photos?.length || 0 } }); } // الصور نفسها على Firebase بس
+    if (!docs.length) continue;
+    const t = B.toTable(docs), tab = B.tabName(`m/${mod}`);
+    tabs.push({ tab, header: t.header, rows: t.rows });
+    index.push({ tab, source: `brands/*/m/${mod}/list`, rows: t.rows.length, truncated: t.truncated });
+  }
   const sheet = (await db().doc(`${WS}/backup/${PLATFORM}`).get()).data()?.sheet;
   return { tabs, index, sheetId: sheet?.id || null, name: 'المنصة' };
 }

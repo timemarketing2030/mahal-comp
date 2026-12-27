@@ -13,6 +13,10 @@ export const SKIP_COLLECTIONS = new Set(['secrets', 'orders_raw', 'sessions', 'n
 // نفس الفكرة لمسارات بعينها: بيانات عملاء المبيعات فيها أرقامهم صريحة وصور محادثاتهم، فمابتروحش شيت
 export const SKIP_PATHS = new Set(['carts', 'contacts', 'customers', 'followups', 'leads', 'owners', 'pace', 'plans', 'proofs', 'replies', 'sends'].map(c => `m/sales/${c}`));
 
+// أقسام للإدارة بس (زي الموردين): مابتتكتبش في شيت البراند (ممكن يتشارك مع الفريق)، ومكانها شيت «المنصة»
+export const MANAGERS_ONLY = ['suppliers'];
+for (const m of MANAGERS_ONLY) for (const c of ['list', 'photos']) SKIP_PATHS.add(`m/${m}/${c}`);
+
 // أي حقل اسمه شبه مفتاح/توكن/باسورد بيتشال في أي مستوى
 const SECRET_KEY = /(token|secret|password|passwd|apikey|api_key|private_?key|client_?secret|credential|^key$|refresh)/i;
 
