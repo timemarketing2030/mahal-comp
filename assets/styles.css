@@ -1371,3 +1371,10 @@ button.td-chip { border:1px solid var(--line); background:var(--card); color:inh
 .funnel-row i { display:block; height:12px; border-radius:6px; background:var(--line,#e5e0d6); overflow:hidden; } .funnel-row i b { display:block; height:100%; background:var(--accent,#c9a227); }
 @media (max-width:600px) { .funnel-row { grid-template-columns:minmax(0,1fr) auto 48px; } .funnel-row i { grid-column:1 / -1; grid-row:2; } }
 .btn.auto-go { min-height:38px; padding:5px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; }
+/* مين فاتح: نقطة خضرا على الصورة، وآخر ظهور */
+.av.on { position:relative; }
+.av.on::after { content:''; position:absolute; bottom:-1px; inset-inline-end:-1px; width:30%; height:30%; min-width:8px; min-height:8px; border-radius:50%; background:#22c55e; border:2px solid #fff; box-sizing:border-box; }
+.chat-head .chat-title small.on { color:#16a34a; }
+.chat-head .sub-on { color:#16a34a; cursor:pointer; white-space:nowrap; }
+.seen-at { display:block; font-size:.78em; }
+.seen-at.on { color:#16a34a; }

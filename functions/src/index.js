@@ -1443,7 +1443,14 @@ export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 },
     if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك.');
     list = all.filter(m => chat.canChat(m, id, doc));
   }
-  return list.map(m => ({ email: m.email, name: m.name || m.email }));
+  // مين فاتح وآخر ظهور: من جلسات آخر 3 أيام بس (اللي أقدم من كده مابيظهرلوش آخر ظهور)
+  let pres = {};
+  try {
+    const since = new Date(Date.now() - 3 * 864e5);
+    const ss = await db.collection(`${WS}/sessions`).where('lastSeen', '>=', since).select('email', 'lastSeen', 'end').get();
+    pres = chat.presenceOf(ss.docs.map(d => { const x = d.data(); return { email: x.email, lastSeen: x.lastSeen?.toDate?.() || x.lastSeen, end: x.end || null }; }));
+  } catch (e) { console.warn('chatPeople presence', e.message); }
+  return list.map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email.toLowerCase()] || {}) }));
 });
 
 const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });

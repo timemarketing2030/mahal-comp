@@ -335,7 +335,9 @@ function demoStore() {
       const p = String(chat || '').split('~'), c = (db.chats || {})[chat];
       const ok = m => !chat || chat === 'all' || ((p[0] === 'dm' || p[0] === 'me') ? p.slice(1).includes(m.email) : p[0] === 'g' ? !!c?.members?.includes(m.email)
         : (m.isOwner || m.isAdmin) ? true : !m.brands?.[p[1]] ? false : p[0] === 'b' ? true : !!(m.brands[p[1]].manager || m.brands[p[1]].modules?.[p[2]]));
-      return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email }));
+      // مين فاتح وآخر ظهور (زي presenceOf في السيرفر)
+      const pres = {}; for (const x of db.sessions || []) { const t = Date.parse(x.lastSeen || ''); if (!t) continue; const on = !x.end && Date.now() - t < 150e3, p = pres[x.email]; if (!p || t > p.t) pres[x.email] = { t, on: on || !!p?.on }; else if (on) p.on = true; }
+      return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email] ? { seen: new Date(pres[m.email].t).toISOString(), on: pres[m.email].on } : {}) }));
     },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
