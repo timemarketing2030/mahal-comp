@@ -80,3 +80,8 @@ test('salla: نفس الشكل الموحّد', async () => {
   assert.equal(o.items[0].qty, 2);
   assert.equal(o.customer.city, 'جدة');
 });
+
+test('salla: الطلب الممسوح من لوحة سلة = ملغي (لا مفتوح ولا مبيعات)', async () => {
+  const o = await normalizeSallaOrder({ id: 1, reference_id: 2, status: { slug: 'deleted' }, amounts: { total: { amount: 50, currency: 'SAR' } }, items: [] }, { brandId: 'x' });
+  assert.equal(o.status, 'cancelled'); assert.equal(o.rawStatus, 'deleted');
+});

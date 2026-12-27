@@ -62,18 +62,26 @@ export function campRows(rows) {
   const sorted = rows.slice().sort((a, b) => (+a.o || 0) - (+b.o || 0)), head = sorted.shift()?.v || [];
   return sorted.map(r => Object.fromEntries(head.map((k, i) => [k, r.v?.[i] ?? ''])));
 }
+// مدير النظام يقدر يشتغل على أي قطعة، بس اللي مش بدوره «واقف عند غيره»: بيتقسم بالمرحلة وصاحبها
+export const splitMine = (pieces, roles) => {
+  const own = pieces.filter(canDoWith(roles.filter(r => r !== 'admin')));
+  return { own, others: roles.includes('admin') ? pieces.filter(p => !own.includes(p)) : [] };
+};
+export const waitingBy = (pieces, team) => Object.keys(STAGES).map(k => ({ stage: k, name: STAGES[k][0], n: pieces.filter(p => p.stage === k).length, late: pieces.filter(p => p.stage === k && isLate(p)).length,
+  who: (team || []).filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name) })).filter(x => x.n);
 // عدّاد «صفحتي»: كام قطعة مستنية الشخص ده وكام منهم متأخر
 export async function myCount(store, email, brand) {
   const R = await remoteDb(store, 'studio', brand, email);
   const em = String(email || R.email || '').toLowerCase();
   const me = await R.one('rows', 'team__' + em);
   if (!me) return null;
-  const mine = livePieces(piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')))).filter(canDoWith(rolesOf(me)));
   const roles = rolesOf(me);
+  const { own: mine, others } = splitMine(livePieces(piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')))), roles);
+  const team = others.length ? (await R.list('rows', R.F.where('s', '==', 'الفريق')).catch(() => [])).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) })) : [];
   // اللي يقدر يفتح كامبين (الميديا باير، المعتمد، المدير، المالك، مدير النظام): كام كامبين شغالة، حتى لو صفر، عشان فتح الكامبين يبان في صفحته
   let camps = null;
   if (CAMP_ROLES.some(r => roles.includes(r))) { const rows = await R.list('rows', R.F.where('s', '==', 'الكامبينات')).catch(() => null); if (rows) camps = { active: campRows(rows).filter(c => c.id && c.status === 'active').length }; }
-  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps,
+  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps, others: waitingBy(others, team),
     list: mine.slice().sort((a, b) => isLate(b) - isLate(a) || String(a.stage_since).localeCompare(String(b.stage_since))).map(p => ({ text: String(p.final_idea || p.summary || p.id).slice(0, 120), sub: [STAGES[p.stage][0], p.deadlines?.[p.stage] ? (isLate(p) ? '⚠️ متأخرة من ' : 'لحد ') + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ') })) };
 }
 
