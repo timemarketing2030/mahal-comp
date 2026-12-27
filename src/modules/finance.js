@@ -3,7 +3,7 @@
 // الأرقام من نفس حساب السيرفر (accountingSummary)، فالتقرير والقسم الداخلي دايمًا متطابقين.
 import { h, money, empty, brandLogo } from '../core/ui.js';
 import { roleIn } from '../core/permissions.js';
-import { payrollTab, deptTable, mergeDepts } from './accounting/index.js';
+import { payrollTab, deptTable, mergeDepts, adGapText } from './accounting/index.js';
 
 const riyadh = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
 const ymOf = d => d.slice(0, 7);
@@ -186,8 +186,10 @@ export async function render({ store, member, brands = [] }) {
         row('الطلبات', x => String(x.orders)),
         row('مرتجعات (مش داخلة في الإيراد)', x => x.refunds))));
 
+    const gaps = r.brands.flatMap(b => (b.adGaps || []).map(g => (multi ? b.name + ': ' : '') + adGapText(g)));
     const warn = r.brands.filter(b => b.days.some(d => d.missingItems)).map(b => b.name);
     box.replaceChildren(h('div', {}, head, hero,
+      gaps.length ? h('div', { class: 'acc-warn' }, gaps.map(g => h('p', {}, '⚠️ ', g))) : null,
       cards ? [h('h4', {}, 'كل براند لوحده'), cards] : null,
       h('h4', {}, 'قايمة الدخل'), pl,
       (() => { const d = deptTable(mergeDepts(r.brands), cur); return d ? [h('h4', {}, multi ? '🏢 أرباح الأقسام (كل البراندات)' : '🏢 أرباح الأقسام'), d] : null; })(),

@@ -153,6 +153,7 @@ function doPost(e) {
       case 'prodRename': data = withLock(() => prodRename(user, p)); break;
       case 'seasonOff': data = withLock(() => seasonOff(user, p)); break;
       case 'libMark': data = withLock(() => libMark(user, p)); break;
+      case 'planRetime': data = withLock(() => planRetime(user, p)); break;
       case 'planDecide': data = withLock(() => planDecide(user, p)); break;
       case 'passkeyRegOptions': data = passkeyRegOptions(user, req.token); break;
       case 'passkeyRegister': data = passkeyRegister(user, req.token, p); break;
@@ -1249,7 +1250,7 @@ function planUpload(user, p) {
     id: 'M' + yymm + '-' + String(k + 1).padStart(2, '0'), created_at: now, created_by_email: user.email, created_by_name: user.name,
     kind: 'خطة', source_platform: 'الخطة الشهرية', link: r.ref || '', summary: r.idea, how_to_apply: r.notes || '', final_idea: r.idea,
     content_type: ['بوست', 'ريل', 'ستوري', 'كاروسيل'].indexOf(r.type) >= 0 ? r.type : 'بوست', needs_shoot: r.shoot === 'تصوير' ? 'نعم' : 'لا', brief: r.caption || '', caption: r.caption || '', script: r.script || '',
-    product: r.product || '', publish_date: r.date || '', plan: month, deadlines: {}, stage: 'plan_review', stage_since: now, updated_at: now,
+    product: r.product || '', publish_date: r.date || '', plan: month, deadlines: planStageDl(month, 'plan_review'), stage: 'plan_review', stage_since: now, updated_at: now,
     log: [logEntry(user, 'رفع الخطة الشهرية')]
   }));
   const sh = ideasSheet();
@@ -1329,18 +1330,25 @@ function planSnapshot(user, month) {
   if (rows.length) plWrite(SH_PARCH, month, rows, user);
   return rows.length;
 }
-function planBatchDeadlines(pub0, month) {
-  const pub = pub0 || (month + '-01');
-  const today = ymd(new Date());
-  const y = +pub.slice(0, 4), m = +pub.slice(5, 7), d = +pub.slice(8, 10);
-  const batch = d <= 10 ? 1 : (d <= 20 ? 2 : 3);
-  const mkd = (yy, mm, dd) => { const last = new Date(Date.UTC(yy, mm, 0)).getUTCDate(); return Utilities.formatDate(new Date(Date.UTC(yy, mm - 1, Math.min(dd, last), 12)), 'UTC', 'yyyy-MM-dd'); };
-  const shift = (s, n) => Utilities.formatDate(new Date(new Date(s + 'T12:00:00Z').getTime() + n * 864e5), 'UTC', 'yyyy-MM-dd');
-  const cl = s => s < today ? today : s;
-  let design;
-  if (batch === 3) design = mkd(y, m, 5);
-  else design = mkd(m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1, batch === 1 ? 22 : 29);
-  return { shoot: cl(shift(design, -3)), edit: cl(design), final_ok: cl(shift(design, 1)), ready: pub0 || '', batch: batch };
+// مواعيد الخطة من times.js (مشترك مع الواجهة): 3 دفعات، ولو الخطة اتأخرت الأيام الباقية بتتقسم عليهم
+function planBatchDeadlines(pub0, month) { return G.times.piece(pub0, month, ymd(new Date())); }
+const planStageDl = (month, stage) => { const o = {}; o[stage] = G.times.stage(month, stage, ymd(new Date())); return o; };
+// إعادة توزيع مواعيد القطع اللي لسه ماخلصتش (خطة اتأخرت أو اتغيّر ظرفها). المعتمد أو المتابعة
+function planRetime(user, p) {
+  if (!can(user, 'approver') && !can(user, 'manager')) throw new Error('توزيع المواعيد لـ' + whoS('approver') + ' أو المتابعة بس');
+  const month = String(p.month || '');
+  const P = planLoad(month), changed = [];
+  P.idx.forEach(r => {
+    const o = rowToObj(COLS, P.vals[r]);
+    if (['brief', 'review', 'script_ok', 'shoot', 'edit', 'final_ok'].indexOf(o.stage) < 0) return;
+    o.deadlines = G.times.retime(o.deadlines, o.stage, planBatchDeadlines(String(o.publish_date || '').slice(0, 10), month));
+    o.log.push(logEntry(user, 'وزّع المواعيد من جديد — دفعة ' + o.deadlines.batch));
+    o.updated_at = new Date().toISOString();
+    P.vals[r] = rowVals(o); changed.push(r);
+  });
+  if (!changed.length) throw new Error('مفيش قطع شغالة في خطة الشهر ده');
+  P.save(changed);
+  return { changed: changed.length };
 }
 function planDecide(user, p) {
   const P = planLoad(String(p.month)), stI = COLS.indexOf('stage');
@@ -1353,8 +1361,8 @@ function planDecide(user, p) {
   const go = p.decision !== 'return' && st === 'plan_ok';
   P.idx.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]);
-    if (p.decision === 'return') { setStage(o, 'plan_draft'); o.review_note = p.note; o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
-    else if (!go) { setStage(o, 'plan_ok'); o.log.push(logEntry(user, 'راجعت الخطة وبعتتها لـ' + whoS('approver'))); }
+    if (p.decision === 'return') { setStage(o, 'plan_draft'); o.deadlines = planStageDl(String(p.month), 'plan_draft'); o.review_note = p.note; o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
+    else if (!go) { setStage(o, 'plan_ok'); o.deadlines = planStageDl(String(p.month), 'plan_ok'); o.log.push(logEntry(user, 'راجعت الخطة وبعتتها لـ' + whoS('approver'))); }
     else {
       o.decision = 'خطة شهرية معتمدة';
       o.deadlines = planBatchDeadlines(String(o.publish_date || '').slice(0, 10), String(p.month));

@@ -68,6 +68,7 @@ import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
+import { studioDue } from './studio/due.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
@@ -1525,7 +1526,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const api = await adsFromAccountDays(brand, from, to);
   const s = acc.summarize({
     orders: orderList, costs: costs.docs.map(d => ({ id: d.id, ...d.data() })),
-    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
+    adsDays: api ? acc.mergeAds(adsDays, api.byDay, api.platforms, api.pulled) : adsDays, expenses: [...expenses.docs.map(d => d.data()), ...acc.payrollExpenses(payroll.docs.map(d => d.data()), brandId, { currency: brand.currency || 'SAR', perSar: paySet?.data()?.perSar || {} })],
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
     attrib: attrib.docs.map(d => ({ id: d.id, ...d.data() })),
@@ -1540,7 +1541,7 @@ async function brandSummary(brandId, from, to, light = false) {
     for (const mod of ['sales', 'influencers', 'ads', 'seo']) if (m.brands?.[brandId]?.modules?.[mod] === 'manager') (s.owners[mod] ||= []).push(m.name || d.id);
   }
   return { brandId, name: brand.name, currency: brand.currency || 'SAR', costCount: costs.size, ...s,
-    adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [] };
+    adCampaigns: api?.campaigns.slice(0, 40) || [], adCurrencies: api?.currencies || [], adGaps: api?.gaps || [] };
 }
 
 // الحسابات الإعلانية المشتركة: workspaces/mahal/adAccounts/<platform>_<accountId>/days/<date> {campaigns:[…], currency}
@@ -1557,8 +1558,9 @@ async function adsFromAccountDays(brand, from, to) {
     days[k] = Object.fromEntries(ds.docs.map(d => [d.id, d.data()]));
   }));
   // المنصة بتتحسب من الحملات بس لو حسابها اتسحب فعلًا، وإلا يفضل الإدخال اليدوي
-  const platforms = [...new Set(sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync).map(acc.sourceSlot))];
-  return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms };
+  const synced = sources.filter(x => accounts[`${x.platform}_${x.accountId}`]?.lastSync);
+  const platforms = [...new Set(synced.map(acc.sourceSlot))];
+  return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms, ...acc.adsCoverage(synced, days, from, to, riyadhToday()) };
 }
 
 // الحملات اللي ظهرت في حساب إعلاني آخر 60 يوم (لشاشة اختيار الحملات)، والحسابات المتاحة
@@ -3708,7 +3710,9 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
       }
     } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
   }
-  console.log('taskFollowup', today, notes.length);
+  // مواعيد خطة المحتوى (الخطة نفسها وتصوير/تصميم قطعها) لكل البراندات
+  const due = await studioDue(db, WS, notifyUsers, clearNotices, today).catch(e => { console.warn('studioDue', e.message); return 0; });
+  console.log('taskFollowup', today, notes.length, due);
 });
 
 export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'every day 08:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {

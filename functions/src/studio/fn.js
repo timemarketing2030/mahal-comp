@@ -79,7 +79,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null) {
     if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
     if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
     const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-    const opts = { friday: !!brand.modules?.content?.planFriday };
+    const opts = { friday: !!brand.modules?.content?.planFriday, content: brand.modules?.content || {} };
     const out = await db.runTransaction(async tx => {
       const snap = await tx.get(db.collection(`${base}/rows`));
       let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));

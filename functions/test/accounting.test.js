@@ -180,7 +180,7 @@ test('الإعداد مكتوب بين علامات تنصيص ويرجع الق
   assert.deepEqual(s.excludeList, ['امازون']);
 });
 
-import { campaignCounts, adsFromAccounts, mergeAds } from '../src/accounting.js';
+import { campaignCounts, adsFromAccounts, mergeAds, adsCoverage } from '../src/accounting.js';
 test('اختيار الحملات: بالكود وبكلمة في الاسم والاستبعاد', () => {
   const c = (campaignId, name) => ({ campaignId, name });
   assert.equal(campaignCounts(c('1', 'متجر - عود'), {}), true);
@@ -216,6 +216,20 @@ test('mergeAds keeps a manual override over the API number', () => {
   assert.equal(m['2026-12-01'].plat.snap.spend, 40);
   const n = mergeAds({ '2026-12-01': { plat: { snap: { spend: 40 } } } }, { '2026-12-01': { snap: 70 } }, ['snap']);
   assert.equal(n['2026-12-01'].plat.snap.spend, 70);
+});
+
+test('الأيام اللي الربط ماسحبهاش بتفضل على ملف الشهر بدل صفر، وبتطلع في الناقص', () => {
+  const src = [{ platform: 'google', accountId: '1' }, { platform: 'meta', accountId: '2' }];
+  const days = { google_1: { '2026-12-02': { campaigns: [{ campaignId: 'a', name: 'x', spend: 30 }] }, '2026-12-03': { campaigns: [] } },
+    meta_2: { '2026-12-02': { campaigns: [] } } };
+  const c = adsCoverage(src, days, '2026-12-01', '2026-12-04', '2026-12-04');
+  assert.deepEqual(c.gaps, [{ platform: 'google', days: ['2026-12-01'] }, { platform: 'meta', days: ['2026-12-01', '2026-12-03'] }]);
+  const sheet = Object.fromEntries(['01', '02', '03'].map(d => ['2026-12-' + d, { plat: { google: { spend: 100 }, fbnew: { spend: 10 } } }]));
+  const m = mergeAds(sheet, adsFromAccounts(src, days).byDay, ['google', 'meta'], c.pulled);
+  const sum = d => acc.adsSpend(m['2026-12-' + d]);
+  assert.equal(sum('01'), 110); // قبل أول سحب: الملف
+  assert.equal(sum('02'), 30);  // اتسحب: الربط
+  assert.equal(sum('03'), 10);  // جوجل اتسحب وصرفه صفر، وميتا واقفة فخانتها من الملف
 });
 
 test('الرواتب: الموظف على براندين بيتوزّع بالنسب، والشهري بيتوزّع على أيام الشهر', () => {

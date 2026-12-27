@@ -18,6 +18,14 @@ const chName = k => CH_NAMES[k] || k;
 // أرباح الأقسام (قاعدة اسلام): كل طلب لقسم واحد بالترتيب سيلز ← كوبون بلوجر ← حملة إعلانات ← سيو (عميل أول مرة جاي أورجانيك) ← المتجر،
 // وكل قسم بيتخصم منه تكلفته هو (صرف الإعلانات، فلوس البلوجرز). بيتعرض هنا وفي الحسابات المجمّعة.
 const DEPTS = [['sales', '👥 فريق السيلز'], ['influencers', '🤳 البلوجرز'], ['ads', '📣 الإعلانات'], ['seo', '🔎 السيو'], ['store', '🏪 المتجر (مباشر ومتكرر)']];
+// أيام مااتسحبش فيها صرف منصة إعلانات (قبل أول سحب، أو السحب واقف): «صرف ميتا مش متسحوب في 6 أيام (21–26 ديسمبر)…»
+const AD_NAMES = { google: 'جوجل', meta: 'ميتا', fbnew: 'ميتا', fbre: 'ميتا', snap: 'سناب', tiktok: 'تيك توك' };
+export function adGapText({ platform, days = [] }) {
+  const f = d => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(d + 'T12:00:00Z'));
+  const n = days.length;
+  const count = n === 1 ? 'يوم واحد' : n === 2 ? 'يومين' : n <= 10 ? `${n} أيام` : `${n} يوم`;
+  return `صرف ${AD_NAMES[platform] || platform} مااتسحبش في ${count} (${n === 1 ? f(days[0]) : `بين ${f(days[0])} و${f(days[n - 1])}`})، فالإعلانات ممكن تكون أقل من الحقيقي والربح أعلى. مدير النظام يراجع ربط المنصة من الإدارة ويدوس «اسحب آخر 30 يوم».`;
+}
 export function mergeDepts(list) {
   const out = {}, owners = {};
   for (const b of list) {
@@ -127,6 +135,7 @@ async function profitTab({ store, brand, member }, accBrands, redraw) {
     if (b.excludeList?.length) info.push(`${all ? b.name + ': ' : ''}منتجات مستبعدة (${b.excludeList.join('، ')}): ${b.excluded || 0} طلب متشالين من الحسابات.`);
     if (b.adCampaigns?.length) info.push(`${all ? b.name + ': ' : ''}الإعلانات من ${b.adCampaigns.length} حملة متختارة في «حملات الإعلانات».`);
     if (b.adCurrencies?.length) warns.push(`${all ? b.name + ': ' : ''}فيه حساب إعلاني بعملة ${b.adCurrencies.join('، ')} واتحسب من غير تحويل.`);
+    for (const g of b.adGaps || []) warns.push(`${all ? b.name + ': ' : ''}${adGapText(g)}`);
     if (b.noItems) warns.push(`${all ? b.name + ': ' : ''}${b.noItems} طلب جاي من غير منتجات، فتكلفتهم مش محسوبة.`);
     if (!b.totals.ads && b.totals.orders) warns.push(`${all ? b.name + ': ' : ''}مفيش صرف إعلانات متسجّل للفترة دي (لا في المنصة ولا في ملف الشهر).`);
     if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
