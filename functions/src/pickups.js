@@ -6,6 +6,7 @@ import { bundledRefs, bundleId, bundleRow } from './bundles.js';
 import { notesCol } from './salla-admin.js';
 import { resolveSecret } from './sync.js';
 import { slimItems } from './item-options.js';
+import { pickupChecks } from './normalize/salla.js';
 
 const PENDING = ['under_review', 'in_progress'], GONE = ['canceled', 'cancelled', 'refunded', 'restored'];
 const MIRROR = { under_review: 'new', in_progress: 'preparing', completed: 'shipped' };
@@ -88,7 +89,7 @@ export async function settlePickups(db, WS, brandId, { call, log = async () => {
   // اللي دخل التجميعة قبل ما الحالة تتغيّر تلقائي مالوش was: طول ما تجميعته مفتوحة بياخد نفس الدورة
   for (const d of docs) for (const o of d.data().orders.filter(o => o.pickup && o.id && (o.was || d.data().status === 'open'))) {
     const open = d.data().status === 'open', now = Date.now();
-    const own = (await orderDoc(db, WS, brandId, o.id).get()).data(), mirror = own?.rawStatus, moved = open && own?.checks?.pickup === false;
+    const own = (await orderDoc(db, WS, brandId, o.id).get()).data(), mirror = own?.rawStatus, moved = open && own?.checks?.pickup === false && !pickupChecks(own.checks);
     const drop = async () => { if (open && await editRow(db, d.ref, o.ref, (_r, b) => (b.status === 'open' ? null : undefined))) await log(`اتشال الطلب ${o.ref} من التجميعة ${d.id} لأنه اتلغى في سلة`); };
     if (GONE.includes(mirror)) { await drop(); continue; }
     const due = !o.doneAt ? !(o.tryAt && now - Date.parse(o.tryAt) < RETRY) : open && (!o.paid && !(o.tryAt && now - Date.parse(o.tryAt) < RECHECK) || moved && !(o.tryAt && now - Date.parse(o.tryAt) < RETRY));
@@ -126,7 +127,7 @@ export async function sweepPickups(db, WS, brandId, { rules, handoffs = async ()
   if (rules?.pickup === 'hold') return [];
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
   const wait = (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', PENDING).get()).docs.map(d => d.data())
-    .filter(o => o.checks?.pickup && (o.createdAt || '') >= cut && !o.shipping?.tracking);
+    .filter(o => pickupChecks(o.checks) && (o.createdAt || '') >= cut && !o.shipping?.tracking);
   let added = [];
   if (wait.length) {
     const [have, notes] = await Promise.all([bundledRefs(db, WS, brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()])))]);

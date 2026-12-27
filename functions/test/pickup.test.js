@@ -6,6 +6,7 @@ import { addToBundle, bundledRefs } from '../src/bundles.js';
 import { packView } from '../src/packing.js';
 import { sweepPickups, dropPickup } from '../src/pickups.js';
 import { RULE_DEFAULTS } from '../src/rules.js';
+import { normalizeSallaOrder, pickupShip } from '../src/normalize/salla.js';
 
 const order = (ref, x = {}) => ({ id: Number(ref) + 1000, reference_id: Number(ref), status: { slug: 'under_review', name: 'مراجعة' }, total: { amount: 100 }, payment_method: 'mada', features: {}, ...x });
 const ORDERS = [order('1'), order('2', { features: { pickable: true } }), order('3', { features: { pickable: true }, payment_method: 'cod' }), order('4', { features: { pickable: true }, payment_method: 'bank' })];
@@ -109,6 +110,24 @@ test('اللي دخل قبل التغيير التلقائي (من غير was): 
   const w = world(); await w.sweep(); const old = () => { const { was, tryAt, doneAt, ...r } = w.bundle().orders[0]; w.bundle().orders = [r]; w.salla.slug = 'under_review'; w.calls.length = 0; };
   old(); await w.sweep(); assert.equal(w.posts().length, 1); assert.deepEqual([w.bundle().orders[0].was, !!w.bundle().orders[0].doneAt], ['under_review', true]);
   old(); w.bundle().status = 'sent'; await w.sweep(); assert.equal(w.posts().length, 0);
+});
+
+// زي طلب حقيقي: الاستلام معمول شركة شحن في المتجر (type: shipment وpickable: false)
+const NAMED = [{ type: 'shipment', courier_name: 'الاستلام من الفرع', tracking_number: null, ship_to: { type: 'address', country_code: 'SA', city: 'Unayzah', short_address: 'AAAA1111' } }];
+test('استلام معمول كشركة شحن ودفع عند الاستلام: جاهز للتجميعة غير مدفوع، مش «مايتصدرش»', async () => {
+  const keep = SHIPS[1003]; SHIPS[1003] = NAMED; ORDERS[2].features = { pickable: false };
+  try { const r = await run(['3'], { dryRun: false }), p = r.plan[0];
+    assert.deepEqual([p.step, p.ok, p.pickup, p.paid, p.due], ['pickup', true, true, false, 100]); assert.equal(r.calls.filter(c => c.method !== 'get').length, 0);
+  } finally { SHIPS[1003] = keep; ORDERS[2].features = { pickable: true }; }
+  const n = await normalizeSallaOrder({ ...order('3', { payment_method: 'cod' }), shipments: NAMED }, { brandId: 'b' });
+  assert.equal(n.checks.pickup, true);
+  for (const name of ['سمسا', 'أرامكس', 'Aramex Pickup Point']) assert.equal(pickupShip({ type: 'shipment', courier_name: name }), false);
+});
+test('المحفوظ عندنا pickup: false واسم الشركة استلام: بيدخل التجميعة لوحده ومايتعاملش كتوصيل', async () => {
+  const w = world({ checks: { pickup: false, cod: true, courier: 'الاستلام من الفرع' } }); w.salla.ships = NAMED; w.salla.plan = { paid: false, due: 47.61 }; w.salla.extra = { payment_method: 'cod' };
+  assert.deepEqual(await w.sweep(), ['2']); assert.deepEqual(w.posts().map(c => c[2]), ['completed']);
+  w.bundle().orders[0].tryAt = new Date(Date.now() - 31 * 60e3).toISOString(); await w.sweep();
+  assert.deepEqual([w.bundle().orders.length, w.bundle().orders[0].pickup, w.bundle().orders[0].due], [1, true, 47.61]); assert.equal(w.posts().length, 1);
 });
 
 // ===== استلام اتقلب توصيل =====

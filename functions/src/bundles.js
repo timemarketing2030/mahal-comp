@@ -11,7 +11,7 @@ import { aramexCreate, aramexCities } from './aramex.js';
 import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
-import { sallaOrderUrl } from './normalize/salla.js';
+import { pickupChecks, sallaOrderUrl } from './normalize/salla.js';
 import { slimItems, withOpts } from './item-options.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
@@ -268,7 +268,7 @@ export async function collectIssued(db, WS, brandId, by, days = 3) {
   for (const ref of refs) {
     const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('number', '==', ref).limit(1).get();
     const o = q.docs[0]?.data() || {};
-    if (o.checks?.pickup) continue; // بيدخل لوحده (pickups.js)، ولو اتشال بإيد حد مايرجعش من هنا
+    if (pickupChecks(o.checks)) continue; // بيدخل لوحده (pickups.js)، ولو اتشال بإيد حد مايرجعش من هنا
     if (['under_review', 'in_progress'].includes(o.rawStatus)) continue; // لسه مستني الإصدار (زي استلام اتقلب توصيل)
     const id = o.externalId || String(q.docs[0]?.id || '').replace(/^salla_/, '');
     items.push({ ref, id: id || null, customer: o.customer?.name || '', city: o.customer?.city || '', total: o.total || 0, items: slimItems(o.items), gift: !!o.checks?.gift });
