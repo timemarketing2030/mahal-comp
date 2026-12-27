@@ -1,11 +1,14 @@
 // لوحة «الأمين العام»: «متابعة الفريق» بصلاحيات أكبر ومعاها مديرين البراندات (طلب اسلام 2026-12-27).
 // فوق: كل المهام في كل البراندات بالأرقام و«فكّر كل المتأخرين». بعدها كارت لكل براند: بيعه (للي ليه الحسابات)، مديره (داوم؟ وعليه إيه ونجاح برانده)،
 // فريقه واحد واحد (حضور، مفتوح ومتأخر، أداء)، والحاجات الواقفة فيه.
+// «محتاجة تدخلك»: المتأخر أكتر من 3 أيام ومحدش اتحرك فيه. رسمة «الإنجاز»: اللي نزل واللي اتقفل كل يوم آخر 14 يوم. ولكل مدير «أجندة اجتماع» تتبعت في الشات.
 // وتحت: المهام بالشخص (follow.js) مع فكّره / اعتمد / رجّعها. لمدير النظام على كل البراندات، ولأي حد عليه brands[b].secretary على برانداته.
 import { h, card, empty, brandLogo, money } from '../core/ui.js';
-import { uiConfirm, uiAlert } from '../core/dialog.js';
+import { uiConfirm, uiAlert, uiError, uiPrompt } from '../core/dialog.js';
 import { seesSecretary, isSecretary, roleIn } from '../core/permissions.js';
 import { taskStage } from '../core/task-stage.js';
+import { taskFlow } from '../../functions/src/task-stage.js';
+import { needsHand, agendaText, HAND_AFTER } from './secretary-model.js';
 import { chatAbout } from '../core/chat.js';
 import { isOnline } from './sessions-view.js';
 import { managersOf, brandSuccess, successText } from './star/brand-success.js';
@@ -23,7 +26,9 @@ export function taskCounts(tasks, day) {
     late: open.filter(t => t.due && String(t.due).slice(0, 10) < day).length, done: tasks.filter(t => t.done && !t.approvedAt && !t.cancelled).length };
 }
 // ألوان الرسم على الخلفية الغامقة: أزرق للي في ميعاده، وأحمر الحالة للمتأخر (ومعاه اسمه في المفتاح، مش اللون لوحده)
-const C = { ok: '#338ced', late: '#dc3c3d' };
+// والإنجاز سلسلتين: اللي نزل أزرق واللي اتقفل أخضر مزرق (اتراجعوا بـ validate_palette على الخلفية دي)
+const C = { ok: '#338ced', late: '#dc3c3d', shut: '#00a888' };
+const FLOW_DAYS = 14;
 const KINDS = [['all', 'مفتوحة', 'blue'], ['late', 'متأخرة', 'red'], ['wait', 'لسه مااستلموش', 'orange'], ['done', 'مستنية اعتماد', 'green']];
 
 export async function render({ store, member, brands: mine, user }) {
@@ -32,7 +37,8 @@ export async function render({ store, member, brands: mine, user }) {
   const me = low(user.email), ro = !!user.realEmail, day = today();
   const stats = h('div', { class: 'sgd-tiles' }), charts = h('div', { class: 'sgd-charts' }), clock = h('span', { class: 'sgd-clock' }), cards = h('div', { class: 'sg-brands' }, h('div', { class: 'muted small' }, 'بيحمّل…')), tabs = h('div', { class: 'tabs' });
   const teamHead = h('h3', { class: 'tk-team-h' }, '👁️ المهام بالشخص');
-  let tasks = [], people = [], ses = null, pick = null, who = null, acc = null, perf = [], margin;
+  let tasks = [], people = [], ses = null, pick = null, who = null, acc = null, perf = [], margin, flow = null;
+  const handBox = h('section', { class: 'card sg-hand', hidden: true });
   const bulk = h('div', { class: 'sg-bulk' });
   const stuck = new Map();
 
@@ -70,7 +76,30 @@ export async function render({ store, member, brands: mine, user }) {
         ok?.score != null ? h('small', { class: 'sg-ok' }, h('span', { class: 'pill ' + tone(ok.score) }, `نجاح البراند ${ok.score}`), ' ', h('span', { class: 'muted' }, successText(ok))) : null),
       ro || e === me ? null : h('div', { class: 'chips' },
         h('button', { type: 'button', class: 'btn small', onclick: () => chatAbout({ to: [e], names: { [e]: m.name || e } }) }, '💬 كلّمه'),
-        h('a', { class: 'btn small', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: m.email })) }, '＋ نزّله مهمة')));
+        h('a', { class: 'btn small', href: '#/all/tasks', onclick: () => sessionStorage.setItem('mahal_task_prefill', JSON.stringify({ who: m.email })) }, '＋ نزّله مهمة'),
+        h('button', { type: 'button', class: 'btn small', title: 'نقط الاجتماع من الواقف في برانده، تراجعها وتتبعتله في الشات', onclick: () => agenda(b, m) }, '📋 أجندة اجتماع')));
+  };
+  // «أجندة اجتماع»: نقط المتابعة من الواقف في البراند. بتتبعت لمديره في الخاص، فبيراجعها ويوافق الأول
+  async function agenda(b, m) {
+    const e = low(m.email), name = m.name || e.split('@')[0];
+    const text = agendaText({ brandName: b.name, name, day, tasks: tasks.filter(t => t.brandId === b.id && low(t.assignee) !== me), stuck: stuck.get(b.id) || [] });
+    if (!text) return uiAlert(`مفيش حاجة واقفة في ${b.name}. مفيش نقط تتحط في الأجندة دلوقتي.`);
+    const out = await uiPrompt(`تبعت أجندة الاجتماع لـ ${name}؟ راجعها وعدّل اللي تحبه. هتوصله رسالة في الشات الخاص، والرسالة مابتترجعش.`, text, { long: true, rows: 12, ok: 'ابعتها', check: v => v ? '' : 'الأجندة فاضية.' });
+    if (out == null) return;
+    try { await store.chatSend('dm~' + [me, e].sort().join('~'), out.trim().slice(0, 3900), name); uiAlert(`الأجندة اتبعتت لـ ${name} في الشات.`); }
+    catch (err) { uiError(err.message || 'الأجندة ماتبعتتش.'); }
+  }
+  // «محتاجة تدخلك»: فكّر صاحبها، أو كلّم مدير برانده عنها (ولو هو المدير نفسه: كلّمه)
+  const handRow = x => {
+    const t = x.t, e = low(t.assignee), st = h('small', { class: 'muted' }), b = h('button', { type: 'button', class: 'pill' }, '⏰ فكّره');
+    const mgrs = managersOf(people, t.brandId).filter(m => ![e, me].includes(low(m.email))), to = mgrs.length ? mgrs.map(m => low(m.email)) : [e];
+    b.onclick = async () => { b.disabled = true; st.textContent = '';
+      try { await store.call('teamTask', { action: 'remind', id: t.id }); st.textContent = '✓ اتبعتله تذكير'; } catch (err) { st.textContent = '⚠️ ' + (err.message || 'ماتبعتش'); b.disabled = false; } };
+    return h('li', { class: 'tk-row fl-row late' },
+      h('div', { class: 'tk-main' }, h('div', { class: 'tk-title' }, t.title),
+        h('small', { class: 'muted' }, [`عند ${t.assigneeName || e.split('@')[0]}`, brands.find(z => z.id === t.brandId)?.name || 'عامة', `متأخرة ${x.late} يوم`, x.quiet == null ? 'محدش اتحرك فيها' : `آخر حركة من ${x.quiet} يوم`].join(' · '))),
+      ro ? null : h('div', { class: 'tk-side' }, st, b, e === me ? null : h('button', { type: 'button', class: 'pill', onclick: ev => chatAbout({ to, names: Object.fromEntries(mgrs.length ? mgrs.map(m => [low(m.email), m.name || m.email]) : [[e, t.assigneeName || e]]),
+        task: { id: t.id, title: t.title, due: t.due || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '' }, ...(t.brandId ? { room: 'b~' + t.brandId } : {}) }, ev) }, mgrs.length ? '💬 كلّم مديره' : '💬 كلّمه')));
   };
   // فريق البراند (غير مديره): كل واحد بحضوره وشغله المفتوح وأدائه. الضغط على الاسم بيوريك مهامه هو بس
   const staff = (b, others) => {
@@ -100,6 +129,12 @@ export async function render({ store, member, brands: mine, user }) {
   function draw() {
     const others = tasks.filter(t => low(t.assignee) !== me), T = taskCounts(others, day);
     const late = others.filter(t => !t.done && !t.cancelled && t.due && String(t.due).slice(0, 10) < day);
+    const hand = needsHand(others, day);
+    handBox.hidden = !hand.length;
+    handBox.replaceChildren(h('h3', {}, `🚨 محتاجة تدخلك (${hand.length})`),
+      h('p', { class: 'muted small' }, `مهام فات ميعادها بأكتر من ${HAND_AFTER} أيام، ومحدش اتحرك فيها من ${HAND_AFTER} أيام: لا تذكير ولا استلام ولا خطوة.`),
+      h('ul', { class: 'tk-rows' }, hand.slice(0, 6).map(handRow)),
+      ...(hand.length > 6 ? [h('button', { type: 'button', class: 'link', onclick: () => open(null, 'late') }, `و${hand.length - 6} كمان في المتأخر ←`)] : []));
     bulk.replaceChildren(...(late.length && !ro ? [h('button', { type: 'button', class: 'btn', onclick: e => remindAll(late, e.currentTarget) }, `⏰ فكّر كل المتأخرين (${late.length})`)] : []));
     // ===== اللوحة الديجيتال: أرقام المهام، الحضور، والفلوس (للي ليه الحسابات) =====
     const tile = (label, value, sub, o = {}) => h(o.go ? 'button' : 'div', { class: 'sgd-tile' + (o.tone ? ' ' + o.tone : '') + (o.money ? ' money' : ''), ...(o.go ? { type: 'button', onclick: o.go } : {}) }, h('span', { class: 'lb' }, label), h('b', { class: 'v' }, value), h('span', { class: 's' }, sub || ' '));
@@ -108,7 +143,7 @@ export async function render({ store, member, brands: mine, user }) {
     const AT = acc ? acc.combined?.totals || acc.brands[0]?.totals : null, days = acc ? acc.combined?.days || acc.brands[0]?.days || [] : [], cur = acc?.brands[0]?.currency, tdAll = days.find(d => d.date === day);
     stats.replaceChildren(
       tile('مهام مفتوحة', T.all, 'عند الفريق كله', { go: () => open(null, 'all') }),
-      tile('متأخرة', T.late, T.late ? 'فات ميعادها' : 'كله في ميعاده', { go: () => open(null, 'late'), tone: T.late ? 'bad' : 'good' }),
+      tile('متأخرة', T.late, hand.length ? `${hand.length} محتاجة تدخلك` : T.late ? 'فات ميعادها' : 'كله في ميعاده', { go: () => hand.length ? handBox.scrollIntoView({ behavior: 'smooth', block: 'start' }) : open(null, 'late'), tone: T.late ? 'bad' : 'good' }),
       tile('لسه مااستلموش', T.wait, 'نزلت وماتأكدش استلامها', { go: () => open(null, 'wait') }),
       tile('مستنية اعتماد', T.done, 'شغل خلص ومستني قرار', { go: () => open(null, 'done') }),
       ...[ses && everyone.length ? tile('داوم النهارده', `${inN}/${everyone.length}`, nowN ? `${nowN} فاتحين دلوقتي` : 'محدش فاتح دلوقتي') : null,
@@ -133,7 +168,18 @@ export async function render({ store, member, brands: mine, user }) {
       h('div', { class: 'sgd-axis' }, h('span', {}, dn(days[0])), days.length > 2 ? h('span', {}, dn(days[days.length >> 1])) : null, h('span', {}, days.length > 1 ? dn(days[days.length - 1]) : '')),
       h('details', { class: 'sgd-table' }, h('summary', {}, 'الأرقام في جدول'), h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'اليوم'), h('th', {}, 'المبيعات'), h('th', {}, 'الطلبات'))),
         h('tbody', {}, days.map(d => h('tr', {}, h('td', {}, d.date.slice(5)), h('td', {}, money(d.revenue || 0, cur)), h('td', {}, d.orders || 0)))))))) : null;
-    charts.replaceChildren(...[workload, sales].filter(Boolean));
+    // «الإنجاز»: عمودين لكل يوم (نزلت / اتقفلت). لو اللي بينزل أكتر من اللي بيتقفل يبقى الشغل بيتراكم
+    const fo = (flow || []).reduce((n, d) => n + d.opened, 0), fc = (flow || []).reduce((n, d) => n + d.closed, 0), maxF = Math.max(1, ...(flow || []).flatMap(d => [d.opened, d.closed]));
+    const dm = d => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' }).format(new Date(d.date + 'T12:00:00Z')), ht = v => `height:${v ? Math.max(v / maxF * 100, 3) : 0}%`;
+    const pace = flow && fo + fc ? h('section', { class: 'sgd-box' },
+      h('h3', {}, `الإنجاز آخر ${flow.length} يوم`, h('small', {}, fc >= fo ? ` الشغل بيخلص: اتقفل ${fc} ونزل ${fo}` : ` الشغل بيتراكم: نزل ${fo} واتقفل ${fc} بس`)),
+      h('div', { class: 'sgd-legend' }, h('span', {}, h('i', { style: `background:${C.ok}` }), 'نزلت'), h('span', {}, h('i', { style: `background:${C.shut}` }), 'اتقفلت')),
+      h('div', { class: 'sgd-bars two', role: 'img', 'aria-label': `المهام اللي نزلت واللي اتقفلت كل يوم آخر ${flow.length} يوم: نزل ${fo} واتقفل ${fc}` }, flow.map(d => h('span', { class: 'col' + (d.date === day ? ' now' : ''), tabindex: 0,
+        ...tip(() => [`${d.closed} اتقفلت`, `${d.opened} نزلت`, dm(d) + (d.date === day ? ' (النهارده)' : '')]) }, h('i', { style: `${ht(d.opened)};background:${C.ok}` }), h('i', { style: `${ht(d.closed)};background:${C.shut}` })))),
+      h('div', { class: 'sgd-axis' }, ...[flow[0], flow[flow.length >> 1], flow[flow.length - 1]].map(d => h('span', {}, `${+d.date.slice(8)}/${+d.date.slice(5, 7)}`))),
+      h('details', { class: 'sgd-table' }, h('summary', {}, 'الأرقام في جدول'), h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'اليوم'), h('th', {}, 'نزلت'), h('th', {}, 'اتقفلت'))),
+        h('tbody', {}, flow.map(d => h('tr', {}, h('td', {}, d.date.slice(5)), h('td', {}, d.opened), h('td', {}, d.closed)))))))) : null;
+    charts.replaceChildren(...[workload, pace, sales].filter(Boolean));
     cards.replaceChildren(...brands.map(b => {
       const ms = managersOf(people, b.id), c = taskCounts(others.filter(t => t.brandId === b.id), day), st = stuck.get(b.id);
       const sum = acc?.brands.find(x => x.brandId === b.id), td = sum?.days?.find(d => d.date === day);
@@ -160,12 +206,17 @@ export async function render({ store, member, brands: mine, user }) {
   const accB = brands.filter(b => b.modules?.accounting?.enabled && roleIn(member, b.id, 'accounting'));
   if (accB.length) store.call('accountingSummary', { brandIds: accB.map(b => b.id), from: day.slice(0, 7) + '-01', to: day }).then(r => { acc = r; draw(); }).catch(e => console.warn('secretary money', e));
   import('./star/central.js').then(S => S.centralRows(store, brands)).then(l => { perf = l || []; draw(); }).catch(e => console.warn('secretary perf', e));
+  // الإنجاز من السيرفر (teamTask flow). لحد ما السيرفر يتنشر، مدير النظام بيقراه مباشرة من المهام
+  store.call('teamTask', { action: 'flow', days: FLOW_DAYS }).then(l => Array.isArray(l) && l[0]?.date ? l : Promise.reject(new Error('no flow')))
+    .catch(() => member.isAdmin && store.recentTasks ? store.recentTasks(FLOW_DAYS).then(l => taskFlow(l.filter(t => low(t.assignee) !== me), FLOW_DAYS)) : null)
+    .then(l => { flow = l; draw(); }).catch(e => console.warn('secretary flow', e));
   store.workspace().then(w => { margin = JSON.parse(w?.starRules || '{}').successMargin; draw(); }).catch(() => {});
   for (const b of brands) collectTasks({ store, brand: b, member, user, mine: [] }).then(l => l.filter(t => t.warn || t.kind === 'team')).catch(() => []).then(l => { stuck.set(b.id, l); draw(); });
 
   const dateLine = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date());
   return h('div', { class: 'sg' },
     h('div', { class: 'sgd' }, h('div', { class: 'sgd-top' }, h('div', {}, h('h2', {}, brands.length > 1 ? 'كل البراندات' : brands[0]?.name || ''), h('div', { class: 'sgd-dim' }, dateLine)), clock), stats, charts, tipEl),
+    handBox,
     h('div', { class: 'sg-h' }, h('h3', {}, '👑 مدراء البراندات'), h('div', { class: 'chips' }, bulk, ro ? null : h('a', { class: 'btn primary', href: '#/all/tasks' }, '✅ نزّل مهمة'))),
     cards, teamHead, tabs, team.el);
 }

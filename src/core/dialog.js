@@ -81,8 +81,8 @@ export const uiAlert = (text, o = {}) => open({ ...o, text, onOk: () => ({ value
 export const uiError = (text, o = {}) => uiAlert(text, { title: 'ماكملتش', tone: 'warn', ...o });
 
 // بيرجّع النص، أو null لو لغى. check(v) بترجّع رسالة خطأ تظهر تحت الخانة من غير ما الكلام يضيع.
-export function uiPrompt(text, def = '', { long, ltr, placeholder, check, ...o } = {}) {
-  const field = h(long ? 'textarea' : 'input', { class: 'mdlg-in', dir: ltr ? 'ltr' : 'auto', placeholder, 'aria-label': String(text), ...(long ? { rows: 3 } : { autocomplete: 'off' }) });
+export function uiPrompt(text, def = '', { long, rows, ltr, placeholder, check, ...o } = {}) {
+  const field = h(long ? 'textarea' : 'input', { class: 'mdlg-in', dir: ltr ? 'ltr' : 'auto', placeholder, 'aria-label': String(text), ...(long ? { rows: rows || 3 } : { autocomplete: 'off' }) });
   field.value = def || '';
   return open({ cancel: 'إلغاء', tone: 'ask', ...o, text, field, value: null,
     onOk: () => { const error = check?.(field.value.trim()); return error ? { error } : { value: field.value }; } });

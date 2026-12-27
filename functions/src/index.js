@@ -54,7 +54,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
-import { gotPatch, stageTimes } from './task-stage.js';
+import { gotPatch, stageTimes, taskFlow } from './task-stage.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -3048,6 +3048,13 @@ async function teamTaskRun(req) {
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
+  }
+  // «الإنجاز»: [{ date, opened, closed }] لآخر days يوم، من المهام اللي يحقله يتابعها بس (من غير مهامه هو)
+  if (action === 'flow') {
+    const n = Math.min(31, Math.max(7, Number(req.data?.days) || 14)), since = new Date(Date.now() - n * 864e5), T = db.collection(`${WS}/tasks`);
+    const [a, d] = await Promise.all([T.where('at', '>=', since).limit(2000).get(), T.where('doneAt', '>=', since).limit(2000).get()]);
+    const seen = new Set(), l = [...a.docs, ...d.docs].filter(x => !seen.has(x.id) && seen.add(x.id)).map(x => x.data());
+    return taskFlow(l.filter(t => t.assignee !== me.email && ai.seesTeamTasks(me, t.brandId, t.module)), n);
   }
   if (action === 'of') {
     const email = String(req.data?.email || '').toLowerCase();
