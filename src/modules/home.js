@@ -15,7 +15,7 @@ import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
 
 // طلب اتصدر خلاص (نفس تعبير شاشة التجهيز)
-const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
+const ISSUED = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة|عند المحل/;
 
 // قنوات الإعلانات ← خانات الصرف اللي بترجع من getAdsDay (apiSlots) لما حساب البراند يتسحب
 const MANUAL_SLOTS = ['google', 'fbnew', 'fbre', 'snap', 'tiktok'];
@@ -342,9 +342,10 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
   const pk = roleIn(member, brand.id, 'packing');
   if (on('packing') && pk && pk !== 'viewer') jobs.push((async () => {
     const r = await store.call('packing', { brandId: brand.id, action: 'count' });
-    if (r) stat?.set('packing.open', r.open || 0);
-    if (!r?.open) return;
+    if (r) stat?.set('packing.open', (r.open || 0) + (r.pickups || 0));
     const own = pk !== 'manager', href = `#/${brand.id}/packing`;
+    if (r?.pickups) out.push({ icon: '🏬', text: own ? 'استلام من الفرع مستني تأكيدك' : 'استلام من الفرع مستني العميل', count: r.pickups, href, ...(own ? {} : { kind: 'team' }) });
+    if (!r?.open) return;
     out.push(own ? { icon: '📥', text: 'تجميعات مستنية تجهيزك', count: r.open, href, warn: r.fresh > 0 } : { icon: '📥', text: 'تجميعات لسه عند مجهز المحل', count: r.open, href, kind: 'team' });
     if (own && r.orders) out.push({ icon: '📦', text: 'طلبات لسه ماتعلّمتش «جهز»', count: r.orders, href });
   })().catch(() => {}));

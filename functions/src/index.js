@@ -16,7 +16,7 @@ import * as cs from './csbot.js';
 import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
 import { normalizeWooOrder } from './normalize/woocommerce.js';
-import { normalizeSallaOrder } from './normalize/salla.js';
+import { normalizeSallaOrder, pickupChecks } from './normalize/salla.js';
 import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
@@ -27,7 +27,8 @@ import { relayCall, sallaGet } from './salla-http.js';
 import { APP_ORIGINS } from './origins.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
-import { addPickups, settlePickups, sweepPickups, dropPickup } from './pickups.js';
+import { addPickups, sweepPickups, actPickup, getPickup } from './pickups.js';
+import { listPickups, pickupView } from './pickup-view.js';
 import { channelRules } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
@@ -313,11 +314,31 @@ export const sallaFast = onSchedule({ region: 'europe-west1', schedule: 'every 2
   if (r.some(x => x.n || x.error)) console.log(JSON.stringify(r));
   for (const d of (await db.collection(`${WS}/brands`).get()).docs) await autoPickups(d.id, d.data()).catch(e => console.warn('pickups', d.id, e.message));
 });
-// الاستلام من الفرع بيدخل التجميعة المفتوحة لوحده (شوف pickups.js)
+// الاستلام من الفرع بيظهر في «تجهيز المحل» لوحده (شوف pickups.js)، والمجهز بيوصله إشعار
 async function autoPickups(brandId, brand, rules = null) {
   if (brand?.archived || !(brand?.channels || []).some(c => c.type === 'salla' && c.status === 'live') || !brand.modules?.fulfillment?.enabled) return [];
-  return sweepPickups(db, WS, brandId, { rules: rules || await loadRules(db, WS, brandId), handoffs: async () => handoffMap(await brandHandoffs(brandId)),
+  const added = await sweepPickups(db, WS, brandId, { clear: ref => clearNotices(`pickup:${brandId}:${ref}`).catch(() => {}), rules: rules || await loadRules(db, WS, brandId), handoffs: async () => handoffMap(await brandHandoffs(brandId)),
     log: text => db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: 'auto', at: new Date(), text }) });
+  await tellPickups(brandId, brand, added);
+  return added;
+}
+async function tellPickups(brandId, brand, rows) {
+  if (!rows?.length || brand?.modules?.packing?.enabled !== true) return;
+  const to = packersOf(await allMembers(), brandId).map(p => p.email);
+  if (to.length) for (const p of rows) await notifyUsers(to, { type: 'order', key: `pickup:${brandId}:${p.ref}`, title: `🏬 استلام من الفرع: طلب ${p.ref}`, body: [p.customer, p.paid ? 'مدفوع' : `غير مدفوع، حصّل ${p.due}`].filter(Boolean).join(' · ') + '. جهّزه، ولما العميل ييجي أكّد الاستلام.', link: `#/${brandId}/packing`, brandId }, { email: 'system', name: 'تجهيز الطلبات' }).catch(e => console.warn('pickup notify', e.message));
+}
+// ضغطة على طلب استلام من أي شاشة من الاتنين، وسطر في السجل. «ما استلمش» بتوصل لمدير التجهيز في البراند
+async function pickupPress(brandId, data, who) {
+  const act = String(data.act || ''), ref = String(data.ref || ''), r = await actPickup(db, WS, brandId, act, ref, who, { collected: data.collected === true });
+  if (r.already) return r;
+  const TEXT = { done: 'أكّد إن العميل استلم', missed: 'علّم إن العميل ما استلمش', back: 'رجّع لانتظار العميل', drop: 'شال من تجهيز المحل' };
+  await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `${TEXT[act]}: الطلب ${ref} (استلام من الفرع)${act === 'done' && data.collected === true ? '، وحصّل المبلغ' : ''}` });
+  if (act !== 'back') await clearNotices(`pickup:${brandId}:${ref}`).catch(() => {});
+  if (act === 'missed') {
+    const all = await allMembers(), own = all.filter(m => m.brands?.[brandId]?.modules?.fulfillment === 'manager'), to = (own.length ? own : all.filter(m => m.isAdmin)).map(m => m.email).filter(e => e !== who.email);
+    if (to.length) await notifyUsers(to, { type: 'order', key: `pickupMissed:${brandId}:${ref}`, title: `🏬 العميل ما استلمش الطلب ${ref}`, body: `علّمها ${who.name || who.email}. الطلب لسه مستني في المحل وحالته في سلة زي ما هي.`, link: `#/${brandId}/fulfillment`, brandId }, { email: who.email, name: who.name || '' }).catch(e => console.warn('pickup missed', e.message));
+  } else await clearNotices(`pickupMissed:${brandId}:${ref}`).catch(() => {});
+  return r;
 }
 
 // «اسحب دلوقتي» من المنصة: لمدير النظام أو مدير قسم الطلبات في البراند
@@ -705,7 +726,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
   if (dryRun !== false && !refs) await autoPickups(brandId, brand, rules).catch(e => console.warn('pickups', e.message));
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
   const snap = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', ['under_review', 'in_progress']).get();
-  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', c?.pickup && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
+  const flagsOf = c => [c?.fraud && 'تنبيه احتيال', c?.gift && 'إهداء', pickupChecks(c) && 'استلام من الفرع', c?.cod && 'دفع عند الاستلام', c?.international && 'شحن دولي', c?.addressIncomplete && 'عنوان ناقص'].filter(Boolean).join(' ');
   const mine = snap.docs.map(d => d.data()).filter(o => (o.createdAt || '') >= cut && !o.shipping?.tracking)
     .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
     .map(o => ({ ref: o.number, id: o.externalId || null, customer: o.customer?.name || '', city: o.customer?.city || '', courier: o.shipping?.provider || o.checks?.courier || '', tracking: '', flags: flagsOf(o.checks), total: o.total, at: o.createdAt,
@@ -756,8 +777,8 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     const sent = out.plan.filter(p => p.ok && ['issue', 'pickup'].includes(p.step)).map(p => ({ ...p, courier: p.convert ? (p.convertTo || p.courier) : p.courier, gift: /إهداء/.test(p.flags || '') }));
     out.bundle = await addToBundle(db, WS, brandId, 'salla', sent.filter(p => !p.pickup), who.email).catch(e => { console.warn('bundle', e.message); return null; });
     const pick = sent.filter(p => p.pickup);
-    if (pick.length) try { const r = await addPickups(db, WS, brandId, pick, who.email); out.bundle ||= r.id; await settlePickups(db, WS, brandId); }
-    catch (e) { console.warn('pickups', e.message); for (const p of out.plan) if (p.step === 'pickup') { p.ok = false; p.msg = 'مادخلش التجميعة، جرّب تاني'; } }
+    if (pick.length) try { await tellPickups(brandId, brand, await addPickups(db, WS, brandId, pick, who.email)); }
+    catch (e) { console.warn('pickups', e.message); for (const p of out.plan) if (p.step === 'pickup') { p.ok = false; p.msg = 'ماوصلش لتجهيز المحل، جرّب تاني'; } }
   }
   if (!out.dryRun) await db.collection(`${WS}/events`).add({ type: 'salla_issue', brandId, by: who.email, at: new Date(), refs: out.plan.map(p => p.ref), bankConfirmed: Array.isArray(bankConfirmed) ? bankConfirmed.map(String) : [], fraudAccepted: fraudOk, result: out.plan.map(p => ({ ref: p.ref, ok: !!p.ok, msg: p.msg || '' })) });
   return { ...out, board, health: { okAt: health.okAt || null, hookAt: health.hookAt || null, failSince: health.failSince || null, error: health.error || null, expires: health.expires || null } };
@@ -781,8 +802,8 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
   const who = await fulfillmentRole(req.auth, brandId);
   try {
     if (action === 'list') {
-      const [list, members, brand] = await Promise.all([listBundles(db, WS, brandId), allMembers(), db.doc(`${WS}/brands/${brandId}`).get()]);
-      return { bundles: list, packers: brand.data()?.modules?.packing?.enabled === true ? packersOf(members, brandId).map(p => p.name) : [] };
+      const [list, members, brand, picks] = await Promise.all([listBundles(db, WS, brandId), allMembers(), db.doc(`${WS}/brands/${brandId}`).get(), listPickups(db, WS, brandId)]);
+      return { bundles: list, pickups: picks.map(p => ({ ...pickupView(p), id: p.id, admin: p.admin })), packers: brand.data()?.modules?.packing?.enabled === true ? packersOf(members, brandId).map(p => p.name) : [] };
     }
     if (action === 'outside') return { orders: (await outsideOrders(db, WS, brandId)).map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', at: o.createdAt })) };
     if (action === 'addOutside') { // اتصدروا من لوحة المتجر نفسها: بيدخلوا تجميعة المتجر المفتوحة باختيار اللي بيبعت
@@ -834,11 +855,9 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: !text ? `شال ملاحظة الطلب ${ref}` : `${hold ? 'وقّف' : 'كتب ملاحظة على'} الطلب ${ref}: ${text}` });
       return { ok: true };
     }
-    if (action === 'dropPickup') { // طلب استلام من الفرع يتشال من التجميعة المفتوحة، وبيرجع بـ«رجّعه للتجميعة»
+    if (action === 'pickup') { // استلام من الفرع: استلم / ما استلمش / رجّعه / شيله
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const r = await dropPickup(db, WS, brandId, String(id), String(req.data?.ref || ''), who);
-      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `شال الطلب ${req.data?.ref} (استلام من الفرع) من التجميعة ${id}` });
-      return r;
+      return await pickupPress(brandId, req.data || {}, who);
     }
     if (action === 'gifts') return await bundleGifts(db, WS, brandId, String(id));
     if (action === 'amazonPrep') return await amazonPrep(db, WS, brandId);
@@ -917,7 +936,8 @@ const packingRun = packingHandlers({ db, WS, HttpsError, notify: (...a) => notif
   invoices: (b, id) => bundleOriginalInvoices(db, WS, b, id),
   gifts: (b, id) => bundleGifts(db, WS, b, id),
   lines: (b, ids) => sallaLines(db, WS, b, ids),
-} });
+  pickupInvoice: async (b, ref) => { const p = await getPickup(db, WS, b, ref); if (!p?.id) throw new Error('الطلب ده مابقاش في استلامات الفرع.'); return originalInvoices(db, WS, b, [{ id: p.id, ref: p.ref }], `فاتورة ${p.ref}.pdf`); },
+}, pickup: pickupPress });
 export const packing = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, req => packingRun(req.auth, req.data || {}));
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
@@ -1443,7 +1463,14 @@ export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 },
     if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك.');
     list = all.filter(m => chat.canChat(m, id, doc));
   }
-  return list.map(m => ({ email: m.email, name: m.name || m.email }));
+  // مين فاتح وآخر ظهور: من جلسات آخر 3 أيام بس (اللي أقدم من كده مابيظهرلوش آخر ظهور)
+  let pres = {};
+  try {
+    const since = new Date(Date.now() - 3 * 864e5);
+    const ss = await db.collection(`${WS}/sessions`).where('lastSeen', '>=', since).select('email', 'lastSeen', 'end').get();
+    pres = chat.presenceOf(ss.docs.map(d => { const x = d.data(); return { email: x.email, lastSeen: x.lastSeen?.toDate?.() || x.lastSeen, end: x.end || null }; }));
+  } catch (e) { console.warn('chatPeople presence', e.message); }
+  return list.map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email.toLowerCase()] || {}) }));
 });
 
 const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });

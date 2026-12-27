@@ -15,11 +15,12 @@ import { payName, sallaOrderUrl } from '../core/order-info.js';
 import { orderItems, optsText } from './order-items.js';
 import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
+import { pickupDesk } from './pickup-desk.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
 import { bundleGaps, channelHold } from '../../functions/src/channel-issue-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
-const DONE = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة/;
+const DONE = /حالته في سلة|ليه بوليصة|واتصدر|دخل التجميعة|عند المحل/;
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتكتب «لوجستيك ← سحاب» في نفس الخانة
 const now = c => { const m = String(c || '').match(/←\s*(.+)$/); return (m ? m[1] : String(c || '')).trim(); }; // الشركة اللي عليها الطلب دلوقتي
@@ -44,7 +45,7 @@ export async function render(ctx) {
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
   const legacyOn = () => (link ? link.linked && link.on : brand.modules?.fulfillment?.legacyBoard !== false); // السيرفر هو المرجع أول ما يرد
-  let packers = [], outside = null, picked = new Set();
+  let packers = [], picks = [], outside = null, picked = new Set();
   let link = null, health = null, plan = null, board = null, mine = null, err = '', at = null, full = false, busy = false, showDone = false;
 
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
@@ -55,7 +56,7 @@ export async function render(ctx) {
       hasStore ? store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true, fresh }) : { plan: [] },
       legacyOn() ? call('getData') : null, store.call('bundles', { brandId: brand.id, action: 'list' })]);
     mine = bb.status === 'fulfilled' ? bb.value.bundles || [] : mine;
-    if (bb.status === 'fulfilled') packers = bb.value.packers || [];
+    if (bb.status === 'fulfilled') { packers = bb.value.packers || []; picks = bb.value.pickups || []; }
     if (p.status === 'fulfilled') { plan = p.value.plan || []; link = p.value.board || null; health = p.value.health || null; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
     board = b.status === 'fulfilled' ? b.value || null : null;
     if (fresh) await loadOthers();
@@ -64,7 +65,7 @@ export async function render(ctx) {
   // منتجات كل طلب من سلة (صورة وسعر) بتيجي بعد القايمة عشان ماتأخرهاش. لو ماجتش: الاسم والكمية، والصورة من قسم المنتجات
   const lines = new Map(); let linesBusy = false;
   async function loadLines() {
-    const ids = open_().map(p => p.id && String(p.id)).filter(id => id && !lines.has(id));
+    const ids = [...open_(), ...picks.filter(p => p.state !== 'done')].map(p => p.id && String(p.id)).filter(id => id && !lines.has(id));
     if (!ids.length || linesBusy) return;
     linesBusy = true;
     try { const r = await store.call('bundles', { brandId: brand.id, action: 'lines', ids }); for (const [id, l] of Object.entries(r.lines || {})) lines.set(id, l); if (Object.keys(r.lines || {}).length && !busy) draw(); }
@@ -76,7 +77,7 @@ export async function render(ctx) {
   // «أصدر» = إصدار مباشر على سلة من السيرفر: معاينة الأول، وبعد التأكيد بيحوّل الشركة حسب القواعد ويعمل البوليصة.
   async function issue(refs = null, bankConfirmed = [], fraudAccepted = []) {
     let pre;
-    // الاستلام من الفرع الجاهز بيدخل التجميعة مع أي إصدار
+    // الاستلام من الفرع الجاهز بيروح لتجهيز المحل مع أي إصدار
     if (refs) refs = [...new Set([...refs, ...readyList().filter(p => p.pickup).map(p => String(p.ref))])];
     try { busy = true; draw(); toast('بيجهّز المعاينة من سلة…'); pre = await store.call('sallaIssue', { brandId: brand.id, refs, dryRun: true, bankConfirmed, fraudAccepted }); }
     catch (e) { toast('⚠️ ' + e.message); busy = false; draw(); return; }
@@ -88,14 +89,14 @@ export async function render(ctx) {
       risky.length ? h('p', { class: 'mdlg-note' }, `⚠️ على ${risky.map(p => `الطلب ${p.ref}`).join(' و')} تنبيه احتيال من سلة. لو صاحب البطاقة اشتكى، المسؤولية على المتجر.`) : null,
       uiRows('هيتصدر', ship.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '',
         tag: p.convert ? `${co(p.courier)} ← ${p.convertTo || 'الشركة البديلة'}` : p.courier ? now(p.courier) : 'شركة سلة' }))),
-      uiRows('استلام من الفرع: هيدخل التجميعة من غير بوليصة', pick.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '', tag: pickupPay(p) }))),
+      uiRows('استلام من الفرع: هيروح لتجهيز المحل من غير بوليصة', pick.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: p.customer ? `طلب ${p.ref}` : '', tag: pickupPay(p) }))),
       uiRows('مش هيتصدر', skip.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || 'مش جاهز'}` })), 'off'),
       conv ? h('p', { class: 'mdlg-note' }, `🚚 ${count(conv)} ${conv === 1 ? 'هتتغير شركته' : 'هتتغير شركتهم'} بنفس سعر الشحن.`) : null];
     if (!go.length) { uiAlert('مفيش طلبات جاهزة للإصدار دلوقتي.', { body: why, tone: 'warn' }); return; }
-    await confirmRun(!ship.length ? `تضيف ${count(pick.length)} استلام من الفرع للتجميعة؟` : `تصدر ${count(ship.length)} على سلة${pick.length ? `، ومعاهم ${count(pick.length)} استلام من الفرع` : ''}؟`, { body: why, ok: ship.length ? `أصدر ${count(ship.length)}` : 'ضيفها للتجميعة' }, async () => {
+    await confirmRun(!ship.length ? `تبعت ${count(pick.length)} استلام من الفرع للمحل؟` : `تصدر ${count(ship.length)} على سلة${pick.length ? `، ومعاهم ${count(pick.length)} استلام من الفرع` : ''}؟`, { body: why, ok: ship.length ? `أصدر ${count(ship.length)}` : 'ابعتها للمحل' }, async () => {
       const r = await store.call('sallaIssue', { brandId: brand.id, refs: go.map(p => p.ref), dryRun: false, bankConfirmed, fraudAccepted });
       const ok = r.plan.filter(p => p.ok && !p.pickup), inB = r.plan.filter(p => p.ok && p.pickup), bad = r.plan.filter(p => p.ok === false && !p.skip);
-      uiAlert([ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : ship.length ? 'مفيش بوليصة اتصدرت.' : '', inB.length ? `${count(inB.length)} استلام من الفرع دخل التجميعة.` : ''].filter(Boolean).join('\n') || 'مفيش حاجة اتصدرت.', { tone: bad.length || !(ok.length || inB.length) ? 'warn' : 'ok',
+      uiAlert([ok.length ? `اتبعت ${count(ok.length)} لسلة. سلة بتعمل البوليصات في ثواني.` : ship.length ? 'مفيش بوليصة اتصدرت.' : '', inB.length ? `${count(inB.length)} استلام من الفرع راح لتجهيز المحل.` : ''].filter(Boolean).join('\n') || 'مفيش حاجة اتصدرت.', { tone: bad.length || !(ok.length || inB.length) ? 'warn' : 'ok',
         body: uiRows('ماتصدرش', bad.map(p => ({ title: p.customer || `طلب ${p.ref}`, sub: `${p.customer ? `طلب ${p.ref} · ` : ''}${p.msg || ''}` })), 'off') });
     });
   }
@@ -187,7 +188,7 @@ export async function render(ctx) {
       if (fs.length) bundleFiles.set(`${b.id}:${stamp(b)}`, fs);
       return [...bundleGaps(b, rulesFor(brand, b.channel)), ...bad];
     }
-    const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), fs = [];
+    const l = await store.call('bundles', { brandId: brand.id, action: 'labels', id: b.id }), fs = []; b.waiting = l.waiting || [];
     if (l.pdf) fs.push(toFile(l.pdf, /\.pdf$/i.test(l.name || '') ? l.name : (l.name || 'بوليصات') + '.pdf', 'application/pdf'));
     // فواتير سلة الأصلية بس (قرار المالك: مفيش نسخة بديلة من المنصة)
     const orig = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }).catch(e => ({ missing: [e.message] }));
@@ -204,8 +205,11 @@ export async function render(ctx) {
     const t = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = '⏳ بيراجع الملفات…'; } else toast('بيراجع ملفات التجميعة…'); // من غير زرار = سؤال لوحده لما تكمل
     let miss = []; try { miss = await gather(b); } catch (e) { miss = [e.message]; }
     if (btn) { btn.disabled = false; btn.textContent = t; }
-    const who = packers.join(' و');
-    const note = await uiPrompt(`تبعت ${count(b.n)}${b.channel === 'salla' ? '' : ' ' + chLabel(b.channel)} لـ ${who}؟\n${miss.length ? 'فيه حاجة ناقصة:\n' + miss.map(m => '• ' + m).join('\n') : b.channel === 'salla' || b.orders.some(o => o.invoice) ? 'البوليصات والفواتير كاملة.' : 'التجميعة كاملة.'}${b.status === 'open' ? '\nالتجميعة هتتقفل، وأي طلب جديد هيبدأ تجميعة جديدة.' : ''}`, '',
+    const who = packers.join(' و'), wait = b.waiting || [], n = b.n - wait.length;
+    // من غير بوليصة = مايروحش للمجهز. الباقي بيتبعت، وده بيستنى في تجميعة مفتوحة
+    if (wait.length && !n) { uiAlert(`التجميعة ماتتبعتش دلوقتي: البوليصة لسه ماطلعتش في سلة\n${wait.map(r => '• ' + r).join('\n')}\nلو الإصدار من شوية، جرّب بعد دقيقة. ولو طوّل، راجع عنوان الطلب في سلة وأصدره تاني.`, { tone: 'warn' }); await load(); return; }
+    miss = miss.filter(m => !wait.some(r => m.startsWith(r + ':')));
+    const note = await uiPrompt(`تبعت ${count(n)}${b.channel === 'salla' ? '' : ' ' + chLabel(b.channel)} لـ ${who}؟\n${miss.length ? 'فيه حاجة ناقصة:\n' + miss.map(m => '• ' + m).join('\n') : b.channel === 'salla' || b.orders.some(o => o.invoice) ? 'البوليصات والفواتير كاملة.' : 'التجميعة كاملة.'}${wait.length ? `\nمش هيتبعت (بوليصته لسه ماطلعتش) وهيستنى في تجميعة مفتوحة: ${wait.join('، ')}` : ''}${b.status === 'open' ? '\nالتجميعة هتتقفل، وأي طلب جديد هيبدأ تجميعة جديدة.' : ''}`, '',
       { ok: miss.length ? 'ابعتها ناقصة' : 'ابعت', placeholder: 'ملاحظة للمجهز (اختياري)', tone: miss.length ? 'warn' : 'ask' });
     if (note === null) return;
     try { busy = true; draw(); const r = await store.call('bundles', { brandId: brand.id, action: 'toPack', id: b.id, note }); toast(`✓ وصلت لـ ${r.to.join(' و')}`); showSent = true; }
@@ -411,7 +415,7 @@ export async function render(ctx) {
   function myBundles() {
     const list = (mine || []).filter(b => b.status === 'open' && b.channel === 'salla');
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
-      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة، والاستلام من الفرع بيدخلها لوحده. ' + (packers.length ? `«📥 ابعتها لـ ${packers.join(' و')}» بتوصّلها كاملة على شاشته وتقفلها، و«📤 واتساب» بيبعت نفس الملفات.` : '«📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.')),
+      h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. ' + (packers.length ? `«📥 ابعتها لـ ${packers.join(' و')}» بتوصّلها كاملة على شاشته وتقفلها، و«📤 واتساب» بيبعت نفس الملفات.` : '«📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.')),
       !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
       R.parcel ? h('div', { class: 'muted small' }, '📐 لو هتصدر بوليصة يدوي من المتجر: ' + R.parcel) : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
@@ -423,7 +427,7 @@ export async function render(ctx) {
       list.map(b => h('div', { class: 'ff-bundle' },
         h('div', {}, h('b', {}, b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · مفتوحة`)),
         h('div', { class: 'muted small' }, b.orders.filter(o => !o.pickup).map(o => o.ref + (o.tracking ? ' (' + o.tracking + ')' : '') + (o.gift ? ' 🎁' : '')).join(' · ')),
-        b.orders.filter(o => o.pickup).map(o => pickRow(b, o)), b.orders.filter(o => o.noLabel).map(o => labelRow(b, o)),
+        b.orders.filter(o => o.noLabel).map(o => labelRow(b, o)),
         b.orders.filter(o => o.problem).map(o => h('div', { class: 'small', style: 'background:#fdecea;border-radius:6px;padding:6px 8px;margin:4px 0' },
           h('b', {}, '⚠️ ' + o.ref + ': '), o.problem, orderUrl(b, o) ? h('a', { href: orderUrl(b, o), target: '_blank', rel: 'noopener', style: 'margin-inline-start:6px' }, 'افتح الطلب في المتجر ↗') : null)),
         h('div', { class: 'ff-files' },
@@ -534,10 +538,10 @@ export async function render(ctx) {
 
   // ملاحظة على الطلب، و«وقّف» بيمنع إصداره (من السيرفر كمان) لحد ما حد يفكّه
   const saveNote = async (p, text, hold) => { busy = true; draw(); try { await store.call('bundles', { brandId: brand.id, action: 'note', ref: String(p.ref), text, hold }); return true; } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
-  // استلام من الفرع دخل التجميعة لوحده: يتشال بضغطة، ويرجع من «تراجع» أو من «محتاج قرار»
-  const dropPick = async (b, o) => { busy = true; draw(); let r = null; toast('بيشيله من التجميعة…');
-    try { r = await store.call('bundles', { brandId: brand.id, action: 'dropPickup', id: b.id, ref: o.ref }); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); }
-    if (r) undoToast(`اتشال الطلب ${o.ref} من التجميعة`, () => saveNote(o, r.prev || '', false)); };
+  // استلام من الفرع عند المحل: يتشال بضغطة، ويرجع من «تراجع» أو من «محتاج قرار»
+  const dropPick = async o => { busy = true; draw(); let r = null; toast('بيشيله من المحل…');
+    try { r = await store.call('bundles', { brandId: brand.id, action: 'pickup', act: 'drop', ref: o.ref }); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); }
+    if (r) undoToast(`اتشال الطلب ${o.ref} من تجهيز المحل`, () => saveNote(o, r.prev || '', false)); };
   // سلة ماادتش ملف البوليصة للمنصة: بيتحط رابطه بالإيد مرة واحدة
   const labelRow = (b, o) => h('div', { class: 'ff-pickrow small' }, h('span', {}, h('b', {}, '🧾 ' + o.ref), ` · ملف بوليصة ${now(o.courier) || 'الشركة'} ناقص`),
     orderUrl(b, o) ? h('a', { class: 'btn small', href: orderUrl(b, o), target: '_blank', rel: 'noopener' }, 'افتح الطلب في سلة ↗') : null,
@@ -546,9 +550,9 @@ export async function render(ctx) {
       if (u === null) return;
       try { busy = true; draw(); await store.call('bundles', { brandId: brand.id, action: 'setLabel', id: b.id, ref: o.ref, url: u.trim() }); toast('اتحفظ، والبوليصة هتنزل مع التجميعة'); }
       catch (e) { uiError(e.message); } finally { busy = false; await load(); } } }, '📎 حط رابط البوليصة') : null);
-  const pickRow = (b, o) => h('div', { class: 'ff-pickrow small' }, h('span', {}, h('b', {}, '🏬 ' + o.ref), o.customer ? ' · ' + o.customer : '', ' · استلام من الفرع · ' + pickupPay(o)),
-    o.statusError ? h('span', { class: 'ff-warn' }, '⚠️ حالته في سلة لسه ماتغيرتش لـ«تم التنفيذ»: ' + o.statusError + '. هنجرّب تاني لوحدنا.') : null,
-    b.status === 'open' && role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => dropPick(b, o) }, 'شيله من التجميعة') : null);
+  const folds = {};
+  const desk = () => pickupDesk(picks, { can: role !== 'viewer', folds, images: async () => Object.fromEntries(picks.map(o => [o.ref, o.items.map(i => [(lines.get(String(o.id)) || []).find(l => l.name === i.name)?.image].filter(Boolean))])), reload: load, act: (act, o, collected) => store.call('bundles', { brandId: brand.id, action: 'pickup', act, ref: o.ref, collected }),
+    extra: o => [inStore({ ...o, id: o.id }), role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => dropPick(o) }, '⛔ شيله من المحل') : null, pickupBtn(o)] });
   function noteBox(p) {
     const n = p.note, edit = role !== 'viewer';
     const ask = async hold => { const t = await uiPrompt(hold ? `توقف الطلب ${p.ref}؟ مش هيتصدر لحد ما حد يفكّه.` : `ملاحظة على الطلب ${p.ref}`, n?.text || '', { long: true, placeholder: hold ? 'السبب، مثلًا: مستنيين رد العميل' : 'مثلًا: غلّفه كويس', ok: hold ? 'وقّفه' : 'احفظ', check: v => (hold && !v ? 'اكتب السبب عشان اللي بعدك يعرف.' : null) });
@@ -556,7 +560,7 @@ export async function render(ctx) {
     return h('div', { class: 'ff-note' + (n?.hold ? ' hold' : '') },
       n ? h('div', { class: 'small' }, n.hold ? '⛔ ' : '📝 ', h('b', { dir: 'auto' }, n.text), h('span', { class: 'muted' }, ` — ${n.byName || ''} ${ago(n.at)}`)) : null,
       edit ? h('div', { class: 'ff-files' },
-        n?.dropped ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.prev || '', false) }, '↩️ رجّعه للتجميعة') : n?.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.text, false) }, '▶️ فكّ الوقف') : h('button', { class: 'btn small', disabled: busy, onclick: () => ask(true) }, '⛔ وقّف الطلب'),
+        n?.dropped ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.prev || '', false) }, '↩️ رجّعه للمحل') : n?.hold ? h('button', { class: 'btn small', disabled: busy, onclick: () => saveNote(p, n.text, false) }, '▶️ فكّ الوقف') : h('button', { class: 'btn small', disabled: busy, onclick: () => ask(true) }, '⛔ وقّف الطلب'),
         h('button', { class: 'btn small', disabled: busy, onclick: () => ask(!!n?.hold) }, n ? '✏️ عدّل الملاحظة' : '📝 ملاحظة'),
         n && !n.hold ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { if (await saveNote(p, '', false)) undoToast(`اتشالت ملاحظة الطلب ${p.ref}`, () => saveNote(p, n.text, false)); } }, '✕ شيلها') : null) : null);
   }
@@ -603,7 +607,7 @@ export async function render(ctx) {
   const fraudHold = p => R.fraud === 'hold' && /احتيال/.test(p.flags || '');
   const fraudBox = p => fraudHold(p) && /احتيال/.test(p.msg || '') && canIss && member?.isAdmin ? h('div', { class: 'ff-transfer' },
     h('div', { class: 'small' }, 'راجع العميل والدفع الأول. ' + (p.convert ? `اقبله من هنا مش من سلة: سلة بتصدره أول ما تقبله على «${co(p.courier)}» من غير ما يتحول لـ${p.convertTo || 'الشركة البديلة'}.` : 'لو قبلته هيتصدر ويدخل التجميعة.')),
-    h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([String(p.ref)], [], [String(p.ref)]) }, p.pickup ? '✅ راجعته، ضيفه للتجميعة' : '✅ راجعته، صدّره'))) : null;
+    h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', disabled: busy, onclick: () => issue([String(p.ref)], [], [String(p.ref)]) }, p.pickup ? '✅ راجعته، ابعته للمحل' : '✅ راجعته، صدّره'))) : null;
 
   function orderCard(p) {
     const ok = readyList().includes(p), bank = /تحويل بنكي/.test(p.msg || '') || p.handoff?.status === 'open' && p.handoff.kind === 'teamTransfer';
@@ -621,7 +625,7 @@ export async function render(ctx) {
         /إهداء|اهداء/.test(p.flags || '') ? h('span', { class: 'chip' }, '🎁 إهداء') : null,
         isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
       linesOf(p).length ? orderItems(store, brand.id, { channel: 'salla', items: linesOf(p) }, 4, curSign()) : null,
-      ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز — هيدخل التجميعة لوحده، من غير بوليصة' : '✓ جاهز للإصدار')
+      ok ? h('div', { class: 'small', style: 'color:#2e7d32;font-weight:700' }, p.pickup ? '✓ جاهز، هيظهر في تجهيز المحل لوحده من غير بوليصة' : '✓ جاهز للإصدار')
         : h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '⚠️ ' + (p.msg || 'مش جاهز')),
       p.addressIssue && p.handoff?.status !== 'open' ? h('div', { class: 'small', style: 'color:#b26a00;font-weight:700' }, '📍 ' + p.addressIssue) : null,
       // اللي محتاج قرار: الزرار تحت سبب الوقفة على طول، مش فوق جنب الاسم
@@ -630,7 +634,7 @@ export async function render(ctx) {
       bank && role !== 'viewer' ? transferBox(p) : null, fraudBox(p),
       role !== 'viewer' && p.handoff?.status !== 'open' ? supportBox(p) : null,
       pickupBtn(p), noteBox(p),
-      canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, p.pickup ? 'ضيفه للتجميعة دلوقتي' : 'صدّره دلوقتي') : null);
+      canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, p.pickup ? 'ابعته للمحل دلوقتي' : 'صدّره دلوقتي') : null);
   }
 
   function orders() {
@@ -796,7 +800,7 @@ export async function render(ctx) {
     if (full) return;
     if (brief && !details) return root.replaceChildren(...[healthBox(), summary()].filter(Boolean));
     const list = tabList(); if (!list.includes(tab)) tab = list[0] || 'salla';
-    const store_ = () => [actions(), healthBox(), orders(), myBundles(), sentBundles(), legacyOn() ? bundles() : null,
+    const store_ = () => [actions(), healthBox(), orders(), desk(), myBundles(), sentBundles(), legacyOn() ? bundles() : null,
       legacyOn() && plan ? h('div', { class: 'ff-foot' }, h('button', { class: 'link', onclick: showFull }, 'افتح لوحة الطلبات القديمة ↗')) : null];
     root.replaceChildren(...[
       brief ? h('button', { class: 'btn small', onclick: () => { details = false; draw(); } }, '← رجوع للملخص') : null,
