@@ -12,6 +12,9 @@ import { initializeApp } from 'firebase-admin/app';
 import { getStorage } from 'firebase-admin/storage';
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore';
 import { createHmac, timingSafeEqual, randomBytes, randomUUID } from 'node:crypto';
+import { lookup as dnsLookup } from 'node:dns';
+import * as nodeHttp from 'node:http';
+import * as nodeHttps from 'node:https';
 import * as cs from './csbot.js';
 import * as mcp from './csbot-mcp.js';
 import * as rafd from './csbot-rafd.js';
@@ -1297,8 +1300,11 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const sticker = fwd ? (fwd.sticker || '') : chat.cleanSticker(req.data?.sticker);
   const file = fwd ? (fwd.file || null) : sticker ? null : chat.cleanFile(req.data?.file, id, CHAT_BUCKET);
   const text = fwd ? fwd.text : sticker ? '' : chat.cleanText(req.data?.text);
-  if (!text && !sticker && !file) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
-  const preview = sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : /^audio\//.test(file.type) ? '🎤 رسالة صوتية' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
+  // 📊 استطلاع (في الجروبات والغرف، مش في الخاص ولا مع مرفق)
+  const poll = fwd ? (fwd.poll ? { ...fwd.poll, votes: {} } : null) : sticker || file ? null : chat.cleanPoll(req.data?.poll);
+  if (poll && /^(dm|me)~/.test(id)) throw new HttpsError('invalid-argument', 'الاستطلاع في الجروبات والغرف بس.');
+  if (!text && !sticker && !file && !poll) throw new HttpsError('invalid-argument', 'اكتب رسالة.');
+  const preview = poll ? '📊 ' + poll.q : sticker ? '🎭 ستيكر' : file && !text ? (/^image\//.test(file.type) ? '📷 صورة' : /^audio\//.test(file.type) ? '🎤 رسالة صوتية' : '📎 ' + file.name) : (file ? '📎 ' : '') + text;
   const info = chat.parseChatId(id);
   if (!info) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
   const ref = db.doc(`${WS}/chats/${id}`);
@@ -1335,7 +1341,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // «📝 تودو» من الشات: كذا مهمة لنفس الشخص في كارت واحد بيتحدّث لوحده
   const tids = sticker || fwd ? [] : chat.todoIds(req.data?.taskIds);
   const tasks = tids.length ? chat.todoLines((await db.getAll(...tids.map(x => db.doc(`${WS}/tasks/${x}`)))).map(d => d.exists ? { id: d.id, ...d.data() } : null), me.email, a => members.some(m => m.email === a && chat.canChat(m, id, doc))) : null;
-  const msg = { from: me.email, name: me.name || me.email, text, ...(tasks ? { tasks } : {}), ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), at: now };
+  const msg = { from: me.email, name: me.name || me.email, text, ...(tasks ? { tasks } : {}), ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), ...(poll ? { poll } : {}), at: now };
   // خيط: الرد بيتحفظ مربوط بأول رسالة في الموضوع، ومابيظهرش في الشات الرئيسي إلا لو echo
   const tReq = String(req.data?.thread || '');
   let root = null, rootId = null;
@@ -1372,8 +1378,37 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     .catch(e => console.warn('chat push', e.message));
   if (mentions.length) await notifyUsers(mentions, { type: 'chat', strong: true, tag: 'mention-' + id.slice(0, 50), title: `📣 ${me.name || me.email} عملك منشن${where}`, body: preview.slice(0, 300), link: '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
     .catch(e => console.warn('mention push', e.message));
+  // 🔗 معاينة أول لينك: الرسالة بتوصل على طول، والمعاينة بتتضاف عليها بعد ثواني
+  const pu = !file && !sticker && !fwd ? chat.firstUrl(text) : '';
+  if (pu) { const pv = await linkPreview(pu); if (pv) await mref.update({ preview: pv }).catch(() => {}); }
   return { id: mref.id };
 });
+// بيجيب الصفحة (لحد 3 تحويلات و4 ثواني و400 ك.ب) من غير ما يوصل لأي عنوان جوه الشبكة
+const safeLookup = (host, opts, cb) => dnsLookup(host, { all: true }, (err, list) => {
+  if (err) return cb(err);
+  const ok = (list || []).filter(a => !chat.privateIp(a.address));
+  if (!ok.length || ok.length !== list.length) return cb(new Error('blocked host'));
+  return opts?.all ? cb(null, ok) : cb(null, ok[0].address, ok[0].family);
+});
+function fetchPage(url, hops = 0) {
+  return new Promise(resolve => {
+    let u; try { u = new URL(url); } catch { return resolve(null); }
+    if (!/^https?:$/.test(u.protocol) || (u.port && !['80', '443'].includes(u.port)) || u.username) return resolve(null);
+    const mod = u.protocol === 'https:' ? nodeHttps : nodeHttp;
+    const rq = mod.get(u, { lookup: safeLookup, timeout: 4000, headers: { 'user-agent': 'Mozilla/5.0 (compatible; MahalComp-LinkPreview)', accept: 'text/html', 'accept-language': 'ar,en' } }, res => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && hops < 3) { res.resume(); return resolve(fetchPage(new URL(res.headers.location, u).href, hops + 1)); }
+      if (res.statusCode !== 200 || !/text\/html/i.test(res.headers['content-type'] || '')) { res.resume(); return resolve(null); }
+      let buf = ''; res.setEncoding('utf8');
+      res.on('data', c => { buf += c; if (buf.length > 400000) { res.destroy(); resolve({ url: u.href, html: buf }); } });
+      res.on('end', () => resolve({ url: u.href, html: buf })); res.on('error', () => resolve(null));
+    });
+    rq.on('timeout', () => rq.destroy()); rq.on('error', () => resolve(null));
+  });
+}
+async function linkPreview(url) {
+  try { const r = await Promise.race([fetchPage(url), new Promise(r => setTimeout(() => r(null), 6000))]); return r ? chat.parsePreview(r.html, url) : null; }
+  catch (e) { console.warn('preview', e.message); return null; }
+}
 // رفع مرفق (صورة/ملف) للشات: بيرجّع {url, name, type, size}، والمتصفح يبعته مع chatSend
 const CHAT_BUCKET = 'ajdad-products.firebasestorage.app';
 export const chatUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
@@ -1406,10 +1441,23 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
     await ref.set({ pinned: { ...chat.replyOf(mid, m), text: m.file && !m.text ? '📎 ' + m.file.name : chat.replyOf(mid, m).text, by: me.email, byName: me.name || me.email, at: new Date() } }, { merge: true });
     return { ok: true };
   }
+  // ⏰ فكّرني بيها: بيتحفظ، وchatRemind بتبعتها في «🤖 تذكيراتي» في ميعادها
+  if (act === 'remind') {
+    const at = chat.remindTime(req.data?.at);
+    if (!at) throw new HttpsError('invalid-argument', 'اختار ميعاد جاي (لحد شهرين).');
+    const m = (await mref.get()).data();
+    if (!m || m.deleted) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
+    const q = chat.replyOf(mid, m);
+    await db.collection(`${WS}/chatReminders`).add({ to: me.email, chat: id, msg: mid, at, done: false, name: q.name, text: q.text || (m.poll ? '📊 ' + m.poll.q : m.file ? '📎 ' + m.file.name : ''), where: chat.cleanText(req.data?.where).slice(0, 60), created: new Date() });
+    return { ok: true, at: at.toISOString() };
+  }
   return db.runTransaction(async tx => {
     const m = (await tx.get(mref)).data();
     if (!m) throw new HttpsError('not-found', 'الرسالة مش موجودة.');
-    if (act === 'react') {
+    if (act === 'vote') {
+      if (m.deleted || !m.poll) throw new HttpsError('failed-precondition', 'الاستطلاع مش موجود.');
+      tx.update(mref, { poll: chat.votePoll(m.poll, req.data?.picks, me.email) });
+    } else if (act === 'react') {
       if (m.deleted) throw new HttpsError('failed-precondition', 'الرسالة اتمسحت.');
       const reactions = chat.toggleReaction(m.reactions, String(req.data?.emoji || ''), me.email);
       if (!reactions) throw new HttpsError('invalid-argument', 'التفاعل ده مش متاح.');
@@ -1421,7 +1469,7 @@ export const chatAct = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, as
       tx.update(mref, { text, edited: new Date() });
     } else if (act === 'delete') {
       if (!chat.canDeleteMsg(me, m)) throw new HttpsError('permission-denied', 'تقدر تمسح رسايلك بس.');
-      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), file: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), deletedBy: me.email });
+      tx.update(mref, { deleted: true, text: '', sticker: FieldValue.delete(), file: FieldValue.delete(), mentions: FieldValue.delete(), reactions: FieldValue.delete(), poll: FieldValue.delete(), preview: FieldValue.delete(), deletedBy: me.email });
     } else throw new HttpsError('invalid-argument', 'طلب مش معروف.');
     return { ok: true };
   });
@@ -1483,8 +1531,31 @@ export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 },
     const since = new Date(Date.now() - 3 * 864e5);
     const ss = await db.collection(`${WS}/sessions`).where('lastSeen', '>=', since).select('email', 'lastSeen', 'end').get();
     pres = chat.presenceOf(ss.docs.map(d => { const x = d.data(); return { email: x.email, lastSeen: x.lastSeen?.toDate?.() || x.lastSeen, end: x.end || null }; }));
+    // 🙈 المدير اللي خفى آخر ظهوره (chatPrefs.hideSeen) مابيظهرش فاتح ولا آخر ظهور لحد غيره
+    const hid = await db.collection(`${WS}/chatPrefs`).where('hideSeen', '==', true).get();
+    for (const d of hid.docs) { const m = all.find(x => x.email === d.id); if (m && ai.canUseAssistant(m) && d.id !== me.email) delete pres[d.id]; }
   } catch (e) { console.warn('chatPeople presence', e.message); }
   return list.map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email.toLowerCase()] || {}) }));
+});
+
+// ⏰ «فكّرني بيها»: كل 5 دقايق، اللي ميعاده جه بيوصل في «🤖 تذكيراتي» بتاعته مع اقتباس الرسالة (الضغطة بتفتحها)
+export const chatRemind = onSchedule({ region: 'europe-west1', schedule: 'every 5 minutes', timeoutSeconds: 120 }, async () => {
+  const due = await db.collection(`${WS}/chatReminders`).where('at', '<=', new Date()).limit(60).get();
+  for (const d of due.docs) {
+    const r = d.data();
+    if (r.done) { await d.ref.delete().catch(() => {}); continue; }
+    try {
+      const me = await memberOf(r.to), doc = (await db.doc(`${WS}/chats/${r.chat}`).get()).data() || null;
+      if (me && chat.canChat(me, r.chat, doc)) {
+        const id = chat.meChat(r.to), ref = db.doc(`${WS}/chats/${id}`), now = new Date();
+        const text = '⏰ فكّرتك بالرسالة دي';
+        await ref.collection('messages').add({ from: 'system', name: '🤖 المنصة', text, reply: { id: r.msg, name: r.name || '', text: r.text || '', chat: r.chat, where: r.where || doc?.name || '' }, at: now });
+        await ref.set({ kind: 'me', members: [r.to], lastAt: now, lastText: `${text} · ${String(r.text || '').slice(0, 60)}`, lastFrom: 'system', lastName: '🤖 المنصة' }, { merge: true });
+        await notifyUsers([r.to], { type: 'chat', pushOnly: true, tag: 'remind-' + d.id, title: '⏰ ' + (r.name ? r.name + ': ' : '') + String(r.text || 'رسالة').slice(0, 60), body: 'فكّرتك بالرسالة دي', link: '#/all/chat/' + encodeURIComponent(r.chat) }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('remind push', e.message));
+      }
+      await d.ref.delete();
+    } catch (e) { console.warn('chatRemind', d.id, e.message); }
+  }
 });
 
 const passkeys = passkeyHandlers({ db, WS, HttpsError, memberOf, mint: (email, name) => mintFor('products', email, name), notifyUsers });

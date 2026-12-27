@@ -314,8 +314,10 @@ function demoStore() {
     watchMyChats(email, cb) { const send = () => cb(Object.entries(db.chats || {}).filter(([, c]) => c.members?.includes(email)).map(([id, c]) => ({ id, ...c }))); send(); const t = setInterval(send, 3000); return () => clearInterval(t); },
     watchMessages(id, cb) { const send = () => cb((db.chatMsgs || {})[id] || []); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
     watchThread(id, root, cb) { const send = () => cb(((db.chatMsgs || {})[id] || []).filter(m => m.thread === root)); send(); const t = setInterval(send, 2000); return () => clearInterval(t); },
+    async chatTyping(chatId, email, on) { const t = ((db.typing ||= {})[chatId] ||= {}); if (on) t[email] = Date.now(); else delete t[email]; save(); },
+    watchTyping(id, cb) { const send = () => { db = load(); cb(Object.entries((db.typing || {})[id] || {}).map(([email, at]) => ({ email, at }))); }; send(); const t = setInterval(send, 1500); return () => clearInterval(t); },
     watchChatPrefs(email, cb) { const f = () => cb({ ...(db.chatPrefs?.[email] || {}) }); (this._prefCbs ||= new Set()).add(f); f(); return () => this._prefCbs.delete(f); },
-    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; for (const k of ['pinned', 'starred', 'unread', 'hidden', 'archived']) if (patch[k]) p[k] = patch[k]; save(); this._prefCbs?.forEach(f => f()); },
+    async setChatPrefs(email, patch) { const p = ((db.chatPrefs ||= {})[email] ||= {}); if (patch.reads) p.reads = { ...p.reads, ...Object.fromEntries(Object.keys(patch.reads).map(k => [k, new Date().toISOString()])) }; if (patch.muted) p.muted = patch.muted; for (const k of ['pinned', 'starred', 'unread', 'hidden', 'archived']) if (patch[k]) p[k] = patch[k]; if (patch.hideSeen != null) p.hideSeen = !!patch.hideSeen; save(); this._prefCbs?.forEach(f => f()); },
     async chatSend(id, text, title, extra = {}) {
       if (extra.fwd) { const src = ((db.chatMsgs || {})[extra.fwd.chat] || []).find(x => x.id === extra.fwd.id); if (!src || src.deleted) throw new Error('الرسالة اللي بتحوّلها اتمسحت.');
         const { fwd: _f, ...ex } = extra; text = src.sticker ? '' : (src.text || (src.task ? '📋 ' + src.task.title : '')); extra = { ...ex, fwd: true, ...(src.sticker ? { sticker: src.sticker } : {}), ...(src.file ? { file: src.file } : {}), ...(src.link ? { link: src.link } : {}), ...(src.links ? { links: src.links } : {}) }; }
@@ -326,7 +328,8 @@ function demoStore() {
       const { thread, echo, ...rest2 } = rest; const root = thread && list.find(x => x.id === thread); const rid = root ? (root.thread || root.id) : null; const rootM = rid && list.find(x => x.id === rid);
       list.push({ id: 'm' + Date.now(), from: user.email, name, text, ...rest2, ...(rid ? { thread: rid, ...(echo ? { echo: true } : {}) } : {}), ...(r ? { reply: { id: r.id, name: r.name, text: r.sticker ? '🎭 ستيكر' : r.text.slice(0, 120) } } : {}), at });
       if (rootM) { rootM.threadN = (rootM.threadN || 0) + 1; rootM.threadAt = at; rootM.threadPeople = [...new Set([...(rootM.threadPeople || []), user.email])]; rootM.threadLast = { name, text: (text || '📎').slice(0, 120) }; if (!echo) { save(); return { id: list.at(-1).id }; } }
-      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : /^audio\//.test(extra.file.type) ? '🎤 رسالة صوتية' : '📎 ' + extra.file.name;
+      if (extra.poll) list.at(-1).poll = { ...extra.poll, votes: {} };
+      if (extra.sticker) text = '🎭 ستيكر'; else if (extra.poll) text = '📊 ' + extra.poll.q; else if (extra.file && !text) text = /^image\//.test(extra.file.type) ? '📷 صورة' : /^audio\//.test(extra.file.type) ? '🎤 رسالة صوتية' : '📎 ' + extra.file.name;
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); if (rest.mentions?.length) c.mentionAt = { ...(c.mentionAt || {}), ...Object.fromEntries(rest.mentions.map(e => [e, at])) }; save();
     },
@@ -347,6 +350,8 @@ function demoStore() {
       const m = ((db.chatMsgs || {})[chatId] || []).find(x => x.id === msgId); if (!m) return;
       if (act === 'react') { const r = (m.reactions ||= {}); const l = r[data.emoji] || []; r[data.emoji] = l.includes(user.email) ? l.filter(e => e !== user.email) : [...l, user.email]; if (!r[data.emoji].length) delete r[data.emoji]; }
       if (act === 'edit') Object.assign(m, { text: data.text, edited: new Date().toISOString() });
+      if (act === 'vote' && m.poll) { const ix = (data.picks || []).map(Number).slice(0, m.poll.multi ? 10 : 1); const v = {}; m.poll.opts.forEach((_, i) => { const l = (m.poll.votes?.[i] || []).filter(e => e !== user.email); if (ix.includes(i)) l.push(user.email); if (l.length) v[i] = l; }); m.poll.votes = v; }
+      if (act === 'remind') { (db.chatReminders ||= []).push({ to: user.email, chat: chatId, msg: msgId, at: data.at }); save(); return { ok: true, at: data.at }; }
       if (act === 'delete') { Object.assign(m, { deleted: true, text: '' }); delete m.sticker; delete m.reactions; }
       save();
     },
@@ -656,14 +661,24 @@ async function firebaseStore() {
       return fs.onSnapshot(fs.query(fs.collection(db, ws('chats', id, 'messages')), fs.where('thread', '==', root), fs.limit(300)),
         s => cb(s.docs.map(d => ({ id: d.id, ...d.data(), at: d.data().at?.toDate?.().toISOString() || '', edited: !!d.data().edited })).sort((a, b) => a.at < b.at ? -1 : 1)), e => { console.warn('thread', e); cb([]); });
     },
+    // «بيكتب…»: علامة بوقت السيرفر تحت المحادثة، بتتشال لما تبعت أو تمسح الكلام
+    async chatTyping(chatId, email, on) {
+      const ref = fs.doc(db, ws('chats', chatId, 'typing', email));
+      return on ? fs.setDoc(ref, { at: fs.serverTimestamp() }) : fs.deleteDoc(ref);
+    },
+    watchTyping(id, cb) {
+      return fs.onSnapshot(fs.collection(db, ws('chats', id, 'typing')), s => cb(s.docs.map(d => ({ email: d.id, at: d.data({ serverTimestamps: 'estimate' }).at?.toDate?.().getTime() || Date.now() }))), () => cb([]));
+    },
     watchChatPrefs(email, cb) {
       return fs.onSnapshot(fs.doc(db, ws('chatPrefs', email)), d => {
-        const x = d.data() || {}; cb({ muted: x.muted || [], reads: Object.fromEntries(Object.entries(x.reads || {}).map(([k, v]) => [k, v?.toDate?.().toISOString() || v])) });
+        // كل الإعدادات (كانت بترجّع الكتم والقراية بس، فالتثبيت والنجمة والأرشيف والمخفي ماكانوش بيظهروا على الموقع الحقيقي)
+        const x = d.data() || {}; cb({ ...x, muted: x.muted || [], reads: Object.fromEntries(Object.entries(x.reads || {}).map(([k, v]) => [k, v?.toDate?.().toISOString() || v])) });
       }, () => cb({}));
     },
     // reads: { [chatId]: true } = اتقرت دلوقتي
-    async setChatPrefs(email, { reads, muted, pinned, starred, unread, hidden, archived }) {
+    async setChatPrefs(email, { reads, muted, pinned, starred, unread, hidden, archived, hideSeen }) {
       const data = {};
+      if (hideSeen != null) data.hideSeen = !!hideSeen;
       if (reads) data.reads = Object.fromEntries(Object.keys(reads).map(k => [k, fs.serverTimestamp()]));
       if (muted) data.muted = muted;
       // زي واتساب: محادثات متثبتة فوق، رسايل مميزة ⭐، «علّمها مش مقروءة»، و«امسح عندي» (كله على حسابك انت بس)
