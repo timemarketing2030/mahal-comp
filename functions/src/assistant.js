@@ -19,13 +19,17 @@ const MAX_RESULT = 14000;      // أقصى طول لنتيجة أداة (حرو�
 // ───────── الصلاحيات ─────────
 export const isBoss = m => !!(m?.isOwner || m?.isAdmin);
 export const brandManagerOf = (m, b) => !!m?.brands?.[b]?.manager;
+// «الأمين العام» (brands[b].secretary): متابعة وتوجيه واعتماد شغل كل فريق البراند، ومعاهم مدير البراند. بيانات الأقسام بأدواره فيها، والحسابات برّه
+export const secretaryOf = (m, b) => !!b && m?.brands?.[b]?.secretary === true;
+// بيقود شغل فريق البراند كله: مديره أو أمينه العام
+export const headsTeam = (m, b, mod = null) => brandManagerOf(m, b) || (secretaryOf(m, b) && !PRIVATE_MODULES.includes(mod));
 export const managedModules = (m, b) => Object.entries(m?.brands?.[b]?.modules || {}).filter(([, r]) => r === 'manager').map(([x]) => x);
 
 // يقدر يستخدم المساعد؟
 export function canUseAssistant(m) {
   if (!m) return false;
   if (isBoss(m)) return true;
-  return Object.keys(m.brands || {}).some(b => brandManagerOf(m, b) || managedModules(m, b).length > 0);
+  return Object.keys(m.brands || {}).some(b => headsTeam(m, b) || managedModules(m, b).length > 0);
 }
 
 // يقدر يقرا بيانات القسم ده في البراند ده عن طريق المساعد؟ (مدير البراند بيقرا كل أقسام براندُه)
@@ -49,7 +53,7 @@ export function canDirect(me, target, brandId, moduleId) {
   if (brandId && moduleId && !target.brands[brandId].modules?.[moduleId]) return false;
   if (isBoss(me)) return true;
   if (!brandId) return false;
-  if (brandManagerOf(me, brandId)) return true;
+  if (headsTeam(me, brandId, moduleId)) return true;
   if (!moduleId || me.brands?.[brandId]?.modules?.[moduleId] !== 'manager') return false;
   return !!target.brands?.[brandId]?.modules?.[moduleId];
 }
@@ -68,7 +72,7 @@ export function visibleTeam(me, members) {
   const mine = Object.keys(me.brands || {});
   return members.filter(t => t.email === me.email || isBoss(t) || mine.some(b => {
     if (!t.brands?.[b]) return false;
-    if (brandManagerOf(me, b)) return true;
+    if (headsTeam(me, b)) return true;
     return managedModules(me, b).some(x => t.brands[b].modules?.[x]);
   }));
 }
@@ -85,7 +89,7 @@ export function canNotify(me, target, members) {
     return ts.every(t => Object.keys(me.brands || {}).some(b => canDirect(me, t, b, null) || managedModules(me, b).some(x => canDirect(me, t, b, x))));
   }
   if (!target.brandId) return false;
-  if (brandManagerOf(me, target.brandId)) return true;
+  if (headsTeam(me, target.brandId, target.module)) return true;
   return !!target.module && me.brands?.[target.brandId]?.modules?.[target.module] === 'manager';
 }
 
@@ -148,7 +152,7 @@ export function taskRef(r, brandId, module) {
   return { id, label: String(r.label || id).trim().slice(0, 120), key: `${brandId}/${module}/${id}` };
 }
 // مين يشوف كل ملاحظات شغل معيّن: الإدارة ومدير البراند ومدير القسم. غيرهم بيشوف اللي منه أو ليه بس.
-export const seesAllNotes = (me, brandId, module) => isBoss(me) || brandManagerOf(me, brandId) || me?.brands?.[brandId]?.modules?.[module] === 'manager';
+export const seesAllNotes = (me, brandId, module) => isBoss(me) || headsTeam(me, brandId, module) || me?.brands?.[brandId]?.modules?.[module] === 'manager';
 // «متابع الفريق» (brands[b].follower): يشوف مهام فريق البراند ويفكّرهم بس. مابينزّلش ولا بيعتمد، والحسابات برّه
 export const followsBrand = (me, brandId) => !!brandId && me?.brands?.[brandId]?.follower === true;
 export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, module) || (followsBrand(me, brandId) && !PRIVATE_MODULES.includes(module));
@@ -205,8 +209,8 @@ export function prepareTasks(me, members, brands, input) {
     // ملاحظة مربوطة بشغل معيّن (منتج، قطعة محتوى…): بتروح لأي حد ليه دور في القسم، حتى مدير البراند
     const ref = taskRef(t.ref, brand.id, module);
     if (t.ref && !ref) throw new Error(`المهمة ${i + 1}: الملاحظة لازم تتربط بقسم وبشغل معروف.`);
-    // المالك ومدير النظام ينزّلوا مهام لمدير البراند عادي (طلب اسلام 2026-12-26)، وغيرهم بيبعتله تذكير
-    if (isBrandManager(who) && !ref && !isBoss(me)) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
+    // المالك ومدير النظام والأمين العام ينزّلوا مهام لمدير البراند عادي (طلب اسلام 2026-12-26)، وغيرهم بيبعتله تذكير
+    if (isBrandManager(who) && !ref && !isBoss(me) && !secretaryOf(me, brand.id)) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
     const steps = cleanSteps(t.steps);
@@ -514,7 +518,7 @@ export function morningBrief(me, brands, stats, tasks, today) {
     if (part.length) lines.push(`• ${s.name}: ${part.join('، ')}`);
   }
   const mine = tasks.filter(t => !t.done && !t.cancelled && /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') && t.due < today)
-    .filter(t => t.by === me.email || isBoss(me) || brandManagerOf(me, t.brandId) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'));
+    .filter(t => t.by === me.email || isBoss(me) || headsTeam(me, t.brandId, t.module) || (t.module && me.brands?.[t.brandId]?.modules?.[t.module] === 'manager'));
   if (mine.length) lines.push(`• مهام متأخرة عند فريقك: ${mine.length} (${[...new Set(mine.map(t => t.assigneeName || t.assignee))].slice(0, 4).join('، ')})`);
   if (!lines.length) return null;
   return { title: '☀️ ملخص الصبح', body: lines.join('\n') };

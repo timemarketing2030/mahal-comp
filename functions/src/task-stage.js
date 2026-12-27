@@ -24,3 +24,16 @@ export const gotPatch = (t, now, viewOnly = false) => {
   const up = { ...(t.viewedAt ? {} : { viewedAt: now }), ...(viewOnly || t.seenAt ? {} : { seenAt: now }) };
   return Object.keys(up).length ? up : null;
 };
+
+// «الإنجاز» (لوحة الأمين العام): كام مهمة نزلت وكام اتقفلت كل يوم آخر n يوم بتوقيت الرياض. الملغية مابتتحسبش
+const riyadhDay = ms => new Date(ms + 3 * 36e5).toISOString().slice(0, 10);
+export function taskFlow(tasks, n = 14, now = Date.now()) {
+  const days = Array.from({ length: n }, (_, i) => ({ date: riyadhDay(now - (n - 1 - i) * 864e5), opened: 0, closed: 0 })), by = Object.fromEntries(days.map(d => [d.date, d]));
+  for (const t of tasks) {
+    if (t.cancelled) continue;
+    const a = msOf(t.at), d = t.done ? msOf(t.doneAt) : 0;
+    if (a && by[riyadhDay(a)]) by[riyadhDay(a)].opened++;
+    if (d && by[riyadhDay(d)]) by[riyadhDay(d)].closed++;
+  }
+  return days;
+}

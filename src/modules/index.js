@@ -215,6 +215,11 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./brandteam.js'),
   },
   {
+    // لوحة الأمين العام: مديرين البراندات وفرقهم وكل المهام في مكان واحد. لمدير النظام ولأي حد عليه brands[b].secretary (طلب اسلام 27-12)
+    id: 'secretary', name: 'الأمين العام', icon: '🏛️', scope: 'workspace', status: 'live', secretary: true, hub: true,
+    roles: ['viewer'], load: () => import('./secretary.js'),
+  },
+  {
     id: 'follow', name: 'متابعة الفريق', icon: '👁️', scope: 'workspace', status: 'live', followers: true, hub: true,
     roles: ['viewer'], load: () => import('./follow.js'),
   },
@@ -276,6 +281,7 @@ export const modLabel = (brand, mod) => String(brand?.modules?.[mod.id]?.label |
 
 // كل دور بيشوف إيه في كل قسم (بيظهر في «الإدارة ← الصلاحيات» عشان اللي بيوزّع الأدوار مايتلخبطش).
 // القاعدة: الموظف يشوف شغله وتخصصه بس، والإدارة (مدير القسم، مدير البراند، المالك، مدير النظام) تشوف القسم كله.
+export const SECRETARY_HELP = 'الأمين العام: يتابع شغل كل فريق البراند ومدير البراند نفسه، ينزّل مهام للكل، يفكّرهم، ويعتمد الشغل أو يرجّعه للتعديل. مابيفتحش بيانات قسم مالوش دور فيه، ولا الحسابات ولا الإدارة.';
 export const BRAND_MANAGER_HELP = 'مدير البراند: مدير في كل أقسام البراند ما عدا الحسابات، ويستخدم المساعد الذكي وينزّل مهام لفريق البراند، ويكتب أرقام وتقييم الموظف المثالي لفريق البراند (الموظف المثالي قسم مركزي مالوش دور بيتوزّع).';
 export const ROLE_HELP = {
   orders: { viewer: 'متابعة: يشوف الطلبات وحالتها من غير ما يغيّر', fulfillment: 'تجهيز: يشوف الطلبات اللي هيجهزها', manager: 'كل الطلبات + تغيير الحالة' },
