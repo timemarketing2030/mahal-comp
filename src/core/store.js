@@ -1,5 +1,6 @@
 // طبقة البيانات: نفس الدوال في الوضع التجريبي وفي Firebase.
 // الأقسام بتكلم store بس، وماتعرفش البيانات جاية منين.
+import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import * as PM from '../modules/products/model.js';
@@ -549,7 +550,7 @@ async function firebaseStore() {
     async call(name, data) {
       // المتصفح بيستنى لحد مهلة الدالة نفسها على السيرفر (لحد 9 دقايق): السحب من أمازون ونون بياخد دقيقتين (الافتراضي 70 ثانية بس)
       try { return (await fnM.httpsCallable(fnM.getFunctions(app, 'europe-west1'), name, { timeout: 540e3 })(data)).data; }
-      catch (e) { throw new Error(e.message?.replace(/^.*?: /, '') || 'حصل خطأ في السيرفر.'); }
+      catch (e) { throw new Error(callError(e)); }
     },
     // سجل النشاط: مين عمل إيه وإمتى. المدير بس اللي يقرأه (firestore.rules).
     async log(type, text, extra = {}) {
