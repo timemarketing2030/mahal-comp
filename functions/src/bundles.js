@@ -4,10 +4,11 @@
 import { PDFDocument } from 'pdf-lib';
 import { courierOf, relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
 import { spGet, spPost, AMAZON, amazonShipmentBody, amazonRecipient } from './marketplaces.js';
-import { GEO_DEF, WRONG_DEF } from './rules.js';
+import { GEO_DEF, WRONG_DEF, loadRules } from './rules.js';
+import { addInvoice } from './invoice-pages.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate, aramexCities } from './aramex.js';
-import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold } from './channel-issue-model.js';
+import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
 import { sallaOrderUrl } from './normalize/salla.js';
@@ -460,13 +461,14 @@ export async function setInvoice(db, WS, brandId, id, orderRef, b64) {
 }
 async function channelInvoices(db, WS, brandId, b) {
   const out = await PDFDocument.create(), missing = [], nm = CH_NAME[b.channel] || b.channel;
+  const mode = channelRules(await loadRules(db, WS, brandId), b.channel).invoicePages;
   for (const o of b.orders || []) {
     const d = invDoc(db, WS, brandId, b.channel, o.ref), m = o.invoice ? (await d.get()).data() : null;
     if (!m) { missing.push(`${o.ref}: فاتورة ${nm} لسه ماترفعتش`); continue; }
     try {
       const ps = await Promise.all(Array.from({ length: m.n }, (_, k) => d.collection('parts').doc(`${m.v}_${k}`).get()));
       const src = await PDFDocument.load(Buffer.concat(ps.map(p => Buffer.from(p.data().data))), { ignoreEncryption: true });
-      for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
+      await addInvoice(out, src, mode);
     } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتقراش، ارفعه تاني (${String(e.message || e).slice(0, 60)})`); }
   }
   const pages = out.getPageCount();

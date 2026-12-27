@@ -129,6 +129,7 @@ export function channelRuleList(channel) {
     { ...BASE.international, options: [['hold', 'مايتصدرش'], ['issue', 'يتصدر عادي']] },
     channel === 'amazon' ? { ...BASE.amazonConfirm, label: 'تأكيد الشحن على أمازون بعد البوليصة', options: [['auto', 'لوحده برقم التتبع'], ['off', 'يدوي من لوحة أمازون']] } : null,
     { id: 'platformInvoice', label: 'فاتورة المنصة مع الطرد', options: [['need', 'لازم تترفع قبل ما التجميعة تكمل'], ['off', 'مش مطلوبة']] },
+    { id: 'invoicePages', label: 'طباعة فاتورة المنصة', options: [['one', 'نسخة عربي واحدة، وكل صفحتين على ورقة'], ['ar', 'نسخة عربي واحدة بحجمها الكامل'], ['all', 'الملف كله زي ما نزل (كل النسخ)']] },
     { id: 'shipWeight', type: 'number', label: 'وزن الشحنة على البوليصة (كيلو)' }, BASE.lateHours,
     { id: 'steps', type: 'text', label: 'خطوات تجهيز المنصة اللي بتظهر فوق الطلبات' },
   ].filter(Boolean);
