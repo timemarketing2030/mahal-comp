@@ -8,7 +8,7 @@ import { GEO_DEF, WRONG_DEF, loadRules } from './rules.js';
 import { addInvoice } from './invoice-pages.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate, aramexCities } from './aramex.js';
-import { CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules, noLabelYet } from './channel-issue-model.js';
+import { noteKey, noteHold, CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules, noLabelYet } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
 import { pickupChecks, sallaOrderUrl } from './normalize/salla.js';
@@ -425,6 +425,21 @@ export async function channelPrep(db, WS, brandId, channel = 'amazon') {
 }
 export const amazonPrep = (db, WS, brandId) => channelPrep(db, WS, brandId, 'amazon');
 
+const notesOf = (db, WS, brandId) => db.collection(`${WS}/brands/${brandId}/m/fulfillment/notes`);
+// كارت طلب المنصة في شاشة التجهيز: صور المنتجات والملاحظات (الطلب نفسه الشاشة بتقراه لوحدها)
+export async function channelBoard(db, WS, brandId, channel) {
+  if (!CHANNEL_PREP[channel]) throw new Error('منصة مش معروفة');
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {}, ch = (brand.channels || []).find(c => c.type === channel) || {};
+  const [q, ns] = await Promise.all([db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).where('status', 'in', PREP_OPEN).limit(80).get(), notesOf(db, WS, brandId).get()]);
+  const { urlFor, save } = await channelPics(db, WS, brandId, channel, ch), images = {}, tried = new Set(), pre = noteKey(channel, '');
+  for (const i of q.docs.map(d => d.data()).filter(o => !selfShipped(o)).flatMap(o => (Array.isArray(o.items) ? o.items : []))) {
+    const k = String(i.productRef || i.sku || ''); if (!k || tried.has(k)) continue;
+    tried.add(k); const url = await urlFor(i).catch(() => null); if (url) images[k] = url;
+  }
+  await save();
+  return { images, notes: Object.fromEntries(ns.docs.filter(d => d.id.startsWith(pre)).map(d => [d.id.slice(pre.length), d.data()])) };
+}
+
 // «اتجهزوا»: طلبات منصة بتدخل التجميعة المفتوحة للمنصة دي (زي ما طلبات المتجر بتدخلها وقت الإصدار)
 export async function addChannelOrders(db, WS, brandId, channel, numbers, by) {
   const want = new Set((numbers || []).map(String));
@@ -435,6 +450,7 @@ export async function addChannelOrders(db, WS, brandId, channel, numbers, by) {
   const have = new Set((open?.data()?.orders || []).map(o => String(o.ref)));
   const items = list.filter(o => !have.has(String(o.number))).map(o => ({ ref: String(o.number), id: null, customer: o.customer?.name || '', city: o.customer?.city || '',
     courier: o.shipping?.provider || '', total: o.total || 0, items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts)), admin: prepOrderUrl(o) }));
+  for (const i of items) { const h = noteHold((await notesOf(db, WS, brandId).doc(noteKey(channel, i.ref)).get()).data()); if (h) throw new Error(`الطلب ${i.ref} ${h}`); }
   const id = await addToBundle(db, WS, brandId, channel, items, by);
   return { added: items.length, id };
 }
@@ -553,7 +569,7 @@ export async function channelPlan(db, WS, brandId, channel, rules = {}) {
   const rows = bs.flatMap(b => (b.orders || []).map(o => ({ ref: String(o.ref), tracking: o.tracking, sent: b.status !== 'open' })));
   const orders = q.docs.map(d => d.data()).filter(o => !selfShipped(o) && !rows.some(r => r.ref === String(o.number) && r.tracking)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
   if (!orders.length) return { orders: [], cities: [], from: { missing: [] }, auto: null };
-  const [cities, from] = await Promise.all([aramexCities(axSec), shipFrom(db, WS, brandId, rules)]);
+  const [cities, from, ns] = await Promise.all([aramexCities(axSec), shipFrom(db, WS, brandId, rules), notesOf(db, WS, brandId).get()]), notes = new Map(ns.docs.map(d => [d.id, d.data()]));
   const { urlFor, save } = await channelPics(db, WS, brandId, channel, ch), out = [];
   let auto = sec ? { ok: true } : { ok: false, why: 'role' }; // أول «ممنوع» = مانسألش على الباقي
   for (const o of orders) {
@@ -562,7 +578,7 @@ export async function channelPlan(db, WS, brandId, channel, rules = {}) {
     const country = (got?.country || o.customer?.country || 'SA').toUpperCase(), raw = got?.city || o.customer?.city || '';
     const to = { name: got?.name || o.customer?.name || '', phone: got?.phone || '', city: country === 'SA' ? matchCity(raw, cities) : raw, line: got?.line || '', postCode: got?.postCode || '', country };
     const items = []; for (const i of o.items || []) items.push(withOpts({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) }, i.opts));
-    out.push({ number: String(o.number), at: o.createdAt || null, city: raw, total: o.total || 0, currency: o.currency || 'SAR', cod: o.checks?.cod || o.payment?.method === 'COD' ? o.total || 0 : 0, items, to, filled: !!got, hold: channelHold(o, rules), url: prepOrderUrl(o),
+    out.push({ number: String(o.number), at: o.createdAt || null, city: raw, total: o.total || 0, currency: o.currency || 'SAR', cod: o.checks?.cod || o.payment?.method === 'COD' ? o.total || 0 : 0, items, to, filled: !!got, hold: noteHold(notes.get(noteKey(channel, o.number))) || channelHold(o, rules), url: prepOrderUrl(o),
       sent: rows.some(r => r.ref === String(o.number) && r.sent) }); // اتبعت قبل كده من غير بوليصة من هنا: مايتعلّمش لوحده
   }
   await save();
@@ -594,6 +610,8 @@ export async function aramexShip(db, WS, brandId, { channel, number, to = {}, co
   if (!o) throw new Error('الطلب مش موجود في المنصة');
   if (selfShipped(o)) throw new Error('الطلب ده المنصة نفسها بتشحنه');
   if (!PREP_OPEN.includes(o.status)) throw new Error('الطلب ده مابقاش مفتوح (اتشحن أو اتلغى)');
+  const stop = noteHold((await notesOf(db, WS, brandId).doc(noteKey(channel, number)).get()).data());
+  if (stop) throw new Error(`الطلب ${number} ${stop}`);
   const hold = channelHold(o, rules);
   if (hold) throw new Error(`الطلب ${number} موقوف: ${hold}`);
   const consignee = { name: to.name || o.customer?.name || '', phone: cleanPhone(to.phone), city: to.city || o.customer?.city || '', line: to.line || '', country: (to.country || o.customer?.country || 'SA').toUpperCase(), postCode: to.postCode || '' };

@@ -111,6 +111,10 @@ export function channelHold(o, R) {
   return null;
 }
 
+// ملاحظات ووقف الطلب: سلة برقم الطلب، والمنصات التانية باسم المنصة قدامه عشان رقمين متشابهين مايتلخبطوش
+export const noteKey = (channel, ref) => (!channel || channel === 'salla' ? String(ref) : `${channel}_${ref}`);
+export const noteHold = n => (n?.hold ? `موقوف من المنصة: ${n.text || 'من غير سبب'}${n.byName ? ' — ' + n.byName : ''}` : null);
+
 // طلب المتجر اللي سلة قبلت أمر إصداره ولسه ماعملتلوش بوليصة: مايروحش للمجهز، بيفضل في تجميعة مفتوحة لحد ما تطلع
 export const noLabelYet = (channel, o) => channel === 'salla' && !o.pickup && !o.tracking && !o.labelUrl;
 

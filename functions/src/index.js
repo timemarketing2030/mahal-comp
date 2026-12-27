@@ -33,10 +33,10 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, sweepPickups, actPickup, getPickup } from './pickups.js';
 import { listPickups, pickupView } from './pickup-view.js';
-import { channelRules } from './channel-issue-model.js';
+import { channelRules, noteKey } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, channelBoard, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -858,6 +858,7 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       return await originalInvoices(db, WS, brandId, [{ id: oid, ref }], `فاتورة ${ref || oid}.pdf`);
     }
     if (action === 'lines') return { lines: await sallaLines(db, WS, brandId, req.data?.ids) }; // منتجات الطلبات بالصور والأسعار (قراية بس)
+    if (action === 'channelBoard') return await channelBoard(db, WS, brandId, String(req.data?.channel || '')); // صور وملاحظات طلبات منصة (قراية بس)
     if (action === 'receipt') { // إيصال التحويل البنكي من طلب سلة، لرسالة المالك
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       if (!/^\d+$/.test(String(id || ''))) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
@@ -866,9 +867,10 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'note') { // ملاحظة على الطلب، وممكن توقفه عن الإصدار لحد ما حد يفكّها
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       const ref = String(req.data?.ref || ''), text = String(req.data?.text || '').trim().slice(0, 500), hold = req.data?.hold === true;
-      if (!/^\d{1,20}$/.test(ref)) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      const ch = String(req.data?.channel || 'salla');
+      if (!(ch === 'salla' ? /^\d{1,20}$/ : /^[\w-]{1,60}$/).test(ref) || (ch !== 'salla' && !CHANNEL_PREP[ch])) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
       if (hold && !text) throw new HttpsError('invalid-argument', 'اكتب سبب الوقف');
-      const nref = notesCol(db, WS, brandId).doc(ref);
+      const nref = notesCol(db, WS, brandId).doc(noteKey(ch, ref));
       if (text) await nref.set({ text, hold, by: who.email, byName: who.name || who.email, at: new Date().toISOString() }); else await nref.delete();
       await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: !text ? `شال ملاحظة الطلب ${ref}` : `${hold ? 'وقّف' : 'كتب ملاحظة على'} الطلب ${ref}: ${text}` });
       return { ok: true };

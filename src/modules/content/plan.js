@@ -46,7 +46,7 @@ export async function render(ctx) {
       const fridayOk = !!ctx.brand?.modules?.content?.planFriday; // سيرفر الاستوديو بيقبل الجمعة؟ (إعداد)
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
-      const today = ryToday(), T = TM.planTimes(ctx.brand?.modules?.content), dm = d => d ? `${M.weekday(d)} ${+d.slice(8, 10)}/${+d.slice(5, 7)}` : '—';
+      const today = ryToday(), T = TM.planTimes(TM.rulesFor((await store.workspace().catch(() => null))?.planRules, ctx.brand?.modules?.content)), N = T.batches.length, dm = d => d ? `${M.weekday(d)} ${+d.slice(8, 10)}/${+d.slice(5, 7)}` : '—';
       let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [], setup = null;
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
       const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
@@ -87,21 +87,21 @@ export async function render(ctx) {
       const planDue = state => {
         if (T.off) return '';
         const D = TM.planDates(month, T), B = TM.batchDates(month, today, T), step = state === 'none' ? 'plan_draft' : state, late = today > D.plan_ok;
-        return h('div', { class: 'card' }, h('strong', {}, `⏰ مواعيد خطة ${M.monthName(month)}`), late ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, 'الخطة متأخرة عن ميعادها') : null,
+        return h('div', { class: 'card' }, h('strong', {}, `⏰ مواعيد خطة ${M.monthName(month)}`), ctx.member?.isAdmin && !ctx.viewAs ? h('a', { class: 'small', style: 'margin-inline-start:8px', href: '#/all/admin/planrules' }, '⚙️ عدّل القواعد') : null, late ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, 'الخطة متأخرة عن ميعادها') : null,
           h('div', { class: 'sc-weeks' },
             box(late ? ' short' : '', 'الخطة نفسها', ...[['plan_draft', 'الكتابة'], ['plan_review', 'المراجعة'], ['plan_ok', 'الاعتماد']].map(([k, l]) => line((k === step ? '👈 ' : '') + l, D[k], who(NEED[k])))),
-            ...B.list.map((b, i) => box('', `دفعة ${i + 1} (نشر ${['1 لـ 10', '11 لـ 20', '21 لآخر الشهر'][i]})`, line('🎥 التصوير', b.shoot, who('shooter')), line('🎨 التصميم', b.edit, who('designer'))))),
-          B.late ? h('div', { class: 'small muted', style: 'margin-top:8px' }, 'المواعيد العادية عدّت، فالأيام الباقية متقسمة على 3 دفعات. المواعيد دي لو الخطة اتعتمدت النهارده، وكل قطعة بتخلص قبل يوم نشرها.') : null);
+            ...B.list.map((b, i) => box('', `دفعة ${i + 1} (نشر ${TM.rangeText(i, N)})`, line('🎥 التصوير', b.shoot, who('shooter')), line('🎨 التصميم', b.edit, who('designer'))))),
+          B.late ? h('div', { class: 'small muted', style: 'margin-top:8px' }, `المواعيد العادية عدّت، فالأيام الباقية متقسمة على ${TM.batchesWord(N)}. المواعيد دي لو الخطة اتعتمدت النهارده، وكل قطعة بتخلص قبل يوم نشرها.`) : null);
       };
       const batchCard = items => {
-        const bs = TM.batchProgress(items, today), msg = h('p', { class: 'small', style: 'color:#b3261e' });
+        const bs = TM.batchProgress(items, today, N), msg = h('p', { class: 'small', style: 'color:#b3261e' });
         const part = (l, x, w) => x.n ? h('div', { class: 'small' }, line(l, x.due, w), h('div', { class: 'camp-bar', style: 'margin:4px 0' }, h('i', { style: `width:${x.done / x.n * 100}%` })), `${x.done} من ${x.n}`, x.late ? h('span', { style: 'color:#b3261e' }, ` · ${x.late} متأخر`) : null) : null;
         const re = !ro && (can('approver') || can('manager')) && items.some(i => [...TM.WORK_STAGES, 'brief', 'review', 'script_ok'].includes(i.stage)) ? h('button', { class: 'btn auto-go' }, '⏰ وزّع المواعيد من جديد') : null;
         if (re) re.onclick = async () => {
           const B = TM.batchDates(month, today, T);
           if (!await uiConfirm(`توزّع مواعيد خطة ${M.monthName(month)} من جديد؟\nاللي لسه ماخلصش بس هو اللي ميعاده هيتغيّر:\n` + B.list.map((b, i) => `دفعة ${i + 1}: التصوير ${dm(b.shoot)}، والتصميم ${dm(b.edit)}`).join('\n') + '\nوأي قطعة نشرها أقرب من كده بتخلص قبل يوم نشرها.', { ok: 'وزّع المواعيد' })) return;
           re.disabled = true; try { const r = await api('planRetime', { month }); toast(`اتوزّعت مواعيد ${r.changed} قطعة ✓`); await draw(); } catch (e) { re.disabled = false; msg.textContent = '⚠️ ' + e.message; } };
-        return h('div', { class: 'card' }, h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('strong', { style: 'flex:1' }, '⏰ التنفيذ على 3 دفعات'), re ? h('div', { class: 'ff-files' }, re) : null),
+        return h('div', { class: 'card' }, h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('strong', { style: 'flex:1' }, `⏰ التنفيذ على ${TM.batchesWord(N)}`), re ? h('div', { class: 'ff-files' }, re) : null),
           h('div', { class: 'sc-weeks' }, bs.filter(b => b.edit.n).map(b => box(b.edit.done === b.edit.n ? ' ok' : b.shoot.late || b.edit.late ? ' short' : '', `دفعة ${b.n}`, part('🎥 التصوير', b.shoot, who('shooter')), part('🎨 التصميم', b.edit, who('designer'))))), msg);
       };
 

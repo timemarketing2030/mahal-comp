@@ -6,6 +6,7 @@ import { run, READ, WRITE, COLS, stageMoves, stageAfter } from './engine.js';
 import { teamPlan, merge } from './team.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
 import { syncPlanTasks, PLAN_ACTIONS, rowsAfter } from './tasks.js';
+import { rulesFor } from './times.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
 import { APP_ORIGINS } from '../origins.js';
@@ -80,7 +81,8 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
     if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
     const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
-    const opts = { friday: !!brand.modules?.content?.planFriday, content: brand.modules?.content || {} };
+    const general = PLAN_ACTIONS.includes(action) ? (await db.doc(WS).get()).data()?.planRules || {} : {};
+    const opts = { friday: !!brand.modules?.content?.planFriday, content: rulesFor(general, brand.modules?.content) };
     const out = await db.runTransaction(async tx => {
       const snap = await tx.get(db.collection(`${base}/rows`));
       let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -113,7 +115,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       } catch (e) { console.warn('studio notify', e.message); }
     }
     // مهام الخطة في تودو كل واحد (بميعادها) بتتحدّث مع كل تسليم أو إرجاع أو توزيع
-    if (notifyUsers && out.after) await syncPlanTasks({ db, WS, notifyUsers, clearNotices }, brandId, brand, out.after, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)).catch(e => console.warn('plan tasks', e.message));
+    if (notifyUsers && out.after) await syncPlanTasks({ db, WS, notifyUsers, clearNotices }, brandId, brand, out.after, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10), general).catch(e => console.warn('plan tasks', e.message));
     // شيت الخطة على جوجل شيت: الحالة والقفل بعد الاعتماد
     if (action === 'planUpload' || action === 'planDecide') {
       try { const r = await syncPlanSheet(db, WS, brandId, payload?.month, planSheetState(action, payload, out.stageAfter)); if (r && !r.ok) console.warn('plan sheet state', r.error); }
