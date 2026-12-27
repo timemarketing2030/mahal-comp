@@ -13,9 +13,18 @@ const PDF = btoa('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<<
 const packs = F => (F.bundles ||= Object.fromEntries(['demo1', 'salla-20261222-1412'].map((id, k) => [id, { id, channel: 'salla', orders: [
   { ref: `90020${k * 2 + 1}`, id: 1, customer: 'عميل تجريبي ٥', city: 'الرياض', courier: 'سحاب', tracking: '100000001', items: [{ name: 'منتج تجريبي باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 2 }, { name: 'بوكس تجريبي', qty: 1, opts: [{ name: 'اختر 5 مخمريات مستوحاه من عطور عالمية', values: ['مخمرية تجريبية أ', 'مخمرية تجريبية ب باسم طويل شوية', 'مخمرية تجريبية ج'] }] }] },
   { ref: `90020${k * 2 + 2}`, id: 2, customer: 'عميل تجريبي ٦', city: 'جدة', courier: 'سحاب', tracking: '100000002', gift: true, items: [{ name: 'منتج تجريبي ج', qty: 1 }] },
-  { ref: `90021${k}`, id: 3, customer: 'عميل تجريبي ٩', city: 'الرياض', courier: '', pickup: true, paid: !k, due: k ? 310 : 0, items: [{ name: 'منتج تجريبي ب', qty: 1 }] },
   ...(k ? [] : [{ ref: '900220', id: 4, customer: 'عميل تجريبي ١٢', city: 'صامطة', courier: 'سمسا', tracking: '100000003', noLabel: true, admin: 'https://s.salla.sa/orders/order/demo4', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }])],
   ...(k ? { pack: { status: 'new', at: ago(12), byName: 'إسلام', note: 'ابدأ بالرياض الأول', ticks: {} } } : {}) }])));
+// استلام من الفرع: بيظهر في المحل لوحده، إلا الموقوف
+const picksOf = F => { const L = (F.picks ||= []); for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !L.some(o => o.ref === p.ref)) L.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, paid: p.paid, due: p.due, items: p.items, state: 'wait', open: true, at: p.at }); return L; };
+const pickAct = (F, user, data, save) => {
+  const L = picksOf(F), o = L.find(x => x.ref === data.ref), name = user?.name || '';
+  if (data.act === 'done') Object.assign(o, { state: 'done', open: false, doneAt: ago(0), doneBy: name, collected: o.paid ? 0 : o.due, closedAt: ago(0) });
+  else if (data.act === 'missed') Object.assign(o, { state: 'missed', missedAt: ago(0), missedBy: name });
+  else if (data.act === 'back') Object.assign(o, { state: 'wait', open: true, doneAt: null, closedAt: null, missedAt: null });
+  else { const prev = F.notes[o.ref]?.text || ''; F.picks = L.filter(x => x !== o); F.notes[o.ref] = { text: 'اتشال من تجهيز المحل', hold: true, dropped: true, prev, byName: name, at: ago(0) }; save(); return { ok: true, prev }; }
+  save(); return { ok: true, closed: true };
+};
 // منصة تانية (أمازون): معاينة وإصدار وهميين. رقم جوال آخره 000 = أرامكس رفضت، عشان نشوف شكل الخطأ
 const CITIES = ['Riyadh', 'Jeddah', 'Dammam', 'Khobar', 'Makkah', 'Unayzah', 'Buraydah'];
 const demoChannel = async (db, F, brandId, user, data, save) => {
@@ -42,20 +51,19 @@ const teamState = (db, p) => {
   const { teamMade, teamBy, skip, ok, msg, ...rest } = p;
   return t.handoff.decision === 'owner' ? { ...rest, handoff, skip, ok, askedBy: t.assigneeName, msg: 'تحويل بنكي — مستني تأكيد المالك إن الفلوس وصلت' } : { ...rest, handoff };
 };
+const pickViews = async F => { const { pickupView } = await import('../../functions/src/pickup-view.js'); return picksOf(F).map(p => ({ ...pickupView(p), id: p.id })).sort((a, b) => (a.state === 'done') - (b.state === 'done')); };
 export async function demoFulfillment(db, user, name, data, save) {
   const F = ((db.ff ||= {})[data.brandId] ||= { notes: {}, saved: {} }), b = db.brands.find(x => x.id === data.brandId);
   const mod = ((b.modules ||= {}).fulfillment ||= {}), on = mod.legacyBoard !== false, linked = !!mod.legacyUrl;
   if (name === 'sallaIssue') {
     if (data.dryRun === false) throw new Error('الإصدار مش متاح في الوضع التجريبي.');
-    // الاستلام من الفرع بيدخل التجميعة المفتوحة لوحده، إلا الموقوف
-    const open = Object.values(packs(F)).find(x => !x.pack && x.channel === 'salla'), inB = r => Object.values(packs(F)).some(x => x.orders.some(o => o.ref === r));
-    if (open) for (const p of PLAN) if (p.pickup && !F.notes[p.ref]?.hold && !inB(p.ref)) open.orders.push({ ref: p.ref, id: p.id, customer: p.customer, city: p.city, courier: '', pickup: true, paid: p.paid, due: p.due, items: p.items });
+    const picks = picksOf(F), inB = r => Object.values(packs(F)).some(x => x.orders.some(o => o.ref === r)) || picks.some(o => o.ref === r);
     const want = Array.isArray(data.refs) ? new Set(data.refs.map(String)) : null;
     return { dryRun: true, board: { linked, on }, health: { okAt: ago(3), hookAt: null, failSince: null, error: null, expires: new Date(Date.now() + 3.5 * 864e5).toISOString() },
       plan: PLAN.map(p => ({ ...p, admin: `https://s.salla.sa/orders/order/demo${p.id}` })).filter(p => (!want || want.has(p.ref)) && !inB(p.ref)).map(p => { const note = F.notes[p.ref] || null; return { ...teamState(db, p), ...((data.fraudAccepted || []).includes(p.ref) ? { skip: false, ok: true, msg: '' } : {}), note, ...(note?.hold ? { skip: true, ok: false, msg: `موقوف من المنصة: ${note.text} — ${note.byName}` } : {}) }; }) };
   }
   if (name === 'bundles') {
-    if (data.action === 'list') return { bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
+    if (data.action === 'list') return { pickups: await pickViews(F), bundles: Object.values(packs(F)).map(x => ({ id: x.id, channel: x.channel, status: x.pack ? 'sent' : 'open', n: x.orders.length, orders: x.orders, sentAt: x.pack?.at || null, sentBy: x.pack?.byName || null,
       pack: x.pack ? { ...x.pack, ready: Object.keys(x.pack.ticks).length } : null })), packers: mod.enabled !== false && b.modules.packing?.enabled ? db.members.filter(m => m.brands?.[b.id]?.modules?.packing === 'packer').map(m => m.name) : [] };
     if (data.action === 'labels' || data.action === 'originalInvoices') return { name: data.action === 'labels' ? 'بوليصات.pdf' : 'فواتير.pdf', pages: 1, missing: [], pdf: PDF };
     if (data.action === 'gifts') return { gifts: [{ ref: '900203', from: 'عميل', to: { name: 'هدية' }, texts: ['مبروك'], images: [] }], missing: [] };
@@ -74,13 +82,17 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (data.action === 'addOutside') { F.added = true; packs(F).demo1.orders.push({ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', items: [{ name: 'منتج تجريبي أ', qty: 1 }] }); save(); return { added: 1, id: 'demo1' }; }
     if (data.action === 'toPack') { packs(F)[data.id].pack = { status: 'new', at: ago(0), byName: user?.name, note: data.note || '', ticks: {} }; save(); return { ok: true, to: db.members.filter(m => m.brands?.[b.id]?.modules?.packing === 'packer').map(m => m.name) }; }
     if (data.action === 'receipt') { const c = document.createElement('canvas'); c.width = 600; c.height = 900; const x = c.getContext('2d'); x.fillStyle = '#eef3f8'; x.fillRect(0, 0, 600, 900); x.fillStyle = '#234'; x.font = '36px sans-serif'; x.textAlign = 'center'; x.fillText('إيصال تجريبي', 300, 440); return { data: c.toDataURL('image/webp').split(',')[1], type: 'image/webp' }; }
-    if (data.action === 'dropPickup') { const x = packs(F)[data.id], prev = F.notes[data.ref]?.text || ''; x.orders = x.orders.filter(o => o.ref !== data.ref); F.notes[data.ref] = { text: 'اتشال من التجميعة', hold: true, dropped: true, prev, byName: user?.name || '', at: new Date().toISOString() }; save(); return { ok: true, prev }; }
+    if (data.action === 'pickup') return pickAct(F, user, data, save);
     if (data.action === 'note') { if (data.text) F.notes[data.ref] = { text: data.text, hold: !!data.hold, byName: user?.name || '', at: new Date().toISOString() }; else delete F.notes[data.ref]; save(); return { ok: true }; }
     throw new Error('مش متاح في الوضع التجريبي.');
   }
   if (name === 'packing') {
     const P = packs(F), x = P[data.id];
-    if (data.action === 'list') { const { packView } = await import('../../functions/src/packing.js'); return { bundles: Object.values(P).filter(y => y.pack).map(y => packView(y.id, y)) }; }
+    if (data.action === 'pickup') return pickAct(F, user, data, save);
+    if (data.action === 'pickupImages') return { images: Object.fromEntries(picksOf(F).map(o => [o.ref, [['assets/icon-192.png']]])) };
+    if (data.action === 'pickupInvoice') return { name: 'فاتورة.pdf', pdf: PDF, missing: [] };
+    if (data.action === 'count') return { pickups: picksOf(F).filter(o => o.open).length, open: 0, orders: 0, fresh: 0 };
+    if (data.action === 'list') { const { packView } = await import('../../functions/src/packing.js'); return { pickups: await pickViews(F), bundles: Object.values(P).filter(y => y.pack).map(y => packView(y.id, y)) }; }
     if (data.action === 'shipped') { const { packView } = await import('../../functions/src/packing.js'); return { days: 90, bundles: Object.values(P).filter(y => y.pack && (y.pack.status === 'done' || Object.keys(y.pack.ticks).length)).map(y => packView(y.id, y)) }; }
     if (data.action === 'images') return { images: Object.fromEntries(x.orders.map(o => [o.ref, o.items.map((_, k) => k ? [] : ['assets/icon-192.png'])])) };
     if (data.action === 'tick') { if (data.on) x.pack.ticks[data.ref] = ago(0); else { if (x.pack.status === 'done') x.orders.forEach(o => { x.pack.ticks[o.ref] ||= x.pack.doneAt; }); delete x.pack.ticks[data.ref]; x.pack.status = 'new'; }

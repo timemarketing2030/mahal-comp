@@ -6,6 +6,7 @@
 // ومدير القسم (دور manager في قسم، فريق القسم ده في البراند ده). الصلاحيات بالأدوار مش بالأسماء.
 
 import Anthropic from '@anthropic-ai/sdk';
+import { PRIVATE_MODULES, MANAGER_MODULES } from './roles.js';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 export const DEFAULT_GEMINI = 'gemini-3.8-flash';
@@ -28,14 +29,14 @@ export function canUseAssistant(m) {
 }
 
 // يقدر يقرا بيانات القسم ده في البراند ده عن طريق المساعد؟ (مدير البراند بيقرا كل أقسام براندُه)
-export const PRIVATE_MODULES = ['accounting'];
+export { PRIVATE_MODULES };
 export function canRead(m, brandId, moduleId) {
   if (isBoss(m)) return true;
   const B = m?.brands?.[brandId];
   if (!B) return false;
   // مدير البراند بيشوف أقسام البراند، ماعدا الحسابات: دي بدور صريح بس (قرار اسلام 2026-12-20)
   if (B.manager && !PRIVATE_MODULES.includes(moduleId)) return true;
-  return !!B.modules?.[moduleId];
+  return !MANAGER_MODULES.includes(moduleId) && !!B.modules?.[moduleId];
 }
 
 // يقدر يوجّه (مهمة/تنبيه) للشخص ده؟ البراند لازم، والقسم اختياري.
@@ -489,7 +490,7 @@ export function taskFollowups(tasks, today) {
     else if (t.due < today) {
       const late = Math.round((Date.parse(today) - Date.parse(t.due)) / dayMs);
       out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
-      if (!t.overdueNotified && t.by && t.by !== t.assignee) {
+      if (!t.overdueNotified && t.by && t.by !== 'system' && t.by !== t.assignee) {
         out.push({ to: [t.by], key: `taskoverdue:${t.id}`, title: `⚠️ ${t.assigneeName || t.assignee} اتأخر في: ${t.title}`, body: `كان ميعادها ${t.due} ولسه ماخلصتش.`, id: t.id, boss: true });
         mark.push(t.id);
       }

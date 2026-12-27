@@ -1,6 +1,6 @@
 // تحويل طلب من قايمة الإصدار لخدمة العملاء ورجوعه: مهمة عاجلة في «مهامي» (tasks) فيها رسالة العميل ولينك الطلب في سلة.
 // طول ما المهمة مفتوحة الطلب مايتصدرش. لما تخلص الطلب بيرجع للقايمة وبيتفحص من سلة من الأول وياخد دوره عادي.
-import { addressIncomplete } from './normalize/salla.js';
+import { addressIncomplete, pickupShip } from './normalize/salla.js';
 
 export const HANDOFFS = {
   transfer: { label: 'تأكيد تحويل بنكي', todo: 'اطلب من العميل صورة إيصال التحويل. لما توصل دوس «تم» واكتب في الملاحظة إن الإيصال وصل. الطلب بيتصدر بعد ما المالك يأكد إن الفلوس وصلت.' },
@@ -41,7 +41,7 @@ export function handoffView(x) {
 // العنوان الحقيقي في سلة دلوقتي (الطلب + شحناته)، أو سبب إنه لسه مش جاهز. null = سليم.
 export function addressProblem(order, shipments) {
   const list = (Array.isArray(shipments) ? shipments : []).filter(s => s?.type !== 'return');
-  if (order?.features?.pickable || order?.delivery_method === 'pickup' || list.some(s => s.type === 'pickup')) return 'الطلب لسه «استلام من الفرع» في سلة. اختار «شحن وتوصيل» واكتب العنوان واحفظ';
+  if (order?.features?.pickable || order?.delivery_method === 'pickup' || list.some(pickupShip)) return 'الطلب لسه «استلام من الفرع» في سلة. اختار «شحن وتوصيل» واكتب العنوان واحفظ';
   const to = list.find(s => s.ship_to)?.ship_to || order?.shipping?.address || order?.ship_to;
   if (!to || !Object.keys(to).length || addressIncomplete(order || {}, to)) return 'العنوان لسه ناقص في سلة. كمّل العنوان الوطني المختصر أو الحي والشارع واحفظ';
   return null;

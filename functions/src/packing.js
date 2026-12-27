@@ -3,7 +3,10 @@
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
 import { slimItems, withOpts } from './item-options.js';
-import { CH_NAME } from './channel-issue-model.js';
+import { CH_NAME, noLabelYet } from './channel-issue-model.js';
+import { bundleId } from './bundles.js';
+import { pickupChecks } from './normalize/salla.js';
+import { listPickups, pickupView } from './pickup-view.js';
 
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
@@ -25,7 +28,7 @@ export function packView(id, b) {
 }
 
 // اتصدر من لوحة المتجر نفسها ومش في أي تجميعة: «تم التنفيذ» ولسه شركة الشحن ماستلمتوش، ومش استلام من الفرع
-export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !o.checks?.pickup && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
+export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !pickupChecks(o.checks) && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
 
 // التجميعة اللي اتعملت من غير اختيارات العميل (قايمة الطلبات في سلة مابتبعتهاش) بتتكمّل من سلة مرة واحدة وتتحفظ.
 // lines = { <رقم الطلب الداخلي>: [سطور order-lines.js] }. طلب سلة ماردّتش عليه بيفضل زي ما هو ويتجرب المرة الجاية.
@@ -43,26 +46,34 @@ export async function outsideOrders(db, WS, brandId, now = Date.now()) {
   return issuedOutside(q.docs.map(d => d.data()), have, since.toISOString()).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
+// اللي بوليصته لسه ماطلعتش مابيتبعتش: بيستنى في التجميعة المفتوحة، والباقي بيروح.
 // بعت التجميعة للمجهز: بتتقفل (أي طلب جديد يبدأ تجميعة جديدة) وبتظهر عنده، وإشعار واحد
 export async function sendToPack(db, WS, brandId, id, who, { members, notify, note = '' }) {
   const to = packersOf(members, brandId);
   if (!to.length) throw new Error('مفيش حد بدور «مجهز المحل» في البراند ده. حدّده من الإدارة ← الفريق.');
   const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), at = new Date();
-  const { n, channel } = await db.runTransaction(async tx => {
+  const { n, channel, left } = await db.runTransaction(async tx => {
     const b = (await tx.get(ref)).data();
     if (!b) throw new Error('التجميعة مش موجودة');
     if (b.pack) throw new Error('التجميعة دي اتبعتت للمجهز قبل كده');
     if (!b.orders?.length) throw new Error('التجميعة فاضية');
-    tx.update(ref, { ...(b.status === 'sent' ? {} : { status: 'sent', sentAt: at, sentBy: who.email }),
+    const left = b.orders.filter(o => noLabelYet(b.channel, o)), go = b.orders.filter(o => !left.includes(o));
+    if (!go.length) throw new Error(`البوليصة لسه ماطلعتش في سلة (${left.map(o => o.ref).join('، ')})، فالتجميعة ماتبعتتش. راجع عنوان الطلب في سلة وأصدره تاني.`);
+    if (left.length) {
+      const col = db.collection(`${WS}/brands/${brandId}/bundles`), open = (await tx.get(col.where('status', '==', 'open').where('channel', '==', b.channel))).docs.find(d => d.id !== id);
+      if (open) { const have = new Set(open.data().orders.map(o => String(o.ref))); tx.update(open.ref, { orders: [...open.data().orders, ...left.filter(o => !have.has(String(o.ref)))], updatedAt: at }); }
+      else { let nid = bundleId(b.channel, at); if (nid === id) nid = bundleId(b.channel, new Date(at.getTime() + 60e3)); tx.set(col.doc(nid), { id: nid, brandId, channel: b.channel, status: 'open', orders: left, createdAt: at, updatedAt: at, by: who.email }); }
+    }
+    tx.update(ref, { ...(left.length ? { orders: go } : {}), ...(b.status === 'sent' ? {} : { status: 'sent', sentAt: at, sentBy: who.email }),
       pack: { status: 'new', at: at.toISOString(), by: who.email, byName: who.name || who.email, to: to.map(t => t.email), note: String(note).trim().slice(0, 500), ticks: {} } });
-    return { n: b.orders.length, channel: b.channel };
+    return { n: go.length, channel: b.channel, left: left.map(o => String(o.ref)) };
   });
   await notify(to.map(t => t.email), { type: 'order', key: `pack:${brandId}:${id}`, title: `📦 تجميعة ${CH_NAME[channel] || ''} جديدة للتجهيز (${n} طلب)`, body: note || `من ${who.name || who.email}. البوليصات والفواتير جوه.`, link: `#/${brandId}/packing`, brandId }, { email: who.email, name: who.name || '' })
     .catch(e => console.warn('pack notify', e.message));
-  return { ok: true, n, to: to.map(t => t.name) };
+  return { ok: true, n, left, to: to.map(t => t.name) };
 }
 
-export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
+export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pickup }) {
   const col = brandId => db.collection(`${WS}/brands/${brandId}/bundles`);
   return async (auth, data = {}) => {
     const { brandId, action = 'list', id } = data, email = auth?.token?.email?.toLowerCase();
@@ -73,21 +84,27 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
     const mine = me.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer';
     // عدّاد «صفحتي»: كام تجميعة لسه مفتوحة وكام طلب لسه من غير علامة. مابيسجّلش «شافها».
     if (action === 'count') {
-      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
+      const [s, picks] = await Promise.all([col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get(), db.collection(`${WS}/brands/${brandId}/pickups`).where('open', '==', true).get()]);
       const live = s.docs.map(d => d.data()).filter(b => b.pack && b.pack.status !== 'done');
-      return { open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)]).length, 0), fresh: live.filter(b => !b.pack.seenAt).length };
+      return { pickups: picks.docs.length, open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)]).length, 0), fresh: live.filter(b => !b.pack.seenAt).length };
     }
     if (action === 'list') {
-      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
+      const [s, picks] = await Promise.all([col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get(), listPickups(db, WS, brandId)]);
       const rows = s.docs.filter(d => d.data().pack);
       // «شافها» بتتسجل للمجهز نفسه بس، مش لما مدير يبص على الشاشة
       if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
-      return { bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+      return { pickups: picks.map(pickupView), bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
     }
     // «طلبات مشحونة»: التجميعات اللي فيها طلب اتجهز على الأقل (الشاشة بتعرض اللي اتجهز منها بس، والبحث هناك)
     if (action === 'shipped') {
       const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - SHIPPED_DAYS * 864e5)).get();
       return { days: SHIPPED_DAYS, bundles: s.docs.filter(d => { const p = d.data().pack; return p && (p.status === 'done' || Object.keys(p.ticks || {}).length); }).map(d => packView(d.id, d.data())) };
+    }
+    // استلام من الفرع: مش جوه تجميعة، بيظهر أول ما يوصل
+    if (['pickup', 'pickupInvoice', 'pickupImages'].includes(action)) {
+      if (action === 'pickupImages') return { images: await bundleImages(db, `${WS}/brands/${brandId}`, { channel: 'salla', orders: await listPickups(db, WS, brandId) }) };
+      if (action === 'pickup' && (role === 'viewer' || !['done', 'missed', 'back'].includes(data.act))) throw new HttpsError('permission-denied', role === 'viewer' ? 'للمشاهدة بس.' : 'الحركة دي من تجهيز الطلبات.');
+      try { return action === 'pickup' ? await pickup(brandId, data, { email, name: me.name || '' }) : await files.pickupInvoice(brandId, data.ref); } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
     }
     if (!id || /\//.test(String(id))) throw new HttpsError('invalid-argument', 'التجميعة ناقصة');
     const ref = col(brandId).doc(String(id)), b = (await ref.get()).data();

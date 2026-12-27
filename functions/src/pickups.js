@@ -1,18 +1,21 @@
-// طلبات «استلام من الفرع»: أول ما الطلب يوصل ويبقى جاهز (مدفوع أو هيتحصّل في الفرع) بيدخل تجميعة سلة المفتوحة لوحده ويستنى فيها،
-// وحالته في سلة بتبقى «تم التنفيذ». اللي بيجهّز يقدر يشيله من التجميعة، فحالته بترجع زي ما كانت ويفضل واقف لحد ما يترجّع.
-// اللي محتاج قرار (تحويل بنكي مستني التأكيد، احتيال، ملاحظة وقف) مابيدخلش لحد ما يتحل.
+// طلبات «استلام من الفرع»: أول ما الطلب يوصل ويبقى جاهز (مدفوع أو هيتحصّل في الفرع) بيظهر في «تجهيز المحل» على طول، من غير بوليصة ولا تجميعة.
+// المجهز بيأكد «العميل استلم» فحالته في سلة بتبقى «تم التنفيذ»، أو «ما استلمش» فيفضل مستني ومدير التجهيز يعرف.
+// اللي محتاج قرار (تحويل بنكي مستني التأكيد، احتيال، ملاحظة وقف) مابيظهرش هناك لحد ما يتحل من قايمة الإصدار.
+// البيانات: brands/{id}/pickups/{رقم الطلب}، والسيرفر بس اللي بيقراها ويكتبها. open = لسه مستني العميل.
 import { courierOf, isPickup, issueOnSalla, liveTracking, payState, relay, salla } from './salla-issue.js';
-import { bundledRefs, bundleId, bundleRow } from './bundles.js';
+import { bundledRefs } from './bundles.js';
 import { notesCol } from './salla-admin.js';
 import { resolveSecret } from './sync.js';
 import { slimItems } from './item-options.js';
+import { PICKUP_DAYS, pickupsCol as col } from './pickup-view.js';
+import { pickupChecks } from './normalize/salla.js';
 
-const PENDING = ['under_review', 'in_progress'], GONE = ['canceled', 'cancelled', 'refunded', 'restored'];
+const PENDING = ['under_review', 'in_progress'], GONE = ['canceled', 'cancelled', 'refunded', 'restored', 'deleted'];
 const MIRROR = { under_review: 'new', in_progress: 'preparing', completed: 'shipped' };
 const RETRY = 10 * 60e3, RECHECK = 30 * 60e3;
-const bundlesCol = (db, WS, brandId) => db.collection(`${WS}/brands/${brandId}/bundles`);
 const orderDoc = (db, WS, brandId, id) => db.doc(`${WS}/brands/${brandId}/orders/salla_${id}`);
 const errOf = r => { const e = r?.body?.error; return e?.message || r?.body?.message || `سلة رفضت (${r?.status})`; };
+const iso = () => new Date().toISOString();
 
 async function caller(db, WS, brandId) {
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
@@ -20,149 +23,153 @@ async function caller(db, WS, brandId) {
   const r = await relay();
   return (method, path, body) => salla(r, sec.accessToken, method, path, body);
 }
+const setStatus = async (db, WS, brandId, call, id, slug) => {
+  const r = await call('post', `orders/${id}/status`, { slug });
+  if (!(r.status < 300)) throw new Error(errOf(r));
+  await orderDoc(db, WS, brandId, id).set({ rawStatus: slug, status: MIRROR[slug] || 'new' }, { merge: true });
+};
 
-// في معاملة واحدة، عشان فتح الشاشة والسحب التلقائي في نفس اللحظة مايضيفوش الطلب مرتين
+const rowOf = (i, by) => ({ ref: String(i.ref), id: i.id || null, customer: i.customer || '', city: i.city || '', items: i.items || null, total: i.total || 0, gift: !!i.gift, admin: i.admin || null,
+  paid: !!i.paid, due: i.paid ? 0 : i.due || 0, state: 'wait', open: true, at: iso(), by: by || null });
+
+// في معاملة واحدة، عشان فتح الشاشة والسحب التلقائي في نفس اللحظة مايضيفوش الطلب مرتين ولا يبعتوا إشعارين
 export async function addPickups(db, WS, brandId, items, by) {
-  if (!items?.length) return { id: null, added: [] };
-  const col = bundlesCol(db, WS, brandId);
+  if (!items?.length) return [];
   return db.runTransaction(async tx => {
-    const docs = (await tx.get(col.where('createdAt', '>=', new Date(Date.now() - 60 * 864e5)))).docs;
-    const open = (await tx.get(col.where('status', '==', 'open').where('channel', '==', 'salla').limit(1))).docs[0];
-    const have = new Set([...docs, ...(open ? [open] : [])].flatMap(d => (d.data().orders || []).map(o => String(o.ref))));
-    const rows = items.filter(i => !have.has(String(i.ref))).map(i => ({ ...bundleRow(i), was: i.status || 'under_review' })), at = new Date();
-    if (!rows.length) return { id: open?.id || null, added: [] };
-    const ref = open ? open.ref : col.doc(bundleId('salla'));
-    if (open) tx.update(ref, { orders: [...(open.data().orders || []), ...rows], updatedAt: at });
-    else tx.create(ref, { id: ref.id, brandId, channel: 'salla', status: 'open', orders: rows, createdAt: at, updatedAt: at, by: by || null });
-    return { id: ref.id, added: rows.map(r => r.ref) };
+    const refs = items.map(i => col(db, WS, brandId).doc(String(i.ref))), have = [];
+    for (const r of refs) have.push((await tx.get(r)).data());
+    const add = items.map((i, k) => (have[k] ? null : rowOf(i, by)));
+    add.forEach((x, k) => x && tx.set(refs[k], x));
+    return add.filter(Boolean);
   });
 }
 
-// تعديل سطر واحد في التجميعة: fn بترجّع السطر الجديد، أو null يتشال، أو undefined يفضل زي ما هو
-async function editRow(db, ref, orderRef, fn) {
-  return db.runTransaction(async tx => {
-    const b = (await tx.get(ref)).data(), row = b?.orders?.find(o => String(o.ref) === String(orderRef));
-    if (!row) return null;
-    const next = fn(row, b);
-    if (next === undefined) return null;
-    tx.update(ref, { orders: b.orders.flatMap(o => (o === row ? (next ? [next] : []) : [o])), updatedAt: new Date() });
-    return row;
+// تعديل طلب واحد في معاملة: fn بترجّع التعديل، أو undefined يفضل زي ما هو. النتيجة: الطلب قبل التعديل، أو null
+const edit = (db, ref, fn) => db.runTransaction(async tx => {
+  const p = (await tx.get(ref)).data(), up = p && fn(p);
+  if (!up) return null;
+  tx.update(ref, up);
+  return p;
+});
+
+// اللي كان مستني جوه تجميعة مفتوحة (النظام القديم) بينتقل للمحل على طول. حالته في سلة كانت «تم التنفيذ» من ساعتها.
+async function fromBundles(db, WS, brandId) {
+  const open = (await db.collection(`${WS}/brands/${brandId}/bundles`).where('status', '==', 'open').where('channel', '==', 'salla').get()).docs.filter(d => (d.data().orders || []).some(o => o.pickup));
+  for (const d of open) await db.runTransaction(async tx => {
+    const b = (await tx.get(d.ref)).data(), rows = b?.status === 'open' ? (b.orders || []).filter(o => o.pickup) : [];
+    if (!rows.length) return;
+    const ship = new Set(b.orders.filter(o => !o.pickup).map(o => String(o.ref))), move = [];
+    for (const o of rows) { const r = col(db, WS, brandId).doc(String(o.ref)); if (!ship.has(String(o.ref)) && !(await tx.get(r)).data()) move.push([r, o]); }
+    for (const [r, o] of move) tx.set(r, { ...rowOf(o, 'auto'), ...(o.doneAt && o.was ? { was: o.was } : {}) });
+    tx.update(d.ref, { orders: b.orders.filter(o => !o.pickup), updatedAt: new Date() });
   });
 }
 
-// استلام اتقلب توصيل في سلة وهو في التجميعة المفتوحة. ليه بوليصة = سطره بيبقى توصيل بشركته ورقمها،
-// ومالوش = بيخرج من التجميعة ويرجع لقايمة الإصدار (وحالته بترجع لو إحنا اللي كنا قافلينها). بترجّع true لو اتقلب فعلًا.
-async function turned(db, WS, brandId, ref, o, x, call, log) {
-  const s = await call('get', `orders/${o.id}/shipments`), ships = s.status < 300 && Array.isArray(s.body?.data) ? s.body.data.filter(i => i?.type && i.type !== 'return') : [];
-  if (!ships.length || isPickup(x, ships)) return false; // الشحنات هي المرجع، ومن غيرها مابنحكمش
-  const tracking = liveTracking(ships), slug = x.status?.slug || '';
-  if (tracking) {
-    const total = Number(x.total?.amount ?? x.amounts?.total?.amount) || o.total;
-    const did = await editRow(db, ref, o.ref, (r, b) => { if (b.status !== 'open' || !r.pickup) return undefined;
-      const { pickup, paid, due, was, doneAt, tryAt, movedAt, statusError, ...rest } = r; return { ...rest, courier: courierOf({ shipments: ships }) || '', tracking: String(tracking), total }; });
-    if (did) await log(`الطلب ${o.ref} اتقلب من استلام لتوصيل، وسطره في التجميعة ${ref.id} اتحدّث`);
-    return true;
+// العميل استلم: الطلب بيتقفل في سلة. لو اتقفل قبل كده مابنكتبش تاني
+async function closeOnSalla(db, WS, brandId, p, call) {
+  const ref = col(db, WS, brandId).doc(String(p.ref));
+  try {
+    call ||= await caller(db, WS, brandId);
+    const g = await call('get', `orders/${p.id}`), slug = g.body?.data?.status?.slug || '';
+    if (!(g.status < 300) || !slug) throw new Error(errOf(g));
+    const pending = PENDING.includes(slug);
+    if (pending) await setStatus(db, WS, brandId, call, p.id, 'completed');
+    await edit(db, ref, x => ({ closedAt: iso(), statusError: null, ...(pending ? { was: slug } : {}), ...(x.state === 'done' ? {} : { closedAt: null }) }));
+    return { ok: true };
+  } catch (e) {
+    const error = String(e.message || e).slice(0, 200);
+    await edit(db, ref, () => ({ statusError: error })).catch(() => null);
+    console.warn('pickup close', brandId, p.ref, error);
+    return { ok: false, error };
   }
-  if (!PENDING.includes(slug)) {
-    // «تم التنفيذ» من غير بوليصة: ممكن تكون بتطلع دلوقتي، فبنستنى لفّة قبل ما نرجّع الحالة عشان مايتصدرش مرتين
-    if (!o.movedAt) { await editRow(db, ref, o.ref, r => (r.pickup ? { ...r, movedAt: new Date().toISOString() } : undefined)); return true; }
-    if (slug !== 'completed' || !o.doneAt || !o.was) return true;
-    const p = await call('post', `orders/${o.id}/status`, { slug: o.was });
-    if (!(p.status < 300)) throw new Error(errOf(p));
-    await orderDoc(db, WS, brandId, o.id).set({ rawStatus: o.was, status: MIRROR[o.was] || 'new' }, { merge: true });
-  }
-  if (await editRow(db, ref, o.ref, (r, b) => (b.status === 'open' && r.pickup ? null : undefined))) await log(`الطلب ${o.ref} اتقلب من استلام لتوصيل، فخرج من التجميعة ${ref.id} ورجع لقايمة الإصدار`);
-  return true;
 }
 
-// حالة اللي دخلوا في سلة: «تم التنفيذ» مرة واحدة، واللي اتلغى وهو مستني بيتشال، وغير المدفوع لو اتدفع بيتحدّث
-export async function settlePickups(db, WS, brandId, { call, log = async () => {} } = {}) {
-  const docs = (await bundlesCol(db, WS, brandId).where('createdAt', '>=', new Date(Date.now() - 14 * 864e5)).get()).docs
-    .filter(d => (d.data().orders || []).some(o => o.pickup && (d.data().status === 'open' || (o.was && !o.doneAt))));
-  // طلب بسطرين (استلام قديم وتوصيل جديد): القديم بيتشال، والتوصيل هو الصح
-  for (const d of docs) if (d.data().status === 'open') await db.runTransaction(async tx => {
-    const b = (await tx.get(d.ref)).data(), ship = new Set((b?.orders || []).filter(o => !o.pickup).map(o => String(o.ref)));
-    const orders = (b?.orders || []).filter(o => !(o.pickup && ship.has(String(o.ref))));
-    if (b?.status === 'open' && orders.length < b.orders.length) tx.update(d.ref, { orders, updatedAt: new Date() });
-  });
-  // اللي دخل التجميعة قبل ما الحالة تتغيّر تلقائي مالوش was: طول ما تجميعته مفتوحة بياخد نفس الدورة
-  for (const d of docs) for (const o of d.data().orders.filter(o => o.pickup && o.id && (o.was || d.data().status === 'open'))) {
-    const open = d.data().status === 'open', now = Date.now();
-    const own = (await orderDoc(db, WS, brandId, o.id).get()).data(), mirror = own?.rawStatus, moved = open && own?.checks?.pickup === false;
-    const drop = async () => { if (open && await editRow(db, d.ref, o.ref, (_r, b) => (b.status === 'open' ? null : undefined))) await log(`اتشال الطلب ${o.ref} من التجميعة ${d.id} لأنه اتلغى في سلة`); };
-    if (GONE.includes(mirror)) { await drop(); continue; }
-    const due = !o.doneAt ? !(o.tryAt && now - Date.parse(o.tryAt) < RETRY) : open && (!o.paid && !(o.tryAt && now - Date.parse(o.tryAt) < RECHECK) || moved && !(o.tryAt && now - Date.parse(o.tryAt) < RETRY));
-    if (!due) continue;
-    // الحجز الأول: لو اتنين شغالين مع بعض، واحد بس اللي بيغيّر الحالة
-    const mine = await editRow(db, d.ref, o.ref, r => (r.tryAt === o.tryAt && r.doneAt === o.doneAt ? { ...r, tryAt: new Date(now).toISOString() } : undefined));
-    if (!mine) continue;
+// متابعة اللي عند المحل: اتلغى أو اتقلب توصيل بيخرج، غير المدفوع لو اتدفع بيتحدّث، واللي اتسلّم وسلة ماقفلتوش بيتجرّب تاني
+export async function settlePickups(db, WS, brandId, { call, log = async () => {}, clear = async () => {} } = {}) {
+  const c = col(db, WS, brandId), [open, fin] = await Promise.all([c.where('open', '==', true).get(), c.where('doneAt', '>=', new Date(Date.now() - PICKUP_DAYS * 864e5).toISOString()).get()]);
+  const drop = async (d, why) => { await d.ref.delete(); await clear(d.id); await log(`الطلب ${d.id} (استلام من الفرع) خرج من تجهيز المحل: ${why}`); };
+  for (const d of [...open.docs, ...fin.docs.filter(x => !x.data().open && !x.data().closedAt)]) {
+    const p = d.data(), now = Date.now(), since = p.tryAt ? now - Date.parse(p.tryAt) : Infinity;
+    if (!p.id) continue;
+    const own = (await orderDoc(db, WS, brandId, p.id).get()).data(), moved = own?.checks?.pickup === false && !pickupChecks(own.checks);
+    if (GONE.includes(own?.rawStatus)) { if (p.open) await drop(d, 'اتلغى في سلة'); else await edit(db, d.ref, () => ({ closedAt: iso(), statusError: null })); continue; }
+    if (p.open ? !((!p.paid && since >= RECHECK) || (moved && since >= RETRY)) : since < RETRY) continue;
+    // الحجز الأول: لو اتنين شغالين مع بعض، واحد بس اللي بيكلّم سلة
+    if (!await edit(db, d.ref, x => (x.tryAt === p.tryAt && x.open === p.open ? { tryAt: new Date(now).toISOString() } : undefined))) continue;
     try {
       call ||= await caller(db, WS, brandId);
-      const g = await call('get', `orders/${o.id}`), x = g.body?.data;
+      if (!p.open) { await closeOnSalla(db, WS, brandId, p, call); continue; }
+      const g = await call('get', `orders/${p.id}`), x = g.body?.data;
       if (!(g.status < 300) || !x) throw new Error(errOf(g));
-      const slug = x.status?.slug || '';
-      if (GONE.includes(slug)) { await drop(); continue; }
-      if (moved && await turned(db, WS, brandId, d.ref, o, x, call, log)) continue;
-      const paid = !o.paid && x.payment_method && payState(x).paid;
-      let done = !!o.doneAt;
-      if (!done) {
-        if (PENDING.includes(slug)) {
-          const r = await call('post', `orders/${o.id}/status`, { slug: 'completed' });
-          if (!(r.status < 300)) throw new Error(errOf(r));
-          await orderDoc(db, WS, brandId, o.id).set({ rawStatus: 'completed', status: MIRROR.completed }, { merge: true });
+      if (GONE.includes(x.status?.slug)) { await drop(d, 'اتلغى في سلة'); continue; }
+      if (moved) { // الشحنات هي المرجع، ومن غيرها مابنحكمش
+        const s = await call('get', `orders/${p.id}/shipments`), ships = s.status < 300 && Array.isArray(s.body?.data) ? s.body.data.filter(i => i?.type && i.type !== 'return') : [];
+        if (ships.length && !isPickup(x, ships)) {
+          if (p.was && x.status?.slug === 'completed' && !liveTracking(ships)) await setStatus(db, WS, brandId, call, p.id, p.was);
+          await drop(d, `اتقلب توصيل${courierOf({ shipments: ships }) ? ' على ' + courierOf({ shipments: ships }) : ''}`); continue;
         }
-        done = true;
       }
-      await editRow(db, d.ref, o.ref, r => { const { statusError, ...rest } = r; return { ...rest, ...(done && !r.doneAt ? { doneAt: new Date().toISOString(), was: PENDING.includes(slug) ? slug : r.was || null } : {}), ...(paid ? { paid: true, due: 0 } : {}) }; });
-    } catch (e) {
-      if (!o.doneAt) await editRow(db, d.ref, o.ref, r => ({ ...r, statusError: String(e.message || e).slice(0, 200) })).catch(() => null);
-      console.warn('pickup status', brandId, o.ref, e.message);
-    }
+      if (!p.paid && x.payment_method) { const s = payState(x); if (s.paid || s.due !== p.due) await edit(db, d.ref, y => (y.open ? { paid: s.paid, due: s.due } : undefined)); }
+    } catch (e) { console.warn('pickup settle', brandId, p.ref, e.message); }
   }
 }
 
-// كل دقيقتين ومع كل فتحة لقايمة التجهيز
-export async function sweepPickups(db, WS, brandId, { rules, handoffs = async () => new Map(), log, call, plan = issueOnSalla } = {}) {
-  if (rules?.pickup === 'hold') return [];
-  const cut = new Date(Date.now() - 30 * 864e5).toISOString();
-  const wait = (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', PENDING).get()).docs.map(d => d.data())
-    .filter(o => o.checks?.pickup && (o.createdAt || '') >= cut && !o.shipping?.tracking);
+// كل دقيقتين ومع كل فتحة لقايمة التجهيز. بترجّع اللي ظهروا في المحل دلوقتي
+export async function sweepPickups(db, WS, brandId, { rules, handoffs = async () => new Map(), log = async () => {}, clear, call, plan = issueOnSalla } = {}) {
+  await fromBundles(db, WS, brandId);
   let added = [];
-  if (wait.length) {
-    const [have, notes] = await Promise.all([bundledRefs(db, WS, brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()])))]);
-    const go = wait.filter(o => !have.has(String(o.number)) && !notes.get(String(o.number))?.hold);
-    if (go.length) {
-      const flags = c => [c.fraud && 'تنبيه احتيال', c.gift && 'إهداء', 'استلام من الفرع'].filter(Boolean).join(' ');
-      const out = await plan(db, WS, brandId, go.map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', courier: '', tracking: '', flags: flags(o.checks), total: o.total, at: o.createdAt,
-        items: slimItems(o.items) })), { dryRun: true, rules, notes, handoffs: await handoffs(), bundled: have });
-      const ready = out.plan.filter(p => p.pickup && p.id && p.ok !== false && !p.skip).map(p => ({ ...p, gift: /إهداء/.test(p.flags || '') }));
-      const r = await addPickups(db, WS, brandId, ready, 'auto');
-      added = r.added;
-      if (added.length && log) await log(`دخل التجميعة ${r.id} لوحده (استلام من الفرع): ${added.join('، ')}`);
+  if (rules?.pickup !== 'hold') {
+    const cut = new Date(Date.now() - 30 * 864e5).toISOString();
+    const wait = (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', PENDING).get()).docs.map(d => d.data())
+      .filter(o => pickupChecks(o.checks) && (o.createdAt || '') >= cut && !o.shipping?.tracking);
+    if (wait.length) {
+      const [have, notes] = await Promise.all([bundledRefs(db, WS, brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()])))]);
+      const go = wait.filter(o => !have.has(String(o.number)) && !notes.get(String(o.number))?.hold);
+      if (go.length) {
+        const flags = c => [c.fraud && 'تنبيه احتيال', c.gift && 'إهداء', 'استلام من الفرع'].filter(Boolean).join(' ');
+        const out = await plan(db, WS, brandId, go.map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', courier: '', tracking: '', flags: flags(o.checks), total: o.total, at: o.createdAt,
+          items: slimItems(o.items) })), { dryRun: true, rules, notes, handoffs: await handoffs(), bundled: have });
+        const ready = out.plan.filter(p => p.pickup && p.id && p.ok !== false && !p.skip).map(p => ({ ...p, gift: /إهداء/.test(p.flags || '') }));
+        added = await addPickups(db, WS, brandId, ready, 'auto');
+        if (added.length) await log(`ظهر في تجهيز المحل (استلام من الفرع): ${added.map(p => p.ref).join('، ')}`);
+      }
     }
   }
-  await settlePickups(db, WS, brandId, { call, log });
+  await settlePickups(db, WS, brandId, { call, log, clear });
   return added;
 }
 
-// «شيله من التجميعة»: حالته في سلة بترجع الأول، ولو سلة رفضت مابيتشالش (عشان الطلب مايضيعش من القايمتين)
-export async function dropPickup(db, WS, brandId, id, orderRef, who, { call } = {}) {
-  const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), b = (await ref.get()).data();
-  const o = b?.orders?.find(x => x.pickup && String(x.ref) === String(orderRef));
-  if (!o) throw new Error('الطلب ده مش استلام من الفرع في التجميعة دي');
-  if (b.status !== 'open') throw new Error('التجميعة دي اتبعتت خلاص، فالطلب مايتشالش منها');
-  const nref = notesCol(db, WS, brandId).doc(String(orderRef)), prev = (await nref.get()).data();
-  // الوقف الأول، عشان السحب التلقائي مايرجّعوش وهو بيتشال
-  await nref.set({ text: 'اتشال من التجميعة' + (prev?.text ? ' · ' + prev.text : ''), hold: true, dropped: true, prev: prev?.text || '', by: who.email, byName: who.name || who.email, at: new Date().toISOString() });
-  try {
-    if (o.doneAt && o.was) {
-      call ||= await caller(db, WS, brandId);
-      const r = await call('post', `orders/${o.id}/status`, { slug: o.was });
-      if (!(r.status < 300)) throw new Error('سلة مارضيتش ترجّع حالة الطلب، فسيبناه في التجميعة: ' + errOf(r));
-      await orderDoc(db, WS, brandId, o.id).set({ rawStatus: o.was, status: MIRROR[o.was] || 'new' }, { merge: true });
-    }
-    const gone = await editRow(db, ref, orderRef, (_r, x) => (x.status === 'open' ? null : undefined));
-    if (!gone) throw new Error('التجميعة اتبعتت وانت بتشيله. حدّث الصفحة وراجع حالته في سلة.');
-  } catch (e) { if (prev) await nref.set(prev); else await nref.delete(); throw e; }
-  return { ok: true, prev: prev?.text || '' };
+export const getPickup = async (db, WS, brandId, ref) => (/^\d{1,20}$/.test(String(ref || '')) ? (await col(db, WS, brandId).doc(String(ref)).get()).data() || null : null);
+
+// ضغطات الشاشتين (تجهيز المحل وتجهيز الطلبات): done = العميل استلم، missed = ما استلمش، back = رجّعه مستني، drop = شيله لحد قرار
+export async function actPickup(db, WS, brandId, act, orderRef, who, { call, collected = false } = {}) {
+  const p = await getPickup(db, WS, brandId, orderRef), name = who.name || who.email;
+  if (!p) throw new Error('الطلب ده مابقاش في استلامات الفرع. حدّث الصفحة.');
+  const ref = col(db, WS, brandId).doc(String(p.ref));
+  if (act === 'done') {
+    if (!p.open) return { ok: true, already: true };
+    if (!p.paid && !collected) throw new Error(`الطلب ده غير مدفوع. أكّد إنك حصّلت ${p.due} من العميل الأول.`);
+    // سلة وقعت؟ العميل واقف، فالتسليم بيتسجّل والحالة بتتجرّب تاني لوحدها. اتلغى؟ مايتسلّمش
+    try { call ||= await caller(db, WS, brandId); const slug = (await call('get', `orders/${p.id}`)).body?.data?.status?.slug; if (GONE.includes(slug)) throw Object.assign(new Error('الطلب ده اتلغى في سلة، ماتسلّمهوش.'), { gone: true }); }
+    catch (e) { if (e.gone) throw e; console.warn('pickup check', p.ref, e.message); }
+    const was = await edit(db, ref, x => (x.open ? { open: false, state: 'done', doneAt: iso(), doneBy: name, doneEmail: who.email, collected: x.paid ? 0 : x.due || 0, tryAt: iso(), closedAt: null } : undefined));
+    if (!was) return { ok: true, already: true };
+    const s = await closeOnSalla(db, WS, brandId, p, call);
+    return { ok: true, closed: s.ok, error: s.error || null };
+  }
+  if (act === 'missed') { await edit(db, ref, x => (x.open ? { state: 'missed', missedAt: iso(), missedBy: name } : undefined)); return { ok: true }; }
+  if (act === 'back' || act === 'drop') {
+    if (act === 'drop' && !p.open) throw new Error('الطلب ده اتسلّم خلاص، رجّعه الأول.');
+    // حالته في سلة بترجع الأول، ولو سلة رفضت مابنغيّرش حاجة عندنا
+    if (p.was && p.id) { call ||= await caller(db, WS, brandId);
+      const slug = (await call('get', `orders/${p.id}`)).body?.data?.status?.slug;
+      if (slug === 'completed') await setStatus(db, WS, brandId, call, p.id, p.was).catch(e => { throw new Error('سلة مارضيتش ترجّع حالة الطلب، فسيبناه زي ما هو: ' + e.message); }); }
+    if (act === 'back') { await ref.update({ open: true, state: 'wait', doneAt: null, doneBy: null, doneEmail: null, collected: 0, closedAt: null, statusError: null, was: null, missedAt: null, missedBy: null }); return { ok: true }; }
+    const nref = notesCol(db, WS, brandId).doc(String(p.ref)), prev = (await nref.get()).data()?.text || '';
+    // الوقف الأول، عشان السحب التلقائي مايرجّعوش وهو بيتشال
+    await nref.set({ text: 'اتشال من تجهيز المحل' + (prev ? ' · ' + prev : ''), hold: true, dropped: true, prev, by: who.email, byName: name, at: iso() });
+    await ref.delete();
+    return { ok: true, prev };
+  }
+  throw new Error('أمر مش معروف');
 }

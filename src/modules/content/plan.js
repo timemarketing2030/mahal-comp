@@ -96,7 +96,7 @@ export async function render(ctx) {
       const batchCard = items => {
         const bs = TM.batchProgress(items, today), msg = h('p', { class: 'small', style: 'color:#b3261e' });
         const part = (l, x, w) => x.n ? h('div', { class: 'small' }, line(l, x.due, w), h('div', { class: 'camp-bar', style: 'margin:4px 0' }, h('i', { style: `width:${x.done / x.n * 100}%` })), `${x.done} من ${x.n}`, x.late ? h('span', { style: 'color:#b3261e' }, ` · ${x.late} متأخر`) : null) : null;
-        const re = !ro && (can('approver') || can('manager')) && items.some(i => [...TM.WORK_STAGES, 'brief', 'review', 'script_ok'].includes(i.stage)) ? h('button', { class: 'btn small' }, '⏰ وزّع المواعيد من جديد') : null;
+        const re = !ro && (can('approver') || can('manager')) && items.some(i => [...TM.WORK_STAGES, 'brief', 'review', 'script_ok'].includes(i.stage)) ? h('button', { class: 'btn auto-go' }, '⏰ وزّع المواعيد من جديد') : null;
         if (re) re.onclick = async () => {
           const B = TM.batchDates(month, today, T);
           if (!await uiConfirm(`توزّع مواعيد خطة ${M.monthName(month)} من جديد؟\nاللي لسه ماخلصش بس هو اللي ميعاده هيتغيّر:\n` + B.list.map((b, i) => `دفعة ${i + 1}: التصوير ${dm(b.shoot)}، والتصميم ${dm(b.edit)}`).join('\n') + '\nوأي قطعة نشرها أقرب من كده بتخلص قبل يوم نشرها.', { ok: 'وزّع المواعيد' })) return;
