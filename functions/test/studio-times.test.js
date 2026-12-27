@@ -11,8 +11,8 @@ test('مواعيد الخطة: النسختين متطابقين، والافت�
   assert.deepEqual(T.planDates('2027-02', C), { plan_draft: '2027-01-10', plan_review: '2027-01-13', plan_ok: '2027-01-15' });
   assert.deepEqual(T.batchDates('2027-02', '2027-01-15', C), { late: false, list: [{ shoot: '2027-01-19', edit: '2027-01-22' }, { shoot: '2027-01-26', edit: '2027-01-29' }, { shoot: '2027-02-02', edit: '2027-02-05' }] });
   assert.equal(T.batchDates('2027-03', '2027-02-15', C).list[1].edit, '2027-02-28'); // فبراير مافيهوش 29
-  assert.deepEqual(T.planTimes({ planDay: '20', planBatches: '18,29,5' }).batches, [22, 29, 5]); // دفعة قبل يوم الخطة = الافتراضي
-  assert.deepEqual(T.planTimes({ planDay: '12', planBatches: '20، 27، 3', planShootLead: '2' }), { off: false, write: 7, review: 10, day: 12, batches: [20, 27, 3], lead: 2 });
+  assert.deepEqual(T.planTimes({ planDay: '20', planBatches: '18,29,5' }).batches.map(b => b.d), [22, 29, 5]); // دفعة قبل يوم الخطة = الافتراضي
+  assert.deepEqual(T.planTimes({ planDay: '12', planBatches: '20، 27، 3', planShootLead: '2' }), { off: false, write: 7, review: 10, day: 12, batches: [{ d: 20, pub: false }, { d: 27, pub: false }, { d: 3, pub: true }], lead: 2, okAfter: 1, remind: 1 });
 });
 test('شهر متأخر: الباقي متقسم على 3 لحد يوم 5، وكل قطعة قبل نشرها', () => {
   assert.deepEqual(T.batchDates('2027-01', '2026-12-27', C), { late: true, list: [{ shoot: '2026-12-28', edit: '2026-12-30' }, { shoot: '2026-12-31', edit: '2027-01-02' }, { shoot: '2027-01-03', edit: '2027-01-05' }] });
@@ -62,4 +62,24 @@ test('مهام الخطة نفسها: الكاتب ثم المراجع ثم ال
   assert.equal(planTasks(base, { planOff: true }, 'b', '2026-12-05').length, 0);
   const d = step(base, 'planUpload', { month: '2027-01', rows }, 'w', '2026-12-08'), x = diffTasks(planTasks(d, {}, 'b', '2026-12-08'), mk, 'b', '2026-12-08', 1);
   assert.deepEqual(x.close, mk.map(t => t.id)); assert.deepEqual(x.create.map(t => [t.assignee, t.due]), [['r@x.test', '2026-12-13']]);
+});
+test('القواعد إعدادات: العامة وفوقها البراند، وأي عدد دفعات، والتذكير والاعتماد', () => {
+  const g = { planDay: 12, planWrite: 6, planReview: 9, planBatches: '20,+2', planShootLead: 2, planOkAfter: 2, planRemind: 3 };
+  const t = T.planTimes(T.rulesFor(g, { planShootLead: '4', planDay: '', planOff: false }));
+  assert.deepEqual([t.write, t.review, t.day, T.batchText(t.batches), t.lead, t.okAfter, t.remind, t.off], [6, 9, 12, '20,+2', 4, 2, 3, false]);
+  assert.equal(T.planTimes(T.rulesFor(g, { planOff: true })).off, true);
+  assert.deepEqual(T.batchDates('2027-02', '2027-01-10', t).list, [{ shoot: '2027-01-16', edit: '2027-01-20' }, { shoot: '2027-01-29', edit: '2027-02-02' }]);
+  assert.deepEqual([1, 15, 16, 31].map(d => T.batchNo('2027-01-' + String(d).padStart(2, '0'), 2)), [1, 1, 2, 2]);
+  for (let d = 1; d <= 31; d++) assert.equal(T.batchNo('2027-01-' + String(d).padStart(2, '0')), d > 20 ? 3 : d > 10 ? 2 : 1); // نفس تقسيم الـ3 القديم
+  assert.equal(T.parseBatches('+5', 15)[0].pub, true); assert.equal(T.parseBatches('20,18,16', 15), null); assert.equal(T.parseBatches('16,18,20,22,24,26', 15), null);
+  // 5 دفعات وخطة متأخرة: كلهم مرتبين ومفيش تصوير قبل النهارده
+  const five = T.planTimes({ planBatches: '18,22,26,+2,+6' }), late = T.batchDates('2027-01', '2026-12-30', five);
+  assert.equal(late.list.length, 5); late.list.forEach((b, i, a) => assert.ok(b.shoot >= '2026-12-30' && b.shoot < b.edit && (!i || b.edit > a[i - 1].edit)));
+  // قطعة اتوزعت على دفعة 3 والقاعدة بقت دفعتين: لسه بتظهر
+  assert.deepEqual(T.batchProgress([{ stage: 'edit', publish_date: '2027-01-28', deadlines: { batch: 3, edit: '2027-01-05' } }], '2027-01-01', 2).map(b => b.edit.n), [0, 0, 1]);
+});
+test('تغيير القاعدة بيحرّك مهمة الخطة المفتوحة ويبلّغ صاحبها', () => {
+  const mk = diffTasks(planTasks(base, {}, 'b', '2026-12-05'), [], 'b', '2026-12-05', 1).create;
+  const r = diffTasks(planTasks(base, { planWrite: 12, planReview: 13 }, 'b', '2026-12-05'), mk, 'b', '2026-12-05', 1);
+  assert.equal(r.patch[0].up.due, '2026-12-12'); assert.ok(r.tell['w@x.test']);
 });
