@@ -96,12 +96,12 @@ export function amazonRecipientOf(body) {
 
 // ===== قواعد الإصدار لكل منصة =====
 // قواعد البراند العامة (brand.rules) هي قواعد المتجر الأساسي. كل منصة تانية بتبدأ منها، وبتغيّر اللي يخصها في brand.rules.channels.<المنصة>.
-// shipBy: البوليصة منين (aramex = عقد البراند من هنا، platform = من لوحة المنصة)، platformInvoice: فاتورة المنصة لازم تكون مع الطرد.
+// shipBy: البوليصة منين (aramex = عقد البراند من هنا، platform = من لوحة المنصة)، platformInvoice: فاتورة المنصة لازم تكون مع الطرد، invoicePages: اللي يتطبع من ملفها (invoice-pages.js).
 export const OWN_COURIER = ['amazon', 'woocommerce', 'zid', 'shopify'];
 export function channelRules(rules = {}, channel = 'salla') {
   if (!channel || channel === 'salla') return rules;
   const own = Object.fromEntries(Object.entries(rules.channels?.[channel] || {}).filter(([, v]) => v !== '' && v != null));
-  return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: channel === 'amazon' ? 'need' : 'off', shipWeight: 0.5, ...own };
+  return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: channel === 'amazon' ? 'need' : 'off', invoicePages: channel === 'amazon' ? 'one' : 'all', shipWeight: 0.5, ...own };
 }
 // سبب وقف طلب المنصة حسب قواعدها (null = يتصدر)
 export function channelHold(o, R) {
