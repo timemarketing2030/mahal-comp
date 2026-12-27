@@ -33,7 +33,7 @@ export const TODO_ROLES = [
   ['inbox:agent', 'السوشيال: الرد', 'inbox', [D('inbox_reply', 'رد على رسائل وكومنتات السوشيال', 'inbox.left')]],
   ['follower', 'متابع الفريق', null, [D('fl_late', 'فكّر المتأخرين من الفريق', 'team.late'), W('fl_ideas', 'اقترح أفكار محتوى', null, 'content')]],
   ['channel', 'مسؤول منصة بيع', null, [D('ch_open', 'تابع الطلبات المفتوحة على منصاتك', 'channel.open', 'orders'), W('ch_left', 'ارفع المنتجات الناقصة على منصاتك', 'channel.left', 'products')]],
-  ['packing:packer', 'مجهز المحل', 'packing', [D('pk_open', 'جهّز التجميعات وعلّم اللي جهز', 'packing.open')]],
+  ['packing:packer', 'مجهز المحل', 'packing', [D('pk_open', 'جهّز التجميعات واستلامات الفرع وعلّم اللي خلص', 'packing.open')]],
   ['stock:keeper', 'مسؤول المخزون', 'stock', [D('sk_low', 'راجع المنتجات اللي قربت تخلص'), W('sk_count', 'جرد سريع للأصناف القليلة')]],
   ['fulfillment:fulfillment', 'تجهيز الطلبات', 'fulfillment', [D('ff_open', 'خلّص الطلبات والتجميعات المفتوحة', 'fulfillment.open'), D('ff_held', 'خد قرار في الطلبات الواقفة', 'fulfillment.held')]],
   ['fulfillment:manager', 'تجهيز الطلبات: مدير القسم', 'fulfillment', [D('ff_open', 'خلّص الطلبات والتجميعات المفتوحة', 'fulfillment.open'), D('ff_held', 'خد قرار في الطلبات الواقفة', 'fulfillment.held')]],

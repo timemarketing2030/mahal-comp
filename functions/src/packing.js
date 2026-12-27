@@ -5,6 +5,7 @@ import { bundleImages } from './item-images.js';
 import { slimItems, withOpts } from './item-options.js';
 import { CH_NAME } from './channel-issue-model.js';
 import { pickupChecks } from './normalize/salla.js';
+import { listPickups, pickupView } from './pickup-view.js';
 
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
@@ -63,7 +64,7 @@ export async function sendToPack(db, WS, brandId, id, who, { members, notify, no
   return { ok: true, n, to: to.map(t => t.name) };
 }
 
-export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
+export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pickup }) {
   const col = brandId => db.collection(`${WS}/brands/${brandId}/bundles`);
   return async (auth, data = {}) => {
     const { brandId, action = 'list', id } = data, email = auth?.token?.email?.toLowerCase();
@@ -74,21 +75,27 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files }) {
     const mine = me.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer';
     // عدّاد «صفحتي»: كام تجميعة لسه مفتوحة وكام طلب لسه من غير علامة. مابيسجّلش «شافها».
     if (action === 'count') {
-      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
+      const [s, picks] = await Promise.all([col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get(), db.collection(`${WS}/brands/${brandId}/pickups`).where('open', '==', true).get()]);
       const live = s.docs.map(d => d.data()).filter(b => b.pack && b.pack.status !== 'done');
-      return { open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)]).length, 0), fresh: live.filter(b => !b.pack.seenAt).length };
+      return { pickups: picks.docs.length, open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)]).length, 0), fresh: live.filter(b => !b.pack.seenAt).length };
     }
     if (action === 'list') {
-      const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get();
+      const [s, picks] = await Promise.all([col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get(), listPickups(db, WS, brandId)]);
       const rows = s.docs.filter(d => d.data().pack);
       // «شافها» بتتسجل للمجهز نفسه بس، مش لما مدير يبص على الشاشة
       if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
-      return { bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+      return { pickups: picks.map(pickupView), bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
     }
     // «طلبات مشحونة»: التجميعات اللي فيها طلب اتجهز على الأقل (الشاشة بتعرض اللي اتجهز منها بس، والبحث هناك)
     if (action === 'shipped') {
       const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - SHIPPED_DAYS * 864e5)).get();
       return { days: SHIPPED_DAYS, bundles: s.docs.filter(d => { const p = d.data().pack; return p && (p.status === 'done' || Object.keys(p.ticks || {}).length); }).map(d => packView(d.id, d.data())) };
+    }
+    // استلام من الفرع: مش جوه تجميعة، بيظهر أول ما يوصل
+    if (['pickup', 'pickupInvoice', 'pickupImages'].includes(action)) {
+      if (action === 'pickupImages') return { images: await bundleImages(db, `${WS}/brands/${brandId}`, { channel: 'salla', orders: await listPickups(db, WS, brandId) }) };
+      if (action === 'pickup' && (role === 'viewer' || !['done', 'missed', 'back'].includes(data.act))) throw new HttpsError('permission-denied', role === 'viewer' ? 'للمشاهدة بس.' : 'الحركة دي من تجهيز الطلبات.');
+      try { return action === 'pickup' ? await pickup(brandId, data, { email, name: me.name || '' }) : await files.pickupInvoice(brandId, data.ref); } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e)); }
     }
     if (!id || /\//.test(String(id))) throw new HttpsError('invalid-argument', 'التجميعة ناقصة');
     const ref = col(brandId).doc(String(id)), b = (await ref.get()).data();

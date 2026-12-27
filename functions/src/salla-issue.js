@@ -281,7 +281,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       item.teamMade = true; item.teamBy = String((Array.isArray(h) ? h : []).at(-1)?.created_by?.name || '').trim();
     }
     if (!ISSUABLE.has(status)) { item.ok = false; item.skip = true; item.msg = 'حالته في سلة «' + item.statusName + '» — غالبًا اتصدر قبل كده'; }
-    else if (pickup && bundled.has(ref)) { item.ok = false; item.skip = true; item.msg = 'استلام من الفرع — دخل التجميعة'; }
+    else if (pickup && bundled.has(ref)) { item.ok = false; item.skip = true; item.msg = 'استلام من الفرع — عند المحل'; }
     else if (atSupport) { item.ok = false; item.skip = true; item.msg = `عند خدمة العملاء (${atSupport.assigneeName}) — ${atSupport.label}`; }
     else if (hold) { item.ok = false; item.skip = true; item.msg = hold; }
     else if (!pickup && !o.courier) { item.ok = false; item.skip = true; item.msg = 'شركة الشحن مش ظاهرة في شحنة الطلب في سلة — مايتصدرش عشان مايطلعش على شركة غلط'; }
@@ -347,8 +347,8 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
     if (c.address) await backup.set({ addressFail: true, noPoint: !!c.noPoint, geoFail }, { merge: true }).catch(() => null);
     if (c.flipped) { stopped = true; await backup.set({ flipped: true }, { merge: true }).catch(() => null); p.msg += '. (العنوان القديم محفوظ، والتحويل الأوتوماتيك وقف لحد المراجعة)'; await breaker.set({ stopped: true, ref: p.ref, msg: c.msg, at: new Date() }); }
   }
-  // الاستلام من الفرع مالوش بوليصة: بيدخل التجميعة مع اللي بيتصدر من غير ما نبعت لسلة حاجة
-  for (const p of plan.filter(p => p.id && p.pickup && p.ok !== false && !p.skip)) { p.ok = true; p.step = 'pickup'; p.msg = 'دخل التجميعة'; }
+  // الاستلام من الفرع مالوش بوليصة: بيظهر في «تجهيز المحل» (pickups.js) من غير ما نبعت لسلة حاجة
+  for (const p of plan.filter(p => p.id && p.pickup && p.ok !== false && !p.skip)) { p.ok = true; p.step = 'pickup'; p.msg = 'راح لتجهيز المحل'; }
   const ids = plan.filter(p => p.id && p.ok !== false && !p.pickup).map(p => p.id);
   if (!ids.length) return { plan, issued: 0 };
   const a = await salla(r, token, 'post', 'orders/actions', { operations: [{ action_name: 'create_shipping_policy' }], filters: { order_ids: ids } });
