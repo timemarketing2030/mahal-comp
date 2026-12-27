@@ -228,3 +228,35 @@ test('presenceOf: متصل = نبضة من أقل من دقيقتين ونص و�
   assert.equal(p['c@x.com'].seen, '2026-12-27T11:50:00.000Z');
   assert.equal(Object.keys(p).length, 3);
 });
+
+test('استطلاع: تنضيف وأصوات', () => {
+  assert.equal(chat.cleanPoll({ q: 'نطلب إيه؟', opts: ['عود'] }), null);
+  const p = chat.cleanPoll({ q: ' نطلب إيه؟ ', opts: ['عود', 'عود', ' مسك ', '', 'بخور'], multi: false });
+  assert.deepEqual(p, { q: 'نطلب إيه؟', opts: ['عود', 'مسك', 'بخور'], multi: false, votes: {} });
+  let v = chat.votePoll(p, [1, 2], 'a@x');
+  assert.deepEqual(v.votes, { 1: ['a@x'] });
+  v = chat.votePoll(v, [0], 'b@x'); v = chat.votePoll(v, [2], 'a@x');
+  assert.deepEqual(v.votes, { 0: ['b@x'], 2: ['a@x'] });
+  assert.deepEqual(chat.votePoll(v, [], 'a@x').votes, { 0: ['b@x'] });
+  const m = chat.votePoll({ ...p, multi: true }, [0, 2, 9], 'c@x');
+  assert.deepEqual(m.votes, { 0: ['c@x'], 2: ['c@x'] });
+});
+
+test('فكّرني: الميعاد لازم يكون جاي وفي خلال 60 يوم', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z');
+  assert.equal(chat.remindTime('2026-12-27T11:00:00Z', now), null);
+  assert.equal(chat.remindTime('2027-06-01T00:00:00Z', now), null);
+  assert.equal(chat.remindTime('x', now), null);
+  assert.equal(chat.remindTime('2026-12-27T13:00:00Z', now).toISOString(), '2026-12-27T13:00:00.000Z');
+});
+
+test('معاينة اللينك: أول لينك، العناوين الداخلية، وقراية og', () => {
+  assert.equal(chat.firstUrl('شوف https://ajdad.sa/p/1). تمام'), 'https://ajdad.sa/p/1');
+  assert.equal(chat.firstUrl('مفيش'), '');
+  for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.20.0.1', '192.168.1.1', '::1', '::ffff:10.0.0.1', 'fd00::1', 'fe80::1', '0.0.0.0', 'bad']) assert.equal(chat.privateIp(ip), true, ip);
+  for (const ip of ['8.8.8.8', '172.32.0.1', '2a00:1450::1']) assert.equal(chat.privateIp(ip), false, ip);
+  const html = '<html><head><title>صفحة</title><meta property="og:title" content="عود ملكي &amp; مسك"><meta content="أفضل عود" name="description"><meta property="og:image" content="/img/a.jpg"><meta property="og:site_name" content="أرض الأجداد"></head>';
+  assert.deepEqual(chat.parsePreview(html, 'https://ajdad.sa/p/1'), { url: 'https://ajdad.sa/p/1', title: 'عود ملكي & مسك', desc: 'أفضل عود', img: 'https://ajdad.sa/img/a.jpg', site: 'أرض الأجداد' });
+  assert.equal(chat.parsePreview('<html></html>', 'https://x.com'), null);
+  assert.equal(chat.parsePreview('<title>T</title><meta property="og:image" content="http://x.com/a.jpg">', 'https://x.com').img, undefined);
+});
