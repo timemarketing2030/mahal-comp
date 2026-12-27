@@ -2,6 +2,7 @@
 // كل الأرقام من Firebase (adsDashboard على السيرفر)، مفيش شيت ولا سكريبت.
 import { h, empty, money } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
+import { storeCard } from './store-card.js';
 import { goalsCfg, settledTo, settledRoas, monthPlan, yearRows } from './goals-model.js';
 import { byAdCampaign } from '../influencers/model.js';
 import { brandSeasons, adSeasons, AD_PHASES, SEASON_KINDS } from '../../core/seasons.js';
@@ -53,7 +54,7 @@ function trend(days, cur, notes = {}) {
   return box;
 }
 
-export async function nativeDashboard({ store, brand }, legacy) {
+export async function nativeDashboard({ store, brand, member }, legacy) {
   if (!ui.from) [ui.from, ui.to] = PRESETS[ui.preset][1]();
   const wrap = h('div', { class: 'ads-native' });
   const show = (...xs) => wrap.replaceChildren(...xs.flat(Infinity).filter(x => x != null && x !== false && x !== ''));
@@ -68,8 +69,9 @@ export async function nativeDashboard({ store, brand }, legacy) {
     try { r = await store.call('adsDashboard', { brandId: brand.id, from: ui.from, to: ui.to }); }
     catch (e) { show(bar, h('p', { class: 'err' }, '⚠️ ' + e.message)); return; }
     const m = v => money(v, r.currency), t = r.totals, p = r.prev;
+    const shop = storeCard(r, { m, delta, admin: !!member?.isAdmin, spanDays: Math.round((Date.parse(r.to) - Date.parse(r.from)) / 864e5) + 1 });
     if (!r.accounts.length) {
-      show(bar, empty('مفيش حساب إعلاني متربط بالبراند ده. من الإدارة ← «ربط الإعلانات» اربط المنصة وحدد البراند لكل حساب.'), legacy || '');
+      show(bar, shop, empty('مفيش حساب إعلاني متربط بالبراند ده. من الإدارة ← «ربط الإعلانات» اربط المنصة وحدد البراند لكل حساب.'), legacy || '');
       return;
     }
     const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));
@@ -142,7 +144,7 @@ export async function nativeDashboard({ store, brand }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      settle, kpis, csNote, goals, seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
+      settle, kpis, csNote, goals, seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), shop, h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
       notesList,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       year,

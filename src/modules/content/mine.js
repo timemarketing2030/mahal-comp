@@ -5,6 +5,7 @@ import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
+import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
@@ -169,6 +170,7 @@ export async function render(ctx) {
         root.replaceChildren(
           ctx.viewAs ? '' : h('details', { class: 'card st-form', open: !my.length }, h('summary', {}, h('strong', {}, '➕ فكرة جديدة')),
             field('الفكرة', idea), field('إزاي نطبقها', how), field('النوع', kind), field('المصدر', plat), field('اللينك', link), go, msg),
+          autoIdeasCard(ctx, R, api, draw) || '',
           h('div', { class: 'card' }, h('strong', {}, `أفكاري: ${my.length}`), h('div', { class: 'chips' },
             h('span', { class: 'chip' }, `مستنية قرار: ${n(p => p.stage === 'new')}`), h('span', { class: 'chip' }, `شغالة: ${n(p => STAGES[p.stage] && p.stage !== 'new')}`),
             h('span', { class: 'chip' }, `اتنشرت: ${n(p => ['published', 'camp_done'].includes(p.stage))}`), h('span', { class: 'chip' }, `مرفوضة: ${n(p => p.stage === 'rejected')}`))),

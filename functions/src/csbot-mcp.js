@@ -35,9 +35,12 @@ export async function discover(mcpUrl, f = fetch) {
   const u = new URL(mcpUrl);
   if (u.protocol !== 'https:') throw new Error('لينك الموصّل لازم يكون https.');
   let pr = {};
-  try { pr = await getJson(f, `${u.origin}/.well-known/oauth-protected-resource`); } catch { /* سيرفرات قديمة */ }
-  const as = new URL(pr.authorization_servers?.[0] || u.origin);
-  const m = await getJson(f, `${as.origin}/.well-known/oauth-authorization-server`);
+  // العنوان بمسار الموصّل احتياطي (RFC 9728/8414)، وفيه سيرفرات بتنشر openid-configuration بس
+  const first = async urls => { let err; for (const x of [...new Set(urls)]) { try { return await getJson(f, x); } catch (e) { err ||= e; if (e.network) break; } } throw err; };
+  const path = p => p.replace(/\/+$/, '');
+  try { pr = await first([`${u.origin}/.well-known/oauth-protected-resource`, `${u.origin}/.well-known/oauth-protected-resource${path(u.pathname)}`]); } catch { /* سيرفرات قديمة */ }
+  const as = new URL(pr.authorization_servers?.[0] || u.origin), ap = path(as.pathname);
+  const m = await first([`${as.origin}/.well-known/oauth-authorization-server`, `${as.origin}/.well-known/oauth-authorization-server${ap}`, `${as.origin}${ap}/.well-known/openid-configuration`]);
   if (!m.authorization_endpoint || !m.token_endpoint) throw new Error('الموصّل مابيدعمش الربط بـ OAuth.');
   return { resource: pr.resource || mcpUrl, authorization_endpoint: m.authorization_endpoint, token_endpoint: m.token_endpoint,
     registration_endpoint: m.registration_endpoint || null, scopes: m.scopes_supported || pr.scopes_supported || [] };
@@ -58,10 +61,10 @@ export function pickScope(scopes = []) {
   return [full, scopes.includes('offline_access') ? 'offline_access' : null].filter(Boolean).join(' ');
 }
 
-export function authorizeUrl(meta, { clientId, redirectUri, state, challenge }) {
+export function authorizeUrl(meta, { clientId, redirectUri, state, challenge, scope: want }) {
   const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirectUri, state,
     code_challenge: challenge, code_challenge_method: 'S256', resource: meta.resource });
-  const scope = pickScope(meta.scopes);
+  const scope = want ?? pickScope(meta.scopes);
   if (scope) q.set('scope', scope);
   return `${meta.authorization_endpoint}?${q}`;
 }

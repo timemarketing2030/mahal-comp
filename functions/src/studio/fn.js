@@ -33,7 +33,8 @@ async function fileAction(db, WS, brandId, action, p) {
 }
 const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
 
-export function studioHandler(db, WS, notifyUsers) {
+// autoIdeas: مقترحات المنصة (ideas.js)، للمعتمد ومدير القسم من زرار «اقترح دلوقتي»
+export function studioHandler(db, WS, notifyUsers, autoIdeas = null) {
   return async req => {
     const email = req.auth?.token?.email?.toLowerCase();
     if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -59,6 +60,10 @@ export function studioHandler(db, WS, notifyUsers) {
     if (action === 'libUploadStart' || action === 'libUploadChunk') {
       if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
       return fileAction(db, WS, brandId, action, payload || {});
+    }
+    if (action === 'autoIdeas') {
+      if (!autoIdeas || !['approver', 'manager'].includes(role)) throw new HttpsError('permission-denied', 'الاقتراح للمعتمد أو مدير القسم.');
+      try { return { data: await autoIdeas(brandId, email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
     }
     const people = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ ...d.data(), email: d.id }));
     const putTeam = (tx, plan) => { const t = new Date().toISOString(); for (const { id, ...r } of plan) tx.set(db.doc(`${base}/rows/${id}`), { ...r, t }); };
