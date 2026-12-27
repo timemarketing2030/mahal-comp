@@ -147,3 +147,16 @@ test('اجتماع بميعاد: الميعاد لازم جاي، والتذكي
   assert.deepEqual(due[0], { id: 'soon', name: 'soon', members: ['a@x.test', 'b@x.test'], mins: 8 });
   assert.equal(due[1].mins, 0);
 });
+
+test('أسماء مخارج الصوت: سبيكر، سماعة الجوال، بلوتوث', async () => {
+  const src = readFileSync(new URL('../../src/core/call.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('export const outName'), src.indexOf('async function drawDevices'));
+  const outName = new Function(body.replace('export const outName =', 'return') )();
+  assert.equal(outName('Speakerphone'), '🔊 سبيكر');
+  assert.equal(outName('Headset earpiece'), '📱 سماعة الجوال');
+  assert.equal(outName('iPhone Receiver'), '📱 سماعة الجوال');
+  assert.equal(outName('Bluetooth'), '🎧 بلوتوث');
+  assert.match(outName('AirPods Pro (Bluetooth)'), /^🎧 بلوتوث · AirPods Pro/);
+  assert.equal(outName('Wired headset'), '🎧 سماعة سلك');
+  assert.equal(outName('Fake Audio Output 1'), 'Fake Audio Output 1');
+});
