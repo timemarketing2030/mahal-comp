@@ -3,6 +3,8 @@
 export const MAIN_ORIGIN = 'https://timemarketing2030.github.io';
 export const APP_ORIGINS = [
   MAIN_ORIGIN,
-  'https://ajdad-products.web.app',
+  'https://mahal-comp.web.app',
+  'https://mahal-comp.firebaseapp.com',
+  'https://ajdad-products.web.app', // العنوان القديم، شغال للي حافظينه
   'https://ajdad-products.firebaseapp.com',
 ];

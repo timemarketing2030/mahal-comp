@@ -29,4 +29,4 @@ export const PHONE_LOGIN = true;
 export const PUSH_VAPID_KEY = 'BHZSaIv3SCJnKGthXExdp3aGuOZjEcxmZl8vzKc4ETZvg9C62Guqpc4DEQm5pDL7nUbLyiYe-WOsXV4Asy2p_E8';
 
 // العنوان التاني لنفس المنصة (Firebase Hosting)، للي شبكته قافلة العنوان الأساسي
-export const ALT_SITE = FIREBASE ? `https://${FIREBASE.projectId}.web.app/` : null;
+export const ALT_SITE = FIREBASE ? 'https://mahal-comp.web.app/' : null;
