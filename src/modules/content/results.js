@@ -54,15 +54,15 @@ export async function render(ctx) {
     if (!all.length) return root.replaceChildren(bar, ...errs, h('div', { class: 'card' }, empty(meta?.accounts === 0 ? 'مفيش حسابات سوشيال متربطة بالبراند ده. مدير النظام يربطها من الإدارة ← حسابات السوشيال، والنتايج هتظهر هنا لوحدها.'
       : meta?.at ? 'لسه مفيش منشورات في آخر 90 يوم على الحسابات المتربطة.' : 'الأرقام بتتسحب لوحدها كل يوم الصبح. دوس «حدّث» عشان تسحبها دلوقتي.')));
     const dims = Object.entries(DIMS).filter(([, [, f]]) => posts.some(p => f(p) && p.ratio != null)); if (!dims.some(([k]) => k === ui.dim)) ui.dim = dims[0]?.[0] || 'kind';
-    const G = M.groups(posts, DIMS[ui.dim][1]).slice(0, 10), max = Math.max(1, ...G.map(g => g.ratio));
+    const G = M.groups(posts, DIMS[ui.dim][1]).slice(0, 10);
     const sorted = P.sort(ui.sort === 'at' ? (a, b) => String(b.at).localeCompare(String(a.at)) : (a, b) => (b.ratio ?? -1) - (a.ratio ?? -1) || String(b.at).localeCompare(String(a.at)));
     const loosed = other.slice().sort((a, b) => (b.ratio ?? -1) - (a.ratio ?? -1) || String(b.at).localeCompare(String(a.at))), kpi = (v, l, n) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, l), n ? h('small', { class: 'muted' }, n) : null);
     root.replaceChildren(...[bar, errs,
       h('div', { class: 'kpis' }, kpi(short(posts.length), 'منشور', `${posts.length - other.length} مربوطين بقطع`), kpi(vs.length ? short(vs.reduce((a, b) => a + b, 0)) : '—', 'مشاهدة'), kpi(short(hot), 'منشور نجح', 'مرة ونص المعتاد أو أكتر')),
       h('div', { class: 'card' }, h('h4', {}, '🏆 أنهي محتوى نجح'), dims.length ? [h('div', { class: 'chips' }, dims.map(([k, [l]]) => chip(ui.dim === k, l, () => { ui.dim = k; }))),
-        h('div', { class: 'res-groups' }, G.map(g => h('div', { class: 'res-g' }, h('div', { class: 'soc-head' }, h('b', {}, g.k), h('span', {}, M.times(g.ratio))), h('div', { class: 'soc-track' }, h('i', { style: `width:${Math.max(2, g.ratio / max * 100)}%` })),
-          h('small', { class: 'muted' }, `${g.n} منشور${g.hot ? ` · ${g.hot} نجح` : ''}${g.eng != null ? ` · تفاعل ${g.eng.toFixed(1)}%` : ''}${g.n < 2 ? ' · منشور واحد مش كفاية نحكم' : ''}`)))),
-        h('p', { class: 'small muted' }, '«المعتاد» = المشاهدات اللي منشورات نفس الحساب بتجيبها في العادة (من اللي عدّى عليها أسبوع). يعني منشور إنستجرام بيتقارن بإنستجرام بس.')]
+        h('div', { class: 'res-groups' }, G.map(g => h('div', { class: 'res-g' }, h('div', { class: 'soc-head' }, h('b', {}, g.k), h('span', {}, `${Math.round(g.share * 100)}% نجح`)), h('div', { class: 'soc-track' }, h('i', { style: `width:${Math.max(2, g.share * 100)}%` })),
+          h('small', { class: 'muted' }, `${g.hot} من ${g.n} منشور${g.eng != null ? ` · تفاعل ${g.eng.toFixed(1)}%` : ''}${g.n < M.ENOUGH ? ' · عدد قليل، مش كفاية نحكم' : ''}`)))),
+        h('p', { class: 'small muted' }, '«المعتاد» = المشاهدات اللي منشورات نفس الحساب بتجيبها في العادة (من اللي عدّى عليها أسبوع). يعني منشور إنستجرام بيتقارن بإنستجرام بس. و«نجح» = جاب مرة ونص المعتاد أو أكتر.')]
         : h('p', { class: 'muted' }, 'لسه مفيش منشورات كفاية نقارن بيها (محتاجين 5 منشورات عدّى عليهم أسبوع على نفس الحساب).')),
       h('div', { class: 'soc-head' }, h('h3', {}, `🎬 القطع ونتايجها (${P.length})`), P.length > 1 ? h('div', { class: 'chips' }, chip(ui.sort === 'ratio', 'الأنجح', () => { ui.sort = 'ratio'; }), chip(ui.sort === 'at', 'الأحدث', () => { ui.sort = 'at'; })) : null),
       P.length ? sorted.slice(0, more).map(pieceCard) : h('div', { class: 'card' }, h('p', { class: 'muted' }, 'لسه مفيش منشور اتعرف قطعته. الربط بيحصل لوحده لما المنشور يتجدول من تاب «النشر» على القطعة، أو لينكه يتحط في «جاهز للنشر»، أو نصه يبقى نفس الكابشن.')),
