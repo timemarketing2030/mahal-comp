@@ -1,5 +1,6 @@
 # جرد قراية بس لمشاريع Firebase: أسامي المجموعات وعددها وآخر تعديل، وحركة القراية والكتابة، من غير محتوى أي مستند.
 # التشغيل من Cloud Shell: python3 firebase-inventory.py [project ...]
+# المقارنة: python3 firebase-inventory.py --vs <brandId> = اللي في القديم ومش في المنصة، واللي اتعدّل في القديم بعد نسخة المنصة (أرقام وأسامي بس)
 import datetime as dt
 import json
 import subprocess
@@ -32,6 +33,36 @@ def last_update(root, col, project):
         if not tok:
             return max(times or [''])[:16]
 
+
+def stamps(root, col, project):
+    out, tok = {}, ''
+    while True:
+        r = call(f'{root}/{col}?pageSize=300&mask.fieldPaths=zz' + (f'&pageToken={tok}' if tok else ''), project)
+        if 'err' in r:
+            print('  ', col, r)
+        out.update({d['name'].split('/')[-1]: d.get('updateTime', '') for d in r.get('documents', [])})
+        tok = r.get('nextPageToken', '')
+        if not tok:
+            return out
+
+
+if sys.argv[1:2] == ['--vs']:
+    host = 'ajdad-products'
+    brand = f'{F}projects/{host}/databases/mahal/documents/workspaces/mahal/brands/{sys.argv[2]}'
+    cfg = call(f'{brand}?mask.fieldPaths=modules', host).get('fields', {}).get('modules', {}).get('mapValue', {}).get('fields', {})
+    for m, keys in {'accounting': ['productsCollection'], 'products': ['legacyV2'], 'sales': ['legacyUrl', 'native'], 'content': ['legacyUrl', 'studioApi', 'native'], 'fulfillment': ['legacyUrl', 'legacyBoard']}.items():
+        f = cfg.get(m, {}).get('mapValue', {}).get('fields', {})
+        print(m, {k: f.get(k) for k in keys})
+    pairs = [('ajdad-studio', 'rows', 'm/studio/rows'), ('ajdad-studio', 'chat', 'm/studio/chat'),
+             (host, 'v2_products', 'm/products/items'), (host, 'v2_requests', 'm/products/requests'), (host, 'products', 'm/products/items')]
+    pairs += [('ajdad-sales', c, 'm/sales/' + c) for c in ('carts', 'contacts', 'followups', 'leads', 'owners', 'plans', 'proofs', 'sends', 'stats', 'config', 'dayreports')]
+    for p, old, new in pairs:
+        a = {k.lower(): v for k, v in stamps(f'{F}projects/{p}/databases/(default)/documents', old, p).items()}
+        b = {k.lower(): v for k, v in stamps(brand, new, host).items()}
+        miss = sorted(k for k in a if k not in b)
+        late = sorted(k for k in a if k in b and a[k] > b[k])
+        print(f'{p}/{old}: old {len(a)} new {len(b)} missing {len(miss)} {miss[:8]} changed-later {len(late)} {[(k, a[k][:16]) for k in late[:6]]}')
+    sys.exit()
 
 for p in sys.argv[1:] or ['ajdad-products', 'ajdad-sales', 'ajdad-studio', 'ajdad-orders']:
     dbs = call(F + f'projects/{p}/databases', p)
