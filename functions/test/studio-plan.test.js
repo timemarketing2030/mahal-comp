@@ -300,3 +300,7 @@ test('الخطة الناقصة مابتتبعتش: سطور «وزّع الشه
   assert.match(M.sendError(l, '2027-01'), /2 من 4 سطر لسه فاضيين.*سطر 2، 3/);
   assert.equal(M.sendError([l[0]], '2027-01'), '');
 });
+
+test('منشورات من غير منتج: تنبيه للبوست والريل، والستوري و«بدون منتج» برّه', () => {
+  assert.deepEqual(M.noProductRows([{ type: 'بوست' }, { type: 'ريل', product: 'عطر' }, { type: 'ستوري' }, { type: 'بوست', noProduct: true }, { type: 'ريل' }, { type: '' }]), [1, 5]);
+});
