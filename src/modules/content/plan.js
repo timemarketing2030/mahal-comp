@@ -47,7 +47,7 @@ export async function render(ctx) {
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
       const today = ryToday(), T = TM.planTimes(TM.rulesFor((await store.workspace().catch(() => null))?.planRules, ctx.brand?.modules?.content)), N = T.batches.length, dm = d => d ? `${M.weekday(d)} ${+d.slice(8, 10)}/${+d.slice(5, 7)}` : '—';
-      let month = null, rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [], setup = null;
+      let month = null, redo = '', rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [], setup = null;
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
       const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
@@ -71,26 +71,44 @@ export async function render(ctx) {
           NEED[state] ? h('span', { class: 'small muted' }, 'عند: ' + who(NEED[state])) : null);
 
         // «جدول النشر الجاي» بيظهر للمتابع في كل حالات الخطة (مش بس لما تبقى شغالة)؛ اللي بيكتب الخطة بيشوف المحرر بس
-        if (state === 'none' || state === 'plan_draft') {
+        // الكاتب يقدر يكمّل خطة بعتها وهي لسه في المراجعة: بيفتح المحرر، والإرسال بيبدّل اللي راح (السيرفر بيسمح بده قبل الاعتماد)
+        const canRedo = state === 'plan_review' && can('writer') && !ro, redoing = canRedo && redo === month;
+        if (state === 'none' || state === 'plan_draft' || redoing) {
           if (!can('writer')) return root.replaceChildren(head, planDue(state), wkCard, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
           if (!rows || rowsFor !== month) { rows = own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = month; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id })))];
-          return root.replaceChildren(head, planDue(state), editor(items, arch));
+          return root.replaceChildren(head, planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(items, arch));
         }
         if (state === 'live') return root.replaceChildren(head, batchCard(items), wkCard, liveView(items));
-        root.replaceChildren(head, planDue(state), wkCard, reviewView(state, items, draft));
+        root.replaceChildren(head, planDue(state, items), shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.`),
+          h('div', { class: 'ff-files' }, h('button', { class: 'btn primary', onclick: async () => {
+            const touched = items.filter(i => String(i.log || '').includes('عدّل في الخطة')).length;
+            if (touched && !await uiConfirm(`المراجعة عدّلت على ${touched} قطعة. لو بعتّ الخطة من جديد، تعديلاتها هتتبدّل باللي عندك.`, { ok: 'افتح الخطة', danger: true })) return;
+            redo = month; rows = null; draw(); } }, '✏️ كمّل الخطة'))) : '', wkCard, reviewView(state, items, draft));
       };
 
       // ───── المواعيد: قبل الاعتماد (الخطة + الدفعات المتوقعة)، وبعده (تقدّم كل دفعة) ─────
       const box = (cls, title, ...kids) => h('div', { class: 'sc-week' + cls }, h('b', {}, title), ...kids);
       const line = (l, d, x = '') => h('div', { class: 'small' }, l + ': ', h('b', {}, dm(d)), x ? h('span', { class: 'muted' }, ' · ' + x) : null);
-      const planDue = state => {
+      // الخطة وصلت ناقصة: سطور في المسودة ليها نوع ومن غير كلام ماتبعتتش، فاللي بيراجع لازم يعرف
+      const shortPlan = own => { const l = own?.rows || [], e = M.emptyRows(l).length;
+        return e ? h('div', { class: 'card', style: 'border-color:#e6a5a0' }, h('strong', { style: 'color:#b3261e' }, `⚠️ الخطة ناقصة: ${l.length - e} من ${l.length} سطر بس مكتوبين`), h('div', { class: 'small' }, `الـ${e} الباقيين لسه فاضيين عند ${who('writer')} وماتبعتوش. لازم تتكمّل قبل الاعتماد، لأن بعده ماينفعش يتضاف عليها.`)) : ''; };
+      const planDue = (state, items = []) => {
         if (T.off) return '';
         const D = TM.planDates(month, T), B = TM.batchDates(month, today, T), step = state === 'none' ? 'plan_draft' : state, late = today > D.plan_ok;
+        const STEPS = [['plan_draft', 'الكتابة'], ['plan_review', 'المراجعة'], ['plan_ok', 'الاعتماد']], at = STEPS.findIndex(x => x[0] === step);
         return h('div', { class: 'card' }, h('strong', {}, `⏰ مواعيد خطة ${M.monthName(month)}`), ctx.member?.isAdmin && !ctx.viewAs ? h('a', { class: 'small', style: 'margin-inline-start:8px', href: '#/all/admin/planrules' }, '⚙️ عدّل القواعد') : null, late ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, 'الخطة متأخرة عن ميعادها') : null,
           h('div', { class: 'sc-weeks' },
-            box(late ? ' short' : '', 'الخطة نفسها', ...[['plan_draft', 'الكتابة'], ['plan_review', 'المراجعة'], ['plan_ok', 'الاعتماد']].map(([k, l]) => line((k === step ? '👈 ' : '') + l, D[k], who(NEED[k])))),
-            ...B.list.map((b, i) => box('', `دفعة ${i + 1} (نشر ${TM.rangeText(i, N)})`, line('🎥 التصوير', b.shoot, who('shooter')), line('🎨 التصميم', b.edit, who('designer'))))),
+            box(late ? ' short' : '', 'الخطة نفسها', ...STEPS.map(([k, l], i) => {
+              const now = i === at; let d = D[k];
+              if (i < at) return h('div', { class: 'small' }, `✓ ${l}: `, h('b', {}, i === at - 1 && M.day(items[0]?.stage_since) ? 'خلصت ' + dm(M.day(items[0].stage_since)) : 'خلصت'), h('span', { class: 'muted' }, ' · ' + who(NEED[k])));
+              if (now) d = M.day(items[0]?.deadlines?.[k]) || d; // الميعاد الفعلي اللي اتحط لصاحب الخطوة لما وصلته
+              if (!now && d < today) return h('div', { class: 'small' }, l + ': ', h('b', {}, 'خلال يوم من وصولها'), h('span', { class: 'muted' }, ` · ${who(NEED[k])} · كان ميعادها ${dm(D[k])}`));
+              return line((now ? '👈 ' : '') + l, d, who(NEED[k]) + (d !== D[k] ? ` · كان ميعادها ${dm(D[k])}` : ''));
+            })),
+            ...B.list.map((b, i) => { const l = items.filter(x => TM.batchOf(x, N) === i + 1), sh = l.filter(x => String(x.needs_shoot) !== 'لا').length;
+              return box('', `دفعة ${i + 1} (نشر ${TM.rangeText(i, N)})`, ...(items.length && !l.length ? [h('div', { class: 'small muted' }, 'مفيش قطع في الأيام دي')]
+                : [!items.length || sh ? line('🎥 التصوير', b.shoot, who('shooter')) : null, line('🎨 التصميم', b.edit, who('designer'))])); })),
           B.late ? h('div', { class: 'small muted', style: 'margin-top:8px' }, `المواعيد العادية عدّت، فالأيام الباقية متقسمة على ${TM.batchesWord(N)}. المواعيد دي لو الخطة اتعتمدت النهارده، وكل قطعة بتخلص قبل يوم نشرها.`) : null);
       };
       const batchCard = items => {
@@ -180,7 +198,7 @@ export async function render(ctx) {
           const up = M.toUpload(rows);
           if (!await uiConfirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`, { ok: 'ابعت للمراجعة' })) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
-          try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up }); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; await draw(); }
+          try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up }); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; redo = ''; await draw(); }
           catch (e) { send.disabled = false; msg.textContent = '⚠️ ' + e.message; }
         };
         // إعدادات الخطة: اللي بيعمل الخطة بيختار الأنواع وعدد كل نوع، والتوزيع والشيت بيمشوا عليها

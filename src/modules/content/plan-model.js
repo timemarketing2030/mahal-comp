@@ -75,6 +75,8 @@ export function toUpload(rows) {
 }
 // السطور اللي هتتبعت فعلاً (بنفس ترتيب أرقام القطع M…-01، 02…)
 export const uploadable = rows => rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product));
+// السطور اللي ليها نوع ولسه مفيش فيها كلام (زي سطور «وزّع الشهر» قبل ما تتكتب): مابتتبعتش، فالخطة تبقى ناقصة. بترجّع أرقام السطور
+export const emptyRows = rows => rows.map((r, k) => r.type && !uploadable([r]).length ? k + 1 : 0).filter(Boolean);
 // ليه الخطة ماينفعش تتبعت دلوقتي ('' = تمام)
 export function sendError(rows, month, { friday = false } = {}) {
   if (!toUpload(rows).length) return 'الخطة فاضية';
@@ -87,7 +89,9 @@ export function sendError(rows, month, { friday = false } = {}) {
   const st = at(r => r.type === 'ستوري' && day(r.date) && (day(r.date).slice(0, 7) !== month || fri(day(r.date))));
   if (st) return 'صلّح تاريخ الستوري في سطر ' + st + ' (برّه الشهر' + (friday ? '' : ' أو جمعة') + ')';
   const noIdea = at(r => r.type && filled(r) && !toUpload([r]).some(u => u.idea));
-  return noIdea ? 'اكتب الفكرة أو الكابشن في سطر ' + noIdea : '';
+  if (noIdea) return 'اكتب الفكرة أو الكابشن في سطر ' + noIdea;
+  const e = emptyRows(rows);
+  return e.length ? `${e.length} من ${rows.length} سطر لسه فاضيين، والخطة هتتبعت ناقصة. اكتبهم أو امسح اللي مش محتاجه (سطر ${e.slice(0, 8).join('، ')}${e.length > 8 ? '…' : ''})` : '';
 }
 // توزيع التواريخ بالتساوي على أيام الشهر من غير الجمعة (الستوري بيفضل زي ما هو)
 export function spread(rows, month) {
