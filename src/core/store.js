@@ -4,6 +4,7 @@ import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import { taskFlow, roasView } from '../shared/task-stage.js';
+import { canStart, canHoldKids, linkBlock, withKid } from '../shared/task-link.js';
 import { askDue, moveDue, defaultDue, dueRules } from '../shared/task-due.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
@@ -121,6 +122,15 @@ function demoStore() {
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
       if (name === 'teamTask') {
+        const kidSync = id => { const k = (db.tasks || []).find(x => x.id === id), p = k?.parentId && db.tasks.find(x => x.id === k.parentId); if (p?.kids?.some(x => x.id === id)) { p.kids = withKid(p.kids, k); kidSync(p.id); save(); } };
+        if (data.id && !data.__in && ['done', 'seen', 'step', 'reopen', 'approve', 'unapprove', 'rework', 'setDue'].includes(data.action)) { const r = await this.call(name, { ...data, __in: true }); kidSync(data.id); return r; }
+        if (data.action === 'start') { const t = db.tasks.find(x => x.id === data.id), n = new Date().toISOString(); if (!canStart(t, user?.email)) throw new Error('المهمة مش عليك أو اتقفلت.'); if (data.on === false) t.startedAt = null; else { t.viewedAt ||= n; t.seenAt ||= n; t.startedAt = n; } save(); kidSync(t.id); return { ok: true }; }
+        if (data.action === 'link') { // التجريبي: ربط مهمة موزّعة بالأصلية
+          const p = db.tasks.find(x => x.id === data.id), k = db.tasks.find(x => x.id === data.kid), n = new Date().toISOString();
+          if (data.off) { p.kids = (p.kids || []).filter(x => x.id !== data.kid); if (k) k.parentId = null; }
+          else { const no = linkBlock(p, k, user?.email, p?.parentId ? [p.parentId] : []); if (no) throw new Error(no); p.kids = withKid(p.kids, k); k.parentId = p.id; p.viewedAt ||= n; p.seenAt ||= n; }
+          save(); kidSync(p.id); return { ok: true, kids: structuredClone(p.kids) };
+        }
         if (data.action === 'people') return db.members;
         if (data.action === 'roas') { const dd = Array.from({ length: 20 }, (_, k) => ({ date: new Date(Date.now() + 3 * 36e5 - (19 - k) * 864e5).toISOString().slice(0, 10), revenue: [900, 1400, 300, 2100, 1700, 0, 1250][k % 7], ads: [400, 380, 420, 500, 0, 300, 410][k % 7], orders: k % 5 + 1 })), day = dd[19].date; return { brands: [].concat(data.brandIds || []).map((b, i) => ({ brandId: b, ...roasView(i ? [] : dd, day) })), all: 3.4 }; }
         if (data.action === 'flow') return taskFlow(db.tasks || [], data.days || 14).map((d, i) => ({ ...d, opened: d.opened + (db.taskFlow?.[i]?.[0] || 0), closed: d.closed + (db.taskFlow?.[i]?.[1] || 0) }));
@@ -130,7 +140,7 @@ function demoStore() {
           const id = data.op === 'create' ? 'sh' + Date.now().toString(36) : data.id, r = S.applyShare(L[id] || null, me, data, people);
           r.doc ? (L[id] = r.doc) : delete L[id]; save(); this._shared?.(); return structuredClone({ ok: true, id, doc: r.doc });
         }
-        if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
+        if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email).map(t => ({ ...t, ...(t.parentId ? { parentTitle: db.tasks.find(x => x.id === t.parentId)?.title } : {}) }));
         if (data.action === 'open') return (db.tasks || []).filter(t => !t.cancelled && (!t.done || (data.review && !t.approvedAt)) && (!data.brandId || t.brandId === data.brandId));
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
         if (['askDue', 'setDue', 'refuseDue'].includes(data.action)) { // التجريبي: طلب الوقت والرد عليه
@@ -138,7 +148,7 @@ function demoStore() {
           const up = data.action === 'askDue' ? askDue(t, user?.email, data, day) : data.action === 'setDue' ? moveDue(t, data.due, day) : { dueAsk: null };
           Object.assign(t, up); save(); return { ok: true, ...up };
         }
-        if (data.action === 'create') { const n0 = (db.tasks ||= []).length; for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, due: t.due || defaultDue(dueRules(db.workspace?.taskRules, db.brands.find(b => b.id === t.brandId)?.taskRules), t.priority, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)), assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
+        if (data.action === 'create') { const n0 = (db.tasks ||= []).length; if (data.parentId && !canHoldKids(db.tasks.find(x => x.id === data.parentId), user?.email)) throw new Error('المهمة الأصلية مش عليك أو اتقفلت.'); for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, due: t.due || defaultDue(dueRules(db.workspace?.taskRules, db.brands.find(b => b.id === t.brandId)?.taskRules), t.priority, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)), assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); if (data.parentId) for (const t of db.tasks.slice(n0)) await this.call(name, { action: 'link', id: data.parentId, kid: t.id }); return { done: `اتنزّلت ${data.tasks.length} مهمة${data.parentId ? ' ومربوطة بمهمتك' : ''}.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
         if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = data.add ? [...(t.steps || []), { id: 's' + Date.now(), text: data.add, done: null, by: user?.email }] : data.drop ? t.steps.filter(s => s.id !== data.step) : t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); if (t.assignee === user?.email) { const n = new Date().toISOString(); t.seenAt ||= n; t.viewedAt ||= n; if (data.done) t.stepAt = n; } save(); return { ok: true, steps: t.steps }; }
         if (data.action === 'done') {
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); t.seenAt ||= t.doneAt; t.viewedAt ||= t.doneAt; if (data.decision) t.handoff.decision = data.decision;
@@ -165,7 +175,7 @@ function demoStore() {
         }
         if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
-          if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null });
+          if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null, startedAt: null });
           const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
           ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
           Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };

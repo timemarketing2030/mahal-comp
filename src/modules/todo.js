@@ -7,6 +7,8 @@ import { undoToast } from '../core/undo.js';
 import { doneToast, reopen } from '../core/task-undo.js';
 import { taskSteps } from '../core/task-steps.js';
 import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
+import { startBtn, closeOk } from '../core/task-link.js';
+import { openKids } from '../shared/task-link.js';
 import { inFocus, isLeader, roleIn } from '../core/permissions.js';
 import { moduleById } from './index.js';
 import { stepsLeft, parseRoutines, brandItems, periodOf, dayKey, weekKey, itemState, progress, ownList, staleOwn, listKey, subsKey, freshSubs, dueText, dayText, weekEnd, isLater, TODO_MAX } from '../core/todo-model.js';
@@ -78,16 +80,17 @@ export async function todoCard({ store, user, member, brands, tasks = [], onShar
     try {
       if (t.done) { if (await uiConfirm(`«${t.title}» هترجع في مهامك${t.by && t.by !== 'system' ? `، و${t.byName || 'اللي نزّلها'} هيوصله إنها لسه ماخلصتش` : ''}.`, { title: 'ترجّعها مفتوحة؟', ok: 'رجّعها' })) { await reopen(store, t); setTask(t, false); } return; }
       if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مهمة فرعية واحدة' : left + ' مهام فرعية'} ماتعلّمتش.`, { title: 'تقفل المهمة كلها؟', ok: 'اقفلها' })) return;
+      if (!await closeOk(t)) return;
       await finish(t);
     } catch (e) { uiError(e.message); }
   }
   const taskLine = t => {
     const b = t.brandId && brands.find(x => x.id === t.brandId), on = opened.has(t.id), n = t.steps?.length || 0;
     const steps = (n || on) && !t.done ? taskSteps(store, t, { off: view, me: email, add: on && !view, after: async op => { draw(); if (op === 'on' && !stepsLeft(t) && !t.done) await finish(t); } }) : null;
-    const more = on ? h('ul', { class: 'list tasks td-more' }, t.done ? h('li', {}, h('div', {}, t.details || 'المهمة خلصت.', ' ', b ? h('a', { class: 'td-open', href: `#/${b.id}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null)) : taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { inList: true, onState: d => setTask(t, d) })) : null;
+    const more = on ? h('ul', { class: 'list tasks td-more' }, t.done ? h('li', {}, h('div', {}, t.details || 'المهمة خلصت.', ' ', b ? h('a', { class: 'td-open', href: `#/${b.id}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null)) : taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { inList: true, onState: d => setTask(t, d), lead: isLeader(member), onChange: draw })) : null;
     return line({ done: !!t.done, text: (t.priority === 'high' ? '🔥 ' : '') + t.title, onclick: t.approvedAt ? null : () => tickTask(t),
-      sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : dueText(t.due)].filter(Boolean).join(' · '),
-      extra: !view && canGet(t) ? gotBtn(store, t, draw, 'pill td-got') : null, open: toggle(t.id), under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
+      sub: [t.byName ? 'من ' + t.byName : '', brands.length > 1 && b ? b.name : '', n ? `${n - stepsLeft(t)} من ${n}` : '', t.kids?.length ? `👥 ${t.kids.length - openKids(t).length} من ${t.kids.length} خلص من الموزّع` : '', t.reworkNote && !t.done ? '↩️ محتاجة تعديل' : '', t.done ? '' : dueText(t.due)].filter(Boolean).join(' · '),
+      extra: view || t.done ? null : canGet(t) ? gotBtn(store, t, draw, 'pill td-got') : startBtn(store, t, draw, 'pill td-got'), open: toggle(t.id), under: steps || more ? h('div', { class: 'td-under' }, steps, more) : null });
   };
 
   async function tick(g, i) {
