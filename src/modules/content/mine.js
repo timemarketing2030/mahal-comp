@@ -7,6 +7,7 @@ import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
 import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
+import { monthName } from './plan-model.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
 export const STAGES = {
@@ -71,6 +72,23 @@ export const splitMine = (pieces, roles) => {
 export const waitingBy = (pieces, team) => Object.keys(STAGES).map(k => ({ stage: k, name: STAGES[k][0], n: pieces.filter(p => p.stage === k).length, late: pieces.filter(p => p.stage === k && isLate(p)).length,
   who: (team || []).filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name) })).filter(x => x.n);
 // عدّاد «صفحتي»: كام قطعة مستنية الشخص ده وكام منهم متأخر
+// الخطة خطوة واحدة على الشهر كله (مراجعة أو اعتماد أو كتابة)، مش شغل على كل قطعة: قطع الخطة ← سطر لكل شهر ومرحلة
+export const isPlan = p => String(p.stage || '').startsWith('plan_');
+const PLAN_DO = { plan_draft: 'عدّل خطة', plan_review: 'راجع خطة', plan_ok: 'اعتمد خطة' };
+export function planGroups(pieces, today = ryToday()) {
+  const by = new Map();
+  for (const p of pieces.filter(isPlan)) {
+    const month = String(p.plan || '').replace(/^'/, ''), k = month + p.stage;
+    const g = by.get(k) || by.set(k, { month, stage: p.stage, n: 0, design: 0, shoot: 0, late: false, due: '', since: p.stage_since }).get(k);
+    g.n++; g[String(p.needs_shoot) === 'لا' ? 'design' : 'shoot']++;
+    if (isLate(p, today)) g.late = true;
+    g.due ||= String(p.deadlines?.[p.stage] || '').slice(0, 10);
+  }
+  return [...by.values()].map(g => ({ ...g, title: `${PLAN_DO[g.stage]} ${/^\d{4}-\d{2}$/.test(g.month) ? monthName(g.month) : 'المحتوى'} (${g.n} ${g.n > 2 && g.n < 11 ? 'قطع' : 'قطعة'})` }));
+}
+const signOf = l => l.map(p => [p.id, p.stage, p.updated_at].join()).join('|');
+const dueText = (due, late) => due ? (late ? '⚠️ متأخرة من ' : 'لحد ') + due : '';
+
 export async function myCount(store, email, brand) {
   const R = await remoteDb(store, 'studio', brand, email);
   const em = String(email || R.email || '').toLowerCase();
@@ -82,8 +100,10 @@ export async function myCount(store, email, brand) {
   // اللي يقدر يفتح كامبين (الميديا باير، المعتمد، المدير، المالك، مدير النظام): كام كامبين شغالة، حتى لو صفر، عشان فتح الكامبين يبان في صفحته
   let camps = null;
   if (CAMP_ROLES.some(r => roles.includes(r))) { const rows = await R.list('rows', R.F.where('s', '==', 'الكامبينات')).catch(() => null); if (rows) camps = { active: campRows(rows).filter(c => c.id && c.status === 'active').length }; }
-  return { n: mine.length, late: mine.filter(p => isLate(p)).length, fresh: mine.filter(p => p.stage === 'new').length, camps, others: waitingBy(others, team),
-    list: mine.slice().sort((a, b) => isLate(b) - isLate(a) || String(a.stage_since).localeCompare(String(b.stage_since))).map(p => ({ text: String(p.final_idea || p.summary || p.id).slice(0, 120), sub: [STAGES[p.stage][0], p.deadlines?.[p.stage] ? (isLate(p) ? '⚠️ متأخرة من ' : 'لحد ') + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ') })) };
+  const plans = planGroups(mine), work = mine.filter(p => !isPlan(p));
+  return { n: work.length + plans.length, plans: plans.length, late: work.filter(p => isLate(p)).length + plans.filter(g => g.late).length, fresh: mine.filter(p => p.stage === 'new').length, camps, others: waitingBy(others, team),
+    list: [...plans.map(g => ({ text: '📅 ' + g.title, sub: [STAGES[g.stage][0], dueText(g.due, g.late)].filter(Boolean).join(' · ') })),
+      ...work.sort((a, b) => isLate(b) - isLate(a) || String(a.stage_since).localeCompare(String(b.stage_since))).map(p => ({ text: String(p.final_idea || p.summary || p.id).slice(0, 120), sub: [STAGES[p.stage][0], dueText(String(p.deadlines?.[p.stage] || '').slice(0, 10), isLate(p))].filter(Boolean).join(' · ') }))] };
 }
 
 // تفاصيل القطعة وسجلها (قراية)
@@ -127,8 +147,12 @@ export async function render(ctx) {
       const roles = rolesOf(me), admin = roles.includes('admin');
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
       const canDo = canDoWith(roles);
+      const readIdeas = async () => piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')));
+      let shown = '', readAt = 0;
+      let team = null;
+      const loadTeam = async () => { team ||= (await R.list('rows', R.F.where('s', '==', 'الفريق')).catch(() => [])).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) })); };
       const draw = async () => {
-      const ideas = piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')));
+      const ideas = await readIdeas(); shown = signOf(ideas); readAt = Date.now();
       const today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
       const live = ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
       const mine = live.filter(canDo);
@@ -144,12 +168,21 @@ export async function render(ctx) {
           p.files_link && p.files_link !== p.folder ? h('a', { class: 'btn small', href: String(p.files_link), target: '_blank', rel: 'noopener' }, '🔗 الملفات') : null));
       if (ctx.board) return drawBoard(live, late);
       if (ctx.myIdeas) return drawMyIdeas(ideas);
-      const byStage = Object.keys(STAGES).map(k => [k, mine.filter(p => p.stage === k)]).filter(([, l]) => l.length);
+      const plans = planGroups(mine, today), work = mine.filter(p => !isPlan(p)), lateN = work.filter(late).length + plans.filter(g => g.late).length;
+      if (plans.length) await loadTeam();
+      const doer = role => team.filter(t => t.roles.includes(role)).map(t => t.name).join('، ') || 'المسؤول عنه';
+      const planCard = g => h('div', { class: 'card' },
+        h('div', { class: 'ff-o-head' }, h('b', {}, '📅 ' + g.title), g.late ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
+        h('div', { class: 'small muted' }, [days(g.since) != null ? `عندك من ${days(g.since)} يوم` : '', dueText(g.due, g.late)].filter(Boolean).join(' · ')),
+        h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : ''].filter(Boolean).join('، و')}.`),
+        h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, { plan_draft: '✏️ افتح الخطة وعدّلها', plan_review: '✏️ افتح الخطة وراجعها وعدّلها', plan_ok: '✅ افتح الخطة واعتمدها' }[g.stage])));
+      const byStage = Object.keys(STAGES).map(k => [k, work.filter(p => p.stage === k)]).filter(([, l]) => l.length);
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
-        h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${mine.length}`), mine.filter(late).length ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${mine.filter(late).length} متأخر`) : null,
+        h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${work.length + plans.length}`), lateN ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${lateN} متأخر`) : null,
           h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية والكامبينات ليهم تابات لوحدهم.')),
-        ...(byStage.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
+        ...plans.map(planCard),
+        ...(byStage.length || plans.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
           l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
       };
@@ -183,9 +216,9 @@ export async function render(ctx) {
             : h('div', { class: 'card' }, empty('لسه ماكتبتش أفكار. أي ترند أو فكرة تشوفها ضيفها من فوق.')));
       };
       // ───── لوحة خط الإنتاج (الكانبان): كل القطع بمراحلها، عند مين، والمتأخر ─────
-      let team = null, q = '', onlyLate = false, onlyTeam = false, who = '';
+      let q = '', onlyLate = false, onlyTeam = false, who = '';
       const drawBoard = async (live, late) => {
-        team ||= (await R.list('rows', R.F.where('s', '==', 'الفريق')).catch(() => [])).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
+        await loadTeam();
         const owners = k => team.filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name);
         const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!onlyTeam || origin(p) === 'team') && (!who || owners(p.stage).includes(who));
         const mini = p => h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
@@ -194,7 +227,8 @@ export async function render(ctx) {
           h('div', { class: 'small muted' }, [p.id, p.content_type, p.product, days(p.stage_since) != null ? days(p.stage_since) + ' يوم' : '', p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
           late(p) ? h('div', { class: 'small', style: 'color:#b3261e' }, '⏰ متأخر عن ' + String(p.deadlines[p.stage]).slice(0, 10)) : null,
           h('div', { class: 'ff-files' },
-            canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
+            canDo(p) && isPlan(p) ? h('button', { class: 'btn small', onclick: () => ctx.goTab?.('content-plan') }, '📅 افتح الخطة')
+              : canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
               : h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل'),
             p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁') : null));
         const cols = h('div', { class: 'kb' });
@@ -289,6 +323,16 @@ export async function render(ctx) {
         close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
       }
       await draw();
+      // الصفحة المفتوحة بتتحدّث لوحدها لو حد تاني اعتمد أو سلّم: لما الشخص يرجع لها وكل 5 دقايق. مش وهو فاتح قطعة أو بيكتب
+      const fresh = async () => {
+        if (!root.isConnected) { clearInterval(timer); document.removeEventListener('visibilitychange', fresh); return; }
+        const busy = () => document.hidden || document.querySelector('dialog[open]') || root.contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ctx.myIdeas && [...root.querySelectorAll('textarea')].some(t => t.value.trim());
+        if (busy() || Date.now() - readAt < 3e4) return;
+        readAt = Date.now();
+        try { if (signOf(await readIdeas()) !== shown && !busy() && root.isConnected) await draw(); } catch (e) { console.warn('studio refresh', e.message); }
+      };
+      const timer = setInterval(fresh, 5 * 6e4);
+      document.addEventListener('visibilitychange', fresh);
     } catch (e) { root.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا الاستوديو: ', e.message)); }
   })();
   return root;
