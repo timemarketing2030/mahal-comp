@@ -100,6 +100,11 @@ test('بحث الطلبات المشحونة: رقم الطلب أو اسم ال
   assert.deepEqual(refs(), ['101', '201', '202']); assert.deepEqual(refs({ q: 'احمد' }), ['101']); assert.deepEqual(refs({ q: '٢٠١' }), ['201']);
   assert.deepEqual(refs({ day: '2026-12-23' }), ['101']); assert.deepEqual(refs({ day: '2026-12-20', q: 'سعد' }), ['202']); assert.deepEqual(refs({ q: '102' }), []);
 });
+test('«طلبات مشحونة» بتتفلتر بالمنصة، ومع البحث كمان', () => {
+  const b = (channel, ref) => ({ id: `${channel}-1`, channel, status: 'done', orders: [{ ref, customer: 'منى', readyAt: '2026-12-28T06:00:00Z' }] }), L = [b('salla', '1'), b('amazon', '2'), b('noon', '3')];
+  const refs = f => shippedOf(L, f).flatMap(x => x.shipped.map(o => o.ref));
+  assert.deepEqual(refs({ ch: 'amazon' }), ['2']); assert.deepEqual(refs({ ch: 'noon', q: 'منى' }), ['3']); assert.deepEqual(refs({ ch: 'salla', q: '2' }), []); assert.equal(refs({ ch: '' }).length, 3);
+});
 test('رجوع طلب من تجميعة اتقفلت من غير علامات بيرجّع الطلب ده بس', async () => {
   const s = setup(); await s.send(); const p = auth('p@x');
   await s.run(p, { brandId: 'b', action: 'done', id: 'b1' }); await s.run(p, { brandId: 'b', action: 'tick', id: 'b1', ref: '1', on: false });
