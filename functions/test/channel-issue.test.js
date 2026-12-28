@@ -127,3 +127,17 @@ test('فاتورة المنصة بتترفع على الطلب، بتنزل مع
   assert.deepEqual(packView('x', { ...D[`${B}/bundles/x`], pack: { status: 'new', ticks: {} } }).orders.map(o => !!o.invoice), [true, false]);
   assert.ok([...SKIP_COLLECTIONS].includes('channelInvoices') && [...SKIP_COLLECTIONS].includes('shipLocks'));
 });
+
+test('طلب منصة عند خدمة العملاء: واقف عن الإصدار والإضافة، وبيرجع لوحده لما المهمة تخلص، وطلب سلة بنفس الرقم مالوش دعوة', async () => {
+  const D = seed(), db = memDb(D), task = (id, x = {}) => { D[`w/tasks/${id}`] = { brandId: 'b', 'ref.kind': 'handoff', ref: { kind: 'handoff', order: '402-1', what: 'support', ...x }, assigneeName: 'رحاب', done: false, at: '2026-12-28' }; };
+  task('salla'); const plan = async () => (await channelPlan(db, 'w', 'b', 'amazon', RULES)).orders[0].hold;
+  await withAramex(okShip, async sent => {
+    assert.equal(await plan(), null);
+    task('t', { channel: 'amazon' });
+    assert.match(await plan(), /خدمة العملاء \(رحاب\)/);
+    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /خدمة العملاء/);
+    await assert.rejects(addChannelOrders(db, 'w', 'b', 'amazon', ['402-1'], 'me'), /خدمة العملاء/);
+    assert.equal(sent.length, 0);
+    D['w/tasks/t'].done = true; assert.equal(await plan(), null);
+  });
+});

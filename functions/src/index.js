@@ -35,9 +35,9 @@ import { addPickups, sweepPickups, actPickup, getPickup } from './pickups.js';
 import { listPickups, pickupView } from './pickup-view.js';
 import { channelRules, noteKey } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
-import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
-import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
+import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf, repack } from './packing.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, aramexShip, channelPlan, prepOrderUrl, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffView, handoffTasks, sameOrder, CHANNEL_TODO, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
 import { sallaEvent, sallaVerified, fetchSallaOrder, saveSallaOrder, forwardHook, healthRef } from './salla-live.js';
@@ -786,7 +786,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     live.forEach(p => w.set(db.doc(`${WS}/brands/${brandId}/orders/salla_${p.id}`), { rawStatus: p.status, ...(ST[p.status] ? { status: ST[p.status] } : {}) }, { merge: true })); await w.commit().catch(e => console.warn('live status', e.message)); }
   // طلب اتصدر أو اتلغى وهو لسه عند خدمة العملاء: المهمة بتتقفل لوحدها
   const gone = new Set((out.plan || []).filter(p => p.handoff?.status === 'open' && (p.ok && ['issue', 'pickup'].includes(p.step) || p.status && !['under_review', 'in_progress'].includes(p.status))).map(p => String(p.ref)));
-  if (gone.size) await closeHandoffs(hand.filter(t => !t.done && gone.has(String(t.ref.order))), 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
+  if (gone.size) await closeHandoffs(hand.filter(t => !t.done && !t.ref.channel && gone.has(String(t.ref.order))), 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
   if (!out.dryRun) { // رصيد محفظة الشحن مش كفاية: إشعار فوري لمدير النظام
     const low = lowBalanceRefs(out);
     if (low.length) {
@@ -807,7 +807,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
 });
 
 // مهام «عند خدمة العملاء» لطلبات البراند
-const brandHandoffs = async brandId => (await db.collection(`${WS}/tasks`).where('brandId', '==', brandId).where('ref.kind', '==', 'handoff').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+const brandHandoffs = brandId => handoffTasks(db, WS, brandId);
 // قفل مهام اتحلت من برّه خدمة العملاء (الطلب اتصدر أو اتلغى أو التجهيز سحبه)، وصاحب المهمة بيعرف
 async function closeHandoffs(tasks, note, who) {
   for (const t of tasks) {
@@ -841,6 +841,14 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       await db.collection(`${WS}/events`).add({ type: 'bundle_sent', brandId, by: who.email, at: new Date(), text: `بعت التجميعة ${id} للمجهز (${r.to.join('، ')})` });
       return r;
     }
+    if (action === 'repack') { // طلب اتجهز ورجع للمجهز تاني، من أي منصة (on = تراجع)
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const ref = String(req.data?.ref || ''), on = req.data?.on === true;
+      if (!id || /\//.test(String(id)) || !ref) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
+      const r = await repack(db, WS, brandId, String(id), ref, on, who, { notify: notifyUsers, clear: clearNotices });
+      if (!r.already) await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: on ? `رجع في ترجيع الطلب ${ref}، وبقى «جهز» تاني` : `رجّع الطلب ${ref} للتجهيز (${id})` });
+      return r;
+    }
     if (action === 'labels') return await bundleLabels(db, WS, brandId, String(id), await loadRules(db, WS, brandId));
     if (action === 'setLabel') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
@@ -862,7 +870,14 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       return await originalInvoices(db, WS, brandId, [{ id: oid, ref }], `فاتورة ${ref || oid}.pdf`);
     }
     if (action === 'lines') return { lines: await sallaLines(db, WS, brandId, req.data?.ids) }; // منتجات الطلبات بالصور والأسعار (قراية بس)
-    if (action === 'channelBoard') return await channelBoard(db, WS, brandId, String(req.data?.channel || '')); // صور وملاحظات طلبات منصة (قراية بس)
+    if (action === 'channelBoard') { // صور وملاحظات طلبات منصة، واللي عند خدمة العملاء منها
+      const ch = String(req.data?.channel || ''), { open, ...board } = await channelBoard(db, WS, brandId, ch), tasks = (await brandHandoffs(brandId)).filter(t => t.ref.channel === ch);
+      // الطلب اتشحن أو اتلغى: مهمته مابقاش ليها لازمة. (القايمة لحد 80 طلب، فلو مليانة مانحكمش منها)
+      const gone = open.length < 80 ? tasks.filter(t => !t.done && !open.includes(String(t.ref.order))) : [];
+      if (gone.length) await closeHandoffs(gone, 'الطلب خرج من قايمة التجهيز (اتشحن أو اتلغى)', who).catch(e => console.warn('handoff close', e.message));
+      const map = handoffMap(tasks.filter(t => !gone.includes(t)));
+      return { ...board, handoffs: Object.fromEntries([...map].map(([k, v]) => [k.slice(ch.length + 1), handoffView(v)]).filter(([, v]) => v)) };
+    }
     if (action === 'itemName') { // تصحيح الاسم العربي لمنتج جاي من منصة باسم إنجليزي (على المنصة دي بس، مابيغيّرش الإعلان نفسه)
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       const ch = String(req.data?.channel || '');
@@ -917,10 +932,14 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'handoff') { // رسالة دعم ← مهمة عاجلة لخدمة العملاء في «مهامي» + تنبيه (بالأدوار، لأي براند)
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const { ref, text = '', customer = '' } = req.data || {}, kind = kindOf(req.data?.kind);
-      if (!ref || !text) throw new HttpsError('invalid-argument', 'ناقص رقم الطلب أو الرسالة');
+      const { ref, text = '' } = req.data || {}, ch = String(req.data?.channel || 'salla'), shop = ch === 'salla', kind = shop ? kindOf(req.data?.kind) : 'support';
+      if (!ref || !String(text).trim()) throw new HttpsError('invalid-argument', 'ناقص رقم الطلب أو الرسالة');
+      // طلب منصة: لازم يكون مفتوح عندنا، ومن غير اسم العميل ولا رقمه (سياسة بيانات المنصات)
+      const po = shop ? null : CHANNEL_PREP[ch] && (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', ch).where('number', '==', String(ref)).limit(1).get()).docs[0]?.data();
+      if (!shop && (!po || !PREP_OPEN.includes(po.status))) throw new HttpsError('failed-precondition', 'الطلب ده مابقاش مفتوح (اتشحن أو اتلغى).');
+      const customer = shop ? req.data?.customer || '' : '';
       const open = (await db.collection(`${WS}/tasks`).where('done', '==', false).where('brandId', '==', brandId).get()).docs.map(d => d.data());
-      const dup = open.find(t => t.ref?.kind === 'handoff' && String(t.ref.order) === String(ref) && t.ref.what === kind);
+      const dup = open.find(t => t.ref?.kind === 'handoff' && sameOrder(t, ch, ref) && t.ref.what === kind);
       if (dup) return { already: true, assigneeName: dup.assigneeName };
       const members = await allMembers();
       const { agents, watchers } = handoffPeople(members, await loadRules(db, WS, brandId), cs.agentsFor(members, brandId, {}, 'service'));
@@ -931,13 +950,13 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       const agent = maker.length === 1 ? maker[0] : cs.pickAgent(agents, load);
       if (!agent) throw new HttpsError('failed-precondition', 'مفيش حد بدور خدمة العملاء في البراند ده');
       const { label, todo } = HANDOFFS[kind];
-      const so = await sallaOrderByRef(db, WS, brandId, String(ref)).catch(e => { console.warn('handoff link', e.message); return null; });
-      const cu = so?.order?.customer || {}, phone = req.data?.phone || String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '');
+      const so = !shop ? null : await sallaOrderByRef(db, WS, brandId, String(ref)).catch(e => { console.warn('handoff link', e.message); return null; });
+      const cu = so?.order?.customer || {}, phone = !shop ? '' : req.data?.phone || String((cu.mobile_code || '') + (cu.mobile || '')).replace(/\D/g, '');
       const t = { assignee: agent.email.toLowerCase(), assigneeName: agent.name || agent.email, brandId, module: 'sales',
-        title: `🔴 عاجل: ${label} — طلب #${ref}${customer ? ' (' + customer + ')' : ''}`,
-        details: [...(kind === 'teamTransfer' ? [] : [`ابعت للعميل${phone ? ' على ' + phone : ''}:`]), text, '', todo].join('\n'),
+        title: `🔴 عاجل: ${label} — طلب ${shop ? '' : (CH_NAME[ch] || ch) + ' '}#${ref}${customer ? ' (' + customer + ')' : ''}`,
+        details: !shop ? [String(text), '', CHANNEL_TODO].join('\n') : [...(kind === 'teamTransfer' ? [] : [`ابعت للعميل${phone ? ' على ' + phone : ''}:`]), text, '', todo].join('\n'),
         due: new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), priority: 'high', watchers,
-        ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}` }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null },
+        ref: { kind: 'handoff', order: String(ref), what: kind, label: `طلب #${ref}`, ...(shop ? {} : { channel: ch }) }, handoff: { reason: label, text: String(text), phone: String(phone), salla: so?.admin || null, ...(shop ? {} : { link: prepOrderUrl(po), site: CH_NAME[ch] || ch }) },
         by: who.email, byName: who.name || who.email, done: false, at: new Date() };
       const tref = await db.collection(`${WS}/tasks`).add(t);
       await notifyUsers([t.assignee], { type: 'task', key: 'task:' + tref.id, title: t.title, body: text, long: true, link: '#/all/mytasks', brandId }, { email: who.email, name: who.name || '' });
@@ -948,7 +967,7 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'handoffBack') { // التجهيز بيسحب الطلب من خدمة العملاء (اتحل من غيرهم)، والطلب بيتفحص تاني عادي
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const n = await closeHandoffs((await brandHandoffs(brandId)).filter(t => !t.done && String(t.ref.order) === String(req.data?.ref)), `رجّعه للإصدار ${who.name || who.email}`, who);
+      const n = await closeHandoffs((await brandHandoffs(brandId)).filter(t => !t.done && sameOrder(t, String(req.data?.channel || 'salla'), req.data?.ref)), `رجّعه للإصدار ${who.name || who.email}`, who);
       if (n) await db.collection(`${WS}/events`).add({ type: 'task', brandId, by: who.email, at: new Date(), text: `رجّع الطلب ${req.data?.ref} من خدمة العملاء لقايمة الإصدار` });
       return { ok: true, n };
     }
@@ -2957,8 +2976,8 @@ async function teamTaskRun(req) {
     if (no) throw new HttpsError('failed-precondition', no);
     const hand = t.ref?.kind === 'handoff';
     if (hand) { // الطلب ممكن يكون اتصدر أو اتحوّل تاني بعد «تم»
-      if ((await brandHandoffs(t.brandId)).some(x => !x.done && String(x.ref.order) === String(t.ref.order))) throw new HttpsError('failed-precondition', 'الطلب ده اتحوّل لخدمة العملاء تاني في مهمة جديدة.');
-      const so = await sallaOrderByRef(db, WS, t.brandId, t.ref.order).catch(e => { console.warn('reopen check', e.message); return null; });
+      if ((await brandHandoffs(t.brandId)).some(x => !x.done && sameOrder(x, t.ref.channel, t.ref.order))) throw new HttpsError('failed-precondition', 'الطلب ده اتحوّل لخدمة العملاء تاني في مهمة جديدة.');
+      const so = t.ref.channel ? null : await sallaOrderByRef(db, WS, t.brandId, t.ref.order).catch(e => { console.warn('reopen check', e.message); return null; });
       if (so && !so.issuable) throw new HttpsError('failed-precondition', 'الطلب خرج من قايمة الإصدار (اتصدر أو اتلغى)، فالمهمة مش محتاجة تتفتح.');
     }
     if (t.ref?.kind === 'escalation') { // لو القفل اتبعت للمساعد خلاص، المحادثة نفسها اتقفلت

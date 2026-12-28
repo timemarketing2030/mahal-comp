@@ -114,6 +114,9 @@ export function channelHold(o, R) {
 export const noteKey = (channel, ref) => (!channel || channel === 'salla' ? String(ref) : `${channel}_${ref}`);
 export const noteHold = n => (n?.hold ? `موقوف من المنصة: ${n.text || 'من غير سبب'}${n.byName ? ' — ' + n.byName : ''}` : null);
 
+// الطلب عند خدمة العملاء (مهمة مفتوحة): واقف لحد ما تخلص أو حد يرجّعه للقايمة
+export const deskHold = x => (x && (x.open || x.status === 'open') ? `عند خدمة العملاء${(x.open || x).assigneeName ? ` (${(x.open || x).assigneeName})` : ''}` : null);
+
 // طلب المتجر اللي سلة قبلت أمر إصداره ولسه ماعملتلوش بوليصة: مايروحش للمجهز، بيفضل في تجميعة مفتوحة لحد ما تطلع
 export const noLabelYet = (channel, o) => channel === 'salla' && !o.pickup && !o.tracking && !o.labelUrl;
 

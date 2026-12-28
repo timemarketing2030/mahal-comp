@@ -124,8 +124,9 @@ function handoffLinks(t, store) {
   return h('div', { class: 'chips ho-links' },
     phone ? h('a', { class: 'btn small primary', href: `https://wa.me/${phone}?text=${encodeURIComponent(x.text || '')}`, target: '_blank', rel: 'noopener',
       onclick: () => { if (t.ref?.kind === 'escalation') store.call('csbotAct', { brandId: t.brandId, action: 'follow', id: t.ref.id, via: 'whatsapp' }).catch(() => {}); } }, '📲 واتساب العميل') : null,
-    x.text ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { uiCopy('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
-    /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null);
+    x.text && !t.ref?.channel ? h('button', { class: 'btn small', onclick: async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(x.text); b.textContent = '✓ اتنسخت'; } catch { uiCopy('انسخها من هنا:', x.text); } } }, '📋 نسخ الرسالة') : null,
+    /^https:\/\//.test(x.salla || '') ? h('a', { class: 'btn small', href: x.salla, target: '_blank', rel: 'noopener' }, '🛒 افتح في سلة') : null,
+    /^https:\/\//.test(x.link || '') ? h('a', { class: 'btn small', href: x.link, target: '_blank', rel: 'noopener' }, `🛒 افتح في ${x.site || 'المنصة'}`) : null);
 }
 
 // طلب تحويل بنكي عمله الفريق: بدل «تم» واحدة، قرارين

@@ -2,13 +2,15 @@
 // الحالة جوه مستند التجميعة نفسه (bundles/{id}.pack). اللي دوره هنا بس مابيشوفش أسعار ولا مستني الإصدار، والتجميعات اللي ماتبعتتلوش مش بتتفتح.
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
-import { slimItems, withOpts } from './item-options.js';
+import { slimItems } from './item-options.js';
+import { packView } from './pack-view.js';
 import { bundleNamer } from './item-names.js';
 import { CH_NAME, noLabelYet } from './channel-issue-model.js';
 import { bundleId } from './bundles.js';
 import { pickupChecks } from './normalize/salla.js';
 import { listPickups, pickupView } from './pickup-view.js';
 
+export { packView };
 export const PACK_MOD = 'packing';
 export const PACK_DAYS = 14;
 export const SHIPPED_DAYS = 90; // «طلبات مشحونة» بترجع لحد كام يوم
@@ -17,16 +19,6 @@ const iso = v => v?.toDate?.()?.toISOString() || (v instanceof Date ? v.toISOStr
 // المجهزين في البراند: دور «مجهز» الفعلي بس (مش كل مدير)
 export const packersOf = (members, brandId) => (members || []).filter(m => m.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer').map(m => ({ email: String(m.email).toLowerCase(), name: m.name || m.email }));
 
-// اللي بيوصل لشاشة المجهز: من غير أسعار ولا لينك لوحة المتجر
-export function packView(id, b) {
-  const p = b.pack || {};
-  return { id, channel: b.channel, status: p.status || 'new', at: p.at || null, byName: p.byName || '', note: p.note || '', seenAt: p.seenAt || null, doneAt: p.doneAt || null, doneBy: p.doneBy || '',
-    orders: (b.orders || []).map(o => ({ ref: String(o.ref), customer: o.customer || '', city: o.city || '', courier: String(o.courier || '').replace(/\s*\(.*\)$/, ''), tracking: o.tracking || '', gift: !!o.gift, ...(o.invoice ? { invoice: true } : {}),
-      ...(o.pickup ? { pickup: true, paid: !!o.paid, due: o.due || 0 } : {}), // المبلغ بس للي هيتحصّل من العميل في المحل
-      items: Array.isArray(o.items) ? o.items.map(i => (typeof i === 'string' ? { name: i, qty: 1 } : withOpts({ name: i.name || '', qty: i.qty || 1 }, i.opts))) : o.items ? [{ name: String(o.items), qty: 1 }] : [], ready: !!p.ticks?.[String(o.ref)],
-      // وقت تجهيز الطلب: وقت علامته، ولو التجميعة اتقفلت من غير علامة يبقى وقت القفل
-      readyAt: typeof p.ticks?.[String(o.ref)] === 'string' ? p.ticks[String(o.ref)] : p.status === 'done' ? p.doneAt || null : null })) };
-}
 
 // اتصدر من لوحة المتجر نفسها ومش في أي تجميعة: «تم التنفيذ» ولسه شركة الشحن ماستلمتوش، ومش استلام من الفرع
 export const issuedOutside = (orders, inBundles, since) => (orders || []).filter(o => o.channel === 'salla' && o.rawStatus === 'completed' && !pickupChecks(o.checks) && (o.createdAt || '') >= since && !inBundles.has(String(o.number)));
@@ -74,8 +66,41 @@ export async function sendToPack(db, WS, brandId, id, who, { members, notify, no
   return { ok: true, n, left, to: to.map(t => t.name) };
 }
 
+// علامة «جهز» على طلب أو شيلها. آخر طلب اتعلّم = التجميعة اتقفلت لوحدها، ورجوع طلب من «مشحونة» بيفتحها تاني
+async function setTick(db, ref, b, r, on) {
+  return db.runTransaction(async tx => {
+    const p = (await tx.get(ref)).data().pack, was = p.status === 'done', now = new Date().toISOString();
+    if (was && on) throw new Error('التجميعة اتقفلت خلاص.');
+    const ticks = { ...(p.ticks || {}) };
+    // تجميعة اتقفلت وفيها طلبات من غير علامة: دي اتجهزت مع القفل، فماترجعش للقايمة مع الطلب اللي بيترجّع
+    if (was) for (const o of b.orders) ticks[String(o.ref)] ||= p.doneAt || now;
+    if (on) ticks[r] = now; else delete ticks[r];
+    const done = on && b.orders.every(o => ticks[String(o.ref)]);
+    tx.update(ref, { 'pack.ticks': ticks, ...(done ? { 'pack.status': 'done', 'pack.doneAt': now, 'pack.doneBy': b.doneBy || '' } : {}), ...(was ? { 'pack.status': 'new', 'pack.doneAt': null, 'pack.doneBy': '', 'pack.reopenedAt': now, 'pack.wasBy': p.doneBy || '' } : {}) });
+    return { done, reopened: was };
+  });
+}
+
+// «رجّعه للتجهيز» من شاشة تجهيز الطلبات، لأي منصة: الطلب بيرجع لقايمة المجهز والمجهز بيتبلّغ. البوليصة والفاتورة وتأكيد الشحن زي ما هم.
+// on = التراجع عن الترجيع
+export async function repack(db, WS, brandId, id, r, on, who, { notify, clear }) {
+  const ref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), b = (await ref.get()).data(), name = who.name || who.email;
+  if (!b?.pack) throw new Error('التجميعة دي ماتبعتتش للمجهز.');
+  if (!(b.orders || []).some(o => String(o.ref) === r)) throw new Error('الطلب مش في التجميعة دي');
+  if (!on && b.pack.status !== 'done' && !b.pack.ticks?.[r]) return { ok: true, already: true };
+  const st = await setTick(db, ref, { ...b, doneBy: b.pack.wasBy || name }, r, on), key = `repack:${brandId}:${id}:${r}`;
+  await (on ? clear(key) : notify(b.pack.to || [], { type: 'order', key, title: `↩️ طلب ${CH_NAME[b.channel] || ''} رجع للتجهيز (${r})`, body: `${name} رجّعه من تجهيز الطلبات. التجميعة ${id}.`, link: `#/${brandId}/packing`, brandId }, { email: who.email, name: who.name || '' }))
+    .catch(e => console.warn('repack notify', e.message));
+  return { ok: true, ...st };
+}
+
 export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pickup }) {
   const col = brandId => db.collection(`${WS}/brands/${brandId}/bundles`);
+  // اللي اتبعت قريب، ومعاه أي تجميعة أقدم رجع منها طلب للتجهيز
+  const recent = async brandId => {
+    const cut = new Date(Date.now() - PACK_DAYS * 864e5), [a, b] = await Promise.all([col(brandId).where('sentAt', '>=', cut).get(), col(brandId).where('pack.reopenedAt', '>=', cut.toISOString()).get()]);
+    return [...new Map([...a.docs, ...b.docs].map(d => [d.id, d])).values()];
+  };
   return async (auth, data = {}) => {
     const { brandId, action = 'list', id } = data, email = auth?.token?.email?.toLowerCase();
     if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -85,13 +110,13 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
     const mine = me.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer';
     // عدّاد «صفحتي»: كام تجميعة لسه مفتوحة وكام طلب لسه من غير علامة. مابيسجّلش «شافها».
     if (action === 'count') {
-      const [s, picks] = await Promise.all([col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get(), db.collection(`${WS}/brands/${brandId}/pickups`).where('open', '==', true).get()]);
-      const live = s.docs.map(d => d.data()).filter(b => b.pack && b.pack.status !== 'done');
+      const [s, picks] = await Promise.all([recent(brandId), db.collection(`${WS}/brands/${brandId}/pickups`).where('open', '==', true).get()]);
+      const live = s.map(d => d.data()).filter(b => b.pack && b.pack.status !== 'done');
       return { pickups: picks.docs.length, open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)]).length, 0), fresh: live.filter(b => !b.pack.seenAt).length };
     }
     if (action === 'list') {
-      const [s, picks] = await Promise.all([col(brandId).where('sentAt', '>=', new Date(Date.now() - PACK_DAYS * 864e5)).get(), listPickups(db, WS, brandId)]);
-      const rows = s.docs.filter(d => d.data().pack);
+      const [s, picks] = await Promise.all([recent(brandId), listPickups(db, WS, brandId)]);
+      const rows = s.filter(d => d.data().pack);
       // «شافها» بتتسجل للمجهز نفسه بس، مش لما مدير يبص على الشاشة
       if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
       const named = await bundleNamer(db, `${WS}/brands/${brandId}`, rows.map(d => d.data()));
@@ -137,18 +162,7 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
     if (action === 'tick') {
       const r = String(data.ref || '');
       if (!(b.orders || []).some(o => String(o.ref) === r)) throw new HttpsError('invalid-argument', 'الطلب مش في التجميعة دي');
-      const st = await db.runTransaction(async tx => {
-        const p = (await tx.get(ref)).data().pack, was = p.status === 'done';
-        if (was && data.on) throw new HttpsError('failed-precondition', 'التجميعة اتقفلت خلاص.');
-        const ticks = { ...(p.ticks || {}) };
-        // تجميعة اتقفلت وفيها طلبات من غير علامة: دي اتجهزت مع القفل، فماترجعش للقايمة مع الطلب اللي بيترجّع
-        if (was) for (const o of b.orders) ticks[String(o.ref)] ||= p.doneAt || new Date().toISOString();
-        if (data.on) ticks[r] = new Date().toISOString(); else delete ticks[r];
-        // آخر طلب اتعلّم = التجميعة اتقفلت لوحدها، ورجوع طلب من «مشحونة» بيفتحها تاني
-        const done = !!data.on && b.orders.every(o => ticks[String(o.ref)]);
-        tx.update(ref, { 'pack.ticks': ticks, ...(done ? { 'pack.status': 'done', 'pack.doneAt': new Date().toISOString(), 'pack.doneBy': me.name || email } : {}), ...(was ? { 'pack.status': 'new', 'pack.doneAt': null, 'pack.doneBy': '' } : {}) });
-        return { done, reopened: was };
-      });
+      let st; try { st = await setTick(db, ref, { ...b, doneBy: me.name || email }, r, !!data.on); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
       if (st.done) await closed([]);
       if (st.reopened && b.pack.by !== email) await notify([b.pack.by], { type: 'order', title: `↩️ طلب رجع للتجهيز (${r})`, body: `${me.name || email} رجّعه، والتجميعة ${id} اتفتحت تاني.`, link: `#/${brandId}/fulfillment`, brandId }, by).catch(e => console.warn('pack reopen', e.message));
       return { ok: true, ...st };
@@ -167,4 +181,4 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
     throw new HttpsError('invalid-argument', 'أمر مش معروف');
   };
 }
-export const packState = b => (b.pack ? { status: b.pack.status, at: iso(b.pack.at), seenAt: b.pack.seenAt || null, doneAt: b.pack.doneAt || null, doneBy: b.pack.doneBy || '', ready: Object.keys(b.pack.ticks || {}).length } : null);
+export const packState = b => (b.pack ? { status: b.pack.status, at: iso(b.pack.at), seenAt: b.pack.seenAt || null, doneAt: b.pack.doneAt || null, doneBy: b.pack.doneBy || '', ready: Object.keys(b.pack.ticks || {}).length, ticks: Object.keys(b.pack.ticks || {}) } : null);

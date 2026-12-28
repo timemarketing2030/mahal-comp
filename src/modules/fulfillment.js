@@ -19,7 +19,7 @@ import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
-import { bundleGaps, channelHold, noteHold } from '../shared/channel-issue-model.js';
+import { bundleGaps, channelHold, deskHold, noteHold } from '../shared/channel-issue-model.js';
 import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -455,6 +455,18 @@ export async function render(ctx) {
 
   // ✅ تجميعات اتبعتت: تتقفل من «التجميعات» وتيجي هنا، وكل واحدة تتفتح وتعرض الطلبات اللي جواها وملفاتها
   let openSent = null, showSent = false;
+  // طلب اتجهز ومحتاج يتعمل تاني: بيرجع لقايمة المجهز من هنا، لأي منصة. البوليصة والفاتورة وتأكيد الشحن مابيتغيروش
+  async function repack(b, ref, on = false) {
+    if (busy) return;
+    busy = true; draw(); let ok = false;
+    try { await store.call('bundles', { brandId: brand.id, action: 'repack', id: b.id, ref: String(ref), on }); ok = true; }
+    catch (e) { uiError(e.message); } finally { busy = false; await load(); }
+    if (ok) on ? toast(`الطلب ${ref} رجع «جهز»`) : undoToast(`الطلب ${ref} رجع لقايمة المجهز`, () => repack(b, ref, true));
+  }
+  const packStep = (b, o) => { if (!b.pack) return null;
+    const ok = b.pack.status === 'done' || (b.pack.ticks || []).includes(String(o.ref));
+    return h('div', { class: 'ff-files' }, h('span', { class: 'small ' + (ok ? 'ff-step ok' : 'ff-step') }, ok ? '✓ اتجهز' : '○ لسه عند المجهز'),
+      ok && b.pack.ticks && role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => repack(b, o.ref) }, '↩️ رجّعه للتجهيز') : null); };
   function sentBundles() {
     const list = (mine || []).filter(b => b.status === 'sent' && b.channel === tab).sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
     if (!list.length) return null;
@@ -470,7 +482,7 @@ export async function render(ctx) {
             o.gift ? ' 🎁' : '',
             o.pickup ? h('span', { class: 'chip', style: 'margin-inline-start:6px' }, '🏬 ' + pickupPay(o)) : null,
             Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : itemLine(i)).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
-            orderUrl(b, o) ? h('a', { href: orderUrl(b, o), target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null))),
+            orderUrl(b, o) ? h('a', { href: orderUrl(b, o), target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null, packStep(b, o)))),
           h('div', { class: 'ff-files' }, packBtn(b),
             b.channel === 'salla' ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : channelFiles(b),
             b.channel === 'salla' && b.orders.some(o => !o.pickup || o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
@@ -619,8 +631,16 @@ export async function render(ctx) {
     if (x.status === 'done' && p.askedBy) return h('div', { class: 'muted small' }, `رجع من ${x.assigneeName} ${ago(x.doneAt)}${x.note ? ' — ' + x.note : ''}`);
     if (x.status === 'done') return h('div', { class: 'small', style: 'color:#2e7d32' }, `${x.decision === 'sure' ? '✅ متأكد من التحويل' : `✅ خدمة العملاء خلصت (${x.label})`} — ${x.assigneeName} ${ago(x.doneAt)}${x.note ? ' — ' + x.note : ''}`);
     return h('div', { class: 'ff-files' }, h('span', { class: 'muted small' }, `اتحول ${ago(x.at)}`),
-      role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => confirmRun(`ترجّع الطلب ${p.ref} لقايمة الإصدار من غير ما تستنى خدمة العملاء؟`, { ok: 'رجّعه' }, () => store.call('bundles', { brandId: brand.id, action: 'handoffBack', ref: String(p.ref) })) }, '↩️ رجّعه للقايمة') : null);
+      role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => confirmRun(`ترجّع الطلب ${p.ref} لقايمة الإصدار من غير ما تستنى خدمة العملاء؟`, { ok: 'رجّعه' }, () => store.call('bundles', { brandId: brand.id, action: 'handoffBack', ref: String(p.ref), channel: p.ch }).then(() => p.ch && loadBoard(p.ch))) }, '↩️ رجّعه للقايمة') : null);
   }
+
+  // طلب منصة محتاج حد يكلّم العميل أو المنصة: اللي بيحوّل بيكتب المطلوب، والطلب بيقف لحد ما المهمة تخلص
+  const askDesk = (c, ref) => role === 'viewer' ? null : h('div', { class: 'ff-files' }, h('button', { class: 'btn small', disabled: busy, onclick: async () => {
+    const t = await uiPrompt(`تحوّل الطلب ${ref} لخدمة العملاء؟\nهيقف عن الإصدار لحد ما يخلصوا أو ترجّعه بنفسك.`, '', { title: 'خدمة العملاء', long: true, placeholder: 'المطلوب، مثلًا: اتأكد من العنوان مع العميل', ok: 'حوّله', check: v => (v ? null : 'اكتب المطلوب عشان اللي هيستلمه يعرف.') });
+    if (t === null) return;
+    busy = true; draw();
+    try { const r = await store.call('bundles', { brandId: brand.id, action: 'handoff', channel: c, ref: String(ref), kind: 'support', text: t.trim() }); toast(r.already ? `عند ${r.assigneeName} من قبل` : `✓ اتحول لـ ${r.assigneeName}`); await loadBoard(c); }
+    catch (e) { uiError(e.message); } finally { busy = false; draw(); } } }, '📌 حوّله لخدمة العملاء'));
 
   // تنبيه احتيال من المتجر: القرار لمدير النظام، بعد ما يراجع العميل
   const fraudHold = p => R.fraud === 'hold' && /احتيال/.test(p.flags || '');
@@ -777,7 +797,7 @@ export async function render(ctx) {
         c === 'amazon' && o.tracking && !o.confirmed ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { let ok = false;
           try { busy = true; draw(); const x = await store.call('bundles', { brandId: brand.id, action: 'amazonConfirm', number: o.ref }); ok = x.ok; if (ok) toast(`✓ اتأكد شحن ${o.ref} على أمازون`); else uiError(x.error); }
           catch (x) { uiError(x.message); } finally { busy = false; await load(); } if (ok) await askSend(c, b.id); } }, '📮 أكّد على أمازون') : null,
-        r.platformInvoice === 'need' || o.invoice ? h('button', { class: 'btn small', disabled: busy, onclick: () => pickInvoice(b, o) }, o.invoice ? '📎 بدّل الفاتورة' : '📎 ارفع الفاتورة') : null) : null);
+        r.platformInvoice === 'need' || o.invoice ? h('button', { class: 'btn small', disabled: busy, onclick: () => pickInvoice(b, o) }, o.invoice ? '📎 بدّل الفاتورة' : '📎 ارفع الفاتورة') : null) : null, packStep(b, o));
   }
   const channelFiles = b => [
     b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🏷️ البوليصات PDF') : null,
@@ -801,7 +821,7 @@ export async function render(ctx) {
 
   function channelView(c) {
     const r = rulesFor(brand, c), nm = chLabel(c), os = waiting(c), steps = stepsOf(r, c), own = r.shipBy === 'aramex', can = issuesOn(c) && role !== 'viewer';
-    const bd = boards.get(c), hold = os.map(o => [o, noteHold(bd?.notes?.[o.number]) || channelHold(o, r)]), ready = hold.filter(([, x]) => !x).map(([o]) => o), stopped = hold.filter(([, x]) => x);
+    const bd = boards.get(c), hold = os.map(o => [o, deskHold(bd?.handoffs?.[o.number]) || noteHold(bd?.notes?.[o.number]) || channelHold(o, r)]), ready = hold.filter(([, x]) => !x).map(([o]) => o), atDesk = hold.filter(([o]) => deskHold(bd?.handoffs?.[o.number])), stopped = hold.filter(x => x[1] && !atDesk.includes(x));
     const late = os.filter(o => !o.shipDue && late_(o.createdAt, r)); // اللي ليه ميعاد شحن بيتراقب بميعاده
     const page = o => c === 'amazon' ? `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}` : null;
     const payText = o => { const p = payOf(o); return p && !/^other$/i.test(p) ? p : o.payment?.status === 'paid' || c === 'amazon' ? `مدفوع على ${nm}` : ''; };
@@ -815,7 +835,7 @@ export async function render(ctx) {
           o.shipDue ? dueChip(o, c) : late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null],
         items: orderItems(store, brand.id, { ...o, items: Array.isArray(o.items) ? o.items.map(i => ({ ...i, image: i.image || bd?.images?.[i.productRef || i.sku] })) : o.items }, 4, curSign()),
         state: why ? '⚠️ ' + why : own ? '✓ جاهز للإصدار' : '✓ جاهز للتجميعة',
-        more: [bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
+        more: [bd ? handoffLine({ ref: o.number, ch: c, handoff: bd.handoffs?.[o.number] }) : null, bd?.handoffs && !deskHold(bd.handoffs[o.number]) ? askDesk(c, o.number) : null, bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
           why || !can ? null : own ? (live('aramex') ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'صدّره دلوقتي') : null)
             : h('button', { class: 'btn small', disabled: busy, onclick: () => addOne([o], `تضيف الطلب ${o.number} للتجميعة؟`, { ok: 'ضيفه' }) }, 'ضيفه للتجميعة دلوقتي')] }); };
     // السحب من المنصة نفسها لمدير الطلبات ومدير النظام (نفس شرط السيرفر)، وغيرهم بيقرا آخر حاجة اتسحبت
@@ -835,6 +855,8 @@ export async function render(ctx) {
         ready.length ? ready.map(o => orderRow([o, null])) : empty('مفيش طلبات جاهزة دلوقتي ✓')),
       stopped.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⚠️ محتاج قرار (${stopped.length})`),
         h('div', { class: 'muted small' }, 'موقوفين بقواعد المنصة أو حد وقّفهم.'), stopped.map(orderRow)) : null,
+      atDesk.length ? h('div', { class: 'card ff-sec' }, h('strong', {}, `📌 عند خدمة العملاء (${atDesk.length})`),
+        h('div', { class: 'muted small' }, 'مش هيتصدروا لحد ما خدمة العملاء تدوس «تم»، وبعدها يرجعوا للقايمة لوحدهم.'), atDesk.map(orderRow)) : null,
       channelBundles(c), shipCard(c), sentBundles(),
       steps ? h('div', { class: 'card' }, h('details', { class: 'ff-msg' }, h('summary', {}, '🧭 خطوات التجهيز'), h('div', { class: 'ff-msg-text' }, steps))) : null,
       h('div', { class: 'ff-foot' }, h('a', { class: 'link', href: `#/${brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', 'channels:' + c) }, `مساحة ${nm} كلها ←`))];
