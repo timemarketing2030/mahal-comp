@@ -36,7 +36,7 @@ import { listPickups, pickupView } from './pickup-view.js';
 import { channelRules, noteKey } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, channelBoard, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, aramexShip, channelPlan, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -66,7 +66,10 @@ import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveIma
 import { canImages, loadCfg as journeyCfg } from './journey-fn.js';
 import * as J from './journey.js';
 import { channelMeta } from './channel-meta.js';
-import { prepImages, DEFAULT_IMAGE_MODEL } from './prep-media.js';
+import { prepImages } from './prep-media.js';
+import { loadAiConfig } from './ai-config.js';
+import { setItemName } from './item-names.js';
+import { CH_NAME } from './channel-issue-model.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
 import * as social from './social.js';
@@ -859,6 +862,14 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'lines') return { lines: await sallaLines(db, WS, brandId, req.data?.ids) }; // منتجات الطلبات بالصور والأسعار (قراية بس)
     if (action === 'channelBoard') return await channelBoard(db, WS, brandId, String(req.data?.channel || '')); // صور وملاحظات طلبات منصة (قراية بس)
+    if (action === 'itemName') { // تصحيح الاسم العربي لمنتج جاي من منصة باسم إنجليزي (على المنصة دي بس، مابيغيّرش الإعلان نفسه)
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const ch = String(req.data?.channel || '');
+      if (!CHANNEL_PREP[ch]) throw new HttpsError('invalid-argument', 'منصة مش معروفة');
+      const r = await setItemName(db, WS, brandId, ch, req.data || {}, PREP_OPEN).catch(e => { throw new HttpsError('failed-precondition', String(e.message || e)); });
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `عدّل اسم منتج في طلبات ${CH_NAME[ch] || ch}: ${r.name}`.slice(0, 300) });
+      return r;
+    }
     if (action === 'receipt') { // إيصال التحويل البنكي من طلب سلة، لرسالة المالك
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       if (!/^\d+$/.test(String(id || ''))) throw new HttpsError('invalid-argument', 'رقم الطلب ناقص');
@@ -2770,16 +2781,7 @@ async function executeAction(me, kind, p) {
   }
 }
 
-// الإعدادات: secrets/_anthropic {apiKey, model} · secrets/_gemini {apiKey, model} · secrets/_aiconfig {defaultEngine, rules}
-async function aiConfig() {
-  const [c, g, x, bk] = await Promise.all(['_anthropic', '_gemini', '_aiconfig', '_aibackup'].map(k => db.doc(`${WS}/secrets/${k}`).get().then(d => d.data() || {})));
-  return {
-    claude: { apiKey: c.apiKey || process.env.ANTHROPIC_API_KEY || '', model: c.model || ai.DEFAULT_MODEL },
-    gemini: { apiKey: g.apiKey || process.env.GEMINI_API_KEY || '', model: g.model || ai.DEFAULT_GEMINI, imageModel: g.imageModel || DEFAULT_IMAGE_MODEL },
-    backup: { provider: ai.BACKUP_PROVIDERS[bk.provider] ? bk.provider : '', apiKey: ai.BACKUP_PROVIDERS[bk.provider] ? bk.apiKey || '' : '', model: bk.model || ai.BACKUP_PROVIDERS[bk.provider]?.model || '' },
-    defaultEngine: x.defaultEngine === 'claude' ? 'claude' : 'gemini', rules: x.rules || '',
-  };
-}
+const aiConfig = () => loadAiConfig(db, WS); // المفاتيح والموديلات (ai-config.js)
 const engineError = ai.engineErrorText;
 
 // رسالة للمساعد. {chatId?, text, heavy?} → {chatId, reply, actions:[{id, kind, summary}], engine}

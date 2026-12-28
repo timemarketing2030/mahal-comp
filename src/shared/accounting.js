@@ -62,8 +62,8 @@ export function orderCogs(order, idx) {
     let c = it.productRef ? idx.byKey.get(`${order.channel}_${it.productRef}`) : null;
     if (c == null && it.sku) c = idx.bySku.get(String(it.sku).trim().toLowerCase());
     // آخر حل: اسم المنتج (سلة بتدي الاسم والكمية بس في بعض الطلبات)
-    if (c == null && it.name) c = idx.byName?.get(nameKey(it.name));
-    if (c == null) { missing.push({ key: it.productRef ? `${order.channel}_${it.productRef}` : 'name:' + nameKey(it.name), sku: it.sku || null, name: it.name || '', qty }); continue; }
+    if (c == null && it.name) c = idx.byName?.get(nameKey(it.name)) ?? idx.byName?.get(nameKey(it.nameOrig));
+    if (c == null) { missing.push({ key: it.productRef ? `${order.channel}_${it.productRef}` : 'name:' + nameKey(it.nameOrig || it.name), sku: it.sku || null, name: it.name || '', qty }); continue; }
     cogs += c * qty;
   }
   return { cogs: r2(cogs), missing };

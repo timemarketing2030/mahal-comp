@@ -565,6 +565,13 @@ export async function render(ctx) {
   const folds = {};
   const desk = () => pickupDesk(picks, { can: role !== 'viewer', folds, images: async () => Object.fromEntries(picks.map(o => [o.ref, o.items.map(i => [(lines.get(String(o.id)) || []).find(l => l.name === i.name)?.image].filter(Boolean))])), reload: load, act: (act, o, collected) => store.call('bundles', { brandId: brand.id, action: 'pickup', act, ref: o.ref, collected }),
     extra: o => [inStore({ ...o, id: o.id }), role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => dropPick(o) }, '⛔ شيله من المحل') : null, pickupBtn(o)] });
+  // منتج جه من المنصة باسم مش عربي: الاسم العربي بيتصحّح من هنا (بيتغيّر عندنا بس، مش في إعلان المنصة)
+  const nameBtns = (c, o) => role === 'viewer' || !Array.isArray(o.items) ? [] : o.items.filter(i => i.nameOrig).map((i, k, a) => h('button', { class: 'btn small', disabled: busy, onclick: async () => {
+    const t = await uiPrompt(`الاسم العربي للمنتج؟\nالاسم على ${chLabel(c)}: ${i.nameOrig}`, i.name, { title: 'اسم المنتج', long: true, ok: 'احفظ', placeholder: 'سيبه فاضي عشان يرجع للاسم التلقائي', check: v => (v && !/[\u0621-\u064A]{2,}/.test(v) ? 'اكتب الاسم بالعربي.' : null) });
+    if (t === null || t.trim() === i.name) return;
+    busy = true; draw();
+    try { await store.call('bundles', { brandId: brand.id, action: 'itemName', channel: c, key: i.productRef || i.sku || i.nameOrig, orig: i.nameOrig, name: t.trim() }); await loadOthers(); toast('الاسم اتحفظ لكل طلبات المنتج ده'); }
+    catch (e) { uiError(e.message); } finally { busy = false; draw(); } } }, a.length > 1 ? `✏️ اسم المنتج ${k + 1}` : '✏️ اسم المنتج'));
   function noteBox(p) {
     const n = p.note, edit = role !== 'viewer';
     const ask = async hold => { const t = await uiPrompt(hold ? `توقف الطلب ${p.ref}؟ مش هيتصدر لحد ما حد يفكّه.` : `ملاحظة على الطلب ${p.ref}`, n?.text || '', { long: true, placeholder: hold ? 'السبب، مثلًا: مستنيين رد العميل' : 'مثلًا: غلّفه كويس', ok: hold ? 'وقّفه' : 'احفظ', check: v => (hold && !v ? 'اكتب السبب عشان اللي بعدك يعرف.' : null) });
@@ -808,7 +815,7 @@ export async function render(ctx) {
           o.shipDue ? dueChip(o, c) : late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null],
         items: orderItems(store, brand.id, { ...o, items: Array.isArray(o.items) ? o.items.map(i => ({ ...i, image: i.image || bd?.images?.[i.productRef || i.sku] })) : o.items }, 4, curSign()),
         state: why ? '⚠️ ' + why : own ? '✓ جاهز للإصدار' : '✓ جاهز للتجميعة',
-        more: [bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null,
+        more: [bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
           why || !can ? null : own ? (live('aramex') ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'صدّره دلوقتي') : null)
             : h('button', { class: 'btn small', disabled: busy, onclick: () => addOne([o], `تضيف الطلب ${o.number} للتجميعة؟`, { ok: 'ضيفه' }) }, 'ضيفه للتجميعة دلوقتي')] }); };
     // السحب من المنصة نفسها لمدير الطلبات ومدير النظام (نفس شرط السيرفر)، وغيرهم بيقرا آخر حاجة اتسحبت
