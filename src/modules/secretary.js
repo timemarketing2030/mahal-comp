@@ -39,7 +39,7 @@ export async function render({ store, member, brands: mine, user }) {
   const may = (b, what) => member.isAdmin || secretaryCan(member, b, what), mayAny = what => brands.some(b => may(b.id, what));
   const stats = h('div', { class: 'sgd-tiles' }), charts = h('div', { class: 'sgd-charts' }), clock = h('span', { class: 'sgd-clock' }), cards = h('div', { class: 'sg-brands' }, h('div', { class: 'muted small' }, 'بيحمّل…')), tabs = h('div', { class: 'tabs' });
   const teamHead = h('h3', { class: 'tk-team-h' }, '👁️ المهام بالشخص');
-  let tasks = [], people = [], ses = null, pick = null, who = null, acc = null, perf = [], margin, flow = null;
+  let tasks = [], people = [], ses = null, pick = null, who = null, acc = null, perf = [], margin, flow = null, roas = null;
   const handBox = h('section', { class: 'card sg-hand', hidden: true });
   const bulk = h('div', { class: 'sg-bulk' });
   const stuck = new Map();
@@ -150,6 +150,7 @@ export async function render({ store, member, brands: mine, user }) {
       tile('مستنية اعتماد', T.done, 'شغل خلص ومستني قرار', { go: () => open(null, 'done') }),
       ...[ses && everyone.length ? tile('داوم النهارده', `${inN}/${everyone.length}`, nowN ? `${nowN} فاتحين دلوقتي` : 'محدش فاتح دلوقتي') : null,
       AT ? tile('باع النهارده', money(tdAll?.revenue || 0, cur), `${tdAll?.orders || 0} طلب`, { money: true }) : null,
+      !AT && roas?.all != null ? tile(`رواس ${monthName}`, roas.all + 'x', 'كل ريال إعلانات رجّع كام مبيعات', { tone: roas.all < 1 ? 'bad' : '' }) : null,
       AT ? tile(`مبيعات ${monthName}`, money(AT.revenue, cur), `صافي الربح ${money(AT.net, cur)}`, { tone: AT.net < 0 ? 'bad' : '', money: true }) : null].filter(Boolean));
     // ===== الرسوم: شغل كل واحد (في ميعاده / متأخر)، ومبيعات الشهر يوم بيوم =====
     const load = [...others.filter(t => !t.done && !t.cancelled).reduce((m, t) => { const e = low(t.assignee), x = m.get(e) || { e, name: t.assigneeName || e.split('@')[0], ok: 0, late: 0 }; (t.due && String(t.due).slice(0, 10) < day ? x.late++ : x.ok++); return m.set(e, x); }, new Map()).values()]
@@ -184,10 +185,11 @@ export async function render({ store, member, brands: mine, user }) {
     charts.replaceChildren(...[workload, pace, sales].filter(Boolean));
     cards.replaceChildren(...brands.map(b => {
       const ms = managersOf(people, b.id), c = taskCounts(others.filter(t => t.brandId === b.id), day), st = stuck.get(b.id);
-      const sum = acc?.brands.find(x => x.brandId === b.id), td = sum?.days?.find(d => d.date === day);
+      const sum = acc?.brands.find(x => x.brandId === b.id), td = sum?.days?.find(d => d.date === day), ro2 = sum ? null : roas?.brands.find(x => x.brandId === b.id);
       return h('section', { class: 'card sg-brand' },
         h('div', { class: 'sg-h' }, h('h3', {}, brandLogo(b, 26), ' ', b.name), h('a', { class: 'link', href: `#/${b.id}/brandtasks` }, 'مهام الفريق ←')),
         sum ? h('div', { class: 'sg-money' }, h('span', {}, 'باع النهارده ', h('b', {}, money(td?.revenue || 0, sum.currency)), td?.orders ? ` (${td.orders} طلب)` : ''), h('span', {}, 'الشهر ', h('b', {}, money(sum.totals.revenue, sum.currency))), h('span', {}, 'صافي الربح ', h('b', { class: sum.totals.net < 0 ? 'late' : '' }, money(sum.totals.net, sum.currency)))) : null,
+        ro2 && (ro2.month != null || ro2.today != null) ? h('div', { class: 'sg-money', title: 'الرواس: كل ريال اتصرف على الإعلانات رجّع كام ريال مبيعات' }, h('span', {}, 'رواس الشهر ', h('b', { class: ro2.month != null && ro2.month < 1 ? 'late' : '' }, ro2.month != null ? ro2.month + 'x' : 'مفيش صرف')), h('span', {}, 'رواس النهارده ', h('b', {}, ro2.today != null ? ro2.today + 'x' : 'مفيش صرف لسه'))) : null,
         ms.length ? ms.map(m => manager(b, m)) : h('p', { class: 'muted small' }, people.length ? 'مفيش مدير متحدد للبراند ده.' : 'بيحمّل…'),
         h('div', { class: 'sg-nums' }, KINDS.map(([k, l, col]) => h('button', { type: 'button', class: 'pill ' + (c[k] ? col : 'gray'), onclick: () => open(b.id, k) }, `${l} `, h('b', {}, c[k])))),
         staff(b, others),
@@ -207,6 +209,9 @@ export async function render({ store, member, brands: mine, user }) {
   // الفلوس للي ليه دور في حسابات البراند بس، والأداء من ترتيب الموظف المثالي (لو متاح له)
   const accB = brands.filter(b => b.modules?.accounting?.enabled && roleIn(member, b.id, 'accounting'));
   if (accB.length) store.call('accountingSummary', { brandIds: accB.map(b => b.id), from: day.slice(0, 7) + '-01', to: day }).then(r => { acc = r; draw(); }).catch(e => console.warn('secretary money', e));
+  // الأمين العام من غير دور في الحسابات: الرواس بس (نسبة، من غير مبالغ ولا ربح)
+  const roB = brands.filter(b => !accB.includes(b) && b.modules?.accounting?.enabled);
+  if (roB.length && !member.isAdmin) store.call('teamTask', { action: 'roas', brandIds: roB.map(b => b.id) }).then(r => { roas = r?.brands ? r : null; draw(); }).catch(e => console.warn('secretary roas', e));
   import('./star/central.js').then(S => S.centralRows(store, brands)).then(l => { perf = l || []; draw(); }).catch(e => console.warn('secretary perf', e));
   // الإنجاز من السيرفر (teamTask flow). لحد ما السيرفر يتنشر، مدير النظام بيقراه مباشرة من المهام
   store.call('teamTask', { action: 'flow', days: FLOW_DAYS }).then(l => Array.isArray(l) && l[0]?.date ? l : Promise.reject(new Error('no flow')))
