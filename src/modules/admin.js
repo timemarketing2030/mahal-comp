@@ -527,7 +527,7 @@ function memberRoles(m, B, store) {
     const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
   } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
   // «متابع الفريق»: يشوف مهام فريق البراند ويفكّرهم بس (من غير تنزيل مهام ولا اعتماد ولا تعديل). الأقسام اللي يتابعها = دور «مشاهد» فيها
-  const fol = h('label', { class: 'check mr-mgr', title: 'يشوف مهام كل فريق البراند ويفكّرهم من «متابعة الفريق» ومن منشن الشات. مابينزّلش مهام ولا بيعتمد ولا بيعدّل.' }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.follower, onchange: async e => {
+  const fol = h('label', { class: 'check mr-mgr', title: 'يشوف مهام فريق البراند (من غير مديره والأمين العام) ويفكّرهم من «متابعة الفريق» ومن منشن الشات. مابينزّلش مهام ولا بيعتمد ولا بيعدّل.' }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.follower, onchange: async e => {
     const x = touch();
     if (e.target.checked) x.follower = true; else delete x.follower;
     tidy();

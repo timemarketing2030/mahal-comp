@@ -295,3 +295,17 @@ test('الأمين العام: ينزّل ويتابع ويعتمد لكل فر�
   assert.ok(has(g, 'secretary') && !has(g, 'follow') && has({ isAdmin: true }, 'secretary'));
   assert.ok(!has(bm, 'secretary') && has(bm, 'follow') && !has(owner, 'secretary'));
 });
+
+test('متابع الفريق: مهام اللي فوقه (مدير البراند والأمين العام ومدير النظام) مش عنده، والقادة زي ما هم', async () => {
+  const ai = await import('../src/assistant.js');
+  const f = { email: 'f@x', brands: { a: { follower: true } } };
+  const team = [{ email: 'w@x', brands: { a: { modules: { content: 'agent' } } } }, { email: 'm@x', brands: { a: { manager: true }, b: {} } }, { email: 's@x', brands: { a: { secretary: true } } },
+    { email: 'adm@x', isAdmin: true }, { email: 'o@x', brands: { a: { modules: {} }, b: { manager: true } } }];
+  const t = (assignee, brandId = 'a', module = null) => ({ assignee, brandId, module });
+  assert.ok(ai.needsMembers(f) && !ai.needsMembers({ brands: { a: { manager: true } } }));
+  assert.ok(ai.seesTask(f, t('w@x'), team));
+  for (const e of ['m@x', 's@x', 'adm@x']) assert.ok(!ai.seesTask(f, t(e), team), e);
+  assert.ok(ai.seesTask(f, t('o@x'), team)); // مدير براند تاني، بس عضو عادي في ده
+  assert.ok(!ai.seesTask(f, t('w@x', 'a', 'accounting'), team) && !ai.seesTask(f, t('w@x', 'b'), team) && !ai.seesTask(f, null, team));
+  for (const me of [{ isAdmin: true }, { brands: { a: { manager: true } } }, { brands: { a: { secretary: true } } }, { brands: { a: { follower: true, manager: true } } }]) assert.ok(ai.seesTask(me, t('m@x'), team));
+});

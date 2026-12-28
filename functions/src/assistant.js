@@ -163,6 +163,12 @@ export const seesAllNotes = (me, brandId, module) => isBoss(me) || headsTeam(me,
 // «متابع الفريق» (brands[b].follower): يشوف مهام فريق البراند ويفكّرهم بس. مابينزّلش ولا بيعتمد، والحسابات برّه
 export const followsBrand = (me, brandId) => !!brandId && me?.brands?.[brandId]?.follower === true;
 export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, module) || (followsBrand(me, brandId) && !PRIVATE_MODULES.includes(module));
+// المتابع بيتابع اللي في مستواه وتحته بس: مهام مدير البراند والأمين العام ومدير النظام والمالك مابتظهرلوش ومابيفكّرهمش بيها
+export const aboveFollower = (target, brandId) => isBoss(target) || brandManagerOf(target, brandId) || secretaryOf(target, brandId);
+// نفس seesTeamTasks بس على مهمة بعينها: members لازمة للمتابع بس (needsMembers) عشان نعرف صاحب المهمة مين
+export const needsMembers = me => Object.values(me?.brands || {}).some(b => b?.follower === true);
+export const seesTask = (me, t, members = []) => !!t && (seesAllNotes(me, t.brandId, t.module)
+  || (seesTeamTasks(me, t.brandId, t.module) && !aboveFollower(members.find(m => m.email === t.assignee), t.brandId)));
 export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
 
 // مراحل المهمة بالترتيب: [{ id, text, done }]. done = وقت ما خلصت، أو null

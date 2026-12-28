@@ -1369,7 +1369,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   let task = null;
   if (!sticker && /^[\w-]{1,60}$/.test(tid)) {
     const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
-    if (t && chat.canTalkTask(me.email, t, ai.seesTeamTasks(me, t.brandId, t.module))) task = chat.taskCard({ id: tid, ...t });
+    if (t && chat.canTalkTask(me.email, t, ai.seesTask(me, t, members))) task = chat.taskCard({ id: tid, ...t });
   }
   const link = fwd ? (fwd.link || null) : sticker ? null : chat.cleanLink(req.data?.link);
   // أكتر من مكان/مهمة في رسالة واحدة (اختيار متعدد في المنشن)
@@ -2631,6 +2631,8 @@ export const adPullAll = onSchedule({ region: 'europe-west1', schedule: 'every 3
 const AI_MODULES = 'orders (الطلبات)، sales (المبيعات وخدمة العملاء)، fulfillment (تجهيز الطلبات)، products (المنتجات)، content (استوديو المحتوى)، influencers (البلوجرز)، ads (الإعلانات)، accounting (الحسابات)، star (الموظف المثالي)، csbot (أصيل: خدمة العملاء على المتجر)';
 const riyadhDay = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(t));
 const allMembers = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
+// الفريق بأدواره، للمتابع بس (بنعرف منه صاحب المهمة فوقه ولا لأ)
+const followTeam = async me => ai.needsMembers(me) ? allMembers() : [];
 const allBrands = async () => (await db.collection(`${WS}/brands`).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(b => !b.archived);
 
 async function aiCaller(auth) {
@@ -3100,7 +3102,7 @@ async function teamTaskRun(req) {
   if (action === 'remind') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
     if (!t || t.done || t.cancelled) throw new HttpsError('not-found', 'المهمة مش موجودة أو خلصت.');
-    if (t.by !== me.email && !ai.seesTeamTasks(me, t.brandId, t.module)) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
+    if (t.by !== me.email && !ai.seesTask(me, t, await followTeam(me))) throw new HttpsError('permission-denied', 'تقدر تفكّر بالمهام اللي نزّلتها أو اللي في فريقك بس.');
     const last = t.nudgedAt?.toMillis?.() || 0;
     if (Date.now() - last < 3600000) throw new HttpsError('resource-exhausted', 'لسه مفكّره من أقل من ساعة.');
     await postReminder(t.assignee, { id: ref.id, ...t }, chat.reminderText('nudge', t, { from: me.name || me.email }), { from: { email: me.email, name: me.name || me.email } });
@@ -3154,8 +3156,8 @@ async function teamTaskRun(req) {
     // brandId: براند واحد بس. review: ومعاهم اللي خلص آخر أسبوعين ولسه مااتعتمدش
     const T = db.collection(`${WS}/tasks`), only = String(req.data?.brandId || '');
     const [s, fin] = await Promise.all([T.where('done', '==', false).limit(500).get(), req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
-    const seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
-    return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
+    const team = await followTeam(me), seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
+    return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTask(me, t, team)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
@@ -3171,14 +3173,15 @@ async function teamTaskRun(req) {
   if (action === 'flow') {
     const n = Math.min(31, Math.max(7, Number(req.data?.days) || 14)), since = new Date(Date.now() - n * 864e5), T = db.collection(`${WS}/tasks`);
     const [a, d] = await Promise.all([T.where('at', '>=', since).limit(2000).get(), T.where('doneAt', '>=', since).limit(2000).get()]);
-    const seen = new Set(), l = [...a.docs, ...d.docs].filter(x => !seen.has(x.id) && seen.add(x.id)).map(x => x.data());
-    return taskFlow(l.filter(t => t.assignee !== me.email && ai.seesTeamTasks(me, t.brandId, t.module)), n);
+    const team = await followTeam(me), seen = new Set(), l = [...a.docs, ...d.docs].filter(x => !seen.has(x.id) && seen.add(x.id)).map(x => x.data());
+    return taskFlow(l.filter(t => t.assignee !== me.email && ai.seesTask(me, t, team)), n);
   }
   if (action === 'of') {
     const email = String(req.data?.email || '').toLowerCase();
     if (!/^[^@\s]+@[^@\s]+$/.test(email)) throw new HttpsError('invalid-argument', 'الشخص مش معروف.');
     const s = await db.collection(`${WS}/tasks`).where('assignee', '==', email).where('done', '==', false).limit(100).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
+    const team = await followTeam(me);
+    return s.docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (t.by === me.email || ai.seesTask(me, t, team)))
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', at: t.at?.toDate?.().toISOString() || null }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 30);
   }
