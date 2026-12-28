@@ -46,7 +46,7 @@ export async function render(ctx) {
     }
     body.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
     const m = await t.load();
-    body.replaceChildren(await m.render({ ...ctx, role: roleIn(member, brand.id, t.id) }));
+    body.replaceChildren(await m.render({ ...ctx, role: roleIn(member, brand.id, t.id), goTab: id => { const x = tabs.find(y => y.id === id); if (x) show(x); } }));
   }
   await show(active);
   return h('div', {}, bar, body);

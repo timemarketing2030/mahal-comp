@@ -24,3 +24,24 @@ test('مدير النظام: اللي مش بدوره بيتعدّ «واقف ع
   const m = splitMine(L.filter(p => p.stage === 'plan_review'), ['reviewer']);
   assert.equal(m.own.length, 2); assert.equal(m.others.length, 0);
 });
+
+test('قطع الخطة في المراجعة أو الاعتماد بتتجمع في مهمة واحدة للشهر، ومقسومة تصميم وتصوير', async () => {
+  globalThis.document ??= { createElement: () => ({}) };
+  const { planGroups, myCount, COLS } = await import('../../src/modules/content/mine.js');
+  const P = (id, needs_shoot, stage = 'plan_review') => ({ id, plan: "'2027-02", needs_shoot, stage, deadlines: { plan_review: '2027-01-13' } });
+  const L = [P(1, 'لا'), P(2, 'لا'), P(3, 'نعم'), { id: 4, stage: 'shoot' }];
+  const g = planGroups(L, '2027-01-12');
+  assert.equal(g.length, 1);
+  assert.deepEqual([g[0].n, g[0].design, g[0].shoot, g[0].late, g[0].due], [3, 2, 1, false, '2027-01-13']);
+  assert.equal(g[0].title, 'راجع خطة فبراير 2027 (3 قطع)');
+  assert.equal(planGroups(L, '2027-01-14')[0].late, true);
+  assert.equal(planGroups(L.map(p => ({ ...p, stage: 'edit' }))).length, 0);
+
+  // عدّاد «صفحتي» والتودو: الخطة كلها = 1، وقطعة التصوير لوحدها
+  const row = (o, x) => ({ id: 'r' + o, s: 'الأفكار', o, v: COLS.map(c => c === 'deadlines' ? JSON.stringify(x[c] || {}) : x[c] ?? '') });
+  const rows = [{ id: 'h', s: 'الأفكار', o: 1, v: COLS }, ...L.map((p, i) => row(i + 2, { ...p, final_idea: 'ق' + p.id })), { id: 'team__m@x', s: 'الفريق', o: 2, v: ['m@x', 'م', 'reviewer,shooter', 'نعم'] }];
+  const store = { mwhere: async (b, m, c, f, v) => rows.filter(r => r[f] === v), mdocs: async () => rows };
+  const c = await myCount(store, 'm@x', { id: 'b', modules: { content: { native: true } } });
+  assert.equal(c.n, 2); assert.equal(c.plans, 1);
+  assert.match(c.list[0].text, /راجع خطة فبراير 2027/); assert.equal(c.list[1].text, 'ق4');
+});

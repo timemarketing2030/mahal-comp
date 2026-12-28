@@ -408,7 +408,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     for (const w of c.others) out.push({ icon: '🎬', text: `قطع محتوى واقفة عند «${w.name}»${w.who.length ? ' (' + w.who.join('، ') + ')' : ''}`, count: w.n, href, warn: w.late > 0, kind: 'team' });
     if (!c.n) return;
     if (c.late) out.push({ icon: '⏰', text: 'قطع محتوى متأخرة عن ميعادها عندك', count: c.late, href, warn: true });
-    out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late });
+    out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : c.plans === c.n ? 'خطة محتوى مستنية دورك (مش شغل على كل قطعة)' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late });
   })().catch(() => {}));
   // مسؤول قناة بيع (أمازون، نون، ترينديول…): الطلبات المفتوحة عليها والمنتجات اللي لسه مااترفعتش
   const myCh = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');
