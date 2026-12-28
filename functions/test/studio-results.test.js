@@ -33,8 +33,8 @@ test('المعتاد وسيط نفس الحساب، والجديد والقلي�
   assert.deepEqual([1.5, 0.7, 0.69, null].map(M.levelOf), ['hot', 'ok', 'low', null]);
 });
 test('التجميع: المنشور الواحد مابيتصدّرش، والقطعة بتجمع منصاتها', () => {
-  const ps = [{ kind: 'video', ratio: 2 }, { kind: 'video', ratio: 1 }, { kind: 'image', ratio: 9 }].map((x, i) => post('instagram', String(i), x));
-  assert.deepEqual(M.groups(ps, p => p.kind).map(g => [g.k, g.n, g.ratio]), [['video', 2, 1.5], ['image', 1, 9]]);
+  const ps = [['video', 2], ['video', 1], ['video', 1], ['image', 116], ['image', 0.9], ['image', 0.8], ['image', 1], ['carousel', 9], ['image', null]].map(([kind, ratio], i) => post('instagram', String(i), { kind, ratio }));
+  assert.deepEqual(M.groups(ps, p => p.kind).map(g => [g.k, g.hot, g.n]), [['video', 1, 3], ['image', 1, 4], ['carousel', 1, 1]]); // ×116 مايرفعش مجموعته
   const [x] = M.byPiece([post('instagram', '1', { piece: 'F1', ratio: 2 }), post('tiktok', '2', { piece: 'F1', ratio: null, views: 50 })]); assert.equal(x.views, 150); assert.equal(x.ratio, 2);
 });
 test('المنشور المجدول بيشيل رقم القطعة، والغلط بيتجاهل', () => {

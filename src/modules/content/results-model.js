@@ -17,10 +17,12 @@ export function byPiece(posts) {
   const g = new Map(); for (const p of posts) if (p.piece) g.set(p.piece, [...(g.get(p.piece) || []), p]);
   return [...g].map(([id, l]) => { const v = l.map(seen).filter(x => x != null); return { id, idea: l[0].idea, posts: l, views: v.length ? v.reduce((a, b) => a + b, 0) : null, ratio: avg(l.map(p => p.ratio).filter(x => x != null)), at: l.map(p => p.at).sort().at(-1) }; });
 }
-// «أنهي محتوى نجح»: متوسط (المشاهدات ÷ المعتاد) لكل مجموعة، فالمنصة الكبيرة ماتغطيش على الصغيرة. مجموعة من منشور واحد بتبان بس مش بتتصدّر
+// «أنهي محتوى نجح»: كام في المية من منشورات المجموعة نجح. مش متوسط المشاهدات، لأن منشور واحد كسّر الدنيا (سحب مثلًا) كان بيرفع المجموعة كلها. أقل من 3 منشورات بتبان بس مش بتتصدّر
+export const ENOUGH = 3;
 export function groups(posts, key) {
   const g = new Map(); for (const p of posts) { const k = key(p); if (k && p.ratio != null) g.set(k, [...(g.get(k) || []), p]); }
-  return [...g].map(([k, l]) => ({ k, n: l.length, ratio: avg(l.map(p => p.ratio)), hot: l.filter(p => levelOf(p.ratio) === 'hot').length, eng: avg(l.map(engRate).filter(x => x != null)) })).sort((a, b) => (b.n > 1) - (a.n > 1) || b.ratio - a.ratio);
+  return [...g].map(([k, l]) => { const hot = l.filter(p => levelOf(p.ratio) === 'hot').length; return { k, n: l.length, hot, share: hot / l.length, eng: avg(l.map(engRate).filter(x => x != null)) }; })
+    .sort((a, b) => (b.n >= ENOUGH) - (a.n >= ENOUGH) || b.share - a.share || b.n - a.n);
 }
 // القطع المرشحة للربط: الأقرب لميعاد المنشور الأول
 export const candidates = (pieces, at) => { const t = Date.parse(at), d = p => { const x = Date.parse(String(p.publish_date || p.stage_since || '').slice(0, 10)); return Number.isFinite(x) ? Math.abs(x - t) : Infinity; };
