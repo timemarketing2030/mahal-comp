@@ -6,7 +6,7 @@ import { studioNative } from '../core/remote.js';
 import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, SECRETARY_HELP } from './index.js';
 import { SECRETARY_OPTS } from '../core/permissions.js';
 import { modulesFor } from '../core/permissions.js';
-import { sessionsView, isOnline, dur } from './sessions-view.js';
+import { sessionsView, isOnline, dur, byPersonDay } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
 import { socialConnectView } from './social-connect.js';
 import { socialAccountsView } from './social-accounts.js';
@@ -22,35 +22,40 @@ import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
 import { isPhoneMember, localPhone, needsAltSite, normalizePhone, PHONE_HINT } from '../core/phone-model.js';
 
 // الحالة بتفضل لحد ما الصفحة تتقفل: القسم المفتوح، تاب البراند، العضو المفتوح.
-const ui = { sec: 'team', btab: 'identity', member: null, permBrand: null, q: '' };
+const ui = { sec: 'team', btab: 'identity', member: null, q: '' };
 
 // القايمة الجانبية: الشركة (الناس والربط والمتابعة) منفصلة عن إعدادات كل براند.
+// قاعدة الترتيب: اللي يخص الشركة كلها هنا مرة واحدة، واللي يخص براند واحد جوه صفحة البراند، واللي يخص شخص واحد في كارته.
 const NAV = [
-  ['الناس', [['team', '👥', 'الفريق'], ['perms', '🔐', 'الصلاحيات'], ['boards', '🪟', 'لوحات الفريق'], ['routines', '✅', 'قوايم الشغل'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
+  ['الفريق', [['team', '👥', 'الأعضاء'], ['sessions', '🟢', 'الحضور والجلسات']]],
   ['البراندات', 'brands'],
-  ['الربط والمفاتيح', [['ads', '📊', 'حسابات الإعلانات'], ['social', '📱', 'حسابات السوشيال'], ['google', '🔎', 'سيرش كونسول وأناليتكس'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي'], ['guides', '📘', 'دليل الربط والمنصات']]],
-  ['المتابعة', [['sessions', '🟢', 'الحضور والجلسات'], ['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
+  ['قواعد الشغل العامة', [['routines', '✅', 'قوايم الشغل'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
+  ['الربط (لكل البراندات)', [['ads', '📊', 'الإعلانات'], ['social', '📱', 'السوشيال'], ['google', '🔎', 'جوجل (سيرش كونسول وأناليتكس)'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي']]],
+  ['المتابعة', [['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
 ];
-const BRAND_TABS = [['identity', 'الهوية واللوجو'], ['channels', 'القنوات والربط'], ['modules', 'الأقسام وإعداداتها'], ['rules', 'قواعد الشغل'], ['files', 'الملفات والباك أب'], ['more', 'متقدم']];
+const BRAND_TABS = [['identity', 'الهوية واللوجو'], ['channels', 'القنوات والربط'], ['modules', 'الأقسام وقواعدها'], ['team', 'فريق البراند'], ['files', 'الملفات'], ['more', 'متقدم']];
+// لينكات قديمة لصفحات اتدمجت (عشان أي زرار أو بحث قديم يفتح المكان الجديد)
+const MOVED = { perms: ['B', 'team'], boards: ['team'], guides: ['B', 'channels'] };
 // البحث: كل إعداد وهو فين. «B» = صفحة البراند المفتوح.
 const SEARCH = [
-  ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق', 'team'],
-  ['مدير البراند 👑', 'perms'], ['أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'perms'], ['اقتراح فريق لبراند جديد', 'perms'],
-  ['شوف بعينه / افتح لوحته', 'boards'], ['ملخص كل واحد في الفريق', 'boards'], ['قايمة النهارده / تودو ليست كل دور', 'routines'],
+  ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق', 'team'], ['أدوار العضو في كل براند', 'team'],
+  ['شوف بعينه / افتح لوحته', 'team'], ['حضور كل واحد الأسبوع ده', 'team'], ['رسالة الدخول للعضو الجديد', 'team'],
+  ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
+  ['قايمة النهارده / تودو ليست كل دور', 'routines'],
   ['مواعيد خطة المحتوى (يوم الخطة، الدفعات، التصوير، التذكير)', 'planrules'],
-  ['ربط ميتا وجوجل وتيك توك وسناب', 'ads'], ['حسابات الإعلانات لكل براند', 'ads'],
+  ['ربط ميتا وجوجل وتيك توك وسناب', 'ads'], ['حسابات الإعلانات لكل براند', 'ads'], ['دليل ربط الإعلانات', 'ads'],
   ['ربط OneUp / النشر والجدولة على السوشيال', 'social'], ['حسابات السوشيال لكل براند', 'social'], ['ربط فيسبوك وإنستجرام ويوتيوب وتيك توك', 'social'],
   ['ربط سيرش كونسول / جوجل أناليتكس', 'google'], ['السيو: بحث جوجل والزيارات لكل براند', 'google'],
   ['ربط المكالمات (LiveKit)', 'calls'], ['نتايج تجربة اتصال المكالمات', 'calls'],
   ['مفتاح Gemini', 'ai'], ['مفتاح Claude', 'ai'], ['تعليمات المساعد', 'ai'], ['استهلاك المساعد', 'ai'],
-  ['دليل الربط', 'guides'], ['المنصات المدعومة (الموصّلات)', 'guides'],
   ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'], ['الباك أب / النسخة الاحتياطية في الشيت', 'backup'],
   ['براند جديد / قالب جاهز / الأرشيف', 'newbrand'],
   ['الاسم والوصف والعملة', 'B', 'identity'], ['الألوان واللوجو والرمز', 'B', 'identity'],
   ['ربط سلة / ووكومرس / نون / أمازون / تيك توك شوب', 'B', 'channels'], ['الدفع والشحن (ميسّر، تابي، أوتو)', 'B', 'channels'], ['اسحب الطلبات دلوقتي', 'B', 'channels'],
+  ['دليل الربط / المنصات المدعومة', 'B', 'channels'],
   ['تفعيل الأقسام', 'B', 'modules'], ['شيت التسعير / تكلفة المنتجات', 'B', 'modules'], ['مساعد خدمة العملاء', 'B', 'modules'], ['نسخة الإعلانات الاحتياطية', 'B', 'modules'],
-  ['قواعد الشغل (الشحن، التجهيز)', 'B', 'rules'], ['حد الكوبونات لكل موظف', 'B', 'rules'],
-  ['فولدر الدرايف وشيت الباك أب', 'B', 'files'], ['أرشفة البراند', 'B', 'more'],
+  ['قواعد الشغل (الشحن، التجهيز)', 'B', 'modules'], ['حد الكوبونات لكل موظف', 'B', 'modules'],
+  ['فولدر الدرايف', 'B', 'files'], ['أرشفة البراند', 'B', 'more'],
 ];
 
 export async function render(ctx) {
@@ -92,6 +97,8 @@ export async function render(ctx) {
 
   async function draw() {
     brandList = (await ctx.store.brands()).filter(b => !b.archived);
+    if (MOVED[ui.sec]) { const [to, bt] = MOVED[ui.sec]; ui.sec = to === 'B' ? (brandList[0] ? 'brand:' + brandList[0].id : 'newbrand') : to; if (bt) ui.btab = bt; }
+    if (ui.btab === 'rules') ui.btab = 'modules';
     if (ui.sec.startsWith('brand:') && !brandList.some(b => 'brand:' + b.id === ui.sec)) ui.sec = 'newbrand';
     const btn = (sec, icon, label) => h('button', { class: ui.sec === sec ? 'on' : '', onclick: () => go(sec) }, h('span', { class: 'ic' }, icon), label);
     nav.replaceChildren(...NAV.flatMap(([title, items]) => [h('div', { class: 'adm-group' }, title),
@@ -99,7 +106,7 @@ export async function render(ctx) {
         ? [...brandList.map(b => btn('brand:' + b.id, brandLogo(b, 20), b.name)), btn('newbrand', '＋', 'براند جديد')]
         : items.map(([s, i, l]) => btn(s, i, l)))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, perms, boards, routines: routinesView, planrules: planRulesView, sessions: sessionsView, log, ads: adsConnectView, social: async (c, d) => h('div', {}, await socialAccountsView(c, d), await socialConnectView(c, d)), google: googleConnectView, calls: callsConnectView, ai: aiSettings, guides, newbrand: brands, backup: backupView };
+    const views = { team, routines: routinesView, planrules: planRulesView, sessions: sessionsView, log, ads: adsConnectView, social, google: googleConnectView, calls: callsConnectView, ai: aiSettings, newbrand: brands, backup: backupView };
     main.replaceChildren(ui.sec.startsWith('brand:')
       ? brandEditor(brandList.find(b => 'brand:' + b.id === ui.sec), ctx.store, ctx.refresh, draw, go)
       : await views[ui.sec](ctx, draw, go));
@@ -111,12 +118,22 @@ export async function render(ctx) {
     h('div', { class: 'adm-body' }, nav, main));
 }
 
-// دليل الربط + المنصات المدعومة في صفحة واحدة
-async function guides() {
-  return h('div', {}, guidesPage(), h('details', { class: 'card', style: 'margin-top:16px' }, h('summary', {}, h('b', {}, 'كل المنصات اللي المنصة بتدعمها')),
-    h('div', { style: 'margin-top:12px' }, await connectors())));
+// السوشيال: الربط المباشر وOneUp في صفحة واحدة بتابين
+const socialUi = { tab: 'direct' };
+async function social(c, d) {
+  const body = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل…'));
+  const tabs = h('div', { class: 'tabs adm-subtabs' });
+  const show = async () => {
+    tabs.replaceChildren(...[['direct', 'ربط مباشر'], ['oneup', 'OneUp (النشر والجدولة)']].map(([k, l]) => h('button', { class: k === socialUi.tab ? 'on' : '', onclick: () => { socialUi.tab = k; show(); } }, l)));
+    body.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
+    try { body.replaceChildren(await (socialUi.tab === 'oneup' ? socialConnectView : socialAccountsView)(c, d)); } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); }
+  };
+  await show();
+  return h('div', {}, tabs, body);
 }
 
+// جزء بيتحمّل بعد ما الصفحة تظهر (بيانات من السيرفر)
+const lazy = fn => { const box = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل…')); Promise.resolve().then(fn).then(x => box.replaceChildren(x)).catch(e => box.replaceChildren(empty('⚠️ ' + e.message))); return box; };
 const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always && !m.follows);
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
 const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
@@ -426,10 +443,11 @@ function brandEditor(b, store, refresh, redraw, go) {
           onchange: e => { const v = e.target.value.trim(); if (v && !/^https:\/\//.test(v)) { e.target.value = b.identity.logoUrl || ''; return uiAlert('الرابط لازم يبدأ بـ https://', { tone: 'warn' }); } b.identity.logoUrl = v; save(true, 'غيّر اللوجو'); } })),
       h('details', {}, h('summary', { class: 'small' }, 'الرمز الاحتياطي (لو صورة اللوجو ماحملتش)'), pick)],
     channels: () => [channels, b.modules?.fulfillment?.enabled ? fulfillmentLink(b, store) : null, b.modules?.ads?.enabled ? storeReportsLink(b, store) : null,
-      h('p', { class: 'muted small' }, '«ربط» بيجرّب البيانات على السيرفر، ولو نجحت الحالة بتبقى «متوصلة». «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.')],
-    modules: () => [mods, ...modConfig],
-    rules: () => [rulesBox(b, store, redraw)],
-    files: () => [storageBox(b, redraw, store)],
+      h('p', { class: 'muted small' }, '«ربط» بيجرّب البيانات على السيرفر، ولو نجحت الحالة بتبقى «متوصلة». «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),
+      h('details', { class: 'rules-group' }, h('summary', {}, '📘 دليل الربط وكل المنصات اللي المنصة بتدعمها'), guidesPage(), lazy(connectors))],
+    modules: () => [mods, ...modConfig, h('h4', { style: 'margin-top:18px' }, '📏 قواعد الشغل'), rulesBox(b, store, redraw)],
+    team: () => [lazy(() => brandTeam(b, store, redraw))],
+    files: () => [storageBox(b, redraw, store), h('p', { class: 'small' }, '🗂️ الباك أب بتاع البراند ده وكل البراندات من ', h('button', { class: 'link', onclick: () => go('backup') }, 'المتابعة ← الباك أب'), '.')],
     more: () => [
       h('p', {}, 'المعرّف: ', h('code', {}, b.id), h('small', { class: 'muted' }, ' (ثابت لأنه مربوط بالبيانات واللينكات)')),
       b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
@@ -465,8 +483,8 @@ async function recentSessions(store, days) {
   return store.sessions ? store.sessions({ since: since.toISOString() }).catch(() => []) : [];
 }
 
-// الفريق: سطر لكل عضو، ودوسة على السطر بتفتح كارته (الجنسية، مدير النظام، الشيل). الأدوار في «الصلاحيات».
-// أدوار عضو في براند واحد (جوه كارت العضو في «الفريق»): مدير البراند + دور لكل قسم مفعّل. نفس منطق «الصلاحيات».
+// الأعضاء: سطر لكل عضو، ودوسة على السطر بتفتح كارته (بياناته، أدواره في كل براند، «افتح لوحته»).
+// أدوار عضو في براند واحد (جوه كارت العضو في «الفريق»): مدير البراند + دور لكل قسم مفعّل. نفس منطق «فريق البراند».
 function memberRoles(m, B, store) {
   const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
   const touch = () => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
@@ -575,6 +593,9 @@ async function team({ store, user }, redraw, go) {
   const last = e => sessions.filter(s => s.email === e).map(s => s.lastSeen).sort().pop();
   const online = e => sessions.some(s => s.email === e && isOnline(s));
   const open = members.find(m => m.email === ui.member);
+  const weekAgo = Date.now() - 7 * 864e5;
+  const week = byPersonDay(sessions.filter(x => Date.parse(x.lastSeen || x.start || 0) >= weekAgo));
+  const daysOf = e => week.filter(r => r.email === e);
 
   const drawer = m => {
     const self = m.email === user.email;
@@ -622,6 +643,18 @@ async function team({ store, user }, redraw, go) {
             if (e.target.checked && !await uiConfirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`, { ok: 'ادّيله الصلاحية', danger: true })) { e.target.checked = false; return; }
             m.isAdmin = e.target.checked; await store.saveMember(m, `${m.isAdmin ? 'إدّى' : 'شال'} صلاحية مدير النظام ${m.isAdmin ? 'لـ' : 'من'} ${m.name || m.email}`); brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b)); redraw();
           } }), ' مدير نظام كامل')),
+      self ? null : (() => {
+        const d = daysOf(m.email), act = d.reduce((t, r) => t + r.activeSec, 0);
+        return h('div', { class: 'adm-board' },
+          h('p', { class: 'small' }, mood(d, online(m.email)), ' · ', h('span', { class: 'muted' }, d.length ? `اشتغل ${d.length} يوم من آخر 7 · ${dur(act)} شغل فعلي` : 'مفيش دخول في آخر 7 أيام')),
+          h('div', { class: 'chips' },
+            h('button', { class: 'primary', 'data-ro': 'ok', onclick: () => openAs(store, m) }, '👁️ افتح لوحته'),
+            d.length ? null : h('button', { 'data-ro': 'ok', onclick: async e => {
+              const t = inviteText(m, brandList);
+              try { await navigator.clipboard.writeText(t); e.target.textContent = '✓ اتنسخت — ابعتها له'; }
+              catch { uiCopy('انسخ الرسالة دي وابعتها له:', t); }
+            } }, '📋 انسخ رسالة الدخول')));
+      })(),
       m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : brandList.map(B => memberRoles(m, B, store)),
       hideModsBox(m, store, self, redraw),
       m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
@@ -634,11 +667,12 @@ async function team({ store, user }, redraw, go) {
     h('td', {}, h('b', {}, m.name || m.email), ' ', m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
     h('td', { class: 'small adm-roles' }, rolesLine(m, brandList)),
     h('td', { class: 'small' }, m.dialect === 'sa' ? '🇸🇦 سعودي' : 'غير سعودي'),
-    h('td', { class: 'small' }, online(m.email) ? '🟢 دلوقتي' : ago(last(m.email)))));
+    h('td', { class: 'small' }, online(m.email) ? '🟢 دلوقتي' : ago(last(m.email))),
+    h('td', { class: 'small' }, m.email === user.email ? '—' : (n => n ? `${n >= 5 ? '🔥' : '🙂'} ${n} من 7 أيام` : '😴 مادخلش')(daysOf(m.email).length))));
   return h('div', { class: 'star-stack' },
-    card(`الفريق (${members.length})`,
-      h('p', { class: 'muted small' }, 'دوس على أي حد تفتح كارته وتعدّل اسمه وإيميله وأدواره في كل براند. ولوحة كل واحد من «لوحات الفريق».'),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'شغله فين', 'الجنسية', 'آخر ظهور'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
+    card(`الأعضاء (${members.length})`,
+      h('p', { class: 'muted small' }, 'دوس على أي حد تفتح كارته: بياناته، أدواره في كل براند، و«👁️ افتح لوحته» تشوف المنصة بعينه. جدول أدوار براند كامل في صفحة البراند ← «فريق البراند».'),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'شغله فين', 'الجنسية', 'آخر ظهور', 'الأسبوع ده'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
       h('button', { class: 'primary', style: 'margin-top:12px', onclick: async () => {
         const tel = v => phoneOn(store) ? normalizePhone(v) : null;
         const email = await uiPrompt(phoneOn(store) ? 'إيميل جوجل بتاعه، أو رقم موبايله لو مالوش إيميل؟' : 'إيميل جوجل بتاعه؟', '', { ltr: true, ok: 'التالي', placeholder: phoneOn(store) ? 'name@gmail.com / 05xxxxxxxx' : 'name@gmail.com',
@@ -654,12 +688,11 @@ async function team({ store, user }, redraw, go) {
     open ? drawer(open) : null);
 }
 
-// الصلاحيات: جدول واحد لبراند واحد (الناس × الأقسام المفعّلة). المالك ومدير النظام بيشوفوا كله فمش في الجدول.
-async function perms({ store }, redraw) {
+// فريق البراند (جوه صفحة البراند): جدول واحد (الناس × الأقسام المفعّلة). المالك ومدير النظام بيشوفوا كله فمش في الجدول.
+// نفس الأدوار بتتعدّل كمان من كارت العضو في «الأعضاء» (لكل براند).
+async function brandTeam(B, store, redraw) {
   const [members, allBrands] = await Promise.all([store.members(), store.brands()]);
   const brandList = allBrands.filter(b => !b.archived);
-  if (!brandList.length) return card('الصلاحيات', empty('مفيش براندات لسه.'));
-  const B = brandList.find(b => b.id === ui.permBrand) || brandList[0]; ui.permBrand = B.id;
   const staff = members.filter(m => !m.isOwner && !m.isAdmin);
   const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
   const touch = m => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
@@ -718,8 +751,7 @@ async function perms({ store }, redraw) {
       h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), h('th', {}, 'الأدوار'))),
       h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', modLabel(B, mod)),
         h('td', { class: 'small' }, mod.roles.map(r => h('div', {}, h('b', {}, ROLE_LABELS[r] || r), ': ', ROLE_HELP[mod.id]?.[r] || '—')))))))));
-  return card('الصلاحيات',
-    h('div', { class: 'tabs' }, brandList.map(b => h('button', { class: b.id === B.id ? 'on' : '', onclick: () => { ui.permBrand = b.id; redraw(); } }, b.name))),
+  return h('div', {},
     help,
     suggest,
     staff.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },
@@ -728,37 +760,11 @@ async function perms({ store }, redraw) {
     h('p', { class: 'muted small' }, `بيظهر هنا الأقسام المفعّلة في ${B.name} بس. المالك ومدير النظام بيشوفوا كل حاجة فمش في الجدول.`));
 }
 
-// لوحات الفريق: المكان الوحيد اللي تفتح منه لوحة أي حد (شوف بعينه)، وجنبها ملخص بسيط عنه.
-async function boards({ store, user }) {
-  const [members, allBrands, sessions] = await Promise.all([store.members(), store.brands(), recentSessions(store, 7)]);
-  const brandList = allBrands.filter(b => !b.archived);
-  const others = members.filter(m => m.email !== user.email);
-  const { byPersonDay } = await import('./sessions-view.js');
-  const days = byPersonDay(sessions);
-  const openAs = m => {
-    sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); history.replaceState(null, '', location.pathname + location.search + '#/all/mytasks'); location.reload(); // من غير hashchange: كان بيعلّق على «بيحمّل…»
-  };
-  const mood = (d, on) => on ? '🟢 فاتح المنصة دلوقتي' : !d.length ? '😴 مادخلش الأسبوع ده' : d.length >= 5 ? '🔥 حاضر طول الأسبوع' : '🙂 بيدخل';
-  return card('لوحات الفريق',
-    h('p', { class: 'muted small' }, 'دوس «افتح لوحته» تشوف المنصة زي ما هو بيشوفها بالظبط (الأقسام والصلاحيات ومهامه). أي حركة وانت فاتح لوحته بتتسجل باسمك.'),
-    others.length ? h('div', { class: 'grid' }, others.map(m => {
-      const d = days.filter(r => r.email === m.email);
-      const act = d.reduce((t, r) => t + r.activeSec, 0);
-      const on = sessions.some(s => s.email === m.email && isOnline(s));
-      return h('div', { class: 'card adm-board' },
-        h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
-        h('p', { class: 'small' }, rolesLine(m, brandList)),
-        h('p', {}, mood(d, on)),
-        h('p', { class: 'muted small' }, d.length ? `اشتغل ${d.length} يوم من آخر 7 · ${dur(act)} شغل فعلي` : 'مفيش دخول في آخر 7 أيام'),
-        h('div', { class: 'chips' },
-          h('button', { class: 'primary', 'data-ro': 'ok', onclick: () => openAs(m) }, '👁️ افتح لوحته'),
-          d.length ? null : h('button', { 'data-ro': 'ok', onclick: async e => {
-            const t = inviteText(m, brandList);
-            try { await navigator.clipboard.writeText(t); e.target.textContent = '✓ اتنسخت — ابعتها له'; }
-            catch { uiCopy('انسخ الرسالة دي وابعتها له:', t); }
-          } }, '📋 انسخ رسالة الدخول')));
-    })) : empty('مفيش حد في الفريق غيرك لسه.'));
+// «افتح لوحته» (شوف بعينه): بتفتح المنصة بعين العضو. مكانها كارت العضو في «الأعضاء» بس.
+function openAs(store, m) {
+  sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); history.replaceState(null, '', location.pathname + location.search + '#/all/mytasks'); location.reload(); // من غير hashchange: كان بيعلّق على «بيحمّل…»
 }
+const mood = (d, on) => on ? '🟢 فاتح دلوقتي' : !d.length ? '😴 مادخلش الأسبوع ده' : d.length >= 5 ? '🔥 حاضر طول الأسبوع' : '🙂 بيدخل';
 
 // رسالة دخول جاهزة للي لسه مادخلش: اللينك، يدخل بإيميله، يفعّل الإشعارات، وأقسامه فين
 function inviteText(m, brandList) {
