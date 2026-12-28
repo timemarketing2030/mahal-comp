@@ -336,6 +336,24 @@ export function mergeSheet(rows, incoming) {
   const out = [...rows, ...add];
   return out.map((r, i) => [r, i]).sort((a, b) => (a[0].date || '9999').localeCompare(b[0].date || '9999') || a[1] - b[1]).map(x => x[0]);
 }
+// أوراق الملف المرفوع ← سطور: كل ورقة لوحدها، واسم الورقة بيحدد النوع لو كان «ريلز» أو «بوستات»
+export function fromSheets(sheets, month) {
+  const l = sheets.map(s => fromSheet([[s.name || ''], ...s.rows], month));
+  return { rows: l.flatMap(x => x.rows), skipped: l.reduce((a, x) => a + x.skipped, 0), unknown: [...new Set(l.flatMap(x => x.rows.length ? x.unknown : []))] };
+}
+// الملف المرفوع مكان السطور الفاضية اللي «وزّع الشهر» عملها: السطر بيملا الفاضي اللي في نفس يومه (ونفس النوع الأول)،
+// واللي يفضل فاضي وتلقائي بيتشال (مفيهوش كلام). أي سطر مكتوب بيفضل زي ما هو.
+export function fillEmpty(rows, incoming) {
+  const empty = r => !!r.type && !uploadable([r]).length, by = new Set(rows.map(r => r.rid).filter(Boolean)), used = new Set(), fresh = [];
+  const kept = rows.map(r => ({ ...r }));
+  for (const n of incoming) {
+    const free = n.rid && by.has(n.rid) || !n.date ? null : [r => r.type === n.type, () => true].map(f => kept.find(r => empty(r) && !used.has(r) && r.date === n.date && f(r))).find(Boolean);
+    if (!free) { fresh.push(n); continue; }
+    const { rid, tag } = free; Object.assign(free, n, { rid: n.rid || rid, tag }); delete free.auto; used.add(free);
+  }
+  const left = kept.filter(r => !(r.auto && empty(r) && !(r.rid && fresh.some(n => n.rid === r.rid))));
+  return { rows: mergeSheet(left, fresh), filled: used.size, dropped: kept.length - left.length };
+}
 export const newRid = () => 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 // سطور المسودة ← صفوف جوجل شيت (نفس أعمدة القالب)
 export const sheetHeader = () => SHEET_COLS.map(c => c[1]);
