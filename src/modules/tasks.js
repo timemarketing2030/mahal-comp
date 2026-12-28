@@ -9,6 +9,7 @@ import { parseWork } from '../core/todo-model.js';
 import { teamWork } from './follow.js';
 import { stageLine, judgeBtns } from '../core/task-stage.js';
 import { loadDueRules, autoDue, moveDueBtn, canMoveDue, dueAskBox, movedText } from '../core/task-due.js';
+import { undoToast } from '../core/undo.js';
 import { canUnapprove, unapproveBtn } from '../core/task-undo.js';
 
 const boss = m => !!(m?.isOwner || m?.isAdmin);
@@ -65,7 +66,7 @@ export async function render({ store, member, brands, user, brand = null }) {
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
-        h('div', { class: 'tk-title' }, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
+        h('div', { class: 'tk-title' }, t.parentTitle ? h('small', { class: 'tk-up', title: 'مربوطة بمهمة عليك' }, '🔗 من: ', t.parentTitle, h('br')) : null, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
         h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) : null, movedText(t) ? ' · ' + movedText(t) : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null), t.cancelled ? null : stageLine(t), dueAskBox(store, t, { judge: canMoveDue(t, member, user.email), after: () => { draw(); team?.refresh(); } })),
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
@@ -106,7 +107,7 @@ function form({ store, member, brands, onDone, inBrand = false }) {
   const blank = (x = {}) => ({ title: '', details: '', steps: [], more: !!x.details, ...x });
   let work = [blank()];
   const workBox = h('div', { class: 'tk-work' });
-  try { const pf = JSON.parse(sessionStorage.getItem('mahal_task_prefill') || 'null'); if (pf) { work = [blank({ title: pf.title || '', details: pf.details || '' })]; st.pre = pf.who || ''; st.due = pf.due || ''; sessionStorage.removeItem('mahal_task_prefill'); } } catch { }
+  try { const pf = JSON.parse(sessionStorage.getItem('mahal_task_prefill') || 'null'); if (pf) { work = [blank({ title: pf.title || '', details: pf.details || '' })]; st.parent = pf.parent || null; st.pre = pf.who || ''; st.due = pf.due || ''; sessionStorage.removeItem('mahal_task_prefill'); } } catch { }
   const focusAt = sel => { const l = workBox.querySelectorAll(sel); l[l.length - 1]?.focus(); };
   function drawWork() {
     const rem = reminder();
@@ -135,6 +136,9 @@ function form({ store, member, brands, onDone, inBrand = false }) {
   const kindBox = h('div', {});
   const head = h('h3', {}, '✅ مهمة جديدة'), reqLabel = h('span', {}, 'المطلوب');
 
+  // جاي من «وزّع منها»: اللي هينزل هيتربط بالمهمة دي
+  const upBox = h('div', {}), drawUp = () => upBox.replaceChildren(st.parent ? h('div', { class: 'tk-upbox' }, h('span', {}, '🔗 هتتربط بمهمتك: ', h('b', { dir: 'auto' }, st.parent.title)), h('button', { type: 'button', class: 'td-del', title: 'نزّلها من غير ربط', 'aria-label': 'شيل الربط', onclick: () => { const p = st.parent; st.parent = null; drawUp(); undoToast('هتنزل من غير ربط', () => { st.parent = p; drawUp(); }); } }, '✕')) : '');
+  drawUp();
   const drawPeople = () => {
     const f = q.value.trim();
     const list = people.filter(p => !f || (p.name || '').includes(f) || p.email.includes(f.toLowerCase()));
@@ -201,15 +205,15 @@ function form({ store, member, brands, onDone, inBrand = false }) {
         work = [blank()]; drawWork(); st.due = ''; drawDue();
         btn.disabled = false; return;
       }
-      const r = await store.call('teamTask', { action: 'create', notify: true, tasks: ready.map(w => ({ assignee: st.who, ...w, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio })) });
+      const r = await store.call('teamTask', { action: 'create', notify: true, ...(st.parent ? { parentId: st.parent.id } : {}), tasks: ready.map(w => ({ assignee: st.who, ...w, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio })) });
       msg.className = 'tk-msg ok'; msg.textContent = '✓ ' + r.done;
-      work = [blank()]; drawWork(); st.due = ''; st.prio = 'normal'; drawDue(); drawPrio(); onDone();
+      work = [blank()]; drawWork(); st.due = ''; st.prio = 'normal'; st.parent = null; drawUp(); drawDue(); drawPrio(); onDone();
     } catch (e) { msg.className = 'tk-msg bad'; msg.textContent = '⚠️ ' + e.message; }
     btn.disabled = false;
   } }, '📨 نزّل المهمة');
   const pick = (who, due) => { if (!people.some(p => p.email === who)) return; st.who = who; st.brand = null; st.mod = ''; st.due = due || ''; q.value = ''; drawPeople(); drawWhere(); drawDue(); drawMode(); };
   const el = h('section', { class: 'card tk-form' },
-    head,
+    head, upBox,
     step(1, 'لمين؟', q, peopleBox, kindBox),
     step(2, 'فين؟', whereBox),
     step(3, reqLabel, workBox),

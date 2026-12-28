@@ -4,12 +4,13 @@ import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { isHandPost, handPostBox } from '../core/hand-post.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders, leadsBrand } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders, leadsBrand, isLeader } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
+import { startBtn, linkBtn, kidsList, closeOk } from '../core/task-link.js';
 import { taskSteps } from '../core/task-steps.js';
 import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
 import { recentOrders } from './order-items.js';
@@ -115,7 +116,7 @@ const salesDb = (store, brand) => remoteDb(store, 'sales', brand);
 const ryDay = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 // مهمة من مدير: العنوان والتفاصيل والميعاد ومين نزّلها، و«✓ خلصت» (السيرفر بيبلّغ اللي نزّلها)
 // قايمة المستني منك (مهام المدير + مهام الأنظمة)، نفس الشكل في الرئيسية وفي «صفحتي»
-export const taskList = (store, items) => h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t) :
+export const taskList = (store, items, opts) => h('ul', { class: 'list tasks' }, items.map(t => t.task ? taskRow(store, t, opts) :
   h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, h('span', {}, t.icon, ' ', t.text), t.count != null ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')))));
 
 // طلب محوّل من التجهيز: رسالة العميل ولينك سلة و«تم» اللي بيرجّع الطلب لقايمة الإصدار
@@ -136,11 +137,12 @@ const CHOICES = [
   { id: 'owner', cls: 'btn', label: '🏦 محتاج تأكيد المالك', title: 'محتاج تأكيد المالك؟', text: 'الطلب هيرجع لمسؤول التجهيز ومعاه رسالة المالك جاهزة، ومش هيتصدر قبل التأكيد. اكتب ملاحظة لو تحب (اختياري).', ok: 'ابعته للتأكيد', after: 'راح لتأكيد المالك' },
 ];
 // onState(done): اللي عارض السطر بيرسم نفسه (قايمة النهارده). inList: العنوان والمراحل معروضين فوق السطر، فهنا التفاصيل بس
-export function taskRow(store, { task: t, icon }, { onState = null, inList = false } = {}) {
+export function taskRow(store, { task: t, icon }, { onState = null, inList = false, lead = false, onChange = null } = {}) {
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
   const li = h('li', { class: 'task-own' });
   const choose = isHandoff(t) && t.ref.what === 'teamTransfer';
   const finish = (btn, c) => async () => {
+    if (!await closeOk(t)) return;
     const note = isHandPost(t) ? '' : c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
     if (note === null) return;
     const lock = v => [...btn.parentNode.querySelectorAll('button')].forEach(b => { b.disabled = v; });
@@ -158,10 +160,14 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
   const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : isHandPost(t) ? '✓ نزلت' : '✓ خلصت')];
   // «استلمت» بتعرّف اللي نزّلها إنها وصلت (في التودو الزرار على السطر نفسه)
-  const seen = canGet(t) && !inList ? gotBtn(store, t, b => b.replaceWith(h('span', { class: 'pill purple' }, '✋ استلمتها'))) : null;
+  const seen = canGet(t) && !inList ? gotBtn(store, t, b => { b.remove(); drawWork(); }) : null;
+  // بعد الاستلام: «شغال عليها» (في التودو الزرار على السطر نفسه)، وللقائد «وزّع منها» والمهام المربوطة
+  const go = h('span', { class: 'chips' }), kids = h('div', {});
+  const drawWork = () => { go.replaceChildren(...[inList || canGet(t) ? null : startBtn(store, t, moved), lead ? linkBtn(store, t, moved) : null].filter(Boolean)); kids.replaceChildren(kidsList(store, t, { edit: true, after: moved }) || ''); };
+  const moved = () => { drawWork(); onChange?.(); };
   // «📅 محتاج وقت»: طلب ميعاد جديد بسبب، والرد من اللي نزّلها
   const askBox = h('div', {}), wait = h('span', {}), drawAsk = () => { askBox.replaceChildren(dueAskBox(store, t) || ''); wait.replaceChildren(canAskDue(t, t.assignee) && !t.dueAsk ? askDueBtn(store, t, drawAsk) : ''); };
-  drawAsk();
+  drawAsk(); drawWork();
   li.append(h('div', {},
     inList ? (t.brandId && !isHandPost(t) ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId && !isHandPost(t) ? 'a' : 'b', t.brandId && !isHandPost(t) ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
@@ -172,8 +178,8 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     isHandPost(t) ? handPostBox(t) : null,
     !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
-    h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), askBox),
-    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,
+    ' ', h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), askBox, kids),
+    h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, go,
       t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, wait, ...done));
   return li;
 }
@@ -232,9 +238,10 @@ async function productTasks({ store, brand, member, em, pr, out, stat }) {
 const TILES_MAX = 6;
 const modOf = t => { const id = t.mod || (t.task ? t.task.module : null) || String(t.href || '').split('/')[2] || 'home'; return moduleById(id)?.under || id; }; // الطلبات بتتعدّ على «المنصات»
 const jump = t => () => t.tab && sessionStorage.setItem('mahal_tab', t.tab);
-const rowOf = (store, t) => t.task ? taskRow(store, t) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
+const rowOf = (store, t, opts) => t.task ? taskRow(store, t, opts) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
   h('span', {}, t.icon, ' ', t.text), t.count != null && t.count !== 0 ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
 export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false } = {}) {
+  const lead = isLeader(member);
   const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home' && !m.under);
   const team = items.filter(t => t.kind === 'team');
   const work = items.filter(t => t.kind !== 'team' && (t.task || t.count != null));
@@ -262,13 +269,13 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
     h('h4', {}, href ? h('a', { href }, title, h('span', { class: 'muted small' }, ' ←')) : title), h('ul', { class: 'list tasks' }, rows));
   // طلبات محوّلة من التجهيز: أهمية قصوى، فوق أي شغل تاني
   const urgent = work.filter(t => t.task && isHandoff(t.task));
-  if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t)))));
+  if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t, { lead })))));
   for (const [k, l] of [...by]) { const rest = l.filter(t => !urgent.includes(t)); if (rest.length) by.set(k, rest); else by.delete(k); }
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
-  if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m ? navOf(m).icon : '📌'} ${m ? navOf(m).name : 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t))); })));
+  if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m ? navOf(m).icon : '📌'} ${m ? navOf(m).name : 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t, { lead }))); })));
   else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
-  if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t))));
-  if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t))));
+  if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t, { lead }))));
+  if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t, { lead }))));
   return el;
 }
 

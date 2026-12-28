@@ -4,7 +4,7 @@
 import { h, card, empty, brandLogo } from '../core/ui.js';
 import { taskRow, taskBoard, collectTasks, stillLoading } from './home.js';
 import { moduleById } from './index.js';
-import { modulesFor } from '../core/permissions.js';
+import { modulesFor, isLeader } from '../core/permissions.js';
 import { isSaudi } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
 import { markViewed } from '../core/task-stage.js';
@@ -80,7 +80,7 @@ export async function render(ctx) {
   // مهام عامة (من غير براند) في كارت لوحدها، ومهام كل براند جوه لوحته
   const general = open.filter(t => !t.brandId);
   if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,
-    h('ul', { class: 'list tasks' }, general.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' })))));
+    h('ul', { class: 'list tasks' }, general.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { lead: isLeader(member) })))));
   // لوحة لكل براند: أقسامك بعدّاد، وشغلك مقسّم حسب القسم، وكل سطر بيودّي على مكانه
   for (const b of brands) {
     const mine = open.filter(t => t.brandId === b.id);
