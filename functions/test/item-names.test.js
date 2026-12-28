@@ -27,9 +27,12 @@ test('الحجم اللي في الاسم الأصلي مابيضيعش من ا�
   assert.equal(N.withSize('عود', 'Oud Available 3oz and 6oz (3)'), 'عود (3)');
   assert.equal(N.withSize('مخمرية ورد', 'Hair cream (Rose)', true), 'مخمرية ورد'); assert.equal(N.withSize('مخمرية', 'Hair cream (Rose)'), 'مخمرية (Rose)');
 });
-test('الترجمة اللي فيها رقم من عندها أو عددها غلط مابتتاخدش', () => {
-  assert.deepEqual(N.parseNames('```json\n["عود 100 مل","عود 200 مل","Oud"]\n```', ['Oud 100ml', 'Oud 100ml', 'Oud']), ['عود 100 مل', '', '']);
+test('الرقم اللي الترجمة ألّفته بيتشال، وعدد غلط مابيتاخدش', () => {
+  assert.deepEqual(N.parseNames('```json\n["عود 100 مل","عود 200 مل","Oud"]\n```', ['Oud 100ml', 'Oud 100ml', 'Oud']), ['عود 100 مل', 'عود', '']);
   assert.deepEqual(N.parseNames('["أ ب"]', ['x', 'y']), ['', '']); assert.deepEqual(N.parseNames('مش عارف', ['x']), ['']);
+  for (const t of ['عود مروكي 1/8 كيلو', 'عود مروكي (125 جرام)', 'عود مروكي ١٢٥ جم', '100% عود مروكي']) assert.equal(N.withSize(N.parseNames(JSON.stringify([t]), [N.forTranslate(EN)])[0], EN, true), 'عود مروكي (ثمن كيلو)');
+  assert.deepEqual(N.parseNames('[{"name":"عود مروكي"}]', ['x']), ['عود مروكي']);
+  assert.equal(N.forTranslate(EN), EN.replace(' (Thaman Kilo)', '')); assert.equal(N.forTranslate('Cream (Rose)'), 'Cream (Rose)'); assert.equal(N.forTranslate('Perfume 100ml (Rose)'), 'Perfume 100ml (Rose)');
 });
 test('الترتيب: المنصة، ثم الكتالوج، ثم الترجمة، ومابيتسألش مرتين', async () => {
   const run = async (D, amazon, translate) => { const db = fakeDb(D), n = await N.itemNamer(db, 'w', 'b', 'amazon', { sec: {}, amazon, translate }); await n.learn([item, item]); return { db, x: n.apply([item])[0] }; };
