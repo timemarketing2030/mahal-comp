@@ -366,7 +366,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .tk-row { display:flex; align-items:center; gap:10px; padding:10px 4px; border-top:1px solid var(--line); }
 .tk-row:first-child { border-top:0; }
 .tk-row.done .tk-title { color:var(--muted); text-decoration:line-through; }
-.tk-main { flex:1; min-width:0; }
+.tk-main { flex:1; min-width:0; max-width:100%; }
 .tk-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tk-meta { font-size:.8em; color:var(--muted); margin-top:2px; }
 .tk-hot { margin-inline-end:4px; }
@@ -943,6 +943,7 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
   table.tbl-stack, table.tbl-stack > tbody, table.tbl-stack > tfoot { display:block; width:100%; }
   table.tbl-stack > thead, table.tbl-stack > tbody > tr.tbl-head { display:none; }
   table.tbl-stack > * > tr { display:block; padding:8px 12px; border-bottom:1px solid var(--line); }
+  table.tbl-stack > * > tr[hidden], table.tbl-stack > * > tr > td[hidden] { display:none; } /* صف متقفول (تفاصيل بتتفتح بالضغط) يفضل متقفول على الموبايل */
   table.tbl-stack > *:last-child > tr:last-child { border-bottom:0; }
   table.tbl-stack > * > tr > td, table.tbl-stack > tbody > tr > th { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:5px 0; border:0; white-space:normal; text-align:end; min-width:0 !important; max-width:none !important; width:auto !important; position:static !important; background:none; overflow-wrap:anywhere; direction:rtl; }
   table.tbl-stack > * > tr > td::before { content:attr(data-l); flex:0 0 auto; max-width:46%; color:var(--muted); font-size:.85em; font-weight:400; text-align:start; }
