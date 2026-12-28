@@ -17,7 +17,7 @@ export function imageDocs(channel, i) {
 }
 // لو مفيش مستند بالرقم: منتج الكتالوج المربوط بالمنصة، ثم نفس الكود على منصة تانية، ثم نفس الاسم (وفي ووكومرس اسم المقاس بييجي بعد « - »)
 export function imageQueries(channel, i) {
-  const q = [], name = String(i?.name || '').trim(), base = name.replace(/\s+[-–]\s+[^-–]*$/, '');
+  const q = [], name = String(i?.nameOrig || i?.name || '').trim(), base = name.replace(/\s+[-–]\s+[^-–]*$/, '');
   for (const v of new Set([i?.productRef, i?.sku].filter(Boolean))) q.push(['items', `links.${channel}.ref`, String(v)]);
   if (i?.sku) q.push(['remote', 'sku', i.sku]);
   for (const n of new Set([name, base].filter(Boolean))) q.push(['remote', 'name', n]);

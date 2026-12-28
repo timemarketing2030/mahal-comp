@@ -13,6 +13,7 @@ import { packState } from './packing.js';
 import { orderLines } from './order-lines.js';
 import { pickupChecks, sallaOrderUrl } from './normalize/salla.js';
 import { slimItems, withOpts } from './item-options.js';
+import { bundleNamer } from './item-names.js';
 
 // روابط البوليصة العامة حسب منصة شركة الشحن (معرفة عن الشركة نفسها مش عن براند). البراند يقدر يزوّد من «قواعد الشغل».
 // السطر: كلمة من اسم الشركة => رابط فيه {tracking}
@@ -92,7 +93,8 @@ export async function bundledRefs(db, WS, brandId, days = 60) {
 
 export async function listBundles(db, WS, brandId) {
   const s = await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(40).get();
-  return s.docs.map(d => { const b = d.data(); return { id: d.id, channel: b.channel, status: b.status, n: (b.orders || []).length, orders: b.orders || [], createdAt: b.createdAt?.toDate?.()?.toISOString() || null, sentAt: b.sentAt?.toDate?.()?.toISOString() || null, sentBy: b.sentBy || null, pack: packState(b) }; });
+  const named = await bundleNamer(db, `${WS}/brands/${brandId}`, s.docs.map(d => d.data()));
+  return s.docs.map(d => { const b = named(d.data()); return { id: d.id, channel: b.channel, status: b.status, n: (b.orders || []).length, orders: b.orders || [], createdAt: b.createdAt?.toDate?.()?.toISOString() || null, sentAt: b.sentAt?.toDate?.()?.toISOString() || null, sentBy: b.sentBy || null, pack: packState(b) }; });
 }
 
 export async function closeBundle(db, WS, brandId, id, by) {
@@ -622,7 +624,7 @@ export async function aramexShip(db, WS, brandId, { channel, number, to = {}, co
   const fromGap = fromGaps(shipper, cities);
   if (fromGap.length) throw new Error(`عنوان الشحن «من» ناقص (${fromGap.join('، ')}): اكتبه في قواعد الشغل ← 🚚 شركات الشحن`);
   shipper.city = matchCity(shipper.city, cities);
-  const desc = (o.items || []).map(i => `${i.name || i.sku} x${i.qty || 1}`).join(', ').slice(0, 100) || 'Goods';
+  const desc = (o.items || []).map(i => `${i.nameOrig || i.name || i.sku} x${i.qty || 1}`).join(', ').slice(0, 100) || 'Goods';
   const lock = db.doc(`${WS}/brands/${brandId}/shipLocks/${channel}_${number}`);
   let r = await takeLock(db, lock, by);
   if (!r) {

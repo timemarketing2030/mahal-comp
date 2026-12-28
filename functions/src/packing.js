@@ -3,6 +3,7 @@
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
 import { slimItems, withOpts } from './item-options.js';
+import { bundleNamer } from './item-names.js';
 import { CH_NAME, noLabelYet } from './channel-issue-model.js';
 import { bundleId } from './bundles.js';
 import { pickupChecks } from './normalize/salla.js';
@@ -93,12 +94,14 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
       const rows = s.docs.filter(d => d.data().pack);
       // «شافها» بتتسجل للمجهز نفسه بس، مش لما مدير يبص على الشاشة
       if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
-      return { pickups: picks.map(pickupView), bundles: rows.map(d => packView(d.id, d.data())).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+      const named = await bundleNamer(db, `${WS}/brands/${brandId}`, rows.map(d => d.data()));
+      return { pickups: picks.map(pickupView), bundles: rows.map(d => packView(d.id, named(d.data()))).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
     }
     // «طلبات مشحونة»: التجميعات اللي فيها طلب اتجهز على الأقل (الشاشة بتعرض اللي اتجهز منها بس، والبحث هناك)
     if (action === 'shipped') {
       const s = await col(brandId).where('sentAt', '>=', new Date(Date.now() - SHIPPED_DAYS * 864e5)).get();
-      return { days: SHIPPED_DAYS, bundles: s.docs.filter(d => { const p = d.data().pack; return p && (p.status === 'done' || Object.keys(p.ticks || {}).length); }).map(d => packView(d.id, d.data())) };
+      const named = await bundleNamer(db, `${WS}/brands/${brandId}`, s.docs.map(d => d.data()));
+      return { days: SHIPPED_DAYS, bundles: s.docs.filter(d => { const p = d.data().pack; return p && (p.status === 'done' || Object.keys(p.ticks || {}).length); }).map(d => packView(d.id, named(d.data()))) };
     }
     // استلام من الفرع: مش جوه تجميعة، بيظهر أول ما يوصل
     if (['pickup', 'pickupInvoice', 'pickupImages'].includes(action)) {
@@ -121,7 +124,7 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
         b.orders = fillLines(b.orders, lines);
         if (Object.keys(lines).length) await db.runTransaction(async tx => { tx.update(ref, { orders: fillLines((await tx.get(ref)).data().orders, lines) }); });
       } catch (e) { console.warn('pack lines', e.message); }
-      return { images: await bundleImages(db, `${WS}/brands/${brandId}`, b), items: Object.fromEntries(packView(id, b).orders.map(o => [o.ref, o.items])) };
+      return { images: await bundleImages(db, `${WS}/brands/${brandId}`, b), items: Object.fromEntries(packView(id, (await bundleNamer(db, `${WS}/brands/${brandId}`, [b]))(b)).orders.map(o => [o.ref, o.items])) };
     }
     if (role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
     const by = { email, name: me.name || '' };

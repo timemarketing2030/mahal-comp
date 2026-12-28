@@ -84,6 +84,7 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (data.action === 'receipt') { const c = document.createElement('canvas'); c.width = 600; c.height = 900; const x = c.getContext('2d'); x.fillStyle = '#eef3f8'; x.fillRect(0, 0, 600, 900); x.fillStyle = '#234'; x.font = '36px sans-serif'; x.textAlign = 'center'; x.fillText('إيصال تجريبي', 300, 440); return { data: c.toDataURL('image/webp').split(',')[1], type: 'image/webp' }; }
     if (data.action === 'pickup') return pickAct(F, user, data, save);
     if (data.action === 'channelBoard') return { images: { DEMO: 'assets/icon-192.png' }, notes: Object.fromEntries(Object.entries(F.notes).filter(([k]) => k.startsWith(data.channel + '_')).map(([k, v]) => [k.slice(data.channel.length + 1), v])) };
+    if (data.action === 'itemName') { for (const o of db.orders) for (const i of Array.isArray(o.items) ? o.items : []) if (i.nameOrig === data.orig) i.name = data.name || i.nameOrig; save(); return { ok: true }; }
     if (data.action === 'note') { if (data.channel) data = { ...data, ref: `${data.channel}_${data.ref}` }; if (data.text) F.notes[data.ref] = { text: data.text, hold: !!data.hold, byName: user?.name || '', at: new Date().toISOString() }; else delete F.notes[data.ref]; save(); return { ok: true }; }
     throw new Error('مش متاح في الوضع التجريبي.');
   }

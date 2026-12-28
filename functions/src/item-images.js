@@ -10,7 +10,7 @@ export function imageDocs(channel, i) {
   return ids;
 }
 export function imageQueries(channel, i) {
-  const q = [], name = String(i?.name || '').trim(), base = name.replace(/\s+[-–]\s+[^-–]*$/, '');
+  const q = [], name = String(i?.nameOrig || i?.name || '').trim(), base = name.replace(/\s+[-–]\s+[^-–]*$/, '');
   for (const v of new Set([i?.productRef, i?.sku].filter(Boolean))) q.push(['items', `links.${channel}.ref`, String(v)]);
   if (i?.sku) q.push(['remote', 'sku', i.sku]);
   for (const n of new Set([name, base].filter(Boolean))) q.push(['remote', 'name', n]);
@@ -41,7 +41,8 @@ export async function bundleImages(db, brandPath, b) {
       const od = s?.data() || (await db.collection(`${brandPath}/orders`).where('number', '==', String(o.ref)).limit(3).get()).docs.map(d => d.data()).find(x => x.channel === b.channel);
       full = Array.isArray(od?.items) ? od.items : [];
     } catch (e) { console.warn('bundle order', o.ref, e.message); }
-    return [String(o.ref), await Promise.all(items.map((i, k) => one((key(full[k]?.name) === key(i.name) && full[k]) || full.find(x => key(x.name) === key(i.name)) || { name: i.name })))];
+    const same = (x, i) => !!x && [x.name, x.nameOrig].some(n => n && key(n) === key(i.name)); // الطلب اسمه اتعرّب بعد ما دخل التجميعة
+    return [String(o.ref), await Promise.all(items.map((i, k) => one((same(full[k], i) && full[k]) || full.find(x => same(x, i)) || { name: i.name })))];
   }));
   return Object.fromEntries(rows);
 }
