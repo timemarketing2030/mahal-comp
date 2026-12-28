@@ -175,7 +175,7 @@ export async function render(ctx) {
         h('div', { class: 'ff-o-head' }, h('b', {}, '📅 ' + g.title), g.late ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
         h('div', { class: 'small muted' }, [days(g.since) != null ? `عندك من ${days(g.since)} يوم` : '', dueText(g.due, g.late)].filter(Boolean).join(' · ')),
         h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : ''].filter(Boolean).join('، و')}.`),
-        h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, 'افتح الخطة')));
+        h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, { plan_draft: '✏️ افتح الخطة وعدّلها', plan_review: '✏️ افتح الخطة وراجعها وعدّلها', plan_ok: '✅ افتح الخطة واعتمدها' }[g.stage])));
       const byStage = Object.keys(STAGES).map(k => [k, work.filter(p => p.stage === k)]).filter(([, l]) => l.length);
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       root.replaceChildren(
