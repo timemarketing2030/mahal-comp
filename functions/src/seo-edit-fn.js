@@ -18,7 +18,7 @@ async function ioFor(db, brandId, brand, store) {
     if (!plugin) throw new Error('مش لاقي إضافة سيو معروفة (Rank Math أو Yoast) على الموقع، أو الموقع ماردّش.');
   }
   return { plugin, io: {
-    read: async ref => { const p = await send.get(ref); if (!p?.id) throw new Error('المتجر مارجّعش المنتج ده دلوقتي. جرّب تاني.'); return p; },
+    read: async ref => { const p = await send.get(ref); if (!p?.id) throw new Error(`المتجر مارجّعش المنتج ده دلوقتي${send.lastStatus ? ` (رد ${send.lastStatus})` : ''}. جرّب تاني.`); return p; },
     write: (ref, payload) => send('update', ref, payload) } };
 }
 

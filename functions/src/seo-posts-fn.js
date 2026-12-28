@@ -5,6 +5,7 @@ import { modRole } from './roles.js';
 import { rulesOf } from './checks.js';
 import { canEditSeo } from './seo-edit.js';
 import * as W from './seo-posts.js';
+import { postChecks, blockers } from './post-checks.js';
 
 const WS = 'workspaces/mahal';
 const HOOK = 'https://europe-west1-ajdad-products.cloudfunctions.net/hooks/wp-auth';
@@ -92,13 +93,14 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
     const read = async i => W.fullPost(await wp('GET', `wp/v2/posts/${i}?context=edit`));
     const { plugin } = await W.siteInfo(cred.url), canMeta = plugin === 'rankmath';
     // المنشور: زي ما الصفحة بتعرضه. المسودة: آخر حاجة اتكتبت من هنا
-    const seoNow = async p => !canMeta ? null : (p.status === 'publish' && await W.liveSeo(p.link)) || (await metaRef(p.id).get()).data()?.seo || { title: '', desc: '' };
+    // الكلمة المفتاحية مابتظهرش في الصفحة، فبتيجي من آخر حفظ من هنا
+    const seoNow = async p => { if (!canMeta) return null; const mine = (await metaRef(p.id).get()).data()?.seo || {}; return { title: '', desc: '', ...mine, ...(p.status === 'publish' ? await W.liveSeo(p.link) || {} : {}), kw: mine.kw ?? null }; }; // null = مانعرفهاش، فالترجيع مايلمسهاش
     const lastEdit = async p => (await D.where('postId', '==', p.id).select('at', 'undone', 'afterModified', 'byName').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(e => !e.undone).sort((a, b) => b.at.localeCompare(a.at));
     const view = async p => { const e = (await lastEdit(p))[0]; return { ...p, seo: await seoNow(p), canMeta, last: e && e.afterModified === p.modified ? { id: e.id, at: e.at, byName: e.byName } : null }; };
     if (action === 'get') {
       const [cats, cfg, p] = await Promise.all([wp('GET', 'wp/v2/categories?per_page=100&_fields=id,name'), db.doc(`${B}/m/products/config/journey`).get(), id ? read(id) : null]);
       const img = p?.media ? await wp('GET', `wp/v2/media/${p.media}?_fields=id,source_url`).catch(() => null) : null;
-      return { post: p ? { ...await view(p), image: img?.source_url || null } : null, canMeta, cats: cats.map(c => ({ id: c.id, name: W.decode(c.name) })), limits: rulesOf(cfg.data()).seo };
+      return { post: p ? { ...await view(p), image: img?.source_url || null } : null, canMeta, host: new URL(cred.url).host, cats: cats.map(c => ({ id: c.id, name: W.decode(c.name) })), limits: rulesOf(cfg.data()).seo };
     }
     if (action === 'cat' || action === 'catSave' || action === 'catUndo') {
       const C = db.collection(`${B}/m/seo/catEdits`), now = W.catRow(await wp('GET', `${CAT}/${id}?${catF}`));
@@ -130,7 +132,7 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
       if (!e) throw new Error('مفيش تعديل يترجّع.');
       if (e.afterModified !== p.modified) throw new Error('المقال اتعدّل من الموقع بعد آخر حفظ من هنا، فالترجيع ممكن يضيّع التعديل ده.');
       const b = (await D.doc(e.id).get()).data().before;
-      if (b.seo && canMeta) { await W.writeMeta(wp, id, b.seo); await metaRef(id).set({ seo: b.seo }, { merge: true }); }
+      if (b.seo && canMeta) { const { kw, ...rest } = b.seo, seo = kw == null ? rest : b.seo; await W.writeMeta(wp, id, seo); await metaRef(id).set({ seo }, { merge: true }); }
       const n = W.fullPost(await wp('POST', `wp/v2/posts/${id}?context=edit`, W.restoreBody(b)));
       await D.doc(e.id).update({ undone: true, undoneBy: email, undoneAt: new Date().toISOString() });
       if (prev) await D.doc(prev.id).update({ afterModified: n.modified });
@@ -142,6 +144,11 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
       const before = id ? await read(id) : null;
       if (before && req.data.modified !== before.modified) throw new Error('المقال اتعدّل من مكان تاني بعد ما فتحته. انسخ كلامك وافتحه من جديد.');
       const body = W.cleanPost(v, before || {}, !before), seoBefore = before && meta ? await seoNow(before) : null;
+      if (body.status === 'publish' && before.status !== 'publish') {
+        const lim = rulesOf((await db.doc(`${B}/m/products/config/journey`).get()).data()).seo, s = meta || await seoNow(before);
+        const no = blockers(postChecks({ title: body.title ?? before.title, content: body.content ?? before.content, media: body.featured_media ?? before.media, seo: s }, lim, canMeta));
+        if (no.length) throw new Error(`المقال لسه مش جاهز للنشر. الناقص:\n${no.join('\n')}`);
+      }
       let p = before || W.fullPost(await wp('POST', 'wp/v2/posts?context=edit', body));
       let ref = null;
       if (before) { // النسخة القديمة بتتحفظ قبل أي كتابة
