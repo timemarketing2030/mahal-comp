@@ -6,6 +6,8 @@ import { storeName } from '../../core/store-name.js';
 
 const num = v => Math.round(+v || 0).toLocaleString('en');
 export const daysBetween = (from, to = ymd()) => Math.max(0, Math.round((Date.parse(String(to).slice(0, 10)) - Date.parse(String(from).slice(0, 10))) / 864e5));
+// العميل أو السلة لسه باسم الموظف؟ (ممكن يتنقل لزميل بعد ما اتبعتله)
+export const ownedBy = (doc, em) => !!doc && doc.rep === em;
 export const slaHours = team => Math.max(1, +team?.cartSla || 2);
 export const initials = n => (String(n || '').trim() || '؟').split(/\s+/).map(w => w[0]).slice(0, 2).join('');
 
