@@ -65,7 +65,8 @@ export function buildPost(input, owned, { now = Date.now() } = {}) {
   const at = draft && !input.when ? now + DAY : whenAt(input.when);
   if (!draft) checkWhen(at, now);
   const status = draft ? 'draft' : 'scheduled';
-  return { kind, story, draft, text, title: title.slice(0, 100), firstComment: first, urls, when: new Date(at).toISOString(), status,
+  const piece = /^[\w-]{1,60}$/.test(String(input.piece || '')) ? String(input.piece) : null; // قطعة الاستوديو اللي المنشور طالع منها (عشان نتايجه ترجع لها)
+  return { kind, story, draft, ...(piece ? { piece } : {}), text, title: title.slice(0, 100), firstComment: first, urls, when: new Date(at).toISOString(), status,
     opts: { igFeed: input.igFeed !== false, snap: story || kind === 'image' ? 'story' : ['both', 'spot', 'story'].includes(input.snap) ? input.snap : 'both',
       privacy: ['public', 'unlisted', 'private'].includes(input.youtubePrivacy) ? input.youtubePrivacy : 'public', ai: !!input.aiGenerated, promo: !!input.promo },
     targets: Object.fromEntries(keys.map(k => [k, { net: map.get(k).net, name: map.get(k).name || '', status, ...(map.get(k).hand ? { hand: map.get(k).hand } : {}) }])) };

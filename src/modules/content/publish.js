@@ -121,6 +121,13 @@ export async function render(ctx) {
   const prime = () => { const hr = Number(brand.modules?.content?.publishOpts?.hour ?? 20), r = new Date(Date.now() + 3 * 36e5);
     if (r.getUTCHours() >= hr) r.setUTCDate(r.getUTCDate() + 1); return `${r.toISOString().slice(0, 10)}T${pad(hr)}:00`; };
   const at = h('input', { type: 'datetime-local', value: prime() });
+  // القطعة اللي المنشور طالع منها: النص والعنوان بيتملوا منها، ونتايجه بترجع لها لوحدها
+  const piece = h('select', { onchange: () => { const p = pieces.find(x => x.id === piece.value); if (!p) return; if (!text.value.trim()) text.value = [p.caption, p.hashtags].filter(Boolean).join('\n\n'); if (!title.value.trim()) title.value = String(p.final_idea || p.summary || '').split('\n')[0].slice(0, 100); } }, h('option', { value: '' }, '— من غير قطعة —'));
+  let pieces = []; const pieceRow = h('div', { hidden: true });
+  remoteDb(store, 'studio', brand, ctx.member?.email).then(R => R.list('rows', R.F.where('s', '==', 'الأفكار'))).then(rows => {
+    pieces = piecesFrom(rows).filter(p => ['final_ok', 'ready', 'published'].includes(p.stage) && !p.campaign).map(p => ({ ...p, id: String(p.id) })).sort((a, b) => (a.stage === 'published') - (b.stage === 'published') || String(a.publish_date).localeCompare(String(b.publish_date))).slice(0, 80);
+    piece.append(...pieces.map(p => h('option', { value: p.id }, `${String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 60)} (${STAGES[p.stage]?.[0] || OFF_STAGES[p.stage]})`))); pieceRow.hidden = !pieces.length;
+  }).catch(e => console.warn('publish pieces', e?.message || e));
   const privacy = h('select', {}, h('option', { value: 'public' }, 'عام'), h('option', { value: 'unlisted' }, 'غير مدرج'), h('option', { value: 'private' }, 'خاص'));
   const short = h('input', { type: 'checkbox', checked: true });
   const ai = h('input', { type: 'checkbox' });
@@ -128,6 +135,7 @@ export async function render(ctx) {
   const msg = h('p', { class: 'small' });
   const field = (label, el) => h('label', { class: 'field', style: 'display:block;margin:8px 0' }, h('div', { class: 'small muted' }, label), el);
 
+  pieceRow.append(field('القطعة من الاستوديو (اختياري)', piece));
   applyNets();
   const go = h('button', { class: 'primary', onclick: async () => {
     const on = checks.filter(c => c.box.checked), names = on.map(c => c.a.hand ? `${c.a.network} (${who(c.a)})` : `${c.a.network} ${c.a.name}`).join('، '), isDraft = draft.checked;
@@ -136,7 +144,7 @@ export async function render(ctx) {
     go.disabled = true; msg.className = 'small'; msg.textContent = media.value.trim() ? 'بيجهّز الملفات، ممكن ياخد دقيقة أو أكتر مع الفيديو…' : 'بيجدول…';
     const data = { action: 'schedule', brandId: brand.id, kind: kind.value.replace('story-', '').replace('carousel', 'image'), story: kind.value.startsWith('story-'), igFeed: igGrid.checked, snap: kind.value === 'video' ? snapSel.value : 'story',
       media: media.value.split(/\s+/).filter(Boolean), title: title.value, text: text.value, firstComment: first.value,
-      when: at.value, youtubePrivacy: privacy.value, short: short.checked, aiGenerated: ai.checked, draft: isDraft };
+      when: at.value, youtubePrivacy: privacy.value, short: short.checked, aiGenerated: ai.checked, draft: isDraft, piece: piece.value };
     const jobs = [[on.filter(c => c.a.direct), l => store.call('socialPublish', { ...data, promo: promo.checked, keys: l.map(c => c.a.key) })],
       [on.filter(c => !c.a.direct), l => store.call('oneup', { ...data, accountIds: l.map(c => c.a.id) })]].filter(([l]) => l.length), good = [], bad = [];
     // اللي نجح بيتشال من الاختيار، فلو حد داس تاني عشان الباقي المنشور مايتكررش
@@ -152,7 +160,7 @@ export async function render(ctx) {
     card('جدولة منشور على السوشيال',
       h('p', { class: 'muted small' }, `المنشور بينزل على حسابات البراند ده بس، والميعاد بتوقيت الرياض. «مسودة» بتتحفظ من غير ما تنزل.${viaOneup ? ' الحساب اللي جنبه OneUp بينزل عن طريق OneUp.' : ''}${info.accounts.some(a => a.hand) ? ' اللي جنبه «مهمة على…» بيوصل لصاحبه مهمة بالملف والنص والميعاد وينشره بنفسه.' : ''}`),
       field('الحسابات', h('div', {}, h('div', { class: 'chips' }, checks.map(({ a, box }) => h('label', { class: 'chip' }, box, ' ', ICON[a.network] || '•', ' ', a.network, ' ', h('small', { class: 'muted' }, who(a) + (a.direct ? '' : ' · OneUp'))))), netHint)),
-      field('النوع', kind), h('div', { class: 'chips' }, igFeedRow, snapRow), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
+      pieceRow, field('النوع', kind), h('div', { class: 'chips' }, igFeedRow, snapRow), field('الميديا', media), field('العنوان', title), field('النص', text), field('أول تعليق', first), field('الميعاد', at),
       field('يوتيوب', h('div', { class: 'chips' }, privacy, h('label', {}, short, ' شورت'))),
       h('div', { class: 'chips' }, h('label', {}, ai, ' محتوى معمول بالذكاء الاصطناعي'), promoRow, h('label', {}, draft, ' مسودة بس (مايتنشرش)')),
       h('div', { class: 'chips' }, go), msg),
