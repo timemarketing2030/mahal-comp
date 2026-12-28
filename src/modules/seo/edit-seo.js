@@ -1,11 +1,12 @@
 // «✏️ عدّل السيو»: عنوان ووصف المنتج في جوجل، بيتقروا من المتجر دلوقتي وبيتحفظوا عليه على طول.
 // الترجيع: شريط «تراجع» بعد الحفظ، و«آخر التعديلات» تحت الجدول مكان ثابت.
+import { siteCall } from './site-call.js';
 import { h, dateShort } from '../../core/ui.js';
 import { uiSheet, uiConfirm, uiError, uiAlert } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 
 const len = s => s.trim().replace(/\s+/g, ' ').length;
-const act = ({ store, brand }, data) => store.call('seoEdit', { brandId: brand.id, ...data });
+const act = ({ store, brand }, data) => siteCall(store, 'seoEdit', { brandId: brand.id, ...data });
 
 // خانة ومعاها عدّاد حروف بيقول تزوّد كام أو تختصر كام
 export function counted(tag, v, lo, hi, cls = '') {

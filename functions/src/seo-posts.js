@@ -1,6 +1,6 @@
 // مقالات موقع ووردبريس من داش السيو: قراية وتعديل ومسودة ونشر، لأي براند متجره ووكومرس.
 // الدخول بـ «Application Password» بيوافق عليه أدمن الموقع مرة واحدة (seoPostsStart). السيرفر بيلمس المقالات وصورها بس.
-import { WOO_UA } from './woo-http.js';
+import { WOO_UA, hostGuard } from './woo-http.js';
 import { pluginOf } from './seo-edit.js';
 
 export const STATUSES = ['publish', 'draft'];
@@ -12,9 +12,10 @@ export const decode = s => String(s ?? '').replace(/&(?:#(\d+)|#x([\da-f]+)|([a-
 // io لكل نداءات ووردبريس. الأخطاء بكلام مفهوم.
 export function wpClient({ url, user, pass }, fetchFn = fetch) {
   const H = { Authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64'), 'User-Agent': WOO_UA, Accept: 'application/json' };
+  const guard = hostGuard();
   return async (method, path, body, extra = {}) => {
     const raw = body instanceof Uint8Array;
-    const r = await fetchFn(`${url}/wp-json/${path}`, { method, headers: { ...H, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra }, ...(body ? { body: raw ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60000) });
+    const r = await guard(await fetchFn(`${url}/wp-json/${path}`, { method, headers: { ...H, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra }, ...(body ? { body: raw ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60000) }));
     const j = await r.json().catch(() => null);
     if (r.status === 401) throw new Error('الموقع رفض دخول المنصة. مدير النظام يربط المقالات من تاني من الإدارة ← سيرش كونسول وأناليتكس.');
     if (!r.ok) throw new Error(`الموقع رد ${r.status}: ${line(j?.message || '').slice(0, 200) || 'من غير سبب'}`);

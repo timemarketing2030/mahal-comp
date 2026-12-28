@@ -1,4 +1,5 @@
 // «📝 المقالات»: مقالات موقع ووردبريس بتتكتب وتتعدل وتتنشر من هنا (السيرفر: seoPosts). الجديد بينزل مسودة، والنشر بزرار لوحده.
+import { siteCall } from './site-call.js';
 import { h, empty, dateShort } from '../../core/ui.js';
 import { uiConfirm, uiError, uiPrompt, uiAlert } from '../../core/dialog.js';
 import { prepChatFile } from '../../core/store.js';
@@ -12,7 +13,7 @@ const pill = s => h('span', { class: 'pill ' + (ST[s]?.[1] || '') }, ST[s]?.[0] 
 const st = { q: '', show: 'all' };
 export const hasPosts = brand => (brand.channels || []).some(c => c.type === 'woocommerce');
 export const NOT_ON = () => h('div', { class: 'card' }, h('b', {}, 'الموقع مش متربط بالمنصة لسه.'), h('p', { class: 'muted' }, 'الربط مرة واحدة من مدير النظام: الإدارة ← جوجل (سيرش كونسول وأناليتكس) ← «اربط المقالات والأقسام».'));
-const act = ({ store, brand }, data) => store.call('seoPosts', { brandId: brand.id, ...data });
+const act = ({ store, brand }, data) => siteCall(store, 'seoPosts', { brandId: brand.id, ...data });
 
 export function postsTab(ctx) {
   const wrap = h('div', {}), show = (...x) => wrap.replaceChildren(...x.flat().filter(Boolean));

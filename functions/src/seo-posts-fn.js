@@ -5,6 +5,7 @@ import { modRole } from './roles.js';
 import { rulesOf } from './checks.js';
 import { canEditSeo } from './seo-edit.js';
 import * as W from './seo-posts.js';
+import { BLOCKED_TEXT, dropInstance } from './woo-http.js';
 import { postChecks, blockers } from './post-checks.js';
 
 const WS = 'workspaces/mahal';
@@ -24,6 +25,19 @@ async function start(db, brandId, brand, email) {
   return { url: `${authorize}?${new URLSearchParams({ app_name: 'Mahal Comp', success_url: `${HOOK}?state=${nonce}`, reject_url: `${HOOK}?state=${nonce}&no=1` })}` };
 }
 
+// المفتاح بيتبدّل بواحد جديد ويتأكد من الصلاحية قبل ما يتحفظ
+async function settle(db, brandId, { url, user, pass, by }) {
+  const cred = await W.rotatePassword({ url, user, pass });
+  await secretRef(db, brandId).set({ ...cred, by, at: new Date() });
+  const me = await W.wpClient(cred)('GET', 'wp/v2/users/me?context=edit');
+  if (!me.capabilities?.edit_others_posts || !me.capabilities?.publish_posts) { await unlink(db, brandId); throw new Error('المستخدم ده مالوش صلاحية على المقالات. وافق بحساب أدمن أو محرر.'); }
+  return cred;
+}
+async function unlink(db, brandId) {
+  await secretRef(db, brandId).delete();
+  await db.doc(`${WS}/brands/${brandId}`).set({ modules: { seo: { posts: FieldValue.delete() } } }, { merge: true });
+}
+
 // رجوع الموافقة: بيرجّع لينك الصفحة اللي نروح لها
 export async function wpAuthReturn(q, appUrl) {
   const db = getFirestore('mahal');
@@ -36,10 +50,9 @@ export async function wpAuthReturn(q, appUrl) {
     if (!p || p.exp < Date.now()) throw new Error('الموافقة وقتها خلص. جرّب تاني.');
     brandId = p.brandId;
     if (q.no || !q.user_login || !q.password) throw new Error('الموافقة ماتمتش.');
-    const cred = await W.rotatePassword({ url: p.url, user: String(q.user_login), pass: String(q.password) });
-    const me = await W.wpClient(cred)('GET', 'wp/v2/users/me?context=edit');
-    if (!me.capabilities?.edit_others_posts || !me.capabilities?.publish_posts) throw new Error('المستخدم ده مالوش صلاحية على المقالات. وافق بحساب أدمن أو محرر.');
-    await secretRef(db, brandId).set({ ...cred, by: p.by, at: new Date() });
+    const cred = { url: p.url, user: String(q.user_login), pass: String(q.password), by: p.by };
+    // الاستضافة رفضت السيرفر دلوقتي: الموافقة بتتحفظ، وتبديل المفتاح بيحصل مع أول فتح للمقالات
+    await settle(db, brandId, cred).catch(e => { if (!e.hostBlocked || !e.retry) throw e; return secretRef(db, brandId).set({ ...cred, pending: true, at: new Date() }); });
     await db.doc(`${WS}/brands/${brandId}`).set({ modules: { seo: { posts: { on: true, user: cred.user, at: new Date().toISOString() } } } }, { merge: true });
     await db.collection(`${WS}/events`).add({ type: 'brand', brandId, text: `اتربطت مقالات الموقع (${new URL(p.url).host})`, by: p.by, at: new Date() });
     return `${appUrl}?wp=ok#/${brandId}/admin`;
@@ -61,13 +74,13 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
     if (action === 'start' || action === 'off') {
       if (!m?.isAdmin) throw new HttpsError('permission-denied', 'الربط لمدير النظام بس.');
       if (action === 'start') return await start(db, brandId, brand, email);
-      await secretRef(db, brandId).delete();
-      await db.doc(B).set({ modules: { seo: { posts: FieldValue.delete() } } }, { merge: true });
+      await unlink(db, brandId);
       await log('اتفصلت مقالات الموقع عن المنصة'); return { ok: true };
     }
-    const cred = (await secretRef(db, brandId).get()).data();
+    let cred = (await secretRef(db, brandId).get()).data();
     if (!cred?.pass) return { linked: false, canLink: !!m?.isAdmin && !!wooOf(brand), hasSite: !!wooOf(brand) };
     if (action === 'state') return { linked: true, user: cred.user, site: cred.url };
+    if (cred.pending) cred = await settle(db, brandId, cred);
     const wp = W.wpClient(cred), D = db.collection(`${B}/m/seo/postEdits`), metaRef = i => db.doc(`${B}/m/seo/posts/${i}`);
     if (action === 'list') {
       const rows = [];
@@ -160,5 +173,5 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
       return { post: await view(p) };
     }
     throw new HttpsError('invalid-argument', 'الطلب مش معروف.');
-  } catch (e) { if (e instanceof HttpsError) throw e; console.error('seoPosts', brandId, action, e.message); throw new HttpsError('failed-precondition', e.message); }
+  } catch (e) { if (e instanceof HttpsError) throw e; if (e.hostBlocked && e.retry) { dropInstance(req); throw new HttpsError('unavailable', BLOCKED_TEXT); } console.error('seoPosts', brandId, action, e.message); throw new HttpsError('failed-precondition', e.message); }
 });

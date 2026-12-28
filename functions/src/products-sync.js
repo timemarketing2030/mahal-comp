@@ -5,7 +5,7 @@ import { sallaGet, relayCall } from './salla-http.js';
 import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
-import { WOO_UA } from './woo-http.js';
+import { WOO_UA, hostGuard } from './woo-http.js';
 import { loadRules } from './rules.js';
 import { trendyolProducts, trendyolProduct, trendyolPriceStock, trendyolCreate, noonSession, noonCatalogCsv, parseCsv, amazonListingsTsv, parseTsv, amazonFbaStock, amazonListing, amazonPatchOffer, amazonPutListing, amazonMarketOf, noonUpsertProduct, noonUpsertPrice, noonUpdateStock } from './marketplaces.js';
 
@@ -395,33 +395,16 @@ async function noonSender(s, opts) {
   send.last = async ref => (opts._remote?.get?.(String(ref))) || pendingRow('noon', ref, { sku: ref }, { status: 'live', rawStatus: null });
   return send;
 }
-// بعض المواقع بترفض لينك المنتج الواحد (products/123) وبتقبل القايمة، فلو اترفض بنوصل لنفس المنتج من القايمة.
-// الرفض هنا = الطلب ماتنفذش، فالإعادة مابتكتبش مرتين. رقم الرد بيتسجل عشان السبب يبان.
-const REFUSED = [401, 403, 404, 406];
 function wooSender(s) {
-  const root = `${s.url}/wp-json/wc/v3/products`;
-  const call = async (path, method, payload) => {
-    const r = await fetch(root + path, { method, headers: wooH(s), ...(payload ? { body: JSON.stringify(payload) } : {}), signal: AbortSignal.timeout(payload ? 60000 : 30000) });
-    const body = await r.json().catch(() => null);
-    if (!r.ok) console.warn('woo', method, path.split('?')[0], r.status, body?.code || 'مش JSON');
-    return { r, body };
-  };
+  const guard = hostGuard();
   const send = async (action, ref, payload) => {
-    let { r, body } = await call(action === 'create' ? '' : '/' + ref, action === 'create' ? 'POST' : 'PUT', payload);
-    if (action !== 'create' && REFUSED.includes(r.status)) {
-      const b = await call('/batch', 'POST', { update: [{ ...payload, id: +ref }] }), one = b.body?.update?.[0];
-      if (b.r.ok && one && !one.error) return one;
-      if (one?.error) throw new Error(`ووكومرس رد: ${errMsg(one.error)}`);
-    }
-    if (r.status === 401 || r.status === 403) throw new Error(`ووكومرس رفض الكتابة (${r.status}): المفتاح لازم يبقى «قراءة وكتابة».`);
+    const r = await guard(await fetch(`${s.url}/wp-json/wc/v3/products${action === 'create' ? '' : '/' + ref}`, { method: action === 'create' ? 'POST' : 'PUT', headers: wooH(s), body: JSON.stringify(payload), signal: AbortSignal.timeout(60000) }));
+    const body = await r.json().catch(() => null);
+    if (r.status === 401 || r.status === 403) throw new Error('ووكومرس رفض الكتابة: المفتاح لازم يبقى «قراءة وكتابة».');
     if (!r.ok) throw new Error(`ووكومرس رد ${r.status}: ${errMsg(body)}`);
     return body || {};
   };
-  send.get = async ref => {
-    const a = await call('/' + ref, 'GET'); if (a.r.ok && a.body?.id) return a.body;
-    const b = await call(`?include=${encodeURIComponent(ref)}&per_page=1`, 'GET'); send.lastStatus = [a.r.status, b.r.status].join('/');
-    return (b.r.ok && Array.isArray(b.body) && b.body.find(p => String(p.id) === String(ref))) || {};
-  };
+  send.get = async ref => { const r = await guard(await fetch(`${s.url}/wp-json/wc/v3/products/${ref}`, { headers: wooH(s), signal: AbortSignal.timeout(30000) })); return r.ok ? await r.json() : {}; };
   return send;
 }
 

@@ -6,19 +6,29 @@ import { channelOf, senderFor } from './products-sync.js';
 import { rulesOf } from './checks.js';
 import { seoFieldIssues } from './seo-insights.js';
 import * as E from './seo-edit.js';
+import { WOO_UA, BLOCKED_TEXT, dropInstance } from './woo-http.js';
 
 const WS = 'workspaces/mahal';
 
-async function ioFor(db, brandId, brand, store) {
+const PLUGIN_DAYS = 7;
+// المنتج بيتقري الأول، وإضافة السيو بتتعرف مرة كل أسبوع: طلبات أقل على الموقع
+async function ioFor(db, brandId, brand, store, ref) {
   const { s } = await channelOf(db, WS, brand, store), send = await senderFor(store, s);
+  const read = async id => { const p = await send.get(id); if (!p?.id) throw new Error('المتجر مارجّعش المنتج ده دلوقتي. جرّب تاني.'); return p; };
+  const raw = await read(ref);
   let plugin = null;
   if (store === 'woocommerce') {
-    const r = await fetch(`${s.url}/wp-json/`, { headers: { 'User-Agent': 'MahalComp/1.0' }, signal: AbortSignal.timeout(20000) }).catch(() => null);
-    plugin = E.pluginOf(r?.ok ? (await r.json().catch(() => null))?.namespaces : null);
+    const site = db.doc(`${WS}/brands/${brandId}/m/seo/site/plugin`), known = (await site.get()).data();
+    if (known?.url === s.url && known.at > Date.now() - PLUGIN_DAYS * 864e5) plugin = known.plugin;
+    else {
+      const r = await fetch(`${s.url}/wp-json/`, { headers: { 'User-Agent': WOO_UA }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+      plugin = E.pluginOf(r?.ok ? (await r.json().catch(() => null))?.namespaces : null);
+      if (plugin) await site.set({ plugin, url: s.url, at: Date.now() });
+    }
     if (!plugin) throw new Error('مش لاقي إضافة سيو معروفة (Rank Math أو Yoast) على الموقع، أو الموقع ماردّش.');
   }
-  return { plugin, io: {
-    read: async ref => { const p = await send.get(ref); if (!p?.id) throw new Error(`المتجر مارجّعش المنتج ده دلوقتي${send.lastStatus ? ` (رد ${send.lastStatus})` : ''}. جرّب تاني.`); return p; },
+  return { plugin, raw, io: {
+    read,
     write: (ref, payload) => send('update', ref, payload) } };
 }
 
@@ -41,9 +51,9 @@ export const seoEdit = onCall({ region: 'europe-west1', timeoutSeconds: 180, mem
       ref = String(edit.ref);
     }
     if (!/^\d{1,20}$/.test(ref)) throw new HttpsError('invalid-argument', 'المنتج مش معروف.');
-    const { io, plugin } = await ioFor(db, brandId, brand, store);
+    const { io, plugin, raw } = await ioFor(db, brandId, brand, store, ref);
     if (action === 'get') {
-      const [raw, cfg] = await Promise.all([io.read(ref), db.doc(`${B}/m/products/config/journey`).get()]);
+      const cfg = await db.doc(`${B}/m/products/config/journey`).get();
       return { ref, store, ...E.viewOf(store, raw), values: E.seoOf(store, raw, plugin), limits: rulesOf(cfg.data()).seo };
     }
     if (action !== 'save' && action !== 'undo') throw new HttpsError('invalid-argument', 'الطلب مش معروف.');
@@ -69,5 +79,5 @@ export const seoEdit = onCall({ region: 'europe-west1', timeoutSeconds: 180, mem
     if (edit || !r.same) batch.set(db.collection(`${WS}/events`).doc(), { type: 'seo', brandId, text: `${edit ? 'رجّع' : 'عدّل'} سيو منتج على المتجر: ${snap.data()?.name || ref}`, by: email, byName: m?.name || email, at: new Date() });
     await batch.commit();
     return { ref, id: editId, same: !!r.same, url: r.url || null, values: r.after, issues: seoFieldIssues(r.after.title, r.after.desc, rulesOf(cfg.data()).seo) };
-  } catch (e) { if (e instanceof HttpsError) throw e; console.error('seoEdit', brandId, action, e.message); throw new HttpsError('failed-precondition', e.message); }
+  } catch (e) { if (e instanceof HttpsError) throw e; if (e.hostBlocked && e.retry) { dropInstance(req); throw new HttpsError('unavailable', BLOCKED_TEXT); } console.error('seoEdit', brandId, action, e.message); throw new HttpsError('failed-precondition', e.message); }
 });

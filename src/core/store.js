@@ -583,7 +583,7 @@ async function firebaseStore() {
     async call(name, data) {
       // المتصفح بيستنى لحد مهلة الدالة نفسها على السيرفر (لحد 9 دقايق): السحب من أمازون ونون بياخد دقيقتين (الافتراضي 70 ثانية بس)
       try { return (await fnM.httpsCallable(fnM.getFunctions(app, 'europe-west1'), name, { timeout: 540e3 })(data)).data; }
-      catch (e) { throw new Error(callError(e)); }
+      catch (e) { throw Object.assign(new Error(callError(e)), { code: e?.code }); }
     },
     // سجل النشاط: مين عمل إيه وإمتى. المدير بس اللي يقرأه (firestore.rules).
     async log(type, text, extra = {}) {
