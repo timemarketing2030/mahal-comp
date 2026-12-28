@@ -5,6 +5,7 @@
 // مين يستخدمه: المالك ومدير النظام (كل حاجة)، مدير البراند (brands[b].manager، كل البراند ده)،
 // ومدير القسم (دور manager في قسم، فريق القسم ده في البراند ده). الصلاحيات بالأدوار مش بالأسماء.
 
+import { defaultDue, dueRules, dayAdd } from './task-due.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { PRIVATE_MODULES, MANAGER_MODULES } from './roles.js';
 
@@ -123,7 +124,7 @@ export const TOOLS = [
       tasks: { type: 'array', items: S({
         assignee: str('إيميل اللي هيعملها (من أداة team)'), title: str('عنوان قصير'), details: str('التفاصيل والمطلوب بالظبط'),
         brandId: str('البراند'), module: str('القسم (id) زي orders, sales, content, ads, products, fulfillment, accounting'),
-        due: date('آخر ميعاد (اختياري)'), priority: { type: 'string', enum: ['low', 'normal', 'high'] },
+        due: date('آخر ميعاد. لو مااتحددش بيتحسب من قواعد المواعيد حسب الأهمية'), priority: { type: 'string', enum: ['low', 'normal', 'high'] },
       }, ['assignee', 'title', 'brandId']) },
       notify: { type: 'boolean', description: 'يبعت تنبيه لكل واحد بمهمته (الافتراضي نعم)' },
     }, ['tasks']),
@@ -199,7 +200,9 @@ export function newTaskNotices(tasks, ids, byName) {
 }
 
 // تجهيز مهام assign_tasks: بيرجّع المهام النضيفة أو يرمي خطأ بالسبب
-export function prepareTasks(me, members, brands, input) {
+// general = workspace.taskRules: اللي من غير ميعاد بياخد ميعاده من القواعد حسب أهميته (task-due.js)
+export function prepareTasks(me, members, brands, input, { general = null, today = null } = {}) {
+  const day = today || new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
   const list = Array.isArray(input?.tasks) ? input.tasks.slice(0, 30) : [];
   if (!list.length) throw new Error('مفيش مهام.');
   const byEmail = new Map(members.map(m => [m.email, m]));
@@ -219,10 +222,11 @@ export function prepareTasks(me, members, brands, input) {
     if (isBrandManager(who) && !ref && !isBoss(me) && !secretaryCan(me, brand.id, 'managers')) throw new Error(`${who.name || email} مدير براند: ابعتله تذكير (send_notification) مش مهمة.`);
     if (!String(t.title || '').trim()) throw new Error(`المهمة ${i + 1} من غير عنوان.`);
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
+    const priority = ['low', 'high'].includes(t.priority) ? t.priority : 'normal';
     const steps = cleanSteps(t.steps);
     return {
       assignee: email, assigneeName: who.name || email, title: String(t.title).trim().slice(0, 140), details: String(t.details || '').slice(0, 1500),
-      brandId: brand.id, brandName: brand.name || null, module, due: t.due || null, priority: ['low', 'high'].includes(t.priority) ? t.priority : 'normal',
+      brandId: brand.id, brandName: brand.name || null, module, due: t.due || defaultDue(dueRules(general, brand.taskRules), priority, day), ...(!t.due || t.dueAuto === true ? { dueAuto: true } : {}), priority,
       ...(ref ? { ref } : {}), ...(steps.length ? { steps } : {}),
     };
   });
@@ -492,12 +496,16 @@ export async function aiOnce({ cfg, system, prompt, fetchImpl = fetch }) {
 
 // ───────── متابعة المهام المتأخرة (كل يوم الصبح) ─────────
 // صاحب المهمة: تفكير كل يوم (النهارده ميعادها، أو متأخرة). اللي نزّلها: مرة واحدة أول ما تتأخر.
-export function taskFollowups(tasks, today) {
+// remindOf(t) = تذكير قبل الميعاد بكام يوم (0 = لأ)
+export function taskFollowups(tasks, today, remindOf = () => 0) {
   const out = [], mark = [];
   for (const t of tasks) {
     if (t.done || t.cancelled || !t.assignee || !/^\d{4}-\d{2}-\d{2}$/.test(t.due || '')) continue;
     if (t.due === today) out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⏰ النهارده آخر ميعاد: ${t.title}`, body: t.details || '', id: t.id });
-    else if (t.due < today) {
+    else if (t.due > today) {
+      const n = remindOf(t);
+      if (n > 0 && dayAdd(today, n) === t.due) out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `📅 ${n === 1 ? 'بكرة' : n === 2 ? 'بعد يومين' : `بعد ${n} يوم`} آخر ميعاد: ${t.title}`, body: 'لو محتاج وقت زيادة اطلبه من دلوقتي من زرار «📅 محتاج وقت» في صفحتي.', id: t.id });
+    } else {
       const late = Math.round((Date.parse(today) - Date.parse(t.due)) / dayMs);
       out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
       if (!t.overdueNotified && t.by && t.by !== 'system' && t.by !== t.assignee) {

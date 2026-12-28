@@ -4,6 +4,7 @@ import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
 import { taskFlow, roasView } from '../shared/task-stage.js';
+import { askDue, moveDue, defaultDue, dueRules } from '../shared/task-due.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 
@@ -132,7 +133,12 @@ function demoStore() {
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email);
         if (data.action === 'open') return (db.tasks || []).filter(t => !t.cancelled && (!t.done || (data.review && !t.approvedAt)) && (!data.brandId || t.brandId === data.brandId));
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
-        if (data.action === 'create') { const n0 = (db.tasks ||= []).length; for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
+        if (['askDue', 'setDue', 'refuseDue'].includes(data.action)) { // التجريبي: طلب الوقت والرد عليه
+          const t = (db.tasks || []).find(x => x.id === data.id), day = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10); if (!t) throw new Error('المهمة مش موجودة.');
+          const up = data.action === 'askDue' ? askDue(t, user?.email, data, day) : data.action === 'setDue' ? moveDue(t, data.due, day) : { dueAsk: null };
+          Object.assign(t, up); save(); return { ok: true, ...up };
+        }
+        if (data.action === 'create') { const n0 = (db.tasks ||= []).length; for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, due: t.due || defaultDue(dueRules(db.workspace?.taskRules, db.brands.find(b => b.id === t.brandId)?.taskRules), t.priority, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)), assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); return { done: `اتنزّلت ${data.tasks.length} مهمة.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
         if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = data.add ? [...(t.steps || []), { id: 's' + Date.now(), text: data.add, done: null, by: user?.email }] : data.drop ? t.steps.filter(s => s.id !== data.step) : t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); if (t.assignee === user?.email) { const n = new Date().toISOString(); t.seenAt ||= n; t.viewedAt ||= n; if (data.done) t.stepAt = n; } save(); return { ok: true, steps: t.steps }; }
         if (data.action === 'done') {
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); t.seenAt ||= t.doneAt; t.viewedAt ||= t.doneAt; if (data.decision) t.handoff.decision = data.decision;

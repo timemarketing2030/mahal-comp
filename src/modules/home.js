@@ -1,3 +1,4 @@
+import { askDueBtn, canAskDue, dueAskBox, movedText } from '../core/task-due.js';
 import { h, card, money, empty, dateShort } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { isHandPost, handPostBox } from '../core/hand-post.js';
@@ -158,6 +159,9 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : isHandPost(t) ? '✓ نزلت' : '✓ خلصت')];
   // «استلمت» بتعرّف اللي نزّلها إنها وصلت (في التودو الزرار على السطر نفسه)
   const seen = canGet(t) && !inList ? gotBtn(store, t, b => b.replaceWith(h('span', { class: 'pill purple' }, '✋ استلمتها'))) : null;
+  // «📅 محتاج وقت»: طلب ميعاد جديد بسبب، والرد من اللي نزّلها
+  const askBox = h('div', {}), wait = h('span', {}), drawAsk = () => { askBox.replaceChildren(dueAskBox(store, t) || ''); wait.replaceChildren(canAskDue(t, t.assignee) && !t.dueAsk ? askDueBtn(store, t, drawAsk) : ''); };
+  drawAsk();
   li.append(h('div', {},
     inList ? (t.brandId && !isHandPost(t) ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId && !isHandPost(t) ? 'a' : 'b', t.brandId && !isHandPost(t) ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
@@ -168,9 +172,9 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     isHandPost(t) ? handPostBox(t) : null,
     !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
-    h('small', { class: 'muted' }, t.byName ? 'من ' + t.byName : '', t.due ? ' · لحد ' + t.due : '')),
+    h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), askBox),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen,
-      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, ...done));
+      t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, wait, ...done));
   return li;
 }
 
