@@ -1,4 +1,5 @@
 // «🗂️ الأقسام»: الكلام اللي فوق منتجات القسم وعنوانه ووصفه في جوجل، على موقع ووردبريس نفسه (السيرفر: seoPosts).
+import { siteCall } from './site-call.js';
 import { h, empty } from '../../core/ui.js';
 import { uiConfirm, uiError } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
@@ -6,7 +7,7 @@ import { counted } from './edit-seo.js';
 import { bodyEditor } from './post-body.js';
 import { NOT_ON } from './posts.js';
 
-const act = ({ store, brand }, data) => store.call('seoPosts', { brandId: brand.id, ...data });
+const act = ({ store, brand }, data) => siteCall(store, 'seoPosts', { brandId: brand.id, ...data });
 
 export function catsTab(ctx) {
   const wrap = h('div', {}), show = (...x) => wrap.replaceChildren(...x.flat().filter(Boolean));

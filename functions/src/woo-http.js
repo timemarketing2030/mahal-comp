@@ -18,3 +18,18 @@ export async function wooGet(url, headers, fetchFn = fetch) {
   if (!r.ok) throw await wooError(r);
   return { body: await r.json(), headers: r.headers };
 }
+
+// الحجب بيبقى على عنوان النسخة الشغالة من الدالة. لو أول طلب اترفض (يعني ماحصلش أي كتابة) الشاشة بتعيد لوحدها،
+// والنسخة دي بتقفل نفسها بعد ما الرد يوصل عشان الإعادة تاخد نسخة بعنوان تاني.
+// guard(): يتلف على كل رد؛ بيفهم الحجب ويقول هل الإعادة آمنة.
+export function hostGuard() {
+  let passed = false;
+  return async r => {
+    if (r.status !== 403) { passed = true; return r; }
+    const e = await wooError(r.clone()); if (!e.hostBlocked) { passed = true; return r; }
+    console.warn('hostBlocked', new URL(r.url || 'https://unknown').pathname, e.message);
+    throw Object.assign(e, { retry: !passed });
+  };
+}
+export const BLOCKED_TEXT = 'حماية استضافة الموقع رفضت سيرفر المنصة. جرّب تاني بعد دقيقة.';
+export function dropInstance(req, exit = () => process.exit(1)) { const res = req?.rawRequest?.res; if (res?.once) res.once('finish', () => setTimeout(exit, 50)); }
