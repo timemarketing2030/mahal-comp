@@ -6,7 +6,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { makeNotifier } from './notify.js';
 import * as J from './journey.js';
 import { modRole } from './roles.js';
-import { itemId } from './products.js';
+import { itemId, pinSrc } from './products.js';
 import { writeDriveDoc } from './products-sync.js';
 import { prefixesFrom, templatesFrom, mapRequest, mapProduct } from './journey-legacy.js';
 
@@ -64,6 +64,30 @@ export async function newRequest(D, brandId, cfg, who, a, extra = {}) {
   await tell(brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, q, 'request'), q, who.email));
   return code;
 }
+
+// مصدر النوتات: المنتجات اللي نوتاتها مكتوبة (برا الترانزاكشن، قراية بس)
+async function loadNotes(D, base) {
+  try {
+    const [its, rqs] = await Promise.all([D.collection(`${base}/items`).select('sku', 'name', 'deleted', 'journey.req', 'journey.data.fragNotes').get(), D.collection(`${base}/requests`).select('name').get()]);
+    return { items: its.docs.map(d => d.data()), reqs: Object.fromEntries(rqs.docs.map(d => [d.id, d.data()])) };
+  } catch (e) { console.warn('notes', e.message); return null; }
+}
+function fillNotes(cfg, item, reqName, src) {
+  const d = item.journey.data;
+  // ➕ وزن تاني: النوتات بتتاخد من المنتج الأصلي على طول
+  if (!d.fragNotes && d.sizeOf && src) {
+    const o = src.items.find(x => !x.deleted && x.sku === d.sizeOf)?.journey?.data?.fragNotes;
+    if (o) { d.fragNotes = o; d.notesFrom = d.sizeOf; }
+  }
+  // 🌸 النوتات تلقائي من منتج مستوحى من نفس العطر (لو القسم قالبه فيه نوتات)
+  if (!d.fragNotes && src) {
+    const m = J.notesMatch(cfg, { name: item.name, category: item.category, reqName }, src.items, src.reqs);
+    if (m) { d.fragNotes = { top: m.top, heart: m.heart, base: m.base }; d.notesFrom = m.from; }
+  }
+}
+const lineRow = (cfg, L, id, category) => ({ id, name: str(L.name, 300), category: str(L.category, 200) || null, size: str(L.size, 100) || null,
+  weight: numOrNull(L.weight), price: numOrNull(L.price), salePrice: numOrNull(L.salePrice), ship: str(L.ship, 100) || null, notes: str(L.notes, 3000) || null, skuWanted: str(L.skuWanted, 60) || null,
+  props: J.lineProps(cfg, str(L.category, 200) || category, L.props), sizeOf: str(L.sizeOf, 60) || null });
 
 export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const a = req.data || {};
@@ -144,9 +168,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
             return { ok: true };
           }
           if (i >= 0 && lines[i].sku) throw new HttpsError('failed-precondition', `السطر ده اتعمله منتج (${lines[i].sku})، عدّله من الكتالوج.`);
-          const row = { id: i >= 0 ? lines[i].id : 'L' + Date.now().toString(36), name: str(L.name, 300), category: str(L.category, 200) || null, size: str(L.size, 100) || null,
-            weight: numOrNull(L.weight), price: numOrNull(L.price), salePrice: numOrNull(L.salePrice), ship: str(L.ship, 100) || null, notes: str(L.notes, 3000) || null, skuWanted: str(L.skuWanted, 60) || null,
-            props: J.lineProps(cfg, str(L.category, 200) || q.category, L.props), sizeOf: str(L.sizeOf, 60) || null };
+          const row = lineRow(cfg, L, i >= 0 ? lines[i].id : 'L' + Date.now().toString(36), q.category);
           if (i >= 0) lines[i] = { ...lines[i], ...row }; else lines.push(row);
           tx.update(ref, { lines, at: nowIso(), by: who.email });
           if ('cost' in L) tx.set(cref, { lines: { [row.id]: numOrNull(L.cost) }, code }, { merge: true });
@@ -162,12 +184,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
       case 'start': {
         if (!J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'التسعير مش دورك.');
         const code = str(a.id, 60), ref = D.doc(`${base}/requests/${code}`), cref = D.doc(`${base}/costs/req__${code}`);
-        // مصدر النوتات: المنتجات اللي نوتاتها مكتوبة (برا الترانزاكشن، قراية بس)
-        let noteSrc = null;
-        try {
-          const [its, rqs] = await Promise.all([D.collection(`${base}/items`).select('sku', 'name', 'deleted', 'journey.req', 'journey.data.fragNotes').get(), D.collection(`${base}/requests`).select('name').get()]);
-          noteSrc = { items: its.docs.map(d => d.data()), reqs: Object.fromEntries(rqs.docs.map(d => [d.id, d.data()])) };
-        } catch (e) { console.warn('notes', e.message); }
+        const noteSrc = await loadNotes(D, base);
         const out = await D.runTransaction(async tx => {
           const [qs, cs, all] = await Promise.all([tx.get(ref), tx.get(cref), tx.get(D.collection(`${base}/items`).select('sku', 'deleted'))]);
           const q = qs.data(); if (!q) throw new HttpsError('not-found', 'الطلب مش موجود.');
@@ -177,16 +194,7 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
           const cost = cs.data()?.lines?.[lines[i].id] ?? null;
           const { sku, item } = J.startProduct(cfg, q, lines[i], { skus, cost, by: who.email });
           const id = itemId(sku);
-          // ➕ وزن تاني: النوتات بتتاخد من المنتج الأصلي على طول
-          if (!item.journey.data.fragNotes && item.journey.data.sizeOf && noteSrc) {
-            const o = noteSrc.items.find(x => !x.deleted && x.sku === item.journey.data.sizeOf)?.journey?.data?.fragNotes;
-            if (o) { item.journey.data.fragNotes = o; item.journey.data.notesFrom = item.journey.data.sizeOf; }
-          }
-          // 🌸 النوتات تلقائي من منتج مستوحى من نفس العطر (لو القسم قالبه فيه نوتات)
-          if (!item.journey.data.fragNotes && noteSrc) {
-            const m = J.notesMatch(cfg, { name: item.name, category: item.category, reqName: q.name }, noteSrc.items, noteSrc.reqs);
-            if (m) { item.journey.data.fragNotes = { top: m.top, heart: m.heart, base: m.base }; item.journey.data.notesFrom = m.from; }
-          }
+          fillNotes(cfg, item, q.name, noteSrc);
           item.journey.log = [{ at: nowIso(), by: who.email, byName: who.name, text: `بدأ المنتج من ${code}` }];
           if (all.docs.some(d => d.id === id && !d.data().deleted)) throw new HttpsError('already-exists', `الكود ${sku} موجود.`);
           tx.set(D.doc(`${base}/items/${id}`), { ...item, at: nowIso(), by: who.email });
@@ -198,6 +206,54 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         await event(a.brandId, who, `بدأ منتج ${out.sku} من ${code}`);
         { const it = (await D.doc(`${base}/items/${out.id}`).get()).data(); await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, null, it, 'product'), it, who.email)); }
         return { ok: true, ...out };
+      }
+      // ⚡ إضافة منتج مباشر: طلب وسطر ومنتج في خطوة واحدة من غير بحث (الكلمات المفتاحية بتروح لصاحبها بالتوازي)
+      case 'direct': {
+        if (!J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'الإضافة المباشرة لصاحب دور التسعير.');
+        const L = a.line || {}, category = str(L.category, 200), noteSrc = await loadNotes(D, base);
+        const out = await D.runTransaction(async tx => {
+          const [rq, all] = await Promise.all([tx.get(D.collection(`${base}/requests`).select()), tx.get(D.collection(`${base}/items`).select('sku', 'deleted'))]);
+          const code = J.nextReqCode(rq.docs.map(d => d.id)), line = lineRow(cfg, { ...L, sizeOf: null }, 'L' + Date.now().toString(36), category), cost = numOrNull(L.cost);
+          const { sku, item } = J.startProduct(cfg, { code, category }, line, { skus: all.docs.map(d => d.data().sku).filter(Boolean), cost, by: who.email });
+          const id = itemId(sku);
+          if (all.docs.some(d => d.id === id && !d.data().deleted)) throw new HttpsError('already-exists', `الكود ${sku} موجود.`);
+          fillNotes(cfg, item, line.name, noteSrc);
+          item.journey.log = [{ at: nowIso(), by: who.email, byName: who.name, text: `ضاف المنتج مباشر (${code})` }];
+          const req = J.directRequest(cfg, { code, name: line.name, category, notes: line.notes, line: { ...line, sku, itemId: id, startedAt: nowIso() } }, who);
+          tx.set(D.doc(`${base}/requests/${code}`), req);
+          tx.set(D.doc(`${base}/items/${id}`), { ...item, at: nowIso(), by: who.email });
+          if (cost != null) { tx.set(D.doc(`${base}/costs/${id}`), { cost, sku }); tx.set(D.doc(`${base}/costs/req__${code}`), { lines: { [line.id]: cost }, code }); }
+          return { sku, id, code, item, req };
+        });
+        await event(a.brandId, who, `ضاف منتج مباشر ${out.sku}: ${str(L.name, 80)}`);
+        await tell(a.brandId, who, [...J.notifyPlan(cfg, J.newlyOpen(cfg, null, out.item, 'product'), out.item, who.email), ...J.notifyPlan(cfg, J.newlyOpen(cfg, null, out.req, 'request'), out.req, who.email)]);
+        return { ok: true, sku: out.sku, id: out.id, code: out.code };
+      }
+      // 🔄 تحديث منتج حالي: المراحل المختارة بس بتروح لأصحابها بملاحظة وبعدها الاعتماد. السعر لوحده بيتكتب على طول ويستنى الرفع
+      case 'update': {
+        if (!J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'تحديث المنتجات لصاحب دور التسعير.');
+        const id = str(a.id, 150), ref = D.doc(`${base}/items/${id}`);
+        const out = await D.runTransaction(async tx => {
+          const [snap, rq] = await Promise.all([tx.get(ref), tx.get(D.collection(`${base}/requests`).select())]);
+          const cur = snap.data(), r = J.startUpdate(cfg, cur, a, who), patch = { ...r.patch };
+          const pc = pinSrc(cur); if (pc) patch.perChannel = pc;
+          let q = null;
+          if (r.needReq) {
+            const code = J.nextReqCode(rq.docs.map(d => d.id));
+            q = J.directRequest(cfg, { code, name: cur.name, category: cur.category, kind: 'update', line: { id: 'L' + Date.now().toString(36), name: str(cur.name, 300), category: cur.category || null, price: cur.price ?? null, salePrice: cur.salePrice ?? null, sku: cur.sku, itemId: id } }, who);
+            patch.journey = { ...patch.journey, req: code };
+            tx.set(D.doc(`${base}/requests/${code}`), q);
+          }
+          const log = { at: nowIso(), by: who.email, byName: who.name, text: r.log };
+          if (patch.journey) patch.journey = { ...patch.journey, log: [...(cur.journey?.log || []), log] };
+          else if (cur.journey) patch['journey.log'] = FieldValue.arrayUnion(log);
+          tx.update(ref, { ...patch, at: nowIso(), by: who.email });
+          if ('cost' in a) tx.set(D.doc(`${base}/costs/${id}`), { cost: numOrNull(a.cost), sku: cur.sku }, { merge: true });
+          return { cur, q, log: r.log, steps: r.steps, doc: J.applyPatch(cur, r.patch) };
+        });
+        await event(a.brandId, who, `${out.cur.sku}: ${out.log}`);
+        if (out.steps.length) await tell(a.brandId, who, [...J.notifyPlan(cfg, J.newlyOpen(cfg, null, out.doc, 'product'), out.doc, who.email), ...(out.q ? J.notifyPlan(cfg, J.newlyOpen(cfg, null, out.q, 'request'), out.q, who.email) : [])]);
+        return { ok: true, steps: out.steps, sku: out.cur.sku };
       }
       // منتج متسجّل بس لسه مابدأش (جاي من النظام القديم من غير 🚀)
       case 'launch': {

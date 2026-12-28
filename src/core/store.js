@@ -809,6 +809,22 @@ async function demoJourney(db, user, a, save) {
     lines[i] = { ...lines[i], sku, itemId: id }; put('requests', a.id, { lines });
     return { ok: true, sku, id };
   }
+  if (a.act === 'direct') {
+    const L = a.line || {}, code = J.nextReqCode(Object.keys(M.requests)), n = v => v === '' || v == null ? null : +v;
+    const line = { id: 'L' + Date.now().toString(36), name: L.name || '', category: L.category || null, size: L.size || null, price: n(L.price), salePrice: n(L.salePrice), weight: n(L.weight), notes: L.notes || null, props: J.lineProps(cfg, L.category, L.props) };
+    const { sku, item } = J.startProduct(cfg, { code, category: L.category }, line, { skus: Object.values(M.items).map(x => x.sku), cost: n(L.cost), by: who.email });
+    const id = sku.replace(/[\/\s#?]+/g, '_');
+    M.items[id] = { ...item, at: now, by: who.email }; M.costs[id] = { cost: n(L.cost), sku }; M.costs['req__' + code] = { lines: { [line.id]: n(L.cost) } };
+    M.requests[code] = J.directRequest(cfg, { code, name: line.name, category: L.category, notes: line.notes, line: { ...line, sku, itemId: id } }, who);
+    save(); return { ok: true, sku, id, code };
+  }
+  if (a.act === 'update') {
+    const P = await import('../modules/products/model.js'), cur = M.items[a.id], r = J.startUpdate(cfg, cur, a, who), pc = P.pinSrc(cur), patch = { ...r.patch, ...(pc ? { perChannel: pc } : {}) };
+    if (r.needReq) { const code = J.nextReqCode(Object.keys(M.requests)); M.requests[code] = J.directRequest(cfg, { code, name: cur.name, category: cur.category, kind: 'update', line: { id: 'L1', name: cur.name, sku: cur.sku, itemId: a.id } }, who); patch.journey = { ...patch.journey, req: code }; }
+    put('items', a.id, patch);
+    if ('cost' in a) { M.costs[a.id] = { cost: +a.cost, sku: cur.sku }; save(); }
+    return { ok: true, steps: r.steps, sku: cur.sku };
+  }
   if (a.act === 'launch') { put('items', a.id, { 'journey.pending': false, 'journey.startedAt': now }); return { ok: true }; }
   if (a.act === 'team') return { seen: Object.fromEntries((db.sessions || []).map(x => [x.email, x.lastSeen])) };
   if (a.act === 'files') { const files = Object.fromEntries(J.driveFilesDue(M.items[a.id]).map(f => [f.key, 'https://docs.google.com/'])); put('items', a.id, Object.fromEntries(Object.entries(files).map(([k, u]) => ['journey.files.' + k, u]))); return { ok: true, files }; }

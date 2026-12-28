@@ -540,6 +540,14 @@ export function keepSrc(it, before, channels) {
   for (const c of channels) pc[c] = { ...(pc[c] || {}), src: { ...before, ...(pc[c]?.src || {}) } };
   return pc;
 }
+// قبل ما منتج مرفوع يدخل تحديث: كل منصة هو عليها بتاخد بصمة المحتوى الحالي، عشان تعديلاته بعد الاعتماد تستنى الرفع عليها
+export function pinSrc(it) {
+  const on = PRODUCT_CHANNELS.filter(c => it?.links?.[c]?.ref || it?.listed?.[c]);
+  if (!on.length) return it?.perChannel || null;
+  const now = srcSig(it), pc = { ...(it.perChannel || {}) };
+  for (const c of on) pc[c] = { ...(pc[c] || {}), src: { ...now, ...(pc[c]?.src || {}) } };
+  return pc;
+}
 // قيم اتاخدت من المنصة للكتالوج: بصمة المنصة دي بتمشي معاها في الحقول دي بس (مش تعديل مستني يترفع عليها)
 export function tookFrom(it, channel, fields = null, before = null) {
   const now = srcSig(it), f = fields ? SRC_FIELDS.filter(x => fields.includes(x) || (x === 'price' && fields.includes('salePrice'))) : SRC_FIELDS;

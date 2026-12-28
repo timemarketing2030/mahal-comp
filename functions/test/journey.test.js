@@ -383,3 +383,38 @@ test('مرحلة رجعت: بيتسجّل اللي اتغيّر، أو إنها 
   assert.match(J.fixedPlan(c, back, ok, 'seo', 's@x')[0].body, /اللي اتغيّر/);
   assert.equal(J.changedSince(J.stepById(c, 'seo'), { note: 'قديمة' }, doc), null);
 });
+
+test('إضافة مباشرة: المنتج يبدأ والكلمات المفتاحية بس بتفضل عند صاحبها، ومن غير تنبيه تسعير', () => {
+  const line = { id: 'L1', name: 'دهن مباشر', price: 200 };
+  const { sku, item } = J.startProduct(cfg, { code: 'REQ-009', category: 'دهن العود' }, line, { skus: [], cost: 50, by: 'boss@x.com' });
+  const q = J.directRequest(cfg, { code: 'REQ-009', name: line.name, category: 'دهن العود', line: { ...line, sku } }, W('boss@x.com'));
+  assert.deepEqual(J.openSteps(cfg, item, 'product').map(s => s.id), ['desc', 'images', 'store', 'seo']);
+  assert.deepEqual(J.myTasks(cfg, W('seo@x.com'), [q], []).map(t => t.step.id), ['research']);
+  assert.deepEqual(J.myTasks(cfg, W('sug@x.com'), [q], []), []);
+  const q2 = J.applyPatch(q, J.act(cfg, W('seo@x.com'), { kind: 'req', step: 'research', op: 'done', values: { 'j:keywords': 'دهن' } }, q).patch);
+  assert.deepEqual(J.myTasks(cfg, null, [q2], [], { all: true }), []);
+  assert.deepEqual(J.newlyOpen(cfg, q, q2, 'request'), []);
+});
+
+test('تحديث منتج حالي: المختار بس يرجع لصاحبه، وبعد الاعتماد يرجع لحالته', () => {
+  const boss = W('boss@x.com'), it = { sku: 'Dhn_1', name: 'دهن', category: 'دهن العود', price: 100, salePrice: null, images: ['a'], status: 'live', links: { salla: { ref: '1' } } };
+  assert.throws(() => J.startUpdate(cfg, it, { steps: {} }, boss), /اختار إيه/);
+  assert.throws(() => J.startUpdate(cfg, it, { steps: { approve: '' } }, boss), /ماينفعش/);
+  assert.throws(() => J.startUpdate(cfg, { ...it, status: 'journey' }, { steps: { images: '' } }, boss), /في الرحلة/);
+  assert.throws(() => J.startUpdate(cfg, it, { price: 100, salePrice: 120 }, boss), /أقل من السعر/);
+  assert.throws(() => J.startUpdate(cfg, { ...it, variantOf: 'Dhn_0' }, { steps: { images: '' } }, boss), /وزن تاني/);
+  const p = J.startUpdate(cfg, it, { price: '90', salePrice: '' }, boss);
+  assert.deepEqual([p.patch, p.steps, p.needReq], [{ price: 90 }, [], false]);
+  // صور بس: مفيش طلب كلمات، والوصف والسيو القدام مايقفلوش الاعتماد
+  const r = J.startUpdate(cfg, it, { steps: { images: 'خلفية بيضا' } }, boss); assert.equal(r.needReq, false);
+  let d = J.applyPatch(it, r.patch);
+  assert.deepEqual(J.openSteps(cfg, d, 'product').map(s => s.id), ['images']);
+  assert.match(J.notifyPlan(cfg, J.newlyOpen(cfg, null, d, 'product'), d, boss.email)[0].title, /تحديث مطلوب: الصور/);
+  d = J.applyPatch(d, J.act(cfg, W('d@x.com'), { kind: 'item', step: 'images', op: 'done', values: { images: ['b'] } }, d).patch);
+  assert.deepEqual(J.openSteps(cfg, d, 'product').map(s => s.id), ['approve']);
+  d = J.applyPatch(d, J.act(cfg, MGR, { kind: 'item', step: 'approve', op: 'done', values: {} }, d).patch);
+  assert.equal(d.status, 'live'); assert.equal(J.updating(d), null);
+  // السيو: المراجعة بترجع معاه، ومحتاج كلمات مفتاحية
+  const s = J.startUpdate(cfg, it, { steps: { seo: '' } }, boss); assert.equal(s.needReq, true);
+  const e = J.applyPatch(it, s.patch); assert.equal(J.isDone(e, 'review'), false); assert.equal(J.isDone(e, 'desc'), true);
+});
