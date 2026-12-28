@@ -3,6 +3,7 @@ import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
 import { approveToast } from './task-undo.js';
 import { taskStage, msOf } from '../shared/task-stage.js';
+import { kidsList } from './task-link.js';
 
 export { taskStage };
 const CLS = { new: 'orange', viewed: 'blue', got: 'purple', doing: 'purple', done: 'green', approved: 'green', cancelled: 'gray' };
@@ -17,8 +18,9 @@ export function stageLine(t) {
   return h('details', { class: 'tk-stage' },
     h('summary', {}, h('span', { class: 'pill ' + CLS[s.key] }, s.icon, ' ', s.label), h('small', { class: 'muted' }, [ago(s.since), s.at ? `واقف عند: ${s.at}` : ''].filter(Boolean).map(x => ' · ' + x).join(''))),
     h('ul', {}, row('📨', 'نزلت', t.at), t.viewedAt ? row('👁️', 'شافها', t.viewedAt) : h('li', { class: 'muted' }, '👁️ لسه ماشافهاش'), t.seenAt ? row('✋', 'استلمها', t.seenAt) : t.done ? null : h('li', { class: 'muted' }, '✋ لسه مااستلمهاش'),
+      row('▶️', 'بدأ شغل فيها', t.startedAt),
       (t.steps || []).map(x => h('li', { class: x.done ? '' : 'muted' }, x.done ? '✓ ' : '☐ ', x.text, typeof x.done === 'string' ? h('small', { class: 'muted' }, ' ' + when(x.done)) : null)),
-      row('⏰', 'اتفكّر بيها', t.nudgedAt), row('↩️', 'رجعتله للتعديل', t.reworkAt), row('✅', 'خلصت', t.done && t.doneAt), row('👍', 'اتعتمدت', t.approvedAt)));
+      row('⏰', 'اتفكّر بيها', t.nudgedAt), row('↩️', 'رجعتله للتعديل', t.reworkAt), row('✅', 'خلصت', t.done && t.doneAt), row('👍', 'اتعتمدت', t.approvedAt)), kidsList(null, t));
 }
 
 // «✋ استلمت» لصاحب المهمة: بضغطة، وبتوصل للي بيتابع

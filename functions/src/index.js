@@ -55,6 +55,7 @@ import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
 import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
+import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -2797,7 +2798,7 @@ async function executeAction(me, kind, p) {
     if (p.cancel) Object.assign(up, { done: true, cancelled: true, doneAt: new Date() });
     if (p.due) Object.assign(up, moveDue(t, p.due, riyadhDay()));
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
-    await ref.update(up);
+    await ref.update(up); await syncParent(p.taskId);
     if (p.done || p.cancel) await handMark(t, p.cancel ? 'cancelled' : 'published');
     if (p.done || p.cancel || p.assignee) await Promise.all(['task:', 'taskdue:', 'taskoverdue:'].map(k => clearNotices(k + p.taskId)));
     if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
@@ -2910,10 +2911,47 @@ export const assistantAct = onCall({ region: 'europe-west1', timeoutSeconds: 120
 });
 
 // مهام مباشرة من غير المساعد. {action: 'create', tasks, notify} | {action: 'step', id, step, done | drop | add} | {action: 'done' | 'reopen' | 'approve' | 'unapprove' | 'rework', id} | {action: 'mine'} (اللي نزّلتها)
-const TODO_SYNC = ['done', 'seen', 'step', 'reopen', 'approve', 'unapprove', 'rework'];
+const TODO_SYNC = ['done', 'seen', 'start', 'step', 'reopen', 'approve', 'unapprove', 'rework'];
+// حالة المهمة الموزّعة بتتكتب على الأصلية المربوطة بيها، واللي فوقها كمان لو مربوطة
+async function syncParent(id, depth = 0) {
+  try {
+    const kid = db.doc(`${WS}/tasks/${id}`), up = await db.runTransaction(async tx => {
+      const k = (await tx.get(kid)).data(); if (!k?.parentId) return null;
+      const pref = db.doc(`${WS}/tasks/${k.parentId}`), p = (await tx.get(pref)).data();
+      if (!p?.kids?.some(x => x.id === id)) return null;
+      const kids = withKid(p.kids, { id, ...k });
+      if (JSON.stringify(kids) !== JSON.stringify(p.kids)) tx.update(pref, { kids });
+      return k.parentId;
+    });
+    if (up && depth < 5) await syncParent(up, depth + 1);
+  } catch (e) { console.warn('task parent', id, e.message); }
+}
+// ربط مهمة موزّعة بالأصلية أو فكّها (off). بيرجّع kids الجديدة
+async function linkKid(me, parentId, kidId, off = false) {
+  const col = db.collection(`${WS}/tasks`), pref = col.doc(parentId), kref = col.doc(kidId);
+  const kids = await db.runTransaction(async tx => {
+    const [pd, kd] = await tx.getAll(pref, kref), p = pd.exists && { id: parentId, ...pd.data() }, k = kd.exists && { id: kidId, ...kd.data() };
+    if (off) {
+      if (!p || p.assignee !== me.email) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+      const left = (p.kids || []).filter(x => x.id !== kidId);
+      tx.update(pref, { kids: left }); if (k?.parentId === parentId) tx.update(kref, { parentId: null });
+      return left;
+    }
+    const above = [];
+    for (let up = p?.parentId; up && above.length < 10 && !above.includes(up);) { above.push(up); up = (await tx.get(col.doc(up))).data()?.parentId; }
+    const no = linkBlock(p || null, k || null, me.email, above);
+    if (no) throw new HttpsError('failed-precondition', no);
+    const l = withKid(p.kids, k);
+    tx.update(pref, { ...gotPatch(p, new Date()), kids: l }); tx.update(kref, { parentId });
+    return l;
+  });
+  await syncParent(parentId); await syncTodoCard(parentId);
+  return kids;
+}
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const r = await teamTaskRun(req), id = String(req.data?.id || '').replace(/\//g, '');
   if (id && TODO_SYNC.includes(req.data?.action)) await syncTodoCard(id);
+  if (id && [...TODO_SYNC, 'setDue'].includes(req.data?.action)) await syncParent(id);
   return r;
 });
 async function teamTaskRun(req) {
@@ -2936,9 +2974,30 @@ async function teamTaskRun(req) {
     return { ok: true, id: ref.id, doc };
   }
   if (action === 'create') {
-    const [members, brands] = await Promise.all([allMembers(), allBrands()]);
+    const [members, brands] = await Promise.all([allMembers(), allBrands()]), parentId = String(req.data?.parentId || '').replace(/\//g, '');
     let p; try { p = await prepareAction(me, 'assign_tasks', req.data, members, brands); } catch (e) { throw new HttpsError('permission-denied', e.message); }
-    return executeAction(me, 'assign_tasks', p);
+    if (!parentId) return executeAction(me, 'assign_tasks', p);
+    // موزّعة من مهمة عليه: بنتأكد إن الربط ينفع قبل ما تنزل
+    const top = (await db.doc(`${WS}/tasks/${parentId}`).get()).data();
+    if (!canHoldKids(top, me.email)) throw new HttpsError('failed-precondition', 'المهمة الأصلية مش عليك أو اتقفلت. شيل الربط ونزّلها عادي.');
+    if (p.tasks.some(t => t.assignee === me.email)) throw new HttpsError('failed-precondition', 'المربوطة لازم تبقى على حد تاني.');
+    if ((top.kids || []).length + p.tasks.length > MAX_KIDS) throw new HttpsError('failed-precondition', `أقصى حاجة ${MAX_KIDS} مهمة مربوطة.`);
+    const r = await executeAction(me, 'assign_tasks', p);
+    try { for (const id of r.ids) await linkKid(me, parentId, id); } catch (e) { console.warn('link new', e.message); return { ...r, done: `${r.done} بس الربط بالأصلية ماكملش، اربطها من المهمة نفسها.` }; }
+    return { ...r, done: `${r.done} ومربوطة بمهمتك.` };
+  }
+  // ربط مهمة وزّعتها بمهمة عليك، أو فكّها: {id: الأصلية، kid، off?}
+  if (action === 'link') {
+    const id = String(req.data?.id || '').replace(/\//g, ''), kid = String(req.data?.kid || '').replace(/\//g, '');
+    if (!id || !kid) throw new HttpsError('invalid-argument', 'اختار المهمة.');
+    return { ok: true, kids: await linkKid(me, id, kid, req.data?.off === true) };
+  }
+  // «▶️ شغال عليها» أو وقّفها (on: false)
+  if (action === 'start') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!canStart(t, me.email)) throw new HttpsError('failed-precondition', 'المهمة مش عليك أو اتقفلت.');
+    await ref.update(req.data?.on === false ? { startedAt: null } : { ...gotPatch(t, new Date()), startedAt: new Date() });
+    return { ok: true };
   }
   if (action === 'done') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
@@ -3014,7 +3073,7 @@ async function teamTaskRun(req) {
     const docs = (await db.getAll(...ids.map(i => db.doc(`${WS}/tasks/${i}`)))).filter(d => d.exists && d.data().assignee === me.email && !d.data().done && !d.data().viewedAt);
     if (docs.length) { const b = db.batch(); docs.forEach(d => b.update(d.ref, gotPatch(d.data(), new Date(), true))); await b.commit(); }
     const cards = new Map(docs.filter(d => d.data().talk?.msg).map(d => [d.data().talk.msg, d.id])); // كذا بند في نفس الكارت = تحديث واحد
-    await Promise.all([...cards.values()].map(syncTodoCard));
+    await Promise.all([...[...cards.values()].map(syncTodoCard), ...docs.filter(d => d.data().parentId).map(d => syncParent(d.id))]);
     return { ok: true };
   }
   if (action === 'seen') {
@@ -3084,7 +3143,7 @@ async function teamTaskRun(req) {
     }
     if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
     const later = reworkDue(t, await taskRulesOf(t.brandId), riyadhDay());
-    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
+    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, startedAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
@@ -3097,7 +3156,7 @@ async function teamTaskRun(req) {
     const [s, fin] = await Promise.all([T.where('done', '==', false).limit(500).get(), req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
     const seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
@@ -3125,8 +3184,11 @@ async function teamTaskRun(req) {
   }
   if (action === 'mine') {
     const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
-    return s.docs.map(d => ({ id: d.id, ...d.data() })).map(t => ({ ...t, ...stageTimes(t) }))
+    const l = s.docs.map(d => ({ id: d.id, ...d.data() })).map(t => ({ ...t, ...stageTimes(t) }))
       .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
+    // المربوطة بمهمة عليه: عنوان الأصلية ليه هو بس
+    const ups = [...new Set(l.map(t => t.parentId).filter(Boolean))], tops = new Map((ups.length ? await db.getAll(...ups.map(i => db.doc(`${WS}/tasks/${i}`))) : []).filter(d => d.data()?.assignee === me.email).map(d => [d.id, d.data().title]));
+    return l.map(t => tops.has(t.parentId) ? { ...t, parentTitle: tops.get(t.parentId) } : t);
   }
   throw new HttpsError('invalid-argument', 'طلب مش معروف.');
 }
