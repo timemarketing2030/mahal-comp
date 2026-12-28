@@ -36,7 +36,7 @@ async function fileAction(db, WS, brandId, action, p) {
 const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
 
 // autoIdeas: مقترحات المنصة (ideas.js)، للمعتمد ومدير القسم من زرار «اقترح دلوقتي»
-export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0) {
+export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null) {
   return async req => {
     const email = req.auth?.token?.email?.toLowerCase();
     if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -66,6 +66,13 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     if (action === 'autoIdeas') {
       if (!autoIdeas || !['approver', 'manager'].includes(role)) throw new HttpsError('permission-denied', 'الاقتراح للمعتمد أو مدير القسم.');
       try { return { data: await autoIdeas(brandId, email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
+    }
+    // نتائج المنشورات (results.js): سحب الأرقام دلوقتي، وربط منشور بقطعة باليد
+    if (action === 'resultsSync' || action === 'resultsLink') {
+      if (!results || role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+      const key = String(payload?.key || ''), piece = payload?.piece == null ? null : String(payload.piece);
+      if (action === 'resultsLink' && (!/^[a-z]+:[\w.-]{1,150}$/.test(key) || (piece !== null && !/^[\w-]{1,60}$/.test(piece)))) throw new HttpsError('invalid-argument', 'المنشور أو القطعة مش محددين.');
+      try { return { data: action === 'resultsSync' ? await results.sync(brandId) : await results.link(brandId, key, piece, email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
     }
     const people = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ ...d.data(), email: d.id }));
     const putTeam = (tx, plan) => { const t = new Date().toISOString(); for (const { id, ...r } of plan) tx.set(db.doc(`${base}/rows/${id}`), { ...r, t }); };
