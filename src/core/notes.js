@@ -4,6 +4,7 @@
 import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
 import { isLeader } from './permissions.js';
+import { dayKey } from './todo-model.js';
 import { doneToast, reopenBtn } from './task-undo.js';
 import { chatAboutTask, taskOther } from './chat.js';
 import { markViewed } from './task-stage.js';
@@ -42,6 +43,7 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
     const who = h('select', {}, h('option', { value: '' }, 'بيحمّل…'));
     const text = h('input', { placeholder: 'الملاحظة باختصار', maxlength: 140, style: 'flex:1;min-width:180px' });
     const more = h('textarea', { rows: 2, placeholder: 'تفاصيل (اختياري)', maxlength: 1500, style: 'width:100%' });
+    const due = h('input', { type: 'date', min: dayKey(), 'aria-label': 'الميعاد' });
     const msg = h('span', { class: 'muted' });
     store.call('teamTask', { action: 'people' }).then(ms => {
       const want = suggest.map(e => String(e).toLowerCase());
@@ -51,14 +53,15 @@ export function workNotes({ store, member, user, brand, module, ref, suggest = [
     }).catch(() => who.replaceChildren(h('option', { value: '' }, 'مش متاح')));
     const send = h('button', { class: 'primary', onclick: async () => {
       if (!who.value || !text.value.trim()) { msg.textContent = '⚠️ اختار الشخص واكتب الملاحظة'; return; }
+      if (due.value && due.value < dayKey()) { msg.textContent = '⚠️ الميعاد في يوم فات'; return; }
       send.disabled = true; msg.textContent = 'بيبعت…';
       try {
-        await store.call('teamTask', { action: 'create', notify: true, tasks: [{ assignee: who.value, title: text.value, details: more.value, brandId: brand.id, module, ref: { id: ref.id, label: ref.label } }] });
-        text.value = more.value = ''; msg.textContent = '✓ وصلت'; load();
+        await store.call('teamTask', { action: 'create', notify: true, tasks: [{ assignee: who.value, title: text.value, details: more.value, brandId: brand.id, module, due: due.value || null, ref: { id: ref.id, label: ref.label } }] });
+        text.value = more.value = due.value = ''; msg.textContent = '✓ وصلت'; load();
       } catch (e) { msg.textContent = '⚠️ ' + e.message; }
       send.disabled = false;
     } }, '📨 ابعت');
-    box.append(h('div', { class: 'wn-form' }, h('div', { class: 'chips' }, who, text), more, h('div', { class: 'chips' }, send, msg)));
+    box.append(h('div', { class: 'wn-form' }, h('div', { class: 'chips' }, who, text), more, h('div', { class: 'chips' }, h('label', { class: 'td-due' }, '📅 الميعاد', due), h('small', { class: 'muted' }, 'لو سبته فاضي بيتحدد لوحده.')), h('div', { class: 'chips' }, send, msg)));
   }
   return box;
 }

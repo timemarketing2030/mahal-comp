@@ -79,6 +79,7 @@ import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
+import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, fixedDue, dueView } from './task-due.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
@@ -2738,9 +2739,13 @@ function describeAction(kind, p) {
   return kind;
 }
 
+// القاعدة العامة لمواعيد المهام (task-due.js)، واللي البراند مخالف فيه في brand.taskRules
+const taskRules = async () => (await db.doc(WS).get()).data()?.taskRules || null;
+const taskRulesOf = async brandId => dueRules(await taskRules(), brandId ? (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.taskRules : null);
+
 // تحقق + تجهيز (وقت الاقتراح ووقت التنفيذ الاتنين)
 async function prepareAction(me, kind, input, members, brands) {
-  if (kind === 'assign_tasks') return { tasks: ai.prepareTasks(me, members, brands, input), notify: input.notify !== false };
+  if (kind === 'assign_tasks') return { tasks: ai.prepareTasks(me, members, brands, input, { general: await taskRules(), today: riyadhDay() }), notify: input.notify !== false };
   if (kind === 'send_notification') {
     const target = ai.notifyTarget(input);
     if (!String(input.title || '').trim()) throw new Error('التنبيه محتاج عنوان.');
@@ -2790,7 +2795,7 @@ async function executeAction(me, kind, p) {
     const up = {};
     if (p.done) Object.assign(up, { done: true, doneAt: new Date() });
     if (p.cancel) Object.assign(up, { done: true, cancelled: true, doneAt: new Date() });
-    if (p.due) up.due = p.due;
+    if (p.due) Object.assign(up, moveDue(t, p.due, riyadhDay()));
     if (p.assignee) Object.assign(up, { assignee: p.assignee, assigneeName: p.assigneeName });
     await ref.update(up);
     if (p.done || p.cancel) await handMark(t, p.cancel ? 'cancelled' : 'published');
@@ -2948,9 +2953,9 @@ async function teamTaskRun(req) {
     // طلب عمله الفريق بتحويل بنكي: لازم يختار، عشان «خلصت» من شاشة تانية ماتتحسبش تأكيد إن الفلوس وصلت
     const decision = hand && t.ref.what === 'teamTransfer' ? String(req.data?.decision || '') : null;
     if (decision !== null && !DECISIONS.includes(decision)) throw new HttpsError('failed-precondition', 'افتح المهمة من «مهامي» واختار: متأكد من التحويل، أو محتاج تأكيد المالك. لو الاختيارين مش ظاهرين حدّث الصفحة.');
-    await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
+    await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), dueAsk: null, note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
     await handMark(t, 'published');
-    await Promise.all(['taskdue:', 'taskoverdue:'].map(k => clearNotices(k + ref.id).catch(() => {})));
+    await Promise.all(['taskdue:', 'taskoverdue:', 'taskask:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
     // (المهمة اللي في كارت «تودو»: الكارت نفسه بيتعلّم، فمفيش رسالة لكل بند)
@@ -3043,6 +3048,27 @@ async function teamTaskRun(req) {
     await ref.update({ nudgedAt: new Date(), nudgedBy: me.email });
     return { ok: true };
   }
+  // «📅 محتاج وقت»: صاحب المهمة بيطلب ميعاد جديد بسبب، واللي نزّلها (أو قائد فريقها) يوافق أو يرفض. الميعاد مابيتغيّرش غير بموافقة
+  if (action === 'askDue') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    let up; try { up = askDue(t, me.email, req.data, riyadhDay()); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    await ref.update({ ...gotPatch(t, new Date()), ...up });
+    const to = String(t.by || '').includes('@') ? [t.by] : chat.escalationTargets(await allMembers(), t);
+    await notifyUsers(to, { type: 'task', key: 'taskask:' + ref.id, title: `📅 ${me.name || me.email} محتاج وقت لحد ${up.dueAsk.due}: ${t.title}`, body: `${up.dueAsk.why}${t.due ? `\nالميعاد الحالي ${t.due}.` : ''}`, long: true, link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    return { ok: true, dueAsk: up.dueAsk };
+  }
+  // تغيير الميعاد أو الرد على طلب الوقت: setDue {due} (نفس الميعاد المطلوب = موافقة) | refuseDue {note?}
+  if (action === 'setDue' || action === 'refuseDue') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!canSetDue(t, me.email, { boss: ai.isBoss(me), leads: ai.headsTeam(me, t?.brandId, t?.module, 'assign') || me.brands?.[t?.brandId]?.modules?.[t?.module] === 'manager' })) throw new HttpsError('permission-denied', 'الميعاد بيغيّره اللي نزّل المهمة أو مدير فريقها، والمهام اللي ميعادها ثابت مابيتغيّرش من هنا.');
+    const set = action === 'setDue', note = String(req.data?.note || '').trim().slice(0, 300);
+    if (!set && !t.dueAsk) throw new HttpsError('failed-precondition', 'مفيش طلب وقت مفتوح على المهمة دي.');
+    let up; try { up = set ? moveDue(t, req.data?.due, riyadhDay()) : { dueAsk: null }; } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    await ref.update(up);
+    await Promise.all(['taskask:', ...(set ? ['taskdue:', 'taskoverdue:'] : [])].map(k => clearNotices(k + ref.id).catch(() => {})));
+    if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: set ? `📅 ميعاد جديد لحد ${up.due}: ${t.title}` : `📅 الميعاد زي ما هو (${t.due}): ${t.title}`, body: note || (set ? `من ${me.name || me.email}.` : `${me.name || me.email} شاف طلبك وثبّت الميعاد.`), link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    return { ok: true, ...up };
+  }
   // «👍 اعتمد» أو «↩️ محتاج تعديل» على مهمة خلصت: اللي نزّلها أو قائد فريقها. التعديل بيرجّعها مفتوحة لصاحبها
   if (action === 'approve' || action === 'rework') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
@@ -3057,8 +3083,9 @@ async function teamTaskRun(req) {
       return { ok: true, state: 'approved' };
     }
     if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
-    await ref.update({ done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
-    await postTaskTalk(me, t.assignee, { id: ref.id, ...t, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
+    const later = reworkDue(t, await taskRulesOf(t.brandId), riyadhDay());
+    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
+    await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
   }
@@ -3070,7 +3097,7 @@ async function teamTaskRun(req) {
     const [s, fin] = await Promise.all([T.where('done', '==', false).limit(500).get(), req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
     const seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTeamTasks(me, t.brandId, t.module)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
@@ -3257,6 +3284,7 @@ async function csIngest({ brandId, brand, cfg, bot, stateRef, state }, body) {
         const agent = cs.pickAgent(agents, load);
         if (agent) {
           const t = cs.escalationTask(e, { brandId, bot, agent, brandName: brand.name, watchers });
+          t.due ||= defaultDue(await taskRulesOf(brandId), 'high', riyadhDay());
           const tref = db.collection(`${WS}/tasks`).doc();
           await tref.set({ ...t, done: false, at: now });
           load[t.assignee] = (load[t.assignee] || 0) + 1;
@@ -3904,7 +3932,15 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
   // مهام خطة المحتوى بمواعيدها (كتابة/مراجعة/اعتماد/تصوير/تصميم) بتتظبط على وضع الاستوديو الأول، وبعدها التذكيرات زي أي مهمة
   await studioDaily({ db, WS, notifyUsers, clearNotices }, today).catch(e => console.warn('studioDaily', e.message));
   const ts = (await db.collection(`${WS}/tasks`).where('done', '==', false).get()).docs.map(d => ({ id: d.id, ...d.data() }));
-  const { notes, mark } = ai.taskFollowups(ts, today);
+  // مفيش مهمة مفتوحة من غير ميعاد: اللي نزلت من غيره (من أي مكان) بتاخد ميعادها من القواعد، وصاحبها بيوصله تنبيه واحد
+  const [general, rb] = await Promise.all([taskRules(), allBrands()]), rulesOf = t => dueRules(general, rb.find(b => b.id === t.brandId)?.taskRules);
+  const filled = new Map();
+  for (const f of fillDue(ts, rulesOf, today)) {
+    try { await db.doc(`${WS}/tasks/${f.id}`).update({ due: f.due, dueAuto: true }); } catch (e) { console.warn('fillDue', f.id, e.message); continue; }
+    ts.find(t => t.id === f.id).due = f.due; filled.set(f.assignee, [...(filled.get(f.assignee) || []), f]);
+  }
+  for (const [e, l] of filled) await notifyUsers([e], { type: 'task', key: 'taskdates:' + today, title: l.length === 1 ? `📅 اتحدد ميعاد: ${l[0].title}` : `📅 اتحدد ميعاد لـ ${l.length} مهام عندك`, body: l.slice(0, 12).map(f => `• ${f.title} (لحد ${f.due})`).join('\n') + (l.length > 12 ? `\nو${l.length - 12} كمان في صفحتي.` : ''), long: true, link: '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(x => console.warn('fillDue notice', x.message));
+  const { notes, mark } = ai.taskFollowups(ts, today, t => fixedDue(t) || filled.get(t.assignee)?.some(f => f.id === t.id) ? 0 : rulesOf(t).remind);
   for (const n of notes) await notifyUsers(n.to, { type: 'task', key: n.key, title: n.title, body: n.body, link: n.boss ? '#/all/tasks' : '#/all/mytasks' }, { email: 'system', name: 'المنصة' }).catch(e => console.warn('taskFollowup', e.message));
   for (const id of mark) await db.doc(`${WS}/tasks/${id}`).set({ overdueNotified: true }, { merge: true });
   // نفس التذكير في «🤖 تذكيراتي» ككارت مهمة (من غير push تاني)، والمتأخر 3 أيام يتصعّد لمدير البراند

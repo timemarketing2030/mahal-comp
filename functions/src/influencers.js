@@ -1,5 +1,6 @@
 // البلوجرز والمؤثرين (السيرفر): مبيعات أكواد الخصم من الطلبات، ونزول التعاون المدفوع في الحسابات، والباك أب للشيت.
 // الحسابات نفسها في influencers-model.js (نسخة من src/modules/influencers/model.js).
+import { defaultDue, dueRules } from './task-due.js';
 import { APP_ORIGINS } from './origins.js';
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -314,7 +315,8 @@ export const influencerScripts = onCall({ region: 'europe-west1', timeoutSeconds
     const w = writer && (await db().doc(`${WS}/members/${writer}`).get()).data();
     if (!w) throw new HttpsError('invalid-argument', 'اختار الكاتب.');
     if (!ids.length) throw new HttpsError('failed-precondition', 'مفيش بلوجر في الكامبين عليه سكريبت.');
-    const due = /^\d{4}-\d{2}-\d{2}$/.test(req.data.due || '') ? req.data.due : '';
+    const [ws, br] = await Promise.all([db().doc(WS).get(), db().doc(`${WS}/brands/${brandId}`).get()]);
+    const due = /^\d{4}-\d{2}-\d{2}$/.test(req.data.due || '') ? req.data.due : defaultDue(dueRules(ws.data()?.taskRules, br.data()?.taskRules), 'normal', new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10));
     const note = String(req.data.note || '').slice(0, 1500);
     if (sc.taskId && sc.writer !== writer) await taskRef.doc(sc.taskId).set({ cancelled: true, done: true, doneAt: new Date(), note: 'الجدول اتحوّل لحد تاني' }, { merge: true }).catch(() => {});
     const t = sc.taskId && sc.writer === writer ? taskRef.doc(sc.taskId) : taskRef.doc();

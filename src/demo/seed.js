@@ -87,11 +87,11 @@ export const SEED = {
   ],
 
   tasks: [
-    { id: 't1', brandId: 'ajdad', module: 'fulfillment', assignee: 'packer@demo', title: 'جهّز طلب 1001', due: day(0) },
-    { id: 't2', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'كلّمي 4 سلات متروكة', due: day(0) },
-    { id: 't3', brandId: 'ajdad', module: 'ads', assignee: 'abdullah@demo', title: 'سجّل صرف إمبارح', due: day(0) },
-    { id: 't4', brandId: 'broaq', module: 'orders', assignee: 'packer@demo', title: 'راجع مرتجع 4171', due: day(1) },
-    { id: 't5', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'ردّي على شكوى عميل الأسبوع اللي فات', due: day(6), at: day(9) },
+    { id: 't1', brandId: 'ajdad', module: 'fulfillment', assignee: 'packer@demo', title: 'جهّز طلب 1001', due: day(0).slice(0, 10) },
+    { id: 't2', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'كلّمي 4 سلات متروكة', due: day(0).slice(0, 10) },
+    { id: 't3', brandId: 'ajdad', module: 'ads', assignee: 'abdullah@demo', title: 'سجّل صرف إمبارح', due: day(0).slice(0, 10) },
+    { id: 't4', brandId: 'broaq', module: 'orders', assignee: 'packer@demo', title: 'راجع مرتجع 4171', due: day(1).slice(0, 10) },
+    { id: 't5', brandId: 'ajdad', module: 'sales', assignee: 'rehab@demo', title: 'ردّي على شكوى عميل الأسبوع اللي فات', due: day(6).slice(0, 10), at: day(9) },
   ],
   // رسمة «الإنجاز» في لوحة الأمين العام: [نزلت، اتقفلت] لكل يوم من آخر 14 يوم (تجريبي)
   taskFlow: [[3, 1], [2, 2], [4, 2], [1, 3], [0, 1], [3, 2], [5, 2], [2, 4], [3, 3], [1, 2], [4, 1], [2, 3], [3, 2], [2, 1]],

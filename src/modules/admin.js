@@ -16,6 +16,7 @@ import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { storeReportsLink } from './admin-store-reports.js';
 import { routinesView } from './todo-admin.js';
 import { planRulesView } from './plan-rules.js';
+import { taskRulesView } from './task-rules.js';
 import { guideBox, guidesPage } from '../connectors/guides.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
@@ -29,7 +30,7 @@ const ui = { sec: 'team', btab: 'identity', member: null, q: '' };
 const NAV = [
   ['الفريق', [['team', '👥', 'الأعضاء'], ['sessions', '🟢', 'الحضور والجلسات']]],
   ['البراندات', 'brands'],
-  ['قواعد الشغل العامة', [['routines', '✅', 'قوايم الشغل'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
+  ['قواعد الشغل العامة', [['routines', '✅', 'قوايم الشغل'], ['taskrules', '📅', 'مواعيد المهام'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
   ['الربط (لكل البراندات)', [['ads', '📊', 'الإعلانات'], ['social', '📱', 'السوشيال'], ['google', '🔎', 'جوجل (سيرش كونسول وأناليتكس)'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي']]],
   ['المتابعة', [['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
 ];
@@ -42,6 +43,7 @@ const SEARCH = [
   ['شوف بعينه / افتح لوحته', 'team'], ['حضور كل واحد الأسبوع ده', 'team'], ['رسالة الدخول للعضو الجديد', 'team'],
   ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
   ['قايمة النهارده / تودو ليست كل دور', 'routines'],
+  ['مواعيد المهام (ميعاد تلقائي، يوم الأجازة، التذكير)', 'taskrules'],
   ['مواعيد خطة المحتوى (يوم الخطة، الدفعات، التصوير، التذكير)', 'planrules'],
   ['ربط ميتا وجوجل وتيك توك وسناب', 'ads'], ['حسابات الإعلانات لكل براند', 'ads'], ['دليل ربط الإعلانات', 'ads'],
   ['ربط OneUp / النشر والجدولة على السوشيال', 'social'], ['حسابات السوشيال لكل براند', 'social'], ['ربط فيسبوك وإنستجرام ويوتيوب وتيك توك', 'social'],
@@ -106,7 +108,7 @@ export async function render(ctx) {
         ? [...brandList.map(b => btn('brand:' + b.id, brandLogo(b, 20), b.name)), btn('newbrand', '＋', 'براند جديد')]
         : items.map(([s, i, l]) => btn(s, i, l)))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, routines: routinesView, planrules: planRulesView, sessions: sessionsView, log, ads: adsConnectView, social, google: googleConnectView, calls: callsConnectView, ai: aiSettings, newbrand: brands, backup: backupView };
+    const views = { team, routines: routinesView, planrules: planRulesView, taskrules: taskRulesView, sessions: sessionsView, log, ads: adsConnectView, social, google: googleConnectView, calls: callsConnectView, ai: aiSettings, newbrand: brands, backup: backupView };
     main.replaceChildren(ui.sec.startsWith('brand:')
       ? brandEditor(brandList.find(b => 'brand:' + b.id === ui.sec), ctx.store, ctx.refresh, draw, go)
       : await views[ui.sec](ctx, draw, go));

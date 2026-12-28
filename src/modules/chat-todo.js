@@ -6,6 +6,7 @@ import { undoToast } from '../core/undo.js';
 import { doneToast } from '../core/task-undo.js';
 import { isLeader } from '../core/permissions.js';
 import { parseWork, dueText, dayKey, TODO_MAX } from '../core/todo-model.js';
+import { loadDueRules, autoDue } from '../core/task-due.js';
 import { targetsFor } from './tasks.js';
 import { markViewed } from '../core/task-stage.js';
 
@@ -62,15 +63,18 @@ export async function newTodo({ store, member, user, brands, chatId, here, text 
     return [...targetsFor(member, p, brands).map(t => ({ id: t.brand.id, name: t.brand.name, t })), ...(boss(member) ? [{ id: '', name: '🗂️ عامة' }] : [])]; };
   function drawWho() {
     const l = [...(self ? [[me, '🙋 لنفسي']] : []), ...people.map(p => [p.email, p.name || p.email])];
-    whoBox.replaceChildren(h('b', { class: 'ct-h' }, 'لمين؟'), h('div', { class: 'td-quick' }, l.map(([e, n]) => chip(n, st.who === e, () => { st.who = e; st.brand = null; drawWho(); }))),
+    whoBox.replaceChildren(h('b', { class: 'ct-h' }, 'لمين؟'), h('div', { class: 'td-quick' }, l.map(([e, n]) => chip(n, st.who === e, () => { st.who = e; st.brand = null; drawWho(); drawDue(); }))),
       h('small', { class: 'muted' }, st.who === me ? 'بيظهرلك إنت بس في «التودو»، ومش بيتبعت في المحادثة.' : 'هينزل في التودو بتاعه، والقايمة هتظهر هنا للي في المحادثة.'));
     const w = where(); if (st.brand === null) st.brand = (w.find(x => x.id === brandHint) || w[0])?.id ?? '';
-    whereBox.replaceChildren(...(w.length > 1 ? [h('b', { class: 'ct-h' }, 'فين؟'), h('div', { class: 'td-quick' }, w.map(x => chip(x.name, x.id === st.brand, () => { st.brand = x.id; drawWho(); })))] : []));
+    whereBox.replaceChildren(...(w.length > 1 ? [h('b', { class: 'ct-h' }, 'فين؟'), h('div', { class: 'td-quick' }, w.map(x => chip(x.name, x.id === st.brand, () => { st.brand = x.id; drawWho(); drawDue(); })))] : []));
   }
+  // مهمة لحد تاني من غير ميعاد بتاخد الميعاد التلقائي (الإدارة ← مواعيد المهام). بنودك الشخصية ممكن تفضل من غير
+  let rulesOf = null; loadDueRules(store, brands).then(r => { rulesOf = r; drawDue(); });
+  const auto = () => st.who !== me && rulesOf ? autoDue(rulesOf(st.brand)) : '';
   function drawDue() {
     const set = v => { st.due = v; drawDue(); };
-    dueBox.replaceChildren(h('label', { class: 'td-due' }, '📅', h('input', { type: 'date', value: st.due, 'aria-label': 'الميعاد', onchange: e => set(e.target.value) })),
-      ...[['النهارده', dayKey()], ['بكرة', dayKey(Date.now() + 864e5)]].map(([l, v]) => chip(l, st.due === v, () => set(st.due === v ? '' : v))));
+    dueBox.replaceChildren(h('label', { class: 'td-due' }, '📅', h('input', { type: 'date', value: st.due, min: dayKey(), 'aria-label': 'الميعاد', onchange: e => set(e.target.value) })),
+      ...[['النهارده', dayKey()], ['بكرة', dayKey(Date.now() + 864e5)]].map(([l, v]) => chip(l, st.due === v, () => set(st.due === v ? '' : v))), !st.due && auto() ? h('small', { class: 'muted' }, 'لو مااخترتش: ', dueText(auto()).replace(/^\S+\s/, '')) : '');
   }
   drawWho(); drawDue();
   // اتحفظت المهام والرسالة وقعت: الضغطة التانية بتبعت الرسالة بس، من غير ما تنزّل المهام مرتين
@@ -79,6 +83,7 @@ export async function newTodo({ store, member, user, brands, chatId, here, text 
     onOk: async b => {
       const { ready, error } = ed.read(); if (error) return { error };
       if (!ready.length) return { error: 'اكتب المطلوب.' };
+      if (st.due && st.due < dayKey()) return { error: 'الميعاد في يوم فات.' };
       b.disabled = true;
       try {
         if (st.who === me && !made) {
@@ -93,7 +98,7 @@ export async function newTodo({ store, member, user, brands, chatId, here, text 
           // قناة قسم: المهمة على القسم ده لو ينفع، وإلا «عام» في البراند، وإلا أول قسم مسؤول عنه
           const mods = w?.t?.mods.map(m => m.id) || [], module = kind === 'bm' && st.brand === cb && mods.includes(cm) ? cm : w?.t && !w.t.general ? mods[0] : null;
           const r = await store.call('teamTask', { action: 'create', notify: false, tasks: ready.map(i => ({ assignee: st.who, ...i, details: '', brandId: st.brand || null, module: module || null, due: st.due || null, priority: 'normal' })) });
-          made = { ids: r.ids || [], to: st.who, text: todoText(p.name || p.email, ready, st.due) };
+          made = { ids: r.ids || [], to: st.who, text: todoText(p.name || p.email, ready, st.due || auto()) };
         }
         await send(made.text, { mentions: [made.to], taskIds: made.ids });
         return { value: true };

@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const SHARED = ['accounting', 'ads-dash', 'channel-issue-model', 'ledgers', 'library-model', 'order-origin', 'ship-watch-model', 'task-stage'];
+export const SHARED = ['accounting', 'ads-dash', 'channel-issue-model', 'ledgers', 'library-model', 'order-origin', 'ship-watch-model', 'task-due', 'task-stage'];
 export const srcOf = n => fileURLToPath(new URL(`./src/${n}.js`, import.meta.url));
 export const copyOf = n => fileURLToPath(new URL(`../src/shared/${n}.js`, import.meta.url));
 export const copyText = n => `// نسخة تلقائية من functions/src/${n}.js. ماتعدّلش هنا: عدّل الأصل وشغّل node functions/sync-shared.mjs\n` + readFileSync(srcOf(n), 'utf8').replaceAll('\r\n', '\n');
