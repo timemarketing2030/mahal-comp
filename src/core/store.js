@@ -121,6 +121,7 @@ function demoStore() {
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
       if (name === 'teamTask') {
         if (data.action === 'people') return db.members;
+        if (data.action === 'roas') return { brands: [].concat(data.brandIds || []).map((b, i) => ({ brandId: b, month: [4.2, 1.6][i % 2], today: [5.1, null][i % 2] })), all: 3.4 };
         if (data.action === 'flow') return taskFlow(db.tasks || [], data.days || 14).map((d, i) => ({ ...d, opened: d.opened + (db.taskFlow?.[i]?.[0] || 0), closed: d.closed + (db.taskFlow?.[i]?.[1] || 0) }));
         if (data.action === 'share' || data.action === 'sharePeople') {
           const S = await import('../../functions/src/shared-todo.js'), me = db.members.find(m => m.email === user?.email) || user, L = (db.sharedTodos ||= {}), people = S.shareable(me, db.members);

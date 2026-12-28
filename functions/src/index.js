@@ -3053,6 +3053,15 @@ async function teamTaskRun(req) {
       .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
+  // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
+  if (action === 'roas') {
+    const ids = [...new Set([].concat(req.data?.brandIds || []).map(String))].filter(b => ai.isBoss(me) || ai.secretaryOf(me, b)).slice(0, 20);
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), ratio = (rev, ads) => ads ? Math.round(rev / ads * 100) / 100 : null;
+    const sums = await Promise.all(ids.map(b => brandSummary(b, day.slice(0, 7) + '-01', day, true)));
+    const rows = sums.map((s, i) => { const td = s.days.find(d => d.date === day) || {}; return { brandId: ids[i], month: s.totals.roas, today: ratio(td.revenue || 0, td.ads || 0), rev: s.totals.revenue, ads: s.totals.ads }; });
+    const same = new Set(sums.map(s => s.currency)).size <= 1, all = same && rows.length ? ratio(rows.reduce((n, r) => n + r.rev, 0), rows.reduce((n, r) => n + r.ads, 0)) : null;
+    return { brands: rows.map(({ brandId, month, today }) => ({ brandId, month, today })), all };
+  }
   // «الإنجاز»: [{ date, opened, closed }] لآخر days يوم، من المهام اللي يحقله يتابعها بس (من غير مهامه هو)
   if (action === 'flow') {
     const n = Math.min(31, Math.max(7, Number(req.data?.days) || 14)), since = new Date(Date.now() - n * 864e5), T = db.collection(`${WS}/tasks`);
