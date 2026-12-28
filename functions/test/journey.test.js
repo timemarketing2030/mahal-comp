@@ -418,3 +418,18 @@ test('تحديث منتج حالي: المختار بس يرجع لصاحبه، 
   const s = J.startUpdate(cfg, it, { steps: { seo: '' } }, boss); assert.equal(s.needReq, true);
   const e = J.applyPatch(it, s.patch); assert.equal(J.isDone(e, 'review'), false); assert.equal(J.isDone(e, 'desc'), true);
 });
+
+test('الطلب واقف عند مين ومن إمتى: مراحله، وبعدها مراحل منتجاته متجمّعة', () => {
+  const q = { code: 'REQ-9', createdAt: '2026-12-20T00:00:00Z', steps: { research: { done: true, at: '2026-12-27T00:00:00Z' } }, data: {} };
+  const w = J.reqWaits(cfg, q, []);
+  assert.deepEqual(w.map(x => [x.step.id, x.people, x.since]), [['suggest', ['sug@x.com'], '2026-12-20T00:00:00Z']]); // البحث خلص امبارح: الاقتراحات لسه مستنية من يوم 20
+  assert.equal(J.myTasks(cfg, W('sug@x.com'), [q], [])[0].since, '2026-12-20T00:00:00Z');
+  const back = { ...q, steps: { ...q.steps, suggest: { done: false, returned: { at: '2026-12-26T00:00:00Z', note: 'x' } } } };
+  assert.equal(J.reqWaits(cfg, back, [])[0].since, '2026-12-26T00:00:00Z');
+  const priced = { ...q, steps: { suggest: { done: true, at: '2026-12-21T00:00:00Z' }, research: { done: true, at: '2026-12-22T00:00:00Z' } }, lines: [{ id: 'L1', sku: 'A' }] };
+  const it = (id, at, x = {}) => ({ id, status: 'journey', journey: { req: 'REQ-9', startedAt: at, steps: {} }, ...x });
+  const p = J.reqWaits(cfg, priced, [it('a', '2026-12-24T00:00:00Z'), it('b', '2026-12-23T00:00:00Z'), it('c', '2026-12-01T00:00:00Z', { status: 'ready' }), { ...it('d', '2026-12-01T00:00:00Z'), journey: { req: 'REQ-1', steps: {} } }]);
+  const d = p.find(x => x.step.id === 'desc');
+  assert.deepEqual([d.items.map(i => i.id), d.since], [['b', 'a'], '2026-12-23T00:00:00Z']);
+  assert.ok(!p.some(x => x.step.on === 'request'));
+});
