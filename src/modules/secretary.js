@@ -8,7 +8,9 @@ import { uiConfirm, uiAlert, uiError, uiPrompt } from '../core/dialog.js';
 import { seesSecretary, isSecretary, secretaryCan, roleIn } from '../core/permissions.js';
 import { taskStage } from '../core/task-stage.js';
 import { taskFlow } from '../shared/task-stage.js';
-import { needsHand, agendaText, HAND_AFTER } from './secretary-model.js';
+import { needsHand, agendaText, HAND_AFTER, finalPieces } from './secretary-model.js';
+import { remoteDb } from '../core/remote.js';
+import { piecesFrom } from './content/mine.js';
 import { chatAbout } from '../core/chat.js';
 import { isOnline } from './sessions-view.js';
 import { managersOf, brandSuccess, successText } from './star/brand-success.js';
@@ -40,6 +42,7 @@ export async function render({ store, member, brands: mine, user }) {
   const stats = h('div', { class: 'sgd-tiles' }), charts = h('div', { class: 'sgd-charts' }), clock = h('span', { class: 'sgd-clock' }), cards = h('div', { class: 'sg-brands' }, h('div', { class: 'muted small' }, 'بيحمّل…')), tabs = h('div', { class: 'tabs' });
   const teamHead = h('h3', { class: 'tk-team-h' }, '👁️ المهام بالشخص');
   let tasks = [], people = [], ses = null, pick = null, who = null, acc = null, perf = [], margin, flow = null, roas = null;
+  const finals = new Map(); // براند ← المحتوى النهائي اللي هينزل (null = مش متاح له)
   const handBox = h('section', { class: 'card sg-hand', hidden: true });
   const bulk = h('div', { class: 'sg-bulk' });
   const stuck = new Map();
@@ -128,6 +131,35 @@ export async function render({ store, member, brands: mine, user }) {
     uiAlert(sent === res.length ? `اتبعت ${sent} تذكير.` : `اتبعت ${sent} تذكير من ${res.length}. الباقي اتفكّروا بيه من أقل من ساعة أو المهمة اتقفلت.`);
     team.refresh();
   }
+  // تفاصيل الرواس للي مالوش دور في الحسابات: نِسب وعدد طلبات بس. آخر 7 أيام قصاد اللي قبلهم، أحسن يوم، ورواس كل يوم في الشهر
+  const x = v => v != null ? v + 'x' : 'مفيش صرف', dmy = d => `${+d.slice(8)}/${+d.slice(5, 7)}`;
+  const roasBox = r => {
+    if (r.month == null && r.today == null && !r.orders?.month) return null;
+    const dl = (r.days || []).filter(d => d.roas != null), maxD = Math.max(1, ...dl.map(d => d.roas)), up = r.last7 != null && r.prev7 != null ? r.last7 - r.prev7 : null;
+    return h('div', { class: 'sg-roas', title: 'الرواس: كل ريال اتصرف على الإعلانات رجّع كام ريال مبيعات' },
+      h('div', { class: 'sg-money' }, h('span', {}, 'رواس الشهر ', h('b', { class: r.month != null && r.month < 1 ? 'late' : '' }, x(r.month))), h('span', {}, 'النهارده ', h('b', {}, r.today != null ? r.today + 'x' : 'مفيش صرف لسه')),
+        r.last7 != null ? h('span', {}, 'آخر 7 أيام ', h('b', {}, x(r.last7)), up == null ? null : h('small', { class: up < 0 ? 'late' : 'muted' }, up > 0 ? ` ▲ أحسن من اللي قبلهم (${x(r.prev7)})` : up < 0 ? ` ▼ أقل من اللي قبلهم (${x(r.prev7)})` : ' زي اللي قبلهم')) : null,
+        r.best ? h('span', {}, 'أحسن يوم ', h('b', {}, `${dmy(r.best.date)}: ${x(r.best.roas)}`)) : null,
+        r.orders ? h('span', {}, 'الطلبات ', h('b', {}, r.orders.today), ' النهارده · ', h('b', {}, r.orders.month), ' الشهر') : null),
+      dl.length > 1 ? h('div', { class: 'sg-spark', role: 'img', 'aria-label': `رواس كل يوم في ${monthName}، أعلى يوم ${x(maxD)}` }, r.days.map(d => h('span', { class: 'col' + (d.date === day ? ' now' : ''), tabindex: 0,
+        ...tip(() => [d.roas != null ? d.roas + 'x' : 'مفيش صرف', `${dmy(d.date)}${d.date === day ? ' (النهارده)' : ''}`]) }, h('i', { class: d.roas != null && d.roas < 1 ? 'low' : '', style: `height:${d.roas ? Math.max(d.roas / maxD * 100, 4) : 0}%` })))) : null);
+  };
+  // «المحتوى اللي هينزل»: القطع النهائية (منشورات وكامبينات) بنصها وملفاتها، وزرار يعلّق بيه لمدير البراند في الشات
+  const piece = (b, p) => h('li', { class: 'sg-piece' },
+    h('div', { class: 'sg-pt' }, h('span', { class: 'chip' }, p.type), h('b', {}, p.title)),
+    h('small', { class: 'muted' }, [p.camp ? '📣 كامبين' + (p.campName ? ` ${p.campName}` : '') : null, p.date ? (p.late ? `كان ميعادها ${dmy(p.date)}` : p.date === day ? 'هتنزل النهارده' : `هتنزل ${dmy(p.date)}`) : 'لسه من غير ميعاد', p.state, p.product ? '🏷️ ' + p.product : null].filter(Boolean).join(' · ')),
+    p.caption || p.hashtags ? h('details', {}, h('summary', {}, 'النص اللي هينزل'), h('p', { class: 'sg-cap' }, [p.caption, p.hashtags].filter(Boolean).join('\n\n'))) : null,
+    h('div', { class: 'chips' }, p.files ? h('a', { class: 'btn small', href: p.files, target: '_blank', rel: 'noopener' }, '📎 افتح الملفات') : null,
+      ro ? null : h('button', { type: 'button', class: 'btn small', onclick: ev => { const ms = managersOf(people, b.id).filter(m => low(m.email) !== me);
+        if (!ms.length) return uiAlert('مفيش مدير متحدد للبراند ده تبعتله التعليق.');
+        chatAbout({ to: ms.map(m => low(m.email)), names: Object.fromEntries(ms.map(m => [low(m.email), m.name || m.email])), room: 'b~' + b.id, link: { brandId: b.id, module: 'content', icon: '📣', label: p.title.slice(0, 80) } }, ev); } }, '💬 علّق')));
+  const finalBox = b => {
+    const l = finals.get(b.id);
+    if (!l) return null;
+    const posts = l.filter(p => !p.camp), camps = l.filter(p => p.camp), grp = (t, g) => g.length ? [h('h4', {}, `${t} (${g.length})`), h('ul', {}, g.slice(0, 12).map(p => piece(b, p))), g.length > 12 ? h('small', { class: 'muted' }, `و${g.length - 12} كمان في الاستوديو`) : null] : [];
+    return h('details', { class: 'sg-final' }, h('summary', {}, `📣 المحتوى اللي هينزل (${l.length})`, l.length ? h('small', { class: 'muted' }, ` · ${posts.length} منشور · ${camps.length} كامبين`) : null),
+      l.length ? h('div', {}, ...grp('منشورات السوشيال', posts), ...grp('محتوى الكامبينات', camps)) : h('small', { class: 'muted' }, 'مفيش محتوى خلصان مستني النشر دلوقتي.'));
+  };
   function draw() {
     const others = tasks.filter(t => low(t.assignee) !== me), T = taskCounts(others, day);
     const late = others.filter(t => !t.done && !t.cancelled && t.due && String(t.due).slice(0, 10) < day);
@@ -189,10 +221,11 @@ export async function render({ store, member, brands: mine, user }) {
       return h('section', { class: 'card sg-brand' },
         h('div', { class: 'sg-h' }, h('h3', {}, brandLogo(b, 26), ' ', b.name), h('a', { class: 'link', href: `#/${b.id}/brandtasks` }, 'مهام الفريق ←')),
         sum ? h('div', { class: 'sg-money' }, h('span', {}, 'باع النهارده ', h('b', {}, money(td?.revenue || 0, sum.currency)), td?.orders ? ` (${td.orders} طلب)` : ''), h('span', {}, 'الشهر ', h('b', {}, money(sum.totals.revenue, sum.currency))), h('span', {}, 'صافي الربح ', h('b', { class: sum.totals.net < 0 ? 'late' : '' }, money(sum.totals.net, sum.currency)))) : null,
-        ro2 && (ro2.month != null || ro2.today != null) ? h('div', { class: 'sg-money', title: 'الرواس: كل ريال اتصرف على الإعلانات رجّع كام ريال مبيعات' }, h('span', {}, 'رواس الشهر ', h('b', { class: ro2.month != null && ro2.month < 1 ? 'late' : '' }, ro2.month != null ? ro2.month + 'x' : 'مفيش صرف')), h('span', {}, 'رواس النهارده ', h('b', {}, ro2.today != null ? ro2.today + 'x' : 'مفيش صرف لسه'))) : null,
+        ro2 ? roasBox(ro2) : null,
         ms.length ? ms.map(m => manager(b, m)) : h('p', { class: 'muted small' }, people.length ? 'مفيش مدير متحدد للبراند ده.' : 'بيحمّل…'),
         h('div', { class: 'sg-nums' }, KINDS.map(([k, l, col]) => h('button', { type: 'button', class: 'pill ' + (c[k] ? col : 'gray'), onclick: () => open(b.id, k) }, `${l} `, h('b', {}, c[k])))),
         staff(b, others),
+        finalBox(b),
         !st ? h('small', { class: 'muted' }, 'بيشوف فيه حاجة واقفة…')
           : st.length ? h('details', { class: 'sg-stuck' }, h('summary', {}, `⚠️ محتاج متابعة (${st.length})`), h('ul', {}, st.map(t => h('li', {}, h('a', { href: t.href, onclick: () => t.tab && sessionStorage.setItem('mahal_tab', t.tab) }, t.icon, ' ', t.text, t.count != null && t.count !== '!' ? h('b', {}, ' ' + t.count) : null)))))
           : h('small', { class: 'muted' }, '✓ مفيش حاجة واقفة في أقسامه'));
@@ -212,6 +245,8 @@ export async function render({ store, member, brands: mine, user }) {
   // الأمين العام من غير دور في الحسابات: الرواس بس (نسبة، من غير مبالغ ولا ربح)
   const roB = brands.filter(b => !accB.includes(b) && b.modules?.accounting?.enabled);
   if (roB.length && !member.isAdmin) store.call('teamTask', { action: 'roas', brandIds: roB.map(b => b.id) }).then(r => { roas = r?.brands ? r : null; draw(); }).catch(e => console.warn('secretary roas', e));
+  // المحتوى النهائي من استوديو كل براند مفعّل فيه (القواعد بتسمح للأمين العام يقراه). لو مش متاح له بيستخبى
+  for (const b of brands.filter(z => z.modules?.content?.enabled)) remoteDb(store, 'studio', b, user.email).then(R => R.list('rows', R.F.where('s', '==', 'الأفكار'))).then(rows => { finals.set(b.id, finalPieces(piecesFrom(rows), day)); draw(); }).catch(e => console.warn('secretary content', b.id, e?.message || e));
   import('./star/central.js').then(S => S.centralRows(store, brands)).then(l => { perf = l || []; draw(); }).catch(e => console.warn('secretary perf', e));
   // الإنجاز من السيرفر (teamTask flow). لحد ما السيرفر يتنشر، مدير النظام بيقراه مباشرة من المهام
   store.call('teamTask', { action: 'flow', days: FLOW_DAYS }).then(l => Array.isArray(l) && l[0]?.date ? l : Promise.reject(new Error('no flow')))

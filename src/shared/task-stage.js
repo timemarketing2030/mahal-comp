@@ -38,3 +38,14 @@ export function taskFlow(tasks, n = 14, now = Date.now()) {
   }
   return days;
 }
+
+
+// «الرواس» للأمين العام من أيام الحسابات [{ date, revenue, ads, orders }]: نِسب وأعداد طلبات بس، من غير أي مبلغ.
+// month/today = رواس الشهر والنهارده، last7/prev7 = آخر 7 أيام واللي قبلهم، best = أحسن يوم، days = رواس كل يوم (null = مفيش صرف)
+export function roasView(days, day) {
+  const ratio = l => { const ads = l.reduce((n, d) => n + (d.ads || 0), 0); return ads ? Math.round(l.reduce((n, d) => n + (d.revenue || 0), 0) / ads * 100) / 100 : null; };
+  const upTo = days.filter(d => d.date <= day), list = upTo.map(d => ({ date: d.date, roas: ratio([d]), orders: d.orders || 0 }));
+  const best = list.filter(d => d.roas != null).sort((a, b) => b.roas - a.roas)[0] || null;
+  return { month: ratio(upTo), today: ratio(upTo.filter(d => d.date === day)), last7: ratio(upTo.slice(-7)), prev7: upTo.length > 7 ? ratio(upTo.slice(-14, -7)) : null,
+    best: best && { date: best.date, roas: best.roas }, orders: { today: list.find(d => d.date === day)?.orders || 0, month: list.reduce((n, d) => n + d.orders, 0) }, days: list.map(({ date, roas }) => ({ date, roas })) };
+}

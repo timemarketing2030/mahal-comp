@@ -3,7 +3,7 @@
 import { callError } from './call-error.js';
 import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.js';
 import { SEED } from '../demo/seed.js';
-import { taskFlow } from '../shared/task-stage.js';
+import { taskFlow, roasView } from '../shared/task-stage.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
 
@@ -121,7 +121,7 @@ function demoStore() {
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
       if (name === 'teamTask') {
         if (data.action === 'people') return db.members;
-        if (data.action === 'roas') return { brands: [].concat(data.brandIds || []).map((b, i) => ({ brandId: b, month: [4.2, 1.6][i % 2], today: [5.1, null][i % 2] })), all: 3.4 };
+        if (data.action === 'roas') { const dd = Array.from({ length: 20 }, (_, k) => ({ date: new Date(Date.now() + 3 * 36e5 - (19 - k) * 864e5).toISOString().slice(0, 10), revenue: [900, 1400, 300, 2100, 1700, 0, 1250][k % 7], ads: [400, 380, 420, 500, 0, 300, 410][k % 7], orders: k % 5 + 1 })), day = dd[19].date; return { brands: [].concat(data.brandIds || []).map((b, i) => ({ brandId: b, ...roasView(i ? [] : dd, day) })), all: 3.4 }; }
         if (data.action === 'flow') return taskFlow(db.tasks || [], data.days || 14).map((d, i) => ({ ...d, opened: d.opened + (db.taskFlow?.[i]?.[0] || 0), closed: d.closed + (db.taskFlow?.[i]?.[1] || 0) }));
         if (data.action === 'share' || data.action === 'sharePeople') {
           const S = await import('../../functions/src/shared-todo.js'), me = db.members.find(m => m.email === user?.email) || user, L = (db.sharedTodos ||= {}), people = S.shareable(me, db.members);
