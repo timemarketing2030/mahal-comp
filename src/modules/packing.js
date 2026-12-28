@@ -1,5 +1,5 @@
 // «تجهيز المحل»: شاشة المجهز. كل تجميعة اتبعتتله كارت واحد: الملفات فوق، والطلبات تحتها يعلّم على اللي جهز، وزرار يقفلها.
-// الطلب اللي اتعلّم «جهز» بيخرج من القايمة لتاب «🚚 طلبات مشحونة» (بحث بتاريخ التجهيز أو رقم الطلب أو اسم العميل). كله من السيرفر (functions/src/packing.js) من غير أسعار.
+// الطلب اللي اتعلّم «جهز» بيخرج من القايمة لتاب «🚚 طلبات مشحونة» (فلتر بالمنصة، وبحث بتاريخ التجهيز أو رقم الطلب أو اسم العميل). كله من السيرفر (functions/src/packing.js) من غير أسعار.
 import { h, empty } from '../core/ui.js';
 import { uiConfirm, uiError, uiAlert } from '../core/dialog.js';
 import { curSign } from '../core/currency.js';
@@ -22,13 +22,13 @@ export function bundleTitle(b) {
   return { day: fmt(t, { weekday: 'long', day: 'numeric', month: 'long' }), time: fmt(t, { hour: 'numeric', minute: '2-digit' }), no: String(b.id) };
 }
 
-// بحث «طلبات مشحونة»: بيرجّع كل تجميعة باللي اتجهز منها ومطابق (الأحدث تجهيزًا الأول). day = يوم التجهيز بتوقيت الرياض
+// بحث «طلبات مشحونة»: بيرجّع كل تجميعة باللي اتجهز منها ومطابق (الأحدث تجهيزًا الأول). day = يوم التجهيز بتوقيت الرياض، ch = منصة واحدة
 const ryDay = t => new Date(Date.parse(t) + 3 * 36e5).toISOString().slice(0, 10);
 const plain = v => String(v || '').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
   .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/^#/, '').trim().replace(/\s+/g, ' ').toLowerCase();
-export function shippedOf(bundles, { q = '', day = '' } = {}) {
+export function shippedOf(bundles, { q = '', day = '', ch = '' } = {}) {
   const w = plain(q), last = b => b.shipped.reduce((m, o) => (o.readyAt || '') > m ? o.readyAt : m, '');
-  return (bundles || []).map(b => ({ ...b, shipped: b.orders.map((o, k) => ({ ...o, k })).filter(o => (o.ready || b.status === 'done')
+  return (bundles || []).filter(b => !ch || b.channel === ch).map(b => ({ ...b, shipped: b.orders.map((o, k) => ({ ...o, k })).filter(o => (o.ready || b.status === 'done')
     && (!w || plain(o.ref).includes(w) || plain(o.customer).includes(w)) && (!day || (o.readyAt && ryDay(o.readyAt) === day))) }))
     .filter(b => b.shipped.length).sort((x, y) => last(y).localeCompare(last(x)));
 }
@@ -43,7 +43,7 @@ export async function render({ store, brand, role }) {
   const can = role !== 'viewer', root = h('div', { class: 'pk' });
   const call = (action, x = {}) => store.call('packing', { brandId: brand.id, action, ...x });
   let picks = [], list = null, err = '', tab = 'todo', first = true, ship = null, shipErr = '', days = 90, pending = 0;
-  const find = { q: '', day: '', n: 20 }, results = h('div', { class: 'pk-live' });
+  const find = { q: '', day: '', ch: '', n: 20 }, results = h('div', { class: 'pk-live' }), byCh = h('div', { class: 'tabs sub-tabs', role: 'group', 'aria-label': 'فلتر بالمنصة' });
   const load = async () => { try { const r = await call('list'); if (pending) return; list = r.bundles || []; picks = r.pickups || []; err = ''; } catch (e) { err = e.message; } if (tab !== 'shipped' || !ship) draw(); };
   // السيرفر لسه من غير أكشن «shipped»: القايمة بتتبني من «list» (آخر 14 يوم)، وتجميعة اتقفلت مابتتفتحش من هناك
   let lite = false;
@@ -92,6 +92,16 @@ export async function render({ store, brand, role }) {
     if (ok && !quiet) undoToast(on ? (r?.done ? `✅ الطلب ${o.ref} جهز، والتجميعة خلصت` : `✅ الطلب ${o.ref} راح لـ«طلبات مشحونة»`) : `الطلب ${o.ref} رجع للتجهيز`, async () => { await tick(b, o, !on, true); await load(); });
     if (ok && !on) await load();
   }
+  // «رجّعه للتجهيز»: بينقله لخانة منصته عشان يشوف الطلب رجع قدامه. السيرفر لو ماردّش في نص دقيقة بنقوله بدل ما الزرار يفضل ساكت
+  async function giveBack(b, o, btn) {
+    const t = btn.textContent; btn.disabled = true; btn.textContent = '⏳ بيرجع…'; pending++;
+    let timer, ok = false;
+    try { await Promise.race([call('tick', { id: b.id, ref: o.ref, on: false }), new Promise((_, no) => { timer = setTimeout(() => no(new Error('السيرفر ماردّش، والطلب ممكن مايكونش رجع. راجع النت وجرّب تاني.')), 30000); })]); ok = true; }
+    catch (e) { btn.disabled = false; btn.textContent = t; uiError(e.message); } finally { clearTimeout(timer); pending--; }
+    if (!ok) return;
+    o.ready = false; ship = null; tab = b.channel; await load();
+    undoToast(`الطلب ${o.ref} رجع للتجهيز في خانة ${chan(b)}`, async () => { await tick(b, o, true, true); await load(); });
+  }
   async function done(b, btn) {
     const left = b.orders.filter(o => !o.ready);
     if (!await uiConfirm(left.length ? `فيه ${count(left.length)} لسه من غير علامة. تقفل التجميعة؟\n${left.map(o => '• ' + o.ref).join('\n')}` : `جهزت تجميعة ${title(b).day || title(b).no}؟ (${count(b.orders.length)})\nالتجميعة هتتقفل، و${b.byName || 'اللي بعتها'} هيوصله إشعار.`, { ok: left.length ? 'اقفلها' : 'أيوه، جهزت', tone: left.length ? 'warn' : 'ask' })) return;
@@ -115,7 +125,7 @@ export async function render({ store, brand, role }) {
       itemsBox(b, o),
       o.pickup ? h('div', { class: 'pk-pick' + (o.paid ? '' : ' due') }, o.paid ? '🏬 استلام من الفرع' : `🏬 استلام من الفرع · حصّل ${o.due} ${curSign()}`) : null,
       o.courier || o.tracking ? h('div', { class: 'muted small' }, '🚚 ', [o.courier, o.tracking].filter(Boolean).join(' · ')) : null,
-      !live && can && !(lite && b.status === 'done') ? h('button', { class: 'btn small pk-back', onclick: () => tick(b, b.orders[k], false) }, '↩️ رجّعه للتجهيز') : null));
+      !live && can && !(lite && b.status === 'done') ? h('button', { class: 'btn small pk-back', onclick: e => giveBack(b, b.orders[k], e.currentTarget) }, '↩️ رجّعه للتجهيز') : null));
   const grouped = (b, orders, row) => { const gs = packGroups(orders);
     return h('div', { class: 'pk-orders' }, gs.flatMap(g => [gs.length > 1 || g.id !== 'ship' ? h('div', { class: 'pk-group ' + g.id }, h('strong', {}, g.label), h('span', { class: 'small' }, count(g.orders.length))) : null, ...g.orders.map(row)])); };
   const title = bundleTitle, qty = b => b.orders.reduce((n, o) => n + o.items.reduce((s, i) => s + (+i.qty || 0), 0), 0);
@@ -144,29 +154,33 @@ export async function render({ store, brand, role }) {
 
   // نتيجة البحث بتترسم لوحدها عشان الكتابة في الخانة ماتتقطعش
   function paint() {
-    if (!ship) return results.replaceChildren(empty(shipErr ? '⚠️ ' + shipErr : 'بيحمّل الطلبات المشحونة…'));
+    byCh.hidden = !ship; if (!ship) return results.replaceChildren(empty(shipErr ? '⚠️ ' + shipErr : 'بيحمّل الطلبات المشحونة…'));
+    // عدد كل منصة على قد البحث، والمنصة اللي ليها خانة تجهيز بتظهر حتى لو لسه مفيهاش مشحون
+    const any = shippedOf(ship, { ...find, ch: '' }), n = c => any.reduce((s, b) => s + (!c || b.channel === c ? b.shipped.length : 0), 0), cs = [...new Set([...chansOf(), ...ship.map(b => b.channel)])];
+    byCh.hidden = cs.length < 2; byCh.replaceChildren(...['', ...cs].map(c => h('button', { type: 'button', class: find.ch === c ? 'on' : '', 'aria-pressed': String(find.ch === c), onclick: () => { find.ch = c; find.n = 20; paint(); } }, `${c ? chIcon(c) : 'الكل'} (${n(c)})`)));
     const found = shippedOf(ship, find), total = found.reduce((n, b) => n + b.shipped.length, 0);
     results.replaceChildren(...(found.length ? [h('div', { class: 'muted small pk-wide' }, `${count(total)} · آخر ${days} يوم`),
       ...found.slice(0, find.n).map(shipCard),
-      found.length > find.n ? h('button', { class: 'link pk-wide', onclick: () => { find.n += 20; paint(); } }, `اعرض أكتر (${found.length - find.n} تجميعة كمان)`) : ''] : [empty(find.q || find.day ? 'مفيش طلب مشحون بالبحث ده.' : 'لسه مفيش طلبات مشحونة.')]));
+      found.length > find.n ? h('button', { class: 'link pk-wide', onclick: () => { find.n += 20; paint(); } }, `اعرض أكتر (${found.length - find.n} تجميعة كمان)`) : ''] : [empty(find.q || find.day ? 'مفيش طلب مشحون بالبحث ده.' : `لسه مفيش طلبات ${find.ch ? chan({ channel: find.ch }) + ' ' : ''}مشحونة.`)]));
   }
   const dayIn = h('input', { type: 'date', 'aria-label': 'تاريخ التجهيز', onchange: e => { find.day = e.target.value; find.n = 20; paint(); } });
   const qIn = h('input', { type: 'search', placeholder: 'رقم الطلب أو اسم العميل', 'aria-label': 'رقم الطلب أو اسم العميل', oninput: e => { find.q = e.target.value; find.n = 20; folds.clear(); paint(); } });
   const search = h('div', { class: 'pk-find' }, h('label', {}, h('span', { class: 'small' }, '🔍 بحث'), qIn), h('label', {}, h('span', { class: 'small' }, '📅 تاريخ التجهيز'), dayIn),
-    h('button', { class: 'btn small', onclick: () => { Object.assign(find, { q: '', day: '', n: 20 }); folds.clear(); qIn.value = ''; dayIn.value = ''; paint(); } }, 'امسح البحث'));
+    h('button', { class: 'btn small', onclick: () => { Object.assign(find, { q: '', day: '', ch: '', n: 20 }); folds.clear(); qIn.value = ''; dayIn.value = ''; paint(); } }, 'امسح البحث'));
 
+  const sellers = (brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type), main = !sellers.length || sellers.includes('salla') ? 'salla' : sellers[0];
+  const chansOf = () => [...new Set([main, ...(brand.channels || []).filter(c => sellers.includes(c.type) && c.type !== 'salla' && (c.status === 'live' || store.mode === 'demo') && rulesFor(brand, c.type).shipBy === 'aramex').map(c => c.type), ...(list || []).filter(b => b.status !== 'done').map(b => b.channel)])];
   function draw() {
     if (!list) return root.replaceChildren(err ? empty('⚠️ ' + err) : empty('بيحمّل التجميعات…'));
     // كل منصة بتشحن من عندنا ليها خانة لوحدها جنب المتجر، وبتفتح على اللي فيها شغل
     const all = list.filter(b => b.status !== 'done'), waitN = picks.filter(o => o.state !== 'done').length, left = c => all.filter(b => b.channel === c).reduce((n, b) => n + b.orders.filter(o => !o.ready).length, 0) + (c === main ? waitN : 0);
-    const sellers = (brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type), main = !sellers.length || sellers.includes('salla') ? 'salla' : sellers[0];
-    const chans = [...new Set([main, ...(brand.channels || []).filter(c => sellers.includes(c.type) && c.type !== 'salla' && (c.status === 'live' || store.mode === 'demo') && rulesFor(brand, c.type).shipBy === 'aramex').map(c => c.type), ...all.map(b => b.channel)])];
+    const chans = chansOf();
     if (tab !== 'shipped' && !chans.includes(tab)) tab = main;
     if (first) { first = false; if (!waitN && !all.some(b => b.channel === tab)) tab = chans.find(c => all.some(b => b.channel === c)) || tab; }
     const live = all.filter(b => b.channel === tab), go = t => () => { tab = t; if (t === 'shipped') ship = null; draw(); };
     const tabs = h('div', { class: 'tabs' }, chans.map(c => h('button', { class: tab === c ? 'on' : '', onclick: go(c) }, chans.length > 1 ? chIcon(c) : '📥 للتجهيز', left(c) ? h('span', { class: 'ch-badge' }, left(c)) : null)),
       h('button', { class: tab === 'shipped' ? 'on' : '', onclick: go('shipped') }, '🚚 طلبات مشحونة'));
-    if (tab === 'shipped') { root.replaceChildren(tabs, search, results); if (!ship) loadShip(); return paint(); }
+    if (tab === 'shipped') { root.replaceChildren(tabs, byCh, search, results); if (!ship) loadShip(); return paint(); }
     root.replaceChildren(...[tabs, err ? h('div', { class: 'pk-note' }, '⚠️ ' + err) : null,
       tab === main ? desk() : null,
       live.length ? h('div', { class: 'pk-live' }, live.map(liveCard)) : empty(`مفيش تجميعات${chans.length > 1 ? ' ' + chan({ channel: tab }) : ''} مستنياك. أول ما تجميعة تتبعتلك هتظهر هنا ويوصلك إشعار.`)].filter(Boolean));
