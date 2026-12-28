@@ -254,14 +254,14 @@ export const SHEET_COLS = [['date', 'التاريخ'], ['type', 'النوع'], [
 // عناوين بيدوّر بيها السيرفر على أعمدة الشيت (الشيتات القديمة بتتكمّل بالناقص)
 export const SHEET_HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['الحالة (من المنصة)'] };
 const SHEET_ALIASES = {
-  date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date'], type: ['النوع', 'نوع المحتوى', 'type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
-  title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو'],
+  date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date', 'publish date', 'publishing date', 'post date'], type: ['النوع', 'نوع المحتوى', 'type', 'content type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
+  title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title', 'subtitle', 'reel title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو', 'design idea', 'idea', 'design', 'concept'],
   hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
-  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة الكابشن', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'], plink: ['لينك المنتج', 'رابط المنتج'],
+  caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة الكابشن', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference', 'ref'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'], plink: ['لينك المنتج', 'رابط المنتج'],
 };
 const SECTION = [['كاروسيل', /كاروسيل|كروسيل|carousel/i], ['ريل', /ريل|فيديو|reel/i], ['ستوري', /ستوري|story/i], ['بوست', /بوست|تصميم|post/i]];
 const nrm = s => String(s ?? '').replace(/[\u200e\u200f]/g, '').trim();
-const cellVal = s => { const v = nrm(s); return /^[—–-]+$/.test(v) ? '' : v; };
+const cellVal = s => { const v = nrm(s); return /^[—–-]+$/.test(v) || /^#(ERROR!|REF!|N\/A|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(v) ? '' : v; }; // خانة فيها خطأ معادلة = فاضية
 export const typeOf = s => { const v = nrm(s); return v ? (SECTION.find(([, re]) => re.test(v)) || [''])[0] : ''; };
 export const colOf = head => { const hname = nrm(head).toLowerCase(); if (!hname) return null;
   if (/^مراجعة\s.*(ال|لل)كابشن/.test(hname)) return 'fixed'; // الشيتات القديمة كان فيها اسم المراجع في العنوان
@@ -300,17 +300,19 @@ export function fromSheet(table, month) {
   for (const line of table) {
     const cells = line.map(nrm), full = cells.filter(Boolean);
     const keys = cells.map(colOf), hits = keys.filter(Boolean).length;
-    if (hits >= 2 && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?)$/i.test(c)) unknown.add(c); }); continue; }
+    if (hits >= 2 && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?|num\.?|number)$/i.test(c)) unknown.add(c); }); continue; }
     if (full.length === 1 && typeOf(full[0]) && full[0].length < 40) { sect = typeOf(full[0]); continue; }
     if (!map) continue;
     const g = {}; map.forEach((k, i) => { if (k && cellVal(line[i])) g[k] = g[k] ? g[k] + '\n' + cellVal(line[i]) : cellVal(line[i]); });
     if (!(g.design || g.caption || g.tov || g.title || g.script || g.product || g.rid)) { if (full.length > 1) skipped++; continue; }
+    if (g.rid && !(g.design || g.caption || g.tov || g.title || g.script || g.product || g.hook || g.fixed || g.date || g.type)) continue; // سطر المنصة اتفضّى في الشيت: مفيهوش حاجة تتنقل
     const r = blank(); r.type = typeOf(g.type) || sect || 'بوست';
     r.date = sheetDate(g.date, month); r.product = g.product || '';
     r.design = g.design || g.title || '';
     r.tov = [g.hook && r.type === 'ريل' ? 'الهوك: ' + g.hook : g.hook, g.script, g.tov].filter(Boolean).join('\n');
     if (r.type === 'ريل') r.subtitle = g.title || '';
     r.caption = g.fixed || g.caption || ''; r.ref = g.ref || '';
+    if (r.type === 'ستوري' && !r.tov) { r.tov = r.caption; r.caption = ''; } // الستوري مالوش كابشن: كلامه بيروح «الكلام على الستوري»
     r.notes = [g.notes, g.title && r.type !== 'ريل' && g.design ? 'العنوان: ' + g.title : '', g.fixed && g.caption && g.fixed !== g.caption ? 'الكابشن قبل المراجعة:\n' + g.caption : ''].filter(Boolean).join('\n');
     if (g.rid) r.rid = g.rid;
     r.shoot = /تصوير/.test(g.shoot || '') ? 'تصوير' : /تصميم/.test(g.shoot || '') ? 'تصميم' : r.type === 'ريل' ? 'تصوير' : 'تصميم';
@@ -331,6 +333,10 @@ export function mergeSheet(rows, incoming) {
   for (const n of incoming) {
     const old = n.rid && by.get(String(n.rid));
     if (!old) { add.push(n); continue; }
+    // خطة متلصقة فوق سطر تلقائي: النوع اتغير، فـ«تصميم/تصوير» والملاحظة الباقيين في الصف بتوع السطر القديم مش بتوعها
+    const other = n.type && old.type && n.type !== old.type, over = old.auto && (other || (n.date && n.date !== old.date));
+    if (over) { if (other) n.shoot = n.type === 'ريل' ? 'تصوير' : 'تصميم'; if (n.notes === old.notes) n.notes = ''; old.notes = ''; delete old.tag; }
+    if (old.auto && uploadable([n]).length) delete old.auto;
     for (const f of PL_F) if (n[f] && !(f === 'shoot' && !n.type)) old[f] = n[f];
   }
   const out = [...rows, ...add];
