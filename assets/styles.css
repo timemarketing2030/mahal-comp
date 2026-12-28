@@ -727,6 +727,16 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .seo .chips button { border-radius:18px; } .seo .chips button.on { background:var(--brand); color:#fff; border-color:var(--brand); } .seo button:disabled { opacity:.5; }
 .seo button.btn.small { padding:4px 10px; font-size:.82em; white-space:nowrap; }
 .seo td { white-space:normal; } .seo td:first-child { min-width:130px; } .seo .card > p:first-child { margin-top:0; }
+.seo-now { display:grid; gap:3px; } .seo-now span { overflow-wrap:anywhere; } .seo-btns { display:flex; flex-wrap:wrap; gap:6px; }
+.seo-lab { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 10px; } .seo-cnt { font-size:.85em; color:var(--muted); } .seo-cnt.bad { color:#b3261e; } .seo-cnt.good { color:#1b7a3d; }
+.seo-form details { margin:8px 0; } .seo-form summary { cursor:pointer; min-height:32px; font-weight:600; } .seo-alt { display:flex; align-items:center; gap:8px; } .seo-alt img { width:48px; height:48px; object-fit:cover; border-radius:8px; flex:none; }
+.seo-edits summary { cursor:pointer; font-weight:600; min-height:28px; } .seo-edit { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; padding:10px 0; border-top:1px solid var(--line); } .seo-edit > div { flex:1; min-width:180px; overflow-wrap:anywhere; } .seo-edit p { margin:4px 0 0; }
+.seo .seo-btns .btn { min-height:38px; display:inline-flex; align-items:center; text-decoration:none; color:var(--ink); } .seo .btn.primary { padding:9px 16px; border-radius:10px; }
+.seo-post .field { display:block; margin:10px 0; } .seo-post .field input, .seo-post .field select, .seo-post .field textarea { width:100%; font-size:16px; margin-top:4px; } .seo-post-more { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:4px 16px; }
+.seo-body { border:1px solid var(--line); border-radius:12px; overflow:hidden; margin-top:4px; background:#fff; } .seo-bodybar { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; padding:8px; border-bottom:1px solid var(--line); background:#faf8f4; } .seo-tools2 { display:flex; flex-wrap:wrap; gap:6px; } .seo-tools2[hidden] { display:none; }
+.seo-frame { display:block; width:100%; height:min(62vh,620px); border:0; } .seo-frame[hidden], .seo-code[hidden] { display:none; } .seo .seo-body .seo-code { border:0; border-radius:0; margin:0; height:min(62vh,620px); font:14px/1.6 ui-monospace,monospace; }
+.seo-cover { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:4px; } .seo-cover img { width:96px; height:72px; object-fit:cover; border-radius:8px; }
+.seo-savebar { flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0; } .seo-savebar button { min-height:42px; }
 .seo-url { direction:ltr; unicode-bidi:isolate; text-align:right; }
 .seo input[type=search], .seo textarea, .seo .field input, .seo .field select { padding:8px 10px; border:1px solid var(--line); border-radius:10px; font:inherit; background:#fff; } .seo-work .row textarea { flex:1; min-width:200px; }
 .ho-why { display: inline-block; margin: 6px 0 0; padding: 4px 10px; border-radius: 8px; background: #fdecea; color: #b3261e; }

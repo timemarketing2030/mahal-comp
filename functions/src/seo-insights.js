@@ -116,6 +116,14 @@ export function trackNow(d, items) {
 const wordsOf = html => { const t = String(html || '').replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').trim(); return t ? t.split(/\s+/).length : 0; };
 export const THIN_WORDS = 60;
 
+// مشاكل عنوان ووصف السيو نفسهم (التقرير، وبعد التعديل من seoEdit)
+export function seoFieldIssues(t, ds, S = RULES_DEFAULT.seo, sees = { title: true, desc: true }) {
+  const out = [];
+  if (sees.title) { if (!t) out.push('مفيش عنوان سيو'); else if (t.length < S.titleMin) out.push(`عنوان قصير (${t.length})`); else if (t.length > S.titleMax) out.push(`عنوان طويل (${t.length})`); }
+  if (sees.desc) { if (!ds) out.push('مفيش وصف سيو'); else if (ds.length < S.descMin) out.push(`وصف سيو قصير (${ds.length})`); else if (ds.length > S.descMax) out.push(`وصف سيو طويل (${ds.length})`); }
+  return out;
+}
+
 // remotes: منتجات المتجر الأساسي من المنصة (m/products/remote) · index: آخر فحص فهرسة لكل منتج {ref: {verdict,…}}
 export function productReport(d, remotes, { rules = RULES_DEFAULT, index = {} } = {}) {
   const S = rules.seo, P = merge(d.pages, r => pageKey(r.keys[0])), PP = merge(d.pPages, r => pageKey(r.keys[0]));
@@ -125,12 +133,11 @@ export function productReport(d, remotes, { rules = RULES_DEFAULT, index = {} } 
   const rows = live.map(r => {
     const v = P.get(r.channel === 'salla' ? 'p' + r.ref : pageKey(r.url)) || P.get(pageKey(r.url)), pv = PP.get(r.channel === 'salla' ? 'p' + r.ref : pageKey(r.url)) || PP.get(pageKey(r.url));
     const t = String(r.seoTitle || '').trim(), ds = String(r.seoDesc || '').trim(), issues = [];
-    if (sees.title) { if (!t) issues.push('مفيش عنوان سيو'); else if (t.length < S.titleMin) issues.push(`عنوان قصير (${t.length})`); else if (t.length > S.titleMax) issues.push(`عنوان طويل (${t.length})`); }
-    if (sees.desc) { if (!ds) issues.push('مفيش وصف سيو'); else if (ds.length < S.descMin) issues.push(`وصف سيو قصير (${ds.length})`); else if (ds.length > S.descMax) issues.push(`وصف سيو طويل (${ds.length})`); }
+    issues.push(...seoFieldIssues(t, ds, S, sees));
     if (sees.body && wordsOf(r.description) < THIN_WORDS) issues.push('وصف المنتج ضعيف');
     const g = v ? clean(v) : { clicks: 0, impressions: 0, ctr: 0, position: 0 };
     return { ref: String(r.ref), sku: r.sku || null, name: r.name || '', url: r.url, category: r.category || null, ...g, prevClicks: pv?.clicks || 0,
-      state: !g.impressions ? 'none' : !g.clicks ? 'seen' : 'clicked', issues, index: index[r.ref] || null };
+      state: !g.impressions ? 'none' : !g.clicks ? 'seen' : 'clicked', issues, seoTitle: t || null, seoDesc: ds || null, index: index[r.ref] || null };
   });
   // عنوانين سيو زي بعض بالظبط: جوجل بيختار واحد بس
   const seen = new Map(); for (const r of live) { const t = normAr(r.seoTitle || '').trim(); if (t) seen.set(t, [...(seen.get(t) || []), String(r.ref)]); }

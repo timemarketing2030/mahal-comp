@@ -84,6 +84,7 @@ import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, f
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
 import * as SI from './seo-insights.js';
+import { wpAuthReturn } from './seo-posts-fn.js';
 import { rulesOf as seoRulesOf } from './checks.js';
 import { adsAggregate, salesAggregate, applyOverrides, attribute, utmKey, totals as adsTotals } from './ads-dash.js';
 import dns from 'node:dns';
@@ -127,6 +128,8 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
   }
+  // رجوع موافقة ووردبريس على تعديل المقالات من المنصة
+  if (parts[0] === 'wp-auth') { res.set('Referrer-Policy', 'no-referrer'); res.redirect(await wpAuthReturn(req.query, APP_URL)); return; }
   // ملفات النشر المباشر: المنصات بتسحبها من هنا وقت النشر
   if (parts[0] === 'media') {
     try { await pub.serveMedia(parts.slice(1), req, res, { bucket: getStorage().bucket(CHAT_BUCKET), getPost: async id => (await db.doc(`${WS}/socialPosts/${id}`).get()).data(), getCfg: async () => (await socCfg.get()).data() }); }
@@ -2208,6 +2211,8 @@ export const productsPush = onCall({ region: 'europe-west1', timeoutSeconds: 540
     return r;
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
 });
+export { seoPosts } from './seo-posts-fn.js'; // مقالات الموقع من داش السيو
+export { seoEdit } from './seo-edit-fn.js'; // تعديل عنوان ووصف السيو على المتجر من داش السيو
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';

@@ -2,6 +2,7 @@
 // المنصة بتقرا بإيميل السيرفر: بيتضاف «محدود» في سيرش كونسول و«قارئ» في أناليتكس.
 // كل براند ليه سطر: الخاصية + رقم أناليتكس ← جرّب / جرّب واحفظ (الحفظ بعد ما الاختبار ينجح).
 import { h, card } from '../core/ui.js';
+import { uiConfirm, uiError } from '../core/dialog.js';
 
 const wrapText = 'overflow-wrap:anywhere;word-break:break-word;min-width:0;max-width:100%';
 
@@ -30,7 +31,26 @@ function brandRow(store, b, info) {
     h('div', { class: 'row', style: 'flex-wrap:wrap;margin-top:8px' },
       h('button', { class: 'btn', onclick: () => run('test') }, '🔎 جرّب'),
       info.canSave ? h('button', { class: 'btn primary', onclick: () => run('save') }, '💾 جرّب واحفظ') : null),
-    out);
+    out, (b.channels || []).some(c => c.type === 'woocommerce') ? postsRow(store, b) : null);
+}
+
+// مقالات الموقع (ووردبريس): موافقة مرة واحدة من أدمن الموقع، وبعدها داش السيو بيكتب المقالات من غير دخول ووردبريس
+function postsRow(store, b) {
+  const on = b.modules?.seo?.posts?.on;
+  const go = h('button', { class: 'btn' + (on ? '' : ' primary'), onclick: async () => {
+    if (!await uiConfirm('تربط مقالات وأقسام الموقع؟ هتفتح صفحة موافقة في ووردبريس، لازم تكون داخل كأدمن. المنصة هتقدر تكتب وتعدّل المقالات وكلام الأقسام، وتقدر تلغي ده من هنا أو من ملفك في ووردبريس.', { ok: 'افتح الموافقة' })) return;
+    go.disabled = true; try { location.href = (await store.call('seoPosts', { action: 'start', brandId: b.id })).url; } catch (e) { go.disabled = false; uiError(e.message); }
+  } }, on ? 'اربط من جديد' : '🔗 اربط المقالات والأقسام');
+  const off = on ? h('button', { class: 'btn', onclick: async () => {
+    if (!await uiConfirm('تفصل مقالات وأقسام الموقع؟ تعديلهم من داش السيو هيقف لحد ما تربط تاني.', { ok: 'افصل', danger: true })) return;
+    try { await store.call('seoPosts', { action: 'off', brandId: b.id }); location.reload(); } catch (e) { uiError(e.message); }
+  } }, 'افصل') : null;
+  return h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px' }, h('span', {}, on ? '📝 مقالات وأقسام الموقع: متربطين ✓' : '📝 مقالات وأقسام الموقع: مش متربطين'), go, off);
+}
+function wpBanner() {
+  const q = new URLSearchParams(location.search); if (!q.get('wp')) return null;
+  const ok = q.get('wp') === 'ok'; history.replaceState(null, '', location.pathname + location.hash);
+  return card(ok ? '✅ مقالات وأقسام الموقع اتربطوا' : '⚠️ ربط المقالات ماكملش', h('p', {}, ok ? 'بقوا في داش السيو ← «📝 المقالات» و«🗂️ الأقسام».' : q.get('m') || ''));
 }
 
 export async function googleConnectView({ store }) {
@@ -39,7 +59,7 @@ export async function googleConnectView({ store }) {
   const infos = await Promise.all(brands.map(b => store.call('seoConnect', { action: 'info', brandId: b.id }).catch(e => ({ error: e.message }))));
   const email = infos.find(i => i.serverEmail)?.serverEmail || '';
   const copy = h('button', { class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(email); copy.textContent = '✓ اتنسخ'; } catch { /* المتصفح رفض */ } } }, '📋 انسخ');
-  return h('div', { style: wrapText },
+  return h('div', { style: wrapText }, wpBanner(),
     card('🔎 سيرش كونسول وأناليتكس',
       h('p', {}, 'المنصة بتقرا أرقام بحث جوجل والزيارات بالإيميل ده (قراية بس، مش بتغيّر حاجة):'),
       h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;align-items:center' },

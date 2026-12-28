@@ -64,6 +64,7 @@ export async function render(ctx) {
   const q = new URLSearchParams(location.search);
   if (q.get('ads')) ui.sec = 'ads';
   if (q.get('soc')) ui.sec = 'social';
+  if (q.get('wp')) ui.sec = 'google';
   if (location.hash.startsWith('#/all/admin/planrules')) { ui.sec = 'planrules'; history.replaceState(null, '', location.pathname + location.search + '#/all/admin'); }
   // الإدارة مركزية (من غير براند في اللينك)، فالبراند اللي اتربط راجع في b
   const linked = q.get('b') || ctx.brand?.id;
