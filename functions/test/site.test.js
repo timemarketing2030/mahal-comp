@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import { upstreamPath, siteHandler } from '../src/site.js';
+import { readFileSync } from 'node:fs';
 import { APP_ORIGINS } from '../src/origins.js';
 
 const call = async (path, { fetcher, method = 'GET', enc = '' } = {}) => {
@@ -43,5 +44,8 @@ test('العطل بيرجع خطأ ومايتخزنش', async () => {
 });
 
 test('العنوانين مسموحين', () => {
-  assert.ok(APP_ORIGINS.includes('https://timemarketing2030.github.io') && APP_ORIGINS.includes('https://ajdad-products.web.app'));
+  assert.ok(APP_ORIGINS.includes('https://timemarketing2030.github.io') && APP_ORIGINS.includes('https://ajdad-products.web.app') && APP_ORIGINS.includes('https://mahal-comp.web.app'));
+  const { hosting } = JSON.parse(readFileSync(new URL('../../firebase.json', import.meta.url)));
+  assert.deepEqual(hosting.map(h => h.site), ['mahal-comp', 'ajdad-products']);
+  assert.deepEqual({ ...hosting[0], site: '' }, { ...hosting[1], site: '' }); // نفس الإعدادات بالظبط
 });

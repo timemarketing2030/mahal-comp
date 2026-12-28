@@ -18,7 +18,7 @@ export const WORKSPACE_ID = 'mahal';
 export const FIRESTORE_DB = 'mahal';
 
 export const APP_NAME = 'Mahal Comp';
-export const APP_VERSION = '0.191.1';
+export const APP_VERSION = '0.191.2';
 
 // الدخول برقم الموبايل (كود SMS بفلوس). false = الزرار وخانة الرقم يستخبوا. محتاج في Firebase: مزوّد Phone متفعّل،
 // وSMS region policy = السعودية ومصر واليمن بس (زي LOCAL في phone-model.js).
@@ -29,4 +29,4 @@ export const PHONE_LOGIN = true;
 export const PUSH_VAPID_KEY = 'BHZSaIv3SCJnKGthXExdp3aGuOZjEcxmZl8vzKc4ETZvg9C62Guqpc4DEQm5pDL7nUbLyiYe-WOsXV4Asy2p_E8';
 
 // العنوان التاني لنفس المنصة (Firebase Hosting)، للي شبكته قافلة العنوان الأساسي
-export const ALT_SITE = FIREBASE ? `https://${FIREBASE.projectId}.web.app/` : null;
+export const ALT_SITE = FIREBASE ? 'https://mahal-comp.web.app/' : null;
