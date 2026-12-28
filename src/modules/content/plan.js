@@ -7,6 +7,7 @@ import { remoteDb } from '../../core/remote.js';
 import { roleIn } from '../../core/permissions.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import { weeksCard } from './score.js';
+import { readSheetFile, SHEET_ACCEPT } from '../../core/sheet-file.js';
 import * as M from './plan-model.js';
 import * as TM from './times.js';
 import { captionTools } from './caption-tools.js';
@@ -156,7 +157,7 @@ export async function render(ctx) {
         const paintCounts = () => { const c = M.counts(rows);
           cnt.replaceChildren(...M.PL_TYPES.map(t => h('span', { class: 'chip', style: targets[t] ? (c[t] >= targets[t] ? 'color:#1b7a3d' : 'color:#b26a00') : '' }, `${t}: ${c[t]}${targets[t] ? ' / ' + targets[t] : ''}`)));
           saved.textContent = dirty ? '✏️ فيه تعديلات لسه ماتحفظتش…' : savedAt ? '💾 اتحفظت ' + new Date(savedAt).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : ''; };
-        const paint = () => parts.forEach(p => p());
+        const paint = () => parts.forEach((p, k) => { if (k < rows.length) p(); }); // بعد مسح سطر الرسم القديم لسه بعدد السطور القديم لحد fill()
         const touch = () => { dirty = true; paintCounts(); paint(); clearTimeout(saveT);
           saveT = setTimeout(() => flush().then(paintCounts).catch(e => { msg.textContent = '⚠️ ' + e.message; }), 3000); };
         const TAG = { season: '🎉 موسم', lead: '⏳ تمهيد موسم', friday: '🕌 الجمعة', daily: '🔁 يومي' };
@@ -243,14 +244,21 @@ export async function render(ctx) {
         pullBtn.onclick = async () => { pullBtn.disabled = true; const t0 = pullBtn.textContent; pullBtn.textContent = '⏳ بيسحب…';
           try { const r = await store.call('planSheet', { brandId: bid, month: mk, action: 'read' }); await takeSheet(r.values, true); }
           catch (e) { uiError(e.message || String(e)); } finally { pullBtn.disabled = false; pullBtn.textContent = t0; } };
-        const takeSheet = async (text, fromG) => {
-          const r = M.fromSheet(Array.isArray(text) ? text : M.parseTable(text), mk);
-          if (!r.rows.length) { uiError('مالقيتش سطور في الشيت.\nلازم صف عناوين فيه «الكابشن» أو «الفكرة وشرح التصميم»، وتحته سطور المحتوى. نزّل القالب وامشي عليه.'); return; }
+        const takeSheet = async (text, fromG) => takeRows(M.fromSheet(Array.isArray(text) ? text : M.parseTable(text), mk), fromG);
+        const takeRows = async (r, fromG) => {
+          if (!r.rows.length) { uiError('مالقيتش سطور في الشيت.\nلازم صف عناوين فيه «الكابشن» أو «الفكرة وشرح التصميم»، وتحته سطور المحتوى. صدّر شيت الخطة من هنا وامشي على عناوينه.'); return; }
           const known = new Set(rows.map(x => x.rid).filter(Boolean)), upd = r.rows.filter(x => x.rid && known.has(x.rid)).length, fresh = r.rows.length - upd;
+          const F = fromG ? null : M.fillEmpty(rows, r.rows);
           const c = M.counts(r.rows), kept = rows.length, nod = r.rows.filter(x => !x.date && x.type !== 'ستوري').length;
-          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), fromG ? `${upd} سطر هيتحدّث و${fresh} سطر جديد.` : '', kept ? `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
+          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), fromG ? `${upd} سطر هيتحدّث و${fresh} سطر جديد.` : '', kept ? F && (F.filled || F.dropped) ? `سطورك المكتوبة هتفضل زي ما هي.${F.filled ? ` ${F.filled} سطر فاضي هيتملا من الملف.` : ''}${F.dropped ? ` ${F.dropped} سطر فاضي من التوزيع التلقائي هيتشال.` : ''}` : `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
           if (!await uiConfirm((fromG ? 'نسحب شيت الخطة؟' : 'نضيف سطور الشيت للخطة؟') + '\n' + lines.join('\n'), { ok: fromG ? 'اسحب' : 'ضيف السطور' })) return;
-          rows.splice(0, rows.length, ...M.mergeSheet(rows, r.rows)); touch(); fill(); toast(fromG ? `اتسحب الشيت ✓ ${upd} اتحدّث و${fresh} جديد.` : `اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
+          rows.splice(0, rows.length, ...(F ? F.rows : M.mergeSheet(rows, r.rows))); touch(); fill(); toast(fromG ? `اتسحب الشيت ✓ ${upd} اتحدّث و${fresh} جديد.` : `اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
+        // رفع الخطة ملف من الجهاز (Excel أو CSV أو جدول Word): بيتقري على جهازه ومابيترفعش في حتة، والسطور بتتضاف للمحرر
+        const fileIn = h('input', { type: 'file', accept: SHEET_ACCEPT, style: 'display:none', onchange: async () => {
+          const f = fileIn.files[0]; fileIn.value = ''; if (!f) return;
+          fileBtn.disabled = true; fileBtn.textContent = '⏳ بيقرا الملف…';
+          try { await takeRows(M.fromSheets(await readSheetFile(f, M.parseTable), mk)); } catch (e) { uiError(e.message || String(e)); } finally { fileBtn.disabled = false; fileBtn.textContent = '⬆️ ارفع ملف'; } } });
+        const fileBtn = h('button', { class: 'btn', title: 'ملف Excel أو CSV أو جدول Word فيه الخطة بصف عناوين', onclick: () => fileIn.click() }, '⬆️ ارفع ملف');
         const pasteSheet = async () => { const t = await uiPrompt('الصق خلايا الشيت هنا\nحدد الجدول كله في جوجل شيت بصف العناوين، انسخه، والصقه.', '', { long: true, ok: 'اقرا السطور' }); if (t && t.trim()) takeSheet(t); };
         fill();
         return h('div', { class: 'st-plan' },
@@ -264,7 +272,7 @@ export async function render(ctx) {
               if (!await uiConfirm(`يتنسخ ${a.length} سطر من خطة ${M.monthName(src)} كبداية؟ من غير التواريخ.`, { ok: 'انسخ السطور' })) return;
               M.draftRows(a).forEach(o => { o.date = ''; delete o.idea_id; rows.push(o); }); touch(); fill(); } },
               h('option', { value: '' }, '⤵ ابدأ من خطة شهر فات…'), archMonths.map(m => h('option', { value: m }, M.monthName(m)))) : null,
-            sheetBtn, pullBtn, remakeBtn,
+            fileBtn, fileIn, sheetBtn, pullBtn, remakeBtn,
             h('button', { class: 'btn', title: 'لو عندك شيت تاني: انسخ خلاياه والصقها', onclick: pasteSheet }, '📋 الصق من شيت تاني'),
             rows.length ? h('button', { class: 'btn small', onclick: () => { const all = rows.every(r => openRows.has(r)); rows.forEach(r => all ? openRows.delete(r) : openRows.add(r)); fill(); } }, '↕ افتح/اقفل الكل') : null,
             cnt, saved),
