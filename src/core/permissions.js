@@ -138,7 +138,7 @@ export function isLeader(member) {
 // قائد في البراند ده بالذات: يقدر ينزّل مهام لفريقه فيه
 export const leadsBrand = (member, brand) => !!member && !!(member.isOwner || member.isAdmin || member.brands?.[brand?.id]?.manager || isSecretary(member, brand?.id) || Object.values(liveRoles(member, brand)).includes('manager'));
 
-// «متابع الفريق» (brands[b].follower): يشوف مهام كل فريق البراند ويفكّرهم، من غير ما ينزّل مهام أو يعتمد أو يعدّل.
+// «متابع الفريق» (brands[b].follower): يشوف مهام فريق البراند ويفكّرهم (من غير اللي فوقه: مدير البراند والأمين العام ومدير النظام)، من غير ما ينزّل مهام أو يعتمد أو يعدّل.
 // دور عام على مستوى البراند بيتدّي من الإدارة ← أدوار العضو، وأقسام المتابعة نفسها بتفضل بدور «مشاهد» في كل قسم.
 // من غير brandId: متابع في أي براند. نفس قرار followsBrand في السيرفر (functions/src/assistant.js).
 export const isFollower = (member, brandId) => brandId ? member?.brands?.[brandId]?.follower === true : Object.values(member?.brands || {}).some(b => b?.follower === true);
