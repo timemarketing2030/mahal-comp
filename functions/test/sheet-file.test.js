@@ -15,7 +15,7 @@ test('ملف Excel: الأوراق الظاهرة، والتواريخ الحق�
 
 test('جدول Word وCSV (UTF-8 وترميز ويندوز العربي)', async () => {
   const w = M.fromSheets(await readSheetFile(fx('plan.docx'), M.parseTable), '2027-01').rows;
-  assert.deepEqual([w.length, w[0].date, w[0].type, w[0].caption], [1, '2027-01-11', 'ستوري', 'سطر\nتاني']);
+  assert.deepEqual([w.length, w[0].date, w[0].type, w[0].tov], [1, '2027-01-11', 'ستوري', 'سطر\nتاني']);
   const c = M.fromSheets(await readSheetFile(file(new TextEncoder().encode('التاريخ,النوع,الفكرة,الكابشن\n2027-01-13,بوست,ف,"ك، ك"\n'), 'a.csv'), M.parseTable), '2027-01').rows;
   assert.deepEqual([c.length, c[0].caption], [1, 'ك، ك']);
   assert.equal(decodeText(new Uint8Array([0xc7, 0xe1, 0xe4, 0xe6, 0xda]).buffer), 'النوع');
