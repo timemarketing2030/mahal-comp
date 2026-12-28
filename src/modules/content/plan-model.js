@@ -77,6 +77,8 @@ export function toUpload(rows) {
 export const uploadable = rows => rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product));
 // السطور اللي ليها نوع ولسه مفيش فيها كلام (زي سطور «وزّع الشهر» قبل ما تتكتب): مابتتبعتش، فالخطة تبقى ناقصة. بترجّع أرقام السطور
 export const emptyRows = rows => rows.map((r, k) => r.type && !uploadable([r]).length ? k + 1 : 0).filter(Boolean);
+// منشورات من غير منتج ومن غير ما الكاتب يختار «بدون منتج» (الستوري برّه): تنبيه قبل الإرسال مش منع. بترجّع أرقام السطور
+export const noProductRows = rows => rows.map((r, k) => r.type && r.type !== 'ستوري' && !r.product && !r.noProduct ? k + 1 : 0).filter(Boolean);
 // ليه الخطة ماينفعش تتبعت دلوقتي ('' = تمام)
 export function sendError(rows, month, { friday = false } = {}) {
   if (!toUpload(rows).length) return 'الخطة فاضية';
