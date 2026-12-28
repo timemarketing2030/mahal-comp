@@ -1,6 +1,7 @@
 // تحويل طلب من قايمة الإصدار لخدمة العملاء ورجوعه: مهمة عاجلة في «مهامي» (tasks) فيها رسالة العميل ولينك الطلب في سلة.
 // طول ما المهمة مفتوحة الطلب مايتصدرش. لما تخلص الطلب بيرجع للقايمة وبيتفحص من سلة من الأول وياخد دوره عادي.
 import { addressIncomplete, pickupShip } from './normalize/salla.js';
+import { noteKey } from './channel-issue-model.js';
 
 export const HANDOFFS = {
   transfer: { label: 'تأكيد تحويل بنكي', todo: 'اطلب من العميل صورة إيصال التحويل. لما توصل دوس «تم» واكتب في الملاحظة إن الإيصال وصل. الطلب بيتصدر بعد ما المالك يأكد إن الفلوس وصلت.' },
@@ -10,6 +11,10 @@ export const HANDOFFS = {
   gift: { label: 'بيانات الإهداء', todo: 'خد من العميل اسم المُهدى إليه ورقمه وعبارة الكرت، وعدّلهم في سلة، وبعدين دوس «تم».' },
   support: { label: 'متابعة طلب', todo: 'تابع مع العميل، وبعدين دوس «تم».' },
 };
+// طلب منصة (أمازون، نون…): العميل بيتكلم من لوحة المنصة نفسها، ومفيش رقم ولا اسم عميل في المهمة
+export const CHANNEL_TODO = 'تابع الطلب من لوحة المنصة، واكتب في الملاحظة اللي وصلتله، وبعدين دوس «تم». الطلب واقف عن الإصدار لحد ما تخلص.';
+export const sameOrder = (t, channel, ref) => noteKey(t.ref?.channel, t.ref?.order) === noteKey(channel, ref);
+export const handoffTasks = async (db, WS, brandId) => (await db.collection(`${WS}/tasks`).where('brandId', '==', brandId).where('ref.kind', '==', 'handoff').get()).docs.map(d => ({ id: d.id, ...d.data() }));
 // قرار اللي عمل الطلب بتحويل بنكي: متأكد إنه وصل، أو محتاج المالك يأكده
 export const DECISIONS = ['sure', 'owner'];
 export const kindOf = k => (Object.hasOwn(HANDOFFS, k) ? k : 'support');
@@ -19,11 +24,12 @@ export const ADDRESS_KINDS = ['address', 'delivery'];
 const ms = v => (v?.toMillis ? v.toMillis() : v ? new Date(v).getTime() : 0) || 0;
 const iso = v => (ms(v) ? new Date(ms(v)).toISOString() : null);
 // مهام التحويل ← لكل طلب: المفتوحة (لو فيه) والأنواع اللي خلصت
+// طلب المتجر مفتاحه رقمه، وطلب المنصة مفتاحه «المنصة_الرقم» (زي الملاحظات) عشان رقمين زي بعض مايتلخبطوش
 export function handoffMap(tasks) {
   const out = new Map();
   for (const t of [...(tasks || [])].sort((a, b) => ms(a.at) - ms(b.at))) {
     if (t.ref?.kind !== 'handoff' || !t.ref.order) continue;
-    const key = String(t.ref.order), x = out.get(key) || { open: null, done: {} };
+    const key = noteKey(t.ref.channel, t.ref.order), x = out.get(key) || { open: null, done: {} };
     const v = { id: t.id, kind: kindOf(t.ref.what), label: HANDOFFS[kindOf(t.ref.what)].label, assigneeName: t.assigneeName || t.assignee || '', at: iso(t.at), doneAt: iso(t.doneAt), note: t.note || '', ...(t.handoff?.decision ? { decision: t.handoff.decision } : {}) };
     if (!t.done) x.open ||= v; else if (!t.cancelled) x.done[v.kind] = v;
     out.set(key, x);

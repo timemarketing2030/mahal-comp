@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { packersOf, packView, issuedOutside, sendToPack, packingHandlers } from '../src/packing.js';
+import { packersOf, packView, issuedOutside, sendToPack, packingHandlers, repack, packState } from '../src/packing.js';
 import { stockOnly, deskOf } from '../../src/core/permissions.js';
 import * as I from '../src/item-images.js';
 import * as C from '../../src/modules/order-items.js';
@@ -120,4 +120,21 @@ test('طلب اتبعت للمجهز من غير بوليصة واتصدر تا�
   const db = { collection: () => col, runTransaction: fn => fn({ get: async () => none, set: (r, x) => { D[r.id] = x; } }) };
   assert.equal(await addToBundle(db, 'w', 'b', 'salla', [{ ref: '1', id: 1 }], 'x'), 'old'); assert.equal(Object.keys(D).length, 1);
   const id = await addToBundle(db, 'w', 'b', 'salla', [{ ref: '1', id: 1 }, { ref: '3', id: 3 }], 'x'); assert.deepEqual(D[id].orders.map(o => o.ref), ['3']);
+});
+
+test('«رجّعه للتجهيز» من تجهيز الطلبات لأي منصة: بيفتح التجميعة، المجهز بيتبلّغ، والبوليصة زي ما هي، والتراجع بيقفلها', async () => {
+  const s = setup(), k = `${B}/b1`; s.db.D[k].channel = 'amazon'; await s.send(); const p = auth('p@x'), who = { email: 'a@x', name: 'مدير' };
+  const back = (ref, on = false) => repack(s.db, WS, 'b', 'b1', ref, on, who, { notify: s.notify, clear: async x => { s.cleared.push(x); } });
+  assert.equal((await back('1')).already, true);
+  await s.run(p, { brandId: 'b', action: 'done', id: 'b1' }); s.sent.length = 0;
+  const orders = structuredClone(s.db.D[k].orders);
+  assert.equal((await back('1')).reopened, true);
+  const st = packState(s.db.D[k]); assert.equal(st.status, 'new'); assert.deepEqual(st.ticks, ['2']);
+  assert.deepEqual(s.db.D[k].orders, orders); assert.deepEqual(s.sent[0].to, ['p@x']); assert.match(s.sent[0].title, /أمازون.*\(1\)/);
+  // تجميعة اتبعتت من زمان ورجع منها طلب: بتظهر للمجهز برضو
+  s.db.D[k].sentAt = new Date(Date.now() - 40 * 864e5);
+  s.db.D[k]['pack.reopenedAt'] = s.db.D[k].pack.reopenedAt; // القاعدة الوهمية مابتقراش المسار المتداخل
+  assert.equal((await s.run(p, { brandId: 'b', action: 'count' })).orders, 1);
+  assert.equal((await back('1', true)).done, true); assert.equal(s.db.D[k].pack.doneBy, 'مجهز'); assert.equal(s.cleared.at(-1), 'repack:b:b1:1');
+  await assert.rejects(back('9'), /مش في التجميعة/);
 });
