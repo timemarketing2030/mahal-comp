@@ -25,5 +25,5 @@ test('ووكومرس ومقالات ووردبريس بيفرّقوا بين ا�
 });
 test('النسخة بتقفل بعد ما الرد يخلص بس', async () => {
   let done, out = 0; dropInstance({ rawRequest: { res: { once: (n, f) => { assert.equal(n, 'finish'); done = f; } } } }, () => { out++; });
-  assert.equal(out, 0); done(); await new Promise(z => setTimeout(z, 80)); assert.equal(out, 1); dropInstance({});
+  assert.equal(out, 0); done(); await new Promise(z => setImmediate(z)); assert.equal(out, 1); dropInstance({});
 });

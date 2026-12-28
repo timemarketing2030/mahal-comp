@@ -32,4 +32,4 @@ export function hostGuard() {
   };
 }
 export const BLOCKED_TEXT = 'حماية استضافة الموقع رفضت سيرفر المنصة. جرّب تاني بعد دقيقة.';
-export function dropInstance(req, exit = () => process.exit(1)) { const res = req?.rawRequest?.res; if (res?.once) res.once('finish', () => setTimeout(exit, 50)); }
+export function dropInstance(req, exit = () => process.exit(1)) { const res = req?.rawRequest?.res; if (res?.once) res.once('finish', () => setImmediate(exit)); } // من غير انتظار: بعد الرد المعالج بيتجمّد، والمؤقت كان بيقفل النسخة وسط الطلب اللي بعده
