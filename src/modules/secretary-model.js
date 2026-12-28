@@ -31,3 +31,16 @@ export function agendaText({ brandName, name, tasks, day, stuck = [], now = Date
   ];
   return body.length ? [`📋 أجندة متابعة ${brandName}`, `يا ${name}، دي النقط اللي هنقف عليها في الاجتماع:`, ...body].join('\n').slice(0, 3800) : '';
 }
+
+
+// «المحتوى اللي هينزل»: القطع اللي خلص تنفيذها (مستنية الاعتماد الأخير أو جاهزة للنشر) وقطع الكامبينات الجاهزة، الأقرب ميعادًا الأول.
+// ideas = قطع الاستوديو (piecesFrom). بيرجّع [{ id, title, type, camp, date, stage, state, caption, hashtags, files, product }]
+export const FINAL_STAGES = { final_ok: 'خلص ومستني الاعتماد الأخير', ready: 'معتمد وجاهز للنشر', camp_ok: 'مستنية اعتماد للكامبين', camp_ready: 'جاهزة للإعلانات' };
+export function finalPieces(ideas, today) {
+  return ideas.filter(p => FINAL_STAGES[p.stage]).map(p => {
+    const camp = p.stage.startsWith('camp_') || p.kind === 'حملة', name = typeof p.campaign === 'string' && p.campaign && !/^[[{]/.test(p.campaign.trim()) ? p.campaign.trim().slice(0, 60) : '';
+    return { id: String(p.id), title: String(p.final_idea || p.summary || p.caption || p.id).split('\n')[0].slice(0, 110), type: p.content_type || (camp ? 'إعلان' : 'منشور'), camp, campName: name,
+      date: /^\d{4}-\d{2}-\d{2}/.test(String(p.publish_date || '')) ? String(p.publish_date).slice(0, 10) : '', stage: p.stage, state: FINAL_STAGES[p.stage], caption: String(p.caption || '').trim(), hashtags: String(p.hashtags || '').trim(),
+      files: /^https:\/\//.test(String(p.files_link || '').trim()) ? String(p.files_link).trim() : '', product: String(p.product || '').slice(0, 60) };
+  }).sort((a, b) => (a.date || '9').localeCompare(b.date || '9') || a.id.localeCompare(b.id)).map(x => ({ ...x, late: !!x.date && x.date < today }));
+}

@@ -54,7 +54,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
-import { gotPatch, stageTimes, taskFlow } from './task-stage.js';
+import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -75,6 +75,7 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
@@ -3056,11 +3057,10 @@ async function teamTaskRun(req) {
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
   if (action === 'roas') {
     const ids = [...new Set([].concat(req.data?.brandIds || []).map(String))].filter(b => ai.isBoss(me) || ai.secretaryOf(me, b)).slice(0, 20);
-    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), ratio = (rev, ads) => ads ? Math.round(rev / ads * 100) / 100 : null;
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
     const sums = await Promise.all(ids.map(b => brandSummary(b, day.slice(0, 7) + '-01', day, true)));
-    const rows = sums.map((s, i) => { const td = s.days.find(d => d.date === day) || {}; return { brandId: ids[i], month: s.totals.roas, today: ratio(td.revenue || 0, td.ads || 0), rev: s.totals.revenue, ads: s.totals.ads }; });
-    const same = new Set(sums.map(s => s.currency)).size <= 1, all = same && rows.length ? ratio(rows.reduce((n, r) => n + r.rev, 0), rows.reduce((n, r) => n + r.ads, 0)) : null;
-    return { brands: rows.map(({ brandId, month, today }) => ({ brandId, month, today })), all };
+    const same = new Set(sums.map(s => s.currency)).size <= 1, sum = k => sums.reduce((n, s) => n + (s.totals[k] || 0), 0);
+    return { brands: sums.map((s, i) => ({ brandId: ids[i], ...roasView(s.days, day) })), all: same && sums.length ? roasView([{ date: day, revenue: sum('revenue'), ads: sum('ads') }], day).month : null };
   }
   // «الإنجاز»: [{ date, opened, closed }] لآخر days يوم، من المهام اللي يحقله يتابعها بس (من غير مهامه هو)
   if (action === 'flow') {
@@ -3593,7 +3593,16 @@ async function contentRole(auth, brandId) {
 }
 
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
-export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k)));
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k), { sync: (...a) => postResults.sync(...a), link: (...a) => postResults.link(...a) }));
+// نتائج المنشورات (studio/results.js): كل يوم الصبح أرقام منشورات كل براند بتتسحب من حساباته المتربطة وتتربط بقطع الاستوديو
+const postResults = resultsRunner({ db, WS, fetchPosts: async brandId => {
+  const accs = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off && a.net !== 'snapchat');
+  const got = await Promise.allSettled(accs.map(a => socRun(a, t => social.accountStats(a, t, 90))));
+  return { accounts: accs.length, posts: got.flatMap((r, i) => (r.value?.posts || []).map(p => ({ ...p, acc: accs[i].key }))), errors: got.map((r, i) => r.reason ? `${social.NET_AR[accs[i].net]}: ${r.reason.message}` : null).filter(Boolean) };
+} });
+export const studioResults = onSchedule({ region: 'europe-west1', schedule: 'every day 06:20', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  for (const b of await allBrands()) if (b.modules?.content?.enabled) try { console.log('studioResults', b.id, JSON.stringify(await postResults.sync(b.id, { force: true }))); } catch (e) { console.error('studioResults', b.id, e.message); }
+});
 // مقترحات المنصة للاستوديو (studio/ideas.js): كل يوم 7:43 الصبح بنشوف مين ميعاده جه (modules.content.ideaEvery، الافتراضي يوم ويوم)
 const autoIdeas = ideasRunner({ db, WS, webKey: async () => (await db.doc(`${WS}/secrets/_websearch`).get()).data()?.apiKey || '', notifyUsers: (...a) => notifyUsers(...a),
   ask: async x => { try { return await ai.aiOnce({ cfg: await aiConfig(), ...x }); } catch (e) { console.error('autoIdeas ai', e.message); throw new Error(e?.status ? engineError(e, 'gemini') : e.message); } },
