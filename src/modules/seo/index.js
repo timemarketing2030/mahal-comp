@@ -6,10 +6,11 @@ import { oppsTab, topActions, asWork } from './opps.js';
 import { productsTab } from './products.js';
 import { postsTab, hasPosts } from './posts.js';
 import { catsTab } from './cats.js';
+import { redirectsTab } from './redirects.js';
 import { aiTab } from './ai.js';
 import { ui, n0, pct, pos, delta, kpi, kpis, table, bars, pageLink, call, loader, toWork, workIds, NOT_LINKED } from './parts.js';
 
-const TABS = [['home', '🏠 الملخص'], ['gsc', '📈 الأداء'], ['opps', '💡 الفرص'], ['products', '🛍️ المنتجات في جوجل'], ['cats', '🗂️ الأقسام'], ['posts', '📝 المقالات'], ['ai', '🤖 الذكاء الاصطناعي'], ['work', '🧹 شغل السيو']];
+const TABS = [['home', '🏠 الملخص'], ['gsc', '📈 الأداء'], ['opps', '💡 الفرص'], ['products', '🛍️ المنتجات في جوجل'], ['cats', '🗂️ الأقسام'], ['posts', '📝 المقالات'], ['moves', '↪️ التحويلات'], ['ai', '🤖 الذكاء الاصطناعي'], ['work', '🧹 شغل السيو']];
 
 export async function render(ctx) {
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»
@@ -20,7 +21,7 @@ export async function render(ctx) {
     const me = ++run; ui.tab = t;
     tabs.replaceChildren(...TABS.filter(([k]) => !['posts', 'cats'].includes(k) || hasPosts(ctx.brand)).map(([k, l]) => h('button', { class: k === t ? 'on' : '', onclick: () => go(k) }, l)));
     body.replaceChildren(h('p', { class: 'muted' }, 'بيحمّل…'));
-    const el = await ({ home: () => homeTab(ctx, go), gsc: () => perfTab(ctx), opps: () => oppsTab(ctx), products: () => productsTab(ctx), cats: () => catsTab(ctx), posts: () => postsTab(ctx), ai: () => aiTab(ctx), work: () => workTab(ctx) }[t] || (() => homeTab(ctx, go)))();
+    const el = await ({ home: () => homeTab(ctx, go), gsc: () => perfTab(ctx), opps: () => oppsTab(ctx), products: () => productsTab(ctx), cats: () => catsTab(ctx), posts: () => postsTab(ctx), moves: () => redirectsTab(ctx), ai: () => aiTab(ctx), work: () => workTab(ctx) }[t] || (() => homeTab(ctx, go)))();
     if (me === run) body.replaceChildren(el);
   };
   await go(ui.tab);

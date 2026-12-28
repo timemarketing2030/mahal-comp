@@ -1,4 +1,4 @@
-// seoPosts: {action:'state'|'start'|'off'|'list'|'get'|'save'|'undo'|'trash'|'image'|'cats'|'cat'|'catSave'|'catUndo', brandId, …} ورجوع الموافقة على hooks/wp-auth.
+// seoPosts: {action:'state'|'start'|'off'|'list'|'get'|'save'|'undo'|'trash'|'image'|'cats'|'cat'|'catSave'|'catUndo'|'redirects', brandId, …} ورجوع الموافقة على hooks/wp-auth.
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { modRole } from './roles.js';
@@ -7,6 +7,7 @@ import { canEditSeo } from './seo-edit.js';
 import * as W from './seo-posts.js';
 import { BLOCKED_TEXT, dropInstance } from './woo-http.js';
 import { postChecks, blockers } from './post-checks.js';
+import { hostsOf, checkPairs } from './redirects-check.js';
 
 const WS = 'workspaces/mahal';
 const HOOK = 'https://europe-west1-ajdad-products.cloudfunctions.net/hooks/wp-auth';
@@ -76,6 +77,13 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
       if (action === 'start') return await start(db, brandId, brand, email);
       await unlink(db, brandId);
       await log('اتفصلت مقالات الموقع عن المنصة'); return { ok: true };
+    }
+    if (action === 'redirects') { // فحص اللينكات القديمة والجديدة: قراية من الموقع بس، ولأي متجر حتى من غير ربط المقالات
+      if (!canEditSeo(role)) throw new HttpsError('permission-denied', 'التحويلات لمسؤول السيو أو مدير القسم.');
+      const ch = wooOf(brand), url = ch ? (await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data()?.url : '';
+      const rows = await checkPairs(req.data.rows, hostsOf(brand, url));
+      if (ch && rows.every(r => r.check.verdict === 'blocked')) throw Object.assign(new Error('الموقع رفض الفحص'), { hostBlocked: true, retry: true });
+      return { rows };
     }
     let cred = (await secretRef(db, brandId).get()).data();
     if (!cred?.pass) return { linked: false, canLink: !!m?.isAdmin && !!wooOf(brand), hasSite: !!wooOf(brand) };
