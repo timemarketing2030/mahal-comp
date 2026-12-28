@@ -36,3 +36,21 @@ test('الملف بيملا السطور الفاضية، والمكتوب بي�
   assert.deepEqual(r.rows.map(x => [x.date, x.type, x.design]), [['2027-01-07', 'بوست', 'بداية موسم'], ['2027-01-09', 'بوست', 'أ'], ['2027-01-12', 'بوست', ''], ['2027-01-20', 'ريل', 'ب']]);
   assert.equal(r.rows[1].rid, 'r9'); assert.equal(rows[1].design, ''); // المسودة الأصلية مابتتغيرش قبل الموافقة
 });
+
+test('خطة الكاتب متلصقة في شيت المنصة بعناوين إنجليزي: كله بيتنقل، والباقي من السطر التلقائي مابيلخبطش', () => {
+  const head = ['Num', 'publish Date', 'design idea', 'Ref', 'Type of the content', 'Tov', 'Caption', 'subtitle Reel', '', 'ريفيرنس', 'تصميم ولا تصوير', 'ملاحظات', 'الحالة (من المنصة)', 'رقم السطر (ماتغيّروش)'];
+  const r = M.fromSheet([['خطة شهر 1'], head,
+    ['post 1', '2027-01-02', 'فكرة', '#ERROR!', 'Post', 'تسبق حضورك', 'كابشن', '', '', '', 'تصميم', 'موسم: إجازة', '', 'a'],
+    ['Reel 1', '2027-01-03', 'سيناريو', '#ERROR!', 'Reel', '', 'كابشن ريل', 'هالقطعة', '', '', 'تصميم', '', '', 'b'],
+    ['story 1', '2027-01-04', 'صورتان', '#ERROR!', 'Story', '', 'وش ودّك؟', '', '', '', 'تصوير', '', '', 'c'],
+    ['', '', '', '', '', '', '', '', '', '', '', 'يومي طول الشهر', '', 'd']], '2027-01');
+  assert.deepEqual(r.unknown, []); assert.equal(r.rows.length, 3);
+  const row = x => ({ ...M.blank(), auto: true, ...x });
+  const out = M.mergeSheet([row({ rid: 'a', date: '2027-01-07', type: 'بوست', notes: 'موسم: إجازة', tag: 'season' }), row({ rid: 'b', date: '2027-01-03', type: 'بوست' }), row({ rid: 'c', date: '2027-01-04', type: 'ريل', shoot: 'تصوير' }), row({ rid: 'd', type: 'ستوري', design: 'يومي', notes: 'يومي طول الشهر', tag: 'daily' })], r.rows);
+  const by = Object.fromEntries(out.map(x => [x.rid, x]));
+  assert.deepEqual([by.a.date, by.a.design, by.a.tov, by.a.notes, by.a.tag, by.a.ref, by.a.auto], ['2027-01-02', 'فكرة', 'تسبق حضورك', '', undefined, '', undefined]);
+  assert.deepEqual([by.b.type, by.b.shoot, by.b.subtitle, by.b.caption], ['ريل', 'تصوير', 'هالقطعة', 'كابشن ريل']);
+  assert.deepEqual([by.c.type, by.c.tov, by.c.caption], ['ستوري', 'وش ودّك؟', '']);
+  assert.deepEqual([by.d.type, by.d.design, by.d.tag], ['ستوري', 'يومي', 'daily']);
+  assert.equal(M.sendError(out, '2027-01'), '');
+});
