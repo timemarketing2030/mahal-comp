@@ -67,11 +67,12 @@ export async function demoPosts(db, a, save) {
   const all = S.demoPosts ||= { 1: { id: 1, title: 'العود والمسك والعنبر: كيف تختار بينهم؟', slug: 'oud-musk-amber', status: 'publish', link: 'https://example.com/oud/', modified: now(), categories: [1], media: 0, content: '<p>العود والمسك والعنبر مش روائح واحدة.</p>\n<h2 id="a" class="x">الطابع العودي</h2>\n<p>خشبي وعميق.</p>\n<table><tbody><tr><td>عودي</td><td>خشبي</td></tr></tbody></table>', seo: { title: 'العود والمسك والعنبر: الفرق بينهم', desc: '' } }, 2: { id: 2, title: 'مسودة: دليل البخور', slug: '', status: 'draft', link: '', modified: now(), categories: [], media: 0, content: '<p>بداية.</p>', seo: { title: '', desc: '' } } };
   const p = all[a.id], view = x => { const { old, ...r } = x; return { ...structuredClone(r), canMeta: true, last: old ? { id: 'x' } : null }; };
   if (a.action === 'list') return { linked: true, canEdit: true, rows: Object.values(all).map(view) };
-  if (a.action === 'get') return { post: p ? view(p) : null, canMeta: true, cats: [{ id: 1, name: 'دليل العطور' }], limits: RULES_DEFAULT.seo };
-  if (a.action === 'image') return { id: 9, url: `data:${a.type};base64,${a.data}` };
+  if (a.action === 'get') return { post: p ? view(p) : null, canMeta: true, host: 'example.com', cats: [{ id: 1, name: 'دليل العطور' }], limits: RULES_DEFAULT.seo };
+  if (a.action === 'image') return { id: 9, url: 'assets/icon-512.png' };
   if (a.action === 'trash') { delete all[a.id]; save(); return { ok: true }; }
   if (a.action === 'undo') { Object.assign(p, p.old, { old: null, modified: now() }); save(); return { post: view(p) }; }
   if (a.action !== 'save') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.');
+  if (a.values.status === 'publish') { const { postChecks, blockers } = await import('../../functions/src/post-checks.js'), v = a.values, no = blockers(postChecks({ title: v.title ?? p.title, content: v.content ?? p.content, media: v.media ?? p.media, seo: v.seo || p.seo }, RULES_DEFAULT.seo)); if (no.length) throw new Error('المقال لسه مش جاهز للنشر. الناقص:\n' + no.join('\n')); }
   const b = cleanPost(a.values, p || {}, !p), id = p?.id || Date.now(), { old, ...cur } = p || {};
   all[id] = { id, slug: '', link: '', categories: [], media: 0, content: '', seo: { title: '', desc: '' }, ...cur, ...b, ...(b.featured_media != null ? { media: b.featured_media } : {}), ...(a.values.seo ? { seo: a.values.seo } : {}), old: p ? cur : null, modified: now() };
   save(); return { post: view(all[id]) };

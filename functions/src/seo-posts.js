@@ -55,7 +55,7 @@ export function cleanPost(v, before = {}, isNew = false) {
   if (isNew) { if (!out.title) throw new Error('اكتب عنوان المقال.'); out.status = 'draft'; }
   return out;
 }
-export const cleanMeta = v => v ? { title: line(v.title).slice(0, 200), desc: line(v.desc).slice(0, 500) } : null;
+export const cleanMeta = v => v ? { title: line(v.title).slice(0, 200), desc: line(v.desc).slice(0, 500), ...(v.kw != null ? { kw: line(v.kw).slice(0, 60) } : {}) } : null;
 
 // العنوان والوصف زي ما جوجل بيشوفهم في الصفحة نفسها
 export function headSeo(html) {
@@ -79,7 +79,7 @@ export async function siteInfo(url, fetchFn = fetch) {
   const r = await fetchFn(`${url}/wp-json/`, { headers: { 'User-Agent': WOO_UA }, signal: AbortSignal.timeout(20000) }).catch(() => null), j = r?.ok ? await r.json().catch(() => null) : null;
   return { plugin: pluginOf(j?.namespaces), authorize: j?.authentication?.['application-passwords']?.endpoints?.authorization || null };
 }
-export const writeMeta = (wp, id, m, type = 'post') => wp('POST', 'rankmath/v1/updateMeta', { objectType: type, objectID: +id, meta: { rank_math_title: m.title, rank_math_description: m.desc } });
+export const writeMeta = (wp, id, m, type = 'post') => wp('POST', 'rankmath/v1/updateMeta', { objectType: type, objectID: +id, meta: { rank_math_title: m.title, rank_math_description: m.desc, ...(m.kw != null ? { rank_math_focus_keyword: m.kw } : {}) } });
 
 // أقسام المتجر: الاسم واللينك للقراية بس، والتعديل للكلام وسيو جوجل
 export const catRow = c => ({ id: c.id, name: decode(line(c.name)), count: +c.count || 0, link: c.link, parent: c.parent || 0, content: String(c.description || '') });
