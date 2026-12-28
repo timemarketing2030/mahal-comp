@@ -1,4 +1,4 @@
-// شاشات رحلة المنتج جوه قسم المنتجات: مطلوب مني · الطلبات · المتابعة · إعدادات الرحلة.
+// شاشات رحلة المنتج جوه قسم المنتجات: الرئيسية (زراير كل دور ومهامه) · الطلبات · المتابعة · إعدادات الرحلة.
 // كل خطوة بتتبعت للسيرفر (journeyAct) وهو اللي بيتأكد إنها دور الشخص ومرحلته. المنطق في journey.js.
 import { h, money, empty } from '../../core/ui.js';
 import { uiConfirm } from '../../core/dialog.js';
@@ -50,10 +50,20 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr table.duty { width:100%; table-layout:fixed; border-collapse:collapse; } .jr table.duty td { padding:6px 4px; vertical-align:middle; border-bottom:1px solid var(--line); } .jr table.duty td:first-child { width:42%; }
 .jr table.duty textarea { direction:ltr; text-align:left; font-size:.9em; min-height:38px; line-height:1.4; padding:6px 8px; }
 .jr table.rules { width:100%; min-width:0; table-layout:fixed; } .jr table.rules td { white-space:normal; padding:5px 4px; } .jr table.rules td:last-child { width:92px; text-align:end; } .jr table.duty { min-width:0; } .jr table.duty td { white-space:normal; }
+.jr .acts { display:grid; gap:10px; max-width:720px; margin:12px 0 18px; }
+.jr .acts button { display:flex; align-items:center; gap:14px; width:100%; text-align:start; font:inherit; color:inherit; background:#fff; border:1px solid var(--line); border-radius:16px; padding:14px 16px; min-height:68px; cursor:pointer; }
+.jr .acts button:hover, .jr .acts button.sel { border-color:var(--brand); } .jr .acts button.sel { box-shadow:0 0 0 1px var(--brand); } .jr .acts button:focus-visible { outline:3px solid var(--gold,#c9a227); outline-offset:2px; }
+.jr .acts .ic { font-size:1.6em; flex:none; width:44px; height:44px; display:grid; place-content:center; border-radius:12px; background:#f6f1ea; } .jr .acts .tx { flex:1; min-width:0; } .jr .acts .tx b { display:block; font-size:1.08em; } .jr .acts .tx small { color:var(--muted); }
+.jr .acts .n { flex:none; min-width:30px; text-align:center; border-radius:20px; padding:2px 9px; font-weight:700; background:#f1efe9; color:var(--muted); } .jr .acts .n.on { background:#fff1d6; color:#8a5a00; }
+.jr .acts button.main { background:var(--brand); border-color:var(--brand); color:#fff; } .jr .acts button.main .tx small { color:inherit; opacity:.85; } .jr .acts button.main .ic { background:#ffffff26; }
+.prd-modal .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:10px 0 0; } .jr-form .bar .btn { min-height:40px; padding:8px 16px; border:1px solid var(--line); border-radius:10px; background:#fff; } .jr-form select { min-height:38px; }
+.jr-form .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:0 12px; } .jr-form .two > div { min-width:0; } .jr-form input[inputmode] { width:100%; }
+.jr-form .pickl { display:grid; gap:6px; margin:8px 0; max-height:46vh; overflow:auto; } .jr-form .pickl button { display:flex; gap:10px; align-items:center; text-align:start; font:inherit; color:inherit; background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px 10px; min-height:52px; cursor:pointer; } .jr-form .pickl button:disabled { opacity:.6; cursor:default; } .jr-form .pickl span { min-width:0; overflow-wrap:anywhere; }
+.jr-form .ask { border:1px solid var(--line); border-radius:12px; padding:4px 12px; margin:8px 0; } .jr-form .ask.on { border-color:var(--brand); background:#fdfbf7; } .jr-form .ask > label.check { display:flex; align-items:center; gap:10px; min-height:44px; margin:0; cursor:pointer; font-size:1em; } .jr-form .ask input[type=checkbox] { width:20px; height:20px; flex:none; } .jr-form .ask textarea { min-height:70px; margin-bottom:8px; }
 .jr-lines input { width:100%; min-width:70px; padding:5px; } .jr-lines td { padding:2px 3px; vertical-align:top; }
 `));
 
-const ui = { view: null, reqOpen: true };
+const ui = { view: null, reqOpen: true, step: null };
 
 // ─────────── التاب الرئيسي ───────────
 export function journeyTab(env) {
@@ -73,37 +83,39 @@ export function journeyTab(env) {
   const editable = can.full ? [] : editList(cfg, who, items);
   const finished = finishedOf(items);
   const worker = duties.length > 0;
+  // أول صفحة لأي حد عليه شغل في الرحلة: زراير شغله حسب دوره وتحتها مهامه. (المفتاح فاضل «mine» عشان اللينكات القديمة)
+  const homeTab = ['mine', mine.length ? `🏠 الرئيسية (${mine.length})` : '🏠 الرئيسية'];
   const follow = [['progress', '📊 الإنجاز'], ['board', `📋 المتابعة (${inJ.length})`], ['team', '👥 الفريق']];
   const views = (can.lite
-    ? [...follow, ['done', `✨ اللي خلصت (${finished.length})`], ['mine', `📥 مطلوب مني (${mine.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`]]
+    ? [homeTab, ...follow, ['done', `✨ اللي خلصت (${finished.length})`], ['reqs', `📝 الطلبات (${openReqs.length})`]]
     : can.full
-    ? [['mine', `📥 مطلوب مني (${mine.length})`], follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], !env.home && env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], !env.home && ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
-    : worker ? [['mine', `📥 مطلوب مني (${mine.length})`], editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
+    ? [homeTab, follow[0], ['reqs', `📝 الطلبات (${openReqs.length})`], follow[1], follow[2], !env.home && env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], !env.home && ['done', `✨ اللي خلصت (${finished.length})`], ...(env.extra || []).map(x => [x[0], x[1]]), ['cfg', '⚙️ إعدادات الرحلة']]
+    : worker ? [homeTab, editable.length && ['edit', `✏️ قبل الاعتماد (${editable.length})`], ['reqs', reqDuty ? `📝 الطلبات (${openReqs.length})` : `📋 كل الطلبات (${openReqs.length})`], ['done', `✨ اللي خلصت (${finished.length})`]]
     : [...follow, ['done', `✨ اللي خلصت (${finished.length})`]]).filter(Boolean);
   // جاي من لينك في الشات على مرحلة: بعد الرسم ننزل لحد المرحلة دي ونعلّمها
   // جاي من منشن شغل منتج في الشات: يفتح المنتج على مرحلته (لو تقدر تشتغل عليها)، وإلا ينزل للمرحلة
   const jitem = sessionStorage.getItem('mahal_jitem');
   if (jitem) { sessionStorage.removeItem('mahal_jitem'); const [iid, sid] = jitem.split(':'); const t = allOpen.find(x => x.kind === 'item' && String(x.id) === iid && (!sid || x.step.id === sid));
-    if (t && J.canStep(cfg, who, t.step.id)) setTimeout(() => stepDialog(env, cfg, who, t.kind, t.doc, t.step), 350); }
+    if (t && J.canStep(cfg, who, t.step.id)) setTimeout(() => openTask(env, cfg, who, t), 350); }
   const jstep = sessionStorage.getItem('mahal_jstep');
-  if (jstep) { sessionStorage.removeItem('mahal_jstep'); setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
+  if (jstep) { sessionStorage.removeItem('mahal_jstep'); ui.step = null; setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
   if (want?.startsWith('journey:')) { sessionStorage.removeItem('mahal_tab'); ui.view = want.slice(8); }
   // لينك مرحلة واللي فاتحه مالوش شغل عليها (متابع أو إدارة): يفتح «الإنجاز» على منتجات المرحلة دي بدل صفحة فاضية
   if (jstep && !mine.some(t => t.step.id === jstep) && views.some(([k]) => k === 'progress')) { ui.view = 'progress'; ui.psel = 's:' + jstep; }
   // «يترفع فين؟» و«اللي خلصت» للإدارة بقوا في «المنتجات» جوه المتجر الأساسي: اللينك القديم يوديه هناك
   if (can.full && !can.lite && env.home && ['where', 'done'].includes(ui.view)) { const v = ui.view; ui.view = 'mine'; goHome(env, v); }
-  if (!views.some(([k]) => k === ui.view)) ui.view = can.full && !can.lite ? (mine.length ? 'mine' : 'progress') : views[0][0];
+  if (!views.some(([k]) => k === ui.view)) ui.view = views[0][0];
   const extra = can.full && (env.extra || []).find(x => x[0] === ui.view); // تابات من index.js (الأعمدة والمخزون، والكتالوج لو مفيش متجر أساسي)
   const body = extra ? extra[2]() : ui.view === 'where' ? targetsView(env) : ui.view === 'reqs' ? reqsView(env, cfg, who) : ui.view === 'board' ? boardView(env, cfg, who, allOpen) : ui.view === 'cfg' ? settingsView(env, cfg)
     : ui.view === 'progress' ? progressView(env, cfg, who, allOpen) : ui.view === 'team' ? teamView(env, cfg, who, allOpen) : ui.view === 'done' ? doneView(env, finished)
-    : ui.view === 'edit' ? editView(env, cfg, who, editable) : mineView(env, cfg, who, mine);
+    : ui.view === 'edit' ? editView(env, cfg, who, editable) : homeView(env, cfg, who, mine, allOpen);
   const noCfg = !state.journey && can.settings ? h('div', { class: 'card small' }, '👋 الرحلة لسه مالهاش إعدادات للبراند ده. ابدأ من «⚙️ إعدادات الرحلة»: حدّد مين على كل مرحلة وبادئات الأكواد.') : null;
   const after = can.full && !can.lite && env.home ? h('p', { class: 'muted small' }, 'المنتج اللي يخلص رحلته بيروح «المنتجات» جوه ', CONNECTORS[env.home]?.name || env.home, ': ',
     [['catalog', '📋 الكتالوج'], env.live.length > 1 && ['where', `🎯 يترفع فين؟ (${undecided(items, env.live).length})`], ['done', `✨ اللي خلصت (${finished.length})`], ['cfg', '⚙️ الإعدادات']].filter(Boolean)
       .flatMap(([k, l], i) => [i ? ' · ' : null, h('a', { href: `#/${env.brand.id}/channels`, onclick: () => sessionStorage.setItem('mahal_tab', `products:${env.home}:${k}`) }, l)])) : null;
   return h('div', { class: 'jr' },
-    h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.view === k ? 'on' : '', onclick: () => { ui.view = k; env.redraw(false); } }, l))),
+    h('div', { class: 'tabs small-tabs' }, views.map(([k, l]) => h('button', { class: ui.view === k ? 'on' : '', onclick: () => { ui.view = k; ui.step = null; env.redraw(false); } }, l))),
     after,
     noCfg,
     !duties.length && !who.isMgr ? h('p', { class: 'muted small' }, 'اسمك مش على أي مرحلة في الرحلة؛ بتتابع الشغل بس.') : null,
@@ -121,11 +133,13 @@ const chatStep = (env, cfg, kind, doc, stepIds, to = null, ev = null) => {
 const chatBtn = (fn, title = 'كلّمه في الشات عن ده (بمنشن): تختار الخاص أو جروب') => h('button', { type: 'button', class: 'btn small jchat', title, onclick: ev => { ev.stopPropagation(); fn(ev); } }, '💬');
 const stepChip = (cfg, doc, s) => {
   const st = J.stepState(cfg, doc, s), r = (doc.journey ? doc.journey.steps : doc.steps)?.[s.id]?.returned;
-  return h('span', { class: 'chip ' + (r && st !== 'done' ? 'ret' : st), title: s.name + (st === 'done' ? ' ✓' : st === 'open' ? ' (دوره دلوقتي)' : ' (مستني)') }, (st === 'done' ? '✓ ' : r ? '↩️ ' : '') + s.icon + ' ' + s.name);
+  return h('span', { class: 'chip ' + (r && st !== 'done' ? 'ret' : st), title: s.name + (st === 'done' ? ' ✓' : st === 'open' ? ' (دوره دلوقتي)' : ' (مستني)') }, (st === 'done' ? '✓ ' : r ? (r.update ? '🔄 ' : '↩️ ') : '') + s.icon + ' ' + s.name);
 };
 
 // ─────────── مطلوب مني ───────────
 // زي القديم: ترحيب وعدد، والشغل مقسّم حسب المرحلة، والراجع بملاحظة فوق
+// التسعير بيتعمل من سطور الطلب، وباقي المراحل كل واحدة بفورمها
+const openTask = (env, cfg, who, t) => t.step.kind === 'pricing' ? requestDialog(env, cfg, who, t.doc) : stepDialog(env, cfg, who, t.kind, t.doc, t.step);
 const taskCard = (env, cfg, who, t, label = 'افتح') => {
   const ret = (t.doc.journey ? t.doc.journey.steps : t.doc.steps)?.[t.step.id]?.returned;
   const d = days(t.since), stale = cfg.rules?.staleDays ?? 3;
@@ -133,23 +147,54 @@ const taskCard = (env, cfg, who, t, label = 'افتح') => {
     h('div', {},
       h('div', { class: 't1' }, t.kind === 'item' ? h('span', { dir: 'ltr' }, t.doc.sku) : t.doc.code, ' · ', t.doc.name || ''),
       h('div', { class: 't2' }, t.kind === 'item' && t.doc.category ? t.doc.category.split('›').pop().trim() + ' · ' : '', t.done ? 'خلصتها ' + ago(t.since) : ['مستني ', ago(t.since), !t.done && stale > 0 && d >= stale ? h('b', { style: 'color:#b3261e' }, ' ⚠️ متأخر') : null]),
-      ret ? h('div', { class: 'small', style: 'color:#b3261e' }, '↩️ رجعت لك: ', ret.note, ' — ', ret.byName || '') : null),
+      ret ? h('div', { class: 'small', style: 'color:#b3261e' }, ret.update ? '🔄 تحديث مطلوب: ' : '↩️ رجعت لك: ', ret.note, ' — ', ret.byName || '') : null),
     h('span', { class: 'chips' },
       (() => { // اللي رجّعهالك بملاحظة، ولو انت متابع (مش عليها) أصحاب المرحلة
         const to = ret?.by && ret.by !== 'system' ? [ret.by] : !J.peopleOf(cfg, t.step.id).includes(String(who.email || '').toLowerCase()) ? J.peopleOf(cfg, t.step.id) : [];
         return to.some(e => e !== String(who.email || '').toLowerCase()) ? chatBtn(ev => chatStep(env, cfg, t.kind, t.doc, t.step.id, to, ev), ret?.by ? 'كلّم اللي رجّعهالك في الشات' : 'كلّم صاحب المرحلة في الشات (بمنشن)') : null;
       })(),
-      h('button', { class: t.done ? 'btn' : 'primary', onclick: () => stepDialog(env, cfg, who, t.kind, t.doc, t.step) }, label)));
+      h('button', { class: t.done ? 'btn' : 'primary', onclick: () => openTask(env, cfg, who, t) }, label)));
 };
 const bySteps = (cfg, list) => { const g = new Map(); for (const t of list) { if (!g.has(t.step.id)) g.set(t.step.id, []); g.get(t.step.id).push(t); } return [...g.values()]; };
-function mineView(env, cfg, who, mine) {
-  const hello = h('div', {}, h('h3', { style: 'margin:6px 0 0' }, 'أهلاً ', who.name || '', ' 👋'), h('p', { class: 'muted small', style: 'margin:2px 0' }, mine.length ? `عليك ${mine.length} حاجة` : ''));
-  if (!mine.length) return h('div', {}, hello, empty('مفيش عليك حاجة دلوقتي 👌 أول ما يجيلك شغل هيظهر هنا.'));
-  const isRet = t => !!(t.doc.journey ? t.doc.journey.steps : t.doc.steps)?.[t.step.id]?.returned;
-  const back = mine.filter(isRet), rest = mine.filter(t => !isRet(t));
-  return h('div', {}, hello,
-    back.length ? [h('div', { class: 'sec' }, h('h4', {}, '↩️ رجع لك بملاحظة'), h('span', { class: 'c' }, back.length)), back.map(t => taskCard(env, cfg, who, t))] : null,
-    bySteps(cfg, rest).map(G => [h('div', { class: 'sec', 'data-step': G[0].step.id }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length), bulkBtn(env, G)), G.map(t => taskCard(env, cfg, who, t))]));
+// زراير الشغل حسب الدور (من «مين على كل مرحلة» في الإعدادات): الطلب والتسعير والإضافة والتحديث، وبعدها زرار لكل مرحلة عليه
+function homeActions(env, cfg, who, mine, allOpen) {
+  const canPrice = J.canStep(cfg, who, 'pricing'), canNew = canPrice || J.canStep(cfg, who, 'request');
+  const duties = J.dutiesOf(cfg, who.email), out = [];
+  const names = id => J.peopleOf(cfg, id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
+  if (canNew) out.push({ id: 'new', icon: '🔎', name: 'إضافة طلب بحث عن منتج', sub: 'اكتب بتدوّر على إيه، والفريق يجيب الاقتراحات والكلمات', main: true, go: () => newRequest(env, cfg) });
+  if (canPrice) {
+    const n = pricingTasks(allOpen).length;
+    out.push({ id: 'pricing', icon: '💰', name: 'تسعير منتج بعد البحث', sub: n ? 'طلبات بحثها خلص ومستنية السعر' : 'مفيش طلب مستني تسعير دلوقتي', n, step: true });
+    out.push({ id: 'direct', icon: '⚡', name: 'إضافة منتج مباشر', sub: 'من غير بحث: اسم وسعر ويبدأ رحلته على طول', go: () => directDialog(env, cfg, names) });
+    out.push({ id: 'update', icon: '🔄', name: 'تحديث منتج حالي', sub: 'سعر أو وصف أو صور أو سيو لمنتج موجود', go: () => updateDialog(env, cfg, names) });
+  }
+  for (const s of cfg.steps) if (s.kind !== 'pricing' && duties.includes(s.id)) { const n = mine.filter(t => t.step.id === s.id).length; out.push({ id: s.id, icon: s.icon, name: s.name, sub: n ? 'مستنيك تخلّصه' : 'مفيش حاجة مستنياك هنا', n, step: true }); }
+  return out;
+}
+const pricingTasks = all => all.filter(t => t.step.kind === 'pricing');
+function homeView(env, cfg, who, mine, allOpen) {
+  const acts = homeActions(env, cfg, who, mine, allOpen);
+  if (ui.step && !acts.some(a => a.step && a.id === ui.step)) ui.step = null;
+  const open = a => { if (a.go) return a.go(); ui.step = ui.step === a.id ? null : a.id; env.redraw(false);
+    if (ui.step) setTimeout(() => document.querySelector('.jr .home-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); };
+  const sel = ui.step && acts.find(a => a.id === ui.step);
+  const list = !sel ? mineList(env, cfg, who, mine) : (() => {
+    const L = sel.id === 'pricing' ? pricingTasks(allOpen) : mine.filter(t => t.step.id === sel.id);
+    return [h('div', { class: 'sec', 'data-step': sel.id }, h('h4', {}, sel.icon, ' ', sel.name), h('span', { class: 'c' }, L.length), sel.id === 'pricing' ? null : bulkBtn(env, L), h('button', { class: 'link small', onclick: () => { ui.step = null; env.redraw(false); } }, 'كل مهامي')),
+      L.length ? L.map(t => taskCard(env, cfg, who, t, sel.id === 'pricing' ? 'سعّر' : 'افتح')) : empty('مفيش حاجة هنا دلوقتي 👌')];
+  })();
+  return h('div', {}, h('h3', { style: 'margin:6px 0 0' }, 'أهلاً ', who.name || '', ' 👋'),
+    acts.length ? h('div', { class: 'acts' }, acts.map(a => h('button', { type: 'button', class: (a.main ? 'main' : '') + (ui.step === a.id ? ' sel' : ''), 'data-act': a.id, onclick: () => open(a) },
+      h('span', { class: 'ic', 'aria-hidden': 'true' }, a.icon), h('span', { class: 'tx' }, h('b', {}, a.name), h('small', {}, a.sub)), a.n != null ? h('span', { class: 'n' + (a.n ? ' on' : '') }, a.n) : null))) : null,
+    h('div', { class: 'home-list' }, list));
+}
+function mineList(env, cfg, who, mine) {
+  if (!mine.length) return empty('مفيش عليك حاجة دلوقتي 👌 أول ما يجيلك شغل هيظهر هنا.');
+  const retOf = t => (t.doc.journey ? t.doc.journey.steps : t.doc.steps)?.[t.step.id]?.returned;
+  const upd = mine.filter(t => retOf(t)?.update), back = mine.filter(t => retOf(t) && !retOf(t).update), rest = mine.filter(t => !retOf(t));
+  const top = (title, L) => L.length ? [h('div', { class: 'sec' }, h('h4', {}, title), h('span', { class: 'c' }, L.length)), L.map(t => taskCard(env, cfg, who, t))] : null;
+  return [h('h4', { style: 'margin:14px 0 0' }, `📥 مهامي (${mine.length})`), top('↩️ رجع لك بملاحظة', back), top('🔄 تحديث مطلوب', upd),
+    bySteps(cfg, rest).map(G => [h('div', { class: 'sec', 'data-step': G[0].step.id }, h('h4', {}, G[0].step.icon, ' ', G[0].step.name), h('span', { class: 'c' }, G.length), bulkBtn(env, G)), G.map(t => taskCard(env, cfg, who, t))])];
 }
 // ⚡ خلّص الكل: للمراحل اللي بتتقفل بضغطة (من غير خانات إجبارية ولا قواعد ولا مراجعة/اعتماد)
 const oneTap = s => !s.kind && !s.checks && !s.fields.some(f => f.required);
@@ -174,7 +219,7 @@ const lateFix = (cfg, s) => s.after.some(id => J.stepById(cfg, id)?.checks === '
 function editList(cfg, who, items) {
   const out = [];
   for (const it of items) if (it.status === 'journey' && !it.deleted && !it.journey?.pending)
-    for (const s of J.stepsOn(cfg, 'product')) if ((s.kind === 'review' ? lateFix(cfg, s) && !J.approvedDoc(cfg, it) : s.fields.length && !s.kind) && J.isDone(it, s.id) && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
+    for (const s of J.stepsOn(cfg, 'product')) if ((s.kind === 'review' ? lateFix(cfg, s) && !J.approvedDoc(cfg, it) : s.fields.length && !s.kind) && J.isDone(it, s.id) && !it.journey.steps[s.id].auto && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
   return out.sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')));
 }
 function editView(env, cfg, who, list) {
@@ -288,7 +333,7 @@ function reqsView(env, cfg, who) {
 function newRequest(env, cfg) {
   const f = { name: '', category: '', notes: '' };
   const cats = h('datalist', { id: 'jr-cats' }, cfg.categories.map(c => h('option', { value: c })));
-  const box = modal(h('h3', {}, '➕ طلب منتج جديد'), cats,
+  const box = modal(h('h3', {}, '🔎 طلب بحث عن منتج'), cats,
     h('label', {}, 'بتدوّر على إيه؟'), h('input', { onchange: e => { f.name = e.target.value; } }),
     h('label', {}, 'القسم'), h('input', { list: 'jr-cats', onchange: e => { f.category = e.target.value; } }),
     h('label', {}, 'ملاحظات'), h('textarea', { rows: 3, onchange: e => { f.notes = e.target.value; } }),
@@ -297,6 +342,69 @@ function newRequest(env, cfg) {
       try { const r = await call(env, { act: 'reqNew', ...f }); box.close(); toast('✅ ' + r.code); env.redraw(); }
       catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
     } }, '💾 احفظ'), h('button', { class: 'btn', onclick: () => box.close() }, 'إلغاء')));
+}
+
+const numIn = (o, k, extra = {}) => h('input', { inputmode: 'decimal', dir: 'ltr', value: o[k] ?? '', oninput: e => { o[k] = e.target.value; }, ...extra });
+const cell = (label, el) => h('div', {}, h('label', {}, label), el);
+// ⚡ إضافة منتج مباشر: كود جديد ويبدأ الوصف والصور والسيو، والكلمات المفتاحية بتروح لصاحبها بالتوازي
+function directDialog(env, cfg, names) {
+  const f = { name: '', category: '', size: '', weight: '', price: '', salePrice: '', cost: '', notes: '', props: {} };
+  const kw = J.stepsOn(cfg, 'request').find(s => s.fields.some(x => x.key === 'j:keywords'));
+  const propBox = h('div', { class: 'two' });
+  const drawProps = () => propBox.replaceChildren(...J.propsFor(cfg, f.category).map(p => cell(p.label + (p.required ? ' *' : ''), p.options.length
+    ? h('select', { style: 'width:100%', onchange: e => { f.props[p.label] = e.target.value; } }, h('option', { value: '' }, 'اختار'), p.options.map(o => h('option', { value: o, selected: f.props[p.label] === o }, o)))
+    : h('input', { value: f.props[p.label] || '', oninput: e => { f.props[p.label] = e.target.value; } }))));
+  drawProps();
+  const box = modal(h('div', { class: 'jr-form' }, h('h3', {}, '⚡ إضافة منتج مباشر'),
+    h('datalist', { id: 'jr-cats-d' }, cfg.categories.map(c => h('option', { value: c }))),
+    cell('اسم المنتج *', h('input', { oninput: e => { f.name = e.target.value; } })),
+    cell('القسم *', h('input', { list: 'jr-cats-d', oninput: e => { f.category = e.target.value.trim(); drawProps(); } })),
+    propBox,
+    h('div', { class: 'two' }, cell('السعر *', numIn(f, 'price')), cell('بعد الخصم', numIn(f, 'salePrice')), cell('التكلفة' + (cfg.requireCost ? ' *' : ''), numIn(f, 'cost')),
+      cell('الحجم', h('input', { placeholder: 'زي 50 مل', oninput: e => { f.size = e.target.value; } })), cell('وزن الشحن (كجم)', numIn(f, 'weight'))),
+    cell('ملاحظات للفريق', h('textarea', { rows: 3, style: 'min-height:70px', oninput: e => { f.notes = e.target.value; } })),
+    h('p', { class: 'muted small' }, 'هياخد كود جديد ويبدأ الوصف والصور والسيو على طول.', kw ? ` الكلمات المفتاحية هتروح لـ ${names(kw.id) || `صاحب «${kw.name}» (لسه محدش متحدد في الإعدادات)`}، والوصف مايخلصش غير لما تتكتب.` : ''),
+    h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async e => {
+      if (!f.name.trim() || !f.category) return toast('⚠️ اكتب اسم المنتج والقسم.');
+      e.target.disabled = true;
+      try { const r = await call(env, { act: 'direct', line: f }); box.close(); toast(`✅ ${r.sku} بدأ رحلته`); env.redraw(); }
+      catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
+    } }, '🚀 ضيف وابدأ'), h('button', { class: 'btn', onclick: () => box.close() }, 'إلغاء'))));
+}
+// 🔄 تحديث منتج حالي: يختار المنتج، وبعدها إيه اللي محتاج يتحدّث (كل حاجة بتروح لصاحبها بملاحظة)
+function updateDialog(env, cfg, names) {
+  const box = modal(h('div', { class: 'jr-form' })), root = box.querySelector('.jr-form');
+  const cancel = () => h('button', { class: 'btn', onclick: () => box.close() }, 'إلغاء');
+  const all = env.state.items.filter(i => !i.deleted).sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
+  const img = i => { const x = (i.images || [])[0], u = typeof x === 'string' ? x : x?.url; return u ? thumb(u) : h('span', { class: 'prd-thumb', style: 'display:inline-grid;place-content:center;flex:none' }, '📦'); };
+  const pick = () => {
+    const res = h('div', { class: 'pickl' });
+    const fill = q => { const ws = J.normAr(q).split(/\s+/).filter(Boolean), L = all.filter(i => { const t = J.normAr(`${i.sku} ${i.name} ${i.category || ''}`) + ' ' + String(i.sku || '').toLowerCase(); return ws.every(w => t.includes(w) || t.includes(w.toLowerCase())); });
+      res.replaceChildren(...(L.length ? L.slice(0, 30).map(i => h('button', { type: 'button', disabled: i.status === 'journey', onclick: () => form(i) }, img(i),
+        h('span', {}, h('b', {}, i.name || i.sku), h('div', { class: 'small muted' }, h('span', { dir: 'ltr' }, i.sku), i.status === 'journey' ? ' · في الرحلة دلوقتي ' + J.whereIs(cfg, i).label : i.category ? ' · ' + catName(i.category) : '')))) : [h('p', { class: 'muted small' }, 'مفيش منتج بالاسم أو الكود ده في الكتالوج.')]),
+        ...(L.length > 30 ? [h('p', { class: 'muted small' }, `و${L.length - 30} كمان. اكتب جزء من الاسم أو الكود.`)] : [])); };
+    root.replaceChildren(h('h3', {}, '🔄 تحديث منتج حالي'), cell('أنهي منتج؟', h('input', { type: 'text', placeholder: 'اكتب الاسم أو الكود', oninput: e => { fill(e.target.value); } })), res, h('div', { class: 'bar' }, cancel()));
+    fill(''); box.touched = false;
+  };
+  const form = it => {
+    const on = {}, f = { price: it.price ?? '', salePrice: it.salePrice ?? '', cost: it.cost ?? '' }; let money1 = false;
+    const row = (label, body, set) => { const w = h('div', { class: 'ask' }), b = h('div', { hidden: true }, body); w.append(h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: e => { set(e.target.checked); b.hidden = !e.target.checked; w.classList.toggle('on', e.target.checked); } }), h('span', {}, label)), b); return w; };
+    const steps = it.variantOf ? [] : J.updatable(cfg);
+    root.replaceChildren(h('div', {}, h('h3', {}, '🔄 تحديث منتج حالي'), h('div', { class: 'ro' }, h('div', {}, h('b', {}, it.name), ' · ', h('span', { dir: 'ltr' }, it.sku), ' ', h('button', { class: 'link small', onclick: pick }, 'غيّر المنتج'))),
+      h('b', {}, 'إيه اللي محتاج يتحدّث؟'),
+      row('💰 السعر', h('div', { class: 'two' }, cell('السعر', numIn(f, 'price')), cell('بعد الخصم', numIn(f, 'salePrice')), cell('التكلفة', numIn(f, 'cost', { placeholder: 'سيبها فاضية لو زي ما هي' }))), v => { money1 = v; }),
+      steps.map(s => row(h('span', {}, s.icon, ' ', s.name, names(s.id) ? h('span', { class: 'muted small' }, ' · عند ', names(s.id)) : null), h('textarea', { rows: 2, placeholder: 'إيه المطلوب بالظبط؟', oninput: e => { on[s.id] = e.target.value; } }), v => { if (v) on[s.id] ??= ''; else delete on[s.id]; })),
+      it.variantOf ? h('p', { class: 'muted small' }, `ده وزن تاني جوه ${it.variantOf}: الوصف والصور والسيو بيتحدّثوا من المنتج الأساسي.`) : null,
+      h('p', { class: 'muted small' }, 'المنتج بيفضل على المتجر زي ما هو. المراحل اللي هتختارها بتروح لأصحابها وبعدها الاعتماد، وبعده التعديل بيستنى الرفع في «المنصات». السعر لوحده بيستنى الرفع على طول؛ ومع مراحل تانية بيستنى الاعتماد معاهم.'),
+      h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async e => {
+        const cost = String(f.cost ?? '').trim(), a = { steps: on, ...(money1 ? { price: f.price, salePrice: f.salePrice, ...(cost && +cost !== +(it.cost ?? NaN) ? { cost } : {}) } : {}) };
+        if (!money1 && !Object.keys(on).length) return toast('⚠️ اختار إيه اللي محتاج يتحدّث.');
+        e.target.disabled = true;
+        try { const r = await call(env, { act: 'update', id: it.id, ...a }); box.close(); toast(r.steps.length ? `✅ طلب التحديث راح لأصحاب المراحل (${r.steps.length})` : '✅ السعر اتحدّث ومستني الرفع في «المنصات»'); env.redraw(); }
+        catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
+      } }, '🔄 ابعت التحديث'), cancel())));
+  };
+  pick();
 }
 
 const call = (env, data) => env.store.call('journeyAct', { brandId: env.brand.id, ...data });
@@ -496,7 +604,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
     // راجعة بملاحظة ومفيش خانة اتغيّرت: اسأل قبل ما ترجع للمراجع زي ما هي
     if (op === 'done' && ret?.was) {
       let after = doc; try { after = J.applyPatch(doc, J.fieldsPatch(step, doc, vals, isItem, cfg)); } catch {}
-      if (!J.changedSince(step, ret, after)?.length && !await uiConfirm(`تخلّصها من غير تعديل؟\nالمرحلة رجعت لك بملاحظة «${ret.note}» ومفيش حاجة اتغيّرت فيها من ساعتها. المراجع هيشوف إنها رجعت زي ما هي.`, { ok: 'خلّصها زي ما هي', cancel: 'أرجع أعدّل' })) return;
+      if (!J.changedSince(step, ret, after)?.length && !await uiConfirm(`تخلّصها من غير تعديل؟\nالمرحلة جت لك بملاحظة «${ret.note}» ومفيش حاجة اتغيّرت فيها من ساعتها. المراجع هيشوف إنها رجعت زي ما هي.`, { ok: 'خلّصها زي ما هي', cancel: 'أرجع أعدّل' })) return;
     }
     if (btn) btn.disabled = true;
     try {
@@ -577,7 +685,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
     head,
     draft ? h('div', { class: 'ret' }, '📝 رجّعنا اللي كنت كاتبه وماتحفظش (', fmt(draft.at), '). دوس «💾 احفظ» عشان يتسجّل. ',
       h('button', { class: 'link small', onclick: () => { clearTimeout(dTm); draftDel(dKey); dirty = false; box.close(); stepDialog(env, cfg, who, kind, doc0, step); } }, 'تجاهله وارجع للمحفوظ')) : null,
-    ret && st !== 'done' ? h('div', { class: 'ret' }, '↩️ ', h('b', {}, 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
+    ret && st !== 'done' ? h('div', { class: 'ret' }, ret.update ? '🔄 ' : '↩️ ', h('b', {}, ret.update ? 'تحديث مطلوب: ' : 'رجعت لك: '), ret.note, h('div', { class: 'small muted' }, ret.byName || '', ' · ', fmt(ret.at))) : null,
     design ? makeupCard(cfg, doc, { fields: (state.settings?.fields || []).filter(f => f?.id && f.label) }) : null,
     prevSummary,
     kwLine,
@@ -727,7 +835,7 @@ function boardView(env, cfg, who, allOpen) {
   const cell = (it, s) => {
     const stt = J.stepState(cfg, it, s), r = it.journey?.steps?.[s.id];
     const can = J.canStep(cfg, who, s.id) || who.isMgr;
-    const txt = stt === 'done' ? '✅' : r?.returned ? '↩️' : stt === 'open' ? `⏳${days(J.since(it)) ? ' ' + days(J.since(it)) + 'ي' : ''}` : '·';
+    const txt = stt === 'done' ? '✅' : r?.returned ? (r.returned.update ? '🔄' : '↩️') : stt === 'open' ? `⏳${days(J.since(it)) ? ' ' + days(J.since(it)) + 'ي' : ''}` : '·';
     return h('td', { class: 'c', title: stt === 'done' ? `${r?.byName || ''} ${fmt(r?.at)}` : r?.returned ? r.returned.note : '' },
       can && stt !== 'waiting' ? h('button', { class: 'link', onclick: () => stepDialog(env, cfg, who, 'item', it, s) }, txt) : txt);
   };
@@ -742,7 +850,7 @@ function boardView(env, cfg, who, allOpen) {
           return h('span', { class: 'jwho' }, w.label, !it.journey?.pending && w.steps.some(id => J.peopleOf(cfg, id).some(e => e !== me)) ? chatBtn(ev => chatStep(env, cfg, 'item', it, w.steps, null, ev), 'منشن اللي واقف عندهم في الشات: تختار الخاص أو جروب') : null); })())))))) : empty('مفيش منتجات في الرحلة دلوقتي.'),
     recent.length ? h('details', { style: 'margin-top:10px' }, h('summary', {}, `✅ خلصوا الرحلة آخر أسبوعين (${recent.length})`),
       h('ul', {}, recent.map(i => h('li', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name, ' · ', fmt(i.journey.doneAt), ' · ', i.status === 'ready' ? '✅ جاهز للرفع' : '🟢 على المتجر')))) : null,
-    h('p', { class: 'muted small' }, '✅ خلص · ⏳ دوره دلوقتي (بالأيام) · ↩️ رجع بملاحظة · مستني مرحلة قبله. المنتج بعد الاعتماد بيبقى «جاهز للرفع» في الكتالوج وبيترفع من هناك.'));
+    h('p', { class: 'muted small' }, '✅ خلص · ⏳ دوره دلوقتي (بالأيام) · ↩️ رجع بملاحظة · 🔄 تحديث مطلوب · مستني مرحلة قبله. المنتج بعد الاعتماد بيبقى «جاهز للرفع» في الكتالوج وبيترفع من هناك.'));
 }
 
 // ─────────── إعدادات الرحلة (مدير القسم) ───────────

@@ -216,12 +216,12 @@ export function since(doc) {
   return st[st.length - 1] || doc?.journey?.startedAt || doc?.createdAt || null;
 }
 
+// التسعير مطلوب لو فيه سطور لسه مابدأتش (أو مفيش سطور خالص)
+export const pricingDue = r => !(r?.lines?.length && r.lines.every(l => l.sku));
 // مطلوب مني: كل مرحلة مفتوحة أنا عليها (المدير بيشوف كله لو all)
 export function myTasks(cfg, who, requests, items, { all = false } = {}) {
   const out = [];
   const mine = s => all ? true : peopleOf(cfg, s.id).includes(String(who?.email || '').toLowerCase());
-  // التسعير بيظهر لو فيه سطور لسه مابدأتش (أو مفيش سطور خالص)
-  const pricingDue = r => !(r.lines?.length && r.lines.every(l => l.sku));
   for (const r of requests) if (!r.closed) for (const s of openSteps(cfg, r, 'request')) if (mine(s) && (s.kind !== 'pricing' || pricingDue(r))) out.push({ kind: 'req', id: r.id || r.code, doc: r, step: s, since: since(r) });
   for (const it of items) if (it.status === 'journey' && !it.deleted) for (const s of openSteps(cfg, it, 'product')) if (mine(s)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: since(it) });
   return out.sort((a, b) => String(a.since || '').localeCompare(String(b.since || '')));
@@ -288,6 +288,7 @@ export function descReopen(cfg, doc, step, patch, at = nowIso()) {
   const out = {};
   for (const s of cfg.steps) {
     if (s.id === step.id || s.on !== 'product' || !s.fields.some(f => f.type === 'links') || !isDone(doc, s.id)) continue;
+    if (doc.journey?.steps?.[s.id]?.auto === 'update') continue; // منتج قديم سيوه ماتعملش هنا وماتطلبش في التحديث
     // لو اتسجّل الوصف اللي اتراجع عليه: يرجع بس لو الجديد مختلف عنه
     const seen = doc.journey?.steps?.[s.id]?.descSig;
     if (seen && seen === now) continue;
@@ -390,7 +391,7 @@ export function act(cfg, who, a, doc, ctx = {}) {
   // الاعتماد النهائي بيعيد تشيك كل المراحل اللي ليها قواعد (الوصف والسيو)، عشان مايتعتمدش منتج ناقص
   const bad = (step.kind === 'approve' && doc.variantOf ? []
     : step.kind === 'approve'
-    ? stepsOn(cfg, 'product').filter(s => s.checks).flatMap(s => stepChecks(cfg, s, after, ctx).filter(r => !r[2]).map(r => [r[0], `⛔ ${s.name}: ${r[1].replace(/^⛔\s*/, '')}`, false]))
+    ? stepsOn(cfg, 'product').filter(s => s.checks && !(updating(doc) && !updating(doc).steps.includes(s.id))).flatMap(s => stepChecks(cfg, s, after, ctx).filter(r => !r[2]).map(r => [r[0], `⛔ ${s.name}: ${r[1].replace(/^⛔\s*/, '')}`, false]))
     : stepChecks(cfg, step, after, ctx).filter(r => !r[2]));
   if (miss.length && !bad.length) throw new Error('ناقص: ' + miss.join('، '));
   if (bad.length) throw new Error('لسه القواعد مش مكتملة:\n' + bad.map(r => r[1].replace(/^⛔\s*/, '• ')).join('\n'));
@@ -407,7 +408,12 @@ export function act(cfg, who, a, doc, ctx = {}) {
       for (const d of dependents(cfg, s2.id)) if (isDone(doc, d)) patch[base + d] = { done: false, reopened: at, by: 'system' };
     }
   }
-  if (step.kind === 'approve') { patch.status = 'ready'; patch['journey.doneAt'] = at; }
+  if (step.kind === 'approve') {
+    // تحديث منتج كان على المتجر: بيرجع لحالته، وتعديله بيستنى الرفع في مساحة المنصة
+    const from = updating(doc)?.from;
+    patch.status = ['live', 'hidden', 'out', 'paused'].includes(from) ? from : 'ready'; patch['journey.doneAt'] = at;
+    if (updating(doc)) patch['journey.update.doneAt'] = at;
+  }
   return { patch, log: step.kind === 'approve' ? 'اعتمد المنتج (جاهز للرفع)' : `خلّص «${step.name}»` };
 }
 
@@ -438,6 +444,49 @@ export function startProduct(cfg, req, line, { skus, cost, at = nowIso(), by }) 
     journey: { req: req.code, line: line.id, steps: variantSteps, data: { notes: text(line.notes) || null, ship: text(line.ship) || null, ...(Object.keys(props).length ? { props } : {}), ...(text(line.sizeOf) ? { sizeOf: text(line.sizeOf) } : {}) }, startedAt: at, startedBy: by },
   };
   return { sku, item };
+}
+
+// ─────────── الإضافة المباشرة وتحديث منتج حالي (من الصفحة الأولى) ───────────
+const kwStepOf = cfg => stepsOn(cfg, 'request').find(s => s.fields.some(f => f.key === 'j:keywords'));
+// طلب من غير بحث: مراحله بتتعدّى، ما عدا الكلمات المفتاحية بتفضل مفتوحة عند صاحبها (قواعد الوصف والسيو ماشية عليها)
+export function directRequest(cfg, { code, name, category, notes, line, kind = 'direct' }, who, at = nowIso()) {
+  const kw = kwStepOf(cfg)?.id;
+  const steps = Object.fromEntries(stepsOn(cfg, 'request').filter(s => s.id !== kw && s.kind !== 'pricing').map(s => [s.id, { done: true, auto: kind, at }]));
+  return { code, name: text(name).slice(0, 300), category: text(category) || null, notes: text(notes).slice(0, 3000) || null, direct: kind,
+    createdAt: at, createdBy: who.email, createdByName: who.name || who.email, steps, data: {}, lines: [line], closed: false, at, by: who.email };
+}
+// المراحل اللي ينفع تتطلب في التحديث: مراحل الشغل على المنتج بس (مش المراجعة ولا الاعتماد)
+export const updatable = cfg => stepsOn(cfg, 'product').filter(s => !s.kind && s.fields.some(f => !f.key.startsWith('j:')));
+export const updating = doc => doc?.status === 'journey' && doc.journey?.update && !doc.journey.update.doneAt ? doc.journey.update : null;
+// a = { steps: {<مرحلة>: ملاحظة}, price?, salePrice?, cost? } ← patch للمنتج. needReq = المنتج محتاج طلب عشان كلماته المفتاحية
+export function startUpdate(cfg, doc, a, who, at = nowIso()) {
+  if (!doc || doc.deleted) throw new Error('المنتج مش موجود.');
+  if (doc.status === 'journey') throw new Error('المنتج ده في الرحلة دلوقتي. استنى لما يخلص أو عدّله من مرحلته.');
+  const ok = updatable(cfg), asked = Object.keys(a?.steps || {}), chosen = asked.map(id => ok.find(s => s.id === id));
+  if (chosen.some(s => !s)) throw new Error('المرحلة دي ماينفعش تتطلب في تحديث.');
+  if (chosen.length && doc.variantOf) throw new Error(`ده وزن تاني جوه ${doc.variantOf}: حدّث الوصف والصور والسيو من المنتج الأساسي.`);
+  const patch = {}, num = v => v === '' || v == null ? null : +v;
+  if ('price' in a || 'salePrice' in a) {
+    const price = 'price' in a ? num(a.price) : num(doc.price), sale = 'salePrice' in a ? num(a.salePrice) : num(doc.salePrice);
+    if (!(price > 0)) throw new Error('اكتب السعر.');
+    if (sale != null && !(sale > 0 && sale < price)) throw new Error('السعر بعد الخصم لازم يبقى أقل من السعر.');
+    if (price !== num(doc.price)) patch.price = price;
+    if (sale !== num(doc.salePrice)) patch.salePrice = sale;
+  }
+  if ('cost' in a && !(num(a.cost) > 0)) throw new Error('اكتب التكلفة.');
+  if (!chosen.length && !Object.keys(patch).length && !('cost' in a)) throw new Error('اختار إيه اللي محتاج يتحدّث.');
+  if (!chosen.length) return { patch, steps: [], needReq: false, log: 'حدّث ' + ['price' in patch || 'salePrice' in patch ? 'السعر' : null, 'cost' in a ? 'التكلفة' : null].filter(Boolean).join(' و') };
+  const reopen = new Set([...chosen.flatMap(s => dependents(cfg, s.id)), ...stepsOn(cfg, 'product').filter(s => s.kind === 'approve').map(s => s.id)]);
+  const steps = { ...stepsOf(doc) };
+  for (const s of stepsOn(cfg, 'product')) {
+    const c = chosen.includes(s);
+    if (c) steps[s.id] = { done: false, returned: { note: text(a.steps[s.id]).slice(0, 2000) || 'محتاج تحديث', by: who.email, byName: who.name || who.email, at, was: stepSig(s, doc), update: true } };
+    else if (reopen.has(s.id)) steps[s.id] = { done: false, reopened: at, by: who.email };
+    else if (!steps[s.id]?.done) steps[s.id] = { done: true, auto: 'update', at };
+  }
+  patch.status = 'journey';
+  patch.journey = { req: null, data: {}, ...(doc.journey || {}), pending: false, steps, startedAt: at, startedBy: who.email, update: { at, by: who.email, byName: who.name || who.email, from: doc.status || 'draft', steps: chosen.map(s => s.id) } };
+  return { patch, steps: chosen.map(s => s.id), needReq: !doc.journey?.req && chosen.some(s => s.checks) && !!kwStepOf(cfg), log: `طلب تحديث: ${chosen.map(s => s.name).join('، ')}` + ('price' in patch || 'salePrice' in patch ? ' والسعر' : '') };
 }
 export const reqProgress = (cfg, req, items) => {
   const lines = req.lines || [];
@@ -483,15 +532,17 @@ export function driveFiles(stepId, doc) {
 // المراحل اللي اتفتحت بالخطوة دي (ماكانتش مفتوحة قبلها): أصحابها بييجي لهم «جالك شغل»
 export function newlyOpen(cfg, before, after, on) {
   if (!after || after.journey?.pending || after.closed || (on === 'product' && after.status !== 'journey')) return [];
+  // طلب كل سطوره بدأت (زي الإضافة المباشرة): خلصان الكلمات مايبعتش «جالك شغل: التسعير»
+  const due = s => s.kind !== 'pricing' || pricingDue(after);
   const was = new Set(before && !before.journey?.pending ? openSteps(cfg, before, on).map(s => s.id) : []);
-  return openSteps(cfg, after, on).filter(s => !was.has(s.id) || (stepsOf(after)[s.id]?.returned && !stepsOf(before)[s.id]?.returned));
+  return openSteps(cfg, after, on).filter(due).filter(s => !was.has(s.id) || (stepsOf(after)[s.id]?.returned && !stepsOf(before)[s.id]?.returned));
 }
 // رسايل الإشعار لكل شخص: [{ to:[emails], title, body }]
 export function notifyPlan(cfg, steps, doc, actor) {
   const label = [doc?.sku || doc?.code, doc?.name].filter(Boolean).join(' · ');
   return steps.map(s => {
     const ret = stepsOf(doc)[s.id]?.returned;
-    return { to: peopleOf(cfg, s.id).filter(e => e !== String(actor || '').toLowerCase()), title: ret ? `↩️ رجع لك: ${s.name}` : `📦 جالك شغل: ${s.name}`, body: label + (ret?.note ? `\n${ret.note}` : '') };
+    return { to: peopleOf(cfg, s.id).filter(e => e !== String(actor || '').toLowerCase()), title: ret?.update ? `🔄 تحديث مطلوب: ${s.name}` : ret ? `↩️ رجع لك: ${s.name}` : `📦 جالك شغل: ${s.name}`, body: label + (ret?.note ? `\n${ret.note}` : '') };
   }).filter(x => x.to.length);
 }
 // اللي رجّع مرحلة بملاحظة بييجي له إشعار أول ما صاحبها يخلّصها تاني (مش لو المنصة هي اللي رجّعتها، ولا لو هو نفسه اللي خلّصها)
