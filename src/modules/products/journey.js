@@ -216,14 +216,22 @@ export function since(doc) {
   return st[st.length - 1] || doc?.journey?.startedAt || doc?.createdAt || null;
 }
 
+// مرحلة معيّنة مستنية من إمتى: من ساعة ما آخر مرحلة قبلها خلصت أو من ساعة ما رجعت، مش من آخر حركة على الشغل كله
+// (مرحلتين ماشيين مع بعض: لو واحدة خلصت النهارده، التانية ماتبقاش «مستنية من النهارده»)
+export function stepSince(doc, step) {
+  const st = stepsOf(doc), before = (step.after || []).map(a => st[a]).filter(s => s?.done);
+  if (before.some(s => !s.at)) return since(doc);
+  const at = [...before.map(s => s.at), st[step.id]?.returned?.at, doc?.journey?.startedAt || doc?.createdAt].filter(Boolean).sort();
+  return at[at.length - 1] || since(doc);
+}
 // التسعير مطلوب لو فيه سطور لسه مابدأتش (أو مفيش سطور خالص)
 export const pricingDue = r => !(r?.lines?.length && r.lines.every(l => l.sku));
 // مطلوب مني: كل مرحلة مفتوحة أنا عليها (المدير بيشوف كله لو all)
 export function myTasks(cfg, who, requests, items, { all = false } = {}) {
   const out = [];
   const mine = s => all ? true : peopleOf(cfg, s.id).includes(String(who?.email || '').toLowerCase());
-  for (const r of requests) if (!r.closed) for (const s of openSteps(cfg, r, 'request')) if (mine(s) && (s.kind !== 'pricing' || pricingDue(r))) out.push({ kind: 'req', id: r.id || r.code, doc: r, step: s, since: since(r) });
-  for (const it of items) if (it.status === 'journey' && !it.deleted) for (const s of openSteps(cfg, it, 'product')) if (mine(s)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: since(it) });
+  for (const r of requests) if (!r.closed) for (const s of openSteps(cfg, r, 'request')) if (mine(s) && (s.kind !== 'pricing' || pricingDue(r))) out.push({ kind: 'req', id: r.id || r.code, doc: r, step: s, since: stepSince(r, s) });
+  for (const it of items) if (it.status === 'journey' && !it.deleted) for (const s of openSteps(cfg, it, 'product')) if (mine(s)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: stepSince(it, s) });
   return out.sort((a, b) => String(a.since || '').localeCompare(String(b.since || '')));
 }
 
@@ -493,6 +501,16 @@ export const reqProgress = (cfg, req, items) => {
   const made = items.filter(i => i.journey?.req === req.code && !i.deleted);
   return { lines: lines.length, started: lines.filter(l => l.sku).length, products: made.length, ready: made.filter(i => i.status !== 'journey').length };
 };
+// الطلب واقف عند مين: مراحله المفتوحة، وبعد التسعير مراحل منتجاته (متجمّعة بالمرحلة). since = أقدم واحد مستني
+export function reqWaits(cfg, req, items) {
+  const by = new Map();
+  for (const t of myTasks(cfg, null, [req], items.filter(i => i.journey?.req === req.code), { all: true })) {
+    const w = by.get(t.step.id) || { step: t.step, people: peopleOf(cfg, t.step.id), since: t.since, items: [] };
+    if (t.kind === 'item') w.items.push(t.doc);
+    by.set(t.step.id, w);
+  }
+  return cfg.steps.map(s => by.get(s.id)).filter(Boolean);
+}
 export { uniq };
 
 // ─────────── ملفات الدرايف (نفس ملفات النظام القديم: الوصف، السيو، «📋 جاهز للرفع») ───────────

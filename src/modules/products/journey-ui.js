@@ -6,7 +6,7 @@ import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
 import { CONNECTORS } from '../../connectors/index.js';
 import { targetsView, undecided, statesOf, stateMarks, STATE } from './targets.js';
-import { hasRoleIn } from '../../core/permissions.js';
+import { hasRoleIn, isLeader } from '../../core/permissions.js';
 import { chatAbout } from '../../core/chat.js';
 import { makeupCard } from './makeup.js';
 import { splitNotes } from './makeup-model.js';
@@ -22,6 +22,11 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr .task { display:flex; gap:10px; align-items:center; justify-content:space-between; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:8px 0; background:#fff; }
 .jr .task.ret { border-color:#d9822b; background:#fff8ef; }
 .jr .task > .chips { display:flex; gap:6px; align-items:center; flex:none; } .jwho { display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap; } .jr .jchat { flex:none; padding:2px 8px; min-width:0; }
+.jr .task .btn { font:inherit; font-size:.9em; min-height:38px; padding:6px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:inherit; cursor:pointer; } .jr .task .btn:hover { border-color:var(--brand); }
+.jr .rq { display:block; } .jr .rq-h { display:flex; gap:10px; align-items:flex-start; justify-content:space-between; } .jr .rq-h > div:first-child { min-width:0; overflow-wrap:anywhere; } .jr .rq-h > .chips { flex:none; }
+.jr .waits { display:grid; gap:6px; margin-top:8px; } .jr .wait { display:flex; align-items:center; gap:8px; justify-content:space-between; background:#fbf8f2; border-radius:10px; padding:6px 10px; font-size:.92em; } .jr .wait.late { background:#fdeeec; } .jr .wait > span { min-width:0; overflow-wrap:anywhere; } .jr .wait .btn { flex:none; }
+.jr .rq-f { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0; } .jr .rq-f button { font:inherit; font-size:.9em; min-height:38px; padding:5px 12px; border:1px solid var(--line); border-radius:20px; background:#fff; color:inherit; cursor:pointer; text-align:start; } .jr .rq-f button.on { background:var(--brand); border-color:var(--brand); color:#fff; }
+@media (max-width:600px) { .jr .rq-f { flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px; } .jr .rq-f button { flex:none; } .jr .rq-h { flex-direction:column; } .jr .rq-h > .chips { align-self:stretch; } .jr .rq-h > .chips .btn { flex:1; } }
 .jr .task .t1 { font-weight:700; } .jr .task .t2 { font-size:.85em; color:var(--muted); }
 .jr .chips { display:flex; flex-wrap:wrap; gap:4px; } .jr .chip { font-size:.78em; padding:2px 8px; border-radius:20px; background:#f1efe9; white-space:nowrap; }
 .jr .chip.done { background:#e5f3e8; color:#1e7a34; } .jr .chip.open { background:#fff1d6; color:#8a5a00; font-weight:600; } .jr .chip.ret { background:#fde3e1; color:#b3261e; font-weight:600; }
@@ -63,7 +68,7 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr-lines input { width:100%; min-width:70px; padding:5px; } .jr-lines td { padding:2px 3px; vertical-align:top; }
 `));
 
-const ui = { view: null, reqOpen: true, step: null };
+const ui = { view: null, reqOpen: true, step: null, reqStep: null };
 
 // ─────────── التاب الرئيسي ───────────
 export function journeyTab(env) {
@@ -95,7 +100,7 @@ export function journeyTab(env) {
   // جاي من لينك في الشات على مرحلة: بعد الرسم ننزل لحد المرحلة دي ونعلّمها
   // جاي من منشن شغل منتج في الشات: يفتح المنتج على مرحلته (لو تقدر تشتغل عليها)، وإلا ينزل للمرحلة
   const jitem = sessionStorage.getItem('mahal_jitem');
-  if (jitem) { sessionStorage.removeItem('mahal_jitem'); const [iid, sid] = jitem.split(':'); const t = allOpen.find(x => x.kind === 'item' && String(x.id) === iid && (!sid || x.step.id === sid));
+  if (jitem) { sessionStorage.removeItem('mahal_jitem'); const [iid, sid] = jitem.split(':'); const t = allOpen.find(x => String(x.id) === iid && (!sid || x.step.id === sid));
     if (t && J.canStep(cfg, who, t.step.id)) setTimeout(() => openTask(env, cfg, who, t), 350); }
   const jstep = sessionStorage.getItem('mahal_jstep');
   if (jstep) { sessionStorage.removeItem('mahal_jstep'); ui.step = null; setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
@@ -127,7 +132,7 @@ const chatStep = (env, cfg, kind, doc, stepIds, to = null, ev = null) => {
   const ids = [].concat(stepIds || []), ppl = to || [...new Set(ids.flatMap(id => J.peopleOf(cfg, id)))];
   const s = J.stepById(cfg, ids[0]) || {};
   return chatAbout({ to: ppl, names: cfg.names || {}, room: `bm~${env.brand.id}~products`,
-    link: { brandId: env.brand.id, module: 'products', tab: 'journey:mine', ...(s.id ? { step: s.id } : {}), ...(kind === 'item' && doc.id ? { item: doc.id } : {}),
+    link: { brandId: env.brand.id, module: 'products', tab: 'journey:mine', ...(s.id ? { step: s.id } : {}), ...(kind === 'item' ? (doc.id ? { item: doc.id } : {}) : doc.code ? { item: doc.code } : {}),
       label: `${kind === 'item' ? (doc.sku || '') : (doc.code || '')} ${doc.name || ''}`.trim().slice(0, 80) || 'منتج', icon: s.icon || '🏷️' } }, ev);
 };
 const chatBtn = (fn, title = 'كلّمه في الشات عن ده (بمنشن): تختار الخاص أو جروب') => h('button', { type: 'button', class: 'btn small jchat', title, onclick: ev => { ev.stopPropagation(); fn(ev); } }, '💬');
@@ -311,22 +316,59 @@ export function doneView(env, all) {
 }
 
 // ─────────── الطلبات ───────────
+// «واقف عند مين»: سطر لكل مرحلة مفتوحة باسم صاحبها ومن إمتى، و💬 بيفتح الشات معاه بمنشن ولينك الطلب
+const low = e => String(e || '').toLowerCase();
+const peopleText = (cfg, who, ppl) => ppl.length ? ppl.map(e => e === low(who.email) ? 'عندك انت' : cfg.names?.[e] || e.split('@')[0]).join('، ') : null;
+const isLateAt = (cfg, at) => { const stale = cfg.rules?.staleDays ?? 3; return stale > 0 && (days(at) || 0) >= stale; };
+function waitLines(env, cfg, who, r) {
+  const W = r.closed ? [] : J.reqWaits(cfg, r, env.state.items);
+  return W.length ? h('div', { class: 'waits' }, W.map(w => {
+    const late = isLateAt(cfg, w.since), nm = peopleText(cfg, who, w.people);
+    return h('div', { class: 'wait' + (late ? ' late' : '') },
+      h('span', {}, '⏳ ', w.step.icon, ' ', w.step.name, w.items.length ? ` (${w.items.length} منتج)` : '', ': ', h('b', {}, nm || '⚠️ مفيش حد على المرحلة دي'),
+        w.since ? h('span', { class: 'muted' }, w.items.length > 1 ? ' · أقدمهم ' : ' · ', ago(w.since)) : null, late ? h('b', { style: 'color:#b3261e' }, ' ⚠️ متأخر') : null),
+      w.people.some(e => e !== low(who.email)) ? h('button', { type: 'button', class: 'btn', title: 'رسالة في الشات لصاحب المرحلة بمنشن ولينك الطلب', onclick: ev => chatStep(env, cfg, 'req', r, w.step.id, null, ev) }, '💬 كلّمه') : null);
+  })) : null;
+}
+// 📝 ملاحظة بتأكيد استلام على الطلب من مكانه (بتتحمّل لما تتفتح بس)
+function noteToggle(env, cfg, r) {
+  const slot = h('div', {}), btn = h('button', { type: 'button', class: 'btn', 'aria-expanded': 'false', title: 'ملاحظة على الطلب بتوصل كمهمة، وتعرف إن صاحبها استلمها', onclick: () => {
+    const open = !slot.firstChild; btn.setAttribute('aria-expanded', String(open));
+    if (!open) return slot.replaceChildren();
+    const n = workNotes({ store: env.store, member: env.member, user: env.user, brand: env.brand, module: 'products', ref: { id: r.id || r.code, label: r.code + ' · ' + r.name }, suggest: J.reqWaits(cfg, r, env.state.items).filter((w, i, W) => !W.some(x => x.step.id === ui.reqStep) || w.step.id === ui.reqStep).flatMap(w => w.people) });
+    n.open = true; slot.append(n);
+  } }, '📝 ملاحظة');
+  return { btn, slot };
+}
 function reqsView(env, cfg, who) {
   const { state } = env;
-  const list = (state.requests || []).filter(r => ui.reqOpen ? !r.closed : r.closed).sort((a, b) => String(b.code).localeCompare(String(a.code), 'en', { numeric: true }));
-  const canNew = J.canStep(cfg, who, 'request') || J.canStep(cfg, who, 'pricing');
+  const all = (state.requests || []).filter(r => ui.reqOpen ? !r.closed : r.closed).sort((a, b) => String(b.code).localeCompare(String(a.code), 'en', { numeric: true }));
+  const canNew = J.canStep(cfg, who, 'request') || J.canStep(cfg, who, 'pricing'), canNote = isLeader(env.member) && !env.user?.realEmail;
+  // فلتر «واقف عند»: كل مرحلة عليها طلبات بعددها وصاحبها، والمتأخر لوحده
+  const waits = new Map(all.map(r => [r, ui.reqOpen ? J.reqWaits(cfg, r, state.items) : []]));
+  const at = id => all.filter(r => waits.get(r).some(w => id === 'late' ? isLateAt(cfg, w.since) : w.step.id === id));
+  const stages = cfg.steps.map(s => ({ s, n: at(s.id).length })).filter(x => x.n), lateN = at('late').length;
+  if (ui.reqStep && !(ui.reqStep === 'late' ? lateN : stages.some(x => x.s.id === ui.reqStep))) ui.reqStep = null;
+  const list = ui.reqStep ? at(ui.reqStep) : all, sel = stages.find(x => x.s.id === ui.reqStep)?.s, selPpl = sel ? J.peopleOf(cfg, sel.id) : [];
+  const pick = (k, label) => h('button', { type: 'button', class: ui.reqStep === k ? 'on' : '', 'aria-pressed': String(ui.reqStep === k), onclick: () => { ui.reqStep = k; env.redraw(false); } }, label);
   return h('div', {},
     h('div', { class: 'bar' },
       canNew ? h('button', { class: 'primary', onclick: () => newRequest(env, cfg) }, '➕ طلب جديد') : null,
-      h('div', { class: 'tabs small-tabs' }, [[true, 'مفتوح'], [false, 'مقفول']].map(([k, l]) => h('button', { class: ui.reqOpen === k ? 'on' : '', onclick: () => { ui.reqOpen = k; env.redraw(false); } }, l)))),
+      h('div', { class: 'tabs small-tabs' }, [[true, 'مفتوح'], [false, 'مقفول']].map(([k, l]) => h('button', { class: ui.reqOpen === k ? 'on' : '', onclick: () => { ui.reqOpen = k; ui.reqStep = null; env.redraw(false); } }, l)))),
+    stages.length ? h('div', { class: 'rq-f' }, pick(null, `الكل (${all.length})`), lateN ? pick('late', `⚠️ متأخر (${lateN})`) : null,
+      stages.map(({ s, n }) => pick(s.id, `${s.icon} ${s.name} (${n}) · ${peopleText(cfg, who, J.peopleOf(cfg, s.id)) || 'من غير صاحب'}`))) : null,
+    // رسالة واحدة عن كل اللي واقف في المرحلة بدل رسالة لكل طلب
+    selPpl.some(e => e !== low(who.email)) && list.length > 1 ? h('div', { class: 'task' }, h('div', {}, `${list.length} طلبات واقفة على «${sel.name}» عند ${peopleText(cfg, who, selPpl)}`),
+      h('button', { type: 'button', class: 'btn', onclick: ev => chatStep(env, cfg, 'reqs', { name: `${sel.name}: ${list.length} طلبات مستنية` }, sel.id, null, ev) }, '💬 رسالة عنهم كلهم')) : null,
     list.length ? h('div', {}, list.map(r => {
-      const pr = J.reqProgress(cfg, r, state.items);
-      return h('div', { class: 'task' },
-        h('div', {},
+      const pr = J.reqProgress(cfg, r, state.items), note = canNote && !r.closed ? noteToggle(env, cfg, r) : null;
+      return h('div', { class: 'task rq' },
+        h('div', { class: 'rq-h' }, h('div', {},
           h('div', { class: 't1' }, r.code, ' · ', r.name, r.category ? h('span', { class: 'muted small' }, ' — ', r.category) : null),
           h('div', { class: 'chips', style: 'margin:4px 0' }, J.stepsOn(cfg, 'request').map(s => stepChip(cfg, r, s))),
           h('div', { class: 't2' }, `${pr.lines} بند في التسعير · ${pr.products} منتج اتبدأ · ${pr.ready} خلص الرحلة`, r.createdByName ? ` · عمله ${r.createdByName}` : '', r.createdAt ? ` ${ago(r.createdAt)}` : '')),
-        h('button', { class: 'btn', onclick: () => requestDialog(env, cfg, who, r) }, 'افتح'));
+        h('span', { class: 'chips' }, note?.btn, h('button', { class: 'btn', onclick: () => requestDialog(env, cfg, who, r) }, 'افتح'))),
+        waitLines(env, cfg, who, r), note?.slot);
     })) : empty(ui.reqOpen ? 'مفيش طلبات مفتوحة.' : 'مفيش طلبات مقفولة.'));
 }
 
@@ -461,7 +503,7 @@ async function requestDialog(env, cfg, who, r) {
         const st = J.stepState(cfg, r, s);
         const open = J.canStep(cfg, who, s.id) && s.kind !== 'pricing';
         return h('button', { class: 'link', disabled: !open && st !== 'done', onclick: () => s.kind !== 'pricing' && stepDialog(env, cfg, who, 'req', r, s) }, stepChip(cfg, r, s));
-      }))),
+      })), waitLines(env, cfg, who, r)),
       readOnlyRequest(cfg, r),
       h('h4', {}, '💰 التسعير', prState === 'waiting' ? h('span', { class: 'muted small' }, ' (مستني الاقتراحات والكلمات المفتاحية)') : null),
       h('div', { class: 'table-wrap jr-lines' }, h('table', {}, h('thead', {}, h('tr', {}, ['المنتج', 'الحجم', 'السعر', 'بعد الخصم', (canPrice || env.can.costAccess) && 'التكلفة', 'الربح', 'ملاحظات', ''].filter(x => x !== false).map(x => h('th', {}, x)))), lines)),
