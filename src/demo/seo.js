@@ -57,6 +57,11 @@ export async function demoSeoEdit(db, a, user, save) {
 export async function demoPosts(db, a, save) {
   const { cleanPost } = await import('../../functions/src/seo-posts.js'), { RULES_DEFAULT } = await import('../../functions/src/checks.js');
   const S = ((db.m ||= {})[a.brandId] ||= {}).seo ||= {}, now = () => new Date().toISOString().slice(0, 23);
+  if (a.action === 'redirects') { // موقع وهمي: أي لينك فيه old بيرجّع 404، وdone متحوّل خلاص
+    const { cleanPair, verdict } = await import('../../functions/src/redirects.js');
+    const probe = (u, to) => /old/.test(u) ? { status: 404, final: u, hops: [] } : /done/.test(u) ? { status: 200, final: to, hops: [301] } : { status: 200, final: u, hops: [] };
+    return { rows: a.rows.map(x => { const p = cleanPair(x, ['example.com']), o = probe(p.from, p.to), n = probe(p.to); return { ...p, check: { verdict: verdict(o, n), oldStatus: o.hops[0] || o.status, newStatus: n.status, final: o.hops.length ? o.final : null, at: new Date().toISOString() } }; }) };
+  }
   if (/^cat/.test(a.action)) {
     const cs = S.demoCats ||= { 1: { id: 1, name: 'عطور', count: 12, link: 'https://example.com/c/1', content: '<p>عطور شرقية.</p>', seo: { title: '', desc: '' } }, 2: { id: 2, name: 'بخور ومعطرات المنزل والسيارة', count: 5, link: 'https://example.com/c/2', content: '', seo: { title: '', desc: '' } } }, c = cs[a.id];
     if (a.action === 'cats') return { linked: true, canEdit: true, rows: Object.values(cs).map(({ content, ...x }) => ({ ...x, words: content.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length })) };
