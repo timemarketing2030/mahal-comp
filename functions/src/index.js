@@ -54,7 +54,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
-import { gotPatch, stageTimes, taskFlow } from './task-stage.js';
+import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -3056,11 +3056,10 @@ async function teamTaskRun(req) {
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
   if (action === 'roas') {
     const ids = [...new Set([].concat(req.data?.brandIds || []).map(String))].filter(b => ai.isBoss(me) || ai.secretaryOf(me, b)).slice(0, 20);
-    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date()), ratio = (rev, ads) => ads ? Math.round(rev / ads * 100) / 100 : null;
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date());
     const sums = await Promise.all(ids.map(b => brandSummary(b, day.slice(0, 7) + '-01', day, true)));
-    const rows = sums.map((s, i) => { const td = s.days.find(d => d.date === day) || {}; return { brandId: ids[i], month: s.totals.roas, today: ratio(td.revenue || 0, td.ads || 0), rev: s.totals.revenue, ads: s.totals.ads }; });
-    const same = new Set(sums.map(s => s.currency)).size <= 1, all = same && rows.length ? ratio(rows.reduce((n, r) => n + r.rev, 0), rows.reduce((n, r) => n + r.ads, 0)) : null;
-    return { brands: rows.map(({ brandId, month, today }) => ({ brandId, month, today })), all };
+    const same = new Set(sums.map(s => s.currency)).size <= 1, sum = k => sums.reduce((n, s) => n + (s.totals[k] || 0), 0);
+    return { brands: sums.map((s, i) => ({ brandId: ids[i], ...roasView(s.days, day) })), all: same && sums.length ? roasView([{ date: day, revenue: sum('revenue'), ads: sum('ads') }], day).month : null };
   }
   // «الإنجاز»: [{ date, opened, closed }] لآخر days يوم، من المهام اللي يحقله يتابعها بس (من غير مهامه هو)
   if (action === 'flow') {

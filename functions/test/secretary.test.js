@@ -41,3 +41,21 @@ test('أجندة الاجتماع: أقسام بالواقف، وفاضية لو
   assert.match(t, /⚠️ واقف في الأقسام \(1\)\n• منتجات واقفة 4/);
   assert.ok(!t.includes('معتمدة'));
 });
+
+test('الرواس للأمين العام: نِسب بس، آخر 7 أيام قصاد اللي قبلهم وأحسن يوم', async () => {
+  const { roasView } = await import('../src/task-stage.js');
+  const days = Array.from({ length: 16 }, (_, k) => ({ date: `2026-12-${String(k + 1).padStart(2, '0')}`, revenue: k < 9 ? 100 : 300, ads: k === 0 ? 0 : 100, orders: 2 }));
+  const r = roasView([...days, { date: '2026-12-17', revenue: 999, ads: 1, orders: 9 }], '2026-12-16');
+  assert.equal(r.today, 3); assert.equal(r.last7, 3); assert.equal(r.prev7, 1);
+  assert.deepEqual(r.best, { date: '2026-12-10', roas: 3 }); assert.deepEqual(r.orders, { today: 2, month: 32 });
+  assert.equal(r.days.length, 16); assert.equal(r.days[0].roas, null);
+  assert.ok(!JSON.stringify(r).includes('revenue') && !JSON.stringify(r).includes('ads'));
+});
+
+test('المحتوى اللي هينزل: النهائي والكامبينات بس، الأقرب ميعادًا الأول', async () => {
+  const { finalPieces } = await import('../../src/modules/secretary-model.js');
+  const l = finalPieces([{ id: 'F2', stage: 'ready', final_idea: 'ريل\nتفاصيل', publish_date: '2026-12-30', files_link: 'https://drive/x', caption: 'نص' }, { id: 'F1', stage: 'final_ok', summary: 'بوست', publish_date: '2026-12-20' },
+    { id: 'C1', stage: 'camp_ready', kind: 'حملة', campaign: 'الشتا' }, { id: 'F3', stage: 'edit' }, { id: 'F4', stage: 'published' }, { id: 'F5', stage: 'ready', files_link: 'javascript:1' }], '2026-12-28');
+  assert.deepEqual(l.map(p => [p.id, p.camp, p.late]), [['F1', false, true], ['F2', false, false], ['C1', true, false], ['F5', false, false]]);
+  assert.equal(l[1].title, 'ريل'); assert.equal(l[1].files, 'https://drive/x'); assert.equal(l[3].files, ''); assert.equal(l[2].campName, 'الشتا');
+});
