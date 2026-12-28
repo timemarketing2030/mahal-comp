@@ -54,12 +54,21 @@ export async function render(ctx) {
   const toast = msg => { const t = h('div', { class: 'ff-toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), 3500); };
   const confirmRun = async (text, opts, fn) => { if (!await uiConfirm(text, opts)) return; try { busy = true; draw(); await fn(); } catch (e) { toast('⚠️ ' + e.message); } finally { busy = false; await load(); } };
 
+  // التجميعات بتتعرض أول ما توصل: مراجعة طلبات سلة ممكن تاخد دقيقة، والتجميعة المفتوحة كانت بتبان إنها مش موجودة لحد ما تخلص
+  let bundlesErr = '', loadNo = 0;
+  async function loadBundles(no) {
+    try { const x = await store.call('bundles', { brandId: brand.id, action: 'list' }); if (no !== loadNo) return;
+      mine = x.bundles || []; packers = x.packers || []; picks = x.pickups || []; bundlesErr = ''; }
+    catch (e) { if (no !== loadNo) return; bundlesErr = e.message; }
+    if (!busy) draw();
+  }
+  // مكان التجميعات لما مفيش حاجة تتعرض: لسه بتحمّل، أو ماتقرتش، أو فعلًا مفيش
+  const noBundles = () => mine ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.')
+    : bundlesErr ? h('div', { class: 'ff-warn small' }, '⚠️ مقدرتش أقرا التجميعات: ' + bundlesErr) : h('div', { class: 'loading' }, 'بيحمّل التجميعات…');
   async function load(fresh = false) {
-    const [p, b, bb] = await Promise.allSettled([
+    const no = ++loadNo, [p, b] = await Promise.allSettled([
       hasStore ? store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true, fresh }) : { plan: [] },
-      legacyOn() ? call('getData') : null, store.call('bundles', { brandId: brand.id, action: 'list' })]);
-    mine = bb.status === 'fulfilled' ? bb.value.bundles || [] : mine;
-    if (bb.status === 'fulfilled') { packers = bb.value.packers || []; picks = bb.value.pickups || []; }
+      legacyOn() ? call('getData') : null, loadBundles(no)]);
     if (p.status === 'fulfilled') { plan = p.value.plan || []; link = p.value.board || null; health = p.value.health || null; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
     board = b.status === 'fulfilled' ? b.value || null : null;
     if (fresh) await loadOthers();
@@ -419,7 +428,7 @@ export async function render(ctx) {
     const list = (mine || []).filter(b => b.status === 'open' && b.channel === 'salla');
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
       h('div', { class: 'muted small' }, 'كل طلب بيتصدر بيدخل التجميعة المفتوحة. ' + (packers.length ? `«📥 ابعتها لـ ${packers.join(' و')}» بتوصّلها كاملة على شاشته وتقفلها، و«📤 واتساب» بيبعت نفس الملفات.` : '«📤 ابعت الكل» بيبعت البوليصات والفواتير مرة واحدة (واتساب للمجهز)، وبعد التسليم دوس «✅ اتبعتت» عشان تتقفل وأي طلب جديد يبدأ تجميعة جديدة.')),
-      !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
+      !list.length ? noBundles() : null,
       R.parcel ? h('div', { class: 'muted small' }, '📐 لو هتصدر بوليصة يدوي من المتجر: ' + R.parcel) : null,
       role !== 'viewer' ? h('button', { class: 'link small', disabled: busy, onclick: async e => {
         e.currentTarget.disabled = true;
@@ -773,7 +782,7 @@ export async function render(ctx) {
   function channelBundles(c) {
     const list = openOf(c), r = rulesFor(brand, c);
     return h('div', { class: 'card' }, h('strong', {}, `📦 تجميعة ${chLabel(c)}`),
-      !list.length ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.') : null,
+      !list.length ? noBundles() : null,
       list.map(b => { const gaps = bundleGaps(b, r);
         return h('div', { class: 'ff-bundle' }, h('div', {}, h('b', { dir: 'ltr' }, b.id), h('span', { class: 'muted small' }, ` · ${count(b.n)}`)),
           h('div', { class: 'ff-gap small' + (gaps.length ? '' : ' ok') }, gaps.length ? `ناقصها ${gaps.length === 1 ? 'حاجة واحدة' : gaps.length === 2 ? 'حاجتين' : gaps.length + ' حاجات'} قبل ما تكمل` : '✅ كاملة'),
@@ -810,12 +819,12 @@ export async function render(ctx) {
       { ok: 'ضيفهم للتجميعة', body: own ? h('p', { class: 'mdlg-note' }, 'ده للطلبات اللي بوليصتها طالعة من مكان تاني.') : null }) }, own ? 'ضيفهم من غير بوليصة' : `📦 ضيف الكل للتجميعة (${ready.length})`);
     return [
       h('div', { class: 'ff-actions' },
-        own && can ? h('button', { class: 'btn primary big', disabled: busy || !ready.length || !live('aramex'), onclick: () => issueChannel(c) }, `🚀 أصدر الجاهز (${ready.length})`) : null,
+        own && can ? h('button', { class: 'btn primary big', disabled: busy || !mine || !ready.length || !live('aramex'), onclick: () => issueChannel(c) }, `🚀 أصدر الجاهز (${ready.length})`) : null,
         rulesBtn(c), h('button', { class: 'btn', disabled: busy, onclick: sync }, role === 'viewer' ? '↻ تحديث' : `🔄 حدّث من ${nm}`), add,
         R.amazonPrep !== 'off' && live(c) && os.length ? h('button', { class: 'btn', onclick: e => prepBtn(e.currentTarget, c) }, `📦 ملف تجهيز ${nm}`) : null),
       own && !live('aramex') ? h('div', { class: 'card ff-sec warn' }, h('div', {}, `قواعد ${nm} بتقول البوليصة من أرامكس، وأرامكس مش متوصلة للبراند ده. وصّلها من الإدارة، القنوات والربط، أو غيّر القاعدة.`)) : null,
       nearBox(c), late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${count(late.length)} متأخر`), h('div', { class: 'muted small' }, `فاتوا ${Number(r.lateHours) || 24} ساعة من غير تجهيز: ${late.map(o => o.number).join(' · ')}`)) : null,
-      !others ? h('div', { class: 'card' }, h('div', { class: 'loading' }, `بيحمّل الطلبات من ${nm}…`)) : h('div', { class: 'card' }, h('strong', {}, `🟢 جاهز ${own ? 'للإصدار' : 'للتجميعة'} (${ready.length})`),
+      !others || !mine && !bundlesErr ? h('div', { class: 'card' }, h('div', { class: 'loading' }, `بيحمّل الطلبات من ${nm}…`)) : h('div', { class: 'card' }, h('strong', {}, `🟢 جاهز ${own ? 'للإصدار' : 'للتجميعة'} (${ready.length})`),
         ready.length ? ready.map(o => orderRow([o, null])) : empty('مفيش طلبات جاهزة دلوقتي ✓')),
       stopped.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⚠️ محتاج قرار (${stopped.length})`),
         h('div', { class: 'muted small' }, 'موقوفين بقواعد المنصة أو حد وقّفهم.'), stopped.map(orderRow)) : null,
