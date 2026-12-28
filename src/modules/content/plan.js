@@ -48,19 +48,20 @@ export async function render(ctx) {
       const events = m => seasonEvents(brandSeasons(ctx.brand), m);
       const bid = ctx.brand.id, pdrafts = () => store.mdocs(bid, 'content', 'planDrafts').catch(() => []);
       const today = ryToday(), T = TM.planTimes(TM.rulesFor((await store.workspace().catch(() => null))?.planRules, ctx.brand?.modules?.content)), N = T.batches.length, dm = d => d ? `${M.weekday(d)} ${+d.slice(8, 10)}/${+d.slice(5, 7)}` : '—';
-      let month = null, redo = '', rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheets = [], setup = null;
+      let month = null, redo = '', rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheet = null, setup = null;
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
       const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
       const draw = async () => {
         const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
         const ideas = piecesFrom(ideaDocs);
-        planSheets = await store.mdocs(bid, 'studio', 'planSheets').catch(() => []);
         const wkCard = weeksCard(ideas, today, Math.max(1, parseInt((await R.one('settings', 'studio').catch(() => null))?.postsPerWeek, 10) || 4));
         const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), ...mine.map(d => d.id), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
         const cur = today.slice(0, 7), nxt = M.addMonth(cur, 1);
         month ||= months.find(m => M.planState(ideas, m).state.startsWith('plan_')) || (M.planState(ideas, cur).state === 'live' && M.planState(ideas, nxt).state === 'none' && today.slice(8) <= '15' ? cur : nxt);
+        // بمعرّف الشهر على طول: المستند جواه id بتاع شيت جوجل، فالبحث في القايمة بالـ id مايلاقيش الشهر
+        planSheet = await store.mdoc(bid, 'studio', 'planSheets', month).catch(() => null);
         const { state, items } = M.planState(ideas, month);
         const own = mine.find(d => d.id === month), legacy = M.sheetRows(draftDocs, month);
         // المسودة: بتاعة المنصة أولاً، ولو مفيش يبقى اللي اتكتب في الاستوديو القديم. n = ترتيب السطر بين اللي اتبعتوا (رقم القطعة)
@@ -81,7 +82,7 @@ export async function render(ctx) {
           return root.replaceChildren(head, planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(items, arch));
         }
         if (state === 'live') return root.replaceChildren(head, batchCard(items), wkCard, liveView(items));
-        root.replaceChildren(head, planDue(state, items), shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.`),
+        root.replaceChildren(head, planDue(state, items), shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.${planSheet?.url ? ' وزرار «اسحب من الشيت» جواها.' : ''}`),
           h('div', { class: 'ff-files' }, h('button', { class: 'btn primary', onclick: async () => {
             const touched = items.filter(i => String(i.log || '').includes('عدّل في الخطة')).length;
             if (touched && !await uiConfirm(`المراجعة عدّلت على ${touched} قطعة. لو بعتّ الخطة من جديد، تعديلاتها هتتبدّل باللي عندك.`, { ok: 'افتح الخطة', danger: true })) return;
@@ -221,7 +222,6 @@ export async function render(ctx) {
             sum, go, h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: close }, 'إلغاء'));
           document.body.append(d); d.showModal(); };
         // القالب والرفع من شيت: القالب = سطور الشهر زي ما هي (ولو فاضي بيتوزّع الأول)، والمرفوع بيتضاف والمكتوب بيفضل
-        let planSheet = planSheets.find(d => d.id === mk) || null;
         // شيت الخطة على جوجل شيت: بيتولد مرة للشهر في فولدر محتوى البراند (بسطور الشهر، ولو فاضي بيتوزّع الأول)، وبعدها الزرار بيفتحه
         const sheetBtn = h('button', { class: 'btn', title: 'جوجل شيت للشهر ده في درايف البراند، يتملى هناك ويتسحب هنا' }, planSheet?.url ? '📄 افتح شيت الخطة' : '📄 صدّر شيت الخطة');
         const makeSheet = async remake => {
