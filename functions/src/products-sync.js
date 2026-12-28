@@ -5,6 +5,7 @@ import { sallaGet, relayCall } from './salla-http.js';
 import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
+import { WOO_UA } from './woo-http.js';
 import { loadRules } from './rules.js';
 import { trendyolProducts, trendyolProduct, trendyolPriceStock, trendyolCreate, noonSession, noonCatalogCsv, parseCsv, amazonListingsTsv, parseTsv, amazonFbaStock, amazonListing, amazonPatchOffer, amazonPutListing, amazonMarketOf, noonUpsertProduct, noonUpsertPrice, noonUpdateStock } from './marketplaces.js';
 
@@ -80,7 +81,7 @@ async function* amazonPages(s) {
   for (let i = 0; i < rows.length; i += 500) yield rows.slice(i, i + 500);
 }
 const SOURCES = { trendyol: s => trendyolPages(s), noon: (s, o) => noonPages(s, o), amazon: s => amazonPages(s) };
-const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'Content-Type': 'application/json' });
+const wooH = s => ({ Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64'), 'User-Agent': WOO_UA, 'Content-Type': 'application/json' });
 
 // سحب منتجات منصة واحدة لنسخة المنصة. اللي اتشال من المنصة بيتشال من النسخة.
 // شجرة أقسام المتجر (رئيسي وفرعي) عشان الشاشات تعرض القسم الرئيسي وتدخل منه. لو المتجر ماردّش بنكمّل من غيرها.

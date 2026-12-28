@@ -37,5 +37,42 @@ export async function demoSeo(db, a, save) {
   if (a.part === 'track') return { ...base, now: SI.trackNow(d, Object.entries(S.work || {}).map(([id, x]) => ({ id, ...x }))) };
   if (a.part === 'opps') return { ...base, days: d.days, from: d.from, to: d.to, terms, sitemaps: [{ path: SITE + '/sitemap.xml', errors: 0 }], ...SI.opportunities(d, terms) };
   const long = 'وصف طويل للمنتج فيه تفاصيل '.repeat(15), P = (ref, name, x = {}) => ({ ref, channel: 'salla', status: 'live', name, sku: 'DEMO_' + ref.slice(-2), url: `${SITE}/${name.replace(/ /g, '-')}/p${ref}`, seoTitle: `${name} الأصلي بضمان وشحن سريع`, seoDesc: `${name} بجودة ممتازة وضمان الأصالة. `.padEnd(130, 'ا'), description: long, ...x });
-  return { ...base, from: d.from, to: d.to, store: 'salla', pulledAt: new Date().toISOString(), ...SI.productReport(d, [P('100000001', 'عود كلمنتان'), P('100000002', 'دهن عود كمبودي', { seoDesc: null }), P('100000003', 'مسك أبيض', { seoTitle: 'مسك' }), P('100000004', 'بخور ملكي'), P('100000005', 'مبخرة كهربائية', { seoTitle: null, description: 'مبخرة' }), P('100000006', 'معطر شعر')], { index: S.index || {} }) };
+  return { ...base, from: d.from, to: d.to, store: 'salla', pulledAt: new Date().toISOString(), ...SI.productReport(d, demoProducts([P('100000001', 'عود كلمنتان'), P('100000002', 'دهن عود كمبودي', { seoDesc: null }), P('100000003', 'مسك أبيض', { seoTitle: 'مسك' }), P('100000004', 'بخور ملكي'), P('100000005', 'مبخرة كهربائية', { seoTitle: null, description: 'مبخرة' }), P('100000006', 'معطر شعر')], S.demoSeo), { index: S.index || {} }) };
+}
+
+// التعديلات في التجريبي: القيمة على «المتجر» الوهمي محفوظة في S.demoSeo، بنفس منطق السيرفر (seo-edit.js)
+const demoProducts = (list, over = {}) => list.map(p => over[p.ref] ? { ...p, seoTitle: over[p.ref].title || null, seoDesc: over[p.ref].desc || null } : p);
+export async function demoSeoEdit(db, a, user, save) {
+  const E = await import('../../functions/src/seo-edit.js'), { RULES_DEFAULT } = await import('../../functions/src/checks.js');
+  const S = ((db.m ||= {})[a.brandId] ||= {}).seo ||= {}, over = S.demoSeo ||= {}, edits = S.edits ||= {}, old = a.action === 'undo' ? edits[a.id] : null, ref = old?.ref || a.ref;
+  const row = (await demoSeo(db, { brandId: a.brandId, part: 'products', days: 28 }, save)).rows.find(x => x.ref === ref);
+  const io = { read: async () => ({ id: ref, slug: over[ref]?.slug ?? 'demo-' + ref, images: [1, 2].map(i => ({ id: i, src: 'assets/icon-192.png', alt: over[ref]?.alts?.[i] ?? '' })), meta_data: [{ key: 'rank_math_title', value: over[ref]?.title ?? row.seoTitle }, { key: 'rank_math_description', value: over[ref]?.desc ?? row.seoDesc }] }), write: async (_, p) => { const m = p.meta_data || []; over[ref] = { title: row.seoTitle || '', desc: row.seoDesc || '', ...over[ref], ...(m.length ? { title: m[0].value, desc: m[1].value } : {}), ...(p.slug ? { slug: p.slug } : {}), ...(p.images ? { alts: Object.fromEntries(p.images.map(i => [i.id, i.alt || ''])) } : {}) }; } };
+  if (a.action === 'get') return { ref, name: row.name, images: E.viewOf('woocommerce', await io.read()).images, values: E.seoOf('woocommerce', await io.read(), 'rankmath'), limits: RULES_DEFAULT.seo };
+  const r = await E.writeSeo(io, { store: 'woocommerce', plugin: 'rankmath', ref, values: E.cleanSeo(old ? old.before : a.values), before: old ? old.after : a.before }), id = 'e' + Date.now();
+  if (old) old.undone = true; else if (!r.same) edits[id] = { ref, name: row.name, before: r.before, after: r.after, at: new Date().toISOString(), byName: user?.name || '', undone: false };
+  save(); return { ref, id, same: !!r.same, values: r.after, issues: SI.seoFieldIssues(r.after.title, r.after.desc) };
+}
+
+// مقالات وهمية للتجريبي، بنفس قواعد السيرفر (seo-posts.js)
+export async function demoPosts(db, a, save) {
+  const { cleanPost } = await import('../../functions/src/seo-posts.js'), { RULES_DEFAULT } = await import('../../functions/src/checks.js');
+  const S = ((db.m ||= {})[a.brandId] ||= {}).seo ||= {}, now = () => new Date().toISOString().slice(0, 23);
+  if (/^cat/.test(a.action)) {
+    const cs = S.demoCats ||= { 1: { id: 1, name: 'عطور', count: 12, link: 'https://example.com/c/1', content: '<p>عطور شرقية.</p>', seo: { title: '', desc: '' } }, 2: { id: 2, name: 'بخور ومعطرات المنزل والسيارة', count: 5, link: 'https://example.com/c/2', content: '', seo: { title: '', desc: '' } } }, c = cs[a.id];
+    if (a.action === 'cats') return { linked: true, canEdit: true, rows: Object.values(cs).map(({ content, ...x }) => ({ ...x, words: content.replace(/<[^>]*>/g, ' ').split(/\s+/).filter(Boolean).length })) };
+    if (a.action === 'catSave') Object.assign(c, { old: { content: c.content, seo: c.seo }, ...(a.values.content != null ? { content: a.values.content } : {}), ...(a.values.seo ? { seo: a.values.seo } : {}) });
+    if (a.action === 'catUndo') Object.assign(c, c.old, { old: null });
+    save(); const { old, ...x } = c; return { cat: { ...structuredClone(x), last: old ? { id: 'x' } : null }, canMeta: true, limits: RULES_DEFAULT.seo };
+  }
+  const all = S.demoPosts ||= { 1: { id: 1, title: 'العود والمسك والعنبر: كيف تختار بينهم؟', slug: 'oud-musk-amber', status: 'publish', link: 'https://example.com/oud/', modified: now(), categories: [1], media: 0, content: '<p>العود والمسك والعنبر مش روائح واحدة.</p>\n<h2 id="a" class="x">الطابع العودي</h2>\n<p>خشبي وعميق.</p>\n<table><tbody><tr><td>عودي</td><td>خشبي</td></tr></tbody></table>', seo: { title: 'العود والمسك والعنبر: الفرق بينهم', desc: '' } }, 2: { id: 2, title: 'مسودة: دليل البخور', slug: '', status: 'draft', link: '', modified: now(), categories: [], media: 0, content: '<p>بداية.</p>', seo: { title: '', desc: '' } } };
+  const p = all[a.id], view = x => { const { old, ...r } = x; return { ...structuredClone(r), canMeta: true, last: old ? { id: 'x' } : null }; };
+  if (a.action === 'list') return { linked: true, canEdit: true, rows: Object.values(all).map(view) };
+  if (a.action === 'get') return { post: p ? view(p) : null, canMeta: true, cats: [{ id: 1, name: 'دليل العطور' }], limits: RULES_DEFAULT.seo };
+  if (a.action === 'image') return { id: 9, url: `data:${a.type};base64,${a.data}` };
+  if (a.action === 'trash') { delete all[a.id]; save(); return { ok: true }; }
+  if (a.action === 'undo') { Object.assign(p, p.old, { old: null, modified: now() }); save(); return { post: view(p) }; }
+  if (a.action !== 'save') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.');
+  const b = cleanPost(a.values, p || {}, !p), id = p?.id || Date.now(), { old, ...cur } = p || {};
+  all[id] = { id, slug: '', link: '', categories: [], media: 0, content: '', seo: { title: '', desc: '' }, ...cur, ...b, ...(b.featured_media != null ? { media: b.featured_media } : {}), ...(a.values.seo ? { seo: a.values.seo } : {}), old: p ? cur : null, modified: now() };
+  save(); return { post: view(all[id]) };
 }
