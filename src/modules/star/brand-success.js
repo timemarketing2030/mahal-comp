@@ -25,4 +25,4 @@ export function brandSuccess({ brand, sum = null, rows = [], managers = [], to, 
 
 export const successText = s => s.parts.map(p => `${p.label} ${p.ratio == null ? '— (' + p.why + ')' : Math.round(p.ratio * 100) + '%'}`).join(' · ');
 
-export const managersOf = (members, brandId) => members.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[brandId]?.manager);
+export const managersOf = (members, brandId) => members.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[brandId]?.manager && !m.brands[brandId].brandOwner); // مالك البراند مابيتقيّمش

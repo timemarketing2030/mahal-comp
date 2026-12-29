@@ -1522,3 +1522,17 @@ header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width
 .callx-ear { position:fixed; inset:0; z-index:90; background:#000; color:#6d7480; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:24px; touch-action:none; user-select:none; -webkit-user-select:none; }
 .callx-ear[hidden] { display:none; } .callx-ear span { font-size:2.2em; opacity:.6; } .callx-ear b { color:#9aa1ad; font-weight:600; } .callx-ear small { max-width:280px; line-height:1.6; }
 .callx.mini .callx-earb { display:none; }
+
+/* إدارة البراند: كروت الصفحات فوق (كل كارت عليه حالته)، وتحتها الصفحة المفتوحة */
+.ba-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(148px,1fr)); gap:10px; margin:12px 0 16px; }
+.ba-tile { display:flex; align-items:center; gap:10px; min-width:0; min-height:64px; padding:12px; background:var(--card); color:inherit; border:1px solid var(--line); border-radius:var(--r); font:inherit; text-align:start; cursor:pointer; }
+.ba-tile:hover { border-color:var(--muted); } .ba-tile.on { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+.ba-tile .ic { font-size:1.4em; flex:none; } .ba-t { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; } .ba-t small { font-size:.8em; }
+.ba-add { margin-top:10px; align-items:center; }
+.ba-body .connect-box { margin:10px 0; } .ba-body .list li { flex-wrap:wrap; overflow-wrap:anywhere; }
+.bl-acc { justify-content:space-between; gap:8px; }
+.bt-sets { margin:8px 0; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; } .bt-sets .mr-chips button:first-child.on { background:var(--brand); border-color:var(--brand); color:#fff; }
+.bt-set { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; justify-content:space-between; }
+@media (max-width:640px) { .ba-tiles { grid-template-columns:1fr 1fr; gap:8px; } .ba-tile { padding:10px; gap:8px; } }
+.ba-body .card { margin-bottom:12px; } .ba-body .connect-box .check { display:inline-flex; align-items:center; gap:8px; width:auto; } .ba-body .connect-box .check input[type=checkbox] { width:auto; min-width:0; flex:none; margin:0; }
+.brandadmin .btn:not(.primary), .brandadmin .chips > button:not(.primary):not(.link) { background:var(--card); color:inherit; border:1px solid var(--line); border-radius:10px; padding:7px 12px; cursor:pointer; }

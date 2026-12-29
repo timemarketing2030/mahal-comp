@@ -49,7 +49,8 @@ import * as ai from './assistant.js';
 import { stripHtml as prodStrip } from './products.js';
 import * as P from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
-import { modRole, anyRole } from './roles.js';
+import { modRole, anyRole, canConnect } from './roles.js';
+import { BRAND_ID, brandSetupHandler, claim, visibleTo, pickable, hasBrandOwner, seoTaken } from './brand-setup.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
@@ -120,10 +121,10 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     let back = '', soc = false;
     try {
       const st = await oauthState(String(req.query.state || ''));
-      back = `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:');
+      back = st.scope ? `#/${st.scope}/brandadmin` : `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:');
       if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
       if (st.platform.startsWith('social:')) { const n = await socialFinish(st, String(req.query.code)); res.redirect(`${APP_URL}?soc=ok&n=${n}${back}`); return; }
-      const r = await adConnect(st.platform, String(req.query.code), st.by);
+      const r = await adConnect(st.platform, String(req.query.code), st.by, st.scope || null);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
     } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
@@ -252,8 +253,18 @@ async function requireAdmin(auth) {
   return email;
 }
 
+// الربط من جوه براند: مدير النظام، أو مالك البراند ده في براندُه بس (brand-setup.js). admin = مدير نظام
+async function requireConnector(auth, brandId) {
+  const email = auth?.token?.email?.toLowerCase();
+  if (!email || !auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  if (!BRAND_ID.test(String(brandId || ''))) throw new HttpsError('invalid-argument', 'البراند مش معروف.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  if (!canConnect(m, String(brandId))) throw new HttpsError('permission-denied', 'الربط لمالك البراند أو مدير النظام بس.');
+  return { email, name: m.name || email, admin: m.isAdmin === true };
+}
+
 export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
-  const email = await requireAdmin(req.auth);
+  const { email, admin } = await requireConnector(req.auth, req.data?.brandId);
   const { brandId, index, fields } = req.data || {};
   const ref = db.doc(`${WS}/brands/${brandId}`);
   const brand = (await ref.get()).data();
@@ -266,6 +277,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
   let input = fields || {}, sharedDoc = null, sharedKeys = null;
   const key = `${brandId}_${ch.type}${index ? '_' + index : ''}`, prev = (await db.doc(`${WS}/secrets/${key}`).get()).data() || {};
   if (input.shared) {
+    if (!admin) throw new HttpsError('permission-denied', 'المفتاح المحفوظ لمدير النظام بس. اربط بمفتاح متجرك.');
     if (prev.mirrorDoc) throw new HttpsError('failed-precondition', 'المنصة بقت هي اللي بتستلم مفتاح المتجر وبتجدده، فمفيش داعي للمفتاح المشترك.');
     const sh = await readShared(ch.type);
     if (!sh?.token) throw new HttpsError('failed-precondition', sh?.keys ? `المفتاح المحفوظ مش لاقيه (الحقول: ${sh.keys.join(', ')}).` : 'مفيش مفتاح محفوظ للمنصة دي.');
@@ -291,7 +303,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
 });
 
 export const disconnectChannel = onCall({ region: 'europe-west1' }, async req => {
-  const email = await requireAdmin(req.auth);
+  const { email } = await requireConnector(req.auth, req.data?.brandId);
   const { brandId, index } = req.data || {};
   const ref = db.doc(`${WS}/brands/${brandId}`);
   const brand = (await ref.get()).data();
@@ -387,7 +399,7 @@ async function ensureWooHooks(brandId, index, force = false) {
 const HOOKS_URL = 'https://europe-west1-ajdad-products.cloudfunctions.net/hooks';
 const APP_URL = 'https://timemarketing2030.github.io/mahal-comp/';
 export const wooAuthStart = onCall({ region: 'europe-west1' }, async req => {
-  const email = await requireAdmin(req.auth);
+  const { email } = await requireConnector(req.auth, req.data?.brandId);
   const { brandId, index, url } = req.data || {};
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   const ch = brand?.channels?.[index];
@@ -431,12 +443,13 @@ async function wooAuthorize(body) {
 // Redirect URL في التطبيق على Partner Center لازم يبقى: HOOKS_URL/tts-auth
 const TTS_APP = () => db.doc(`${WS}/secrets/_app_tiktok_shop`);
 export const ttsAuthStart = onCall({ region: 'europe-west1' }, async req => {
-  const email = await requireAdmin(req.auth);
+  const { email, admin } = await requireConnector(req.auth, req.data?.brandId);
   const { brandId, index, appKey, appSecret, serviceId } = req.data || {};
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
   if (brand?.channels?.[index]?.type !== 'tiktok_shop') throw new HttpsError('not-found', 'قناة تيك توك شوب مش موجودة في البراند ده.');
   const clean = v => String(v || '').trim();
   if (clean(appKey) || clean(appSecret) || clean(serviceId)) {
+    if (!admin) throw new HttpsError('permission-denied', 'بيانات تطبيق المنصة بيحطها مدير النظام بس.');
     if (!/^[\w-]{6,64}$/.test(clean(appKey)) || !/^[\w-]{10,128}$/.test(clean(appSecret)) || !/^\d{6,30}$/.test(clean(serviceId)))
       throw new HttpsError('invalid-argument', 'App key و App secret و Service ID شكلهم مش مظبوط (الـ Service ID أرقام بس).');
     await TTS_APP().set({ appKey: clean(appKey), appSecret: clean(appSecret), serviceId: clean(serviceId), by: email, at: new Date() });
@@ -449,7 +462,7 @@ export const ttsAuthStart = onCall({ region: 'europe-west1' }, async req => {
   return { url: ttsAuthUrl(app, nonce), redirect: `${HOOKS_URL}/tts-auth` };
 });
 export const ttsAppStatus = onCall({ region: 'europe-west1' }, async req => {
-  await requireAdmin(req.auth);
+  if (req.data?.brandId) await requireConnector(req.auth, req.data.brandId); else await requireAdmin(req.auth);
   const app = (await TTS_APP().get()).data();
   return { ready: !!app?.appKey, redirect: `${HOOKS_URL}/tts-auth` };
 });
@@ -673,8 +686,10 @@ export const fulfillment = onCall({ region: 'europe-west1', timeoutSeconds: 120,
 // وصلة التجهيز في «الإدارة» (مدير النظام): الحالة، الأسرار (كتابة بس)، وتشغيل/قفل اللوحة القديمة.
 // ومن غير action: ربط لوحة قديمة ببراند، بيحفظ لينك /exec ويعمل المفتاح
 export const fulfillmentConnect = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
-  const email = await requireAdmin(req.auth);
   const { brandId, url, action = 'connect' } = req.data || {};
+  // مالك البراند: يشوف الحالة ويسجّل أسرار متجره. اللوحة القديمة ونسخة التنبيهات لمدير النظام
+  const own = action === 'status' || (action === 'save' && !req.data?.fields?.forwardUrl);
+  const email = own ? (await requireConnector(req.auth, brandId)).email : await requireAdmin(req.auth);
   if (action !== 'connect') {
     if (!brandId || !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
     const log = text => db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text });
@@ -1598,7 +1613,7 @@ export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 },
   const all = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
   // chat = id المحادثة: نرجّع بس اللي يقدروا يشوفوها (قايمة @ في جروب/غرفة مايبقاش فيها كل الفريق)
   const id = String(req.data?.chat || '');
-  let list = all;
+  let list = chat.peopleFor(me, all);
   if (id && chat.parseChatId(id)) {
     const doc = (await db.doc(`${WS}/chats/${id}`).get()).data() || null;
     if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك.');
@@ -1671,6 +1686,11 @@ const brandTeams = brandTeamHandlers({ db, WS, HttpsError, addPhoneMember: phone
   log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
 export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
 
+// قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
+export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'],
+  log: (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() }),
+  extra: { adsOff: (...a) => adBrandOff(...a) } }));
+
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.
 const ACC_EDIT = ['accountant', 'manager'];
@@ -1680,7 +1700,7 @@ async function accRole(auth, brandId) {
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const role = modRole(m, brandId, 'accounting');
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على حسابات البراند ده.');
-  return { email, name: m?.name || email, role };
+  return { email, name: m?.name || email, role, boss: !!(m.isAdmin || m.isOwner) };
 }
 
 async function brandSummary(brandId, from, to, light = false) {
@@ -1754,13 +1774,16 @@ async function adsFromAccountDays(brand, from, to) {
   return { ...acc.adsFromAccounts(sources, days, accounts, brand.currency || 'SAR'), platforms, ...acc.adsCoverage(synced, days, from, to, riyadhToday()) };
 }
 
+// البراند ليه مالك (ممكن يكون من بره الشركة) واللي بيختار مش مدير نظام: حسابات الشركة اللي من غير براند مابتبانش
+const strictPick = async (who, brandId) => !who.boss && hasBrandOwner(await allMembers(), brandId);
+
 // الحملات اللي ظهرت في حساب إعلاني آخر 60 يوم (لشاشة اختيار الحملات)، والحسابات المتاحة
 export const adCampaigns = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const { brandId, account } = req.data || {};
-  await accRole(req.auth, brandId);
+  const strict = await strictPick(await accRole(req.auth, brandId), brandId);
   // البراند بيشوف حساباته + اللي لسه ماتحددلهاش براند، ومن غير اللي اتعلّم «مش محتاجه»
   const list = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() }))
-    .filter(a => !a.off && (!a.brandId || a.brandId === brandId));
+    .filter(a => pickable(a, brandId, strict));
   if (!account) return { accounts: list.map(a => ({ key: a.key, platform: a.platform, accountId: a.accountId, name: a.name || a.accountId, currency: a.currency || null, lastSync: a.lastSync || null })) };
   if (!list.some(a => a.key === account)) throw new HttpsError('not-found', 'الحساب ده مش متسحب.');
   const from = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
@@ -1948,7 +1971,7 @@ async function seoMember(auth, brandId) {
   const m = (await db.doc(`${WS}/members/${email}`).get()).data();
   const role = brandId ? modRole(m, brandId, 'seo') : null;
   if (!role) throw new HttpsError('permission-denied', 'مالكش صلاحية على سيو البراند ده.');
-  return { email, name: m?.name || email, role };
+  return { email, name: m?.name || email, role, boss: !!(m.isAdmin || m.isOwner) };
 }
 async function seoToken() {
   const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + GSC_SCOPE + ',' + GA_SCOPE,
@@ -2053,6 +2076,7 @@ export const seoConnect = onCall({ region: 'europe-west1', timeoutSeconds: 60, .
   const raw = { gscSite: String(req.data?.gscSite ?? cur.gscSite).trim(), gaProperty: String(req.data?.gaProperty ?? cur.gaProperty).trim() };
   const site = siteOf(raw.gscSite), property = gaPropertyOf(raw.gaProperty);
   const res = { serverEmail: me, gsc: null, ga: null };
+  if (!who.boss && (site || property) && seoTaken(await allBrands(true), brandId, { site, property })) throw new HttpsError('permission-denied', 'الموقع أو الخاصية دي متسجلة لبراند تاني.');
   if (raw.gscSite && !site) res.gsc = { ok: false, error: 'اكتب الخاصية زي sc-domain:example.com أو https://example.com/ أو الدومين بس.' };
   if (raw.gaProperty && !property) res.ga = { ok: false, error: 'رقم خاصية أناليتكس أرقام بس (زي 123456789).' };
   if (site || property) {
@@ -2261,6 +2285,15 @@ export const saveAdSources = onCall({ region: 'europe-west1', timeoutSeconds: 30
     include: (Array.isArray(x.include) ? x.include : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
     exclude: (Array.isArray(x.exclude) ? x.exclude : []).slice(0, 300).map(v => str(v, 60)).filter(Boolean),
   })).filter(x => x.platform && x.accountId);
+  // حساب مش باين للبراند ده مايتضافش (اللي متسجل من قبل بيفضل زي ما هو)
+  if (!who.boss) {
+    const key = x => `${x.platform}_${x.accountId}`, strict = await strictPick(who, brandId);
+    const was = new Set(((await db.doc(`${WS}/brands/${brandId}`).get()).data()?.modules?.ads?.sources || []).map(key));
+    for (const k of new Set(clean.map(key).filter(k => !was.has(k)))) {
+      const a = k.includes('/') ? null : (await db.doc(`${WS}/adAccounts/${k}`).get()).data();
+      if (!a || !pickable(a, brandId, strict)) throw new HttpsError('permission-denied', 'فيه حساب إعلانات مش بتاع البراند ده.');
+    }
+  }
   await db.doc(`${WS}/brands/${brandId}`).update({ 'modules.ads.sources': clean });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `حدّد حملات الإعلانات اللي تتحسب على البراند (${clean.length} حساب)`, brandId, by: who.email, at: new Date() });
   return { ok: true, count: clean.length };
@@ -2481,7 +2514,7 @@ export const storeReports = onCall({ region: 'europe-west1', timeoutSeconds: 540
   const { brandId, action } = req.data || {};
   if (!/^[\w-]{1,40}$/.test(brandId || '')) throw new HttpsError('invalid-argument', 'ناقص البراند.');
   if (action === 'connect' || action === 'off') {
-    const email = await requireAdmin(req.auth);
+    const { email } = await requireConnector(req.auth, brandId);
     try { return action === 'connect' ? { url: await reports.start(brandId, email) } : await reports.off(brandId); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
   }
   const who = await adsRole(req.auth, brandId);
@@ -2510,9 +2543,11 @@ export const adsUtmMap = onCall({ region: 'europe-west1' }, async req => {
 });
 
 // ─────────── منصات الإعلانات: ربط بضغطة وسحب صرف الحملات ───────────
-const adTokRef = p => db.doc(`${WS}/secrets/_adtoken_${p}`);
+// الربط العام (مدير النظام) توكن واحد لكل منصة. ربط مالك براند من شاشته = توكن لوحده لبراندُه (scope)، مابيلمسش العام
+const adScoped = (p, scope) => scope ? `${p}~${scope}` : p;
+const adTokRef = (p, scope = null) => db.doc(`${WS}/secrets/_adtoken_${adScoped(p, scope)}`);
 const adAppRef = p => db.doc(`${WS}/secrets/_oauthapp_${p}`);
-const adStatRef = p => db.doc(`${WS}/adPlatforms/${p}`);
+const adStatRef = (p, scope = null) => db.doc(`${WS}/adPlatforms/${adScoped(p, scope)}`);
 const adPlatform = p => { if (!adsApi.AD_PLATFORMS[p]?.ready) throw new HttpsError('invalid-argument', 'المنصة دي لسه ماتجهزتش.'); return p; };
 async function oauthState(nonce) {
   if (!/^[0-9a-f]{36}$/.test(nonce)) throw new Error('رابط الرجوع ناقص');
@@ -2527,28 +2562,45 @@ async function adSecret(p) {
   if (!s) throw new Error('سيكرت التطبيق مش متحفوظ. لزقه الأول من الإدارة.');
   return s;
 }
-async function adConnect(p, code, by) {
+async function adConnect(p, code, by, scope = null) {
   const tok = await adsApi.exchange(p, code, await adSecret(p));
   if (!tok.accessToken) throw new Error('المنصة مارجعتش توكن');
-  await adTokRef(p).set({ ...tok, by, at: new Date() });
-  const r = await adPull(p, 14);
-  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${adsApi.AD_PLATFORMS[p].name}: الإعلانات اتربطت بضغطة (${r.accounts} حساب)`, by, at: new Date() });
+  await adTokRef(p, scope).set({ ...tok, by, at: new Date() });
+  const r = await adPull(p, 14, scope);
+  if (scope && !r.accounts) {
+    await adBrandOff(scope, { platform: p }, null);
+    throw new Error(r.taken ? 'الحسابات اللي على الدخول ده متربطة ببراند تاني. كلّم مدير النظام.' : 'الدخول ده مالوش حسابات إعلانية.');
+  }
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `${adsApi.AD_PLATFORMS[p].name}: الإعلانات اتربطت بضغطة (${r.accounts} حساب)`, ...(scope ? { brandId: scope } : {}), by, at: new Date() });
   return r;
 }
 // يسحب آخر <days> يوم لكل الحسابات اللي التوكن واصل لها
-async function adPull(p, days = 3) {
-  const stat = adStatRef(p);
+async function adPull(p, days = 3, scope = null) {
+  const stat = adStatRef(p, scope), T = adTokRef(p, scope);
   try {
-    let tok = (await adTokRef(p).get()).data();
+    let tok = (await T.get()).data();
     if (!tok?.accessToken) return { accounts: 0, skipped: true };
     const app = p === 'meta' ? {} : (await adAppRef(p).get()).data() || {};
     const fresh = await adsApi.freshToken(p, tok, app.clientSecret || null);
-    if (fresh.refreshed) { delete fresh.refreshed; await adTokRef(p).set(fresh, { merge: true }); }
-    const accounts = await adsApi.listAccounts(p, fresh.accessToken, app);
+    if (fresh.refreshed) { delete fresh.refreshed; await T.set(fresh, { merge: true }); }
+    let accounts = await adsApi.listAccounts(p, fresh.accessToken, app), found = accounts.length, taken = 0;
     const to = riyadhToday(), from = new Date(Date.parse(to) - (days - 1) * 864e5).toISOString().slice(0, 10);
     const errors = [];
     // الحسابات اللي المدير علّم عليها «مش محتاجه» مابتتسحبش (بس اسمها بيتحدّث)
-    const off = new Set((await db.collection(`${WS}/adAccounts`).where('platform', '==', p).get()).docs.filter(d => d.data().off).map(d => d.id));
+    const known = new Map((await db.collection(`${WS}/adAccounts`).where('platform', '==', p).get()).docs.map(d => [d.id, d.data()]));
+    if (scope) {
+      // ربط براند: حساب بتاع براند تاني مابيتلمسش، والجديد بيتعلّم إنه جه من هنا. لو حساب واحد بس بيتنسب للبراند لوحده، وغير كده المالك يختار
+      const can = accounts.filter(a => claim(known.get(`${p}_${a.accountId}`), scope) !== 'taken');
+      taken = accounts.length - can.length; found = can.length;
+      const first = ![...known.values()].some(x => x.brandId === scope) && can.length === 1;
+      for (const a of can) {
+        const id = `${p}_${a.accountId}`, was = known.get(id);
+        const x = { platform: p, accountId: a.accountId, name: a.name, currency: a.currency || null, timezone: a.timezone || null, ...(was?.via || was?.brandId ? {} : { via: scope }), ...(was?.brandId === scope ? {} : first ? { brandId: scope, off: false } : was ? {} : { brandId: null, off: false }) };
+        await db.doc(`${WS}/adAccounts/${id}`).set(x, { merge: true }); known.set(id, { ...was, ...x });
+      }
+      accounts = can.filter(a => known.get(`${p}_${a.accountId}`).brandId === scope);
+    }
+    const off = new Set([...known].filter(([, x]) => x.off).map(([id]) => id));
     for (const a of accounts) {
       const A = db.doc(`${WS}/adAccounts/${p}_${a.accountId}`);
       if (off.has(A.id)) { await A.set({ name: a.name, currency: a.currency }, { merge: true }); continue; }
@@ -2560,8 +2612,8 @@ async function adPull(p, days = 3) {
         await batch.commit();
       } catch (e) { errors.push(`${a.name}: ${e.message}`); await A.set({ platform: p, accountId: a.accountId, name: a.name, currency: a.currency, lastError: e.message }, { merge: true }); }
     }
-    await stat.set({ status: 'live', accounts: accounts.length, lastSync: new Date().toISOString(), lastError: errors.join(' | ') || null }, { merge: true });
-    return { accounts: accounts.length, errors };
+    await stat.set({ status: 'live', accounts: found, lastSync: new Date().toISOString(), lastError: errors.join(' | ') || null }, { merge: true });
+    return { accounts: found, errors, taken };
   } catch (e) {
     await stat.set({ status: 'error', lastError: e.message, lastTry: new Date().toISOString() }, { merge: true });
     throw e;
@@ -2582,14 +2634,33 @@ export const adOAuthSecret = onCall({ region: 'europe-west1' }, async req => {
   return { ok: true };
 });
 export const adOAuthStart = onCall({ region: 'europe-west1' }, async req => {
-  const email = await requireAdmin(req.auth);
+  // scope = براند: ربط لوحده للبراند ده، من مالكه أو مدير النظام
+  const scope = req.data?.scope ? String(req.data.scope) : null;
+  const email = scope ? (await requireConnector(req.auth, scope)).email : await requireAdmin(req.auth);
   const p = adPlatform(req.data?.platform);
-  if (!(await adAppRef(p).get()).exists) throw new HttpsError('failed-precondition', 'لزق سيكرت التطبيق الأول.');
+  if (!(await adAppRef(p).get()).exists) throw new HttpsError('failed-precondition', scope ? 'تطبيق المنصة دي لسه مش متجهّز. كلّم مدير النظام.' : 'لزق سيكرت التطبيق الأول.');
   const nonce = Array.from(crypto.getRandomValues(new Uint8Array(18)), b => b.toString(16).padStart(2, '0')).join('');
-  await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: p, brandId: String(req.data?.brandId || '').slice(0, 40), by: email, exp: Date.now() + 15 * 60e3 });
+  await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: p, brandId: scope || String(req.data?.brandId || '').slice(0, 40), scope, by: email, exp: Date.now() + 15 * 60e3 });
   return { url: adsApi.authUrl(p, nonce) };
 });
+// فصل ربط الإعلانات بتاع البراند: التوكن بيتمسح، والحسابات والأرقام اللي اتسحبت بتفضل
+async function adBrandOff(brandId, d, by) {
+  const p = adPlatform(d.platform);
+  await adTokRef(p, brandId).delete(); await adStatRef(p, brandId).delete();
+  if (by) await db.collection(`${WS}/events`).add({ type: 'brand', brandId, text: `${adsApi.AD_PLATFORMS[p].name}: اتفصل ربط الإعلانات`, by: by.email, at: new Date() });
+  return { ok: true };
+}
+// شاشة مالك البراند: ربطه هو وحسابات براندُه بس، من غير أي حاجة عن مفاتيح التطبيقات أو حسابات غيره
+async function adBrandPlatforms(brandId) {
+  const all = (await db.collection(`${WS}/adAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() })).filter(a => visibleTo(a, brandId));
+  return { platforms: await Promise.all(Object.entries(adsApi.AD_PLATFORMS).map(async ([id, x]) => {
+    const [app, s] = await Promise.all([adStatRef(id).get(), adStatRef(id, brandId).get()].map(q => q.then(r => r.data() || {})));
+    return { id, name: x.name, ready: !!x.ready && !!app.hasSecret && (!x.needsDevToken || !!app.hasDevToken), status: s.status || 'pending', lastSync: s.lastSync || null, lastError: s.lastError || null,
+      accounts: all.filter(a => a.platform === id).map(a => ({ key: a.key, name: a.name || a.accountId, currency: a.currency || null, lastSync: a.lastSync || null, lastError: a.lastError || null, on: a.brandId === brandId && !a.off, own: a.via === brandId })) };
+  })) };
+}
 export const adPlatforms = onCall({ region: 'europe-west1' }, async req => {
+  if (req.data?.scope) { await requireConnector(req.auth, req.data.scope); return adBrandPlatforms(String(req.data.scope)); }
   await requireAdmin(req.auth);
   const out = [];
   for (const [id, x] of Object.entries(adsApi.AD_PLATFORMS)) {
@@ -2601,29 +2672,37 @@ export const adPlatforms = onCall({ region: 'europe-west1' }, async req => {
   return { platforms: out };
 });
 // كل حساب إعلاني يتربط ببراند، أو يتعلّم «مش محتاجه» فيتشال من السحب ومن قسم الحسابات
-export const adAccountSet = onCall({ region: 'europe-west1' }, async req => {
-  const email = await requireAdmin(req.auth);
+export const adAccountSet = onCall({ region: 'europe-west1', timeoutSeconds: 180 }, async req => {
+  const scope = req.data?.scope ? String(req.data.scope) : null;
+  const email = scope ? (await requireConnector(req.auth, scope)).email : await requireAdmin(req.auth);
   const key = String(req.data?.key || '');
   if (!/^[a-z]+_[\w-]{1,60}$/.test(key)) throw new HttpsError('invalid-argument', 'الحساب مش مظبوط.');
   const A = db.doc(`${WS}/adAccounts/${key}`);
   const cur = await A.get();
   if (!cur.exists) throw new HttpsError('not-found', 'الحساب ده مش متسحب.');
-  const off = !!req.data?.off, brandId = off ? null : (String(req.data?.brandId || '').slice(0, 40) || null);
+  // مالك البراند: حساب جه من ربطه هو بس، يحسبه على براندُه أو يشيله منه
+  if (scope && !(cur.data().via === scope && visibleTo(cur.data(), scope))) throw new HttpsError('permission-denied', 'الحساب ده مش من ربط البراند. كلّم مدير النظام.');
+  const off = !scope && !!req.data?.off, brandId = scope ? (req.data?.on === true ? scope : null) : off ? null : (String(req.data?.brandId || '').slice(0, 40) || null);
   if (brandId && !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
   await A.set({ off, brandId }, { merge: true });
-  await db.collection(`${WS}/events`).add({ type: 'brand', text: `حساب إعلانات ${cur.data().name || key}: ${off ? 'اتشال (مش محتاجه)' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, by: email, at: new Date() });
+  await db.collection(`${WS}/events`).add({ type: 'brand', text: `حساب إعلانات ${cur.data().name || key}: ${off ? 'اتشال (مش محتاجه)' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, ...(scope ? { brandId: scope } : {}), by: email, at: new Date() });
+  if (scope && brandId) await adPull(cur.data().platform, 14, scope).catch(e => console.warn('adPull scope', scope, e.message));
   return { ok: true };
 });
 export const adPullNow = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, async req => {
-  await requireAdmin(req.auth);
+  const scope = req.data?.scope ? String(req.data.scope) : null;
+  if (scope) await requireConnector(req.auth, scope); else await requireAdmin(req.auth);
   const p = adPlatform(req.data?.platform);
-  try { return await adPull(p, Math.min(Math.max(+req.data?.days || 7, 1), 60)); }
+  try { return await adPull(p, Math.min(Math.max(+req.data?.days || 7, 1), 60), scope); }
   catch (e) { throw new HttpsError('failed-precondition', e.message); }
 });
 // كل 3 ساعات: آخر 3 أيام (الأرقام بتتعدّل يومين بعد الصرف)
 export const adPullAll = onSchedule({ region: 'europe-west1', schedule: 'every 3 hours', timeoutSeconds: 540 }, async () => {
   for (const [p, x] of Object.entries(adsApi.AD_PLATFORMS)) if (x.ready) {
     try { await adPull(p, 3); } catch (e) { console.error('adPull', p, e.message); }
+    // ربط كل براند لوحده (مالك البراند)
+    const own = await db.collection(`${WS}/secrets`).where(FieldPath.documentId(), '>=', `_adtoken_${p}~`).where(FieldPath.documentId(), '<', `_adtoken_${p}~\uf8ff`).select().get();
+    for (const d of own.docs) { const b = d.id.split('~')[1]; try { await adPull(p, 3, b); } catch (e) { console.error('adPull', p, b, e.message); } }
   }
 });
 
@@ -2638,7 +2717,7 @@ const riyadhDay = (t = Date.now()) => new Intl.DateTimeFormat('en-CA', { timeZon
 const allMembers = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
 // الفريق بأدواره، للمتابع بس (بنعرف منه صاحب المهمة فوقه ولا لأ)
 const followTeam = async me => ai.needsMembers(me) ? allMembers() : [];
-const allBrands = async () => (await db.collection(`${WS}/brands`).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(b => !b.archived);
+const allBrands = async (archived = false) => (await db.collection(`${WS}/brands`).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(b => archived || !b.archived);
 
 async function aiCaller(auth) {
   const email = auth?.token?.email?.toLowerCase();
@@ -3474,19 +3553,19 @@ export const csbotAct = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   let a;
   try {
     if (action === 'key') {
-      await requireAdmin(req.auth);
+      await requireConnector(req.auth, brandId);
       const key = randomBytes(24).toString('hex');
       await db.doc(`${WS}/secrets/${brandId}_${CS}`).set({ key, connector: CS, brandId, by: me.email, at: now });
       await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: مفتاح جديد لجسر ${bot}`, brandId, by: me.email, at: now });
       return { key, url: `${HOOKS_URL}/csbot/${brandId}` };
     }
     if (action === 'connect') {
-      await requireAdmin(req.auth);
+      await requireConnector(req.auth, brandId);
       return { url: await csOauthStart(brandId, brand, me.email) };
     }
     if (action === 'apiKey') {
       // مفتاح من لوحة الموصّل: بيتجرب الأول، وبيتحفظ في secrets بس (مابيرجعش للمتصفح تاني)
-      await requireAdmin(req.auth);
+      await requireConnector(req.auth, brandId);
       const k = String(req.data?.key || '').trim(), url = brand.modules?.[CS]?.mcpUrl;
       if (!url) throw new HttpsError('failed-precondition', 'اكتب لينك الموصّل في إعدادات القسم الأول.');
       if (k.length < 16 || /\s/.test(k)) throw new HttpsError('invalid-argument', 'المفتاح شكله مش مظبوط.');
@@ -3844,13 +3923,27 @@ const socTok = key => db.doc(`${WS}/secrets/_social_${key}`);
 const socCfg = db.doc(`${WS}/adPlatforms/_social`);
 async function socialFinish(st, code) {
   const conn = st.platform.slice(7);
-  const list = await social.connect(conn, code, await adSecret(social.CONNECT[conn].app));
+  let list = await social.connect(conn, code, await adSecret(social.CONNECT[conn].app));
+  const scope = st.scope || null, all = scope ? (await db.collection(`${WS}/socialAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() })) : [];
+  if (scope) {
+    // ربط مالك براند: حساب بتاع براند تاني مابيتلمسش ولا توكنه بيتغيّر
+    const n = list.length; list = list.filter(a => claim(all.find(x => x.key === socKey(a.net, a.id)), scope) !== 'taken');
+    if (!list.length) throw new Error(n ? 'الحسابات اللي على الدخول ده متربطة ببراند تاني. كلّم مدير النظام.' : 'الدخول ده مالوش حسابات.');
+  }
   for (const a of list) {
     const key = socKey(a.net, a.id), ref = db.doc(`${WS}/socialAccounts/${key}`), prev = (await ref.get()).data();
+    if (scope) {
+      // حساب واحد من المنصة دي ومفيش غيره للبراند = بيتنسب له على طول، وغير كده المالك يختار
+      const only = prev?.brandId === scope || (list.filter(x => x.net === a.net).length === 1 && !all.some(x => x.net === a.net && x.brandId === scope));
+      await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
+      await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, canPublish: a.canPublish ?? null, ...(prev?.brandId ? {} : { via: scope }),
+        ...(only ? { brandId: scope, off: false } : prev ? {} : { brandId: null, off: false }), ...(only && prev?.direct === undefined && pub.canPublish({ net: a.net, canPublish: a.canPublish ?? null }) ? { direct: true } : {}) }, { merge: true });
+      continue;
+    }
     await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
     await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, canPublish: a.canPublish ?? null, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
   }
-  await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتربط ${list.map(a => `${social.NET_AR[a.net]} ${a.name}`).join('، ')}`, by: st.by, at: new Date() });
+  await db.collection(`${WS}/events`).add({ type: 'brand', ...(scope ? { brandId: scope } : {}), text: `السوشيال: اتربط ${list.map(a => `${social.NET_AR[a.net]} ${a.name}`).join('، ')}`, by: st.by, at: new Date() });
   return list.length;
 }
 // ينفّذ بتوكن الحساب (بيتجدد لوحده)، ولو الربط وقع السبب بيظهر لمدير النظام في الإدارة
@@ -3864,9 +3957,13 @@ async function socRun(a, fn) {
   } catch (e) { if (e.kind === 'auth') await ref.set({ lastError: e.message }, { merge: true }).catch(() => {}); throw e; }
 }
 export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
-  const email = await requireAdmin(req.auth), d = req.data || {}, act = String(d.action || 'status');
+  const d = req.data || {}, act = String(d.action || 'status'), scope = d.scope ? String(d.scope) : null;
+  const email = scope ? (await requireConnector(req.auth, scope)).email : await requireAdmin(req.auth);
+  // من شاشة البراند: حسابات البراند ده بس، وإعدادات تطبيقات المنصة لمدير النظام
+  if (scope && !['status', 'start', 'assign', 'direct', 'remove'].includes(act)) throw new HttpsError('permission-denied', 'الإعداد ده لمدير النظام بس.');
   const connId = () => { const c = String(d.conn || ''); if (!Object.hasOwn(social.CONNECT, c)) throw new HttpsError('invalid-argument', 'المنصة مش معروفة.'); return c; };
-  const accRef = async () => { const k = String(d.key || ''); if (!/^[a-z]+_[\w.-]{1,100}$/.test(k)) throw new HttpsError('invalid-argument', 'الحساب مش مظبوط.'); const ref = db.doc(`${WS}/socialAccounts/${k}`), s = await ref.get(); if (!s.exists) throw new HttpsError('not-found', 'الحساب مش موجود.'); return { ref, x: s.data(), k }; };
+  const accRef = async () => { const k = String(d.key || ''); if (!/^[a-z]+_[\w.-]{1,100}$/.test(k)) throw new HttpsError('invalid-argument', 'الحساب مش مظبوط.'); const ref = db.doc(`${WS}/socialAccounts/${k}`), s = await ref.get(); if (!s.exists || (scope && !visibleTo(s.data(), scope))) throw new HttpsError('not-found', 'الحساب مش موجود.');
+    if (scope && act !== 'direct' && s.data().via !== scope) throw new HttpsError('permission-denied', 'الحساب ده رابطه مدير النظام. كلّمه لو محتاج تغيّره.'); return { ref, x: s.data(), k }; };
   if (act === 'config') {
     const v = String(d.configId || '').trim(); if (!/^\d{6,30}$/.test(v)) throw new HttpsError('invalid-argument', 'رقم التكوين أرقام بس.');
     await socCfg.set({ metaConfigId: v }, { merge: true }); return { ok: true };
@@ -3891,25 +3988,28 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
   if (act === 'start') {
     const c = connId(), cfg = (await socCfg.get()).data() || {}, flag = social.CONNECT[c].needsFlag;
     if (flag && !cfg[flag]) throw new HttpsError('failed-precondition', 'المنصة لسه ماوافقتش على التطبيق.');
-    if (!(await adAppRef(social.CONNECT[c].app).get()).data()?.clientSecret) throw new HttpsError('failed-precondition', 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
+    if (!(await adAppRef(social.CONNECT[c].app).get()).data()?.clientSecret) throw new HttpsError('failed-precondition', scope ? 'تطبيق المنصة دي لسه مش متجهّز. كلّم مدير النظام.' : 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
     const nonce = randomBytes(18).toString('hex');
     let url; try { url = social.authUrl(c, nonce, { configId: cfg.metaConfigId, ttPublish: !!cfg.ttPublish }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
-    await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: 'social:' + c, brandId: 'all', by: email, exp: Date.now() + 15 * 60e3 });
+    await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: 'social:' + c, brandId: 'all', scope, by: email, exp: Date.now() + 15 * 60e3 });
     return { url };
   }
   if (act === 'assign') {
-    const { ref, x } = await accRef(), off = !!d.off, brandId = off ? null : (String(d.brandId || '').slice(0, 40) || null);
+    const { ref, x } = await accRef(), off = !scope && !!d.off, brandId = scope ? (d.on === true ? scope : null) : off ? null : (String(d.brandId || '').slice(0, 40) || null);
     if (brandId && !(await db.doc(`${WS}/brands/${brandId}`).get()).exists) throw new HttpsError('not-found', 'البراند مش موجود.');
-    await ref.set({ off, brandId }, { merge: true });
+    await ref.set({ off, brandId, ...(scope && brandId && x.direct === undefined && pub.canPublish(x) ? { direct: true } : {}) }, { merge: true });
     await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال ${social.NET_AR[x.net]} ${x.name}: ${off ? 'مش محتاجه' : brandId ? 'اتربط ببراند ' + brandId : 'من غير براند'}`, by: email, at: new Date() });
     return { ok: true };
   }
   if (act === 'remove') {
     const { ref, x, k } = await accRef(); await socTok(k).delete(); await ref.delete();
-    await db.collection(`${WS}/events`).add({ type: 'brand', text: `السوشيال: اتفصل ${social.NET_AR[x.net]} ${x.name}`, by: email, at: new Date() });
+    await db.collection(`${WS}/events`).add({ type: 'brand', ...(scope ? { brandId: scope } : {}), text: `السوشيال: اتفصل ${social.NET_AR[x.net]} ${x.name}`, by: email, at: new Date() });
     return { ok: true };
   }
   const accts = (await db.collection(`${WS}/socialAccounts`).get()).docs.map(x => ({ key: x.id, ...x.data() })), cfg = (await socCfg.get()).data() || {};
+  if (scope) return { conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name,
+    ready: !!(await adAppRef(c.app).get()).data()?.clientSecret && (!c.needsConfig || !!cfg.metaConfigId) && (!c.needsFlag || !!cfg[c.needsFlag]),
+    accounts: accts.filter(a => c.nets.includes(a.net) && visibleTo(a, scope)).map(a => ({ key: a.key, net: a.net, name: a.name, on: a.brandId === scope && !a.off, own: a.via === scope, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
   return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, ttPublish: !!cfg.ttPublish, ttVerified: !!cfg.ttVerified, snapReady: !!cfg.snapReady, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig, needsFlag: c.needsFlag || null,
     hasSecret: !!(await adAppRef(c.app).get()).data()?.clientSecret,
     accounts: accts.filter(a => c.nets.includes(a.net)).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };

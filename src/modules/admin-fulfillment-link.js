@@ -6,7 +6,7 @@ import { uiAlert, uiConfirm, uiError, uiCopy, uiRows } from '../core/dialog.js';
 const when = v => v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 const line = (ok, title, text, ...more) => h('li', { class: 'fl-row' }, h('div', { class: 'fl-head' }, h('b', {}, title), h('span', { class: 'pill ' + (ok === true ? 'green' : ok === false ? 'red' : 'orange') }, text)), more);
 
-export function fulfillmentLink(b, store) {
+export function fulfillmentLink(b, store, { admin = true } = {}) {
   const box = h('div', {}, h('p', { class: 'muted small' }, 'بيقرا حالة الوصلة…'));
   const call = (action, extra = {}) => store.call('fulfillmentConnect', { brandId: b.id, action, ...extra });
   const run = async (btn, fn) => { btn.disabled = true; try { const s = await fn(); if (s) draw(s); } catch (e) { uiError(e.message); } finally { btn.disabled = false; } };
@@ -41,7 +41,7 @@ export function fulfillmentLink(b, store) {
         s.hookRejectedAt && !(s.hookAt > s.hookRejectedAt) ? h('small', { class: 'err' }, `وصل تنبيه ${when(s.hookRejectedAt)} واترفض لأن السر ${s.webhookSecret ? 'مش مطابق' : 'مش متسجّل'}. راجع السر، أو رجّع الرابط القديم عند سلة لحد ما يتظبط.`) : null,
         h('div', { class: 'fl-url' }, h('code', { dir: 'ltr' }, s.hookUrl), h('button', { class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(s.hookUrl); uiAlert('✅ اتنسخ الرابط.'); } catch { uiCopy('انسخ الرابط من هنا:', s.hookUrl); } } }, '📋 نسخ')),
         secretForm('سر التنبيهات', [['webhookSecret', 'سر التنبيهات (Webhook Secret)', 1]], s.webhookSecret, 'من صفحة التطبيق في بوابة شركاء سلة. من غيره المنصة بترفض أي تنبيه.')) : null,
-      s.board.linked ? line(s.board.on ? null : true, 'اللوحة القديمة', s.board.on ? 'لسه مفتوحة' : 'مقفولة، والشغل كله من المنصة',
+      s.board.linked && admin ? line(s.board.on ? null : true, 'اللوحة القديمة', s.board.on ? 'لسه مفتوحة' : 'مقفولة، والشغل كله من المنصة',
         s.salla && s.board.on ? [h('small', { class: s.forwardError ? 'err' : 'muted' }, s.forwardError ? `نسخة التنبيه ماوصلتش اللوحة القديمة: ${s.forwardError}` : s.forward ? `المنصة بتبعتلها نسخة من كل تنبيه${s.forwardAt ? '، آخر نسخة ' + when(s.forwardAt) : ''}.` : 'قبل ما تحوّل رابط التنبيهات للمنصة، سجّل رابطها هنا عشان تفضل تاخد نسخة وماتقفش.'),
           secretForm('الرابط القديم', [['forwardUrl', 'رابط التنبيهات القديم (كامل)', 1]], s.forward, 'الرابط الموجود دلوقتي في إعدادات التطبيق عند سلة. فيه سر، فمتبعتوش في شات.'),
           s.forward ? h('button', { class: 'link', onclick: async e => { const bt = e.currentTarget; if (await uiConfirm('توقف نسخة التنبيه للوحة القديمة؟ الطلبات الجديدة مش هتوصلها بعد كده.', { ok: 'وقّفها', danger: true })) run(bt, () => call('forwardOff')); } }, 'وقّف النسخة') : null] : null,

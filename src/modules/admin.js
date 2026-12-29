@@ -1,10 +1,10 @@
 // الإدارة: البراندات (الهوية، القنوات، الأقسام) والفريق والموصّلات. كله إعدادات من غير كود.
 import { h, card, empty, applyTheme, brandMark, brandLogo, brandLogoUrl, LOGO_CHOICES } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt } from '../core/dialog.js';
-import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, CONNECT_FIELDS, brandHas } from '../connectors/index.js';
+import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, brandHas } from '../connectors/index.js';
 import { studioNative } from '../core/remote.js';
-import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, SECRETARY_HELP } from './index.js';
-import { SECRETARY_OPTS } from '../core/permissions.js';
+import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, BRAND_OWNER_HELP, SECRETARY_HELP } from './index.js';
+import { SECRETARY_OPTS, OWNER_OPTS } from '../core/permissions.js';
 import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur, byPersonDay } from './sessions-view.js';
 import { adsConnectView } from './ads-connect.js';
@@ -17,7 +17,8 @@ import { storeReportsLink } from './admin-store-reports.js';
 import { routinesView } from './todo-admin.js';
 import { planRulesView } from './plan-rules.js';
 import { taskRulesView } from './task-rules.js';
-import { guideBox, guidesPage } from '../connectors/guides.js';
+import { guidesPage } from '../connectors/guides.js';
+import { channelRow, channelReturnNotice, statusOf, STATUS_PILL, CHANNEL_STATUS } from './channel-connect.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
 import { isPhoneMember, localPhone, needsAltSite, normalizePhone, PHONE_HINT } from '../core/phone-model.js';
@@ -41,7 +42,7 @@ const MOVED = { perms: ['B', 'team'], boards: ['team'], guides: ['B', 'channels'
 const SEARCH = [
   ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق', 'team'], ['أدوار العضو في كل براند', 'team'],
   ['شوف بعينه / افتح لوحته', 'team'], ['حضور كل واحد الأسبوع ده', 'team'], ['رسالة الدخول للعضو الجديد', 'team'],
-  ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
+  ['مالك البراند 🔑 (يربط بنفسه ويدير فريقه)', 'team'], ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
   ['قايمة النهارده / تودو ليست كل دور', 'routines'],
   ['مواعيد المهام (ميعاد تلقائي، يوم الأجازة، التذكير)', 'taskrules'],
   ['مواعيد خطة المحتوى (يوم الخطة، الدفعات، التصوير، التذكير)', 'planrules'],
@@ -138,8 +139,6 @@ async function social(c, d) {
 // جزء بيتحمّل بعد ما الصفحة تظهر (بيانات من السيرفر)
 const lazy = fn => { const box = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل…')); Promise.resolve().then(fn).then(x => box.replaceChildren(x)).catch(e => box.replaceChildren(empty('⚠️ ' + e.message))); return box; };
 const brandModules = MODULES.filter(m => m.scope === 'brand' && !m.always && !m.follows);
-export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
-const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
 // فريق تطبيق المبيعات بييجي من هنا: أي تغيير في أدوار المبيعات بيتنقل للتطبيق (لو البراند وافق إن المنصة هي الأساس)
 const syncSales = (store, brand) => import('./sales/team-sync.js').then(x => x.syncSalesTeam(store, brand)).then(r => {
   if (r && !r.ok && r.problems) uiError(r.problems.join('\n'), { title: 'فريق المبيعات ناقص' });
@@ -178,17 +177,6 @@ function studioSpecs(m, B, store) {
   return h('details', { class: 'mr-focus', ontoggle: e => { if (e.target.open) load(); } }, h('summary', { class: 'small' }, '🎬 تخصصه في استوديو المحتوى'), note, chips);
 }
 export const AD_TYPE = { meta_ads: 'meta', google_ads: 'google', tiktok_ads: 'tiktok', snap_ads: 'snap' };
-// القنوات اللي السيرفر بيسحب منها (طلبات، أو حركات دفع وشحن للحسابات)
-const SYNCABLE = ['woocommerce', 'salla', 'trendyol', 'noon', 'amazon', 'tiktok_shop', 'moyasar', 'tabby', 'oto'];
-// رسالة الرجوع من صفحة موافقة منصة بيع (?ch=ok|err)
-function channelReturnNotice() {
-  const q = new URLSearchParams(location.search);
-  if (!q.get('ch')) return null;
-  const ok = q.get('ch') === 'ok';
-  history.replaceState(null, '', location.pathname + location.hash);
-  return h('p', { class: ok ? 'small ok' : 'small err' }, ok ? `✅ اتربطت (${q.get('n') || ''}). الطلبات هتتسحب في أول دورة (كل ربع ساعة) أو دوس «اسحب دلوقتي».` : `⚠️ الربط ماكملش: ${q.get('m') || ''}`);
-}
-const statusOf = ch => (ch.status === 'on' ? 'live' : CHANNEL_STATUS[ch.status] ? ch.status : 'pending');
 
 // كل براند منفصل: القايمة فيها البراندات، وبتفتح براند واحد بس تعدّله.
 // براند جديد (فاضي أو من قالب) + البراندات المؤرشفة. البراندات الشغالة نفسها في القايمة الجانبية.
@@ -278,122 +266,16 @@ function brandEditor(b, store, refresh, redraw, go) {
           h('button', { class: 'x', title: 'شيل القناة', onclick: async () => { if (await uiConfirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`, { ok: 'شيل القناة', danger: true })) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
       note);
   };
-  // مسؤول قناة البيع (زي أمازون/نون): بيظهرله طلباتها ومنتجاتها اللي لسه مااترفعتش في «صفحتي»، ومنتجات منصته جوه «المنصات»
-  const teamP = store.members().then(ms => ms.filter(m => m.isAdmin || m.isOwner || m.brands?.[b.id])).catch(() => []);
-  const ownerSel = ch => {
-    const sel = h('select', { title: 'مسؤول القناة', onchange: e => { ch.owner = e.target.value || null; save(false, `مسؤول ${CONNECTORS[ch.type]?.name || ch.type}: ${e.target.selectedOptions[0]?.textContent || 'محدش'}`); } },
-      h('option', { value: '' }, '👤 مسؤولها: محدش'));
-    teamP.then(ms => sel.append(...ms.map(m => h('option', { value: m.email, selected: String(ch.owner || '').toLowerCase() === m.email.toLowerCase() }, '👤 ' + (m.name || m.email)))));
-    return sel;
-  };
-  const channelRow = (ch, i) => {
-    const c = CONNECTORS[ch.type];
-    if (c?.kind === 'ads') return adRow(ch, i, c);
-    const spec = CONNECT_FIELDS[ch.type];
-    const st = statusOf(ch);
-    const caps = (ch.capabilities || c?.capabilities || []).map(x => CAPABILITY_LABELS[x] || x).join('، ');
-    const panel = h('div');
-    const openForm = () => {
-      const vals = {};
-      const msg = h('p', { class: 'small' });
-      const go = h('button', { class: 'primary', onclick: async () => {
-        const missing = vals.shared ? [] : (spec?.fields || []).filter(f => f.required && !vals[f.id]).map(f => '«' + f.label + '»');
-        const bad = vals.shared ? null : (spec?.fields || []).find(f => f.reject && f.reject[String(vals[f.id] || '').toUpperCase()]);
-        if (bad) { msg.className = 'small err'; msg.textContent = `⚠️ «${bad.label}»: ${bad.reject[String(vals[bad.id]).toUpperCase()]}.`; return; }
-        if (missing.length) { msg.className = 'small err'; msg.textContent = '⚠️ لسه فاضي: ' + missing.join('، ') + '. الكلام الرمادي جوه الخانة مثال بس، لازم تكتب القيمة بإيدك.'; return; }
-        go.disabled = true; go.textContent = 'بيجرّب الربط…'; msg.textContent = ''; msg.className = 'small';
-        try {
-          const r = await store.call('connectChannel', { brandId: b.id, index: i, fields: vals });
-          Object.assign(ch, { status: 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
-          if (r.sync && !r.sync.error) uiAlert(`✅ اتربطت. اتسحب ${r.sync.count} طلب.`);
-          await redraw(); refresh();
-        } catch (e) {
-          msg.textContent = '⚠️ ' + e.message; msg.className = 'small err'; go.disabled = false; go.textContent = 'جرّب واربط';
-          ch.lastError = e.message; const old = panel.closest('li')?.querySelector('.ch-err'); if (old) old.textContent = ' ⚠️ ' + e.message;
-        }
-      } }, 'جرّب واربط');
-      // ووكومرس: ربط بضغطة. ووردبريس بيسألك توافق، ومفاتيح القراية والكتابة بتتبعت للسيرفر لوحدها.
-      const oneClick = ch.type === 'woocommerce' ? (() => {
-        const site = h('input', { value: /\./.test(ch.label || '') ? ch.label : '', placeholder: 'example.com', dir: 'ltr', size: 24 });
-        const m2 = h('p', { class: 'small' });
-        const btn = h('button', { class: 'primary', onclick: async () => {
-          if (!site.value.trim()) { m2.textContent = '⚠️ اكتب لينك المتجر.'; m2.className = 'small err'; return; }
-          btn.disabled = true; btn.textContent = 'بيفتح ووردبريس…';
-          try { const r = await store.call('wooAuthStart', { brandId: b.id, index: i, url: site.value.trim() }); location.href = r.url; }
-          catch (e) { m2.textContent = '⚠️ ' + e.message; m2.className = 'small err'; btn.disabled = false; btn.textContent = '🔗 اربط بضغطة'; }
-        } }, '🔗 اربط بضغطة');
-        return h('div', { class: 'shared-key' }, h('div', { class: 'chips' }, site, btn),
-          h('p', { class: 'muted small' }, 'هيفتحلك صفحة موافقة في ووردبريس (لازم تكون داخل كأدمن). دوس «Approve» وهترجع هنا والمتجر متربط، من غير ما تنسخ أي مفاتيح.'), m2,
-          h('p', { class: 'muted small' }, 'أو بالمفاتيح يدوي:'));
-      })() : null;
-      // تيك توك شوب: تطبيق المنصة بيتسجّل مرة واحدة (App key/secret + Service ID)، وبعدين أي براند بيوافق بضغطة
-      if (ch.type === 'tiktok_shop') {
-        const app = {};
-        const appBox = h('div');
-        const m3 = h('p', { class: 'small' });
-        const btn = h('button', { class: 'primary', onclick: async () => {
-          btn.disabled = true; btn.textContent = 'بيفتح تيك توك شوب…'; m3.textContent = '';
-          try { const r = await store.call('ttsAuthStart', { brandId: b.id, index: i, ...app }); location.href = r.url; }
-          catch (e) { m3.textContent = '⚠️ ' + e.message; m3.className = 'small err'; btn.disabled = false; btn.textContent = '🔗 اربط بضغطة'; }
-        } }, '🔗 اربط بضغطة');
-        store.call('ttsAppStatus', {}).then(r => appBox.replaceChildren(r.ready
-          ? h('p', { class: 'muted small' }, '✅ تطبيق المنصة متسجّل. دوس «اربط بضغطة»، ادخل بحساب صاحب المتجر على تيك توك شوب، ووافق.')
-          : h('div', {}, h('p', { class: 'muted small' }, `أول مرة بس: من TikTok Shop Partner Center افتح تطبيق «Mahal Comp» وخلّي Redirect URL هو ${r.redirect}، وانسخ الـ 3 دول:`),
-            h('div', { class: 'row' }, [['appKey', 'App key'], ['appSecret', 'App secret'], ['serviceId', 'Service ID']].map(([k, l]) => field(l, h('input', {
-              type: 'text', class: k === 'appSecret' ? 'masked' : '', dir: 'ltr', autocomplete: 'one-time-code', 'data-lpignore': 'true', spellcheck: 'false',
-              oninput: e => { app[k] = e.target.value.trim(); } }))))))).catch(e => appBox.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + e.message)));
-        panel.replaceChildren(h('div', { class: 'connect-box' },
-          h('p', { class: 'muted small' }, spec.help), guideBox(ch.type, true), appBox,
-          h('div', { class: 'chips' }, btn, h('button', { class: 'link', onclick: () => panel.replaceChildren() }, 'إلغاء')), m3,
-          h('p', { class: 'muted small' }, '🔒 الموافقة بتتعمل في صفحة تيك توك نفسها، والتوكن بيتحفظ على السيرفر بس وبيتجدد لوحده.')));
-        return;
-      }
-      panel.replaceChildren(h('div', { class: 'connect-box' },
-        oneClick,
-        spec.shared ? h('div', { class: 'shared-key' },
-          h('button', { class: 'primary', onclick: () => { for (const k in vals) delete vals[k]; vals.shared = true; go.click(); } }, '🔑 ' + spec.shared.label),
-          h('p', { class: 'muted small' }, spec.shared.note),
-          h('p', { class: 'muted small' }, 'أو بطريقة تانية:')) : null,
-        h('p', { class: 'muted small', dir: 'auto' }, spec.help.replace('{brand}', b.id)),
-        guideBox(ch.type, true),
-        spec.fields.length ? h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
-          type: 'text', class: f.secret ? 'masked' : '', name: 'mc_' + f.id + '_' + Math.random().toString(36).slice(2), placeholder: f.placeholder || '', autocomplete: 'one-time-code', 'data-lpignore': 'true', 'data-1p-ignore': 'true', spellcheck: 'false', dir: 'ltr',
-          oninput: e => { vals[f.id] = e.target.value.trim(); },
-        })))) : null,
-        h('div', { class: 'chips' }, go, h('button', { class: 'link', onclick: () => panel.replaceChildren() }, 'إلغاء')),
-        msg,
-        h('p', { class: 'muted small' }, '🔒 المفاتيح بتتبعت للسيرفر مرة واحدة وبتتحفظ هناك بس. محدش يقدر يشوفها تاني من المنصة، ولا حتى انت.')));
-    };
-    const info = ch.info ? [ch.info.account, ch.info.orders != null ? `${ch.info.orders} طلب` : null, ch.info.payments != null ? `${ch.info.payments} عملية دفع` : null,
-      ch.info.shipments30d != null ? `${ch.info.shipments30d} شحنة آخر 30 يوم` : null, ch.info.carriers?.length ? ch.info.carriers.join('، ') : null,
-      ch.info.version ? `نسخة ${ch.info.version}` : null, ch.info.products || null].filter(Boolean).join(' · ') : '';
-    const unit = c?.kind === 'payment' ? 'عملية' : c?.kind === 'shipping' ? 'شحنة' : 'طلب';
-    return h('li', { class: 'channel' },
-      h('div', { class: 'channel-head' },
-        h('span', {}, c?.icon || '🔌', ' ', h('b', {}, c?.name || ch.type), ' ',
-          h('span', { class: 'pill ' + STATUS_PILL[st] }, CHANNEL_STATUS[st]), ' ',
-          h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => { ch.label = e.target.value; save(false, `غيّر اسم قناة ${c?.name || ch.type}`); } }),
-          c?.kind === 'sales' ? [' ', ownerSel(ch)] : null),
-        h('span', { class: 'chips' },
-          spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
-            h('small', { class: 'muted' }, 'الربط بالـ API للمنصة دي لسه بيتبني'),
-          st === 'live' && SYNCABLE.includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
-            e.target.disabled = true; e.target.textContent = 'بيسحب…';
-            try { const r = await store.call('syncNow', { brandId: b.id, index: i }); r.error ? uiError(r.error) : uiAlert(`✅ اتسحب ${r.count} ${unit} جديد أو متعدّل.`); await redraw(); }
-            catch (err) { uiError(err.message); e.target.disabled = false; e.target.textContent = 'اسحب دلوقتي'; }
-          } }, 'اسحب دلوقتي') : null,
-          st === 'live' ? h('button', { class: 'link', onclick: async () => {
-            if (!await uiConfirm(`تفصل ${c?.name}؟ المفاتيح هتتمسح من السيرفر.`, { ok: 'افصل', danger: true })) return;
-            try { await store.call('disconnectChannel', { brandId: b.id, index: i }); ch.status = 'pending'; delete ch.info; await redraw(); refresh(); } catch (e) { uiError(e.message); }
-          } }, 'فصل') : null,
-          h('button', { class: 'link', title: 'إيقاف مؤقت: القناة ماتتحسبش في البراند', onclick: () => { ch.status = st === 'off' ? (ch.info ? 'live' : 'pending') : 'off'; save(true, `${c?.name || ch.type}: ${ch.status === 'off' ? 'إيقاف' : 'تشغيل'}`); } }, st === 'off' ? 'تشغيل' : 'إيقاف'),
-          h('button', { class: 'x', title: 'شيل القناة', onclick: async () => { if (await uiConfirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`, { ok: 'شيل القناة', danger: true })) { b.channels.splice(i, 1); save(true, `شال قناة ${c?.name || ch.type}`); } } }, '×'))),
-      h('small', { class: 'muted' }, info || caps),
-      ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} ${unit})`) : null,
-      ch.syncError ? h('small', { class: 'err', style: 'overflow-wrap:anywhere' }, ' ⚠️ ', ch.syncError, ch.syncErrorSince ? ` (من ${new Date(ch.syncErrorSince).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })})` : null) : null,
-      ch.lastError ? h('small', { class: 'err ch-err' }, ' ⚠️ ', ch.lastError) : null,
-      panel);
-  };
+  const nameOf = ch => CONNECTORS[ch.type]?.name || ch.type;
+  const rowCtx = { b, store, redraw, refresh, admin: true,
+    team: store.members().then(ms => ms.filter(m => m.isAdmin || m.isOwner || m.brands?.[b.id])).catch(() => []),
+    ops: {
+      label: (ch, i, v) => { ch.label = v; save(false, `غيّر اسم قناة ${nameOf(ch)}`); },
+      owner: (ch, i, v, who) => { ch.owner = v; save(false, `مسؤول ${nameOf(ch)}: ${who}`); },
+      toggle: (ch, i, on) => { ch.status = on ? (ch.info ? 'live' : 'pending') : 'off'; save(true, `${nameOf(ch)}: ${on ? 'تشغيل' : 'إيقاف'}`); },
+      remove: (ch, i) => { b.channels.splice(i, 1); save(true, `شال قناة ${nameOf(ch)}`); },
+    } };
+  const channelLi = (ch, i) => CONNECTORS[ch.type]?.kind === 'ads' ? adRow(ch, i, CONNECTORS[ch.type]) : channelRow(ch, i, rowCtx);
   // القنوات متقسمة حسب نوعها (بيع، دفع، شحن، إعلانات…) والترقيم الأصلي محفوظ للسيرفر
   // الإعلانات مش هنا: بتتربط مرة واحدة لكل البراندات من «حسابات الإعلانات» وكل حساب بيتنسب لبراند هناك.
   // هنا سطر واحد بيقول البراند ده ليه إيه، ولينك للصفحة. شيت الصرف اليدوي القديم مابيظهرش خالص.
@@ -405,8 +287,8 @@ function brandEditor(b, store, refresh, redraw, go) {
   const others = b.channels.map((ch, i) => [ch, i]).filter(([ch]) => !CONNECTOR_KINDS[CONNECTORS[ch.type]?.kind]);
   const channels = h('div', {}, channelReturnNotice(),
     b.channels.length ? [...kindsUsed.map(([k, l]) => h('div', {}, h('h4', {}, l),
-      h('ul', { class: 'list' }, b.channels.map((ch, i) => [ch, i]).filter(([ch]) => CONNECTORS[ch.type]?.kind === k).map(([ch, i]) => channelRow(ch, i))))),
-      others.length ? h('ul', { class: 'list' }, others.map(([ch, i]) => channelRow(ch, i))) : null] : h('p', { class: 'muted small' }, 'البراند ده لسه مش على أي منصة.'),
+      h('ul', { class: 'list' }, b.channels.map((ch, i) => [ch, i]).filter(([ch]) => CONNECTORS[ch.type]?.kind === k).map(([ch, i]) => channelLi(ch, i))))),
+      others.length ? h('ul', { class: 'list' }, others.map(([ch, i]) => channelLi(ch, i))) : null] : h('p', { class: 'muted small' }, 'البراند ده لسه مش على أي منصة.'),
     adsLine,
     h('select', {
       onchange: e => { if (!e.target.value) return; b.channels.push({ type: e.target.value, status: 'pending' }); save(true, `ضاف قناة ${CONNECTORS[e.target.value]?.name || e.target.value}`); },
@@ -472,7 +354,7 @@ function rolesLine(m, brandList) {
   const parts = brandList.map(b => {
     const x = m.brands?.[b.id]; if (!x) return null;
     const mods = Object.entries(x.modules || {}).map(([id, r]) => { const mod = brandModules.find(y => y.id === id); return mod ? `${mod.icon} ${mod.name}: ${ROLE_LABELS[r] || r}` : null; }).filter(Boolean);
-    return `${b.name}: ` + [x.manager ? '👑 مدير البراند' : null, x.secretary ? '🏛️ الأمين العام' : null, x.follower ? '👁️ متابع الفريق' : null, ...mods].filter(Boolean).join(' · ');
+    return `${b.name}: ` + [x.brandOwner ? '🔑 مالك البراند' : x.manager ? '👑 مدير البراند' : null, x.secretary ? '🏛️ الأمين العام' : null, x.follower ? '👁️ متابع الفريق' : null, ...mods].filter(Boolean).join(' · ');
   }).filter(Boolean);
   return parts.length ? parts.join(' — ') : 'لسه مالوش أي دور';
 }
@@ -496,6 +378,7 @@ function memberRoles(m, B, store) {
   const summary = () => {
     const x = m.brands?.[B.id];
     if (!hasRole(m, B)) return 'مالوش دور';
+    if (x?.brandOwner) return '🔑 مالك البراند';
     if (x?.manager) return '👑 مدير البراند';
     return [x?.secretary ? '🏛️ الأمين العام' : null, ...enabled.filter(mod => x?.modules?.[mod.id]).map(mod => `${mod.icon} ${ROLE_LABELS[x.modules[mod.id]] || x.modules[mod.id]}`)].filter(Boolean).join(' · ');
   };
@@ -520,13 +403,37 @@ function memberRoles(m, B, store) {
   const mgr = h('label', { class: 'check mr-mgr', title: BRAND_MANAGER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.manager, onchange: async e => {
     const x = touch();
     if (e.target.checked) { x.manager = true; enabled.filter(mod => mod.id !== 'accounting').forEach(mod => { x.modules[mod.id] = 'manager'; }); }
-    else delete x.manager;
+    else { delete x.manager; delete x.brandOwner; delete x.ownerOff; }
     tidy();
     await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
     if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B);
     syncStudio(store, B);
     const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
   } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
+  // «مالك البراند»: مدير البراند وفوقه «إدارة البراند» (الربط والفريق والأدوار). بيتحفظ معاه manager دايمًا، فكل اللي للمدير ماشي له
+  const own = h('label', { class: 'check mr-mgr', title: BRAND_OWNER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.brandOwner, onchange: async e => {
+    const on = e.target.checked;
+    if (on && !await uiConfirm(`تخلّي ${m.name || m.email} مالك ${B.name}؟\nهيربط المتجر والحسابات بنفسه، يضيف موظفين وأدوار، ويشوف الحسابات. كله في ${B.name} بس، وتقدر تقفل أي اختيار من تحت.`, { ok: 'خلّيه المالك' })) { e.target.checked = false; return; }
+    const x = touch();
+    // شغله كله في البراند ده = من بره الشركة، فمايشوفش غرفة «كل الفريق» في الشات (بتتغيّر من العلامة اللي تحت)
+    if (on) { x.brandOwner = true; x.manager = true; if (Object.keys(m.brands).length === 1) m.outside = true; }
+    else { delete x.brandOwner; delete x.ownerOff; delete x.manager; if (!Object.values(m.brands).some(y => y?.brandOwner)) delete m.outside; }
+    tidy();
+    await store.saveMember(m, `${on ? 'خلّى' : 'شال'} ${m.name || m.email} ${on ? 'مالك براند' : 'من ملكية براند'} ${B.name}`);
+    if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B);
+    syncStudio(store, B);
+    const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
+  } }), ' 🔑 مالك البراند ', h('small', { class: 'muted' }, '(مدير البراند + يربط بنفسه، ويضيف فريق وأدوار، ويشوف الحسابات)'));
+  const ownOpts = h('div', { class: 'mr-secopts', hidden: !m.brands?.[B.id]?.brandOwner }, h('small', { class: 'muted' }, `اختيارات مالك ${B.name}:`),
+    OWNER_OPTS.map(([k, label]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !(m.brands?.[B.id]?.ownerOff || []).includes(k), onchange: async e => {
+      const y = touch(), off = new Set(y.ownerOff || []); e.target.checked ? off.delete(k) : off.add(k);
+      if (off.size) y.ownerOff = [...off]; else delete y.ownerOff;
+      await store.saveMember(m, `${e.target.checked ? 'فتح' : 'قفل'} «${label}» لمالك ${B.name} ${m.name || m.email}`);
+    } }), ' ', label)),
+    h('label', { class: 'check', title: 'اللي من بره الشركة بيشوف في الشات فريق براندُه ومدير النظام بس، وأي حد هو يضيفه بيبقى زيه.' }, h('input', { type: 'checkbox', checked: m.outside === true, onchange: async e => {
+      if (e.target.checked) m.outside = true; else delete m.outside;
+      await store.saveMember(m, `${m.name || m.email}: ${e.target.checked ? 'من بره الشركة (من غير غرفة «كل الفريق»)' : 'من جوه الشركة'}`);
+    } }), ' من بره الشركة (مايشوفش غرفة «كل الفريق» في الشات)'));
   // «متابع الفريق»: يشوف مهام فريق البراند ويفكّرهم بس (من غير تنزيل مهام ولا اعتماد ولا تعديل). الأقسام اللي يتابعها = دور «مشاهد» فيها
   const fol = h('label', { class: 'check mr-mgr', title: 'يشوف مهام فريق البراند (من غير مديره والأمين العام) ويفكّرهم من «متابعة الفريق» ومن منشن الشات. مابينزّلش مهام ولا بيعتمد ولا بيعدّل.' }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.follower, onchange: async e => {
     const x = touch();
@@ -568,7 +475,7 @@ function memberRoles(m, B, store) {
   paintSpecs();
   const box = h('details', { class: 'mr-brand', open: hasRole(m, B) },
     h('summary', {}, h('b', {}, B.name), ' ', sum),
-    mgr, sec, secOpts, fol, focus,
+    own, ownOpts, mgr, sec, secOpts, fol, focus,
     enabled.length ? h('div', { class: 'mr-grid' }, enabled.map(row)) : h('p', { class: 'muted small' }, 'مفيش أقسام مفعّلة في البراند ده.'),
     help, specs);
   return box;
@@ -731,7 +638,7 @@ async function brandTeam(B, store, redraw) {
         const x = touch(m);
         // مدير البراند = مدير في كل الأقسام المفعّلة ما عدا الحسابات (الحسابات للمالك ومدير النظام والمحاسب)
         if (e.target.checked) { x.manager = true; enabled.filter(mod => mod.id !== 'accounting').forEach(mod => { x.modules[mod.id] = 'manager'; }); }
-        else delete x.manager;
+        else { delete x.manager; delete x.brandOwner; delete x.ownerOff; }
         tidy(m);
         await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
         if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B);
@@ -748,6 +655,7 @@ async function brandTeam(B, store, redraw) {
   const help = h('details', { class: 'rules-group', open: !staff.some(m => m.brands?.[B.id]) },
     h('summary', {}, '📖 كل دور بيشوف إيه'),
     h('p', { class: 'small' }, 'القاعدة: الموظف يشوف شغله وتخصصه بس. الإدارة (مدير القسم في قسمه، مدير البراند، المالك، مدير النظام) تشوف القسم كله. واحد ممكن ياخد أكتر من دور في أقسام مختلفة.'),
+    h('p', { class: 'small' }, '🔑 ', BRAND_OWNER_HELP),
     h('p', { class: 'small' }, '👑 ', BRAND_MANAGER_HELP),
     h('p', { class: 'small' }, '🏛️ ', SECRETARY_HELP),
     h('div', { class: 'table-wrap' }, h('table', { class: 'roles' },

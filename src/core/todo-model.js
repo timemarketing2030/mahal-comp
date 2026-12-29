@@ -51,7 +51,7 @@ export const roleItems = (R, key) => cleanItems(Array.isArray(R?.roles?.[key]) ?
 // مفاتيح القوايم اللي على العضو في البراند. duty = اسمه على مرحلة في رحلة المنتج.
 export function todoKeys(member, brand, { duty = false } = {}) {
   const x = member?.brands?.[brand?.id] || {}, mods = x.modules || {}, em = String(member?.email || '').toLowerCase(), keys = [];
-  if (x.manager === true) keys.push('manager');
+  if (x.manager === true && !x.brandOwner) keys.push('manager');
   if (duty) keys.push('journey');
   for (const [m, r] of Object.entries(mods)) {
     if (!r || r === 'viewer') continue;

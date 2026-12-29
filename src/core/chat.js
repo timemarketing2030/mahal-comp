@@ -51,7 +51,7 @@ export function chatAbout({ to = [], names = {}, task = null, link = null, room 
   const ppl = [...new Set(to.map(e => String(e || '').toLowerCase()))].filter(e => e && e !== 'system' && e !== me);
   if (!me || !ppl.length) return false;
   if (ev && !chat) return pickWhere(ev, { ppl, names, task, link, room });
-  chat ||= ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || 'all');
+  chat ||= ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || (state.channels.some(c => c.id === 'all') ? 'all' : task?.brandId || link?.brandId ? `b~${task?.brandId || link.brandId}` : state.channels.find(c => c.id.startsWith('b~'))?.id || 'all'));
   sessionStorage.setItem('mahal_chat_task', JSON.stringify({ chat, to: ppl, names, task, link }));
   location.hash = '#/all/chat/' + encodeURIComponent(chat);
   return true;
@@ -71,7 +71,7 @@ function pickWhere(ev, { ppl, names, task, link, room }) {
     room && room !== `b~${bid}` && ch(room) ? [ch(room).icon || '🏷️', ch(room).full || ch(room).name, room] : null,
     bid && ch(`b~${bid}`) ? [ch(`b~${bid}`).icon || '🏢', ch(`b~${bid}`).name, `b~${bid}`] : null,
     ...state.mine.filter(c => c.kind === 'group').slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
-    ['🌐', 'كل الفريق', 'all'],
+    ch('all') ? ['🌐', 'كل الفريق', 'all'] : null,
   ].filter(Boolean);
   pickEl = h('div', { class: 'msg-menu chat-where', role: 'menu' },
     h('small', { class: 'cw-t' }, '💬 تبعتها فين؟', ppl.length ? ' · منشن ' + ppl.map(e => nm(e).split(' ')[0]).join('، ') : ''),
@@ -88,7 +88,8 @@ export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb
 
 // القنوات حسب الصلاحية: كل الفريق، فريق كل براند، وفريق كل قسم ليه فيه دور (المدير ومدير البراند: كل الأقسام المتفعلة)
 export function channelsFor(member, brands) {
-  const out = [{ id: 'all', name: 'كل الفريق', icon: '🏢', group: 'القنوات' }];
+  // outside = من بره الشركة (مالك براند وفريقه): غرف براندُه بس
+  const out = member.outside === true && !member.isAdmin && !member.isOwner ? [] : [{ id: 'all', name: 'كل الفريق', icon: '🏢', group: 'القنوات' }];
   for (const b of brands) {
     out.push({ id: 'b~' + b.id, name: 'فريق ' + b.name, icon: '🏷️', group: 'القنوات', brandId: b.id });
     const lead = member.isOwner || member.isAdmin || member.brands?.[b.id]?.manager;

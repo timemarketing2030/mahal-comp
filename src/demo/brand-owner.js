@@ -1,0 +1,70 @@
+// التجريبي: «فريق البراند» و«إدارة البراند» بنفس حدود السيرفر باختصار (functions/src/brand-team.js و brand-setup.js)
+import { ownerCan, isBrandOwner } from '../core/permissions.js';
+import { normalizePhone, phoneMemberId } from '../core/phone-model.js';
+
+const rid = () => Math.random().toString(16).slice(2, 10);
+const meOf = (db, user) => db.members.find(m => m.email === user?.email) || user || {};
+
+export function demoTeam(db, user, data, save) {
+  const b = data.brandId, me = meOf(db, user), boss = !!(me.isAdmin || me.isOwner), chief = boss || ownerCan(me, b, 'team'), acc = boss || ownerCan(me, b, 'accounting');
+  const lock = m => !!(m.isOwner || m.isAdmin || isBrandOwner(m, b) || m.brands?.[b]?.secretary || (m.brands?.[b]?.manager && !chief));
+  const seen = mods => Object.fromEntries(Object.entries(mods || {}).filter(([k]) => acc || k !== 'accounting'));
+  if (!boss && !me.brands?.[b]?.manager) throw new Error('فريق البراند لمدير البراند بس.');
+  if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: seen(m.brands[b].modules), follower: m.brands[b].follower === true, secretary: m.brands[b].secretary === true, manager: m.brands[b].manager === true, brandOwner: isBrandOwner(m, b), roleSet: m.brands[b].roleSet || null, locked: lock(m) }));
+  const sets = ((db.roleSets ||= {})[b] ||= []);
+  const put = (x, s) => { x.modules = { ...s.modules }; if (s.follower) x.follower = true; else delete x.follower; };
+  if (data.action === 'sets') return structuredClone({ sets: sets.map(s => ({ ...s, modules: seen(s.modules) })), canEdit: chief });
+  if (['setSave', 'setDelete', 'manager'].includes(data.action) && !chief) throw new Error('ده لمالك البراند ومدير النظام بس.');
+  if (data.action === 'setSave') {
+    if (sets.some(s => s.id !== data.id && s.title === data.title)) throw new Error('فيه دور بنفس الاسم.');
+    const s = { id: data.id || rid(), title: data.title, modules: { ...data.modules }, follower: !!data.follower }, i = sets.findIndex(x => x.id === data.id);
+    i < 0 ? sets.push(s) : (sets[i] = s);
+    const on = db.members.filter(m => m.brands?.[b]?.roleSet?.id === s.id); on.forEach(m => { put(m.brands[b], s); m.brands[b].roleSet = { id: s.id, title: s.title }; });
+    save(); return { set: s, people: on.length };
+  }
+  if (data.action === 'setDelete') { db.roleSets[b] = sets.filter(s => s.id !== data.id); db.members.forEach(m => { if (m.brands?.[b]?.roleSet?.id === data.id) delete m.brands[b].roleSet; }); save(); return { ok: true }; }
+  if (data.action === 'add') {
+    const email = data.phone ? phoneMemberId(rid()) : String(data.email).toLowerCase(), old = db.members.find(m => m.email === email);
+    if (old?.brands?.[b]) throw new Error(`${old.name || email} موجود في الفريق فعلًا.`);
+    if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), ...(me.outside && !boss ? { outside: true } : {}), brands: { [b]: { modules: {} } } }); }
+    save(); return { email, created: !old };
+  }
+  const t = db.members.find(m => m.email === data.email), x = t?.brands?.[b];
+  if (!x || (lock(t) && !boss)) throw new Error('العضو ده أدواره من مدير النظام بس.');
+  if (data.action === 'role') { if (data.module === 'accounting' && !acc) throw new Error('القسم ده مش متاح للتوزيع من هنا.'); if (data.role) (x.modules ||= {})[data.module] = data.role; else delete x.modules?.[data.module]; delete x.roleSet; }
+  if (data.action === 'setApply' || data.action === 'roles') { const s = sets.find(r => r.id === data.id); put(x, data.action === 'roles' ? data : s); if (s) x.roleSet = { id: s.id, title: s.title }; else delete x.roleSet; }
+  if (data.action === 'follower') { if (data.on) x.follower = true; else delete x.follower; }
+  if (data.action === 'manager') { if (data.on) x.manager = true; else delete x.manager; }
+  if (data.action === 'remove') delete t.brands[b];
+  save(); return { ok: true };
+}
+
+export function demoSetup(db, user, name, data, save) {
+  const b = data.brandId || data.scope, me = meOf(db, user), brand = db.brands.find(x => x.id === b);
+  if (!brand || !(me.isAdmin || ownerCan(me, b, 'connect'))) throw new Error('الربط لمالك البراند أو مدير النظام بس.');
+  if (name === 'brandSetup') {
+    if (data.action === 'adsOff') { db.brandAds[b] = []; save(); return { ok: true }; }
+    const chs = brand.channels, ch = chs[data.index];
+    if (data.action === 'addChannel') chs.push({ type: data.type, status: 'pending' });
+    else if (ch?.type !== data.type) throw new Error('القنوات اتغيّرت من مكان تاني. حدّث الصفحة وجرّب تاني.');
+    else if (data.action === 'label') ch.label = data.label;
+    else if (data.action === 'owner') ch.owner = data.email || null;
+    else if (data.action === 'toggle') ch.status = data.on ? (ch.info ? 'live' : 'pending') : 'off';
+    else if (data.action === 'remove') chs.splice(data.index, 1);
+    save(); return structuredClone({ ok: true, channels: chs });
+  }
+  const real = () => { throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); };
+  const at = new Date().toISOString();
+  const ads = (db.brandAds ||= {})[b] ||= [{ key: 'meta_1', name: 'حساب المتجر الإعلاني', currency: 'SAR', lastSync: at, on: true, own: true }, { key: 'meta_2', name: 'حساب تجارب', currency: 'USD', on: false, own: true }];
+  if (name === 'adPlatforms') return structuredClone({ platforms: [['meta', 'ميتا (فيسبوك وإنستجرام)', true], ['tiktok', 'تيك توك', true], ['snapchat', 'سناب شات', false], ['google', 'جوجل', true]].map(([id, n, ready]) => { const a = ads.filter(x => x.key.startsWith(id)); return { id, name: n, ready, status: a.length ? 'live' : 'off', lastSync: a.length ? at : null, lastError: null, accounts: a }; }) });
+  if (name === 'adAccountSet') { ads.find(a => a.key === data.key).on = data.on; save(); return { ok: true }; }
+  if (name === 'adPullNow') return { ok: true, errors: [] };
+  if (name === 'socialConnect') {
+    const acc = (db.brandSocial ||= {})[b] ||= [{ key: 'instagram_1', conn: 'meta', net: 'instagram', name: '@demo.store', on: true, own: true, direct: true, canPublish: true }, { key: 'facebook_1', conn: 'meta', net: 'facebook', name: 'صفحة المتجر', on: true, own: true, direct: false, canPublish: true }, { key: 'youtube_1', conn: 'youtube', net: 'youtube', name: 'قناة المتجر', on: true, own: false, direct: false, canPublish: false }];
+    const a = acc.find(x => x.key === data.key);
+    if (!data.action || data.action === 'status') return structuredClone({ conns: [['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك', true], ['youtube', 'يوتيوب', true], ['snapchat', 'سناب', false]].map(([id, n, ready]) => ({ id, name: n, ready, accounts: acc.filter(x => x.conn === id) })) });
+    if (data.action === 'assign') a.on = data.on; else if (data.action === 'direct') a.direct = data.on; else if (data.action === 'remove') db.brandSocial[b] = acc.filter(x => x !== a); else real();
+    save(); return { ok: true };
+  }
+  return real();
+}
