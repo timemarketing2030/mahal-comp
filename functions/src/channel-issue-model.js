@@ -17,6 +17,11 @@ const clean = v => digits(v).replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
 const key = v => { const s = clean(v).toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/^(مدينه|محافظه|city of)\s+/, '');
   return s.replace(/^(al|el|ar|as|ad|an|az|at|ash)[\s-]+/, '').replace(/^ال(?=.{3})/, '').replace(/[^a-z0-9\u0621-\u064a]/g, ''); };
 
+// كل الأسماء المعروفة للمدينة (المكتوب الأول): لشركة بتدوّر بالاسم وماعندهاش قايمة كاملة
+export function cityNames(city) {
+  const c = clean(city), k = key(c), g = CITIES.find(x => [...x.ar, ...x.en].some(n => key(n) === k));
+  return [...new Set([c, ...(g ? [...g.ar, ...g.en] : [])])].filter(Boolean);
+}
 // اسم المدينة زي ما شركة الشحن كاتباه، أو '' لو مش متأكدين (وقتها حد يختارها، مانخمنش)
 export function matchCity(city, list = []) {
   const k = key(city);
@@ -36,10 +41,10 @@ export function cleanPhone(v) {
 }
 export const phoneOk = (v, country = 'SA') => { const d = cleanPhone(v); return country === 'SA' ? /^0\d{8,9}$/.test(d) || /^966\d{8,9}$/.test(d) : /^\d{7,15}$/.test(d); };
 
-// اللي ناقص عشان البوليصة تطلع (فاضي = جاهز)
+// اللي ناقص عشان البوليصة تطلع (فاضي = جاهز). list = null: الشركة مالهاش قايمة مدن، والسيرفر بيتأكد من المدينة بالبحث
 export const missingOf = (to = {}, list = []) => { const cc = clean(to.country || 'SA').toUpperCase();
   return [!clean(to.name) && 'الاسم', !clean(to.phone) ? 'الجوال' : !phoneOk(to.phone, cc) && 'الجوال مش مظبوط',
-    !clean(to.city) ? 'المدينة' : cc === 'SA' && !matchCity(to.city, list) && 'المدينة مش في قايمة شركة الشحن', !clean(to.line) && 'العنوان'].filter(Boolean); };
+    !clean(to.city) ? 'المدينة' : cc === 'SA' && list !== null && !matchCity(to.city, list) && 'المدينة مش في قايمة شركة الشحن', !clean(to.line) && 'العنوان'].filter(Boolean); };
 
 // عنوان المتجر «من»: نفس الفحص، بس رقم المحل ممكن يبقى موحّد (9200…) فمابنراجعش شكله
 export const fromGaps = (f, list) => missingOf({ ...f, name: f?.name || '-' }, list).filter(x => x !== 'الجوال مش مظبوط');
@@ -96,7 +101,10 @@ export function amazonRecipientOf(body) {
 
 // ===== قواعد الإصدار لكل منصة =====
 // قواعد البراند العامة (brand.rules) هي قواعد المتجر الأساسي. كل منصة تانية بتبدأ منها، وبتغيّر اللي يخصها في brand.rules.channels.<المنصة>.
-// shipBy: البوليصة منين (aramex = عقد البراند من هنا، platform = من لوحة المنصة)، platformInvoice: فاتورة المنصة لازم تكون مع الطرد، invoicePages: اللي يتطبع من ملفها (invoice-pages.js).
+// shipBy: البوليصة منين (اسم شركة من CARRIERS = من هنا بحساب البراند، platform = من لوحة المنصة)، platformInvoice: فاتورة المنصة لازم تكون مع الطرد، invoicePages: اللي يتطبع من ملفها (invoice-pages.js).
+export const CARRIERS = { aramex: { name: 'أرامكس', acc: 'عقد أرامكس' }, logestechs: { name: 'سحاب', acc: 'حساب سحاب' } };
+// الشركة اللي بوليصتها بتطلع من هنا على المنصة دي (null = البوليصة من لوحة المنصة)
+export const carrierOf = R => (Object.hasOwn(CARRIERS, R?.shipBy || '') ? R.shipBy : null);
 export const OWN_COURIER = ['amazon', 'woocommerce', 'zid', 'shopify'];
 export function channelRules(rules = {}, channel = 'salla') {
   if (!channel || channel === 'salla') return rules;
@@ -128,7 +136,7 @@ export const noLabelYet = (channel, o) => channel === 'salla' && !o.pickup && !o
 // اللي ناقص في التجميعة قبل ما تتبعت للمجهز (فاضي = كاملة)
 export function bundleGaps(b, R = {}) {
   return (b?.orders || []).flatMap(o => [
-    R.shipBy === 'aramex' && !o.tracking && `${o.ref}: من غير بوليصة`,
+    carrierOf(R) && !o.tracking && `${o.ref}: من غير بوليصة`,
     b.channel === 'amazon' && R.amazonConfirm !== 'off' && o.tracking && !o.confirmed && `${o.ref}: الشحن لسه ماتأكدش على أمازون`,
     R.platformInvoice === 'need' && !o.invoice && `${o.ref}: الفاتورة لسه ماترفعتش`].filter(Boolean));
 }

@@ -65,6 +65,7 @@ export const CONNECTORS = {
   // Fastlo مالهاش API مفتوح للتجار: الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO
   fastlo: { kind: 'shipping', name: 'Fastlo', icon: '📦', auth: 'via', capabilities: ['tracking', 'costs'] },
   aramex: { kind: 'shipping', name: 'أرامكس', icon: '🚛', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
+  logestechs: { kind: 'shipping', name: 'سحاب (Logestechs)', icon: '☁️', auth: 'api_key', capabilities: ['labels'] },
   national_address: { kind: 'shipping', name: 'العنوان الوطني (سبل)', icon: '📍', auth: 'api_key', capabilities: [] },
   smsa: { kind: 'shipping', name: 'سمسا', icon: '🚐', auth: 'api_key', capabilities: ['labels', 'tracking', 'costs'] },
 
@@ -169,6 +170,10 @@ export const CONNECT_FIELDS = {
       { id: 'intlType', label: 'نوع الشحن الدولي (اختياري)', placeholder: 'فاضي = EPX', reject: { EXP: 'ده اسم المجموعة مش النوع؛ اكتب EPX أو سيبها فاضية' } },
       { id: 'reportId', label: 'Report ID للبوليصة (اختياري)', placeholder: 'فاضي = 9729' },
     ],
+  },
+  logestechs: {
+    help: 'لسحاب وأي شركة شحن شغالة على نظام Logestechs. من لوحة الشركة (سحاب: sahab.logestechs.com) هات مفتاح الربط بمتجر ووكومرس. بعد الربط: تجهيز الطلبات، تاب المنصة، «⚙️ قواعد إصدار»، واختار إن البوليصة تطلع من هنا بحساب سحاب.',
+    fields: [{ id: 'apiKey', label: 'مفتاح ووكومرس', placeholder: 'psk_woocommerce_...', secret: true, required: true }],
   },
   fastlo: {
     help: 'Fastlo مالهاش API مفتوح للتجار. لو بتشحن معاهم عن طريق OTO، اربط OTO الأول ودوس «جرّب واربط» هنا: تكلفة شحنات Fastlo هتيجي من OTO لوحدها من غير مفاتيح.',

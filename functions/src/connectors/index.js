@@ -5,6 +5,7 @@ import { sallaGet } from '../salla-http.js';
 import { trendyolOrders, parseNoonKey, noonSession, noonCanExportOrders, spGet, AMAZON } from '../marketplaces.js';
 import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
 import { aramexTest } from '../aramex.js';
+import { logestechsTest, courierName } from '../logestechs.js';
 import { natTest } from '../national-address.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
@@ -157,6 +158,11 @@ export const TESTERS = {
       if (groups[s[k]]) fail(`«${l}»: ${s[k]} ده اسم المجموعة (Product Group) مش النوع. اكتب النوع من العقد (زي ${k === 'domType' ? 'CDS' : 'EPX'}) أو سيبها فاضية.`);
     const t = await aramexTest(s);
     return { secret: s, info: { account: `أرامكس (${s.accountEntity})`, products: `محلي DOM/${s.domType} · دولي EXP/${s.intlType}`, cities: t.cities } };
+  },
+  // سحاب وأي شركة على نظام Logestechs: مفتاح ووكومرس من لوحة الشركة
+  async logestechs(f) {
+    const s = await logestechsTest(f.apiKey);
+    return { secret: s, info: { account: courierName(s) + (s.sender ? ` (${s.sender})` : ''), companyId: s.companyId, currency: s.currency || null } };
   },
   // Fastlo: مالهاش API عام للتجار. الشحنات اللي بتطلع عن طريق OTO بتيجي بتكلفتها من ربط OTO نفسه، فالربط هنا «عن طريق OTO».
   async fastlo(_fields, { brand } = {}) {

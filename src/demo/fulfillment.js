@@ -25,22 +25,25 @@ const pickAct = (F, user, data, save) => {
   else { const prev = F.notes[o.ref]?.text || ''; F.picks = L.filter(x => x !== o); F.notes[o.ref] = { text: 'اتشال من تجهيز المحل', hold: true, dropped: true, prev, byName: name, at: ago(0) }; save(); return { ok: true, prev }; }
   save(); return { ok: true, closed: true };
 };
-// منصة تانية (أمازون): معاينة وإصدار وهميين. رقم جوال آخره 000 = أرامكس رفضت، عشان نشوف شكل الخطأ
+// منصة تانية (أمازون أو متجر): معاينة وإصدار وهميين. رقم جوال آخره 000 = الشركة رفضت، عشان نشوف شكل الخطأ.
+// المتجر بيملا بيانات العميل: 2804 مدينته مش معروفة عند الشركة، و2805 ليه بوليصة من لوحة المتجر
 const CITIES = ['Riyadh', 'Jeddah', 'Dammam', 'Khobar', 'Makkah', 'Unayzah', 'Buraydah'];
 const demoChannel = async (db, F, brandId, user, data, save) => {
+  const woo = data.channel === 'woocommerce', who = woo ? 'سحاب' : 'أرامكس';
   const { matchCity } = await import('../../functions/src/channel-issue-model.js'), P = packs(F);
   const bundle = c => Object.values(P).find(x => x.channel === c && !x.pack) || (P[`${c}-20261226-0900`] = { id: `${c}-20261226-0900`, channel: c, orders: [] });
   const os = db.orders.filter(o => o.brandId === brandId && o.channel === data.channel && ['new', 'preparing', 'on_hold'].includes(o.status));
   const rowOf = o => ({ ref: o.number, id: null, customer: '', city: o.customer.city, courier: '', items: o.items, admin: 'https://sellercentral.amazon.sa/orders-v3/order/' + o.number });
-  if (data.action === 'channelPlan') return { cities: CITIES, auto: { ok: false, why: 'role' }, from: { name: 'المحل', city: 'Unayzah', missing: [] },
-    orders: os.filter(o => !Object.values(P).some(x => x.orders.some(r => r.ref === o.number && r.tracking))).map(o => ({ number: o.number, at: o.createdAt, city: o.customer.city, total: o.total, currency: 'SAR', cod: o.checks.cod ? o.total : 0, items: o.items.map(i => ({ name: i.name, qty: i.qty, image: 'assets/icon-192.png' })),
-      to: { name: '', phone: '', city: matchCity(o.customer.city, CITIES), line: '', postCode: '', country: 'SA' }, filled: false, hold: null, url: 'https://sellercentral.amazon.sa/orders-v3/order/' + o.number, sent: false })) };
+  if (data.action === 'channelPlan') return { cities: woo ? [] : CITIES, cityFree: woo, auto: woo ? { ok: true } : { ok: false, why: 'role' }, from: { name: 'المحل', city: 'Unayzah', missing: [] },
+    orders: os.filter(o => o.payment?.status === 'paid' || !woo).filter(o => !Object.values(P).some(x => x.orders.some(r => r.ref === o.number && r.tracking))).map(o => ({ number: o.number, at: o.createdAt, city: o.customer.city, total: o.total, currency: 'SAR', cod: o.checks.cod ? o.total : 0, items: o.items.map(i => ({ name: i.name, qty: i.qty, image: 'assets/icon-192.png' })),
+      to: woo ? { name: o.customer.name, phone: '0501112222', city: o.number === '2804' ? '' : o.customer.city, line: 'شارع تجريبي، حي تجريبي', postCode: '', country: 'SA' } : { name: '', phone: '', city: matchCity(o.customer.city, CITIES), line: '', postCode: '', country: 'SA' }, filled: woo,
+      ...(woo && o.number === '2804' ? { warn: 'سحاب مش لاقية مدينة «قرية تجريبية». أقرب أسماء عندها: الرياض، الدرعية' } : {}), ...(woo && o.number === '2805' ? { had: '100200300400' } : {}), hold: null, url: 'https://sellercentral.amazon.sa/orders-v3/order/' + o.number, sent: false })) };
   const x = bundle(data.channel);
   if (data.action === 'addChannel') { const add = os.filter(o => data.numbers.includes(o.number) && !x.orders.some(r => r.ref === o.number)); x.orders.push(...add.map(rowOf)); save(); return { added: add.length, id: x.id }; }
-  if (/000$/.test(data.to.phone)) throw new Error('أرامكس رفضت: رقم الجوال مش صحيح');
-  const o = os.find(y => y.number === data.number), awb = '3' + String(Date.now()).slice(-10);
-  x.orders = x.orders.filter(r => r.ref !== o.number); x.orders.push({ ...rowOf(o), customer: data.to.name, city: data.to.city, courier: 'أرامكس', tracking: awb, confirmed: ago(0) }); save();
-  return { ok: true, awb, labelUrl: null, bundle: x.id, confirm: { ok: true } };
+  if (/000$/.test(data.to.phone)) throw new Error(who + ' رفضت: رقم الجوال مش صحيح');
+  const o = os.find(y => y.number === data.number), awb = woo && data.number === '2805' ? '100200300400' : '3' + String(Date.now()).slice(-10);
+  x.orders = x.orders.filter(r => r.ref !== o.number); x.orders.push({ ...rowOf(o), customer: data.to.name, city: data.to.city, courier: who, tracking: awb, confirmed: ago(0) }); save();
+  return { ok: true, awb, labelUrl: null, bundle: x.id, confirm: woo ? null : { ok: true } };
 };
 // طلب عمله الفريق: مهمة لصاحبه، وقراره بيغيّر حالة الطلب (زي salla-issue.js)
 const teamState = (db, p) => {
@@ -81,7 +84,7 @@ export async function demoFulfillment(db, user, name, data, save) {
       save(); return { ok: true, assigneeName: m.name };
     }
     if (data.action === 'lines') return { lines: Object.fromEntries(PLAN.filter(p => (data.ids || []).includes(String(p.id))).map(p => [p.id, p.items.map((i, k) => ({ ...i, total: +(p.total / p.items.length).toFixed(2), image: k ? null : 'assets/icon-192.png' }))])) };
-    if (['channelPlan', 'aramexShip', 'addChannel'].includes(data.action)) return demoChannel(db, F, b.id, user, data, save);
+    if (['channelPlan', 'channelShip', 'aramexShip', 'addChannel'].includes(data.action)) return demoChannel(db, F, b.id, user, data, save);
     if (data.action === 'setInvoice') { packs(F)[data.id].orders.find(x => x.ref === data.ref).invoice = ago(0); save(); return { ok: true, pages: 1 }; }
     if (data.action === 'setLabel') { const o = packs(F)[data.id].orders.find(x => x.ref === data.ref); o.labelUrl = data.url; o.noLabel = false; save(); return { ok: true }; }
     if (data.action === 'collect') return { added: 0 };
