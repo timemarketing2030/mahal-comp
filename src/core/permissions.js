@@ -127,6 +127,9 @@ export function modulesFor(member, brand) {
     : m.followers && seesSecretary(member) ? { ...m, unlisted: true } : m); // «الأمين العام» فيها كل «متابعة الفريق»، فالقديمة بتفتح باللينك بس
 }
 
+// «آخر الطلبات» في «صفحتي»: لمدير البراند ده، لو البراند ليه طلبات والقسم مش مخفي عنه بالاسم
+export const homeOrders = (member, brand) => member?.brands?.[brand?.id]?.manager === true && seesOrders(member, brand) && modulesFor(member, brand).some(m => m.id === 'channels');
+
 export function can(member, brandId, moduleId, minRole) {
   const role = roleIn(member, brandId, moduleId);
   if (!role) return false;
