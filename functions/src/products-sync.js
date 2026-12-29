@@ -5,7 +5,7 @@ import { sallaGet, relayCall } from './salla-http.js';
 import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
-import { WOO_UA } from './woo-http.js';
+import { WOO_UA, hostGuard } from './woo-http.js';
 import { loadRules } from './rules.js';
 import { trendyolProducts, trendyolProduct, trendyolPriceStock, trendyolCreate, noonSession, noonCatalogCsv, parseCsv, amazonListingsTsv, parseTsv, amazonFbaStock, amazonListing, amazonPatchOffer, amazonPutListing, amazonMarketOf, noonUpsertProduct, noonUpsertPrice, noonUpdateStock } from './marketplaces.js';
 
@@ -396,14 +396,15 @@ async function noonSender(s, opts) {
   return send;
 }
 function wooSender(s) {
+  const guard = hostGuard();
   const send = async (action, ref, payload) => {
-    const r = await fetch(`${s.url}/wp-json/wc/v3/products${action === 'create' ? '' : '/' + ref}`, { method: action === 'create' ? 'POST' : 'PUT', headers: wooH(s), body: JSON.stringify(payload), signal: AbortSignal.timeout(60000) });
+    const r = await guard(await fetch(`${s.url}/wp-json/wc/v3/products${action === 'create' ? '' : '/' + ref}`, { method: action === 'create' ? 'POST' : 'PUT', headers: wooH(s), body: JSON.stringify(payload), signal: AbortSignal.timeout(60000) }));
     const body = await r.json().catch(() => null);
     if (r.status === 401 || r.status === 403) throw new Error('ووكومرس رفض الكتابة: المفتاح لازم يبقى «قراءة وكتابة».');
     if (!r.ok) throw new Error(`ووكومرس رد ${r.status}: ${errMsg(body)}`);
     return body || {};
   };
-  send.get = async ref => { const r = await fetch(`${s.url}/wp-json/wc/v3/products/${ref}`, { headers: wooH(s), signal: AbortSignal.timeout(30000) }); return r.ok ? await r.json() : {}; };
+  send.get = async ref => { const r = await guard(await fetch(`${s.url}/wp-json/wc/v3/products/${ref}`, { headers: wooH(s), signal: AbortSignal.timeout(30000) })); return r.ok ? await r.json() : {}; };
   return send;
 }
 

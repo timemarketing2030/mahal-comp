@@ -74,3 +74,11 @@ test('شيت الخطة: المشاركة لفريق المحتوى بس (من �
     { email: 'o@x.test', brands: { b2: { modules: { content: 'manager' } } } }, { email: 'm@x.test', brands: { b1: { manager: true } } }, { email: 'off@x.test', disabled: true, brands: { b1: { modules: { content: 'member' } } } }];
   assert.deepEqual(editorsOf(ms, 'b1'), ['w@x.test', 'm@x.test']);
 });
+
+test('محرك الاستوديو: الكاتب يبعت الخطة من جديد وهي في المراجعة، والقديم بيتبدّل من غير تكرار', () => {
+  const R = n => Array.from({ length: n }, (_, i) => ({ date: '2027-01-0' + (i + 2), type: 'بوست', idea: 'ف' + i, caption: 'ك', product: '', shoot: 'لا' }));
+  const a = step(base(), 'planUpload', { month: '2027-01', rows: R(2) }, 'w@x.test');
+  const b = step(a.docs, 'planUpload', { month: '2027-01', rows: R(5) }, 'w@x.test');
+  assert.equal(b.r.ok, true, b.r.error); assert.equal(ideas(b.docs).length, 5);
+  assert.ok(ideas(b.docs).every(i => i.stage === 'plan_review'));
+});

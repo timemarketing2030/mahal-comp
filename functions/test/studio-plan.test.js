@@ -100,7 +100,7 @@ test('توزيع شغل الشهر لوحده: يوم بوست ويوم فيدي
   assert.equal(M.autoPlan(rows, '2027-01', { events: ev }), 0); // مرة تانية مابتكررش
   assert.equal(M.sendError(rows.map(r => ({ ...r, design: r.design || 'فكرة' })), '2027-01'), '');
   const fr = []; M.autoPlan(fr, '2027-01', { friday: true, dailyStory: false });
-  assert.equal(fr.length, 31); assert.equal(fr.find(r => r.date === '2027-01-01').tag, 'friday'); assert.equal(M.sendError(fr, '2027-01', { friday: true }), '');
+  assert.equal(fr.length, 31); assert.equal(fr.find(r => r.date === '2027-01-01').tag, 'friday'); assert.equal(M.sendError(fr.map(r => ({ ...r, design: r.design || 'فكرة' })), '2027-01', { friday: true }), '');
   assert.match(M.sendError(fr, '2027-01'), /جمعة/);
   assert.equal(M.weekday('2027-01-01'), 'الجمعة');
   const own = brandSeasons({ seasons: [{ id: 'winter26', off: true }, { n: 'افتتاح فرع', s: '2027-01-10' }] });
@@ -290,4 +290,17 @@ test('صور المنتجات في المكتبة: منتجات المتجر ا�
   const cats = LM.productCats(ps); assert.equal(cats.at(-1).key, LM.NO_CAT); assert.equal(cats.length, 3);
   assert.equal(LM.productImages({ items, remotes, home: null }).length, 2); // من غير متجر أساسي: الكتالوج بس
   assert.equal(ps.filter(p => LM.matchProduct(p, 'oud_')).length, 1);
+});
+
+test('الخطة الناقصة مابتتبعتش: سطور «وزّع الشهر» الفاضية بتوقف الإرسال وبتتعدّ', async () => {
+  const M = await import('../../src/modules/content/plan-model.js');
+  const row = x => ({ ...M.blank(), ...x });
+  const l = [row({ date: '2027-01-07', type: 'بوست', design: 'بداية موسم' }), row({ date: '2027-01-09', type: 'بوست' }), row({ date: '2027-01-10', type: 'ريل' }), row({})];
+  assert.deepEqual(M.emptyRows(l), [2, 3]); // السطر الفاضي خالص مش محسوب
+  assert.match(M.sendError(l, '2027-01'), /2 من 4 سطر لسه فاضيين.*سطر 2، 3/);
+  assert.equal(M.sendError([l[0]], '2027-01'), '');
+});
+
+test('منشورات من غير منتج: تنبيه للبوست والريل، والستوري و«بدون منتج» برّه', () => {
+  assert.deepEqual(M.noProductRows([{ type: 'بوست' }, { type: 'ريل', product: 'عطر' }, { type: 'ستوري' }, { type: 'بوست', noProduct: true }, { type: 'ريل' }, { type: '' }]), [1, 5]);
 });

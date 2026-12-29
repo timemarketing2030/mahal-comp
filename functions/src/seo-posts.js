@@ -1,6 +1,6 @@
 // مقالات موقع ووردبريس من داش السيو: قراية وتعديل ومسودة ونشر، لأي براند متجره ووكومرس.
 // الدخول بـ «Application Password» بيوافق عليه أدمن الموقع مرة واحدة (seoPostsStart). السيرفر بيلمس المقالات وصورها بس.
-import { WOO_UA } from './woo-http.js';
+import { WOO_UA, hostGuard } from './woo-http.js';
 import { pluginOf } from './seo-edit.js';
 
 export const STATUSES = ['publish', 'draft'];
@@ -12,9 +12,10 @@ export const decode = s => String(s ?? '').replace(/&(?:#(\d+)|#x([\da-f]+)|([a-
 // io لكل نداءات ووردبريس. الأخطاء بكلام مفهوم.
 export function wpClient({ url, user, pass }, fetchFn = fetch) {
   const H = { Authorization: 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64'), 'User-Agent': WOO_UA, Accept: 'application/json' };
+  const guard = hostGuard();
   return async (method, path, body, extra = {}) => {
     const raw = body instanceof Uint8Array;
-    const r = await fetchFn(`${url}/wp-json/${path}`, { method, headers: { ...H, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra }, ...(body ? { body: raw ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60000) });
+    const r = await guard(await fetchFn(`${url}/wp-json/${path}`, { method, headers: { ...H, ...(body ? { 'Content-Type': 'application/json' } : {}), ...extra }, ...(body ? { body: raw ? body : JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60000) }));
     const j = await r.json().catch(() => null);
     if (r.status === 401) throw new Error('الموقع رفض دخول المنصة. مدير النظام يربط المقالات من تاني من الإدارة ← سيرش كونسول وأناليتكس.');
     if (!r.ok) throw new Error(`الموقع رد ${r.status}: ${line(j?.message || '').slice(0, 200) || 'من غير سبب'}`);
@@ -55,7 +56,7 @@ export function cleanPost(v, before = {}, isNew = false) {
   if (isNew) { if (!out.title) throw new Error('اكتب عنوان المقال.'); out.status = 'draft'; }
   return out;
 }
-export const cleanMeta = v => v ? { title: line(v.title).slice(0, 200), desc: line(v.desc).slice(0, 500) } : null;
+export const cleanMeta = v => v ? { title: line(v.title).slice(0, 200), desc: line(v.desc).slice(0, 500), ...(v.kw != null ? { kw: line(v.kw).slice(0, 60) } : {}) } : null;
 
 // العنوان والوصف زي ما جوجل بيشوفهم في الصفحة نفسها
 export function headSeo(html) {
@@ -79,7 +80,7 @@ export async function siteInfo(url, fetchFn = fetch) {
   const r = await fetchFn(`${url}/wp-json/`, { headers: { 'User-Agent': WOO_UA }, signal: AbortSignal.timeout(20000) }).catch(() => null), j = r?.ok ? await r.json().catch(() => null) : null;
   return { plugin: pluginOf(j?.namespaces), authorize: j?.authentication?.['application-passwords']?.endpoints?.authorization || null };
 }
-export const writeMeta = (wp, id, m, type = 'post') => wp('POST', 'rankmath/v1/updateMeta', { objectType: type, objectID: +id, meta: { rank_math_title: m.title, rank_math_description: m.desc } });
+export const writeMeta = (wp, id, m, type = 'post') => wp('POST', 'rankmath/v1/updateMeta', { objectType: type, objectID: +id, meta: { rank_math_title: m.title, rank_math_description: m.desc, ...(m.kw != null ? { rank_math_focus_keyword: m.kw } : {}) } });
 
 // أقسام المتجر: الاسم واللينك للقراية بس، والتعديل للكلام وسيو جوجل
 export const catRow = c => ({ id: c.id, name: decode(line(c.name)), count: +c.count || 0, link: c.link, parent: c.parent || 0, content: String(c.description || '') });

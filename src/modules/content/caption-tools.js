@@ -3,7 +3,7 @@
 import { h } from '../../core/ui.js';
 import { seasonsAt } from '../../core/seasons.js';
 
-const EMOJI = [
+export const EMOJI = [
   ['وشوش', '😍 🥰 😊 😉 😎 🤩 😌 🤔 😮 🥹 😂 🙏'],
   ['قلوب ونجوم', '❤️ 🤍 💛 💚 🤎 🖤 ✨ ⭐ 🌟 💫 🔥 💯'],
   ['مناسبات', '🌙 🕌 🎉 🎁 🎊 🕋 🌹 🌸 🌿 🍃 ☕ 🕯️'],
