@@ -5,6 +5,7 @@ import { PDFDocument } from 'pdf-lib';
 import { matchCity, parseAddress, amazonRecipientOf, missingOf, channelRules, channelHold, payNeed, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
 import { channelShip, channelPlan, channelBoard, addChannelOrders, setPayOk, setInvoice, bundleOriginalInvoices, bundleLabels } from '../src/bundles.js';
 import { TESTERS } from '../src/connectors/index.js';
+import { rulesFor } from '../../src/modules/channel-issue.js';
 import { packView } from '../src/packing.js';
 import { SKIP_COLLECTIONS } from '../src/backup-model.js';
 
@@ -229,4 +230,11 @@ test('سحاب: اختبار الربط بيقرا بيانات الحساب، �
     const r = await TESTERS.logestechs({ apiKey: ' psk_x ' }); assert.deepEqual([r.secret.apiKey, r.secret.companyId, r.secret.phone, r.info.account], ['psk_x', '77', '0500000000', 'سحاب (متجر)']); assert.ok(!JSON.stringify(r.info).includes('psk_'));
     globalThis.fetch = async () => new Response('{}', { status: 401 }); await assert.rejects(TESTERS.logestechs({ apiKey: 'x' }), /رفضت المفتاح/);
   } finally { globalThis.fetch = real; }
+});
+
+test('براند جديد من غير شركة متوصلة: البوليصة من لوحة المنصة، والاختيار الصريح مابيتغيرش', () => {
+  const by = (channels, own) => rulesFor({ rules: { channels: { woocommerce: own || {} } }, channels }, 'woocommerce').shipBy;
+  assert.equal(by([]), 'platform'); assert.equal(by([{ type: 'aramex', status: 'pending' }]), 'platform');
+  assert.equal(by([{ type: 'aramex', status: 'live' }]), 'aramex');
+  assert.equal(by([], { shipBy: 'logestechs' }), 'logestechs');
 });

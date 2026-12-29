@@ -7,11 +7,15 @@ import { uiConfirm, uiError, uiRows } from '../core/dialog.js';
 import { RULE_GROUPS, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { itemPic, itemOpts } from './order-items.js';
-import { CARRIERS, channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
+import { CARRIERS, carrierOf, channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
 
 export const chLabel = c => CONNECTORS[c]?.name || c;
 export const chIcon = c => `${CONNECTORS[c]?.icon || ''} ${chLabel(c)}`.trim();
-export const rulesFor = (brand, channel) => channelRules(rulesOf(brand), channel);
+// محدش اختار «البوليصة منين» وشركتها الافتراضية مش متوصلة = البوليصة من لوحة المنصة، بدل زرار إصدار مقفول
+export const rulesFor = (brand, channel) => {
+  const all = rulesOf(brand), R = channelRules(all, channel), own = carrierOf(R);
+  return own && !all.channels?.[channel]?.shipBy && !(brand.channels || []).some(c => c.type === own && ['live', 'on'].includes(c.status)) ? { ...R, shipBy: 'platform' } : R;
+};
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const labels = n => n === 1 ? 'بوليصة واحدة' : n === 2 ? 'بوليصتين' : n <= 10 ? `${n} بوليصات` : `${n} بوليصة`;
 
@@ -128,7 +132,7 @@ export function channelRuleList(channel) {
   if (channel === 'salla') return STORE_IDS.map(id => BASE[id]);
   return [
     // أمازون بترفض تأكيد الشحن بشركة مش في قايمتها، فسحاب مش اختيار هناك
-    { id: 'shipBy', label: 'البوليصة بتطلع منين', options: [...Object.entries(CARRIERS).filter(([k]) => k !== 'logestechs' || channel !== 'amazon').map(([k, c]) => [k, `من هنا بـ${c.acc} بتاع البراند`]), ['platform', 'من لوحة المنصة نفسها، وهنا بنجمّع الطلبات بس']] },
+    { id: 'shipBy', label: 'البوليصة بتطلع منين', options: [...Object.entries(CARRIERS).filter(([k]) => k !== 'logestechs' || channel !== 'amazon').map(([k, c]) => [k, `من هنا ب${c.acc} بتاع البراند`]), ['platform', 'من لوحة المنصة نفسها، وهنا بنجمّع الطلبات بس']] },
     BASE.issueWho, BASE.issueDays,
     OWN_STORES.includes(channel) ? { ...BASE.bank, options: [['hold', 'مايتجهزش لحد ما اللي بيصدر يأكد إن الفلوس وصلت'], ['issue', 'يتصدر عادي']] } : null,
     { ...BASE.cod, options: [['issue', 'يتصدر والمبلغ يتحصّل عند الاستلام'], ['review', 'يستنى مراجعة اللي بيصدر الأول'], ['hold', 'مايتصدرش']] },
