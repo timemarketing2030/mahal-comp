@@ -34,7 +34,7 @@ export const uiRows = (label, rows, tone) => rows.length ? h('section', { class:
     r.tag ? h('span', { class: 'tag2' }, r.tag) : null)))) : null;
 
 let seq = 0;
-function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value }) {
+function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value, choices }) {
   const t = splitText(text), id = 'mdlg' + ++seq;
   const kind = danger ? 'danger' : tone || t.tone || 'info';
   // عنوان مكتوب من بره: كلام النص كله بينزل تحته
@@ -44,17 +44,18 @@ function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value 
     const err = h('p', { class: 'mdlg-err', role: 'alert', hidden: true });
     const d = h('dialog', { class: 'mdlg ' + kind + (field ? ' has-field' : ''), 'aria-labelledby': id });
     const done = v => { result = v; d.close(); };
-    const okB = h('button', { type: 'submit', class: 'mdlg-ok' }, ok || 'تمام');
+    const okB = choices ? null : h('button', { type: 'submit', class: 'mdlg-ok' }, ok || 'تمام');
+    const picks = choices?.map(c => h('button', { type: 'button', class: 'mdlg-pick', onclick: () => done(c.value) }, h('b', {}, c.label), c.note ? h('small', {}, c.note) : null));
     const noB = cancel ? h('button', { type: 'button', class: 'mdlg-no', onclick: () => done(value) }, cancel) : null;
     const form = h('form', { onsubmit: async e => {
-      e.preventDefault();
+      e.preventDefault(); if (!okB) return;
       const r = await onOk(okB);
       if (r?.error) { err.textContent = r.error; err.hidden = false; field?.focus(); return; }
       if (r) done(r.value);
     } },
       h('div', { class: 'mdlg-head' }, h('span', { class: 'mdlg-ic', 'aria-hidden': 'true' }, ICON[kind]), h('h3', { id, dir: 'auto' }, title || t.title)),
       h('div', { class: 'mdlg-body' }, paras.map(p => h('p', { dir: 'rtl' }, p)),
-        t.items.length ? h('ul', { class: 'mdlg-items' }, t.items.map(x => h('li', { dir: 'rtl' }, x))) : null, body, field, err),
+        t.items.length ? h('ul', { class: 'mdlg-items' }, t.items.map(x => h('li', { dir: 'rtl' }, x))) : null, body, picks ? h('div', { class: 'mdlg-picks' }, picks) : null, field, err),
       h('div', { class: 'mdlg-foot' }, okB, noB));
     d.append(form);
     // الضغط بره الكارت يقفل، إلا لو فيه كتابة ممكن تضيع
@@ -63,7 +64,7 @@ function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value 
     d.addEventListener('click', e => { e.stopPropagation(); if (e.target === d && downOut && !field) done(value); });
     d.addEventListener('close', () => { d.remove(); resolve(result); });
     document.body.append(d); d.showModal();
-    (field || (danger && noB) || okB).focus();
+    (field || (danger && noB) || okB || picks[0]).focus();
     if (field?.select) field.select();
   });
 }
@@ -75,6 +76,8 @@ export const uiAction = (text, run, o = {}) => open({ cancel: 'بعدين', tone
   let p; try { p = Promise.resolve(run()); } catch (e) { p = Promise.reject(e); } // run() جوه الضغطة على طول
   return p.then(() => ({ value: true }), e => { b.disabled = false; return { error: e.message || String(e) }; });
 } });
+// اختيار من كذا طريق: كل اختيار زرار { value, label, note }. بيرجّع value، أو null لو لغى.
+export const uiChoice = (text, choices, o = {}) => open({ cancel: 'إلغاء', tone: 'ask', ...o, text, choices, value: null });
 // حوار بمحتوى خاص (field) وحفظ جواه: onOk بيرجّع { value } أو { error }، والكلام مايضيعش لو الحفظ وقع
 export const uiSheet = (text, o = {}) => open({ cancel: 'إلغاء', tone: 'ask', value: null, ...o, text });
 export const uiAlert = (text, o = {}) => open({ ...o, text, onOk: () => ({ value: undefined }) });

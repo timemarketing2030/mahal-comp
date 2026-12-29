@@ -826,6 +826,9 @@ main img, main video { max-width:100%; }
 .mdlg-in { width:100%; border:1px solid #cfc9bd; border-radius:12px; padding:11px 12px; font:inherit; font-size:16px; background:#fff; color:inherit; margin:4px 0; resize:vertical; }
 .mdlg-in:focus { outline:2px solid var(--tone); outline-offset:0; border-color:transparent; }
 .mdlg-body > .mdlg-err { color:#b3261e; font-size:.9em; margin:4px 0; }
+.mdlg-picks { display:grid; gap:10px; margin:8px 0 2px; }
+.mdlg-pick { display:grid; gap:3px; width:100%; min-height:56px; padding:11px 14px; border:1px solid var(--line); border-radius:14px; background:#fff; color:var(--ink); text-align:start; white-space:normal; cursor:pointer; }
+.mdlg-pick small { color:var(--muted); font-weight:400; } .mdlg-pick:hover, .mdlg-pick:focus-visible { border-color:var(--brand); background:#faf8f4; outline:0; }
 .mdlg-foot { display:flex; gap:10px; padding:14px 20px 20px; }
 .mdlg-foot button { flex:1; min-height:46px; padding:8px 14px; border-radius:12px; border:1px solid var(--line); background:#fff; color:var(--ink); font-weight:600; cursor:pointer; }
 .mdlg-foot .mdlg-ok { background:var(--brand); border-color:var(--brand); color:#fff; } .mdlg.danger .mdlg-ok { background:#b3261e; border-color:#b3261e; }

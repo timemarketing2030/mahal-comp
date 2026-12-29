@@ -1,6 +1,7 @@
 // صف قناة في البراند (متجر، دفع، شحن): حالتها وربطها وسحبها. نفس الصف في «الإدارة ← البراند» وفي «إدارة البراند» بتاعة مالك البراند.
 // اللي بيختلف بينهم هو طريق الحفظ (ops): مدير النظام بيكتب مستند البراند، ومالك البراند عن طريق السيرفر (brandSetup).
 import { h } from '../core/ui.js';
+import { openLink } from '../core/open-link.js';
 import { uiAlert, uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS, CAPABILITY_LABELS, CONNECT_FIELDS } from '../connectors/index.js';
 import { guideBox } from '../connectors/guides.js';
@@ -60,12 +61,13 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
       const m2 = h('p', { class: 'small' });
       const btn = h('button', { class: 'primary', onclick: async () => {
         if (!site.value.trim()) { m2.textContent = '⚠️ اكتب لينك المتجر.'; m2.className = 'small err'; return; }
-        btn.disabled = true; btn.textContent = 'بيفتح ووردبريس…';
-        try { const r = await store.call('wooAuthStart', { brandId: b.id, index: i, url: site.value.trim() }); location.href = r.url; }
-        catch (e) { m2.textContent = '⚠️ ' + e.message; m2.className = 'small err'; btn.disabled = false; btn.textContent = '🔗 اربط بضغطة'; }
+        btn.disabled = true; m2.textContent = '';
+        try { if (await openLink(async () => (await store.call('wooAuthStart', { brandId: b.id, index: i, url: site.value.trim() })).url, { redraw }) === 'here') return; }
+        catch (e) { m2.textContent = '⚠️ ' + e.message; m2.className = 'small err'; }
+        btn.disabled = false;
       } }, '🔗 اربط بضغطة');
       return h('div', { class: 'shared-key' }, h('div', { class: 'chips' }, site, btn),
-        h('p', { class: 'muted small' }, 'هيفتحلك صفحة موافقة في ووردبريس (لازم تكون داخل كأدمن). دوس «Approve» وهترجع هنا والمتجر متربط، من غير ما تنسخ أي مفاتيح.'), m2,
+        h('p', { class: 'muted small' }, 'هيفتحلك صفحة موافقة في ووردبريس، هنا أو على متصفح تاني داخل عليه كأدمن. دوس «Approve» والمتجر يتربط، من غير ما تنسخ أي مفاتيح.'), m2,
         h('p', { class: 'muted small' }, 'أو بالمفاتيح يدوي:'));
     })() : null;
     // تيك توك شوب: تطبيق المنصة بيتسجّل مرة واحدة (App key/secret + Service ID)، وبعدين أي براند بيوافق بضغطة
@@ -74,9 +76,10 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
       const appBox = h('div');
       const m3 = h('p', { class: 'small' });
       const btn = h('button', { class: 'primary', onclick: async () => {
-        btn.disabled = true; btn.textContent = 'بيفتح تيك توك شوب…'; m3.textContent = '';
-        try { const r = await store.call('ttsAuthStart', { brandId: b.id, index: i, ...app }); location.href = r.url; }
-        catch (e) { m3.textContent = '⚠️ ' + e.message; m3.className = 'small err'; btn.disabled = false; btn.textContent = '🔗 اربط بضغطة'; }
+        btn.disabled = true; m3.textContent = '';
+        try { if (await openLink(async () => (await store.call('ttsAuthStart', { brandId: b.id, index: i, ...app })).url, { redraw }) === 'here') return; }
+        catch (e) { m3.textContent = '⚠️ ' + e.message; m3.className = 'small err'; }
+        btn.disabled = false;
       } }, '🔗 اربط بضغطة');
       store.call('ttsAppStatus', { brandId: b.id }).then(r => appBox.replaceChildren(r.ready
         ? h('p', { class: 'muted small' }, '✅ تطبيق المنصة متسجّل. دوس «اربط بضغطة»، ادخل بحساب صاحب المتجر على تيك توك شوب، ووافق.')

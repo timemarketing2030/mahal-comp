@@ -1,5 +1,6 @@
 // الإدارة ← «حسابات السوشيال»: ربط مباشر بضغطة لكل منصة، وجنب كل حساب البراند بتاعه.
 import { h, card } from '../core/ui.js';
+import { openLink } from '../core/open-link.js';
 import { uiConfirm } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 const NET = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: 'تيك توك', youtube: 'يوتيوب', snapchat: 'سناب' };
@@ -51,7 +52,8 @@ export async function socialAccountsView({ store }, redraw) {
   try { st = await store.call('socialConnect', { action: 'status' }); } catch (e) { return card('حسابات السوشيال (ربط مباشر)', notice, h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
   const brands = (await store.brands().catch(() => [])).filter(b => !b.archived), msg = h('p', { class: 'small err' });
   const up = st.snapReady ? null : await store.call('oneup', { action: 'status' }).catch(() => null);
-  const act = async (el, data) => { el.disabled = true; msg.textContent = ''; try { const r = await store.call('socialConnect', data); if (r.url) location.href = r.url; else await redraw(); } catch (e) { msg.textContent = '⚠️ ' + e.message; el.disabled = false; } };
+  const act = async (el, data) => { el.disabled = true; msg.textContent = ''; try { await store.call('socialConnect', data); await redraw(); } catch (e) { msg.textContent = '⚠️ ' + e.message; el.disabled = false; } };
+  const link = async (el, conn) => { el.disabled = true; msg.textContent = ''; try { if (await openLink(async () => (await store.call('socialConnect', { action: 'start', conn })).url, { redraw }) === 'here') return; } catch (e) { msg.textContent = '⚠️ ' + e.message; } el.disabled = false; };
   // طريق النشر لكل حساب: من المنصة مباشرة أو عن طريق OneUp
   const direct = a => { if (!a.canPublish) return h('small', { class: 'muted soc-direct' }, 'النشر المباشر: محتاج تجدّد الربط بصلاحية النشر.');
     const set = on => store.call('socialConnect', { action: 'direct', key: a.key, on }).then(() => { box.checked = on; });
@@ -68,7 +70,7 @@ export async function socialAccountsView({ store }, redraw) {
     return h('li', {}, h('span', {}, h('b', {}, NET[a.net]), ' ', a.name, a.lastError ? h('small', { class: 'err' }, ' ⚠️ ' + a.lastError) : null), ' ', sel, ' ', del, direct(a)); };
   return card('حسابات السوشيال (ربط مباشر)', notice,
     h('p', { class: 'muted small' }, 'من هنا بتيجي أرقام ومنشورات وتعليقات قسم «السوشيال» في كل براند، والنشر المباشر من الاستوديو. الموافقة بتتفتح بحسابك على المنصة نفسها، والمفاتيح بتفضل على السيرفر.'),
-    st.conns.map(c => { const go = h('button', { class: 'primary', disabled: !c.hasSecret || (c.needsConfig && !st.metaConfigId) || (c.needsFlag && !st[c.needsFlag]), onclick: () => act(go, { action: 'start', conn: c.id }) }, c.needsFlag && !st[c.needsFlag] ? '🔗 الربط المباشر (مستني الموافقة)' : c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة');
+    st.conns.map(c => { const go = h('button', { class: 'primary', disabled: !c.hasSecret || (c.needsConfig && !st.metaConfigId) || (c.needsFlag && !st[c.needsFlag]), onclick: () => link(go, c.id) }, c.needsFlag && !st[c.needsFlag] ? '🔗 الربط المباشر (مستني الموافقة)' : c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة');
       const cfg = c.needsConfig ? h('input', { dir: 'ltr', inputmode: 'numeric', value: st.metaConfigId || '', placeholder: 'Configuration ID', 'aria-label': 'رقم تكوين ميتا' }) : null, save = cfg ? h('button', { class: 'soc-b', onclick: () => act(save, { action: 'config', configId: cfg.value.trim() }) }, 'احفظ الرقم') : null;
       return h('div', { class: 'connect-box' }, h('p', {}, h('b', {}, c.name)), h('p', { class: 'muted small' }, NOTE[c.id]), c.hasSecret ? null : h('p', { class: 'small err' }, 'لزق سيكرت التطبيق الأول من «حسابات الإعلانات».'),
         cfg ? h('details', { open: !st.metaConfigId }, h('summary', {}, 'رقم تكوين ميتا (مرة واحدة)'), h('p', { class: 'small' }, 'من تطبيق Mahal Comp في ', h('a', { href: 'https://developers.facebook.com/apps/', target: '_blank', rel: 'noopener' }, 'مطوّري ميتا ↗'), ': تسجيل الدخول للأعمال ← التكوينات ← تكوين جديد بتوكن «مستخدم نظام»، بالصلاحيات دي:'),

@@ -329,7 +329,7 @@ function brandEditor(b, store, refresh, redraw, go) {
         h('input', { value: b.identity.logoUrl || '', placeholder: brandLogoUrl(b) ? 'اللوجو الافتراضي شغال — حط رابط صورة تانية لو عايز تغيّره' : 'رابط صورة اللوجو (https://…png)', dir: 'ltr', style: 'flex:1;min-width:220px',
           onchange: e => { const v = e.target.value.trim(); if (v && !/^https:\/\//.test(v)) { e.target.value = b.identity.logoUrl || ''; return uiAlert('الرابط لازم يبدأ بـ https://', { tone: 'warn' }); } b.identity.logoUrl = v; save(true, 'غيّر اللوجو'); } })),
       h('details', {}, h('summary', { class: 'small' }, 'الرمز الاحتياطي (لو صورة اللوجو ماحملتش)'), pick)],
-    channels: () => [channels, b.modules?.fulfillment?.enabled ? fulfillmentLink(b, store) : null, b.modules?.ads?.enabled ? storeReportsLink(b, store) : null,
+    channels: () => [channels, b.modules?.fulfillment?.enabled ? fulfillmentLink(b, store) : null, b.modules?.ads?.enabled ? storeReportsLink(b, store, { openGoogle: () => go('google') }) : null,
       h('p', { class: 'muted small' }, '«ربط» بيجرّب البيانات على السيرفر، ولو نجحت الحالة بتبقى «متوصلة». «إيقاف» = القناة ماتتحسبش في البراند مؤقتًا.'),
       h('details', { class: 'rules-group' }, h('summary', {}, '📘 دليل الربط وكل المنصات اللي المنصة بتدعمها'), guidesPage(), lazy(connectors))],
     modules: () => [mods, ...modConfig, h('h4', { style: 'margin-top:18px' }, '📏 قواعد الشغل'), rulesBox(b, store, redraw)],

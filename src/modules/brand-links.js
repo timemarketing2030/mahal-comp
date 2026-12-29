@@ -1,6 +1,7 @@
 // ربط الإعلانات والسوشيال من «إدارة البراند»: مالك البراند بيوافق بحسابه هو، والربط لبراندُه بس (scope).
 // تطبيقات المطوّر بتاعة المنصة ومفاتيحها عند مدير النظام، ومابتظهرش هنا. نفس الحدود على السيرفر (functions/src/brand-setup.js).
 import { h, card, empty } from '../core/ui.js';
+import { openLink } from '../core/open-link.js';
 import { uiAlert, uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 
@@ -20,9 +21,10 @@ export function linkNotice(k) {
   return h('p', { class: v === 'ok' ? 'small ok' : 'small err' }, v === 'ok'
     ? n === 1 ? '✅ اتربط الحساب.' : `✅ اتربطت. لقينا ${n} حساب، علّم على اللي يخص البراند.` : `⚠️ الربط ماكملش: ${q.get('m') || ''}`);
 }
-const opener = (label, ready, start) => { const b = h('button', { type: 'button', class: 'primary', disabled: !ready, onclick: async () => {
-  b.disabled = true; b.textContent = 'بيفتح صفحة الموافقة…';
-  try { location.href = (await start()).url; } catch (e) { b.disabled = false; b.textContent = label; uiError(e.message); } } }, label); return b; };
+const opener = (label, ready, start, redraw) => { const b = h('button', { type: 'button', class: 'primary', disabled: !ready, onclick: async () => {
+  b.disabled = true;
+  try { if (await openLink(async () => (await start()).url, { redraw }) === 'here') { b.textContent = 'بيفتح صفحة الموافقة…'; return; } } catch (e) { uiError(e.message); }
+  b.disabled = false; } }, label); return b; };
 const notReady = () => h('p', { class: 'muted small' }, 'المنصة دي لسه بتتجهّز عند مدير النظام، وأول ما تجهز الزرار هيشتغل.');
 
 // سطر حساب: علامة «ده بتاع البراند». اللي رابطه مدير النظام بيظهر من غير علامة
@@ -49,7 +51,7 @@ export function adsLinks({ store, brand, list, redraw }) {
         p.lastError ? h('p', { class: 'small err' }, '⚠️ ' + p.lastError) : null,
         p.accounts.length ? h('ul', { class: 'list' }, p.accounts.map(a => accountRow(a, `${a.currency || ''}${a.lastSync ? ' · آخر سحب ' + when(a.lastSync) : ''}`, on => call('adAccountSet', { key: a.key, on })))) : null,
         p.ready ? null : notReady(),
-        h('div', { class: 'chips' }, opener(linked ? '🔗 اربط تاني' : '🔗 اربط بضغطة', p.ready, () => call('adOAuthStart', { platform: p.id })), linked ? pull : null,
+        h('div', { class: 'chips' }, opener(linked ? '🔗 اربط تاني' : '🔗 اربط بضغطة', p.ready, () => call('adOAuthStart', { platform: p.id }), redraw), linked ? pull : null,
           linked ? h('button', { type: 'button', class: 'link danger', onclick: async () => {
             if (!await uiConfirm(`تفصل ${p.name}؟ السحب هيقف، والأرقام اللي اتسحبت بتفضل.`, { ok: 'افصل', danger: true })) return;
             try { await store.call('brandSetup', { brandId: brand.id, action: 'adsOff', platform: p.id }); await redraw(); } catch (e) { uiError(e.message); } } }, 'افصل') : null));
@@ -75,6 +77,6 @@ export function socialLinks({ store, brand, conns, redraw }) {
       h('p', { class: 'muted small' }, NOTE[c.id] || ''),
       c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null,
       c.oneup?.length ? h('p', { class: 'small' }, `${c.oneup.join('، ')}: بينشر عن طريق OneUp لحد ما الربط المباشر يتفعّل.`) : c.ready ? null : notReady(),
-      c.oneup?.length ? null : h('div', { class: 'chips' }, opener(c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة', c.ready, () => call({ action: 'start', conn: c.id }))))),
+      c.oneup?.length ? null : h('div', { class: 'chips' }, opener(c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة', c.ready, () => call({ action: 'start', conn: c.id }), redraw)))),
     conns.length ? null : empty('مفيش منصات متاحة.'));
 }
