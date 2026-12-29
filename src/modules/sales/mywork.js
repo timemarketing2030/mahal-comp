@@ -270,18 +270,20 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
         const b = F.writeBatch(db), cref = F.doc(col('contacts'));
         const lref = F.doc(db, 'leads', phone + '__' + em.replace(/[^a-z0-9]/gi, '_'));
         const ld = await R.one('leads', lref.id).catch(() => null);
-        b.set(cref, { p: phone, n: c.n, c: c.c || '', rep: em, repName: name, at: F.serverTimestamp(), when: w, day: today, st, order: o, verified: false, next: nx || '', note: n,
+        const own = P.ownedBy(await R.one(cart ? 'carts' : 'customers', cart ? cart.id : c.id).catch(x => { if (x.code === 'permission-denied') return null; throw x; }), em);
+        b.set(cref, { p: phone, n: c.n || '', c: c.c || '', rep: em, repName: name, at: F.serverTimestamp(), when: w, day: today, st, order: o, verified: false, next: nx || '', note: n,
           interest: interest.value.trim().slice(0, 200), objection: obj.value, value: 0, tpl: (tpls[+tplSel.value] || {}).n || '', hasProof: !!shot, ...(shot ? {} : { proofBy: 'wa-open' }),
           ...(opts.replaces ? { replaces: opts.replaces } : {}), ...(cart ? { cart: cart.id, cartTotal: cart.total } : {}) });
         if (shot) b.set(F.doc(db, 'proofs', cref.id), { rep: em, proof: shot });
-        if (cart) b.update(F.doc(db, 'carts', cart.id), { st, next: nx || '', lc: today, ln: n.slice(0, 120), ...(cart.firstContact ? {} : { firstContact: new Date().toISOString() }), ...(st === 'sold' ? { repOrder: o } : {}) });
-        else b.update(F.doc(db, 'customers', c.id), { st, next: nx || null, lc: today, ln: n.slice(0, 120) });
+        // اتنقل لزميل بعد ما اتبعتله: التقرير بيتسجل (وبيفك قفل الإرسال) من غير لمس كارت العميل، لأن القواعد بترفض الحفظة كلها
+        if (own && cart) b.update(F.doc(db, 'carts', cart.id), { st, next: nx || '', lc: today, ln: n.slice(0, 120), ...(cart.firstContact ? {} : { firstContact: new Date().toISOString() }), ...(st === 'sold' ? { repOrder: o } : {}) });
+        else if (own) b.update(F.doc(db, 'customers', c.id), { st, next: nx || null, lc: today, ln: n.slice(0, 120) });
         if (st === 'sold') b.set(F.doc(db, 'followups', 'r' + o), { p: phone, n: c.n, c: c.c || '', rep: em, via: cart ? 'cart' : 'cust', soldBy: em, order: o, value: 0, orderAt: today, due: addDays(30), type: 'sat', status: 'wait', tries: 0, src: 'rep' });
         if (!cart && (plan.ids || []).includes(c.id) && !(plan.done || []).includes(c.id)) { plan.done = [...(plan.done || []), c.id]; b.update(F.doc(db, 'plans', plan.id || `${em}__${today}`), { done: plan.done }); }
         await b.commit(); await markLogged(phone); bump(opts.replaces ? null : (cart ? 'carts' : 'cust'), st === 'sold');
-        try { const lb = F.writeBatch(db); if (leadWrite(lb, lref, ld, { p: phone, n: c.n, c: c.c }, st, { when: w, wDay, note: n, ord: o, cid: cref.id })) await lb.commit(); } catch (x) { console.warn('lead', x); }
+        if (own || ld || st === 'sold') try { const lb = F.writeBatch(db); if (leadWrite(lb, lref, ld, { p: phone, n: c.n, c: c.c }, st, { when: w, wDay, note: n, ord: o, cid: cref.id })) await lb.commit(); } catch (x) { console.warn('lead', x); }
         if (cart) Object.assign(cart, { st, next: nx || '', lc: today, ln: n, firstContact: cart.firstContact || new Date().toISOString() }); else Object.assign(c, { st, next: nx, ln: n });
-        close(); toast(st === 'sold' ? 'اتسجلت البيعة ✓' : LEAD_ST.includes(st) ? `اتسجل ✓ — ودخل متابعاتك ${leadWin} أيام` : 'اتسجل ✓'); reload();
+        close(); toast(st === 'sold' ? 'اتسجلت البيعة ✓' : !own && !ld ? 'اتسجل ✓ — العميل مش في قايمتك دلوقتي، فمش هيدخل متابعاتك' : LEAD_ST.includes(st) ? `اتسجل ✓ — ودخل متابعاتك ${leadWin} أيام` : 'اتسجل ✓'); reload();
       } catch (x) { save.disabled = false; msg.textContent = 'ما اتحفظش: ' + (x.code || x.message); }
     };
     close = dialog(h('b', { style: 'font-size:1.15em' }, c.n || phone), h('div', { class: 'muted small', dir: 'ltr', style: 'text-align:end' }, '+' + phone),
