@@ -4,7 +4,9 @@
 import { h, card, empty, brandLogo } from '../core/ui.js';
 import { taskRow, taskBoard, collectTasks, stillLoading } from './home.js';
 import { moduleById } from './index.js';
-import { modulesFor, isLeader } from '../core/permissions.js';
+import { modulesFor, isLeader, homeOrders } from '../core/permissions.js';
+import { recentOrders } from './order-items.js';
+import { STATUS } from './orders.js';
 import { isSaudi } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
 import { markViewed } from '../core/task-stage.js';
@@ -56,6 +58,14 @@ function doneBox(store, user, refresh) {
   return d;
 }
 
+// آخر طلبات البراند لمديره في أول صفحة بيفتحها (طلب اسلام 29-12: كانت في رئيسية البراند بس، ومدير البراند بيفتح على «صفحتي»).
+// بالدور لأي براند (homeOrders في permissions.js).
+function ordersCard(store, member, b, many) {
+  const last = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
+  recentOrders({ store, member, brand: b, max: many ? 3 : 6, STATUS }).then(el => last.replaceChildren(el), () => last.replaceChildren(h('div', { class: 'muted small' }, 'الطلبات مش متاحة دلوقتي.')));
+  return h('section', { class: 'card ro-card' }, h('h3', {}, many ? `📦 آخر طلبات ${b.name} ` : '📦 آخر الطلبات ', h('a', { class: 'small', href: `#/${b.id}/orders` }, 'كل الطلبات ←')), last);
+}
+
 export async function render(ctx) {
   const { store, user, member, brands } = ctx;
   const wrap = h('div', { class: 'grid' });
@@ -88,6 +98,7 @@ export async function render(ctx) {
     const c = card(null, h('h3', { class: 'my-brand' }, h('a', { href: `#/${b.id}/home` }, brandLogo(b, 28), ' ', b.name), brands.length > 1 ? null : h('span', { class: 'muted small' }, ' · شغلك النهارده')), box);
     c.style.gridColumn = '1 / -1';
     wrap.append(c);
+    if (homeOrders(member, b)) wrap.append(ordersCard(store, member, b, brands.length > 1));
     collectTasks({ store, brand: b, member, user, mine, onPart: items => items.length && box.replaceChildren(taskBoard(store, b, member, items), stillLoading()) }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); })
       .catch(() => box.lastChild?.remove());
   }

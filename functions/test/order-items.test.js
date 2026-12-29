@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { imageDocs, imageQueries, itemImages, piecesOf } from '../../src/modules/order-items.js';
-import { modulesFor, ordersOnly, inFocus } from '../../src/core/permissions.js';
+import { modulesFor, ordersOnly, inFocus, homeOrders } from '../../src/core/permissions.js';
 
 test('صورة منتج الطلب: نسخة المنصة بالرقم ثم بالكود ثم الكتالوج', () => {
   assert.deepEqual(imageDocs('salla', { productRef: '9', sku: 'Oud 1' }), [['remote', 'salla_9'], ['remote', 'salla_Oud 1'], ['items', 'Oud_1']]);
@@ -40,4 +40,13 @@ test('مدير البراند بيشوف الطلبات حتى لو مركّز �
   assert.ok(!ids(m, { ...b, modules: { products: { enabled: true } } }).includes('channels'));
   assert.ok(!ids({ email: 'v', brands: { b: { focus: ['products'], modules: { orders: 'viewer', products: 'viewer' } } } }).includes('channels'));
   assert.ok(!ids({ ...m, hideMods: ['channels'] }).includes('channels'));
+});
+
+test('«آخر الطلبات» في صفحتي: لمدير البراند في برانده بس، ووكومرس زي سلة', () => {
+  const b = (id, type, on = true) => ({ id, modules: { orders: { enabled: on } }, channels: [{ type, status: 'on' }] });
+  const m = { email: 'm', brands: { b: { manager: true, modules: {} }, c: { modules: { orders: 'viewer' } } } };
+  assert.ok(homeOrders(m, b('b', 'woocommerce'))); assert.ok(homeOrders(m, b('b', 'salla')));
+  assert.ok(homeOrders({ brands: { b: { manager: true, focus: ['content'] } } }, b('b', 'woocommerce')));
+  assert.ok(!homeOrders(m, b('c', 'salla')) && !homeOrders(m, b('x', 'salla')) && !homeOrders(m, b('b', 'salla', false)));
+  assert.ok(!homeOrders({ ...m, hideMods: ['channels'] }, b('b', 'salla')));
 });
