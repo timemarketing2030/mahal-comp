@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
 import { matchCity, parseAddress, amazonRecipientOf, missingOf, channelRules, channelHold, payNeed, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
-import { aramexShip, channelPlan, channelBoard, addChannelOrders, setPayOk, setInvoice, bundleOriginalInvoices } from '../src/bundles.js';
+import { channelShip, channelPlan, channelBoard, addChannelOrders, setPayOk, setInvoice, bundleOriginalInvoices, bundleLabels } from '../src/bundles.js';
+import { TESTERS } from '../src/connectors/index.js';
 import { packView } from '../src/packing.js';
 import { SKIP_COLLECTIONS } from '../src/backup-model.js';
 
@@ -75,18 +76,18 @@ test('البوليصة بتطلع مرة واحدة وتدخل تجميعة ال
   await withAramex(okShip, async sent => {
     const plan = await channelPlan(db, 'w', 'b', 'amazon', RULES);
     assert.deepEqual([plan.orders.length, plan.orders[0].to.city, plan.orders[0].filled, plan.auto.ok], [1, 'Jeddah', false, false]);
-    const r = await aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me');
+    const r = await channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me');
     assert.equal(r.awb, '777');
     const row = D[`${B}/bundles/${r.bundle}`].orders[0];
     assert.deepEqual([row.ref, row.tracking, row.labelUrl], ['402-1', '777', 'https://x/l.pdf']);
-    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /قبل كده/);
+    await assert.rejects(channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /قبل كده/);
     assert.equal(sent.length, 1);
     assert.equal((await channelPlan(db, 'w', 'b', 'amazon', RULES)).orders.length, 0);
   });
 });
 
 test('النت قطع وسط الإصدار: مايتصدرش تاني على طول. وأرامكس رفضت: يتجرب تاني عادي', async () => {
-  let D = seed(), db = memDb(D); const ship = () => aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me');
+  let D = seed(), db = memDb(D); const ship = () => channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me');
   await withAramex(() => { throw new Error('timeout'); }, async sent => { await assert.rejects(ship(), /أوصل/); await assert.rejects(ship(), /راجع حسابك/); assert.equal(sent.length, 1); });
   D = seed(); db = memDb(D);
   await withAramex(() => new Response(JSON.stringify({ HasErrors: true, Notifications: [{ Code: 'X', Message: 'bad' }], Shipments: [] })), async () => assert.rejects(ship()));
@@ -96,8 +97,8 @@ test('النت قطع وسط الإصدار: مايتصدرش تاني على ط
 test('قاعدة المنصة بتوقف الطلب من السيرفر، والبيانات الناقصة مابتوصلش لأرامكس', async () => {
   const D = seed(), db = memDb(D); D[`${B}/orders/a1`].payment = { method: 'COD' };
   await withAramex(okShip, async sent => {
-    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, { ...RULES, cod: 'hold' }, 'me'), /موقوف/);
-    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: { ...TO, phone: '' } }, RULES, 'me'), /الجوال/);
+    await assert.rejects(channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, { ...RULES, cod: 'hold' }, 'me'), /موقوف/);
+    await assert.rejects(channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: { ...TO, phone: '' } }, RULES, 'me'), /الجوال/);
     assert.equal(sent.length, 0);
   });
 });
@@ -110,7 +111,7 @@ test('ملاحظة على طلب المنصة: «وقّف» بيمنع إصدا�
   assert.equal((await channelBoard(db, 'w', 'b', 'amazon')).notes['402-1'].text, 'مستنيين رد');
   await withAramex(okShip, async sent => {
     assert.match((await channelPlan(db, 'w', 'b', 'amazon', RULES)).orders[0].hold, /مستنيين رد — رحاب/);
-    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /موقوف/);
+    await assert.rejects(channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /موقوف/);
     assert.equal(sent.length, 0);
   });
   await assert.rejects(addChannelOrders(db, 'w', 'b', 'amazon', ['402-1'], 'me'), /موقوف/);
@@ -135,7 +136,7 @@ test('طلب منصة عند خدمة العملاء: واقف عن الإصدا
     assert.equal(await plan(), null);
     task('t', { channel: 'amazon' });
     assert.match(await plan(), /خدمة العملاء \(رحاب\)/);
-    await assert.rejects(aramexShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /خدمة العملاء/);
+    await assert.rejects(channelShip(db, 'w', 'b', { channel: 'amazon', number: '402-1', to: TO }, RULES, 'me'), /خدمة العملاء/);
     await assert.rejects(addChannelOrders(db, 'w', 'b', 'amazon', ['402-1'], 'me'), /خدمة العملاء/);
     assert.equal(sent.length, 0);
     D['w/tasks/t'].done = true; assert.equal(await plan(), null);
@@ -158,4 +159,74 @@ test('تحويل بنكي على متجر ووكومرس: واقف لحد ما �
   await setPayOk(db, 'w', 'b', 'woocommerce', '55', false, R, me); await assert.rejects(add(), /الفلوس وصلت/);
   await setPayOk(db, 'w', 'b', 'woocommerce', '55', true, R, me); assert.equal((await add()).added, 1);
   await assert.rejects(setPayOk(db, 'w', 'b', 'woocommerce', '99', true, R, me), /مفتوح/);
+});
+
+// ===== سحاب (Logestechs) على متجر ووكومرس =====
+const LT = { shipBy: 'logestechs', cod: 'issue', international: 'hold', shipWeight: 0.5 };
+const ltSeed = () => ({ [B]: { channels: [{ type: 'logestechs', status: 'live', secretKey: 'lt' }, { type: 'woocommerce', status: 'live', secretKey: 'wc' }] },
+  'w/secrets/lt': { apiKey: 'psk_x', companyId: '77', companyName: 'sahab', phone: '0500000000', sender: 'متجر تجريبي' }, 'w/secrets/wc': { url: 'https://shop.test', consumerKey: 'ck_1', consumerSecret: 'cs_1' },
+  [`${B}/orders/woocommerce_9`]: { channel: 'woocommerce', externalId: '9', number: '9', status: 'new', total: 100, currency: 'SAR', createdAt: '2026-12-26', items: [{ name: 'منتج', sku: 'A-1', qty: 2, price: 50 }], customer: { city: 'المدينة المنورة', country: 'SA' }, payment: { status: 'paid' } } });
+const wooOrder = (meta = [], city = 'المدينة المنورة') => ({ id: 9, meta_data: meta, billing: { first_name: 'عميل', last_name: 'تجريبي', phone: '+966501112222', address_1: 'فاتورة', city, country: 'SA' }, shipping: { address_1: 'شارع 3', address_2: 'حي 4', city, country: 'SA' } });
+async function withSahab({ order = wooOrder(), create = () => ({ id: 5, barcode: '9001', status: 'DRAFT' }), putFail = false, storeDown = false } = {}, fn) {
+  const real = globalThis.fetch, log = { ship: [], put: [], keys: new Set() }, J = (b, st = 200) => new Response(JSON.stringify(b), { status: st });
+  const pdf = await PDFDocument.create(); pdf.addPage(); const bytes = Buffer.from(await pdf.save());
+  globalThis.fetch = async (u, o = {}) => { const url = String(u), body = o.body ? JSON.parse(o.body) : null;
+    if (url.startsWith('https://shop.test/')) { if (storeDown) return J({ code: 'x' }, 500); if (o.method === 'POST') { if (putFail) return J({}, 403); log.put.push(body); return J({}); } return J(/include=/.test(url) ? [order] : order); }
+    if (url === 'https://files.test/l.pdf') return new Response(bytes);
+    log.keys.add(o.headers['X-API-Key'] + '|' + o.headers['company-id']);
+    if (/addresses\/cities\?/.test(url)) return J({ data: decodeURIComponent(url.split('search=')[1]) === 'المدينة' ? [{ id: 12, name: 'Madinah', arabicName: 'المدينه', regionId: 3 }, { id: 13, arabicName: 'المدينة الصناعية' }] : [] });
+    if (/ship\/request$/.test(url)) { log.ship.push(body); const r = create(); return r instanceof Response ? r : J(r); }
+    if (/packages\/pdf$/.test(url)) return J({ url: 'https://files.test/l.pdf' });
+    throw new Error('طلب مش متوقع ' + url); };
+  try { await fn(log); } finally { globalThis.fetch = real; }
+}
+const ltTo = { name: 'عميل تجريبي', phone: '0501112222', city: 'المدينة المنورة', line: 'شارع 3' };
+
+test('سحاب: بيانات العميل من المتجر، والبوليصة بتطلع مرة واحدة وتتسجل على طلب المتجر وتتطبع', async () => {
+  const D = ltSeed(), db = memDb(D), ship = () => channelShip(db, 'w', 'b', { channel: 'woocommerce', number: '9', to: ltTo }, LT, 'me');
+  await withSahab({}, async log => {
+    const p = await channelPlan(db, 'w', 'b', 'woocommerce', LT), o = p.orders[0];
+    assert.deepEqual([p.cityFree, p.auto.ok, p.from.missing.length, o.filled, o.warn], [true, true, 0, true, undefined]);
+    assert.deepEqual([o.to.name, o.to.phone, o.to.city, o.to.line], ['عميل تجريبي', '0501112222', 'المدينة المنورة', 'شارع 3، حي 4']);
+    const r = await ship(), row = D[`${B}/bundles/${r.bundle}`].orders[0], s = log.ship[0];
+    assert.deepEqual([r.awb, r.confirm, r.storeNote, row.tracking, row.courier, row.via], ['9001', null, undefined, '9001', 'سحاب', 'logestechs']);
+    assert.deepEqual([s.pkg.receiverPhone, s.pkg.shipmentType, s.pkg.cod, s.pkg.supplierInvoice, s.pkg.senderPhone, s.destinationAddress.cityId, s.destinationAddress.regionId], ['0501112222', 'REGULAR', 0, '9', '0500000000', 12, 3]);
+    assert.deepEqual([...log.keys], ['psk_x|77']);
+    assert.equal(log.put[0].meta_data.find(m => m.key === '_logestechs_order_barcode').value, '9001');
+    await assert.rejects(ship(), /قبل كده/); assert.equal(log.ship.length, 1);
+    const l = await bundleLabels(db, 'w', 'b', r.bundle); assert.deepEqual([l.pages, l.missing], [1, []]);
+  });
+  assert.ok(!JSON.stringify(D[`${B}/orders/woocommerce_9`]).includes('0501112222')); // الجوال مايتحفظش في الطلب الموحّد
+});
+
+test('سحاب: طلب اتبعت من لوحة المتجر بياخد بوليصته ومايتصدرش تاني، والملغي بيتصدر', async () => {
+  const meta = st => [{ key: '_logestechs_order_barcode', value: '555' }, { key: '_logestechs_order_status', value: st }];
+  const go = D => channelShip(memDb(D), 'w', 'b', { channel: 'woocommerce', number: '9', to: ltTo }, LT, 'me');
+  await withSahab({ order: wooOrder(meta('DRAFT')) }, async log => { const D = ltSeed();
+    assert.equal((await channelPlan(memDb(D), 'w', 'b', 'woocommerce', LT)).orders[0].had, '555');
+    const r = await go(D); assert.deepEqual([r.awb, r.reused, log.ship.length, log.put.length], ['555', true, 0, 0]); });
+  await withSahab({ order: wooOrder(meta('CANCELLED')) }, async log => { assert.equal((await go(ltSeed())).awb, '9001'); assert.equal(log.ship.length, 1); });
+  await withSahab({ order: wooOrder([{ key: '_logestechs_order_status', value: 'DRAFT' }]) }, async log => { await assert.rejects(go(ltSeed()), /من غير رقم/); assert.equal(log.ship.length, 0); });
+  await withSahab({ storeDown: true }, async log => { await assert.rejects(go(ltSeed()), /نتأكد من المتجر/); assert.equal(log.ship.length, 0); }); // مش عارفين = مانصدرش
+});
+
+test('سحاب: مدينة مش معروفة بتقف بأقرب أسماء، والرفض بيتعاد، والرد المجهول مابيتعادش على طول', async () => {
+  let D = ltSeed(); const go = (to = {}) => channelShip(memDb(D), 'w', 'b', { channel: 'woocommerce', number: '9', to: { ...ltTo, ...to } }, LT, 'me');
+  await withSahab({ order: wooOrder([], 'قرية بعيدة') }, async log => {
+    const o = (await channelPlan(memDb(D), 'w', 'b', 'woocommerce', LT)).orders[0]; assert.equal(o.to.city, ''); assert.match(o.warn, /قرية بعيدة/);
+    await assert.rejects(go({ city: 'قرية بعيدة' }), /مش لاقية مدينة/); assert.equal(log.ship.length, 0); });
+  await withSahab({ create: () => new Response(JSON.stringify({ error: 'رصيد' }), { status: 400 }) }, async () => { await assert.rejects(go(), /رصيد/); });
+  await withSahab({ putFail: true }, async () => { const r = await go(); assert.equal(r.awb, '9001'); assert.match(r.storeNote, /ماتسجلش/); });
+  for (const create of [() => { throw new Error('timeout'); }, () => new Response('x', { status: 502 }), () => ({ id: 5 })]) { D = ltSeed();
+    await withSahab({ create }, async log => { await assert.rejects(go()); await assert.rejects(go(), /راجع حسابك/); assert.equal(log.ship.length, 1); }); }
+  await assert.rejects(channelShip(memDb(ltSeed()), 'w', 'b', { channel: 'woocommerce', number: '9', to: ltTo }, { ...LT, shipBy: 'platform' }, 'me'), /لوحة المنصة/);
+});
+
+test('سحاب: اختبار الربط بيقرا بيانات الحساب، والمفتاح الغلط برسالة واضحة', async () => {
+  const real = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ data: { company: { id: 77, name: 'sahab' }, customer: { name: 'متجر', phone: '0500000000' }, currency: 'SAR' } }));
+    const r = await TESTERS.logestechs({ apiKey: ' psk_x ' }); assert.deepEqual([r.secret.apiKey, r.secret.companyId, r.secret.phone, r.info.account], ['psk_x', '77', '0500000000', 'سحاب (متجر)']); assert.ok(!JSON.stringify(r.info).includes('psk_'));
+    globalThis.fetch = async () => new Response('{}', { status: 401 }); await assert.rejects(TESTERS.logestechs({ apiKey: 'x' }), /رفضت المفتاح/);
+  } finally { globalThis.fetch = real; }
 });

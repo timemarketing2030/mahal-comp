@@ -7,6 +7,7 @@ import { CONNECTORS } from '../connectors/index.js';
 import { undoToast } from '../core/undo.js';
 import { picBox, itemOpts } from './order-items.js';
 import { giftCard, pickupCard, toFile, saveFiles } from './fulfillment-files.js';
+import { carrierOf } from '../shared/channel-issue-model.js';
 import { rulesFor, chIcon } from './channel-issue.js';
 import { pickupDesk } from './pickup-desk.js';
 
@@ -169,7 +170,7 @@ export async function render({ store, brand, role }) {
     h('button', { class: 'btn small', onclick: () => { Object.assign(find, { q: '', day: '', ch: '', n: 20 }); folds.clear(); qIn.value = ''; dayIn.value = ''; paint(); } }, 'امسح البحث'));
 
   const sellers = (brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type), main = !sellers.length || sellers.includes('salla') ? 'salla' : sellers[0];
-  const chansOf = () => [...new Set([main, ...(brand.channels || []).filter(c => sellers.includes(c.type) && c.type !== 'salla' && (c.status === 'live' || store.mode === 'demo') && rulesFor(brand, c.type).shipBy === 'aramex').map(c => c.type), ...(list || []).filter(b => b.status !== 'done').map(b => b.channel)])];
+  const chansOf = () => [...new Set([main, ...(brand.channels || []).filter(c => sellers.includes(c.type) && c.type !== 'salla' && (c.status === 'live' || store.mode === 'demo') && carrierOf(rulesFor(brand, c.type))).map(c => c.type), ...(list || []).filter(b => b.status !== 'done').map(b => b.channel)])];
   function draw() {
     if (!list) return root.replaceChildren(err ? empty('⚠️ ' + err) : empty('بيحمّل التجميعات…'));
     // كل منصة بتشحن من عندنا ليها خانة لوحدها جنب المتجر، وبتفتح على اللي فيها شغل

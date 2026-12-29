@@ -19,7 +19,7 @@ import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
-import { bundleGaps, channelHold, payNeed, deskHold, noteHold } from '../shared/channel-issue-model.js';
+import { CARRIERS, carrierOf, bundleGaps, channelHold, payNeed, deskHold, noteHold } from '../shared/channel-issue-model.js';
 import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -745,7 +745,7 @@ export async function render(ctx) {
   loadOthers();
 
   // طلب المنصة خرج من القايمة: في تجميعة مفتوحة، أو طلعتله بوليصة من هنا قبل كده
-  const waiting = c => { const own = rulesFor(brand, c).shipBy === 'aramex', out = new Set((mine || []).filter(b => b.channel === c).flatMap(b => b.orders.filter(o => b.status === 'open' || o.tracking || !own).map(o => o.ref)));
+  const waiting = c => { const own = !!carrierOf(rulesFor(brand, c)), out = new Set((mine || []).filter(b => b.channel === c).flatMap(b => b.orders.filter(o => b.status === 'open' || o.tracking || !own).map(o => o.ref)));
     return (others || []).filter(o => o.channel === c && !out.has(String(o.number))).sort((a, b) => String(a.shipDue || '9').localeCompare(String(b.shipDue || '9')) || String(a.createdAt).localeCompare(String(b.createdAt))); };
   const openOf = c => (mine || []).filter(b => b.channel === c && b.status === 'open');
 
@@ -788,12 +788,12 @@ export async function render(ctx) {
         o.admin ? h('a', { href: o.admin, target: '_blank', rel: 'noopener' }, `افتحه في ${chLabel(c)} ↗`) : null),
       Array.isArray(o.items) ? h('div', { class: 'muted' }, o.items.map(i => itemLine(i)).join(' · ')) : null,
       h('div', { class: 'ff-steps' },
-        r.shipBy === 'aramex' || o.tracking ? step(o.tracking, `البوليصة ${o.tracking}`, 'من غير بوليصة') : null,
+        carrierOf(r) || o.tracking ? step(o.tracking, `البوليصة ${o.tracking}`, 'من غير بوليصة') : null,
         c === 'amazon' && o.tracking ? step(o.confirmed, 'الشحن متأكد', 'الشحن لسه ماتأكدش') : null,
         r.platformInvoice === 'need' || o.invoice ? step(o.invoice, 'الفاتورة', 'الفاتورة لسه') : null),
       o.confirmError && !o.confirmed ? h('div', { class: 'ff-warn' }, `⚠️ تأكيد الشحن ماتمش: ${o.confirmError}`) : null,
       edit ? h('div', { class: 'ff-files' },
-        !o.tracking && r.shipBy === 'aramex' && live('aramex') && issuesOn(c) && b.status === 'open' ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [o.ref]) }, '🚀 أصدر بوليصته') : null,
+        !o.tracking && carrierOf(r) && live(carrierOf(r)) && issuesOn(c) && b.status === 'open' ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [o.ref]) }, '🚀 أصدر بوليصته') : null,
         c === 'amazon' && o.tracking && !o.confirmed ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { let ok = false;
           try { busy = true; draw(); const x = await store.call('bundles', { brandId: brand.id, action: 'amazonConfirm', number: o.ref }); ok = x.ok; if (ok) toast(`✓ اتأكد شحن ${o.ref} على أمازون`); else uiError(x.error); }
           catch (x) { uiError(x.message); } finally { busy = false; await load(); } if (ok) await askSend(c, b.id); } }, '📮 أكّد على أمازون') : null,
@@ -820,7 +820,7 @@ export async function render(ctx) {
   }
 
   function channelView(c) {
-    const r = rulesFor(brand, c), nm = chLabel(c), os = waiting(c), steps = stepsOf(r, c), own = r.shipBy === 'aramex', can = issuesOn(c) && role !== 'viewer';
+    const r = rulesFor(brand, c), nm = chLabel(c), os = waiting(c), steps = stepsOf(r, c), own = carrierOf(r), who = own && CARRIERS[own].name, can = issuesOn(c) && role !== 'viewer';
     const bd = boards.get(c), hold = os.map(o => [o, deskHold(bd?.handoffs?.[o.number]) || noteHold(bd?.notes?.[o.number]) || channelHold(o, r, bd?.payOk?.[o.number])]), ready = hold.filter(([, x]) => !x).map(([o]) => o), atDesk = hold.filter(([o]) => deskHold(bd?.handoffs?.[o.number])), stopped = hold.filter(x => x[1] && !atDesk.includes(x));
     const late = os.filter(o => !o.shipDue && late_(o.createdAt, r)); // اللي ليه ميعاد شحن بيتراقب بميعاده
     const page = o => c === 'amazon' ? `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}` : null;
@@ -837,7 +837,7 @@ export async function render(ctx) {
     const payBtn = o => { const need = payNeed(o, r), done = bd?.payOk?.[o.number]; if (!need || !can || !bd) return null;
       return done?.kind === need ? h('button', { class: 'btn small', disabled: busy, title: `أكّده ${done.byName || ''}`, onclick: () => setPay(o, false) }, '↩️ رجّعه لانتظار التأكيد')
         : h('button', { class: 'btn small primary', disabled: busy, onclick: () => setPay(o, true) }, need === 'bank' ? '💰 الفلوس وصلت' : '✅ راجعته، يتجهز'); };
-    const orderRow = ([o, why]) => { const src = originOf && o.attribution ? originOf(o) : null, pay = payText(o), carrier = own ? 'أرامكس' : o.shipping?.provider;
+    const orderRow = ([o, why]) => { const src = originOf && o.attribution ? originOf(o) : null, pay = payText(o), carrier = own ? who : o.shipping?.provider;
       return cardShell({ ref: o.number, who: o.customer?.name, city: o.customer?.city, ok: !why, link: (cls = '') => page(o) ? h('a', { class: 'btn small ' + cls, href: page(o), target: '_blank', rel: 'noopener' }, `افتح الطلب في ${nm} ↗`) : null,
         chips: [originChips(src || { source: nm }), carrier ? h('span', { class: 'chip' }, '🚚 ' + carrier) : null, pay ? h('span', { class: 'chip' }, '💳 ' + pay) : null,
           o.total ? h('span', { class: 'chip' }, `الإجمالي ${o.total} ${curSign()}`) : null, STATUS[o.status] ? h('span', { class: 'chip' }, STATUS[o.status][0]) : null, o.createdAt ? h('span', { class: 'muted' }, ago(o.createdAt)) : null,
@@ -845,7 +845,7 @@ export async function render(ctx) {
         items: orderItems(store, brand.id, { ...o, items: Array.isArray(o.items) ? o.items.map(i => ({ ...i, image: i.image || bd?.images?.[i.productRef || i.sku] })) : o.items }, 4, curSign()),
         state: why ? '⚠️ ' + why : own ? '✓ جاهز للإصدار' : '✓ جاهز للتجميعة',
         more: [payBtn(o), bd ? handoffLine({ ref: o.number, ch: c, handoff: bd.handoffs?.[o.number] }) : null, bd?.handoffs && !deskHold(bd.handoffs[o.number]) ? askDesk(c, o.number) : null, bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
-          why || !can ? null : own ? (live('aramex') ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'صدّره دلوقتي') : null)
+          why || !can ? null : own ? (live(own) ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'صدّره دلوقتي') : null)
             : h('button', { class: 'btn small', disabled: busy, onclick: () => addOne([o], `تضيف الطلب ${o.number} للتجميعة؟`, { ok: 'ضيفه' }) }, 'ضيفه للتجميعة دلوقتي')] }); };
     // السحب من المنصة نفسها لمدير الطلبات ومدير النظام (نفس شرط السيرفر)، وغيرهم بيقرا آخر حاجة اتسحبت
     const sync = async () => { busy = true; draw(); toast(`بيسحب الطلبات الجديدة من ${nm}…`);
@@ -855,10 +855,10 @@ export async function render(ctx) {
       { ok: 'ضيفهم للتجميعة', body: own ? h('p', { class: 'mdlg-note' }, 'ده للطلبات اللي بوليصتها طالعة من مكان تاني.') : null }) }, own ? 'ضيفهم من غير بوليصة' : `📦 ضيف الكل للتجميعة (${ready.length})`);
     return [
       h('div', { class: 'ff-actions' },
-        own && can ? h('button', { class: 'btn primary big', disabled: busy || !mine || !ready.length || !live('aramex'), onclick: () => issueChannel(c) }, `🚀 أصدر الجاهز (${ready.length})`) : null,
+        own && can ? h('button', { class: 'btn primary big', disabled: busy || !mine || !ready.length || !live(own), onclick: () => issueChannel(c) }, `🚀 أصدر الجاهز (${ready.length})`) : null,
         rulesBtn(c), h('button', { class: 'btn', disabled: busy, onclick: sync }, role === 'viewer' ? '↻ تحديث' : `🔄 حدّث من ${nm}`), add,
         R.amazonPrep !== 'off' && live(c) && os.length ? h('button', { class: 'btn', onclick: e => prepBtn(e.currentTarget, c) }, `📦 ملف تجهيز ${nm}`) : null),
-      own && !live('aramex') ? h('div', { class: 'card ff-sec warn' }, h('div', {}, `قواعد ${nm} بتقول البوليصة من أرامكس، وأرامكس مش متوصلة للبراند ده. وصّلها من الإدارة، القنوات والربط، أو غيّر القاعدة.`)) : null,
+      own && !live(own) ? h('div', { class: 'card ff-sec warn' }, h('div', {}, `قواعد ${nm} بتقول البوليصة من ${who}، و${who} مش متوصلة للبراند ده. وصّلها من الإدارة، القنوات والربط، أو غيّر القاعدة.`)) : null,
       nearBox(c), late.length ? h('div', { class: 'card ff-sec warn' }, h('strong', {}, `⏰ ${count(late.length)} متأخر`), h('div', { class: 'muted small' }, `فاتوا ${Number(r.lateHours) || 24} ساعة من غير تجهيز: ${late.map(o => o.number).join(' · ')}`)) : null,
       !others || !mine && !bundlesErr ? h('div', { class: 'card' }, h('div', { class: 'loading' }, `بيحمّل الطلبات من ${nm}…`)) : h('div', { class: 'card' }, h('strong', {}, `🟢 جاهز ${own ? 'للإصدار' : 'للتجميعة'} (${ready.length})`),
         ready.length ? ready.map(o => orderRow([o, null])) : empty('مفيش طلبات جاهزة دلوقتي ✓')),

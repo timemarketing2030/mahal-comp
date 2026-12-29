@@ -1,13 +1,13 @@
 // إصدار طلبات منصة غير المتجر الأساسي (أمازون وغيرها) + قواعد الإصدار لكل منصة. عام لأي براند وأي منصة.
 // «أصدر» بيفتح لوحة فيها كل الطلبات وبيانات المستلم (من المنصة لو بتديها، أو لصقة واحدة بتتوزع على الخانات)، وموافقة واحدة بتطلّع البوليصات كلها.
-// اللوحة <dialog> لوحدها عشان التحديث التلقائي للشاشة مايمسحش اللي بيتكتب فيها. التنفيذ كله على السيرفر (channelPlan / aramexShip في functions/src/bundles.js).
+// اللوحة <dialog> لوحدها عشان التحديث التلقائي للشاشة مايمسحش اللي بيتكتب فيها. التنفيذ كله على السيرفر (channelPlan / channelShip في functions/src/bundles.js).
 import { h, empty } from '../core/ui.js';
 import { curSign } from '../core/currency.js';
 import { uiConfirm, uiError, uiRows } from '../core/dialog.js';
 import { RULE_GROUPS, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { itemPic, itemOpts } from './order-items.js';
-import { channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
+import { CARRIERS, channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
 
 export const chLabel = c => CONNECTORS[c]?.name || c;
 export const chIcon = c => `${CONNECTORS[c]?.icon || ''} ${chLabel(c)}`.trim();
@@ -19,7 +19,8 @@ const labels = n => n === 1 ? 'بوليصة واحدة' : n === 2 ? 'بوليص�
 // only: أرقام طلبات معينة (null = كل الجاهز). بترجّع اللي اتصدر [{ number, awb, confirm }]
 export function issuePanel({ store, brand, channel, only = null }) {
   const nm = chLabel(channel), done = [];
-  let plan = null, rows = [], busy = false, timer = null;
+  const carrier = CARRIERS[rulesFor(brand, channel).shipBy] || CARRIERS.aramex;
+  let plan = null, cities = [], rows = [], busy = false, timer = null;
   return new Promise(resolve => {
     const body = h('div', { class: 'ci-body' }, h('div', { class: 'loading' }, `بيجهّز طلبات ${nm} وبيانات العملاء…`)), foot = h('div', { class: 'ci-foot' });
     const d = h('dialog', { class: 'ci', 'aria-label': `إصدار طلبات ${nm}`, oncancel: e => { if (busy) e.preventDefault(); }, onclose: () => { clearTimeout(timer); d.remove(); resolve(done); } },
@@ -38,14 +39,14 @@ export function issuePanel({ store, brand, channel, only = null }) {
     function makeRow(o) {
       const inp = (label, value, x = {}) => h('input', { value: value ?? '', 'aria-label': label, autocomplete: 'off', oninput: () => { r.typed = true; r.check(); }, ...x });
       const f = { name: inp('اسم المستلم', o.to.name), phone: inp('الجوال', o.to.phone, { dir: 'ltr', inputmode: 'tel', placeholder: '05…' }),
-        city: inp('المدينة', o.to.city, { oninput: () => { r.clash = ''; r.typed = true; r.check(); }, placeholder: o.city ? `مكتوبة في الطلب: ${o.city}` : 'اختار من القايمة', ...(o.to.country === 'SA' ? { list: 'ci-cities' } : {}) }),
+        city: inp('المدينة', o.to.city, { oninput: () => { r.clash = r.error = ''; r.typed = true; r.check(); }, placeholder: o.city ? `مكتوبة في الطلب: ${o.city}` : cities ? 'اختار من القايمة' : 'اسم المدينة', ...(o.to.country === 'SA' && cities ? { list: 'ci-cities' } : {}) }),
         line: inp('العنوان', o.to.line, { placeholder: 'الحي، الشارع، رقم المبنى' }), cod: inp('تحصيل عند الاستلام', o.cod || 0, { type: 'number', min: 0, step: '0.01', inputmode: 'decimal' }) };
       const field = (label, el, cls = '') => h('label', { class: 'ci-f ' + cls }, h('span', {}, label), el);
       const state = h('div', { class: 'ci-state', role: 'status' });
-      const r = { o, f, typed: false, awb: null, error: '', clash: '', postCode: o.to.postCode || '',
+      const r = { o, f, typed: false, awb: null, error: o.warn || '', clash: '', postCode: o.to.postCode || '',
         on: h('input', { type: 'checkbox', checked: !o.sent && !o.hold, disabled: !!o.hold, 'aria-label': `أصدر الطلب ${o.number}`, onchange: () => r.check() }),
         to: () => ({ name: f.name.value.trim(), phone: f.phone.value.trim(), city: f.city.value.trim(), line: f.line.value.trim(), postCode: r.postCode, country: o.to.country }),
-        gap: () => [...missingOf(r.to(), plan.cities), r.clash && `تأكيد المدينة: العنوان اللي لصقته في ${r.clash} والطلب في ${o.city}. لو ده عنوان الطلب فعلًا اكتب المدينة بنفسك`, !(Number(f.cod.value || 0) >= 0) && 'مبلغ التحصيل'].filter(Boolean),
+        gap: () => [...(o.had ? [] : missingOf(r.to(), cities)), r.clash && `تأكيد المدينة: العنوان اللي لصقته في ${r.clash} والطلب في ${o.city}. لو ده عنوان الطلب فعلًا اكتب المدينة بنفسك`, !(Number(f.cod.value || 0) >= 0) && 'مبلغ التحصيل'].filter(Boolean),
         set(cls, text) { state.className = 'ci-state ' + cls; state.textContent = text; },
         check() {
           if (r.awb) return;
@@ -53,12 +54,12 @@ export function issuePanel({ store, brand, channel, only = null }) {
           if (o.hold) r.set('bad', '⛔ ' + o.hold);
           else if (!r.on.checked) r.set('', o.sent ? 'اتبعت في تجميعة قبل كده من غير بوليصة من هنا. علّم عليه لو لسه محتاج بوليصة.' : 'مش هيتصدر دلوقتي');
           else if (g.length) r.set('bad', (r.error ? `⚠️ ${r.error}\n` : '') + 'ناقص: ' + g.join('، '));
-          else r.set(r.error ? 'bad' : 'ok', r.error ? '⚠️ ' + r.error : '✓ جاهز للإصدار');
+          else r.set(r.error ? 'bad' : 'ok', r.error ? '⚠️ ' + r.error : o.had ? `✓ ليه بوليصة من لوحة المتجر (${o.had})، وهيدخل التجميعة بيها من غير بوليصة جديدة` : '✓ جاهز للإصدار');
           paintFoot();
         } };
-      const paste = o.filled || o.hold ? null : h('label', { class: 'ci-f wide' }, h('span', {}, '📋 الصق العنوان هنا والخانات تتملي لوحدها'),
+      const paste = o.filled || o.hold || o.had ? null : h('label', { class: 'ci-f wide' }, h('span', {}, '📋 الصق العنوان هنا والخانات تتملي لوحدها'),
         h('textarea', { rows: 3, dir: 'auto', placeholder: `انسخ «الشحن إلى» كله من صفحة الطلب في ${nm} والصقه`, oninput: e => {
-          const p = parseAddress(e.target.value, { list: plan.cities, hint: o.city });
+          const p = parseAddress(e.target.value, { list: cities || [], hint: o.city });
           for (const k of ['name', 'phone', 'city', 'line']) if (p[k]) f[k].value = p[k];
           if (p.postCode) r.postCode = p.postCode;
           r.clash = p.clash; r.typed = true; r.check(); } }));
@@ -67,33 +68,34 @@ export function issuePanel({ store, brand, channel, only = null }) {
           h('span', { class: 'chip' }, `${o.total} ${curSign()}`), h('span', { class: 'chip' }, o.cod ? '💵 عند الاستلام' : '✓ مدفوع'),
           o.url ? h('a', { class: 'btn small', href: o.url, target: '_blank', rel: 'noopener' }, `افتحه في ${nm} ↗`) : null),
         h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name, itemOpts(i)), h('b', {}, `× ${i.qty}`)))),
-        o.hold ? null : h('div', { class: 'ci-fields' }, paste, field('اسم المستلم', f.name), field('الجوال', f.phone), field('المدينة', f.city), field(`تحصيل عند الاستلام (${curSign()})`, f.cod), field('العنوان', f.line, 'wide')),
+        o.hold || o.had ? null : h('div', { class: 'ci-fields' }, paste, field('اسم المستلم', f.name), field('الجوال', f.phone), field('المدينة', f.city), field(`تحصيل عند الاستلام (${curSign()})`, f.cod), field('العنوان', f.line, 'wide')),
         state);
       return r;
     }
 
     function paintFoot() {
-      const p = picked(), g = good(), left = p.length - g.length;
+      const p = picked(), g = good(), n = g.filter(r => !r.o.had).length, left = p.length - g.length;
       foot.replaceChildren(...[
         left && !busy ? h('div', { class: 'small muted' }, `${count(left)} لسه بياناته ناقصة ومش هيتصدر.`) : null,
         done.length && !p.length ? h('button', { type: 'button', class: 'btn primary ci-go', onclick: () => d.close() }, 'تمام، افتح التجميعة')
-          : h('button', { type: 'button', class: 'btn primary ci-go', disabled: busy || !g.length || plan.from.missing.length > 0, onclick: run }, busy ? '⏳ بيصدر…' : `🚀 أصدر ${labels(g.length || 0)}`)].filter(Boolean));
+          : h('button', { type: 'button', class: 'btn primary ci-go', disabled: busy || !g.length || plan.from.missing.length > 0, onclick: run }, busy ? '⏳ بيصدر…' : n || !g.length ? `🚀 أصدر ${labels(n)}` : `ضيف ${count(g.length)} للتجميعة`)].filter(Boolean));
     }
 
     async function run() {
       const go = good(); if (!go.length) return;
+      const fresh = go.filter(r => !r.o.had).length;
       const cod = go.reduce((n, r) => n + (Number(r.f.cod.value) || 0), 0);
-      if (!await uiConfirm(`تصدر ${labels(go.length)} أرامكس لطلبات ${nm}؟ هتتحسب على حساب أرامكس بتاع ${brand.name}، وتدخل تجميعة ${nm}.`, { ok: `أصدر ${labels(go.length)}`,
-        body: [uiRows('هيتصدر', go.map(r => ({ title: r.f.name.value.trim(), sub: `طلب ${r.o.number}`, tag: matchCity(r.f.city.value, plan.cities) || r.f.city.value }))),
-          cod ? h('p', { class: 'mdlg-note' }, `💵 أرامكس هتحصّل ${+cod.toFixed(2)} ${curSign()} عند الاستلام.`) : null] })) return;
+      if (!await uiConfirm(fresh ? `تصدر ${labels(fresh)} ${carrier.name} لطلبات ${nm}؟ هتتحسب على حساب ${carrier.name} بتاع ${brand.name}، وتدخل تجميعة ${nm}.` : `تضيف ${count(go.length)} للتجميعة بالبوليصة اللي طلعت من لوحة المتجر؟`, { ok: fresh ? `أصدر ${labels(fresh)}` : 'ضيفهم للتجميعة',
+        body: [uiRows(fresh ? 'هيدخل التجميعة' : 'هيتضاف', go.map(r => ({ title: r.f.name.value.trim(), sub: `طلب ${r.o.number}` + (r.o.had ? ' · بوليصته طالعة من المتجر' : ''), tag: cities && matchCity(r.f.city.value, cities) || r.f.city.value }))),
+          cod ? h('p', { class: 'mdlg-note' }, `💵 ${carrier.name} هتحصّل ${+cod.toFixed(2)} ${curSign()} عند الاستلام.`) : null] })) return;
       busy = true; d.classList.add('busy'); rows.forEach(r => r.el.toggleAttribute('inert', true)); paintFoot();
       for (const r of go) { // واحدة واحدة: لو واحدة وقعت الباقي بيكمّل
         r.error = ''; r.set('wait', '⏳ بيطلّع البوليصة…'); r.el.scrollIntoView({ block: 'nearest' });
         try {
-          const x = await store.call('bundles', { brandId: brand.id, action: 'aramexShip', channel, number: r.o.number, to: r.to(), cod: Number(r.f.cod.value) || 0 });
+          const x = await store.call('bundles', { brandId: brand.id, action: carrier === CARRIERS.aramex ? 'aramexShip' : 'channelShip', channel, number: r.o.number, to: r.to(), cod: Number(r.f.cod.value) || 0 });
           r.awb = x.awb; done.push({ number: r.o.number, awb: x.awb, bundle: x.bundle, confirm: x.confirm });
           r.on.disabled = true; r.el.classList.add('done'); r.el.querySelector('.ci-fields')?.remove();
-          r.set(x.confirm && !x.confirm.ok ? 'bad' : 'ok', `✓ البوليصة ${x.awb} دخلت التجميعة` + (x.confirm ? x.confirm.ok ? `، والشحن اتأكد على ${nm}` : `\n⚠️ تأكيد الشحن على ${nm} ماتمش: ${x.confirm.error}. الزرار في التجميعة بيعيده.` : ''));
+          r.set(x.confirm && !x.confirm.ok || x.storeNote ? 'bad' : 'ok', `✓ البوليصة ${x.awb} دخلت التجميعة` + (x.confirm ? x.confirm.ok ? `، والشحن اتأكد على ${nm}` : `\n⚠️ تأكيد الشحن على ${nm} ماتمش: ${x.confirm.error}. الزرار في التجميعة بيعيده.` : '') + (x.storeNote ? `\n⚠️ ${x.storeNote}` : ''));
         } catch (e) { r.error = e.message; }
       }
       busy = false; d.classList.remove('busy'); rows.forEach(r => { r.el.toggleAttribute('inert', false); r.check(); }); paintFoot();
@@ -105,13 +107,14 @@ export function issuePanel({ store, brand, channel, only = null }) {
       if (!plan?.orders) { body.replaceChildren(empty('⚠️ السيرفر لسه ماتحدّثش للإصدار بالشكل ده. جرّب بعد ما التحديث ينزل.')); return; }
       const list = plan.orders.filter(o => !only || only.includes(o.number));
       if (!list.length) { body.replaceChildren(empty(`مفيش طلبات ${nm} محتاجة بوليصة دلوقتي ✓`)); return; }
+      cities = plan.cityFree ? null : plan.cities; // null = الشركة مالهاش قايمة، والسيرفر بيتأكد من المدينة
       rows = list.map(makeRow);
-      const hand = list.some(o => !o.filled && !o.hold);
+      const hand = list.some(o => !o.filled && !o.hold && !o.had);
       body.replaceChildren(...[
         plan.from.missing.length ? note('bad', h('b', {}, 'مش هينفع نصدر: عنوان المحل ناقص. '), `${plan.from.missing.join('، ')}. اكتبه من الإدارة، قواعد الشغل، «🚚 شركات الشحن».`) : null,
         hand && plan.auto?.why === 'error' ? note('bad', `${nm} ماردتش ببيانات العملاء (${plan.auto.error}). الصقها بنفسك، أو اقفل وجرّب بعد شوية.`)
           : hand ? note('', `${nm} مش بتبعت للمنصة اسم العميل وجواله وعنوانه، فالصقهم مرة واحدة لكل طلب. لو الصلاحية اتفتحت الخانات هتيجي مليانة لوحدها.`) : null,
-        h('datalist', { id: 'ci-cities' }, plan.cities.map(c => h('option', { value: c }))), ...rows.map(r => r.el)].filter(Boolean));
+        h('datalist', { id: 'ci-cities' }, (cities || []).map(c => h('option', { value: c }))), ...rows.map(r => r.el)].filter(Boolean));
       rows.forEach(r => r.check()); paintFoot();
     })();
   });
@@ -124,7 +127,8 @@ const OWN_STORES = ['woocommerce', 'zid', 'shopify']; // متاجر البران
 export function channelRuleList(channel) {
   if (channel === 'salla') return STORE_IDS.map(id => BASE[id]);
   return [
-    { id: 'shipBy', label: 'البوليصة بتطلع منين', options: [['aramex', 'من هنا بعقد أرامكس بتاع البراند'], ['platform', 'من لوحة المنصة نفسها، وهنا بنجمّع الطلبات بس']] },
+    // أمازون بترفض تأكيد الشحن بشركة مش في قايمتها، فسحاب مش اختيار هناك
+    { id: 'shipBy', label: 'البوليصة بتطلع منين', options: [...Object.entries(CARRIERS).filter(([k]) => k !== 'logestechs' || channel !== 'amazon').map(([k, c]) => [k, `من هنا بـ${c.acc} بتاع البراند`]), ['platform', 'من لوحة المنصة نفسها، وهنا بنجمّع الطلبات بس']] },
     BASE.issueWho, BASE.issueDays,
     OWN_STORES.includes(channel) ? { ...BASE.bank, options: [['hold', 'مايتجهزش لحد ما اللي بيصدر يأكد إن الفلوس وصلت'], ['issue', 'يتصدر عادي']] } : null,
     { ...BASE.cod, options: [['issue', 'يتصدر والمبلغ يتحصّل عند الاستلام'], ['review', 'يستنى مراجعة اللي بيصدر الأول'], ['hold', 'مايتصدرش']] },

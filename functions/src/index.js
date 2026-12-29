@@ -33,10 +33,10 @@ import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
 import { addPickups, sweepPickups, actPickup, getPickup } from './pickups.js';
 import { listPickups, pickupView } from './pickup-view.js';
-import { channelRules, noteKey } from './channel-issue-model.js';
+import { channelRules, noteKey, CARRIERS } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf, repack } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, setPayOk, aramexShip, channelPlan, prepOrderUrl, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, setPayOk, channelShip, channelPlan, prepOrderUrl, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffView, handoffTasks, sameOrder, CHANNEL_TODO, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -936,13 +936,13 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     if (action === 'gifts') return await bundleGifts(db, WS, brandId, String(id));
     if (action === 'amazonPrep') return await amazonPrep(db, WS, brandId);
     if (action === 'prep') return await channelPrep(db, WS, brandId, String(req.data?.channel || 'amazon'));
-    if (action === 'aramexShip' || action === 'channelPlan') { // إصدار طلبات منصة بأرامكس المباشر: نفس قاعدة «مين يقدر يصدر» (المعاينة فيها بيانات العملاء)
+    if (['channelShip', 'aramexShip', 'channelPlan'].includes(action)) { // إصدار طلبات منصة بحساب البراند عند شركة الشحن (aramexShip = الاسم القديم): نفس قاعدة «مين يقدر يصدر» (المعاينة فيها بيانات العملاء)
       const rules = channelRules(await loadRules(db, WS, brandId), String(req.data?.channel || ''));
       if (!canIssueRule(rules, who)) throw new HttpsError('permission-denied', 'الإصدار على المنصة دي مش من صلاحياتك (قواعد إصدارها).');
-      if (action === 'aramexShip' && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد المنصة: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
+      if (action !== 'channelPlan' && rules.issueDays === 'sat-thu' && isFridayRiyadh()) throw new HttpsError('failed-precondition', 'قواعد المنصة: مفيش إصدار يوم الجمعة، بيتأجل للسبت.');
       if (action === 'channelPlan') return await channelPlan(db, WS, brandId, String(req.data?.channel || ''), rules);
-      const r = await aramexShip(db, WS, brandId, req.data || {}, rules, who.email);
-      await db.collection(`${WS}/events`).add({ type: 'aramex_ship', brandId, by: who.email, at: new Date(), text: `بوليصة أرامكس ${r.awb} لطلب ${req.data?.channel} ${req.data?.number}` });
+      const r = await channelShip(db, WS, brandId, req.data || {}, rules, who.email);
+      await db.collection(`${WS}/events`).add({ type: 'aramex_ship', brandId, by: who.email, at: new Date(), text: `بوليصة ${CARRIERS[r.carrier].name} ${r.awb} لطلب ${req.data?.channel} ${req.data?.number}` });
       return r;
     }
     if (action === 'amazonConfirm') { // إعادة تأكيد الشحن على أمازون برقم تتبع البوليصة (لو فشل وقت الإصدار)
