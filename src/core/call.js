@@ -21,7 +21,7 @@ export const meetDate = (d = new Date()) => new Intl.DateTimeFormat('ar-EG-u-nu-
 
 let cur = null, lib = null, myEmail = '', appCtx = null;
 // ctx = { user, member, brands } بتوع الشات: شات المكالمة بيتعرض بيهم بنفس شاشة الشات العادي
-export const setCallUser = (email, ctx = null) => { myEmail = email || ''; appCtx = ctx; if (myEmail) setTimeout(joinFromHash, 800); };
+export const setCallUser = (email, ctx = null) => { myEmail = email || ''; appCtx = ctx; if (myEmail) setTimeout(() => { joinFromHash(); answerFromHash(); }, 800); };
 const subs = new Set();
 const emit = () => subs.forEach(f => { try { f(cur?.chatId || ''); } catch { /* مستمع وقع */ } });
 export const callNow = () => cur?.chatId || '';
@@ -46,7 +46,7 @@ async function connect(C, auth, relay) {
   for (const ev of ['participantConnected', 'participantDisconnected', 'trackSubscribed', 'trackUnsubscribed', 'trackMuted', 'trackUnmuted', 'trackPublished', 'trackUnpublished', 'localTrackPublished', 'localTrackUnpublished', 'activeSpeakersChanged', 'connectionStateChanged', 'audioPlaybackChanged'])
     r.on(ev, () => { if (cur === C) paint(); });
   // صوت الناس (والصوت اللي مع مشاركة الشاشة) في عناصر لوحدها، مش مربوطة بمربعات الفيديو
-  r.on('trackSubscribed', t => { if (t.kind === 'audio') C.audio.append(t.attach()); });
+  r.on('trackSubscribed', t => { if (t.kind === 'audio') { C.audio.append(t.attach()); if (C.out) fixOut(C); } });
   r.on('trackUnsubscribed', t => { if (t.kind === 'audio') t.detach().forEach(el => el.remove()); });
   r.on('participantConnected', () => { if (C.hand) sendHand(C); sendAtt(C); });
   r.on('participantDisconnected', p => C.hands.delete(p.identity));
@@ -112,7 +112,7 @@ export async function joinCall(chatId, title, { ring = '', pre = false } = {}) {
   }
   if (cur !== C) return r.disconnect(); // قفل وهو بيتصل
   C.room = r; C.started = 0; r.startAudio().catch(() => {});
-  navigator.wakeLock?.request('screen').then(w => { if (cur === C) C.wake = w; else w.release(); }).catch(() => {});
+  keepAwake(C); try { navigator.mediaSession.metadata = new MediaMetadata({ title: '📞 ' + C.title, artist: 'مكالمة شغالة' }); } catch { /* المتصفح مابيدعمش */ }
   paint();
   if (C.want?.mic !== false) await r.localParticipant.setMicrophoneEnabled(true).catch(e => { C.note = mediaErr(e, 'المايك'); });
   if (cur !== C) return;
@@ -183,6 +183,19 @@ function joinFromHash() {
   location.hash = '#/all/chat';
   if (id && !id.startsWith('dm~') && !id.startsWith('me~')) joinCall(id, 'مكالمة', { pre: true });
 }
+// إشعار الرنة اتداس والمنصة مقفولة (sw.js): افتح المحادثة ورد على طول لو الرنة لسه جديدة، وإلا الكارت في المحادثة موجود
+export const freshRing = (list, now = Date.now()) => { const l = [...(list || [])].filter(m => !m.deleted).sort((a, b) => String(b.at).localeCompare(String(a.at))), m = l[0], ms = m?.at?.toMillis?.() ?? (m?.at ? new Date(m.at).getTime() : 0); return m && isCallMsg(m) && String(m.text || '').startsWith(CALL_TEXT) && now - ms < 90e3 ? m : null; };
+function answerFromHash() {
+  const m = /^#\/all\/chat\/answer~(.+)$/.exec(location.hash); if (!m || !myEmail) return;
+  let id = ''; try { id = decodeURIComponent(m[1]); } catch { /* لينك مكسور */ }
+  location.hash = '#/all/chat/' + encodeURIComponent(id);
+  if (!id || cur) return;
+  let off = null, done = false;
+  const fin = list => { if (done) return; done = true; clearTimeout(tm); setTimeout(() => { try { off?.(); } catch { /* اتقفل */ } }); const r = freshRing(list); if (r && r.from !== myEmail && !cur) joinCall(callRoom(r, id), callName(r, r.name || 'مكالمة')); };
+  const tm = setTimeout(() => fin(null), 5000);
+  off = store.watchMessages(id, list => { if (list?.length) fin(list); });
+}
+addEventListener('hashchange', answerFromHash);
 addEventListener('hashchange', joinFromHash);
 // ── شاشة قبل الدخول: تشوف نفسك وتختار هتدخل بالمايك والكاميرا ولا لأ ──
 function prejoin(C) {
@@ -206,6 +219,58 @@ function prejoin(C) {
   });
 }
 // ── الأجهزة: السماعة (ومنها البلوتوث) والمايك والكاميرا ──
+// ── الموبايل: الشاشة ماتقفلش، والمكالمة ترجع لوحدها بعد القفل، وسماعة الأذن ──
+// قفل الشاشة بيوقّف صفحة المتصفح (والمايك معاها على الآيفون)، فبنمنع القفل التلقائي طول المكالمة. المتصفح بيسيب القفل ده كل ما الصفحة تستخبى، فبنطلبه تاني لما ترجع.
+const keepAwake = C => { if (C.wake && !C.wake.released) return; navigator.wakeLock?.request('screen').then(w => { if (cur === C) C.wake = w; else w.release(); }).catch(() => {}); };
+// والصفحة مستخبية: إشعار صامت «المكالمة شغالة» يبان على شاشة القفل ويرجّعك لها (للي مفعّل الإشعارات)
+async function liveNote(C, on) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker?.ready; if (!reg) return;
+    if (on && cur === C && document.hidden) return await reg.showNotification('📞 المكالمة شغالة', { body: `«${C.title}» لسه مفتوحة. دوس هنا ترجعلها.`, tag: 'call-live', silent: true, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', data: { link: location.hash || '#/all/chat' } });
+    (await reg.getNotifications({ tag: 'call-live' })).forEach(n => n.close());
+  } catch { /* المتصفح مابيدعمش */ }
+}
+document.addEventListener('visibilitychange', () => {
+  const C = cur, r = C?.room; if (!r) return;
+  if (document.hidden) { C.hidAt = Date.now(); liveNote(C, true); return; }
+  liveNote(C, false); keepAwake(C); r.startAudio().catch(() => {});
+  // المايك اللي النظام وقّفه والشاشة مقفولة: نشغّله تاني من غير ما المستخدم يدوس حاجة
+  const pub = r.localParticipant.getTrackPublication('microphone'), mt = pub?.track?.mediaStreamTrack;
+  if (pub?.track && !pub.isMuted && mt && (mt.readyState === 'ended' || mt.muted)) pub.track.restartTrack().catch(e => { C.note = mediaErr(e, 'المايك'); if (cur === C) paint(); });
+  if (Date.now() - (C.hidAt || Date.now()) > 15e3) C.note = 'المكالمة كانت في الخلفية، والصوت والمايك رجعوا. الشاشة المقفولة بتوقّف المايك، فسيبها مفتوحة أو استخدم «📱 على الودن».';
+  paint();
+});
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const TOUCH = !!window.matchMedia?.('(pointer:coarse)').matches;
+// سفاري الآيفون: setSinkId بينجح ومابيغيّرش المخرج لو عنصر الصوت فيه تراك واحد (WebKit 320087)، وبتراكين بيتحوّل. فبنضيف تراك صامت.
+function fixOut(C) {
+  if (!IOS || !C.out) return;
+  try {
+    if (!C.quiet) { const ctx = C.quietCtx = new (window.AudioContext || window.webkitAudioContext)(); C.quiet = ctx.createMediaStreamDestination().stream.getAudioTracks()[0]; }
+    for (const el of C.audio.querySelectorAll('audio')) {
+      const ts = el.srcObject?.getAudioTracks?.() || []; if (ts.length !== 1) continue;
+      el.srcObject = new MediaStream([ts[0], C.quiet]); el.setSinkId?.(C.out).catch(() => {}); el.play?.().catch(() => {});
+    }
+  } catch (e) { console.warn('call out', e); }
+}
+async function setOut(C, id) { await C.room.switchActiveDevice('audiooutput', id); C.out = id; fixOut(C); }
+// «على الودن»: الصفحة ماتقدرش تحس إن الجوال على ودنك (حساس القرب للتطبيقات بس)، فالزرار ده بيحوّل الصوت لسماعة الأذن
+// وبيسوّد الشاشة ويقفل اللمس عشان خدّك مايدوسش حاجة. دوستين = رجوع للسبيكر.
+async function earMode(C, on) {
+  const r = C.room; if (!r) return;
+  C.note = ''; C.earBox.hidden = !on; C.earBtn.classList.toggle('on', on);
+  let outs = []; try { outs = (await C.LK.Room.getLocalDevices('audiooutput', false)).filter(d => d.deviceId && d.label); } catch { /* المتصفح مابيعرضهاش */ }
+  if (cur !== C) return;
+  const find = icon => outs.find(d => outName(d.label).startsWith(icon)), ear = find('📱');
+  try {
+    if (on) {
+      C.earHint.textContent = ear ? 'الصوت على سماعة الأذن' : 'المتصفح ده مابيدّيش سماعة الأذن، فالصوت لسه على السبيكر. وطّي الصوت من زراير الجوال.';
+      if (ear) { C.outBack = r.getActiveDevice('audiooutput') || ''; await setOut(C, ear.deviceId); }
+    } else if (ear && C.out === ear.deviceId) await setOut(C, (C.outBack && C.outBack !== ear.deviceId ? C.outBack : '') || find('🔊')?.deviceId || 'default');
+  } catch (e) { C.note = 'تحويل الصوت مانفعش: ' + (e?.message || 'جرّب تاني'); }
+  if (cur === C) top(C);
+}
 const DEVS = [['audioinput', '🎤 المايك'], ['audiooutput', '🔊 السماعة'], ['videoinput', '📷 الكاميرا']];
 // اسم مفهوم لمخرج الصوت من اسم الجهاز اللي المتصفح بيديه
 export const outName = label => { const l = String(label || '');
@@ -221,7 +286,7 @@ async function drawDevices(C) {
     // مخرج الصوت: أزرار كبيرة (سبيكر / سماعة الجوال / بلوتوث) بدل قايمة
     if (kind === 'audiooutput' && list.length) {
       const real = list.filter(d => d.deviceId !== 'default' && d.deviceId !== 'communications'), outs = real.length ? real : list, now = r.getActiveDevice(kind);
-      rows.push(h('div', { class: 'cd-row cd-out' }, h('span', {}, label), h('div', { class: 'cd-outs' }, outs.map(d => h('button', { class: 'cd-o' + (d.deviceId === now ? ' on' : ''), onclick: async () => { C.note = ''; try { await r.switchActiveDevice(kind, d.deviceId); } catch (e) { C.note = 'التبديل مانفعش: ' + (e?.message || 'جرّب تاني'); } if (cur === C) { top(C); drawDevices(C); } } }, outName(d.label))))));
+      rows.push(h('div', { class: 'cd-row cd-out' }, h('span', {}, label), h('div', { class: 'cd-outs' }, outs.map(d => h('button', { class: 'cd-o' + (d.deviceId === now ? ' on' : ''), onclick: async () => { C.note = ''; try { await setOut(C, d.deviceId); } catch (e) { C.note = 'التبديل مانفعش: ' + (e?.message || 'جرّب تاني'); } if (cur === C) { top(C); drawDevices(C); } } }, outName(d.label))))));
       if (outs.length < 2) rows.push(h('p', { class: 'cd-row' }, h('small', {}, 'المتصفح ده مش بيعرض غير مخرج واحد. للتبديل بين السبيكر وسماعة الجوال والبلوتوث استخدم إعدادات الصوت في الجهاز نفسه.')));
       continue;
     }
@@ -275,10 +340,13 @@ function build(C) {
   C.talkBox = h('div', { class: 'cx-box' });
   C.talk = h('div', { class: 'callx-talk', hidden: true }, h('div', { class: 'cx-head' }, h('b', {}, '💬 شات المكالمة'), h('button', { class: 'callx-min', title: 'اقفل الشات', onclick: () => toggleTalk(C, false) }, '✕')), C.talkBox);
   C.main = h('div', { class: 'callx-main' }, C.shareBox, C.grid);
+  C.earBtn = h('button', { class: 'callx-min callx-earb', hidden: true, title: 'حوّل الصوت لسماعة الأذن وسوّد الشاشة', onclick: () => earMode(C, true) }, '📱 على الودن');
+  C.earHint = h('small', {}); C.earClock = h('b', {}); let tap = 0;
+  C.earBox = h('div', { class: 'callx-ear', hidden: true, onclick: () => { if (Date.now() - tap < 450) earMode(C, false); tap = Date.now(); } }, h('span', {}, '📞'), C.earClock, C.earHint, h('small', {}, 'دوس مرتين ورا بعض عشان ترجع للسبيكر والشاشة'));
   C.el = h('div', { class: 'callx', role: 'dialog', 'aria-label': 'مكالمة ' + C.title },
     h('div', { class: 'callx-top' }, h('span', { class: 'callx-title' }, C.titleEl, h('span', { class: 'call-line' }, C.state, C.count, C.warn)),
-      h('button', { class: 'callx-min', title: 'صغّر المكالمة وكمّل شغلك', onclick: minimize }, '⤡ صغّر')),
-    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.devBox, C.hostBox, C.bar, C.miniBar, C.audio);
+      C.earBtn, h('button', { class: 'callx-min', title: 'صغّر المكالمة وكمّل شغلك', onclick: minimize }, '⤡ صغّر')),
+    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.devBox, C.hostBox, C.bar, C.miniBar, C.audio, C.earBox);
   document.body.append(C.el);
   dragMini(C); bars(C);
 }
@@ -304,7 +372,7 @@ function end() {
   if (C.dm && C.rang && !C.met) store.chatSend(C.chatId, MISSED_TEXT, '').catch(() => {});
   // آخر واحد خرج: ملخص الحضور في شات المكالمة
   if (C.met && !C.guest && C.room && !C.room.remoteParticipants.size) { const log = attLog(C); if (log) store.chatSend(C.chatId, log, '').catch(() => {}); }
-  C.timers.forEach(clearInterval); try { C.offTalk?.(); C.offKnock?.(); } catch { /* اتقفل */ } C.wake?.release?.().catch?.(() => {});
+  C.timers.forEach(clearInterval); try { C.offTalk?.(); C.offKnock?.(); } catch { /* اتقفل */ } C.wake?.release?.().catch?.(() => {}); liveNote(C, false); try { C.quietCtx?.close(); navigator.mediaSession.metadata = null; } catch { /* مفيش */ }
   const r = C.room; C.room = null; try { r?.disconnect(); } catch { /* اتقفلت خلاص */ }
   C.el.remove(); emit();
 }
@@ -321,6 +389,7 @@ function top(C) {
   C.el.classList.toggle('ringing', !!ringing);
   if (ringing && Date.now() - (C.toneAt || 0) > 3000) { C.toneAt = Date.now(); chime('calling'); } // نغمة الانتظار عند المتصل
   C.warn.textContent = C.note ? '⚠️ ' + C.note : '';
+  C.earBtn.hidden = !TOUCH; C.earClock.textContent = `${C.title} · ${C.started ? clock(Math.round((Date.now() - C.started) / 1000)) : C.count.textContent}`;
 }
 const btn = (icon, label, run, cls = '') => h('button', { class: 'call-btn ' + cls, onclick: ev => { ev.stopPropagation(); run(); }, title: label }, h('span', {}, icon), h('small', {}, label));
 function bars(C) {

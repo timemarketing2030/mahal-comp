@@ -160,3 +160,39 @@ test('أسماء مخارج الصوت: سبيكر، سماعة الجوال، �
   assert.equal(outName('Wired headset'), '🎧 سماعة سلك');
   assert.equal(outName('Fake Audio Output 1'), 'Fake Audio Output 1');
 });
+
+// رنة المكالمة والمنصة مقفولة: sw.js بيحوّل منشن «📞 مكالمة» لإشعار رنة بيتكرر، وأي رسالة بعدها بتشيله
+test('sw: رنة المكالمة بتظهر باسم المتصل وبتتكرر لحد ما تتشال', async () => {
+  const src = readFileSync(new URL('../../sw.js', import.meta.url), 'utf8');
+  const run = async (ua, data, { closeAfter = 99 } = {}) => {
+    const on = {}, shown = []; let open = [];
+    const self = { addEventListener: (n, f) => { on[n] = f; }, skipWaiting() {}, location: { href: 'https://x.test/' },
+      registration: { scope: 'https://x.test/', showNotification: async (title, o) => { shown.push({ title, ...o }); open = shown.length >= closeAfter ? [] : [{ title, close() { open = []; shown.push({ closed: title }); } }]; }, getNotifications: async () => open },
+      clients: { matchAll: async () => [] } };
+    new Function('self', 'caches', 'navigator', 'location', 'setTimeout', src)(self, {}, { userAgent: ua, onLine: true }, self.location, f => setTimeout(f, 0));
+    let p; on.push({ data: { json: () => ({ data }) }, waitUntil: x => { p = x; } }); await p;
+    return shown;
+  };
+  const ringMsg = { title: '📣 إسلام عملك منشن', body: '📞 مكالمة ليك. دوس «ادخل المكالمة» ورد.', tag: 'mention-dm~a~b', link: '#/all/chat/dm~a~b', strong: '1' };
+  const android = await run('Android', ringMsg);
+  assert.equal(android.length, 5);
+  assert.equal(android[0].title, '📞 إسلام بيتصل بيك');
+  assert.equal(android[0].data.link, '#/all/chat/answer~dm~a~b');
+  assert.deepEqual(android[0].actions.map(a => a.action), ['answer', 'later']);
+  assert.equal((await run('Android', ringMsg, { closeAfter: 2 })).length, 2); // اتشال: الرنة تقف
+  assert.equal((await run('iPhone', ringMsg)).length, 1);
+  const group = await run('Android', { ...ringMsg, title: '📣 إسلام عملك منشن في «الفريق»', body: '📞 مكالمة بدأت: اجتماع. دوس «ادخل المكالمة».', tag: 'mention-g~1', link: '#/all/chat/g~1' }, { closeAfter: 1 });
+  assert.equal(group[0].title, '📞 إسلام بيتصل'); assert.match(group[0].body, /اجتماع/);
+  const plain = await run('Android', { title: '📣 إسلام عملك منشن', body: 'راجع الطلب', tag: 'mention-dm~a~b', link: '#/all/chat/dm~a~b', strong: '1' });
+  assert.equal(plain.length, 1); assert.equal(plain[0].title, '📣 إسلام عملك منشن');
+});
+test('الرد من إشعار الرنة: الرنة الجديدة بس هي اللي بتدخّل المكالمة', () => {
+  const src = readFileSync(new URL('../../src/core/call.js', import.meta.url), 'utf8');
+  const line = src.split('\n').find(l => l.startsWith('export const freshRing'));
+  const freshRing = new Function('isCallMsg', 'CALL_TEXT', line.replace('export const freshRing =', 'return'))(m => m?.link?.tab === 'call', '📞 مكالمة');
+  const now = Date.parse('2026-12-29T10:00:00Z'), at = s => new Date(now - s * 1000).toISOString(), ring = s => ({ id: 'r', at: at(s), text: '📞 مكالمة ليك.', link: { tab: 'call' } });
+  assert.equal(freshRing([ring(20)], now)?.id, 'r');
+  assert.equal(freshRing([ring(200)], now), null);
+  assert.equal(freshRing([ring(20), { id: 'm', at: at(5), text: 'مكالمة فائتة 📞' }], now), null);
+  assert.equal(freshRing([{ id: 's', at: at(5), text: '📅 اجتماع «س»', link: { tab: 'call' } }], now), null);
+});

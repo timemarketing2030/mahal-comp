@@ -1,5 +1,5 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.207.2';
+const CACHE = 'mahal-v0.208.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));
@@ -33,21 +33,44 @@ self.addEventListener('fetch', e => {
 });
 
 // إشعارات الموبايل (push من السيرفر، notify.js): بنعرضها احنا عشان تظهر مرة واحدة وبشكل ثابت.
+// رنة المكالمة (رسالة «📞 مكالمة» بمنشن من chatSend): إشعار باسم المتصل وزرار «رد»، وبيرن تاني كل 6 ثواني لحد 5 مرات
+// طول ما الإشعار لسه موجود ومحدش فاتح المنصة. الآيفون مابيسمحش بالتكرار ولا الاهتزاز ولا الأزرار، فبياخد إشعار واحد.
+const isRing = d => String(d.body || '').startsWith('📞 مكالمة') && String(d.tag || '').startsWith('mention-');
+async function ring(d) {
+  const who = (/^📣 (.+?) عملك منشن/.exec(d.title || '') || [])[1] || 'حد', dm = /chat\/dm(~|%7E)/i.test(d.link || '');
+  const link = String(d.link || '').replace('#/all/chat/', '#/all/chat/answer~');
+  const opt = { body: dm ? 'اتصال شخصي. دوس عشان ترد.' : String(d.body).slice(0, 200), icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', silent: false,
+    vibrate: [700, 300, 700, 300, 700, 300, 700], requireInteraction: true, tag: d.tag, renotify: true, data: { link },
+    actions: [{ action: 'answer', title: '📞 رد' }, { action: 'later', title: 'مش دلوقتي' }] };
+  const once = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
+  for (let i = 0; i < (once ? 1 : 5); i++) {
+    if (i) {
+      await wait(6000);
+      if (!(await self.registration.getNotifications({ tag: d.tag })).length) return; // اتداس أو اتشال
+      if ((await self.clients.matchAll({ type: 'window' })).some(c => c.visibilityState === 'visible')) return; // فتح المنصة: الشريط اللي جواها بيرن
+    }
+    await self.registration.showNotification(`📞 ${who} بيتصل${dm ? ' بيك' : ''}`, opt);
+  }
+}
 self.addEventListener('push', e => {
   let p = {}; try { p = e.data?.json() || {}; } catch { p = { data: { title: e.data?.text() } }; }
   const d = p.data || p.notification || {};
+  if (isRing(d)) return e.waitUntil(ring(d));
+  // «مكالمة فائتة» أو أي رسالة بعد الرنة: إشعار الرنة يتشال (والرنة تقف)
+  const stopRing = String(d.tag || '').startsWith('chat-') ? self.registration.getNotifications({ tag: 'mention-' + d.tag.slice(5) }).then(l => l.forEach(n => { if (String(n.title).startsWith('📞')) n.close(); })).catch(() => {}) : null;
   // tag: إشعارات نفس الموضوع (زي محادثة واحدة) بتحل محل بعض بدل ما تتكوّم، وrenotify عشان يرن تاني
-  e.waitUntil(self.registration.showNotification(d.title || 'Mahal Comp', {
+  e.waitUntil(Promise.all([stopRing, self.registration.showNotification(d.title || 'Mahal Comp', {
     body: d.body || '', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar',
     silent: false, vibrate: d.strong ? [300, 120, 300, 120, 500] : [200, 100, 200], ...(d.strong ? { requireInteraction: true } : {}), // المنشن: بيفضل على الشاشة لحد ما تفتحه
     ...(d.tag ? { tag: d.tag, renotify: true } : {}), data: { link: d.link || '' },
-  }));
+  })]));
 });
 // الضغط على الإشعار: يفتح المكان اللي الإشعار بيتكلم عنه (المحادثة، المهمة، الطلب…) مش التطبيق بس.
 // لو التطبيق مفتوح: بنبعتله اللينك يروح له. لو مقفول: بنفتحه على اللينك، وبنحفظ اللينك كمان
 // (الآيفون ساعات بيفتح الصفحة الرئيسية ويتجاهل اللينك، فالتطبيق بيقراه أول ما يفتح).
 self.addEventListener('notificationclick', e => {
   e.notification.close();
+  if (e.action === 'later') return; // «مش دلوقتي» على رنة المكالمة: الإشعار يتقفل وبس
   let link = e.notification.data?.link || '#/all/notifications';
   link = link.startsWith('#') ? link : '#' + link.replace(/^#?\/?/, '/');
   const url = new URL(self.registration.scope + link, self.location).href;
