@@ -62,7 +62,7 @@ export async function render({ store, member, brand, user }) {
       return h('section', { class: 'card' }, h('h3', {}, CONNECTOR_KINDS[k]),
         mine.length ? h('ul', { class: 'list' }, mine.map(([ch, i]) => channelRow(ch, i, cx))) : h('p', { class: 'muted small' }, k === 'sales' ? 'أول خطوة: ضيف متجرك من تحت، وبعدها دوس «ربط».' : 'لسه مفيش حاجة هنا.'),
         left.length ? h('div', { class: 'chips ba-add' }, h('small', { class: 'muted' }, 'ضيف:'), left.map(([type, c]) => h('button', { type: 'button', class: 'btn small', onclick: () => setup({ action: 'addChannel', type }) }, `+ ${c.icon || ''} ${c.name}`))) : null); });
-    const more = [enabled('fulfillment') ? fulfillmentLink(b, store, { admin }) : null, enabled('ads') ? storeReportsLink(b, store) : null].filter(Boolean);
+    const more = [enabled('fulfillment') ? fulfillmentLink(b, store, { admin }) : null, enabled('ads') ? storeReportsLink(b, store, { openGoogle: PAGES.some(([id]) => id === 'google') ? () => { page = last[b.id] = 'google'; draw(); } : null }) : null].filter(Boolean);
     return h('div', {}, channelReturnNotice(), groups, more.length ? h('section', { class: 'card' }, more) : null);
   }
   const VIEW = {

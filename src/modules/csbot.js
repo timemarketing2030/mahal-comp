@@ -3,6 +3,7 @@
 // التصعيدات (بتنزل مهام في «مهامي»)، الأسئلة اللي ماعرفش يرد عليها (المدير يكتب الرد مرة)، الكوبونات (موافقة/رفض)،
 // العملاء المهتمين اللي مااشتروش (السيلز ياخدهم)، والتقرير الأسبوعي. أي كتابة بتروح للسيرفر (csbotAct) والجسر بينفذها.
 import { h, empty } from '../core/ui.js';
+import { openLink } from '../core/open-link.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { ownerCan } from '../core/permissions.js';
@@ -199,7 +200,7 @@ export async function render(ctx) {
       s.lastError ? h('p', { class: 'err small' }, '⚠️ ', s.lastError) : null,
       h('div', { class: 'row' },
         h('button', { class: 'primary', disabled: !cfg.mcpUrl, onclick: async () => {
-          try { const r = await store.call('csbotAct', { brandId: brand.id, action: 'connect' }); location.href = r.url; }
+          try { await openLink(async () => (await store.call('csbotAct', { brandId: brand.id, action: 'connect' })).url); }
           catch (e) { toast('⚠️ ' + (e.message || e)); }
         } }, s.connected ? '🔁 اربط تاني' : '🔗 اربط'),
         s.connected ? h('button', { onclick: async () => {

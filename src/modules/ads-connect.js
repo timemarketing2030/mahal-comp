@@ -1,6 +1,7 @@
 // ربط منصات الإعلانات (للمدير): سيكرت التطبيق مرة واحدة، وبعدين «اربط بضغطة» تفتح صفحة موافقة المنصة وترجع هنا.
 // بعد الربط السيرفر بيسحب صرف كل حملة كل 3 ساعات، وقسم الحسابات بياخده بدل الإدخال اليدوي.
 import { h, card } from '../core/ui.js';
+import { openLink } from '../core/open-link.js';
 import { uiAlert, uiError } from '../core/dialog.js';
 import { guideBox } from '../connectors/guides.js';
 
@@ -52,8 +53,8 @@ export async function adsConnectView({ store, brand }, redraw) {
       catch (e) { fail(e, save, 'احفظ'); }
     } }, 'احفظ');
     const go = h('button', { class: 'primary', disabled: !p.hasSecret, onclick: async () => {
-      go.disabled = true; go.textContent = 'بيفتح صفحة الموافقة…';
-      try { location.href = (await store.call('adOAuthStart', { platform: p.id, brandId: brand?.id || '' })).url; }
+      go.disabled = true;
+      try { if (await openLink(async () => (await store.call('adOAuthStart', { platform: p.id, brandId: brand?.id || '' })).url, { redraw }) !== 'here') go.disabled = false; }
       catch (e) { fail(e, go, '🔗 اربط بضغطة'); }
     } }, p.status === 'live' ? '🔗 اربط تاني' : '🔗 اربط بضغطة');
     const pull = p.status === 'live' ? h('button', { onclick: async () => {

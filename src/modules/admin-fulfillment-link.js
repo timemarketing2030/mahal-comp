@@ -1,10 +1,18 @@
 // وصلة التجهيز في «الإدارة ← البراند ← القنوات والربط»: المنصة شايفة سلة ولا لأ، تنبيهات سلة، تجديد المفتاح، واللوحة القديمة.
 // الأسرار كتابة بس: السيرفر بيرجّع «متسجّل ولا لأ».
 import { h } from '../core/ui.js';
+import { CONNECTORS } from '../connectors/index.js';
 import { uiAlert, uiConfirm, uiError, uiCopy, uiRows } from '../core/dialog.js';
 
 const when = v => v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
 const line = (ok, title, text, ...more) => h('li', { class: 'fl-row' }, h('div', { class: 'fl-head' }, h('b', {}, title), h('span', { class: 'pill ' + (ok === true ? 'green' : ok === false ? 'red' : 'orange') }, text)), more);
+
+// متجر غير سلة (ووكومرس وغيره): القراية من سحب القناة نفسها، فالسطر باسم المتجر الفعلي وحالته
+export function storeLines(b) {
+  const list = (b.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales' && c.type !== 'salla' && c.status !== 'off');
+  return list.map(c => { const on = c.status === 'live' || c.status === 'on', bad = c.syncError || (c.status === 'error' && c.lastError);
+    return { ok: bad ? false : on && c.lastSync ? true : null, title: `قراية الطلبات من ${CONNECTORS[c.type].name}`, text: bad ? 'واقفة' : !on ? 'المتجر لسه مش متربط' : c.lastSync ? 'شغالة' : 'متربط، مستني أول سحب', at: on && c.lastSync ? c.lastSync : null, err: bad || null }; });
+}
 
 export function fulfillmentLink(b, store, { admin = true } = {}) {
   const box = h('div', {}, h('p', { class: 'muted small' }, 'بيقرا حالة الوصلة…'));
@@ -27,8 +35,9 @@ export function fulfillmentLink(b, store, { admin = true } = {}) {
   function draw(s) {
     const t = s.token, days = t?.expires ? Math.floor((Date.parse(t.expires) - Date.now()) / 864e5) : null;
     const stalled = s.failSince && Date.now() - Date.parse(s.failSince) > 30 * 60e3;
+    const stores = s.salla ? [] : storeLines(b);
     box.replaceChildren(h('ul', { class: 'fl-list' },
-      line(s.failSince ? false : s.okAt ? true : null, 'قراية الطلبات من سلة', s.failSince ? (stalled ? 'واقفة' : 'بتتعطل') : s.okAt ? 'شغالة' : 'لسه مفيش قراية متسجلة',
+      !s.salla ? stores.length ? stores.map(x => line(x.ok, x.title, x.text, x.at ? h('small', { class: 'muted' }, `آخر سحب ناجح: ${when(x.at)}`) : null, x.err ? h('small', { class: 'err' }, x.err) : null)) : line(null, 'قراية الطلبات', 'مفيش متجر متضاف لسه') : line(s.failSince ? false : s.okAt ? true : null, 'قراية الطلبات من سلة', s.failSince ? (stalled ? 'واقفة' : 'بتتعطل') : s.okAt ? 'شغالة' : 'لسه مفيش قراية متسجلة',
         s.okAt ? h('small', { class: 'muted' }, `آخر قراية ناجحة: ${when(s.okAt)}`) : null, s.error ? h('small', { class: 'err' }, s.error) : null),
       s.salla ? line(days == null ? null : days > 4 || t.auto ? true : false, 'مفتاح سلة', days == null ? 'ميعاده مش معروف' : days < 0 ? 'خلص' : `باقي ${days} يوم`,
         t?.expires ? h('small', { class: 'muted' }, `صالح لحد ${when(t.expires)}`) : null,

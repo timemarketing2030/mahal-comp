@@ -91,7 +91,7 @@ export async function render(ctx) {
 
   if (!info.accounts.length) return h('div', {}, sched, card('النشر على السوشيال',
     h('p', {}, 'مفيش حسابات سوشيال متربوطة بالبراند ده لسه.'),
-    h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط والمفاتيح ← حسابات السوشيال.')), log);
+    h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط ← السوشيال.')), log);
   if (!info.canSchedule) return h('div', {}, sched, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
 
   const checks = info.accounts.map(a => ({ a, box: h('input', { type: 'checkbox', checked: true, onchange: () => promoShow() }) }));

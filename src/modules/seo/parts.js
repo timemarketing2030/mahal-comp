@@ -60,7 +60,7 @@ export async function call(store, brandId, part, { fresh = false, days = ui.days
 export const forget = (brandId, part) => { for (const k of [...cache.keys()]) if (k.startsWith(`${brandId}|${part}|`)) cache.delete(k); };
 
 export const NOT_LINKED = () => h('div', { class: 'card' }, h('b', {}, 'سيرش كونسول وأناليتكس مش متربطين بالبراند ده لسه.'),
-  h('p', { class: 'muted' }, 'الربط من الإدارة ← الربط والمفاتيح ← «🔎 سيرش كونسول وأناليتكس»: بياخد دقيقتين ومحتاج إيميل المنصة بس.'));
+  h('p', { class: 'muted' }, 'الربط من الإدارة ← الربط ← «🔎 جوجل»: بياخد دقيقتين ومحتاج إيميل المنصة بس.'));
 
 // شريط الفترة + تحديث، وتحته محتوى بيتحمّل
 export function loader(draw, { days = true } = {}) {

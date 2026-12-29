@@ -2,6 +2,7 @@
 // المنصة بتقرا بإيميل السيرفر: بيتضاف «محدود» في سيرش كونسول و«قارئ» في أناليتكس.
 // كل براند ليه سطر: الخاصية + رقم أناليتكس ← جرّب / جرّب واحفظ (الحفظ بعد ما الاختبار ينجح).
 import { h, card } from '../core/ui.js';
+import { openLink } from '../core/open-link.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 
 const wrapText = 'overflow-wrap:anywhere;word-break:break-word;min-width:0;max-width:100%';
@@ -38,8 +39,10 @@ function brandRow(store, b, info) {
 function postsRow(store, b) {
   const on = b.modules?.seo?.posts?.on;
   const go = h('button', { class: 'btn' + (on ? '' : ' primary'), onclick: async () => {
-    if (!await uiConfirm('تربط مقالات وأقسام الموقع؟ هتفتح صفحة موافقة في ووردبريس، لازم تكون داخل كأدمن. المنصة هتقدر تكتب وتعدّل المقالات وكلام الأقسام، وتقدر تلغي ده من هنا أو من ملفك في ووردبريس.', { ok: 'افتح الموافقة' })) return;
-    go.disabled = true; try { location.href = (await store.call('seoPosts', { action: 'start', brandId: b.id })).url; } catch (e) { go.disabled = false; uiError(e.message); }
+    go.disabled = true;
+    try { if (await openLink(async () => (await store.call('seoPosts', { action: 'start', brandId: b.id })).url, { text: 'تفتح موافقة ووردبريس فين؟ لازم تكون داخل الموقع هناك كأدمن. المنصة هتقدر تكتب وتعدّل المقالات وكلام الأقسام، وتقدر تلغي ده من هنا أو من ملفك في ووردبريس.' }) === 'here') return; }
+    catch (e) { uiError(e.message); }
+    go.disabled = false;
   } }, on ? 'اربط من جديد' : '🔗 اربط المقالات والأقسام');
   const off = on ? h('button', { class: 'btn', onclick: async () => {
     if (!await uiConfirm('تفصل مقالات وأقسام الموقع؟ تعديلهم من داش السيو هيقف لحد ما تربط تاني.', { ok: 'افصل', danger: true })) return;
