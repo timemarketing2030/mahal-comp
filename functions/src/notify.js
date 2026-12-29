@@ -78,7 +78,7 @@ export function recipients(members, target = {}) {
     const want = new Set(target.to.map(e => String(e).toLowerCase()));
     return list.filter(m => want.has(m.email)).map(m => m.email);
   }
-  if (target.all) return list.map(m => m.email);
+  if (target.all) return list.filter(m => m.outside !== true || m.isOwner || m.isAdmin).map(m => m.email);
   if (target.admins) return list.filter(m => m.isOwner || m.isAdmin).map(m => m.email);
   if (target.brandId) {
     return list.filter(m => {

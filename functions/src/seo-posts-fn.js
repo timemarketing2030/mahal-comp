@@ -1,7 +1,7 @@
 // seoPosts: {action:'state'|'start'|'off'|'list'|'get'|'save'|'undo'|'trash'|'image'|'cats'|'cat'|'catSave'|'catUndo'|'redirects', brandId, …} ورجوع الموافقة على hooks/wp-auth.
 import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import { modRole } from './roles.js';
+import { modRole, canConnect } from './roles.js';
 import { rulesOf } from './checks.js';
 import { canEditSeo } from './seo-edit.js';
 import * as W from './seo-posts.js';
@@ -73,7 +73,7 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
   const log = text => db.collection(`${WS}/events`).add({ type: 'seo', brandId, text, by: email, byName: m?.name || email, at: new Date() });
   try {
     if (action === 'start' || action === 'off') {
-      if (!m?.isAdmin) throw new HttpsError('permission-denied', 'الربط لمدير النظام بس.');
+      if (!canConnect(m, brandId)) throw new HttpsError('permission-denied', 'الربط لمالك البراند أو مدير النظام بس.');
       if (action === 'start') return await start(db, brandId, brand, email);
       await unlink(db, brandId);
       await log('اتفصلت مقالات الموقع عن المنصة'); return { ok: true };
@@ -86,7 +86,7 @@ export const seoPosts = onCall({ region: 'europe-west1', timeoutSeconds: 180, me
       return { rows };
     }
     let cred = (await secretRef(db, brandId).get()).data();
-    if (!cred?.pass) return { linked: false, canLink: !!m?.isAdmin && !!wooOf(brand), hasSite: !!wooOf(brand) };
+    if (!cred?.pass) return { linked: false, canLink: canConnect(m, brandId) && !!wooOf(brand), hasSite: !!wooOf(brand) };
     if (action === 'state') return { linked: true, user: cred.user, site: cred.url };
     if (cred.pending) cred = await settle(db, brandId, cred);
     const wp = W.wpClient(cred), D = db.collection(`${B}/m/seo/postEdits`), metaRef = i => db.doc(`${B}/m/seo/posts/${i}`);

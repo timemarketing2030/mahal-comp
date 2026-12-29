@@ -69,6 +69,7 @@ export const SEED = {
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
     { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper', packing: 'packer' } } } },
     { email: 'bmgr@demo', name: 'مدير براند', brands: { ajdad: { manager: true, modules: {} } } },
+    { email: 'bowner@demo', name: 'مالك البراند', outside: true, brands: { ajdad: { brandOwner: true, manager: true, modules: {} } } },
     { email: 'secretary@demo', name: 'الأمين العام', brands: { ajdad: { secretary: true, modules: { products: 'viewer' } } } },
     { email: 'follow@demo', name: 'المتابع', brands: { ajdad: { follower: true, modules: { sales: 'agent', products: 'viewer', content: 'viewer', orders: 'viewer' } } } },
     { email: 'mona@demo', name: 'منى', brands: { ajdad: { modules: { influencers: 'manager' } }, broaq: { modules: { influencers: 'manager' } } } },

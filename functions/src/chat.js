@@ -28,12 +28,18 @@ export function canChat(m, id, chat = null) {
   if (!m || !c) return false;
   if (c.kind === 'dm' || c.kind === 'me') return c.members.includes(m.email);
   if (c.kind === 'group') return !!chat?.members?.includes(m.email);
-  if (c.scope === 'all' || boss(m)) return true;
+  if (boss(m)) return true;
+  // outside = من بره الشركة (زي مالك براند وفريقه): غرفة «كل الفريق» مش ليه، وغرف براندُه بس
+  if (c.scope === 'all') return m.outside !== true;
   const b = m.brands?.[c.brandId];
   if (!b) return false;
   if (c.scope === 'brand') return true;
   return !!(b.manager || b.modules?.[c.module]);
 }
+
+// الناس اللي بتظهر له في الشات: اللي من بره الشركة بيشوف فريق برانداته ومدير النظام بس
+export const peopleFor = (me, members) => me?.outside !== true || boss(me) ? members
+  : members.filter(m => m.email === me.email || m.isAdmin || Object.keys(me.brands || {}).some(b => m.brands?.[b]));
 
 // المستلمين: كل اللي يقدر يشوف الشات، ماعدا الباعت واللي كاتم الشات
 export function chatRecipients(members, id, chat, sender, muted = new Set()) {

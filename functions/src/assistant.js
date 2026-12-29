@@ -7,7 +7,7 @@
 
 import { defaultDue, dueRules, dayAdd } from './task-due.js';
 import Anthropic from '@anthropic-ai/sdk';
-import { PRIVATE_MODULES, MANAGER_MODULES } from './roles.js';
+import { PRIVATE_MODULES, MANAGER_MODULES, ownerCan } from './roles.js';
 
 export const DEFAULT_MODEL = 'claude-opus-5-5';
 export const DEFAULT_GEMINI = 'gemini-3.8-flash';
@@ -45,7 +45,8 @@ export function canRead(m, brandId, moduleId) {
   const B = m?.brands?.[brandId];
   if (!B) return false;
   // مدير البراند بيشوف أقسام البراند، ماعدا الحسابات: دي بدور صريح بس (قرار اسلام 2026-12-20)
-  if (B.manager && !PRIVATE_MODULES.includes(moduleId)) return true;
+  // ومالك البراند بيشوف حسابات براندُه، إلا لو مدير النظام قفلها
+  if (B.manager && (!PRIVATE_MODULES.includes(moduleId) || ownerCan(m, brandId, 'accounting'))) return true;
   return !MANAGER_MODULES.includes(moduleId) && !!B.modules?.[moduleId];
 }
 

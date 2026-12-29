@@ -53,8 +53,9 @@ function wpBanner() {
   return card(ok ? '✅ مقالات وأقسام الموقع اتربطوا' : '⚠️ ربط المقالات ماكملش', h('p', {}, ok ? 'بقوا في داش السيو ← «📝 المقالات» و«🗂️ الأقسام».' : q.get('m') || ''));
 }
 
-export async function googleConnectView({ store }) {
-  const brands = (await store.brands().catch(() => [])).filter(b => !b.archived);
+// only = براند واحد (من «إدارة البراند»)، وغير كده كل البراندات
+export async function googleConnectView({ store, only = null }) {
+  const brands = only ? [only] : (await store.brands().catch(() => [])).filter(b => !b.archived);
   if (!brands.length) return card('سيرش كونسول وأناليتكس', h('p', { class: 'muted' }, 'مفيش براندات.'));
   const infos = await Promise.all(brands.map(b => store.call('seoConnect', { action: 'info', brandId: b.id }).catch(e => ({ error: e.message }))));
   const email = infos.find(i => i.serverEmail)?.serverEmail || '';

@@ -5,7 +5,7 @@ import { setCurrency } from './core/currency.js';
 import { setStore } from './core/store-name.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { uiPrompt, uiAlert, uiAction } from './core/dialog.js';
-import { brandsFor, modulesFor, roleIn, stockOnly, deskOf } from './core/permissions.js';
+import { brandsFor, modulesFor, roleIn, stockOnly, deskOf, isBrandOwner } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { startDialect } from './core/dialect.js';
 import { startTables } from './core/tables.js';
@@ -147,6 +147,8 @@ async function route() {
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
   if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
+  // موافقات الربط بترجع على «الإدارة» بتاعة البراند. مالك البراند مالوش «الإدارة»، فبيرجع على «إدارة البراند» بتاعته
+  if (moduleId === 'admin' && !ctx.member?.isAdmin && isBrandOwner(ctx.member, brandId)) { history.replaceState(null, '', `${location.pathname}${location.search}#/${brandId}/brandadmin`); return route(); }
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   // (اللي شغله في المحل بس بيفتح على شاشته على طول: تجهيز المحل أو المخزون)
   if (!brandId) { const b = stockOnly(ctx.member, ctx.brands); history.replaceState(null, '', b ? `#/${b.id}/${deskOf(ctx.member, b)}` : '#/all/mytasks'); return route(); }

@@ -5,6 +5,7 @@
 import { h, empty } from '../core/ui.js';
 import { uiConfirm, uiPrompt } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
+import { ownerCan } from '../core/permissions.js';
 
 const ui = { tab: 'dash', qF: 'open', lF: 'new' };
 const CAT = { returns: 'الاسترجاع', delivery: 'الشحن والتوصيل', payment: 'الدفع', national_address: 'العنوان الوطني', warranty: 'الضمان', store_info: 'معلومات المتجر', custom: 'سؤال عام' };
@@ -21,6 +22,7 @@ export async function render(ctx) {
   const cfg = brand.modules?.csbot || {};
   const bot = cfg.botName || 'المساعد';
   const isMgr = !!(member.isAdmin || member.isOwner || member.brands?.[brand.id]?.manager || role === 'manager');
+  const linker = member.isAdmin || ownerCan(member, brand.id, 'connect');
   const canWork = isMgr || role === 'agent';
   // كل واحد على قد تخصصه: خدمة العملاء التصعيدات المتعينة له، والسيلز المهتمين؛ اللوحة والأسئلة والكوبونات والتقارير للمدير
   const myMods = member.brands?.[brand.id]?.modules || {}, sales = myMods.sales, own = myMods.csbot === 'agent';
@@ -65,7 +67,7 @@ export async function render(ctx) {
     const openE = D.esc.filter(e => e.status !== 'resolved'), openQ = D.qs.filter(q => q.status === 'open'),
       waitC = D.cps.filter(c => c.status === 'awaiting_confirmation'), newL = D.leads.filter(l => l.status === 'new');
     const tabs = isMgr ? [['dash', '📊 اللوحة'], ['esc', `🙋 التصعيدات (${openE.length})`], ['q', `❓ أسئلة ماعرفش يرد عليها (${openQ.length})`],
-      ['cp', `🎟️ الكوبونات (${waitC.length})`], ['leads', `🛍️ المهتمين (${newL.length})`], ['rep', '📈 التقارير'], ...(member.isAdmin ? [['link', '🔌 الربط']] : [])]
+      ['cp', `🎟️ الكوبونات (${waitC.length})`], ['leads', `🛍️ المهتمين (${newL.length})`], ['rep', '📈 التقارير'], ...(linker ? [['link', '🔌 الربط']] : [])]
       : [...(service ? [['esc', `🙋 تصعيداتي (${openE.length})`]] : []), ...(seller ? [['leads', `🛍️ المهتمين (${newL.length})`]] : [])];
     if (!tabs.some(([k]) => k === ui.tab)) ui.tab = tabs[0]?.[0];
     if (!tabs.length) { bar.replaceChildren(); body.replaceChildren(empty('مفيش حاجة ليك هنا.')); return; }
@@ -81,7 +83,7 @@ export async function render(ctx) {
     return h('div', {},
       h('div', { class: 'kpis ads-kpis' }, kpi('تصعيدات مفتوحة', openE.length, late.length ? 'neg' : ''), kpi('متأخرة عن ميعادها', late.length, late.length ? 'neg' : ''),
         kpi('أسئلة مستنية رد', openQ.length), kpi('كوبونات مستنية قرار', waitC.length), kpi('مهتمين مااتابعوش', newL.length)),
-      h('p', { class: 'muted small' }, s?.lastPush ? `آخر تحديث من ${bot}: ${ago(s.lastSync || s.lastPush)}` : `لسه ${bot} مااتربطش. ${member.isAdmin ? 'افتح تاب «الربط».' : 'كلّم مدير النظام.'}`,
+      h('p', { class: 'muted small' }, s?.lastPush ? `آخر تحديث من ${bot}: ${ago(s.lastSync || s.lastPush)}` : `لسه ${bot} مااتربطش. ${linker ? 'افتح تاب «الربط».' : 'كلّم مدير النظام.'}`,
         dash ? [' · ', h('a', { href: dash, target: '_blank', rel: 'noopener' }, `افتح لوحة ${bot} ↗`)] : null),
       r ? reportCard(r) : h('p', { class: 'muted' }, 'التقرير الأسبوعي هيظهر هنا أول ما يتعمل.'));
   }

@@ -96,19 +96,9 @@ function demoStore() {
       if (name === 'support') return (await import('../demo/support.js')).demoSupport(db, user, data, save);
       if (name === 'callConnect') { if (data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { connected: false, url: '', keyEnd: '', at: null, canSave: true, trials: [] }; }
       if (name === 'callToken') throw new Error('المكالمات بتشتغل على المنصة الحقيقية بس.');
-      if (name === 'brandTeam') { // التجريبي: نفس حدود السيرفر باختصار (براند واحد، من غير الحسابات والمديرين)
-        const b = data.brandId, lock = m => !!(m.isOwner || m.isAdmin || m.brands?.[b]?.manager), t = db.members.find(m => m.email === data.email);
-        if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands[b].modules || {}).filter(([k]) => k !== 'accounting')), follower: m.brands[b].follower === true, manager: m.brands[b].manager === true, locked: lock(m) }));
-        if (data.action === 'add') { const email = data.phone ? phoneMemberId(Math.random().toString(16).slice(2, 10)) : String(data.email).toLowerCase(), old = db.members.find(m => m.email === email);
-          if (old?.brands?.[b]) throw new Error(`${old.name || email} موجود في الفريق فعلًا.`);
-          if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), brands: { [b]: { modules: {} } } }); }
-          save(); return { email, created: !old }; }
-        if (!t?.brands?.[b] || lock(t)) throw new Error('العضو ده أدواره من مدير النظام بس.');
-        if (data.action === 'role') { if (data.module === 'accounting') throw new Error('القسم ده مش متاح للتوزيع من هنا.'); if (data.role) (t.brands[b].modules ||= {})[data.module] = data.role; else delete t.brands[b].modules?.[data.module]; }
-        if (data.action === 'follower') { if (data.on) t.brands[b].follower = true; else delete t.brands[b].follower; }
-        if (data.action === 'remove') delete t.brands[b];
-        save(); return { ok: true };
-      }
+      if (name === 'brandTeam') return (await import('../demo/brand-owner.js')).demoTeam(db, user, data, save);
+      if (name === 'brandSetup' || (data?.scope && ['adPlatforms', 'adAccountSet', 'adPullNow', 'adOAuthStart', 'socialConnect'].includes(name))) return (await import('../demo/brand-owner.js')).demoSetup(db, user, name, data, save);
+      if (name === 'seoConnect') { const S = db.brands.find(x => x.id === data.brandId)?.modules?.seo || {}; return data.action === 'info' ? { gscSite: S.gscSite || '', gaProperty: S.gaProperty || '', canSave: true, email: 'demo@example.com' } : { gsc: { ok: false, error: 'الربط بيشتغل على المنصة الحقيقية بس.' } }; }
       if (name === 'memberPhone') {
         if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };
         const phone = data.phone ? normalizePhone(data.phone) : null, dup = phone && db.members.find(m => m.phone === phone && m.email !== data.email);

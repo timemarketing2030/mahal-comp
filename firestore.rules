@@ -14,7 +14,9 @@ service cloud.firestore {
       function inBrand(b) { return boss() || (member() && me().get('brands', {}).get(b, null) != null); }
       // مدير البراند (brands[b].manager) = مدير كل الأقسام ما عدا الحسابات، حتى الأقسام اللي اتفعّلت بعد ما اتعلّم
       function brandMgr(b) { return me().get('brands', {}).get(b, {}).get('manager', false) == true; }
-      function role(b, m) { return m != 'accounting' && brandMgr(b) ? 'manager' : m == 'suppliers' ? null : me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
+      // مالك البراند (brandOwner، ومعاها manager دايمًا): زي المدير وفوقه حسابات براندُه، إلا لو مدير النظام قفلها (ownerOff)
+      function ownerAcc(b) { return me().get('brands', {}).get(b, {}).get('brandOwner', false) == true && !('accounting' in me().get('brands', {}).get(b, {}).get('ownerOff', [])); }
+      function role(b, m) { return brandMgr(b) && (m != 'accounting' || ownerAcc(b)) ? 'manager' : m == 'suppliers' ? null : me().get('brands', {}).get(b, {}).get('modules', {}).get(m, null); }
       function starMgr(b) { return boss() || (member() && role(b, 'star') == 'manager'); }
       function canSee(b, m) { return boss() || (member() && role(b, m) != null); }
       // الكتابة في بيانات قسم: أي دور فيه غير «مشاهد»
@@ -48,8 +50,8 @@ service cloud.firestore {
         // أي قسم جديد: مجموعته باسم القسم، والقراية لمن له دور فيه
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
-          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'suppliers']);
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock', 'suppliers']); // stock: حركات المخزون السيرفر بس (stockDesk)
+          allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'suppliers', 'team']); // team: الأدوار الجاهزة، السيرفر بس (brandTeam)
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock', 'suppliers', 'team']); // stock: حركات المخزون السيرفر بس (stockDesk)
         }
         // الموردين: المالك ومدير النظام ومدير البراند ده بس (ولا أي دور تاني). مفيش مسح نهائي: المتوقف بيترجّع
         match /m/suppliers/{rest=**} { allow read, create, update: if boss() || (member() && brandMgr(b)); allow delete: if false; }
@@ -184,7 +186,7 @@ service cloud.firestore {
       // all = كل الفريق · b~<براند> = فريق البراند · bm~<براند>~<قسم> = فريق القسم (+ مدير البراند) · dm~<a>~<b> · g~<id> = جروب
       function chatOk(c) {
         let p = c.split('~');
-        return c == 'all' ? member()
+        return c == 'all' ? member() && (boss() || me().get('outside', false) != true) // outside = من بره الشركة
           : p[0] == 'b' && p.size() == 2 ? inBrand(p[1])
           : p[0] == 'bm' && p.size() == 3 ? (boss() || (member() && (role(p[1], p[2]) != null || me().get('brands', {}).get(p[1], {}).get('manager', false) == true)))
           : p[0] == 'dm' && p.size() == 3 ? member() && (p[1] == email() || p[2] == email())

@@ -38,12 +38,18 @@ export function stockOnly(member, brands) {
   return brands.every(only) ? brands[0] : null;
 }
 
+// «مالك البراند» (brands[b].brandOwner، ودايمًا معاها manager): كل اللي عند مدير البراند، وفوقه شاشة «إدارة البراند» والحسابات والأدوار الجاهزة،
+// وكله جوه البراند ده بس. مدير النظام يقفل أي اختيار من التلاتة (brands[b].ownerOff). نفس functions/src/roles.js.
+export const OWNER_OPTS = [['accounting', 'يشوف الحسابات وصافي الربح'], ['connect', 'يربط المتجر والإعلانات والسوشيال بنفسه'], ['team', 'يعيّن مدير البراند ويعمل أدوار جديدة']];
+export const isBrandOwner = (member, brandId) => { const b = brandId && member?.brands?.[brandId]; return !!b && b.brandOwner === true && b.manager === true; };
+export const ownerCan = (member, brandId, what) => isBrandOwner(member, brandId) && !(member.brands[brandId].ownerOff || []).includes(what);
+
 export function roleIn(member, brandId, moduleId) {
   if (!member) return null;
   if (member.isOwner || member.isAdmin) return 'manager';
   if (MODULES.find(m => m.id === moduleId)?.managersOnly) return member.brands?.[brandId]?.manager ? 'manager' : null; // حتى لو فيه دور قديم مكتوب
   // مدير البراند = مدير كل الأقسام ما عدا الحسابات (نفس firestore.rules و functions/src/roles.js)
-  if (member.brands?.[brandId]?.manager && moduleId !== 'accounting') return 'manager';
+  if (member.brands?.[brandId]?.manager && (moduleId !== 'accounting' || ownerCan(member, brandId, 'accounting'))) return 'manager';
   const mods = member.brands?.[brandId]?.modules || {};
   // قسم مركزي (الموظف المثالي): مالوش دور بيتوزّع في البراند. مدير البراند = مديره، وأي حد ليه دور في البراند = مشاهد
   if (MODULES.find(m => m.id === moduleId)?.central) {
@@ -92,6 +98,9 @@ export function modulesFor(member, brand) {
     // managersOnly: للمالك ومدير النظام ومدير البراند ده دايمًا (حتى لو «يركّز على» أقسام تانية)
     if (m.managersOnly) return roleIn(member, brand.id, m.id) === 'manager';
     if (only && ['orders', 'channels'].includes(m.id)) return true;
+    // «إدارة البراند»: لمالك البراند ده ومدير النظام. وفيها فريق البراند، فتاب «فريق البراند» لوحده بيستخبى من عند مالك البراند
+    if (m.brandOwner) return !!member?.isAdmin || isBrandOwner(member, brand.id);
+    if (m.id === 'brandteam' && !member?.isAdmin && isBrandOwner(member, brand.id)) return false;
     // brandManager: قسم جوه البراند لمدير البراند ده ومدير النظام بس (فريق البراند)، من غير تفعيل ولا دور بيتوزّع
     if (m.brandManager) return !!(member?.isAdmin || member?.brands?.[brand.id]?.manager === true);
     // brandLeaders: مدير البراند ده، أو مدير أي قسم مفعّل فيه (مهام الفريق)
