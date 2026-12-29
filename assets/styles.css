@@ -1516,3 +1516,9 @@ header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width
 .tk-pick { display:grid; gap:8px; max-height:50vh; overflow:auto; } .tk-pick label { display:flex; gap:10px; align-items:flex-start; padding:10px; border:1px solid var(--line); border-radius:10px; cursor:pointer; min-width:0; } .tk-pick label span { min-width:0; overflow-wrap:anywhere; } .tk-pick input { flex:none; width:20px; height:20px; margin:0; } .tk-pick .btn { text-align:center; }
 .tk-upbox { display:flex; align-items:center; gap:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:10px; padding:8px 12px; margin-bottom:10px; } .tk-upbox span { flex:1; min-width:0; overflow-wrap:anywhere; } .tk-up { color:#6d28d9; }
 .task-own .chips .btn:not(.primary):not(.on), .tk-pick .btn { border:1px solid var(--line); background:var(--card); color:inherit; } .task-own .chips .btn, .tk-pick .btn { border-radius:10px; padding:8px 12px; min-height:38px; font:inherit; font-size:.95em; cursor:pointer; text-decoration:none; box-sizing:border-box; } .task-own .tk-start.on { border:1px solid #a78bfa; font-weight:700; } .tk-pick .btn { display:block; border-style:dashed; }
+
+/* المكالمة على الموبايل: زرار «على الودن» وشاشته السودا (اللمس مقفول لحد دوستين) */
+.callx-earb.on { background:var(--accent); color:#16181c; }
+.callx-ear { position:fixed; inset:0; z-index:90; background:#000; color:#6d7480; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:24px; touch-action:none; user-select:none; -webkit-user-select:none; }
+.callx-ear[hidden] { display:none; } .callx-ear span { font-size:2.2em; opacity:.6; } .callx-ear b { color:#9aa1ad; font-weight:600; } .callx-ear small { max-width:280px; line-height:1.6; }
+.callx.mini .callx-earb { display:none; }
