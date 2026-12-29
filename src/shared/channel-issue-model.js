@@ -104,9 +104,14 @@ export function channelRules(rules = {}, channel = 'salla') {
   const own = Object.fromEntries(Object.entries(rules.channels?.[channel] || {}).filter(([, v]) => v !== '' && v != null));
   return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: channel === 'amazon' ? 'need' : 'off', invoicePages: channel === 'amazon' ? 'one' : 'all', shipWeight: 0.5, shipWarn: '12', ...own };
 }
-// سبب وقف طلب المنصة حسب قواعدها (null = يتصدر)
-export function channelHold(o, R) {
-  if (R.cod === 'hold' && (o.checks?.cod || o.payment?.method === 'COD')) return 'دفع عند الاستلام، وقواعد المنصة بتوقفه';
+// طلب محتاج حد يأكد فلوسه قبل ما يتجهز: تحويل بنكي (قاعدة bank)، أو دفع عند الاستلام لو قاعدته «يتراجع الأول» (null = مش محتاج)
+const isCod = o => !!(o.checks?.cod || o.payment?.method === 'COD');
+export const payNeed = (o, R) => (R.bank === 'hold' && o.checks?.bankTransfer && o.payment?.status !== 'paid' ? 'bank' : R.cod === 'review' && isCod(o) ? 'cod' : null);
+// سبب وقف طلب المنصة حسب قواعدها (null = يتصدر). payOk = تأكيد الفلوس اللي اتسجل على الطلب
+export function channelHold(o, R, payOk = null) {
+  const need = payNeed(o, R);
+  if (need && payOk?.kind !== need) return need === 'bank' ? 'تحويل بنكي، مستني تأكيد إن الفلوس وصلت' : 'دفع عند الاستلام، مستني مراجعة';
+  if (R.cod === 'hold' && isCod(o)) return 'دفع عند الاستلام، وقواعد المنصة بتوقفه';
   if (R.international === 'hold' && (o.checks?.international || (o.customer?.country && o.customer.country !== 'SA'))) return 'شحن دولي، وقواعد المنصة بتوقفه';
   return null;
 }

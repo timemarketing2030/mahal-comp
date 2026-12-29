@@ -36,7 +36,7 @@ import { listPickups, pickupView } from './pickup-view.js';
 import { channelRules, noteKey } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf, repack } from './packing.js';
-import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, aramexShip, channelPlan, prepOrderUrl, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
+import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, setPayOk, aramexShip, channelPlan, prepOrderUrl, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffView, handoffTasks, sameOrder, CHANNEL_TODO, handoffPeople, addressProblem } from './handoff.js';
 import { sallaOrderByRef, pendingOnSalla, issueOnSalla, lowBalanceRefs, relay as sallaRelay, salla as sallaCall } from './salla-issue.js';
 import { sallaTool } from './salla-tools.js';
@@ -907,6 +907,13 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: !text ? `شال ملاحظة الطلب ${ref}` : `${hold ? 'وقّف' : 'كتب ملاحظة على'} الطلب ${ref}: ${text}` });
       return { ok: true };
     }
+    if (action === 'payOk') { // «الفلوس وصلت» على طلب منصة: نفس اللي يقدر يصدر (قاعدة issueWho)، وok: false بيرجّعه للانتظار
+      const ch = String(req.data?.channel || ''), ref = String(req.data?.ref || ''), ok = req.data?.ok !== false, rules = channelRules(await loadRules(db, WS, brandId), ch);
+      if (who.role === 'viewer' || !canIssueRule(rules, who)) throw new HttpsError('permission-denied', 'التأكيد للي يقدر يصدر بس (قواعد البراند).');
+      const r = await setPayOk(db, WS, brandId, ch, ref, ok, rules, who);
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `${ok ? (r.kind === 'bank' ? 'أكّد وصول تحويل' : 'راجع الدفع عند الاستلام في') : 'رجّع لانتظار التأكيد'} الطلب ${ref}` });
+      return r;
+    }
     if (action === 'pickup') { // استلام من الفرع: استلم / ما استلمش / رجّعه / شيله
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
       return await pickupPress(brandId, req.data || {}, who);
@@ -929,7 +936,8 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'addChannel') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      return await addChannelOrders(db, WS, brandId, String(req.data?.channel || ''), req.data?.numbers, who.email);
+      const ach = String(req.data?.channel || '');
+      return await addChannelOrders(db, WS, brandId, ach, req.data?.numbers, who.email, channelRules(await loadRules(db, WS, brandId), ach));
     }
     if (action === 'collect') {
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');

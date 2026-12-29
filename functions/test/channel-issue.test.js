@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
-import { matchCity, parseAddress, amazonRecipientOf, missingOf, channelRules, channelHold, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
-import { aramexShip, channelPlan, channelBoard, addChannelOrders, setInvoice, bundleOriginalInvoices } from '../src/bundles.js';
+import { matchCity, parseAddress, amazonRecipientOf, missingOf, channelRules, channelHold, payNeed, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
+import { aramexShip, channelPlan, channelBoard, addChannelOrders, setPayOk, setInvoice, bundleOriginalInvoices } from '../src/bundles.js';
 import { packView } from '../src/packing.js';
 import { SKIP_COLLECTIONS } from '../src/backup-model.js';
 
@@ -140,4 +140,22 @@ test('طلب منصة عند خدمة العملاء: واقف عن الإصدا
     assert.equal(sent.length, 0);
     D['w/tasks/t'].done = true; assert.equal(await plan(), null);
   });
+});
+
+test('تحويل بنكي على متجر ووكومرس: واقف لحد ما يتأكد، والتأكيد بيترجّع، والسيرفر بيمنع مش الشاشة بس', async () => {
+  const R = channelRules({ bank: 'hold', cod: 'hold', international: 'hold', channels: { woocommerce: { cod: 'review' } } }, 'woocommerce');
+  const bank = { checks: { bankTransfer: true } }, cod = { checks: { cod: true } };
+  assert.equal(payNeed(bank, R), 'bank'); assert.equal(payNeed(cod, R), 'cod'); assert.equal(payNeed({ checks: {} }, R), null);
+  assert.equal(payNeed({ checks: { bankTransfer: true }, payment: { status: 'paid' } }, R), null, 'اتأكد على المتجر نفسه');
+  assert.match(channelHold(bank, R), /الفلوس وصلت/); assert.equal(channelHold(bank, R, { kind: 'bank' }), null);
+  assert.match(channelHold(cod, R, { kind: 'bank' }), /مراجعة/, 'تأكيد التحويل مايفكّش الدفع عند الاستلام');
+  assert.equal(channelHold(bank, channelRules({ bank: 'issue' }, 'woocommerce')), null);
+  const D = { [B]: { channels: [{ type: 'woocommerce', status: 'live' }] }, [`${B}/orders/w1`]: { channel: 'woocommerce', number: '55', status: 'on_hold', items: [], ...bank } }, db = memDb(D), me = { email: 'a@b.c', name: 'مجهز' };
+  const add = () => addChannelOrders(db, 'w', 'b', 'woocommerce', ['55'], 'me', R);
+  await assert.rejects(add(), /الفلوس وصلت/);
+  await setPayOk(db, 'w', 'b', 'woocommerce', '55', true, R, me);
+  assert.equal((await channelBoard(db, 'w', 'b', 'woocommerce')).payOk['55'].byName, 'مجهز');
+  await setPayOk(db, 'w', 'b', 'woocommerce', '55', false, R, me); await assert.rejects(add(), /الفلوس وصلت/);
+  await setPayOk(db, 'w', 'b', 'woocommerce', '55', true, R, me); assert.equal((await add()).added, 1);
+  await assert.rejects(setPayOk(db, 'w', 'b', 'woocommerce', '99', true, R, me), /مفتوح/);
 });

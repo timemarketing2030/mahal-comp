@@ -19,7 +19,7 @@ import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
-import { bundleGaps, channelHold, deskHold, noteHold } from '../shared/channel-issue-model.js';
+import { bundleGaps, channelHold, payNeed, deskHold, noteHold } from '../shared/channel-issue-model.js';
 import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -821,13 +821,22 @@ export async function render(ctx) {
 
   function channelView(c) {
     const r = rulesFor(brand, c), nm = chLabel(c), os = waiting(c), steps = stepsOf(r, c), own = r.shipBy === 'aramex', can = issuesOn(c) && role !== 'viewer';
-    const bd = boards.get(c), hold = os.map(o => [o, deskHold(bd?.handoffs?.[o.number]) || noteHold(bd?.notes?.[o.number]) || channelHold(o, r)]), ready = hold.filter(([, x]) => !x).map(([o]) => o), atDesk = hold.filter(([o]) => deskHold(bd?.handoffs?.[o.number])), stopped = hold.filter(x => x[1] && !atDesk.includes(x));
+    const bd = boards.get(c), hold = os.map(o => [o, deskHold(bd?.handoffs?.[o.number]) || noteHold(bd?.notes?.[o.number]) || channelHold(o, r, bd?.payOk?.[o.number])]), ready = hold.filter(([, x]) => !x).map(([o]) => o), atDesk = hold.filter(([o]) => deskHold(bd?.handoffs?.[o.number])), stopped = hold.filter(x => x[1] && !atDesk.includes(x));
     const late = os.filter(o => !o.shipDue && late_(o.createdAt, r)); // اللي ليه ميعاد شحن بيتراقب بميعاده
     const page = o => c === 'amazon' ? `https://sellercentral.amazon.sa/orders-v3/order/${encodeURIComponent(o.number)}` : null;
     const payText = o => { const p = payOf(o); return p && !/^other$/i.test(p) ? p : o.payment?.status === 'paid' || c === 'amazon' ? `مدفوع على ${nm}` : ''; };
     const addOne = (list, q, opts) => confirmRun(q, opts, async () => {
       const x = await store.call('bundles', { brandId: brand.id, action: 'addChannel', channel: c, numbers: list.map(o => String(o.number)) });
       toast(x.added ? `اتضاف ${count(x.added)} للتجميعة` : 'كلهم في التجميعة قبل كده'); });
+    // «الفلوس وصلت»: بيفك وقف التحويل البنكي (أو مراجعة الدفع عند الاستلام)، وبيترجّع من نفس الكارت
+    const setPay = async (o, ok) => {
+      const put = async v => { await store.call('bundles', { brandId: brand.id, action: 'payOk', channel: c, ref: String(o.number), ok: v }); await loadBoard(c); draw(); };
+      try { busy = true; draw(); await put(ok); busy = false; draw(); undoToast(ok ? `الطلب ${o.number} اتأكد` : `الطلب ${o.number} رجع يستنى التأكيد`, () => put(!ok)); }
+      catch (e) { busy = false; draw(); uiError(e.message); }
+    };
+    const payBtn = o => { const need = payNeed(o, r), done = bd?.payOk?.[o.number]; if (!need || !can || !bd) return null;
+      return done?.kind === need ? h('button', { class: 'btn small', disabled: busy, title: `أكّده ${done.byName || ''}`, onclick: () => setPay(o, false) }, '↩️ رجّعه لانتظار التأكيد')
+        : h('button', { class: 'btn small primary', disabled: busy, onclick: () => setPay(o, true) }, need === 'bank' ? '💰 الفلوس وصلت' : '✅ راجعته، يتجهز'); };
     const orderRow = ([o, why]) => { const src = originOf && o.attribution ? originOf(o) : null, pay = payText(o), carrier = own ? 'أرامكس' : o.shipping?.provider;
       return cardShell({ ref: o.number, who: o.customer?.name, city: o.customer?.city, ok: !why, link: (cls = '') => page(o) ? h('a', { class: 'btn small ' + cls, href: page(o), target: '_blank', rel: 'noopener' }, `افتح الطلب في ${nm} ↗`) : null,
         chips: [originChips(src || { source: nm }), carrier ? h('span', { class: 'chip' }, '🚚 ' + carrier) : null, pay ? h('span', { class: 'chip' }, '💳 ' + pay) : null,
@@ -835,7 +844,7 @@ export async function render(ctx) {
           o.shipDue ? dueChip(o, c) : late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null],
         items: orderItems(store, brand.id, { ...o, items: Array.isArray(o.items) ? o.items.map(i => ({ ...i, image: i.image || bd?.images?.[i.productRef || i.sku] })) : o.items }, 4, curSign()),
         state: why ? '⚠️ ' + why : own ? '✓ جاهز للإصدار' : '✓ جاهز للتجميعة',
-        more: [bd ? handoffLine({ ref: o.number, ch: c, handoff: bd.handoffs?.[o.number] }) : null, bd?.handoffs && !deskHold(bd.handoffs[o.number]) ? askDesk(c, o.number) : null, bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
+        more: [payBtn(o), bd ? handoffLine({ ref: o.number, ch: c, handoff: bd.handoffs?.[o.number] }) : null, bd?.handoffs && !deskHold(bd.handoffs[o.number]) ? askDesk(c, o.number) : null, bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
           why || !can ? null : own ? (live('aramex') ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'صدّره دلوقتي') : null)
             : h('button', { class: 'btn small', disabled: busy, onclick: () => addOne([o], `تضيف الطلب ${o.number} للتجميعة؟`, { ok: 'ضيفه' }) }, 'ضيفه للتجميعة دلوقتي')] }); };
     // السحب من المنصة نفسها لمدير الطلبات ومدير النظام (نفس شرط السيرفر)، وغيرهم بيقرا آخر حاجة اتسحبت
