@@ -3896,6 +3896,17 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
       if (!postIds.length) throw new HttpsError('failed-precondition', errors.join(' | ') || 'OneUp مارجّعش أرقام منشورات.');
       return { postIds, errors };
     }
+    if (act === 'cancel') {
+      if (!['approver', 'manager'].includes(who.role)) throw new HttpsError('permission-denied', 'الإلغاء للمعتمد أو مدير الاستوديو.');
+      const id = String(d.id || ''), ref = /^[A-Za-z0-9]{10,40}$/.test(id) ? db.doc(`${WS}/oneupPosts/${id}`) : null, p = ref && (await ref.get()).data();
+      if (!p || p.brandId !== d.brandId) throw new HttpsError('not-found', 'المنشور مش موجود.');
+      if (!Object.values(p.status || {}).some(oneupApi.canCancel)) throw new HttpsError('failed-precondition', 'المنشور ده نزل أو اتلغى خلاص.');
+      const r = await oneupApi.cancelPosts(await oneupKey(), p.status);
+      await ref.update({ status: r.status });
+      if (r.errors.length) throw new HttpsError('failed-precondition', r.errors.join(' | '));
+      await db.collection(`${WS}/events`).add({ type: 'brand', brandId: d.brandId, by: who.email, at: new Date(), text: `OneUp: إلغاء منشور ${p.when} على ${(p.accounts || []).join('، ')}` });
+      return { ok: true };
+    }
     if (act === 'posts') {
       const snap = await db.collection(`${WS}/oneupPosts`).where('brandId', '==', d.brandId).get();
       const rows = snap.docs.map(x => ({ id: x.id, ref: x.ref, ...x.data() })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 40);
@@ -3910,9 +3921,12 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
             for (const p of r.postIds || []) if (st[p] && st[p] !== next[p]) { next[p] = st[p]; changed = true; }
             if (changed) { r.status = next; await r.ref.update({ status: next }); }
           }
+          const failed = rows.filter(r => !r.errors?.length).flatMap(r => Object.entries(r.status || {}).filter(([, s]) => /^failed$/i.test(s)).map(([p]) => p));
+          if (failed.length) { const why = await oneupApi.failReasons(await oneupKey(), failed);
+            for (const r of rows) { const l = [...new Set((r.postIds || []).map(p => why[p]).filter(Boolean))]; if (l.length && !r.errors?.length) { r.errors = l; await r.ref.update({ errors: l }); } } }
         } catch (e) { console.warn('oneup status', e.message); }
       }
-      return { posts: rows.map(({ ref, ...r }) => ({ ...r, statusAr: Object.values(r.status || {}).map(oneupApi.statusAr) })) };
+      return { canSchedule: ['approver', 'manager'].includes(who.role), posts: rows.map(({ ref, ...r }) => ({ ...r, canCancel: Object.values(r.status || {}).some(oneupApi.canCancel), statusAr: Object.values(r.status || {}).map(oneupApi.statusAr) })) };
     }
     throw new HttpsError('invalid-argument', 'طلب مش معروف.');
   } catch (e) {
@@ -4015,7 +4029,10 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
     return { ok: true };
   }
   const accts = (await db.collection(`${WS}/socialAccounts`).get()).docs.map(x => ({ key: x.id, ...x.data() })), cfg = (await socCfg.get()).data() || {};
+  // المنصة اللي لسه ماوافقتش على تطبيقنا: حسابات البراند عليها ماشية عن طريق OneUp لحد ما توافق
+  const viaOneup = scope ? await oneupOwned(scope) : [];
   if (scope) return { conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name,
+    oneup: c.needsFlag && !cfg[c.needsFlag] ? viaOneup.filter(a => c.nets.includes(oneupApi.netKey(a.type))).map(a => a.name) : [],
     ready: !!(await adAppRef(c.app).get()).data()?.clientSecret && (!c.needsConfig || !!cfg.metaConfigId) && (!c.needsFlag || !!cfg[c.needsFlag]),
     accounts: accts.filter(a => c.nets.includes(a.net) && visibleTo(a, scope)).map(a => ({ key: a.key, net: a.net, name: a.name, on: a.brandId === scope && !a.off, own: a.via === scope, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
   return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, ttPublish: !!cfg.ttPublish, ttVerified: !!cfg.ttVerified, snapReady: !!cfg.snapReady, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig, needsFlag: c.needsFlag || null,

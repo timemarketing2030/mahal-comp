@@ -71,10 +71,10 @@ export function socialLinks({ store, brand, conns, redraw }) {
   return card('📱 حسابات السوشيال', linkNotice('soc'),
     h('p', { class: 'muted small' }, 'من هنا بتيجي أرقام ومنشورات وتعليقات قسم «السوشيال»، والنشر من الاستوديو. الموافقة بتتفتح بحسابك على المنصة نفسها.'),
     conns.map(c => h('div', { class: 'connect-box' },
-      h('p', {}, h('b', {}, c.name), ' ', h('span', { class: 'pill ' + (c.accounts.some(a => a.on) ? 'green' : 'gray') }, c.accounts.some(a => a.on) ? 'متوصل' : 'مش متوصل')),
+      h('p', {}, h('b', {}, c.name), ' ', h('span', { class: 'pill ' + (c.accounts.some(a => a.on) || c.oneup?.length ? 'green' : 'gray') }, c.accounts.some(a => a.on) ? 'متوصل' : c.oneup?.length ? 'متوصل عن طريق OneUp' : 'مش متوصل')),
       h('p', { class: 'muted small' }, NOTE[c.id] || ''),
       c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null,
-      c.ready ? null : notReady(),
-      h('div', { class: 'chips' }, opener(c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة', c.ready, () => call({ action: 'start', conn: c.id }))))),
+      c.oneup?.length ? h('p', { class: 'small' }, `${c.oneup.join('، ')}: بينشر عن طريق OneUp لحد ما الربط المباشر يتفعّل.`) : c.ready ? null : notReady(),
+      c.oneup?.length ? null : h('div', { class: 'chips' }, opener(c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة', c.ready, () => call({ action: 'start', conn: c.id }))))),
     conns.length ? null : empty('مفيش منصات متاحة.'));
 }

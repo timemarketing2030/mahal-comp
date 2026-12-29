@@ -39,11 +39,11 @@ async function scheduleCard({ store, brand, member }) {
   } catch (e) { return card('🗓️ جدول النشر', h('p', { class: 'small err' }, '⚠️ ' + e.message)); }
 }
 
-// الحسابات من كل الطرق في قايمة واحدة. المنصة اللي حد من الفريق بينشرها باليد (hand) مابتظهرش من OneUp. الحساب اللي نشره بقى مباشر مابيظهرش تاني من OneUp، عشان المنشور ماينزلش مرتين.
+// الحسابات من كل الطرق في قايمة واحدة: المباشر الأول، وبعده OneUp، والنشر باليد (hand) لما مايكونش فيه غيره. الحساب اللي نشره بقى مباشر مابيظهرش تاني من OneUp، عشان المنشور ماينزلش مرتين.
 const same = s => String(s || '').trim().replace(/^@/, '').toLowerCase();
 export function mergeAccounts(direct, oneup) {
-  return [...direct.map(a => ({ ...a, id: 'd:' + a.key, direct: true })),
-    ...oneup.filter(a => { const d = direct.filter(x => x.network === a.network); if (d.some(x => x.hand)) return false; return !d.length || (oneup.filter(x => x.network === a.network).length > 1 && !d.some(x => same(x.name) === same(a.name))); })];
+  return [...direct.filter(a => !a.hand || !oneup.some(x => x.network === a.network)).map(a => ({ ...a, id: 'd:' + a.key, direct: true })),
+    ...oneup.filter(a => { const d = direct.filter(x => x.network === a.network && !x.hand); return !d.length || (oneup.filter(x => x.network === a.network).length > 1 && !d.some(x => same(x.name) === same(a.name))); })];
 }
 
 const who = a => a.hand ? `مهمة على ${a.name}` : a.name;
@@ -78,11 +78,14 @@ export async function render(ctx) {
       ...(o.value?.posts || []).map(p => [p.at, h('li', { class: 'pub-row' },
         h('div', { class: 'pub-top' }, h('b', {}, p.title || p.text.slice(0, 60)), h('span', { class: 'pill' }, [...new Set(p.statusAr)].join(' / ') || '—')),
         h('small', { class: 'muted' }, `${p.draft ? 'مسودة · ' : ''}${p.when} · ${p.accounts.join('، ')} · ${p.byName || p.by} · OneUp`),
-        p.errors?.length ? h('small', { class: 'err' }, ' ⚠️ ' + p.errors.join(' | ')) : null)])].sort((a, b) => String(b[0]).localeCompare(String(a[0]))).map(x => x[1]);
+        p.errors?.length ? h('small', { class: 'err' }, ' ⚠️ ' + p.errors.join(' | ')) : null, o.value.canSchedule && p.canCancel ? cancelUp(p) : null)])].sort((a, b) => String(b[0]).localeCompare(String(a[0]))).map(x => x[1]);
     const bad = o.reason && d.reason ? o.reason : null;
     list.replaceChildren(bad ? h('p', { class: 'small err' }, '⚠️ ' + bad.message) : rows.length ? h('ul', { class: 'list pub-list' }, rows) : empty('لسه مفيش منشورات اتجدولت من هنا.'));
   };
   loadPosts();
+  const cancelUp = p => { const b = h('button', { type: 'button', class: 'soc-b', onclick: async () => {
+    if (!await uiConfirm(`تلغي المنشور ده؟ هيتشال من OneUp ومش هينزل على ${p.accounts.join('، ')}. لو احتجته تاني هتجدوله من جديد.`, { ok: 'الغي النشر', danger: true })) return;
+    b.disabled = true; try { await store.call('oneup', { action: 'cancel', brandId: brand.id, id: p.id }); await loadPosts(); } catch (e) { uiError(e.message); b.disabled = false; } } }, 'إلغاء النشر'); return h('div', { class: 'chips' }, b); };
   const again = h('button', { type: 'button', class: 'soc-b', onclick: async () => { again.disabled = true; await loadPosts(); again.disabled = false; } }, '🔄 حدّث الحالة');
   const log = card('اللي اتجدول من المنصة', h('div', { class: 'chips' }, again), list);
 

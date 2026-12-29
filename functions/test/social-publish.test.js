@@ -158,5 +158,7 @@ test('الاستوديو: الحساب اللي نشره بقى مباشر ما�
   const { mergeAccounts } = await import('../../src/modules/content/publish.js');
   const r = mergeAccounts([{ key: 'youtube_1', network: 'يوتيوب', name: 'قناة' }, { key: 'instagram_1', network: 'إنستجرام', name: '@a' }], [{ id: '1', network: 'يوتيوب', name: '@other' }, { id: '2', network: 'إنستجرام', name: 'a' }, { id: '3', network: 'إنستجرام', name: 'b' }, { id: '4', network: 'سناب', name: 's' }]);
   assert.deepEqual(r.map(a => a.id), ['d:youtube_1', 'd:instagram_1', '3', '4']);
-  assert.deepEqual(mergeAccounts([{ key: 'hand_snapchat', network: 'سناب', name: 'سارة', hand: true }], [{ id: '4', network: 'سناب', name: 's' }, { id: '5', network: 'سناب', name: 'z' }]).map(a => a.id), ['d:hand_snapchat']);
+  assert.deepEqual(mergeAccounts([{ key: 'hand_snapchat', network: 'سناب', name: 'سارة', hand: true }], [{ id: '4', network: 'سناب', name: 's' }]).map(a => a.id), ['4'], 'OneUp قبل النشر باليد');
+  assert.deepEqual(mergeAccounts([{ key: 'hand_snapchat', network: 'سناب', name: 'سارة', hand: true }], [{ id: '1', network: 'يوتيوب', name: 'q' }]).map(a => a.id), ['d:hand_snapchat', '1']);
+  assert.deepEqual(mergeAccounts([{ key: 'snapchat_1', network: 'سناب', name: '@s' }], [{ id: '4', network: 'سناب', name: 's' }]).map(a => a.id), ['d:snapchat_1'], 'أول ما سناب يبقى مباشر OneUp بيختفي');
 });

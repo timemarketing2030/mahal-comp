@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { call, listAll, buildSchedule, whenFmt, statusMap, netName, statusAr } from '../src/oneup.js';
+import { call, listAll, buildSchedule, whenFmt, statusMap, netName, statusAr, cancelPosts, canCancel, failReasons } from '../src/oneup.js';
 
 const owned = [
   { id: 'UCyt', type: 'YouTube', categoryId: '1' },
@@ -78,4 +78,15 @@ test('خصائص النشر: ستوري، ريل من غير شبكة البرو
   const st = buildSchedule({ ...v, accountIds: ['178', '785'], story: true, igFeed: false, aiGenerated: true }, own)[0].params;
   assert.deepEqual(st.instagram, { is_ai_generated: true, isStory: true });
   assert.deepEqual(st.facebook, { isStory: true });
+});
+
+test('الإلغاء: المتجدول والمسودة بس، واللي OneUp رفضه بيفضل بحالته', async () => {
+  const asked = [], fetchFn = fake({ deletescheduledpost: p => { asked.push(p.post_id); return p.post_id === '2' ? { status: 400, body: { error: true, message: 'Post not found' } } : { error: false, data: [] }; } });
+  const r = await cancelPosts('k', { 1: 'Scheduled', 2: 'Draft', 3: 'Published' }, { fetchFn });
+  assert.deepEqual(asked, ['1', '2']); assert.deepEqual(r.status, { 1: 'Cancelled', 2: 'Draft', 3: 'Published' }); assert.match(r.errors[0], /not found/);
+  assert.ok(!canCancel('Cancelled') && !canCancel('Failed')); assert.equal(statusAr('Cancelled'), 'اتلغى');
+});
+test('سبب الفشل من OneUp للمنشورات بتاعتنا بس', async () => {
+  const fetchFn = fake({ getfailedposts: { error: false, data: [{ post_id: 7, fail_reason: 'Video too short' }, { post_id: 8, fail_reason: 'x' }] } });
+  assert.deepEqual(await failReasons('k', ['7'], { fetchFn }), { 7: 'Video too short' });
 });
