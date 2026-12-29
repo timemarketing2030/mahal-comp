@@ -110,5 +110,18 @@ export function statusMap(rows) {
   }
   return out;
 }
-export const STATUS_AR = { scheduled: 'متجدول', published: 'اتنشر', failed: 'فشل', draft: 'مسودة', na: 'مش موجود', unknown: 'مسودة أو اتمسح' };
+// المنشورات اللي فشلت وسببها (من getfailedposts) لأرقام معينة بس
+export async function failReasons(apiKey, ids, opts) {
+  const want = new Set(ids.map(String)), out = {};
+  for (const r of (await call('getfailedposts', { apiKey }, opts)).data || []) if (want.has(String(r?.post_id)) && r.fail_reason) out[String(r.post_id)] = String(r.fail_reason).slice(0, 300);
+  return out;
+}
+// إلغاء اللي لسه مانزلش: كل رقم لوحده، واللي OneUp رفضه بيرجع بحالته القديمة وسببه
+export const canCancel = s => /^(scheduled|draft)$/i.test(String(s || ''));
+export async function cancelPosts(apiKey, status, opts) {
+  const next = { ...status }, errors = [];
+  for (const [id, s] of Object.entries(status || {})) if (canCancel(s)) try { await call('deletescheduledpost', { apiKey, post_id: id }, { ...opts, method: 'POST' }); next[id] = 'Cancelled'; } catch (e) { errors.push(e.message); }
+  return { status: next, errors };
+}
+export const STATUS_AR = { cancelled: 'اتلغى', scheduled: 'متجدول', published: 'اتنشر', failed: 'فشل', draft: 'مسودة', na: 'مش موجود', unknown: 'مسودة أو اتمسح' };
 export const statusAr = s => STATUS_AR[String(s || '').toLowerCase()] || String(s || '');

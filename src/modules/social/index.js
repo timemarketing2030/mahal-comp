@@ -69,7 +69,7 @@ function dash(ctx, go) {
     return [bar(draw, r.at), problems(ctx, list),
       h('div', { class: 'kpis' }, kpi('إجمالي المتابعين', short(T.followers), null, `${list.length} حساب`), kpi('المشاهدات', short(T.views.cur), delta(T.views.change)), kpi('التفاعل', short(T.engagement.cur), delta(T.engagement.change), 'إعجاب وتعليق ومشاركة وحفظ'),
         kpi('متابعين جداد', short(T.newFollowers.cur), delta(T.newFollowers.change)), kpi('منشورات', short(T.posts.cur), delta(T.posts.change))),
-      compare(list), days(list),
+      compare(list), list.filter(a => a.via && a.note).map(a => P('muted small', `${net(a.net)}: ${a.note}`)), days(list),
       h('div', { class: 'card' }, h('h4', {}, '💡 اقتراحات من الأرقام'), sug.length ? h('ol', { class: 'seo-acts' }, sug.map(s => h('li', {}, `${s.icon} ${s.text} `, s.url ? h('a', { href: s.url, target: '_blank', rel: 'noopener' }, 'افتحه ↗') : null, h('small', { class: 'muted', style: 'display:block' }, s.why)))) : P('muted', 'لسه مفيش أرقام كفاية نطلّع منها اقتراح.')),
       h('h3', {}, '🏅 تقييم المنصات'), h('div', { class: 'grid' }, list.map(a => scoreCard(a, r.days, target))),
       top.length ? [h('h3', {}, '🔥 أعلى المنشورات'), h('div', { class: 'soc-posts' }, top.map(postCard)), h('button', { class: 'btn', onclick: () => go('posts') }, 'كل المنشورات')] : null];
@@ -151,13 +151,15 @@ async function comments(ctx, go) {
     if (r.canReply && c.canReply) { const b = h('button', { class: 'btn', onclick: () => b.replaceWith(replyBox(text => store.call('socialDash', { action: 'replyComment', brandId: brand.id, key: p.key, postId: p.postId, commentId: c.id, text }),
       text => { c.replies.push({ mine: true, user: 'إحنا', text, at: new Date().toISOString() }); c.replied = true; paint(); }, ctx.viewAs)) }, c.replied ? 'رد تاني' : '↩️ رد'); el.append(' ', b); }
     return el; };
+  // سناب مابيسمحش بقراية التعليقات أو الرد من بره تطبيقه
+  const snapNote = brand.modules?.inbox?.snapUser ? P('muted small', '👻 تعليقات سناب بتتقري وبيترد عليها من تطبيق سناب نفسه. لينكه في ', h('button', { class: 'btn', onclick: () => go('today') }, '✅ متابعة اليوم')) : null;
   const paint = () => { const left = M.waiting(r.posts), xs = r.posts.filter(p => !ui.net || p.net === ui.net).map(p => ({ p, cs: p.comments.filter(c => !ui.only || !c.replied) })).filter(x => x.cs.length);
     const chip = (on, l, f) => h('button', { class: on ? 'on' : '', onclick: () => { f(); paint(); } }, l);
     box.replaceChildren(...[P('', h('b', {}, left ? `${left} تعليق مستني رد` : 'كل التعليقات الظاهرة اتردّ عليها 👌'), h('small', { class: 'muted' }, ' من أحدث المنشورات')),
       r.errors.map(e => P('small err', '⚠️ ' + e)),
       h('div', { class: 'chips' }, chip(ui.only, 'مستني رد', () => { ui.only = true; }), chip(!ui.only, 'الكل', () => { ui.only = false; }), nets.length > 1 ? [chip(!ui.net, 'كل المنصات', () => { ui.net = ''; }), nets.map(n => chip(ui.net === n, net(n), () => { ui.net = n; }))] : null, h('button', { onclick: () => go('comments') }, '🔄 حدّث')),
       xs.map(({ p, cs }) => h('div', { class: 'card' }, P('muted small', net(p.net), ' · ', p.url ? h('a', { href: p.url, target: '_blank', rel: 'noopener' }, p.text || 'المنشور') : p.text || 'المنشور'), cs.map(c => one(p, c)))),
-      xs.length ? null : P('muted', 'مفيش تعليقات هنا.')].flat(9).filter(Boolean)); };
+      xs.length ? null : P('muted', 'مفيش تعليقات هنا.'), snapNote].flat(9).filter(Boolean)); };
   if (!nets.includes(ui.net)) ui.net = '';
   paint(); return box;
 }
