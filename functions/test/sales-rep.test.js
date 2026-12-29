@@ -47,3 +47,9 @@ test('تقريري والبيعات: التعديل خلال 3 أيام، وحا
   assert.deepEqual(P.repliesByRep([{ to: 'a', status: 'open' }, { to: 'a', status: 'done' }, { to: 'b', status: 'open' }], [['a', 'أ']]), [{ e: 'a', n: 'أ', all: 2, open: 1, done: 1 }]);
   assert.equal(P.normP('٠٥٠ ١٢٣ ٤٥٦٧'), '966501234567'); assert.equal(P.initials(' سارة أحمد علي'), 'سأ');
 });
+
+test('شغلي: العميل اللي اتنقل لزميل أو اتمسح مابيتحدّثش كارته من تقرير الموظف القديم', () => {
+  assert.equal(P.ownedBy({ rep: 'a@x' }, 'a@x'), true);
+  assert.equal(P.ownedBy({ rep: 'b@x' }, 'a@x'), false);
+  assert.equal(P.ownedBy(null, 'a@x'), false);
+});
