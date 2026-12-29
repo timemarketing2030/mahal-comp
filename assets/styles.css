@@ -1536,3 +1536,7 @@ header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width
 @media (max-width:640px) { .ba-tiles { grid-template-columns:1fr 1fr; gap:8px; } .ba-tile { padding:10px; gap:8px; } }
 .ba-body .card { margin-bottom:12px; } .ba-body .connect-box .check { display:inline-flex; align-items:center; gap:8px; width:auto; } .ba-body .connect-box .check input[type=checkbox] { width:auto; min-width:0; flex:none; margin:0; }
 .brandadmin .btn:not(.primary), .brandadmin .chips > button:not(.primary):not(.link) { background:var(--card); color:inherit; border:1px solid var(--line); border-radius:10px; padding:7px 12px; cursor:pointer; }
+/* الإدارة ← حالة الربط */
+.cs-brand > summary { cursor:pointer; min-height:32px; } .cs-brand > summary small { display:inline-block; }
+.cs-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr)); gap:14px 22px; margin-top:12px; } .cs-grid section { min-width:0; } .cs-grid h4 { margin:0 0 4px; }
+.cs-row { display:flex; align-items:center; gap:8px; } .cs-row .cs-n { display:block; flex:1; text-align:start; min-width:0; overflow-wrap:anywhere; } .cs-row .cs-n small { display:block; text-align:start; margin:0; } .cs-row .pill, .cs-row .link { flex:none; }
