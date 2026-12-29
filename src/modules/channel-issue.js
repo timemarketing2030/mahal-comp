@@ -120,12 +120,14 @@ export function issuePanel({ store, brand, channel, only = null }) {
 // ===== قواعد الإصدار لكل منصة =====
 const BASE = Object.fromEntries(RULE_GROUPS.flatMap(g => g.rules.map(r => [r.id, r])));
 const STORE_IDS = ['issueWho', 'issueDays', 'bank', 'bankTeam', 'cod', 'fraud', 'international', 'gift', 'address', 'pickup', 'lateHours'];
+const OWN_STORES = ['woocommerce', 'zid', 'shopify']; // متاجر البراند نفسه: الفلوس بتوصله هو، فالتحويل البنكي وارد
 export function channelRuleList(channel) {
   if (channel === 'salla') return STORE_IDS.map(id => BASE[id]);
   return [
     { id: 'shipBy', label: 'البوليصة بتطلع منين', options: [['aramex', 'من هنا بعقد أرامكس بتاع البراند'], ['platform', 'من لوحة المنصة نفسها، وهنا بنجمّع الطلبات بس']] },
     BASE.issueWho, BASE.issueDays,
-    { ...BASE.cod, options: [['issue', 'يتصدر والمبلغ يتحصّل عند الاستلام'], ['hold', 'مايتصدرش']] },
+    OWN_STORES.includes(channel) ? { ...BASE.bank, options: [['hold', 'مايتجهزش لحد ما اللي بيصدر يأكد إن الفلوس وصلت'], ['issue', 'يتصدر عادي']] } : null,
+    { ...BASE.cod, options: [['issue', 'يتصدر والمبلغ يتحصّل عند الاستلام'], ['review', 'يستنى مراجعة اللي بيصدر الأول'], ['hold', 'مايتصدرش']] },
     { ...BASE.international, options: [['hold', 'مايتصدرش'], ['issue', 'يتصدر عادي']] },
     channel === 'amazon' ? { ...BASE.amazonConfirm, label: 'تأكيد الشحن على أمازون بعد البوليصة', options: [['auto', 'لوحده برقم التتبع'], ['off', 'يدوي من لوحة أمازون']] } : null,
     { id: 'platformInvoice', label: 'فاتورة المنصة مع الطرد', options: [['need', 'لازم تترفع قبل ما التجميعة تكمل'], ['off', 'مش مطلوبة']] },
