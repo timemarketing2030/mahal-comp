@@ -170,7 +170,8 @@ export async function pushChannel(db, WS, brandId, type, ids, { dryRun = true, b
     const pi = bySku.get(P.skuKey(item.variantOf)) || null;
     return { item: pi, remote: pi ? P.match([pi], pulled.list, type).rows[0].remote : null };
   };
-  const cats = P.categoryIndex(pulled.list, opts.categoryMap);
+  const tree = (await db.doc(`${B}/m/products/config/cats_${type}`).get()).data()?.list || [];
+  const cats = P.categoryIndex(pulled.list, opts.categoryMap, tree);
   // بصمة اللي اترفع، عشان التعديل ده مايفضلش «مستني الرفع». المنصات اللي بنحدّث سعرها بس: السعر بس
   const srcOf = (item, action) => { if (only) return {}; const sig = P.srcSig(item); return { perChannel: { [type]: { src: action === 'create' || P.CAPS[type]?.primary ? sig : { price: sig.price } } } }; };
   const plan = rows.map(({ item, remote }) => {
@@ -310,11 +311,11 @@ async function sallaSender(s) {
   // سلة بتعمل variant لكل قيمة لوحدها؛ السعر لازم يتحط بعد الخيارات (docs.salla.dev/product-options/create).
   send.variant = (ref, v, payload) => pushVariant({ call, get: send.get, variants: async () => { const g = await sallaGet(`https://api.salla.dev/admin/v2/products/${ref}/variants`, s.accessToken); return g.body?.data || []; } }, ref, v, payload);
   // الرفع بالملف (multipart) لازم من الوسيط: هو اللي بيجيب الصورة من الدرايف أو من الرابط ويبعتها لسلة
-  send.images = async (ref, { add = [], remove = [] }, alt) => {
+  send.images = async (ref, { add = [], remove = [], alts = [] }, name) => {
     let ok = 0, failed = 0, error = '';
     for (const [i, url] of add.slice(0, 10).entries()) {
       try {
-        const r = await relayCall({ action: 'sallaImage', token: s.accessToken, productId: String(ref), fileId: P.driveIdOf(url), url, isDefault: i === 0, sort: i + 1, alt: alt || '' });
+        const r = await relayCall({ action: 'sallaImage', token: s.accessToken, productId: String(ref), fileId: P.driveIdOf(url), url, isDefault: i === 0, sort: i + 1, alt: alts[i] || name || '' });
         if (r?.ok === false || (r?.status && (r.status < 200 || r.status >= 300))) throw new Error(r?.error || errMsg(r?.body) || String(r?.status));
         ok++;
       } catch (e) { failed++; error = e.message; }

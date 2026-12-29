@@ -975,7 +975,7 @@ function channelSettings(env, c) {
       h('input', { value: o.freeShipTitle || '', dir: 'auto', onchange: e => { o.freeShipTitle = e.target.value.trim(); } })) : null,
     h('label', {}, 'حقول ثابتة لأي منتج جديد على المنصة: سطر «المفتاح=القيمة» بنفس أسماء الـ API (زي mahly_category_id=…)'),
     h('textarea', { rows: 2, dir: 'ltr', onchange: e => { o.defaults = e.target.value; } }, o.defaults || ''),
-    h('label', {}, 'حقول ثابتة حسب القسم (زي تصنيف جوجل): سطر «القسم: المفتاح=القيمة». القسم بالاسم كله أو أوله'),
+    h('label', {}, 'حقول ثابتة حسب القسم (زي تصنيف جوجل): سطر «القسم: المفتاح=القيمة». القسم بالاسم كله أو أوله. وزن الشحن للقسم: «weight=0.2» بالكيلو'),
     h('textarea', { rows: 2, dir: 'auto', onchange: e => { o.catDefaults = e.target.value; } }, o.catDefaults || ''),
     h('div', { class: 'bar' }, h('button', { class: 'primary', onclick: async () => { const { id, at, by, ...rest } = s; await store.setMdoc(brand.id, 'products', 'config', 'settings', rest); store.log('products', `عدّل إعدادات ${CONNECTORS[c]?.name} في المنتجات`, { brandId: brand.id }); toast('✅ اتحفظ'); redraw(); } }, '💾 احفظ')));
   

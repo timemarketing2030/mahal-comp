@@ -3,6 +3,8 @@
 // كل الأسعار في الكتالوج = السعر اللي العميل بيدفعه (شامل الضريبة). لو المنصة بتخزن السعر من غير ضريبة
 // (زي بعض متاجر سلة) بنقسم/نضرب بـ taxPct من إعدادات القسم للمنصة دي.
 
+import { linkify } from './checks.js';
+
 export const FIELDS = [
   // id، الاسم، النوع، بيتقارن مع المنصة؟
   ['sku', 'الكود', 'text'],
@@ -157,7 +159,21 @@ export const fromChannel = {
 export function weightFromName(name) {
   const m = String(name || '').replace(/[٠-٩]/g, d => AR.indexOf(d)).match(/(\d+(?:\.\d+)?)\s*(كيلو|كجم|kg|جرام|جم|غرام|g)(?![a-z])/i);
   if (!m) return null;
-  return /كيلو|كجم|kg/i.test(m[2]) ? +m[1] : r2(+m[1] / 1000);
+  return /كيلو|كجم|kg/i.test(m[2]) ? +m[1] : Math.round(+m[1] * 100) / 1e5; // 3 جرام = 0.003 (مش صفر)
+}
+// وزن الشحن لمنتج جديد: المكتوب على المنتج ← وزن القسم من إعداد «حقول ثابتة حسب القسم» (weight=0.2) ← الوزن من الاسم. الصفر = مفيش وزن
+export function newWeight(it, defaults = '') {
+  return [it?.weight, createDefaults(defaults).weight, weightFromName(it?.name)].map(toNum).find(w => w > 0) ?? null;
+}
+// وصف كل صورة (Alt) من مرحلة السيو: سطر لكل صورة بنفس ترتيب الصور
+export const altsOf = it => { const v = it?.journey?.data?.alt; return (Array.isArray(v) ? v : String(v || '').split(/\n/)).map(x => String(x).replace(/^\s*[0-9٠-٩]+\s*[-.)]\s*/, '').trim()).filter(Boolean); };
+// لينكات الهيبرة اللي اتكتبت في الرحلة ومش موجودة في الوصف: بتتحط وقت الرفع. missing = اللي كلمتها مش لاقيينها في الوصف
+export function withLinks(it) {
+  const has = (html, u) => String(html || '').replace(/&amp;/g, '&').includes(`href="${u}"`);
+  const need = (it?.journey?.data?.links || []).filter(l => text(l?.w) && text(l?.u) && !has(it.description, text(l.u)));
+  if (!need.length || !it.description) return { it, missing: [] };
+  const description = linkify(it.description, need, 'color: #1155cc; text-decoration: underline');
+  return { it: { ...it, description }, missing: need.filter(l => !has(description, text(l.u))).map(l => text(l.w)) };
 }
 // حقول ثابتة بتتحط على أي منتج جديد على المنصة (إعداد البراند): سطر «المفتاح=القيمة»
 export function createDefaults(txt) {
@@ -211,10 +227,11 @@ export const toChannel = {
       tags: tagList(it.tags).length ? tagList(it.tags) : undefined,
     };
     if (create) {
-      const w = it.weight ?? weightFromName(it.name);
+      const w = newWeight(it, defaults);
+      delete out.weight; delete out.weight_type;
       if (w != null) { out.weight = w; out.weight_type = 'kg'; }
       if (freeShipTitle && freeShip(it)) out.promotion_title = String(freeShipTitle).slice(0, 35);
-      for (const [k, v] of Object.entries(createDefaults(defaults))) if (out[k] === undefined) out[k] = v;
+      for (const [k, v] of Object.entries(createDefaults(defaults))) if (k !== 'weight' && out[k] === undefined) out[k] = v;
       out.product_type = 'product';
       out.require_shipping = true;
       if (brandRef) out.brand_id = +brandRef;
@@ -356,7 +373,7 @@ const variantDiff = (it, remote) => {
 const variantPayload = (it, taxPct) => clean({
   sku: it.sku, price: noTax(it.price, taxPct),
   sale_price: it.salePrice != null && it.price != null && +it.salePrice < +it.price ? noTax(it.salePrice, taxPct) : undefined,
-  cost_price: it.cost ?? undefined, weight: it.weight ?? weightFromName(it.name) ?? undefined,
+  cost_price: it.cost ?? undefined, weight: newWeight(it) ?? undefined,
   stock_quantity: it.qty == null || it.qty === '' ? undefined : Math.max(0, Math.round(+it.qty)),
 });
 // خطة رفع «وزن تاني»: خيار جديد (أو تحديث سعره) جوه المنتج الأساسي. parent = { item, remote }
@@ -690,6 +707,14 @@ export const toCreate = {
 // خطة الرفع لمنتج واحد على منصة: إنشاء ولا تحديث الحقول اللي اتغيرت ولا مفيش حاجة.
 // remote = نسخته على المنصة لو موجود. opts: taxPct, categoryId, brandRef, hidden, allowLoss
 export function planPush(type, it, remote, opts = {}) {
+  // اللينكات للمتجر الأساسي بس (الأسواق بترفض لينكات بره في الوصف)
+  const L = isPrimary(type, opts) && !opts.only ? withLinks(it) : { it, missing: [] };
+  const p = planOne(type, L.it, remote, opts);
+  if (L.missing.length && ['create', 'update'].includes(p.action)) p.warn = [p.warn, `لينك الهيبرة ماتحطش (الكلمة مش في الوصف): ${L.missing.join('، ')}`].filter(Boolean).join(' · ');
+  return p;
+}
+const altsFor = it => { const alts = altsOf(it); return alts.length ? { alts } : {}; };
+function planOne(type, it, remote, opts) {
   const to = toChannel[type];
   if (!to) return { action: 'skip', reason: NO_PUSH[type] || 'المنصة دي لسه مش مدعومة للرفع' };
   if (opts.only && isVariant(it, type)) return { action: 'skip', reason: 'خيار جوه منتج' };
@@ -705,9 +730,9 @@ export function planPush(type, it, remote, opts = {}) {
   if (!remote) {
     const pr = problems(it, { create: true, allowLoss: opts.allowLoss || it.allowLoss, rule: opts.rule });
     // سلة بترفض المنتج الجديد من غير وزن (422 weight)
-    if (type === 'salla' && toNum(it.weight) == null && weightFromName(it.name) == null) pr.push('مفيش وزن (سلة بتشترطه للمنتج الجديد)');
+    if (type === 'salla' && newWeight(it, opts.defaults) == null) pr.push('مفيش وزن (سلة بتشترطه للمنتج الجديد)');
     if (pr.length) return { action: 'blocked', problems: pr };
-    return { action: 'create', payload: clean(to(it, { ...opts, create: true })), ...(type === 'salla' && it.images?.length ? { images: { add: it.images, remove: [] } } : {}) };
+    return { action: 'create', payload: clean(to(it, { ...opts, create: true })), ...(type === 'salla' && it.images?.length ? { images: { add: it.images, remove: [], ...altsFor(it) } } : {}) };
   }
   // الموجود على المنصة: الربح بالسالب مايقفلش التحديث، بيعدّي بتحذير (الجديد بس هو اللي بيتقفل)
   const pr = problems(it, { allowLoss: true });
@@ -719,7 +744,7 @@ export function planPush(type, it, remote, opts = {}) {
   const soldOut = remote.status === 'out' && it.status !== 'hidden' && !(toNum(it.qty) > 0);
   const statusTo = !soldOut && (!opts.only || opts.only.includes('status')) && type === 'salla' && all.some(d => d.field === 'status') ? (it.status === 'hidden' ? 'hidden' : 'sale') : null;
   // سلة: الصور الجديدة بتترفع واحدة واحدة وبعدين القديمة بتتمسح (عشان المنتج مايفضلش من غير صور)
-  const images = !opts.only && type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean) } : null;
+  const images = !opts.only && type === 'salla' && all.some(d => d.field === 'images') ? { add: it.images, remove: (remote.imageIds || []).filter(Boolean), ...altsFor(it) } : null;
   // only: تحديث حقول معيّنة بس (زي الكمية من «مخزون واحد»)
   const changes = all.filter(d => PAYLOAD_KEYS[type][d.field] || (statusTo && d.field === 'status') || (images && d.field === 'images')).filter(d => !opts.only || opts.only.includes(d.field));
   if (!changes.length) return { action: 'same', ref: remote.ref };
@@ -753,9 +778,17 @@ export function skuCategories(manual = '', sku = '') {
 export const catNames = name => { const full = text(name), parts = full.split(/\s*[›>]\s*/).map(text).filter(Boolean); return [...new Set([full, parts[parts.length - 1]].filter(Boolean))]; };
 export const categoryIdOf = (index, name) => { for (const n of catNames(name)) if (index.get(n)) return index.get(n); return null; };
 // القسم بالاسم ← رقمه على المنصة: من الإعدادات (اسم=رقم) الأول، وبعده من أقسام المنتجات اللي اتسحبت.
-export function categoryIndex(remotes, manual = '') {
+// tree = شجرة أقسام المتجر: عشان القسم الفاضي (لسه مفيهوش منتجات) يتعرف. الاسم المكرر في الشجرة بيتعرف بالمسار «الأب › الابن» بس.
+export function categoryIndex(remotes, manual = '', tree = []) {
   const m = new Map();
   for (const r of remotes) for (const c of r.categories || []) if (c.name && !m.has(text(c.name))) m.set(text(c.name), c.id);
+  const names = new Map((tree || []).map(c => [String(c.id), text(c.name)])), count = {};
+  for (const n of names.values()) count[n] = (count[n] || 0) + 1;
+  for (const c of tree || []) {
+    const n = text(c.name), up = names.get(String(c.parent)); if (!n) continue;
+    if (up) m.set(`${up} › ${n}`, String(c.id));
+    if (count[n] === 1 && !m.has(n)) m.set(n, String(c.id));
+  }
   for (const line of String(manual || '').split(/\n|،|,/)) {
     const [k, v] = line.split('=').map(x => text(x));
     if (k && v) m.set(k, v);

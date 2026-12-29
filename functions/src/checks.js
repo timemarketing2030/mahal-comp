@@ -199,20 +199,23 @@ export function linkChecks(R, links, plain, { pending = false } = {}) {
 // يحط اللينكات على أول ظهور للكلمة في نص الـ HTML (برا أي وسم ومش جوه لينك تاني)
 const escA = s => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const escT = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// لو الكلمة مش مكتوبة بنفس الحروف بالظبط (أ/ا، ة/ه، ى/ي، تشكيل، مسافات) بندوّر عليها زي ما linkChecks بيقارن
+const looseRe = w => new RegExp([...normAr(w)].map(c => c === ' ' ? '\\s+' : (c === 'ا' ? '[اأإآ]' : c === 'ه' ? '[هة]' : c === 'ي' ? '[يى]' : c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) + '[\u064B-\u0652\u0640]*').join(''));
 export function linkify(html, links, style = '') {
   let out = String(html || '');
   for (const l of links || []) {
     const w = text(l?.w), u = text(l?.u);
     if (!w || !/^https?:\/\/\S+$/.test(u)) continue;
-    const needle = escT(w);
+    const needle = escT(w), loose = looseRe(needle);
     const parts = out.split(/(<[^>]+>)/);
     // مش جوه لينك تاني ولا جوه عنوان (اسم المنتج وعناوين الأقسام مابيتهيبروش)
     let inA = false, inH = false, done = false;
     for (let i = 0; i < parts.length && !done; i++) {
       const p = parts[i];
       if (p.startsWith('<')) { if (/^<a[\s>]/i.test(p)) inA = true; else if (/^<\/a>/i.test(p)) inA = false; else if (/^<h[1-6][\s>]/i.test(p)) inH = true; else if (/^<\/h[1-6]>/i.test(p)) inH = false; continue; }
-      const at = inA || inH ? -1 : p.indexOf(needle);
-      if (at >= 0) { parts[i] = p.slice(0, at) + `<a href="${escA(u)}"${style ? ` style="${escA(style)}"` : ''}>${needle}</a>` + p.slice(at + needle.length); done = true; }
+      if (inA || inH) continue;
+      const at0 = p.indexOf(needle), m = at0 < 0 ? p.match(loose) : null, at = m ? m.index : at0, hit = m ? m[0] : needle;
+      if (at >= 0) { parts[i] = p.slice(0, at) + `<a href="${escA(u)}"${style ? ` style="${escA(style)}"` : ''}>${hit}</a>` + p.slice(at + hit.length); done = true; }
     }
     out = parts.join('');
   }
