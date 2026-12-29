@@ -238,3 +238,27 @@ test('براند جديد من غير شركة متوصلة: البوليصة م
   assert.equal(by([{ type: 'aramex', status: 'live' }]), 'aramex');
   assert.equal(by([], { shipBy: 'logestechs' }), 'logestechs');
 });
+
+test('متجر بأرامكس: طلب عليه رقم تتبع من لوحة المتجر مايطلعلوش بوليصة تانية، والملغي والعادي بيتصدروا', async () => {
+  const go = async (meta, down = false) => {
+    const D = ltSeed(), real = globalThis.fetch, sent = [], order = { ...wooOrder(meta, 'جدة') };
+    D[B].channels = [{ type: 'aramex', status: 'live', secretKey: 'ax' }, { type: 'woocommerce', status: 'live', secretKey: 'wc', metaMap: { 'shipping.tracking': '_track', 'shipping.status': '_st' } }];
+    D['w/secrets/ax'] = seed()['w/secrets/ax'];
+    globalThis.fetch = async u => { const url = String(u);
+      if (url.startsWith('https://shop.test/')) return new Response(JSON.stringify(/include=/.test(url) ? [order] : order), { status: down ? 500 : 200 });
+      if (/FetchCities/.test(url)) return new Response(JSON.stringify({ HasErrors: false, Cities: LIST }));
+      if (/CreateShipments/.test(url)) { sent.push(url); return okShip(); }
+      throw new Error('طلب مش متوقع ' + url); };
+    const R = { ...RULES, shipBy: 'aramex' };
+    try {
+      const hold = down ? null : (await channelPlan(memDb(D), 'w', 'b', 'woocommerce', R)).orders[0].hold;
+      const r = await channelShip(memDb(D), 'w', 'b', { channel: 'woocommerce', number: '9', to: { ...ltTo, city: 'جدة' } }, R, 'me').catch(e => e.message);
+      return { hold, r: r.awb || r, n: sent.length };
+    } finally { globalThis.fetch = real; }
+  };
+  const T = { key: '_track', value: 'F-1' };
+  let x = await go([T]); assert.match(x.hold, /F-1/); assert.match(x.r, /لوحة المتجر \(F-1\)/); assert.equal(x.n, 0);
+  x = await go([]); assert.deepEqual([x.hold, x.r, x.n], [null, '777', 1]);
+  x = await go([T, { key: '_st', value: 'cancelled' }]); assert.deepEqual([x.hold, x.r, x.n], [null, '777', 1]);
+  x = await go([], true); assert.match(x.r, /نتأكد من المتجر/); assert.equal(x.n, 0);
+});
