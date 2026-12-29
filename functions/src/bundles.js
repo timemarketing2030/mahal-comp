@@ -595,6 +595,9 @@ async function wooAccess(db, WS, ch) {
 }
 const wooRecipient = o => { const a = o.shipping?.address_1 ? o.shipping : o.billing || {}, b = o.billing || {}, t = v => String(v || '').trim();
   return { name: [a.first_name, a.last_name].map(t).filter(Boolean).join(' ') || [b.first_name, b.last_name].map(t).filter(Boolean).join(' '), phone: cleanPhone(a.phone || b.phone), city: t(a.city), line: [a.address_1, a.address_2].map(t).filter(Boolean).join('، '), postCode: t(a.postcode), country: t(a.country) || 'SA' }; };
+// رقم تتبع مسجّل على طلب المتجر نفسه (الخانة من metaMap بتاع القناة): الطلب اتشحن من لوحة المتجر، فمايطلعلوش بوليصة تانية
+const storeTracked = (ch, src) => { const v = p => { const k = ch?.metaMap?.[p]; return k ? String((src?.meta_data || []).find(m => m.key === k)?.value || '').trim() : ''; };
+  return /cancel|ملغ/i.test(v('shipping.status')) ? '' : v('shipping.tracking'); }; // الملغية عند الشركة بيتطلع غيرها
 const recentBundles = async (db, WS, brandId, channel) => (await db.collection(`${WS}/brands/${brandId}/bundles`).orderBy('createdAt', 'desc').limit(80).get()).docs.map(d => d.data()).filter(b => b.channel === channel);
 
 // «أصدر» لمنصة (معاينة من غير أي إصدار): الطلبات اللي محتاجة بوليصة، وبيانات المستلم مليانة من المنصة لو بتديها، والمدينة باسمها عند شركة الشحن
@@ -626,6 +629,7 @@ export async function channelPlan(db, WS, brandId, channel, rules = {}) {
     let warn = '', stop = null; const had = free && src ? storeShipment(src.meta_data) : null;
     if (free && raw && !had) try { const c = await findCity(raw); if (!c.cityId) { warn = cityError(cSec, raw, c.near); to.city = ''; } } catch (e) { warn = String(e.message || e).slice(0, 240); }
     if (had && !had.awb) stop = `اتبعت لـ${courierName(cSec)} من لوحة المتجر ولسه من غير رقم بوليصة`;
+    const done = !had && storeTracked(ch, src); if (done) stop = `ليه بوليصة من لوحة المتجر (${done})`;
     const items = []; for (const i of o.items || []) items.push(withOpts({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) }, i.opts));
     out.push({ number: String(o.number), at: o.createdAt || null, city: raw, total: o.total || 0, currency: o.currency || 'SAR', cod: o.checks?.cod || o.payment?.method === 'COD' ? o.total || 0 : 0, items, to, filled: !!got, ...(warn ? { warn } : {}), ...(had?.awb ? { had: had.awb } : {}), hold: stop || holdOf(o.number) || channelHold(o, rules, payNeed(o, rules) && await payOkOf(db, WS, brandId, channel, o.number)), url: prepOrderUrl(o),
       sent: rows.some(r => r.ref === String(o.number) && r.sent) }); // اتبعت قبل كده من غير بوليصة من هنا: مايتعلّمش لوحده
@@ -665,14 +669,16 @@ export async function channelShip(db, WS, brandId, { channel, number, to = {}, c
   const consignee = { name: to.name || o.customer?.name || '', phone: cleanPhone(to.phone), city: to.city || o.customer?.city || '', line: to.line || '', country: (to.country || o.customer?.country || 'SA').toUpperCase(), postCode: to.postCode || '' };
   const desc = (o.items || []).map(i => `${i.nameOrig || i.name || i.sku} x${i.qty || 1}`).join(', '), kg = Number(weight) || Number(rules.shipWeight) || 0.5;
   let make, after = null, had = null;
+  const ch = (brand.channels || []).find(c => c.type === channel && c.status === 'live'), woo = await wooAccess(db, WS, ch), oid = encodeURIComponent(o.externalId || number);
+  // الإضافة اللي على المتجر ممكن تكون بعتت الطلب: لو مش عارفين نتأكد مانصدرش
+  if (woo) {
+    let src; try { src = (await wooGet(`${woo.url}/${oid}`, woo.H)).body; } catch (e) { throw new Error(`ماقدرناش نتأكد من المتجر إن الطلب مالوش بوليصة: ${e.message}`); }
+    if (free) had = storeShipment(src.meta_data);
+    const out = !had && storeTracked(ch, src);
+    if (out) throw new Error(`الطلب ${number} ليه بوليصة من لوحة المتجر (${out})`);
+    if (had && !had.awb) throw new Error(`الطلب ${number} اتبعت لـ${who} من لوحة المتجر ولسه من غير رقم بوليصة`);
+  }
   if (free) {
-    const woo = await wooAccess(db, WS, (brand.channels || []).find(c => c.type === channel && c.status === 'live')), oid = encodeURIComponent(o.externalId || number);
-    // الإضافة اللي على المتجر ممكن تكون بعتت الطلب: لو مش عارفين نتأكد مانصدرش
-    if (woo) {
-      let src; try { src = (await wooGet(`${woo.url}/${oid}`, woo.H)).body; } catch (e) { throw new Error(`ماقدرناش نتأكد من المتجر إن الطلب مالوش بوليصة: ${e.message}`); }
-      had = storeShipment(src.meta_data);
-      if (had && !had.awb) throw new Error(`الطلب ${number} اتبعت لـ${who} من لوحة المتجر ولسه من غير رقم بوليصة`);
-    }
     if (!had) {
       const gap = missingOf(consignee, null);
       if (gap.length) throw new Error('بيانات المستلم ناقصة: ' + gap.join('، '));
