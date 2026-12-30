@@ -29,6 +29,8 @@ test('متجر مابيفصلش الضريبة: بتطلع من جوه السع�
   const i = { total: 104, tax: 0, shipping: 25, fees: 0, discount: 10, items: [{ price: 89, total: 89 }] }, x = splitTax(i);
   assert.equal(x.total, 104); assert.equal(x.tax, 13.57);
   assert.equal(Math.round((x.subTotal - x.discount + x.shipping + x.tax) * 100), 10400);
+  const y = splitTax({ total: 133, tax: 0, shipping: 25, fees: 0, discount: 0, items: [{ price: 79, total: 79 }, { price: 29, total: 29 }] }); // السطور لازم تجمع على الإجمالي الفرعي
+  assert.deepEqual([y.subTotal, y.shipping, y.tax], [93.92, 21.74, 17.34]);
   assert.equal(x.items[0].withTax, 89); assert.equal(splitTax({ ...i, abroad: true }).tax, 0);
 });
 test('الرقم مسلسل، والطلب مابياخدش رقمين ولا بيتغيّر بعد ما يطلع', async () => {

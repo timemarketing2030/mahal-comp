@@ -25,9 +25,13 @@ export const taxReady = inv => !!inv?.name && VAT_RE.test(inv?.vat || '');
 // متجر مسجّل في الضريبة ومش بيفصلها في الطلب = أسعاره شاملة الضريبة: بنطلّعها من جوه السعر والإجمالي بيفضل زي ما العميل دفعه
 export function splitTax(i, pct = 15) {
   if (Number(i.tax) || !Number(i.total) || i.abroad) return i;
-  const k = 1 + pct / 100, net = v => r2(v / k), tax = r2(i.total - i.total / k), shipping = net(i.shipping), fees = net(i.fees), discount = net(i.discount);
-  return { ...i, taxPct: pct, tax, shipping, fees, discount, subTotal: r2(i.total - tax - shipping - fees + discount),
-    items: i.items.map(x => { const total = net(x.total); return { ...x, price: net(x.price), total, tax: r2(x.total - total), taxPct: pct, withTax: r2(x.total) }; }) };
+  const k = 1 + pct / 100, net = v => r2(v / k), shipping = net(i.shipping), fees = net(i.fees), discount = net(i.discount);
+  const items = i.items.map(x => { const total = net(x.total); return { ...x, price: net(x.price), total, tax: r2(x.total - total), taxPct: pct, withTax: r2(x.total) }; });
+  // الإجمالي الفرعي = مجموع السطور، والضريبة هي الباقي، عشان الفاتورة تقفل بالهللة. لو الأرقام مش راكبة (تقريب كبير) الضريبة من الإجمالي
+  let subTotal = r2(items.reduce((s, x) => s + x.total, 0)), tax = r2(i.total - subTotal - shipping - fees + discount);
+  const real = r2(i.total - i.total / k);
+  if (Math.abs(tax - real) > 0.01 * (items.length + 3)) { tax = real; subTotal = r2(i.total - tax - shipping - fees + discount); }
+  return { ...i, taxPct: pct, tax, shipping, fees, discount, subTotal, items };
 }
 
 // QR المرحلة الأولى: TLV بالبايت ثم base64
