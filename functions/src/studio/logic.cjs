@@ -674,11 +674,13 @@ function saveFields(user, p, advance) {
     case 'review': to = String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot'; break;
     case 'script_ok': to = String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot'; break;
     case 'shoot':
-      if (!o.files_link && !folderHasFiles(o, SUB_RAW)) throw new Error('ارفعي ملفات التصوير في فولدر الدرايف الأول');
-      if (!o.files_link) o.files_link = o.folder;
+      if (!o.files_link && !folderHasFiles(o, SUB_RAW)) throw new Error('ارفع ملفات التصوير من زرار «ارفع للفولدر»، أو حط لينك الدرايف، وبعدين سلّم');
+      if (!o.files_link) o.files_link = assetLink(o, 'raw') || o.folder;
       to = 'edit'; break;
     case 'edit':
-      if (!folderHasFiles(o, SUB_FINAL) && !(o.files_link && o.files_link !== o.folder)) throw new Error('ارفع التصميم/الفيديو النهائي في فولدر "' + SUB_FINAL + '" الأول');
+      // لينك التصوير الخام (اللي اتحط لوحده في مرحلة التصوير) مايتحسبش تسليم للنهائي
+      if (!folderHasFiles(o, SUB_FINAL) && !(o.files_link && o.files_link !== o.folder && !isAssetLink(o, 'raw', o.files_link))) throw new Error('ارفع التصميم/الفيديو النهائي من زرار «ارفع للفولدر»، أو حط لينكه، وبعدين سلّم');
+      if (assetLink(o, 'final') && (!o.files_link || o.files_link === o.folder || isAssetLink(o, 'raw', o.files_link))) o.files_link = assetLink(o, 'final');
       to = o.campaign ? 'camp_ok' : 'final_ok'; break;
     case 'final_ok': to = 'ready'; break;
     case 'camp_ok': to = 'camp_ready'; break;
@@ -755,6 +757,10 @@ function ensureFolder(o) {
     o.folder = f.getUrl();
   } catch (e) { /* لو صلاحية الدرايف مش متفعلة، نكمل من غير فولدر */ }
 }
+// الملفات المسجّلة على القطعة نفسها (رفع المنصة): خام أو نهائي، ولينك فولدرها (أو آخر ملف لو الفولدر مش معروف)
+function assetsOf(o, sub) { let a = []; try { a = JSON.parse(o.assets || '[]'); } catch (e) {} return a.filter(x => x && x.sub === sub); }
+function assetLink(o, sub) { const a = assetsOf(o, sub), x = a[a.length - 1]; return x ? x.folder || x.url || '' : ''; }
+function isAssetLink(o, sub, link) { return assetsOf(o, sub).some(x => link === x.folder || link === x.url); }
 function folderHasFiles(o, sub) {
   const m = /folders\/([\w-]+)/.exec(String(o.folder || ''));
   if (!m) return false;
@@ -1099,7 +1105,7 @@ function libAdd(user, p) {
     if (!libCanIdea(user, o)) throw new Error('رفع الملفات مش متاح ليك في المرحلة دي');
     product = product || String(o.product || '').slice(0, 140); campaign = o.campaign || campaign; month = o.plan || String(o.publish_date || '').slice(0, 7) || month;
     let a = []; try { a = JSON.parse(o.assets || '[]'); } catch (e) {}
-    a.push({ name: p.name, id: p.file_id, url: url, mime: mime, size: Number(p.size) || 0, sub: sub, by: user.name, at: now });
+    a.push({ name: p.name, id: p.file_id, url: url, mime: mime, size: Number(p.size) || 0, sub: sub, folder: /^https:\/\/drive\.google\.com\//.test(String(p.folder || '')) ? String(p.folder) : '', by: user.name, at: now });
     o.assets = JSON.stringify(a);
     o.log.push(logEntry(user, 'رفع ملف ' + (sub === 'raw' ? 'خام' : 'نهائي') + ': ' + String(p.orig || p.name)));
     writeIdea(g.row, o);
@@ -1520,7 +1526,7 @@ function myTasksSheet(user) {
 
   if (!G.serverMode) {
     ensureFolder = function (o) { if (!o.folder) G.wantFolder(o.id); };
-    folderHasFiles = function () { throw G.needServer(); };
+    folderHasFiles = function (o, sub) { return assetsOf(o, sub === SUB_RAW ? 'raw' : 'final').length > 0; };
   }
   return {
     fn: G.serverMode ? function (n) { return eval(n); } : null,
