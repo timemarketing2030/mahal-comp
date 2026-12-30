@@ -1,6 +1,7 @@
 // «مطلوب مني» في استوديو المحتوى: القطع اللي مستنية دوري من داتا الاستوديو القديم (Firestore بتاعه، rows {s, o, v})
 // بالدخول الموحّد، والإجراءات (فلترة الفكرة، حفظ، تسليم للمرحلة الجاية، إرجاع بسبب، رفع ملف خام/نهائي، لينك المنشور)
 // بتروح لسيرفر الاستوديو نفسه (brand.modules.content.studioApi) بنفس منطقه بالظبط: الصلاحيات، فولدرات الدرايف، فحص الملفات، السجل.
+import { send } from './upload.js';
 import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { captionTools } from './caption-tools.js';
@@ -292,33 +293,48 @@ export async function render(ctx) {
         });
         const vals = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
         const save = h('button', { class: 'btn' }, '💾 احفظ من غير تسليم'), next = h('button', { class: 'btn primary' }, '➡️ ' + (NEXT[p.stage] || 'سلّم'));
-        save.onclick = () => run(save, msg, 'save', { id: p.id, fields: vals() }, () => {});
-        next.onclick = () => run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close());
+        // ملف متختار ولسه مااترفعش: الحفظ والتسليم بيرفعوه الأول، فمحدش يسلّم والملف لسه على جهازه
+        let upload = async () => true;
+        save.onclick = async () => { if (await upload()) run(save, msg, 'save', { id: p.id, fields: vals() }, () => { save.disabled = false; msg.textContent = ''; }); };
+        next.onclick = async () => { if (await upload()) run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close()); };
         // إرجاع بسبب
-        let back = null;
+        let back = null, backBtn = null;
         if (BACK[p.stage]) {
           const why = h('textarea', { rows: 2, placeholder: 'سبب الإرجاع (إجباري)' }), b = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${STAGES[BACK[p.stage]][0]}`);
+          backBtn = b;
           b.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب سبب الإرجاع'; return; } run(b, msg, 'sendBack', { id: p.id, note: why.value.trim() }, () => close()); };
           back = h('details', { class: 'card' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, b);
         }
         // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
         let up = null;
         if (UPLOAD[p.stage]) {
-          const f = h('input', { type: 'file' }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر');
-          ub.onclick = async () => {
-            const file = f.files[0]; if (!file) { msg.textContent = 'اختار ملف الأول'; return; }
-            if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند بأي حجم، وبعدين يتسجل على القطعة
-              ub.disabled = true;
-              try { const { send } = await import('./media.js'); const fl = await send(api, file, { id: p.id, sub: UPLOAD[p.stage] }, x => { msg.textContent = `بيرفع… ${Math.round(x * 100)}%`; });
-                run(ub, msg, 'libAdd', { ...fl, id: p.id, sub: UPLOAD[p.stage], orig: file.name }, () => { f.value = ''; }); }
-              catch (e) { ub.disabled = false; msg.textContent = '⚠️ ' + e.message; }
-              return;
+          const f = h('input', { type: 'file', multiple: R.native }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر'), st = h('div', { class: 'small', role: 'status', style: 'margin-top:8px' });
+          const sub = UPLOAD[p.stage], btns = [ub, save, next, backBtn].filter(Boolean);
+          const one = async (file, tag) => {
+            if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند، وبعدين يتسجل على القطعة
+              const show = x => { st.textContent = `⏳ بيرفع ${tag}… ${Math.round(x * 100)}%، سيب الصفحة مفتوحة`; }; show(0);
+              const fl = await send(api, file, { id: p.id, sub }, show);
+              return api('libAdd', { ...fl, id: p.id, sub, orig: file.name });
             }
-            if (file.size > 40e6) { msg.textContent = 'الملف أكبر من 40 ميجا — ارفعه على الفولدر من الدرايف وحط اللينك.'; return; }
+            if (file.size > 40e6) throw new Error('الملف أكبر من 40 ميجا. ارفعه على الفولدر من الدرايف وحط اللينك.');
             const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-            run(ub, msg, 'uploadAsset', { id: p.id, sub: UPLOAD[p.stage], name: file.name, mime: file.type, data }, () => { f.value = ''; });
+            return api('uploadAsset', { id: p.id, sub, name: file.name, mime: file.type, data });
           };
-          up = h('div', { class: 'card' }, h('b', {}, UPLOAD[p.stage] === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, ub);
+          let left = [];
+          f.onchange = () => { left = [...f.files]; st.textContent = ''; };
+          upload = async () => {
+            if (!left.length) return true;
+            msg.textContent = ''; btns.forEach(b => { b.disabled = true; }); f.disabled = true;
+            const lock = await navigator.wakeLock?.request('screen').catch(() => null); // الشاشة لو قفلت على الموبايل الرفع بيقف
+            const total = left.length;
+            try {
+              while (left.length) { await one(left[0], total > 1 ? `ملف ${total - left.length + 1} من ${total}` : 'الملف'); left.shift(); } // اللي اترفع مايتعادش لو اللي بعده وقف
+              f.value = ''; st.textContent = `✅ اترفع ${total > 1 ? total + ' ملفات' : 'الملف'} واتسجّل على القطعة`; return true;
+            } catch (e) { st.textContent = ''; msg.textContent = '⚠️ الرفع وقف: ' + e.message + (total > 1 ? ` (اترفع ${total - left.length} من ${total})` : '') + '. دوس تاني يكمّل.'; if (!msg.isConnected) toast(msg.textContent); return false; }
+            finally { lock?.release().catch(() => {}); btns.forEach(b => { b.disabled = false; }); f.disabled = false; }
+          };
+          ub.onclick = async () => { if (!left.length) { msg.textContent = 'اختار ملف الأول'; return; } if (await upload()) draw().catch(() => {}); };
+          up = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, ub, st);
         }
         close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
       }

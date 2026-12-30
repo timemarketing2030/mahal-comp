@@ -3964,9 +3964,7 @@ const socTok = key => db.doc(`${WS}/secrets/_social_${key}`);
 const socCfg = db.doc(`${WS}/adPlatforms/_social`);
 async function socialFinish(st, code) {
   const conn = st.platform.slice(7);
-  return socialSave(st, conn, await social.connect(conn, code, await adSecret(social.CONNECT[conn].app)));
-}
-async function socialSave(st, conn, list) {
+  let list = await social.connect(conn, code, await adSecret(social.CONNECT[conn].app));
   const scope = st.scope || null, all = scope ? (await db.collection(`${WS}/socialAccounts`).get()).docs.map(d => ({ key: d.id, ...d.data() })) : [];
   if (scope) {
     // ربط مالك براند: حساب بتاع براند تاني مابيتلمسش ولا توكنه بيتغيّر
@@ -4011,11 +4009,6 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
     const v = String(d.configId || '').trim(); if (!/^\d{6,30}$/.test(v)) throw new HttpsError('invalid-argument', 'رقم التكوين أرقام بس.');
     const f = social.CONNECT[d.conn ? connId() : 'meta'].needsConfig; if (!f) throw new HttpsError('invalid-argument', 'المنصة دي مالهاش رقم تكوين.');
     await socCfg.set({ [f]: v }, { merge: true }); return { ok: true };
-  }
-  // توكن المختبِر من لوحة ميتا (مدير النظام بس): بيتراجع عند ميتا قبل الحفظ، وبيتخزن في secrets
-  if (act === 'token') {
-    const c = connId(), secret = await adSecret(social.CONNECT[c].app).catch(() => null); if (!secret) throw new HttpsError('failed-precondition', 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
-    try { return { n: await socialSave({ by: email }, c, await social.connectToken(c, d.token, secret)) }; } catch (e) { throw new HttpsError('failed-precondition', e.message); }
   }
   // «المنصة وافقت»: تيك توك على صلاحية النشر، وسناب على التطبيق
   if (act === 'flag') {

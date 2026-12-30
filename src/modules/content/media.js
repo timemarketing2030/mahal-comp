@@ -10,34 +10,11 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import * as M from './plan-model.js';
 import * as L from './library-model.js';
+import { send } from './upload.js';
 import * as PM from '../../shared/library-model.js';
 import { roleIn } from '../../core/permissions.js';
 
-const CH = 8 * 1048576, ICON = { video: '🎬', image: '🖼️', file: '📄' };
-const b64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob); });
-// رفع ملف واحد: جلسة رفع على الدرايف، وأجزاء مباشرة من المتصفح، ولو اتمنع بيكمّل عن طريق السيرفر
-export async function send(api, file, meta, onp) {
-  const s = await api('libUploadStart', { ...meta, origin: location.origin, name: file.name, mime: file.type || 'application/octet-stream', size: file.size });
-  let off = 0, direct = true, res = null, tries = 0;
-  const viaServer = async () => { direct = false; const q = await api('libUploadChunk', { url: s.url, total: file.size, query: true }); if (q.done) res = q.file; else off = q.next || 0; };
-  while (!res) {
-    const end = Math.min(off + CH, file.size), blob = file.slice(off, end);
-    if (direct) {
-      let r;
-      try { r = await fetch(s.url, { method: 'PUT', headers: { 'Content-Range': `bytes ${off}-${end - 1}/${file.size}` }, body: blob }); } catch { await viaServer(); continue; }
-      if (r.status === 200 || r.status === 201) { res = await r.json(); break; }
-      if (r.status === 308) { const rg = r.headers.get('Range'); off = rg ? +rg.split('-').pop() + 1 : end; onp(off / file.size); tries = 0; continue; }
-      if (++tries > 3) throw new Error(`الرفع وقف (${r.status})`);
-      await viaServer(); continue;
-    }
-    const q = await api('libUploadChunk', { url: s.url, offset: off, total: file.size, data: await b64(blob) });
-    if (q.done) { res = q.file; break; }
-    off = q.next || end; onp(off / file.size);
-  }
-  onp(1);
-  return { file_id: res.id, name: res.name || s.name, mime: res.mimeType || file.type, size: +res.size || file.size, url: res.webViewLink || `https://drive.google.com/file/d/${res.id}/view` };
-}
-
+const ICON = { video: '🎬', image: '🖼️', file: '📄' };
 export async function render(ctx) {
   const { store } = ctx;
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
