@@ -9,7 +9,7 @@ const CITIES = `الرياض=Riyadh|جدة=Jeddah|مكة,مكة المكرمة=M
 عنيزة=Unayzah,Unaizah,Onaizah|الرس=Ar Rass,Al Rass,Rass|البكيرية=Al Bukayriyah,Bukayriyah,Bukeiriah|المذنب=Al Mithnab,Midinhab,Methneb|البدائع=Badaya,Al Badai|تبوك=Tabuk|حائل=Hail|أبها=Abha|خميس مشيط=Khamis Mushait|نجران=Najran|جازان,جيزان=Jazan,Gizan,Jizan
 الجبيل=Jubail,Al Jubail|ينبع=Yanbu|الأحساء,الاحساء=Al Hassa,Al Ahsa,Hassa|الهفوف=Hofuf,Al Hofuf|المبرز=Mubaraz,Al Mubarraz|القطيف=Qatif|الخرج=Al Kharj,Kharj|حفر الباطن=Hafr Al Batin,Hafer Al Batin|عرعر=Arar|سكاكا=Sakaka|الباحة=Baha,Al Baha|بيشة=Bisha
 القريات=Qurayat,Gurayat|رفحاء=Rafha|طريف=Turaif|دومة الجندل=Domat Al Jandal|المجمعة=Majma,Al Majmaah|الزلفي=Zulfi,Az Zulfi|شقراء=Shaqra|الدوادمي=Duwadimi,Dawadmi,Dawadami|عفيف=Afif|وادي الدواسر=Wadi Al Dawasir,Wadi El Dwaser|الأفلاج=Aflaj,Al Aflaj|حوطة بني تميم=Hawtat Bani Tamim
-الدرعية=Diriyah,Dere'iyeh|المزاحمية=Muzahmiyah,Mozahmiya|رابغ=Rabigh|القنفذة=Qunfudah,Al Qunfudhah|الليث=Laith,Al Lith|صبيا=Sabya|أبو عريش=Abu Arish|صامطة=Samtah,Samta|محايل,محايل عسير=Muhayil,Mohayel Aseer|النماص=Namas,An Namas|سراة عبيدة=Sarat Abidah,Sarat Obeida|شرورة=Sharurah,Sharourah
+الدرعية=Diriyah,Dere'iyeh|المزاحمية=Muzahmiyah,Mozahmiya|رابغ=Rabigh|القنفذة=Qunfudah,Al Qunfudhah|الليث=Laith,Al Lith|صبيا=Sabya|أبو عريش=Abu Arish,Abo Arish,Abou Arish|صامطة=Samtah,Samta|محايل,محايل عسير=Muhayil,Mohayel Aseer|النماص=Namas,An Namas|سراة عبيدة=Sarat Abidah,Sarat Obeida|شرورة=Sharurah,Sharourah
 العلا=Al Ula,Ula|خيبر=Khaibar,Khaybar|الوجه=Wajh,Al Wajh|ضباء=Duba,Dhuba|أملج=Umluj|تيماء=Tayma,Taima|بقيق=Abqaiq,Buqayq|الخفجي=Khafji,Al Khafji|رأس تنورة=Ras Tanura|النعيرية=Nairiyah,Nayriyah|صفوى=Safwa|سيهات=Seihat,Saihat|تاروت=Tarut|البدع=Al Bada|بلجرشي=Baljurashi,Biljurashi`
   .split(/[|\n]/).map(x => { const [ar, en] = x.split('='); return { ar: ar.split(',').map(s => s.trim()), en: en.split(',').map(s => s.trim()) }; });
 
@@ -33,6 +33,13 @@ export function matchCity(city, list = []) {
   if (!list?.length) return g.en[0];
   for (const n of g.en) if (by.has(key(n))) return by.get(key(n));
   return '';
+}
+
+// العميل بدّل الخانتين: خانة المدينة مش مدينة، وخانة العنوان كلها اسم مدينة. بنرجّع كل واحدة مكانها ونقول للي بيصدر يراجع
+export const swapNote = (raw, city) => `العميل كاتب «${raw}» في خانة المدينة و«${city}» في خانة العنوان، فبدّلناهم. راجع العنوان مع العميل لو مش واضح.`;
+export function unswap(to, raw, list) {
+  const city = to.city || !clean(raw) || !clean(to.line) ? '' : matchCity(to.line, list);
+  return city ? { city, line: `${clean(raw)}، ${clean(to.line)}` } : null;
 }
 
 // جوال العميل: أرقام بس، والسعودي بيتكتب 05…
