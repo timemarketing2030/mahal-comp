@@ -36,7 +36,7 @@ const TT_SCOPES = ['user.info.basic', 'user.info.username', 'user.info.stats', '
 export const META_PERMS = ['pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'pages_manage_engagement', 'pages_manage_metadata', 'read_insights', 'pages_messaging',
   'instagram_basic', 'instagram_manage_insights', 'instagram_manage_comments', 'instagram_manage_messages', 'business_management',
   'pages_manage_posts', 'instagram_content_publish']; // آخر اتنين للنشر
-export const IG_PERMS = ['instagram_basic', 'instagram_content_publish', 'instagram_manage_comments', 'instagram_manage_insights', 'instagram_manage_messages', 'business_management'];
+export const IG_PERMS = ['instagram_basic', 'instagram_content_publish', 'instagram_manage_comments', 'instagram_manage_insights', 'instagram_manage_messages'];
 export const PERMS = { meta: META_PERMS, instagram: IG_PERMS };
 const SNAP_AUTH = 'https://accounts.snapchat.com/login/oauth2';
 
