@@ -3,9 +3,10 @@
 // اللوحة <dialog> لوحدها عشان التحديث التلقائي للشاشة مايمسحش اللي بيتكتب فيها. التنفيذ كله على السيرفر (channelPlan / channelShip في functions/src/bundles.js).
 import { h, empty } from '../core/ui.js';
 import { curSign } from '../core/currency.js';
-import { uiConfirm, uiError, uiRows } from '../core/dialog.js';
+import { uiConfirm, uiCopy, uiError, uiRows } from '../core/dialog.js';
 import { RULE_GROUPS, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
+import { FILL_NAME, canFill, fillCode, setFillPanel } from './order-fill.js';
 import { itemPic, itemOpts } from './order-items.js';
 import { CARRIERS, carrierOf, channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
 
@@ -27,7 +28,7 @@ export function issuePanel({ store, brand, channel, only = null }) {
   let plan = null, cities = [], rows = [], busy = false, timer = null;
   return new Promise(resolve => {
     const body = h('div', { class: 'ci-body' }, h('div', { class: 'loading' }, `بيجهّز طلبات ${nm} وبيانات العملاء…`)), foot = h('div', { class: 'ci-foot' });
-    const d = h('dialog', { class: 'ci', 'aria-label': `إصدار طلبات ${nm}`, oncancel: e => { if (busy) e.preventDefault(); }, onclose: () => { clearTimeout(timer); d.remove(); resolve(done); } },
+    const d = h('dialog', { class: 'ci', 'aria-label': `إصدار طلبات ${nm}`, oncancel: e => { if (busy) e.preventDefault(); }, onclose: () => { clearTimeout(timer); setFillPanel(null); d.remove(); resolve(done); } },
       h('div', { class: 'ci-head' }, h('h3', {}, `🚀 إصدار ${chIcon(channel)}`), h('button', { type: 'button', class: 'btn small', onclick: () => close() }, 'إغلاق')), body, foot);
     const close = async () => {
       if (busy) return;
@@ -61,20 +62,33 @@ export function issuePanel({ store, brand, channel, only = null }) {
           else r.set(r.error ? 'bad' : 'ok', r.error ? '⚠️ ' + r.error : o.had ? `✓ ليه بوليصة من لوحة المتجر (${o.had})، وهيدخل التجميعة بيها من غير بوليصة جديدة` : '✓ جاهز للإصدار');
           paintFoot();
         } };
-      const paste = o.filled || o.hold || o.had ? null : h('label', { class: 'ci-f wide' }, h('span', {}, '📋 الصق العنوان هنا والخانات تتملي لوحدها'),
-        h('textarea', { rows: 3, dir: 'auto', placeholder: `انسخ «الشحن إلى» كله من صفحة الطلب في ${nm} والصقه`, oninput: e => {
-          const p = parseAddress(e.target.value, { list: cities || [], hint: o.city });
+      const box = h('textarea', { rows: 3, dir: 'auto', placeholder: `انسخ «الشحن إلى» كله من صفحة الطلب في ${nm} والصقه`, oninput: () => {
+          const p = parseAddress(box.value, { list: cities || [], hint: o.city });
           for (const k of ['name', 'phone', 'city', 'line']) if (p[k]) f[k].value = p[k];
           if (p.postCode) r.postCode = p.postCode;
-          r.clash = p.clash; r.typed = true; r.check(); } }));
+          r.clash = p.clash; r.typed = true; r.check(); } });
+      const paste = o.filled || o.hold || o.had ? null : h('label', { class: 'ci-f wide' }, h('span', {}, '📋 الصق العنوان هنا والخانات تتملي لوحدها'), box);
+      r.fill = text => { if (!paste || r.awb || busy) return; box.value = text; box.dispatchEvent(new Event('input')); r.el.scrollIntoView({ block: 'nearest' }); };
       r.el = h('section', { class: 'ci-order' + (o.hold ? ' off' : '') },
         h('div', { class: 'ci-o-head' }, h('label', { class: 'ci-pick' }, r.on, h('b', { dir: 'ltr' }, o.number)),
           h('span', { class: 'chip' }, `${o.total} ${curSign()}`), h('span', { class: 'chip' }, o.cod ? '💵 عند الاستلام' : '✓ مدفوع'),
-          o.url ? h('a', { class: 'btn small', href: o.url, target: '_blank', rel: 'noopener' }, `افتحه في ${nm} ↗`) : null),
+          // من غير noopener في المنصات اللي ليها زرار «املى»: صفحة الطلب بترجّع البيانات لنفس اللوحة
+          o.url ? h('a', { class: 'btn small', href: o.url, target: '_blank', rel: paste && canFill(channel) ? 'opener' : 'noopener' }, `افتحه في ${nm} ↗`) : null),
         h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name, itemOpts(i)), h('b', {}, `× ${i.qty}`)))),
         o.hold || o.had ? null : h('div', { class: 'ci-fields' }, paste, field('اسم المستلم', f.name), field('الجوال', f.phone), field('المدينة', f.city), field(`تحصيل عند الاستلام (${curSign()})`, f.cod), field('العنوان', f.line, 'wide')),
         state);
       return r;
+    }
+
+    // زرار المفضلة: بيتركّب مرة واحدة على الكمبيوتر، وبعدها كل طلب بضغطة. اللينك كود ثابت من عندنا، فبيتحط من غير safeHref بتاع h
+    function fillHelp() {
+      const code = fillCode({ channel, brandId: brand.id, base: location.href });
+      const btn = h('a', { class: 'btn small ci-mark', draggable: 'true', onclick: e => { e.preventDefault(); uiCopy('الزرار ده بيتسحب لشريط المفضلة فوق. لو السحب مش شغال، ضيف مفضلة جديدة والصق الكود ده مكان اللينك.', code); } }, `📥 ${FILL_NAME}`);
+      btn.setAttribute('href', code);
+      return h('details', { class: 'ci-note ci-fill' }, h('summary', {}, `⚡ املى بيانات ${nm} بضغطة`),
+        h('ol', {}, h('li', {}, 'مرة واحدة بس، من الكمبيوتر: اسحب الزرار ده لشريط المفضلة (Ctrl+Shift+B بيظهره). ', btn),
+          h('li', {}, `لكل طلب: دوس «افتحه في ${nm}»، ومن صفحة الطلب دوس الزرار من المفضلة. الخانات هنا هتتملي والصفحة هتقفل لوحدها.`)),
+        h('p', {}, 'مش هيصدر حاجة لوحده: راجع البيانات ودوس «أصدر» بنفسك.'));
     }
 
     function paintFoot() {
@@ -117,9 +131,12 @@ export function issuePanel({ store, brand, channel, only = null }) {
       body.replaceChildren(...[
         plan.from.missing.length ? note('bad', h('b', {}, 'مش هينفع نصدر: عنوان المحل ناقص. '), `${plan.from.missing.join('، ')}. اكتبه من الإدارة، قواعد الشغل، «🚚 شركات الشحن».`) : null,
         hand && plan.auto?.why === 'error' ? note('bad', `${nm} ماردتش ببيانات العملاء (${plan.auto.error}). الصقها بنفسك، أو اقفل وجرّب بعد شوية.`)
-          : hand ? note('', `${nm} مش بتبعت للمنصة اسم العميل وجواله وعنوانه، فالصقهم مرة واحدة لكل طلب. لو الصلاحية اتفتحت الخانات هتيجي مليانة لوحدها.`) : null,
+          : hand ? note('', `${nm} مش بتبعت للمنصة اسم العميل وجواله وعنوانه، فالصقهم مرة واحدة لكل طلب${canFill(channel) ? '، أو املاهم بالزرار اللي تحت' : ''}. لو الصلاحية اتفتحت الخانات هتيجي مليانة لوحدها.`) : null,
+        hand && canFill(channel) ? fillHelp() : null,
         h('datalist', { id: 'ci-cities' }, (cities || []).map(c => h('option', { value: c }))), ...rows.map(r => r.el)].filter(Boolean));
       rows.forEach(r => r.check()); paintFoot();
+      const lost = setFillPanel({ channel, fill: (number, text) => { const r = rows.find(x => x.o.number === number); r?.fill(text); return !!r; } });
+      if (lost.length) body.prepend(note('bad', `بيانات الطلب ${lost.join('، ')} وصلت، بس الطلب مش في القايمة. يا إما اتصدر قبل كده، يا إما لسه مانزلش من ${nm}: دوس «حدّث من ${nm}» وجرّب تاني.`));
     })();
   });
 }
