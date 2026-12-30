@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument } from 'pdf-lib';
-import { matchCity, parseAddress, amazonRecipientOf, missingOf, channelRules, channelHold, payNeed, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
+import { matchCity, parseAddress, amazonRecipientOf, missingOf, unswap, channelRules, channelHold, payNeed, bundleGaps, cleanPhone } from '../src/channel-issue-model.js';
 import { channelShip, channelPlan, channelBoard, addChannelOrders, setPayOk, setInvoice, bundleOriginalInvoices, bundleLabels } from '../src/bundles.js';
 import { TESTERS } from '../src/connectors/index.js';
 import { rulesFor } from '../../src/modules/channel-issue.js';
@@ -261,4 +261,18 @@ test('متجر بأرامكس: طلب عليه رقم تتبع من لوحة ا�
   x = await go([]); assert.deepEqual([x.hold, x.r, x.n], [null, '777', 1]);
   x = await go([T, { key: '_st', value: 'cancelled' }]); assert.deepEqual([x.hold, x.r, x.n], [null, '777', 1]);
   x = await go([], true); assert.match(x.r, /نتأكد من المتجر/); assert.equal(x.n, 0);
+});
+
+test('العميل كتب المدينة في خانة العنوان: الخانتين بيتبدلوا مع تنبيه، ومن غير تخمين', async () => {
+  const L = [...LIST, 'Abu Arish'];
+  assert.deepEqual(unswap({ city: '', line: 'Abo Arish' }, 'حي تجريبي', L), { city: 'Abu Arish', line: 'حي تجريبي، Abo Arish' });
+  assert.equal(unswap({ city: '', line: 'شارع الرياض' }, 'حي تجريبي', L), null); // اسم مدينة جوه عنوان مش كفاية
+  assert.equal(unswap({ city: 'Jeddah', line: 'Riyadh' }, 'جدة', L), null); // المدينة معروفة: مانلمسهاش
+  const real = globalThis.fetch, order = wooOrder([], 'حي تجريبي'); Object.assign(order.shipping, { address_1: 'جدة', address_2: '' });
+  const D = ltSeed(); D[B].channels = [{ type: 'aramex', status: 'live', secretKey: 'ax' }, { type: 'woocommerce', status: 'live', secretKey: 'wc' }]; D['w/secrets/ax'] = seed()['w/secrets/ax'];
+  globalThis.fetch = async u => new Response(JSON.stringify(/FetchCities/.test(u) ? { HasErrors: false, Cities: L } : [order]));
+  try { const o = (await channelPlan(memDb(D), 'w', 'b', 'woocommerce', { ...RULES, shipBy: 'aramex' })).orders[0];
+    assert.deepEqual([o.to.city, o.to.line], ['Jeddah', 'حي تجريبي، جدة']); assert.match(o.warn, /بدّلناهم/); } finally { globalThis.fetch = real; }
+  const so = wooOrder([], 'حي تجريبي'); Object.assign(so.shipping, { address_1: 'المدينة', address_2: '' });
+  await withSahab({ order: so }, async () => { const o = (await channelPlan(memDb(ltSeed()), 'w', 'b', 'woocommerce', LT)).orders[0]; assert.deepEqual([o.to.city, o.to.line], ['المدينة', 'حي تجريبي، المدينة']); });
 });

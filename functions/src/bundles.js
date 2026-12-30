@@ -10,7 +10,7 @@ import { resolveSecret } from './sync.js';
 import { aramexCreate, aramexCities } from './aramex.js';
 import { logestechsCity, logestechsCreate, logestechsLabel, storeShipment, storeMeta, cityError, courierName } from './logestechs.js';
 import { wooGet, WOO_UA } from './woo-http.js';
-import { payNeed, noteKey, noteHold, deskHold, CH_NAME, matchCity, missingOf, fromGaps, cleanPhone, channelHold, channelRules, noLabelYet, carrierOf, CARRIERS } from './channel-issue-model.js';
+import { payNeed, noteKey, noteHold, deskHold, CH_NAME, matchCity, missingOf, unswap, swapNote, fromGaps, cleanPhone, channelHold, channelRules, noLabelYet, carrierOf, CARRIERS } from './channel-issue-model.js';
 import { packState } from './packing.js';
 import { handoffMap, handoffTasks } from './handoff.js';
 import { orderLines } from './order-lines.js';
@@ -627,7 +627,11 @@ export async function channelPlan(db, WS, brandId, channel, rules = {}) {
     const to = { name: got?.name || o.customer?.name || '', phone: got?.phone || '', city: free || country !== 'SA' ? raw : matchCity(raw, cities), line: got?.line || '', postCode: got?.postCode || '', country };
     // سحاب: المدينة بتتأكد بالبحث من دلوقتي، والمش موجودة بتفضى عشان حد يكتبها. والطلب اللي إضافة المتجر بعتته قبل كده بيكمّل ببوليصته
     let warn = '', stop = null; const had = free && src ? storeShipment(src.meta_data) : null;
-    if (free && raw && !had) try { const c = await findCity(raw); if (!c.cityId) { warn = cityError(cSec, raw, c.near); to.city = ''; } } catch (e) { warn = String(e.message || e).slice(0, 240); }
+    if (free && raw && !had) try { const c = await findCity(raw); if (!c.cityId) {
+      warn = cityError(cSec, raw, c.near); to.city = '';
+      if (to.line && to.line.length <= 40 && (await findCity(to.line)).cityId) { const l = to.line; warn = swapNote(raw, l); to.city = l; to.line = `${raw}، ${l}`; }
+    } } catch (e) { warn = String(e.message || e).slice(0, 240); }
+    if (!free && country === 'SA') { const l = to.line, x = unswap(to, raw, cities); if (x) { Object.assign(to, x); warn = swapNote(raw, l); } }
     if (had && !had.awb) stop = `اتبعت لـ${courierName(cSec)} من لوحة المتجر ولسه من غير رقم بوليصة`;
     const done = !had && storeTracked(ch, src); if (done) stop = `ليه بوليصة من لوحة المتجر (${done})`;
     const items = []; for (const i of o.items || []) items.push(withOpts({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) }, i.opts, i));
