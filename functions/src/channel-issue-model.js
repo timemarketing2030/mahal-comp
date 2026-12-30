@@ -140,3 +140,6 @@ export function bundleGaps(b, R = {}) {
     b.channel === 'amazon' && R.amazonConfirm !== 'off' && o.tracking && !o.confirmed && `${o.ref}: الشحن لسه ماتأكدش على أمازون`,
     R.platformInvoice === 'need' && !o.invoice && `${o.ref}: الفاتورة لسه ماترفعتش`].filter(Boolean));
 }
+
+// أسواق بيكتب فيها اسم المنتج حد تاني أو بلغة السوق. متجر البراند نفسه اسمه هو الأصل، فمابيتغيّرش
+export const NAMED = ['amazon', 'noon', 'trendyol', 'tiktok_shop'];

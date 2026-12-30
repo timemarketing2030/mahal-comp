@@ -2,12 +2,13 @@
 // اسم مكتوب بالإيد ← الاسم العربي على المنصة نفسها ← منتج البراند المربوط بيه ← ترجمة مرة واحدة ← الاسم الأصلي زي ما هو.
 // النتيجة بتتحفظ لكل منتج في m/<منصة>Names، والاسم الأصلي بيفضل في nameOrig عشان الحسابات والصور والبحث.
 import { spGet, AMAZON } from './marketplaces.js';
+import { itemId } from './products.js';
 import { imageDocs, imageQueries } from './item-images.js';
 import { aiOnce } from './assistant.js';
 import { loadAiConfig } from './ai-config.js';
+import { NAMED } from './channel-issue-model.js';
 
-// أسواق بيكتب فيها الاسم حد تاني أو بلغة السوق. متجر البراند نفسه اسمه هو الأصل، فمابيتغيّرش
-export const NAMED = ['amazon', 'noon', 'trendyol', 'tiktok_shop'];
+export { NAMED };
 
 const RETRY = 6 * 36e5, BATCH = 20;
 const V = 2; // زوّده لما طريقة جلب الاسم تتحسّن: اللي مانفعش قبل كده يتجرب على طول
@@ -67,15 +68,49 @@ const aiNames = (db, WS) => async origs => {
   return out;
 };
 
+// ─── اسم المنتج عندنا ───
+// اسم الإعلان بيتغيّر على المنصة، والمنتج في المحل اسمه زي ما هو. فكل طلب بيطلع معاه «our» = اسمه عندنا:
+// مكتوب بالإيد (ourName)، أو لوحده: أول اسم شفناه للمنتج لو اسم الإعلان اتغيّر بعده. محفوظ في نفس مستند الأسماء (ours وseen).
+const words = s => digits(s).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').split(/\s+/).filter(Boolean).slice(0, 3).join(' ');
+// أول 3 كلمات اختلفت = اسم جديد. تغيير اللغة لوحده أو كلام التسويق في الآخر مش تغيير اسم
+export const renamed = (a, b) => !!a && !!b && isArabic(a) === isArabic(b) && words(a) !== words(b);
+export const ourText = x => (x?.n ? [x.n, x.sku].filter(Boolean).join(' · ') : '');
+// كود المنتج عندنا لو مكتوب في آخر الاسم («خمرية كذا Mkh_029»)
+const skuIn = s => clean(s).match(/(?:^|[\s·(])([A-Za-z][A-Za-z0-9]*[_-]\d+[A-Za-z0-9_-]*)\)?$/)?.[1] || '';
+const okImg = u => typeof u === 'string' && /^https:\/\//.test(u);
+// الاسم والصورة من منتج متجر البراند نفسه بالكود
+async function ourProduct(db, brandPath, sku) {
+  const col = c => db.collection(`${brandPath}/m/products/${c}`), docs = (await col('remote').where('sku', '==', sku).limit(10).get()).docs.map(d => d.data()).filter(d => !d.deleted && !NAMED.includes(d.channel));
+  const it = (await col('items').doc(itemId(sku)).get()).data(), all = [...docs, ...(it && !it.deleted ? [it] : [])];
+  return { n: all.find(d => d.name)?.name || '', img: all.map(d => (d.images || []).find(okImg)).find(Boolean) || '' };
+}
+const same = (i, x) => (i?.our || '') === ourText(x) && (i?.ourImg || '') === (x?.n && x.img || '');
+const putOur = (i, x) => { const { our, ourImg, ...rest } = i; return x?.n ? { ...rest, our: ourText(x), ...(x.img ? { ourImg: x.img } : {}) } : rest; };
+const rawName = i => i?.nameOrig || i?.name || '';
+
 const docOf = (db, brandPath, channel) => db.doc(`${brandPath}/m/${channel}Names`);
 
 // محوّل أسماء منصة واحدة. fix(items) بترجّع نفس المنتجات بالعربي، وبتدوّر على اللي مش محفوظ لحد until. مشكلة في مصدر مابتوقفش السحب.
 export async function itemNamer(db, WS, brandId, channel, { sec = null, translate = aiNames(db, WS), amazon = fromAmazon, now = Date.now } = {}) {
-  const brandPath = `${WS}/brands/${brandId}`, ref = docOf(db, brandPath, channel), doc = (await ref.get()).data() || {}, names = { ...doc.names };
+  const brandPath = `${WS}/brands/${brandId}`, ref = docOf(db, brandPath, channel), doc = (await ref.get()).data() || {}, names = { ...doc.names }, ours = { ...doc.ours }, seen = { ...doc.seen };
   const hit = i => { const x = names[nameId(i)]; return x?.n && (x.src === 'manual' || x.o === i.name) ? x.n : ''; };
   const wants = i => !!i?.name && !isArabic(i.name) && !hit(i);
   const waiting = i => { const x = names[nameId(i)]; return x && !x.n && x.v === V && x.o === i.name && now() - Date.parse(x.at) < RETRY; };
-  const apply = items => (items || []).map(i => { const n = i?.name && !isArabic(i.name) ? hit(i) : ''; return n ? { ...i, name: n, nameOrig: i.name } : i; });
+  const withOur = i => { const x = ours[nameId({ ...i, name: rawName(i) })]; return same(i, x) ? i : putOur(i, x); };
+  const apply = items => (items || []).map(i => { const n = i?.name && !isArabic(i.name) ? hit(i) : ''; return n ? { ...i, name: n, nameOrig: i.name } : i; }).map(withOur);
+  // بيسجّل أول اسم للمنتج، ولو اتغيّر بعد كده بيفضل ظاهر. items بترتيب الأقدم الأول
+  async function note(items, extra = {}) {
+    const newSeen = {}, newOurs = {}, at = new Date(now()).toISOString();
+    for (const i of items || []) {
+      const k = nameId({ ...i, name: rawName(i) }), o = rawName(i); if (!k || !o) continue;
+      const shown = i.nameOrig ? i.name : hit(i) || o;
+      if (!seen[k]) { seen[k] = newSeen[k] = { o, n: shown }; continue; }
+      if (!ours[k] && renamed(seen[k].o, o)) ours[k] = newOurs[k] = { n: seen[k].n, src: 'auto', at, names: [] };
+      const x = ours[k], add = x?.n ? [o, shown].filter(v => !(x.names || []).includes(v)) : [];
+      if (add.length) ours[k] = newOurs[k] = { ...x, names: [...new Set([...(x.names || []), ...add])].slice(-10) };
+    }
+    if (Object.keys(newSeen).length || Object.keys(newOurs).length || Object.keys(extra).length) await ref.set({ ...(Object.keys(newSeen).length ? { seen: newSeen } : {}), ...(Object.keys(newOurs).length ? { ours: newOurs } : {}), ...extra }, { merge: true });
+  }
   async function learn(items, until = Infinity) {
     const todo = [...new Map(items.filter(i => wants(i) && !waiting(i)).map(i => [nameId(i), i])).values()], fresh = {}, left = [], at = new Date(now()).toISOString();
     const put = (i, n, src) => { fresh[nameId(i)] = { n: n ? withSize(n, i.name, src === 'ai') : '', src, o: i.name, at, v: V }; };
@@ -93,7 +128,23 @@ export async function itemNamer(db, WS, brandId, channel, { sec = null, translat
     if (Object.keys(fresh).length) { Object.assign(names, fresh); await ref.set({ names: fresh }, { merge: true }); }
   }
   const pending = items => (items || []).some(i => wants(i) && isPhrase(i));
-  return { doc, ref, apply, pending, learn };
+  return { doc, ref, apply, pending, learn, note };
+}
+
+// أول مرة بس: أسماء المنتجات من الطلبات القديمة كلها، عشان اللي اسمه اتغيّر قبل كده يبان
+export async function seedSeen(db, WS, brandId, channel, namer) {
+  if (namer.doc.seenAt) return 0;
+  const docs = (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).get()).docs.filter(d => Array.isArray(d.data().items));
+  docs.sort((a, b) => String(a.data().createdAt).localeCompare(String(b.data().createdAt)));
+  await namer.note(docs.flatMap(d => d.data().items), { seenAt: new Date().toISOString() });
+  return setItems(docs, namer.apply);
+}
+// بيكتب المنتجات اللي اتغيّرت بس
+async function setItems(docs, fix) {
+  let n = 0;
+  for (const d of docs) { const items = d.data().items; if (!Array.isArray(items)) continue; const next = fix(items);
+    if (next.some((x, k) => x !== items[k])) await d.ref.update({ items: next }, ...(d.updateTime ? [{ lastUpdateTime: d.updateTime }] : [])).then(() => n++, e => console.warn('item name', d.id, e.message)); }
+  return n;
 }
 
 // الطلبات اللي اتسحبت قبل كده باسم مش عربي: بتتصلّح مرة واحدة، ولو الوقت خلص أو مصدر وقع بتكمّل في سحب بعد كده
@@ -103,9 +154,7 @@ export async function healNames(db, WS, brandId, channel, namer, { until = Infin
   // المفتوح والأحدث الأول
   docs.sort((a, b) => String(b.data().createdAt).localeCompare(String(a.data().createdAt)));
   await namer.learn(docs.flatMap(d => d.data().items), until);
-  let n = 0;
-  for (const d of docs) { const items = d.data().items, next = namer.apply(items);
-    if (next.some((x, k) => x !== items[k])) { await d.ref.update({ items: next }, ...(d.updateTime ? [{ lastUpdateTime: d.updateTime }] : [])).then(() => n++, e => console.warn('heal name', d.id, e.message)); } }
+  const n = await setItems(docs, namer.apply);
   const left = docs.some(d => namer.pending(d.data().items)), cut = now() > until;
   await namer.ref.set(left ? (cut ? {} : { triedAt: new Date(now()).toISOString(), v: V }) : { healed: new Date(now()).toISOString() }, { merge: true });
   return n;
@@ -115,11 +164,12 @@ export async function healNames(db, WS, brandId, channel, namer, { until = Infin
 export async function bundleNamer(db, brandPath, bundles) {
   const maps = {};
   await Promise.all([...new Set(bundles.map(b => b.channel).filter(c => c && c !== 'salla'))].map(async c => {
-    const names = await docOf(db, brandPath, c).get().then(s => s.data()?.names || {}, () => ({}));
-    maps[c] = new Map(Object.values(names).filter(x => x.n && x.o).map(x => [x.o, x.n]));
+    const d = await docOf(db, brandPath, c).get().then(s => s.data() || {}, () => ({}));
+    maps[c] = { names: new Map(Object.values(d.names || {}).filter(x => x.n && x.o).map(x => [x.o, x.n])), ours: new Map(Object.values(d.ours || {}).filter(x => x.n).flatMap(x => (x.names || []).map(v => [v, x]))) };
   }));
-  return b => { const m = maps[b.channel]; if (!m?.size) return b;
-    return { ...b, orders: (b.orders || []).map(o => (Array.isArray(o.items) ? { ...o, items: o.items.map(i => { const k = typeof i === 'string' ? i : i?.name, n = m.get(k); return !n ? i : typeof i === 'string' ? n : { ...i, name: n }; }) } : o)) }; };
+  return b => { const m = maps[b.channel]; if (!m || !m.names.size && !m.ours.size) return b;
+    const one = i => { const s = typeof i === 'string', k = s ? i : i?.name, n = m.names.get(k), our = m.ours.get(k) || m.ours.get(n); return !n && !our ? i : s && !our ? n : our ? putOur({ ...(s ? { qty: 1 } : i), name: n || k }, our) : { ...i, name: n }; };
+    return { ...b, orders: (b.orders || []).map(o => (Array.isArray(o.items) ? { ...o, items: o.items.map(one) } : o)) }; };
 }
 
 // تصحيح الاسم بالإيد: بيتحفظ للمنتج، وبيتعدّل في الطلبات المفتوحة. فاضي = يرجع للاسم التلقائي
@@ -136,4 +186,20 @@ export async function setItemName(db, WS, brandId, channel, { key, orig, name },
   for (const d of docs) { const items = d.data().items; if (!Array.isArray(items) || !items.some(i => i.nameOrig && nameId({ ...i, name: i.nameOrig }) === k)) continue;
     await d.ref.update({ items: items.map(i => (i.nameOrig && nameId({ ...i, name: i.nameOrig }) === k ? { ...i, name: next.n || i.nameOrig } : i)) }); }
   return { ok: true, name: next.n || o };
+}
+
+// اسم المنتج عندنا بالإيد: rows = [{ key: رقم المنتج على المنصة, our: الاسم, sku: كوده عندنا }]. بالكود بتيجي صورته واسمه من متجر البراند. فاضي = مايظهرش حاجة
+export async function setOurNames(db, WS, brandId, channel, rows, statuses) {
+  const put = {}, at = new Date().toISOString();
+  for (const r of (Array.isArray(rows) ? rows : []).slice(0, 200)) { const k = nameId({ productRef: r?.key }), sku = clean(r?.sku).slice(0, 60) || skuIn(r?.our); if (!k) continue;
+    const p = sku ? await ourProduct(db, `${WS}/brands/${brandId}`, sku) : {}, n = clean(clean(r?.our).replace(sku, '').replace(/[\s·(]+\)?$/, '')) || p.n || '';
+    if (clean(r?.our || r?.sku) && !n) throw new Error(`الكود ${sku} مش موجود في منتجات البراند. راجعه أو اكتب الاسم معاه.`);
+    put[k] = { n, src: n ? 'manual' : 'off', sku: n ? sku : '', img: (n && p.img) || '', at, names: [] }; }
+  if (!Object.keys(put).length) throw new Error('المنتج ناقص');
+  const docs = (await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', channel).get()).docs.filter(d => Array.isArray(d.data().items));
+  for (const i of docs.flatMap(d => d.data().items)) { const x = put[nameId({ ...i, name: rawName(i) })]; if (x) x.names = [...new Set([...x.names, rawName(i), i.name])].slice(-10); }
+  await docOf(db, `${WS}/brands/${brandId}`, channel).set({ ours: put }, { merge: true });
+  const namer = await itemNamer(db, WS, brandId, channel);
+  await setItems(docs.filter(d => statuses.includes(d.data().status)), namer.apply);
+  return { ok: true, count: Object.keys(put).length };
 }

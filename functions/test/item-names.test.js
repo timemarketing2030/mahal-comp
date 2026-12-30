@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as N from '../src/item-names.js';
+import { packView } from '../src/pack-view.js';
 import { bundleImages } from '../src/item-images.js';
 
 const B = 'w/brands/b';
@@ -68,4 +69,27 @@ test('الطلبات والتجميعات القديمة بتتصلّح، وال
   await N.setItemName(db, 'w', 'b', 'amazon', { key: 'B0AAA', orig: EN, name: 'عود مروكي ممتاز' }, ['new']);
   assert.equal(D[`${B}/orders/amazon_1`].items[0].name, 'عود مروكي ممتاز'); assert.equal((await N.bundleNamer(db, B, [b]))(b).orders[0].items[0].name, 'عود مروكي ممتاز');
   await N.setItemName(db, 'w', 'b', 'amazon', { key: 'B0AAA', orig: EN, name: '' }, ['new']); assert.equal(D[`${B}/orders/amazon_1`].items[0].name, 'عود مروكي (ثمن كيلو)');
+});
+test('اسم المنتج عندنا: بيفضل ظاهر لما الإعلان يتغيّر اسمه، وبيتكتب بالإيد', async () => {
+  assert.equal(N.renamed('مخمرية مستوحاة من عطر ديلينا', 'مخمرية ديليا مسك Delia Misk'), true);
+  assert.equal(N.renamed('عود مروكي طبيعي فاخر', 'عود مروكى طبيعي - عرض'), false); assert.equal(N.renamed('Oud Moroki', 'عود مروكي'), false);
+  const was = { productRef: 'B1', sku: 'A', name: 'مخمرية عطر قديم للشعر', qty: 1 }, now = { ...was, name: 'مخمرية جديد مسك للشعر' }, other = { productRef: 'B2', sku: 'C', name: 'مخمرية تانية خالص', qty: 1 };
+  const D = { [`${B}/orders/amazon_1`]: { channel: 'amazon', number: '1', status: 'shipped', createdAt: '1', items: [was] }, [`${B}/orders/amazon_2`]: { channel: 'amazon', number: '2', status: 'new', createdAt: '2', items: [now, other] } };
+  const db = fakeDb(D), mk = () => N.itemNamer(db, 'w', 'b', 'amazon', { translate: none }), items = () => D[`${B}/orders/amazon_2`].items, b = { channel: 'amazon', orders: [{ ref: '2', items: [{ name: now.name, qty: 1 }, { name: other.name, qty: 1 }] }] };
+  await N.seedSeen(db, 'w', 'b', 'amazon', await mk());
+  assert.equal(items()[0].our, was.name); assert.equal(items()[1].our, undefined); assert.equal(items()[0].name, now.name);
+  assert.equal(await N.seedSeen(db, 'w', 'b', 'amazon', await mk()), 0);
+  assert.equal((await N.bundleNamer(db, B, [b]))(b).orders[0].items[0].our, was.name);
+  // سحب جديد: الاسم بيتحط لوحده، واسم اتغيّر بعد كده بيتمسك
+  const n = await mk(), next = { ...other, name: 'مخمرية اسم مختلف' }; await n.note([next]); assert.equal(n.apply([next])[0].our, other.name); assert.equal(n.apply([now])[0].our, was.name);
+  await N.setOurNames(db, 'w', 'b', 'amazon', [{ key: 'B1', our: 'خمرية من عندنا', sku: 'Mkh_1' }], ['new']);
+  assert.equal(items()[0].our, 'خمرية من عندنا · Mkh_1'); assert.equal((await N.bundleNamer(db, B, [b]))(b).orders[0].items[0].our, 'خمرية من عندنا · Mkh_1');
+  // بالكود بس: الاسم والصورة من متجر البراند، وبيوصلوا للمجهز
+  D[`${B}/m/products/remote/salla_9`] = { channel: 'salla', sku: 'Mkh_029', name: 'خمرية من المتجر', images: ['https://x/o.jpg'] };
+  await N.setOurNames(db, 'w', 'b', 'amazon', [{ key: 'B1', our: 'Mkh_029' }], ['new']);
+  assert.deepEqual([items()[0].our, items()[0].ourImg], ['خمرية من المتجر · Mkh_029', 'https://x/o.jpg']);
+  const v = packView('x', (await N.bundleNamer(db, B, [b]))(b)).orders[0].items; assert.equal(v[0].ourImg, 'https://x/o.jpg'); assert.equal('our' in v[1], false);
+  await N.setOurNames(db, 'w', 'b', 'amazon', [{ key: 'B1', our: '' }], ['new']); assert.equal(items()[0].our, undefined);
+  const off = await mk(); await off.note([now]); assert.equal(off.apply([now])[0].our, undefined);
+  await assert.rejects(N.setOurNames(db, 'w', 'b', 'amazon', [], ['new']), /ناقص/);
 });

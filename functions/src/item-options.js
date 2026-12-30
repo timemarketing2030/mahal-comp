@@ -7,7 +7,8 @@ export const sallaOpts = i => (Array.isArray(i?.options) ? i.options : []).map(o
 // ووكومرس: الإضافات في meta_data. اللي بيبدأ بـ _ داخلي، وقيمة المقاس اللي في اسم المنتج أصلًا مابتتكررش.
 export const wooOpts = i => (Array.isArray(i?.meta_data) ? i.meta_data : []).filter(m => m?.key && !/^_/.test(m.key) && ['string', 'number'].includes(typeof (m.display_value ?? m.value)))
   .map(m => opt(m.display_key || m.key, String(m.display_value ?? m.value).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '))).filter(o => o.values.length && !String(i.name || '').includes(o.values[0]));
-export const withOpts = (row, opts) => (opts?.length ? { ...row, opts } : row);
+// i.our وi.ourImg = اسم المنتج وصورته عندنا لما اسمه على المنصة مختلف (item-names.js)
+export const withOpts = (row, opts, i) => ({ ...row, ...(opts?.length ? { opts } : {}), ...(i?.our ? { our: i.our, ...(i.ourImg ? { ourImg: i.ourImg } : {}) } : {}) });
 
 // منتجات الطلب اللي بتتنقل للتجميعة والتجهيز: الاسم والكمية والاختيارات، من غير أسعار
-export const slimItems = items => (Array.isArray(items) ? items : []).slice(0, 60).map(i => withOpts({ name: i.name, qty: i.qty ?? i.quantity }, i.opts || sallaOpts(i)));
+export const slimItems = items => (Array.isArray(items) ? items : []).slice(0, 60).map(i => withOpts({ name: i.name, qty: i.qty ?? i.quantity }, i.opts || sallaOpts(i), i));

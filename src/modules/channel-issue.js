@@ -7,7 +7,7 @@ import { uiConfirm, uiCopy, uiError, uiRows } from '../core/dialog.js';
 import { RULE_GROUPS, rulesOf } from '../core/rules.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { FILL_NAME, canFill, fillCode, setFillPanel } from './order-fill.js';
-import { itemPic, itemOpts } from './order-items.js';
+import { itemPic, ourName, itemOpts } from './order-items.js';
 import { CARRIERS, carrierOf, channelRules, matchCity, missingOf, parseAddress } from '../shared/channel-issue-model.js';
 
 export const chLabel = c => CONNECTORS[c]?.name || c;
@@ -74,7 +74,7 @@ export function issuePanel({ store, brand, channel, only = null }) {
           h('span', { class: 'chip' }, `${o.total} ${curSign()}`), h('span', { class: 'chip' }, o.cod ? '💵 عند الاستلام' : '✓ مدفوع'),
           // من غير noopener في المنصات اللي ليها زرار «املى»: صفحة الطلب بترجّع البيانات لنفس اللوحة
           o.url ? h('a', { class: 'btn small', href: o.url, target: '_blank', rel: paste && canFill(channel) ? 'opener' : 'noopener' }, `افتحه في ${nm} ↗`) : null),
-        h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name, itemOpts(i)), h('b', {}, `× ${i.qty}`)))),
+        h('div', { class: 'ci-items' }, o.items.map(i => h('div', { class: 'ci-item' }, itemPic(store, brand.id, channel, i), h('span', { dir: 'auto' }, i.name, ourName(i), itemOpts(i)), h('b', {}, `× ${i.qty}`)))),
         o.hold || o.had ? null : h('div', { class: 'ci-fields' }, paste, field('اسم المستلم', f.name), field('الجوال', f.phone), field('المدينة', f.city), field(`تحصيل عند الاستلام (${curSign()})`, f.cod), field('العنوان', f.line, 'wide')),
         state);
       return r;

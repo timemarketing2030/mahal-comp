@@ -186,6 +186,7 @@ label.check { display:flex; gap:6px; align-items:center; margin:6px 0; }
 .oi-pic button { all:unset; cursor:zoom-in; width:100%; height:100%; display:block; } .oi-pic button:focus-visible { outline:2px solid var(--brand); outline-offset:-2px; }
 .oi-pic img { width:100%; height:100%; object-fit:cover; display:block; }
 .oi-t { min-width:0; display:flex; flex-direction:column; gap:3px; align-items:flex-start; }
+.oi-our { display:block; font-size:.92em; line-height:1.5; color:#7a4a1e; background:#fdf3e3; border-radius:8px; padding:2px 8px; margin:2px 0; width:fit-content; max-width:100%; overflow-wrap:anywhere; }
 .oi-n { font-size:.92em; line-height:1.4; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
 .oi-q { font-size:.82em; opacity:.8; } .oi-q.many { opacity:1; background:#fff3e0; color:#8a5200; border-radius:8px; padding:1px 8px; }
 .oi-p { font-size:.86em; }

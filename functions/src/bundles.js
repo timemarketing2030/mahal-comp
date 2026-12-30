@@ -419,10 +419,10 @@ export async function channelPrep(db, WS, brandId, channel = 'amazon') {
   for (const o of orders) {
     const items = [];
     for (const it of o.items || []) {
-      const url = await urlFor(it);
+      const url = it.ourImg || await urlFor(it);
       const img = await imgData(url);
       if (!img) missing.push(`${o.number}: مالقيتش صورة «${String(it.name || it.sku).slice(0, 40)}»`);
-      items.push({ name: it.name || it.sku || it.productRef, sku: it.sku || '', asin: it.productRef || '', qty: it.qty || 1, img });
+      items.push({ name: it.name || it.sku || it.productRef, sku: it.sku || '', asin: it.productRef || '', qty: it.qty || 1, img, ...(it.our ? { our: it.our } : {}) });
     }
     out.push({ number: o.number, at: o.createdAt, city: o.customer?.city || '', status: o.status, url: prepOrderUrl(o), items });
   }
@@ -473,7 +473,7 @@ export async function addChannelOrders(db, WS, brandId, channel, numbers, by, ru
   const open = (await db.collection(`${WS}/brands/${brandId}/bundles`).where('status', '==', 'open').where('channel', '==', channel).limit(1).get()).docs[0];
   const have = new Set((open?.data()?.orders || []).map(o => String(o.ref)));
   const items = list.filter(o => !have.has(String(o.number))).map(o => ({ ref: String(o.number), id: null, customer: o.customer?.name || '', city: o.customer?.city || '',
-    courier: o.shipping?.provider || '', total: o.total || 0, items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts)), admin: prepOrderUrl(o) }));
+    courier: o.shipping?.provider || '', total: o.total || 0, items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts, i)), admin: prepOrderUrl(o) }));
   const holdOf = await holdsOf(db, WS, brandId, channel);
   for (const o of list.filter(x => !have.has(String(x.number)))) { const h = channelHold(o, rules, payNeed(o, rules) && await payOkOf(db, WS, brandId, channel, o.number)); if (h) throw new Error(`الطلب ${o.number} موقوف: ${h}`); }
   for (const i of items) { const h = holdOf(i.ref); if (h) throw new Error(`الطلب ${i.ref} ${h}`); }
@@ -630,7 +630,7 @@ export async function channelPlan(db, WS, brandId, channel, rules = {}) {
     if (free && raw && !had) try { const c = await findCity(raw); if (!c.cityId) { warn = cityError(cSec, raw, c.near); to.city = ''; } } catch (e) { warn = String(e.message || e).slice(0, 240); }
     if (had && !had.awb) stop = `اتبعت لـ${courierName(cSec)} من لوحة المتجر ولسه من غير رقم بوليصة`;
     const done = !had && storeTracked(ch, src); if (done) stop = `ليه بوليصة من لوحة المتجر (${done})`;
-    const items = []; for (const i of o.items || []) items.push(withOpts({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) }, i.opts));
+    const items = []; for (const i of o.items || []) items.push(withOpts({ name: i.name || i.sku || '', qty: i.qty || 1, image: await urlFor(i).catch(() => null) }, i.opts, i));
     out.push({ number: String(o.number), at: o.createdAt || null, city: raw, total: o.total || 0, currency: o.currency || 'SAR', cod: o.checks?.cod || o.payment?.method === 'COD' ? o.total || 0 : 0, items, to, filled: !!got, ...(warn ? { warn } : {}), ...(had?.awb ? { had: had.awb } : {}), hold: stop || holdOf(o.number) || channelHold(o, rules, payNeed(o, rules) && await payOkOf(db, WS, brandId, channel, o.number)), url: prepOrderUrl(o),
       sent: rows.some(r => r.ref === String(o.number) && r.sent) }); // اتبعت قبل كده من غير بوليصة من هنا: مايتعلّمش لوحده
   }
@@ -707,7 +707,7 @@ export async function channelShip(db, WS, brandId, { channel, number, to = {}, c
     if (after) await after(r).catch(e => { console.warn('storeMeta', e.message); storeNote = `رقم البوليصة ماتسجلش على الطلب في المتجر (${e.message})، فماتبعتوش من لوحة المتجر تاني.`; });
   }
   const id = await addToBundle(db, WS, brandId, channel, [{ ref: String(number), id: null, customer: consignee.name, city: consignee.city, courier: who, total: o.total || 0,
-    items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts)), admin: prepOrderUrl(o), label: { tracking: r.awb, labelUrl: r.labelUrl, ...(free ? { via: carrier } : {}) } }], by);
+    items: (o.items || []).map(i => withOpts({ name: i.name || i.sku, qty: i.qty || 1 }, i.opts, i)), admin: prepOrderUrl(o), label: { tracking: r.awb, labelUrl: r.labelUrl, ...(free ? { via: carrier } : {}) } }], by);
   // أمازون: نأكد الشحن برقم التتبع على طول (لو فشل، البوليصة فاضلة والزرار في التجميعة يعيد)
   let confirm = null;
   if (channel === 'amazon' && rules.amazonConfirm !== 'off') confirm = await amazonConfirm(db, WS, brandId, number, by).catch(e => ({ ok: false, error: e.userMessage || e.message }));

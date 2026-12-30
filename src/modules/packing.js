@@ -5,7 +5,7 @@ import { uiConfirm, uiError, uiAlert } from '../core/dialog.js';
 import { curSign } from '../core/currency.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { undoToast } from '../core/undo.js';
-import { picBox, itemOpts } from './order-items.js';
+import { picBox, itemOpts, ourName } from './order-items.js';
 import { giftCard, pickupCard, toFile, saveFiles } from './fulfillment-files.js';
 import { carrierOf } from '../shared/channel-issue-model.js';
 import { rulesFor, chIcon } from './channel-issue.js';
@@ -116,7 +116,7 @@ export async function render({ store, brand, role }) {
     b.orders.some(o => o.pickup) ? h('button', { class: 'pk-btn', onclick: e => pickups(b, e.currentTarget) }, '🏬 استلام الفرع') : null,
     b.channel === 'salla' && b.orders.some(o => o.gift) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'gifts', e.currentTarget) }, '🎁 الإهداءات') : null);
   // منتجات الطلب، ومحتوى البوكس لو التجميعة وصلت من غيره بييجي مع الصور
-  const itemsBox = (b, o) => { const box = h('div'), fill = () => box.replaceChildren(...o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(picsOf(b).then(m => m.images?.[o.ref]?.[n] || []), i.name), h('span', { class: 'pk-n' }, i.name), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i)))); fill();
+  const itemsBox = (b, o) => { const box = h('div'), fill = () => box.replaceChildren(...o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(picsOf(b).then(m => [i.ourImg, ...(m.images?.[o.ref]?.[n] || [])].filter(Boolean)), i.name), h('span', { class: 'pk-n' }, i.name, ourName(i)), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i)))); fill();
     picsOf(b).then(m => { const it = m.items?.[o.ref]; if (it && JSON.stringify(it) !== JSON.stringify(o.items)) { o.items = it; fill(); } });
     return box; };
   const order = (b, o, live, k = b.orders.indexOf(o)) => h(live ? 'label' : 'div', { class: 'pk-order' + (live ? '' : ' on') },

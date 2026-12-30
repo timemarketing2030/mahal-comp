@@ -12,7 +12,7 @@ import { normalizeTrendyolOrder, normalizeNoonOrder, normalizeNoonFbnOrder, noon
 import { trendyolOrders, noonSession, noonOrdersCsv, parseCsv, spGet, AMAZON } from './marketplaces.js';
 import { LEDGERS } from './ledgers.js';
 import { CH_NAME } from './channel-issue-model.js';
-import { NAMED, itemNamer, healNames } from './item-names.js';
+import { NAMED, itemNamer, healNames, seedSeen } from './item-names.js';
 import { normalizeTikTokOrder } from './normalize/tiktok.js';
 import { ttsCall, ttsOrderFees } from './tiktok-shop.js';
 import { fetchSallaOrder, saveSallaOrder, keepFullItems, healthRef, healthPatch } from './salla-live.js';
@@ -212,6 +212,7 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
       }
       if (namer && normed.length) { // اسم المنتج بالعربي (item-names.js)
         await namer.learn(normed.flatMap(o => o.items || []), deadline).catch(e => console.warn('item names', e.message));
+        if (namer.doc.seenAt) await namer.note([...normed].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).flatMap(o => o.items || [])).catch(e => console.warn('item seen', e.message));
         for (const o of normed) if (Array.isArray(o.items)) { if (namer.pending(o.items)) unnamed = true; o.items = namer.apply(o.items); }
       }
       if (watchNew && normed.length) {
@@ -229,6 +230,7 @@ export async function syncChannel(db, WS, brandId, index, budgetMs = 240e3) {
       if (chunk.checkpoint) { last = chunk.checkpoint; await saveProgress(); }
     }
     if (namer) try {
+      await seedSeen(db, WS, brandId, ch.type, namer); // أول اسم لكل منتج، من الطلبات القديمة
       if (unnamed && namer.doc.healed) await namer.ref.set({ healed: null, triedAt: new Date().toISOString() }, { merge: true }); // اسم ماعرفناش نجيبه: يتجرب تاني بعدين
       else await healNames(db, WS, brandId, ch.type, namer, { until: Math.min(deadline, Date.now() + 90e3) });
     } catch (e) { console.warn('heal names', e.message); }

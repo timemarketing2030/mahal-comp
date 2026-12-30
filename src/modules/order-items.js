@@ -45,7 +45,9 @@ function zoom(src, name) {
   document.body.append(d); d.showModal();
 }
 
-export const itemPic = (store, brandId, channel, i) => picBox(okUrl(i.image) ? Promise.resolve([i.image]) : itemImages(store, brandId, channel, i), i.name || i.sku || '');
+// اسم المنتج عندنا، لما اسمه على المنصة مختلف (functions/src/item-names.js)
+export const ourName = i => i?.our ? h('span', { class: 'oi-our' }, '🏷️ عندنا: ', h('b', { dir: 'auto' }, i.our)) : null;
+export const itemPic = (store, brandId, channel, i) => picBox(okUrl(i.ourImg) ? Promise.resolve([i.ourImg]) : okUrl(i.image) ? Promise.resolve([i.image]) : itemImages(store, brandId, channel, i), i.name || i.sku || '');
 // سعر السطر زي ما العميل دفعه، ومعاه سعر الواحدة لو أكتر من واحدة. من غير سعر معروف مابيظهرش حاجة
 export const linePrice = (i, cur) => { const f = n => `${+n.toFixed(2)} ${cur}`;
   return typeof i.total !== 'number' ? '' : f(i.total) + (+i.qty > 1 ? ` (الواحدة ${f(i.total / i.qty)})` : ''); };
@@ -78,6 +80,7 @@ export function orderItems(store, brandId, o, max = 3, cur = '') {
   if (!all.length) return h('span', { class: 'muted small' }, piecesOf(o) ? `${piecesOf(o)} قطعة` : '—');
   const line = i => h('div', { class: 'oi' }, itemPic(store, brandId, o.channel, i),
     h('span', { class: 'oi-t' }, h('span', { class: 'oi-n', dir: 'auto', title: i.name || i.sku || '' }, i.name || i.sku || 'منتج'),
+      ourName(i),
       itemOpts(i),
       h('span', { class: 'oi-q' + (+i.qty > 1 ? ' many' : '') }, 'الكمية: ', h('b', {}, i.qty ?? 1)),
       cur && linePrice(i, cur) ? h('span', { class: 'oi-p' }, 'السعر: ', h('b', {}, linePrice(i, cur))) : null));
