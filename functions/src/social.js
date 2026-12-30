@@ -1,6 +1,7 @@
 // السوشيال بربط مباشر (من غير أداة وسيطة): أرقام الحسابات ومنشوراتها وتعليقاتها ورسايلها في شكل واحد لكل المنصات.
 // التطبيقات هي نفس تطبيقات «ربط الإعلانات» (Mahal Comp) والسيكرت بتاعها، بس بموافقة وتوكن لوحدهم لكل صفحة/قناة/حساب.
 //   ميتا: صفحة فيسبوك + حساب إنستجرام المربوط بيها (Graph API بتوكن الصفحة). الرسائل محتاجة Advanced Access من مراجعة ميتا.
+//   إنستجرام لوحده: نفس تطبيق ميتا بتكوين «Unified Login»: الدخول بحساب إنستجرام نفسه من غير صفحة فيسبوك، والتوكن للحساب مش لصفحة.
 //   يوتيوب: YouTube Data API + YouTube Analytics API. مفيش رسائل خاصة في يوتيوب.
 //   تيك توك: Accounts API في TikTok API for Business. الرسائل مش متاحة هنا.
 //   سناب: الربط (Public Profile API) بموافقة خاصة منهم وللنشر بس دلوقتي؛ الأرقام من البروفايل العام.
@@ -18,12 +19,15 @@ const TT = 'https://business-api.tiktok.com/open_api/v1.3';
 // app = تطبيق الإعلانات اللي بنستخدم معرّفه وسيكرته
 export const CONNECT = {
   youtube: { name: 'يوتيوب', app: 'google', nets: ['youtube'] },
-  meta: { name: 'فيسبوك وإنستجرام', app: 'meta', nets: ['facebook', 'instagram'], needsConfig: true },
+  meta: { name: 'فيسبوك وإنستجرام', app: 'meta', nets: ['facebook', 'instagram'], needsConfig: 'metaConfigId' },
+  instagram: { name: 'إنستجرام (دخول بالحساب نفسه)', app: 'meta', nets: ['instagram'], needsConfig: 'igConfigId' },
   tiktok: { name: 'تيك توك', app: 'tiktok', nets: ['tiktok'] },
   snapchat: { name: 'سناب', app: 'snap', nets: ['snapchat'], needsFlag: 'snapReady' }, // مقفول لحد ما سناب يوافق على التطبيق
 };
 export const NET_AR = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: 'تيك توك', youtube: 'يوتيوب', snapchat: 'سناب' };
-export const connOf = net => Object.keys(CONNECT).find(c => CONNECT[c].nets.includes(net));
+export const connOf = net => Object.keys(CONNECT).find(c => CONNECT[c].nets.includes(net)); // إنستجرام القديم من غير طريقة محفوظة = مربوط بصفحة
+// الحساب اتربط بأنهي طريقة: إنستجرام ليه طريقتين (صفحة فيسبوك أو دخول الحساب نفسه)
+export const connFor = a => CONNECT[a.conn]?.nets.includes(a.net) ? a.conn : connOf(a.net);
 export const COMMENT_NETS = ['facebook', 'instagram', 'tiktok', 'youtube'];
 export const MSG_NETS = ['facebook', 'instagram'];
 export const DAYS = [7, 30, 90];
@@ -32,14 +36,17 @@ const TT_SCOPES = ['user.info.basic', 'user.info.username', 'user.info.stats', '
 export const META_PERMS = ['pages_show_list', 'pages_read_engagement', 'pages_read_user_content', 'pages_manage_engagement', 'pages_manage_metadata', 'read_insights', 'pages_messaging',
   'instagram_basic', 'instagram_manage_insights', 'instagram_manage_comments', 'instagram_manage_messages', 'business_management',
   'pages_manage_posts', 'instagram_content_publish']; // آخر اتنين للنشر
+export const IG_PERMS = ['instagram_basic', 'instagram_content_publish', 'instagram_manage_comments', 'instagram_manage_insights', 'instagram_manage_messages', 'business_management'];
+export const PERMS = { meta: META_PERMS, instagram: IG_PERMS };
 const SNAP_AUTH = 'https://accounts.snapchat.com/login/oauth2';
 
 // ttPublish: صلاحية النشر بتتطلب بعد ما تيك توك يوافق عليها للتطبيق بس، عشان طلبها قبل كده بيوقّع الربط كله
 export function authUrl(conn, state, { configId, ttPublish } = {}) {
   const id = AD_PLATFORMS[CONNECT[conn].app].clientId;
-  if (conn === 'meta') {
+  if (CONNECT[conn].app === 'meta') {
     if (!/^\d{6,30}$/.test(String(configId || ''))) throw new Error('اكتب رقم تكوين ميتا (Configuration ID) الأول.');
-    return `https://www.facebook.com/v25.0/dialog/oauth?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, state, config_id: configId, response_type: 'code', override_default_response_type: 'true' })}`;
+    return `https://www.facebook.com/v25.0/dialog/oauth?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, state, config_id: configId, response_type: 'code', override_default_response_type: 'true',
+      ...(conn === 'instagram' ? { prompt: 'login' } : {}) })}`; // prompt=login بيعرض «ادخل بإنستجرام» حتى لو فيسبوك مفتوح على المتصفح
   }
   if (conn === 'youtube') return `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, response_type: 'code', scope: YT_SCOPES.join(' '), access_type: 'offline', prompt: 'consent select_account', state })}`;
   if (conn === 'snapchat') return `${SNAP_AUTH}/authorize?${new URLSearchParams({ client_id: id, redirect_uri: REDIRECT, response_type: 'code', scope: 'snapchat-profile-api', state })}`;
@@ -126,9 +133,16 @@ export async function connect(conn, code, secret, { fetchFn = fetch } = {}) {
   if (!ok || !j?.access_token) throw metaError(j?.error);
   // الصلاحيات اللي اتوافق عليها فعلًا. null = ميتا مارجّعتهاش، فبنجرّب والنشر نفسه يقول
   const perms = await meta('me/permissions', j.access_token, { ...o, params: { limit: 100 } }).then(r => new Set((r.data || []).filter(x => x.status === 'granted').map(x => x.permission)), () => null), may = p => perms?.size ? perms.has(p) : null;
+  if (conn === 'instagram') {
+    const list = (await meta('me/assigned_instagram_accounts', j.access_token, { ...o, params: { fields: 'id,username', limit: 100 } })).data || [];
+    if (!list.length) throw new SocialError('ميتا مارجّعتش أي حساب إنستجرام. لازم الحساب يبقى بيزنس أو كرييتور، وتعلّم عليه في صفحة الموافقة.');
+    const token = { accessToken: j.access_token, pageId: null }; // null بيمسح رقم الصفحة لو الحساب كان مربوط بالطريقة التانية
+    return list.map(a => ({ net: 'instagram', conn, id: String(a.id), name: a.username ? '@' + a.username : 'حساب إنستجرام', token, canPublish: may('instagram_content_publish') }));
+  }
   const pages = (await meta('me/accounts', j.access_token, { ...o, params: { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 } })).data || [];
   const out = pages.filter(p => p.access_token).flatMap(p => { const token = { accessToken: p.access_token, pageId: String(p.id) }, ig = p.instagram_business_account;
     return [{ net: 'facebook', id: String(p.id), name: p.name || p.id, token, canPublish: may('pages_manage_posts') }, ...(ig ? [{ net: 'instagram', id: String(ig.id), name: ig.username ? '@' + ig.username : p.name, token, canPublish: may('instagram_content_publish') }] : [])]; });
+  out.forEach(a => { a.conn = 'meta'; });
   if (!out.length) throw new SocialError('ميتا مارجّعتش أي صفحة. علّم على صفحة البراند وإنستجرام في صفحة الموافقة.');
   return out;
 }
@@ -314,10 +328,11 @@ export async function replyComment(acc, tok, { postId, commentId, text }, { fetc
   return meta(`${commentId}/${acc.net === 'instagram' ? 'replies' : 'comments'}`, T, { ...o, body: { message: text } });
 }
 
-// الرسائل (ميتا بس): كلها بتوكن الصفحة، فمحادثة صفحة تانية ميتا نفسها بترفضها
+// الرسائل (ميتا بس): بتوكن الصفحة، أو بتوكن الحساب لو إنستجرام داخل بنفسه، فمحادثة حساب تاني ميتا نفسها بترفضها
+const inboxOf = (acc, tok) => tok.pageId || acc.id;
 const selfIds = (acc, tok) => new Set([acc.id, tok.pageId]);
 export async function conversations(acc, tok, { after, fetchFn = fetch } = {}) {
-  const j = await meta(`${tok.pageId}/conversations`, tok.accessToken, { fetchFn, params: { platform: acc.net === 'instagram' ? 'instagram' : 'messenger', limit: 25, after, fields: 'id,updated_time,unread_count,participants,messages.limit(1){message,from,created_time}' } });
+  const j = await meta(`${inboxOf(acc, tok)}/conversations`, tok.accessToken, { fetchFn, params: { platform: acc.net === 'instagram' ? 'instagram' : 'messenger', limit: 25, after, fields: 'id,updated_time,unread_count,participants,messages.limit(1){message,from,created_time}' } });
   const me = selfIds(acc, tok);
   return { next: j.paging?.next ? j.paging.cursors?.after || null : null, items: (j.data || []).map(c => { const who = (c.participants?.data || []).find(p => !me.has(String(p.id))), m = c.messages?.data?.[0];
     return { id: String(c.id), name: cut(who?.name || who?.username || 'عميل', 80), last: cut(m?.message || (m ? '📎 مرفق' : ''), 200), mine: me.has(String(m?.from?.id)), unread: num(c.unread_count) || 0, at: iso(c.updated_time) }; }) };
@@ -332,7 +347,7 @@ export const messages = async (acc, tok, id, { fetchFn = fetch } = {}) => (await
 export async function sendMessage(acc, tok, id, text, { fetchFn = fetch } = {}) {
   const { to } = await thread(acc, tok, id, { fetchFn }); // المستلم بييجي من المحادثة نفسها، مش من المتصفح
   if (!to) throw new SocialError('مش لاقي العميل في المحادثة دي.');
-  return meta(`${tok.pageId}/messages`, tok.accessToken, { fetchFn, body: { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } } });
+  return meta(`${inboxOf(acc, tok)}/messages`, tok.accessToken, { fetchFn, body: { recipient: { id: to }, messaging_type: 'RESPONSE', message: { text } } });
 }
 
 // ─────────── من غير ربط: رقم المتابعين من البروفايل العام (سناب دايمًا، وتيك توك لحد ما يتربط) ───────────

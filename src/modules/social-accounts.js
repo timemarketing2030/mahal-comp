@@ -7,6 +7,7 @@ const NET = { facebook: 'فيسبوك', instagram: 'إنستجرام', tiktok: '
 const NOTE = {
   youtube: 'ادخل بالحساب اللي ماسك القناة، واختار القناة نفسها.',
   meta: 'بيجيب الصفحة وحساب إنستجرام المربوط بيها. قراية رسائل العملاء محتاجة موافقة من مراجعة ميتا الأول.',
+  instagram: 'للبراند اللي إنستجرامه مش مربوط بصفحة فيسبوك، أو صفحته مش معاك: ادخل بحساب إنستجرام نفسه. لازم يكون بيزنس أو كرييتور.',
   tiktok: 'ادخل بحساب تيك توك بتاع البراند ووافق على كل الصلاحيات.',
   snapchat: 'للنشر على الستوري والسبوتلايت. الربط المباشر بيشتغل بعد ما سناب يوافق على تطبيق Mahal Comp.',
 };
@@ -70,10 +71,10 @@ export async function socialAccountsView({ store }, redraw) {
     return h('li', {}, h('span', {}, h('b', {}, NET[a.net]), ' ', a.name, a.lastError ? h('small', { class: 'err' }, ' ⚠️ ' + a.lastError) : null), ' ', sel, ' ', del, direct(a)); };
   return card('حسابات السوشيال (ربط مباشر)', notice,
     h('p', { class: 'muted small' }, 'من هنا بتيجي أرقام ومنشورات وتعليقات قسم «السوشيال» في كل براند، والنشر المباشر من الاستوديو. الموافقة بتتفتح بحسابك على المنصة نفسها، والمفاتيح بتفضل على السيرفر.'),
-    st.conns.map(c => { const go = h('button', { class: 'primary', disabled: !c.hasSecret || (c.needsConfig && !st.metaConfigId) || (c.needsFlag && !st[c.needsFlag]), onclick: () => link(go, c.id) }, c.needsFlag && !st[c.needsFlag] ? '🔗 الربط المباشر (مستني الموافقة)' : c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة');
-      const cfg = c.needsConfig ? h('input', { dir: 'ltr', inputmode: 'numeric', value: st.metaConfigId || '', placeholder: 'Configuration ID', 'aria-label': 'رقم تكوين ميتا' }) : null, save = cfg ? h('button', { class: 'soc-b', onclick: () => act(save, { action: 'config', configId: cfg.value.trim() }) }, 'احفظ الرقم') : null;
+    st.conns.map(c => { const cfgId = c.configId ?? (c.id === 'meta' ? st.metaConfigId : null), perms = c.perms || st.metaPerms || []; const go = h('button', { class: 'primary', disabled: !c.hasSecret || (c.needsConfig && !cfgId) || (c.needsFlag && !st[c.needsFlag]), onclick: () => link(go, c.id) }, c.needsFlag && !st[c.needsFlag] ? '🔗 الربط المباشر (مستني الموافقة)' : c.accounts.length ? '🔗 اربط حساب تاني أو جدّد' : '🔗 اربط بضغطة');
+      const cfg = c.needsConfig ? h('input', { dir: 'ltr', inputmode: 'numeric', value: cfgId || '', placeholder: 'Configuration ID', 'aria-label': `رقم تكوين ${c.name}` }) : null, save = cfg ? h('button', { class: 'soc-b', onclick: () => act(save, { action: 'config', conn: c.id, configId: cfg.value.trim() }) }, 'احفظ الرقم') : null;
       return h('div', { class: 'connect-box' }, h('p', {}, h('b', {}, c.name)), h('p', { class: 'muted small' }, NOTE[c.id]), c.hasSecret ? null : h('p', { class: 'small err' }, 'لزق سيكرت التطبيق الأول من «حسابات الإعلانات».'),
-        cfg ? h('details', { open: !st.metaConfigId }, h('summary', {}, 'رقم تكوين ميتا (مرة واحدة)'), h('p', { class: 'small' }, 'من تطبيق Mahal Comp في ', h('a', { href: 'https://developers.facebook.com/apps/', target: '_blank', rel: 'noopener' }, 'مطوّري ميتا ↗'), ': تسجيل الدخول للأعمال ← التكوينات ← تكوين جديد بتوكن «مستخدم نظام»، بالصلاحيات دي:'),
-          h('p', { class: 'small', dir: 'ltr', style: 'overflow-wrap:anywhere' }, st.metaPerms.join(', ')), h('div', { class: 'chips' }, cfg, save)) : null,
+        cfg ? h('details', { open: !cfgId }, h('summary', {}, 'رقم تكوين ميتا (مرة واحدة)'), h('p', { class: 'small' }, 'من تطبيق Mahal Comp في ', h('a', { href: 'https://developers.facebook.com/apps/', target: '_blank', rel: 'noopener' }, 'مطوّري ميتا ↗'), c.id === 'instagram' ? ': حالة استخدام إنستجرام ← الإعداد بـ Unified login ← تكوين جديد بتوكن مابينتهيش، بالصلاحيات دي. ولحد ما ميتا توافق على التطبيق، ضيف الحساب «مختبِر إنستجرام» في الأدوار ويقبل الدعوة من إنستجرام.' : ': تسجيل الدخول للأعمال ← التكوينات ← تكوين جديد بتوكن «مستخدم نظام»، بالصلاحيات دي:'),
+          h('p', { class: 'small', dir: 'ltr', style: 'overflow-wrap:anywhere' }, perms.join(', ')), h('div', { class: 'chips' }, cfg, save)) : null,
         more(c), h('div', { class: 'chips' }, go), c.accounts.length ? h('ul', { class: 'list' }, c.accounts.map(row)) : null); }), await handBox(store, brands, st, msg), msg);
 }
