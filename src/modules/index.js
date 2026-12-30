@@ -153,6 +153,11 @@ export const MODULES = [
     roles: ['viewer', 'packer', 'manager'], load: () => import('./packing.js'),
   },
   {
+    // مستلم الطلبات في المصنع: اللي مجهز المحل بعته يتصنّع (طلب كامل أو منتجات منه بالعدد). من غير اسم العميل ولا أسعار. كله من دالة factory.
+    id: 'factory', name: 'طلبات المصنع', icon: '🏭', scope: 'brand', status: 'live', requires: ['orders'],
+    roles: ['viewer', 'receiver', 'manager'], load: () => import('./factory.js'),
+  },
+  {
     id: 'ads', ownerMain: true, name: 'الإعلانات', icon: '📊', scope: 'brand', status: 'live',
     roles: ['viewer', 'media_buyer', 'manager'], load: () => import('./ads/index.js'),
     config: [
@@ -271,7 +276,7 @@ export const MODULES = [
 export const ROLE_LABELS = {
   viewer: 'مشاهد', manager: 'مدير القسم', fulfillment: 'تجهيز', accountant: 'محاسب',
   writer: 'كاتب', approver: 'معتمد', member: 'عضو فريق', agent: 'سيلز + خدمة عملاء', sales_agent: 'سيلز', service_agent: 'خدمة عملاء',
-  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', keeper: 'مسؤول المخزون', packer: 'مجهز المحل', buyer: 'مشتريات', admin: 'مدير النظام',
+  media_buyer: 'ميديا باير', coordinator: 'منسق', seo: 'سيو', keeper: 'مسؤول المخزون', packer: 'مجهز المحل', receiver: 'مستلم طلبات المصنع', buyer: 'مشتريات', admin: 'مدير النظام',
 };
 
 // nav     اسم وأيقونة القسم في القايمة لو غير اسمه في الصلاحيات
@@ -298,6 +303,7 @@ export const ROLE_HELP = {
   inbox: { viewer: 'يشوف الأرقام والمنشورات والتعليقات والرسائل قراية بس', agent: 'يرد على التعليقات والرسائل ويعلّم إنه راجع كل منصة', manager: 'كله + متابعة آخر 7 أيام' },
   fulfillment: { viewer: 'متابعة: يشوف لوحة التجهيز قراية بس', fulfillment: 'تجهيز: يجهّز ويأكد التجميعات (من غير إصدار)', manager: 'الإصدار والملفات وأوامر Claude' },
   packing: { viewer: 'يشوف التجميعات المبعوتة قراية بس', packer: 'توصله التجميعات بملفاتها وإشعار، ويعلّم اللي جهز (من غير أسعار ولا إصدار)', manager: 'يشوف كل التجميعات المبعوتة' },
+  factory: { viewer: 'يشوف طلبات المصنع قراية بس', receiver: 'توصله الطلبات من المحل بإشعار، يبدأ ويحدد ميعاد ويعلّم اللي خلص (من غير أسعار ولا بيانات العميل)', manager: 'زي مستلم الطلبات، من غير إشعار بكل طلب' },
   ads: { viewer: 'يشوف داشبورد الإعلانات', media_buyer: 'ميديا باير: يسجّل الصرف + داشبورد حملاته', manager: 'كل الحسابات الإعلانية وإعداداتها' },
   seo: { viewer: 'يشوف تقارير السيو', seo: 'شغل السيو', manager: 'السيو كله' },
   star: { viewer: 'يشوف درجته هو', manager: 'يشوف ترتيب الفريق ويكتب تقييم المدير' },

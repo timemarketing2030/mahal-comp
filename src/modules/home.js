@@ -357,9 +357,17 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     if (r) stat?.set('packing.open', (r.open || 0) + (r.pickups || 0));
     const own = pk !== 'manager', href = `#/${brand.id}/packing`;
     if (r?.pickups) out.push({ icon: '🏬', text: own ? 'استلام من الفرع مستني تأكيدك' : 'استلام من الفرع مستني العميل', count: r.pickups, href, ...(own ? {} : { kind: 'team' }) });
+    if (r?.factoryReady) out.push({ icon: '🏭', text: own ? 'طلبات المصنع خلّصها، استلمها' : 'طلبات خلصت في المصنع ومستنية المحل', count: r.factoryReady, href, ...(own ? { warn: true } : { kind: 'team' }) });
     if (!r?.open) return;
     out.push(own ? { icon: '📥', text: 'تجميعات مستنية تجهيزك', count: r.open, href, warn: r.fresh > 0 } : { icon: '📥', text: 'تجميعات لسه عند مجهز المحل', count: r.open, href, kind: 'team' });
     if (own && r.orders) out.push({ icon: '📦', text: 'طلبات لسه ماتعلّمتش «جهز»', count: r.orders, href });
+  })().catch(() => {}));
+  // المصنع: طلبات المحل اللي مستنية تتصنّع (شغل مستلم الطلبات، ومتابعة للمدير)
+  const fc = roleIn(member, brand.id, 'factory');
+  if (on('factory') && fc && fc !== 'viewer') jobs.push((async () => {
+    const r = await store.call('factory', { brandId: brand.id, action: 'count' }), own = member.brands?.[brand.id]?.modules?.factory === 'receiver', href = `#/${brand.id}/factory`, n = (r?.fresh || 0) + (r?.making || 0);
+    stat?.set('factory.open', n);
+    if (n) out.push({ icon: '🏭', text: own ? 'طلبات مستنية تتصنّع' : 'طلبات في المصنع', count: n, href, ...(own ? { warn: r.fresh > 0 } : { kind: 'team' }) });
   })().catch(() => {}));
   // المخزون: المنتجات اللي قربت تخلص (نفس حد شاشة المخزون) عشان مسؤول المخزون يلحقها
   const sk = roleIn(member, brand.id, 'stock');
