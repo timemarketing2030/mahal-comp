@@ -51,7 +51,6 @@ export async function render({ store, member, brands, user }) {
         try {
           const r = await store.call('assistantAct', { id: a.id, ok });
           a.status = r.status; res.textContent = r.result || STATUS[r.status]; box.className = 'ai-action ' + r.status; btns.remove();
-          if (ok) refreshMine();
         } catch (e) { res.textContent = '⚠️ ' + e.message; box.className = 'ai-action failed'; btns.remove(); }
       };
       go.addEventListener('click', () => decide(true)); no.addEventListener('click', () => decide(false));
