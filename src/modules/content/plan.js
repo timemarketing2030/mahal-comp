@@ -50,22 +50,24 @@ export async function render(ctx) {
       const today = ryToday(), T = TM.planTimes(TM.rulesFor((await store.workspace().catch(() => null))?.planRules, ctx.brand?.modules?.content)), N = T.batches.length, dm = d => d ? `${M.weekday(d)} ${+d.slice(8, 10)}/${+d.slice(5, 7)}` : '—';
       let month = null, redo = '', rows = null, rowsFor = '', saveT = null, dirty = false, savedAt = '', planSheet = null, setup = null;
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
-      const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
+      const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor.slice(0, 7), sent: false, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
       const draw = async () => {
         const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
         const ideas = piecesFrom(ideaDocs);
         const wkCard = weeksCard(ideas, today, Math.max(1, parseInt((await R.one('settings', 'studio').catch(() => null))?.postsPerWeek, 10) || 4));
-        const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), ...mine.map(d => d.id), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
+        const months = [...new Set([...ideas.map(i => String(i.plan || '')), ...M.sheetRows(draftDocs).map(r => r.month), ...mine.map(d => d.id.slice(0, 7)), today.slice(0, 7), M.addMonth(today.slice(0, 7), 1)].filter(x => /^\d{4}-\d{2}$/.test(x)))].sort().reverse();
         // الافتراضي: خطة مستنية حد، وإلا الشهر الجاي (الخطة بتتكتب قبل شهرها)
         const cur = today.slice(0, 7), nxt = M.addMonth(cur, 1);
         month ||= months.find(m => M.planState(ideas, m).state.startsWith('plan_')) || (M.planState(ideas, cur).state === 'live' && M.planState(ideas, nxt).state === 'none' && today.slice(8) <= '15' ? cur : nxt);
         // بمعرّف الشهر على طول: المستند جواه id بتاع شيت جوجل، فالبحث في القايمة بالـ id مايلاقيش الشهر
         planSheet = await store.mdoc(bid, 'studio', 'planSheets', month).catch(() => null);
-        const { state, items } = M.planState(ideas, month);
-        const own = mine.find(d => d.id === month), legacy = M.sheetRows(draftDocs, month);
+        const { state, items, live } = M.planState(ideas, month);
+        // adding: إضافة على خطة معتمدة (بتتكتب، أو بعتوها وبتتراجع). مسودتها لوحدها، والمعتمد مابيتلمسش
+        const adding = live.length > 0 && (state !== 'live' || redo === month), draftId = adding ? M.addId(month) : month;
+        const own = mine.find(d => d.id === draftId), legacy = adding ? [] : M.sheetRows(draftDocs, month), base = adding ? M.lastNo(live) : 0;
         // المسودة: بتاعة المنصة أولاً، ولو مفيش يبقى اللي اتكتب في الاستوديو القديم. n = ترتيب السطر بين اللي اتبعتوا (رقم القطعة)
-        const draft = own?.rows?.length ? M.uploadable(M.draftRows(own.rows)).map((r, k) => ({ ...r, n: k + 1 })) : legacy;
+        const draft = own?.rows?.length ? M.uploadable(M.draftRows(own.rows)).map((r, k) => ({ ...r, n: base + k + 1 })) : legacy;
         const pick = h('select', { onchange: async e => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); } month = e.target.value; rows = null; draw(); } },
           months.map(m => h('option', { value: m, selected: m === month }, `${M.monthName(m)} · ${STATE[M.planState(ideas, m).state]}`)));
         const head = h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, '📅 خطة'), pick,
@@ -74,15 +76,18 @@ export async function render(ctx) {
 
         // «جدول النشر الجاي» بيظهر للمتابع في كل حالات الخطة (مش بس لما تبقى شغالة)؛ اللي بيكتب الخطة بيشوف المحرر بس
         // الكاتب يقدر يكمّل خطة بعتها وهي لسه في المراجعة: بيفتح المحرر، والإرسال بيبدّل اللي راح (السيرفر بيسمح بده قبل الاعتماد)
-        const canRedo = state === 'plan_review' && can('writer') && !ro, redoing = canRedo && redo === month;
-        if (state === 'none' || state === 'plan_draft' || redoing) {
+        const canRedo = state === 'plan_review' && can('writer') && !ro, redoing = canRedo && redo === month, addOpen = state === 'live' && adding && can('writer') && !ro;
+        const addNote = adding ? h('div', { class: 'card' }, h('strong', {}, '➕ إضافة على خطة معتمدة'), h('div', { class: 'small muted' }, `فيه ${live.length} قطعة معتمدة شغالة زي ما هي، ودي إضافة عليها بتعدّي على المراجعة والاعتماد لوحدها.`), addOpen ? h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; rows = null; draw(); } }, 'ارجع من غير إرسال') : null) : '';
+        if (state === 'none' || state === 'plan_draft' || redoing || addOpen) {
           if (!can('writer')) return root.replaceChildren(head, planDue(state), wkCard, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
-          if (!rows || rowsFor !== month) { rows = own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = month; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
-          const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id })))];
-          return root.replaceChildren(head, planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(items, arch));
+          // إضافة جديدة بتبدأ فاضية (أو من مسودتها لو لسه مااتبعتتش)
+          if (!rows || rowsFor !== draftId) { rows = addOpen ? (own?.rows?.length && !own.sent ? M.draftRows(own.rows) : []) : own?.rows?.length ? M.draftRows(own.rows) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = draftId; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
+          const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id.slice(0, 7) !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id.slice(0, 7) })))];
+          return root.replaceChildren(head, addNote, addOpen ? '' : planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(addOpen ? [] : items, arch, adding));
         }
-        if (state === 'live') return root.replaceChildren(head, batchCard(items), wkCard, liveView(items));
-        root.replaceChildren(head, planDue(state, items), shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.${planSheet?.url ? ' وزرار «اسحب من الشيت» جواها.' : ''}`),
+        if (state === 'live') return root.replaceChildren(head, can('writer') && !ro && month >= cur ? h('div', { class: 'card' }, h('strong', {}, 'الخطة اتعتمدت ناقصة؟'), h('div', { class: 'small muted' }, 'تقدر تضيف عليها منشورات تعدّي على المراجعة والاعتماد، والمعتمد يفضل شغال زي ما هو.'),
+          h('div', { class: 'ff-files' }, h('button', { class: 'btn', onclick: () => { redo = month; rows = null; draw(); } }, '➕ كمّل الخطة المعتمدة'))) : '', batchCard(items), wkCard, liveView(items));
+        root.replaceChildren(head, addNote, planDue(state, items), shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.${planSheet?.url ? ' وزرار «اسحب من الشيت» جواها.' : ''}`),
           h('div', { class: 'ff-files' }, h('button', { class: 'btn primary', onclick: async () => {
             const touched = items.filter(i => String(i.log || '').includes('عدّل في الخطة')).length;
             if (touched && !await uiConfirm(`المراجعة عدّلت على ${touched} قطعة. لو بعتّ الخطة من جديد، تعديلاتها هتتبدّل باللي عندك.`, { ok: 'افتح الخطة', danger: true })) return;
@@ -149,7 +154,7 @@ export async function render(ctx) {
 
       // ───── كتابة الخطة ─────
       const openRows = new Set();
-      const editor = (items, arch) => {
+      const editor = (items, arch, adding) => {
         const mk = month, list = h('div', {}), cnt = h('div', { class: 'chips' }), saved = h('span', { class: 'small muted' });
         const msg = h('p', { class: 'small', style: 'color:#b3261e' });
         const note = items.find(i => i.review_note)?.review_note;
@@ -201,7 +206,7 @@ export async function render(ctx) {
           if (np.length && !await uiConfirm(`${np.length} منشور من غير منتج. تبعتهم كده؟\nسطر ${np.slice(0, 12).join('، ')}${np.length > 12 ? '…' : ''}. اختار المنتج من «🏷️ اختار المنتج» في السطر، أو «بدون منتج» لو المنشور مالوش منتج.`, { ok: 'كمّل من غير منتج', cancel: 'ارجع أختار' })) return;
           if (!await uiConfirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`, { ok: 'ابعت للمراجعة' })) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
-          try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up }); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; redo = ''; await draw(); }
+          try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up, ...(adding ? { add: true } : {}) }); if (adding) await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { sent: true }).catch(() => {}); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; redo = ''; await draw(); }
           catch (e) { send.disabled = false; msg.textContent = '⚠️ ' + e.message; }
         };
         // إعدادات الخطة: اللي بيعمل الخطة بيختار الأنواع وعدد كل نوع، والتوزيع والشيت بيمشوا عليها

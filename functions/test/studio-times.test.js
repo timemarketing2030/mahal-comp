@@ -83,3 +83,23 @@ test('تغيير القاعدة بيحرّك مهمة الخطة المفتوح�
   const r = diffTasks(planTasks(base, { planWrite: 12, planReview: 13 }, 'b', '2026-12-05'), mk, 'b', '2026-12-05', 1);
   assert.equal(r.patch[0].up.due, '2026-12-12'); assert.ok(r.tell['w@x.test']);
 });
+test('إضافة على خطة معتمدة: المعتمد مابيتلمسش، والجزء الجديد بيتراجع ويتعتمد لوحده بأرقام مكمّلة', () => {
+  let d = step(base, 'planUpload', { month: '2027-01', rows: rows.slice(0, 2) }, 'w', '2026-12-08');
+  d = step(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'r', '2026-12-12');
+  d = step(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'a', '2026-12-15');
+  const old = JSON.stringify(ideas(d));
+  assert.match(run(d, 'planUpload', { month: '2027-01', rows }, 'w@x.test', { friday: true }).error, /اتعتمدت/);
+  d = step(d, 'planUpload', { month: '2027-01', rows: rows.slice(2), add: true }, 'w', '2026-12-30');
+  d = step(d, 'planUpload', { month: '2027-01', rows, add: true }, 'w', '2026-12-30'); // بعتها تاني وهي في المراجعة: بتتبدّل
+  assert.deepEqual(ideas(d).map(i => [i.id, i.stage]), [['M2701-01', 'shoot'], ['M2701-02', 'edit'], ['M2701-03', 'plan_review'], ['M2701-04', 'plan_review'], ['M2701-05', 'plan_review']]);
+  const W = planTasks(d, {}, 'b', '2026-12-30').map(t => t.id);
+  assert.ok(W.includes('plan~b~2027-01~plan_review~r@x.test')); assert.ok(W.some(x => x.includes('~b1-shoot~s')));
+  const back = step(d, 'planDecide', { month: '2027-01', decision: 'return', note: 'عدّل' }, 'r', '2026-12-30');
+  assert.deepEqual(ideas(back).map(i => i.stage), ['shoot', 'edit', 'plan_draft', 'plan_draft', 'plan_draft']);
+  d = step(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'r', '2026-12-30');
+  assert.match(run(d, 'planUpload', { month: '2027-01', rows, add: true }, 'w@x.test', { friday: true }).error, /مستنية الاعتماد/);
+  d = step(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'a', '2026-12-30');
+  assert.deepEqual(ideas(d).map(i => i.stage), ['shoot', 'edit', 'shoot', 'edit', 'edit']);
+  assert.equal(JSON.stringify(ideas(d).slice(0, 2)), old);
+  assert.equal(run(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'a@x.test', {}).ok, false);
+});

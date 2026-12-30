@@ -1233,7 +1233,9 @@ function planLoad(month) {
   const vals = n > 0 ? sh.getRange(2, 1, n, COLS.length).getValues() : [];
   const pi = COLS.indexOf('plan'), idx = [];
   vals.forEach((r, k) => { if (String(r[pi]) === month) idx.push(k); });
-  return { sh: sh, vals: vals, idx: idx, save: list => list.forEach(r => sh.getRange(r + 2, 1, 1, COLS.length).setValues([vals[r]])) };
+  // pend = القطع اللي لسه بتعدّي على المراجعة والاعتماد. خطة معتمدة ممكن يتضاف عليها جزء جديد، فالمعتمد مابيتلمسش
+  const si = COLS.indexOf('stage'), pend = idx.filter(r => ['plan_draft', 'plan_review', 'plan_ok'].indexOf(String(vals[r][si])) >= 0);
+  return { sh: sh, vals: vals, idx: idx, pend: pend, save: list => list.forEach(r => sh.getRange(r + 2, 1, 1, COLS.length).setValues([vals[r]])) };
 }
 function planUpload(user, p) {
   if (!can(user, 'writer')) throw new Error('رفع الخطة لـ' + whoS('writer'));
@@ -1242,7 +1244,10 @@ function planUpload(user, p) {
   const rows = p.rows || [];
   if (!rows.length) throw new Error('الشيت فاضي');
   const P = planLoad(month), stI = COLS.indexOf('stage');
-  if (P.idx.some(r => ['plan_draft', 'plan_review', 'plan_ok'].indexOf(String(P.vals[r][stI])) < 0)) throw new Error('خطة الشهر ده اتعتمدت واتوزعت خلاص');
+  if (P.pend.length < P.idx.length && !p.add) throw new Error('خطة الشهر ده اتعتمدت واتوزعت خلاص. اللي عايز يتزوّد يتبعت من «كمّل الخطة المعتمدة»');
+  if (p.add && P.pend.some(r => String(P.vals[r][stI]) === 'plan_ok')) throw new Error('الإضافة اللي فاتت مستنية الاعتماد. استنى لما تتعتمد أو ترجع');
+  // أرقام الإضافة بتكمّل بعد آخر رقم في المعتمد
+  const from = Math.max.apply(null, [0].concat(P.idx.filter(r => P.pend.indexOf(r) < 0).map(r => parseInt(String(P.vals[r][0]).split('-').pop(), 10) || 0)));
   rows.forEach((r, k) => {
     if (!(r.type === 'ستوري' && !r.date)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date)) || String(r.date).slice(0, 7) !== month) throw new Error('سطر ' + (k + 1) + ': التاريخ مش في الشهر');
@@ -1250,14 +1255,14 @@ function planUpload(user, p) {
     }
     if (!r.idea) throw new Error('سطر ' + (k + 1) + ': مفيش فكرة ولا كابشن');
   });
-  P.idx.slice().reverse().forEach(r => P.sh.deleteRow(r + 2));
+  P.pend.slice().reverse().forEach(r => P.sh.deleteRow(r + 2));
   const now = new Date().toISOString(), yymm = month.slice(2, 4) + month.slice(5, 7);
   const out = rows.map((r, k) => rowVals({
-    id: 'M' + yymm + '-' + String(k + 1).padStart(2, '0'), created_at: now, created_by_email: user.email, created_by_name: user.name,
+    id: 'M' + yymm + '-' + String(from + k + 1).padStart(2, '0'), created_at: now, created_by_email: user.email, created_by_name: user.name,
     kind: 'خطة', source_platform: 'الخطة الشهرية', link: r.ref || '', summary: r.idea, how_to_apply: r.notes || '', final_idea: r.idea,
     content_type: ['بوست', 'ريل', 'ستوري', 'كاروسيل'].indexOf(r.type) >= 0 ? r.type : 'بوست', needs_shoot: r.shoot === 'تصوير' ? 'نعم' : 'لا', brief: r.caption || '', caption: r.caption || '', script: r.script || '',
     product: r.product || '', publish_date: r.date || '', plan: month, deadlines: planStageDl(month, 'plan_review'), stage: 'plan_review', stage_since: now, updated_at: now,
-    log: [logEntry(user, 'رفع الخطة الشهرية')]
+    log: [logEntry(user, from ? 'رفع إضافة على الخطة الشهرية' : 'رفع الخطة الشهرية')]
   }));
   const sh = ideasSheet();
   sh.getRange(sh.getLastRow() + 1, 1, out.length, COLS.length).setValues(out);
@@ -1359,13 +1364,14 @@ function planRetime(user, p) {
 function planDecide(user, p) {
   const P = planLoad(String(p.month)), stI = COLS.indexOf('stage');
   if (!P.idx.length) throw new Error('مفيش خطة للشهر ده');
-  const st = String(P.vals[P.idx[0]][stI]);
+  if (!P.pend.length) throw new Error('الخطة مش مستنية اعتماد');
+  const st = String(P.vals[P.pend[0]][stI]);
   const need = st === 'plan_review' ? 'reviewer' : (st === 'plan_ok' ? 'approver' : '');
   if (!need) throw new Error('الخطة مش مستنية اعتماد');
   if (!can(user, need)) throw new Error('الخطوة دي مش عندك');
   if (p.decision === 'return' && !p.note) throw new Error('اكتب الملاحظات');
   const go = p.decision !== 'return' && st === 'plan_ok';
-  P.idx.forEach(r => {
+  P.pend.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]);
     if (p.decision === 'return') { setStage(o, 'plan_draft'); o.deadlines = planStageDl(String(p.month), 'plan_draft'); o.review_note = p.note; o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
     else if (!go) { setStage(o, 'plan_ok'); o.deadlines = planStageDl(String(p.month), 'plan_ok'); o.log.push(logEntry(user, 'راجعت الخطة وبعتتها لـ' + whoS('approver'))); }
@@ -1379,7 +1385,7 @@ function planDecide(user, p) {
     o.updated_at = new Date().toISOString();
     P.vals[r] = rowVals(o);
   });
-  P.save(P.idx);
+  P.save(P.pend);
   if (go) { try { planSnapshot(user, String(p.month)); } catch (e) {} }
   return { ok: true };
 }
