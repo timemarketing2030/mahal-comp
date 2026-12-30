@@ -9,6 +9,7 @@ import { resolveSecret } from './sync.js';
 import { slimItems } from './item-options.js';
 import { PICKUP_DAYS, pickupsCol as col } from './pickup-view.js';
 import { pickupChecks } from './normalize/salla.js';
+import { assertHere } from './factory.js';
 
 const PENDING = ['under_review', 'in_progress'], GONE = ['canceled', 'cancelled', 'refunded', 'restored', 'deleted'];
 const MIRROR = { under_review: 'new', in_progress: 'preparing', completed: 'shipped' };
@@ -148,6 +149,7 @@ export async function actPickup(db, WS, brandId, act, orderRef, who, { call, col
   const ref = col(db, WS, brandId).doc(String(p.ref));
   if (act === 'done') {
     if (!p.open) return { ok: true, already: true };
+    await assertHere(db, WS, brandId, '', String(p.ref));
     if (!p.paid && !collected) throw new Error(`الطلب ده غير مدفوع. أكّد إنك حصّلت ${p.due} من العميل الأول.`);
     // سلة وقعت؟ العميل واقف، فالتسليم بيتسجّل والحالة بتتجرّب تاني لوحدها. اتلغى؟ مايتسلّمش
     try { call ||= await caller(db, WS, brandId); const slug = (await call('get', `orders/${p.id}`)).body?.data?.status?.slug; if (GONE.includes(slug)) throw Object.assign(new Error('الطلب ده اتلغى في سلة، ماتسلّمهوش.'), { gone: true }); }

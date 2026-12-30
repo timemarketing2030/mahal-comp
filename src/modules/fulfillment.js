@@ -470,7 +470,7 @@ export async function render(ctx) {
   }
   const packStep = (b, o) => { if (!b.pack) return null;
     const ok = b.pack.status === 'done' || (b.pack.ticks || []).includes(String(o.ref));
-    return h('div', { class: 'ff-files' }, h('span', { class: 'small ' + (ok ? 'ff-step ok' : 'ff-step') }, ok ? '✓ اتجهز' : '○ لسه عند المجهز'),
+    return h('div', { class: 'ff-files' }, h('span', { class: 'small ' + (ok ? 'ff-step ok' : 'ff-step') }, ok ? '✓ اتجهز' : o.factory ? '🏭 في التصنيع والتعبئة' : '○ لسه عند المجهز'),
       ok && b.pack.ticks && role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => repack(b, o.ref) }, '↩️ رجّعه للتجهيز') : null); };
   function sentBundles() {
     const list = (mine || []).filter(b => b.status === 'sent' && b.channel === tab).sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));

@@ -51,7 +51,7 @@ service cloud.firestore {
         // «مشاهد» بيقرا بس. صرف الإعلانات (m/ads/daily) بيدخل في صافي الربح، فبيتكتب من السيرفر بس (saveAdsDay: القفل والسجل)
         match /m/{moduleId}/{rest=**} {
           allow read: if canSee(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'suppliers', 'team']); // team: الأدوار الجاهزة، السيرفر بس (brandTeam)
-          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock', 'suppliers', 'team']); // stock: حركات المخزون السيرفر بس (stockDesk)
+          allow write: if canWrite(b, moduleId) && !(moduleId in ['star', 'accounting', 'products', 'influencers', 'csbot', 'series', 'sales', 'ads', 'studio', 'stock', 'factory', 'suppliers', 'team']); // factory: السيرفر بس (دالة factory). stock: حركات المخزون السيرفر بس (stockDesk)
         }
         // الموردين: المالك ومدير النظام ومدير البراند ده بس (ولا أي دور تاني). مفيش مسح نهائي: المتوقف بيترجّع
         match /m/suppliers/{rest=**} { allow read, create, update: if boss() || (member() && brandMgr(b)); allow delete: if false; }

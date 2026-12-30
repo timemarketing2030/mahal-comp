@@ -35,6 +35,8 @@ import { addPickups, sweepPickups, actPickup, getPickup } from './pickups.js';
 import { listPickups, pickupView } from './pickup-view.js';
 import { channelRules, noteKey, CARRIERS } from './channel-issue-model.js';
 import { slimItems } from './item-options.js';
+import { factoryHandlers } from './factory.js';
+import { attach, openJobs } from './factory-model.js';
 import { packingHandlers, sendToPack, outsideOrders, packersOf, rowOf, repack } from './packing.js';
 import { sallaLines, orderReceipt, addToBundle, bundledRefs, listBundles, closeBundle, bundleLabels, setLabel, bundleInvoices, collectIssued, bundleGifts, amazonPrep, channelPrep, CHANNEL_PREP, PREP_OPEN, channelBoard, addChannelOrders, setPayOk, channelShip, channelPlan, prepOrderUrl, setInvoice, amazonConfirm, bundleOriginalInvoices, originalInvoices } from './bundles.js';
 import { DECISIONS, HANDOFFS, ADDRESS_KINDS, kindOf, handoffMap, handoffView, handoffTasks, sameOrder, CHANNEL_TODO, handoffPeople, addressProblem } from './handoff.js';
@@ -844,8 +846,8 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
   const who = await fulfillmentRole(req.auth, brandId);
   try {
     if (action === 'list') {
-      const [list, members, brand, picks] = await Promise.all([listBundles(db, WS, brandId), allMembers(), db.doc(`${WS}/brands/${brandId}`).get(), listPickups(db, WS, brandId)]);
-      return { bundles: list, pickups: picks.map(p => ({ ...pickupView(p), id: p.id, admin: p.admin })), packers: brand.data()?.modules?.packing?.enabled === true ? packersOf(members, brandId).map(p => p.name) : [] };
+      const [list, members, brand, picks, jobs] = await Promise.all([listBundles(db, WS, brandId), allMembers(), db.doc(`${WS}/brands/${brandId}`).get(), listPickups(db, WS, brandId), openJobs(db, WS, brandId)]);
+      return { bundles: list.map(b => ({ ...b, orders: attach(b.orders, jobs, b.id) })), pickups: attach(picks, jobs).map(p => ({ ...pickupView(p), id: p.id, admin: p.admin, ...(p.factory ? { factory: p.factory } : {}) })), packers: brand.data()?.modules?.packing?.enabled === true ? packersOf(members, brandId).map(p => p.name) : [] };
     }
     if (action === 'outside') return { orders: (await outsideOrders(db, WS, brandId)).map(o => ({ ref: String(o.number), customer: o.customer?.name || '', city: o.customer?.city || '', at: o.createdAt, origin: orderOrigin({ attribution: o.attribution, coupons: o.coupons }) })) };
     if (action === 'addOutside') { // اتصدروا من لوحة المتجر نفسها: بيدخلوا تجميعة المتجر المفتوحة باختيار اللي بيبعت
@@ -1024,8 +1026,11 @@ const packingRun = packingHandlers({ db, WS, HttpsError, notify: (...a) => notif
   gifts: (b, id) => bundleGifts(db, WS, b, id),
   lines: (b, ids) => sallaLines(db, WS, b, ids),
   pickupInvoice: async (b, ref) => { const p = await getPickup(db, WS, b, ref); if (!p?.id) throw new Error('الطلب ده مابقاش في استلامات الفرع.'); return originalInvoices(db, WS, b, [{ id: p.id, ref: p.ref }], `فاتورة ${p.ref}.pdf`); },
-}, pickup: pickupPress });
+}, pickup: pickupPress, members: () => allMembers() });
 export const packing = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, req => packingRun(req.auth, req.data || {}));
+// «طلبات المصنع»: اللي المجهز بعته يتصنّع، وداشبورد مستلم الطلبات في المصنع
+const factoryRun = factoryHandlers({ db, WS, HttpsError, notify: (...a) => notifyUsers(...a), clear: k => clearNotices(k), members: () => allMembers(), desk: id => deskOf(db, WS, id) });
+export const factory = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, req => factoryRun(req.auth, req.data || {}));
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
 // الكوبون لأي دور في المبيعات غير المشاهد (زي تطبيق المبيعات بالظبط)، وقواعد البراند بتقفله على المدير لو حابب
@@ -2258,6 +2263,7 @@ export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات س�
 export { pullSallaProducts } from './salla-status-sched.js';
 export { shipWatch } from './ship-watch.js'; // تنبيه قبل ميعاد شحن طلبات المنصات، وتصعيد اللي قرب يفوت
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
+import { deskOf } from './stock-desk.js';
 export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نفدت الكمية» والزيادة والتقليل على كل المنصات
 export { marketMessages } from './market-messages.js'; // رسايل عملاء أمازون من إيميل الوسيط كل 5 دقايق
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات

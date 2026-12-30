@@ -16,7 +16,7 @@ export const SEED = {
       ],
       modules: {
         orders: { enabled: true },
-        products: { enabled: true }, stock: { enabled: true }, packing: { enabled: true },
+        products: { enabled: true }, stock: { enabled: true }, packing: { enabled: true }, factory: { enabled: true },
         content: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-content/' },
         influencers: { enabled: true, home: true }, series: { enabled: true, label: 'أصيل' },
         sales: { enabled: true, legacyUrl: 'https://timemarketing2030.github.io/ajdad-sales/' },
@@ -68,6 +68,7 @@ export const SEED = {
     { email: 'manager@demo', name: 'مدير البراند', brands: { ajdad: { manager: true, focus: ['products', 'content'], modules: {} } } },
     { email: 'abdullah@demo', name: 'عبد الله', brands: { ajdad: { modules: { ads: 'media_buyer' } } } },
     { email: 'stock@demo', name: 'مسؤول المخزون', brands: { ajdad: { modules: { stock: 'keeper', packing: 'packer' } } } },
+    { email: 'factory@demo', name: 'مستلم المصنع', brands: { ajdad: { modules: { factory: 'receiver' } } } },
     { email: 'bmgr@demo', name: 'مدير براند', brands: { ajdad: { manager: true, modules: {} } } },
     { email: 'bowner@demo', name: 'مالك البراند', outside: true, brands: { ajdad: { brandOwner: true, manager: true, modules: {} } } },
     { email: 'secretary@demo', name: 'الأمين العام', brands: { ajdad: { secretary: true, modules: { products: 'viewer' } } } },

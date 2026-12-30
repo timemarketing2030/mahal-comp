@@ -30,7 +30,7 @@ export function hasRoleIn(member, brand) {
 }
 
 // شغله في كل برانداته شاشات المحل بس (المخزون و/أو تجهيز المحل)؟ بيرجّع أول براند (المنصة بتفتحله على شاشته على طول)
-const DESK = ['packing', 'stock'];
+const DESK = ['packing', 'stock', 'factory'];
 export const deskOf = (member, brand) => { const r = liveRoles(member, brand); return DESK.find(d => r[d]) || null; };
 export function stockOnly(member, brands) {
   if (!member || member.isOwner || member.isAdmin || !brands?.length) return null;
@@ -82,6 +82,8 @@ export function seesOrders(member, brand) {
 // مثلًا مدير براند بيتابع رحلة المنتج والمحتوى بس. مالهاش أثر على مدير النظام والمالك. brands[b].focus = [moduleId]
 export function inFocus(member, brandId, moduleId) {
   const f = member?.brands?.[brandId]?.focus;
+  // مستلم طلبات المصنع شغله لازم يبان له حتى لو بيركّز على أقسام تانية (مدير براند ماسك المصنع كمان)
+  if (moduleId === 'factory' && member?.brands?.[brandId]?.modules?.factory === 'receiver') return true;
   return member?.isAdmin || member?.isOwner || !Array.isArray(f) || !f.length || f.includes(moduleId);
 }
 // الشخص متحددله أقسام يركّز عليها في البراند ده (شاشته مبسّطة: متابعة أكتر من إدارة)

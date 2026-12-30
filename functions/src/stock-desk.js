@@ -257,6 +257,13 @@ export async function alertLow(db, ws, brandId) {
   return { sent: to.length, fresh: news.fresh.length, total: list.length };
 }
 
+// منتجات المتجر الأساسي بأقسامها، زي ما الشاشة بتعرضها (وطلبات المصنع بتقرا منها)
+export async function deskOf(db, ws, brandId, brand, settings) {
+  const B = `${ws}/brands/${brandId}`; brand ||= (await db.doc(B).get()).data(); settings ||= await loadSettings(db, B);
+  const home = homeChannel(brand, settings); if (!home) return { home: null, others: [], rows: [], cats: [] };
+  const [items, remotes, tree] = await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).get(), db.doc(`${B}/m/products/config/cats_${home}`).get()]), docs = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+  return deskRows({ brand, settings, items: docs(items), remotes: docs(remotes), tree: tree.data()?.list || [] });
+}
 const FRESH = 2 * 60e3;
 export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const db = getFirestore('mahal'), { brandId, action = 'list' } = req.data || {};
@@ -291,8 +298,7 @@ export const stockDesk = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
     const pullAt = async () => (await db.doc(`${B}/m/products/config/pull_${home}`).get()).data()?.at || null;
     let at = await pullAt();
     if (action === 'refresh' && !(at && Date.now() - Date.parse(at) < FRESH)) { await pullChannel(db, WS, brandId, home); at = await pullAt(); await alertLow(db, WS, brandId).catch(e => console.warn('alertLow', brandId, e.message)); }
-    const [items, remotes] = (await Promise.all([db.collection(`${B}/m/products/items`).get(), db.collection(`${B}/m/products/remote`).get()])).map(s => s.docs.map(d => ({ id: d.id, ...d.data() })));
-    const [tree, view] = (await Promise.all([db.doc(`${B}/m/products/config/cats_${home}`).get(), db.doc(`${B}/m/stock/config/view`).get()])).map(x => x.data() || {});
-    return { ...deskRows({ brand: b, settings, items, remotes, tree: tree.list || [] }), homeCat: view.homeCat || null, at };
+    const [desk, view] = await Promise.all([deskOf(db, WS, brandId, b, settings), db.doc(`${B}/m/stock/config/view`).get().then(x => x.data() || {})]);
+    return { ...desk, homeCat: view.homeCat || null, at };
   } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', e.message); }
 });
