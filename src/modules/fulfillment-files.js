@@ -4,8 +4,8 @@ import { optsText } from './order-items.js';
 export const toFile = (b64, name, type) => { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new File([u8], name, { type }); };
 export const saveFiles = fs => fs.forEach(f => { const url = URL.createObjectURL(f), l = document.createElement('a'); l.href = url; l.download = f.name; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); });
 // ملف الإهداءات: صورة لكل طلب إهداء باسم رقمه
-const loadImg = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
-function wrap(ctx, text, maxW) {
+export const loadImg = src => new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+export function wrap(ctx, text, maxW) {
   const out = [];
   for (const para of String(text).split(/\n+/)) { let line = '';
     for (const w of para.split(/\s+/)) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; }

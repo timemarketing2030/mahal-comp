@@ -10,6 +10,8 @@ import { adsLinks, socialLinks } from './brand-links.js';
 import { storeReportsLink } from './admin-store-reports.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { googleConnectView } from './google-connect.js';
+import { invoiceView } from './brand-invoice.js';
+import { taxReady } from '../shared/invoice-model.js';
 import { teamView, rolesView } from './brandteam.js';
 
 const KINDS = ['sales', 'payment', 'shipping'];
@@ -35,6 +37,7 @@ export async function render({ store, member, brand, user }) {
     connect && enabled('ads') && ['ads', '📊', 'الإعلانات', async () => { const r = await data('ads'); if (r.e) return bad; const n = r.v.platforms.filter(p => p.status === 'error').length; return n ? { ok: false, warn: true, text: `${n} فيها مشكلة` } : count(r.v.platforms.flatMap(p => p.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصلة'); }],
     connect && (enabled('inbox') || enabled('content')) && ['social', '📱', 'السوشيال', async () => { const r = await data('social'); return r.e ? bad : count(r.v.conns.flatMap(c => c.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصل'); }],
     connect && enabled('seo') && ['google', '🔎', 'جوجل والمقالات', async () => { const s = b.modules.seo || {}; return count([s.gscSite, s.gaProperty].filter(Boolean).length, 'خدمة متوصلة', 'خدمات متوصلة', 'مش متوصل'); }],
+    connect && enabled('fulfillment') && ['invoice', '🧾', 'الفاتورة', async () => taxReady(b.invoice) ? { ok: true, text: 'فاتورة ضريبية' } : { ok: false, text: 'اكتب بيانات الضريبة' }],
     ['team', '👥', 'الفريق', async () => { const r = await data('team'); return r.e ? bad : count(r.v.length, 'شخص واحد', 'في الفريق', 'مفيش حد لسه'); }],
     roles && ['roles', '🎭', 'الأدوار', async () => { const r = await data('roles'); return r.e ? bad : count(r.v.sets.length, 'دور جاهز', 'أدوار جاهزة', 'اعمل أول دور'); }],
   ].filter(Boolean);
@@ -70,6 +73,7 @@ export async function render({ store, member, brand, user }) {
     ads: async () => { const r = await data('ads'); return r.e ? empty('⚠️ ' + r.e.message) : adsLinks({ store, brand: b, list: r.v.platforms, redraw }); },
     social: async () => { const r = await data('social'); return r.e ? empty('⚠️ ' + r.e.message) : socialLinks({ store, brand: b, conns: r.v.conns, redraw }); },
     google: () => googleConnectView({ store, only: b }),
+    invoice: () => invoiceView({ store, brand: b, onChange: paintNav }),
     team: () => teamView({ store, member, brand: b, user, onChange: () => { delete D.team; paintNav(); } }),
     roles: () => rolesView({ store, member, brand: b, user, onChange: () => { delete D.roles; delete D.team; paintNav(); } }),
   };

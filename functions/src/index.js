@@ -53,6 +53,7 @@ import * as P from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole, canConnect } from './roles.js';
 import { BRAND_ID, brandSetupHandler, claim, visibleTo, pickable, hasBrandOwner, seoTaken } from './brand-setup.js';
+import { invoiceSetup } from './invoice-store.js';
 import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
@@ -880,11 +881,15 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
     }
     if (action === 'setInvoice') { // فاتورة المنصة (أمازون) بتترفع PDF على الطلب، وبتنزل مع التجميعة عند المجهز
       if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
-      const r = await setInvoice(db, WS, brandId, String(id), String(req.data?.ref || ''), req.data?.pdf);
-      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `رفع فاتورة الطلب ${req.data?.ref} في التجميعة ${id}` });
+      const r = await setInvoice(db, WS, brandId, String(id), String(req.data?.ref || ''), req.data?.pdf, { made: req.data?.made === true, pages: req.data?.pages || null });
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `${req.data?.made === true ? 'المنصة عملت' : 'رفع'} فاتورة الطلب ${req.data?.ref} في التجميعة ${id}` });
       return r;
     }
-    if (action === 'invoices') return await bundleInvoices(db, WS, brandId, String(id));
+    if (action === 'invoices') { // بيحجز أرقام فواتير، فمش للمشاهدة
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      return await bundleInvoices(db, WS, brandId, String(id), who.email);
+    }
+    if (action === 'orderInvoice') return await orderInvoice(db, WS, brandId, String(req.data?.channel || ''), String(req.data?.ref || ''));
     if (action === 'originalInvoices') return await bundleOriginalInvoices(db, WS, brandId, String(id));
     if (action === 'invoiceOne') { // فاتورة طلب استلام من الفرع: مالوش بوليصة ولا تجميعة
       const oid = String(req.data?.id || ''), ref = String(req.data?.ref || '');
@@ -1710,7 +1715,7 @@ export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
 // قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
 export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'],
   log: (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() }),
-  extra: { adsOff: (...a) => adBrandOff(...a) } }));
+  extra: { adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() }) }) } }));
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.

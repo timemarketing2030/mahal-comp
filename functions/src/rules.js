@@ -9,7 +9,7 @@ export const RULE_DEFAULTS = {
   issueWho: 'manager', issueDays: 'any', bank: 'hold', bankTeam: 'team', cod: 'hold', fraud: 'hold', international: 'hold', gift: 'issue', address: 'hold', pickup: 'bundle', afterStatus: 'keep',
   convertMatch: '', convertToId: '', convertToName: '', convertPrice: 'same', internationalMatch: 'دولي|international', shippingNote: '', shipFromName: '', shipFromPhone: '', shipFromCity: '', shipFromLine: '',
   mirrorPrice: 'one', mirrorStatusId: '',
-  bundleBy: 'channel', labelUrls: '', invoiceSeller: '', invoiceVat: '', invoiceCopies: 1,
+  bundleBy: 'channel', labelUrls: '', invoiceCopies: 1,
   parcel: PARCEL_DEF, geoFixSteps: GEO_DEF, wrongLabelSteps: WRONG_DEF, giftFile: 'image', amazonPrep: 'images', amazonConfirm: 'auto', channelSteps: CHANNEL_STEPS_DEF,
   reviewsFolder: '', couponWho: 'agent', couponMax: 10, couponPerDay: 0, supportPhone: '', handoffTo: '', handoffWatch: '', ownerPhone: '', lateHours: 24,
   uploadVisible: 'visible', profitShip: '', profitPayPct: '', profitMktPct: '',
