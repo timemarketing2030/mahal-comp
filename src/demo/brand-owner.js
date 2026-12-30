@@ -66,7 +66,7 @@ export function demoSetup(db, user, name, data, save) {
   if (name === 'socialConnect') {
     const acc = (db.brandSocial ||= {})[b] ||= [{ key: 'instagram_1', conn: 'meta', net: 'instagram', name: '@demo.store', on: true, own: true, direct: true, canPublish: true }, { key: 'facebook_1', conn: 'meta', net: 'facebook', name: 'صفحة المتجر', on: true, own: true, direct: false, canPublish: true }, { key: 'youtube_1', conn: 'youtube', net: 'youtube', name: 'قناة المتجر', on: true, own: false, direct: false, canPublish: false }];
     const a = acc.find(x => x.key === data.key);
-    if (!data.action || data.action === 'status') return structuredClone({ conns: [['meta', 'فيسبوك وإنستجرام', true], ['tiktok', 'تيك توك', true], ['youtube', 'يوتيوب', true], ['snapchat', 'سناب', false]].map(([id, n, ready]) => ({ id, name: n, ready, oneup: id === 'snapchat' ? ['demo.store'] : [], accounts: acc.filter(x => x.conn === id) })) });
+    if (!data.action || data.action === 'status') return structuredClone({ conns: [['meta', 'فيسبوك وإنستجرام', true], ['instagram', 'إنستجرام (دخول بالحساب نفسه)', true], ['tiktok', 'تيك توك', true], ['youtube', 'يوتيوب', true], ['snapchat', 'سناب', false]].map(([id, n, ready]) => ({ id, name: n, ready, oneup: id === 'snapchat' ? ['demo.store'] : [], accounts: acc.filter(x => x.conn === id) })) });
     if (data.action === 'assign') a.on = data.on; else if (data.action === 'direct') a.direct = data.on; else if (data.action === 'remove') db.brandSocial[b] = acc.filter(x => x !== a); else real();
     save(); return { ok: true };
   }

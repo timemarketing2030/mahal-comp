@@ -22,6 +22,26 @@ test('الربط: ميتا محتاجة رقم تكوين، ويوتيوب بص�
   assert.match(S.authUrl('youtube', 's'), /youtube\.force-ssl/);
   assert.match(S.authUrl('tiktok', 's'), /comment\.list/);
 });
+test('إنستجرام بدخول الحساب نفسه: من غير صفحة فيسبوك، وبتكوين لوحده', async () => {
+  const u = new URL(S.authUrl('instagram', 's', { configId: '987654321' }));
+  assert.equal(u.host, 'www.facebook.com'); assert.equal(u.searchParams.get('config_id'), '987654321'); assert.equal(u.searchParams.get('prompt'), 'login');
+  assert.throws(() => S.authUrl('instagram', 's', {}), /تكوين/); assert.equal(new URL(S.authUrl('meta', 's', { configId: '123456789' })).searchParams.get('prompt'), null);
+  const f = net({ '/oauth/access_token': { access_token: 'U' }, '/me/permissions': { data: [{ permission: 'instagram_basic', status: 'granted' }, { permission: 'instagram_content_publish', status: 'declined' }] }, '/me/assigned_instagram_accounts': { data: [{ id: '20', username: 'shop' }] } });
+  const r = await S.connect('instagram', 'code', 'sec', f);
+  assert.deepEqual(r, [{ net: 'instagram', conn: 'instagram', id: '20', name: '@shop', token: { accessToken: 'U', pageId: null }, canPublish: false }]);
+  assert.ok(f.calls.every(c => !/sec|=U/.test(c.u.search)));
+  await assert.rejects(S.connect('instagram', 'code', 'sec', net({ '/oauth/access_token': { access_token: 'U' }, '/me/permissions': { data: [] }, '/me/assigned_instagram_accounts': { data: [] } })), /بيزنس/);
+});
+test('إنستجرام بدخول الحساب نفسه: الرسايل على رقم الحساب مش الصفحة', async () => {
+  const f = net({ '/20/conversations': { data: [{ id: 'c1', participants: { data: [{ id: '20', username: 'shop' }, { id: '77', username: 'ali' }] }, messages: { data: [{ message: 'هلا', from: { id: '77' } }] } }] }, '/c1': { participants: { data: [{ id: '20' }, { id: '77' }] } }, '/20/messages': { message_id: 'z' } });
+  const a = { net: 'instagram', id: '20', name: '@shop' }, t = { accessToken: 'SECRET', pageId: null };
+  const c = await S.conversations(a, t, f); assert.deepEqual(c.items.map(x => [x.name, x.mine]), [['ali', false]]);
+  await S.sendMessage(a, t, 'c1', 'أهلا', f); assert.equal(JSON.parse(f.calls.at(-1).init.body).recipient.id, '77');
+});
+test('كل حساب إنستجرام بيظهر تحت طريقة ربطه بس، والقديم تحت الصفحة', () => {
+  assert.equal(S.connFor({ net: 'instagram' }), 'meta'); assert.equal(S.connFor({ net: 'instagram', conn: 'instagram' }), 'instagram');
+  assert.equal(S.connFor({ net: 'facebook', conn: 'instagram' }), 'meta'); assert.equal(S.connFor({ net: 'tiktok' }), 'tiktok');
+});
 test('يوتيوب: أرقام الفترتين من التحليلات والمنشورات في فترتها بس', async () => {
   const vids = { a: 2, b: 40, c: 100 };
   const f = net({ '/channels': { items: [{ statistics: { subscriberCount: '50' }, contentDetails: { relatedPlaylists: { uploads: 'UU' } } }] }, '/playlistItems': { items: Object.keys(vids).map(videoId => ({ contentDetails: { videoId } })) },

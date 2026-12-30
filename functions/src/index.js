@@ -3977,12 +3977,12 @@ async function socialFinish(st, code) {
       // حساب واحد من المنصة دي ومفيش غيره للبراند = بيتنسب له على طول، وغير كده المالك يختار
       const only = prev?.brandId === scope || (list.filter(x => x.net === a.net).length === 1 && !all.some(x => x.net === a.net && x.brandId === scope));
       await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
-      await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, canPublish: a.canPublish ?? null, ...(prev?.brandId ? {} : { via: scope }),
+      await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, conn, canPublish: a.canPublish ?? null, ...(prev?.brandId ? {} : { via: scope }),
         ...(only ? { brandId: scope, off: false } : prev ? {} : { brandId: null, off: false }), ...(only && prev?.direct === undefined && pub.canPublish({ net: a.net, canPublish: a.canPublish ?? null }) ? { direct: true } : {}) }, { merge: true });
       continue;
     }
     await socTok(key).set({ ...a.token, by: st.by, at: new Date() });
-    await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, canPublish: a.canPublish ?? null, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
+    await ref.set({ net: a.net, accountId: a.id, name: a.name, lastError: null, connectedAt: new Date().toISOString(), by: st.by, conn, canPublish: a.canPublish ?? null, ...(prev ? {} : { brandId: null, off: false }) }, { merge: true });
   }
   await db.collection(`${WS}/events`).add({ type: 'brand', ...(scope ? { brandId: scope } : {}), text: `السوشيال: اتربط ${list.map(a => `${social.NET_AR[a.net]} ${a.name}`).join('، ')}`, by: st.by, at: new Date() });
   return list.length;
@@ -3992,7 +3992,7 @@ async function socRun(a, fn) {
   const ref = db.doc(`${WS}/socialAccounts/${a.key}`);
   try {
     const saved = (await socTok(a.key).get()).data(); if (!saved?.accessToken) throw new social.SocialError('الحساب محتاج يتربط تاني.', 'auth');
-    const { refreshed, ...tok } = await social.freshToken(a.net, saved, saved.refreshToken ? await adSecret(social.CONNECT[social.connOf(a.net)].app) : null);
+    const { refreshed, ...tok } = await social.freshToken(a.net, saved, saved.refreshToken ? await adSecret(social.CONNECT[social.connFor(a)].app) : null);
     if (refreshed) await socTok(a.key).set(tok, { merge: true });
     const out = await fn(tok); if (a.lastError) await ref.set({ lastError: null }, { merge: true }); return out;
   } catch (e) { if (e.kind === 'auth') await ref.set({ lastError: e.message }, { merge: true }).catch(() => {}); throw e; }
@@ -4007,7 +4007,8 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
     if (scope && act !== 'direct' && s.data().via !== scope) throw new HttpsError('permission-denied', 'الحساب ده رابطه مدير النظام. كلّمه لو محتاج تغيّره.'); return { ref, x: s.data(), k }; };
   if (act === 'config') {
     const v = String(d.configId || '').trim(); if (!/^\d{6,30}$/.test(v)) throw new HttpsError('invalid-argument', 'رقم التكوين أرقام بس.');
-    await socCfg.set({ metaConfigId: v }, { merge: true }); return { ok: true };
+    const f = social.CONNECT[d.conn ? connId() : 'meta'].needsConfig; if (!f) throw new HttpsError('invalid-argument', 'المنصة دي مالهاش رقم تكوين.');
+    await socCfg.set({ [f]: v }, { merge: true }); return { ok: true };
   }
   // «المنصة وافقت»: تيك توك على صلاحية النشر، وسناب على التطبيق
   if (act === 'flag') {
@@ -4031,7 +4032,7 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
     if (flag && !cfg[flag]) throw new HttpsError('failed-precondition', 'المنصة لسه ماوافقتش على التطبيق.');
     if (!(await adAppRef(social.CONNECT[c].app).get()).data()?.clientSecret) throw new HttpsError('failed-precondition', scope ? 'تطبيق المنصة دي لسه مش متجهّز. كلّم مدير النظام.' : 'سيكرت التطبيق مش متحفوظ. لزقه الأول من «حسابات الإعلانات».');
     const nonce = randomBytes(18).toString('hex');
-    let url; try { url = social.authUrl(c, nonce, { configId: cfg.metaConfigId, ttPublish: !!cfg.ttPublish }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    let url; try { url = social.authUrl(c, nonce, { configId: cfg[social.CONNECT[c].needsConfig], ttPublish: !!cfg.ttPublish }); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
     await db.doc(`${WS}/secrets/_oauth_${nonce}`).set({ platform: 'social:' + c, brandId: 'all', scope, by: email, exp: Date.now() + 15 * 60e3 });
     return { url };
   }
@@ -4052,11 +4053,11 @@ export const socialConnect = onCall({ region: 'europe-west1' }, async req => {
   const viaOneup = scope ? await oneupOwned(scope) : [];
   if (scope) return { conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name,
     oneup: c.needsFlag && !cfg[c.needsFlag] ? viaOneup.filter(a => c.nets.includes(oneupApi.netKey(a.type))).map(a => a.name) : [],
-    ready: !!(await adAppRef(c.app).get()).data()?.clientSecret && (!c.needsConfig || !!cfg.metaConfigId) && (!c.needsFlag || !!cfg[c.needsFlag]),
-    accounts: accts.filter(a => c.nets.includes(a.net) && visibleTo(a, scope)).map(a => ({ key: a.key, net: a.net, name: a.name, on: a.brandId === scope && !a.off, own: a.via === scope, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
-  return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, ttPublish: !!cfg.ttPublish, ttVerified: !!cfg.ttVerified, snapReady: !!cfg.snapReady, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig, needsFlag: c.needsFlag || null,
+    ready: !!(await adAppRef(c.app).get()).data()?.clientSecret && (!c.needsConfig || !!cfg[c.needsConfig]) && (!c.needsFlag || !!cfg[c.needsFlag]),
+    accounts: accts.filter(a => social.connFor(a) === id && visibleTo(a, scope)).map(a => ({ key: a.key, net: a.net, name: a.name, on: a.brandId === scope && !a.off, own: a.via === scope, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
+  return { metaConfigId: cfg.metaConfigId || null, metaPerms: social.META_PERMS, ttPublish: !!cfg.ttPublish, ttVerified: !!cfg.ttVerified, snapReady: !!cfg.snapReady, conns: await Promise.all(Object.entries(social.CONNECT).map(async ([id, c]) => ({ id, name: c.name, needsConfig: !!c.needsConfig, configId: cfg[c.needsConfig] || null, perms: social.PERMS[id] || null, needsFlag: c.needsFlag || null,
     hasSecret: !!(await adAppRef(c.app).get()).data()?.clientSecret,
-    accounts: accts.filter(a => c.nets.includes(a.net)).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
+    accounts: accts.filter(a => social.connFor(a) === id).map(a => ({ key: a.key, net: a.net, name: a.name, brandId: a.brandId || null, off: !!a.off, connectedAt: a.connectedAt || null, lastError: a.lastError || null, direct: !!a.direct, canPublish: pub.canPublish(a) })) }))) };
 });
 
 // ─────────── النشر المباشر على السوشيال (بديل OneUp لكل حساب متفعّل عليه): شوف social-publish.js ───────────
