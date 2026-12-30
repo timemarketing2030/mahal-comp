@@ -36,8 +36,18 @@ test('إنستجرام بدخول الحساب نفسه: القايمة مرفو
   const no = { status: 400, body: { error: { code: 100, message: '(#100) Requires instagram_basic permission to manage the object' } } }, base = { '/oauth/access_token': { access_token: 'U' }, '/me/permissions': { data: [] }, '/me/assigned_instagram_accounts': no };
   const r = await S.connect('instagram', 'code', 'sec', net({ ...base, '/debug_token': { data: { scopes: ['instagram_basic', 'instagram_content_publish'], granular_scopes: [{ scope: 'instagram_basic', target_ids: ['20'] }] } }, '/20': { id: '20', username: 'shop' } }));
   assert.deepEqual(r.map(a => [a.id, a.name, a.canPublish]), [['20', '@shop', true]]);
-  await assert.rejects(S.connect('instagram', 'code', 'sec', net({ ...base, '/debug_token': { data: { scopes: ['public_profile'] } } })), /public_profile.*Continue with Instagram/);
+  await assert.rejects(S.connect('instagram', 'code', 'sec', net({ ...base, '/debug_token': { data: { scopes: ['public_profile'] } } })), /public_profile.*توكن المختبِر/);
   await assert.rejects(S.connect('instagram', 'code', 'sec', net(base)), /instagram_basic/);
+  await assert.rejects(S.connect('instagram', 'code', 'sec', net({ ...base, '/debug_token': { data: { is_valid: true, scopes: [] } } })), /ولا صلاحية/);
+});
+test('إنستجرام بتوكن المختبِر: بيتراجع عند ميتا قبل ما يتحفظ', async () => {
+  const T = 'E'.repeat(60), app = new URL(S.authUrl('instagram', 's', { configId: '987654321' })).searchParams.get('client_id'), dbg = o => ({ data: { is_valid: true, app_id: app, scopes: ['instagram_basic'], ...o } }), list = { data: [{ id: '20', username: 'shop' }] };
+  const r = await S.connectToken('instagram', ` ${T} `, 'sec', net({ '/debug_token': dbg(), '/me/assigned_instagram_accounts': list }));
+  assert.deepEqual(r, [{ net: 'instagram', conn: 'instagram', id: '20', name: '@shop', token: { accessToken: T, pageId: null }, canPublish: false }]);
+  await assert.rejects(S.connectToken('instagram', T, 'sec', net({ '/debug_token': dbg({ app_id: '1' }), '/me/assigned_instagram_accounts': list })), /تطبيق تاني/);
+  await assert.rejects(S.connectToken('instagram', T, 'sec', net({ '/debug_token': dbg({ is_valid: false }) })), /خلص/);
+  await assert.rejects(S.connectToken('instagram', T, 'sec', net({ '/debug_token': dbg({ scopes: [] }), '/me/assigned_instagram_accounts': { data: [] } })), /ولا صلاحية/);
+  await assert.rejects(S.connectToken('instagram', 'قصير', 'sec', net({})), /مش مظبوط/); await assert.rejects(S.connectToken('tiktok', T, 'sec', net({})), /مابتتربطش/);
 });
 test('إنستجرام بدخول الحساب نفسه: الرسايل على رقم الحساب مش الصفحة', async () => {
   const f = net({ '/20/conversations': { data: [{ id: 'c1', participants: { data: [{ id: '20', username: 'shop' }, { id: '77', username: 'ali' }] }, messages: { data: [{ message: 'هلا', from: { id: '77' } }] } }] }, '/c1': { participants: { data: [{ id: '20' }, { id: '77' }] } }, '/20/messages': { message_id: 'z' } });

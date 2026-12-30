@@ -63,8 +63,14 @@ export async function socialAccountsView({ store }, redraw) {
     return h('label', { class: 'soc-direct' }, box, ' النشر من المنصة مباشرة (بدل OneUp)'); };
   const flag = (name, on, label) => { const box = h('input', { type: 'checkbox', checked: on, onchange: () => act(box, { action: 'flag', flag: name, on: box.checked }) }); return h('label', { class: 'soc-direct' }, box, ' ', label); };
   const verify = h('button', { type: 'button', class: 'soc-b', onclick: () => act(verify, { action: 'verifyMedia' }) }, st.ttVerified ? '✓ عنوان الملفات متوثّق (وثّقه تاني)' : 'وثّق عنوان الملفات');
+  // قبل مراجعة ميتا للتطبيق: توكن بيتعمل لحساب مختبِر من لوحة التطبيق ويتلصق هنا مرة واحدة
+  const tester = () => { const box = h('input', { type: 'password', dir: 'ltr', autocomplete: 'off', placeholder: 'Access token', 'aria-label': 'توكن المختبِر' });
+    const save = h('button', { type: 'button', class: 'soc-b', onclick: () => { const token = box.value.trim(); if (!token) { msg.textContent = '⚠️ الصق التوكن الأول.'; return; } box.value = ''; act(save, { action: 'token', conn: 'instagram', token }); } }, 'راجعه واربط');
+    return h('details', {}, h('summary', {}, 'الربط بتوكن المختبِر (لحد ما ميتا توافق على التطبيق)'),
+      h('p', { class: 'small' }, 'من تطبيق المنصة في ', h('a', { href: 'https://developers.facebook.com/apps/', target: '_blank', rel: 'noopener' }, 'مطوّري ميتا ↗'), ': حالة استخدام إنستجرام ← API setup with Unified login ← «إنشاء رموز الوصول» ← «إنشاء رمز» جنب الحساب. بيظهر مرة واحدة، فانسخه والصقه هنا على طول، وماتبعتوش لحد.'),
+      h('div', { class: 'chips' }, box, save)); };
   const more = c => c.id === 'tiktok' ? h('details', {}, h('summary', {}, 'إعداد النشر على تيك توك (مرة واحدة)'), h('p', { class: 'muted small' }, 'علّم هنا بعد ما تيك توك يوافق للتطبيق على صلاحية نشر المحتوى، وبعدها وثّق العنوان وجدّد ربط الحساب.'), flag('ttPublish', st.ttPublish, 'تيك توك وافق على صلاحية النشر'), h('div', { class: 'chips' }, verify))
-    : c.id === 'snapchat' ? [flag('snapReady', st.snapReady, 'سناب وافق على التطبيق'), up ? oneupBox(store, brands, up, 'snapchat', redraw, msg) : null] : null;
+    : c.id === 'instagram' ? tester() : c.id === 'snapchat' ? [flag('snapReady', st.snapReady, 'سناب وافق على التطبيق'), up ? oneupBox(store, brands, up, 'snapchat', redraw, msg) : null] : null;
   const row = a => { const sel = h('select', { 'aria-label': 'البراند', onchange: () => act(sel, { action: 'assign', key: a.key, off: sel.value === '_off', brandId: sel.value === '_off' ? '' : sel.value }) },
     h('option', { value: '' }, '— اختار البراند —'), brands.map(b => h('option', { value: b.id, selected: a.brandId === b.id }, b.name)), h('option', { value: '_off', selected: a.off }, '⛔ مش محتاجه'));
     const del = h('button', { class: 'soc-b', onclick: async () => { if (await uiConfirm(`تفصل ${a.name}؟ الأرقام والتعليقات هتقف لحد ما تربطه تاني.`, { ok: 'افصل', danger: true })) act(del, { action: 'remove', key: a.key }); } }, 'افصل');
