@@ -88,10 +88,13 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (['channelPlan', 'channelShip', 'aramexShip', 'addChannel'].includes(data.action)) return demoChannel(db, F, b.id, user, data, save);
     if (data.action === 'invoices') { // تجميعة المتجر: الفواتير من بيانات الطلب، والأول أصنافه كتير عشان نشوف الصفحتين
       const { wooInvoice } = await import('../../functions/src/woo-invoice.js');
-      return { missing: [], seller: { name: b.name, phone: '0500000000', country: 'السعودية', city: '', address: 'شارع تجريبي' }, invoices: packs(F)[data.id].orders.filter(o => !o.invoice).map((o, k) => wooInvoice({ number: o.ref, date_created_gmt: '2026-12-29T10:00:00', date_paid_gmt: '2026-12-29T10:05:00', payment_method_title: 'بطاقة', total: '207.00', total_tax: '27.00', discount_total: '20.00', shipping_total: '25.00', tax_lines: [{ rate_percent: 15 }],
-        shipping: { first_name: o.customer, city: o.city, address_1: 'شارع تجريبي', country: 'SA', phone: '0501112222' }, line_items: Array.from({ length: k ? 2 : 14 }, (_, n) => ({ name: 'منتج تجريبي ' + (n + 1), quantity: 1, subtotal: '87.50', subtotal_tax: '13.13' })) }, o)) };
+      const { draftInvoice, stampInvoice, cleanInvoice, taxReady } = await import('../shared/invoice-model.js'), inv = cleanInvoice(b.invoice || {}), at = ago(0);
+      const issue = x => { const d = draftInvoice(x, { ...inv, name: inv.name || b.name }); return d.kind === 'tax' ? stampInvoice(d, F.invoiceNo = (F.invoiceNo || 0) + 1, at, inv.prefix) : d; };
+      return { missing: [], invoices: packs(F)[data.id].orders.filter(o => !o.invoice || (taxReady(inv) && o.invoiceKind === 'plain')).map((o, k) => issue(wooInvoice({ number: o.ref, date_created_gmt: '2026-12-29T10:00:00', date_paid_gmt: '2026-12-29T10:05:00', payment_method_title: 'بطاقة', total: '207.00', total_tax: '27.00', discount_total: '20.00', shipping_total: '25.00', tax_lines: [{ rate_percent: 15 }],
+        shipping: { first_name: o.customer, city: o.city, address_1: 'شارع تجريبي', country: 'SA', phone: '0501112222' }, line_items: Array.from({ length: k ? 2 : 14 }, (_, n) => ({ name: 'منتج تجريبي ' + (n + 1), quantity: 1, subtotal: '87.50', subtotal_tax: '13.13' })) }, o))) };
     }
-    if (data.action === 'setInvoice') { packs(F)[data.id].orders.find(x => x.ref === data.ref).invoice = ago(0); save(); return { ok: true, pages: 1 }; }
+    if (data.action === 'setInvoice') { const o = packs(F)[data.id].orders.find(x => x.ref === data.ref), { taxReady } = await import('../shared/invoice-model.js'); o.invoice = ago(0); o.invoiceKind = data.made ? (taxReady(b.invoice) ? 'tax' : 'plain') : null; save(); return { ok: true, pages: 1, kind: o.invoiceKind }; }
+    if (data.action === 'orderInvoice') return { pdf: Object.values(packs(F)).some(x => x.orders.some(o => String(o.ref) === data.ref && o.invoice)) ? PDF : null, name: `فاتورة ${data.ref}.pdf` };
     if (data.action === 'setLabel') { const o = packs(F)[data.id].orders.find(x => x.ref === data.ref); o.labelUrl = data.url; o.noLabel = false; save(); return { ok: true }; }
     if (data.action === 'collect') return { added: 0 };
     if (data.action === 'outside') return { orders: F.added ? [] : [{ ref: '900301', customer: 'عميل تجريبي ٨', city: 'الخبر', at: ago(200), origin: { source: 'لوحة المتجر', cs: { by: '', via: 'made' } } }] };

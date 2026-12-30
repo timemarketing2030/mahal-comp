@@ -6,6 +6,8 @@ import { courierOf, relay, salla, isTarget, addrOf, withShipments } from './sall
 import { spGet, spPost, AMAZON, amazonShipmentBody, amazonRecipient } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF, loadRules } from './rules.js';
 import { wooInvoice } from './woo-invoice.js';
+import { cleanInvoice, taxReady } from './invoice-model.js';
+import { issueInvoice, issuedInvoice, loadTemplate, composeInvoice, saveParts, loadParts } from './invoice-store.js';
 import { addInvoice } from './invoice-pages.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate, aramexCities } from './aramex.js';
@@ -202,28 +204,38 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   return { name: `${ship.length} بوليصات ${CH_NAME[b.channel] || b.channel}.pdf`, pages, missing, waiting: ship.filter(o => noLabelYet(b.channel, o)).map(o => String(o.ref)), pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
-// فواتير متجر ووكومرس من الطلب نفسه في المتجر. اللي معاه فاتورة خلاص مابيتجابش
-async function wooInvoices(db, WS, brandId, b) {
+// فواتير متجر ووكومرس من الطلب نفسه في المتجر. اللي معاه فاتورة خلاص مابيتجابش، إلا العادية لو بيانات الضريبة اتكتبت بعدها
+async function wooInvoices(db, WS, brandId, b, by) {
   const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {}, rules = await loadRules(db, WS, brandId), missing = [], invoices = [];
+  const saved = cleanInvoice(brand.invoice || {}), ready = taxReady(saved);
+  const inv = { ...saved, name: saved.name || brand.name || '', phone: saved.phone || rules.shipFromPhone || '', address: saved.address || rules.shipFromLine || '' };
   const woo = await wooAccess(db, WS, (brand.channels || []).find(c => c.type === 'woocommerce' && c.status === 'live'));
   if (!woo) throw new Error('المتجر مش متوصل، فماقدرناش نجيب بيانات الفاتورة');
   const pics = new Map(), pic = u => { if (!pics.has(u)) pics.set(u, imgData(u, 1.5e6)); return pics.get(u); };
-  for (const row of (b.orders || []).filter(o => !o.invoice)) {
+  for (const row of (b.orders || []).filter(o => !o.invoice || (ready && o.invoiceKind === 'plain'))) {
     try {
       const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'woocommerce').where('number', '==', String(row.ref)).limit(1).get();
-      const inv = wooInvoice((await wooGet(`${woo.url}/${encodeURIComponent(q.docs[0]?.data().externalId || row.ref)}`, woo.H)).body, row);
-      if (inv.items.length <= 6) for (const i of inv.items) i.img = await pic(i.imgUrl);
-      invoices.push(inv);
-    } catch (e) { missing.push(`${row.ref}: المتجر ماردّش ببيانات الطلب (${String(e.message || e).slice(0, 100)})`); }
+      const o = (await wooGet(`${woo.url}/${encodeURIComponent(q.docs[0]?.data().externalId || row.ref)}`, woo.H)).body;
+      if (['cancelled', 'refunded', 'failed'].includes(o.status)) { missing.push(`${row.ref}: الطلب ملغي أو راجع على المتجر، فماتعملوش فاتورة`); continue; }
+      const x = await issueInvoice(db, WS, brandId, inv, wooInvoice(o, row), by);
+      if (x.items.length <= PIC_ITEMS && !inv.hide.includes('images')) for (const i of x.items) i.img = await pic(i.imgUrl);
+      invoices.push(x);
+    } catch (e) { missing.push(`${row.ref}: بيانات الفاتورة ماجتش (${String(e.message || e).slice(0, 100)})`); }
   }
-  return { invoices, missing, seller: { name: brand.name || '', phone: rules.shipFromPhone || '', email: '', country: 'السعودية', city: '', address: rules.shipFromLine || '' } };
+  return { invoices, missing };
+}
+// ملف فاتورة طلب واحد (لتفاصيل الطلب في المنصة)
+export async function orderInvoice(db, WS, brandId, channel, ref) {
+  const d = invDoc(db, WS, brandId, channel, ref), m = (await d.get()).data();
+  if (!m) return { pdf: null };
+  return { pdf: (await loadParts(d, m)).toString('base64'), name: `فاتورة ${ref}.pdf`, number: m.kind === 'tax' ? (await issuedInvoice(db, WS, brandId, channel, ref))?.number || null : null };
 }
 
 // بيانات الفواتير (الفاتورة الضريبية من سلة + أصناف الطلب) والمتصفح بيطبعها بنفس ترتيب الطلبات
-export async function bundleInvoices(db, WS, brandId, id) {
+export async function bundleInvoices(db, WS, brandId, id, by = null) {
   const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
   if (!b) throw new Error('التجميعة مش موجودة');
-  if (b.channel === 'woocommerce') return wooInvoices(db, WS, brandId, b);
+  if (b.channel === 'woocommerce') return wooInvoices(db, WS, brandId, b, by);
   if (b.channel !== 'salla') return { invoices: [], missing: ['فواتير القناة دي لسه مش من المنصة'] };
   const ctx = await sallaCtx(db, WS, brandId), invoices = [], missing = [];
   // بيانات البائع من المتجر نفسه (الاسم واللوجو والرقم الضريبي) عشان الفاتورة تبقى شبه فاتورة المتجر
@@ -510,20 +522,23 @@ export async function bundleOriginalInvoices(db, WS, brandId, id) {
 
 // ===== فواتير منصة خارجية (أمازون): المنصة بتعملها بعد تأكيد الشحن ومابتديهاش في الـ API، فبتترفع PDF على الطلب مرة واحدة =====
 // الملف فيه بيانات العميل، فبيتحفظ أجزاء في مستندات القواعد قافلاها (السيرفر بس)، من غير رابط عام.
-const PART = 900 * 1024;
+const PIC_ITEMS = 3; // أكتر من كده الشاشة بترسم الأصناف سطور من غير صور
 const invDoc = (db, WS, brandId, channel, ref) => db.doc(`${WS}/brands/${brandId}/channelInvoices/${channel}_${String(ref).replace(/\//g, '_')}`);
-export async function setInvoice(db, WS, brandId, id, orderRef, b64) {
+export async function setInvoice(db, WS, brandId, id, orderRef, b64, { made = false, pages: draw = null } = {}) {
   const bref = db.doc(`${WS}/brands/${brandId}/bundles/${id}`), b = (await bref.get()).data(), ref = String(orderRef);
   if (!b || b.channel === 'salla' || !(b.orders || []).some(o => String(o.ref) === ref)) throw new Error('الطلب مش في التجميعة دي');
-  const buf = Buffer.from(String(b64 || ''), 'base64');
-  if (buf.length > 4 * 1024 * 1024) throw new Error('الملف كبير (الحد 4 ميجا)');
+  let buf = Buffer.from(String(b64 || ''), 'base64');
+  if (made && draw) { // على شكل البراند المرفوع: الشاشة بتبعت الكلام، والتركيب هنا
+    const tpl = await loadTemplate(db, WS, brandId); if (!tpl) throw new Error('شكل الفاتورة مش موجود. ارفعه تاني من إدارة البراند.');
+    buf = await composeInvoice(draw, tpl, cleanInvoice((await db.doc(`${WS}/brands/${brandId}`).get()).data()?.invoice || {}));
+  }
+  if (buf.length > 8 * 1024 * 1024 || (!made && buf.length > 4 * 1024 * 1024)) throw new Error('الملف كبير (الحد 4 ميجا)');
   let pages = 0; try { if (buf.subarray(0, 5).toString() === '%PDF-') pages = (await PDFDocument.load(buf, { ignoreEncryption: true })).getPageCount(); } catch { /* مش PDF سليم */ }
   if (!pages) throw new Error('ده مش ملف PDF سليم. نزّل الفاتورة من لوحة المنصة وارفعها زي ما هي.');
-  const d = invDoc(db, WS, brandId, b.channel, ref), n = Math.ceil(buf.length / PART), at = new Date().toISOString(), v = String(Date.now());
-  for (let k = 0; k < n; k++) await d.collection('parts').doc(`${v}_${k}`).set({ data: buf.subarray(k * PART, (k + 1) * PART) });
-  await d.set({ v, n, pages, at });
-  await patchRows(db, bref, new Map([[ref, { invoice: at }]]));
-  return { ok: true, pages };
+  const at = new Date().toISOString(), kind = made ? ((await issuedInvoice(db, WS, brandId, b.channel, ref)) ? 'tax' : 'plain') : null;
+  await saveParts(invDoc(db, WS, brandId, b.channel, ref), buf, { pages, at, kind });
+  await patchRows(db, bref, new Map([[ref, { invoice: at, invoiceKind: kind }]]));
+  return { ok: true, pages, kind };
 }
 async function channelInvoices(db, WS, brandId, b) {
   const out = await PDFDocument.create(), missing = [], nm = CH_NAME[b.channel] || b.channel;
@@ -532,8 +547,7 @@ async function channelInvoices(db, WS, brandId, b) {
     const d = invDoc(db, WS, brandId, b.channel, o.ref), m = o.invoice ? (await d.get()).data() : null;
     if (!m) { missing.push(`${o.ref}: فاتورة ${nm} لسه ماترفعتش`); continue; }
     try {
-      const ps = await Promise.all(Array.from({ length: m.n }, (_, k) => d.collection('parts').doc(`${m.v}_${k}`).get()));
-      const src = await PDFDocument.load(Buffer.concat(ps.map(p => Buffer.from(p.data().data))), { ignoreEncryption: true });
+      const src = await PDFDocument.load(await loadParts(d, m), { ignoreEncryption: true });
       await addInvoice(out, src, mode);
     } catch (e) { missing.push(`${o.ref}: ملف الفاتورة ماتقراش، ارفعه تاني (${String(e.message || e).slice(0, 60)})`); }
   }

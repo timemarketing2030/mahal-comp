@@ -1,6 +1,7 @@
 // رقم طلب في رسالة الشات (#98432887 أو الرقم لوحده) = لينك: بيفتح ملخص الطلب من الطلبات، ومنه «افتحه في الطلبات» و«افتحه في سلة»
 import { h, money, dateShort } from '../core/ui.js';
 import { uiError } from '../core/dialog.js';
+import { toFile, saveFiles } from './fulfillment-files.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { STATUS } from './orders.js';
 import { payOf, payName, sallaOrderUrl } from '../core/order-info.js';
@@ -117,6 +118,12 @@ function summary(o, b) {
         h('a', { href: 'tel:+' + p }, '📞 ', h('bdi', { dir: 'ltr' }, '+' + p)));
     }).catch(e => { if (seesPhone) contact.replaceChildren(h('small', { class: 'muted' }, 'مقدرتش أجيب رقم العميل: ' + (e.message || e))); });
   }
+  // فاتورة الطلب المحفوظة (اتعملت من المنصة مع الإصدار أو اترفعت)
+  const seesInvoice = o.id && o.channel !== 'salla' && (ctx.member?.isAdmin || ctx.member?.isOwner || roleIn(ctx.member, b.id, 'fulfillment'));
+  const getInvoice = async ev => { const btn = ev.currentTarget; btn.disabled = true;
+    try { const r = await ctx.store.call('bundles', { brandId: b.id, action: 'orderInvoice', channel: o.channel, ref: String(o.number) });
+      if (r.pdf) saveFiles([toFile(r.pdf, r.name, 'application/pdf')]); else uiError('بتتعمل مع إصدار البوليصة من «تجهيز الطلبات».', { title: 'الطلب ده لسه مالوش فاتورة' });
+    } catch (e) { uiError(e.message || String(e)); } btn.disabled = false; };
   return h('div', {},
     h('div', { class: 'ord-meta' }, c ? h('span', {}, c.icon, ' ', c.name) : null, label ? h('span', { class: `pill ${color}` }, label) : null,
       o.createdAt ? h('small', { class: 'muted' }, dateShort(o.createdAt)) : null),
@@ -127,5 +134,6 @@ function summary(o, b) {
     ship?.provider || ship?.tracking ? h('div', { class: 'muted' }, '🚚 ', ship.provider || '', ship.tracking ? ' · ' : '', ship.trackingUrl ? h('a', { href: ship.trackingUrl, target: '_blank', rel: 'noopener' }, ship.tracking) : (ship.tracking || '')) : null,
     h('div', { class: 'ord-acts' },
       o.id ? h('button', { onclick: goOrders }, '📦 افتحه في الطلبات') : null,
+      seesInvoice ? h('button', { onclick: getInvoice }, '🧾 الفاتورة PDF') : null,
       o.channel === 'salla' ? h('button', { onclick: goSalla }, '🟢 افتحه في سلة') : null));
 }

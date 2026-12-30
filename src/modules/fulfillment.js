@@ -15,7 +15,8 @@ import { orderItems, optsText } from './order-items.js';
 import { STATUS } from './orders.js';
 import { roleIn } from '../core/permissions.js';
 import { ownerBox } from './fulfillment-transfer.js';
-import { orderInvoicePdf } from './order-invoice.js';
+import { taxReady } from '../shared/invoice-model.js';
+import { orderInvoiceFile } from './order-invoice.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { fillOpen, listenFill } from './order-fill.js';
@@ -188,13 +189,15 @@ export async function render(ctx) {
     finally { btn.disabled = false; }
   }
   // فواتير متجر البراند نفسه: المنصة بترسمها من بيانات الطلب وبتحفظها عليه (مرة واحدة). بيرجّع اللي ماتعملش وسببه
-  const makes = b => rulesFor(brand, b.channel).platformInvoice === 'make' && role !== 'viewer' && b.orders.some(o => !o.invoice);
+  // (العادية بتتعمل ضريبية لوحدها لو بيانات الضريبة اتكتبت بعدها في إدارة البراند)
+  const needsMake = o => !o.invoice || (o.invoiceKind === 'plain' && taxReady(brand.invoice));
+  const makes = b => rulesFor(brand, b.channel).platformInvoice === 'make' && role !== 'viewer' && b.orders.some(needsMake);
   async function makeInvoices(b) {
     if (!makes(b)) return [];
     const r = await store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id }), bad = [...(r.missing || [])];
-    const seller = { ...r.seller, name: R.invoiceSeller || r.seller?.name || brand.name, vat: R.invoiceVat || '', logo: brandLogoUrl(brand) };
-    for (const i of r.invoices || []) { const o = b.orders.find(x => String(x.ref) === String(i.ref)); if (!o || o.invoice) continue;
-      try { await store.call('bundles', { brandId: brand.id, action: 'setInvoice', id: b.id, ref: o.ref, pdf: await orderInvoicePdf(i, seller) }); o.invoice = new Date().toISOString(); }
+    const look = { hide: brand.invoice?.hide || [], template: brand.invoice?.template || null, logo: brandLogoUrl(brand) };
+    for (const i of r.invoices || []) { const o = b.orders.find(x => String(x.ref) === String(i.ref)); if (!o || !needsMake(o)) continue;
+      try { const { pdf, pages } = await orderInvoiceFile(i, look), s = await store.call('bundles', { brandId: brand.id, action: 'setInvoice', id: b.id, ref: o.ref, made: true, pdf, pages }); o.invoice = new Date().toISOString(); o.invoiceKind = s.kind || i.kind; }
       catch (e) { bad.push(`${o.ref}: الفاتورة ماتعملتش (${e.message})`); } }
     return bad;
   }
@@ -665,7 +668,7 @@ export async function render(ctx) {
       h('div', { class: 'ff-steps' },
         carrierOf(r) || o.tracking ? step(o.tracking, `البوليصة ${o.tracking}`, 'من غير بوليصة') : null,
         c === 'amazon' && o.tracking ? step(o.confirmed, 'الشحن متأكد', 'الشحن لسه ماتأكدش') : null,
-        r.platformInvoice !== 'off' || o.invoice ? step(o.invoice, 'الفاتورة', 'الفاتورة لسه') : null),
+        r.platformInvoice !== 'off' || o.invoice ? step(o.invoice, o.invoiceKind === 'tax' ? 'الفاتورة الضريبية' : 'الفاتورة', 'الفاتورة لسه') : null),
       o.confirmError && !o.confirmed ? h('div', { class: 'ff-warn' }, `⚠️ تأكيد الشحن ماتمش: ${o.confirmError}`) : null,
       edit ? h('div', { class: 'ff-files' },
         !o.tracking && carrierOf(r) && live(carrierOf(r)) && issuesOn(c) && b.status === 'open' ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [o.ref]) }, '🚀 أصدر بوليصته') : null,

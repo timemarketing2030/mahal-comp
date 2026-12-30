@@ -61,8 +61,6 @@ export const RULE_GROUPS = [
         ['channel', 'تجميعة مفتوحة لكل قناة (المتجر لوحده وأمازون لوحده)، وتتقفل لما تدوس «اتبعتت»'] ] },
       { id: 'labelUrls', type: 'text', label: 'روابط بوليصات شركات تانية (سطر لكل شركة: كلمة من اسمها => رابط فيه {tracking})', def: '', enforced: true,
         placeholder: 'سحاب معروفة لوحدها. مثلاً: سمسا => https://…/{tracking}.pdf' },
-      { id: 'invoiceSeller', type: 'text', label: 'اسم البائع على الفاتورة المطبوعة', def: '', enforced: true, placeholder: 'فاضي = اسم البراند' },
-      { id: 'invoiceVat', type: 'text', label: 'الرقم الضريبي على الفاتورة المطبوعة', def: '', enforced: true },
       { id: 'invoiceCopies', type: 'number', label: 'نسخ الفاتورة لكل طلب', def: 1, enforced: true },
       { id: 'giftFile', label: 'ملف الإهداءات في التجميعة', def: 'image', enforced: true, options: [
         ['image', 'صورة لكل طلب إهداء باسم رقمه (نص الإهداء والمستلم وصورة الإهداء لو فيه)'], ['off', 'من غير ملف'] ] },

@@ -1,5 +1,6 @@
 // التجريبي: «فريق البراند» و«إدارة البراند» بنفس حدود السيرفر باختصار (functions/src/brand-team.js و brand-setup.js)
 import { ownerCan, isBrandOwner } from '../core/permissions.js';
+import { cleanInvoice, invoiceErrors } from '../shared/invoice-model.js';
 import { normalizePhone, phoneMemberId } from '../core/phone-model.js';
 
 const rid = () => Math.random().toString(16).slice(2, 10);
@@ -44,6 +45,9 @@ export function demoSetup(db, user, name, data, save) {
   if (!brand || !(me.isAdmin || ownerCan(me, b, 'connect'))) throw new Error('الربط لمالك البراند أو مدير النظام بس.');
   if (name === 'brandSetup') {
     if (data.action === 'adsOff') { db.brandAds[b] = []; save(); return { ok: true }; }
+    if (data.action === 'invoiceSave') { const inv = cleanInvoice(data.invoice), e = invoiceErrors(inv); if (e.length) throw new Error(e.join('، ')); brand.invoice = { ...inv, template: brand.invoice?.template || null }; save(); return structuredClone({ ok: true, invoice: brand.invoice }); }
+    if (data.action === 'invoiceTemplate') { const template = data.remove ? null : { name: data.name || 'شكل البراند.pdf', type: 'pdf', at: new Date().toISOString() }; (brand.invoice ||= {}).template = template; save(); return { ok: true, template }; }
+    if (data.action === 'invoicePreview') throw new Error('المعاينة على شكل مرفوع بتشتغل على المنصة الحقيقية بس.');
     const chs = brand.channels, ch = chs[data.index];
     if (data.action === 'addChannel') chs.push({ type: data.type, status: 'pending' });
     else if (ch?.type !== data.type) throw new Error('القنوات اتغيّرت من مكان تاني. حدّث الصفحة وجرّب تاني.');

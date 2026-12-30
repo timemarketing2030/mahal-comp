@@ -3,6 +3,7 @@
 const n = v => Number(v) || 0, r2 = v => Math.round(v * 100) / 100, t = v => String(v ?? '').trim();
 const sum = (l, f) => r2((l || []).reduce((s, x) => s + n(f(x)), 0));
 export function wooInvoice(o, row = {}) {
+  // abroad: شحن بره السعودية من غير ضريبة = مش سعر شامل، فمابنطلّعش منه ضريبة
   const b = o.billing || {}, a = o.shipping?.address_1 ? o.shipping : b, tax = n(o.total_tax);
   const pct = n((o.tax_lines || []).find(x => n(x.rate_percent))?.rate_percent) || (tax ? 15 : 0);
   return {
@@ -14,6 +15,7 @@ export function wooInvoice(o, row = {}) {
     ship: { courier: t(row.courier), tracking: t(row.tracking) },
     items: (o.line_items || []).map(i => { const q = n(i.quantity) || 1, sub = n(i.subtotal), st = n(i.subtotal_tax);
       return { name: t(i.name), qty: q, price: r2(sub / q), total: r2(sub), tax: tax ? r2(st) : null, taxPct: pct, withTax: tax ? r2(sub + st) : null, imgUrl: t(i.image?.src) }; }),
+    abroad: !!a.country && a.country !== 'SA',
     subTotal: sum(o.line_items, i => i.subtotal), shipping: n(o.shipping_total), fees: sum(o.fee_lines, f => f.total), discount: n(o.discount_total), tax, taxPct: pct, total: n(o.total),
   };
 }
