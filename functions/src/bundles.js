@@ -5,6 +5,7 @@ import { PDFDocument } from 'pdf-lib';
 import { courierOf, relay, salla, isTarget, addrOf, withShipments } from './salla-issue.js';
 import { spGet, spPost, AMAZON, amazonShipmentBody, amazonRecipient } from './marketplaces.js';
 import { GEO_DEF, WRONG_DEF, loadRules } from './rules.js';
+import { wooInvoice } from './woo-invoice.js';
 import { addInvoice } from './invoice-pages.js';
 import { resolveSecret } from './sync.js';
 import { aramexCreate, aramexCities } from './aramex.js';
@@ -201,10 +202,28 @@ export async function bundleLabels(db, WS, brandId, id, rules = {}) {
   return { name: `${ship.length} بوليصات ${CH_NAME[b.channel] || b.channel}.pdf`, pages, missing, waiting: ship.filter(o => noLabelYet(b.channel, o)).map(o => String(o.ref)), pdf: pages ? Buffer.from(await out.save()).toString('base64') : null };
 }
 
+// فواتير متجر ووكومرس من الطلب نفسه في المتجر. اللي معاه فاتورة خلاص مابيتجابش
+async function wooInvoices(db, WS, brandId, b) {
+  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {}, rules = await loadRules(db, WS, brandId), missing = [], invoices = [];
+  const woo = await wooAccess(db, WS, (brand.channels || []).find(c => c.type === 'woocommerce' && c.status === 'live'));
+  if (!woo) throw new Error('المتجر مش متوصل، فماقدرناش نجيب بيانات الفاتورة');
+  const pics = new Map(), pic = u => { if (!pics.has(u)) pics.set(u, imgData(u, 1.5e6)); return pics.get(u); };
+  for (const row of (b.orders || []).filter(o => !o.invoice)) {
+    try {
+      const q = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'woocommerce').where('number', '==', String(row.ref)).limit(1).get();
+      const inv = wooInvoice((await wooGet(`${woo.url}/${encodeURIComponent(q.docs[0]?.data().externalId || row.ref)}`, woo.H)).body, row);
+      if (inv.items.length <= 6) for (const i of inv.items) i.img = await pic(i.imgUrl);
+      invoices.push(inv);
+    } catch (e) { missing.push(`${row.ref}: المتجر ماردّش ببيانات الطلب (${String(e.message || e).slice(0, 100)})`); }
+  }
+  return { invoices, missing, seller: { name: brand.name || '', phone: rules.shipFromPhone || '', email: '', country: 'السعودية', city: '', address: rules.shipFromLine || '' } };
+}
+
 // بيانات الفواتير (الفاتورة الضريبية من سلة + أصناف الطلب) والمتصفح بيطبعها بنفس ترتيب الطلبات
 export async function bundleInvoices(db, WS, brandId, id) {
   const b = (await db.doc(`${WS}/brands/${brandId}/bundles/${id}`).get()).data();
   if (!b) throw new Error('التجميعة مش موجودة');
+  if (b.channel === 'woocommerce') return wooInvoices(db, WS, brandId, b);
   if (b.channel !== 'salla') return { invoices: [], missing: ['فواتير القناة دي لسه مش من المنصة'] };
   const ctx = await sallaCtx(db, WS, brandId), invoices = [], missing = [];
   // بيانات البائع من المتجر نفسه (الاسم واللوجو والرقم الضريبي) عشان الفاتورة تبقى شبه فاتورة المتجر

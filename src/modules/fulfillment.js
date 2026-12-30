@@ -5,8 +5,7 @@
 // التجميعات من المنصة: كل طلب بيتصدر بيدخل التجميعة المفتوحة لقناته، والبوليصات PDF من السيرفر والفواتير بتتطبع من هنا.
 // اللوحة القديمة اختيارية لكل براند (modules.fulfillment.legacyBoard، من «الإدارة»): طول ما هي مفتوحة تجميعاتها بتظهر تحت، ولما تتقفل مفيش أي اعتماد عليها.
 import { curSign } from '../core/currency.js';
-import qrcode from '../vendor/qrcode.js';
-import { h, empty } from '../core/ui.js';
+import { h, empty, brandLogoUrl } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
@@ -16,6 +15,7 @@ import { orderItems, optsText } from './order-items.js';
 import { STATUS } from './orders.js';
 import { roleIn } from '../core/permissions.js';
 import { ownerBox } from './fulfillment-transfer.js';
+import { orderInvoicePdf } from './order-invoice.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { fillOpen, listenFill } from './order-fill.js';
@@ -172,13 +172,6 @@ export async function render(ctx) {
       if (r.missing?.length) { uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); await load(); }
     } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
-  async function invoices(b, btn) {
-    btn.disabled = true; const t = btn.textContent; btn.textContent = '⏳ بيجهّز الفواتير…';
-    try { const r = await store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id });
-      if (r.invoices?.length) saveAll([await invoicesPdf(r.invoices, b, r.seller)]);
-      if (r.missing?.length) toast('ناقص: ' + r.missing.join(' · '));
-    } catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
-  }
   // «📤 ابعت الكل» للتجميعة: البوليصات PDF + الفواتير (ملف يتفتح ويتطبع) في مشاركة واحدة (واتساب للمجهز).
   // المشاركة لازم تبقى في نفس الضغطة، فأول ضغطة بتجهّز الملفات والتانية بتبعت.
   const bundleFiles = new Map(); // id -> File[]
@@ -194,11 +187,22 @@ export async function render(ctx) {
     catch (e) { toast('⚠️ ' + e.message); btn.textContent = t; }
     finally { btn.disabled = false; }
   }
+  // فواتير متجر البراند نفسه: المنصة بترسمها من بيانات الطلب وبتحفظها عليه (مرة واحدة). بيرجّع اللي ماتعملش وسببه
+  const makes = b => rulesFor(brand, b.channel).platformInvoice === 'make' && role !== 'viewer' && b.orders.some(o => !o.invoice);
+  async function makeInvoices(b) {
+    if (!makes(b)) return [];
+    const r = await store.call('bundles', { brandId: brand.id, action: 'invoices', id: b.id }), bad = [...(r.missing || [])];
+    const seller = { ...r.seller, name: R.invoiceSeller || r.seller?.name || brand.name, vat: R.invoiceVat || '', logo: brandLogoUrl(brand) };
+    for (const i of r.invoices || []) { const o = b.orders.find(x => String(x.ref) === String(i.ref)); if (!o || o.invoice) continue;
+      try { await store.call('bundles', { brandId: brand.id, action: 'setInvoice', id: b.id, ref: o.ref, pdf: await orderInvoicePdf(i, seller) }); o.invoice = new Date().toISOString(); }
+      catch (e) { bad.push(`${o.ref}: الفاتورة ماتعملتش (${e.message})`); } }
+    return bad;
+  }
   // بيجهّز ملفات التجميعة كلها ويرجّع الناقص منها
   async function gather(b) {
     // منصة تانية: البوليصات اللي طلعت من هنا والفواتير اللي اترفعت، والناقص حسب قواعد المنصة
     if (b.channel !== 'salla') {
-      const fs = [], bad = [], get = async (action, has) => { if (!b.orders.some(has)) return;
+      const fs = [], bad = await makeInvoices(b).catch(e => ['الفواتير: ' + e.message]), get = async (action, has) => { if (!b.orders.some(has)) return;
         const r = await store.call('bundles', { brandId: brand.id, action, id: b.id }); if (r.pdf) fs.push(toFile(r.pdf, r.name, 'application/pdf'));
         bad.push(...(r.missing || []).filter(m => has(b.orders.find(o => m.startsWith(o.ref + ':')) || {}))); };
       await get('labels', o => o.tracking); await get('originalInvoices', o => o.invoice);
@@ -257,131 +261,6 @@ export async function render(ctx) {
     catch (e) { toast('⚠️ ' + e.message); } finally { btn.disabled = false; btn.textContent = t; }
   }
 
-  // الفواتير PDF من غير مكتبات: كل فاتورة بتترسم على صفحة A4 (الكانفاس بيكتب العربي صح) وبتتحط JPEG في ملف PDF
-  // QR الزكاة (المرحلة الأولى): TLV للبائع والرقم الضريبي والوقت والإجمالي والضريبة، base64
-  function zatcaQr(sellerName, vat, when, total, tax) {
-    const enc = new TextEncoder(), parts = [];
-    [sellerName, vat, when, Number(total || 0).toFixed(2), Number(tax || 0).toFixed(2)].forEach((v, k) => { const b = enc.encode(String(v)); parts.push(k + 1, b.length, ...b); });
-    return btoa(String.fromCharCode(...parts));
-  }
-  // باركود Code128-B لرقم الطلب (زي فاتورة المتجر)
-  const C128 = [1740, 1644, 1638, 1176, 1164, 1100, 1224, 1220, 1124, 1608, 1604, 1572, 1436, 1244, 1230, 1484, 1260, 1254, 1650, 1628, 1614, 1764, 1652, 1902, 1868, 1836, 1830, 1892, 1844, 1842, 1752, 1734, 1590, 1304, 1112, 1094, 1416, 1128, 1122, 1672, 1576, 1570, 1464, 1422, 1134, 1496, 1478, 1142, 1910, 1678, 1582, 1768, 1762, 1774, 1880, 1862, 1814, 1896, 1890, 1818, 1914, 1602, 1930, 1328, 1292, 1200, 1158, 1068, 1062, 1424, 1412, 1232, 1218, 1076, 1074, 1554, 1616, 1978, 1556, 1146, 1340, 1212, 1182, 1508, 1268, 1266, 1956, 1940, 1938, 1758, 1782, 1974, 1400, 1310, 1118, 1512, 1506, 1960, 1954, 1502, 1518, 1886, 1966, 1668, 1680, 1692];
-  function code128(text) {
-    const v = [...String(text)].map(ch => ch.charCodeAt(0) - 32).filter(n => n >= 0 && n < 95);
-    const sum = v.reduce((a, n, k) => a + n * (k + 1), 104) % 103;
-    return [104, ...v, sum].map(n => C128[n].toString(2)).join('') + '1100011101011';
-  }
-  // خط شبه خط فواتير المتجر (بيتحمّل مرة واحدة من خطوط جوجل، ولو ماتحمّلش بنكمّل بخط الجهاز)
-  let fontReady = null;
-  const FONT = '"IBM Plex Sans Arabic", Tahoma, sans-serif';
-  function loadFont() {
-    if (!fontReady) fontReady = (async () => {
-      if (!document.querySelector('link[data-inv-font]')) document.head.append(h('link', { rel: 'stylesheet', 'data-inv-font': '1', href: 'https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;700&display=swap' }));
-      await Promise.race([Promise.all(['400 20px', '700 20px'].map(w => document.fonts.load(`${w} "IBM Plex Sans Arabic"`, 'فاتورة'))), new Promise(r => setTimeout(r, 4000))]).catch(() => {});
-    })();
-    return fontReady;
-  }
-  const enDate = d => { if (!d) return ''; const t = new Date(String(d).replace(' ', 'T') + (/[zZ+]/.test(String(d).slice(10)) ? '' : '+03:00'));
-    if (isNaN(t)) return String(d);
-    const o = { timeZone: 'Asia/Riyadh' };
-    return `${t.toLocaleDateString('en-GB', { ...o, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '')} | ${t.toLocaleTimeString('en-US', { ...o, hour: '2-digit', minute: '2-digit' })}`; };
-  // صفحة الفاتورة بنفس ترتيب فاتورة المتجر الأصلية (A4): اللوجو و«فاتورة»، الراس، مصدرة من/إلى، الدفع/الشحن، المنتجات، المجاميع، التواصل
-  async function invoicePage(i, seller = {}) {
-    await loadFont();
-    const W = 1240, H = 1754, c = document.createElement('canvas'); c.width = W; c.height = H;
-    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.direction = 'rtl';
-    const F = (sz, b) => `${b ? '700 ' : '400 '}${sz}px ${FONT}`;
-    const T = (t, xx, yy, sz, o = {}) => { x.font = F(sz, o.b); x.fillStyle = o.c || '#222'; x.textAlign = o.a || 'right'; x.direction = o.ltr ? 'ltr' : 'rtl'; x.fillText(String(t ?? ''), xx, yy); return x.measureText(String(t ?? '')).width; };
-    const line = (y, x1 = 89, x2 = 1152, col = '#e6e6e6', hh = 1) => { x.fillStyle = col; x.fillRect(x1, y, x2 - x1, hh); };
-    const RR = 1136, name = R.invoiceSeller || seller.name || brand.name, vat = R.invoiceVat || seller.vat || '', SAR = v => 'SAR ' + money(v);
-    x.fillStyle = '#efefef'; x.fillRect(0, 0, W, 22);
-    // اللوجو و«فاتورة»
-    if (seller.logo) { const im = await loadImg(seller.logo); if (im) { const s2 = Math.min(48 / im.width, 48 / im.height); x.drawImage(im, W / 2 - im.width * s2 / 2, 62, im.width * s2, im.height * s2); } }
-    T('فاتورة', W / 2, 165, 34, { a: 'center' });
-    line(200);
-    // الراس: يمين نوع الفاتورة ورقمها، شمال التواريخ والباركود
-    T(`${i.type || 'فاتورة ضريبية'}  #${i.number || ''}`, RR, 252, 29, { b: 1 });
-    T(`رقم الطلب : ${i.ref}`, RR, 290, 21, { b: 1 });
-    T('رمز الفاتورة : 0200000', RR, 322, 21, { b: 1 });
-    if (vat) T(`الرقم الضريبي : ${vat}`, RR, 354, 21, { b: 1 });
-    const dl = (lab, d, y) => { const w = T(lab, 430, y, 17, { c: '#555' }); T(enDate(d), 430 - w - 6, y, 17, { c: '#333', ltr: 1, a: 'right' }); };
-    dl('تاريخ الطلب: |', i.orderDate || i.issuedAt, 244);
-    dl('تاريخ الفاتورة :', i.issuedAt, 278);
-    const bars = code128(i.ref), bw = 2.2; x.fillStyle = '#000';
-    for (let k = 0; k < bars.length; k++) if (bars[k] === '1') x.fillRect(123 + k * bw, 300, bw, 40);
-    T(i.ref, 123 + bars.length * bw / 2, 358, 13, { a: 'center', ltr: 1, c: '#000' });
-    line(389);
-    // مصدرة من / مصدرة إلى
-    const head = (t, xr, y) => { const w = T(t, xr, y, 21, { b: 1 }); x.fillStyle = '#222'; x.fillRect(xr - w, y + 5, w, 2); };
-    head('مصدرة من :', RR, 422); head('مصدرة إلى :', 604, 422);
-    const from = [name, seller.country, seller.city, seller.address, seller.email, seller.phone].filter(Boolean);
-    const isL = t => /^[+\d\sA-Za-z@._/-]+$/.test(t);
-    from.forEach((t, k) => T(t, RR, 458 + k * 34, 19, { b: 1, c: '#333', ltr: isL(t) }));
-    const cu = i.customer || {}, to = [cu.name, cu.country, cu.city, ...(cu.address ? (x.font = F(19, 1), wrap(x, cu.address, 480).slice(0, 3)) : []), cu.phone, cu.email].filter(Boolean);
-    to.forEach((t, k) => T(t, 604, 458 + k * 34, 19, { b: 1, c: '#333', ltr: isL(t) }));
-    let y = 458 + Math.max(from.length, to.length) * 34 + 8;
-    line(y, 105, RR); y += 36;
-    // تفاصيل الدفع / الشحن
-    head('تفاصيل الدفع :', RR, y); head('تفاصيل الشحن :', 604, y); y += 36;
-    const row = (lab, val, xr, xv, yy) => { T(lab, xr, yy, 19, { b: 1, c: '#333' }); T(val, xv, yy, 19, { b: 1, c: '#333' }); };
-    row('المبلغ:', SAR(i.paid ?? i.total), RR, 887, y); row('بواسطة:', i.ship?.courier || '', 604, 355, y); y += 34;
-    row('طريقة الدفع:', PAY[i.payment] || i.payment || '', RR, 887, y); row('رقم الشحنة:', i.ship?.tracking || '', 604, 355, y); y += 30;
-    line(y, 105, RR); y += 34;
-    // المنتجات
-    x.fillStyle = '#f5f5f5'; x.fillRect(89, y, 1063, 48);
-    T('المنتج', 1135, y + 32, 20, { b: 1 }); T('الكمية', 701, y + 32, 20, { b: 1 }); T('السعر', 587, y + 32, 20, { b: 1 }); T('المجموع', 105, y + 32, 20, { b: 1, a: 'left' });
-    y += 62;
-    for (const it of (i.items || []).slice(0, 6)) {
-      x.strokeStyle = '#e3e3e3'; x.lineWidth = 2; x.beginPath(); x.roundRect?.(1011, y, 108, 108, 8); x.stroke();
-      if (it.img) { const im = await loadImg(it.img); if (im) { const s2 = Math.min(96 / im.width, 96 / im.height); x.drawImage(im, 1065 - im.width * s2 / 2, y + 54 - im.height * s2 / 2, im.width * s2, im.height * s2); } }
-      x.font = F(21, 1); const nl = wrap(x, it.name || '', 270).slice(0, 3);
-      nl.forEach((l, k) => T(l, 978, y + 22 + k * 28, 21, { b: 1 }));
-      T(it.qty, 701, y + 22, 21, { b: 1 });
-      T(SAR(it.price), 587, y + 22, 21, { b: 1 });
-      if (it.tax != null) T(`الضريبة (${it.taxPct ?? 15}%) : ${SAR(it.tax)}`, 587, y + 54, 18, { c: '#555' });
-      if (it.withTax != null) T(`السعر شامل الضريبة : SAR ${Number(it.withTax).toString()}`, 587, y + 85, 18, { c: '#555' });
-      T(SAR(it.total ?? it.price), 105, y + 22, 21, { b: 1, a: 'left', ltr: 1 });
-      y += Math.max(126, nl.length * 28 + 30);
-    }
-    x.fillStyle = '#e8e8e8'; x.fillRect(89, y, 1063, 7); y += 7;
-    // المجاميع (صفوف بالتبادل أبيض/رمادي)
-    const tot = [['الإجمالي الفرعي (غير شامل الضريبة)', SAR(i.subTotal)], ['تكلفة الشحن', SAR(i.shipping) + ' +'], ...(Number(i.discount) ? [['الخصم', SAR(i.discount) + ' -']] : []), [`الضريبة (${i.taxPct ?? 15}%)`, SAR(i.tax) + ' +'], ['إجمالي الطلب', SAR(i.total)]];
-    tot.forEach(([k, v], n) => { if (n % 2) { x.fillStyle = '#f5f5f5'; x.fillRect(89, y, 1063, 53); } T(k, 1135, y + 34, 19, { b: 1 }); T(v, 105, y + 36, 24, { b: 1, a: 'left', ltr: 1 }); y += 53; });
-    y += 40;
-    // بيانات التواصل
-    T('بيانات التواصل', 406, y, 21, { b: 1 }); y += 36;
-    [name, seller.phone, seller.email].filter(Boolean).forEach(t => { T(t, 406, y, 19, { b: 1, c: '#333', ltr: isL(t) }); y += 34; });
-    // الشريط اللي تحت
-    const fy = Math.max(y + 40, 1500); x.fillStyle = '#efefef'; x.fillRect(0, fy, W, 32);
-    T('شكراً لشرائك من المتجر . نتمنى لك يوماً رائعاً !', W / 2, fy + 23, 18, { a: 'center', c: '#444' });
-    return new Promise(ok => c.toBlob(b => b.arrayBuffer().then(a => ok({ jpg: new Uint8Array(a), w: W, h: H })), 'image/jpeg', 0.9));
-  }
-  const PAY = { tabby_installment: 'تابي', tamara_installment: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمانية', apple_pay: 'Apple Pay', bank: 'تحويل بنكي', cod: 'الدفع عند الاستلام', stc_pay: 'STC Pay' };
-  function jpegsToPdf(pages) {
-    const enc = new TextEncoder(), parts = [], offs = []; let len = 0;
-    const push = d => { const u = typeof d === 'string' ? enc.encode(d) : d; parts.push(u); len += u.length; };
-    const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); body.forEach(push); push('\nendobj\n'); };
-    push('%PDF-1.4\n');
-    const n = pages.length, kids = pages.map((_, k) => `${3 + k * 3} 0 R`).join(' ');
-    obj(1, ['<< /Type /Catalog /Pages 2 0 R >>']);
-    obj(2, [`<< /Type /Pages /Count ${n} /Kids [${kids}] >>`]);
-    pages.forEach((p, k) => {
-      const pg = 3 + k * 3, im = pg + 1, ct = pg + 2, cs = `q 595 0 0 842 0 0 cm /Im0 Do Q`;
-      obj(pg, [`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`]);
-      obj(im, [`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`, p.jpg, '\nendstream']);
-      obj(ct, [`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`]);
-    });
-    const xref = len, total = 3 + n * 3;
-    push(`xref\n0 ${total}\n0000000000 65535 f \n` + Array.from({ length: total - 1 }, (_, k) => String(offs[k + 1]).padStart(10, '0') + ' 00000 n \n').join(''));
-    push(`trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`);
-    return new Blob(parts, { type: 'application/pdf' });
-  }
-  async function invoicesPdf(list, b, seller) {
-    const copies = Math.max(1, Number(R.invoiceCopies) || 1), pages = [];
-    for (const i of list) { const p = await invoicePage(i, seller); for (let k = 0; k < copies; k++) pages.push(p); }
-    return new File([jpegsToPdf(pages)], `${list.length} فواتير ${b.channel === 'salla' ? 'سلة' : b.channel}.pdf`, { type: 'application/pdf' });
-  }
-
   // نظام تجهيز لكل منصة بيع: ملف بصورة كل منتج + الخطوات من قاعدة channelSteps + لينك الطلب في لوحة المنصة (عام لأي براند وأي منصة)
   const chName = chIcon, live = liveCh;
   function prepHtml(list, c = 'amazon') {
@@ -411,24 +290,6 @@ export async function render(ctx) {
   }
 
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const money = v => v == null || v === '' ? '' : Number(v).toFixed(2);
-  function invoiceHtml(list, b) {
-    const seller = R.invoiceSeller || brand.name, vat = R.invoiceVat || '', copies = Math.max(1, Number(R.invoiceCopies) || 1);
-    const one = i => `<section class="inv"><header><div><h2>${esc(seller)}</h2>${vat ? `<div>الرقم الضريبي: ${esc(vat)}</div>` : ''}</div>
-      <div class="meta"><b>${esc(i.type)}</b><div>رقم الفاتورة: ${esc(i.number)}</div><div>رقم الطلب: ${esc(i.ref)}</div><div>التاريخ: ${esc(i.date)}</div></div></header>
-      <div class="cust">العميل: <b>${esc(i.customer.name)}</b> · ${esc(i.customer.city)} · <span dir="ltr">${esc(i.customer.phone)}</span></div>
-      <table><thead><tr><th>المنتج</th><th>الكمية</th><th>السعر</th></tr></thead><tbody>${(i.items || []).map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.qty)}</td><td>${money(x.price)}</td></tr>`).join('')}</tbody></table>
-      <table class="tot"><tr><td>المجموع قبل الضريبة</td><td>${money(i.subTotal)}</td></tr><tr><td>الشحن</td><td>${money(i.shipping)}</td></tr>${Number(i.discount) ? `<tr><td>الخصم</td><td>-${money(i.discount)}</td></tr>` : ''}
-      <tr><td>الضريبة ${esc(i.taxPct)}%</td><td>${money(i.tax)}</td></tr><tr class="g"><td>الإجمالي</td><td>${money(i.total)} ${curSign()}</td></tr></table>
-      <footer>الدفع: ${esc(i.payment)}</footer></section>`;
-    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>${list.length} فواتير ${esc(b.id)}</title><style>
-      body{font-family:system-ui,Tahoma,sans-serif;margin:0;color:#222}.inv{page-break-after:always;padding:24px 28px;max-width:720px;margin:auto}
-      header{display:flex;justify-content:space-between;gap:16px;border-bottom:2px solid #333;padding-bottom:8px}h2{margin:0 0 4px}.meta{text-align:left}
-      .cust{margin:12px 0}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ccc;padding:6px;text-align:right}
-      .tot{width:50%;margin-right:auto}.tot .g td{font-weight:700;font-size:1.1em}footer{margin-top:12px;color:#555}
-      .bar{position:sticky;top:0;background:#fff;padding:8px;text-align:center;border-bottom:1px solid #ddd}@media print{.bar{display:none}}</style></head>
-      <body><div class="bar"><button onclick="print()">🖨️ اطبع / احفظ PDF</button></div>${list.map(i => Array.from({ length: copies }, () => one(i)).join('')).join('')}</body></html>`;
-  }
   function myBundles() {
     const list = (mine || []).filter(b => b.status === 'open' && b.channel === 'salla');
     return h('div', { class: 'card' }, h('strong', {}, '📦 التجميعات'),
@@ -773,6 +634,8 @@ export async function render(ctx) {
     if (!done.length) return;
     // التجميعة الأول لوحدها: مراجعة طلبات المتجر في load بتاخد وقت، والطلب كان بيفضل باين إنه لسه ماتصدرش
     try { mine = (await store.call('bundles', { brandId: brand.id, action: 'list' })).bundles || mine; draw(); } catch (e) { console.warn('bundles', e.message); }
+    const b = openOf(c).find(x => x.id === done[0].bundle);
+    if (b && makes(b)) { toast('بيعمل الفاتورة…'); const bad = await makeInvoices(b).catch(e => [e.message]); draw(); if (bad.length) uiAlert('الفاتورة ناقصة:\n' + bad.join('\n'), { tone: 'warn' }); }
     load(); await askSend(c, done[0].bundle);
   }
   async function askSend(c, id) {
@@ -802,20 +665,20 @@ export async function render(ctx) {
       h('div', { class: 'ff-steps' },
         carrierOf(r) || o.tracking ? step(o.tracking, `البوليصة ${o.tracking}`, 'من غير بوليصة') : null,
         c === 'amazon' && o.tracking ? step(o.confirmed, 'الشحن متأكد', 'الشحن لسه ماتأكدش') : null,
-        r.platformInvoice === 'need' || o.invoice ? step(o.invoice, 'الفاتورة', 'الفاتورة لسه') : null),
+        r.platformInvoice !== 'off' || o.invoice ? step(o.invoice, 'الفاتورة', 'الفاتورة لسه') : null),
       o.confirmError && !o.confirmed ? h('div', { class: 'ff-warn' }, `⚠️ تأكيد الشحن ماتمش: ${o.confirmError}`) : null,
       edit ? h('div', { class: 'ff-files' },
         !o.tracking && carrierOf(r) && live(carrierOf(r)) && issuesOn(c) && b.status === 'open' ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [o.ref]) }, '🚀 أصدر بوليصته') : null,
         c === 'amazon' && o.tracking && !o.confirmed ? h('button', { class: 'btn small', disabled: busy, onclick: async () => { let ok = false;
           try { busy = true; draw(); const x = await store.call('bundles', { brandId: brand.id, action: 'amazonConfirm', number: o.ref }); ok = x.ok; if (ok) toast(`✓ اتأكد شحن ${o.ref} على أمازون`); else uiError(x.error); }
           catch (x) { uiError(x.message); } finally { busy = false; await load(); } if (ok) await askSend(c, b.id); } }, '📮 أكّد على أمازون') : null,
-        r.platformInvoice === 'need' || o.invoice ? h('button', { class: 'btn small', disabled: busy, onclick: () => pickInvoice(b, o) }, o.invoice ? '📎 بدّل الفاتورة' : '📎 ارفع الفاتورة') : null) : null, packStep(b, o));
+        r.platformInvoice !== 'off' || o.invoice ? h('button', { class: 'btn small', disabled: busy, onclick: () => pickInvoice(b, o) }, o.invoice ? '📎 بدّل الفاتورة' : '📎 ارفع الفاتورة') : null) : null, packStep(b, o));
   }
   const channelFiles = b => [
     b.orders.some(o => o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🏷️ البوليصات PDF') : null,
-    b.orders.some(o => o.invoice) ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget, t = bt.textContent; bt.disabled = true; bt.textContent = '⏳ بيجهّز الفواتير…';
-      try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
-      catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 الفواتير PDF') : null,
+    b.orders.some(o => o.invoice) || makes(b) ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget, t = bt.textContent; bt.disabled = true; bt.textContent = '⏳ بيجهّز الفواتير…';
+      try { const bad = await makeInvoices(b); if (!b.orders.some(o => o.invoice)) throw new Error(bad.join(' · ') || 'مفيش فاتورة اتعملت'); const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
+      catch (x) { uiError(x.message); } finally { bt.disabled = false; bt.textContent = t; draw(); } } }, '🧾 الفواتير PDF') : null,
     b.orders.some(o => o.tracking || o.invoice) ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : null];
 
   function channelBundles(c) {

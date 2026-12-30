@@ -108,7 +108,7 @@ export function amazonRecipientOf(body) {
 
 // ===== قواعد الإصدار لكل منصة =====
 // قواعد البراند العامة (brand.rules) هي قواعد المتجر الأساسي. كل منصة تانية بتبدأ منها، وبتغيّر اللي يخصها في brand.rules.channels.<المنصة>.
-// shipBy: البوليصة منين (اسم شركة من CARRIERS = من هنا بحساب البراند، platform = من لوحة المنصة)، platformInvoice: فاتورة المنصة لازم تكون مع الطرد، invoicePages: اللي يتطبع من ملفها (invoice-pages.js).
+// shipBy: البوليصة منين (اسم شركة من CARRIERS = من هنا بحساب البراند، platform = من لوحة المنصة)، platformInvoice: الفاتورة مع الطرد (need = بتترفع من لوحة المنصة، make = بنعملها من بيانات طلب المتجر، off = مش مطلوبة)، invoicePages: اللي يتطبع من ملفها (invoice-pages.js).
 export const CARRIERS = { aramex: { name: 'أرامكس', acc: 'عقد أرامكس' }, logestechs: { name: 'سحاب', acc: 'حساب سحاب' } };
 // الشركة اللي بوليصتها بتطلع من هنا على المنصة دي (null = البوليصة من لوحة المنصة)
 export const carrierOf = R => (Object.hasOwn(CARRIERS, R?.shipBy || '') ? R.shipBy : null);
@@ -116,7 +116,7 @@ export const OWN_COURIER = ['amazon', 'woocommerce', 'zid', 'shopify'];
 export function channelRules(rules = {}, channel = 'salla') {
   if (!channel || channel === 'salla') return rules;
   const own = Object.fromEntries(Object.entries(rules.channels?.[channel] || {}).filter(([, v]) => v !== '' && v != null));
-  return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: channel === 'amazon' ? 'need' : 'off', invoicePages: channel === 'amazon' ? 'one' : 'all', shipWeight: 0.5, shipWarn: '12', ...own };
+  return { ...rules, cod: 'issue', shipBy: OWN_COURIER.includes(channel) ? 'aramex' : 'platform', platformInvoice: { amazon: 'need', woocommerce: 'make' }[channel] || 'off', invoicePages: channel === 'amazon' ? 'one' : 'all', shipWeight: 0.5, shipWarn: '12', ...own };
 }
 // طلب محتاج حد يأكد فلوسه قبل ما يتجهز: تحويل بنكي (قاعدة bank)، أو دفع عند الاستلام لو قاعدته «يتراجع الأول» (null = مش محتاج)
 const isCod = o => !!(o.checks?.cod || o.payment?.method === 'COD');
@@ -145,7 +145,8 @@ export function bundleGaps(b, R = {}) {
   return (b?.orders || []).flatMap(o => [
     carrierOf(R) && !o.tracking && `${o.ref}: من غير بوليصة`,
     b.channel === 'amazon' && R.amazonConfirm !== 'off' && o.tracking && !o.confirmed && `${o.ref}: الشحن لسه ماتأكدش على أمازون`,
-    R.platformInvoice === 'need' && !o.invoice && `${o.ref}: الفاتورة لسه ماترفعتش`].filter(Boolean));
+    R.platformInvoice === 'need' && !o.invoice && `${o.ref}: الفاتورة لسه ماترفعتش`,
+    R.platformInvoice === 'make' && !o.invoice && `${o.ref}: الفاتورة لسه ماتعملتش`].filter(Boolean));
 }
 
 // أسواق بيكتب فيها اسم المنتج حد تاني أو بلغة السوق. متجر البراند نفسه اسمه هو الأصل، فمابيتغيّرش

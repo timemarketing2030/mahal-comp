@@ -155,7 +155,7 @@ export function channelRuleList(channel) {
     { ...BASE.cod, options: [['issue', 'يتصدر والمبلغ يتحصّل عند الاستلام'], ['review', 'يستنى مراجعة اللي بيصدر الأول'], ['hold', 'مايتصدرش']] },
     { ...BASE.international, options: [['hold', 'مايتصدرش'], ['issue', 'يتصدر عادي']] },
     channel === 'amazon' ? { ...BASE.amazonConfirm, label: 'تأكيد الشحن على أمازون بعد البوليصة', options: [['auto', 'لوحده برقم التتبع'], ['off', 'يدوي من لوحة أمازون']] } : null,
-    { id: 'platformInvoice', label: 'فاتورة المنصة مع الطرد', options: [['need', 'لازم تترفع قبل ما التجميعة تكمل'], ['off', 'مش مطلوبة']] },
+    { id: 'platformInvoice', label: 'فاتورة المنصة مع الطرد', options: [...(channel === 'woocommerce' ? [['make', 'المنصة تعملها من بيانات الطلب في المتجر']] : []), ['need', 'لازم تترفع قبل ما التجميعة تكمل'], ['off', 'مش مطلوبة']] },
     { id: 'invoicePages', label: 'طباعة فاتورة المنصة', options: [['one', 'نسخة عربي واحدة، وكل صفحتين على ورقة'], ['ar', 'نسخة عربي واحدة بحجمها الكامل'], ['all', 'الملف كله زي ما نزل (كل النسخ)']] },
     channel === 'amazon' ? { id: 'shipWarn', label: 'تنبيه قبل ميعاد الشحن (وقبله بـ4 ساعات أو أقل بيروح للمدير والمالك)', options: [['24', 'قبلها بـ24 ساعة'], ['12', 'قبلها بـ12 ساعة'], ['6', 'قبلها بـ6 ساعات'], ['off', 'من غير مراقبة']] } : null,
     { id: 'shipWeight', type: 'number', label: 'وزن الشحنة على البوليصة (كيلو)' }, BASE.lateHours,
