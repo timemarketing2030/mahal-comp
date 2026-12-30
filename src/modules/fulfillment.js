@@ -18,6 +18,7 @@ import { roleIn } from '../core/permissions.js';
 import { ownerBox } from './fulfillment-transfer.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
+import { fillOpen, listenFill } from './order-fill.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
 import { CARRIERS, carrierOf, bundleGaps, channelHold, payNeed, deskHold, noteHold } from '../shared/channel-issue-model.js';
 import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
@@ -45,6 +46,10 @@ export async function render(ctx) {
   const issuesOn = c => c === 'salla' ? canIss : canIssue(brand, member, role, rulesFor(brand, c));
   const TAB = `mahal_ff_tab:${brand.id}`;
   let tab = sessionStorage.getItem(TAB) || '';
+  // جاي من زرار «املى» في صفحة الطلب على المنصة: افتح تاب المنصة، ولوحة الإصدار أول ما الطلبات توصل (fill:<منصة>:<رقم الطلب>)
+  const want = sessionStorage.getItem('mahal_tab') || ''; let fillFor = null;
+  if (want.startsWith('fill:')) { sessionStorage.removeItem('mahal_tab'); fillFor = tab = want.split(':')[1]; sessionStorage.setItem(TAB, tab); }
+  listenFill(brand.id, c => { fillFor = tab = c; draw(); });
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
   const legacyOn = () => (link ? link.linked && link.on : brand.modules?.fulfillment?.legacyBoard !== false); // السيرفر هو المرجع أول ما يرد
@@ -908,6 +913,9 @@ export async function render(ctx) {
     root.replaceChildren(...[
       brief ? h('button', { class: 'btn small', onclick: () => { details = false; draw(); } }, '← رجوع للملخص') : null,
       tabBar(list), ...(tab === 'salla' ? store_() : channelView(tab))].filter(Boolean));
+    if (fillFor && fillOpen()) fillFor = null;
+    if (fillFor && others && mine && !busy) { const c = fillFor, own = carrierOf(rulesFor(brand, c)); fillFor = null;
+      if (own && live(own) && issuesOn(c) && role !== 'viewer') issueChannel(c); }
   }
 
   async function showFull() {

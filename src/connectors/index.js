@@ -24,6 +24,9 @@ export const CONNECTORS = {
   amazon: {
     kind: 'sales', name: 'أمازون', icon: '🟠', auth: 'oauth',
     capabilities: ['orders', 'products', 'inventory', 'invoices', 'fees', 'fba'],
+    // صفحة الطلب في لوحة المنصة: منها بيانات المستلم بتتنقل للوحة الإصدار بضغطة (src/modules/order-fill.js)
+    orderPage: { origins: ['https://sellercentral.amazon.sa', 'https://sellercentral.amazon.ae', 'https://sellercentral.amazon.eg'], number: '\\d{3}-\\d{7}-\\d{7}',
+      address: '[data-test-id="shipping-section-buyer-address"]', name: '[data-test-id="shipping-section-recipient-name"]', phone: '[data-test-id="shipping-section-phone"]' },
   },
   noon: {
     kind: 'sales', name: 'نون', icon: '🟡', auth: 'api_key',
