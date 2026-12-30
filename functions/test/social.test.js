@@ -29,8 +29,15 @@ test('إنستجرام بدخول الحساب نفسه: من غير صفحة ف
   const f = net({ '/oauth/access_token': { access_token: 'U' }, '/me/permissions': { data: [{ permission: 'instagram_basic', status: 'granted' }, { permission: 'instagram_content_publish', status: 'declined' }] }, '/me/assigned_instagram_accounts': { data: [{ id: '20', username: 'shop' }] } });
   const r = await S.connect('instagram', 'code', 'sec', f);
   assert.deepEqual(r, [{ net: 'instagram', conn: 'instagram', id: '20', name: '@shop', token: { accessToken: 'U', pageId: null }, canPublish: false }]);
-  assert.ok(f.calls.every(c => !/sec|=U/.test(c.u.search)));
+  assert.ok(f.calls.filter(c => !c.u.pathname.endsWith('/debug_token')).every(c => !/sec|=U/.test(c.u.search))); // debug_token عند ميتا مابياخدش التوكن غير في الرابط
   await assert.rejects(S.connect('instagram', 'code', 'sec', net({ '/oauth/access_token': { access_token: 'U' }, '/me/permissions': { data: [] }, '/me/assigned_instagram_accounts': { data: [] } })), /بيزنس/);
+});
+test('إنستجرام بدخول الحساب نفسه: القايمة مرفوضة = الحساب بيتقري من الموافقة، ولو الصلاحية ناقصة الرسالة بتقول اللي وصل', async () => {
+  const no = { status: 400, body: { error: { code: 100, message: '(#100) Requires instagram_basic permission to manage the object' } } }, base = { '/oauth/access_token': { access_token: 'U' }, '/me/permissions': { data: [] }, '/me/assigned_instagram_accounts': no };
+  const r = await S.connect('instagram', 'code', 'sec', net({ ...base, '/debug_token': { data: { scopes: ['instagram_basic', 'instagram_content_publish'], granular_scopes: [{ scope: 'instagram_basic', target_ids: ['20'] }] } }, '/20': { id: '20', username: 'shop' } }));
+  assert.deepEqual(r.map(a => [a.id, a.name, a.canPublish]), [['20', '@shop', true]]);
+  await assert.rejects(S.connect('instagram', 'code', 'sec', net({ ...base, '/debug_token': { data: { scopes: ['public_profile'] } } })), /public_profile.*Continue with Instagram/);
+  await assert.rejects(S.connect('instagram', 'code', 'sec', net(base)), /instagram_basic/);
 });
 test('إنستجرام بدخول الحساب نفسه: الرسايل على رقم الحساب مش الصفحة', async () => {
   const f = net({ '/20/conversations': { data: [{ id: 'c1', participants: { data: [{ id: '20', username: 'shop' }, { id: '77', username: 'ali' }] }, messages: { data: [{ message: 'هلا', from: { id: '77' } }] } }] }, '/c1': { participants: { data: [{ id: '20' }, { id: '77' }] } }, '/20/messages': { message_id: 'z' } });

@@ -134,10 +134,22 @@ export async function connect(conn, code, secret, { fetchFn = fetch } = {}) {
   // الصلاحيات اللي اتوافق عليها فعلًا. null = ميتا مارجّعتهاش، فبنجرّب والنشر نفسه يقول
   const perms = await meta('me/permissions', j.access_token, { ...o, params: { limit: 100 } }).then(r => new Set((r.data || []).filter(x => x.status === 'granted').map(x => x.permission)), () => null), may = p => perms?.size ? perms.has(p) : null;
   if (conn === 'instagram') {
-    const list = (await meta('me/assigned_instagram_accounts', j.access_token, { ...o, params: { fields: 'id,username', limit: 100 } })).data || [];
-    if (!list.length) throw new SocialError('ميتا مارجّعتش أي حساب إنستجرام. لازم الحساب يبقى بيزنس أو كرييتور، وتعلّم عليه في صفحة الموافقة.');
+    // توكن مستخدم النظام: الصلاحيات والحسابات اللي اتوافق عليها فعلًا بتبان في debug_token
+    const dbg = await meta('debug_token', `${id}|${secret}`, { ...o, params: { input_token: j.access_token } }).then(r => r.data || {}, () => ({}));
+    const got = new Set([...(perms || []), ...(dbg.scopes || [])]), known = got.size > 0;
+    let list = [], err = null;
+    try { list = (await meta('me/assigned_instagram_accounts', j.access_token, { ...o, params: { fields: 'id,username', limit: 100 } })).data || []; } catch (e) { err = e; }
+    if (!list.length) { // القايمة ساعات بترفض مع إن الحساب نفسه متاح: نقرا الحسابات بأرقامها من الموافقة
+      const ids = [...new Set((dbg.granular_scopes || []).filter(g => g.scope === 'instagram_basic').flatMap(g => g.target_ids || []).map(String))];
+      list = (await Promise.all(ids.map(x => meta(x, j.access_token, { ...o, params: { fields: 'id,username' } }).catch(() => null)))).filter(x => x?.id);
+    }
+    if (!list.length) {
+      console.warn('instagram connect', JSON.stringify({ type: dbg.type || null, scopes: [...got], granular: dbg.granular_scopes || null, err: err?.message || null }));
+      if (known && !got.has('instagram_basic')) throw new SocialError(`ميتا رجّعت الموافقة من غير صلاحية إنستجرام الأساسية (اللي وصل: ${[...got].join('، ')}). اختار «Continue with Instagram» وادخل بالحساب اللي قبل دعوة المختبِر، وسيب كل الصلاحيات متعلّمة.`, 'perm');
+      throw err || new SocialError('ميتا مارجّعتش أي حساب إنستجرام. لازم الحساب يبقى بيزنس أو كرييتور، وتعلّم عليه في صفحة الموافقة.');
+    }
     const token = { accessToken: j.access_token, pageId: null }; // null بيمسح رقم الصفحة لو الحساب كان مربوط بالطريقة التانية
-    return list.map(a => ({ net: 'instagram', conn, id: String(a.id), name: a.username ? '@' + a.username : 'حساب إنستجرام', token, canPublish: may('instagram_content_publish') }));
+    return list.map(a => ({ net: 'instagram', conn, id: String(a.id), name: a.username ? '@' + a.username : 'حساب إنستجرام', token, canPublish: known ? got.has('instagram_content_publish') : null }));
   }
   const pages = (await meta('me/accounts', j.access_token, { ...o, params: { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: 100 } })).data || [];
   const out = pages.filter(p => p.access_token).flatMap(p => { const token = { accessToken: p.access_token, pageId: String(p.id) }, ig = p.instagram_business_account;
