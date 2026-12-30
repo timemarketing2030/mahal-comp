@@ -52,3 +52,7 @@ test('شكل البراند: صورة أو PDF بيتركب عليه، والم�
   assert.ok((await s.invoicePreview('b', { pages: [PX] })).pdf);
   await assert.rejects(s.invoiceSave('b', { invoice: { name: 'س', vat: '12' } }), /15/);
 });
+test('السوشيال والموقع: لينك أو @اسم بيبقوا الاسم بس', () => {
+  const o = cleanInvoice({ site: 'https://www.example.com/', instagram: 'https://www.instagram.com/shop.sa/?hl=ar', tiktok: '@shop.sa', x: 'shop' });
+  assert.deepEqual([o.site, o.instagram, o.tiktok, o.x, o.snapchat], ['example.com', 'shop.sa', 'shop.sa', 'shop', '']);
+});

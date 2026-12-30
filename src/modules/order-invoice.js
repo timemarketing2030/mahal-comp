@@ -4,6 +4,7 @@
 // ولو البراند رافع شكل فاتورته: بنرسم الكلام بس على شفاف، والسيرفر بيحطه على ورقته (invoice-store.js).
 import qrcode from '../vendor/qrcode.js';
 import { h } from '../core/ui.js';
+import { INVOICE_SOCIAL } from '../shared/invoice-model.js';
 import { loadImg, wrap } from './fulfillment-files.js';
 
 const money = v => Number(v || 0).toFixed(2);
@@ -58,7 +59,7 @@ async function invoicePage(i, look, items, page, pages) {
   // مصدرة من / مصدرة إلى
   const head = (t, xr, y) => { const w = T(t, xr, y, 21, { b: 1 }); x.fillStyle = '#222'; x.fillRect(xr - w, y + 5, w, 2); };
   head('مصدرة من :', RR, 422); head('مصدرة إلى :', 604, 422);
-  const from = [...(name ? (x.font = F(19, 1), wrap(x, name, 480).slice(0, 2)) : []), seller.cr && `السجل التجاري : ${seller.cr}`, seller.city, ...(seller.address ? (x.font = F(19, 1), wrap(x, seller.address, 480).slice(0, 3)) : []), seller.email, seller.phone].filter(Boolean);
+  const from = [...(name ? (x.font = F(19, 1), wrap(x, name, 480).slice(0, 2)) : []), seller.cr && `السجل التجاري : ${seller.cr}`, seller.city, ...(seller.address ? (x.font = F(19, 1), wrap(x, seller.address, 480).slice(0, 3)) : [])].filter(Boolean);
   const isL = t => /^[+\d\sA-Za-z@._/-]+$/.test(t);
   from.forEach((t, k) => T(t, RR, 458 + k * 34, 19, { b: 1, c: '#333', ltr: isL(t) }));
   const cu = i.customer || {}, to = [cu.name, cu.country, cu.city, ...(cu.address ? (x.font = F(19, 1), wrap(x, cu.address, 480).slice(0, 3)) : []), off('phone') ? '' : cu.phone, off('email') ? '' : cu.email].filter(Boolean);
@@ -105,7 +106,14 @@ async function invoicePage(i, look, items, page, pages) {
     x.fillStyle = '#fff'; x.fillRect(105, y, s * (n + 8), s * (n + 8)); x.fillStyle = '#000';
     for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (q.isDark(r, k)) x.fillRect(105 + o + k * s, y + o + r * s, s, s);
     y += s * (n + 8); }
-  if (seller.note) { x.font = F(18); const nl = seller.note.split('\n').flatMap(p => (x.font = F(18), wrap(x, p, 700))).slice(0, 6); nl.forEach((l, k) => T(l, RR, y0 + 34 + k * 30, 18, { c: '#444' })); y = Math.max(y, y0 + 34 + nl.length * 30); }
+  // التواصل: عمودين، واللي مش مكتوب مابيبانش
+  const reach = [['رقم التواصل', seller.phone], ['الموقع', seller.site], ['الإيميل', seller.email], ...Object.entries(INVOICE_SOCIAL).map(([k, n]) => [n, seller[k] && '@' + seller[k]])].filter(r => r[1]);
+  let yr = y0;
+  if (reach.length) { T('تواصل معنا', RR, yr + 34, 21, { b: 1 }); yr += 46;
+    reach.forEach(([l, v], k) => { const xr = k % 2 ? 730 : RR, yy = yr + 26 + Math.floor(k / 2) * 34, w = T(l + ' :', xr, yy, 18, { c: '#555' }); T(v, xr - w - 10, yy, 18, { b: 1, c: '#333', ltr: 1 }); });
+    yr += Math.ceil(reach.length / 2) * 34 + 10; }
+  if (seller.note) { x.font = F(18); const nl = seller.note.split('\n').flatMap(p => wrap(x, p, 700)).slice(0, 6); nl.forEach((l, k) => T(l, RR, yr + 34 + k * 30, 18, { c: '#444' })); yr += 34 + nl.length * 30; }
+  y = Math.max(y, yr);
   }
   const top = bare ? 212 : 0, used = Math.ceil(y + 12), out = document.createElement('canvas'), g = () => out.getContext('2d');
   if (bare) { out.width = W; out.height = used - top; g().drawImage(c, 0, -top); return out; }

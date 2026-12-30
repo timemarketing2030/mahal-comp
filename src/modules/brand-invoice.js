@@ -2,14 +2,14 @@
 import { h, brandLogoUrl } from '../core/ui.js';
 import { uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
-import { INVOICE_SHOW, cleanInvoice, invoiceErrors, taxReady, draftInvoice, stampInvoice } from '../shared/invoice-model.js';
+import { INVOICE_SHOW, INVOICE_SOCIAL, cleanInvoice, invoiceErrors, taxReady, draftInvoice, stampInvoice } from '../shared/invoice-model.js';
 import { orderInvoiceFile } from './order-invoice.js';
 import { toFile } from './fulfillment-files.js';
 
 const FIELDS = [
   ['name', 'اسم البائع', 'زي ما هو في شهادة ضريبة القيمة المضافة'], ['vat', 'الرقم الضريبي', '15 رقم. من غيره بتطلع فاتورة عادية', { inputmode: 'numeric', dir: 'ltr', maxlength: 20 }],
   ['cr', 'السجل التجاري', 'اختياري', { dir: 'ltr' }], ['city', 'المدينة', ''], ['address', 'العنوان', 'الحي والشارع والرمز البريدي'],
-  ['phone', 'رقم التواصل', '', { dir: 'ltr', inputmode: 'tel' }], ['email', 'الإيميل', 'اختياري', { dir: 'ltr', inputmode: 'email' }], ['prefix', 'أول رقم الفاتورة', 'INV يعني INV-000001', { dir: 'ltr', maxlength: 8 }],
+  ['phone', 'رقم التواصل', '', { dir: 'ltr', inputmode: 'tel' }], ['email', 'الإيميل', 'اختياري', { dir: 'ltr', inputmode: 'email' }], ['site', 'الموقع', 'example.com', { dir: 'ltr', inputmode: 'url' }], ['prefix', 'أول رقم الفاتورة', 'INV يعني INV-000001', { dir: 'ltr', maxlength: 8 }],
 ];
 const SAMPLE = { ref: '1234', number: '1234', currency: 'SAR', payment: 'بطاقة', paid: 180, total: 180, tax: 0, taxPct: 0, shipping: 25, fees: 0, discount: 0, subTotal: 155,
   customer: { name: 'عميل للمعاينة', city: 'الرياض', country: 'السعودية', address: 'حي النرجس، شارع تجريبي', phone: '0500000000', email: 'name@example.com' }, ship: { courier: 'شركة الشحن', tracking: '123456789' },
@@ -46,6 +46,7 @@ export function invoiceView({ store, brand: b, onChange }) {
       h('section', { class: 'card' }, h('h3', {}, 'بيانات البائع على الفاتورة'),
         h('p', { class: 'muted small' }, others ? 'البيانات دي بتتكتب على فواتير متجر ووكومرس. فواتير سلة وأمازون بتيجي من المنصة نفسها.' : 'بتتكتب على كل فاتورة جديدة تطلع لطلبات المتجر. الفواتير اللي طلعت قبل كده مابتتغيرش.'),
         h('div', { class: 'bi-grid' }, FIELDS.map(field)),
+        h('h4', {}, 'السوشيال (اللي تسيبه فاضي مابيبانش)'), h('div', { class: 'bi-grid' }, Object.entries(INVOICE_SOCIAL).map(([k, name]) => field([k, name, 'اسم الحساب أو اللينك', { dir: 'ltr' }]))),
         h('label', { class: 'field' }, h('span', {}, 'ملاحظة آخر الفاتورة'), h('textarea', { rows: 2, maxlength: 300, placeholder: 'اختياري، زي سياسة الاسترجاع', oninput: e => { v.note = e.target.value; } }, v.note || '')), state),
       h('section', { class: 'card' }, h('h3', {}, 'إيه اللي يبان على الفاتورة'),
         h('div', { class: 'bi-checks' }, Object.entries(INVOICE_SHOW).map(([k, name]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !v.hide.includes(k), onchange: e => { v.hide = e.target.checked ? v.hide.filter(x => x !== k) : [...v.hide, k]; } }), name)))),

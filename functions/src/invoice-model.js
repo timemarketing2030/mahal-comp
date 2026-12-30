@@ -3,7 +3,11 @@
 const t = (v, n) => String(v ?? '').replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ').trim().slice(0, n);
 const r2 = v => Math.round((Number(v) || 0) * 100) / 100;
 export const VAT_RE = /^3\d{13}3$/;
-export const INVOICE_FIELDS = { name: 120, vat: 15, cr: 20, address: 200, city: 60, phone: 30, email: 80, note: 300, prefix: 8 };
+export const INVOICE_FIELDS = { name: 120, vat: 15, cr: 20, address: 200, city: 60, phone: 30, email: 80, site: 80, instagram: 60, tiktok: 60, snapchat: 60, x: 60, facebook: 60, youtube: 60, note: 300, prefix: 8 };
+export const INVOICE_SOCIAL = { instagram: 'إنستجرام', tiktok: 'تيك توك', snapchat: 'سناب شات', x: 'إكس', facebook: 'فيسبوك', youtube: 'يوتيوب' };
+// لينك أو @اسم ← الاسم بس، والموقع من غير https
+const bare = v => v.replace(/^https?:\/\//i, '').replace(/^www\./i, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+const handle = v => (/[/]/.test(v) ? bare(v).split('/').pop() : v).replace(/^@+/, '').trim();
 // اللي ممكن يتخفي من الفاتورة. البائع والرقم الضريبي والضريبة مش من هنا: لازم يبانوا على الفاتورة الضريبية
 export const INVOICE_SHOW = { logo: 'لوجو البراند', images: 'صور المنتجات', phone: 'رقم العميل', email: 'إيميل العميل', ship: 'شركة الشحن ورقم الشحنة', pay: 'طريقة الدفع' };
 const clamp = (v, d, a, b) => { const n = Number(v); return v === '' || v == null || !Number.isFinite(n) ? d : Math.min(b, Math.max(a, Math.round(n))); };
@@ -11,6 +15,7 @@ const clamp = (v, d, a, b) => { const n = Number(v); return v === '' || v == nul
 export function cleanInvoice(d = {}) {
   const o = Object.fromEntries(Object.entries(INVOICE_FIELDS).map(([k, n]) => [k, t(d[k], n)]));
   o.vat = o.vat.replace(/[٠-٩]/g, c => c.charCodeAt(0) - 0x660).replace(/\s/g, '');
+  o.site = bare(o.site); for (const k of Object.keys(INVOICE_SOCIAL)) o[k] = handle(t(d[k], 200)).slice(0, 60);
   o.prefix = o.prefix.replace(/[^A-Za-z0-9-]/g, '');
   o.hide = Object.keys(INVOICE_SHOW).filter(k => (Array.isArray(d.hide) ? d.hide : []).includes(k));
   o.top = clamp(d.top, 18, 0, 45); o.bottom = clamp(d.bottom, 8, 0, 40); // مكان الكلام على شكل البراند: % من طول الصفحة
@@ -43,7 +48,7 @@ export function zatcaTlv({ name, vat, at, total, tax }) {
 
 // الفاتورة قبل ما تاخد رقم: ضريبية لو بيانات البائع كاملة والعملة ريال، وإلا فاتورة عادية برقم الطلب
 export function draftInvoice(i, inv) {
-  const seller = Object.fromEntries(['name', 'vat', 'cr', 'address', 'city', 'phone', 'email', 'note'].map(k => [k, inv[k] || '']));
+  const seller = Object.fromEntries(['name', 'vat', 'cr', 'address', 'city', 'phone', 'email', 'site', ...Object.keys(INVOICE_SOCIAL), 'note'].map(k => [k, inv[k] || '']));
   return taxReady(inv) && i.currency === 'SAR' ? { ...splitTax(i), kind: 'tax', seller } : { ...i, kind: 'plain', seller: { ...seller, vat: '' } };
 }
 export function stampInvoice(draft, n, at, prefix) {
