@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { factoryHandlers, receiversOf } from '../src/factory.js';
-import { isLate, leftOf, needRows, pickItems } from '../src/factory-model.js';
+import { isLate, isMade, isOutside, leftOf, needRows, pickItems } from '../src/factory-model.js';
 import { packingHandlers } from '../src/packing.js';
 import { actPickup } from '../src/pickups.js';
 import { modulesFor, stockOnly, deskOf } from '../../src/core/permissions.js';
@@ -18,13 +18,14 @@ function fakeDb(D) {
   return { doc: ref, collection: c => query(c), runTransaction: fn => fn({ get: r => r.get(), set: (r, x) => { D[r.path] = x; }, update: (r, x) => put(r.path, x) }) };
 }
 const M = (email, modules, x = {}) => ({ email, name: email.split('@')[0], brands: { b: { modules, ...x } } });
-const TEAM = [M('p@x', { packing: 'packer' }), M('f@x', { factory: 'receiver' }), M('v@x', { factory: 'viewer' }), M('m@x', {}, { manager: true })];
+const TEAM = [{ ...M('boss@x', {}), isAdmin: true }, M('k@x', { stock: 'keeper' }), M('p@x', { packing: 'packer' }), M('f@x', { factory: 'receiver' }), M('v@x', { factory: 'viewer' }), M('m@x', {}, { manager: true })];
+const DESK = { cats: [{ id: 'c1', name: 'مخمريات', parent: null }, { id: 'c2', name: 'فرع', parent: 'c1' }, { id: 'c9', name: 'براند تاني', parent: null }], rows: [{ ref: '10', name: 'أ', in: [['c1', 'c2']], variants: [], image: 'https://x/a.png' }, { ref: '11', name: 'ب', in: [['c9', null]], variants: [{ id: '5', name: '50 مل' }] }] };
 function world(team = TEAM) {
   const D = { [P]: { modules: { factory: { enabled: true }, packing: { enabled: true } } }, ...Object.fromEntries(team.map(m => [`w/members/${m.email}`, m])),
     [`${P}/bundles/s1`]: { status: 'sent', sentAt: new Date(), channel: 'salla', pack: { status: 'new', by: 'm@x', to: ['p@x'], ticks: {} }, orders: [{ ref: '1', id: 11, customer: 'عميل سري', total: 500, items: [{ name: 'أ', qty: 3 }, { name: 'ب', qty: 1 }] }, { ref: '2', id: 12, items: [{ name: 'أ', qty: 2 }] }] },
     [`${P}/pickups/9`]: { ref: '9', id: 19, open: true, state: 'wait', paid: true, items: [{ name: 'ج', qty: 1 }] },
     [`${P}/orders/salla_11`]: { channel: 'salla', number: '1', rawStatus: 'completed', items: [] } };
-  const db = fakeDb(D), sent = [], cleared = [], deps = { db, WS, HttpsError, notify: async (to, p) => { sent.push({ to, ...p }); }, clear: async k => { cleared.push(k); }, members: async () => team, files: {} };
+  const db = fakeDb(D), sent = [], cleared = [], deps = { db, WS, HttpsError, notify: async (to, p) => { sent.push({ to, ...p }); }, clear: async k => { cleared.push(k); }, members: async () => team, files: {}, desk: async () => DESK };
   const f = factoryHandlers(deps), k = packingHandlers(deps);
   return { D, db, sent, cleared, fac: (e, x) => f(auth(e), { brandId: 'b', ...x }), pack: (e, x) => k(auth(e), { brandId: 'b', ...x }), job: id => D[`${P}/m/factory/jobs/${id}`] };
 }
@@ -45,24 +46,24 @@ test('المجهز يبعت جزء من الطلب، والمصنع بيشوفه
   await assert.rejects(w.pack('p@x', { action: 'tick', id: 's1', ref: '1', on: true }), /في التصنيع والتعبئة/);
   await assert.rejects(w.fac('p@x', { action: 'send', id: 's1', ref: '1', items: all }), /الباقي منه/);
   await w.fac('f@x', { action: 'start', id: r.id, due: '2027-01-02' }); assert.deepEqual([w.job(r.id).status, w.job(r.id).due], ['making', '2027-01-02']);
-  await assert.rejects(w.fac('p@x', { action: 'got', id: r.id }), /لسه ماعلّمش/);
+  await assert.rejects(w.fac('p@x', { action: 'got', id: r.id }), /لوحده/);
   await w.fac('f@x', { action: 'ready', id: r.id }); assert.deepEqual([...w.sent.at(-1).to], ['p@x']); assert.equal(w.sent.at(-1).link, '#/b/packing');
-  await assert.rejects(w.pack('p@x', { action: 'tick', id: 's1', ref: '1', on: true }), /استلمته من المصنع/);
-  await w.fac('p@x', { action: 'got', id: r.id });
+  const back = (await w.pack('p@x', {})).bundles[0].orders[0]; assert.ok(back.made.at && !back.factory); assert.equal((await w.pack('p@x', { action: 'count' })).factoryReady, 1);
   assert.equal((await w.pack('p@x', { action: 'tick', id: 's1', ref: '1', on: true })).ok, true);
-  assert.equal((await w.fac('f@x', {})).jobs[0].status, 'got');
+  assert.ok(w.cleared.includes('factoryReady:b:s1_1')); assert.equal((await w.fac('f@x', {})).jobs[0].status, 'ready');
+  await assert.rejects(w.fac('f@x', { action: 'ready', id: r.id, on: false }), /جهّز الطلب/);
 });
 test('«جهزت الباقي»: اللي في المصنع بيفضل، والتجميعة ماتتقفلش لحد ما يرجع ويتعلّم', async () => {
   const w = world(), b = () => w.D[`${P}/bundles/s1`].pack, { id } = await w.fac('p@x', { action: 'send', id: 's1', ref: '1', items: all });
   assert.deepEqual((await w.pack('p@x', { action: 'done', id: 's1' })).held, ['1']);
   assert.deepEqual([b().status, Object.keys(b().ticks)], ['new', ['2']]);
-  await w.fac('f@x', { action: 'ready', id }); await w.fac('p@x', { action: 'got', id });
+  await w.fac('f@x', { action: 'ready', id });
   assert.equal((await w.pack('p@x', { action: 'tick', id: 's1', ref: '1', on: true })).done, true); assert.equal(b().status, 'done');
 });
 test('التجميعة القديمة اللي منها طلب في المصنع بتفضل ظاهرة للمجهز', async () => {
   const w = world(), b = w.D[`${P}/bundles/s1`], { id } = await w.fac('p@x', { action: 'send', id: 's1', ref: '1', items: all }); b.sentAt = new Date(Date.now() - 40 * 864e5);
   assert.equal((await w.pack('p@x', {})).bundles.length, 1);
-  await w.fac('f@x', { action: 'ready', id }); await w.fac('p@x', { action: 'got', id }); assert.equal((await w.pack('p@x', {})).bundles.length, 1);
+  await w.fac('f@x', { action: 'ready', id }); assert.equal((await w.pack('p@x', {})).bundles.length, 1);
 });
 test('الترجيع والتراجع: المصنع بيتبلّغ يوقف، ومايقدرش يكمّل على اللي اترجع', async () => {
   const w = world(), { id } = await w.fac('p@x', { action: 'send', id: 's1', ref: '1', items: all });
@@ -89,14 +90,41 @@ test('الصلاحيات: المصنع مايبعتش ولا يستلم، وال
 });
 test('مين بيوصله: مستلم الطلبات، ولو مفيش يبقى مدير البراند. ومدير البراند ينفع ياخد الدور', () => {
   assert.deepEqual(receiversOf(TEAM, 'b').map(m => m.email), ['f@x']); assert.deepEqual(receiversOf(TEAM.filter(m => m.email !== 'f@x'), 'b').map(m => m.email), ['m@x']);
-  const both = M('ali@x', { factory: 'receiver' }, { manager: true, focus: ['content'] }); assert.deepEqual(receiversOf([...TEAM.slice(0, 1), both], 'b').map(m => m.email), ['ali@x']);
+  const both = M('ali@x', { factory: 'receiver' }, { manager: true, focus: ['content'] }); assert.deepEqual(receiversOf([TEAM[2], both], 'b').map(m => m.email), ['ali@x']);
   const b = { id: 'b', channels: [{ type: 'salla', status: 'live' }], modules: { factory: { enabled: true }, packing: { enabled: true } } }, ids = m => modulesFor(m, b).map(x => x.id);
   assert.ok(ids(both).includes('factory')); assert.ok(!ids({ ...both, brands: { b: { ...both.brands.b, modules: {} } } }).includes('factory'));
-  assert.equal(stockOnly(TEAM[1], [b]), b); assert.equal(deskOf(TEAM[1], b), 'factory');
+  assert.equal(stockOnly(TEAM[3], [b]), b); assert.equal(deskOf(TEAM[3], b), 'factory');
 });
 test('المطلوب تصنيعه بيجمع نفس المنتج، والمتأخر = فات ميعاده أو يومين من غير ميعاد', () => {
   const now = Date.now(), at = h => new Date(now - h * 36e5).toISOString(), j = (id, ref, x = {}) => ({ id, ref, status: 'new', at: at(1), items: [{ k: 0, name: 'أ', qty: 2 }], ...x });
   const rows = needRows([j('1', '1'), j('2', '2', { items: [{ k: 0, name: 'أ', qty: 3 }, { k: 1, name: 'ب', qty: 1, done: true }, { k: 2, name: 'أ', qty: 1, opts: [{ name: 'حجم', values: ['50'] }] }] }), j('3', '3', { status: 'ready' }), j('4', '4', { cancelled: true })]);
   assert.deepEqual(rows.map(r => [r.name, r.qty, r.refs]), [['أ', 5, ['1', '2']], ['أ', 1, ['2']]]);
   assert.deepEqual([isLate(j('1', '1')), isLate(j('1', '1', { at: at(50) })), isLate(j('1', '1', { at: at(50), due: '2999-01-01' })), isLate(j('1', '1', { due: '2020-01-01' })), isLate(j('1', '1', { due: '2020-01-01', status: 'ready' }))], [false, true, false, true, false]);
+});
+
+test('للمخزون من غير طلب عميل: مسؤول المخزون يطلب، والمصنع يخلّص فبتستناه يزوّد الكمية، ومفيش طلبين لنفس المنتج', async () => {
+  const w = world(), x = { action: 'make', ref: '10', qty: 20, note: 'آخر قطعة' }, { id } = await w.fac('k@x', x);
+  assert.deepEqual([w.job(id).stock, w.job(id).items[0].name, w.job(id).items[0].qty, w.sent[0].to], [true, 'أ', 20, ['f@x']]);
+  await assert.rejects(w.fac('k@x', x), /مطلوب من المصنع خلاص/); await assert.rejects(w.fac('k@x', { ...x, ref: '11', qty: 0 }), /عدد صحيح/); await assert.rejects(w.fac('k@x', { ...x, ref: '99' }), /مش في القايمة/);
+  await w.fac('k@x', { ...x, ref: '11', vid: '5' }); for (const e of ['p@x', 'f@x']) await assert.rejects(w.fac(e, x), { code: 'permission-denied' });
+  await assert.rejects(w.fac('k@x', { action: 'got', id }), /لسه/); await assert.rejects(w.fac('p@x', { action: 'back', id }), { code: 'permission-denied' });
+  await w.fac('f@x', { action: 'ready', id }); assert.deepEqual([w.job(id).open, w.sent.at(-1).to, w.sent.at(-1).link], [true, ['k@x'], '#/b/stock']); assert.equal((await w.fac('k@x', { action: 'count' })).stockReady, 1);
+  await w.fac('k@x', { action: 'got', id }); assert.equal(w.job(id).open, false); await w.fac('k@x', { action: 'got', id, on: false }); assert.deepEqual([w.job(id).status, w.job(id).open], ['ready', true]);
+  assert.equal((await w.fac('k@x', { action: 'stock' })).jobs.length, 2); assert.deepEqual(needRows((await w.fac('f@x', {})).jobs).map(r => [r.name, r.stock, r.refs]), [['ب', 20, []]]);
+});
+test('اللي بنصنعه: القسم بفروعه، والمنتج لوحده بيغلب، واللي مش معروف الزرار بيفضل عليه', async () => {
+  const w = world(), [a, b] = DESK.rows; assert.equal(isMade(a, null), null); assert.deepEqual((await w.pack('p@x', {})).factory.not, []);
+  await w.fac('k@x', { action: 'madeSet', cats: ['c1', 'مزوّر'] }); const cfg = () => w.D[`${P}/m/factory/config/made`];
+  assert.deepEqual([cfg().cats, isMade(a, cfg()), isMade(b, cfg()), (await w.pack('p@x', {})).factory.not], [['c1'], true, false, ['ب']]);
+  assert.deepEqual([isOutside({ name: 'ب' }, ['ب']), isOutside({ name: 'x', our: 'ب · K1' }, ['ب']), isOutside({ name: 'جديد' }, ['ب'])], [true, true, false]);
+  await w.fac('f@x', { action: 'madeSet', ref: '11', made: true }); await w.fac('f@x', { action: 'madeSet', ref: '10', made: false }); assert.deepEqual([isMade(a, cfg()), isMade(b, cfg()), cfg().not], [false, true, ['ا']]);
+  await w.fac('f@x', { action: 'madeSet', ref: '10', made: null }); assert.equal(isMade(a, cfg()), true);
+  assert.equal((await w.fac('f@x', { action: 'made' })).cats[0].n, 1); await assert.rejects(w.fac('p@x', { action: 'madeSet', cats: [] }), { code: 'permission-denied' });
+});
+test('الخامات الناقصة: بتوصل لمدير النظام، واللي سجّلها يعرف لما تتطلب، والمحل مايشوفهاش', async () => {
+  const w = world(), { id } = await w.fac('f@x', { action: 'matNew', name: 'زجاجات', qty: '200', urgent: true }); assert.deepEqual([w.sent[0].to, /مستعجلة/.test(w.sent[0].title)], [['boss@x'], true]);
+  assert.equal((await w.fac('boss@x', { action: 'count' })).mats, 1); await w.fac('boss@x', { action: 'matSet', id, status: 'ordered' });
+  assert.deepEqual([w.sent.at(-1).to, w.cleared.at(-1), (await w.fac('f@x', {})).mats[0].status], [['f@x'], `factoryMat:b:${id}`, 'ordered']);
+  await w.fac('f@x', { action: 'matSet', id, status: 'came' }); assert.equal((await w.fac('f@x', {})).mats[0].open, false);
+  for (const e of ['p@x', 'k@x', 'v@x']) await assert.rejects(w.fac(e, { action: 'matNew', name: 'x' }), { code: 'permission-denied' }); await assert.rejects(w.fac('f@x', { action: 'matNew', name: ' ' }), /اسم الخامة/);
 });

@@ -1,12 +1,12 @@
 // «طلبات المصنع»: المجهز في المحل بيبعت الطلب كله أو منتجات منه بالعدد للمصنع، ومستلم الطلبات هناك بيبدأ ويحدد ميعاد ويعلّم اللي خلص،
-// والمحل بيأكد إنه استلم فالطلب يرجع يتجهز عادي. المصنع مابيشوفش اسم العميل ولا الأسعار.
+// فالطلب يرجع للمجهز يتجهز عادي. ومسؤول المخزون بيطلب تصنيع أي منتج من غير طلب عميل، والمصنع بيسجّل الخامات الناقصة لمدير النظام. المصنع مابيشوفش اسم العميل ولا الأسعار.
 // البيانات: brands/{id}/m/factory/jobs، والسيرفر بس اللي بيكتبها. حالة الطلب في المتجر مابتتغيرش (كل تغيير هناك بيبعت رسالة للعميل).
 import { modRole } from './roles.js';
 import { bundleImages } from './item-images.js';
 import { bundleNamer } from './item-names.js';
 import { packView } from './pack-view.js';
 import { pickupsCol, pickupView } from './pickup-view.js';
-import { FAC_MOD, FAC_ROLE, FAC_DAYS, FAC_LABEL, facCol, isFor, jobView, openJobs, pickItems } from './factory-model.js';
+import { FAC_MOD, FAC_ROLE, FAC_DAYS, FAC_LABEL, facCol, isFor, jobView, madeSet, notMadeNames, openJobs, pickItems } from './factory-model.js';
 
 const GONE = ['canceled', 'cancelled', 'refunded', 'restored', 'deleted'];
 const iso = () => new Date().toISOString();
@@ -17,11 +17,13 @@ export function receiversOf(members, brandId) {
   const on = (members || []).filter(m => !m.disabled), own = on.filter(m => role(m, brandId, FAC_MOD) === FAC_ROLE);
   return (own.length ? own : on.filter(m => m.brands?.[brandId]?.manager === true || role(m, brandId, FAC_MOD) === 'manager')).map(m => ({ email: String(m.email).toLowerCase(), name: m.name || m.email }));
 }
+const matView = d => { const x = d.data(); return { id: d.id, name: x.name, qty: x.qty || '', note: x.note || '', urgent: !!x.urgent, status: x.status, open: !!x.open, at: x.at, byName: x.byName || '', orderedAt: x.orderedAt || null, orderedBy: x.orderedBy || '', cameAt: x.cameAt || null }; };
 const cut = d => new Date(Date.now() - d * 864e5).toISOString();
 
 // اتلغى في المتجر وهو في المصنع: بيتعلّم عشان مايتصنعش على الفاضي
 async function markCancelled(db, path, jobs) {
   return Promise.all(jobs.map(async j => {
+    if (j.stock) return j;
     try {
       const o = j.oid ? (await db.collection(`${path}/orders`).doc(`${j.channel}_${j.oid}`).get()).data()
         : (await db.collection(`${path}/orders`).where('number', '==', String(j.ref)).get()).docs.map(d => d.data()).find(x => x.channel === j.channel);
@@ -30,13 +32,19 @@ async function markCancelled(db, path, jobs) {
   }));
 }
 
+const madeDoc = (db, WS, brandId) => db.doc(`${WS}/brands/${brandId}/m/${FAC_MOD}/config/made`);
+export const readyKeyOf = (brandId, bid, ref) => `factoryReady:${brandId}:${bid || 'pickup'}_${ref}`;
+// الطلبات اللي المصنع خلّصها ورجعت للمجهز قريب
+export const backJobs = async (db, WS, brandId) => (await facCol(db, WS, brandId).where('readyAt', '>=', cut(FAC_DAYS)).get()).docs.map(d => ({ ...d.data(), id: d.id })).filter(j => j.status === 'ready' && !j.open && !j.stock);
+
 // للمحل: مين بيستلم (عشان الزرار يظهر)، والطلبيات المفتوحة
 export async function shopFactory(db, WS, brandId, members) {
   if ((await db.doc(`${WS}/brands/${brandId}`).get()).data()?.modules?.[FAC_MOD]?.enabled !== true) return { on: false, to: [], jobs: [] };
-  return { on: true, to: receiversOf(await members(), brandId).map(m => m.name), jobs: await markCancelled(db, `${WS}/brands/${brandId}`, await openJobs(db, WS, brandId)) };
+  const [mem, open, made, cfg] = await Promise.all([members(), openJobs(db, WS, brandId), backJobs(db, WS, brandId), madeDoc(db, WS, brandId).get()]);
+  return { on: true, to: receiversOf(mem, brandId).map(m => m.name), jobs: await markCancelled(db, `${WS}/brands/${brandId}`, open), made, not: cfg.data()?.not || [] };
 }
 
-export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) {
+export function factoryHandlers({ db, WS, HttpsError, notify, clear, members, desk = async () => ({ rows: [], cats: [] }) }) {
   const quiet = (p, w) => Promise.resolve(p).catch(e => console.warn(w, e.message));
   return async (auth, data = {}) => {
     const { brandId, action = 'list', id } = data, email = auth?.token?.email?.toLowerCase();
@@ -45,22 +53,26 @@ export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) 
     const me = (await db.doc(`${WS}/members/${email}`).get()).data(), path = `${WS}/brands/${brandId}`, col = facCol(db, WS, brandId);
     if (me?.disabled) throw new HttpsError('permission-denied', 'الحساب متوقف.');
     const fr = modRole(me, brandId, FAC_MOD), pr = modRole(me, brandId, 'packing'), name = me?.name || email, by = { email, name: me?.name || '' };
-    const shop = ['send', 'got', 'back'].includes(action);
-    if (shop ? !pr || pr === 'viewer' : !fr) throw new HttpsError('permission-denied', shop ? 'الحركة دي لمجهز المحل.' : 'مالكش صلاحية على طلبات المصنع.');
+    // المحل: المجهز على الطلبات، ومسؤول المخزون على اللي بيتصنّع للمخزون. و«اللي بنصنعه» لمسؤول المخزون أو للمصنع
+    const keeper = ['keeper', 'manager'].includes(modRole(me, brandId, 'stock')), packer = !!pr && pr !== 'viewer', no = m => new HttpsError('permission-denied', m);
+    if (action === 'send' ? !packer : ['got', 'back'].includes(action) ? !packer && !keeper : ['stock', 'make', 'got'].includes(action) ? !keeper : ['made', 'madeSet'].includes(action) ? !keeper && (!fr || fr === 'viewer') : action === 'count' ? !fr && !keeper : !fr)
+      throw no(['send', 'back'].includes(action) ? 'الحركة دي لمجهز المحل.' : ['stock', 'make', 'got', 'made', 'madeSet'].includes(action) ? 'الحركة دي لمسؤول المخزون.' : 'مالكش صلاحية على طلبات المصنع.');
     const bad = m => new HttpsError('failed-precondition', m);
     const log = text => quiet(db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: email, at: new Date(), text }), 'factory log');
 
-    if (action === 'count') { const l = await openJobs(db, WS, brandId), n = s => l.filter(j => j.status === s).length; return { fresh: n('new'), making: n('making'), ready: n('ready') }; }
+    const mats = db.collection(`${path}/m/${FAC_MOD}/mats`);
+    if (action === 'count') { const l = await openJobs(db, WS, brandId), n = s => l.filter(j => j.status === s).length; return { fresh: n('new'), making: n('making'), stockReady: l.filter(j => j.stock && j.status === 'ready').length, mats: fr ? (await mats.where('open', '==', true).get()).docs.filter(d => d.data().status === 'new').length : 0 }; }
     if (action === 'list') {
-      const [open, fin] = await Promise.all([openJobs(db, WS, brandId), col.where('readyAt', '>=', cut(FAC_DAYS)).get()]);
+      const [open, fin, need, came] = await Promise.all([openJobs(db, WS, brandId), col.where('readyAt', '>=', cut(FAC_DAYS)).get(), mats.where('open', '==', true).get(), mats.where('cameAt', '>=', cut(FAC_DAYS)).get()]);
       if (role(me, brandId, FAC_MOD) === FAC_ROLE) await Promise.all(open.filter(j => !j.seenAt).map(j => col.doc(j.id).update({ seenAt: iso() })));
       const live = await markCancelled(db, path, open), have = new Set(open.map(j => j.id));
-      return { days: FAC_DAYS, jobs: [...live, ...fin.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => !have.has(j.id) && j.status === 'got')].map(jobView).sort((a, b) => String(a.at).localeCompare(String(b.at))) };
+      return { days: FAC_DAYS, jobs: [...live, ...fin.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => !have.has(j.id) && ['ready', 'got'].includes(j.status))].map(jobView).sort((a, b) => String(a.at).localeCompare(String(b.at))),
+        mats: [...new Map([...need.docs, ...came.docs].map(d => [d.id, matView(d)])).values()].sort((a, b) => String(b.at).localeCompare(String(a.at))) };
     }
     // صور منتجات الطلبيات: { <الطلبية>: [[صور المنتج الأول], …] }
     if (action === 'images') {
       const out = {}, l = await openJobs(db, WS, brandId);
-      await Promise.all(l.map(async j => { try { out[j.id] = (await bundleImages(db, path, { channel: j.channel, orders: [{ ref: j.ref, id: j.oid, items: j.items }] }))[String(j.ref)] || []; } catch (e) { console.warn('factory image', j.ref, e.message); } }));
+      await Promise.all(l.filter(j => !j.stock).map(async j => { try { out[j.id] = (await bundleImages(db, path, { channel: j.channel, orders: [{ ref: j.ref, id: j.oid, items: j.items }] }))[String(j.ref)] || []; } catch (e) { console.warn('factory image', j.ref, e.message); } }));
       return { images: out };
     }
 
@@ -90,16 +102,75 @@ export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) 
       return { ok: true, id: jid, to: to.map(t => t.name) };
     }
 
+    // ===== للمخزون من غير طلب عميل =====
+    if (action === 'stock' || action === 'made' || action === 'madeSet') {
+      const on = (await db.doc(path).get()).data()?.modules?.[FAC_MOD]?.enabled === true, ref = madeDoc(db, WS, brandId), was = (await ref.get()).data() || {};
+      if (!on) { if (action === 'stock') return { on: false, to: [], jobs: [], cfg: null }; throw bad('قسم «طلبات المصنع» مش مفعّل في البراند ده.'); }
+      const pub = c => ({ cats: c.cats || [], on: c.on || {}, off: c.off || {} });
+      if (action === 'madeSet') {
+        const { rows, cats } = await desk(brandId), ids = new Set(cats.map(c => c.id)), cfg = pub(was), one = data.ref == null ? '' : String(data.ref);
+        if (Array.isArray(data.cats)) cfg.cats = [...new Set(data.cats.map(String))].filter(c => ids.has(c));
+        else if (rows.some(r => r.ref === one)) { const v = data.made; delete cfg.on[one]; delete cfg.off[one]; if (v === true) cfg.on[one] = true; else if (v === false) cfg.off[one] = true; }
+        else throw bad('المنتج مش في القايمة. حدّثها وجرّب تاني.');
+        await ref.set({ ...cfg, not: notMadeNames(rows, cfg), at: iso(), by: email });
+        return { ok: true, cfg };
+      }
+      if (action === 'made') { const { rows, cats } = await desk(brandId); return { cfg: pub(was), cats: cats.map(c => ({ ...c, n: rows.filter(r => (r.in || []).flat().includes(c.id)).length })) }; }
+      // أسماء اللي مش بنصنعه بتتجدد كل يوم، عشان المنتجات الجديدة
+      if (madeSet(was) && !(Date.parse(was.at) > Date.now() - 864e5)) await quiet(desk(brandId).then(({ rows }) => rows.length && ref.update({ not: notMadeNames(rows, was), at: iso() })), 'factory made');
+      return { on: true, to: receiversOf(await members(), brandId).map(m => m.name), jobs: (await openJobs(db, WS, brandId)).filter(j => j.stock).map(jobView), cfg: pub(was) };
+    }
+    if (action === 'make') {
+      const qty = Number(data.qty), vid = data.vid ? String(data.vid) : null;
+      if (!Number.isInteger(qty) || qty < 1 || qty > 99999) throw bad('اكتب عدد صحيح.');
+      if ((await db.doc(path).get()).data()?.modules?.[FAC_MOD]?.enabled !== true) throw bad('قسم «طلبات المصنع» مش مفعّل في البراند ده.');
+      const to = receiversOf(await members(), brandId); if (!to.length) throw bad('مفيش حد بدور «مستلم طلبات المصنع» في البراند ده. حدّده من الإدارة ← الفريق.');
+      const r = (await desk(brandId)).rows.find(x => x.ref === String(data.ref)), v = vid ? r?.variants?.find(x => x.id === vid) : null;
+      if (!r || (vid && !v)) throw bad('المنتج مش في القايمة. حدّثها وجرّب تاني.');
+      const doc = col.doc(`stock_${r.ref}_${Date.now().toString(36)}`), item = { k: 0, name: r.name, qty, of: qty, done: false, ...(v?.name ? { opts: [{ name: 'المقاس', values: [v.name] }] } : {}), ...(r.image ? { ourImg: r.image } : {}) };
+      try { await db.runTransaction(async tx => {
+        if ((await tx.get(col.where('open', '==', true))).docs.map(d => d.data()).some(j => j.stock && j.pid === r.ref && (j.vid || null) === vid)) throw new Error('المنتج ده مطلوب من المصنع خلاص. رجّع الطلب القديم الأول لو عايز تغيّر العدد.');
+        tx.set(doc, { stock: true, pid: r.ref, vid, bid: '', ref: '', oid: null, channel: '', items: [item], note: String(data.note || '').trim().slice(0, 500), status: 'new', open: true, at: iso(), by: email, byName: name, due: '', seenAt: null, readyAt: null });
+      }); } catch (e) { throw bad(e.message); }
+      await quiet(notify(to.map(t => t.email), { type: 'order', key: `factory:${brandId}:${doc.id}`, title: '🏭 مطلوب تصنيع للمخزون', body: `${r.name}${v?.name ? ` (${v.name})` : ''} × ${qty}${data.note ? ' · ' + String(data.note).slice(0, 200) : ''}`, link: `#/${brandId}/${FAC_MOD}`, brandId }, by), 'factory notify');
+      await log(`طلب من المصنع للمخزون: ${r.name} × ${qty}`);
+      return { ok: true, id: doc.id, to: to.map(t => t.name) };
+    }
+
+    // ===== الخامات الناقصة: المصنع يسجّلها، ومدير النظام يوصله إشعار، واللي سجّلها يعرف لما تتطلب =====
+    if (action === 'matNew' || action === 'matSet') {
+      if (fr === 'viewer') throw no('للمشاهدة بس.');
+      const link = `#/${brandId}/${FAC_MOD}`, txt = x => [x.name, x.qty].filter(Boolean).join(' · ');
+      if (action === 'matNew') {
+        const s = (v, n) => String(v || '').trim().slice(0, n), x = { name: s(data.name, 150), qty: s(data.qty, 60), note: s(data.note, 500), urgent: data.urgent === true };
+        if (!x.name) throw bad('اكتب اسم الخامة الناقصة.');
+        const doc = mats.doc(`m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+        await doc.set({ ...x, status: 'new', open: true, at: iso(), by: email, byName: name });
+        const to = (await members()).filter(m => !m.disabled && m.isAdmin && String(m.email).toLowerCase() !== email).map(m => String(m.email).toLowerCase());
+        if (to.length) await quiet(notify(to, { type: 'order', key: `factoryMat:${brandId}:${doc.id}`, title: `🧴 ${x.urgent ? 'خامة ناقصة ومستعجلة' : 'خامة ناقصة'} في المصنع`, body: `${txt(x)}${x.note ? ' · ' + x.note : ''}. سجّلها ${name}.`, link, brandId }, by), 'mat notify');
+        await log(`سجّل خامة ناقصة: ${txt(x)}`);
+        return { ok: true, id: doc.id };
+      }
+      const st = String(data.status || ''), doc = mats.doc(String(id || '-').replaceAll('/', '')), cur = (await doc.get()).data();
+      if (!cur || !['new', 'ordered', 'came', 'gone'].includes(st)) throw bad('الخامة دي مش موجودة. حدّث الصفحة.');
+      await doc.update({ status: st, open: ['new', 'ordered'].includes(st), ...(st === 'ordered' ? { orderedAt: iso(), orderedBy: name } : {}), cameAt: st === 'came' ? iso() : null });
+      if (st !== 'new') await quiet(clear(`factoryMat:${brandId}:${doc.id}`), 'clear');
+      if (st !== 'gone' && st !== cur.status && cur.by !== email && st !== 'new') await quiet(notify([cur.by], { type: 'order', title: st === 'ordered' ? `🛒 الخامة اتطلبت: ${cur.name}` : `✅ الخامة وصلت: ${cur.name}`, body: `من ${name}.`, link, brandId }, by), 'mat notify');
+      return { ok: true };
+    }
+
     if (!id || /\//.test(String(id))) throw new HttpsError('invalid-argument', 'الطلبية ناقصة');
     const doc = col.doc(String(id)), on = data.on !== false;
     const edit = async fn => { try { return await db.runTransaction(async tx => { const j = (await tx.get(doc)).data(); if (!j) throw new Error('الطلبية دي مش موجودة. حدّث الصفحة.'); const up = fn(j); if (up) tx.update(doc, up); return { ...j, ...up }; }); } catch (e) { throw bad(e.message); } };
-    const newKey = `factory:${brandId}:${id}`, readyKey = `factoryReady:${brandId}:${id}`;
+    const newKey = `factory:${brandId}:${id}`, readyKey = j => j.stock ? `factoryReady:${brandId}:${id}` : readyKeyOf(brandId, j.bid, j.ref), called = j => j.stock ? `«${j.items[0].name}» للمخزون` : `الطلب ${j.ref}`;
 
     // ===== المحل =====
     if (action === 'got' || action === 'back') {
-      const st = action;
+      const st = action, cur = (await doc.get()).data();
+      if (cur && !(cur.stock ? keeper : packer)) throw no(cur.stock ? 'الحركة دي لمسؤول المخزون.' : 'الحركة دي لمجهز المحل.');
+      if (cur && st === 'got' && !cur.stock) throw bad('الطلب بيرجع للتجهيز لوحده أول ما المصنع يخلّصه.');
       const j = await edit(x => {
-        if (on) { if (!x.open) throw new Error(x.status === 'got' ? 'الطلبية دي اتستلمت خلاص.' : 'الطلبية دي اترجعت خلاص.');
+        if (on) { if (!x.open) throw new Error(x.status === 'back' ? 'الطلبية دي اترجعت خلاص.' : 'المصنع خلّص الطلبية دي خلاص. حدّث الصفحة.');
           if (st === 'got' && x.status !== 'ready') throw new Error('المصنع لسه ماعلّمش إنها خلصت.');
           return { status: st, open: false, was: x.status, [st + 'At']: iso(), [st + 'By']: name }; }
         if (x.status !== st) throw new Error('مابقاش ينفع تتراجع عنها. حدّث الصفحة.');
@@ -107,9 +178,9 @@ export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) 
       });
       // التجميعة القديمة تفضل ظاهرة عند المجهز لحد ما يخلّص الطلب اللي رجعله
       if (on && j.bid) await quiet(db.doc(`${path}/bundles/${j.bid}`).update({ 'pack.reopenedAt': iso() }), 'factory bundle');
-      if (on) { await quiet(clear(newKey), 'clear'); await quiet(clear(readyKey), 'clear'); }
-      if (st === 'back') await quiet(notify(receiversOf(await members(), brandId).map(t => t.email), { type: 'order', key: newKey, title: on ? `✋ وقّف طلب ${j.ref}: المحل رجّعه` : `🏭 طلب ${j.ref} رجع للمصنع تاني`, body: `من ${name}.`, link: `#/${brandId}/${FAC_MOD}`, brandId }, by), 'factory back');
-      await log(st === 'got' ? `${on ? 'استلم من المصنع' : 'تراجع عن استلام'} الطلب ${j.ref}` : `${on ? 'رجّع من المصنع' : 'رجّع للمصنع تاني'} الطلب ${j.ref}`);
+      if (on) { await quiet(clear(newKey), 'clear'); await quiet(clear(readyKey(j)), 'clear'); }
+      if (st === 'back') await quiet(notify(receiversOf(await members(), brandId).map(t => t.email), { type: 'order', key: newKey, title: on ? `✋ وقّف ${called(j)}: المحل رجّعه` : `🏭 ${called(j)} رجع للمصنع تاني`, body: `من ${name}.`, link: `#/${brandId}/${FAC_MOD}`, brandId }, by), 'factory back');
+      await log(st === 'got' ? `${on ? 'استلم من المصنع' : 'تراجع عن استلام'} ${called(j)}` : `${on ? 'رجّع من المصنع' : 'رجّع للمصنع تاني'} ${called(j)}`);
       return { ok: true };
     }
 
@@ -117,7 +188,7 @@ export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) 
     if (fr === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
     const due = String(data.due || '');
     if (due && !/^\d{4}-\d\d-\d\d$/.test(due)) throw new HttpsError('invalid-argument', 'الميعاد مش مظبوط.');
-    const live = (x, ...ok) => { if (!x.open) throw new Error(x.status === 'back' ? 'المحل رجّع الطلبية دي، وقّف الشغل عليها.' : 'المحل استلم الطلبية دي خلاص.'); if (!ok.includes(x.status)) throw new Error('حالة الطلبية اتغيرت. حدّث الصفحة.'); };
+    const live = (x, ...ok) => { if (!x.open) throw new Error(x.status === 'back' ? 'المحل رجّع الطلبية دي، وقّف الشغل عليها.' : 'الطلبية دي خلصت خلاص. حدّث الصفحة.'); if (!ok.includes(x.status)) throw new Error('حالة الطلبية اتغيرت. حدّث الصفحة.'); };
     if (action === 'start') {
       await edit(x => { live(x, on ? 'new' : 'making'); return on ? { status: 'making', startAt: iso(), startBy: name, due } : { status: 'new', startAt: null, startBy: '', due: '' }; });
       if (on) await quiet(clear(newKey), 'clear');
@@ -131,13 +202,25 @@ export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) 
       return { ok: true, status: j.status };
     }
     if (action === 'ready') {
-      const j = await edit(x => { live(x, ...(on ? ['new', 'making'] : ['ready'])); return on ? { status: 'ready', readyAt: iso(), readyBy: name, doneWas: x.items.filter(i => i.done).map(i => i.k), items: x.items.map(i => ({ ...i, done: true })) }
-        : { status: 'making', readyAt: null, readyBy: '', items: x.items.map(i => ({ ...i, done: (x.doneWas || []).includes(i.k) })) }; });
-      if (!on) { await quiet(clear(readyKey), 'clear'); return { ok: true }; }
+      const src = j => (j.bid ? db.doc(`${path}/bundles/${j.bid}`) : pickupsCol(db, WS, brandId).doc(String(j.ref)));
+      if (!on) {
+        const x = (await doc.get()).data(), o = x && !x.stock && x.status === 'ready' ? (await src(x).get()).data() : null;
+        if (o && (x.bid ? o.pack?.ticks?.[String(x.ref)] || o.pack?.status === 'done' : !o.open)) throw bad('المحل جهّز الطلب ده خلاص، فماينفعش يرجع للمصنع.');
+      }
+      // طلب العميل بيرجع للمجهز في نفس اللحظة. اللي للمخزون بيستنى مسؤول المخزون يزوّد كميته
+      const j = await edit(x => {
+        if (!on) { if (x.status !== 'ready') throw new Error('حالة الطلبية اتغيرت. حدّث الصفحة.'); return { status: 'making', open: true, readyAt: null, readyBy: '', items: x.items.map(i => ({ ...i, done: (x.doneWas || []).includes(i.k) })) }; }
+        live(x, 'new', 'making');
+        return { status: 'ready', open: !!x.stock, readyAt: iso(), readyBy: name, doneWas: x.items.filter(i => i.done).map(i => i.k), items: x.items.map(i => ({ ...i, done: true })) };
+      });
+      if (!on) { await quiet(clear(readyKey(j)), 'clear'); return { ok: true }; }
       await quiet(clear(newKey), 'clear');
-      const to = [...new Set([j.by, ...(await members()).filter(m => !m.disabled && role(m, brandId, 'packing') === 'packer').map(m => String(m.email).toLowerCase())])];
-      await quiet(notify(to, { type: 'order', key: readyKey, title: `✅ المصنع خلّص الطلب ${j.ref}`, body: `${j.items.slice(0, 4).map(i => `${i.our || i.name} × ${i.qty}`).join('، ')}. لما يوصلك دوس «استلمته من المصنع».`, link: `#/${brandId}/packing`, brandId }, by), 'factory ready');
-      await log(`المصنع خلّص الطلب ${j.ref}`);
+      // التجميعة القديمة تفضل ظاهرة عند المجهز لحد ما يخلّص الطلب اللي رجعله
+      if (j.bid) await quiet(src(j).update({ 'pack.reopenedAt': iso() }), 'factory bundle');
+      const mod = j.stock ? ['stock', 'keeper'] : ['packing', 'packer'], to = [...new Set([j.by, ...(await members()).filter(m => !m.disabled && role(m, brandId, mod[0]) === mod[1]).map(m => String(m.email).toLowerCase())])];
+      const list = j.items.slice(0, 4).map(i => `${i.our || i.name} × ${i.qty}`).join('، ');
+      await quiet(notify(to, { type: 'order', key: readyKey(j), title: j.stock ? '✅ المصنع خلّص طلب المخزون' : `✅ الطلب ${j.ref} رجعلك من المصنع`, body: j.stock ? `${list}. لما يوصلك زوّد كميته من «المخزون».` : `${list}. كمّل تجهيزه.`, link: `#/${brandId}/${mod[0]}`, brandId }, by), 'factory ready');
+      await log(`المصنع خلّص ${called(j)}`);
       return { ok: true };
     }
     throw new HttpsError('invalid-argument', 'أمر مش معروف');
@@ -146,5 +229,5 @@ export function factoryHandlers({ db, WS, HttpsError, notify, clear, members }) 
 
 // الطلب اللي في المصنع مايتعلّمش «جهز» ومايتسلّمش للعميل
 export async function assertHere(db, WS, brandId, bid, ref) {
-  if ((await openJobs(db, WS, brandId)).some(j => isFor(j, bid, ref))) throw new Error(`الطلب ${ref} لسه ${FAC_LABEL}. لما المصنع يخلّصه دوس «استلمته من المصنع»، أو رجّعه من المصنع الأول.`);
+  if ((await openJobs(db, WS, brandId)).some(j => isFor(j, bid, ref))) throw new Error(`الطلب ${ref} لسه ${FAC_LABEL}. لما المصنع يخلّصه هيرجعلك لوحده، أو رجّعه من المصنع الأول.`);
 }

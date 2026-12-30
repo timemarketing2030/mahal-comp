@@ -5,7 +5,7 @@ import { uiConfirm, uiError, uiAlert } from '../core/dialog.js';
 import { curSign } from '../core/currency.js';
 import { undoToast } from '../core/undo.js';
 import { picBox, itemOpts } from './order-items.js';
-import { facStrip } from './factory-send.js';
+import { facStrip, madeTag } from './factory-send.js';
 
 const when = t => t ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: 'Asia/Riyadh', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' }).format(new Date(t)) : '';
 const who = o => o.customer || `طلب ${o.ref}`;
@@ -33,7 +33,7 @@ export function pickupDesk(list, ctx) {
   const row = o => h('div', { class: 'pd-row' },
     h('div', { class: 'pk-ref' }, h('b', {}, o.ref), o.gift ? ' 🎁' : '', h('span', { class: 'pk-paid' + (o.paid ? '' : ' due') }, o.paid ? '✅ مدفوع' : `💵 حصّل ${o.due} ${curSign()}`), h('span', { class: 'muted small' }, [o.customer, o.city].filter(Boolean).map(x => ' · ' + x).join(''))),
     o.state === 'missed' ? h('div', { class: 'pk-note small' }, `⏳ العميل ما استلمش${o.missedBy ? ' · علّمها ' + o.missedBy : ''}${o.missedAt ? ' · ' + when(o.missedAt) : ''}. الطلب لسه مستني.`) : null,
-    items(o),
+    o.state !== 'done' ? madeTag(o) : null, items(o),
     // جزء منه أو كله في المصنع: مايتسلّمش لحد ما يرجع
     o.factory ? facStrip(o, ctx.factory) : null,
     h('div', { class: 'pd-acts' }, ctx.can && !o.factory ? h('button', { class: 'pk-go', onclick: e => done(e.currentTarget, o) }, o.paid ? '✅ العميل استلم' : `✅ استلم ودفع ${o.due} ${curSign()}`) : null,

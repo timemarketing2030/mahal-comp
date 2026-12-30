@@ -101,7 +101,7 @@ export async function demoFulfillment(db, user, name, data, save) {
     if (data.action === 'note') { if (data.channel) data = { ...data, ref: `${data.channel}_${data.ref}` }; if (data.text) F.notes[data.ref] = { text: data.text, hold: !!data.hold, byName: user?.name || '', at: new Date().toISOString() }; else delete F.notes[data.ref]; save(); return { ok: true }; }
     throw new Error('مش متاح في الوضع التجريبي.');
   }
-  if (name === 'factory') { const { packView } = await import('../../functions/src/pack-view.js'); return demoFactory(F, user, data, save, (bid, ref) => (bid ? { ...packView(bid, packs(F)[bid]).orders.find(o => o.ref === ref), channel: packs(F)[bid].channel } : picksOf(F).find(o => o.ref === ref))); }
+  if (name === 'factory') { const [{ packView }, S] = await Promise.all([import('../../functions/src/pack-view.js'), import('../../functions/src/stock-model.js')]), PR = db.m?.[data.brandId]?.products || {}; return demoFactory(F, user, data, save, (bid, ref) => (bid ? { ...packView(bid, packs(F)[bid]).orders.find(o => o.ref === ref), channel: packs(F)[bid].channel } : picksOf(F).find(o => o.ref === ref)), () => S.deskRows({ brand: b, settings: PR.config?.settings || {}, items: Object.entries(PR.items || {}).map(([id, x]) => ({ id, ...x })), remotes: Object.values(PR.remote || {}), tree: PR.config?.cats_salla?.list || [] })); }
   if (name === 'packing') {
     const P = packs(F), x = P[data.id];
     if (data.action === 'pickup') return pickAct(F, user, data, save);

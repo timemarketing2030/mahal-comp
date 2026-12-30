@@ -1029,7 +1029,7 @@ const packingRun = packingHandlers({ db, WS, HttpsError, notify: (...a) => notif
 }, pickup: pickupPress, members: () => allMembers() });
 export const packing = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, req => packingRun(req.auth, req.data || {}));
 // «طلبات المصنع»: اللي المجهز بعته يتصنّع، وداشبورد مستلم الطلبات في المصنع
-const factoryRun = factoryHandlers({ db, WS, HttpsError, notify: (...a) => notifyUsers(...a), clear: k => clearNotices(k), members: () => allMembers() });
+const factoryRun = factoryHandlers({ db, WS, HttpsError, notify: (...a) => notifyUsers(...a), clear: k => clearNotices(k), members: () => allMembers(), desk: id => deskOf(db, WS, id) });
 export const factory = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, req => factoryRun(req.auth, req.data || {}));
 
 // ===== أدوات سلة: حالة الطلب (تجهيز الطلبات) والسلات المتروكة وملف العميل والكوبونات (خدمة العملاء) =====
@@ -2263,6 +2263,7 @@ export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات س�
 export { pullSallaProducts } from './salla-status-sched.js';
 export { shipWatch } from './ship-watch.js'; // تنبيه قبل ميعاد شحن طلبات المنصات، وتصعيد اللي قرب يفوت
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
+import { deskOf } from './stock-desk.js';
 export { stockDesk } from './stock-desk.js'; // شاشة المخزون: «نفدت الكمية» والزيادة والتقليل على كل المنصات
 export { marketMessages } from './market-messages.js'; // رسايل عملاء أمازون من إيميل الوسيط كل 5 دقايق
 export { stockSync } from './stock.js'; // مخزون واحد لكل المنصات: البيع على أي منصة بيخصم من الكتالوج ويتبعت للباقي // سحب منتجات سلة كل 6 ساعات

@@ -9,8 +9,8 @@ import { CH_NAME, noLabelYet } from './channel-issue-model.js';
 import { bundleId } from './bundles.js';
 import { pickupChecks } from './normalize/salla.js';
 import { listPickups, pickupView } from './pickup-view.js';
-import { attach, isFor, jobView, openJobs } from './factory-model.js';
-import { assertHere, shopFactory } from './factory.js';
+import { attach, attachMade, isFor, jobView, notIn, openJobs } from './factory-model.js';
+import { assertHere, backJobs, readyKeyOf, shopFactory } from './factory.js';
 
 export { packView };
 export const PACK_MOD = 'packing';
@@ -114,9 +114,9 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
     const mine = me.brands?.[brandId]?.modules?.[PACK_MOD] === 'packer';
     // عدّاد «صفحتي»: كام تجميعة لسه مفتوحة وكام طلب لسه من غير علامة. مابيسجّلش «شافها».
     if (action === 'count') {
-      const jobs = await openJobs(db, WS, brandId), [s, picks] = await Promise.all([recent(brandId, jobs), db.collection(`${WS}/brands/${brandId}/pickups`).where('open', '==', true).get()]);
+      const [jobs, made] = await Promise.all([openJobs(db, WS, brandId), backJobs(db, WS, brandId)]), [s, picks] = await Promise.all([recent(brandId, jobs), db.collection(`${WS}/brands/${brandId}/pickups`).where('open', '==', true).get()]);
       const live = s.map(d => ({ ...d.data(), id: d.id })).filter(b => b.pack && b.pack.status !== 'done');
-      return { pickups: picks.docs.length, open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)] && !jobs.some(j => isFor(j, b.id, o.ref))).length, 0), factory: jobs.length, factoryReady: jobs.filter(j => j.status === 'ready').length, fresh: live.filter(b => !b.pack.seenAt).length };
+      return { pickups: picks.docs.length, open: live.length, orders: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)] && !jobs.some(j => isFor(j, b.id, o.ref))).length, 0), factory: jobs.length, factoryReady: live.reduce((n, b) => n + (b.orders || []).filter(o => !b.pack.ticks?.[String(o.ref)] && made.some(j => isFor(j, b.id, o.ref)) && !jobs.some(j => isFor(j, b.id, o.ref))).length, 0) + picks.docs.filter(d => made.some(j => isFor(j, '', d.id)) && !jobs.some(j => isFor(j, '', d.id))).length, fresh: live.filter(b => !b.pack.seenAt).length };
     }
     if (action === 'list') {
       const fac = await shopFactory(db, WS, brandId, members), [s, picks] = await Promise.all([recent(brandId, fac.jobs), listPickups(db, WS, brandId)]);
@@ -124,7 +124,8 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
       // «شافها» بتتسجل للمجهز نفسه بس، مش لما مدير يبص على الشاشة
       if (mine) await Promise.all(rows.filter(d => !d.data().pack.seenAt).map(d => d.ref.update({ 'pack.seenAt': new Date().toISOString() })));
       const named = await bundleNamer(db, `${WS}/brands/${brandId}`, rows.map(d => d.data()));
-      return { factory: { ...fac, jobs: fac.jobs.map(jobView) }, pickups: attach(picks.map(pickupView), fac.jobs), bundles: rows.map(d => packView(d.id, named(d.data()))).map(b => ({ ...b, orders: attach(b.orders, fac.jobs, b.id) })).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+      const { made = [], not = [], ...rest } = fac, all = (l, bid = '') => attachMade(attach(l, fac.jobs, bid), made, bid), pv = picks.map(pickupView), views = rows.map(d => packView(d.id, named(d.data())));
+      return { factory: { ...rest, jobs: fac.jobs.map(jobView), not: notIn([...pv, ...views.flatMap(b => b.orders)], not) }, pickups: all(pv), bundles: views.map(b => ({ ...b, orders: all(b.orders, b.id) })).sort((a, b) => String(b.at).localeCompare(String(a.at))) };
     }
     // «طلبات مشحونة»: التجميعات اللي فيها طلب اتجهز على الأقل (الشاشة بتعرض اللي اتجهز منها بس، والبحث هناك)
     if (action === 'shipped') {
@@ -167,6 +168,7 @@ export function packingHandlers({ db, WS, HttpsError, notify, clear, files, pick
       const r = String(data.ref || '');
       if (!(b.orders || []).some(o => String(o.ref) === r)) throw new HttpsError('invalid-argument', 'الطلب مش في التجميعة دي');
       let st; try { if (data.on) await assertHere(db, WS, brandId, String(id), r); st = await setTick(db, ref, { ...b, doneBy: me.name || email }, r, !!data.on); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+      if (data.on && b.pack.reopenedAt) await clear(readyKeyOf(brandId, String(id), r)).catch(() => {});
       if (st.done) await closed([]);
       if (st.reopened && b.pack.by !== email) await notify([b.pack.by], { type: 'order', title: `↩️ طلب رجع للتجهيز (${r})`, body: `${me.name || email} رجّعه، والتجميعة ${id} اتفتحت تاني.`, link: `#/${brandId}/fulfillment`, brandId }, by).catch(e => console.warn('pack reopen', e.message));
       return { ok: true, ...st };

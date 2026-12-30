@@ -10,7 +10,7 @@ import { giftCard, pickupCard, toFile, saveFiles } from './fulfillment-files.js'
 import { carrierOf } from '../shared/channel-issue-model.js';
 import { rulesFor, chIcon } from './channel-issue.js';
 import { pickupDesk } from './pickup-desk.js';
-import { factorySide } from './factory-send.js';
+import { factorySide, madeTag } from './factory-send.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
@@ -126,7 +126,7 @@ export async function render({ store, brand, role }) {
     live && o.factory ? h('span', { class: 'fc-ic' }, '🏭') : live ? h('input', { type: 'checkbox', checked: o.ready, disabled: !can, 'aria-label': `طلب ${o.ref} جهز`, onchange: e => tick(b, o, e.target.checked) }) : h('span', {}, '✅'),
     h('div', {}, h('div', { class: 'pk-ref' }, h('b', {}, o.ref), o.gift ? ' 🎁' : '', o.pickup ? h('span', { class: 'pk-paid' + (o.paid ? '' : ' due') }, o.paid ? '✅ مدفوع' : '💵 غير مدفوع') : null, h('span', { class: 'muted small' }, [o.customer, o.city].filter(Boolean).map(x => ' · ' + x).join(''))),
       live ? null : h('div', { class: 'small' }, o.readyAt ? `اتجهز ${fmt(o.readyAt, { weekday: 'long', day: 'numeric', month: 'long' })} · ${fmt(o.readyAt, { hour: 'numeric', minute: '2-digit' })}${o.ready ? '' : ' (اتقفل مع التجميعة من غير علامة)'}` : 'اتجهز'),
-      itemsBox(b, o),
+      live ? madeTag(o) : null, itemsBox(b, o),
       o.pickup ? h('div', { class: 'pk-pick' + (o.paid ? '' : ' due') }, o.paid ? '🏬 استلام من الفرع' : `🏬 استلام من الفرع · حصّل ${o.due} ${curSign()}`) : null,
       o.courier || o.tracking ? h('div', { class: 'muted small' }, '🚚 ', [o.courier, o.tracking].filter(Boolean).join(' · ')) : null,
       live && o.factory ? F.strip(o) : null, live ? F.sendBtn(o, b.id) : null,

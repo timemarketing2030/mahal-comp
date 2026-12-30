@@ -357,7 +357,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     if (r) stat?.set('packing.open', (r.open || 0) + (r.pickups || 0));
     const own = pk !== 'manager', href = `#/${brand.id}/packing`;
     if (r?.pickups) out.push({ icon: '🏬', text: own ? 'استلام من الفرع مستني تأكيدك' : 'استلام من الفرع مستني العميل', count: r.pickups, href, ...(own ? {} : { kind: 'team' }) });
-    if (r?.factoryReady) out.push({ icon: '🏭', text: own ? 'طلبات المصنع خلّصها، استلمها' : 'طلبات خلصت في المصنع ومستنية المحل', count: r.factoryReady, href, ...(own ? { warn: true } : { kind: 'team' }) });
+    if (r?.factoryReady) out.push({ icon: '🏭', text: own ? 'طلبات رجعت من المصنع، كمّل تجهيزها' : 'طلبات رجعت من المصنع ولسه عند المجهز', count: r.factoryReady, href, ...(own ? { warn: true } : { kind: 'team' }) });
     if (!r?.open) return;
     out.push(own ? { icon: '📥', text: 'تجميعات مستنية تجهيزك', count: r.open, href, warn: r.fresh > 0 } : { icon: '📥', text: 'تجميعات لسه عند مجهز المحل', count: r.open, href, kind: 'team' });
     if (own && r.orders) out.push({ icon: '📦', text: 'طلبات لسه ماتعلّمتش «جهز»', count: r.orders, href });
@@ -367,10 +367,15 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
   if (on('factory') && fc && fc !== 'viewer') jobs.push((async () => {
     const r = await store.call('factory', { brandId: brand.id, action: 'count' }), own = member.brands?.[brand.id]?.modules?.factory === 'receiver', href = `#/${brand.id}/factory`, n = (r?.fresh || 0) + (r?.making || 0);
     stat?.set('factory.open', n);
+    if (r?.mats && member.isAdmin) out.push({ icon: '🧴', text: 'خامات ناقصة في المصنع', count: r.mats, href, tab: 'factory:mats', warn: true });
     if (n) out.push({ icon: '🏭', text: own ? 'طلبات مستنية تتصنّع' : 'طلبات في المصنع', count: n, href, ...(own ? { warn: r.fresh > 0 } : { kind: 'team' }) });
   })().catch(() => {}));
   // المخزون: المنتجات اللي قربت تخلص (نفس حد شاشة المخزون) عشان مسؤول المخزون يلحقها
   const sk = roleIn(member, brand.id, 'stock');
+  if (on('stock') && on('factory') && sk === 'keeper') jobs.push((async () => {
+    const n = (await store.call('factory', { brandId: brand.id, action: 'count' }))?.stockReady;
+    if (n) out.push({ icon: '🏭', text: 'المصنع خلّصها، زوّدها على المخزون', count: n, href: `#/${brand.id}/stock`, warn: true });
+  })().catch(() => {}));
   if (on('stock') && (sk === 'keeper' || sk === 'manager')) jobs.push((async () => {
     const d = await store.call('stockDesk', { brandId: brand.id, action: 'list' });
     const LOW = 3, low = (d?.rows || []).filter(r => r.status !== 'out' && (r.variants?.length ? r.variants.some(v => v.qty != null && v.qty > 0 && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW));

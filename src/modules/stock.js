@@ -5,6 +5,7 @@
 import { h, empty } from '../core/ui.js';
 import { uiConfirm, uiError, uiAlert, uiRows, uiPrompt, uiForm } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
+import { stockSide } from './factory-send.js';
 import { CONNECTORS } from '../connectors/index.js';
 
 const LOW = 3, PAGE = 40, STALE = 15 * 60e3;
@@ -184,6 +185,9 @@ export async function render({ store, brand, role }) {
     return h('details', { class: 'stk-prices', open: role === 'manager' && wait.length > 0 }, h('summary', {}, '🏷️ طلبات تعديل السعر', wait.length ? h('span', { class: 'stk-n' }, String(wait.length)) : null),
       h('div', { class: 'stk-ideas' }, [...wait, ...rest].map(priceCard)));
   };
+  // «🏭 اطلب تصنيع» من غير طلب عميل، واللي خلص بيتزوّد من هنا (factory-send.js)
+  const MK = stockSide({ store, brand, can, redraw: () => draw(), rowOf: ref => d.rows.find(r => r.ref === ref), where: (r, v) => names([d.home, ...(v || r).on]),
+    add: async (r, vid, n) => { const bad = failed(await call('change', { ref: r.ref, vid: vid || null, mode: 'add', n })); await reload(); bad.length ? uiAlert(`⚠️ اتزوّد على ${shop} بس فيه منصات ماتحدّثتش:\n${bad.join('\n')}`) : toast(`✅ «${r.name}» زاد ${n}`); } });
   const shopCard = r => {
     const out = isOut(r), open = r.qty == null || r.variants.length > 0;
     const toPool = () => { ui.tab = 'pool'; ui.q = r.name; ui.f = 'all'; ui.cat = ''; ui.sub = ''; draw(); };
@@ -199,7 +203,7 @@ export async function render({ store, brand, role }) {
     return h('article', { class: 'stk-card st-' + state(r) + (dirty ? ' dirty' : '') }, pic(r), h('div', { class: 'stk-in' },
       h('div', { class: 'stk-name', dir: 'auto', title: r.name }, r.name), priceLine(r),
       direct ? h('div', { class: 'stk-act' }, h('div', { class: 'stk-qty st-' + state(r) }, stepper(r), out ? h('b', {}, 'نفد') : r.qty == null ? 'مفتوحة' : ''), out ? null : h('button', { class: 'stk-btn stop', onclick: e => flip(r, 'out', e.target) }, '⛔ نفد'))
-        : h('div', { class: 'stk-act' }, qtyBox(r), btn)));
+        : h('div', { class: 'stk-act' }, qtyBox(r), btn), MK.row(r, !!ui.q.trim())));
   };
 
   // ─── المخزون ───
@@ -363,7 +367,7 @@ export async function render({ store, brand, role }) {
       role === 'manager' && Array.isArray(d.cats) && ui.cat && ui.cat !== NONE ? h('div', { class: 'stk-home small' }, d.homeCat === ui.cat
         ? [h('span', {}, '⭐ الشاشة بتفتح على القسم ده عند الكل'), h('button', { class: 'link', onclick: () => setHome('') }, 'شيله')]
         : h('button', { class: 'link', onclick: () => setHome(ui.cat) }, '☆ خلّي الشاشة تفتح على القسم ده')) : '',
-      pool ? '' : pricePanel(),
+      pool ? '' : MK.panel(), pool ? '' : pricePanel(),
       h('div', { class: 'stk-meta small muted' }, h('span', {}, refreshing ? `بيجيب آخر مخزون من ${shop}…` : `آخر تحديث من ${shop}: ${fmtAt(d.at)}`), h('button', { class: 'link', disabled: refreshing || saving, onclick: () => refresh() }, '🔄 حدّث')));
     drawList(); body.replaceChildren(list, ...(pool && role === 'manager' ? [moves()] : [])); saveBar();
   }
@@ -376,7 +380,7 @@ export async function render({ store, brand, role }) {
     } }, h('summary', {}, '🧾 آخر الحركات'), ul);
   }
   draw();
-  loadPrices();
+  loadPrices(); MK.load();
   if (role === 'manager') loadIdeas(); // عدّاد «مستني اعتمادك» على التاب
   // القايمة قديمة؟ تتحدّث لوحدها والشاشة مفتوحة
   if (!d.at || Date.now() - Date.parse(d.at) > STALE) refresh(true);
