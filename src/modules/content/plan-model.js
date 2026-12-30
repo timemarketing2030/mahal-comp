@@ -33,10 +33,14 @@ export const draftRows = rows => rows.map(r => { const o = blank(); PL_F.forEach
 // حالة خطة الشهر من قطع الاستوديو: none | plan_draft | plan_review | plan_ok | live (اتعتمدت واتوزعت)
 export function planState(ideas, month) {
   const items = ideas.filter(i => String(i.plan) === month);
-  if (!items.length) return { state: 'none', items };
-  const st = String(items[0].stage);
-  return { state: ['plan_draft', 'plan_review', 'plan_ok'].includes(st) ? st : 'live', items };
+  if (!items.length) return { state: 'none', items, live: [] };
+  // خطة معتمدة واتضاف عليها جزء: الحالة للجزء اللي لسه بيتراجع، والمعتمد في live
+  const wait = items.filter(i => ['plan_draft', 'plan_review', 'plan_ok'].includes(String(i.stage))), live = items.filter(i => !wait.includes(i));
+  return wait.length ? { state: String(wait[0].stage), items: wait, live } : { state: 'live', items, live };
 }
+// الإضافة على خطة معتمدة مسودتها في مستند لوحده جنب مسودة الشهر، وأرقام قطعها بتكمّل بعد آخر رقم معتمد
+export const addId = month => month + '~add';
+export const lastNo = items => Math.max(0, ...items.map(i => parseInt(String(i.id).split('-').pop(), 10) || 0));
 // قطع الخطة ← سطور بشكل المسودة (لو الخطة اترفعت من شيت ومفيش مسودة)
 export function itemsAsRows(items, draft = []) {
   return items.map(i => { const n = parseInt(String(i.id).split('-').pop(), 10), x = draft.find(r => Number(r.n) === n) || {};

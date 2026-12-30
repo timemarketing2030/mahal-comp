@@ -28,7 +28,7 @@ export function planTasks(rows, rules, brandId, today) {
   const cur = today.slice(0, 7), next = nextM(today);
   // 1) الخطة نفسها: الشهر الجاي دايمًا، والحالي لو خطته لسه ماتعتمدتش
   if (!T.off) for (const month of [cur, next]) {
-    const mine = items.filter(i => i.plan === month), st = mine.length ? mine[0].stage : month === next ? 'plan_draft' : '';
+    const mine = items.filter(i => i.plan === month), st = mine.length ? (mine.find(i => PLAN_STAGES.includes(i.stage)) || mine[0]).stage : month === next ? 'plan_draft' : '';
     if (!PLAN_STAGES.includes(st)) continue;
     put(STAGES[st].role, st, { month, step: true, left: 1, title: `${PLAN[st][0]} ${nm(month)}`, due: planDates(month, T)[st],
       details: `${PLAN[st][1]}\nالخطة كلها لازم تبقى معتمدة يوم ${dayName(planDates(month, T).plan_ok)}.` });
