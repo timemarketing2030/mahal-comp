@@ -20,7 +20,7 @@ import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js'
 import { pickupDesk } from './pickup-desk.js';
 import { fillOpen, listenFill } from './order-fill.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
-import { CARRIERS, carrierOf, bundleGaps, channelHold, payNeed, deskHold, noteHold } from '../shared/channel-issue-model.js';
+import { CARRIERS, carrierOf, bundleGaps, channelHold, payNeed, deskHold, noteHold, NAMED } from '../shared/channel-issue-model.js';
 import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
 
 const ago = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -30,7 +30,7 @@ const co = c => String(c || '').replace(/\s*←.*$/, ''); // اللوحة بتك
 const now = c => { const m = String(c || '').match(/←\s*(.+)$/); return (m ? m[1] : String(c || '')).trim(); }; // الشركة اللي عليها الطلب دلوقتي
 
 const orderUrl = (b, o) => (b.channel === 'salla' ? sallaOrderUrl(o.id, o.admin) : o.admin || null);
-const itemLine = i => `${i.name}${i.qty > 1 ? ' × ' + i.qty : ''}${i.opts?.length ? ` (${optsText(i)})` : ''}`;
+const itemLine = i => `${i.name}${i.our ? ` (عندنا: ${i.our})` : ''}${i.qty > 1 ? ' × ' + i.qty : ''}${i.opts?.length ? ` (${optsText(i)})` : ''}`;
 
 export async function render(ctx) {
   const { brand, store, role, member } = ctx;
@@ -387,7 +387,7 @@ export async function render(ctx) {
   function prepHtml(list, c = 'amazon') {
     const nm = CONNECTORS[c]?.name || c;
     const one = o => `<section class="o"><h2>${esc(nm)} ${esc(o.number)}</h2><div class="m">${esc(o.city)}${o.at ? ' · ' + esc(String(o.at).slice(0, 10)) : ''}</div>
-      ${o.items.map(i => `<div class="it">${i.img ? `<img src="${i.img}">` : '<div class="no">مفيش صورة</div>'}<div><b>${esc(i.name)}</b><div class="q">الكمية: ${esc(i.qty)}</div><div class="m">${esc(i.sku)} ${esc(i.asin)}</div></div></div>`).join('')}</section>`;
+      ${o.items.map(i => `<div class="it">${i.img ? `<img src="${i.img}">` : '<div class="no">مفيش صورة</div>'}<div><b>${esc(i.name)}</b>${i.our ? `<div class="q">عندنا: ${esc(i.our)}</div>` : ''}<div class="q">الكمية: ${esc(i.qty)}</div><div class="m">${esc(i.sku)} ${esc(i.asin)}</div></div></div>`).join('')}</section>`;
     return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>تجهيز ${esc(nm)} ${list.length}</title><style>
       body{font-family:system-ui,Tahoma,sans-serif;margin:0;color:#222}.o{page-break-after:always;padding:24px 28px;max-width:720px;margin:auto}
       h2{margin:0 0 4px}.m{color:#666;font-size:.9em}.it{display:flex;gap:16px;align-items:center;border:1px solid #ddd;border-radius:8px;padding:10px;margin-top:12px}
@@ -589,6 +589,13 @@ export async function render(ctx) {
     busy = true; draw();
     try { await store.call('bundles', { brandId: brand.id, action: 'itemName', channel: c, key: i.productRef || i.sku || i.nameOrig, orig: i.nameOrig, name: t.trim() }); await loadOthers(); toast('الاسم اتحفظ لكل طلبات المنتج ده'); }
     catch (e) { uiError(e.message); } finally { busy = false; draw(); } } }, a.length > 1 ? `✏️ اسم المنتج ${k + 1}` : '✏️ اسم المنتج'));
+  // المنتج ده اسمه إيه عندنا؟ بيتحفظ للمنتج، فيظهر في كل طلباته هنا وعند المجهز
+  const ourBtns = (c, o) => role === 'viewer' || !NAMED.includes(c) || !Array.isArray(o.items) ? [] : o.items.map((i, k, a) => h('button', { class: 'btn small', disabled: busy, onclick: async () => {
+    const t = await uiPrompt(`المنتج ده اسمه إيه عندنا؟\nاسمه على ${chLabel(c)}: ${i.name}`, i.our || '', { title: 'اسمه عندنا', long: true, ok: 'احفظ', placeholder: 'اكتب كوده في المتجر (زي Mkh_029) والاسم والصورة هييجوا لوحدهم، أو اكتب الاسم' });
+    if (t === null || t.trim() === (i.our || '')) return;
+    busy = true; draw();
+    try { await store.call('bundles', { brandId: brand.id, action: 'ourName', channel: c, rows: [{ key: i.productRef || i.sku || i.nameOrig || i.name, our: t.trim() }] }); await loadOthers(); toast('اتحفظ، وهيظهر في كل طلبات المنتج ده'); }
+    catch (e) { uiError(e.message); } finally { busy = false; draw(); } } }, a.length > 1 ? `🏷️ اسم المنتج ${k + 1} عندنا` : '🏷️ اسمه عندنا'));
   function noteBox(p) {
     const n = p.note, edit = role !== 'viewer';
     const ask = async hold => { const t = await uiPrompt(hold ? `توقف الطلب ${p.ref}؟ مش هيتصدر لحد ما حد يفكّه.` : `ملاحظة على الطلب ${p.ref}`, n?.text || '', { long: true, placeholder: hold ? 'السبب، مثلًا: مستنيين رد العميل' : 'مثلًا: غلّفه كويس', ok: hold ? 'وقّفه' : 'احفظ', check: v => (hold && !v ? 'اكتب السبب عشان اللي بعدك يعرف.' : null) });
@@ -849,7 +856,7 @@ export async function render(ctx) {
           o.shipDue ? dueChip(o, c) : late_(o.createdAt, r) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null],
         items: orderItems(store, brand.id, { ...o, items: Array.isArray(o.items) ? o.items.map(i => ({ ...i, image: i.image || bd?.images?.[i.productRef || i.sku] })) : o.items }, 4, curSign()),
         state: why ? '⚠️ ' + why : own ? '✓ جاهز للإصدار' : '✓ جاهز للتجميعة',
-        more: [payBtn(o), bd ? handoffLine({ ref: o.number, ch: c, handoff: bd.handoffs?.[o.number] }) : null, bd?.handoffs && !deskHold(bd.handoffs[o.number]) ? askDesk(c, o.number) : null, bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o),
+        more: [payBtn(o), bd ? handoffLine({ ref: o.number, ch: c, handoff: bd.handoffs?.[o.number] }) : null, bd?.handoffs && !deskHold(bd.handoffs[o.number]) ? askDesk(c, o.number) : null, bd ? noteBox({ ref: o.number, ch: c, note: bd.notes?.[o.number] }) : null, ...nameBtns(c, o), ...ourBtns(c, o),
           why || !can ? null : own ? (live(own) ? h('button', { class: 'btn small', disabled: busy, onclick: () => issueChannel(c, [String(o.number)]) }, 'صدّره دلوقتي') : null)
             : h('button', { class: 'btn small', disabled: busy, onclick: () => addOne([o], `تضيف الطلب ${o.number} للتجميعة؟`, { ok: 'ضيفه' }) }, 'ضيفه للتجميعة دلوقتي')] }); };
     // السحب من المنصة نفسها لمدير الطلبات ومدير النظام (نفس شرط السيرفر)، وغيرهم بيقرا آخر حاجة اتسحبت

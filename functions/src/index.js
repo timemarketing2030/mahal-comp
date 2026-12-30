@@ -70,7 +70,7 @@ import * as J from './journey.js';
 import { channelMeta } from './channel-meta.js';
 import { prepImages } from './prep-media.js';
 import { loadAiConfig } from './ai-config.js';
-import { setItemName } from './item-names.js';
+import { setItemName, setOurNames } from './item-names.js';
 import { CH_NAME } from './channel-issue-model.js';
 import * as adsApi from './ads-oauth.js';
 import * as oneupApi from './oneup.js';
@@ -904,6 +904,14 @@ export const bundles = onCall({ region: 'europe-west1', timeoutSeconds: 300, mem
       if (!CHANNEL_PREP[ch]) throw new HttpsError('invalid-argument', 'منصة مش معروفة');
       const r = await setItemName(db, WS, brandId, ch, req.data || {}, PREP_OPEN).catch(e => { throw new HttpsError('failed-precondition', String(e.message || e)); });
       await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `عدّل اسم منتج في طلبات ${CH_NAME[ch] || ch}: ${r.name}`.slice(0, 300) });
+      return r;
+    }
+    if (action === 'ourName') { // اسم المنتج عندنا، بيظهر جنب اسمه على المنصة في الطلب وعند المجهز
+      if (who.role === 'viewer') throw new HttpsError('permission-denied', 'للمشاهدة بس.');
+      const ch = String(req.data?.channel || '');
+      if (!CHANNEL_PREP[ch]) throw new HttpsError('invalid-argument', 'منصة مش معروفة');
+      const r = await setOurNames(db, WS, brandId, ch, req.data?.rows, PREP_OPEN).catch(e => { throw new HttpsError('failed-precondition', String(e.message || e)); });
+      await db.collection(`${WS}/events`).add({ type: 'fulfillment', brandId, by: who.email, at: new Date(), text: `حدّد اسم ${r.count === 1 ? 'منتج' : r.count + ' منتج'} عندنا في طلبات ${CH_NAME[ch] || ch}` });
       return r;
     }
     if (action === 'receipt') { // إيصال التحويل البنكي من طلب سلة، لرسالة المالك
