@@ -4326,6 +4326,17 @@ export const callToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, 
     if (!k) throw new HttpsError('failed-precondition', 'المكالمات لسه مش متربطة.');
     return calls.hostRun(k, id, acts);
   }
+  // عضو في المكالمة بيضيف ناس من الفريق: إذن دخول جاهز (من غير طلب)، ولو المحادثة اجتماع بيتضافوا لأعضائه فيشوفوا شاته
+  if (req.data?.invite) {
+    if (!inChat || c.kind === 'dm') throw new HttpsError('permission-denied', 'الإضافة لأعضاء المكالمة بس.');
+    const list = calls.inviteList(req.data.invite, me.email);
+    if (!list.length) throw new HttpsError('invalid-argument', 'اختار حد تضيفه.');
+    const ppl = (await db.getAll(...list.map(e => db.doc(`${WS}/members/${e}`)))).filter(d => d.exists).map(d => ({ email: d.id, name: String(d.data().name || '') }));
+    if (!ppl.length) throw new HttpsError('not-found', 'اللي اخترتهم مش في فريق المنصة.');
+    await ref.set({ callKnocks: Object.fromEntries(ppl.map(p => [calls.knockKey(p.email), { email: p.email, name: p.name, at: new Date(), by: me.email, ok: true }])),
+      ...(c.kind === 'group' && doc?.meeting ? { members: FieldValue.arrayUnion(...ppl.map(p => p.email)) } : {}) }, { merge: true });
+    return { invited: ppl.map(p => p.email) };
+  }
   // عضو بيرد على طلب دخول: سماح (ولو المحادثة اجتماع بيتضاف لأعضائه فيشوف شاته) أو رفض
   if (req.data?.admit) {
     if (!inChat) throw new HttpsError('permission-denied', 'السماح لأعضاء المحادثة بس.');

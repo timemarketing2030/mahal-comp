@@ -460,7 +460,6 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .side .me .me-name { display:flex; align-items:center; gap:8px; color:#fff; text-decoration:none; min-width:0; overflow-wrap:anywhere; } .side .me .av { width:30px; height:30px; font-size:.85em; background:rgba(255,255,255,.18); }
 .my-top { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-bottom:14px; } .my-top .av { width:76px; height:76px; font-size:1.8em; background:var(--oud,#7a5c3e); }
 .my-line { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin:10px 0; } .my-line .field { flex:1 1 180px; min-width:0; } .my-line input { width:100%; box-sizing:border-box; }
-.my-quiet { display:flex; flex-wrap:wrap; gap:10px; margin:4px 0; } .my-quiet .field { flex:0 1 130px; }
 .my-roles { list-style:none; margin:0; padding:0; } .my-roles li { padding:10px 0; border-bottom:1px solid var(--line); } .my-roles li:last-child { border:0; } .my-roles .chips { margin-top:6px; }
 .chat-pane { display:flex; flex-direction:column; min-height:0; min-width:0; background:#f6f3ec; }
 .chat-head { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--card,#fff); border-bottom:1px solid var(--line,#e5e1d8); }
@@ -1692,3 +1691,9 @@ dialog.tf-view { width:100vw; max-width:none; max-height:none; margin:0; padding
 .tw-l { list-style:none; margin:0; padding:0; } .tw-l li { display:flex; align-items:center; gap:12px; padding:10px 0; } .tw-l li + li { border-top:1px solid var(--line); } .tw-l li > div { flex:1; min-width:0; overflow-wrap:anywhere; } .tw-l li > div small { display:block; }
 .tw-l img, .tw-ic { flex:none; width:44px; height:44px; border-radius:10px; object-fit:cover; background:#f7f5f0; } .tw-ic { display:grid; place-items:center; font-size:1.3em; } .tw .btn { flex:none; min-height:40px; padding:8px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); text-decoration:none; }
 .tw-at { margin:2px 0; } .tw details { margin-top:8px; } .tw summary { min-height:40px; display:flex; align-items:center; cursor:pointer; font-weight:600; } .tc-none { padding:10px 12px; border-radius:10px; background:#fff3dc; }
+
+/* المكالمة: لوحة «ضيف حد» */
+.ca-q { margin:0 10px; min-height:42px; border-radius:10px; border:0; background:#34383f; color:#fff; font:inherit; padding:0 12px; min-width:0; }
+.ca-list { display:flex; flex-wrap:wrap; gap:6px; padding:0 10px; max-height:30vh; overflow:auto; } .ca-none { color:#9aa3ad; padding:6px 2px; }
+.ca-p { border:0; background:#34383f; color:#fff; font:inherit; border-radius:999px; min-height:40px; padding:4px 12px; cursor:pointer; display:flex; align-items:center; gap:6px; max-width:100%; } .ca-p b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ca-p.on { background:var(--accent); color:#16181c; }
+.ca-go { background:var(--accent); color:#16181c; font-weight:700; text-align:center; } .ca-go:disabled { background:#34383f; color:#9aa3ad; cursor:default; }
