@@ -4,6 +4,7 @@ import { h } from '../core/ui.js';
 import { uiSheet, uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { doneToast } from '../core/task-undo.js';
+import { approved } from '../core/task-land.js';
 import { isLeader } from '../core/permissions.js';
 import { parseWork, dueText, dayKey, TODO_MAX } from '../core/todo-model.js';
 import { loadDueRules, autoDue } from '../core/task-due.js';
@@ -124,7 +125,7 @@ export function todoCard({ store, m, me, judge, ro = false, errText = e => e.mes
         if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مهمة فرعية واحدة' : left + ' مهام فرعية'} ماتعلّمتش.`, { title: 'تقفل البند كله؟', ok: 'اقفله' })) return;
         await done(b, t);
       }),
-      judge && t.state === 'done' ? h('button', { type: 'button', class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ev.currentTarget, { action: 'approve', id: t.id }); } }, '👍 اعتمد') : null,
+      judge && t.state === 'done' ? h('button', { type: 'button', class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ev.currentTarget, { action: 'approve', id: t.id }).then(r => r && approved(store, t, () => {}, r)); } }, '👍 اعتمد') : null,
       S.length && !on ? h('ul', { class: 'td-steps' }, S.map((s, i) => h('li', { class: s.done ? 'done' : '' }, tick(!!s.done, s.text, !mine, async b => {
         const r = await run(b, { action: 'step', id: t.id, step: s.id, done: !s.done });
         if (r && !s.done && left === 1) await done(b, t);

@@ -504,7 +504,8 @@ async function requestDialog(env, cfg, who, r) {
     const made = state.items.filter(i => i.journey?.req === r.code);
     inner.replaceChildren(...[h('h3', {}, `📝 ${r.code} · ${r.name}`),
       h('div', { class: 'ro' }, r.category ? [h('b', {}, 'القسم: '), r.category, ' · '] : null, r.notes ? [h('b', {}, 'ملاحظات: '), h('span', { style: 'white-space:pre-line' }, r.image ? r.notes.replace(/\nالصورة: \S+$/, '') : r.notes)] : null,
-        /^https:\/\//.test(r.image || '') ? h('a', { href: r.image, target: '_blank', rel: 'noopener', style: 'display:block;margin-top:8px' }, h('img', { src: r.image, alt: 'صورة الاقتراح', loading: 'lazy', style: 'max-width:160px;max-height:160px;border-radius:10px;display:block' })) : null),
+        /^https:\/\//.test(r.image || '') ? h('a', { href: r.image, target: '_blank', rel: 'noopener', style: 'display:block;margin-top:8px' }, h('img', { src: r.image, alt: 'صورة الاقتراح', loading: 'lazy', style: 'max-width:160px;max-height:160px;border-radius:10px;display:block' })) : null,
+        r.taskFiles?.length ? h('div', { class: 'ld-files' }, h('b', {}, '📎 الشغل المعتمد: '), r.taskFiles.filter(f => /^https:\/\//.test(f.url || '')).map(f => h('a', { href: f.url, target: '_blank', rel: 'noopener', title: f.name }, f.thumb ? h('img', { src: f.thumb, alt: f.name, loading: 'lazy' }) : h('span', { class: 'no-dialect', dir: 'auto' }, f.name || 'ملف')))) : null),
       h('div', { class: 'jr' }, h('div', { class: 'chips' }, J.stepsOn(cfg, 'request').map(s => {
         const st = J.stepState(cfg, r, s);
         const open = J.canStep(cfg, who, s.id) && s.kind !== 'pricing';

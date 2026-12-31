@@ -50,6 +50,9 @@ export function diffLog(a, b, me, now = new Date().toISOString()) {
   if (b.dueAsk && b.dueAsk.at !== a.dueAsk?.at) add('ask', { b: b.dueAsk.due, x: cut(b.dueAsk.why) });
   if (!moved && (a.follow || '') !== (b.follow || '')) add(b.follow ? 'follow' : 'unfollow', b.follow ? { b: b.followName || b.follow } : { a: a.followName || a.follow });
   if (a.approvedAt && !b.approvedAt && b.done) add('unok');
+  const la = a.landed, lb = b.landed;
+  if (lb?.state === 'done' && lb.at !== la?.at) add('land', { a: lb.kind, x: cut(lb.label, 120) });
+  else if (la?.state === 'done' && lb?.state !== 'done') add('unland', { a: la.kind, x: cut(la.label, 120) });
   if (a.followOkAt && !b.followOkAt && b.done && !moved) add('unok');
   if (a.cancelled && !b.cancelled) add('restore');
   if (a.startedAt && !b.startedAt && !moved && !b.cancelled && msOf(a.reworkAt) === msOf(b.reworkAt)) add('stop');

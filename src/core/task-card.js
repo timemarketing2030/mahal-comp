@@ -12,7 +12,9 @@ import { workView } from './task-files.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
 import { workDone } from './task-work.js';
-import { canNudge } from './permissions.js';
+import { canNudge, roleIn } from './permissions.js';
+import { landBox } from './task-land.js';
+import { PLACES } from '../shared/task-land.js';
 import { crewStrip, execFlow, takeBack, talkBox } from './task-crew.js';
 
 const PRIO = { high: '🔥 مهمة', normal: 'عادية', low: 'على مهلها' };
@@ -23,7 +25,7 @@ const day = d => d ? dayText(d) : 'من غير ميعاد';
 const LINE = {
   new: () => ['📨', 'نزّل المهمة'], view: () => ['👁️', 'شافها'], got: () => ['✋', 'استلمها'], start: () => ['▶️', 'بدأ شغل فيها'], stop: () => ['⏸️', 'وقّف الشغل فيها'],
   step: () => ['☑️', 'خلّص مهمة فرعية'], unstep: () => ['☐', 'رجّع مهمة فرعية مفتوحة'], addstep: () => ['➕', 'ضاف مهمة فرعية'], dropstep: () => ['➖', 'شال مهمة فرعية'],
-  file: () => ['📎', 'رفع'], unfile: () => ['🗑️', 'مسح'], done: () => ['✅', 'خلّصها'], reopen: () => ['↩️', 'رجّعها مفتوحة'], ok: () => ['👍', 'اعتمد الشغل'], okf: () => ['👁️', 'اعتمدها كمتابع'], exec: e => ['👥', 'ضاف ', e.b, ' ينفّذها، وبقى هو المتابع'], unexec: e => ['↩️', 'رجّعها عليه من ', e.a], follow: e => ['👁️', 'خلّى ', e.b, ' يتابعها'], unfollow: e => ['👁️', 'شال متابعة ', e.a], unok: () => ['↩️', 'لغى الاعتماد'], rework: () => ['↩️', 'طلب تعديل'],
+  file: () => ['📎', 'رفع'], unfile: () => ['🗑️', 'مسح'], done: () => ['✅', 'خلّصها'], reopen: () => ['↩️', 'رجّعها مفتوحة'], ok: () => ['👍', 'اعتمد الشغل'], okf: () => ['👁️', 'اعتمدها كمتابع'], exec: e => ['👥', 'ضاف ', e.b, ' ينفّذها، وبقى هو المتابع'], unexec: e => ['↩️', 'رجّعها عليه من ', e.a], follow: e => ['👁️', 'خلّى ', e.b, ' يتابعها'], unfollow: e => ['👁️', 'شال متابعة ', e.a], unok: () => ['↩️', 'لغى الاعتماد'], land: e => ['📍', `نزّل الشغل في ${PLACES[e.a]?.name || 'مكانه'}`], unland: e => ['↩️', `شال الشغل من ${PLACES[e.a]?.name || 'مكانه'}`], rework: () => ['↩️', 'طلب تعديل'],
   nudge: () => ['⏰', 'فكّره بيها'], ask: e => ['📅', `طلب وقت لحد ${day(e.b)}`], refuse: () => ['📅', 'ثبّت الميعاد'], due: e => ['📅', `غيّر الميعاد من ${day(e.a)} لـ ${day(e.b)}`],
   title: () => ['✏️', 'غيّر العنوان، وكان'], details: () => ['✏️', 'عدّل التفاصيل'], prio: e => ['✏️', `غيّر الأهمية من «${PRIO[e.a]}» لـ «${PRIO[e.b]}»`], where: e => ['✏️', `نقلها من قسم ${mod(e.a)} لـ ${mod(e.b)}`],
   assign: e => ['↪️', 'وجّهها من ', e.a, ' لـ ', e.b], cancel: () => ['🚫', 'المهمة اتلغت'], restore: () => ['↩️', 'رجّع المهمة بعد الإلغاء'],
@@ -85,6 +87,7 @@ export function openTask(task, { after = null } = {}) {
     body.replaceChildren(...[
       t.loadError ? h('p', { class: 'small' }, '⚠️ ' + t.loadError) : null,
       crewStrip(t),
+      full ? landBox(store, t, { me, ro, boss: !!(member?.isAdmin || member?.isOwner), after: touched, close: () => d.close(), sees: m => !!roleIn(member, t.brandId, m) }) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), t.follow && t.assignNote.by === t.follow ? ' طالب' : [' وجّهها من ', own(t.assignNote.from || '')], t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
       t.done ? files : null, t.done ? trace : null,

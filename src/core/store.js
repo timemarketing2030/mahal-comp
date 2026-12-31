@@ -119,6 +119,7 @@ function demoStore() {
       const demoLead = t => { const m = db.members.find(x => x.email === user?.email), r = m?.brands?.[t?.brandId]; return { boss: !!(m?.isOwner || m?.isAdmin), leads: (!!t?.follow && t.follow === user?.email) || !!r?.manager || r?.modules?.[t?.module] === 'manager' }; };
       const demoLog = (was, t) => { const l = TE.diffLog(was, t, { email: user?.email, name: user?.name || '' }); if (l.length) t.log = TE.nextLog(t.log, was, l); };
       if (name === 'taskFile') { // التجريبي: لينك/مسح/عرض شغل المهمة
+        if (data.action === 'land') { const t = (db.tasks || []).find(x => x.id === data.id), was = structuredClone(t), r = (await import('../demo/task-land.js')).demoLand(db, user, data, t, demoLead(t).boss, save); demoLog(was, t); save(); return r; }
         if (data.action === 'work') { const t = (db.tasks || []).find(x => x.id === data.id), W = await import('../shared/task-work.js'), J = await import('../modules/products/journey.js'); if (!t) throw new Error('المهمة مش موجودة.');
           return { rows: W.workRows(t, (db.events || []).filter(e => e.by === t.assignee), () => true).map(r => { const M = db.m?.[r.brandId]?.products || {}, doc = r.code && (M.requests?.[r.code] || Object.values(M.items || {}).find(i => i.sku === r.code)); return doc ? W.withDoc(r, doc, { email: t.assignee, where: J.whereIs(J.normalize(M.config?.journey || {}), doc).label }) : r; }) }; }
         const t = (db.tasks || []).find(x => x.id === data.id), no = ['get', 'talk', 'say'].includes(data.action) ? (t ? null : 'المهمة مش موجودة.') : TF.attachBlock(t, user?.email); if (no) throw new Error(no);
@@ -186,7 +187,7 @@ function demoStore() {
         }
         if (data.action === 'reopen' || data.action === 'unapprove') { // التجريبي: التراجع عن «خلصت» أو الاعتماد
           const t = (db.tasks || []).find(x => x.id === data.id), back = data.action === 'reopen'; if (!t || !t.done || (back ? t.approvedAt : !t.approvedAt && !t.followOkAt)) throw new Error('المهمة حالتها اتغيرت.');
-          Object.assign(t, back ? { done: false, doneAt: null, followOkAt: null } : !t.approvedAt ? { followOkAt: null, reviewers: [t.follow] } : { approvedAt: null, approvedBy: null });
+          Object.assign(t, back ? { done: false, doneAt: null, followOkAt: null } : !t.approvedAt ? { followOkAt: null, reviewers: [t.follow] } : { approvedAt: null, approvedBy: null }); if (!back && t.landed) (await import('../demo/task-land.js')).demoUnland(db, t);
           const to = back ? t.by : t.assignee;
           if (to && to !== user?.email) { const id = 'dm~' + [user?.email, to].sort().join('~'), at = new Date().toISOString(), text = back ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.' : '↩️ الاعتماد اتلغى (كان بالغلط). الشغل لسه بيتراجع، ومش مطلوب منك حاجة دلوقتي.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: back ? 'open' : 'done' }, at });
@@ -198,10 +199,11 @@ function demoStore() {
           const st = TC.judgeStep(t, user?.email, { judge: demoLead(t).leads, boss: demoLead(t).boss }); if (t.follow && !st) throw new Error('الاعتماد مش عندك دلوقتي.');
           if (data.action === 'approve' && st === 'follow') { Object.assign(t, { followOkAt: new Date().toISOString(), followOkBy: user?.email, followOkName: user?.name, reviewers: [t.by] }); save(); return { ok: true, state: 'done', step: st }; }
           t.followOkAt = data.action === 'approve' ? t.followOkAt : null;
+          const lands = data.action === 'approve' && (await import('../shared/task-land.js')).canLand(t); if (data.action !== 'approve' && t.landed) (await import('../demo/task-land.js')).demoUnland(db, t); if (lands) t.landed = { state: 'todo', at: new Date().toISOString() };
           if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null, startedAt: null, reworks: (t.reworks || 0) + 1, ...(t.files?.length ? { files: TF.reworkFiles(t.files, data.files) } : {}) });
           const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
           ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
-          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true, land: !!lands };
         }
         if (data.action === 'seen') { const n = new Date().toISOString(); for (const t of (db.tasks || []).filter(x => (data.view ? data.ids : [data.id]).includes(x.id) && x.assignee === user?.email)) { t.viewedAt ||= n; if (!data.view) t.seenAt ||= n; } save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);

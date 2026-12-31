@@ -1,7 +1,7 @@
 // وضع المهمة على الشاشة: واقفة فين ومن امتى وصاحبها شافها/استلمها ولا لأ. المنطق في functions/src/task-stage.js
 import { h } from './ui.js';
 import { uiError, uiPrompt } from './dialog.js';
-import { approveToast } from './task-undo.js';
+import { approved } from './task-land.js';
 import { taskStage, msOf } from '../shared/task-stage.js';
 import { kidsList } from './task-link.js';
 import { marked } from './task-files.js';
@@ -58,7 +58,7 @@ export function judgeBtns(store, t, after, big = false, step = '') {
     const note = action === 'rework' ? await uiPrompt(`محتاج يتعدّل إيه${ids.length ? ` في ${ids.length === 1 ? 'الملف اللي علّمت عليه' : `الـ ${ids.length} ملفات اللي علّمت عليهم`}` : ''}؟ هترجعله المهمة مفتوحة وهيوصله في الشات.`, '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }) : '';
     if (note === null || (action === 'rework' && !note.trim())) return;
     b.disabled = true;
-    try { await store.call('teamTask', { action, id: t.id, note, ...(ids.length ? { files: ids } : {}) }); await after(); if (action === 'approve') approveToast(store, t, after); } catch (err) { uiError(err.message); b.disabled = false; }
+    try { const r = await store.call('teamTask', { action, id: t.id, note, ...(ids.length ? { files: ids } : {}) }); await after(); if (action === 'approve') await approved(store, t, after, r); } catch (err) { uiError(err.message); b.disabled = false; }
   };
   return [h('button', { type: 'button', class: big ? 'primary' : 'tk-chat', title: first ? 'اعتمد، وتروح للي نزّلها يعتمد نهائي' : 'اعتمد الشغل', 'aria-label': 'اعتمد', onclick: run('approve') }, big ? (first ? '👍 اعتمد وابعتها' : '👍 اعتمد') : '👍'), h('button', { type: 'button', class: big ? 'btn' : 'tk-chat', title: 'رجّعها للتعديل', 'aria-label': 'رجّعها للتعديل', onclick: run('rework') }, big ? '↩️ محتاج تعديل' : '↩️')];
 }

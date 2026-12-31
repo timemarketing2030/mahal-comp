@@ -175,7 +175,7 @@ export function mediaItems(libRows, ideas) {
   out.forEach(r => { const i = byId[r.idea_id]; if (i) { r.title = i.final_idea || i.summary; r.stage = i.stage; } });
   ideas.forEach(i => { let a = []; try { a = JSON.parse(i.assets || '[]'); } catch {}
     a.forEach(x => { if (!x || (!x.id && !x.url) || have.has(String(x.id))) return; if (x.id) have.add(String(x.id));
-      out.push({ id: '', file_id: x.id || '', name: x.name || '', mime: x.mime || '', size: Number(x.size) || 0, url: x.url || (x.id ? `https://drive.google.com/file/d/${x.id}/view` : ''), kind: kindOf(x.mime), sub: x.sub === 'raw' ? 'raw' : 'final',
+      out.push({ id: '', file_id: x.id || '', name: x.name || '', mime: x.mime || '', size: Number(x.size) || 0, url: x.url || (x.id ? `https://drive.google.com/file/d/${x.id}/view` : ''), kind: kindOf(x.mime), ...(x.thumb ? { thumb: x.thumb } : {}), sub: x.sub === 'raw' ? 'raw' : 'final',
         idea_id: i.id, product: i.product || '', campaign: i.campaign || '', month: i.plan || day(i.publish_date).slice(0, 7) || day(x.at).slice(0, 7), status: '', note: '', by: x.by || '', by_email: '', at: x.at || '', title: i.final_idea || i.summary, stage: i.stage }); }); });
   return out.sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }

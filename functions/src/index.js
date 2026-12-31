@@ -92,6 +92,8 @@ import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
+import { lander } from './task-land-fn.js';
+import { landView } from './task-land.js';
 import { workRows, workWindow, withDoc, studioRow } from './task-work.js';
 import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, fixedDue, dueView } from './task-due.js';
 import { planSheetHandler } from './studio/sheet.js';
@@ -3022,10 +3024,12 @@ async function dropTaskFiles(id, files, parts = false) {
 // | {action: 'link', id, url, name?} | {action: 'drop', id, file} | {action: 'get', id}. بيرجّع { files }
 // {action: 'work', id} = اللي صاحبها عمله في المنصة من ساعة ما استلمها (task-work.js)
 // get = الكارت الكامل: الخصائص والسجل، وcan = اللي يقدر يعمله فيها (task-edit.js)
-export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+// الشغل المعتمد بينزل في مكانه (task-land-fn.js)
+const landing = lander({ db, WS, isBoss: m => ai.isBoss(m), readFile: async (id, f) => (await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/${f.id}`).download())[0] });
+export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
   if (!/^[\w-]{1,60}$/.test(id)) throw new HttpsError('invalid-argument', 'المهمة مش معروفة.');
-  const last = d.action === 'link' || d.action === 'drop' || (d.action === 'part' && Number(d.i) === Number(d.n) - 1);
+  const last = (d.action === 'land' && !d.list && !d.look) || d.action === 'link' || d.action === 'drop' || (d.action === 'part' && Number(d.i) === Number(d.n) - 1);
   return last ? withTaskLog(me, id, () => taskFileRun(me, d, id)) : taskFileRun(me, d, id);
 });
 async function taskFileRun(me, d, id) {
@@ -3034,8 +3038,9 @@ async function taskFileRun(me, d, id) {
     if (!t || (t.assignee !== me.email && t.by !== me.email && !ai.canJudgeTask(me, t.brandId, t.module) && !ai.seesTask(me, t, await followTeam(me)))) throw new HttpsError('not-found', 'المهمة مش موجودة.');
     if (d.action === 'work') return { rows: await taskWork(me, t) };
     if (d.action === 'talk' || d.action === 'say') return taskTalk(me, d, ref, t);
-    return { id, title: t.title, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, cancelled: !!t.cancelled, note: t.note || null, ...stageTimes(t), ...filesView(t), ...dueView(t), ...await taskFull(me, id, t) };
+    return { id, title: t.title, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, cancelled: !!t.cancelled, note: t.note || null, ...stageTimes(t), ...filesView(t), ...dueView(t), ...landView(t), ...await taskFull(me, id, t) };
   }
+  if (d.action === 'land') return landing.run(me, ref, t, d); // {id, look | list: النوع | place}
   const guard = x => { const no = attachBlock(x, me.email); if (no) throw new HttpsError('failed-precondition', no); };
   guard(t);
   // التسجيل على المهمة جوه transaction: الحالة ممكن تتغير والرفع شغال
@@ -3327,6 +3332,7 @@ async function teamTaskRun(req) {
       await postTaskTalk(me, t.by, { id: ref.id, ...t }, '↩️ رجعت في اعتمادي، ولسه براجع الشغل ده.', { push: false }).catch(e => console.warn('unfollow talk', e.message));
       return { ok: true, state: 'done' };
     }
+    await landing.undo(ref, t); // الأول: لو ماترجعش من مكانه الاعتماد بيفضل
     await ref.update({ approvedAt: null, approvedBy: null, approvedByName: null });
     if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: null }, chat.taskTalkText('unapprove'));
     return { ok: true, state: 'done' };
@@ -3415,14 +3421,15 @@ async function teamTaskRun(req) {
         await notifyUsers([sees], { type: 'task', key: 'taskdone:' + ref.id, title: `👁️ ${me.name || me.email} اعتمد شغل ${t.assigneeName || t.assignee} ومستني اعتمادك: ${t.title}`, body: note, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
         return { ok: true, state: 'done', step };
       }
-      await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email });
+      await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email, landed: landing.start(t) });
       await clearNotices('taskdone:' + ref.id).catch(() => {});
       if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
       if (t.follow && t.follow !== me.email) await notifyUsers([t.follow], { type: 'task', key: 'taskfollow:' + ref.id, title: `👍 ${me.name || me.email} اعتمد نهائي: ${t.title}`, body: note, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' }).catch(e => console.warn('follow ok', e.message));
-      return { ok: true, state: 'approved' };
+      return { ok: true, state: 'approved', land: !!landing.start(t) };
     }
     if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
     const later = reworkDue(t, await taskRulesOf(t.brandId), riyadhDay());
+    if (t.approvedAt) await landing.undo(ref, t);
     await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, followOkAt: null, followOkBy: null, followOkName: null, reworkNote: note, viewedAt: null, seenAt: null, startedAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1, ...(t.files?.length ? { files: reworkFiles(t.files, req.data?.files) } : {}) });
     await clearNotices('taskdone:' + ref.id).catch(() => {});
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
@@ -4342,6 +4349,8 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
       }
     } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
   }
+  // شغل اتعتمد ومانزلش في مكانه (الصفحة اتقفلت قبل ما يكمل)
+  await landing.sweep(t => notifyUsers([t.approvedBy], { type: 'task', key: 'taskland:' + t.id, title: `📍 حدد مكان الشغل المعتمد: ${t.title}`, body: 'افتح المهمة واختار ينزل فين.', link: '#/all/mytasks/task-' + t.id, brandId: t.brandId }, { email: 'system', name: 'المنصة' })).catch(e => console.warn('land sweep', e.message));
   console.log('taskFollowup', today, notes.length);
 });
 
