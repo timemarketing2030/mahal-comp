@@ -8,7 +8,7 @@ import { undoToast } from './undo.js';
 import { dayKey, dayText } from './todo-model.js';
 import { canMoveDue, dueAskBox, moveDueBtn, movedText } from './task-due.js';
 import { canJudge, judgeBtns, stagePill, when } from './task-stage.js';
-import { handIn, workView } from './task-files.js';
+import { handIn, pullBar, workView } from './task-files.js';
 import { onTeam } from '../shared/task-crew.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
@@ -100,7 +100,7 @@ export function openTask(task, { after = null } = {}) {
       full ? landBox(store, t, { me, ro, boss: !!(member?.isAdmin || member?.isOwner), after: touched, close: () => d.close(), sees: m => !!roleIn(member, t.brandId, m) }) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), t.follow && t.assignNote.by === t.follow ? ' طالب' : [' وجّهها من ', own(t.assignNote.from || '')], t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
-      hand, t.done ? files : null, t.done ? trace : null,
+      hand, ro || upBusy ? null : pullBar(store, t, { me, boss: !!(member?.isAdmin || member?.isOwner), after: touched }), t.done ? files : null, t.done ? trace : null,
       h('div', { class: 'tc-props' }, prop('على مين', own(t.assigneeName || t.assignee || '')), prop('نزّلها', own(t.byName || (t.by === 'system' ? 'المنصة' : t.by || ''))), prop('البراند', brand), prop('القسم', mod(t.module)),
         prop('الأهمية', PRIO[t.priority || 'normal']), prop('الميعاد', h('span', { class: late ? 'tc-late' : '' }, day(t.due), late ? ' · متأخرة' : ''), movedText(t) ? h('small', { class: 'muted' }, ' · ' + movedText(t)) : null), t.at ? prop('نزلت', when(t.at)) : null, t.ref?.label ? prop('مربوطة بـ', own(t.ref.label)) : null),
       ro ? null : dueAskBox(store, t, { judge: canMoveDue(t, member, me), after: touched }),
