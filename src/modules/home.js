@@ -1,10 +1,10 @@
 import { askDueBtn, canAskDue, dueAskBox, movedText } from '../core/task-due.js';
-import { h, card, money, empty, dateShort } from '../core/ui.js';
+import { h, card, money, empty, dateShort, brandLogo } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { isHandPost, handPostBox } from '../core/hand-post.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { moduleById, navOf } from './index.js';
-import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders, leadsBrand, isLeader } from '../core/permissions.js';
+import { roleIn, hasRoleIn, modulesFor, productChannels, inFocus, hasFocus, isFollower, seesOrders, leadsBrand, isLeader, workBrands } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { remoteDb } from '../core/remote.js';
 import { canIssue } from '../core/rules.js';
@@ -204,7 +204,7 @@ async function productTasks({ store, brand, member, em, pr, out, stat }) {
   if (reqOk) stat?.set('products.mine', mine.length);
   const under = t => ({ text: t.doc.name || t.doc.sku || t.doc.code || t.id, sub: [t.step.name, daysSince(t.since) > 0 ? `من ${daysSince(t.since)} يوم` : ''].filter(Boolean).join(' · '), href, tab: 'journey:mine', item: t.kind === 'item' ? `${t.id}:${t.step.id}` : null });
   stat?.set('list:products.mine', mine.map(t => under(t)));
-  if (its.length) { const st = [...new Set(its.map(t => t.step.name))]; out.push({ icon: '🏷️', text: st.length === 1 ? `منتجات مستنياك في «${st[0]}»` : 'منتجات مستنية شغلك', count: its.length, href, warn: true }); }
+  if (its.length) { const st = [...new Set(its.map(t => t.step.name))]; out.push({ icon: '🏷️', text: st.length === 1 ? `منتجات مستنياك في «${st[0]}»` : 'منتجات مستنية شغلك', count: its.length, href, tab: 'journey:mine', warn: true, list: its.map(under) }); }
   const byStep = new Map(); for (const t of rqs) byStep.set(t.step.id, [...(byStep.get(t.step.id) || []), t]);
   for (const l of byStep.values()) out.push({ icon: '💡', text: `اقتراحات منتجات جديدة مستنية «${l[0].step.name}»`, count: l.length, href });
   // مدير القسم والمتابع (مشاهد مالوش مرحلة في الرحلة): المنتجات واقفة فين وعند مين. اللي عليه مرحلة بيشوف شغله بس.
@@ -240,7 +240,7 @@ const modOf = t => { const id = t.mod || (t.task ? t.task.module : null) || Stri
 const jump = t => () => t.tab && sessionStorage.setItem('mahal_tab', t.tab);
 const rowOf = (store, t, opts) => t.task ? taskRow(store, t, opts) : h('li', {}, h('a', { href: t.href, class: 'task-link', onclick: jump(t) },
   h('span', {}, t.icon, ' ', t.text), t.count != null && t.count !== 0 ? h('b', { class: 'ff-count' + (t.warn ? ' warn' : '') }, t.count) : h('span', { class: 'muted small' }, 'افتح ←')));
-export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false } = {}) {
+export function taskBoard(store, brand, member, items, { tiles = true, links = false, loading = false, up = null } = {}) {
   const lead = isLeader(member);
   const mods = modulesFor(member, brand).filter(m => m.scope === 'brand' && m.id !== 'home' && !m.under);
   const team = items.filter(t => t.kind === 'team');
@@ -267,16 +267,63 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   }
   const group = (title, href, rows) => h('section', { class: 'my-group' },
     h('h4', {}, href ? h('a', { href }, title, h('span', { class: 'muted small' }, ' ←')) : title), h('ul', { class: 'list tasks' }, rows));
+  // up: الأقسام اللي شغلها متجمّع فوق في كارت كل البراندات (sharedBoard)، فهنا عدّادها بس
+  let moved = 0;
+  if (up) for (const [k, l] of [...by]) { const rest = l.filter(t => !inShared(up, t)); moved += l.length - rest.length; if (rest.length) by.set(k, rest); else by.delete(k); }
   // طلبات محوّلة من التجهيز: أهمية قصوى، فوق أي شغل تاني
-  const urgent = work.filter(t => t.task && isHandoff(t.task));
+  const urgent = work.filter(t => t.task && isHandoff(t.task) && !(up && inShared(up, t)));
   if (urgent.length) el.append(h('div', { class: 'my-groups' }, group(`🔴 أهمية قصوى: طلبات واقفة على ردك (${urgent.length})`, null, urgent.map(t => rowOf(store, t, { lead })))));
   for (const [k, l] of [...by]) { const rest = l.filter(t => !urgent.includes(t)); if (rest.length) by.set(k, rest); else by.delete(k); }
   const order = [...by.keys()].sort((a, b) => hot(b) - hot(a) || num(b) - num(a));
   if (order.length) el.append(h('div', { class: 'my-groups' }, order.map(k => { const m = moduleById(k); return group(`${m ? navOf(m).icon : '📌'} ${m ? navOf(m).name : 'مهام'}`, m ? `#/${brand.id}/${k}` : null, by.get(k).sort((a, b) => !!b.warn - !!a.warn).map(t => rowOf(store, t, { lead }))); })));
-  else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
+  else if (tiles && !loading && !urgent.length) el.append(h('p', { class: 'muted small' }, moved ? 'شغلك المستني هنا متجمّع فوق مع باقي البراندات ⬆️' : 'مفيش حاجة مستنياك هنا دلوقتي 👌 — ادخل على أي قسم من فوق.'));
   if (team.length) el.append(group('👀 متابعة فريقك (واقف عند غيرك)', null, team.map(t => rowOf(store, t, { lead }))));
   if (links && plain.length) el.append(group('اختصارات', null, plain.map(t => rowOf(store, t, { lead }))));
   return el;
+}
+
+// ===== الشغل المجمّع: اللي نفس شغله في أكتر من براند بيلاقيه في مكان واحد (طلب اسلام 31-12) =====
+// كارت لكل نوع شغل (تجهيز الطلبات، المحتوى، المخزون…) وتحته كل براند واللي مستني فيه. بالدور لأي حد وأي براند، من غير إعداد.
+// keys: الأقسام اللي دوره فيها شغل في أكتر من براند، أو عليه مهام مباشرة عليها من أكتر من براند. الطلبات المحوّلة (أهمية قصوى) بتطلع الأول دايمًا.
+const URGENT = 'urgent';
+export function sharedKeys(member, brands, tasks = []) {
+  const by = new Map();
+  for (const t of tasks) if (t.brandId && !isHandoff(t)) { const k = modOf({ task: t }); by.set(k, (by.get(k) || new Set()).add(t.brandId)); }
+  const mods = [...new Set(brands.flatMap(b => modulesFor(member, b).map(m => m.id)))].filter(id => workBrands(member, brands, id).length > 1);
+  return new Set([URGENT, ...mods, ...[...by].filter(([, s]) => s.size > 1).map(([k]) => k)]);
+}
+const inShared = (keys, t) => t.kind !== 'team' && (t.task || t.count != null) && keys.has(t.task && isHandoff(t.task) ? URGENT : modOf(t));
+const LIST_MAX = 8, opened = new WeakSet(); // opened: اللي مفتوح يفضل مفتوح لما قسم تاني يوصل والكارت يترسم من جديد
+// «اعرضهم»: الحاجات نفسها بأساميها تحت العدد. more: بتتجاب من السيرفر أول ما تتفتح بس
+function peek(t) {
+  if (!t.list?.length && !t.more) return null;
+  const ul = h('ul', { class: 'my-peek' }), fill = l => ul.replaceChildren(...(l.length ? [...l.slice(0, LIST_MAX).map(x => h('li', {}, h('a', { href: x.href || t.href, onclick: jump(x) }, x.text, x.sub ? h('small', { class: 'muted' }, ' · ', x.sub) : null))),
+    l.length > LIST_MAX ? h('li', {}, h('a', { href: t.href, onclick: jump(t) }, `و${l.length - LIST_MAX} كمان ←`)) : ''] : [h('li', { class: 'muted' }, 'مفيش حاجة مستنية دلوقتي.')]));
+  let got = false;
+  return h('details', { class: 'my-peek-box', open: opened.has(t) || null, ontoggle: async e => {
+    const on = e.currentTarget.open; on ? opened.add(t) : opened.delete(t);
+    if (!on || got) return; got = true;
+    if (t.list) return fill(t.list);
+    ul.replaceChildren(h('li', { class: 'muted' }, '⏳ بيحمّل…'));
+    try { fill(t.list = await t.more()); } catch (x) { got = false; ul.replaceChildren(h('li', {}, '⚠️ ' + x.message)); }
+  } }, h('summary', {}, 'اعرضهم'), ul);
+}
+// got: Map براند ← مهامه اللي اتجمّعت لحد دلوقتي
+export function sharedBoard(store, member, brands, got, keys) {
+  const lead = isLeader(member), secs = new Map(), n = l => l.reduce((s, t) => s + (t.task ? 1 : Number.isFinite(+t.count) ? +t.count : 1), 0);
+  for (const b of brands) for (const t of got.get(b.id) || []) if (inShared(keys, t) && !t.task?.done) {
+    const k = t.task && isHandoff(t.task) ? URGENT : modOf(t), s = secs.get(k) || new Map(); secs.set(k, s); s.set(b, [...(s.get(b) || []), t]);
+  }
+  if (!secs.size) return null;
+  const all = k => [...secs.get(k).values()].flat(), hot = k => k === URGENT ? 2 : all(k).some(t => t.warn || t.task) ? 1 : 0;
+  return h('div', { class: 'my-groups my-shared' }, [...secs.keys()].sort((a, b) => hot(b) - hot(a) || n(all(b)) - n(all(a))).map(k => {
+    const m = moduleById(k), named = m && k !== 'home';
+    return h('section', { class: 'my-group' + (k === URGENT ? ' urgent' : '') },
+      h('h4', {}, k === URGENT ? '🔴 أهمية قصوى: طلبات واقفة على ردك' : named ? `${navOf(m).icon} ${navOf(m).name}` : '📌 مهام مباشرة', ' ', h('b', { class: 'ff-count' + (hot(k) ? ' warn' : '') }, n(all(k)))),
+      h('div', { class: 'my-sbs' }, [...secs.get(k)].map(([b, l]) => h('div', { class: 'my-sb' },
+        h('a', { class: 'my-sb-name', href: `#/${b.id}/${named ? k : 'home'}` }, brandLogo(b, 22), h('b', {}, b.name), h('span', { class: 'muted small' }, 'افتح ←')),
+        h('ul', { class: 'list tasks' }, l.sort((x, y) => !!y.warn - !!x.warn).map(t => { const li = rowOf(store, t, { lead }), p = t.task ? null : peek(t); if (p) { li.classList.add('has-peek'); li.append(p); } return li; }))))));
+  }));
 }
 
 // stat (اختياري، Map): عدّادات «قايمة النهارده». بيتكتب فيها العدد حتى لو صفر، ولما القراية تفشل مابيتكتبش حاجة
@@ -291,24 +338,39 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
   const fr = roleIn(member, brand.id, 'fulfillment');
   if (on('fulfillment') && fr && fr !== 'viewer') jobs.push((async () => {
     // نفس مصدر شاشة التجهيز (معاينة الإصدار من سلة + تجميعات المنصة) عشان الأرقام تبقى زيها، ونفس قاعدة «مين يقدر يصدر»
-    const [p, bb] = await Promise.allSettled([
-      store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true }),
-      store.call('bundles', { brandId: brand.id, action: 'list' })]);
-    const href = `#/${brand.id}/fulfillment`, iss = canIssue(brand, member, fr);
+    // براند متجره مش سلة مابيتسألش عنها، وطلباته (ووكومرس، أمازون…) بتتعدّ من طلبات المنصة تحت
+    const sellers = [...new Set((brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type))], hasSalla = !sellers.length || sellers.includes('salla');
+    const liveCh = sellers.filter(c => c !== 'salla' && brand.channels.some(x => x.type === c && (x.status === 'live' || (store.mode === 'demo' && x.status === 'on'))));
+    const [p, bb, os, CI] = await Promise.allSettled([
+      hasSalla ? store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true }) : { plan: [] },
+      store.call('bundles', { brandId: brand.id, action: 'list' }),
+      liveCh.length ? store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()) : [],
+      liveCh.length ? import('./channel-issue.js') : null]);
+    const href = `#/${brand.id}/fulfillment`, iss = canIssue(brand, member, fr), tab = 'ff:salla';
+    const line = x => ({ text: [x.ref, x.customer].filter(Boolean).join(' · '), sub: [x.city, x.msg].filter(Boolean).join(' · '), href, tab });
     if (p.status === 'fulfilled') {
       const open = (p.value.plan || []).filter(x => !ISSUED.test(x.msg || ''));
-      const ready = open.filter(x => x.id && !x.skip && x.ok !== false), held = open.length - ready.length;
-      if (ready.length && iss) out.push({ icon: '🧾', text: 'طلبات جاهزة للإصدار', count: ready.length, href, warn: true });
+      const isReady = x => x.id && !x.skip && x.ok !== false, ready = open.filter(isReady), held = open.filter(x => !isReady(x));
+      if (ready.length && iss) out.push({ icon: '🧾', text: 'طلبات جاهزة للإصدار', count: ready.length, href, tab, warn: true, list: ready.map(line) });
       // المدير اللي مش هو اللي بيصدر: بيتابعها بس (مع «متابعة فريقك») مش شغله هو
-      if (held && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: iss ? 'طلبات محتاجة قرار قبل الإصدار' : 'طلبات واقفة قبل الإصدار (عند اللي بيصدر)', count: held, href, warn: true, ...(iss ? {} : { kind: 'team' }) });
+      if (held.length && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: iss ? 'طلبات محتاجة قرار قبل الإصدار' : 'طلبات واقفة قبل الإصدار (عند اللي بيصدر)', count: held.length, href, tab, warn: true, list: held.map(line), ...(iss ? {} : { kind: 'team' }) });
+      if (stat && iss) stat.set('fulfillment.held', held.length);
+      if (stat && bb.status === 'fulfilled') stat.set('fulfillment.open', (iss ? ready.length : 0) + (bb.value.bundles || []).filter(b => b.status === 'open' && b.n > 0).length);
     }
-    const bundles = bb.status === 'fulfilled' ? (bb.value.bundles || []).filter(b => b.status === 'open' && b.n > 0).length : 0;
-    if (stat && p.status === 'fulfilled') {
-      const open = (p.value.plan || []).filter(x => !ISSUED.test(x.msg || '')), ready = open.filter(x => x.id && !x.skip && x.ok !== false).length;
-      if (bb.status === 'fulfilled') stat.set('fulfillment.open', (iss ? ready : 0) + bundles);
-      if (iss) stat.set('fulfillment.held', open.length - ready);
-    }
-    if (bundles) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: bundles, href, warn: true, ...(fr === 'manager' && !iss ? { kind: 'team' } : {}) });
+    const all = bb.status === 'fulfilled' ? bb.value.bundles || [] : [], open = all.filter(b => b.status === 'open' && b.n > 0);
+    // طلبات كل منصة بتتشحن من عندنا ولسه ماتصدرتش ولا دخلت تجميعة (نفس رقم تابها في شاشة التجهيز). من غير التجميعات العدّ مايبقاش مظبوط
+    let chFail = false;
+    if (liveCh.length && os.status === 'fulfilled' && bb.status === 'fulfilled' && CI.status === 'fulfilled') {
+      const { rulesFor, ourOpen, waitingOf, chLabel } = CI.value, { carrierOf } = await import('../shared/channel-issue-model.js'), mineOpen = ourOpen(os.value);
+      for (const c of liveCh) {
+        const R = rulesFor(brand, c), w = waitingOf(mineOpen, all, c, !!carrierOf(R)), own = canIssue(brand, member, fr, R), t = 'ff:' + c;
+        if (w.length && (own || fr === 'manager')) out.push({ icon: CONNECTORS[c].icon, text: `طلبات ${chLabel(c)} مستنية التجهيز`, count: w.length, href, tab: t, warn: true,
+          list: w.map(o => ({ text: [o.number, o.customer?.name].filter(Boolean).join(' · '), sub: o.customer?.city || '', href, tab: t })), ...(own ? {} : { kind: 'team' }) });
+      }
+    } else chFail = liveCh.length > 0;
+    // القراية وقعت: يبان إنها ماتقرتش، بدل ما البراند يبان إنه مالوش طلبات
+    if (iss && (p.status !== 'fulfilled' || bb.status !== 'fulfilled' || chFail)) out.push({ icon: '⚠️', text: 'فيه طلبات ماتقرتش دلوقتي، افتح القسم وشوفها', count: '!', href });
+    if (open.length) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: open.length, href, warn: true, list: open.map(b => ({ text: b.id, sub: `${b.n} طلب`, href, tab: 'ff:' + b.channel })), ...(fr === 'manager' && !iss ? { kind: 'team' } : {}) });
   })().catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
@@ -348,7 +410,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     const open = (await store.mdocs(brand.id, 'seo', 'work')).filter(w => !w.removed && (w.status || 'open') === 'open');
     stat?.set('seo.open', open.length);
     stat?.set('list:seo.open', open.map(w => ({ text: w.title || w.text || 'بند سيو', href: `#/${brand.id}/seo`, tab: 'seo:work' })));
-    if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', ...(own ? { warn: open.some(w => w.priority === 'high') } : { kind: 'team' }) });
+    if (open.length) out.push({ icon: '🔎', text: 'شغل سيو مفتوح', count: open.length, href: `#/${brand.id}/seo`, tab: 'seo:work', list: open.map(w => ({ text: w.title || w.text || 'بند سيو', href: `#/${brand.id}/seo`, tab: 'seo:work' })), ...(own ? { warn: open.some(w => w.priority === 'high') } : { kind: 'team' }) });
   })().catch(() => {}));
   // تجهيز المحل: التجميعات اللي اتبعتت للمجهز ولسه ماتقفلتش (شغله هو، ومتابعة للمدير)
   const pk = roleIn(member, brand.id, 'packing');
@@ -359,7 +421,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     if (r?.pickups) out.push({ icon: '🏬', text: own ? 'استلام من الفرع مستني تأكيدك' : 'استلام من الفرع مستني العميل', count: r.pickups, href, ...(own ? {} : { kind: 'team' }) });
     if (r?.factoryReady) out.push({ icon: '🏭', text: own ? 'طلبات رجعت من المصنع، كمّل تجهيزها' : 'طلبات رجعت من المصنع ولسه عند المجهز', count: r.factoryReady, href, ...(own ? { warn: true } : { kind: 'team' }) });
     if (!r?.open) return;
-    out.push(own ? { icon: '📥', text: 'تجميعات مستنية تجهيزك', count: r.open, href, warn: r.fresh > 0 } : { icon: '📥', text: 'تجميعات لسه عند مجهز المحل', count: r.open, href, kind: 'team' });
+    out.push(own ? { icon: '📥', text: 'تجميعات مستنية تجهيزك', count: r.open, href, warn: r.fresh > 0, more: async () => ((await store.call('packing', { brandId: brand.id, action: 'list' })).bundles || []).filter(b => b.status !== 'done').flatMap(b => b.orders.filter(o => !o.ready && !o.factory)).map(o => ({ text: [o.ref, o.customer].filter(Boolean).join(' · '), sub: o.city || '', href })) } : { icon: '📥', text: 'تجميعات لسه عند مجهز المحل', count: r.open, href, kind: 'team' });
     if (own && r.orders) out.push({ icon: '📦', text: 'طلبات لسه ماتعلّمتش «جهز»', count: r.orders, href });
   })().catch(() => {}));
   // المصنع: طلبات المحل اللي مستنية تتصنّع (شغل مستلم الطلبات، ومتابعة للمدير)
@@ -379,7 +441,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
   if (on('stock') && (sk === 'keeper' || sk === 'manager')) jobs.push((async () => {
     const d = await store.call('stockDesk', { brandId: brand.id, action: 'list' });
     const LOW = 3, low = (d?.rows || []).filter(r => r.status !== 'out' && (r.variants?.length ? r.variants.some(v => v.qty != null && v.qty > 0 && v.qty <= LOW) : r.qty != null && r.qty > 0 && r.qty <= LOW));
-    if (low.length) out.push({ icon: '🗃️', text: `منتجات قربت تخلص (${LOW} قطع أو أقل)`, count: low.length, href: `#/${brand.id}/stock`, ...(sk === 'manager' ? { kind: 'team' } : { warn: true }) });
+    if (low.length) out.push({ icon: '🗃️', text: `منتجات قربت تخلص (${LOW} قطع أو أقل)`, count: low.length, href: `#/${brand.id}/stock`, list: low.map(r => ({ text: r.name || r.sku, sub: r.variants?.length ? '' : `فاضل ${r.qty}`, href: `#/${brand.id}/stock` })), ...(sk === 'manager' ? { kind: 'team' } : { warn: true }) });
   })().catch(() => {}));
   // متابع الفريق: مهام فريق البراند المفتوحة والمتأخرة (غير اللي عليه هو)، وبتفتح «متابعة الفريق»
   if (isFollower(member, brand.id)) jobs.push((async () => {
@@ -421,7 +483,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     for (const w of c.others) out.push({ icon: '🎬', text: `قطع محتوى واقفة عند «${w.name}»${w.who.length ? ' (' + w.who.join('، ') + ')' : ''}`, count: w.n, href, warn: w.late > 0, kind: 'team' });
     if (!c.n) return;
     if (c.late) out.push({ icon: '⏰', text: 'قطع محتوى متأخرة عن ميعادها عندك', count: c.late, href, warn: true });
-    out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : c.plans === c.n ? 'خطة محتوى مستنية دورك (مش شغل على كل قطعة)' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late });
+    out.push({ icon: '🎬', text: c.fresh === c.n ? 'أفكار جديدة مستنية قرارك' : c.plans === c.n ? 'خطة محتوى مستنية دورك (مش شغل على كل قطعة)' : 'قطع محتوى مستنية دورك في الاستوديو', count: c.n, href, warn: !c.late, list: (c.list || []).map(x => ({ ...x, href })) });
   })().catch(() => {}));
   // مسؤول قناة بيع (أمازون، نون، ترينديول…): الطلبات المفتوحة عليها والمنتجات اللي لسه مااترفعتش
   const myCh = (brand.channels || []).filter(ch => ch.status !== 'off' && String(ch.owner || '').toLowerCase() === em && CONNECTORS[ch.type]?.kind === 'sales');

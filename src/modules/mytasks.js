@@ -2,7 +2,7 @@
 // المالك مراقب (مالوش مهام): بيشوف نظرة على البراندات بدل المهام. مدير النظام: مهامه وتحتها النظرة.
 // وتحتها مهام الأنظمة نفسها (التجهيز، المبيعات…) من كل براند، زي رئيسية البراند.
 import { h, card, empty, brandLogo } from '../core/ui.js';
-import { taskRow, taskBoard, collectTasks, stillLoading } from './home.js';
+import { taskRow, taskBoard, collectTasks, stillLoading, sharedBoard, sharedKeys } from './home.js';
 import { moduleById } from './index.js';
 import { modulesFor, isLeader, homeOrders } from '../core/permissions.js';
 import { recentOrders } from './order-items.js';
@@ -91,6 +91,14 @@ export async function render(ctx) {
   const general = open.filter(t => !t.brandId);
   if (general.length) wrap.append(card(`📋 مهام عامة من مديرك · ${general.length}`,
     h('ul', { class: 'list tasks' }, general.map(t => taskRow(store, { task: t, icon: moduleById(t.module)?.icon || '📌' }, { lead: isLeader(member) })))));
+  // اللي نفس شغله في أكتر من براند: كارت واحد فوق بيجمّعه من كل البراندات (sharedBoard)، ولوحة كل براند تحته بأقسامها والباقي
+  const up = brands.length > 1 ? sharedKeys(member, brands, open) : null, got = new Map(), waiting = new Set(brands.map(b => b.id));
+  const all = up && h('div', {}), allCard = up && card('🗂️ شغلك من كل البراندات', all);
+  const drawAll = () => { if (!up) return;
+    const el = sharedBoard(store, member, brands, got, up);
+    allCard.hidden = !el && up.size < 2;
+    all.replaceChildren(...[el, waiting.size ? stillLoading() : el ? null : h('p', { class: 'muted small' }, 'مفيش حاجة مستنياك في الأقسام اللي عندك في أكتر من براند 👌')].filter(Boolean)); };
+  if (up) { allCard.style.gridColumn = '1 / -1'; wrap.append(allCard); drawAll(); }
   // لوحة لكل براند: أقسامك بعدّاد، وشغلك مقسّم حسب القسم، وكل سطر بيودّي على مكانه
   for (const b of brands) {
     const mine = open.filter(t => t.brandId === b.id);
@@ -99,8 +107,10 @@ export async function render(ctx) {
     c.style.gridColumn = '1 / -1';
     wrap.append(c);
     if (homeOrders(member, b)) wrap.append(ordersCard(store, member, b, brands.length > 1));
-    collectTasks({ store, brand: b, member, user, mine, onPart: items => items.length && box.replaceChildren(taskBoard(store, b, member, items), stillLoading()) }).then(items => { box.replaceChildren(taskBoard(store, b, member, items)); })
-      .catch(() => box.lastChild?.remove());
+    const put = (items, end) => { got.set(b.id, items); if (end) waiting.delete(b.id); drawAll();
+      if (end || items.length) box.replaceChildren(...[taskBoard(store, b, member, items, { up }), end ? null : stillLoading()].filter(Boolean)); };
+    collectTasks({ store, brand: b, member, user, mine, onPart: items => put(items) }).then(items => put(items, true))
+      .catch(() => { waiting.delete(b.id); drawAll(); box.lastChild?.remove(); });
   }
   wrap.append(doneBox(store, user, () => window.dispatchEvent(new HashChangeEvent('hashchange'))));
   // مدير النظام: تحت مهامه نظرة على البراندات
