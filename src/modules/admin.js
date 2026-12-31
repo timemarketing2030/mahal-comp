@@ -3,6 +3,7 @@ import { h, card, empty, brandLogo, langSelect } from '../core/ui.js';
 import { langName, memberLang } from '../shared/lang.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { studioNative } from '../core/remote.js';
+import { rolesLine } from './roles-line.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, BRAND_OWNER_HELP, SECRETARY_HELP } from './index.js';
 import { SECRETARY_OPTS, OWNER_OPTS } from '../core/permissions.js';
 import { modulesFor } from '../core/permissions.js';
@@ -201,17 +202,6 @@ async function brands({ store, member, openBrand }) {
     }, 'استرجاع'))))) : null);
 }
 
-// ملخص أدوار العضو في سطر: «اسم البراند: 👑 مدير البراند · 📞 المبيعات: مدير»
-function rolesLine(m, brandList) {
-  if (m.isOwner) return 'المالك: كل البراندات وكل الأقسام';
-  if (m.isAdmin) return 'مدير نظام: كل البراندات وكل الأقسام';
-  const parts = brandList.map(b => {
-    const x = m.brands?.[b.id]; if (!x) return null;
-    const mods = Object.entries(x.modules || {}).map(([id, r]) => { const mod = brandModules.find(y => y.id === id); return mod ? `${mod.icon} ${mod.name}: ${ROLE_LABELS[r] || r}` : null; }).filter(Boolean);
-    return `${b.name}: ` + [x.brandOwner ? '🔑 مالك البراند' : x.manager ? '👑 مدير البراند' : null, x.secretary ? '🏛️ الأمين العام' : null, x.follower ? '👁️ متابع الفريق' : null, ...mods].filter(Boolean).join(' · ');
-  }).filter(Boolean);
-  return parts.length ? parts.join(' — ') : 'لسه مالوش أي دور';
-}
 const ago = iso => {
   if (!iso) return '—';
   const min = (Date.now() - Date.parse(iso)) / 60e3;
@@ -287,8 +277,8 @@ function memberRoles(m, B, store, opt = {}) {
     } }), ' ', label)),
     h('label', { class: 'check', title: 'اللي من بره الشركة بيشوف في الشات فريق براندُه ومدير النظام بس، وأي حد هو يضيفه بيبقى زيه.' }, h('input', { type: 'checkbox', checked: m.outside === true, onchange: async e => {
       if (e.target.checked) m.outside = true; else delete m.outside;
-      await store.saveMember(m, `${m.name || m.email}: ${e.target.checked ? 'من بره الشركة (من غير غرفة «كل الفريق»)' : 'من جوه الشركة'}`);
-    } }), ' من بره الشركة (مايشوفش غرفة «كل الفريق» في الشات)'));
+      await store.saveMember(m, `${m.name || m.email}: ${e.target.checked ? 'من بره الشركة (من غير قناة «الأخبار»)' : 'من جوه الشركة'}`);
+    } }), ' من بره الشركة (مايشوفش قناة «الأخبار» في الشات)'));
   // «متابع الفريق»: يشوف مهام فريق البراند ويفكّرهم بس (من غير تنزيل مهام ولا اعتماد ولا تعديل). الأقسام اللي يتابعها = دور «مشاهد» فيها
   const fol = h('label', { class: 'check mr-mgr', title: 'يشوف مهام فريق البراند (من غير مديره والأمين العام) ويفكّرهم من «متابعة الفريق» ومن منشن الشات. مابينزّلش مهام ولا بيعتمد ولا بيعدّل.' }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.follower, onchange: async e => {
     const x = touch();

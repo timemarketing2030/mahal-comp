@@ -4,6 +4,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { memberLang } from './lang.js';
 import { toDialect } from './dialect-text.js';
 import { loadDialect } from './lines.js';
+import { pushAllowed } from './account-model.js';
 
 const clip = (s, n) => String(s ?? '').slice(0, n);
 // لو الإشعار مالوش لينك: الضغط عليه يودّي لمكان مفيد حسب نوعه
@@ -20,13 +21,13 @@ export function pushText(n, tag, lang) {
   const chat = n.type === 'chat';
   return { title: chat && /^(💬|⏰)/.test(n.title) ? n.title : conv(n.title), body: chat ? n.body : conv(n.body) };
 }
-let langs = { at: 0, map: {} }; // لغات الفريق: بتتقري مرة كل 5 دقايق
-async function langsOf(db, WS) {
-  if (Date.now() - langs.at < 3e5) return langs.map;
+let people = { at: 0, map: {} }; // لغة كل عضو واختياره للإشعارات («حسابي»): بيتقروا مرة كل 5 دقايق
+async function peopleOf(db, WS) {
+  if (Date.now() - people.at < 3e5) return people.map;
   const [ms, bs] = await Promise.all([db.collection(`${WS}/members`).get(), db.collection(`${WS}/brands`).get()]);
   const brands = bs.docs.map(d => ({ id: d.id, ...d.data() }));
-  langs = { at: Date.now(), map: Object.fromEntries(ms.docs.map(d => [String(d.data().email || d.id).toLowerCase(), memberLang(d.data(), brands)])) };
-  return langs.map;
+  people = { at: Date.now(), map: Object.fromEntries(ms.docs.map(d => [String(d.data().email || d.id).toLowerCase(), { lang: memberLang(d.data(), brands), notify: d.data().notify || null }])) };
+  return people.map;
 }
 
 export function makeNotifier(db, WS) {
@@ -53,8 +54,9 @@ export function makeNotifier(db, WS) {
       const s = await db.collection(`${WS}/pushTokens`).where('email', 'in', to.slice(i, i + 30)).get();
       s.docs.forEach(d => tokens.push({ id: d.id, email: String(d.data().email || '').toLowerCase() }));
     }
-    const lang = tokens.length ? await langsOf(db, WS).catch(() => ({})) : {}, byLang = {};
-    for (const t of tokens) (byLang[lang[t.email] || 'eg'] ||= []).push(t.id);
+    // اللي قفل النوع ده: الإشعار بيفضل في الجرس بس
+    const who = tokens.length ? await peopleOf(db, WS).catch(() => ({})) : {}, byLang = {};
+    for (const t of tokens) if (pushAllowed(who[t.email]?.notify, p)) (byLang[who[t.email]?.lang || 'eg'] ||= []).push(t.id);
     let pushed = 0; const errors = [];
     for (const l of Object.keys(byLang)) await needLang(l).catch(() => {});
     for (const [l, ids] of Object.entries(byLang)) for (let i = 0; i < ids.length; i += 500) {

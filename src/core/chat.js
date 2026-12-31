@@ -19,7 +19,7 @@ const emit = () => {
     if (!c?.lastAt) continue;
     const prev = seen.get(id); seen.set(id, c.lastAt);
     const mAt = c.mentionAt?.[state.email];
-    const open = location.hash.startsWith('#/all/chat/') && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
+    const open = CHAT_HASH.test(location.hash) && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
     // رسالة رنة جديدة من حد تاني = شريط «بيتصل» (حتى لو المحادثة مفتوحة قدامك)
     // (من غير شرط «كان فيه رسايل قبلها»: محادثة جديدة، أو فتحت المنصة من الإشعار في أول دقيقة)
     if (c.lastAt !== prev && c.lastFrom !== state.email && String(c.lastText || '').startsWith(CALL_TEXT) && Date.now() - new Date(c.lastAt) < 90e3) {
@@ -34,6 +34,14 @@ const emit = () => {
   listeners.forEach(f => f(state));
 };
 export const chatState = () => state;
+// ── شات كل براند لوحده ── #/<براند>/chat = غرف البراند ده وجروباته بس، و#/all/chat = الشات المجمّع
+const CHAT_HASH = /^#\/[^/]+\/chat(\/|$)/;
+export const inChat = () => CHAT_HASH.test(location.hash);
+export const chatBrand = (id, doc) => /^bm?~/.test(id) ? id.split('~')[1] : id.startsWith('g~') ? doc?.brandId || null : null;
+export const chatHash = (id, brandId = 'all') => `#/${brandId || 'all'}/chat` + (id ? '/' + encodeURIComponent(id) : '');
+// 📰 الأخبار (all): المالك ومدير النظام بس اللي بينزّلوا فيها، والباقي بيقرا (نفس canPost في السيرفر)
+export const canPost = (member, id) => id !== 'all' || !!(member?.isOwner || member?.isAdmin);
+let who = null; // العضو اللي داخل
 // «💬» من المهمة: بيفتح الخاص مع الطرف التاني (صاحب المهمة أو اللي نزّلها) والرسالة فيها منشن له ومربوطة بالمهمة
 export function chatAboutTask(t, ev = null) {
   const me = state.email, other = t.assignee === me ? t.by : t.assignee;
@@ -45,15 +53,16 @@ export function chatAboutTask(t, ev = null) {
 // مين الطرف التاني في مهمة (عشان نعرف نظهر زرار 💬 ولا لأ)
 export const taskOther = t => { const me = state.email, o = t?.assignee === me ? t?.by : t?.assignee; return o && o !== 'system' && o !== me ? o : null; };
 // «💬» عن أي شغل: واحد = الخاص معاه، أكتر = غرفة (room) بمنشن للكل. link = مكان الشغل (بيفتح من الرسالة)
-// ev = الضغطة: لو موجودة بتظهر قايمة «تبعتها فين؟» (الخاص مع كل واحد، غرفة القسم، فريق البراند، جروباتك، كل الفريق)
+// ev = الضغطة: لو موجودة بتظهر قايمة «تبعتها فين؟» (الخاص مع كل واحد، غرفة القسم، فريق البراند، جروباتك، والأخبار للي ينزّل فيها)
 export function chatAbout({ to = [], names = {}, task = null, link = null, room = null, chat = null }, ev = null) {
   const me = state.email;
   const ppl = [...new Set(to.map(e => String(e || '').toLowerCase()))].filter(e => e && e !== 'system' && e !== me);
   if (!me || !ppl.length) return false;
   if (ev && !chat) return pickWhere(ev, { ppl, names, task, link, room });
-  chat ||= ppl.length === 1 ? 'dm~' + [me, ppl[0]].sort().join('~') : (room || (state.channels.some(c => c.id === 'all') ? 'all' : task?.brandId || link?.brandId ? `b~${task?.brandId || link.brandId}` : state.channels.find(c => c.id.startsWith('b~'))?.id || 'all'));
+  const dm = 'dm~' + [me, ppl[0]].sort().join('~');
+  chat ||= ppl.length === 1 ? dm : (room || (task?.brandId || link?.brandId ? `b~${task?.brandId || link.brandId}` : state.channels.find(c => c.id.startsWith('b~'))?.id || dm));
   sessionStorage.setItem('mahal_chat_task', JSON.stringify({ chat, to: ppl, names, task, link }));
-  location.hash = '#/all/chat/' + encodeURIComponent(chat);
+  location.hash = chatHash(chat, chatBrand(chat, state.mine.find(c => c.id === chat)));
   return true;
 }
 // قايمة «تبعتها فين؟»: بتظهر جنب الزرار، واللي مش من حقك تكتب فيه مابيظهرش
@@ -71,7 +80,7 @@ function pickWhere(ev, { ppl, names, task, link, room }) {
     room && room !== `b~${bid}` && ch(room) ? [ch(room).icon || '🏷️', ch(room).full || ch(room).name, room] : null,
     bid && ch(`b~${bid}`) ? [ch(`b~${bid}`).icon || '🏢', ch(`b~${bid}`).name, `b~${bid}`] : null,
     ...state.mine.filter(c => c.kind === 'group').slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
-    ch('all') ? ['🌐', 'كل الفريق', 'all'] : null,
+    ch('all') && canPost(who, 'all') ? ['📰', 'الأخبار (كل الفريق)', 'all'] : null,
   ].filter(Boolean);
   pickEl = h('div', { class: 'msg-menu chat-where', role: 'menu' },
     h('small', { class: 'cw-t' }, '💬 تبعتها فين؟', ppl.length ? ' · منشن ' + ppl.map(e => nm(e).split(' ')[0]).join('، ') : ''),
@@ -86,10 +95,10 @@ function pickWhere(ev, { ppl, names, task, link, room }) {
 }
 export function onChat(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
-// القنوات حسب الصلاحية: كل الفريق، فريق كل براند، وفريق كل قسم ليه فيه دور (المدير ومدير البراند: كل الأقسام المتفعلة)
+// القنوات حسب الصلاحية: الأخبار، فريق كل براند، وفريق كل قسم ليه فيه دور (المدير ومدير البراند: كل الأقسام المتفعلة)
 export function channelsFor(member, brands) {
   // outside = من بره الشركة (مالك براند وفريقه): غرف براندُه بس
-  const out = member.outside === true && !member.isAdmin && !member.isOwner ? [] : [{ id: 'all', name: 'كل الفريق', icon: '🏢', group: 'القنوات' }];
+  const out = member.outside === true && !member.isAdmin && !member.isOwner ? [] : [{ id: 'all', name: 'الأخبار', icon: '📰', group: 'القنوات' }];
   for (const b of brands) {
     out.push({ id: 'b~' + b.id, name: 'فريق ' + b.name, icon: '🏷️', group: 'القنوات', brandId: b.id });
     const lead = member.isOwner || member.isAdmin || member.brands?.[b.id]?.manager;
@@ -102,7 +111,7 @@ export function channelsFor(member, brands) {
 }
 
 export function startChat({ user, member, brands }) {
-  stopChat();
+  stopChat(); who = member;
   const email = (user.realEmail || user.email).toLowerCase();
   setCallUser(email, { user, member, brands });
   // «🤖 تذكيراتي»: محادثة الشخص مع المنصة (تذكير المهام والتصعيد) أول القايمة
@@ -116,11 +125,8 @@ export function stopChat() { leaveCall(); offs.forEach(f => { try { f?.(); } cat
 export const isUnread = (id, c, s = state) => (s.prefs.unread || []).includes(id) || !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
 // حد عملك منشن في المحادثة دي ولسه مافتحتهاش (حتى لو كاتمها)
 export const isMentioned = (id, c, s = state) => { const at = c?.mentionAt?.[s.email]; return !!at && (!s.prefs.reads?.[id] || at > s.prefs.reads[id]); };
+// كل محادثاتي كأزواج [id, المستند]. brandId = محادثات البراند ده بس
+const mineAll = (s, brandId) => [...s.channels.map(c => [c.id, s.chats[c.id]]), ...s.mine.map(c => [c.id, c])].filter(([id, c]) => !brandId || chatBrand(id, c) === brandId);
 // عدد المحادثات اللي فيها منشن ليك لسه ماشفتوش (لزرار الشات العايم)
-export const mentionedChats = (s = state) => [...s.channels.map(c => [c.id, s.chats[c.id]]), ...s.mine.map(c => [c.id, c])].filter(([id, c]) => isMentioned(id, c, s)).length;
-export function unreadChats(s = state) {
-  let n = 0;
-  for (const c of s.channels) if (isUnread(c.id, s.chats[c.id], s) || isMentioned(c.id, s.chats[c.id], s)) n++;
-  for (const c of s.mine) if (isUnread(c.id, c, s) || isMentioned(c.id, c, s)) n++;
-  return n;
-}
+export const mentionedChats = (s = state, brandId = null) => mineAll(s, brandId).filter(([id, c]) => isMentioned(id, c, s)).length;
+export const unreadChats = (s = state, brandId = null) => mineAll(s, brandId).filter(([id, c]) => isUnread(id, c, s) || isMentioned(id, c, s)).length;

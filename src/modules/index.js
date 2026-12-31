@@ -252,8 +252,8 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./products-hub.js'),
   },
   {
-    // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، البراند، القسم) + رسايل خاصة + جروبات. اللينك #/all/chat/<المحادثة>
-    id: 'chat', ownerMain: true, name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true,
+    // الشات الداخلي: قنوات حسب الصلاحية + رسايل خاصة + جروبات. #/all/chat/<المحادثة> = المجمّع، و#/<براند>/chat = شات البراند ده بس (inBrand)
+    id: 'chat', ownerMain: true, name: 'الشات', icon: '💬', scope: 'workspace', status: 'live', hub: true, inBrand: true,
     roles: ['viewer'], load: () => import('./chat.js'),
   },
   {

@@ -121,5 +121,28 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
     await log(`${phone ? (old ? 'غيّر' : 'سجّل') : 'شال'} رقم موبايل ${m.data()?.name || email}`, by, email);
     return { email, phone };
   }
-  return { start, manage, addPhoneMember };
+  // «حسابي»: العضو يسجّل أو يغيّر رقمه هو. selfCheck قبل الكود، وبعد ما Firebase يأكد الكود الرقم بيتركّب على حسابه،
+  // وselfSave بياخده من حساب الدخول نفسه (مش من كلام المتصفح)، فمفيش رقم بيتحفظ من غير كود صح
+  const mineElse = async (phone, email) => (await find(phone)).some(d => d.id !== email);
+  async function selfCheck(req, email, m) {
+    const phone = need(req.data?.phone);
+    if (phone === m.phone) throw new HttpsError('failed-precondition', 'ده رقمك المتسجل فعلًا.');
+    if (await hit('ip_' + hash(ipOf(req)), HOUR, LIMITS.ipPerHour)) throw new HttpsError('resource-exhausted', 'محاولات كتير من عندك. استنى ساعة وجرّب تاني.');
+    if (await mineElse(phone, email)) throw new HttpsError('already-exists', 'الرقم ده متسجل لعضو تاني. كلّم مدير النظام.');
+    for (const key of ['tel_' + hash(phone), 'me_' + hash(email)]) {
+      const over = await hit(key, 24 * HOUR, LIMITS.perDay, LIMITS.gapMs);
+      if (over === 'gap') throw new HttpsError('resource-exhausted', 'الكود لسه مبعوت. استنى دقيقة وجرّب تاني.');
+      if (over) throw new HttpsError('resource-exhausted', 'طلبت أكواد كتير النهارده. جرّب بكرة.');
+    }
+    return { phone };
+  }
+  async function selfSave(req, email, m) {
+    const u = await auth.getUser(req.auth.uid), phone = normalizePhone(u.phoneNumber);
+    if (!phone) throw new HttpsError('failed-precondition', 'الرقم لسه ماتأكدش. اطلب كود جديد.');
+    if (await mineElse(phone, email)) { await auth.updateUser(u.uid, { phoneNumber: null }); throw new HttpsError('already-exists', 'الرقم ده متسجل لعضو تاني. كلّم مدير النظام.'); }
+    if (phone === m.phone) return { phone, changed: false };
+    await db.doc(`${WS}/members/${email}`).update({ phone });
+    return { phone, changed: true };
+  }
+  return { start, manage, addPhoneMember, selfCheck, selfSave };
 }

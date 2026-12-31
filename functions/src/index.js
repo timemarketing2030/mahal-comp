@@ -68,6 +68,7 @@ import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
 import { brandTeamHandlers } from './brand-team.js';
+import { accountHandlers } from './account.js';
 import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
@@ -85,10 +86,12 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { COLS, STAGES } from './studio/engine.js';
 import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
+import { workRows, workWindow, withDoc, studioRow } from './task-work.js';
 import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, fixedDue, dueView } from './task-due.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
@@ -1273,7 +1276,7 @@ export const pushTest = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const me = await memberOf(email);
   if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
-  const r = await notifyUsers([email], { type: 'info', title: '✅ تجربة الإشعارات', body: 'لو شايف الرسالة دي على شاشة الموبايل أو الكمبيوتر، الإشعارات شغالة.', link: '#/all/me', tag: 'push-test' }, { email, name: 'Mahal Comp' });
+  const r = await notifyUsers([email], { type: 'info', title: '✅ تجربة الإشعارات', body: 'لو شايف الرسالة دي على شاشة الموبايل أو الكمبيوتر، الإشعارات شغالة.', link: '#/all/me', tag: 'push-test', always: true }, { email, name: 'Mahal Comp' });
   return { devices: r.devices, pushed: r.pushed, errors: r.errors.map(pushErrorText) };
 });
 
@@ -1398,6 +1401,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const ref = db.doc(`${WS}/chats/${id}`);
   const doc = (await ref.get()).data() || null;
   if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك تكتب هنا.');
+  if (!chat.canPost(me, id, doc)) throw new HttpsError('permission-denied', 'الأخبار للقراية بس. اكتب في شات البراند.');
   const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
   if (info.kind === 'dm' && !info.members.every(e => members.some(m => m.email === e))) throw new HttpsError('failed-precondition', 'الشخص ده مش في الفريق.');
   const now = new Date();
@@ -1503,7 +1507,7 @@ export const chatUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, 
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
   if (!chat.parseChatId(id)) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
-  if (!chat.canChat(me, id, (await db.doc(`${WS}/chats/${id}`).get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
+  if (!chat.canPost(me, id, (await db.doc(`${WS}/chats/${id}`).get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
   const buf = Buffer.from(String(req.data?.data || ''), 'base64');
   const name = chat.cleanFileName(req.data?.name), type = String(req.data?.type || 'application/octet-stream').slice(0, 80);
   const bad = chat.checkUpload({ name, type, size: buf.length });
@@ -1612,11 +1616,12 @@ export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   let list = [...new Set([me.email, ...[].concat(req.data?.members || []).map(e => String(e).toLowerCase())])].filter(e => team.has(e));
   let id = req.data?.id;
   // اجتماع مكالمة: أي عضو يعمله من محادثة هو فيها، بأعضائها بس
-  let meeting = null;
+  let meeting = null, brandId = id ? null : chat.groupBrand(me, { brandId: req.data?.brandId });
   if (!id && req.data?.meeting === true) {
     const from = String(req.data?.from || '');
     const fdoc = chat.parseChatId(from)?.kind === 'group' ? (await db.doc(`${WS}/chats/${from}`).get()).data() || null : null;
     meeting = chat.meetingOf(me, { name, members: list, from }, fdoc, all);
+    brandId = chat.groupBrand(me, { from }, fdoc);
     if (meeting) ({ name, members: list } = meeting);
     if (meeting && req.data?.at) { meeting.at = chat.meetTime(req.data.at); if (!meeting.at) throw new HttpsError('invalid-argument', 'ميعاد الاجتماع لازم يكون جاي وفي خلال شهرين.'); }
   }
@@ -1628,7 +1633,7 @@ export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   } else {
     if (!meeting && !chat.canMakeGroup(me)) throw new HttpsError('permission-denied', 'الجروبات بيعملها المديرين بس.');
     id = 'g~' + randomBytes(8).toString('hex');
-    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, ...(meeting ? { meeting: true, ...(meeting.at ? { meetAt: meeting.at } : {}) } : {}), lastAt: new Date(), lastText: meeting ? `${me.name || me.email} بدأ الاجتماع` : `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
+    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, ...(brandId ? { brandId } : {}), ...(meeting ? { meeting: true, ...(meeting.at ? { meetAt: meeting.at } : {}) } : {}), lastAt: new Date(), lastText: meeting ? `${me.name || me.email} بدأ الاجتماع` : `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
   }
   return { id };
 });
@@ -1663,7 +1668,7 @@ export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 },
     const hid = await db.collection(`${WS}/chatPrefs`).where('hideSeen', '==', true).get();
     for (const d of hid.docs) { const m = all.find(x => x.email === d.id); if (m && ai.canUseAssistant(m) && d.id !== me.email) delete pres[d.id]; }
   } catch (e) { console.warn('chatPeople presence', e.message); }
-  return list.map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email.toLowerCase()] || {}) }));
+  return list.map(m => ({ email: m.email, name: m.name || m.email, ...(m.photo ? { photo: m.photo } : {}), ...(pres[m.email.toLowerCase()] || {}) }));
 });
 
 // ⏰ «فكّرني بيها»: كل 5 دقايق، اللي ميعاده جه بيوصل في «🤖 تذكيراتي» بتاعته مع اقتباس الرسالة (الضغطة بتفتحها)
@@ -1719,6 +1724,22 @@ export const memberPhone = phoneCall('memberPhone', phones.manage);
 const brandTeams = brandTeamHandlers({ db, WS, HttpsError, addPhoneMember: phones.addPhoneMember,
   log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
 export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
+// «حسابي»: كل عضو على بياناته هو بس (account.js). الصورة بتتصغّر وتتعمل من جديد هنا، فمفيش بيانات مكان ولا ملف مش صورة
+const accountRun = accountHandlers({ db, WS, auth: getAuth(), HttpsError, phones, mint: (email, name) => mintFor('products', email, name),
+  photos: {
+    make: async buf => (await import('sharp')).default(buf, { limitInputPixels: 5e7 }).rotate().resize(256, 256, { fit: 'cover' }).flatten({ background: '#ffffff' }).webp({ quality: 82 }).toBuffer(),
+    save: async buf => {
+      const path = `avatars/${randomUUID()}.webp`, token = randomUUID();
+      await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: 'image/webp', metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token } } });
+      return `${supportUrl(path)}?alt=media&token=${token}`;
+    },
+    drop: async url => { const p = decodeURIComponent(/\/o\/([^?]+)/.exec(url)?.[1] || ''); if (/^avatars\/[\w-]+\.webp$/.test(p)) await getStorage().bucket(CHAT_BUCKET).file(p).delete(); },
+  },
+  log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
+export const myAccount = onCall({ region: 'europe-west1', timeoutSeconds: 60, memory: '512MiB' }, async req => {
+  try { return await accountRun(req); }
+  catch (e) { if (e instanceof HttpsError) throw e; console.error('myAccount', e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
+});
 
 // قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
 const brandLog = (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() });
@@ -2997,6 +3018,7 @@ async function dropTaskFiles(id, files, parts = false) {
 }
 // شغل المهمة على الكارت (task-files.js). {action: 'part', id, up, i, n, name, type, size, data(base64)} حتة حتة، والأخيرة معاها thumb/w/h وبتلزقهم
 // | {action: 'link', id, url, name?} | {action: 'drop', id, file} | {action: 'get', id}. بيرجّع { files }
+// {action: 'work', id} = اللي صاحبها عمله في المنصة من ساعة ما استلمها (task-work.js)
 // get = الكارت الكامل: الخصائص والسجل، وcan = اللي يقدر يعمله فيها (task-edit.js)
 export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
@@ -3006,8 +3028,9 @@ export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 120, me
 });
 async function taskFileRun(me, d, id) {
   const ref = db.doc(`${WS}/tasks/${id}`), t = (await ref.get()).data();
-  if (d.action === 'get') {
+  if (d.action === 'get' || d.action === 'work') {
     if (!t || (t.assignee !== me.email && t.by !== me.email && !ai.canJudgeTask(me, t.brandId, t.module) && !ai.seesTask(me, t, await followTeam(me)))) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+    if (d.action === 'work') return { rows: await taskWork(me, t) };
     return { id, title: t.title, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, cancelled: !!t.cancelled, note: t.note || null, ...stageTimes(t), ...filesView(t), ...dueView(t), ...await taskFull(me, id, t) };
   }
   const guard = x => { const no = attachBlock(x, me.email); if (no) throw new HttpsError('failed-precondition', no); };
@@ -3055,6 +3078,24 @@ async function taskFileRun(me, d, id) {
   const px = v => Math.round(Math.min(Number(v) || 0, 30000));
   const f = { id: fid, name, type, size, url: url(`task/${id}/${fid}`), ...(hasThumb ? { thumb: url(`task/${id}/${fid}.thumb`) } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), at };
   try { return { files: await put(l => addFile(l, f)) }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
+}
+const STUDIO_ACT = { addIdea: 'ضافها', decide: 'قرّر فيها', save: 'عدّل فيها', advance: 'سلّم مرحلتها', sendBack: 'رجّعها للتعديل', reschedule: 'غيّر ميعادها', planEdit: 'عدّلها في الخطة', planDecide: 'راجعها في الخطة', campAdd: 'ضافها للكامبين', campNote: 'كتب عليها ملاحظة', ideaNote: 'كتب عليها ملاحظة' };
+// شغل صاحب المهمة في المنصة. كل واحد بيشوف منه الأقسام اللي ليه دور فيها بس، وصاحبه بيشوف شغله
+async function taskWork(me, t) {
+  const by = String(t.assignee || ''), { from } = workWindow(t); if (!by.includes('@') || !from) return [];
+  const sees = (b, m) => by === me.email || ai.isBoss(me) || !!(b && modRole(me, b, m)), studio = t.brandId && sees(t.brandId, 'content') ? `${WS}/brands/${t.brandId}/m/studio` : null;
+  const [ev, au] = await Promise.all([db.collection(`${WS}/events`).where('by', '==', by).select('type', 'brandId', 'text', 'at').get(), studio ? db.collection(`${studio}/audit`).where('by', '==', by).get() : { docs: [] }]);
+  const pieces = au.docs.map(x => x.data()).filter(x => x.at >= from).flatMap(x => (x.ids || []).filter(i => i.startsWith('ideas__')).map(i => ({ type: 'content', brandId: t.brandId, id: i, at: x.at, text: STUDIO_ACT[x.action] || 'اشتغل عليها' })));
+  const rows = workRows(t, [...ev.docs.map(x => x.data()), ...pieces], sees), cfgs = {};
+  return Promise.all(rows.map(async r => {
+    if (!r.code || !r.brandId) return r;
+    try {
+      if (r.module === 'content') { const v = (await db.doc(`${studio}/rows/${r.code}`).get()).data()?.v; return v ? studioRow({ ...r, code: '' }, v, COLS, STAGES) : { ...r, code: '', name: 'قطعة اتشالت من الاستوديو' }; }
+      const P = `${WS}/brands/${r.brandId}/m/products`, cfg = await (cfgs[r.brandId] ||= journeyCfg(r.brandId));
+      const doc = (await db.doc(`${P}/requests/${r.code}`).get()).data() || (await db.collection(`${P}/items`).where('sku', '==', r.code).limit(1).get()).docs[0]?.data();
+      return withDoc(r, doc, { email: by, where: doc && (doc.journey || !doc.sku) ? J.whereIs(cfg, doc).label : '' });
+    } catch (e) { console.warn('task work', r.code, e.message); return r; }
+  }));
 }
 // باقي الكارت: كلام المهمة وسجلها، والناس والأقسام اللي ينفع تتوجّه لها
 async function taskFull(me, id, t) {
@@ -4286,6 +4327,17 @@ export const callToken = onCall({ region: 'europe-west1', timeoutSeconds: 30 }, 
     const k = (await LK().get()).data();
     if (!k) throw new HttpsError('failed-precondition', 'المكالمات لسه مش متربطة.');
     return calls.hostRun(k, id, acts);
+  }
+  // عضو في المكالمة بيضيف ناس من الفريق: إذن دخول جاهز (من غير طلب)، ولو المحادثة اجتماع بيتضافوا لأعضائه فيشوفوا شاته
+  if (req.data?.invite) {
+    if (!inChat || c.kind === 'dm') throw new HttpsError('permission-denied', 'الإضافة لأعضاء المكالمة بس.');
+    const list = calls.inviteList(req.data.invite, me.email);
+    if (!list.length) throw new HttpsError('invalid-argument', 'اختار حد تضيفه.');
+    const ppl = (await db.getAll(...list.map(e => db.doc(`${WS}/members/${e}`)))).filter(d => d.exists).map(d => ({ email: d.id, name: String(d.data().name || '') }));
+    if (!ppl.length) throw new HttpsError('not-found', 'اللي اخترتهم مش في فريق المنصة.');
+    await ref.set({ callKnocks: Object.fromEntries(ppl.map(p => [calls.knockKey(p.email), { email: p.email, name: p.name, at: new Date(), by: me.email, ok: true }])),
+      ...(c.kind === 'group' && doc?.meeting ? { members: FieldValue.arrayUnion(...ppl.map(p => p.email)) } : {}) }, { merge: true });
+    return { invited: ppl.map(p => p.email) };
   }
   // عضو بيرد على طلب دخول: سماح (ولو المحادثة اجتماع بيتضاف لأعضائه فيشوف شاته) أو رفض
   if (req.data?.admit) {

@@ -26,7 +26,7 @@ function plain(s) {
   return s.replace(/[،؛؟٪٫٬←→]/g, c => PUNCT[c]);
 }
 
-const GLUE = new Set(['من', 'في', 'على', 'مع', 'أو', 'عن', 'لـ', 'بـ', 'كل', 'يا', 'هو', 'هي', 'بس', 'لحد', 'عند']); // قالب كله حروف ربط مايمسكش كلام حد
+const GLUE = new Set(['من', 'في', 'على', 'مع', 'أو', 'عن', 'لـ', 'بـ', 'كل', 'يا', 'هو', 'هي', 'بس', 'لحد']); // قالب كله حروف ربط مايمسكش كلام حد
 const exact = new Map(), byWord = new Map();
 function build() {
   const list = [], freq = new Map();
