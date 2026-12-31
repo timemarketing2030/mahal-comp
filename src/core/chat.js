@@ -34,6 +34,10 @@ const emit = () => {
   listeners.forEach(f => f(state));
 };
 export const chatState = () => state;
+// بنود التعديل على شات الشغل (work-chat.js). null = المستند لسه ماوصلش. putEdits: رد السيرفر بيبان قبل ما المستند يوصل
+const docsOf = id => [state.chats[id], ...state.mine.filter(c => c.id === id)].filter(Boolean);
+export const editsOn = id => { const l = docsOf(id); return l.length ? l.find(c => c.edits)?.edits || [] : null; };
+export function putEdits(id, edits) { if (!edits) return; for (const c of docsOf(id)) c.edits = edits; listeners.forEach(f => f(state)); }
 // ── شات كل براند لوحده ── #/<براند>/chat = غرف البراند ده وجروباته بس، و#/all/chat = الشات المجمّع
 const CHAT_HASH = /^#\/[^/]+\/chat(\/|$)/;
 export const inChat = () => CHAT_HASH.test(location.hash);

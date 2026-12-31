@@ -3,14 +3,15 @@
 import { h, safeHref } from './ui.js';
 import { uiConfirm, uiError, uiForm } from './dialog.js';
 import { moduleById } from '../modules/index.js';
-import { chatAboutTask, taskOther } from './chat.js';
+import { chatAboutTask, editsOn, onChat, putEdits, taskOther } from './chat.js';
+import { editList, editsHead, wrapEl } from './work-chat.js';
 import { undoToast } from './undo.js';
 import { canUnapprove, unapproveBtn } from './task-undo.js';
 import { dayKey, dayText } from './todo-model.js';
 import { canMoveDue, dueAskBox, moveDueBtn, movedText } from './task-due.js';
 import { canJudge, judgeBtns, stagePill, when } from './task-stage.js';
 import { handIn, pullBar, workView } from './task-files.js';
-import { onTeam } from '../shared/task-crew.js';
+import { doesTask, onTeam } from '../shared/task-crew.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
 import { planHref, planLabel } from '../shared/task-link.js';
@@ -51,11 +52,15 @@ export function openTask(task, { after = null } = {}) {
   const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), gate = h('div', { class: 'tc-gate', hidden: true }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
   const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), gate, body, acts);
   // الشات عنصر ثابت بين جزئين بيترسموا: الرسم من جديد مايرجّعوش لأوله ولا يضيّع اللي بيتكتب
-  const talk = talkBox(store, task.id, { ro }), top = h('div'), low = h('div'); body.append(top, h('section', { class: 'cr-sec' }, h('h4', {}, '💬 شات المهمة'), talk.el), low);
+  // بنود التعديل: نفسها اللي في الشات، وبتتحدث لحظي وهو بيعلّم عليها
+  const work = { can: () => !ro && full && doesTask(t, me) && !t.done && !t.cancelled, tick: async (item, on) => { const r = await store.call('teamTask', { action: 'editTick', id: t.id, item, on }); t.edits = r.edits; putEdits(talk.chat, r.edits); paintFix(); } };
+  const fix = h('div', { class: 'tc-note warn tc-fix', hidden: true }); let fixKey = '';
+  const paintFix = () => { const live = talk.chat && editsOn(talk.chat); if (live?.length) t.edits = live; const l = t.edits || [], show = !!l.length && !t.approvedAt && !t.cancelled, k = JSON.stringify([l, show, work.can()]); if (k === fixKey) return; fixKey = k; fix.hidden = !show; fix.replaceChildren(...(show ? [h('b', {}, editsHead(l)), editList(l, { work })] : [])); };
+  const talk = talkBox(store, task.id, { ro, work, ready: () => paintFix() }), offChat = onChat(() => { if (full) paintFix(); }), top = h('div'), low = h('div'); body.append(top, h('section', { class: 'cr-sec' }, h('h4', {}, '💬 شات المهمة'), talk.el), low);
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
   // Esc جوه الشات بيقفل اللي مفتوح فيه (قايمة، صورة، رد) مش الكارت كله
   d.addEventListener('keydown', e => { if (e.key === 'Escape' && (d.querySelector('.img-view, .msg-menu') || e.target.closest?.('.chat-embed'))) e.preventDefault(); });
-  d.addEventListener('close', () => { d.remove(); if (changed) after?.(); });
+  d.addEventListener('close', () => { offChat(); d.remove(); if (changed) after?.(); });
   const load = async () => { try { t = { ...await store.call('taskFile', { action: 'get', id: t.id }) }; full = true; } catch (e) { if (full) return uiError(e.message); t.loadError = e.message; } if (!d.isConnected) return; draw(); if (full) talk.load(t);
     if (full && !did) { did = []; try { did = (await store.call('taskFile', { action: 'work', id: t.id })).rows; did.ready = true; } catch (e) { console.warn('task work', e.message); } if (d.isConnected) draw(); } };
   const touched = async () => { changed = true; await load(); };
@@ -88,7 +93,7 @@ export function openTask(task, { after = null } = {}) {
     const can = t.can || { people: [], mods: [] }, brand = brands.find(b => b.id === t.brandId)?.name || (t.brandId || 'كل البراندات'), late = !t.done && t.due && t.due < dayKey(), isMine = me && t.assignee === me;
     const prop = (label, ...v) => h('div', {}, h('small', { class: 'muted' }, label), h('div', {}, ...v)), sec = (name, ...v) => h('section', {}, h('h4', {}, name), ...v);
     title.textContent = t.title; pill.replaceChildren(stagePill(t), t.reworks && !t.done ? h('small', { class: 'muted' }, ` ↩️ اتعدّلت ${t.reworks === 1 ? 'مرة' : t.reworks === 2 ? 'مرتين' : t.reworks + ' مرات'}`) : '');
-    const canStep = !ro && can.edit, log = (t.log || []).slice().reverse();
+    paintFix(); const canStep = !ro && can.edit, log = (t.log || []).slice().reverse();
     const judge = !ro && canJudge(t, member, me), work = workView(t, { pick: judge }), files = work && sec(judge ? '🖼️ الشغل اللي مستني اعتمادك' : '🖼️ الشغل المرفوع', t.done && t.note ? h('div', { class: 'tc-note no-dialect', dir: 'auto' }, '💬 ', t.note) : null, work);
     // «اتعمل إيه؟»: المعتمد يفتح الشغل نفسه. لو مفيش حركة ولا ملف بنقولها بدل ما يعتمد على العمياني
     const rel = did?.length ? relatedWork(t, did) : [], trace = rel.length ? sec('🔎 اللي اتعمل في المنصة للمهمة دي', workDone(rel, t, { brands, member, go: () => d.close() })) : did?.ready && t.done && !t.cancelled && !files && !t.note ? sec('🔎 اللي اتعمل في المنصة للمهمة دي', h('p', { class: 'small tc-none' }, 'مفيش ملف مرفوع، ومفيش شغل لـ ', own(t.assigneeName || 'صاحبها'), ' في المنصة ليه علاقة بالمهمة دي. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.')) : null;
@@ -100,7 +105,8 @@ export function openTask(task, { after = null } = {}) {
       crewStrip(t), full && !ro ? approveHint(t, member, me) : null,
       full ? landBox(store, t, { me, ro, boss: !!(member?.isAdmin || member?.isOwner), after: touched, close: () => d.close(), sees: m => !!roleIn(member, t.brandId, m) }) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), t.follow && t.assignNote.by === t.follow ? ' طالب' : [' وجّهها من ', own(t.assignNote.from || '')], t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
-      t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
+      t.wrap && t.approvedAt ? h('div', { class: 'tc-note tc-ok' }, wrapEl(t.wrap)) : null, fix,
+      t.reworkNote && !t.done && !t.edits?.length ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
       hand, ro || upBusy ? null : pullBar(store, t, { me, boss: !!(member?.isAdmin || member?.isOwner), after: touched }), t.done ? files : null, t.done ? trace : null,
       h('div', { class: 'tc-props' }, prop('على مين', own(t.assigneeName || t.assignee || '')), prop('نزّلها', own(t.byName || (t.by === 'system' ? 'المنصة' : t.by || ''))), prop('البراند', brand), prop('القسم', mod(t.module)),
         prop('الأهمية', PRIO[t.priority || 'normal']), prop('الميعاد', h('span', { class: late ? 'tc-late' : '' }, day(t.due), late ? ' · متأخرة' : ''), movedText(t) ? h('small', { class: 'muted' }, ' · ' + movedText(t)) : null), t.at ? prop('نزلت', when(t.at)) : null, t.ref?.label ? prop('مربوطة بـ', own(t.ref.label)) : null),
