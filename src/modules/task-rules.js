@@ -1,6 +1,7 @@
 // الإدارة ← مواعيد المهام: أي مهمة تنزل من غير ميعاد بتاخده من هنا حسب أهميتها. القاعدة العامة في workspace.taskRules (لكل البراندات والجديد)،
 // واللي البراند مخالف فيه في brand.taskRules. الحساب نفسه في functions/src/task-due.js.
-import { h, card, brandLogo } from '../core/ui.js';
+import { h, card } from '../core/ui.js';
+import { ownRules } from './plan-rules.js';
 import { uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { dayKey, dayText } from '../core/todo-model.js';
@@ -29,8 +30,9 @@ function form(R0, { save, label }) {
     row('التذكير', sel('remind', withCur(REMIND, R.remind, v => `قبله بـ${v} أيام`), 'التذكير قبل الميعاد')), preview, msg, h('div', { class: 'chips' }, btn));
 }
 
-export async function taskRulesView({ store }) {
-  const [ws, all] = await Promise.all([store.workspace(), store.brands()]);
+// only = براند واحد (من «إدارة البراند»): قواعده الخاصة بس. من غيره = القاعدة العامة، وتحتها لينك للبراندات المخالفة
+export async function taskRulesView({ store, only = null }) {
+  const [ws, all] = await Promise.all([store.workspace(), only ? [only] : store.brands()]);
   let general = ws?.taskRules || {};
   const brands = all.filter(b => !b.archived), box = h('div', { class: 'td-admin' }), openSet = new Set();
   const put = async (b, rules, what) => { const before = b.taskRules; b.taskRules = rules; try { await store.saveBrand(b, `${b.name}: ${what}`); } catch (e) { b.taskRules = before; draw(); throw e; } draw(); };
@@ -41,15 +43,16 @@ export async function taskRulesView({ store }) {
       openSet.delete(b.id); const back = b.taskRules; if (!back) return draw();
       try { await put(b, null, 'رجّع مواعيد المهام للقاعدة العامة'); undoToast(`${b.name}: رجع للقاعدة العامة`, () => put(b, back, 'رجّع مواعيد المهام الخاصة')); } catch (x) { uiError(x.message); }
     } }, [['same', 'زي القاعدة العامة'], ['own', 'مواعيد خاصة']].map(([k, l]) => h('option', { value: k, selected: (k === 'own') === own }, l)));
-    return h('div', { class: 'pr-brand' }, h('div', { class: 'pr-row' }, h('b', { class: 'pr-l' }, brandLogo(b, 20), ' ', b.name), h('span', { class: 'pr-f' }, pick)),
+    return h('div', { class: 'pr-brand' }, h('div', { class: 'pr-row' }, h('b', { class: 'pr-l' }, 'المواعيد'), h('span', { class: 'pr-f' }, pick)),
       own ? form(dueRules(general, b.taskRules), { label: `احفظ مواعيد ${b.name}`, save: r => put(b, r, 'عدّل مواعيد المهام') }) : null);
   };
   function draw() {
+    if (only) return box.replaceChildren(h('h4', {}, '📅 المهام'), brandRow(only));
     box.replaceChildren(
       card('📅 القاعدة العامة لمواعيد المهام', h('p', { class: 'muted small' }, 'أي مهمة تنزل من غير ميعاد بتاخده لوحدها من هنا. بتمشي على كل البراندات وأي براند جديد.'),
         form(dueRules(general), { label: 'احفظ القاعدة العامة', save: async r => { await store.saveWorkspace({ taskRules: r }, 'عدّل القاعدة العامة لمواعيد المهام'); general = r; draw(); } }),
         h('p', { class: 'muted small' }, 'التعديل بيمشي على المهام الجديدة بس. خطة المحتوى ليها مواعيدها في «قواعد خطة المحتوى»، والمراحل الواقفة في رحلة المنتج ليها عدد أيام في إعدادات الرحلة.')),
-      card('البراندات', ...brands.map(brandRow)));
+      ownRules(brands.filter(b => b.taskRules)));
   }
   draw();
   return box;
