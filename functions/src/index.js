@@ -5,7 +5,7 @@ import { salesSyncData } from './sales-sync.js';
 import { wooSales, wooTool, wooClient, wooSecret } from './sales-woo.js';
 import { cleanReport, formatReport, dueKinds } from './sales-reports.js';
 import { runSync, libraryItems, updateTplRank } from './sales-write.js';
-import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, adminRows, recordAttr, readNumbers } from './sales-db.js';
+import { salesReader, salesFs, nativeFs, salesOn, salesNative, salesSource, syncMode, readError, attrRows, adminRows, recordAttr, readNumbers, extNotice } from './sales-db.js';
 import { salesMoveHandler } from './sales-move.js';
 import { libFiles, folderIdOf } from './reviews-lib.js';
 import { onRequest, onCall, HttpsError } from 'firebase-functions/v2/https';
@@ -1223,6 +1223,16 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       const to = mem.docs.filter(d => { const x = d.data(); return modRole(x, brandId, 'sales') === 'manager'; }).map(d => d.id).filter(e => e !== email);
       const out = await notifyUsers(to, { type: 'low_rating', title: `⚠️ تقييم ${r} من 5 من عميل`, body: `${String(args.name || 'عميل').slice(0, 40)}${args.ref ? ' · طلب ' + String(args.ref).slice(0, 15) : ''}${args.note ? ' · ' + String(args.note).slice(0, 120) : ''}`, link: `#/${brandId}/sales`, brandId }, { email, name: m.name || '' });
       return res.json({ sent: to.length, out: !!out });
+    }
+    if (action === 'extAsk' || action === 'extDone') { // «طلب شراء خارجي»: الموظف طلب (إشعار للمديرين)، أو المدير رد (إشعار للموظف)
+      const id = String(args.id || ''), q = /^req_\w{1,190}$/.test(id) && salesNative(brandDoc?.modules?.sales) ? (await nativeFs(db, WS, brandId).collection('leads').doc(id).get()).data() : null;
+      const n = extNotice(action, q, { email, role });
+      if (!n) return res.status(403).json({ error: 'الطلب ده مش موجود أو مش من صلاحياتك.' });
+      const key = `extorder:${brandId}:${id}`;
+      if (action === 'extDone') await clearNotices(key);
+      const to = n.to ? [n.to] : (await db.collection(`${WS}/members`).get()).docs.filter(d => { const x = d.data(); return modRole(x, brandId, 'sales') === 'manager' && !(x.isOwner && !x.isAdmin); }).map(d => d.id);
+      await notifyUsers(to.filter(e => e !== email), { type: 'info', title: n.title, body: n.body, link: `#/${brandId}/sales`, brandId, ...(action === 'extAsk' ? { key } : {}) }, { email, name: m.name || '' });
+      return res.json({ sent: to.length });
     }
     if (action === 'report') { // تقارير فريق المبيعات (بدل مهام Claude المجدولة): التطبيق بيبعت الأرقام، وهنا بتتصاغ وتتبعت لمدير النظام مرة واحدة في اليوم لكل نوع
       if (role !== 'manager') return res.status(403).json({ error: 'التقارير للإدارة بس' });

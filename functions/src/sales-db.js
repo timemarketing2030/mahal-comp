@@ -35,6 +35,14 @@ export const readError = e => e?.code === 7 || /PERMISSION_DENIED|insufficient p
 export const attrRows = fus => fus.map(f => ({ order: String(f.order || f.id.replace(/^r/, '')), by: f.soldBy || f.rep, at: f.orderAt || null, phone: f.p || '' })).filter(r => r.order && r.by);
 // «سجّل طلب لموظف» من الإدارة (leads src=admin) بعد ما اتأكد من المتجر: قرار الإدارة، فبيغلب اللي قبله (بييجي في الآخر)
 export const adminRows = leads => leads.filter(l => l.status === 'won' && l.verified && l.order && l.rep).map(l => ({ order: String(l.order), by: l.rep, at: l.orderDate || null, phone: l.p || '' }));
+// إشعار «طلب شراء خارجي» (src/modules/sales/ext-order.js): صاحب الطلب بس يبلّغ المديرين، والمدير بس يبلّغ صاحبه بعد ما يرد. null = مايتبعتش
+export function extNotice(action, q, { email, role }) {
+  if (!q || q.src !== 'request') return null;
+  const what = `طلب ${q.reqOrder}${q.n ? ' · ' + q.n : ''}${q.value ? ' · ' + q.value : ''}`;
+  if (action === 'extAsk') return q.status === 'asked' && q.rep === email ? { title: `➕ ${q.repName || 'موظف'} طلب إضافة طلب شراء خارجي`, body: `${what}${q.how ? ' · ' + q.how : ''}` } : null;
+  if (role !== 'manager' || !['approved', 'declined'].includes(q.status)) return null;
+  return q.status === 'approved' ? { to: q.rep, title: '✅ المدير وافق على طلب الشراء الخارجي', body: what } : { to: q.rep, title: '↩️ طلب الشراء الخارجي اترفض', body: `${what}${q.reply ? ' · ' + q.reply : ''}` };
+}
 export const cleanAttr = rows => (Array.isArray(rows) ? rows : [])
   .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
   .filter(r => r.order.length >= 3 && r.by.includes('@'));

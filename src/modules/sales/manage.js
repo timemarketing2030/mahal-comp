@@ -11,6 +11,7 @@ import * as M from './manage-model.js';
 import { restoreNowa } from './nowa.js';
 import { DEF_TPL } from './templates.js';
 import { rulesCard } from './cards.js';
+import { registerOrder } from './ext-order.js';
 
 const fmt = v => Math.round(+v || 0).toLocaleString('en');
 const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
@@ -174,13 +175,9 @@ async function assign({ R, team, canWrite }, redraw) {
   const go = async e => { const o = String(ord.value || '').replace(/\D/g, ''), em = rep.value, nm = repName(team, em);
     if (!orderOk(o)) return toast('اكتب رقم طلب صحيح');
     e.target.disabled = true;
-    try { const ex = await R.list('leads', F.where('order', '==', o)), w = ex.find(l => l.status === 'won' && l.verified);
-      if (w && w.rep === em) { toast('الطلب ده متسجل لـ' + nm + ' أصلاً'); return; }
-      if (w && !await uiConfirm(`تنقله لـ${nm}؟ الطلب ده متسجل دلوقتي لـ${repName(team, w.rep)}.`, { ok: 'انقله' })) return;
-      const b = F.writeBatch(R.db);
-      if (w) for (const l of ex.filter(l => l.status === 'won')) b.update(F.doc(R.db, 'leads', l.id), { status: 'moved', verified: false, check: 'moved', lastNote: 'اتنقل لـ' + nm + ' (قرار الإدارة)' });
-      b.set(F.doc(R.db, 'leads', 'adm_' + o), { order: o, rep: em, repName: nm, src: 'admin', status: 'pending', check: 'pending', verified: false, note: String(note.value || '').slice(0, 200), by: R.email, lastAt: new Date().toISOString(), touches: 0 });
-      await b.commit(); toast('اتسجل ✓ — هيتكمّل مع المزامنة الجاية'); redraw();
+    try { const r = await registerOrder(R, team, { order: o, em, note: note.value });
+      if (r === 'same') toast('الطلب ده متسجل لـ' + nm + ' أصلاً');
+      if (r === 'ok') { toast('اتسجل ✓ — هيتكمّل مع المزامنة الجاية'); redraw(); }
     } catch (x) { toast('ما اتحفظش: ' + errTx(x)); } finally { e.target.disabled = false; } };
   const cancel = async (l, btn) => { btn.disabled = true; try { await F.deleteDoc(F.doc(R.db, 'leads', l.id)); redraw(); } catch (e) { btn.disabled = false; toast(errTx(e)); } };
   return h('div', { class: 'card' }, h('h3', {}, '➕ سجّل طلب لموظف'), h('p', { class: 'small muted' }, `اكتب رقم الطلب واختار الموظف. السيستم بيجيب بيانات الطلب من ${storeName()} في المزامنة الجاية ويسجّله بيعة باسمه، ورضا العميل بيروح له بعد التوصيل.`),
