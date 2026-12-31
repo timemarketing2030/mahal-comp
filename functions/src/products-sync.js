@@ -1,6 +1,7 @@
 // قسم المنتجات على السيرفر: سحب منتجات كل منصة لنسخة جوه المنصة (m/products/remote)،
 // والرفع من الكتالوج (m/products/items + m/products/costs) للمنصة: إنشاء أو تحديث الحقول اللي اتغيرت بس.
 // سلة بتعدّي من وسيط Apps Script (قفل الـ IP)، فالوسيط لازم يسمح بـ POST products و PUT products/{id}.
+import { landImages } from './task-land.js';
 import { sallaGet, relayCall } from './salla-http.js';
 import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
@@ -451,6 +452,33 @@ export async function uploadDriveImage(db, WS, brandId, id, fileName, data) {
   const pc = P.keepSrc({ ...it, images }, P.srcSig(it), P.liveChannels(brand));
   await db.doc(`${B}/m/products/items/${id}`).set({ ...(pc ? { perChannel: pc } : {}), images, imagesFolder: r.folder || it.imagesFolder || null, imageFiles: [...(it.imageFiles || []), { id: r.file.id, name: r.file.name }] }, { merge: true });
   return { url, images, folder: r.folder || null };
+}
+
+// تعديل قايمة صور المنتج من غير ما نضيّع فرق المحتوى على المنصات
+export async function setProductImages(db, WS, brandId, id, change, files = []) {
+  const B = `${WS}/brands/${brandId}`, brand = (await db.doc(B).get()).data(), ref = db.doc(`${B}/m/products/items/${id}`);
+  return db.runTransaction(async tx => {
+    const it = (await tx.get(ref)).data(); if (!it || it.deleted) throw new Error('المنتج مش موجود.');
+    const prev = it.images || [], images = change(prev), pc = P.keepSrc({ ...it, images }, P.srcSig(it), P.liveChannels(brand)), have = images.map(x => P.driveIdOf(typeof x === 'string' ? x : x?.url)).filter(Boolean);
+    tx.set(ref, { ...(pc ? { perChannel: pc } : {}), images, ...(it.imageFiles || have.length ? { imageFiles: have.map(i => [...(it.imageFiles || []), ...files].find(f => f.id === i) || { id: i, name: '' }) } : {}) }, { merge: true });
+    return { sku: it.sku || id, prev, images };
+  });
+}
+// صور مهمة معتمدة ← فولدر المنتج على الدرايف وقايمة صوره. mode: add يزوّد، swap يبدّل. read(f) = محتوى الملف
+export async function landProductImages(db, WS, brandId, id, files, mode, read) {
+  const B = `${WS}/brands/${brandId}`, brand = (await db.doc(B).get()).data(), root = await imagesRoot(db, B, brand);
+  const [it] = await loadCatalog(db, B, [id]); if (!it) throw new Error('المنتج مش موجود.');
+  const added = [], up = []; let folder = null;
+  for (const f of files) {
+    if (!root) { added.push(f.url); continue; } // براند من غير فولدر صور: لينك المنصة نفسه
+    if (f.size > 25 * 1024 * 1024) throw new Error(`«${f.name}» أكبر من 25 ميجا، صغّرها الأول.`);
+    const r = await relayCall({ action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName: f.name, data: (await read(f).catch(e => { console.warn('land read', e.message); throw new Error(`مقدرناش نقرا «${f.name}» من المهمة. جرّب تاني.`); })).toString('base64') });
+    if (!r?.ok) throw new Error(r?.error || 'الدرايف ماردّش، جرّب تاني.');
+    added.push(P.driveImageUrl(r.file.id)); up.push({ id: r.file.id, name: r.file.name }); folder ||= r.folder || null;
+  }
+  const r = await setProductImages(db, WS, brandId, id, x => landImages(x, added, mode), up);
+  if (folder) await db.doc(`${B}/m/products/items/${id}`).set({ imagesFolder: folder }, { merge: true });
+  return { sku: r.sku, added, prev: mode === 'swap' ? r.prev : null };
 }
 
 // ملف Google Doc في فولدر المنتج (الوصف / السيو / جاهز للرفع). بيرجّع {url} أو بيرمي خطأ.

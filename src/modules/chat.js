@@ -8,7 +8,8 @@ import { chatState, onChat, isUnread, isMentioned, chatAboutTask, chatBrand, cha
 import { joinCall, startCall, callNow, onCallChange, isCallMsg, callCard, callRoom, callName, isMeet, meetDate } from '../core/call.js';
 import { isLeader, canNudge, isFollower, roleIn } from '../core/permissions.js';
 import { studioNative } from '../core/remote.js';
-import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
+import { approved } from '../core/task-land.js';
+import { canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-undo.js';
 import { undoToast } from '../core/undo.js';
 import { orderify, setOrderCtx } from './chat-order.js';
 import { newTodo, todoCard } from './chat-todo.js';
@@ -787,10 +788,10 @@ export async function render({ store, member, user, brand = null, brands = [], e
       const t = m.task, mineT = t.assignee === s.email, msgEl = h('small', { class: 'muted' });
       const live = taskLive.get(t.id), last = taskLast.get(t.id) === m.id, st = (last && live?.mid === m.id && live.st) || t.state || 'open'; // كارت أجدد بيلغي اللي اتعمل من هنا
       const setLive = v => { taskLive.set(t.id, { mid: m.id, st: v }); paint(); };
-      const run = async (btn, data, ok, next, bar) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (next && taskLast.get(t.id) === m.id) taskLive.set(t.id, { mid: m.id, st: next }); if (bar) { paint(); bar(store, t, () => setLive(data.action === 'done' ? 'open' : 'done')); return; } btn.parentNode?.querySelectorAll('button').forEach(b => b.disabled = true); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
+      const run = async (btn, data, ok, next, bar) => { btn.disabled = true; try { const r = await store.call('teamTask', data); msgEl.textContent = ok; if (next && taskLast.get(t.id) === m.id) taskLive.set(t.id, { mid: m.id, st: next }); if (bar) { paint(); bar(store, t, data.action === 'done' ? () => setLive('open') : async () => { try { setLive((await store.call('taskFile', { action: 'get', id: t.id })).approvedAt ? 'approved' : 'done'); } catch { /* الكارت بيتحدّث لوحده */ } }, r); return; } btn.parentNode?.querySelectorAll('button').forEach(b => b.disabled = true); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
       const done = h('button', { class: 'pill', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('تحب تكتب ملاحظة للي نزّلها؟ اختياري، والصور والملفات بتترفع على كارت المهمة في «صفحتي».', '', { long: true, ok: '✓ خلصت' }); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done', doneToast); } }, '✓ خلصت');
       const nudge = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(nudge, { action: 'remind', id: t.id }, '⏰ اتبعتله تذكير.'); } }, '⏰ فكّره');
-      const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved', approveToast); } }, '👍 اعتمد');
+      const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved', approved); } }, '👍 اعتمد');
       const redo = h('button', { class: 'pill warn', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
       const back = reopenBtn(store, t, () => setLive('open'), 'pill');
       const undoOk = st === 'approved' && canUnapprove({ approvedAt: m.at, approvedBy: m.from }, s.email) ? unapproveBtn(store, t, () => setLive('done'), 'pill') : null; // كارت الاعتماد نفسه فيه مين اعتمد وامتى

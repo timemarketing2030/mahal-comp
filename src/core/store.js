@@ -7,6 +7,7 @@ import { taskFlow, roasView } from '../shared/task-stage.js';
 import { canStart, canHoldKids, linkBlock, withKid } from '../shared/task-link.js';
 import * as TF from '../shared/task-files.js';
 import * as TE from '../shared/task-edit.js';
+import * as TC from '../shared/task-crew.js';
 import { askDue, moveDue, defaultDue, dueRules } from '../shared/task-due.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
@@ -115,13 +116,15 @@ function demoStore() {
       if (name === 'backupNow') { const at = new Date().toISOString(); db.backup ||= {}; if (data.action === 'provision') { db.backup._platform = { ...(db.backup._platform || {}), sheet: { url: 'https://drive.google.com/' } }; save(); return db.backup._platform; } for (const id of data.id ? [data.id] : [...db.brands.map(b => b.id), '_platform']) db.backup[id] = { ...(db.backup[id] || {}), at, ok: true, tabs: 3, rows: 42, error: null, failed: [] }; save(); return db.backup; }
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
-      const demoLead = t => { const m = db.members.find(x => x.email === user?.email), r = m?.brands?.[t?.brandId]; return { boss: !!(m?.isOwner || m?.isAdmin), leads: !!r?.manager || r?.modules?.[t?.module] === 'manager' }; };
+      const demoLead = t => { const m = db.members.find(x => x.email === user?.email), r = m?.brands?.[t?.brandId]; return { boss: !!(m?.isOwner || m?.isAdmin), leads: (!!t?.follow && t.follow === user?.email) || !!r?.manager || r?.modules?.[t?.module] === 'manager' }; };
       const demoLog = (was, t) => { const l = TE.diffLog(was, t, { email: user?.email, name: user?.name || '' }); if (l.length) t.log = TE.nextLog(t.log, was, l); };
       if (name === 'taskFile') { // التجريبي: لينك/مسح/عرض شغل المهمة
+        if (data.action === 'land') { const t = (db.tasks || []).find(x => x.id === data.id), was = structuredClone(t), r = (await import('../demo/task-land.js')).demoLand(db, user, data, t, demoLead(t).boss, save); demoLog(was, t); save(); return r; }
         if (data.action === 'work') { const t = (db.tasks || []).find(x => x.id === data.id), W = await import('../shared/task-work.js'), J = await import('../modules/products/journey.js'); if (!t) throw new Error('المهمة مش موجودة.');
           return { rows: W.workRows(t, (db.events || []).filter(e => e.by === t.assignee), () => true).map(r => { const M = db.m?.[r.brandId]?.products || {}, doc = r.code && (M.requests?.[r.code] || Object.values(M.items || {}).find(i => i.sku === r.code)); return doc ? W.withDoc(r, doc, { email: t.assignee, where: J.whereIs(J.normalize(M.config?.journey || {}), doc).label }) : r; }) }; }
-        const t = (db.tasks || []).find(x => x.id === data.id), no = data.action === 'get' ? (t ? null : 'المهمة مش موجودة.') : TF.attachBlock(t, user?.email); if (no) throw new Error(no);
-        if (data.action === 'get') { const edit = !TE.editBlock(t, user?.email, demoLead(t)); return structuredClone({ ...t, log: TE.logView(t), can: { edit, restore: !TE.restoreBlock(t, user?.email, demoLead(t)), auto: TE.autoTask(t),
+        const t = (db.tasks || []).find(x => x.id === data.id), no = ['get', 'talk', 'say'].includes(data.action) ? (t ? null : 'المهمة مش موجودة.') : TF.attachBlock(t, user?.email); if (no) throw new Error(no);
+        if (data.action === 'talk' || data.action === 'say') { const L = ((db.taskTalk ||= {})[data.id] ||= []); if (data.action === 'say') { if (TC.talkBlock(t)) throw new Error(TC.talkBlock(t)); L.push({ id: 'k' + Date.now(), by: user?.email, name: user?.name || user?.email, text: TC.cleanSay(data.text), at: new Date().toISOString() }); t.talkN = L.length; save(); } return structuredClone({ list: L, closed: TC.talkBlock(t) }); }
+        if (data.action === 'get') { const edit = !TE.editBlock(t, user?.email, demoLead(t)), meM = db.members.find(m => m.email === user?.email), fol = !TC.followBlock(t, user?.email, demoLead(t).boss); return structuredClone({ ...t, log: TE.logView(t), can: { edit, cancel: edit && (t.by === user?.email || demoLead({ ...t, follow: null }).leads || demoLead(t).boss), exec: TC.execBlock(t, user?.email) ? [] : TC.crewPeople(meM, db.members, t).map(m => ({ email: m.email, name: m.name || m.email })), follow: fol && !t.follow ? TC.followFor(db.members, t)?.name || '' : '', unfollow: fol && !!t.follow, restore: !TE.restoreBlock(t, user?.email, demoLead(t)), auto: TE.autoTask(t),
           people: edit ? db.members.filter(m => m.email !== t.assignee && !m.isOwner && (!t.brandId || m.brands?.[t.brandId]) && (!t.module || m.brands?.[t.brandId]?.modules?.[t.module])).map(m => ({ email: m.email, name: m.name || m.email })) : [],
           mods: edit && !t.ref && t.brandId ? ['', ...Object.keys(db.members.find(m => m.email === t.assignee)?.brands?.[t.brandId]?.modules || {})] : [] } }); }
         const was = structuredClone(t);
@@ -143,6 +146,12 @@ function demoStore() {
           save(); kidSync(p.id); return { ok: true, kids: structuredClone(p.kids) };
         }
         if (data.action === 'people') return db.members;
+        if (data.action === 'followWho') return { name: TC.followFor(db.members, { by: user?.email, assignee: data.to, brandId: data.brandId, module: data.module })?.name || '' };
+        if (data.action === 'following') return (db.tasks || []).filter(t => t.follow === user?.email && !t.approvedAt && !t.cancelled);
+        if (data.action === 'follow') { const t = db.tasks.find(x => x.id === data.id), no = TC.followBlock(t, user?.email, demoLead(t).boss), w = !no && data.on !== false ? TC.followFor(db.members, t) : null; if (no) throw new Error(no); Object.assign(t, { follow: w?.email || null, followName: w?.name || null, followOkAt: null }); save(); return { ok: true }; }
+        if (data.action === 'exec') { const t = db.tasks.find(x => x.id === data.id), meM = db.members.find(m => m.email === user?.email), no = TC.execBlock(t, user?.email); if (no) throw new Error(no);
+          const who = data.off ? meM : TC.crewPeople(meM, db.members, t).find(m => m.email === data.to), today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10); if (!who) throw new Error('مش هينفع تضيف الشخص ده.');
+          Object.assign(t, JSON.parse(JSON.stringify({ ...TE.assignPatch(t, who, { note: data.note, due: data.due, today, by: user }), ...(data.off ? { assignNote: null } : {}), ...TC.crewReset(t, who.email), ...(data.off ? {} : TC.execFollow(t, user)) }))); save(); return { ok: true }; }
         if (data.action === 'roas') { const dd = Array.from({ length: 20 }, (_, k) => ({ date: new Date(Date.now() + 3 * 36e5 - (19 - k) * 864e5).toISOString().slice(0, 10), revenue: [900, 1400, 300, 2100, 1700, 0, 1250][k % 7], ads: [400, 380, 420, 500, 0, 300, 410][k % 7], orders: k % 5 + 1 })), day = dd[19].date; return { brands: [].concat(data.brandIds || []).map((b, i) => ({ brandId: b, ...roasView(i ? [] : dd, day) })), all: 3.4 }; }
         if (data.action === 'flow') return taskFlow(db.tasks || [], data.days || 14).map((d, i) => ({ ...d, opened: d.opened + (db.taskFlow?.[i]?.[0] || 0), closed: d.closed + (db.taskFlow?.[i]?.[1] || 0) }));
         if (data.action === 'share' || data.action === 'sharePeople') {
@@ -159,7 +168,7 @@ function demoStore() {
           const up = data.action === 'askDue' ? askDue(t, user?.email, data, day) : data.action === 'setDue' ? moveDue(t, data.due, day) : { dueAsk: null };
           Object.assign(t, up); save(); return { ok: true, ...up };
         }
-        if (data.action === 'create') { const n0 = (db.tasks ||= []).length; if (data.parentId && !canHoldKids(db.tasks.find(x => x.id === data.parentId), user?.email)) throw new Error('المهمة الأصلية مش عليك أو اتقفلت.'); for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, due: t.due || defaultDue(dueRules(db.workspace?.taskRules, db.brands.find(b => b.id === t.brandId)?.taskRules), t.priority, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)), assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); if (data.parentId) for (const t of db.tasks.slice(n0)) await this.call(name, { action: 'link', id: data.parentId, kid: t.id }); return { done: `اتنزّلت ${data.tasks.length} مهمة${data.parentId ? ' ومربوطة بمهمتك' : ''}.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
+        if (data.action === 'create') { const n0 = (db.tasks ||= []).length; if (data.parentId && !canHoldKids(db.tasks.find(x => x.id === data.parentId), user?.email)) throw new Error('المهمة الأصلية مش عليك أو اتقفلت.'); for (const { follow, ...t } of data.tasks) db.tasks.push({ ...(follow ? (w => (w ? { follow: w.email, followName: w.name } : {}))(TC.followFor(db.members, { ...t, by: user?.email })) : {}), id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, due: t.due || defaultDue(dueRules(db.workspace?.taskRules, db.brands.find(b => b.id === t.brandId)?.taskRules), t.priority, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)), assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); if (data.parentId) for (const t of db.tasks.slice(n0)) await this.call(name, { action: 'link', id: data.parentId, kid: t.id }); return { done: `اتنزّلت ${data.tasks.length} مهمة${data.parentId ? ' ومربوطة بمهمتك' : ''}.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
         if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = data.add ? [...(t.steps || []), { id: 's' + Date.now(), text: data.add, done: null, by: user?.email }] : data.drop ? t.steps.filter(s => s.id !== data.step) : t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); if (t.assignee === user?.email) { const n = new Date().toISOString(); t.seenAt ||= n; t.viewedAt ||= n; if (data.done) t.stepAt = n; } save(); return { ok: true, steps: t.steps }; }
         if (data.action === 'done') {
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); t.note = data.note || null; if (t.files?.length) Object.assign(t, { files: TF.submitFiles(t.files).files, reviewers: TF.reviewersOf(db.members, t) }); t.seenAt ||= t.doneAt; t.viewedAt ||= t.doneAt; if (data.decision) t.handoff.decision = data.decision;
@@ -167,6 +176,7 @@ function demoStore() {
           if (!carded && t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = (t.files?.length ? '📤 رفعت الشغل على المهمة دي' : '✅ خلّصت المهمة دي') + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done', files: t.files?.length || 0 }, at });
             Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
+          t.followOkAt = null; if (t.follow) t.reviewers = [t.follow];
           save(); return { ok: true };
         }
         if (data.action === 'remind') { // التجريبي: كارت التذكير بيظهر في «🤖 تذكيراتي» بتاعة صاحب المهمة
@@ -176,8 +186,8 @@ function demoStore() {
           Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'me', members: [t.assignee], lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
         }
         if (data.action === 'reopen' || data.action === 'unapprove') { // التجريبي: التراجع عن «خلصت» أو الاعتماد
-          const t = (db.tasks || []).find(x => x.id === data.id), back = data.action === 'reopen'; if (!t || !t.done || (back ? t.approvedAt : !t.approvedAt)) throw new Error('المهمة حالتها اتغيرت.');
-          Object.assign(t, back ? { done: false, doneAt: null } : { approvedAt: null, approvedBy: null });
+          const t = (db.tasks || []).find(x => x.id === data.id), back = data.action === 'reopen'; if (!t || !t.done || (back ? t.approvedAt : !t.approvedAt && !t.followOkAt)) throw new Error('المهمة حالتها اتغيرت.');
+          Object.assign(t, back ? { done: false, doneAt: null, followOkAt: null } : !t.approvedAt ? { followOkAt: null, reviewers: [t.follow] } : { approvedAt: null, approvedBy: null }); if (!back && t.landed) (await import('../demo/task-land.js')).demoUnland(db, t);
           const to = back ? t.by : t.assignee;
           if (to && to !== user?.email) { const id = 'dm~' + [user?.email, to].sort().join('~'), at = new Date().toISOString(), text = back ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.' : '↩️ الاعتماد اتلغى (كان بالغلط). الشغل لسه بيتراجع، ومش مطلوب منك حاجة دلوقتي.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: back ? 'open' : 'done' }, at });
@@ -186,10 +196,14 @@ function demoStore() {
         }
         if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
+          const st = TC.judgeStep(t, user?.email, { judge: demoLead(t).leads, boss: demoLead(t).boss }); if (t.follow && !st) throw new Error('الاعتماد مش عندك دلوقتي.');
+          if (data.action === 'approve' && st === 'follow') { Object.assign(t, { followOkAt: new Date().toISOString(), followOkBy: user?.email, followOkName: user?.name, reviewers: [t.by] }); save(); return { ok: true, state: 'done', step: st }; }
+          t.followOkAt = data.action === 'approve' ? t.followOkAt : null;
+          const lands = data.action === 'approve' && (await import('../shared/task-land.js')).canLand(t); if (data.action !== 'approve' && t.landed) (await import('../demo/task-land.js')).demoUnland(db, t); if (lands) t.landed = { state: 'todo', at: new Date().toISOString() };
           if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null, startedAt: null, reworks: (t.reworks || 0) + 1, ...(t.files?.length ? { files: TF.reworkFiles(t.files, data.files) } : {}) });
           const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
           ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
-          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
+          Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true, land: !!lands };
         }
         if (data.action === 'seen') { const n = new Date().toISOString(); for (const t of (db.tasks || []).filter(x => (data.view ? data.ids : [data.id]).includes(x.id) && x.assignee === user?.email)) { t.viewedAt ||= n; if (!data.view) t.seenAt ||= n; } save(); return { ok: true }; }
         if (data.action === 'ref') return (db.tasks || []).filter(t => t.ref?.id === data.id && t.brandId === data.brandId && t.module === data.module);

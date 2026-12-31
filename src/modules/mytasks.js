@@ -90,7 +90,7 @@ export async function render(ctx) {
   hello.style.gridColumn = '1 / -1';
   wrap.append(hello);
   // الشغل اللي اتبعتله يعتمده: صور وملفات بزرارين، فوق كل حاجة
-  if (isLeader(member)) wrap.append(reviewBox(ctx));
+  wrap.append(...reviewBox(ctx));
   // المالك مراقب: لوحة المالك (بعنا كام، كسبنا كام، فيه حاجة واقفة، الفريق) بدل المهام
   if (member?.isOwner && !member?.isAdmin) {
     const own = await import('./owner.js');
