@@ -5,13 +5,14 @@ import { h, empty } from '../../core/ui.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { roleIn } from '../../core/permissions.js';
-import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
+import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi, pieceDesk, isLate } from './mine.js';
 import { weeksCard } from './score.js';
 import { readSheetFile, SHEET_ACCEPT } from '../../core/sheet-file.js';
 import * as M from './plan-model.js';
+import { WORK_TAG, workFiles } from './work-model.js';
 import * as TM from './times.js';
 import { captionTools } from './caption-tools.js';
-import { workCover, linkBtn, folderBtn } from './work.js';
+import { look, linkBtn, folderBtn } from './work.js';
 import { storefront } from '../products/model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
@@ -53,7 +54,10 @@ export async function render(ctx) {
       // المسودة بتتحفظ على المنصة نفسها (brands/<b>/m/content/planDrafts/<الشهر>)، والإرسال للمراجعة هو اللي بيروح لسيرفر الاستوديو
       const flush = async () => { clearTimeout(saveT); if (!dirty || ro) return; dirty = false; try { await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { month: rowsFor.slice(0, 7), sent: false, rows: rows.map(r => ({ ...r })), ...(setup ? { setup } : {}) }); savedAt = new Date().toISOString(); } catch (e) { dirty = true; throw new Error(/permission/i.test(e.message) ? 'مش مسموحلك تحفظ في قسم المحتوى على المنصة (دورك مشاهد)' : e.message); } };
 
+      const desk = pieceDesk(ctx, R, api, roles, () => draw());
+      let pickF = 'all', shutTimes = null; // فلتر شبكة الصور، وقفل نافذة المواعيد لو الشاشة اترسمت من جديد
       const draw = async () => {
+        shutTimes?.(); shutTimes = null;
         const [ideaDocs, draftDocs, archDocs, mine] = await Promise.all([sheet('الأفكار'), sheet(M.SH_DRAFT), sheet(M.SH_ARCH), pdrafts()]);
         const ideas = piecesFrom(ideaDocs);
         const wkCard = weeksCard(ideas, today, Math.max(1, parseInt((await R.one('settings', 'studio').catch(() => null))?.postsPerWeek, 10) || 4));
@@ -73,7 +77,9 @@ export async function render(ctx) {
           months.map(m => h('option', { value: m, selected: m === month }, `${M.monthName(m)} · ${STATE[M.planState(ideas, m).state]}`)));
         const head = h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, '📅 خطة'), pick,
           h('span', { class: 'chip', style: state === 'live' ? 'color:#1b7a3d' : state === 'none' ? '' : 'color:#b26a00' }, STATE[state]),
-          NEED[state] ? h('span', { class: 'small muted' }, 'عند: ' + who(NEED[state])) : null);
+          NEED[state] ? h('span', { class: 'small muted' }, 'عند: ' + who(NEED[state])) : null, h('span', { style: 'flex:1' }));
+        // المواعيد والدفعات وجدول الأسابيع ورا زرار، عشان البوستات نفسها تبقى أول حاجة
+        const times = (...cards) => { cards = cards.filter(Boolean); return cards.length ? h('button', { class: 'btn small pg-b', onclick: () => { shutTimes = desk.dialog(h('div', { class: 'pg-times' }, cards)); } }, '⏰ المواعيد') : null; };
 
         // «جدول النشر الجاي» بيظهر للمتابع في كل حالات الخطة (مش بس لما تبقى شغالة)؛ اللي بيكتب الخطة بيشوف المحرر بس
         // الكاتب يقدر يكمّل خطة بعتها وهي لسه في المراجعة: بيفتح المحرر، والإرسال بيبدّل اللي راح (السيرفر بيسمح بده قبل الاعتماد)
@@ -86,13 +92,15 @@ export async function render(ctx) {
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id.slice(0, 7) !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id.slice(0, 7) })))];
           return root.replaceChildren(head, addNote, addOpen ? '' : planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(addOpen ? [] : items, arch, adding));
         }
-        if (state === 'live') return root.replaceChildren(head, can('writer') && !ro && month >= cur ? h('div', { class: 'card' }, h('strong', {}, 'الخطة اتعتمدت ناقصة؟'), h('div', { class: 'small muted' }, 'تقدر تضيف عليها منشورات تعدّي على المراجعة والاعتماد، والمعتمد يفضل شغال زي ما هو.'),
-          h('div', { class: 'ff-files' }, h('button', { class: 'btn', onclick: () => { redo = month; rows = null; draw(); } }, '➕ كمّل الخطة المعتمدة'))) : '', batchCard(items), wkCard, liveView(items));
-        root.replaceChildren(head, addNote, planDue(state, items), shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.${planSheet?.url ? ' وزرار «اسحب من الشيت» جواها.' : ''}`),
+        if (state === 'live') { head.append(times(batchCard(items), wkCard));
+          if (can('writer') && !ro && month >= cur) head.append(h('button', { class: 'btn small pg-b', title: 'تقدر تضيف عليها منشورات تعدّي على المراجعة والاعتماد، والمعتمد يفضل شغال زي ما هو.', onclick: () => { redo = month; rows = null; draw(); } }, '➕ كمّل الخطة المعتمدة'));
+          return root.replaceChildren(liveView(items, head)); }
+        const due = times(planDue(state, items), wkCard); if (due) head.append(due);
+        root.replaceChildren(head, addNote, shortPlan(own), canRedo ? h('div', { class: 'card' }, h('strong', {}, 'عايز تكمّل الخطة أو تغيّر فيها؟'), h('div', { class: 'small muted' }, `الخطة عند ${who('reviewer')} للمراجعة، وتقدر تفتحها وتبعتها من جديد قبل ما تتراجع.${planSheet?.url ? ' وزرار «اسحب من الشيت» جواها.' : ''}`),
           h('div', { class: 'ff-files' }, h('button', { class: 'btn primary', onclick: async () => {
             const touched = items.filter(i => String(i.log || '').includes('عدّل في الخطة')).length;
             if (touched && !await uiConfirm(`المراجعة عدّلت على ${touched} قطعة. لو بعتّ الخطة من جديد، تعديلاتها هتتبدّل باللي عندك.`, { ok: 'افتح الخطة', danger: true })) return;
-            redo = month; rows = null; draw(); } }, '✏️ كمّل الخطة'))) : '', wkCard, reviewView(state, items, draft));
+            redo = month; rows = null; draw(); } }, '✏️ كمّل الخطة'))) : '', reviewView(state, items, draft));
       };
 
       // ───── المواعيد: قبل الاعتماد (الخطة + الدفعات المتوقعة)، وبعده (تقدّم كل دفعة) ─────
@@ -291,7 +299,7 @@ export async function render(ctx) {
       };
 
       // ───── قطع الخطة (قراية): للمراجعة والاعتماد وبعد التوزيع ─────
-      const itemCard = (i, x, edit) => h('div', { class: 'ff-order wk-item' }, workCover(i), h('div', { class: 'wk-txt' },
+      const itemCard = (i, x, edit) => h('div', { class: 'ff-order wk-item' }, look(i, ctx, { cls: 'wk-cover' }), h('div', { class: 'wk-txt' },
         h('div', { class: 'ff-o-head' }, h('b', {}, i.final_idea || i.summary || i.id),
           h('span', { class: 'chip' }, STAGES[i.stage]?.[0] || OFF_STAGES[i.stage] || i.stage)),
         h('div', { class: 'small muted' }, [i.id, M.day(i.publish_date) || 'من غير تاريخ', i.content_type, String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', i.product, STAGES[i.stage] && i.deadlines?.[i.stage] ? 'يخلص ' + dm(M.day(i.deadlines[i.stage])) : ''].filter(Boolean).join(' · ')),
@@ -339,14 +347,23 @@ export async function render(ctx) {
           h('div', { class: 'card' }, byDate(items).map(i => itemCard(i, draftOf(draft, i), mine ? edit : null))));
       };
 
-      const liveView = items => {
-        const groups = Object.entries(items.reduce((a, i) => { const k = STAGES[i.stage]?.[0] || OFF_STAGES[i.stage] || i.stage; (a[k] ||= []).push(i); return a; }, {}));
-        const done = items.filter(i => ['published', 'camp_done'].includes(i.stage)).length, late = items.filter(i => STAGES[i.stage] && i.deadlines?.[i.stage] && M.day(i.deadlines[i.stage]) < today).length;
-        return h('div', {},
-          h('div', { class: 'card' }, h('strong', {}, `${items.length} قطعة · اتنشر ${done}`), late ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${late} متأخرة`) : null,
-            h('div', { class: 'chips' }, groups.map(([k, l]) => h('span', { class: 'chip' }, `${k}: ${l.length}`))),
-            h('div', { class: 'small muted' }, 'الشغل على كل قطعة من «مطلوب مني» و«خط الإنتاج».')),
-          h('div', { class: 'card' }, byDate(items).map(i => itemCard(i))));
+      // ───── الخطة المعتمدة: شبكة صور بترتيب الأيام، والضغطة على البوست بتفتح كارته كله ─────
+      const SHORT = { edit: ['تصميم', '🎨'], shoot: ['تصوير', '🎥'] };
+      const liveView = (items, head) => {
+        const ok = i => WORK_TAG[i.stage]?.[1] === 'ok', off = i => !STAGES[i.stage] && !ok(i), appr = roles.includes('approver');
+        // المعتمد: اللي مستني قراره. غيره: اللي دوره عليه
+        const wait = i => !off(i) && desk.canDo(i) && (!can('approver') || STAGES[i.stage]?.[1] === 'approver');
+        const waitName = appr ? 'مستني اعتمادك' : can('approver') ? 'مستني الاعتماد' : 'مطلوب منك';
+        const F = [['all', 'الكل', () => true], ['wait', waitName, wait], ['late', 'متأخر', i => !ok(i) && isLate(i, today)], ['done', 'خلص', ok]].map(([k, l, f]) => [k, l, items.filter(f)]).filter(([k, , l]) => k === 'all' || l.length);
+        const bar = h('div', { class: 'pg-f' }), grid = h('div', { class: 'pg' });
+        const cell = i => { const [verb, blank] = SHORT[i.stage] || [], late = !ok(i) && isLate(i, today), d = M.day(i.publish_date), has = workFiles(i).length, st = WORK_TAG[i.stage]?.[0];
+          return desk.cell(i, { day: d ? `${M.weekday(d)} ${+d.slice(8, 10)}` : 'من غير تاريخ', late, blank, tag: i.stage === 'final_ok' && wait(i) && appr ? waitName : '',
+            sub: (late ? '⏰ ' : '') + (has && st ? i.content_type || '' : off(i) ? OFF_STAGES[i.stage] || i.stage : ok(i) ? st : `عند ${who(STAGES[i.stage][1])} · ${verb || STAGES[i.stage][0]}`) }, who); };
+        const fill = () => { const on = F.find(f => f[0] === pickF) || F[0];
+          bar.replaceChildren(...F.map(f => h('button', { type: 'button', class: (f === on ? 'on ' : '') + f[0], 'aria-pressed': String(f === on), onclick: () => { pickF = f[0]; fill(); } }, `${f[1]} ${f[2].length}`)));
+          grid.replaceChildren(...byDate(on[2]).map(cell)); };
+        head.append(bar); fill();
+        return h('div', {}, head, grid);
       };
 
       await draw();

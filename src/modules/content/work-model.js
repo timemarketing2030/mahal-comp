@@ -52,3 +52,21 @@ export function workFiles(p) {
 export const rawFiles = p => list(p.assets).filter(a => a?.sub === 'raw' && (a.id || a.url)).map(fileView);
 // القطعة خلصت تنفيذ (حتى لو مستنية الاعتماد)؟ حالة الشغل على الصورة
 export const WORK_TAG = { final_ok: ['مستني الاعتماد', 'wait'], camp_ok: ['مستني الاعتماد', 'wait'], edit: ['لسه بيتعدّل', 'wait'], ready: ['معتمد ✓', 'ok'], camp_ready: ['معتمد ✓', 'ok'], published: ['اتنشر ✓', 'ok'], camp_done: ['خلص ✓', 'ok'] };
+
+// مفيش شغل لسه: لينك المرجع نفسه (يوتيوب، تيك توك، إنستجرام، درايف، صورة) بيبان وبيشتغل، والمنشور لو اتنشر
+export function refFiles(p) {
+  const urls = [...(p.stage === 'published' ? [p.post_link] : []), ...String(p.link || '').split('\n')].map(x => String(x || '').trim().split(/\s/)[0]).filter(u => /^https:\/\//.test(u));
+  return [...new Set(urls)].map(u => { const embed = inApp(u), yt = embed.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1];
+    if (!embed && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(u)) return { id: u, name: 'المرجع', kind: 'image', url: u, link: u, thumb: u, type: 'image/*' };
+    if (!embed) return null;
+    const kind = yt || /tiktok\.com|\/reel\//.test(embed) ? 'video' : 'file';
+    return { id: u, name: 'المرجع', kind, url: u, link: u, thumb: yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : '', embed, type: 'embed/' + kind }; }).filter(Boolean);
+}
+// اللي يبان على القطعة بالترتيب: شغلها النهائي، وإلا التصوير الخام، وإلا المرجع. كله بيتفتح. null = مفيش (بتبان صورة المنتج)
+export function lookOf(p) {
+  for (const [how, l] of [['work', workFiles(p)], ['raw', rawFiles(p)], ['ref', refFiles(p)]]) if (l.length) return { how, files: l };
+  return null;
+}
+// المرحلة الجاية لو القطعة اتسلّمت (زي saveFields على السيرفر)، والناقص قبلها لو فيه
+export const nextStage = p => ({ new: 'brief', brief: 'review', review: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', script_ok: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', shoot: 'edit', edit: p.campaign ? 'camp_ok' : 'final_ok', final_ok: 'ready', camp_ok: 'camp_ready', camp_ready: 'camp_done', ready: 'published' })[p.stage] || '';
+export const missingFor = p => ({ brief: !(p.brief && p.script) && 'البريف والسيناريو', shoot: !(p.files_link || rawFiles(p).length) && 'ملفات التصوير', edit: !workFiles(p).length && 'الملف النهائي', ready: !p.post_link && 'لينك المنشور', new: !p.product && 'المنتج' })[p.stage] || '';

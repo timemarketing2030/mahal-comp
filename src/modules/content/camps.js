@@ -6,7 +6,7 @@ import { uiConfirm } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, CAMP_ROLES, piecesFrom, rolesOf, studioApi, pieceInfo } from './mine.js';
 import * as M from './plan-model.js';
-import { workCover, folderBtn } from './work.js';
+import { look, folderBtn } from './work.js';
 import { loadShop, sectionPicker } from './section-pick.js';
 import { termsPicker } from './terms-pick.js';
 
@@ -48,7 +48,7 @@ export async function render(ctx) {
         const label = p => STAGES[p.stage]?.[0] || OFF_STAGES[p.stage] || p.stage;
         const isLate = p => STAGES[p.stage] && p.deadlines?.[p.stage] && M.day(p.deadlines[p.stage]) < today;
 
-        const piece = p => h('div', { class: 'ff-order wk-item' }, workCover(p), h('div', { class: 'wk-txt' },
+        const piece = p => h('div', { class: 'ff-order wk-item' }, look(p, ctx, { cls: 'wk-cover' }), h('div', { class: 'wk-txt' },
           h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), h('span', { class: 'chip', style: p.stage === 'camp_done' ? 'color:#1b7a3d' : p.stage === 'camp_hold' ? 'color:#b3261e' : '' }, label(p)),
             isLate(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخرة') : null),
           h('div', { class: 'small muted' }, [p.id, p.content_type, STAGES[p.stage] && owners(p.stage) ? 'عند ' + owners(p.stage) : '', p.publish_date ? 'الميعاد ' + M.day(p.publish_date) : '', p.created_by_name ? 'كتبها ' + p.created_by_name : ''].filter(Boolean).join(' · ')),
