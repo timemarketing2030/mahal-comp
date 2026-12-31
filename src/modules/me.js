@@ -90,30 +90,24 @@ function roles({ member, brands }) {
     top ? null : h('p', { class: 'muted small' }, 'محتاج صلاحية زيادة؟ اطلبها من مدير البراند أو مدير النظام.'));
 }
 
-// أنهي إشعارات توصل الموبايل، وساعات الهدوء. الجرس جوه المنصة مابيتأثرش
+// أنهي إشعارات توصل الموبايل. الجرس جوه المنصة مابيتأثرش
 function notifyPrefs(ctx) {
   const { store, member } = ctx, off = readOnly(ctx), msg = h('p', { class: 'small', role: 'status' });
-  let cur = cleanNotify(member.notify?.quiet ? { ...member.notify } : { off: member.notify?.off });
-  const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const cur = cleanNotify(member.notify);
   const boxes = NOTIFY_GROUPS.map(g => h('input', { type: 'checkbox', disabled: off, checked: !cur.off.includes(g.id), onchange: () => save() }));
-  const on = h('input', { type: 'checkbox', disabled: off, checked: !!cur.quiet, onchange: () => { times.hidden = !on.checked; save(); } });
-  const from = h('input', { type: 'time', disabled: off, value: cur.quiet?.from || '23:00', onchange: () => save() }), to = h('input', { type: 'time', disabled: off, value: cur.quiet?.to || '08:00', onchange: () => save() });
-  const times = h('div', { class: 'my-quiet', hidden: !cur.quiet }, h('label', { class: 'field' }, h('span', {}, 'من'), from), h('label', { class: 'field' }, h('span', {}, 'لحد'), to));
   let turn = 0;
   const save = async () => {
     const n = ++turn; msg.textContent = 'بيحفظ…';
     try {
-      const want = cleanNotify({ off: NOTIFY_GROUPS.filter((g, i) => !boxes[i].checked).map(g => g.id), quiet: on.checked ? { from: from.value, to: to.value, tz: zone() } : null });
+      const want = cleanNotify({ off: NOTIFY_GROUPS.filter((g, i) => !boxes[i].checked).map(g => g.id) });
       const r = await store.call('myAccount', { action: 'notify', notify: want });
-      if (n === turn) { member.notify = cur = r.notify; msg.textContent = '✓ اتحفظ. بيتطبق خلال 5 دقايق.'; }
+      if (n === turn) { member.notify = r.notify; msg.textContent = '✓ اتحفظ. بيتطبق خلال 5 دقايق.'; }
     } catch (e) { if (n === turn) msg.textContent = '⚠️ ماتحفظش: ' + e.message; }
   };
   return card('🎚️ إيه اللي يوصل موبايلي',
     h('p', { class: 'muted small' }, 'الاختيار ده على كل أجهزتك. اللي تقفله مش هيرن ولا يظهر على الشاشة، بس هتلاقيه في الجرس جوه المنصة. رسايل الشات بتلاقيها في الشات.'),
     NOTIFY_GROUPS.map((g, i) => h('label', { class: 'check' }, boxes[i], ` ${g.icon} ${g.name}`)),
-    h('h4', {}, '🌙 ساعات الهدوء'),
-    h('label', { class: 'check' }, on, ' ماتبعتليش إشعارات في الساعات دي كل يوم'), times,
-    h('p', { class: 'muted small' }, 'المكالمات كمان مش هترن فيها. تنبيهات الأمان والرسايل اللي طلبت نفكّرك بيها بتوصل دايمًا.'), msg);
+    h('p', { class: 'muted small' }, 'تنبيهات الأمان والرسايل اللي طلبت نفكّرك بيها بتوصل دايمًا.'), msg);
 }
 
 function otherDevices(ctx) {

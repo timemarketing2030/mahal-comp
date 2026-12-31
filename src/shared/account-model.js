@@ -21,30 +21,13 @@ export function groupOf(p = {}) {
   return TYPES[p.type] || 'other';
 }
 
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-const hhmm = (now, tz) => new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: tz }).format(now);
-const goodTz = tz => { try { hhmm(new Date(), tz); return !!tz; } catch { return false; } };
-
-// دلوقتي جوه ساعات الهدوء؟ (بتوقيت صاحبها، والفترة ممكن تعدّي نص الليل). من = لحد مابتتقبلش في الحفظ
-export function inQuiet(q, now = new Date()) {
-  if (!q || !TIME.test(q.from) || !TIME.test(q.to) || !goodTz(q.tz)) return false;
-  const t = hhmm(now, q.tz);
-  return q.from < q.to ? t >= q.from && t < q.to : t >= q.from || t < q.to;
-}
-export function pushAllowed(prefs, p, now = new Date()) {
+export function pushAllowed(prefs, p) {
   const g = groupOf(p);
-  return !g || !((prefs?.off || []).includes(g) || inQuiet(prefs?.quiet, now));
+  return !g || !(prefs?.off || []).includes(g);
 }
 
-// اللي بيتحفظ في العضو: { off: [مجموعات مقفولة], quiet: {from,to,tz} أو null }
-export function cleanNotify(v) {
-  const off = NOTIFY_GROUPS.map(g => g.id).filter(id => Array.isArray(v?.off) && v.off.includes(id)), q = v?.quiet;
-  if (!q) return { off, quiet: null };
-  if (!TIME.test(q.from) || !TIME.test(q.to)) throw new Error('اختار ساعة البداية والنهاية.');
-  if (q.from === q.to) throw new Error('ساعة البداية والنهاية زي بعض. غيّر واحدة فيهم.');
-  if (!goodTz(q.tz)) throw new Error('توقيت الجهاز مش معروف.');
-  return { off, quiet: { from: q.from, to: q.to, tz: q.tz } };
-}
+// اللي بيتحفظ في العضو: { off: [مجموعات مقفولة] }
+export const cleanNotify = v => ({ off: NOTIFY_GROUPS.map(g => g.id).filter(id => Array.isArray(v?.off) && v.off.includes(id)) });
 
 // الاسم: من غير حروف مخفية ولا مسافات زيادة
 export function cleanName(v) {

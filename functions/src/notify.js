@@ -53,7 +53,7 @@ export function makeNotifier(db, WS) {
       const s = await db.collection(`${WS}/pushTokens`).where('email', 'in', to.slice(i, i + 30)).get();
       s.docs.forEach(d => tokens.push({ id: d.id, email: String(d.data().email || '').toLowerCase() }));
     }
-    // اللي قفل النوع ده أو في ساعات الهدوء بتاعته: الإشعار بيفضل في الجرس بس
+    // اللي قفل النوع ده: الإشعار بيفضل في الجرس بس
     const who = tokens.length ? await peopleOf(db, WS).catch(() => ({})) : {}, byLang = {};
     for (const t of tokens) if (pushAllowed(who[t.email]?.notify, p)) (byLang[who[t.email]?.lang || 'eg'] ||= []).push(t.id);
     let pushed = 0; const errors = [];
