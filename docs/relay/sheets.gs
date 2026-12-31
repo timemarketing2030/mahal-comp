@@ -11,9 +11,9 @@
  *   { action: 'sheetState', id, ensure: [...], beforeHead: 'رقم السطر', stateHead: 'الحالة', state: 'اتبعتت للمراجعة', lock: true|false }
  *      ← { ok, rows }   بيكتب الحالة قدام كل سطر فيه كتابة، وlock=true بيقفل الشيت للقراية بس (false بيفتحه).
  *
- *   sheetMake بـ layout: { title, header, sections: [{ name, rows }], cols: { product, plink, shoot, rid }, spare, style, widths, own } + products: [[القسم، الاسم، اللينك، الصورة]]
+ *   sheetMake بـ layout: { title, header, sections: [{ name, rows }], cols: { cat, product, img, plink, shoot, rid }, spare, style, widths, own } + products: [[القسم، الاسم، اللينك، الصورة]]
  *      style (ألوان، وchips: لون لكل نوع) + widths (عرض كل عمود) + own (أول عمود من أعمدة المنصة): شكل الجدول الواحد من غير أشرطة أقسام (اسم القسم فاضي).
- *      ← نفس الرد. الشكل: صف عنوان، صف عناوين، وقسم لكل نوع، وتاب «المنتجات» بالصور، واختيار المنتج قايمة منه واللينك بيتملى لوحده. replaceId بيسمّي الشيت القديم «(قديم)».
+ *      ← نفس الرد. الشكل: صف عنوان، صف عناوين، وقسم لكل نوع، وتاب «المنتجات» بالصور، واختيار المنتج قايمة منه (cat: بمنتجات القسم المكتوب بس) واللينك والصورة (img) بيتملوا لوحدهم. replaceId بيسمّي الشيت القديم «(قديم)».
  *
  * التركيب: الصق الدوال دي في آخر ملف الوسيط، وفي doPost جنب سطر backupTabs ضيف:
  *      if (b.action === 'sheetMake') return out_({ status: 200, body: relaySheetMake_(b) });
@@ -200,30 +200,39 @@ function relaySheetMakeLayout_(req, folder, name) {
     var tr = sh.getRange(first, C.type + 1, dataRows.length, 1);
     sh.setConditionalFormatRules(Object.keys(S.chips).slice(0, 10).map(function (k) { return SpreadsheetApp.newConditionalFormatRule().whenTextEqualTo(k).setBackground(S.chips[k]).setFontColor('#ffffff').setRanges([tr]).build(); }));
   }
-  // تاب المنتجات: القسم، المنتج، اللينك، الصورة
+  // تاب المنتجات: القسم، المنتج، اللينك، الصورة، وفوق كل قسم شريط باسمه وعدد منتجاته
   var prods = (req.products || []).slice(0, 800).map(function (p) { return [String(p[0] || ''), String(p[1] || ''), String(p[2] || ''), String(p[3] || '')]; }).filter(function (p) { return p[1]; });
   if (prods.length && C.product != null) {
     var ps = ss.insertSheet('المنتجات'); try { ps.setRightToLeft(true); } catch (e) {}
+    var bySec = C.cat != null && one, count = {}, list = [], heads = [], prev = null;
+    prods.forEach(function (p) { count[p[0]] = (count[p[0]] || 0) + 1; });
+    prods.forEach(function (p) { if (bySec && p[0] !== prev) { prev = p[0]; heads.push(list.length + 2); list.push([(p[0] || 'من غير قسم') + ' (' + count[p[0]] + ')', '', '', '']); } list.push(p); });
+    var N = list.length, end = N + 1;
+    if (ps.getMaxRows() < end) ps.insertRowsAfter(ps.getMaxRows(), end - ps.getMaxRows());
     ps.getRange(1, 1, 1, 4).setValues([['القسم', 'المنتج', 'اللينك', 'الصورة']]).setBackground(DARK).setFontColor('#ffffff').setFontWeight('bold'); ps.setFrozenRows(1);
-    ps.getRange(2, 1, prods.length, 3).setNumberFormat('@').setValues(prods.map(function (p) { return p.slice(0, 3); })).setVerticalAlignment('middle').setWrap(true);
+    ps.getRange(2, 1, N, 3).setNumberFormat('@').setValues(list.map(function (p) { return p.slice(0, 3); })).setVerticalAlignment('middle').setWrap(true);
+    if (bySec) ps.getRange(2, 3, N, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
     // الصورة جوه الخانة نفسها (مش دالة IMAGE اللي بتطلب «السماح بالدخول» من اللي يفتح الشيت). جوجل بيحمّل كل صورة،
     // فبنحطهم مجموعات لحد 70 ثانية، والباقي (لو المتجر كبير) بياخد دالة IMAGE عشان الشيت مايتأخرش.
     var t0 = Date.now(), has = function (p) { return /^https:\/\//.test(p[3]); }, done = 0;
-    for (; done < prods.length && Date.now() - t0 < 70000; done += 25) {
-      var part = prods.slice(done, done + 25);
+    for (; done < N && Date.now() - t0 < 70000; done += 25) {
+      var part = list.slice(done, done + 25);
       try { ps.getRange(done + 2, 4, part.length, 1).setValues(part.map(function (p) { return [has(p) ? SpreadsheetApp.newCellImage().setSourceUrl(p[3]).build() : '']; })); SpreadsheetApp.flush(); }
       catch (e) { ps.getRange(done + 2, 4, part.length, 1).setFormulas(part.map(function (p) { return [has(p) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; })); }
     }
-    if (done < prods.length) ps.getRange(done + 2, 4, prods.length - done, 1).setFormulas(prods.slice(done).map(function (p) { return [has(p) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; }));
+    if (done < N) ps.getRange(done + 2, 4, N - done, 1).setFormulas(list.slice(done).map(function (p) { return [has(p) ? '=IMAGE("' + p[3].replace(/"/g, '') + '")' : '']; }));
     ps.setColumnWidth(1, 150); ps.setColumnWidth(2, 280); ps.setColumnWidth(3, 220); ps.setColumnWidth(4, 90);
-    ps.setRowHeights(2, prods.length, 70);
-    var last = ''; prods.forEach(function (p, i) { if (p[0] !== last) { last = p[0]; ps.getRange(i + 2, 1).setFontWeight('bold').setBackground('#efe6d6'); } });
-    var rule = SpreadsheetApp.newDataValidation().requireValueInRange(ps.getRange(2, 2, prods.length, 1), true).setAllowInvalid(true).build();
+    ps.setRowHeights(2, N, 70);
+    if (bySec) {
+      ps.getRange(2, 1, N, 1).setFontColor('#8a949b'); // القسم متكرر جنب كل منتج عشان القوايم بتقرا منه، فلونه هادي
+      heads.forEach(function (r) { ps.setRowHeight(r, 32); ps.getRange(r, 1, 1, 4).setBackground(HEAD).setFontColor('#ffffff').setFontWeight('bold').setFontSize(12); ps.getRange(r, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.OVERFLOW); });
+    } else { var last = ''; prods.forEach(function (p, i) { if (p[0] !== last) { last = p[0]; ps.getRange(i + 2, 1).setFontWeight('bold').setBackground('#efe6d6'); } }); }
     var pc = relayColA1_(C.product);
     // فاصل الدوال بيختلف حسب لغة الشيت (العربي بياخد «;»): بنجرّب في خانة ونمسحها
     var SEP = ','; try { var t = ps.getRange(1, 6); t.setFormula('=SUM(1,2)'); SpreadsheetApp.flush(); if (String(t.getDisplayValue()) !== '3') SEP = ';'; t.clearContent(); } catch (e) {}
     var fx = function (r) { var v = 'VLOOKUP(' + pc + r + SEP + "'المنتجات'!B:C" + SEP + '2' + SEP + 'FALSE)'; return '=IFERROR(' + (one ? 'HYPERLINK(' + v + SEP + '"رابط المنتج")' : v) + SEP + '"")'; };
-    rule_(C.product, rule);
+    if (bySec) relaySheetPick_(ss, sh, first, dataRows.length, C, end, SEP);
+    else rule_(C.product, SpreadsheetApp.newDataValidation().requireValueInRange(ps.getRange(2, 2, N, 1), true).setAllowInvalid(true).build());
     if (C.plink != null && one) sh.getRange(first, C.plink + 1, dataRows.length, 1).setNumberFormat('General').setFormulas(dataRows.map(function (r) { return [fx(r)]; }));
     else if (C.plink != null) dataRows.forEach(function (r) { sh.getRange(r, C.plink + 1).setNumberFormat('General').setFormula(fx(r)); });
     if (ps.getMaxColumns() > 4) ps.deleteColumns(5, ps.getMaxColumns() - 4);
@@ -238,4 +247,23 @@ function relaySheetMakeLayout_(req, folder, name) {
   (req.hide || []).forEach(function (k) { sh.hideColumns(Number(k) + 1); });
   relaySheetShare_(ss.getId(), req.editors);
   return { ok: true, id: ss.getId(), url: ss.getUrl(), created: true };
+}
+// القسم بيفلتر قايمة المنتج: تاب «قوايم» المخفي فيه عمود لكل سطر في الخطة بمنتجات القسم المكتوب فيه (ولو القسم فاضي: كل المنتجات).
+// والصورة بتتجاب من تاب المنتجات حسب المنتج المختار.
+function relaySheetPick_(ss, sh, first, n, C, end, SEP) {
+  var P = "'المنتجات'!", names = P + '$B$2:$B$' + end, secs = P + '$A$2:$A$' + end, cc = relayColA1_(C.cat), pc = relayColA1_(C.product), rowsN = end - 1;
+  var ls = ss.insertSheet('قوايم', ss.getSheets().length);
+  if (ls.getMaxColumns() < n) ls.insertColumnsAfter(ls.getMaxColumns(), n - ls.getMaxColumns());
+  if (ls.getMaxRows() < rowsN) ls.insertRowsAfter(ls.getMaxRows(), rowsN - ls.getMaxRows());
+  var fs = [], rules = [], pics = [];
+  for (var i = 0; i < n; i++) {
+    var r = first + i, cell = "'الخطة'!$" + cc + '$' + r;
+    fs.push('=IFERROR(FILTER(' + names + SEP + names + '<>""' + SEP + '(' + secs + '=' + cell + ')+(' + cell + '=""))' + SEP + '"")');
+    rules.push([SpreadsheetApp.newDataValidation().requireValueInRange(ls.getRange(1, i + 1, rowsN, 1), true).setAllowInvalid(true).build()]);
+    pics.push(['=IFERROR(VLOOKUP(' + pc + r + SEP + P + '$B:$D' + SEP + '3' + SEP + 'FALSE)' + SEP + '"")']);
+  }
+  ls.getRange(1, 1, 1, n).setFormulas([fs]);
+  sh.getRange(first, C.product + 1, n, 1).setDataValidations(rules);
+  if (C.img != null) { sh.getRange(first, C.img + 1, n, 1).setNumberFormat('General').setFormulas(pics).setHorizontalAlignment('center').setVerticalAlignment('middle'); sh.setRowHeights(first, n, 60); }
+  ls.hideSheet();
 }

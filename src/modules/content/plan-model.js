@@ -261,6 +261,8 @@ export const SHEET_COLS = [['date', 'التاريخ'], ['type', 'النوع'], [
 export const SHEET_HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['الحالة (من المنصة)'] };
 const SHEET_ALIASES = {
   date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date', 'publish date', 'publishing date', 'post date'], type: ['النوع', 'نوع المحتوى', 'type', 'content type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
+  cat: ['القسم', 'قسم المنتج', 'category'], img: ['الصورة', 'صورة المنتج'], // مساعدين للاختيار في الشيت بس، مابيتنقلوش للخطة
+ 
   shots: ['المشاهد المطلوبة', 'المشاهد', 'shot list', 'scenes'], goal: ['الهدف', 'goal', 'objective'],
   title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title', 'subtitle', 'reel title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة المحتوى', 'فكرة التصميم', 'شرح التصميم', 'السيناريو', 'design idea', 'idea', 'design', 'concept'],
   hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'النص أو التعليق', 'النص', 'التعليق الصوتي', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
@@ -394,8 +396,8 @@ export const toSheetRows = rows => rows.map(r => SHEET_COLS.map(([k]) => String(
 // رقم الشيت من لينكه
 export const sheetIdOf = u => (String(u || '').match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1] || '';
 
-// ===== شكل جوجل شيت الخطة (شكل اختاره المالك 31-12): جدول واحد بترتيب الأيام، 12 عمود للكاتب، وبعدهم أعمدة المنصة بلون مختلف =====
-export const G_COLS = [['date', 'التاريخ', 120], ['type', 'نوع المحتوى', 90], ['product', 'المنتج أو المجموعة', 170], ['design', 'فكرة المحتوى', 260], ['script', 'النص أو التعليق الصوتي (هوك 3 ثواني + مشاهد)', 280],
+// ===== شكل جوجل شيت الخطة (شكل اختاره المالك 31-12): جدول واحد بترتيب الأيام، 14 عمود للكاتب، وبعدهم أعمدة المنصة بلون مختلف =====
+export const G_COLS = [['date', 'التاريخ', 120], ['type', 'نوع المحتوى', 90], ['cat', 'القسم', 130], ['product', 'المنتج أو المجموعة', 180], ['img', 'الصورة', 80], ['design', 'فكرة المحتوى', 260], ['script', 'النص أو التعليق الصوتي (هوك 3 ثواني + مشاهد)', 280],
   ['shots', 'المشاهد المطلوبة للتصوير والتوقيت التقريبي', 280], ['goal', 'الهدف من المحتوى', 180], ['tov', 'TOV (Hook + CTA)', 200], ['caption', 'الكابشن', 300], ['plink', 'رابط المنتج', 130], ['ref', 'ريفيرنس', 130], ['shoot', 'التنفيذ', 90],
   ['title', 'عنوان الريل', 160], ['fixed', 'مراجعة الكابشن', 260], ['notes', 'ملاحظات واقتراحات', 200], ['state', 'الحالة (من المنصة)', 160], ['rid', 'رقم السطر (ماتغيّروش)', 110]];
 export const G_STYLE = { title: '#16232e', head: '#1f4457', own: '#5b6b75', alt: '#f4f7f9', line: '#d6dee3', chips: { 'بوست': '#a6743c', 'ريل': '#2f6f8f', 'ستوري': '#7a5c8e', 'كاروسيل': '#3f7d5f' } };
@@ -404,17 +406,19 @@ const SHEET_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأ�
 export const sheetDay = d => /^\d{4}-\d{2}-\d{2}$/.test(day(d)) ? `${SHEET_DAYS[new Date(day(d) + 'T12:00:00Z').getUTCDay()]} ${+day(d).slice(8)} ${MONTHS[+day(d).slice(5, 7) - 1]}` : String(d || '');
 export const sheetDays = month => Array.from({ length: new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate() }, (_, i) => sheetDay(`${month}-${String(i + 1).padStart(2, '0')}`));
 // سطور المسودة ← { title, header, sections: [{ name: '', rows }], cols, style, widths, own (أول عمود من أعمدة المنصة), spare }
-export function sheetLayout(rows, title) {
+// prods: منتجات المتجر، عشان قسم المنتج المكتوب يظهر جنبه
+export function sheetLayout(rows, title, prods = []) {
+  const catOf = new Map(prods.map(p => [p.name, p.cat]));
   const cell = (r, k) => { const t = splitTov(r.tov), n = splitGoal(r.notes);
-    return k === 'date' ? sheetDay(r.date) : k === 'script' ? t.text : k === 'tov' ? t.hook : k === 'shots' ? t.shots : k === 'goal' ? n.goal : k === 'notes' ? n.notes : k === 'title' ? r.subtitle
-      : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['plink', 'fixed', 'state'].includes(k) ? '' : r[k]; };
+    return k === 'date' ? sheetDay(r.date) : k === 'cat' ? catOf.get(r.product) || '' : k === 'script' ? t.text : k === 'tov' ? t.hook : k === 'shots' ? t.shots : k === 'goal' ? n.goal : k === 'notes' ? n.notes : k === 'title' ? r.subtitle
+      : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['img', 'plink', 'fixed', 'state'].includes(k) ? '' : r[k]; };
   const sorted = [...rows].sort((a, b) => (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
   return { title, header: G_COLS.map(c => c[1]), spare: 15, style: G_STYLE, widths: G_COLS.map(c => c[2]), own: gi('title'),
     sections: [{ name: '', rows: sorted.map(r => G_COLS.map(([k]) => String(cell(r, k) ?? ''))) }],
-    cols: { date: gi('date'), type: gi('type'), product: gi('product'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };
+    cols: { date: gi('date'), type: gi('type'), cat: gi('cat'), product: gi('product'), img: gi('img'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };
 }
 // قوايم الاختيار في الشيت: { رقم العمود: القيم }
-export const sheetLists = (L, month) => ({ [L.cols.date]: sheetDays(month), [L.cols.type]: PL_TYPES, [L.cols.shoot]: ['تصميم', 'تصوير'] });
+export const sheetLists = (L, month, prods = []) => ({ [L.cols.date]: sheetDays(month), [L.cols.type]: PL_TYPES, [L.cols.shoot]: ['تصميم', 'تصوير'], [L.cols.cat]: [...new Set(sheetProducts(prods).map(p => p[0]))].filter(Boolean) });
 // الشيت المتولّد كجدول واحد (زي ما السحب بيرجّعه): للاختبار والوضع التجريبي
 export const layoutTable = L => [[L.title], L.header, ...L.sections.flatMap(s => [...(s.name ? [[s.name]] : []), ...s.rows])];
 // منتجات الكتالوج لتاب «المنتجات» في الشيت: [القسم، الاسم، اللينك، الصورة] مترتبة بالقسم
