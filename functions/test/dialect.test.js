@@ -100,7 +100,7 @@ test('العربية البيضاء والسوداني: الأفعال والن�
   assert.equal(t('لسه ماوصلش', 'ar'), 'حتى الآن لم يصل');
   assert.equal(t('بيتحفظ', 'ar'), 'يُحفظ');
   assert.equal(t('مش هيظهر دلوقتي', 'sd'), 'ما حيظهر هسع');
-  assert.equal(t('بتبعتلها', 'sd'), 'بترسل لها');
+  assert.equal(t('بتبعتلها', 'sd'), 'بترسل ليها');
   assert.equal(t('Broaq 123', 'ar'), 'Broaq 123');
   assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar', 'en']);
 });

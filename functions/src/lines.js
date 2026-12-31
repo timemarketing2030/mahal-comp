@@ -74,7 +74,7 @@ export function makeLines(list, d) {
   }
   return text => typeof text === 'string' && text ? conv(text) : text;
 }
-const LOAD = { ar: () => import('./lines-ar.js') };
+const LOAD = { ar: () => import('./lines-ar.js'), sa: () => import('./lines-sa.js'), ye: () => import('./lines-ye.js'), sd: () => import('./lines-sd.js') };
 // دالة التحويل للهجة: بالجمل المتراجعة لو ليها ملف، وإلا بتحويل الكلمات
 export async function loadDialect(d) {
   return LOAD[d] ? makeLines((await LOAD[d]()).LINES, d) : text => toDialect(text, d);
