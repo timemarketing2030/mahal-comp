@@ -7,6 +7,7 @@ import { isLeader, leadsBrand } from '../core/permissions.js';
 import { chatAboutTask } from '../core/chat.js';
 import { parseWork } from '../core/todo-model.js';
 import { teamWork } from './follow.js';
+import { taskTitle } from '../core/task-card.js';
 import { filesGrid } from '../core/task-files.js';
 import { stageLine, judgeBtns } from '../core/task-stage.js';
 import { loadDueRules, autoDue, moveDueBtn, canMoveDue, dueAskBox, movedText } from '../core/task-due.js';
@@ -67,7 +68,7 @@ export async function render({ store, member, brands, user, brand = null }) {
     const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
-        h('div', { class: 'tk-title' }, t.parentTitle ? h('small', { class: 'tk-up', title: 'مربوطة بمهمة عليك' }, '🔗 من: ', t.parentTitle, h('br')) : null, t.priority === 'high' ? h('span', { class: 'tk-hot', title: 'مهمة مهمة' }, '🔥') : null, t.title),
+        t.parentTitle ? h('small', { class: 'tk-up', title: 'مربوطة بمهمة عليك' }, '🔗 من: ', t.parentTitle) : null, taskTitle(t, { after: () => { refreshMine(); team?.refresh(); } }),
         h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) : null, movedText(t) ? ' · ' + movedText(t) : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null), t.cancelled ? null : stageLine(t), filesGrid(t, { pick: t.done && !t.approvedAt }), dueAskBox(store, t, { judge: canMoveDue(t, member, user.email), after: () => { draw(); team?.refresh(); } })),
       h('div', { class: 'tk-side' },
         t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')

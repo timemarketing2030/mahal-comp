@@ -15,6 +15,7 @@ import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
+import { setTaskCtx } from './core/task-card.js';
 import { startChat, stopChat, onChat, unreadChats, mentionedChats } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
@@ -71,6 +72,7 @@ async function boot(user) {
   const brands = brandsFor(me, (await brandsP) || await store.brands(me));
   mark('brands');
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
+  setTaskCtx({ store, ...ctx });
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   route().finally(() => {
     if (T.ready || T.login) return; // أول فتحة بس، ومش لو كان على شاشة الدخول (وقت كتابة الباسورد مش بطء)

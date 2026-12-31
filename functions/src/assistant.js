@@ -184,10 +184,12 @@ export function addStep(t, email, text) {
   if (l.length >= 20) throw new Error('أقصى حاجة 20 مهمة فرعية تحت المهمة.');
   return [...l, { id: 's' + (Math.max(0, ...l.map(s => +String(s.id).slice(1) || 0)) + 1), text: v, done: null, by: email }];
 }
+// المهام الفرعية للي بيعدّل المهمة وهو مش صاحبها ولا اللي نزّلها (مدير النظام أو قائد الفريق): بيعامل زي اللي نزّلها
+export const asBy = (t, email, can) => can && t && t.assignee !== email && t.by !== email ? { ...t, by: email } : t;
 export function dropStep(t, email, id) {
   if (!t || (t.assignee !== email && t.by !== email)) throw new Error('المهمة مش موجودة.');
   if (t.done || t.cancelled) throw new Error('المهمة اتقفلت. رجّعها مفتوحة الأول.');
-  if (!(t.steps || []).some(s => s.id === id && s.by === email)) throw new Error('تقدر تشيل اللي إنت ضفته بس.');
+  if (!(t.steps || []).some(s => s.id === id && (s.by === email || (t.assignee !== email && t.by === email)))) throw new Error('تقدر تشيل اللي إنت ضفته بس.');
   return t.steps.filter(s => s.id !== id);
 }
 // تعليم مرحلة: صاحب المهمة بس، والمهمة لسه مفتوحة. بيرجّع المراحل الجديدة أو يرمي السبب

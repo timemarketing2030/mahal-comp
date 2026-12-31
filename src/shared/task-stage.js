@@ -2,7 +2,7 @@
 // «المهمة واقفة فين»: من أوقات المهمة نفسها، أيًا كان المكان اللي اتعملت أو اتعلّمت منه (مهمة مباشرة، مهام الفريق، الشات، المساعد، ملاحظة على شغل).
 // من غير firebase: السيرفر والواجهة والوضع التجريبي نفس المنطق.
 // viewedAt = ظهرت على شاشة صاحبها، seenAt = داس «استلمت» (أو بدأ يعلّم فيها)، startedAt = داس «شغال عليها»، kids = اللي وزّعه منها على غيره (task-link.js)، stepAt = آخر مهمة فرعية اتعلّمت
-export const STAGE_TIMES = ['at', 'viewedAt', 'seenAt', 'startedAt', 'stepAt', 'nudgedAt', 'reworkAt', 'reopenedAt', 'doneAt', 'approvedAt'];
+export const STAGE_TIMES = ['at', 'assignedAt', 'viewedAt', 'seenAt', 'startedAt', 'stepAt', 'nudgedAt', 'reworkAt', 'reopenedAt', 'doneAt', 'approvedAt'];
 export const msOf = v => (v == null ? 0 : v.toMillis ? v.toMillis() : v.toDate ? v.toDate().getTime() : typeof v.seconds === 'number' ? v.seconds * 1000 : new Date(v).getTime() || 0);
 const isoOf = v => { const m = msOf(v); return m ? new Date(m).toISOString() : null; };
 export const stageTimes = t => Object.fromEntries(STAGE_TIMES.filter(k => t[k]).map(k => [k, isoOf(t[k])]));
@@ -22,7 +22,7 @@ export function taskStage(t) {
   if (t.startedAt) return { key: 'doing', icon: '▶️', label: re + 'شغال عليها', at: S.length ? cur : '', since: last(t.startedAt, t.reopenedAt) };
   if (t.seenAt) return { key: 'got', icon: '✋', label: re + 'استلمها', at: S.length ? cur : '', since: last(t.seenAt, t.reopenedAt) };
   if (t.viewedAt) return { key: 'viewed', icon: '👁️', label: re + 'شافها ولسه مااستلمهاش', since: msOf(t.viewedAt) };
-  return { key: 'new', icon: '⏳', label: re + 'لسه ماشافهاش', since: last(t.at, t.reworkAt) };
+  return { key: 'new', icon: '⏳', label: re + 'لسه ماشافهاش', since: last(t.at, t.assignedAt, t.reworkAt) };
 }
 // «استلمت» أو الظهور على شاشة صاحبها. بيرجّع اللي يتكتب، أو null لو مفيش جديد. اللي بيتعلّم فيه شغل يبقى اتستلم
 export const gotPatch = (t, now, viewOnly = false) => {

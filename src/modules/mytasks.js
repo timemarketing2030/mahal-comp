@@ -10,6 +10,7 @@ import { STATUS } from './orders.js';
 import { dialect } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
 import { filesGrid, reviewBox } from '../core/task-files.js';
+import { taskTitle } from '../core/task-card.js';
 import { markViewed } from '../core/task-stage.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
@@ -65,7 +66,7 @@ function doneBox(store, user, refresh) {
     let rows; try { rows = await store.doneTasks(user.email); } catch (e) { return list.replaceChildren(h('li', { class: 'small' }, '⚠️ ' + e.message)); }
     rows = rows.filter(t => !t.cancelled && at(t.doneAt) > Date.now() - DONE_DAYS * 864e5).sort((a, b) => at(b.doneAt) - at(a.doneAt));
     list.replaceChildren(...(rows.length ? rows.map(t => h('li', { class: 'task-own' },
-      h('div', {}, t.title, h('br'), h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', 'خلصت ' + new Date(at(t.doneAt)).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' })].filter(Boolean).join(' · ')), filesGrid(t)),
+      h('div', {}, taskTitle(t), h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', 'خلصت ' + new Date(at(t.doneAt)).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' })].filter(Boolean).join(' · ')), filesGrid(t)),
       h('div', { class: 'chips' }, t.approvedAt ? h('span', { class: 'pill green' }, '👍 اتعتمدت') : user.realEmail ? null : reopenBtn(store, t, refresh)))) : [h('li', { class: 'muted small' }, 'مفيش مهام خلصت آخر أسبوعين.')]));
   };
   d.addEventListener('toggle', () => { if (d.open) load(); });

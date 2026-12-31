@@ -15,6 +15,7 @@ import { startBtn, linkBtn, kidsList, closeOk } from '../core/task-link.js';
 import { taskSteps } from '../core/task-steps.js';
 import { uploadBox, swapOk } from '../core/task-files.js';
 import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
+import { openTask } from '../core/task-card.js';
 import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
 
@@ -180,12 +181,13 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
       : t.ref && !isHandoff(t) && !['escalation', 'plan', 'socialHand'].includes(t.ref.kind) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
     isHandoff(t) || t.contact ? handoffLinks(t, store) : null,
+    t.assignNote ? h('div', { class: 'ho-why' }, '↪️ ', h('b', { class: 'no-dialect' }, t.assignNote.byName || 'المدير'), ' وجّهها لك من ', h('b', { class: 'no-dialect' }, t.assignNote.from), t.assignNote.text ? [': ', h('b', { class: 'no-dialect', dir: 'auto' }, t.assignNote.text)] : null) : null,
     t.details ? h('div', { class: 'small', style: { whiteSpace: 'pre-line' } }, t.details) : null,
     isHandPost(t) ? handPostBox(t) : null,
     !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     work,
-    ' ', h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), askBox, kids),
+    ' ', h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), h('button', { type: 'button', class: 'tk-more-b', onclick: () => openTask(t, { after: onChange }) }, '🕘 الكارت والسجل'), askBox, kids),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, go,
       t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, wait, ...done));
   return li;

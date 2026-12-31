@@ -1,9 +1,10 @@
 // شغل المهمة على الكارت: صاحبها يرفع صور/ملفات/لينك ويبعت للاعتماد، والمعتمد يشوف ويعتمد أو يعلّم اللي محتاج تعديل.
 // القواعد في functions/src/task-files.js، والرفع من دالة taskFile.
-import { h, empty, safeHref } from './ui.js';
-import { uiConfirm, uiError, uiForm, uiSheet } from './dialog.js';
+import { h, safeHref } from './ui.js';
+import { uiConfirm, uiError, uiForm } from './dialog.js';
 import { canAttach, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
 import { judgeBtns } from './task-stage.js';
+import { taskTitle } from './task-card.js';
 
 export { waitsFor, takesFiles, swapPending };
 const isImg = f => /^image\//.test(f.type || ''), isVid = f => /^video\//.test(f.type || '');
@@ -89,7 +90,7 @@ export const swapOk = async t => !swapPending(t.files) || uiConfirm('لسه ما
 // كارت الشغل عند المعتمد: مين، إيه، الملفات، وزرارين واضحين
 export function reviewItem(store, t, { brand = '', after, view = false } = {}) {
   return h('li', { class: 'tf-review' },
-    h('div', {}, h('b', { dir: 'auto' }, t.title), ' ', t.reworks ? h('span', { class: 'pill blue' }, 'نسخة معدّلة') : null),
+    h('div', {}, taskTitle(t, { after }), ' ', t.reworks ? h('span', { class: 'pill blue' }, 'نسخة معدّلة') : null),
     h('small', { class: 'muted' }, [t.assigneeName || t.assignee, brand, t.doneAt ? new Date(t.doneAt?.toDate?.() || t.doneAt).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : ''].filter(Boolean).join(' · ')),
     t.reworkNote ? h('div', { class: 'small' }, '↩️ كان المطلوب: ', h('span', { class: 'no-dialect' }, t.reworkNote)) : null,
     t.note ? h('div', { class: 'small' }, '💬 ', h('span', { class: 'no-dialect' }, t.note)) : null,
@@ -105,9 +106,4 @@ export function reviewBox({ store, user, brands }) {
       all.length > l.length ? h('button', { type: 'button', class: 'btn', onclick: () => { full = true; draw(); } }, `＋ ${all.length - l.length} كمان`) : ''); };
   const load = () => store.call('teamTask', { action: 'open', review: true }).then(l => { all = (Array.isArray(l) ? l : []).filter(t => waitsFor(t, me)).sort((a, b) => !!b.files?.length - !!a.files?.length || String(b.doneAt || '').localeCompare(String(a.doneAt || ''))); draw(); }).catch(e => console.warn('review box', e.message));
   load(); return box;
-}
-// من الشات: الشغل زي ما هو دلوقتي (الملفات ممكن تكون اتبدّلت بعد الرسالة)
-export async function openWork(store, id) {
-  let t; try { t = await store.call('taskFile', { action: 'get', id }); } catch (e) { return uiError(e.message); }
-  await uiSheet([t.assigneeName ? 'من ' + t.assigneeName : '', t.approvedAt ? 'اتعتمد' : t.done ? 'مستني اعتماد' : 'رجع للتعديل'].filter(Boolean).join(' · '), { title: '🖼️ ' + t.title, tone: 'info', cancel: null, ok: 'تمام', onOk: () => ({ value: true }), body: filesGrid(t) || empty('مفيش ملفات على المهمة دلوقتي.') });
 }
