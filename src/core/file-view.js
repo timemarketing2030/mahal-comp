@@ -11,6 +11,18 @@ const calm = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
 // آخر مكان اتداس: الصورة بتكبر منه وبترجعله
 let from = null;
 
+// الجودة الأصلية بتنزل ورا النسخة الخفيفة وهي شغالة، ولما تبقى جاهزة بتحل مكانها من نفس الثانية
+const Q = { wait: '⏳ الجودة الأصلية بتتحمّل', done: '✨ الجودة الأصلية' };
+function best(f, v) {
+  if (!f.full || f.full === f.url) return null; const chip = h('span', { class: 'lv-q' }, Q.wait), w = h('video', { muted: true, preload: 'auto' }); let went = false;
+  const swap = () => { if (went || !v.isConnected) return; went = true; const t = v.currentTime, was = !v.paused, rate = v.playbackRate, c = h('canvas', { class: 'lv-m lv-still', width: v.videoWidth || 1, height: v.videoHeight || 1 });
+    try { c.getContext('2d').drawImage(v, 0, 0); v.after(c); } catch {} // آخر لقطة ظاهرة لحد ما الأصل يشتغل
+    const set = (url, end) => { v.addEventListener('loadedmetadata', () => { v.currentTime = t; v.playbackRate = rate; if (was) v.play().catch(() => {}); }, { once: true }); v.addEventListener('seeked', () => setTimeout(() => { c.remove(); end(); }, 60), { once: true }); v.src = url; };
+    const old = v.onerror; v.onerror = () => { v.onerror = old; chip.remove(); set(f.url, () => {}); }; set(f.full, () => { v.onerror = old; chip.textContent = Q.done; }); w.removeAttribute('src'); w.load(); };
+  w.oncanplaythrough = swap; w.onsuspend = () => { if (w.readyState) swap(); }; w.onerror = () => { if (!went) chip.remove(); }; w.src = f.full; w.load();
+  chip.stop = () => { if (!went) { went = true; w.removeAttribute('src'); w.load(); } }; return chip;
+}
+
 // مشغّل الفيديو: ضغطة تشغّل أو توقف، والشريط للتنقّل، والسرعة والصوت وملء الشاشة
 function player(f, onfail) {
   const v = h('video', { class: 'lv-m', src: f.url, poster: f.thumb || null, playsinline: true, loop: true, preload: 'auto', onerror: onfail });
@@ -22,10 +34,10 @@ function player(f, onfail) {
   for (const e of ['play', 'pause']) v.addEventListener(e, sync); sync();
   v.addEventListener('timeupdate', () => { const p = v.duration ? v.currentTime / v.duration * 1000 : 0; bar.value = p; bar.style.setProperty('--p', p / 10 + '%'); time.textContent = `${clock(v.currentTime)} / ${clock(v.duration)}`; });
   v.addEventListener('volumechange', () => mute.replaceChildren(ico(v.muted ? 'off' : 'on')));
-  return { box, ctl, flip, v };
+  return { box, ctl, flip, v, best: () => best(f, v) };
 }
 
-// f = { id, name, url, type, thumb } — f.embed = بيتعرض بمشغّل خارجي جوه المنصة (درايف، إنستجرام…)، وf.link = الأصل لو غير url
+// f = { id, name, url, type, thumb } — f.full = الجودة الأصلية (بتحل مكان url وهو مكبّر). f.embed = بيتعرض بمشغّل خارجي جوه المنصة (درايف، إنستجرام…)، وf.link = الأصل لو غير url
 // opts.at = الثانية اللي الفيديو يكمّل منها. f.sub = سطر تحت الاسم، f.text = كلام تحت الصورة. opts.actions(f) = زراير زيادة [[الأيقونة، الاسم، اللي يتعمل]] وبتقفل العارض
 export function viewFiles(files, id, { actions, at = 0 } = {}) {
   const l = files.filter(f => isImg(f) || isVid(f) || f.embed); if (!l.length) return null;
@@ -46,10 +58,12 @@ export function viewFiles(files, id, { actions, at = 0 } = {}) {
     const frame = () => { o.m = null; el.classList.add('emb'); el.replaceChildren(h('iframe', { class: 'lv-f' + (f.folder ? ' dir' : ''), src: f.embed, title: f.name, allow: 'autoplay; fullscreen; encrypted-media', allowfullscreen: true })); if (o === cur) tools(); };
     const fail = () => f.embed ? frame() : el.replaceChildren(h('p', { class: 'lv-none' }, 'الملف ده ماظهرش هنا. افتح الأصل من السهم اللي فوق.'));
     if (isImg(f)) {
-      const m = o.m = h('img', { class: 'lv-m', alt: f.name || '', draggable: false, referrerpolicy: 'no-referrer', onerror: () => { wait?.remove(); fail(); }, onload: () => { m.classList.add('in'); wait?.remove(); } });
+      const m = o.m = h('img', { class: 'lv-m', alt: f.name || '', draggable: false, referrerpolicy: 'no-referrer', onerror: () => { wait?.remove(); fail(); }, onload: () => { m.classList.add('in'); wait?.remove(); if (!f.full || o.q) return; const n = new Image(); n.referrerPolicy = 'no-referrer'; o.q = h('span', { class: 'lv-q' }, Q.wait); el.append(o.q);
+        n.onload = () => { if (m.isConnected) { m.src = n.src; o.q.textContent = Q.done; } }; n.onerror = () => o.q.remove(); n.src = f.full; } });
       const wait = f.thumb && f.thumb !== f.url ? h('img', { class: 'lv-w', src: f.thumb, alt: '', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }) : h('span', { class: 'lv-w lv-spin' });
       el.append(wait, m); m.src = f.url;
     } else if (isVid(f)) { o.p = player(f, fail); if (at) { const s = at; at = 0; o.p.v.addEventListener('loadedmetadata', () => { o.p.v.currentTime = s; }, { once: true }); } el.append(o.p.box); } else frame();
+    if (o.p) setTimeout(() => { if (o === cur && el.isConnected && (o.q = o.p.best())) el.append(o.q); }, 0);
     return o;
   };
   const tools = () => { zoomB.hidden = !cur.m; view.classList.toggle('lv-emb', cur.el.classList.contains('emb')); };
@@ -63,7 +77,7 @@ export function viewFiles(files, id, { actions, at = 0 } = {}) {
     [...(strip?.children || [])].forEach((b, k) => { b.classList.toggle('on', k === i); if (k === i) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
     if (strip) { const b = strip.children[i].getBoundingClientRect(), r = strip.getBoundingClientRect(); strip.scrollBy({ left: b.left + b.width / 2 - r.left - r.width / 2, behavior: d && !calm() ? 'smooth' : 'auto' }); }
     tools(); cur.p?.v.play().catch(() => {});
-    if (old) { old.p?.v.pause(); const x = d * rtl * 100, t = { duration: calm() ? 0 : 260, easing: 'cubic-bezier(.2,.8,.2,1)' };
+    if (old) { old.p?.v.pause(); old.q?.stop?.(); const x = d * rtl * 100, t = { duration: calm() ? 0 : 260, easing: 'cubic-bezier(.2,.8,.2,1)' };
       cur.el.animate([{ transform: `translateX(${x}%)`, opacity: .4 }, { transform: 'none', opacity: 1 }], t); old.el.style.pointerEvents = 'none';
       old.el.animate([{ transform: old.el.style.transform || 'none' }, { transform: `translateX(${-x}%)`, opacity: 0 }], t).onfinish = () => old.el.remove(); }
     for (const n of [l[i + 1], l[i - 1]]) if (n && isImg(n)) new Image().src = n.url; // اللي جنبها جاهزة قبل ما يقلّب
@@ -107,7 +121,7 @@ export function viewFiles(files, id, { actions, at = 0 } = {}) {
     const small = r?.width && r.bottom > 0 && r.top < innerHeight ? { transform: `translate(${r.left + r.width / 2 - s.left - s.width / 2}px,${r.top + r.height / 2 - s.top - s.height / 2}px) scale(${Math.min(1, Math.max(r.width / s.width, r.height / s.height))})`, opacity: .2 } : { transform: 'scale(.94)', opacity: 0 };
     const big = { transform: cur.el.style.transform || 'none', opacity: 1 }; return cur.el.animate(open ? [small, big] : [big, small], { duration: open ? 260 : 180, easing: 'cubic-bezier(.2,.8,.2,1)', fill: open ? 'none' : 'forwards' }); };
   const gone = () => { if (view.open) view.close(); view.remove(); removeEventListener('popstate', onBack); };
-  function close() { if (closed) return; closed = true; clearTimeout(tapT); cur.p?.v.pause(); if (!back && history.state?.imgView) history.back(); view.classList.add('out'); const a = morph(false); if (a) { a.onfinish = gone; setTimeout(gone, 400); } else gone(); }
+  function close() { if (closed) return; closed = true; clearTimeout(tapT); cur.p?.v.pause(); cur.q?.stop?.(); if (!back && history.state?.imgView) history.back(); view.classList.add('out'); const a = morph(false); if (a) { a.onfinish = gone; setTimeout(gone, 400); } else gone(); }
   const onBack = () => { back = true; close(); };
   view.addEventListener('cancel', e => { e.preventDefault(); e.stopPropagation(); close(); }); view.addEventListener('close', () => { if (!closed) { closed = true; if (!back && history.state?.imgView) history.back(); } gone(); });
   document.body.append(view); view.showModal(); show(); morph(true);

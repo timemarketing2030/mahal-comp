@@ -5,6 +5,8 @@ const FRESH = 6e4, AGAIN = 6 * 36e5, LOCK = 15 * 6e4;
 export const lightOf = id => DOCS.get(id) || null;
 export const putLight = docs => { for (const [id, d] of Object.entries(docs || {})) if (d) DOCS.set(id, d); };
 export const recentErr = d => !!d?.errAt && Date.now() - Date.parse(d.errAt) < AGAIN;
+// الجودة الأصلية لسه ماتعملتش (وماتجربتش من قريب)
+export const noFull = d => !d?.full && !(d?.fullErr && Date.now() - Date.parse(d.fullErr) < AGAIN);
 export const working = d => !!d?.busy && Date.now() - Date.parse(d.busy) < LOCK;
 export function loadLight(s, brandId) {
   store = s; const l = loads.get(brandId); if (l && Date.now() - l.at < FRESH) return l.p;
@@ -17,8 +19,9 @@ const turn = fn => new Promise((ok, no) => { line.push(() => fn().then(ok, no));
 export function askLight(brandId, what, sign, changed) {
   if (!store?.call || !brandId) return; const key = [brandId, what.piece || what.file, sign].join('|'), old = jobs.get(key);
   if (old) { if (!old.end) old.subs.push(changed); return; }
-  const job = { subs: [changed], end: false }; jobs.set(key, job);
-  const go = video => store.call('studioMedia', { brandId, ...what, ...(video ? { video } : {}) }).then(r => { putLight(r?.docs); if (Object.keys(r?.docs || {}).length) job.subs.forEach(f => { try { f(); } catch (e) { console.warn('light', e.message); } }); return Object.values(r?.docs || {}); });
-  turn(() => go(false)).then(l => l.some(d => !d.files && !d.play && !recentErr(d) && !working(d) && /^video\/|\.(mp4|mov|m4v|webm)$/i.test(d.mime + '|' + d.name)) ? turn(() => go(true)) : null)
+  const job = { subs: [changed], end: false }; let all = {}; jobs.set(key, job);
+  const go = video => store.call('studioMedia', { brandId, ...what, ...(video ? { video } : {}) }).then(r => { all = { ...all, ...r?.docs }; putLight(r?.docs); if (Object.keys(r?.docs || {}).length) job.subs.forEach(f => { try { f(); } catch (e) { console.warn('light', e.message); } }); });
+  const vids = ok => Object.values(all).some(d => !d.files && !working(d) && /^video\/|\.(mp4|mov|m4v|webm)$/i.test(d.mime + '|' + d.name) && ok(d));
+  turn(() => go(false)).then(() => vids(d => !d.play && !recentErr(d)) ? turn(() => go(true)) : null).then(() => vids(d => d.play && noFull(d)) ? turn(() => go('full')) : null)
     .catch(e => console.warn('light', e.message)).finally(() => { job.end = true; job.subs = []; });
 }

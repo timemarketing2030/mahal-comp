@@ -1,6 +1,6 @@
 // النسخ الخفيفة لشغل الاستوديو: الأصل بيفضل على الدرايف، والمنصة بتعمل منه مرة واحدة صورة صغيرة للكارت وصورة عرض وفيديو مضغوط،
 // فبيبان ويشتغل على طول من غير ما كل كارت يفتح صفحة درايف. دالة studioMedia (الشاشة بتطلبها أول ما تلاقي ملف مالوش نسخة).
-// مكانها: brands/<b>/m/studio/media/<رقم الملف على الدرايف> { thumb, view, play, mime, size } والفولدر المتسلّم بلينك { files: [ملفاته] }.
+// مكانها: brands/<b>/m/studio/media/<رقم الملف على الدرايف> { thumb, view, play, full, mime, size } (full = الجودة الأصلية، بتتفتح مع التكبير بس) والفولدر المتسلّم بلينك { files: [ملفاته] }.
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { open, mkdtemp, rm, readFile, stat } from 'node:fs/promises';
@@ -24,22 +24,27 @@ export function pieceRefs(p) {
 // محتاج إيه؟ المستند القديم بيتعاد لو حجم الملف اتغير (اتبدّل بنفس الرقم)
 export function wants(f, d, now = Date.now()) {
   const k = kindOf(f.mime, f.name), same = d && (!f.size || !d.size || d.size === f.size), wait = d?.errAt && now - Date.parse(d.errAt) < AGAIN;
-  if (k === 'file' || !f.size) return { pic: false, play: false };
-  return { pic: !(same && d.thumb && (k === 'video' || d.view)) && !(same && wait), play: k === 'video' && f.size <= MAX_VID && !(same && d.play) && !(same && wait) && !(d?.busy && now - Date.parse(d.busy) < LOCK) };
+  if (k === 'file' || !f.size) return { pic: false, play: false, full: false };
+  const free = !(d?.busy && now - Date.parse(d.busy) < LOCK), tried = d?.full || d?.fullErr && now - Date.parse(d.fullErr) < AGAIN;
+  return { pic: !(same && d.thumb && (k === 'video' || d.view && tried)) && !(same && wait), play: k === 'video' && f.size <= MAX_VID && !(same && d.play) && !(same && wait) && free, full: k === 'video' && !!(same && d.play) && !tried && free };
 }
 
 const require = createRequire(import.meta.url);
 let bin; const ffmpeg = () => { if (!bin) try { bin = require.resolve('@ffmpeg-installer/linux-x64/ffmpeg'); } catch { bin = 'ffmpeg'; } return bin; };
 const run = (args, ms = 780000) => new Promise(ok => execFile(ffmpeg(), ['-hide_banner', '-nostdin', ...args], { timeout: ms, maxBuffer: 32e6 }, (e, _, err) => ok({ e, err: String(err || '') })));
 // نسخة H.264 تشتغل على أي جهاز (فيديو الآيفون HEVC مابيشتغلش على ويندوز)، بحد 1280 بكسل، وبدايتها في أول الملف فبتشتغل قبل ما تنزل كلها
-export async function lightVideo(src, out) {
+// full = الجودة الأصلية: نفس الفيديو من غير ضغط لو المتصفح بيشغّله، وإلا (HEVC، HDR) نسخة H.264 بنفس المقاس وعدد اللقطات وجودة عالية
+export async function lightVideo(src, out, { full = false } = {}) {
   const { err } = await run(['-i', src], 60000), v = err.split('\n').find(l => /Stream #.*Video:/.test(l) && !/attached pic/.test(l)) || '';
   if (!v) throw new Error('مش فيديو نعرف نقراه');
-  const size = "scale=w='if(gte(iw,ih),trunc(min(1280,iw)/2)*2,-2)':h='if(gte(iw,ih),-2,trunc(min(1280,ih)/2)*2)'";
+  if (full && /Video: h264/.test(v) && /yuvj?420p[(,]/.test(v) && !/arib-std-b67|smpte2084/.test(v)) {
+    const c = await run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-c:v', 'copy', ...(/Audio: aac/.test(err) ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']), '-map_metadata', '-1', '-movflags', '+faststart', out]); if (!c.e) return { sec: 0 };
+  }
+  const fit = n => "scale=w='if(gte(iw,ih),trunc(min(" + n + ",iw)/2)*2,-2)':h='if(gte(iw,ih),-2,trunc(min(" + n + ",ih)/2)*2)'", size = fit(full ? 3840 : 1280);
   const hdr = /arib-std-b67|smpte2084/.test(v) ? ',zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv' : '';
-  const go = vf => run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-vf', vf + ',format=yuv420p', ...(Number(/([\d.]+) fps/.exec(v)?.[1]) > 31 ? ['-r', '30'] : []),
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '25', '-maxrate', '3M', '-bufsize', '6M', '-g', '60', '-c:a', 'aac', '-b:a', '96k', '-ac', '2', '-map_metadata', '-1', '-movflags', '+faststart', out]);
-  let r = await go(size + hdr); if (r.e && hdr) r = await go(size); // ألوان HDR مانفعتش تتظبط: من غيرها
+  const go = (vf, ms) => run(['-y', '-i', src, '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', '-vf', vf + ',format=yuv420p', ...(!full && Number(/([\d.]+) fps/.exec(v)?.[1]) > 31 ? ['-r', '30'] : []),
+    '-c:v', 'libx264', '-preset', 'veryfast', ...(full ? ['-crf', '17'] : ['-crf', '25', '-maxrate', '3M', '-bufsize', '6M']), '-g', '60', '-c:a', 'aac', '-b:a', full ? '192k' : '96k', '-ac', '2', '-map_metadata', '-1', '-movflags', '+faststart', out], ms);
+  let r = await go(size + hdr, full ? 480000 : undefined); if (r.e && full) r = await go(fit(1920) + hdr, 300000); else if (r.e && hdr) r = await go(size); // ألوان HDR مانفعتش تتظبط: من غيرها
   if (r.e) throw new Error('الفيديو مااتحوّلش: ' + r.err.trim().split('\n').at(-1).slice(0, 150));
   const s = Number(/Duration: (\d+):(\d+):([\d.]+)/.exec(err)?.slice(1).reduce((t, x) => t * 60 + Number(x), 0)) || 0;
   return { sec: Math.round(s * 10) / 10 };
@@ -76,27 +81,29 @@ export function lightMaker(io, brandId) {
   const pull = async (f, put, thumb) => { const starts = Array.from({ length: Math.ceil(f.size / PART) }, (_, i) => i * PART); let t = null;
     await each(starts, 4, async s => { const r = await bytes(f.id, s, Math.min(s + PART, f.size) - 1, thumb && !s); if (r.t) t = r.t; await put(s, r.b); }); return t; };
   const jpg = (b, side, quality) => io.sharp(b, { failOn: 'none' }).rotate().resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).flatten({ background: '#fff' }).jpeg({ quality, mozjpeg: true }).toBuffer();
-  const done = async (f, patch) => { const d = { ...(await io.get(f.id) || {}), id: f.id, name: f.name, mime: f.mime, size: f.size, ...patch, at: now() }; await io.set(f.id, d); return d; };
+  const done = async (f, patch) => { const was = await io.get(f.id) || {}, d = { ...(was.size && f.size && was.size !== f.size ? { busy: was.busy || null } : was), id: f.id, name: f.name, mime: f.mime, size: f.size, ...patch, at: now() }; await io.set(f.id, d); return d; };
   // صورة الكارت وصورة العرض
   async function pic(f) {
     try {
       if (kindOf(f.mime, f.name) === 'video') { const { t } = await bytes(f.id, 0, 0, true); return t ? done(f, { thumb: await io.save(dir + f.id + '.thumb.jpg', await jpg(t, 480, 78), 'image/jpeg'), errAt: null }) : null; } // مفيش لسه: بتتاخد من الفيديو نفسه
       if (f.size > MAX_IMG) throw new Error('الصورة أكبر من الحد');
-      const buf = Buffer.alloc(f.size), t = await pull(f, (s, b) => { b.copy(buf, s); }, true); let thumb, view;
-      try { [thumb, view] = await Promise.all([jpg(buf, 480, 78), jpg(buf, 1600, 84)]); } catch (e) { if (!t) throw e; thumb = await jpg(t, 480, 78); view = thumb; } // نوع المتصفح مابيعرضهوش (هيك، فوتوشوب): مصغّرة الدرايف
+      const buf = Buffer.alloc(f.size), t = await pull(f, (s, b) => { b.copy(buf, s); }, true), web = (/^image\/(png|jpeg|webp|gif)$/.exec(f.mime) || [])[1]; let thumb, view, full;
+      try { [thumb, view, full] = await Promise.all([jpg(buf, 480, 78), jpg(buf, 1600, 84), web ? buf : io.sharp(buf, { failOn: 'none' }).rotate().flatten({ background: '#fff' }).jpeg({ quality: 95 }).toBuffer()]); } catch (e) { if (!t) throw e; thumb = await jpg(t, 480, 78); view = thumb; } // نوع المتصفح مابيعرضهوش (هيك، فوتوشوب): مصغّرة الدرايف
       const [a, b] = await Promise.all([io.save(dir + f.id + '.thumb.jpg', thumb, 'image/jpeg'), io.save(dir + f.id + '.view.jpg', view, 'image/jpeg')]);
-      return done(f, { thumb: a, view: b, errAt: null, err: null });
+      const c = full && await io.save(dir + f.id + '.full.' + (web && web !== 'jpeg' ? web : 'jpg'), full, web ? f.mime : 'image/jpeg'); // الأصل زي ما هو
+      return done(f, { thumb: a, view: b, full: c || null, fullErr: c ? null : now(), errAt: null, err: null });
     } catch (e) { console.warn('studioMedia pic', f.id, e.message); return done(f, { err: e.message.slice(0, 200), errAt: now() }); }
   }
-  async function play(f) {
+  async function play(f, best) {
     if (!await io.lock(f.id)) return null;
     const tmp = await mkdtemp(join(tmpdir(), 'light-')), src = join(tmp, 'in'), out = join(tmp, 'out.mp4');
     try {
       const fh = await open(src, 'w'); try { await pull(f, (s, b) => fh.write(b, 0, b.length, s)); } finally { await fh.close(); }
+      if (best) { await lightVideo(src, out, { full: true }); return await done(f, { full: await io.save(dir + f.id + '.full.mp4', out, 'video/mp4'), fullSize: (await stat(out)).size, fullErr: null, busy: null }); }
       const { sec } = await lightVideo(src, out), has = (await io.get(f.id))?.thumb, shot = has ? null : await frameOf(src, sec, join(tmp, 'f.jpg'));
       const thumb = shot ? await io.save(dir + f.id + '.thumb.jpg', await jpg(shot, 480, 78), 'image/jpeg') : '';
       return await done(f, { play: await io.save(dir + f.id + '.mp4', out, 'video/mp4'), playSize: (await stat(out)).size, sec, ...(thumb ? { thumb } : {}), busy: null, err: null, errAt: null });
-    } catch (e) { console.warn('studioMedia play', f.id, e.message); return done(f, { busy: null, err: e.message.slice(0, 200), errAt: now() }); }
+    } catch (e) { console.warn('studioMedia play', f.id, e.message); if (best) return done(f, { busy: null, fullErr: now() }); return done(f, { busy: null, err: e.message.slice(0, 200), errAt: now() }); }
     finally { await rm(tmp, { recursive: true, force: true }); }
   }
   async function ref(link) {
@@ -105,7 +112,7 @@ export function lightMaker(io, brandId) {
     catch (e) { console.warn('studioMedia ref', id, e.message); out = { id, err: e.message.slice(0, 200), errAt: now(), at: now() }; }
     await io.set(id, out); return out;
   }
-  // refs = pieceRefs. video = دور الفيديو المضغوط (بياخد وقت)، من غيره الصور بس. بيرجّع كل مستندات القطعة
+  // refs = pieceRefs. video = دور الفيديو المضغوط (بياخد وقت)، و'full' = دور جودته الأصلية بعده، من غيره الصور بس. بيرجّع كل مستندات القطعة
   return async function make(refs, { who = '', video = false } = {}) {
     const docs = {}; let files = refs.files.slice();
     if (!video) for (const d of await each(refs.links || [], 3, ref)) docs[d.id] = d;
@@ -122,7 +129,7 @@ export function lightMaker(io, brandId) {
       files.push(...(d?.files || []));
     }
     files = [...new Map(files.map(f => [f.id, f])).values()];
-    await each(files, video ? 1 : 3, async f => { let d = await io.get(f.id); const w = wants(f, d); if (video ? w.play : w.pic) d = await (video ? play(f) : pic(f)) || await io.get(f.id); if (d) docs[f.id] = d; });
+    await each(files, video ? 1 : 3, async f => { let d = await io.get(f.id); const w = wants(f, d); if (video === 'full' ? w.full : video ? w.play : w.pic) d = await (video ? play(f, video === 'full') : pic(f)) || await io.get(f.id); if (d) docs[f.id] = d; });
     return docs;
   };
 }
