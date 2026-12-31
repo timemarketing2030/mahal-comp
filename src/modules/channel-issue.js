@@ -17,6 +17,13 @@ export const rulesFor = (brand, channel) => {
   const all = rulesOf(brand), R = channelRules(all, channel), own = carrierOf(R);
   return own && !all.channels?.[channel]?.shipBy && !(brand.channels || []).some(c => c.type === own && ['live', 'on'].includes(c.status)) ? { ...R, shipBy: 'platform' } : R;
 };
+// طلبات منصة لسه مستنية شغل مننا: مفتوحة، بنشحنها إحنا (مش FBA/FBN)، ومش في تجميعة ولا ليها بوليصة من هنا. نفس الحساب في شاشة التجهيز و«صفحتي»
+const OPEN = ['new', 'on_hold', 'preparing'], SELF = ['AFN', 'FBN'];
+export const ourOpen = orders => (orders || []).filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment));
+export function waitingOf(open, bundles, c, own) {
+  const out = new Set((bundles || []).filter(b => b.channel === c).flatMap(b => b.orders.filter(o => b.status === 'open' || o.tracking || !own).map(o => String(o.ref))));
+  return (open || []).filter(o => o.channel === c && !out.has(String(o.number)));
+}
 const count = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n <= 10 ? `${n} طلبات` : `${n} طلب`;
 const labels = n => n === 1 ? 'بوليصة واحدة' : n === 2 ? 'بوليصتين' : n <= 10 ? `${n} بوليصات` : `${n} بوليصة`;
 

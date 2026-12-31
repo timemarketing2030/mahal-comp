@@ -62,6 +62,15 @@ export function roleIn(member, brandId, moduleId) {
   return (inh && inh.map[mods[inh.from]]) || null;
 }
 
+// البراندات اللي القسم ده شغل الشخص فيها (دور شغل، مش مشاهدة). أكتر من براند = شغل القسم بيتجمّع في كارت واحد في «صفحتي»،
+// ومن جوه القسم فيه شريط ينقله لنفس القسم في البراند التاني. الأقسام اللي بتفتح أصلًا بكل البراندات (hub و hubPick) مش هنا.
+export function workBrands(member, brands, moduleId) {
+  const m = MODULES.find(x => x.id === moduleId);
+  if (!m || m.scope !== 'brand' || m.id === 'home' || m.hub || m.hubPick || m.under) return [];
+  const works = b => m.brandLeaders || m.brandManager || m.brandOwner || !['viewer', null].includes(roleIn(member, b.id, m.follows || m.id)) || (m.id === 'channels' && productChannels(member, b).length > 0);
+  return (brands || []).filter(b => modulesFor(member, b).some(x => x.id === m.id) && works(b));
+}
+
 // منصات البيع اللي الشخص ده بيشوف منتجاتها في البراند (جوه «المنصات» و«المنتجات المجمّعة»):
 // مدير المنتجات (ومدير البراند والمالك ومدير النظام) كل المنصات المتربطة، ومسؤول المنصة منصاته بس، والباقي ولا واحدة.
 export function productChannels(member, brand) {
