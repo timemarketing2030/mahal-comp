@@ -20,7 +20,7 @@ import { orderInvoiceFile } from './order-invoice.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
 import { pickupDesk } from './pickup-desk.js';
 import { fillOpen, listenFill } from './order-fill.js';
-import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon } from './channel-issue.js';
+import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon, ourOpen, waitingOf } from './channel-issue.js';
 import { CARRIERS, carrierOf, bundleGaps, channelHold, payNeed, deskHold, noteHold, NAMED } from '../shared/channel-issue-model.js';
 import { warnHours, shipStage, leftText, dueText, lateStats, pct, RATE_TARGET } from '../shared/ship-watch-model.js';
 
@@ -50,6 +50,8 @@ export async function render(ctx) {
   // جاي من زرار «املى» في صفحة الطلب على المنصة: افتح تاب المنصة، ولوحة الإصدار أول ما الطلبات توصل (fill:<منصة>:<رقم الطلب>)
   const want = sessionStorage.getItem('mahal_tab') || ''; let fillFor = null;
   if (want.startsWith('fill:')) { sessionStorage.removeItem('mahal_tab'); fillFor = tab = want.split(':')[1]; sessionStorage.setItem(TAB, tab); }
+  // جاي من «صفحتي» على منصة معينة (ff:<منصة>)
+  if (want.startsWith('ff:')) { sessionStorage.removeItem('mahal_tab'); tab = want.slice(3); sessionStorage.setItem(TAB, tab); }
   listenFill(brand.id, c => { fillFor = tab = c; draw(); });
   const call = (action, ...args) => store.call('fulfillment', { brandId: brand.id, action, args });
   const root = h('div', { class: 'ff' });
@@ -582,9 +584,8 @@ export async function render(ctx) {
 
   // طلبات المنصات التانية (أمازون، نون، ترينديول…) اللي بتتشحن من عندنا ولسه مفتوحة. اللي المنصة بتشحنه بنفسها (FBA/FBN) مش هنا.
   let others = null, originOf = null; // مصدر الطلب للمتاجر التانية (ووكومرس) بيتحسب هنا
-  const OPEN = ['new', 'on_hold', 'preparing'], SELF = ['AFN', 'FBN'];
   const loadOthers = () => store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
-    others = os.filter(o => o.channel !== 'salla' && OPEN.includes(o.status) && !SELF.includes(Object.values(o.ext || {})[0]?.fulfillment)); if (!busy) draw();
+    others = ourOpen(os); if (!busy) draw();
     if (!originOf && others.some(o => o.attribution)) import('../shared/order-origin.js').then(m => { originOf = m.orderOrigin; if (!busy) draw(); }).catch(e => console.warn('origin', e.message));
     for (const c of new Set(others.map(o => o.channel))) loadBoard(c);
     return loadShip();
@@ -621,8 +622,8 @@ export async function render(ctx) {
   loadOthers();
 
   // طلب المنصة خرج من القايمة: في تجميعة مفتوحة، أو طلعتله بوليصة من هنا قبل كده
-  const waiting = c => { const own = !!carrierOf(rulesFor(brand, c)), out = new Set((mine || []).filter(b => b.channel === c).flatMap(b => b.orders.filter(o => b.status === 'open' || o.tracking || !own).map(o => o.ref)));
-    return (others || []).filter(o => o.channel === c && !out.has(String(o.number))).sort((a, b) => String(a.shipDue || '9').localeCompare(String(b.shipDue || '9')) || String(a.createdAt).localeCompare(String(b.createdAt))); };
+  const waiting = c => waitingOf(others, mine, c, !!carrierOf(rulesFor(brand, c)))
+    .sort((a, b) => String(a.shipDue || '9').localeCompare(String(b.shipDue || '9')) || String(a.createdAt).localeCompare(String(b.createdAt)));
   const openOf = c => (mine || []).filter(b => b.channel === c && b.status === 'open');
 
   // قواعد كل منصة من تابها: مدير النظام بيعدّل، والباقي بيشوفها
