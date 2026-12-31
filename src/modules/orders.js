@@ -119,7 +119,7 @@ export function ordersTable({ store, brand, member, orders, channel = '', pick =
   };
 
   const day = (key, label) => h('label', {}, label, h('input', { type: 'date', min: first || null, max: dayOf(Date.now()), onchange: e => set({ [key]: e.target.value }) }));
-  dates.append(day('from', 'من'), day('to', 'لحد'));
+  dates.append(day('from', 'من'), day('to', 'إلى'));
   const el = h('div', { class: 'of' }, kpis,
     h('div', { class: 'of-box' }, h('div', { class: 'of-top' }, h('div', { class: 'of-search' }, search), moreBtn), extra, periods, dates, chans, states),
     bar,
