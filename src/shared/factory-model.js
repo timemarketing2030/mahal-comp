@@ -55,6 +55,24 @@ export function pickItems(items, want, jobs) {
   return out;
 }
 
+// ===== التجميعة كلها مرة واحدة =====
+// المطلوب من كل الطلبات اللي لسه ماجهزتش: نفس المنتج بنفس الاختيارات في سطر واحد، وat = عدده في كل طلب بترتيب التجميعة
+const sameKey = i => [i.our || i.name, ...(i.opts || []).map(o => `${o.name}:${o.values.join()}`)].join('|');
+export function batchRows(orders, not) {
+  const m = new Map();
+  for (const o of orders || []) if (!o.ready) leftOf(o.items, o.factory).forEach((n, k) => { const i = o.items[k];
+    if (!n || isOutside(i, not)) return;
+    const r = m.get(sameKey(i)) || { i, max: 0, at: [] }; r.max += n; r.at.push({ ref: o.ref, k, n }); m.set(sameKey(i), r); });
+  return [...m.values()].sort((a, b) => b.max - a.max);
+}
+// المختار [{ row, qty }] بيتوزع على الطلبات. لو العدد أقل من المطلوب، اللي موجود في المحل بيكفّي أول الطلبات والمصنع بياخد الباقي
+export function splitBatch(picks) {
+  const by = new Map();
+  for (const { row, qty } of picks) { let skip = row.max - qty;
+    for (const a of row.at) { const here = Math.min(skip, a.n); skip -= here; if (a.n > here) by.set(a.ref, [...(by.get(a.ref) || []), { k: a.k, qty: a.n - here }]); } }
+  return [...by].map(([ref, items]) => ({ ref, items }));
+}
+
 export const riyadhDay = (t = Date.now()) => new Date(t + 3 * 36e5).toISOString().slice(0, 10);
 // متأخرة: فات ميعادها، أو مالهاش ميعاد وعدّى عليها يومين
 export const isLate = (j, t = Date.now()) => ['new', 'making'].includes(j.status) && !j.cancelled && (j.due ? j.due < riyadhDay(t) : t - Date.parse(j.at) > LATE_HOURS * 36e5);
@@ -64,7 +82,7 @@ export function needRows(jobs) {
   const m = new Map();
   for (const j of jobs || []) if (['new', 'making'].includes(j.status) && !j.cancelled) for (const i of j.items) {
     if (i.done) continue;
-    const key = [i.our || i.name, ...(i.opts || []).map(o => `${o.name}:${o.values.join()}`)].join('|'), r = m.get(key) || { ...i, qty: 0, refs: [], stock: 0, job: j.id, late: false };
+    const key = sameKey(i), r = m.get(key) || { ...i, qty: 0, refs: [], stock: 0, job: j.id, late: false };
     r.qty += i.qty; r.late ||= isLate(j); if (j.stock) r.stock += i.qty; else if (!r.refs.includes(j.ref)) r.refs.push(j.ref); m.set(key, r);
   }
   return [...m.values()].sort((a, b) => b.late - a.late || b.qty - a.qty);
