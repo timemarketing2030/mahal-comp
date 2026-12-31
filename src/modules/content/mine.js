@@ -37,6 +37,7 @@ export function piecesFrom(rows) {
   return sorted.filter(r => r.v?.[0]).map(r => {
     const o = {}; head.forEach((k, i) => { o[k] = r.v[i] ?? ''; });
     try { o.deadlines = typeof o.deadlines === 'string' ? (o.deadlines ? JSON.parse(o.deadlines) : {}) : (o.deadlines || {}); } catch { o.deadlines = {}; }
+    if (r.b) o._b = r.b;
     return o;
   });
 }

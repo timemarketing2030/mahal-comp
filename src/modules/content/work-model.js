@@ -1,5 +1,7 @@
 // شغل القطعة اللي خلص (الصورة أو الفيديو النهائي) من ملفاتها: اللي ظاهر دلوقتي بس، واللي اتبدّل بيختفي. من غير واجهة عشان يتجرب.
 import { embedUrl } from '../../shared/task-files.js';
+import { linksOf, refAsk, refKey, refLinks } from '../../shared/ref-link.js';
+import { lightOf, recentErr, working } from '../../core/light-media.js';
 
 const DRIVE = 'https://drive.google.com';
 const BATCH = 10 * 6e4; // ملفات اترفعت ورا بعض (فرق لحد 10 دقايق) = نفس النسخة
@@ -16,17 +18,31 @@ export function inApp(url) {
   const e = embedUrl(u); if (e) return e;
   let x; try { x = new URL(u); } catch { return ''; }
   if (/^(www\.)?instagram\.com$/.test(x.hostname)) { const m = x.pathname.match(/\/(p|reel|reels|tv)\/([\w-]{5,40})/); return m ? `https://www.instagram.com/${m[1] === 'p' ? 'p' : 'reel'}/${m[2]}/embed` : ''; }
+  if (/^(www\.)?snapchat\.com$/.test(x.hostname)) { const m = x.pathname.match(/\/spotlight\/([\w-]{20,200})/); return m ? `https://www.snapchat.com/spotlight/${m[1]}/embed` : ''; }
   if (/^(www\.)?tiktok\.com$/.test(x.hostname)) { const m = x.pathname.match(/\/video\/(\d{8,25})/); return m ? `https://www.tiktok.com/embed/v2/${m[1]}` : ''; }
   return '';
 }
 
 // ملف (من القطعة أو المكتبة) بشكل المعاينة: الصورة الصغيرة، والعرض الكبير جوه المنصة
 export function fileView(a) {
-  const fid = id(a.file_id ?? a.id), name = String(a.name || 'ملف'), k = a.kind || kindOf(String(a.mime || ''), name), own = /^https:\/\//.test(String(a.url)) && !/^https:\/\/drive\.google\.com\//.test(a.url);
-  const base = { id: fid || String(a.url || name), name, kind: k, link: String(a.url || (fid ? `${DRIVE}/file/d/${fid}/view` : '')), at: a.at || '', by: a.by || '' };
-  const thumb = a.thumb || (own && k === 'image' ? a.url : fid ? `${DRIVE}/thumbnail?id=${fid}&sz=w400` : ''), big = own && k !== 'file' ? a.url : k === 'image' ? a.view : '';
+  const fid = id(a.file_id ?? a.id), name = String(a.name || 'ملف'), L = lightOf(fid) || {}, said = a.kind || kindOf(String(a.mime || ''), name), k = said === 'file' && L.mime ? kindOf(L.mime, L.name) : said, own = /^https:\/\//.test(String(a.url)) && !/^https:\/\/drive\.google\.com\//.test(a.url);
+  const base = { id: fid || String(a.url || name), name, kind: k, link: String(a.url || (fid ? `${DRIVE}/file/d/${fid}/view` : '')), at: a.at || '', by: a.by || '', ...(fid && !own ? { fid } : {}) };
+  const thumb = a.thumb || L.thumb || (own && k === 'image' ? a.url : ''), big = own && k !== 'file' ? a.url : k === 'image' ? a.view || L.view : k === 'video' ? L.play : '';
+  // want = ملف درايف لسه مالوش نسخة خفيفة (a.guess: لينك متسلّم، نوعه لسه مش معروف)
+  if (fid && !own && !big && !recentErr(L) && !working(L) && (k !== 'file' || a.guess && !L.mime)) base.want = fid;
   // مرفوع على المنصة أو ليه معاينة عندنا: بيتعرض على طول. غير كده بمشغّل الدرايف جوه المنصة
   return big ? { ...base, url: big, thumb, type: k + '/*' } : { ...base, url: base.link, thumb, embed: fid ? `${DRIVE}/file/d/${fid}/preview` : inApp(a.url), type: 'embed/' + k };
+}
+
+// ملفات فولدر الدرايف اللي اتسلّم بلينك، بعد ما المنصة قرت اللي جواه
+const dirFiles = (dir, link) => (dir && lightOf(dir)?.files || []).map(f => ({ ...fileView({ id: f.id, name: f.name, mime: f.mime }), dir: link }));
+// المصوّر سلّم بلينك فولدر (مش فولدر القطعة نفسه)
+const rawDir = p => { const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || ''; return RAW_STAGES.includes(p.stage) && u !== String(p.folder || '').trim() ? folderId(u) : ''; };
+// ملفات القطعة اللي محتاجة نسخة خفيفة ('' = مفيش). الفولدر بيتقري من جديد كل شوية عشان اللي اتبدّل فيه يبان
+const STALE = 10 * 6e4;
+export function needLight(p) {
+  const l = [...workFiles(p), ...rawFiles(p)], dirs = [...l.filter(f => f.dir).map(f => folderId(f.dir)), rawDir(p)].filter(d => { const x = d && lightOf(d); return d && !recentErr(x) && !(x?.files && Date.now() - Date.parse(x.at) < STALE); });
+  return [...new Set([...l.map(f => f.want).filter(Boolean), ...dirs, ...refLinks(p).map(refKey).filter(k => !lightOf(k)?.thumb && !recentErr(lightOf(k)))])].sort().join(',');
 }
 
 // النسخة الحالية من ملفات نوع واحد: آخر مجموعة اترفعت ورا بعض
@@ -45,10 +61,11 @@ export function workFiles(p) {
   const out = l.map(fileView);
   // مارفعش من المنصة، حط لينك ملف على الدرايف: يظهر هو
   if (!out.length && !RAW_STAGES.includes(p.stage) && !list(p.assets).some(a => a?.sub === 'raw' && a.url === String(p.files_link || '').trim())) { const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', e = u && !folderId(u) ? embedUrl(u) : ''; const fid = id(u.match(/\/file\/d\/([^/?]+)/)?.[1]);
-    if (e) out.push(fid ? { ...fileView({ id: fid, url: u, name: 'الملف النهائي', kind: 'file' }) } : { id: u, name: 'الملف النهائي', kind: 'video', url: u, link: u, thumb: '', embed: e, type: 'embed/video' });
+    if (e) out.push(fid ? { ...fileView({ id: fid, url: u, name: 'الملف النهائي', kind: 'file', guess: true }) } : { id: u, name: 'الملف النهائي', kind: 'video', url: u, link: u, thumb: '', embed: e, type: 'embed/video' });
     // سلّم بلينك فولدر: الدرايف بيعرض صوره جوه المنصة. بعد التسليم بس، عشان فولدر التصوير مايبانش كأنه الشغل النهائي
     const dir = DONE.includes(p.stage) && u !== String(p.folder || '').trim() ? folderId(u) : '';
-    if (dir) out.push({ id: dir, name: 'فولدر الشغل', kind: 'file', url: u, link: u, thumb: '', folder: true, embed: `${DRIVE}/embeddedfolderview?id=${dir}#grid`, type: 'embed/folder' }); }
+    const inside = dirFiles(dir, u); if (inside.length) out.push(...inside);
+    else if (dir) out.push({ id: dir, dir: u, name: 'فولدر الشغل', kind: 'file', url: u, link: u, thumb: '', folder: true, embed: `${DRIVE}/embeddedfolderview?id=${dir}#grid`, type: 'embed/folder' }); }
   // الغلاف: أول شريحة في الكاروسيل، وفي غيره آخر حاجة اترفعت
   const cover = slides ? out[0] : out.slice().sort((a, b) => (a.kind === 'file') - (b.kind === 'file') || time(b) - time(a))[0];
   return cover ? [cover, ...out.filter(f => f !== cover)] : [];
@@ -58,7 +75,9 @@ const RAW_STAGES = ['shoot', 'raw_ok'];
 export const liveRaw = p => list(p.assets).filter(a => a?.sub === 'raw' && !a.old && (a.id || a.url));
 export function rawFiles(p) {
   const l = liveRaw(p).sort((a, b) => time(b) - time(a)).map(fileView); if (l.length || !RAW_STAGES.includes(p.stage)) return l;
-  const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', embed = u && !folderId(u) ? inApp(u) : '';
+  const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', embed = u && !folderId(u) ? inApp(u) : '', fid = /^https:\/\/drive\.google\.com\//.test(u) ? id(u.match(/\/file\/d\/([^/?]+)/)?.[1]) : '';
+  if (rawDir(p)) return dirFiles(rawDir(p), u);
+  if (fid) return [{ ...fileView({ id: fid, url: u, name: 'التصوير الخام', kind: 'video' }), id: u }];
   return embed ? [{ id: u, name: 'التصوير الخام', kind: 'video', url: u, link: u, thumb: '', embed, type: 'embed/video' }] : [];
 }
 // القطعة خلصت تنفيذ (حتى لو مستنية الاعتماد)؟ حالة الشغل على الصورة
@@ -71,14 +90,14 @@ export const shot = p => p.stage === 'shoot' && rawFiles(p).length > 0;
 
 // مفيش شغل لسه: لينك المرجع نفسه (يوتيوب، تيك توك، إنستجرام، درايف، صورة) بيبان وبيشتغل، والمنشور لو اتنشر
 export function refFiles(p) {
-  const urls = [...(p.stage === 'published' ? [p.post_link] : []), ...String(p.link || '').split('\n')].map(x => String(x || '').trim().split(/\s/)[0]).filter(u => /^https:\/\//.test(u));
-  return [...new Set(urls)].map(u => { const embed = inApp(u), yt = embed.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1];
+  const urls = [...(p.stage === 'published' ? [String(p.post_link || '').trim().split(/\s/)[0]] : []), ...linksOf(p)].filter(u => /^https:\/\//.test(u));
+  return [...new Set(urls)].map(u => { const L = refAsk(u) && lightOf(refKey(u)) || {}, embed = inApp(L.to || u), yt = embed.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1];
     if (!embed && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(u)) return { id: u, name: 'المرجع', kind: 'image', url: u, link: u, thumb: u, type: 'image/*' };
-    if (!embed) return null;
-    const kind = yt || /tiktok\.com|\/reel\//.test(embed) ? 'video' : 'file';
-    return { id: u, name: 'المرجع', kind, url: u, link: u, thumb: yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : '', embed, type: 'embed/' + kind }; }).filter(Boolean);
+    if (!embed) return L.thumb ? { id: u, name: 'المرجع', kind: 'image', url: L.thumb, link: u, thumb: L.thumb, type: 'image/*' } : null;
+    const kind = yt || /tiktok\.com|snapchat\.com|\/reel\//.test(embed) ? 'video' : 'file';
+    return { id: u, name: 'المرجع', kind, url: u, link: u, thumb: yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : L.thumb || '', embed, type: 'embed/' + kind }; }).filter(Boolean);
 }
-// اللي يبان على القطعة بالترتيب: شغلها النهائي، وإلا التصوير الخام، وإلا المرجع. كله بيتفتح. null = مفيش (بتبان صورة المنتج)
+// اللي يبان على القطعة بالترتيب: شغلها النهائي، وإلا التصوير الخام، وإلا المرجع. كله بيتفتح. null = مفيش (الكارت بيقول لسه مفيش شغل)
 export function lookOf(p) {
   for (const [how, l] of [['work', workFiles(p)], ['raw', rawFiles(p)], ['ref', refFiles(p)]]) if (l.length) return { how, files: l };
   return null;

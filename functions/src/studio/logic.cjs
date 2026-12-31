@@ -726,6 +726,7 @@ function pieceEdit(user, p) {
   const note = String(p.note).slice(0, 1500), g = getIdea(p.id), o = g.obj;
   if (EDIT_FROM.indexOf(o.stage) >= 0) return sendBack(user, { id: p.id, note: note });
   if (!EDIT_FROM.some(k => BACK[k] === o.stage && can(user, STAGES[k].role))) throw new Error('التعديل بينزل من اللي بيعتمد القطعة، وهي شغالة');
+  if (('\n' + String(o.review_note || '')).endsWith('\n' + note)) return o; // نفس التعديل اتبعت مرتين ورا بعض
   o.review_note = [o.review_note, note].filter(Boolean).join('\n').slice(-3000);
   o.log.push(logEntry(user, '✏️ تعديل زيادة: ' + note));
   return writeIdea(g.row, o);

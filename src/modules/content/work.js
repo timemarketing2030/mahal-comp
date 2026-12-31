@@ -1,12 +1,13 @@
 // صورة أو فيديو القطعة جوه الاستوديو (الخطة، خط الإنتاج، مطلوب مني، الكامبينات، المكتبة)، وكله بيتفتح جوه المنصة.
 import { h } from '../../core/ui.js';
 import { viewFiles } from '../../core/file-view.js';
-import { fileView, inApp, workFiles, rawFiles, refFiles, lookOf, WORK_TAG, RAW_TAG } from './work-model.js';
-import { storefront } from '../products/model.js';
+import { askLight } from '../../core/light-media.js';
+import { linksOf } from '../../shared/ref-link.js';
+import { fileView, inApp, needLight, workFiles, rawFiles, refFiles, lookOf, WORK_TAG, RAW_TAG } from './work-model.js';
 
 const ICON = { video: '🎬', image: '🖼️', file: '📄' };
 const icon = f => h('span', { class: 'wk-ic' }, ICON[f.kind]);
-// ملف قديم من غير معاينة: الدرايف بيمنع صورته المصغّرة بره موقعه، فبتتعرض بمشغّله مصغّر
+// ملف لسه نسخته الخفيفة ماتعملتش: الدرايف بيمنع صورته المصغّرة بره موقعه، فبتتعرض بمشغّله مصغّر
 // فولدر: أول ملف فيه بيملا الخانة (مكان الملف الأول ومقاسه في عرض الدرايف ثابتين)
 const FIRST = { x: 53, y: 27, w: 141, h: 188 };
 function folderFace(f) {
@@ -17,7 +18,17 @@ function folderFace(f) {
 }
 const small = f => f.folder ? folderFace(f) : f.embed ? h('span', { class: 'wk-emb' }, h('iframe', { src: f.embed, title: f.name, loading: 'lazy', tabindex: -1, 'aria-hidden': 'true' })) : icon(f);
 const pic = f => f.thumb ? h('img', { src: f.thumb, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.replaceWith(small(f)) }) : small(f);
-const tile = (f, all, cls, ...more) => h('button', { type: 'button', class: 'wk ' + cls, title: f.name, 'aria-label': 'افتح الشغل', onclick: e => { e.stopPropagation(); viewFiles(all, f.id); } }, pic(f), f.kind === 'video' ? h('span', { class: 'wk-play', 'aria-hidden': 'true' }, '▶') : null, more);
+// الصورة بتترسم تاني لما النسخة الخفيفة تجهز، إلا لو حد بيتفرج عليها دلوقتي. make ممكن ترجّع null (فولدر لسه مااتقراش)
+function live(p, make) {
+  let el = make(); const need = p._b ? needLight(p) : '';
+  if (need) { el ||= h('span', { hidden: true }); askLight(p._b, { piece: p.id }, need, () => { if (!el.parentNode || el.querySelector('.wk-play-in')) return; const n = make(); if (n) { el.replaceWith(n); el = n; } }); }
+  return el;
+}
+const tile = (f, all, cls, ...more) => f.kind === 'video' && !cls.includes('wk-mini') ? spot(f, all, cls, ...more) : h('button', { type: 'button', class: 'wk ' + cls, title: f.name, 'aria-label': 'افتح الشغل', onclick: e => { e.stopPropagation(); viewFiles(all, f.id); } }, pic(f), f.kind === 'video' ? h('span', { class: 'wk-play', 'aria-hidden': 'true' }, '▶') : null, more);
+
+// فيديو: ضغطة بتشغّله وهو صغير في مكانه، وضغطة تانية بتكبّره ويكمّل من نفس الثانية
+const spot = (f, all, cls, ...more) => { const box = h('div', { class: 'wk ' + cls, title: f.name, onclick: e => { e.stopPropagation(); playIn(box, f, all); } }, pic(f), playBtn(() => playIn(box, f, all)), more); return box; };
+const playBtn = run => h('button', { type: 'button', class: 'wk-play', title: 'شغّل الفيديو', 'aria-label': 'شغّل الفيديو', onclick: e => { e.stopPropagation(); run(); } }, '▶');
 
 // غلاف القطعة: الصورة نفسها وعليها حالتها، وعدد الملفات لو أكتر من واحد. مفيش شغل = null
 function workCover(p, cls = '') {
@@ -25,34 +36,31 @@ function workCover(p, cls = '') {
   const [text, tone] = WORK_TAG[p.stage] || [];
   return tile(l[0], l, 'wk-cover ' + cls, l.length > 1 ? h('span', { class: 'wk-n' }, `${l.length} 🖼️`) : null, text ? h('span', { class: 'wk-tag ' + tone }, text) : null);
 }
-// صور المنتجات بالاسم (المتجر الأساسي ثم كتالوج المنصة): بتبان مكان القطعة اللي لسه مالهاش شغل ولا مرجع. مرة واحدة لكل براند
-const PICS = new Map(), key = n => String(n || '').replace(/\s+/g, ' ').trim().toLowerCase();
-const src = l => (l || []).map(x => typeof x === 'string' ? x : x?.url).find(u => /^https:\/\//.test(u || '')) || '';
-function productPics({ store, brand }) {
-  if (!brand?.modules?.products?.enabled) return Promise.resolve(new Map());
-  if (!PICS.has(brand.id)) { const get = c => store.mdocs(brand.id, 'products', c).catch(() => []);
-    PICS.set(brand.id, Promise.all([get('remote'), get('config'), get('items')]).then(([remote, cfg, items]) => { const m = new Map();
-      for (const x of [...items.filter(i => !i.deleted), ...storefront(remote, cfg.find(c => c.id === 'settings') || {})]) { const u = src(x.images); if (u) m.set(key(x.name), u); }
-      return m; })); }
-  return PICS.get(brand.id);
-}
 // تشغيل الفيديو في مكانه: واحد بس في المرة، والقفل بيرجّع الصورة
 let playing = null;
-const player = f => /^video\//.test(f.type) ? h('video', { src: f.url, controls: true, autoplay: true, playsinline: true }) : h('iframe', { src: f.embed + (/youtube/.test(f.embed) ? '?autoplay=1' : ''), title: f.name, allow: 'autoplay; fullscreen; encrypted-media', allowfullscreen: true });
-function playIn(host, f) {
-  playing?.(); const box = h('div', { class: 'wk-play-in', onclick: e => e.stopPropagation() }, player(f), h('button', { type: 'button', class: 'wk-stop', title: 'اقفل الفيديو', 'aria-label': 'اقفل الفيديو', onclick: () => playing?.() }, '✕'));
-  const cell = host.closest('.pg-c, .kb-card') || host; host.append(box); cell.classList.add('playing');
-  playing = () => { box.remove(); cell.classList.remove('playing'); playing = null; }; cell.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+const player = f => /^video\//.test(f.type) ? h('video', { src: f.url, poster: f.thumb || null, autoplay: true, loop: true, playsinline: true, title: 'دوس تاني يكبر' }) : h('iframe', { src: f.embed + (/youtube/.test(f.embed) ? '?autoplay=1' : ''), title: f.name, allow: 'autoplay; fullscreen; encrypted-media', allowfullscreen: true });
+function playIn(host, f, all = [f]) {
+  playing?.(); const v = player(f), own = v.tagName === 'VIDEO', b = (sign, label, run, cls = '') => h('button', { type: 'button', class: 'wk-stop ' + cls, title: label, 'aria-label': label, onclick: e => { e.stopPropagation(); run(e.currentTarget); } }, sign);
+  const grow = () => { const at = own ? v.currentTime : 0; playing?.(); viewFiles(all, f.id, { at }); };
+  const box = h('div', { class: 'wk-play-in' + (own ? ' own' : ''), onclick: e => { e.stopPropagation(); if (own) grow(); } }, v, b('✕', 'اقفل الفيديو', () => playing?.()), b('⤢', 'كبّر الفيديو', grow, 'wk-grow'),
+    own ? b('⏸', 'وقّف أو كمّل', () => v.paused ? v.play().catch(() => {}) : v.pause(), 'wk-pause') : null);
+  if (own) { const p = box.querySelector('.wk-pause'), bar = h('i', { class: 'wk-bar' }); box.append(bar); v.addEventListener('timeupdate', () => { bar.style.width = (v.duration ? v.currentTime / v.duration * 100 : 0) + '%'; });
+    for (const e of ['play', 'pause']) v.addEventListener(e, () => { p.textContent = v.paused ? '▶' : '⏸'; }); for (const e of ['waiting', 'playing']) v.addEventListener(e, () => box.classList.toggle('wait', e === 'waiting')); box.classList.add('wait');
+    v.addEventListener('error', () => { if (f.fid && box.isConnected) { f = { ...f, type: 'embed/video', embed: `https://drive.google.com/file/d/${f.fid}/preview` }; playIn(host, f, all); } }); }
+  const cell = host.closest('.pg-c, .kb-card') || host; host.append(box); if (!own) { cell.classList.add('playing'); cell.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } // مشغّل الدرايف محتاج مساحة، وبتاعنا بيشتغل بحجم الصورة
+  playing = () => { box.remove(); cell.classList.remove('playing'); playing = null; };
 }
 const FROM = { raw: '🎥 خام', ref: '🔗 مرجع' };
-// صورة أي قطعة: شغلها، أو الخام، أو المرجع، أو صورة منتجها. onopen = الضغطة على الصورة (من غيره بتفتح الملفات)
-export function look(p, ctx, { cls = '', blank = '', tag = '', onopen, day = '' } = {}) {
+// صورة أي قطعة: شغلها، أو الخام، أو المرجع. onopen = الضغطة على الصورة (من غيره بتفتح الملفات)
+export const look = (p, ctx, o) => live(p, () => face(p, ctx, o));
+function face(p, ctx, { cls = '', blank = '', tag = '', onopen, day = '' } = {}) {
   const l = lookOf(p), f = l?.files[0], [text, tone] = ({ work: WORK_TAG, raw: RAW_TAG })[l?.how]?.[p.stage] || [];
-  const face = f ? pic(f) : h('span', { class: 'pg-e', 'aria-hidden': 'true' }, blank || (String(p.needs_shoot) === 'لا' ? '🎨' : '🎥')), from = h('span', { class: 'pg-from', hidden: !FROM[l?.how] }, FROM[l?.how] || '');
-  const box = h('div', { class: `wk ${cls}${l?.how === 'work' ? '' : l?.how === 'raw' ? ' raw' : ' soft'}`, onclick: e => { if (onopen) return; if (l) { e.stopPropagation(); viewFiles(l.files, f.id); } } }, face,
+  // مفيش شغل ولا مرجع: بيتقال صريح، وصورة المنتج مابتبانش مكان الشغل (قرار اسلام)
+  const ref = f ? '' : linksOf(p)[0], img = f ? pic(f) : h('span', { class: 'pg-e' }, h('span', { 'aria-hidden': 'true' }, blank || (String(p.needs_shoot) === 'لا' ? '🎨' : '🎥')), ref ? h('a', { href: ref, target: '_blank', rel: 'noopener', draggable: 'false', onclick: e => e.stopPropagation() }, '🔗 افتح المرجع') : h('small', {}, p.stage === 'new' ? 'من غير مرجع' : 'لسه مفيش شغل')), from = h('span', { class: 'pg-from', hidden: !FROM[l?.how] }, FROM[l?.how] || '');
+  const run = () => cls.includes('wk-mini') ? viewFiles(l.files, f.id) : playIn(box, f, l.files); // الخانة الصغيرة جدًا بتكبّر على طول
+  const box = h('div', { class: `wk ${cls}${l?.how === 'work' ? '' : l?.how === 'raw' ? ' raw' : ' soft'}`, onclick: e => { if (onopen) return; if (l) { e.stopPropagation(); f.kind === 'video' ? run() : viewFiles(l.files, f.id); } } }, img,
     day ? h('span', { class: 'pg-d' }, day) : null, l?.files.length > 1 && l.how === 'work' ? h('span', { class: 'wk-n' }, `${l.files.length} 🖼️`) : null, from, text ? h('span', { class: 'wk-tag ' + tone }, tag || text) : null,
-    f?.kind === 'video' ? h('button', { type: 'button', class: 'wk-play', title: 'شغّل الفيديو', 'aria-label': 'شغّل الفيديو', onclick: e => { e.stopPropagation(); playIn(box, f); } }, '▶') : null);
-  if (!f && p.product) productPics(ctx).then(m => { const u = m.get(key(p.product)); if (!u) return; face.replaceWith(h('img', { src: u, alt: '', loading: 'lazy', onerror: e => e.target.replaceWith(face) })); from.textContent = '🏷️ المنتج'; from.hidden = false; }).catch(() => {});
+    f?.kind === 'video' ? playBtn(run) : null);
   return box;
 }
 // خانة القطعة في أي شبكة: الصورة واليوم والحالة والعنوان. الضغطة بتفتح كارتها، و▶ بيشغّل الفيديو في مكانه
@@ -61,13 +69,21 @@ export function workCell(p, ctx, { day, title, sub, note, tag, late, blank, quic
     h('button', { type: 'button', class: 'pg-t', onclick: e => { e.stopPropagation(); onclick(); } }, title), h('small', {}, sub), note ? h('small', { class: 'pg-note' }, note) : null, quick || null));
 }
 // كل ملفات القطعة صف مصغّر (في تفاصيلها)
-export function workStrip(p) {
+export const workStrip = p => live(p, () => strip(p));
+function strip(p) {
   const l = workFiles(p), raw = rawFiles(p), ref = refFiles(p); if (!l.length && !raw.length && !ref.length) return null;
   const row = (t, f) => f.length ? h('div', {}, h('small', { class: 'muted' }, t), h('div', { class: 'wk-row' }, f.map(x => tile(x, f, 'wk-mini')))) : null;
   return h('div', { class: 'wk-strip' }, l.length ? workCover(p, 'wk-big') : null, l.length > 1 ? row('كل الملفات', l) : null, !l.length && raw.length ? tile(raw[0], raw, 'wk-cover wk-big', RAW_TAG[p.stage] ? h('span', { class: 'wk-tag ' + RAW_TAG[p.stage][1] }, RAW_TAG[p.stage][0]) : null) : null, l.length || raw.length > 1 ? row('ملفات التصوير (خام)', raw) : null, row('المرجع', ref));
 }
-export const filePic = it => { const f = fileView({ ...it, file_id: it.file_id || '' }); return h('span', { class: 'wk-fill' }, pic(f), f.kind === 'video' ? h('span', { class: 'wk-play', 'aria-hidden': 'true' }, '▶') : null); };
-export const openFile = it => { const f = fileView({ ...it, file_id: it.file_id || '' }); viewFiles([f], f.id); };
+// ملف في المكتبة: صورته، والضغطة بتفتحه (الفيديو بيشتغل في مكانه الأول)
+const libView = it => fileView({ ...it, file_id: it.file_id || '' });
+export function filePic(it, brandId) {
+  const make = () => { const f = libView(it); return h('span', { class: 'wk-fill' }, pic(f), f.kind === 'video' ? h('span', { class: 'wk-play', 'aria-hidden': 'true' }, '▶') : null); };
+  let el = make(); const { want } = libView(it);
+  if (want && brandId && !it.blogger) askLight(brandId, it.idea_id ? { piece: it.idea_id } : { file: want }, want, () => { if (el.parentNode && !el.querySelector('.wk-play-in')) { const n = make(); el.replaceWith(n); el = n; } });
+  return el;
+}
+export const openFile = (it, host) => { const f = libView(it), box = f.kind === 'video' && host?.querySelector('.wk-fill'); if (box) playIn(box, f); else viewFiles([f], f.id); };
 // زرار لينك: بيتفتح جوه المنصة لو ينفع، وإلا بره عادي
 export function linkBtn(url, label, name = '', cls = 'btn small') {
   const u = String(url || '').trim(); if (!/^https?:\/\//.test(u)) return null;

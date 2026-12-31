@@ -26,8 +26,8 @@ function player(f, onfail) {
 }
 
 // f = { id, name, url, type, thumb } — f.embed = بيتعرض بمشغّل خارجي جوه المنصة (درايف، إنستجرام…)، وf.link = الأصل لو غير url
-// f.sub = سطر تحت الاسم، f.text = كلام تحت الصورة. opts.actions(f) = زراير زيادة [[الأيقونة، الاسم، اللي يتعمل]] وبتقفل العارض
-export function viewFiles(files, id, { actions } = {}) {
+// opts.at = الثانية اللي الفيديو يكمّل منها. f.sub = سطر تحت الاسم، f.text = كلام تحت الصورة. opts.actions(f) = زراير زيادة [[الأيقونة، الاسم، اللي يتعمل]] وبتقفل العارض
+export function viewFiles(files, id, { actions, at = 0 } = {}) {
   const l = files.filter(f => isImg(f) || isVid(f) || f.embed); if (!l.length) return null;
   let i = Math.max(0, l.findIndex(f => f.id === id)), cur = null, closed = false, back = false;
   const start = from, rtl = getComputedStyle(document.documentElement).direction === 'rtl' ? -1 : 1; // العربي: اللي بعدها على الشمال
@@ -49,7 +49,7 @@ export function viewFiles(files, id, { actions } = {}) {
       const m = o.m = h('img', { class: 'lv-m', alt: f.name || '', draggable: false, referrerpolicy: 'no-referrer', onerror: () => { wait?.remove(); fail(); }, onload: () => { m.classList.add('in'); wait?.remove(); } });
       const wait = f.thumb && f.thumb !== f.url ? h('img', { class: 'lv-w', src: f.thumb, alt: '', referrerpolicy: 'no-referrer', onerror: e => e.target.remove() }) : h('span', { class: 'lv-w lv-spin' });
       el.append(wait, m); m.src = f.url;
-    } else if (isVid(f)) { o.p = player(f, fail); el.append(o.p.box); } else frame();
+    } else if (isVid(f)) { o.p = player(f, fail); if (at) { const s = at; at = 0; o.p.v.addEventListener('loadedmetadata', () => { o.p.v.currentTime = s; }, { once: true }); } el.append(o.p.box); } else frame();
     return o;
   };
   const tools = () => { zoomB.hidden = !cur.m; view.classList.toggle('lv-emb', cur.el.classList.contains('emb')); };

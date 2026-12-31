@@ -1,0 +1,15 @@
+// لينكات المرجع (سناب، تيك توك، بنترست) اللي المنصة بتجيب صورتها بنفسها عشان تبان على كارت الفكرة. السيرفر والواجهة نفس القاعدة.
+const HOST = /^(?:[\w-]+\.)*(tiktok\.com|snapchat\.com|pinterest\.[a-z.]{2,6}|pin\.it)$/;
+const parse = u => { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' ? x : null; } catch { return null; } };
+export const refHost = u => HOST.exec(parse(u)?.hostname || '')?.[1].split('.')[0] || ''; // tiktok | snapchat | pinterest | pin
+// فيديو أو منشور معيّن (مش صفحة بحث ولا حساب)
+export function refAsk(u) {
+  const x = parse(u), h = refHost(u); if (!x || !h) return false; const p = x.pathname;
+  return h === 'tiktok' ? /^\/(v[tm]\/|t\/)?[\w-]{6,}\/?$/.test(p) && /^v[tm]\./.test(x.hostname) || /^\/t\/[\w-]+/.test(p) || /\/(video|photo)\/\d+/.test(p)
+    : h === 'snapchat' ? /\/spotlight\/[\w-]{20,}/.test(p) || /^\/t\/[\w-]+/.test(p) || x.hostname.startsWith('t.') : h === 'pin' ? p.length > 3 : /\/pin\/[\w-]+/.test(p);
+}
+// رقم ثابت للينك (اسم المستند)
+export function refKey(u) { let a = 0x811c9dc5, b = 5381; for (const c of String(u || '').trim()) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 16777619) >>> 0; b = (Math.imul(b, 33) + n) >>> 0; } return 'ref-' + a.toString(36) + b.toString(36); }
+// لينكات المرجع المكتوبة في القطعة، حتى لو قبلها كلام («بنترست: https://…»)
+export const linksOf = p => [...new Set(String(p?.link || '').match(/https:\/\/[^\s<>"]+/g) || [])];
+export const refLinks = p => linksOf(p).filter(refAsk).slice(0, 6);

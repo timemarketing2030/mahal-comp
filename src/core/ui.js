@@ -88,21 +88,23 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
   const dlgOf = t => t?.closest?.('dialog:not(.mdlg)'); // رسايل المنصة نفسها (dialog.js) برّه الحماية
   const touch = e => { const d = dlgOf(e.target); const t = e.target;
     // خانات البحث والفلترة مش «كتابة» تتحفظ
-    if (d && !t.readOnly && t.type !== 'file' && t.type !== 'search' && !(t.placeholder || '').includes('🔍')) d.dataset.touched = '1'; };
+    // شات جوه كارت: المكتوب بيتبعت مش بيتحفظ، فاللي اتبعت مش «كتابة هتضيع» (اللي لسه في الخانة بيتشاف في unsaved)
+    if (d && !t.closest('.cr-room') && !t.readOnly && t.type !== 'file' && t.type !== 'search' && !(t.placeholder || '').includes('🔍')) d.dataset.touched = '1'; };
+  const unsaved = d => !!d && !d.dataset.leave && (!!d.dataset.touched || [...d.querySelectorAll('.cr-room textarea')].some(x => x.value.trim())), leave = d => { delete d.dataset.touched; d.dataset.leave = '1'; setTimeout(() => { delete d.dataset.leave; }); };
   document.addEventListener('input', touch, true);
   document.addEventListener('change', touch, true);
   // Esc
   document.addEventListener('cancel', e => {
     const d = dlgOf(e.target);
-    if (d !== e.target || !d?.dataset.touched) return;
+    if (d !== e.target || !unsaved(d)) return;
     e.preventDefault(); e.stopPropagation();
-    ask().then(yes => { if (!yes) return; delete d.dataset.touched; if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); });
+    ask().then(yes => { if (!yes) return; leave(d); if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close(); });
   }, true);
   // زرار «إغلاق» بتاع الحوار
   document.addEventListener('click', e => {
     const b = e.target?.closest?.('button'); const d = dlgOf(b);
-    if (!b || !d || !d.dataset.touched || !/^(إغلاق|إلغاء)\s*✕?$/.test(b.textContent.trim())) return;
+    if (!b || !unsaved(d) || !/^(إغلاق|إلغاء)\s*✕?$/.test(b.textContent.trim())) return;
     e.preventDefault(); e.stopPropagation();
-    ask().then(yes => { if (!yes) return; delete d.dataset.touched; b.click(); });
+    ask().then(yes => { if (!yes) return; leave(d); b.click(); });
   }, true);
 }
