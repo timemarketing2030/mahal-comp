@@ -2,7 +2,7 @@
 // القواعد في functions/src/task-files.js، والرفع من دالة taskFile.
 import { h, safeHref } from './ui.js';
 import { uiConfirm, uiError, uiForm } from './dialog.js';
-import { canAttach, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
+import { canAttach, embedUrl, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
 import { judgeBtns } from './task-stage.js';
 import { taskTitle } from './task-card.js';
 
@@ -35,12 +35,12 @@ export function viewFiles(files, id) {
 }
 
 // شبكة الشغل. pick: المعتمد يعلّم اللي محتاج تعديل، drop(f): صاحبها يشيل
-export function filesGrid(t, { pick = false, drop = null } = {}) {
+export function filesGrid(t, { pick = false, drop = null, show = null } = {}) {
   const l = t.files || []; if (!l.length) return null;
   const on = marks.get(t.id) || new Set();
   return h('div', { class: 'tf-grid' }, l.map(f => {
     const seen = isImg(f) || isVid(f), href = safeHref(f.url), tag = f.redo ? h('span', { class: 'tf-tag red' }, '↩️ يتعدّل') : f.fresh && t.reworks ? h('span', { class: 'tf-tag green' }, 'جديد') : null;
-    const open = h('a', { class: 'tf-open', href, target: '_blank', rel: 'noopener', title: f.name, onclick: e => { if (seen && !e.ctrlKey && !e.metaKey) { e.preventDefault(); viewFiles(l, f.id); } } },
+    const open = h('a', { class: 'tf-open', href, target: '_blank', rel: 'noopener', title: f.name, onclick: e => { if (show && !e.ctrlKey && !e.metaKey) { e.preventDefault(); show(f); } else if (seen && !e.ctrlKey && !e.metaKey) { e.preventDefault(); viewFiles(l, f.id); } } },
       isImg(f) ? h('img', { src: f.thumb || f.url, alt: f.name, loading: 'lazy' }) : h('span', { class: 'tf-ic' }, icon(f)), isImg(f) ? null : h('small', { class: 'no-dialect', dir: 'auto' }, f.name));
     const box = h('div', { class: 'tf-item' + (f.redo ? ' redo' : '') + (on.has(f.id) ? ' marked' : '') }, open, tag,
       drop ? h('button', { type: 'button', class: 'tf-x', 'aria-label': 'امسح ' + f.name, onclick: () => drop(f) }, '✕') : null);
@@ -49,6 +49,26 @@ export function filesGrid(t, { pick = false, drop = null } = {}) {
     } }, on.has(f.id) ? '✓ يتعدّل' : 'يتعدّل؟'));
     return box;
   }));
+}
+
+// الشغل كبير جوه كارت المهمة: الصورة بالكامل، والفيديو بيشتغل مكانه، والباقي تحته مصغّر. بيفضل على نفس الملف لما الكارت يترسم تاني
+const last = new Map();
+export function workView(t, { pick = false } = {}) {
+  const l = t.files || []; if (!l.length) return null;
+  const stage = h('div', { class: 'tf-stage' }), bar = h('div', { class: 'tf-cap' });
+  const show = f => {
+    last.set(t.id, f.id);
+    const href = safeHref(f.url), embed = f.type === 'link' ? embedUrl(f.url) : '', out = h('a', { class: 'btn', href, target: '_blank', rel: 'noopener' }, f.type === 'link' ? '🔗 افتح اللينك' : '⬇️ افتح الأصل');
+    const none = text => h('div', { class: 'tf-none' }, h('span', { class: 'tf-ic' }, icon(f)), h('p', { class: 'muted small' }, text));
+    stage.replaceChildren(isImg(f) ? h('button', { type: 'button', class: 'tf-full', title: 'كبّرها', 'aria-label': 'كبّرها', onclick: () => viewFiles(l, f.id) }, h('img', { src: f.url, alt: f.name }))
+      : isVid(f) ? h('video', { src: f.url, poster: f.thumb || null, controls: true, playsinline: true, preload: 'metadata', onerror: () => stage.replaceChildren(none('المتصفح مش بيشغّل النوع ده. افتح الأصل ونزّله.')) })
+      : embed ? h('iframe', { src: embed, title: f.name, allow: 'fullscreen; autoplay', allowfullscreen: true, loading: 'lazy' }) : none(f.type === 'link' ? 'اللينك ده بيتفتح بره المنصة.' : 'الملف ده بيتفتح أو بينزل من الزرار.'));
+    bar.replaceChildren(h('b', { class: 'no-dialect', dir: 'auto' }, f.name), out, embed ? h('small', { class: 'muted' }, 'لو ماظهرش، افتح اللينك: محتاج يكون متشارك معاك.') : '');
+    strip?.querySelectorAll('.tf-item').forEach((x, i) => x.classList.toggle('on', l[i] === f));
+  };
+  const strip = l.length > 1 ? filesGrid(t, { pick, show: f => { show(f); stage.scrollIntoView({ block: 'nearest' }); } }) : null;
+  show(l.find(f => f.id === last.get(t.id)) || l.find(f => f.fresh) || l[0]);
+  return h('div', { class: 'tf-work' }, stage, bar, strip);
 }
 
 // صاحب المهمة: ارفع / لينك / امسح. onBusy(true) والرفع شغال، onChange بعد أي تغيير
