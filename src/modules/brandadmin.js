@@ -75,6 +75,13 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     const more = [enabled('fulfillment') ? fulfillmentLink(b, store, { admin }) : null, enabled('ads') ? storeReportsLink(b, store, { openGoogle: PAGES.some(([id]) => id === 'google') ? () => { page = last[b.id] = 'google'; draw(); } : null }) : null].filter(Boolean);
     return h('div', {}, channelReturnNotice(), groups, more.length ? h('section', { class: 'card' }, more) : null);
   }
+  // كارت العضو الكامل (دخوله، «افتح لوحته»، واختيارات مدير النظام): بيتقري من جديد مع كل فتح أو تغيير، عشان مايكتبش فوق دور اتغيّر حالًا
+  const cards = new Set();
+  const personCard = (p, reload) => { const at = h('div'); let busy = false;
+    const fill = async () => { if (busy) return; busy = true; at.replaceChildren(h('p', { class: 'muted small' }, 'بيحمّل…'));
+      try { at.replaceChildren(await (await import('./admin.js')).memberBox({ store: { ...store, saveMember: async (...a) => { const y = scrollY; await store.saveMember(...a); await reload(); scrollTo(0, y); } }, user, brand: b, email: p.email, locked: p.locked, onChange: () => { delete D.team; paintNav(); return reload(); } })); }
+      catch (e) { at.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + e.message)); } busy = false; };
+    return h('details', { class: 'rules-group', open: cards.has(p.email), ontoggle: e => { if (e.target !== e.currentTarget) return; if (e.target.open) { cards.add(p.email); fill(); } else cards.delete(p.email); } }, h('summary', {}, '👤 بياناته ودخوله وصلاحياته الخاصة'), at); };
   const VIEW = {
     traits: () => traitsView({ store, member, brand: b, team: people(), ro, onChange: paintNav, refresh }),
     store: storePage,
@@ -82,7 +89,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     social: async () => { const r = await data('social'); return r.e ? empty('⚠️ ' + r.e.message) : socialLinks({ store, brand: b, conns: r.v.conns, redraw }); },
     google: () => googleConnectView({ store, only: b }),
     invoice: () => invoiceView({ store, brand: b, onChange: paintNav }),
-    team: () => { const view = teamView({ store, member, brand: b, user, ro, onChange: () => { delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }); if (!admin && !watch) return view;
+    team: () => { const view = teamView({ more: (admin || watch) && !user?.realEmail ? personCard : undefined, store, member, brand: b, user, ro, onChange: () => { delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }); if (!admin && !watch) return view;
       const extras = h('div'); teamExtras({ store, brand: b, redraw }).then(x => extras.replaceChildren(x)).catch(() => {}); return h('div', {}, view, extras); },
     roles: () => rolesView({ store, member, brand: b, user, ro, onChange: () => { delete D.roles; delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }),
     system: () => systemView({ store, brand: b, redraw, refresh, onArchive: async () => { await syncBrands(); location.hash = '#/all/admin/brands'; } }),
@@ -96,7 +103,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
   // «شوف بعينه» أو المالك المتابع: فرجة بس
   if (ro) {
     body.classList.add('ba-ro');
-    body.addEventListener('click', e => { if (!e.target.closest('button, input, select, textarea') || e.target.closest('.bt-head')) return; e.preventDefault(); e.stopPropagation(); if (watch) uiAlert('الصفحة عندك قراية بس. أي تعديل بيعمله مدير النظام.'); }, true);
+    body.addEventListener('click', e => { if (!e.target.closest('button, input, select, textarea') || e.target.closest('.bt-head, [data-ro="ok"]')) return; e.preventDefault(); e.stopPropagation(); if (watch) uiAlert('الصفحة عندك قراية بس. أي تعديل بيعمله مدير النظام.'); }, true);
     body.addEventListener('change', e => e.stopPropagation(), true);
   }
   await reload(); draw();
