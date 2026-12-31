@@ -285,12 +285,16 @@ export async function render({ store, member, user, brand = null, brands = [], e
     };
     const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; replyFrom = null; setCtx(); syncSend(); };
     // كارت القطعة: المعتمد بيختار كلامه ينزل تعديل للموظف (الأساس) ولا كلام بس. room.edit = { who, onEdit(note) }
-    let asEdit = !!room?.edit;
+    let asEdit = !!room?.edit, sendingEdit = false;
     const editBar = room?.edit && write ? h('div', { class: 'chat-as', role: 'group', 'aria-label': 'نوع الرسالة' }) : null;
-    const paintAs = () => editBar?.replaceChildren(...[[true, '✏️ تعديل ينزل لـ' + room.edit.who], [false, '💬 كلام بس']].map(([v, t]) => h('button', { type: 'button', class: asEdit === v ? 'on' : '', 'aria-pressed': String(asEdit === v), onclick: () => { asEdit = v; paintAs(); input.focus(); } }, t)));
+    const paintAs = () => editBar?.replaceChildren(...[[true, sendingEdit ? '⏳ التعديل بيتبعت…' : '✏️ تعديل ينزل لـ' + room.edit.who], [false, '💬 كلام بس']].map(([v, t]) => h('button', { type: 'button', class: asEdit === v ? 'on' : '', 'aria-pressed': String(asEdit === v), onclick: () => { asEdit = v; paintAs(); input.focus(); } }, t)));
     paintAs(); if (editBar) input.placeholder = 'اكتب التعديل…';
     const post = async (text, extra = {}) => {
-      if (editBar && asEdit && !extra.sticker && !extra.poll) { if (!await sayIt(text, { ...extra, edit: true })) return false; await room.edit.onEdit(text || (/^audio\//.test(extra.file?.type) ? '🎤 تعديل بالصوت، اسمعه في شات القطعة' : '📎 تعديل بملف، شوفه في شات القطعة')); return true; }
+      if (editBar && asEdit && !extra.sticker && !extra.poll) {
+        // نفس التعديل واصل من شوية (الرد اتأخر أو قطع فاتبعت تاني): مايتكررش في الشات، والسيرفر مابيكررهوش على الموظف
+        const twice = !!text && !extra.file && last.some(m => m.edit && !m.deleted && m.from === s.email && m.text === text && Date.now() - new Date(m.at) < 18e4);
+        sendingEdit = true; paintAs();
+        try { if (!twice && !await sayIt(text, { ...extra, edit: true })) return false; await room.edit.onEdit(text || (/^audio\//.test(extra.file?.type) ? '🎤 تعديل بالصوت، اسمعه في شات القطعة' : '📎 تعديل بملف، شوفه في شات القطعة')); return true; } finally { sendingEdit = false; paintAs(); } }
       return sayIt(text, extra);
     };
     const sayIt = async (text, extra = {}) => {
@@ -693,7 +697,8 @@ export async function render({ store, member, user, brand = null, brands = [], e
     } }, muted ? '🔕' : '🔔');
     const edit = e.group === 'جروبات' && (e.doc?.createdBy === s.email || boss)
       ? h('button', { class: 'link', title: 'الأعضاء', onclick: () => groupForm(e) }, '✏️') : null;
-    const toCard = e.piece && !embed ? h('a', { class: 'link', title: 'افتح كارت القطعة', href: pieceHref(e.brandId, e.piece) }, '🎬') : e.task && !embed ? h('button', { class: 'link', title: 'افتح كارت المهمة', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋') : null;
+    // شات مهمة أو قطعة: شريط واضح تحت الاسم بيرجّع للكارت نفسه (طلب اسلام)
+    const toCard = embed || !(e.piece || e.task) ? null : h('div', { class: 'chat-card' }, e.piece ? h('a', { class: 'pill', href: pieceHref(e.brandId, e.piece) }, '🎬 افتح كارت الشغل') : h('button', { type: 'button', class: 'pill', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋 افتح المهمة'));
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
@@ -783,10 +788,10 @@ export async function render({ store, member, user, brand = null, brands = [], e
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         headAv,
         h('span', { class: 'chat-title', title: 'معلومات المحادثة: الوسائط والملفات واللينكات والأعضاء', onclick: () => infoPanel() }, h('b', {}, e.name), subEl),
-        h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, toCard, findBtn, edit, mute));
+        h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute));
     paintSub();
     pane.replaceChildren(head, selHead,
-      pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar, editBar || '',
+      toCard, pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar, editBar || '',
       recBar, write ? inputRow : h('div', { class: 'chat-ro' }, closed ? '🔒 ' + closed : '📰 الأخبار للقراية بس. لو عندك رد اكتبه في شات البراند.'), alertBox, noteBox, thr);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره

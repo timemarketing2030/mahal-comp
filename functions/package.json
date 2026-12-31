@@ -15,5 +15,8 @@
     "firebase-functions": "^6.0.0",
     "pdf-lib": "^1.17.1",
     "sharp": "^0.34.5"
+  },
+  "optionalDependencies": {
+    "@ffmpeg-installer/linux-x64": "^4.1.0"
   }
 }

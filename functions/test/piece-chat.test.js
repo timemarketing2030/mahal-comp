@@ -38,7 +38,8 @@ test('المعتمد يكتب تعديل: القطعة بترجع للمصمم �
   assert.equal(x.tasks().length, 1); assert.equal(x.tasks()[0].assignee, 'des@t'); assert.match(x.tasks()[0].details, /كبّر اللوجو/);
   assert.deepEqual(x.told.filter(([, n]) => n.type === 'content').map(([to]) => to), [['des@t']]);
   assert.equal(planHref(x.tasks()[0]), '#/b/content/content:content-mine~F1');
-  await x.call('ok@t', 'pieceEdit', { note: 'والخط كمان' });
+  await x.call('ok@t', 'pieceEdit', { note: 'والخط كمان' }); await x.call('ok@t', 'pieceEdit', { note: 'والخط كمان' }); // المتكرر ورا بعض مرة واحدة
+  assert.equal(x.tasks()[0].details.split('والخط كمان').length, 2);
   assert.equal(x.row('stage'), 'edit'); assert.equal(x.row('review_note'), 'كبّر اللوجو\nوالخط كمان');
   assert.equal(x.tasks().length, 1); assert.match(x.tasks()[0].details, /اللوجو[\s\S]*الخط/);
   await assert.rejects(x.call('des@t', 'pieceEdit', { note: 'س' })); await assert.rejects(x.call('ok@t', 'pieceEdit', { note: '' }));

@@ -1,3 +1,4 @@
+import { loadLight } from './light-media.js';
 // قراية داتا نظام تاني على Firebase بتاعه (زي تطبيق المبيعات) بنفس الشخص: السيرفر بيدّي مفتاح دخول (ssoToken)
 // والقراية بتتم بصلاحيات الشخص ده في النظام ده، فمحدش بيشوف أكتر من اللي يشوفه في التطبيق نفسه.
 const FBV = 'https://www.gstatic.com/firebasejs/12.9.0';
@@ -11,13 +12,14 @@ const conns = {};
 // (brands/<b>/m/studio/…) من غير دخول على النظام القديم. الشرط الوحيد المدعوم هو اللي الشاشات بتستخدمه: == و >=.
 const own = m => !!m && !!(m.native || !m.legacyUrl);
 export const studioNative = brand => own(brand?.modules?.content);
-const asked = new Set();
+const asked = new Set(), LIGHT = ['الأفكار', 'مكتبة الميديا'];
 function nativeStudio(store, brand, email) {
   const F = { where: (f, op, v) => ({ f, op, v }), Timestamp: { fromDate: d => d.toISOString() } };
   const val = v => v?.toDate ? v.toDate().toISOString() : v;
   const list = async (col, ...w) => {
     const eq = w.find(x => x.op === '=='), rest = w.filter(x => x !== eq);
-    const docs = eq ? await store.mwhere(brand.id, 'studio', col, eq.f, eq.v) : await store.mdocs(brand.id, 'studio', col);
+    const [got] = await Promise.all([eq ? store.mwhere(brand.id, 'studio', col, eq.f, eq.v) : store.mdocs(brand.id, 'studio', col), col === 'rows' && LIGHT.includes(eq?.v) ? loadLight(store, brand.id) : null]);
+    const docs = col === 'rows' ? got.map(d => ({ ...d, b: brand.id })) : got; // b = براند القطعة، عشان نسخها الخفيفة
     return docs.filter(d => rest.every(x => x.op === '>=' ? val(d[x.f]) >= val(x.v) : x.op === '<=' ? val(d[x.f]) <= val(x.v) : true));
   };
   const find = async (col, id) => (col === 'rows' && id.startsWith('team__') ? await list(col, F.where('s', '==', 'الفريق')) : await list(col)).find(d => d.id === id) || null;

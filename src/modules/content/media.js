@@ -60,10 +60,10 @@ export async function render(ctx) {
           const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); }, msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, 'احفظ');
           go.onclick = () => { go.disabled = true; store.setMdoc(bid, 'content', 'media', it.id, { ...t.val(), sub: sub.value, ...(site.value ? { section: 'site', slot: site.value, banner: it.banner || it.id, bannerName: it.bannerName || it.name } : it.section === 'site' && it.slot ? { section: '' } : {}) }).then(() => { close(); toast('اتحفظ ✓'); draw(); }).catch(e => { go.disabled = false; msg.textContent = '⚠️ ' + e.message; }); };
           d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, `🗂️ مكان «${String(it.name).slice(0, 60)}»`), ...t.els, field('بنر في واجهة الموقع (المقاس)', site), field('خام ولا نهائي', sub), go, msg); document.body.append(d); d.showModal(); };
-        const card = it => { const thumb = filePic(it);
+        const card = it => { const thumb = filePic(it, bid), tap = e => openFile(it, e.currentTarget);
           const st = it.idea_id ? (STAGES[it.stage]?.[0] || OFF_STAGES[it.stage] || '') : it.status === 'published' ? 'اتنشر ✓' : '';
           const mine = !it.idea_id && it.own && !ro && (String(it.by_email).toLowerCase() === em || can('publisher') || can('approver'));
-          return h('div', { class: 'md-card' }, h('button', { type: 'button', class: 'md-thumb wk-plain', title: 'افتح الملف', 'aria-label': 'افتح الملف', onclick: () => openFile(it) }, thumb),
+          return h('div', { class: 'md-card' }, h('div', { role: 'button', tabindex: 0, class: 'md-thumb wk-plain', title: 'افتح الملف', 'aria-label': 'افتح الملف', onclick: tap, onkeydown: e => { if (e.target === e.currentTarget && e.key === 'Enter') tap(e); } }, thumb),
             h('b', { class: 'small' }, String(it.title || it.name).slice(0, 70)),
             h('div', { class: 'chips' }, h('span', { class: 'chip' }, it.sub === 'raw' ? 'خام' : 'نهائي'), it.section === 'site' ? h('span', { class: 'chip' }, SLOTS[it.slot] ? `${SLOTS[it.slot].icon} ${SLOTS[it.slot].name}` : '🏠 واجهة الموقع') : null, it.section === 'site' && it.w ? h('span', { class: 'chip', dir: 'ltr' }, `${it.w}×${it.h}`) : null, it.blogger ? h('span', { class: 'chip' }, '🤳 ' + it.person) : null, it.campaign ? h('span', { class: 'chip' }, '📣 ' + (campName[it.campaign] || it.campaign).slice(0, 30)) : null, st ? h('span', { class: 'chip', style: /✓/.test(st) || it.stage === 'published' ? 'color:#1b7a3d' : '' }, st) : null),
             h('div', { class: 'small muted' }, [it.idea_id, it.product, M.fmtSize(it.size), it.by, M.day(it.at)].filter(Boolean).join(' · ')),
@@ -71,7 +71,7 @@ export async function render(ctx) {
             h('div', { class: 'ff-files' }, /^https:\/\//.test(String(it.url)) ? h('button', { class: 'btn small', onclick: () => openFile(it) }, '👁️ افتح') : null,
               mine ? h('button', { class: 'btn small', onclick: e => mark(it, e.target) }, it.status === 'published' ? '↩️ مش منشور' : '✓ اتنشر') : null,
               mine ? h('button', { class: 'btn small', onclick: () => classify(it) }, '🗂️ صنّف') : null)); };
-        const img = (it, alt) => it ? filePic(it) : h('span', {}, alt);
+        const img = (it, alt) => it ? filePic(it, bid) : h('span', {}, alt);
         const nav = (sec, open = null) => { const s = L.SECTIONS.find(x => x.id === sec); Object.assign(f, { sec: sec || '', group: sec === f.sec && open != null ? f.group : s?.group || '', open, prod: null }); shown = 60; fill(); };
         const folder = x => h('button', { class: 'md-card md-folder', onclick: () => nav(f.sec, x.key) },
           h('div', { class: 'md-thumb' }, img(x.items.find(i => (i.file_id || i.thumb || i.section) && i.kind !== 'file'), '📁')),

@@ -87,8 +87,9 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { lightMaker, pieceRefs } from './studio/light.js';
 import { piecePing, pieceHref } from './piece-chat.js';
-import { COLS, STAGES } from './studio/engine.js';
+import { COLS, STAGES, fsKey } from './studio/engine.js';
 import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
@@ -4094,6 +4095,26 @@ export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memo
   await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: 'image/jpeg', metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by } } });
   return `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
 }));
+// النسخ الخفيفة لملفات الاستوديو (studio/light.js): {brandId, piece أو file (رقم ملف في المكتبة), video}. الملف لازم يكون تبع البراند
+export const studioMedia = onCall({ region: 'europe-west1', timeoutSeconds: 900, memory: '4GiB', cpu: 4, concurrency: 1, maxInstances: 4 }, async req => {
+  const email = req.auth?.token?.email?.toLowerCase(), { brandId, piece, file, video } = req.data || {};
+  if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
+  const okId = x => typeof x === 'string' && /^[^/]{1,200}$/.test(x) && !/^\.+$/.test(x);
+  if (!okId(brandId) || !(okId(piece) || okId(file))) throw new HttpsError('invalid-argument', 'ناقص القطعة أو الملف.');
+  const m = (await db.doc(`${WS}/members/${email}`).get()).data();
+  if (!modRole(m, brandId, 'content')) throw new HttpsError('permission-denied', 'مالكش صلاحية على استوديو المحتوى في البراند ده.');
+  const base = `${WS}/brands/${brandId}/m/studio`; let refs = { files: [], link: '' };
+  if (piece) { const v = (await db.doc(`${base}/rows/ideas__${fsKey(piece)}`).get()).data()?.v; if (v) refs = pieceRefs(Object.fromEntries(COLS.map((k, i) => [k, v[i]]))); }
+  else { const l = (await db.collection(`${base}/rows`).where('s', '==', 'مكتبة الميديا').get()).docs.map(d => d.data()).sort((a, b) => a.o - b.o), head = l[0]?.v || [], at = k => head.indexOf(k), r = l.slice(1).find(x => String(x.v?.[at('file_id')]) === file)?.v;
+    if (r) refs.files = [{ id: file, name: String(r[at('name')] || ''), mime: String(r[at('mime')] || ''), size: Number(r[at('size')]) || 0 }]; }
+  const ref = id => db.doc(`${base}/media/${id}`), b = getStorage().bucket(CHAT_BUCKET);
+  const io = { relay: relayCall, sharp: (await import('sharp')).default, get: async id => (await ref(id).get()).data() || null, set: (id, d) => ref(id).set(d),
+    lock: id => db.runTransaction(async tx => { const d = (await tx.get(ref(id))).data(); if (d?.busy && Date.now() - Date.parse(d.busy) < 15 * 6e4) return false; tx.set(ref(id), { id, busy: new Date().toISOString() }, { merge: true }); return true; }),
+    save: async (path, src, type) => { const token = randomUUID(), meta = { contentType: type, metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by: email } } };
+      if (typeof src === 'string') await b.upload(src, { destination: path, resumable: false, ...meta }); else await b.file(path).save(src, { resumable: false, ...meta });
+      return `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`; } };
+  return { docs: await lightMaker(io, brandId)(refs, { who: email, video: video === true }) };
+});
 // نتائج المنشورات (studio/results.js): كل يوم الصبح أرقام منشورات كل براند بتتسحب من حساباته المتربطة وتتربط بقطع الاستوديو
 const postResults = resultsRunner({ db, WS, fetchPosts: async brandId => {
   const accs = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off && a.net !== 'snapchat');
