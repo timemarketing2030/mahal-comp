@@ -8,8 +8,15 @@ export function refAsk(u) {
   return h === 'tiktok' ? /^\/(v[tm]\/|t\/)?[\w-]{6,}\/?$/.test(p) && /^v[tm]\./.test(x.hostname) || /^\/t\/[\w-]+/.test(p) || /\/(video|photo)\/\d+/.test(p)
     : h === 'snapchat' ? /\/spotlight\/[\w-]{20,}/.test(p) || /^\/t\/[\w-]+/.test(p) || x.hostname.startsWith('t.') : h === 'pin' ? p.length > 3 : /\/pin\/[\w-]+/.test(p);
 }
+// لينك بحث (بنترست، يوتيوب): كلمات البحث، والمنصة بتجيب أول نتايجه. null = مش بحث
+export function refFind(u) {
+  const x = parse(u); if (!x) return null; const q = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  if (refHost(u) === 'pinterest' && /^\/search\//.test(x.pathname)) return q(x.searchParams.get('q')) ? { net: 'pin', q: q(x.searchParams.get('q')) } : null;
+  if (/^(www\.|m\.)?youtube\.com$/.test(x.hostname) && x.pathname === '/results') return q(x.searchParams.get('search_query')) ? { net: 'yt', q: q(x.searchParams.get('search_query')) } : null;
+  return null;
+}
 // رقم ثابت للينك (اسم المستند)
 export function refKey(u) { let a = 0x811c9dc5, b = 5381; for (const c of String(u || '').trim()) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 16777619) >>> 0; b = (Math.imul(b, 33) + n) >>> 0; } return 'ref-' + a.toString(36) + b.toString(36); }
 // لينكات المرجع المكتوبة في القطعة، حتى لو قبلها كلام («بنترست: https://…»)
 export const linksOf = p => [...new Set(String(p?.link || '').match(/https:\/\/[^\s<>"]+/g) || [])];
-export const refLinks = p => linksOf(p).filter(refAsk).slice(0, 6);
+export const refLinks = p => linksOf(p).filter(u => refAsk(u) || refFind(u)).slice(0, 6);
