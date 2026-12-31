@@ -10883,4 +10883,5 @@ export const WORDS = [
   ["الدرايف وقّف رفع «{0}» ({1}).", "Drive stopped the upload of “{0}” ({1})."],
   ["الدرايف مأكّدش رفع «{0}».", "Drive didn't confirm the upload of “{0}”."],
   ["☁️ الشغل نزل ونسخته ماوصلتش الدرايف", "☁️ Work landed, but its copy didn't reach Drive"],
+  ["فولدر الشغل","Work folder"],
 ];

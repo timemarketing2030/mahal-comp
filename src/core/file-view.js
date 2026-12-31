@@ -8,7 +8,7 @@ export function viewFiles(files, id) {
   const l = files.filter(f => isImg(f) || isVid(f) || f.embed); let i = Math.max(0, l.findIndex(f => f.id === id));
   if (!l.length) return;
   const stage = h('div', { class: 'iv-stage' }), name = h('b', { class: 'no-dialect', dir: 'auto' }), count = h('small', { class: 'iv-n' }), dl = h('a', { class: 'iv-btn', title: 'افتح الأصل أو نزّله', 'aria-label': 'افتح الأصل أو نزّله', target: '_blank', rel: 'noopener' }, '⬇️');
-  const frame = f => h('iframe', { class: 'iv-frame', src: f.embed, title: f.name, allow: 'autoplay; fullscreen', allowfullscreen: true });
+  const frame = f => h('iframe', { class: 'iv-frame' + (f.folder ? ' iv-dir' : ''), src: f.embed, title: f.name, allow: 'autoplay; fullscreen', allowfullscreen: true });
   const go = d => { if (l[i + d]) { i += d; show(); } };
   const show = () => { const f = l[i]; name.textContent = f.name; count.textContent = l.length > 1 ? `${i + 1} / ${l.length}` : ''; dl.href = safeHref(f.link || f.url) || '#'; view.classList.toggle('tf-emb', !!f.embed && !isImg(f) && !isVid(f));
     stage.replaceChildren(...[!isImg(f) && !isVid(f) ? frame(f) : isVid(f) ? h('video', { class: 'iv-img', src: f.url, controls: true, playsinline: true }) : h('img', { class: 'iv-img', src: f.url, alt: f.name, referrerpolicy: 'no-referrer', onerror: e => { if (f.embed) { view.classList.add('tf-emb'); e.target.replaceWith(frame(f)); } } }),
