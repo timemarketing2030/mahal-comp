@@ -162,7 +162,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     const list = lf === 'archived' ? all.filter(e => arch.has(e.id)) : all.filter(e => term || (!arch.has(e.id) && !oldMeet(e)));
     const sortKey = e => e.doc?.lastAt || '';
     if (!side.childNodes.length) side.append(
-      h('div', { class: 'chat-side-head' }, h('b', {}, only ? `💬 شات ${brandName(only)}` : brands.length > 1 ? '💬 المجمّع' : '💬 الشات'),
+      h('div', { class: 'chat-side-head' }, h('b', {}, only ? `💬 شات ${brandName(only)}` : brands.length > 1 ? 'المجمّع' : '💬 الشات'),
         h('span', { class: 'chips' },
           only ? null : h('button', { class: 'pill', title: 'رسالة خاصة', onclick: () => newDm() }, '✉️ خاص'),
           isLeader(member) ? h('button', { class: 'pill', title: 'جروب جديد', onclick: () => groupForm() }, '👥 جروب') : null,

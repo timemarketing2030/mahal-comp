@@ -6342,7 +6342,6 @@ export const WORDS = [
 ["الأخبار (كل الفريق)","News (whole team)"],
 ["الأخبار","News"],
 ["💬 شات {0}","💬 {0} chat"],
-["💬 المجمّع","💬 All chats"],
 ["الشات المجمّع","All chats"],
 ["الخاص وباقي البراندات","Direct messages and other brands"],
 ["جروبات البراند","Brand groups"],
