@@ -26,14 +26,15 @@ export async function render(ctx) {
   return h('div', {}, h('p', { class: 'muted small' }, 'بتضيف أعضاء لبراندك وتوزّع أدوار أقسامه. الحسابات ومدير البراند ومدير النظام من مدير النظام بس.'), teamView(ctx));
 }
 
-export function teamView({ store, member, brand, user, onChange = () => {} }) {
+// ro: قراية بس · onRoles: بعد أي تغيير في الأدوار
+export function teamView({ store, member, brand, user, ro = false, onChange = () => {}, onRoles = () => {} }) {
   const ui = { open: null }, chief = runsTeam(member, brand);
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
-  const readOnly = !!user?.realEmail; // «شوف بعينه»: فرجة بس
+  const readOnly = ro || !!user?.realEmail; // «شوف بعينه»: فرجة بس
   let team = [], sets = [];
   const B = () => brand;
   const mods = () => modsOf(member, brand);
-  const call = data => store.call('brandTeam', { brandId: brand.id, ...data });
+  const call = async data => { const r = await store.call('brandTeam', { brandId: brand.id, ...data }); if (['role', 'roles', 'setApply', 'manager', 'remove'].includes(data.action)) onRoles(); return r; };
   const load = async () => { try { [team, sets] = await Promise.all([call({ action: 'list' }), call({ action: 'sets' }).then(r => r.sets || [], () => [])]); } catch (e) { box.replaceChildren(empty('⚠️ ' + (e.message || 'الفريق ماحمّلش'))); return; } draw(); };
   const summary = p => p.brandOwner ? '🔑 مالك البراند' : p.manager ? '👑 مدير البراند' : [p.roleSet ? '🎭 ' + p.roleSet.title : null, p.secretary ? '🏛️ الأمين العام' : null, p.follower ? '👁️ متابع الفريق' : null, ...mods().filter(m => p.modules[m.id]).map(m => `${m.icon} ${ROLE_LABELS[p.modules[m.id]] || p.modules[m.id]}`)].filter(Boolean).join(' · ') || 'مالوش دور لسه';
 
@@ -103,8 +104,8 @@ export function teamView({ store, member, brand, user, onChange = () => {} }) {
 
 // «الأدوار»: مالك البراند يعمل دور باسمه (زي «مسؤول المتجر») ويحدد له دور في كل قسم، ويدّيه لأي حد بضغطة من الفريق.
 // تعديل الدور بيوصل لكل اللي عليهم.
-export function rolesView({ store, member, brand, user, onChange = () => {} }) {
-  const box = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…')), ro = !!user?.realEmail, mods = modsOf(member, brand);
+export function rolesView({ store, member, brand, user, ro: view = false, onChange = () => {}, onRoles = () => {} }) {
+  const box = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…')), ro = view || !!user?.realEmail, mods = modsOf(member, brand);
   const call = data => store.call('brandTeam', { brandId: brand.id, ...data });
   let sets = [], team = [], edit = null;
   const load = async () => { try { [sets, team] = await Promise.all([call({ action: 'sets' }).then(r => r.sets || []), call({ action: 'list' })]); } catch (e) { box.replaceChildren(empty('⚠️ ' + (e.message || 'الأدوار ماحمّلتش'))); return; } draw(); };
@@ -117,7 +118,7 @@ export function rolesView({ store, member, brand, user, onChange = () => {} }) {
     if (n && !await uiConfirm(`تحفظ التعديل؟\nالدور ده على ${n === 1 ? 'شخص واحد' : n + ' أشخاص'}، وأدوارهم هتتغيّر معاه.`, { ok: 'احفظ وطبّق' })) return;
     btn.disabled = true;
     try { await call({ action: 'setSave', id: edit.id || null, title: edit.title.trim(), modules: edit.modules, follower: edit.follower }); } catch (e) { btn.disabled = false; return uiError(e.message || String(e)); }
-    edit = null; await load(); onChange();
+    edit = null; if (n) onRoles(); await load(); onChange();
   }
   async function drop(s) {
     const n = holders(s).length;

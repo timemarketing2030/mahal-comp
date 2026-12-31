@@ -10,7 +10,7 @@ const srcName = v => ({ direct: 'مباشر', google: 'جوجل', '(not set)': '
 export function storeCard(r, { m, delta, ask = true, admin = false, spanDays = 0 }) {
   const s = r.store, p = r.prevStore;
   if (!s) return ask ? h('div', { class: 'card ads-store' }, h('h4', {}, '🛒 من الزيارة للشراء'),
-    h('p', { class: 'muted small' }, 'لسه مفيش أرقام زيارات للفترة دي. ', admin ? 'اربط «تقارير المتجر» من الإدارة ← البراند ← القنوات والربط، أو أناليتكس من الإدارة ← الربط ← جوجل.' : 'مدير النظام بيربطها من الإدارة.')) : null;
+    h('p', { class: 'muted small' }, 'لسه مفيش أرقام زيارات للفترة دي. ', admin ? 'اربط «تقارير المتجر» من إدارة البراند ← المتجر والدفع والشحن، أو أناليتكس من الإدارة ← الربط ← جوجل.' : 'مدير النظام بيربطها من الإدارة.')) : null;
   // المقارنة ليها معنى بس لو الفترة اللي قبلها متسحبة بنفس عدد الأيام ومن نفس المصدر
   const cmp = p && p.days === s.days && p.src.join() === s.src.join() ? p : null;
   const steps = [['زيارات', s.visits, cmp?.visits, null], ['ضافوا للسلة', s.addToCart, cmp?.addToCart, s.rates.addToCart], s.cartViews == null ? null : ['فتحوا السلة', s.cartViews, cmp?.cartViews, s.visits ? s.cartViews / s.visits * 100 : null],

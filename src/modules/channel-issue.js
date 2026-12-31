@@ -187,7 +187,7 @@ export function rulesPanel({ store, brand, channel, canEdit }) {
       h('div', { class: 'ci-body' },
         h('p', { class: 'muted small' }, (channel === 'salla' ? 'القواعد دي على طلبات سلة، والمنصات التانية بتبدأ منها.' : `القواعد دي على طلبات ${chLabel(channel)} بس، ومابتغيّرش أي منصة تانية.`) + (canEdit ? '' : ' التعديل لمدير النظام.')),
         h('div', { class: 'ci-fields' }, list.map(r => h('label', { class: 'ci-f wide' }, h('span', {}, r.label), els.get(r)))),
-        channel === 'salla' && canEdit ? h('a', { class: 'small', href: `#/${brand.id}/admin`, onclick: () => d.close() }, 'باقي القواعد (شركات الشحن والفواتير والرسايل) في الإدارة ←') : null),
+        channel === 'salla' && canEdit ? h('a', { class: 'small', href: `#/${brand.id}/brandadmin/system`, onclick: () => d.close() }, 'باقي القواعد (شركات الشحن والفواتير والرسايل) في إدارة البراند ←') : null),
       canEdit ? h('div', { class: 'ci-foot' }, h('button', { type: 'button', class: 'btn primary ci-go', onclick: async e => {
         const btn = e.currentTarget, patch = {};
         for (const [r, el] of els) { const v = r.type === 'number' ? Number(el.value) : el.value.trim();

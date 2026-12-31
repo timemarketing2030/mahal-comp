@@ -84,3 +84,18 @@ test('الاقتراحات: بتطلع لما يبقى ليها سبب، وبت�
   assert.ok(T.suggest(b, o).every(t => T.TIP_ID.test(t.id)));
   const s = setup(); await s.call('own', { action: 'traitTip', id: 'logo', off: true }); assert.deepEqual(s.docs['ws/brands/a'].tipsOff, ['logo']); await s.call('own', { action: 'traitTip', id: 'logo', off: false }); assert.deepEqual(s.docs['ws/brands/a'].tipsOff, []);
 });
+
+test('«إدارة البراند» بتظهر لمدير النظام والمالك (قراية) ومالك البراند بس، ومدير البراند العادي لأ', async () => {
+  const { modulesFor } = await import('../../src/core/permissions.js');
+  const brand = { id: 'a', modules: {} }, sees = m => modulesFor(m, brand).some(x => x.id === 'brandadmin');
+  assert.ok(sees({ isAdmin: true }) && sees({ isOwner: true }) && sees({ brands: { a: { manager: true, brandOwner: true } } }));
+  assert.ok(!sees({ brands: { a: { manager: true } } }) && !sees({ brands: { b: { manager: true, brandOwner: true } } }) && !sees({ brands: { a: { modules: { sales: 'manager' } } } }));
+});
+
+test('إعدادات البراند مابتتكررش في «الإدارة»: كل واحد منها لينك لصفحة موجودة في «إدارة البراند»', async () => {
+  const { readFileSync } = await import('node:fs'), read = f => readFileSync(new URL('../../src/modules/' + f, import.meta.url), 'utf8');
+  const admin = read('admin.js'), pages = [...read('brandadmin.js').matchAll(/&& \['(\w+)', '|^\s+\['(\w+)', '/gm)].map(m => m[1] || m[2]);
+  const links = [...admin.matchAll(/'B', '(\w+)'\]/g)].map(m => m[1]);
+  assert.ok(links.length > 10 && links.every(l => pages.includes(l)), links.filter(l => !pages.includes(l)).join());
+  assert.ok(!/saveBrand\(b,/.test(admin.replace(/await store\.saveBrand\(\{[^\n]*/g, '')));
+});

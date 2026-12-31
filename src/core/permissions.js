@@ -112,8 +112,8 @@ export function modulesFor(member, brand, { raw = false } = {}) {
     // managersOnly: للمالك ومدير النظام ومدير البراند ده دايمًا (حتى لو «يركّز على» أقسام تانية)
     if (m.managersOnly) return roleIn(member, brand.id, m.id) === 'manager';
     if (only && ['orders', 'channels'].includes(m.id)) return true;
-    // «إدارة البراند»: لمالك البراند ده ومدير النظام. وفيها فريق البراند، فتاب «فريق البراند» لوحده بيستخبى من عند مالك البراند
-    if (m.brandOwner) return !!member?.isAdmin || isBrandOwner(member, brand.id);
+    // «إدارة البراند»: لمالك البراند ده ومدير النظام، والمالك بيشوفها قراية. وفيها فريق البراند، فتاب «فريق البراند» لوحده بيستخبى من عند مالك البراند
+    if (m.brandOwner) return !!(member?.isAdmin || member?.isOwner) || isBrandOwner(member, brand.id);
     if (m.id === 'brandteam' && !member?.isAdmin && isBrandOwner(member, brand.id)) return false;
     // brandManager: قسم جوه البراند لمدير البراند ده ومدير النظام بس (فريق البراند)، من غير تفعيل ولا دور بيتوزّع
     if (m.brandManager) return !!(member?.isAdmin || member?.brands?.[brand.id]?.manager === true);

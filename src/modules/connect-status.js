@@ -8,7 +8,7 @@ export async function connectStatusView({ store }, redraw, go) {
   const read = (name, data) => store.call(name, data).catch(() => null);
   const [brands, ads, soc, one] = await Promise.all([store.brands(), read('adPlatforms', {}), read('socialConnect', { action: 'status' }), read('oneup', { action: 'status' })]);
   const data = { platforms: ads?.platforms || null, conns: soc?.conns || null, oneup: one ? one.categories || [] : null };
-  const open = (b, r) => r.go === 'brand' ? go('brand:' + b.id, 'channels') : go(r.go);
+  const open = (b, r) => r.go === 'brand' ? go('brand:' + b.id, 'store') : go(r.go);
   const line = (b, r) => { const [color, label] = PILL[r.st];
     return h('li', { class: 'cs-row' }, h('span', { class: 'cs-n' }, r.icon, ' ', h('b', {}, r.name), r.text ? h('small', { class: r.st === 'warn' ? 'err' : 'muted' }, r.text) : null),
       h('span', { class: 'pill ' + color }, label), r.go && r.st !== 'ok' ? h('button', { type: 'button', class: 'link', 'aria-label': `${b.name}: افتح ربط ${r.name}`, onclick: () => open(b, r) }, 'اربط ←') : null); };
