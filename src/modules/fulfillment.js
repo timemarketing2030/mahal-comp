@@ -19,6 +19,7 @@ import { ownerBox } from './fulfillment-transfer.js';
 import { taxReady } from '../shared/invoice-model.js';
 import { orderInvoiceFile } from './order-invoice.js';
 import { giftCard, pickupCard, pickupPay, toFile } from './fulfillment-files.js';
+import { mergeBundles } from './bundle-merge.js';
 import { pickupDesk } from './pickup-desk.js';
 import { fillOpen, listenFill } from './order-fill.js';
 import { issuePanel, rulesPanel, rulesFor, stepsOf, chLabel, chIcon, ourOpen, waitingOf } from './channel-issue.js';
@@ -346,14 +347,41 @@ export async function render(ctx) {
     const ok = b.pack.status === 'done' || (b.pack.ticks || []).includes(String(o.ref));
     return h('div', { class: 'ff-files' }, h('span', { class: 'small ' + (ok ? 'ff-step ok' : 'ff-step') }, ok ? '✓ اتجهز' : o.factory ? '🏭 في التصنيع والتعبئة' : '○ لسه عند المجهز'),
       ok && b.pack.ticks && role !== 'viewer' ? h('button', { class: 'btn small', disabled: busy, onclick: () => repack(b, o.ref) }, '↩️ رجّعه للتجهيز') : null); };
+  // زرارين «البوليصات» و«الفواتير» جنب كل تجميعة اتقفلت، ونفسهم للي متحدد كله في ملف واحد.
+  // الحالة هنا مش على الزرار نفسه: الشاشة بتترسم تاني وإحنا بنسحب
+  const pickedSent = new Set(); let pulling = null; // { key, text }
+  const nBun = n => (n === 1 ? 'تجميعة واحدة' : n === 2 ? 'تجميعتين' : n <= 10 ? `${n} تجميعات` : `${n} تجميعة`);
+  const KINDS = { labels: ['🏷️ البوليصات', 'بوليصات'], invoices: ['🧾 الفواتير', 'فواتير'] };
+  const hasLabels = b => b.orders.some(o => !o.pickup || o.tracking); // كلها استلام من الفرع = مالهاش بوليصات
+  async function pullSent(kind, list, key) {
+    if (pulling) return;
+    const what = KINDS[kind][1], src = kind === 'labels' ? list.filter(hasLabels) : list, set = text => { pulling = { key, text }; draw(); };
+    set('⏳ بيجهّز…');
+    try {
+      const r = await mergeBundles(src, async b => {
+        const bad = kind === 'invoices' ? await makeInvoices(b) : [], x = await store.call('bundles', { brandId: brand.id, action: kind === 'labels' ? 'labels' : 'originalInvoices', id: b.id });
+        return { ...x, missing: [...new Set([...bad, ...(x.missing || [])])] };
+      }, (k, n) => { if (n > 1) set(`⏳ ${k} من ${n}…`); });
+      if (r.pdf) download(r.pdf, list.length === 1 ? `${what} ${list[0].id}.pdf` : `${what} ${nBun(r.bundles)} ${chLabel(list[0].channel)}.pdf`);
+      if (r.missing.length) uiAlert((r.pdf ? `الملف نزل (${r.pages} صفحة)، بس ناقصه:\n` : `مفيش ملف ${what} نزل:\n`) + r.missing.map(m => '• ' + m).join('\n'), { tone: 'warn' });
+      else if (!r.pdf) uiAlert(`مفيش ${what} في ${list.length === 1 ? 'التجميعة دي' : 'اللي حددته'}.`);
+      else if (list.length > 1) toast(`✓ نزل ملف واحد فيه ${what} ${nBun(r.bundles)} (${r.pages} صفحة)`);
+    } catch (e) { uiError(e.message); } finally { pulling = null; draw(); }
+  }
+  const pullBtns = (list, key, primary = false) => Object.entries(KINDS).map(([kind, [label]]) => kind === 'labels' && !list.some(hasLabels) ? null
+    : h('button', { class: 'btn small' + (primary ? ' primary' : ''), disabled: !!pulling, onclick: () => pullSent(kind, list, `${key}:${kind}`) }, pulling?.key === `${key}:${kind}` ? pulling.text : label));
   function sentBundles() {
     const list = (mine || []).filter(b => b.status === 'sent' && b.channel === tab).sort((a, b) => String(b.sentAt).localeCompare(String(a.sentAt)));
     if (!list.length) return null;
+    const chosen = list.filter(b => pickedSent.has(b.id));
     return h('div', { class: 'card' },
       h('button', { class: 'link', onclick: () => { showSent = !showSent; draw(); } }, h('strong', {}, `✅ تجميعات اتبعتت (${list.length}) ${showSent ? '▴' : '▾'}`)),
-      showSent ? list.map(b => h('div', { class: 'ff-bundle' },
+      showSent ? h('div', { class: 'ff-sent-bar' + (chosen.length ? ' on' : '') }, chosen.length ? [h('b', { class: 'small' }, 'محدد ' + nBun(chosen.length)), pullBtns(chosen, 'many', true),
+        h('button', { class: 'link small', onclick: () => { pickedSent.clear(); draw(); } }, 'شيل التحديد')] : h('span', { class: 'muted small' }, 'علّم على أكتر من تجميعة عشان تنزّل بوليصاتهم أو فواتيرهم في ملف واحد.')) : null,
+      showSent ? list.map(b => h('div', { class: 'ff-bundle' }, h('div', { class: 'ff-sent-head' },
+        h('input', { type: 'checkbox', checked: pickedSent.has(b.id), 'aria-label': `حدد التجميعة ${b.id}`, onchange: e => { e.target.checked ? pickedSent.add(b.id) : pickedSent.delete(b.id); draw(); } }),
         h('button', { class: 'link', style: 'text-align:start', onclick: () => { openSent = openSent === b.id ? null : b.id; draw(); } },
-          h('b', {}, (openSent === b.id ? '▾ ' : '▸ ') + b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · اتبعتت ${ago(b.sentAt)}${b.sentBy ? ' · ' + b.sentBy.split('@')[0] : ''}`)), packLine(b),
+          h('b', {}, (openSent === b.id ? '▾ ' : '▸ ') + b.id), h('span', { class: 'muted small' }, ` · ${chName(b.channel)} · ${b.n} طلب · اتبعتت ${ago(b.sentAt)}${b.sentBy ? ' · ' + b.sentBy.split('@')[0] : ''}`)), h('div', { class: 'ff-files' }, pullBtns([b], b.id))), packLine(b),
         openSent === b.id ? h('div', {},
           b.channel !== 'salla' ? h('div', { class: 'ff-sent-list' }, b.orders.map(o => channelRow(b, o))) : h('div', { class: 'ff-sent-list' }, b.orders.map(o => h('div', { class: 'ff-line small' },
             h('b', {}, o.ref), o.customer ? ' · ' + o.customer : '', o.city ? ' · ' + o.city : '',
@@ -363,11 +391,7 @@ export async function render(ctx) {
             Array.isArray(o.items) && o.items.length ? h('div', { class: 'muted' }, o.items.map(i => typeof i === 'string' ? i : itemLine(i)).join(' · ')) : typeof o.items === 'string' ? h('div', { class: 'muted' }, o.items) : null,
             orderUrl(b, o) ? h('a', { href: orderUrl(b, o), target: '_blank', rel: 'noopener' }, 'افتح الطلب ↗') : null, packStep(b, o)))),
           h('div', { class: 'ff-files' }, packBtn(b),
-            b.channel === 'salla' ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : channelFiles(b),
-            b.channel === 'salla' && b.orders.some(o => !o.pickup || o.tracking) ? h('button', { class: 'btn small', onclick: e => labels(b, e.currentTarget) }, '🧾 البوليصات PDF') : null,
-            b.channel === 'salla' ? h('button', { class: 'btn small', onclick: async e => { const bt = e.currentTarget; bt.disabled = true; const t = bt.textContent; bt.textContent = '⏳ بيجيب فواتير سلة…';
-              try { const r = await store.call('bundles', { brandId: brand.id, action: 'originalInvoices', id: b.id }); if (r.pdf) download(r.pdf, r.name); if (r.missing?.length) uiAlert((r.pdf ? `اتنزّل ${r.pages} صفحة. ` : '') + 'ناقص:\n' + r.missing.join('\n'), { tone: 'warn' }); }
-              catch (x) { toast('⚠️ ' + x.message); } finally { bt.disabled = false; bt.textContent = t; } } }, '🧾 فواتير سلة الأصلية') : null)) : null)) : null);
+            b.channel === 'salla' || b.orders.some(o => o.tracking || o.invoice) ? h('button', { class: 'btn small', onclick: e => shareBundle(b, e.currentTarget) }, '📤 واتساب') : null)) : null)) : null);
   }
 
   function bundles() {
