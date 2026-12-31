@@ -102,6 +102,12 @@ export function journeyTab(env) {
   const jitem = sessionStorage.getItem('mahal_jitem');
   if (jitem) { sessionStorage.removeItem('mahal_jitem'); const [iid, sid] = jitem.split(':'); const t = allOpen.find(x => String(x.id) === iid && (!sid || x.step.id === sid));
     if (t && J.canStep(cfg, who, t.step.id)) setTimeout(() => openTask(env, cfg, who, t), 350); }
+  // جاي من كارت مهمة («اللي اتعمل»): يفتح الطلب أو المنتج نفسه، على المرحلة اللي اتعملت
+  const jopen = sessionStorage.getItem('mahal_jopen');
+  if (jopen) { sessionStorage.removeItem('mahal_jopen'); let o = {}; try { o = JSON.parse(jopen); } catch {}
+    const isReq = o.kind === 'req', doc = isReq ? reqs.find(r => r.code === o.code) : items.find(i => i.sku === o.code && i.journey), step = !isReq && doc && (J.stepById(cfg, o.step) || J.openSteps(cfg, doc, 'product')[0] || J.stepsOn(cfg, 'product')[0]);
+    if (isReq && doc) ui.reqOpen = !doc.closed;
+    setTimeout(() => (isReq && doc ? requestDialog(env, cfg, who, doc) : step ? stepDialog(env, cfg, who, 'item', doc, step) : toast('⚠️ مالقيناش ' + o.code + '. ممكن يكون اتشال.')), 350); }
   const jstep = sessionStorage.getItem('mahal_jstep');
   if (jstep) { sessionStorage.removeItem('mahal_jstep'); ui.step = null; setTimeout(() => { const el = document.querySelector(`.jr .sec[data-step="${CSS.escape(jstep)}"]`) || document.querySelector('.jr .psel-list'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2500); } }, 300); }
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: journey:<تاب>
