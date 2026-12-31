@@ -235,11 +235,11 @@ export async function render(ctx) {
           rows.forEach(r => { r.rid ||= M.newRid(); }); touch(); fill();
           sheetBtn.disabled = true; sheetBtn.textContent = '⏳ بيعمل الشيت…';
           try { await flush();
-            const L = M.sheetLayout(rows, `خطة محتوى ${M.monthName(mk)}`, setup);
+            const L = M.sheetLayout(rows, `خطة محتوى ${M.monthName(mk)}`);
             planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', remake: !!remake, layout: L, products: M.sheetProducts(prods).slice(0, 800),
-              lists: { [L.cols.shoot]: ['تصميم', 'تصوير'] }, hide: [L.cols.rid] });
+              lists: M.sheetLists(L, mk), hide: [L.cols.rid] });
             sheetBtn.textContent = '📄 افتح شيت الخطة'; pullBtn.style.display = '';
-            if (await uiConfirm(`شيت الخطة جاهز.\nمتقسّم ${L.sections.map(x => x.name).join(' و')}${setup ? ' على إعدادات الخطة (' + typesLine(setup) + ')' : ''}، والمنتج بيتختار من قايمة ولينكه بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». منى تكتب تصحيح الكابشن في عمود «مراجعة منى».`, { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
+            if (await uiConfirm(`شيت الخطة جاهز.\nجدول واحد بترتيب الأيام${setup ? ' على إعدادات الخطة (' + typesLine(setup) + ')' : ''}. التاريخ والنوع والمنتج والتنفيذ بيتختاروا من قايمة، ورابط المنتج بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».`, { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
           } catch (e) { sheetBtn.textContent = planSheet?.url ? '📄 افتح شيت الخطة' : '📄 صدّر شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
         sheetBtn.onclick = () => { if (planSheet?.url) { window.open(planSheet.url, '_blank', 'noopener'); return; } makeSheet(false); };
         // مدير القسم: شيت جديد بالشكل الحالي. القديم بيتسمّى «(قديم)» ويفضل في الدرايف، واللي اتكتب فيه ومااتسحبش مابيتنقلش.

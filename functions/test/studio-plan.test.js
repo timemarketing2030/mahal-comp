@@ -211,17 +211,18 @@ test('شيت الخطة: عمود المراجعة بيبقى هو الكابش�
   assert.equal(S.planSheetState('save', {}), null);
 });
 
-test('شيت الخطة بالشكل المقسّم: أقسام بالنوع، ويتقري زي ما اتولد', () => {
+test('شيت الخطة جدول واحد بترتيب الأيام، ويتقري زي ما اتولد', () => {
   const a = { ...M.blank(), date: '2027-01-03', type: 'بوست', design: 'فكرة بوست', tov: 'كلام التصميم', caption: 'ك1', product: 'عود', rid: 'r1' };
   const b = { ...M.blank(), date: '2027-01-02', type: 'ريل', design: 'فكرة ريل', tov: 'نص الريل', subtitle: 'عنوان', shoot: 'تصوير', rid: 'r2' };
   const c = { ...M.blank(), type: 'ستوري', design: 'ستوري يومي', rid: 'r3' };
   const L = M.sheetLayout([a, b, c], 'خطة محتوى يناير 2027');
-  assert.deepEqual(L.sections.map(x => [x.name, x.rows.length]), [['البوستات', 1], ['الريلز', 1], ['الكاروسيل', 0], ['الستوري', 1]]);
-  assert.equal(L.header[L.cols.product], 'المنتج'); assert.ok(L.header[L.cols.rid].startsWith(M.SHEET_HEADS.rid));
+  assert.deepEqual(L.sections.map(x => [x.name, x.rows.length]), [['', 3]]);
+  assert.deepEqual(L.sections[0].rows.map(x => x[0]), ['السبت 2 يناير', 'الأحد 3 يناير', '']); assert.equal(L.widths.length, L.header.length); assert.equal(L.own, 12);
+  assert.equal(L.header[L.cols.product], 'المنتج أو المجموعة'); assert.ok(L.header[L.cols.rid].startsWith(M.SHEET_HEADS.rid));
   for (const hd of M.SHEET_HEADS.ensure) assert.ok(L.header.includes(hd));
-  const reel = L.sections[1].rows[0], ci = k => M.G_COLS.findIndex(x => x[0] === k);
-  assert.equal(reel[ci('script')], 'نص الريل'); assert.equal(reel[ci('tov')], ''); assert.equal(L.sections[0].rows[0][ci('tov')], 'كلام التصميم');
-  const t = M.layoutTable(L); t.push(L.header.map((_, i) => i === ci('design') ? 'سطر جديد اتكتب تحت' : ''));
+  const reel = L.sections[0].rows[0], ci = k => M.G_COLS.findIndex(x => x[0] === k);
+  assert.equal(reel[ci('script')], 'نص الريل'); assert.equal(reel[ci('tov')], ''); assert.equal(L.sections[0].rows[1][ci('script')], 'كلام التصميم');
+  const t = M.layoutTable(L); t.push(L.header.map((_, i) => i === ci('design') ? 'سطر جديد اتكتب تحت' : i === ci('type') ? 'ستوري' : ''));
   const r = M.fromSheet(t, '2027-01');
   assert.equal(r.unknown.length, 0); assert.equal(r.rows.length, 4);
   const by = Object.fromEntries(r.rows.map(x => [x.rid || 'new', x]));
@@ -263,12 +264,8 @@ test('إعدادات الخطة: التوزيع بالأعداد والشيت ب
   assert.equal(M.autoPlan(rows, '2027-01', { friday: true, setup }), 0); // مابيكررش
   // زوّد الكاروسيل: الناقص بس بيتضاف
   assert.equal(M.autoPlan(rows, '2027-01', { friday: true, setup: { ...setup, types: { ...setup.types, 'كاروسيل': 6 } } }), 2);
-  const L = M.sheetLayout(rows, 'خطة', { types: { 'بوست': 10, 'ريل': 0, 'كاروسيل': 0, 'ستوري': 0 } });
-  assert.deepEqual(L.sections.map(s => s.name), ['البوستات', 'الريلز', 'الكاروسيل', 'الستوري']); // النوع اللي فيه سطور مابيتشالش
-  const only = []; M.autoPlan(only, '2027-01', { setup: { types: { 'كاروسيل': 5, 'ريل': 3 } } });
-  const L2 = M.sheetLayout(only, 'خطة', { types: { 'كاروسيل': 5, 'ريل': 3 } });
-  assert.deepEqual(L2.sections.map(s => [s.name, s.rows.length]), [['الريلز', 3], ['الكاروسيل', 5]]); assert.equal(L2.spare, 3);
-  assert.equal(M.sheetLayout(only, 'خطة').sections.length, 4); // من غير إعدادات: الشكل القديم
+  const L = M.sheetLayout(rows, 'خطة'), dates = L.sections[0].rows.map(x => M.sheetDate(x[0], '2027-01')).filter(Boolean);
+  assert.equal(L.sections[0].rows.length, rows.length); assert.deepEqual(dates, [...dates].sort());
   assert.equal(M.cleanSetup({ types: {} }), null);
 });
 
@@ -303,4 +300,25 @@ test('الخطة الناقصة مابتتبعتش: سطور «وزّع الشه
 
 test('منشورات من غير منتج: تنبيه للبوست والريل، والستوري و«بدون منتج» برّه', () => {
   assert.deepEqual(M.noProductRows([{ type: 'بوست' }, { type: 'ريل', product: 'عطر' }, { type: 'ستوري' }, { type: 'بوست', noProduct: true }, { type: 'ريل' }, { type: '' }]), [1, 5]);
+});
+
+test('شيت الكاتب بشكل «نوع المحتوى / النص / المشاهد / الهدف / TOV»: بيتقري كله ويرجع لنفس أعمدته', () => {
+  const head = ['التاريخ', 'نوع المحتوى', 'المنتج أو المجموعة', 'فكرة المحتوى', 'النص أو التعليق الصوتي (هوك 3 ثواني + مشاهد)', 'المشاهد المطلوبة للتصوير والتوقيت التقريبي', 'الهدف من المحتوى', 'TOV (Hook + CTA)', 'الكابشن', 'رابط المنتج', 'ريفيرنس', 'التنفيذ'];
+  const a = ['الجمعة 1 يناير', 'تصميم', 'مجموعة', 'فكرة أ', 'خل 2027 تحمل توقيعك\n\nاكتشف عطرك', 'صور المنتجات مع الرقم', 'ربط البراند\nبالموسم', 'خل 2027 تحمل توقيعك\n\nاكتشف عطرك', 'كابشن أ', 'رابط المنتج', 'مرجع الفكرة', 'تصميم'];
+  const b = ['الأحد 3 يناير', 'فيديو', 'عطر', 'فكرة ب', 'المشهد الأول\nنص', 'المشهد الأول  0 إلى 3 ث\nماكرو', 'تعريف', 'أول رشة\n\nاطلب', 'كابشن ب', 'رابط المنتج', 'https://x/ref', 'تصوير'];
+  a.links = { 9: 'https://x/p', 10: 'https://x/pin' };
+  const r = M.fromSheets([{ name: 'Sheet1', rows: [['براند | خطة محتوى يناير 2027'], head, a, b] }], '2027-01');
+  assert.deepEqual(r.unknown, []); assert.equal(r.rows.length, 2);
+  const [x, y] = r.rows;
+  assert.deepEqual([x.date, x.type, x.shoot, x.ref, x.design], ['2027-01-01', 'بوست', 'تصميم', 'https://x/pin', 'فكرة أ']);
+  assert.ok(!x.tov.includes('Hook + CTA')); assert.match(x.tov, /المشاهد المطلوبة للتصوير:\nصور المنتجات/); assert.equal(x.notes, 'الهدف: ربط البراند بالموسم');
+  assert.deepEqual([y.date, y.type, y.shoot], ['2027-01-03', 'ريل', 'تصوير']);
+  assert.deepEqual(M.splitTov(y.tov), { text: 'المشهد الأول\nنص', hook: 'أول رشة\n\nاطلب', shots: 'المشهد الأول  0 إلى 3 ث\nماكرو' });
+  const out = M.sheetLayout(r.rows, 'خ').sections[0].rows[1];
+  assert.deepEqual(out.slice(0, 9), ['الأحد 3 يناير', 'ريل', ...b.slice(2, 9)]);
+  const back = M.fromSheet(M.layoutTable(M.sheetLayout(r.rows, 'خ')), '2027-01').rows;
+  for (const f of M.PL_F) assert.deepEqual(back.map(z => z[f]), r.rows.map(z => z[f]), f);
+  const c = [...b]; c[7] = 'اليوم آخر فرصة\n\nمر علينا'; c[10] = 'مرجع الفكرة'; // كلام بيبدأ باسم عمود مايتحسبش صف عناوين
+  assert.equal(M.fromSheet([head, a, c, b], '2027-01').rows.length, 3);
+  assert.equal(M.sheetDays('2027-02').length, 28); assert.equal(M.sheetDate('الإثنين ٤ يناير ٢٠٢٧', '2027-01'), '2027-01-04'); assert.equal(M.sheetDate('كلام 4 حاجات', '2027-01'), '');
 });

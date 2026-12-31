@@ -261,8 +261,9 @@ export const SHEET_COLS = [['date', 'التاريخ'], ['type', 'النوع'], [
 export const SHEET_HEADS = { rid: 'رقم السطر', state: 'الحالة', ensure: ['الحالة (من المنصة)'] };
 const SHEET_ALIASES = {
   date: ['التاريخ', 'تاريخ النشر', 'اليوم', 'date', 'publish date', 'publishing date', 'post date'], type: ['النوع', 'نوع المحتوى', 'type', 'content type'], shoot: ['تصميم ولا تصوير', 'تصوير ولا تصميم', 'التنفيذ'], product: ['المنتج', 'اسم المنتج', 'product'],
-  title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title', 'subtitle', 'reel title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة التصميم', 'شرح التصميم', 'السيناريو', 'design idea', 'idea', 'design', 'concept'],
-  hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
+  shots: ['المشاهد المطلوبة', 'المشاهد', 'shot list', 'scenes'], goal: ['الهدف', 'goal', 'objective'],
+  title: ['عنوان الفكرة', 'تايتل الفكرة', 'العنوان', 'التايتل', 'عنوان الريل', 'title', 'subtitle', 'reel title'], design: ['الفكرة وشرح التصميم', 'الفكرة', 'فكرة المحتوى', 'فكرة التصميم', 'شرح التصميم', 'السيناريو', 'design idea', 'idea', 'design', 'concept'],
+  hook: ['الهوك', 'hook'], script: ['النص المنطوق', 'النص أو التعليق', 'النص', 'التعليق الصوتي', 'الاسكريبت', 'السكريبت', 'script'], tov: ['الكلام على التصميم أو في الفيديو', 'tov', 'الكلام على التصميم', 'نص التصميم'],
   caption: ['الكابشن', 'caption', 'الكابتشن'], fixed: ['مراجعة الكابشن', 'مراجعة وتصحيح', 'الكابشن بعد المراجعة', 'تصحيح الكابشن'], ref: ['ريفيرنس', 'المرجع', 'مرجع', 'reference', 'ref'], notes: ['ملاحظات', 'ملاحظة', 'notes'], rid: ['رقم السطر'], state: ['الحالة'], plink: ['لينك المنتج', 'رابط المنتج'],
 };
 const SECTION = [['كاروسيل', /كاروسيل|كروسيل|carousel/i], ['ريل', /ريل|فيديو|reel/i], ['ستوري', /ستوري|story/i], ['بوست', /بوست|تصميم|post/i]];
@@ -291,35 +292,55 @@ export function parseTable(text) {
   if (cur !== '' || row.length) { row.push(cur); out.push(row); }
   return out.filter(r => r.some(x => nrm(x)));
 }
+const ar = x => String(x).replace(/[أإآ]/g, 'ا');
 // تاريخ الشيت ← YYYY-MM-DD جوه شهر الخطة: «2027-01-05»، «5/1/2027»، «5/1»، أو رقم اليوم بس
 export function sheetDate(v, month) {
   const s = nrm(v).replace(/[٠-٩]/g, x => '٠١٢٣٤٥٦٧٨٩'.indexOf(x)); if (!s) return '';
   const p2 = n => String(n).padStart(2, '0'); let m;
   if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return `${m[1]}-${p2(m[2])}-${p2(m[3])}`;
   if ((m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})(?:[\/.\-](\d{2,4}))?$/))) return `${m[3] ? (m[3].length === 2 ? '20' + m[3] : m[3]) : month.slice(0, 4)}-${p2(m[2])}-${p2(m[1])}`;
+  // «الجمعة 1 يناير» أو «1 يناير 2027»
+  if ((m = s.match(/(?:^|\s)(\d{1,2})\s+([^\d\s]+)(?:\s+(\d{4}))?$/))) { const k = MONTHS.findIndex(x => ar(x) === ar(m[2])); if (k >= 0 && +m[1] >= 1 && +m[1] <= 31) return `${m[3] || month.slice(0, 4)}-${p2(k + 1)}-${p2(m[1])}`; }
   if ((m = s.match(/^(\d{1,2})$/)) && +m[1] >= 1 && +m[1] <= 31) return `${month}-${p2(m[1])}`;
   return '';
 }
+// كلام القطعة في خانة واحدة على المنصة = 3 أعمدة في الشيت: النص، وTOV (هوك + دعوة)، والمشاهد المطلوبة. الهدف بيتحفظ أول سطر في الملاحظات.
+const T_HOOK = 'Hook + CTA:', T_SHOTS = 'المشاهد المطلوبة للتصوير:', N_GOAL = 'الهدف: ';
+export function splitTov(t) {
+  let text = String(t || ''), hook = '', shots = '', i;
+  const cut = mark => { i = text.startsWith(mark + '\n') ? 0 : text.indexOf('\n' + mark + '\n'); if (i < 0) return ''; const v = text.slice(i).trim().slice(mark.length).trim(); text = text.slice(0, i).trim(); return v; };
+  shots = cut(T_SHOTS); hook = cut(T_HOOK);
+  return { text, hook, shots };
+}
+export function joinTov(text, hook, shots) {
+  const lines = x => String(x || '').split('\n').map(y => y.trim()).filter(Boolean), have = new Set(lines(text));
+  const h = !text ? hook : lines(hook).every(x => have.has(x)) ? '' : T_HOOK + '\n' + hook; // TOV مكرر من النص: مايتكتبش مرتين
+  return [text, h, shots ? T_SHOTS + '\n' + shots : ''].filter(Boolean).join('\n\n');
+}
+export const splitGoal = n => { const l = String(n || '').split('\n'), has = l[0].startsWith(N_GOAL); return { goal: has ? l[0].slice(N_GOAL.length).trim() : '', notes: has ? l.slice(1).join('\n').trim() : String(n || '') }; };
 // جدول ← سطور مسودة. بيرجّع { rows, skipped, unknown } (unknown = أعمدة مافهمناهاش).
 export function fromSheet(table, month) {
   const rows = [], unknown = new Set(); let map = null, sect = '', skipped = 0;
   for (const line of table) {
     const cells = line.map(nrm), full = cells.filter(Boolean);
+    // صف عناوين تاني وسط الجدول لازم نصه عناوين على الأقل، عشان سطر كلامه بيبدأ بـ«اليوم…» مايتحسبش عناوين
     const keys = cells.map(colOf), hits = keys.filter(Boolean).length;
-    if (hits >= 2 && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?|num\.?|number)$/i.test(c)) unknown.add(c); }); continue; }
+    if (hits >= 2 && (!map || hits * 2 >= full.length) && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?|num\.?|number)$/i.test(c)) unknown.add(c); }); continue; }
     if (full.length === 1 && typeOf(full[0]) && full[0].length < 40) { sect = typeOf(full[0]); continue; }
     if (!map) continue;
-    const g = {}; map.forEach((k, i) => { if (k && cellVal(line[i])) g[k] = g[k] ? g[k] + '\n' + cellVal(line[i]) : cellVal(line[i]); });
+    const g = {}; map.forEach((k, i) => { let v = k ? cellVal(line[i]) : ''; if (!v) return;
+      if (k === 'ref' && !/https?:/.test(v) && line.links?.[i]) v = line.links[i]; // «مرجع الفكرة» كلمة عليها لينك: اللينك هو اللي يهم
+      g[k] = g[k] ? g[k] + '\n' + v : v; });
     if (!(g.design || g.caption || g.tov || g.title || g.script || g.product || g.rid)) { if (full.length > 1) skipped++; continue; }
     if (g.rid && !(g.design || g.caption || g.tov || g.title || g.script || g.product || g.hook || g.fixed || g.date || g.type)) continue; // سطر المنصة اتفضّى في الشيت: مفيهوش حاجة تتنقل
     const r = blank(); r.type = typeOf(g.type) || sect || 'بوست';
     r.date = sheetDate(g.date, month); r.product = g.product || '';
     r.design = g.design || g.title || '';
-    r.tov = [g.hook && r.type === 'ريل' ? 'الهوك: ' + g.hook : g.hook, g.script, g.tov].filter(Boolean).join('\n');
+    r.tov = joinTov([g.hook && r.type === 'ريل' ? 'الهوك: ' + g.hook : g.hook, g.script].filter(Boolean).join('\n'), g.tov || '', g.shots || '');
     if (r.type === 'ريل') r.subtitle = g.title || '';
     r.caption = g.fixed || g.caption || ''; r.ref = g.ref || '';
     if (r.type === 'ستوري' && !r.tov) { r.tov = r.caption; r.caption = ''; } // الستوري مالوش كابشن: كلامه بيروح «الكلام على الستوري»
-    r.notes = [g.notes, g.title && r.type !== 'ريل' && g.design ? 'العنوان: ' + g.title : '', g.fixed && g.caption && g.fixed !== g.caption ? 'الكابشن قبل المراجعة:\n' + g.caption : ''].filter(Boolean).join('\n');
+    r.notes = [g.goal ? N_GOAL + g.goal.replace(/\s*\n\s*/g, ' ') : '', g.notes, g.title && r.type !== 'ريل' && g.design ? 'العنوان: ' + g.title : '', g.fixed && g.caption && g.fixed !== g.caption ? 'الكابشن قبل المراجعة:\n' + g.caption : ''].filter(Boolean).join('\n');
     if (g.rid) r.rid = g.rid;
     r.shoot = /تصوير/.test(g.shoot || '') ? 'تصوير' : /تصميم/.test(g.shoot || '') ? 'تصميم' : r.type === 'ريل' ? 'تصوير' : 'تصميم';
     rows.push(r);
@@ -373,25 +394,29 @@ export const toSheetRows = rows => rows.map(r => SHEET_COLS.map(([k]) => String(
 // رقم الشيت من لينكه
 export const sheetIdOf = u => (String(u || '').match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1] || '';
 
-// ===== شكل جوجل شيت الخطة (قريب من شيت الكاتب): عنوان، صف عناوين، وقسم لكل نوع (البوستات / الريلز / الكاروسيل / الستوري) =====
-export const G_COLS = [['n', 'م'], ['date', 'التاريخ'], ['title', 'تايتل الفكرة'], ['design', 'الفكرة وشرح التصميم'], ['hook', 'الهوك (أول 3 ثواني)'], ['script', 'النص المنطوق (مقسم مشاهد)'],
-  ['product', 'المنتج'], ['plink', 'لينك المنتج'], ['tov', 'TOV'], ['caption', 'الكابشن'], ['fixed', 'مراجعة الكابشن'], ['ref', 'ريفيرنس'], ['shoot', 'تصميم ولا تصوير'], ['notes', 'ملاحظات'],
-  ['state', 'الحالة (من المنصة)'], ['rid', 'رقم السطر (ماتغيّروش)']];
-export const G_SECTIONS = [['بوست', 'البوستات'], ['ريل', 'الريلز'], ['كاروسيل', 'الكاروسيل'], ['ستوري', 'الستوري']];
+// ===== شكل جوجل شيت الخطة (شكل اختاره المالك 31-12): جدول واحد بترتيب الأيام، 12 عمود للكاتب، وبعدهم أعمدة المنصة بلون مختلف =====
+export const G_COLS = [['date', 'التاريخ', 120], ['type', 'نوع المحتوى', 90], ['product', 'المنتج أو المجموعة', 170], ['design', 'فكرة المحتوى', 260], ['script', 'النص أو التعليق الصوتي (هوك 3 ثواني + مشاهد)', 280],
+  ['shots', 'المشاهد المطلوبة للتصوير والتوقيت التقريبي', 280], ['goal', 'الهدف من المحتوى', 180], ['tov', 'TOV (Hook + CTA)', 200], ['caption', 'الكابشن', 300], ['plink', 'رابط المنتج', 130], ['ref', 'ريفيرنس', 130], ['shoot', 'التنفيذ', 90],
+  ['title', 'عنوان الريل', 160], ['fixed', 'مراجعة الكابشن', 260], ['notes', 'ملاحظات واقتراحات', 200], ['state', 'الحالة (من المنصة)', 160], ['rid', 'رقم السطر (ماتغيّروش)', 110]];
+export const G_STYLE = { title: '#16232e', head: '#1f4457', own: '#5b6b75', alt: '#f4f7f9', line: '#d6dee3', chips: { 'بوست': '#a6743c', 'ريل': '#2f6f8f', 'ستوري': '#7a5c8e', 'كاروسيل': '#3f7d5f' } };
 const gi = k => G_COLS.findIndex(c => c[0] === k);
-// سطور المسودة ← { title, header, sections: [{ name, rows }], cols: { product, plink, shoot, rid } }. كلام الريل بيروح عمود «النص المنطوق» والباقي TOV.
-export function sheetLayout(rows, title, setup = null) {
-  const st = cleanSetup(setup), want = t => !st || st.types[t] > 0 || rows.some(r => r.type === t);
-  const cell = (r, k, i) => k === 'n' ? String(i + 1) : k === 'title' ? (r.subtitle || '') : k === 'script' ? (r.type === 'ريل' ? r.tov : '') : k === 'tov' ? (r.type === 'ريل' ? '' : r.tov)
-    : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['hook', 'plink', 'fixed', 'state'].includes(k) ? '' : (r[k] ?? '');
-  const sorted = [...rows].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
-  return { title, header: G_COLS.map(c => c[1]),
-    ...(st ? { spare: 3 } : {}),
-    sections: G_SECTIONS.filter(([type]) => want(type)).map(([type, name]) => ({ name, rows: sorted.filter(r => (PL_TYPES.includes(r.type) ? r.type : 'بوست') === type).map((r, i) => G_COLS.map(([k]) => String(cell(r, k, i) ?? ''))) })),
-    cols: { product: gi('product'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };
+const SHEET_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+export const sheetDay = d => /^\d{4}-\d{2}-\d{2}$/.test(day(d)) ? `${SHEET_DAYS[new Date(day(d) + 'T12:00:00Z').getUTCDay()]} ${+day(d).slice(8)} ${MONTHS[+day(d).slice(5, 7) - 1]}` : String(d || '');
+export const sheetDays = month => Array.from({ length: new Date(Date.UTC(+month.slice(0, 4), +month.slice(5, 7), 0)).getUTCDate() }, (_, i) => sheetDay(`${month}-${String(i + 1).padStart(2, '0')}`));
+// سطور المسودة ← { title, header, sections: [{ name: '', rows }], cols, style, widths, own (أول عمود من أعمدة المنصة), spare }
+export function sheetLayout(rows, title) {
+  const cell = (r, k) => { const t = splitTov(r.tov), n = splitGoal(r.notes);
+    return k === 'date' ? sheetDay(r.date) : k === 'script' ? t.text : k === 'tov' ? t.hook : k === 'shots' ? t.shots : k === 'goal' ? n.goal : k === 'notes' ? n.notes : k === 'title' ? r.subtitle
+      : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['plink', 'fixed', 'state'].includes(k) ? '' : r[k]; };
+  const sorted = [...rows].sort((a, b) => (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
+  return { title, header: G_COLS.map(c => c[1]), spare: 15, style: G_STYLE, widths: G_COLS.map(c => c[2]), own: gi('title'),
+    sections: [{ name: '', rows: sorted.map(r => G_COLS.map(([k]) => String(cell(r, k) ?? ''))) }],
+    cols: { date: gi('date'), type: gi('type'), product: gi('product'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };
 }
+// قوايم الاختيار في الشيت: { رقم العمود: القيم }
+export const sheetLists = (L, month) => ({ [L.cols.date]: sheetDays(month), [L.cols.type]: PL_TYPES, [L.cols.shoot]: ['تصميم', 'تصوير'] });
 // الشيت المتولّد كجدول واحد (زي ما السحب بيرجّعه): للاختبار والوضع التجريبي
-export const layoutTable = L => [[L.title], L.header, ...L.sections.flatMap(s => [[s.name], ...s.rows])];
+export const layoutTable = L => [[L.title], L.header, ...L.sections.flatMap(s => [...(s.name ? [[s.name]] : []), ...s.rows])];
 // منتجات الكتالوج لتاب «المنتجات» في الشيت: [القسم، الاسم، اللينك، الصورة] مترتبة بالقسم
 export const sheetProducts = prods => [...prods].sort((a, b) => a.cat.localeCompare(b.cat, 'ar') || a.name.localeCompare(b.name, 'ar'))
   .map(p => [p.cat, p.name, /^https:\/\//.test(p.url || '') ? p.url : '', /^https:\/\//.test(p.img || '') ? p.img : '']);

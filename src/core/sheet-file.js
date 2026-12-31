@@ -44,15 +44,19 @@ async function readXlsx(get) {
   const target = Object.fromEntries([...rels.matchAll(/<Relationship\s[^>]*>/g)].map(m => [attr(m[0], 'Id'), attr(m[0], 'Target')])), y1904 = /date1904="(1|true)"/.test(wb), out = [];
   for (const [tag] of wb.matchAll(/<sheet\s[^>]*>/g)) {
     if (/hidden/i.test(attr(tag, 'state'))) continue;
-    const t = target[attr(tag, 'r:id')] || '', xml = await get(t.startsWith('/') ? t.slice(1) : 'xl/' + t), rows = [];
+    const t = target[attr(tag, 'r:id')] || '', path = t.startsWith('/') ? t.slice(1) : 'xl/' + t, xml = await get(path), rows = [];
+    // لينكات الخلايا (كلمة عليها لينك): row.links = { رقم العمود: اللينك }
+    const srels = xml.includes('<hyperlink') ? await get(path.replace(/([^/]+)$/, '_rels/$1.rels')) : '', url = Object.fromEntries([...srels.matchAll(/<Relationship\s[^>]*>/g)].map(m => [attr(m[0], 'Id'), attr(m[0], 'Target')]));
+    const link = Object.fromEntries([...xml.matchAll(/<hyperlink\s[^>]*>/g)].map(m => [attr(m[0], 'ref').split(':')[0], url[attr(m[0], 'r:id')]]).filter(x => /^https?:/.test(x[1] || '')));
     for (const [, body] of xml.matchAll(/<row\b[^>]*?(?<!\/)>([\s\S]*?)<\/row>/g)) {
-      const row = [];
+      const row = [], links = {};
       for (const [, a, x = ''] of body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
         const type = attr(a, 't'), raw = un(x.match(/<v(?:\s[^>]*)?>([\s\S]*?)<\/v>/)?.[1] || ''), i = attr(a, 'r') ? colNo(attr(a, 'r')) : row.length;
+        const to = link[attr(a, 'r')] || un(x.match(/<f(?:\s[^>]*)?>\s*HYPERLINK\(([\s\S]*?)<\/f>/i)?.[1] || '').match(/^"(https?:[^"]+)"/)?.[1]; if (to) links[i] = to;
         row[i] = type === 's' ? strings[+raw] || '' : type === 'inlineStr' ? texts(x) : type === 'e' ? '' : type === 'd' ? raw.slice(0, 10)
           : (!type || type === 'n') && raw !== '' && dates[+attr(a, 's')] && +raw >= 1 ? serial(+raw, y1904) : raw;
       }
-      rows.push(Array.from(row, c => c ?? ''));
+      const cells = Array.from(row, c => c ?? ''); if (Object.keys(links).length) cells.links = links; rows.push(cells);
     }
     out.push({ name: attr(tag, 'name'), rows });
   }
