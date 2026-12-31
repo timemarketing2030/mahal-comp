@@ -22,7 +22,7 @@ export function undoToast(text, undo, { secs = 12, label = '↩️ تراجع' }
     catch (e) { close(); uiError(e.message || String(e)); }
   } }, label);
   const x = h('button', { type: 'button', class: 'undo-x', title: 'إغلاق', 'aria-label': 'إغلاق', onclick: close }, '✕');
-  el.append(b, x);
+  el.append(...(undo ? [b, x] : [x])); // من غير undo = تأكيد بس
   const tm = setTimeout(close, secs * 1000);
   const host = place(); host.append(el);
   while (host.children.length > 3) host.firstChild.remove();

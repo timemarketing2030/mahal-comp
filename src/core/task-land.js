@@ -6,7 +6,7 @@ import { approveToast } from './task-undo.js';
 import { PLACES, canLand, placeBlock } from '../shared/task-land.js';
 
 const own = text => h('b', { class: 'no-dialect', dir: 'auto' }, text);
-const NOTE = { library: 'الملفات تظهر في مكتبة الاستوديو، ومنها نسخة على الدرايف', site: 'قسم بنرات المتجر في المكتبة، بمقاس الكمبيوتر والموبايل', product: 'الصور تتضاف للمنتج أو تبدّل صوره', newProduct: 'يفتح طلب في إضافة المنتجات ومعاه الملفات', piece: 'الملفات تتربط بفيديو أو بوست في الخطة' };
+const NOTE = { library: 'الملفات تظهر في مكتبة الإبداع، ومنها نسخة على الدرايف', site: 'قسم بنرات المتجر في المكتبة، بمقاس الكمبيوتر والموبايل', product: 'الصور تتضاف للمنتج أو تبدّل صوره', newProduct: 'يفتح طلب في إضافة المنتجات ومعاه الملفات', piece: 'الملفات تتربط بفيديو أو بوست في الخطة' };
 const land = (store, id, more) => store.call('taskFile', { action: 'land', id, ...more });
 const nameOf = p => [`${PLACES[p.kind].icon} ${PLACES[p.kind].name}`, p.label ? [': ', own(p.label)] : null];
 const said = p => `📍 نزل في ${PLACES[p.kind].name}${p.label ? `: ${p.label}` : ''}`;
@@ -56,8 +56,8 @@ export async function approved(store, t, after, r) {
 // اللينك اللي بيفتح المكان نفسه
 function go(l, t) {
   const b = t.brandId, set = (k, v) => sessionStorage.setItem(k, v);
-  if (l.kind === 'site') return { href: `#/${b}/content`, run: () => { set('mahal_tab', 'content:content-media'); set('mahal_lib', JSON.stringify({ sec: 'site', open: t.id })); } };
-  if (l.kind === 'library' || l.kind === 'piece') return { href: `#/${b}/content`, run: () => { if (l.kind === 'library') { set('mahal_tab', 'content:content-media'); } } };
+  if (l.kind === 'site') return { href: `#/${b}/library`, run: () => { set('mahal_lib', JSON.stringify({ sec: 'site', open: t.id })); } };
+  if (l.kind === 'library' || l.kind === 'piece') return { href: `#/${b}/${l.kind === 'library' ? 'library' : 'content'}`, run: () => {} };
   return { href: `#/${b}/products`, run: () => { if (l.kind === 'newProduct') { set('mahal_tab', 'journey:reqs'); set('mahal_jopen', JSON.stringify({ code: l.id, kind: 'req' })); } } };
 }
 // سطر المكان في كارت المهمة. sees(module): اللي فاتح الكارت ليه دور في القسم ده؟

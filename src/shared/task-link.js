@@ -3,17 +3,18 @@
 // على الأصلية: kids = [{ id, title, assignee, assigneeName, due, key, label }] (نسخة بتتجدد مع كل حركة)، وعلى الموزّعة: parentId.
 // صاحب الأصلية هو اللي بيربط ويفك، ومهام نزّلها هو بس. عنوان الأصلية مابيتكتبش على الموزّعة، عشان الموظف مايشوفش مهمة مديره.
 import { taskStage } from './task-stage.js';
+import { EDIT_TASK, pieceHref } from './piece-chat.js';
 
 export const MAX_KIDS = 20;
 // مهام بتتعمل وتتقفل لوحدها من مكان تاني (خطة المحتوى، النشر اليدوي، الطلب المحوّل، التصعيد)
-const AUTO = ['plan', 'socialHand', 'handoff', 'escalation'];
+const AUTO = ['plan', EDIT_TASK, 'socialHand', 'handoff', 'escalation'];
 const alive = t => !!t && !t.done && !t.cancelled;
 
 // «▶️ شغال عليها»: صاحب المهمة بس، وهي مفتوحة
 export const canStart = (t, email) => alive(t) && t.assignee === email && t.ref?.kind !== 'handoff';
 // مهمة خطة المحتوى: شغلها ورفعه في الاستوديو. الكتابة والمراجعة والاعتماد من الخطة، والتصوير والتصميم من «مطلوب مني»
-export const planHref = t => (t?.ref?.kind === 'plan' && t.brandId ? `#/${t.brandId}/content/content:${/~plan_/.test(String(t.id)) ? 'content-plan' : 'content-mine'}` : '');
-export const planLabel = t => (/~plan_/.test(String(t?.id)) ? '📅 افتح الخطة' : /-(final|raw)_ok(~|$)/.test(String(t?.id)) ? '✅ افتح الشغل واعتمده' : '🎬 افتح الشغل وارفعه');
+export const planHref = t => (t?.ref?.kind === EDIT_TASK && t.brandId ? pieceHref(t.brandId, t.ref.piece) : t?.ref?.kind === 'plan' && t.brandId ? `#/${t.brandId}/content/content:${/~plan_/.test(String(t.id)) ? 'content-plan' : 'content-mine'}` : '');
+export const planLabel = t => (t?.ref?.kind === EDIT_TASK ? '✏️ افتح القطعة وعدّلها' : /~plan_/.test(String(t?.id)) ? '📅 افتح الخطة' : /-(final|raw)_ok(~|$)/.test(String(t?.id)) ? '✅ افتح الشغل واعتمده' : '🎬 افتح الشغل وارفعه');
 export const canHoldKids = (t, email) => alive(t) && t.assignee === email && t.ref?.kind !== 'handoff';
 export const canBeKid = (t, email) => alive(t) && t.by === email && t.assignee !== email && !t.parentId && !AUTO.includes(t.ref?.kind);
 

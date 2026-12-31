@@ -181,7 +181,7 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   li.append(h('div', {},
     inList ? (t.brandId && !isHandPost(t) ? h('a', { class: 'td-open', href: `#/${t.brandId}/${t.module || 'home'}` }, 'افتح مكان الشغل ←') : null) : h(t.brandId && !isHandPost(t) ? 'a' : 'b', t.brandId && !isHandPost(t) ? { class: 'task-title', href: `#/${t.brandId}/${t.module || 'home'}` } : {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
-      : t.ref && !isHandoff(t) && !['escalation', 'plan', 'socialHand'].includes(t.ref.kind) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
+      : t.ref && !isHandoff(t) && !['escalation', 'plan', 'pieceEdit', 'socialHand'].includes(t.ref.kind) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
     isHandoff(t) || t.contact ? handoffLinks(t, store) : null,
     t.assignNote ? h('div', { class: 'ho-why' }, '↪️ ', h('b', { class: 'no-dialect' }, t.assignNote.byName || 'المدير'), ' وجّهها لك من ', h('b', { class: 'no-dialect' }, t.assignNote.from), t.assignNote.text ? [': ', h('b', { class: 'no-dialect', dir: 'auto' }, t.assignNote.text)] : null) : null,

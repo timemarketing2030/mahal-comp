@@ -29,7 +29,8 @@ export async function render(ctx) {
       const owners = st => team.filter(t => t.roles.includes(STAGES[st]?.[1])).map(t => t.name).join('، ');
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
       const shop = loadShop(ctx); // أقسام المتجر ومنتجاته لاختيار «الكامبين على إيه»
-      const today = ryToday(), openSet = new Set();
+      const today = ryToday(), openSet = new Set(), jump = sessionStorage.getItem('mahal_camp'); // جاي من داشبورد الإعلانات على كامبين بعينها
+      sessionStorage.removeItem('mahal_camp'); if (jump) openSet.add(jump);
       let showDone = false;
       const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
       const dialog = (...kids) => { const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
@@ -77,7 +78,7 @@ export async function render(ctx) {
           const closeB = h('button', { class: 'btn small' }, active ? '✅ اقفل الكامبين' : '↩️ افتحها تاني');
           closeB.onclick = async () => { if (active && g.working && !await uiConfirm(`تقفل الكامبين؟ لسه فيه ${g.working} قطعة شغالة.`, { ok: 'اقفل الكامبين' })) return; run(closeB, msg, 'campClose', { id: c.id, reopen: !active }); };
           const overdue = active && M.day(c.due) && M.day(c.due) < today;
-          return h('div', { class: 'card camp-card' },
+          return h('div', { class: 'card camp-card', 'data-camp': c.id },
             h('div', { class: 'ff-o-head' }, h('b', { style: 'font-size:1.05em' }, '📣 ', c.name), h('span', { class: 'chip', style: active ? '' : 'color:#1b7a3d' }, active ? 'شغالة' : 'مقفولة ✓'),
               g.late ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, `${g.late} متأخرة`) : null, g.held ? h('span', { class: 'chip', style: 'color:#b3261e' }, `⏸ ${g.held} موقوفة`) : null),
             h('div', { class: 'small muted' }, [M.day(c.due) ? 'الميعاد ' + M.day(c.due) + (overdue ? ' (فات)' : '') : '', c.by_name ? 'فتحها ' + c.by_name : ''].filter(Boolean).join(' · ')),
@@ -95,13 +96,15 @@ export async function render(ctx) {
           close = dialog(h('b', {}, 'كامبين جديدة'), field('الاسم', name), pick.el, field('الميعاد', due), terms.el, go, msg); };
 
         root.replaceChildren(
-          h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, `📣 الكامبينات الشغالة: ${act.length}`),
+          h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, `📣 الكامبينز الشغالة: ${act.length}`),
             canCamp ? h('button', { class: 'btn primary', disabled: ro || null, title: ro ? 'الزرار ظاهر عنده وشغال؛ مقفول هنا عشان انت في وضع المشاهدة' : null, onclick: newCamp }, '➕ كامبين جديدة') : null,
             h('span', { class: 'small muted' }, 'الشغل على كل قطعة (كتابة، تصوير، اعتماد الإعلانات) من «مطلوب مني».')),
           ...(act.length ? act.map(campCard) : [h('div', { class: 'card' }, empty('مفيش كامبينات شغالة دلوقتي.'))]),
-          ...(old.length ? [h('details', { class: 'card', open: showDone, ontoggle: e => { showDone = e.target.open; } }, h('summary', {}, h('strong', {}, `الكامبينات المقفولة (${old.length})`)), old.map(campCard))] : []));
+          ...(old.length ? [h('details', { class: 'card', open: showDone, ontoggle: e => { showDone = e.target.open; } }, h('summary', {}, h('strong', {}, `الكامبينز المقفولة (${old.length})`)), old.map(campCard))] : []));
       };
+      if (jump) showDone = true;
       await draw();
+      if (jump) requestAnimationFrame(() => [...root.querySelectorAll('.camp-card')].find(x => x.dataset.camp === jump)?.scrollIntoView({ block: 'start' }));
     } catch (e) { root.replaceChildren(h('p', { class: 'err' }, '⚠️ مقدرتش أقرا داتا الاستوديو: ', e.message)); }
   })();
   return root;

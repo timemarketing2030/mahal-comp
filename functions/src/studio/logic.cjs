@@ -130,6 +130,7 @@ function doPost(e) {
       case 'campNote': data = withLock(() => campNote(user, p)); break;
       case 'ideaNote': data = withLock(() => ideaNote(user, p)); break;
       case 'campHold': data = withLock(() => campHold(user, p)); break;
+      case 'campLink': data = withLock(() => campLink(user, p)); break;
       case 'campClose': data = withLock(() => campClose(user, p)); break;
       case 'addIdea': data = withLock(() => addIdea(user, p)); break;
       case 'decide':  data = withLock(() => decide(user, p)); break;
@@ -137,6 +138,8 @@ function doPost(e) {
       case 'save':    data = withLock(() => saveFields(user, p, false)); break;
       case 'advance': data = withLock(() => saveFields(user, p, true)); break;
       case 'sendBack':data = withLock(() => sendBack(user, p)); break;
+      case 'pieceEdit':data = withLock(() => pieceEdit(user, p)); break;
+      case 'editUndo':data = withLock(() => editUndo(user, p)); break;
       case 'reschedule': data = withLock(() => reschedule(user, p)); break;
       case 'snooze': data = withLock(() => snoozeIdea(user, p)); break;
       case 'archiveIdea': data = withLock(() => archiveIdea(user, p)); break;
@@ -709,10 +712,32 @@ function sendBack(user, p) {
   if (!BACK[o.stage]) throw new Error('مينفعش ترجّع من المرحلة دي');
   if (!can(user, st.role)) throw new Error('المرحلة دي مش عندك');
   if (!p.note) throw new Error('اكتب سبب الإرجاع');
-  const to = BACK[o.stage];
+  const to = BACK[o.stage], st0 = o.stage;
   o.review_note = p.note;
   setStage(o, to);
   o.log.push(logEntry(user, 'رجّعها لـ ' + STAGES[to].label + ' — ' + p.note));
+  o.deadlines = Object.assign({}, o.deadlines, { back: [st0, user.email, o.stage_since].join('|') });
+  return writeIdea(g.row, o);
+}
+// كلام المعتمد في شات القطعة: وهي مستنية اعتماده = بترجع للموظف بالكلام. وهي عند الموظف خلاص = بيتزاد على المطلوب منه
+const EDIT_FROM = ['review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'];
+function pieceEdit(user, p) {
+  if (!p.note) throw new Error('اكتب التعديل المطلوب');
+  const note = String(p.note).slice(0, 1500), g = getIdea(p.id), o = g.obj;
+  if (EDIT_FROM.indexOf(o.stage) >= 0) return sendBack(user, { id: p.id, note: note });
+  if (!EDIT_FROM.some(k => BACK[k] === o.stage && can(user, STAGES[k].role))) throw new Error('التعديل بينزل من اللي بيعتمد القطعة، وهي شغالة');
+  o.review_note = [o.review_note, note].filter(Boolean).join('\n').slice(-3000);
+  o.log.push(logEntry(user, '✏️ تعديل زيادة: ' + note));
+  return writeIdea(g.row, o);
+}
+// تراجع عن آخر إرجاع: اللي رجّعها بس، والموظف لسه ماسلّمش
+function editUndo(user, p) {
+  const g = getIdea(p.id), o = g.obj, b = String((o.deadlines || {}).back || '').split('|');
+  if (!STAGES[b[0]] || b[1] !== user.email || b[2] !== String(o.stage_since) || BACK[b[0]] !== o.stage) throw new Error('القطعة اتحركت بعد ما رجّعتها، فالتراجع مابقاش ينفع');
+  setStage(o, b[0]);
+  o.review_note = '';
+  o.deadlines = Object.assign({}, o.deadlines); delete o.deadlines.back;
+  o.log.push(logEntry(user, 'اتراجع عن التعديل، ورجعت لـ ' + STAGES[b[0]].label));
   return writeIdea(g.row, o);
 }
 
@@ -994,7 +1019,7 @@ function orgSaveMember(user, p) {
 
 // ======= الكامبينات =======
 const SH_CAMP = 'الكامبينات';
-const CAMP_HEAD = ['id', 'name', 'product', 'due', 'note', 'by_email', 'by_name', 'created_at', 'status', 'target'];
+const CAMP_HEAD = ['id', 'name', 'product', 'due', 'note', 'by_email', 'by_name', 'created_at', 'status', 'target', 'ads'];
 function campSheet() {
   const ss = SS();
   let sh = ss.getSheetByName(SH_CAMP);
@@ -1003,7 +1028,7 @@ function campSheet() {
     sh.getRange(1, 1, 1, CAMP_HEAD.length).setValues([CAMP_HEAD]).setFontWeight('bold').setBackground('#efe6d6');
     sh.setFrozenRows(1); sh.setRightToLeft(true);
   }
-  if (String(sh.getRange(1, CAMP_HEAD.length).getValue()) !== 'target') sh.getRange(1, CAMP_HEAD.length).setValue('target');
+  ['target', 'ads'].forEach(k => { const c = CAMP_HEAD.indexOf(k) + 1; if (String(sh.getRange(1, c).getValue()) !== k) sh.getRange(1, c).setValue(k); });
   const ih = ideasSheet();
   if (String(ih.getRange(1, COLS.length).getValue()) !== 'campaign') ih.getRange(1, COLS.length).setValue('campaign').setFontWeight('bold').setBackground('#efe6d6');
   return sh;
@@ -1201,6 +1226,14 @@ function campHold(user, p) {
     o.log.push(logEntry(user, '▶ شغّلها تاني' + (p.note ? ' — ' + String(p.note) : '')));
   }
   return writeIdea(g.row, o);
+}
+// ربط الكامبين بحملاتها على منصات الإعلان (من داشبورد الإعلانات): «منصة:رقم» بفاصلة، و'-' = مش مربوطة بحاجة، وفاضي = بالاسم لوحده
+function campLink(user, p) {
+  if (!canCamp(user)) throw new Error('ربط الكامبين للإدارة والتسويق والمحتوى والمتابعة بس');
+  const ids = p.ads === '-' ? '-' : (Array.isArray(p.ads) ? p.ads : []).map(String).filter(x => /^[a-z]{2,12}:[\w.-]{1,60}$/.test(x)).slice(0, 30).join(',');
+  const sh = campSheet(), v = sh.getDataRange().getValues();
+  for (let i = 1; i < v.length; i++) if (String(v[i][0]) === String(p.id)) { sh.getRange(i + 1, CAMP_HEAD.indexOf('ads') + 1).setValue(ids); return { campaigns: campList() }; }
+  throw new Error('الكامبين مش موجودة');
 }
 // قفل الكامبين لما تخلص
 function campClose(user, p) {

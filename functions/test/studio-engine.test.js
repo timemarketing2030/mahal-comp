@@ -45,6 +45,14 @@ test('محرك الاستوديو: مسودة الخطة وكامبين جديد
   assert.equal(c.ok, true, c.error);
 });
 
+test('الكامبينز: ربطها بحملات الإعلان من الاستوديو، وللي ليه حق فتح الكامبين بس', () => {
+  const { r, docs } = step(base(), 'campCreate', { name: 'دهن العود', due: '2027-01-20' }, 'a@x.test'), id = r.data.id;
+  assert.ok(run(docs, 'campLink', { id, ads: ['meta:1'] }, 'w@x.test').error);
+  const l = step(docs, 'campLink', { id, ads: ['meta:120211234567890123', 'x y', 'snap:ab-1'] }, 'a@x.test');
+  assert.equal(l.r.ok, true, l.r.error); assert.equal(l.r.data.campaigns[0].ads, 'meta:120211234567890123,snap:ab-1'); assert.equal(l.r.data.campaigns[0].status, 'active');
+  assert.equal(step(l.docs, 'campLink', { id, ads: '-' }, 'a@x.test').r.data.campaigns[0].ads, '-');
+});
+
 test('الاستوديو جوه المنصة: واجهة القراية بتفلتر بالشيت والتاريخ من قاعدة المنصة', async () => {
   const { remoteDb, studioNative } = await import('../../src/core/remote.js');
   const data = { rows: [{ id: 'team__w@x.test', s: 'الفريق', v: ['w@x.test'] }, { id: 'ideas__f1', s: 'الأفكار', v: [] }], chat: [{ id: 'a', at: '2027-01-05T10:00:00.000Z' }, { id: 'b', at: '2026-12-01T10:00:00.000Z' }] };

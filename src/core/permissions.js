@@ -113,7 +113,7 @@ export function modulesFor(member, brand, { raw = false } = {}) {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
     if (m.id === 'orders' && page) return true;
-    if (!raw && m.scope === 'brand' && [m.id, m.parent, m.under].some(id => id && sectionHidden(brand, id))) return false;
+    if (!raw && m.scope === 'brand' && [m.id, m.parent, m.under, m.kin].some(id => id && sectionHidden(brand, id))) return false;
     // managersOnly: للمالك ومدير النظام ومدير البراند ده دايمًا (حتى لو «يركّز على» أقسام تانية)
     if (m.managersOnly) return roleIn(member, brand.id, m.id) === 'manager';
     if (only && m.id === 'channels') return false;
@@ -124,7 +124,7 @@ export function modulesFor(member, brand, { raw = false } = {}) {
     if (m.brandManager) return !!(member?.isAdmin || member?.brands?.[brand.id]?.manager === true);
     // brandLeaders: مدير البراند ده، أو مدير أي قسم مفعّل فيه (مهام الفريق)
     if (m.brandLeaders) return leadsBrand(member, brand);
-    if (m.scope === 'brand' && !m.always && !m.central && !inFocus(member, brand.id, m.parent || m.id)) return false;
+    if (m.scope === 'brand' && (m.kin || !m.always) && !m.central && !inFocus(member, brand.id, m.kin || m.parent || m.id)) return false;
     if (m.scope === 'workspace') {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند

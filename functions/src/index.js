@@ -87,6 +87,7 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { piecePing, pieceHref } from './piece-chat.js';
 import { COLS, STAGES } from './studio/engine.js';
 import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
@@ -1406,7 +1407,9 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك تكتب هنا.');
   if (!chat.canPost(me, id, doc)) throw new HttpsError('permission-denied', doc?.closed || 'الأخبار للقراية بس. اكتب في شات البراند.');
   // غرفة مهمة: التنبيه للي شغالين عليها بس، والضغط عليه بيفتح كارت المهمة
-  const roomTask = doc?.task ? (await db.doc(`${WS}/tasks/${doc.task}`).get()).data() : null, roomLink = doc?.task ? '#/all/mytasks/task-' + encodeURIComponent(doc.task) : '';
+  const roomTask = doc?.task ? (await db.doc(`${WS}/tasks/${doc.task}`).get()).data() : null, roomLink = doc?.task ? '#/all/mytasks/task-' + encodeURIComponent(doc.task) : doc?.piece ? pieceHref(doc.brandId, doc.piece) : '';
+  // شات قطعة استوديو: «تعديل» = دالة studio بعتت للموظف إشعاره ومهمته، فالرسالة نفسها من غير إشعار تاني
+  const pieceEdit = !!doc?.piece && req.data?.edit === true && !req.data?.sticker, ping = roomTask ? talkTo(roomTask, me.email) : doc?.piece ? piecePing(doc, me.email) : null;
   const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
   if (info.kind === 'dm' && !info.members.every(e => members.some(m => m.email === e))) throw new HttpsError('failed-precondition', 'الشخص ده مش في الفريق.');
   const now = new Date();
@@ -1438,7 +1441,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // «📝 تودو» من الشات: كذا مهمة لنفس الشخص في كارت واحد بيتحدّث لوحده
   const tids = sticker || fwd ? [] : chat.todoIds(req.data?.taskIds);
   const tasks = tids.length ? chat.todoLines((await db.getAll(...tids.map(x => db.doc(`${WS}/tasks/${x}`)))).map(d => d.exists ? { id: d.id, ...d.data() } : null), me.email, a => members.some(m => m.email === a && chat.canChat(m, id, doc))) : null;
-  const msg = { from: me.email, name: me.name || me.email, text, ...(tasks ? { tasks } : {}), ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), ...(poll ? { poll } : {}), at: now };
+  const msg = { from: me.email, name: me.name || me.email, text, ...(tasks ? { tasks } : {}), ...(sticker ? { sticker } : {}), ...(file ? { file } : {}), ...(mentions.length ? { mentions } : {}), ...(reply ? { reply } : {}), ...(task ? { task } : {}), ...(link ? { link } : {}), ...(links.length ? { links } : {}), ...(fwd ? { fwd: true } : {}), ...(poll ? { poll } : {}), ...(pieceEdit ? { edit: true } : {}), at: now };
   // خيط: الرد بيتحفظ مربوط بأول رسالة في الموضوع، ومابيظهرش في الشات الرئيسي إلا لو echo
   const tReq = String(req.data?.thread || '');
   let root = null, rootId = null;
@@ -1465,12 +1468,12 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
     }
   }
   await ref.set({ kind: info.kind, ...(info.kind === 'dm' ? { members: info.members } : {}), ...(info.brandId ? { brandId: info.brandId } : {}), ...(info.module ? { module: info.module } : {}),
-    lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email, ...(roomTask ? { ping: talkTo(roomTask, me.email) } : {}), ...(mentions.length ? { mentionAt: Object.fromEntries(mentions.map(e => [e, now])) } : {}) }, { merge: true });
+    lastAt: now, lastText: preview.slice(0, 140), lastFrom: me.email, lastName: me.name || me.email, ...(ping ? { ping } : {}), ...(doc?.piece ? { talkers: FieldValue.arrayUnion(me.email) } : {}), ...(mentions.length ? { mentionAt: Object.fromEntries(mentions.map(e => [e, now])) } : {}) }, { merge: true });
   if (roomTask) await db.doc(`${WS}/tasks/${doc.task}`).update({ talkN: FieldValue.increment(1), talkAt: now, talkers: FieldValue.arrayUnion(me.email) }).catch(e => console.warn('room task', e.message));
   // push لكل اللي يقدر يشوف الشات، ماعدا الباعت واللي كاتمه
   const prefs = await db.collection(`${WS}/chatPrefs`).get();
   const muted = new Set(prefs.docs.filter(d => (d.data().muted || []).includes(id)).map(d => d.id));
-  const to = chat.chatRecipients(members, id, doc, me.email, muted).filter(e => !mentions.includes(e) && (!roomTask || talkTo(roomTask, me.email).includes(e)));
+  const to = chat.chatRecipients(members, id, doc, me.email, muted).filter(e => !mentions.includes(e) && !pieceEdit && (!ping || ping.includes(e)));
   const where = info.kind === 'dm' ? '' : ` · ${doc?.name || String(req.data?.title || '').slice(0, 60) || 'الشات'}`;
   notifyUsers(to, { type: 'chat', pushOnly: true, tag: 'chat-' + id.slice(0, 50), title: `💬 ${me.name || me.email}${where}`, body: preview.slice(0, 300), link: roomLink || '#/all/chat/' + encodeURIComponent(id) }, { email: me.email, name: me.name || '' })
     .catch(e => console.warn('chat push', e.message));
@@ -1635,6 +1638,7 @@ export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   if (id) {
     const d = (await db.doc(`${WS}/chats/${id}`).get()).data();
     if (!d || d.kind !== 'group' || (d.createdBy !== me.email && !me.isOwner && !me.isAdmin)) throw new HttpsError('permission-denied', 'اللي عمل الجروب أو المدير بس يعدّله.');
+    if (d.piece) throw new HttpsError('failed-precondition', 'الناس في شات القطعة بيتحددوا من أدوار الاستوديو.');
     if (d.task) throw new HttpsError('failed-precondition', 'الناس في شات المهمة بيتضافوا ويتشالوا من كارت المهمة نفسه.');
     await db.doc(`${WS}/chats/${id}`).update({ name, members: list });
   } else {

@@ -49,7 +49,7 @@ const FROM = { raw: '🎥 خام', ref: '🔗 مرجع' };
 export function look(p, ctx, { cls = '', blank = '', tag = '', onopen, day = '' } = {}) {
   const l = lookOf(p), f = l?.files[0], [text, tone] = ({ work: WORK_TAG, raw: RAW_TAG })[l?.how]?.[p.stage] || [];
   const face = f ? pic(f) : h('span', { class: 'pg-e', 'aria-hidden': 'true' }, blank || (String(p.needs_shoot) === 'لا' ? '🎨' : '🎥')), from = h('span', { class: 'pg-from', hidden: !FROM[l?.how] }, FROM[l?.how] || '');
-  const box = h('div', { class: `wk ${cls}${l?.how === 'work' ? '' : ' soft'}`, onclick: e => { if (onopen) return; if (l) { e.stopPropagation(); viewFiles(l.files, f.id); } } }, face,
+  const box = h('div', { class: `wk ${cls}${l?.how === 'work' ? '' : l?.how === 'raw' ? ' raw' : ' soft'}`, onclick: e => { if (onopen) return; if (l) { e.stopPropagation(); viewFiles(l.files, f.id); } } }, face,
     day ? h('span', { class: 'pg-d' }, day) : null, l?.files.length > 1 && l.how === 'work' ? h('span', { class: 'wk-n' }, `${l.files.length} 🖼️`) : null, from, text ? h('span', { class: 'wk-tag ' + tone }, tag || text) : null,
     f?.kind === 'video' ? h('button', { type: 'button', class: 'wk-play', title: 'شغّل الفيديو', 'aria-label': 'شغّل الفيديو', onclick: e => { e.stopPropagation(); playIn(box, f); } }, '▶') : null);
   if (!f && p.product) productPics(ctx).then(m => { const u = m.get(key(p.product)); if (!u) return; face.replaceWith(h('img', { src: u, alt: '', loading: 'lazy', onerror: e => e.target.replaceWith(face) })); from.textContent = '🏷️ المنتج'; from.hidden = false; }).catch(() => {});
@@ -64,7 +64,7 @@ export function workCell(p, ctx, { day, title, sub, note, tag, late, blank, quic
 export function workStrip(p) {
   const l = workFiles(p), raw = rawFiles(p), ref = refFiles(p); if (!l.length && !raw.length && !ref.length) return null;
   const row = (t, f) => f.length ? h('div', {}, h('small', { class: 'muted' }, t), h('div', { class: 'wk-row' }, f.map(x => tile(x, f, 'wk-mini')))) : null;
-  return h('div', { class: 'wk-strip' }, l.length ? workCover(p, 'wk-big') : null, l.length > 1 ? row('كل الملفات', l) : null, !l.length && raw.length ? tile(raw[0], raw, 'wk-cover wk-big', RAW_TAG[p.stage] ? h('span', { class: 'wk-tag wait' }, RAW_TAG[p.stage][0]) : null) : null, l.length || raw.length > 1 ? row('ملفات التصوير (خام)', raw) : null, row('المرجع', ref));
+  return h('div', { class: 'wk-strip' }, l.length ? workCover(p, 'wk-big') : null, l.length > 1 ? row('كل الملفات', l) : null, !l.length && raw.length ? tile(raw[0], raw, 'wk-cover wk-big', RAW_TAG[p.stage] ? h('span', { class: 'wk-tag ' + RAW_TAG[p.stage][1] }, RAW_TAG[p.stage][0]) : null) : null, l.length || raw.length > 1 ? row('ملفات التصوير (خام)', raw) : null, row('المرجع', ref));
 }
 export const filePic = it => { const f = fileView({ ...it, file_id: it.file_id || '' }); return h('span', { class: 'wk-fill' }, pic(f), f.kind === 'video' ? h('span', { class: 'wk-play', 'aria-hidden': 'true' }, '▶') : null); };
 export const openFile = it => { const f = fileView({ ...it, file_id: it.file_id || '' }); viewFiles([f], f.id); };

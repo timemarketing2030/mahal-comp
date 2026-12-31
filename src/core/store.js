@@ -259,6 +259,7 @@ function demoStore() {
         if (data.action === 'make') { const L = data.layout; if (!box[data.month] || data.remake) box[data.month] = { id: 'demo', url: 'https://docs.google.com/spreadsheets/', v: [[L.title], L.header, ...L.sections.flatMap(x => [[x.name], ...x.rows])] }; save(); return { id: 'demo', url: box[data.month].url, created: true }; }
         const v = box[data.month]?.v || []; return { values: [...v, v[1].map((_, i) => i === 3 ? 'سطر اتكتب في الشيت' : '')], url: box[data.month]?.url };
       }
+      if (name === 'studio' && ['room', 'pieceEdit', 'editUndo', 'sendBack'].includes(data.action)) return { data: (await import('../demo/piece-chat.js')).demoPiece(db, user, data, save) };
       if (name === 'studio' && /^results/.test(data.action)) { const r = await (await import('../demo/results.js')).demoResults(db, data); save(); return { data: r }; }
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة
@@ -274,7 +275,7 @@ function demoStore() {
         return { currency: 'SAR', from: data.from, to: data.to, picked: false, accounts: [{ key: 'meta_demo', platform: 'meta', name: 'حساب ميتا تجريبي' }],
           totals: { ...T(1), csOrders: 3, csRevenue: 930 }, prev: { ...T(0.9), roas: 2.2 }, byDay, salesByDay,
           platforms: [{ platform: 'meta', spend: sp * 0.7, purchases: pu * 0.6, value: va * 0.65, roas: 1.95, cpa: 95 }, { platform: 'snap', spend: sp * 0.3, purchases: pu * 0.4, value: va * 0.35, roas: 2.45, cpa: 60 }],
-          campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
+          campaigns: [{ platform: 'meta', campaignId: 'c1', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', campaignId: 'c2', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
           store: aggregateStore(Object.fromEntries(ds.map((d, i) => [d, { src: 'store', visits: 1200 + (i * 91) % 300, addToCart: 55 + i % 9, cartViews: 44 + i % 7, checkouts: 25 + i % 5, orders: 9 + i % 4,
             sources: [{ name: 'google', visits: 470, orders: 5, sales: 1016.5 }, { name: 'direct', visits: 732, orders: 3, sales: 994.8 }], plats: { google: { visits: 238, orders: 5, sales: 1016.5 }, snap: { visits: 90, orders: 1, sales: 210 } },
             cities: [{ name: 'الرياض', sales: 900 }, { name: 'جدة', sales: 640 }], pays: [{ name: 'مدى', orders: 5, sales: 1100 }, { name: 'تمارا', orders: 3, sales: 700 }] }])), data.from, data.to), prevStore: null,

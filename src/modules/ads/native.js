@@ -2,6 +2,7 @@
 // كل الأرقام من Firebase (adsDashboard على السيرفر)، مفيش شيت ولا سكريبت.
 import { h, empty, money } from '../../core/ui.js';
 import { uiError } from '../../core/dialog.js';
+import { studioCamps } from './studio-camps.js';
 import { storeCard } from './store-card.js';
 import { goalsCfg, settledTo, settledRoas, monthPlan, yearRows } from './goals-model.js';
 import { byAdCampaign } from '../influencers/model.js';
@@ -54,7 +55,8 @@ function trend(days, cur, notes = {}) {
   return box;
 }
 
-export async function nativeDashboard({ store, brand, member }, legacy) {
+export async function nativeDashboard(ctx, legacy) {
+  const { store, brand, member } = ctx, studio = studioCamps(ctx); // الكامبينز من الاستوديو: قراية واحدة، والأرقام بتتغير مع الفترة
   if (!ui.from) [ui.from, ui.to] = PRESETS[ui.preset][1]();
   const wrap = h('div', { class: 'ads-native' });
   const show = (...xs) => wrap.replaceChildren(...xs.flat(Infinity).filter(x => x != null && x !== false && x !== ''));
@@ -71,7 +73,7 @@ export async function nativeDashboard({ store, brand, member }, legacy) {
     const m = v => money(v, r.currency), t = r.totals, p = r.prev;
     const shop = storeCard(r, { m, delta, admin: !!member?.isAdmin, spanDays: Math.round((Date.parse(r.to) - Date.parse(r.from)) / 864e5) + 1 });
     if (!r.accounts.length) {
-      show(bar, shop, empty('مفيش حساب إعلاني متربط بالبراند ده. اربطه من إدارة البراند ← الإعلانات.'), legacy || '');
+      show(bar, shop, studio.card([], m), empty('مفيش حساب إعلاني متربط بالبراند ده. اربطه من إدارة البراند ← الإعلانات.'), legacy || '');
       return;
     }
     const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));
@@ -144,7 +146,7 @@ export async function nativeDashboard({ store, brand, member }, legacy) {
     show(bar,
       r.errors.length ? h('div', { class: 'acc-warn' }, r.errors.map(e => h('p', {}, '⚠️ ', e))) : null,
       r.currencies.length ? h('p', { class: 'err small' }, `⚠️ فيه حساب بعملة ${r.currencies.join('، ')} واتحسب من غير تحويل.`) : null,
-      settle, kpis, csNote, goals, seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), shop, h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
+      settle, kpis, csNote, goals, studio.card(r.campaigns, m), seasonsCard(brand, load), trend(days, r.currency, r.notes || {}), shop, h('h4', {}, 'المنصات'), plats, chans, srcs, unm,
       notesList,
       daily ? [h('h4', {}, 'يوم بيوم'), daily] : null,
       year,

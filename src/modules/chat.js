@@ -13,9 +13,9 @@ import { canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-u
 import { undoToast } from '../core/undo.js';
 import { orderify, setOrderCtx } from './chat-order.js';
 import { newTodo, todoCard } from './chat-todo.js';
-import { pageDir } from '../core/dialect.js';
+import { viewFiles } from '../core/file-view.js';
+import { pieceHref } from '../shared/piece-chat.js';
 
-const rtl = () => pageDir() === 'ltr' ? -1 : 1; // اتجاه «اللي بعدها» في الصور
 
 const when = iso => {
   if (!iso) return '';
@@ -120,6 +120,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     const mine = s.mine.map(c => c.kind === 'dm'
       ? { id: c.id, name: dmName(c.id, s.email, people), dm: c.id.split('~').slice(1).find(x => x !== s.email), group: 'رسايل خاصة', doc: c }
       : c.task ? { id: c.id, name: c.name || 'مهمة', icon: '📋', group: 'المهام', task: c.task, brandId: chatBrand(c.id, c), doc: c }
+      : c.piece ? { id: c.id, name: c.name || 'قطعة', icon: '🎬', group: 'المهام', task: c.piece, piece: c.piece, brandId: chatBrand(c.id, c), doc: c } // شات قطعة استوديو (كارتها)
       : isMeet(c) ? { id: c.id, name: c.name.slice(2).trim() || 'اجتماع', icon: '📞', group: 'جروبات', meet: true, brandId: chatBrand(c.id, c), doc: c }
       : { id: c.id, name: c.name || 'جروب', icon: '👥', group: 'جروبات', brandId: chatBrand(c.id, c), doc: c });
     return [...ch, ...mine];
@@ -283,7 +284,16 @@ export async function render({ store, member, user, brand = null, brands = [], e
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
     };
     const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; replyFrom = null; setCtx(); syncSend(); };
+    // كارت القطعة: المعتمد بيختار كلامه ينزل تعديل للموظف (الأساس) ولا كلام بس. room.edit = { who, onEdit(note) }
+    let asEdit = !!room?.edit;
+    const editBar = room?.edit && write ? h('div', { class: 'chat-as', role: 'group', 'aria-label': 'نوع الرسالة' }) : null;
+    const paintAs = () => editBar?.replaceChildren(...[[true, '✏️ تعديل ينزل لـ' + room.edit.who], [false, '💬 كلام بس']].map(([v, t]) => h('button', { type: 'button', class: asEdit === v ? 'on' : '', 'aria-pressed': String(asEdit === v), onclick: () => { asEdit = v; paintAs(); input.focus(); } }, t)));
+    paintAs(); if (editBar) input.placeholder = 'اكتب التعديل…';
     const post = async (text, extra = {}) => {
+      if (editBar && asEdit && !extra.sticker && !extra.poll) { if (!await sayIt(text, { ...extra, edit: true })) return false; await room.edit.onEdit(text || (/^audio\//.test(extra.file?.type) ? '🎤 تعديل بالصوت، اسمعه في شات القطعة' : '📎 تعديل بملف، شوفه في شات القطعة')); return true; }
+      return sayIt(text, extra);
+    };
+    const sayIt = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
       try { stopTyping?.(); await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : replyFrom && !extra.sticker ? { replyFrom: replyFrom.from } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}), ...(aboutMulti && !extra.sticker ? { ...(aboutMulti.links.length ? { links: aboutMulti.links } : {}), ...(aboutMulti.tasks[0] ? { taskId: aboutMulti.tasks[0].id } : {}) } : {}) });
         if (aboutMulti && !extra.sticker) { const more = aboutMulti.tasks.slice(1); aboutMulti = null; for (const t of more) await store.chatSend(id, '📋 ' + t.title, e.name, { taskId: t.id }).catch(() => {}); } replyTo = null; if (!extra.sticker) { aboutTask = null; aboutLink = null; replyFrom = null; } setCtx(); return true; }
@@ -683,7 +693,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     } }, muted ? '🔕' : '🔔');
     const edit = e.group === 'جروبات' && (e.doc?.createdBy === s.email || boss)
       ? h('button', { class: 'link', title: 'الأعضاء', onclick: () => groupForm(e) }, '✏️') : null;
-    const toCard = e.task && !embed ? h('button', { class: 'link', title: 'افتح كارت المهمة', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋') : null;
+    const toCard = e.piece && !embed ? h('a', { class: 'link', title: 'افتح كارت القطعة', href: pieceHref(e.brandId, e.piece) }, '🎬') : e.task && !embed ? h('button', { class: 'link', title: 'افتح كارت المهمة', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋') : null;
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
@@ -776,7 +786,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
         h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, toCard, findBtn, edit, mute));
     paintSub();
     pane.replaceChildren(head, selHead,
-      pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
+      pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar, editBar || '',
       recBar, write ? inputRow : h('div', { class: 'chat-ro' }, closed ? '🔒 ' + closed : '📰 الأخبار للقراية بس. لو عندك رد اكتبه في شات البراند.'), alertBox, noteBox, thr);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
@@ -909,6 +919,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     // ↪️ تحويل لمحادثة أو أكتر (لحد 5): المحتوى بيتنقل من الرسالة الأصلية على السيرفر
     // 📄 الملف بيتفتح جوه الشات (PDF ووورد وإكسل وباوربوينت وفيديو ونص) من غير ما يطلّعك لصفحة تانية
     function viewFile(f) {
+      if (/^video\//.test(f.type || '') && last.some(x => x.file?.url === f.url)) return viewImg(f.url);
       document.querySelector('.img-view')?.remove();
       const m = last.find(x => x.file?.url === f.url);
       const t = f.type || '', name = f.name || 'ملف', ext = (name.split('.').pop() || '').toLowerCase();
@@ -916,8 +927,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       const pdf = /pdf/.test(t) || ext === 'pdf', text = /^text\//.test(t) || ['txt', 'csv', 'json'].includes(ext);
       // الكمبيوتر بيعرض الـ PDF بنفسه؛ الموبايل (أندرويد بالذات) لأ، فبنعرضه بقارئ جوجل. ملفات أوفيس بقارئ مايكروسوفت
       const gview = u => 'https://docs.google.com/viewer?embedded=true&url=' + encodeURIComponent(u);
-      const body = /^video\//.test(t) ? h('video', { class: 'fv-media', src: f.url, controls: true, playsinline: true })
-        : pdf ? h('iframe', { class: 'fv-frame', title: name, src: matchMedia('(hover:hover) and (pointer:fine)').matches ? f.url : gview(f.url) })
+      const body = pdf ? h('iframe', { class: 'fv-frame', title: name, src: matchMedia('(hover:hover) and (pointer:fine)').matches ? f.url : gview(f.url) })
         : office ? h('iframe', { class: 'fv-frame', title: name, src: 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(f.url) })
         : text ? h('iframe', { class: 'fv-frame fv-text', title: name, src: f.url })
         : h('div', { class: 'sv-file' }, h('div', { class: 'big' }, fileIcon(t)), h('b', {}, name), h('small', {}, fmtSize(f.size || 0)), h('small', { class: 'iv-n' }, 'الملف ده مايتفتحش هنا، نزّله وافتحه.'));
@@ -937,42 +947,10 @@ export async function render({ store, member, user, brand = null, brands = [], e
     }
     // 🖼️ الصورة بتفتح كبيرة جوه الشات (زي واتساب): تقليب بين صور المحادثة بالسحب أو الأسهم، تنزيل، تحويل، ورجوع بزرار الرجوع أو ✕ أو Esc
     function viewImg(url) {
-      document.querySelector('.img-view')?.remove();
-      const hid = hiddenHere(), imgs = last.filter(m => !m.deleted && !hid.includes(m.id) && /^image\//.test(m.file?.type || ''));
-      let i = Math.max(0, imgs.findIndex(m => m.file.url === url));
-      if (!imgs.length) return;
-      const pic = h('img', { class: 'iv-img', alt: '' }), who = h('b', {}), at = h('small', {}), cap = h('div', { class: 'iv-cap' }), count = h('small', { class: 'iv-n' });
-      const dl = h('a', { class: 'iv-btn', title: 'نزّل', target: '_blank', rel: 'noopener' }, '⬇️');
-      const prev = h('button', { class: 'iv-nav iv-prev', title: 'اللي قبلها', onclick: ev => { ev.stopPropagation(); go(-1); } }, '›');
-      const next = h('button', { class: 'iv-nav iv-next', title: 'اللي بعدها', onclick: ev => { ev.stopPropagation(); go(1); } }, '‹');
-      const show = () => {
-        const m = imgs[i]; pic.src = m.file.url; pic.alt = m.file.name || '';
-        who.textContent = m.from === s.email ? 'إنت' : (m.name || ''); at.textContent = when(m.at);
-        cap.textContent = m.text || ''; cap.hidden = !m.text; count.textContent = imgs.length > 1 ? `${i + 1} / ${imgs.length}` : '';
-        dl.href = m.file.url; dl.setAttribute('download', m.file.name || 'صورة');
-        prev.hidden = i <= 0; next.hidden = i >= imgs.length - 1;
-      };
-      // الشات بالعربي (يمين لشمال): «بعدها» = الأحدث
-      const go = d => { const j = i + d; if (j < 0 || j >= imgs.length) return; i = j; show(); };
-      let closed = false;
-      const close = (fromBack = false) => { if (closed) return; closed = true; view.remove(); document.removeEventListener('keydown', key); window.removeEventListener('popstate', onBack); if (!fromBack && history.state?.imgView) history.back(); };
-      const onBack = () => close(true);
-      const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(rtl()); else if (e.key === 'ArrowRight') go(-rtl()); };
-      const view = h('div', { class: 'img-view', role: 'dialog', 'aria-label': 'الصورة' },
-        h('div', { class: 'iv-head' },
-          h('button', { class: 'iv-btn', title: 'رجوع', onclick: () => close() }, '✕'),
-          h('div', { class: 'iv-who' }, who, at), count,
-          h('button', { class: 'iv-btn', title: 'حوّلها', onclick: () => { const m = imgs[i]; close(); forwardPick([m]); } }, '↪️'),
-          h('button', { class: 'iv-btn', title: 'روح للرسالة', onclick: () => { const m = imgs[i]; close(); jump(m.id); } }, '💬'), dl),
-        h('div', { class: 'iv-stage', onclick: e => { if (e.target === e.currentTarget) close(); } }, pic, prev, next), cap);
-      // سحب يمين/شمال على اللمس يقلّب، وسحب لتحت يقفل
-      let x0 = null, y0 = 0;
-      view.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } else x0 = null; }, { passive: true });
-      view.addEventListener('touchend', e => { if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx > 0 ? rtl() : -rtl()); else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close(); });
-      layer().append(view); document.addEventListener('keydown', key);
-      history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
-      show();
+      const hid = hiddenHere(), imgs = last.filter(m => !m.deleted && !hid.includes(m.id) && /^(image|video)\//.test(m.file?.type || ''));
+      const at = imgs.find(m => m.file.url === url); if (!at) return;
+      const files = imgs.map(m => ({ id: m.id, m, url: m.file.url, type: m.file.type, name: m.from === s.email ? 'إنت' : (m.name || ''), sub: when(m.at), text: m.text || '' }));
+      viewFiles(files, at.id, { actions: ({ m }) => [canFwd(m) ? ['↪️', 'حوّلها', () => forwardPick([m])] : null, ['💬', 'روح للرسالة', () => jump(m.id)]].filter(Boolean) });
     }
     const forwardPick = msgsToFwd => {
       closeMenu();
@@ -1072,6 +1050,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
         !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : pav(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
         h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : '') },
           pop, more,
+          m.edit && !m.deleted ? h('small', { class: 'msg-ed' }, '✏️ تعديل مطلوب') : null,
           m.fwd && !m.deleted ? h('small', { class: 'msg-fwd' }, '↪️ محوّلة') : null,
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           !inThr && m.thread && m.echo ? h('a', { class: 'msg-inthr', onclick: ev => { ev.stopPropagation(); openThread({ id: m.thread }); } }, '🧵 رد في موضوع · افتحه') : null,

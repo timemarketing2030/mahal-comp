@@ -65,7 +65,9 @@ export function rawFiles(p) {
 export const WORK_TAG = { final_ok: ['مستني الاعتماد', 'wait'], camp_ok: ['مستني الاعتماد', 'wait'], edit: ['لسه بيتعدّل', 'wait'], ready: ['معتمد ✓', 'ok'], camp_ready: ['معتمد ✓', 'ok'], published: ['اتنشر ✓', 'ok'], camp_done: ['خلص ✓', 'ok'] };
 
 // حالة التصوير الخام على صورته
-export const RAW_TAG = { raw_ok: ['مستني الاعتماد', 'wait'] };
+export const RAW_TAG = { shoot: ['اتصوّر ✓', 'ok'], raw_ok: ['مستني الاعتماد', 'wait'] };
+// القطعة عند التصوير وخامها مرفوع: اتصوّرت ولسه ماتبعتتش للاعتماد
+export const shot = p => p.stage === 'shoot' && rawFiles(p).length > 0;
 
 // مفيش شغل لسه: لينك المرجع نفسه (يوتيوب، تيك توك، إنستجرام، درايف، صورة) بيبان وبيشتغل، والمنشور لو اتنشر
 export function refFiles(p) {

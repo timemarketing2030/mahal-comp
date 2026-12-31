@@ -7,6 +7,7 @@ import { h, empty, brandLabel } from '../../core/ui.js';
 import { uiSheet, uiError } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import { localPhone } from '../../core/phone-model.js';
+import { viewFiles } from '../../core/file-view.js';
 import { cleanSupplier, search, waLink, parseVcard, uniqTel, isUrl } from './model.js';
 
 // اختيار جهة اتصال من الموبايل نفسه (كروم أندرويد). الآيفون والكمبيوتر مالهمش الميزة دي، فبياخدوا كارت جهة الاتصال (.vcf)
@@ -138,11 +139,9 @@ async function board({ store, viewAs }, brands, multi) {
     undoToast(stopped ? `«${s.name}» اتنقل للمتوقفين` : `«${s.name}» رجع للقايمة`, async () => { await put(s.brandId, s.id, { stopped: !stopped }); log(s.brandId, `تراجع عن ${stopped ? 'وقف' : 'رجوع'} مورد ${s.name}`); draw(); });
   }
   // المصغّرة بتظهر على طول، والكبيرة بتحل محلها لما تتحمّل
-  function zoom(s, p) {
-    const img = h('img', { src: p.t, alt: 'صورة صنف من ' + s.name, style: { width: 'min(92vw, 900px)', height: 'auto', maxHeight: '86vh', objectFit: 'contain' } });
-    const d = h('dialog', { class: 'oi-zoom', 'aria-label': s.name, onclick: () => d.close(), onclose: () => d.remove() }, img);
-    document.body.append(d); d.showModal();
-    store.mdoc(s.brandId, 'suppliers', 'photos', p.id).then(x => { if (x?.data) img.src = x.data; }).catch(() => {});
+  async function zoom(s, p) {
+    const x = await store.mdoc(s.brandId, 'suppliers', 'photos', p.id).catch(() => null);
+    viewFiles([{ id: p.id, url: x?.data || p.t, thumb: p.t, name: s.name, type: 'image/*' }], p.id);
   }
 
   const line = (label, v) => v ? h('div', { class: 'sup-l' }, h('small', {}, label), h('span', { dir: 'auto' }, v)) : null;

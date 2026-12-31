@@ -5,6 +5,7 @@ import { itemId } from './products/model.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 import { roleIn } from '../core/permissions.js';
 import { payOf } from '../core/order-info.js';
+import { viewFiles } from '../core/file-view.js';
 
 const okUrl = u => typeof u === 'string' && /^(https:\/\/|assets\/)/.test(u);
 const idOk = id => !!id && !/\//.test(id);
@@ -39,11 +40,8 @@ export function itemImages(store, brandId, channel, i) {
   return cache.get(key);
 }
 
-// الصورة كبيرة على الشاشة كلها: ضغطة أو Esc بتقفلها
-function zoom(src, name) {
-  const d = h('dialog', { class: 'oi-zoom', 'aria-label': name, onclick: () => d.close(), onclose: () => d.remove() }, h('img', { src, alt: name }), h('div', {}, name));
-  document.body.append(d); d.showModal();
-}
+// الصورة كبيرة في عارض المنصة، ومعاها باقي صور المنتج
+const zoom = (list, k, name) => viewFiles(list.map(u => ({ id: u, url: u, name, type: 'image/*' })), list[k]);
 
 // اسم المنتج عندنا، لما اسمه على المنصة مختلف (functions/src/item-names.js)
 export const ourName = i => i?.our ? h('span', { class: 'oi-our' }, '🏷️ عندنا: ', h('b', { dir: 'auto' }, i.our)) : null;
@@ -59,7 +57,7 @@ export function picBox(images, name) {
       if (!list[k]) return box.replaceChildren('📦');
       const img = h('img', { src: list[k], alt: name, loading: 'lazy', decoding: 'async', onerror: () => next(k + 1) });
       box.removeAttribute('aria-hidden');
-      box.replaceChildren(h('button', { type: 'button', title: 'كبّر الصورة', onclick: () => zoom(list[k], name) }, img));
+      box.replaceChildren(h('button', { type: 'button', title: 'كبّر الصورة', onclick: () => zoom(list, k, name) }, img));
     };
     next(0);
   }).catch(() => {});

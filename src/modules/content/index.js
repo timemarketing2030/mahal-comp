@@ -17,8 +17,7 @@ export async function render(ctx) {
     { id: 'content-board', name: 'خط الإنتاج', icon: '🗂️', local: true, load: () => import('./board.js') },
     { id: 'content-ideas', name: 'أفكاري', icon: '💡', local: true, load: () => import('./ideas.js') },
     { id: 'content-plan', name: 'الخطة', icon: '📅', local: true, load: () => import('./plan.js') },
-    { id: 'content-camps', name: 'الكامبينات', icon: '📣', local: true, load: () => import('./camps.js') },
-    { id: 'content-media', name: 'المكتبة', icon: '📚', local: true, load: () => import('./media.js') },
+    { id: 'content-camps', name: 'الكامبينز', icon: '📣', local: true, load: () => import('./camps.js') },
     ...(native ? [{ id: 'content-results', name: 'نتائج المنشورات', icon: '📈', local: true, load: () => import('./results.js') }] : [])] : [];
   // «النشر» (جدولة على حسابات البراند في OneUp): لأي حد ليه دور في الاستوديو، والجدولة نفسها للمعتمد والمدير
   const publish = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? [{ id: 'content-publish', name: 'النشر', icon: '🗓️', local: true, load: () => import('./publish.js') }] : [];
@@ -28,18 +27,23 @@ export async function render(ctx) {
   // الموظف بيبدأ من «مطلوب مني» (شغله هو)، والمدير من الاستوديو
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: content:<تاب>
   if (want?.startsWith('content:')) sessionStorage.removeItem('mahal_tab');
-  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === want.slice(8))) || (ctx.role === 'viewer' && tabs.find(t => t.id === 'content-media')) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
+  const [wantTab, wantPiece] = (want || '').split('~'); // content:<تاب>~<قطعة>: بيفتح كارتها على طول (إشعار الشات والتعديل)
+  if (wantPiece && wantTab.startsWith('content:')) sessionStorage.setItem('mahal_piece', wantPiece);
+  // المكتبة بقت قسم لوحدها (طلب اسلام 31-12): لينكاتها القديمة من الشات والمهام بتتحوّل عليها
+  const lib = `#/${brand.id}/library`;
+  if (want === 'content:content-media' && mine.length) { setTimeout(() => location.replace(lib)); return h('div', { class: 'loading' }, 'بيحمّل…'); }
+  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === wantTab.slice(8))) || (ctx.role === 'viewer' && tabs.find(t => ['content-results', 'content-publish'].includes(t.id))) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
 
-  // أربع تابات للشغل اليومي، والباقي تحت «المزيد» (بيفضل مفتوح طول ما حد شغال على تاب جواه)
-  const MAIN = ['content', 'content-mine', 'content-board', 'content-plan', 'content-media'], rest = tabs.filter(t => !MAIN.includes(t.id)), fold = rest.length > 1 && tabs.length > 5;
+  // التابات اليومية، والباقي تحت «المزيد» (بيفضل مفتوح طول ما حد شغال على تاب جواه)
+  const MAIN = ['content', 'content-mine', 'content-board', 'content-plan', 'content-camps'], rest = tabs.filter(t => !MAIN.includes(t.id)), fold = rest.length > 1 && tabs.length > 5;
   const first = fold ? MAIN.map(id => tabs.find(t => t.id === id)).filter(Boolean) : tabs;
   let more = false;
   const tabBtn = x => h('button', { class: x === active ? 'on' : '', onclick: () => { more = false; show(x); } }, x.icon, ' ', x.name);
   const drawBar = () => { const inside = fold && rest.includes(active), open = more || inside;
-    bar.replaceChildren(...(tabs.length > 1 ? first.map(tabBtn) : []), ...(fold ? [h('button', { class: inside ? 'on' : '', 'aria-expanded': String(open), onclick: () => { more = !more; drawBar(); } }, '⋯ المزيد')] : []), ...(SIZED.includes(active.id) ? [size] : []));
+    bar.replaceChildren(...(tabs.length > 1 ? first.map(tabBtn) : []), ...(mine.length ? [h('a', { class: 'tab-out', href: lib }, '📚 مكتبة الإبداع')] : []), ...(fold ? [h('button', { class: inside ? 'on' : '', 'aria-expanded': String(open), onclick: () => { more = !more; drawBar(); } }, '⋯ المزيد')] : []), ...(SIZED.includes(active.id) ? [size] : []));
     sub.hidden = !(fold && open); sub.replaceChildren(...(sub.hidden ? [] : rest.map(tabBtn))); };
   const bar = h('div', { class: 'tabs' }), sub = h('div', { class: 'tabs sub-tabs', hidden: true });
-  const body = h('div', { class: 'content-body' }), size = viewPicker(body), SIZED = ['content-mine', 'content-board', 'content-ideas', 'content-plan', 'content-media'];
+  const body = h('div', { class: 'content-body' }), size = viewPicker(body), SIZED = ['content-mine', 'content-board', 'content-ideas', 'content-plan', 'content-camps'];
   async function show(t) {
     active = t;
     if (!t.local && location.hash !== `#/${brand.id}/${t.id}`) history.replaceState(null, '', `#/${brand.id}/${t.id}`);

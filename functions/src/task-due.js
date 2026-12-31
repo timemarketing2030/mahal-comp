@@ -25,7 +25,7 @@ export function workDay(from, n, off = -1) {
 export const defaultDue = (rules, priority, today) => workDay(today, rules[priority === 'high' || priority === 'low' ? priority : 'normal'], rules.off);
 
 // مواعيد بتتحدد من مكان تاني: خطة المحتوى من قواعدها، والنشر بميعاد المنشور، والطلب المحوّل مستعجل في يومه، والتصعيد من المساعد
-const FIXED = ['plan', 'socialHand', 'handoff', 'escalation'];
+const FIXED = ['plan', 'pieceEdit', 'socialHand', 'handoff', 'escalation'];
 export const fixedDue = t => !!t?.dueFixed || FIXED.includes(t?.ref?.kind);
 // صاحب المهمة يطلب وقت زيادة (اللي نزّلها لنفسه بيغيّر الميعاد على طول)
 export const canAskDue = (t, email) => !!t && !t.done && !t.cancelled && t.assignee === email && t.by !== email && !fixedDue(t);
