@@ -11,6 +11,7 @@ import { readSheetFile, SHEET_ACCEPT } from '../../core/sheet-file.js';
 import * as M from './plan-model.js';
 import * as TM from './times.js';
 import { captionTools } from './caption-tools.js';
+import { workCover, linkBtn, folderBtn } from './work.js';
 import { storefront } from '../products/model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
@@ -290,7 +291,7 @@ export async function render(ctx) {
       };
 
       // ───── قطع الخطة (قراية): للمراجعة والاعتماد وبعد التوزيع ─────
-      const itemCard = (i, x, edit) => h('div', { class: 'ff-order' },
+      const itemCard = (i, x, edit) => h('div', { class: 'ff-order wk-item' }, workCover(i), h('div', { class: 'wk-txt' },
         h('div', { class: 'ff-o-head' }, h('b', {}, i.final_idea || i.summary || i.id),
           h('span', { class: 'chip' }, STAGES[i.stage]?.[0] || OFF_STAGES[i.stage] || i.stage)),
         h('div', { class: 'small muted' }, [i.id, M.day(i.publish_date) || 'من غير تاريخ', i.content_type, String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', i.product, STAGES[i.stage] && i.deadlines?.[i.stage] ? 'يخلص ' + dm(M.day(i.deadlines[i.stage])) : ''].filter(Boolean).join(' · ')),
@@ -299,8 +300,8 @@ export async function render(ctx) {
         i.caption || i.brief ? h('div', { class: 'small pre' }, h('b', {}, 'الكابشن: '), String(i.caption || i.brief)) : null,
         i.how_to_apply ? h('div', { class: 'small muted' }, '📝 ', String(i.how_to_apply)) : null,
         h('div', { class: 'ff-files' }, edit ? h('button', { class: 'btn small', onclick: () => edit(i) }, '✏️ عدّل') : null,
-          /^https?:\/\//.test(String(i.link || '')) ? h('a', { class: 'btn small', href: String(i.link), target: '_blank', rel: 'noopener' }, '🔗 المرجع') : null,
-          i.folder ? h('a', { class: 'btn small', href: String(i.folder), target: '_blank', rel: 'noopener' }, '📁 الفولدر') : null));
+          linkBtn(i.link, '🔗 المرجع'),
+          folderBtn(i))));
       const byDate = l => l.slice().sort((a, b) => (M.day(a.publish_date) || '9').localeCompare(M.day(b.publish_date) || '9') || String(a.id).localeCompare(String(b.id)));
       const draftOf = (draft, i) => draft.find(r => Number(r.n) === parseInt(String(i.id).split('-').pop(), 10));
 

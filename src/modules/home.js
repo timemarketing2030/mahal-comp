@@ -12,6 +12,7 @@ import { canIssue } from '../core/rules.js';
 import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
 import { startBtn, linkBtn, kidsList, closeOk } from '../core/task-link.js';
+import { planHref, planLabel } from '../shared/task-link.js';
 import { taskSteps } from '../core/task-steps.js';
 import { uploadBox, swapOk } from '../core/task-files.js';
 import { execBtn } from '../core/task-crew.js';
@@ -163,9 +164,10 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     catch (e) { lock(false); uiError(e.message); }
   };
   const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
-  const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : isHandPost(t) ? '✓ نزلت' : '✓ خلصت')];
+  // مهمة الخطة بتتقفل لوحدها لما الشغل يتسلّم في الاستوديو، فبدل «خلصت» زرار بيوديه هناك
+  const done = planHref(t) ? [h('a', { class: 'btn primary', href: planHref(t) }, planLabel(t))] : choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : isHandPost(t) ? '✓ نزلت' : '✓ خلصت')];
   // الشغل على الكارت: أول ما يبقى فيه ملف أو لينك، «خلصت» بتبقى «ابعت للاعتماد»
-  const setDone = () => { if (choose || isHandoff(t) || isHandPost(t)) return; done[0].textContent = t.files?.length ? '📤 ابعت للاعتماد' : '✓ خلصت'; };
+  const setDone = () => { if (choose || isHandoff(t) || isHandPost(t) || planHref(t)) return; done[0].textContent = t.files?.length ? '📤 ابعت للاعتماد' : '✓ خلصت'; };
   const work = uploadBox(store, t, { onBusy: v => done.forEach(b => { b.disabled = v; }), onChange: () => { setDone(); onChange?.(); } }); setDone();
   // «استلمت» بتعرّف اللي نزّلها إنها وصلت (في التودو الزرار على السطر نفسه)
   const seen = canGet(t) && !inList ? gotBtn(store, t, b => { b.remove(); drawWork(); }) : null;

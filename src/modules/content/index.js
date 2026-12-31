@@ -13,8 +13,8 @@ export async function render(ctx) {
   // الاستوديو جوه المنصة (native): التابات شغالة من قاعدة المنصة ودالة studio، وإطار النظام القديم بيختفي
   const native = studioNative(brand) && brand.modules?.content?.enabled && !!roleIn(member, brand.id, 'content');
   const mine = native || (studioUrl && brand.modules?.content?.betaNative) ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') },
-    { id: 'content-ideas', name: 'أفكاري', icon: '💡', local: true, load: () => import('./ideas.js') },
     { id: 'content-board', name: 'خط الإنتاج', icon: '🗂️', local: true, load: () => import('./board.js') },
+    { id: 'content-ideas', name: 'أفكاري', icon: '💡', local: true, load: () => import('./ideas.js') },
     { id: 'content-plan', name: 'الخطة الشهرية', icon: '📅', local: true, load: () => import('./plan.js') },
     { id: 'content-camps', name: 'الكامبينات', icon: '📣', local: true, load: () => import('./camps.js') },
     { id: 'content-media', name: 'مكتبة الميديا', icon: '📚', local: true, load: () => import('./media.js') },

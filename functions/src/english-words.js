@@ -10807,5 +10807,13 @@ export const WORDS = [
   ["✅ كل اللي معاك خلصوا، راجع وابعت: {0}","✅ Everyone with you is done, review and send: {0}"],
   ["مش هينفع تضيف الشخص ده: لازم يكون له دور في البراند.","This person can't be added: they need a role in the brand."],
   ["المهمة اتبعتت للاعتماد خلاص.","The task was already sent for approval."],
+  ["شيت الخطة جاهز. جدول واحد بترتيب الأيام{0}. اختار القسم الأول، وقايمة المنتج هتجيب منتجات القسم ده بس، والصورة ورابط المنتج بيظهروا لوحدهم. وتاب «المنتجات» فيه كل قسم بمنتجاته وصورها. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».","The plan sheet is ready. One table in day order{0}. Pick the section first, and the product list will show only that section's products; the photo and product link appear on their own. The “المنتجات” tab has every section with its products and photos. Fill it in, then come back and tap “Pull from sheet”. Caption corrections go in the “مراجعة الكابشن” column."],
+["🔄 بدّل الملف","🔄 Replace file"],
+["بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.","Replace the current work. Untick this if it is an addition."],
+["افتح الشغل","Open the work"],
+["كل الملفات","All files"],
+["ملفات القطعة","Piece files"],
+["✅ افتح الشغل واعتمده","✅ Open the work and approve it"],
+["🎬 افتح الشغل وارفعه","🎬 Open your work and upload it"],
   ["شيت الخطة جاهز. جدول واحد مترتب حسب النوع، وكل نوع بترتيب أيامه{0}. اختار القسم الأول، وقايمة المنتج هتجيب منتجات القسم ده بس، والصورة ورابط المنتج بيظهروا لوحدهم. وتاب «المنتجات» فيه كل قسم بمنتجاته وصورها. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».","The plan sheet is ready. One table sorted by type, each type in day order{0}. Pick the section first, and the product list will show only that section's products; the photo and product link appear on their own. The “المنتجات” tab has every section with its products and photos. Fill it in, then come back and tap “Pull from sheet”. Caption corrections go in the “مراجعة الكابشن” column."],
 ];

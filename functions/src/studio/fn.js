@@ -33,10 +33,20 @@ async function fileAction(db, WS, brandId, action, p) {
   if (!r?.ok) throw new HttpsError('unavailable', r?.error || 'الجزء ماترفعش.');
   return { data: r };
 }
+// معاينة خفيفة جاية من المتصفح وقت الرفع (JPEG) بتتحفظ على المنصة، واللينك بيتحط هنا بس (مابناخدوش من الطلب). فشلها مابيوقفش تسجيل الملف
+export async function storePreview(p, save, brandId, email) {
+  const v = p.preview || {}; delete p.preview; delete p.thumb; delete p.view;
+  if (!save) return;
+  for (const k of ['thumb', 'view']) {
+    if (typeof v[k] !== 'string' || !v[k] || v[k].length > 3e6) continue;
+    const buf = Buffer.from(v[k], 'base64'); if (buf[0] !== 0xff || buf[1] !== 0xd8) continue;
+    try { p[k] = await save(brandId, buf, email); } catch (e) { console.warn('studio preview', e.message); }
+  }
+}
 const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
 
 // autoIdeas: مقترحات المنصة (ideas.js)، للمعتمد ومدير القسم من زرار «اقترح دلوقتي»
-export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null) {
+export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null, savePreview = null) {
   return async req => {
     const email = req.auth?.token?.email?.toLowerCase();
     if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -87,6 +97,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     }
     if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
     if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+    if (action === 'libAdd' && payload) await storePreview(payload, savePreview, brandId, email);
     const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
     const general = PLAN_ACTIONS.includes(action) ? (await db.doc(WS).get()).data()?.planRules || {} : {};
     const opts = { friday: !!brand.modules?.content?.planFriday, content: rulesFor(general, brand.modules?.content) };

@@ -41,3 +41,9 @@ test('رجعت للتعديل: لازم يستلمها ويبدأ من الأو�
   const t = { ...P, reworkAt: '2026-12-28T09:00:00Z', seenAt: null, viewedAt: null, startedAt: null, kids: [kidLine({ ...K, done: true })] };
   assert.equal(taskStage(t).key, 'new');
 });
+test('مهمة خطة المحتوى بتودّي على الاستوديو: التنفيذ لـ«مطلوب مني» والخطة نفسها للخطة', async () => {
+  const { planHref, planLabel } = await import('../src/task-link.js'), t = (k, x = {}) => ({ id: `plan~b1~2027-01~${k}~d@x.test`, brandId: 'b1', ref: { kind: 'plan' }, ...x });
+  assert.equal(planHref(t('b1-edit')), '#/b1/content/content:content-mine'); assert.equal(planHref(t('plan_review')), '#/b1/content/content:content-plan');
+  assert.match(planLabel(t('b2-edit')), /ارفعه/); assert.match(planLabel(t('b2-final_ok')), /اعتمده/); assert.match(planLabel(t('plan_ok')), /الخطة/);
+  assert.equal(planHref(t('b1-edit', { ref: { kind: 'note' } })), '');
+});
