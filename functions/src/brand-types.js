@@ -2,6 +2,7 @@
 // الأصل هنا والنسخة في src/shared (شوف sync-shared.mjs). الأقسام بتتغيّر بعد كده من «خصائص البراند»، والنوع نفسه مابيقفلش حاجة.
 // البلوجرز مش في أي نوع: قايمته واحدة لكل البراندات، فبيتفتح باختيار مدير النظام.
 import { DEFAULT_LOOK } from './brand-traits.js';
+import { cleanLang } from './lang.js';
 
 export const BRAND_TYPES = [
   { id: 'store', icon: '🛒', name: 'متجر إلكتروني', hint: 'بيبيع منتجات أونلاين وبيشحنها', modules: ['orders', 'products', 'stock', 'fulfillment', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
@@ -22,12 +23,12 @@ export function idProblem(id, used = []) {
   return RESERVED_IDS.includes(id) || used.includes(id) ? 'المعرّف ده مستخدم. جرّب غيره.' : null;
 }
 // مستند البراند الجديد كامل، بيرمي سبب بالعربي لو البيانات ناقصة
-export function newBrand({ id, name, type }, used = []) {
+export function newBrand({ id, name, type, lang }, used = []) {
   const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60), t = brandType(type), bad = idProblem(id, used);
   if (!n) throw new Error('اكتب اسم البراند الأول.');
   if (!t) throw new Error('اختار نوع البراند.');
   if (bad) throw new Error(bad);
-  return { id, name: n, type: t.id, tagline: '', identity: { ...DEFAULT_LOOK, logo: '⭐' }, currency: 'SAR', channels: [], modules: Object.fromEntries(t.modules.map(m => [m, { enabled: true }])), extensions: [], rules: {} };
+  return { id, name: n, type: t.id, tagline: '', identity: { ...DEFAULT_LOOK, logo: '⭐' }, currency: 'SAR', lang: cleanLang(lang) || 'eg', channels: [], modules: Object.fromEntries(t.modules.map(m => [m, { enabled: true }])), extensions: [], rules: {} };
 }
 
 // ===== اشتراك مالك البراند: كام براند ليه (members.brandLimit، بيحدده مدير النظام) =====
