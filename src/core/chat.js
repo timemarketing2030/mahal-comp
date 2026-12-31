@@ -42,7 +42,7 @@ export const chatHash = (id, brandId = 'all') => `#/${brandId || 'all'}/chat` + 
 // 📰 الأخبار (all): المالك ومدير النظام بس اللي بينزّلوا فيها، والباقي بيقرا (نفس canPost في السيرفر)
 export const canPost = (member, id, doc = null) => !doc?.closed && (id !== 'all' || !!(member?.isOwner || member?.isAdmin));
 // شات المهمة: التنبيه للي شغالين عليها أو اللي الدور عليهم بس (ping من السيرفر)، والمدير اللي فتحها من بره بيقرا براحته
-const forMe = (c, email) => !c?.task || (!c.closed && (!c.ping || c.ping.includes(email)));
+const forMe = (c, email) => !(c?.task || c?.piece) || (!c.closed && (!c.ping || c.ping.includes(email)));
 let who = null; // العضو اللي داخل
 // «💬» من المهمة: بيفتح الخاص مع الطرف التاني (صاحب المهمة أو اللي نزّلها) والرسالة فيها منشن له ومربوطة بالمهمة
 export function chatAboutTask(t, ev = null) {
@@ -81,7 +81,7 @@ function pickWhere(ev, { ppl, names, task, link, room }) {
     ...ppl.slice(0, 5).map(e => ['👤', 'خاص مع ' + nm(e), 'dm~' + [me, e].sort().join('~')]),
     room && room !== `b~${bid}` && ch(room) ? [ch(room).icon || '🏷️', ch(room).full || ch(room).name, room] : null,
     bid && ch(`b~${bid}`) ? [ch(`b~${bid}`).icon || '🏢', ch(`b~${bid}`).name, `b~${bid}`] : null,
-    ...state.mine.filter(c => c.kind === 'group' && !c.task).slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
+    ...state.mine.filter(c => c.kind === 'group' && !c.task && !c.piece).slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
     ch('all') && canPost(who, 'all') ? ['📰', 'الأخبار (كل الفريق)', 'all'] : null,
   ].filter(Boolean);
   pickEl = h('div', { class: 'msg-menu chat-where', role: 'menu' },

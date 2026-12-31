@@ -12,7 +12,7 @@ export const MAX_THUMB = 200 * 1024;
 export const partsOf = size => Math.max(1, Math.ceil(size / PART));
 
 // مهام ليها طريقة قفل خاصة بيها (الطلب المحوّل، النشر اليدوي، التصعيد، خطة المحتوى والسكريبتات بتتسلّم من مكانها)
-const OWN_WAY = ['handoff', 'socialHand', 'escalation', 'plan', 'infScripts'];
+const OWN_WAY = ['handoff', 'socialHand', 'escalation', 'plan', 'pieceEdit', 'infScripts'];
 export const takesFiles = t => !!t && !OWN_WAY.includes(t.ref?.kind);
 export const canAttach = (t, email) => takesFiles(t) && doesTask(t, email) && !t.done && !t.cancelled;
 export function attachBlock(t, email) {

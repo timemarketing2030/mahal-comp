@@ -138,6 +138,8 @@ function doPost(e) {
       case 'save':    data = withLock(() => saveFields(user, p, false)); break;
       case 'advance': data = withLock(() => saveFields(user, p, true)); break;
       case 'sendBack':data = withLock(() => sendBack(user, p)); break;
+      case 'pieceEdit':data = withLock(() => pieceEdit(user, p)); break;
+      case 'editUndo':data = withLock(() => editUndo(user, p)); break;
       case 'reschedule': data = withLock(() => reschedule(user, p)); break;
       case 'snooze': data = withLock(() => snoozeIdea(user, p)); break;
       case 'archiveIdea': data = withLock(() => archiveIdea(user, p)); break;
@@ -710,10 +712,32 @@ function sendBack(user, p) {
   if (!BACK[o.stage]) throw new Error('مينفعش ترجّع من المرحلة دي');
   if (!can(user, st.role)) throw new Error('المرحلة دي مش عندك');
   if (!p.note) throw new Error('اكتب سبب الإرجاع');
-  const to = BACK[o.stage];
+  const to = BACK[o.stage], st0 = o.stage;
   o.review_note = p.note;
   setStage(o, to);
   o.log.push(logEntry(user, 'رجّعها لـ ' + STAGES[to].label + ' — ' + p.note));
+  o.deadlines = Object.assign({}, o.deadlines, { back: [st0, user.email, o.stage_since].join('|') });
+  return writeIdea(g.row, o);
+}
+// كلام المعتمد في شات القطعة: وهي مستنية اعتماده = بترجع للموظف بالكلام. وهي عند الموظف خلاص = بيتزاد على المطلوب منه
+const EDIT_FROM = ['review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'];
+function pieceEdit(user, p) {
+  if (!p.note) throw new Error('اكتب التعديل المطلوب');
+  const note = String(p.note).slice(0, 1500), g = getIdea(p.id), o = g.obj;
+  if (EDIT_FROM.indexOf(o.stage) >= 0) return sendBack(user, { id: p.id, note: note });
+  if (!EDIT_FROM.some(k => BACK[k] === o.stage && can(user, STAGES[k].role))) throw new Error('التعديل بينزل من اللي بيعتمد القطعة، وهي شغالة');
+  o.review_note = [o.review_note, note].filter(Boolean).join('\n').slice(-3000);
+  o.log.push(logEntry(user, '✏️ تعديل زيادة: ' + note));
+  return writeIdea(g.row, o);
+}
+// تراجع عن آخر إرجاع: اللي رجّعها بس، والموظف لسه ماسلّمش
+function editUndo(user, p) {
+  const g = getIdea(p.id), o = g.obj, b = String((o.deadlines || {}).back || '').split('|');
+  if (!STAGES[b[0]] || b[1] !== user.email || b[2] !== String(o.stage_since) || BACK[b[0]] !== o.stage) throw new Error('القطعة اتحركت بعد ما رجّعتها، فالتراجع مابقاش ينفع');
+  setStage(o, b[0]);
+  o.review_note = '';
+  o.deadlines = Object.assign({}, o.deadlines); delete o.deadlines.back;
+  o.log.push(logEntry(user, 'اتراجع عن التعديل، ورجعت لـ ' + STAGES[b[0]].label));
   return writeIdea(g.row, o);
 }
 

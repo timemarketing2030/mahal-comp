@@ -12,6 +12,8 @@ import { makeupFor } from '../products/makeup.js';
 import { workFiles, liveRaw, nextStage, missingFor, shot } from './work-model.js';
 import { workStrip, workCell, look, linkBtn, folderBtn } from './work.js';
 import { dragWork } from './drag.js';
+import { pieceChat } from './piece-chat.js';
+import { editTurn, pieceClosed } from '../../shared/piece-chat.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { monthName } from './plan-model.js';
 
@@ -241,13 +243,26 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
     let up = null;
     if (UPLOAD[p.stage]) { const u = uploader(p, UPLOAD[p.stage], msg, [save, next, backBtn]); up = u.el; upload = u.upload; }
-    close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+    const acts = h('div', { class: 'pc-act' }, makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+    if (!R.native) { close = dialog(pieceInfo(p), acts); return; }
+    // الشات جوه الكارت: المعتمد بيكتب التعديل فيه فبينزل للموظف، و«رجّعها» القديمة بتفضل بس لو الشات مافتحش
+    const sent = h('div', { class: 'pc-sent', role: 'status', hidden: true }), turn = editTurn(p.stage, r => roles.includes('admin') || roles.includes(r), s => STAGES[s]?.[1]);
+    if (back && turn && !turn.add) back.hidden = true;
+    const talk = pieceChat(ctx, api, p, { failed: () => { if (back) back.hidden = false; },
+      edited: (note, t) => { if (t.add) return; acts.hidden = true; sent.hidden = false; sent.replaceChildren(h('b', {}, `↩️ القطعة رجعت لـ«${t.label}»`), h('div', { class: 'small' }, 'أي كلام تاني تكتبه هنا بيتزاد على نفس التعديل.')); draw().catch(() => {}); },
+      undone: () => { acts.hidden = false; sent.hidden = true; draw().catch(() => {}); } });
+    close = card(h('div', { class: 'pc-main' }, pieceInfo(p), sent, acts), talk);
   }
+  // كارت فيه شات: جنب بعض على الكمبيوتر، وتحت بعض على الموبايل
+  const card = (main, talk) => { const c = dialog(main, talk); if (talk) { const d = main.parentElement; d.classList.add('pc'); d.firstChild.prepend(h('button', { type: 'button', class: 'btn small pc-go', onclick: () => talk.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, '💬 الشات')); } return c; };
+  const canUndo = p => { const b = String(p.deadlines?.back || '').split('|'); return R.native && !ctx.viewAs && b[1] === String(R.email || ctx.user?.email || '').toLowerCase() && b[2] === String(p.stage_since) && !!STAGES[b[0]]; };
   // قطعة مش عندي: نفس الكارت قراية بكل كلامها، ومعاه تبديل الملف لو شغلي ولسه مستني الاعتماد
   const show = p => {
     if (canDo(p) && !isPlan(p) && !ctx.viewAs) return open(p);
     const msg = h('p', { class: 'small', style: 'color:#b3261e' }), text = (l, v) => String(v || '').trim() ? h('div', { class: 'small pre', style: 'margin-top:8px' }, h('b', {}, l + ': '), String(v)) : null;
-    dialog(pieceInfo(p), text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, SWAP[p.stage][1], msg).el : null, msg);
+    const undo = canUndo(p) ? h('button', { class: 'btn', onclick: e => run(e.currentTarget, msg, 'editUndo', { id: p.id }, () => close()) }, '↩️ رجّعتها بالغلط؟ رجّعها لـ' + STAGES[String(p.deadlines.back).split('|')[0]][0]) : null;
+    const talk = R.native && !ctx.viewAs && STAGES[p.stage] && !isPlan(p) && p.stage !== 'new' && !pieceClosed(p.stage) ? pieceChat(ctx, api, p, { edited: () => draw().catch(() => {}) }) : null;
+    const close = card(h('div', { class: 'pc-main' }, pieceInfo(p), undo, text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, SWAP[p.stage][1], msg).el : null, msg), talk);
   };
   // ───── قرار سريع من أي مكان القطعة ظاهرة فيه: زرار «اعتمد»، أو سحب الكارت وإفلاته. اللي دوره بس، والسيرفر بيراجع نفس الشرط ─────
   const OKS = ['new', 'review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'], nameOf = p => String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 80);
@@ -297,7 +312,7 @@ export async function render(ctx) {
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
       const roles = rolesOf(me), admin = roles.includes('admin');
-      const { open, canDo, canSwap, swapWork, dialog, field, run, cell, drag, quick } = pieceDesk(ctx, R, api, roles, () => draw());
+      const { open, show, canDo, canSwap, swapWork, dialog, field, run, cell, drag, quick } = pieceDesk(ctx, R, api, roles, () => draw());
       const readIdeas = async () => piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')));
       let shown = '', readAt = 0, mineF = '';
       let team = null;
@@ -374,7 +389,7 @@ export async function render(ctx) {
           h('div', { class: 'ff-files' },
             canDo(p) && isPlan(p) ? h('button', { class: 'btn small', onclick: () => ctx.goTab?.('content-plan') }, '📅 افتح الخطة')
               : canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
-              : h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل'),
+              : h('button', { class: 'btn small', onclick: () => show(p) }, '👁️ التفاصيل'),
             canSwap(p) ? h('button', { class: 'btn small', onclick: () => swapWork(p) }, '🔄 بدّل الملف') : null,
             quick(p), folderBtn(p, '📁'))), p, roleWho);
         const cols = h('div', { class: 'kb' });
@@ -399,6 +414,9 @@ export async function render(ctx) {
         fill();
       };
       await draw();
+      // جاي من إشعار تعديل أو من شات القطعة: كارتها بيتفتح على طول
+      const jump = !ctx.board && !ctx.myIdeas && sessionStorage.getItem('mahal_piece');
+      if (jump) { sessionStorage.removeItem('mahal_piece'); const p = (await readIdeas()).find(x => String(x.id) === jump); if (p) show(p); }
       // الصفحة المفتوحة بتتحدّث لوحدها لو حد تاني اعتمد أو سلّم: لما الشخص يرجع لها وكل 5 دقايق. مش وهو فاتح قطعة أو بيكتب
       const fresh = async () => {
         if (!root.isConnected) { clearInterval(timer); document.removeEventListener('visibilitychange', fresh); return; }

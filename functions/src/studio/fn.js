@@ -7,6 +7,7 @@ import { teamPlan, merge } from './team.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
 import { syncPlanTasks, PLAN_ACTIONS, rowsAfter } from './tasks.js';
 import { rulesFor } from './times.js';
+import { openRoom, pieceMoves, afterMoves } from './piece-room.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
 import { APP_ORIGINS } from '../origins.js';
@@ -95,6 +96,11 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       });
       return { data: { changed: n } };
     }
+    // شات القطعة جوه كارتها
+    if (action === 'room') {
+      if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+      try { return { data: await openRoom({ db, WS }, brandId, String(payload?.id || ''), email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
+    }
     if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
     if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
     if (action === 'libAdd' && payload) await storePreview(payload, savePreview, brandId, email);
@@ -118,10 +124,13 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       if (r.changes.length) tx.set(db.collection(`${base}/audit`).doc(), { at: t, by: email, action, ids: r.changes.map(c => c.id).slice(0, 20) });
       r.moves = stageMoves(docs, r.changes, email);
       r.stageAfter = stageAfter(r.changes);
+      r.pieces = pieceMoves(docs, r.changes); r.crew = docs.filter(d => d.s === 'الفريق');
       if (r.changes.length && PLAN_ACTIONS.includes(action)) r.after = rowsAfter(docs, r.changes);
       return r;
     });
     if (!out.ok) throw new HttpsError(out.error === 'NEED_SERVER' ? 'unimplemented' : 'failed-precondition', out.error === 'NEED_SERVER' ? 'الإجراء ده لسه بيتنقل للمنصة.' : out.error);
+    // شات القطعة بيتقفل مع الاعتماد، والتعديل بينزل مهمة عند الموظف وبتتقفل لما يسلّم
+    if (notifyUsers && out.pieces?.length) try { if ((await afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload, moves: out.pieces, rows: out.crew, email })).told) out.moves = []; } catch (e) { console.warn('piece edits', e.message); }
     // إشعار «جالك شغل» للي عليه الدور في المرحلة الجديدة (جرس المنصة والموبايل). لو أكتر من 5 قطع في إجراء واحد (زي رفع خطة) يتجمعوا في إشعار واحد.
     if (notifyUsers && out.moves?.length) {
       const link = { brandId, link: `#/${brandId}/content` };

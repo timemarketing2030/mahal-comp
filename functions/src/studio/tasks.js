@@ -97,5 +97,5 @@ export async function studioDaily(d, today) {
     } catch (e) { console.warn('studioDaily', b.id, e.message); }
   }
 }
-export const PLAN_ACTIONS = ['save', 'advance', 'sendBack', 'reschedule', 'archiveIdea', 'unarchiveIdea', 'merge', 'planUpload', 'planEdit', 'planDecide', 'planRetime'];
+export const PLAN_ACTIONS = ['save', 'advance', 'sendBack', 'pieceEdit', 'editUndo', 'reschedule', 'archiveIdea', 'unarchiveIdea', 'merge', 'planUpload', 'planEdit', 'planDecide', 'planRetime'];
 export const rowsAfter = (docs, changes) => apply(docs, changes);

@@ -14,6 +14,7 @@ import { undoToast } from '../core/undo.js';
 import { orderify, setOrderCtx } from './chat-order.js';
 import { newTodo, todoCard } from './chat-todo.js';
 import { viewFiles } from '../core/file-view.js';
+import { pieceHref } from '../shared/piece-chat.js';
 
 
 const when = iso => {
@@ -119,6 +120,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     const mine = s.mine.map(c => c.kind === 'dm'
       ? { id: c.id, name: dmName(c.id, s.email, people), dm: c.id.split('~').slice(1).find(x => x !== s.email), group: 'رسايل خاصة', doc: c }
       : c.task ? { id: c.id, name: c.name || 'مهمة', icon: '📋', group: 'المهام', task: c.task, brandId: chatBrand(c.id, c), doc: c }
+      : c.piece ? { id: c.id, name: c.name || 'قطعة', icon: '🎬', group: 'المهام', task: c.piece, piece: c.piece, brandId: chatBrand(c.id, c), doc: c } // شات قطعة استوديو (كارتها)
       : isMeet(c) ? { id: c.id, name: c.name.slice(2).trim() || 'اجتماع', icon: '📞', group: 'جروبات', meet: true, brandId: chatBrand(c.id, c), doc: c }
       : { id: c.id, name: c.name || 'جروب', icon: '👥', group: 'جروبات', brandId: chatBrand(c.id, c), doc: c });
     return [...ch, ...mine];
@@ -282,7 +284,16 @@ export async function render({ store, member, user, brand = null, brands = [], e
         h('button', { class: 'link', title: 'إلغاء (Esc)', onclick: cancelCtx }, '✕'));
     };
     const cancelCtx = () => { if (editing) { input.value = ''; grow(); } editing = null; replyTo = null; replyFrom = null; setCtx(); syncSend(); };
+    // كارت القطعة: المعتمد بيختار كلامه ينزل تعديل للموظف (الأساس) ولا كلام بس. room.edit = { who, onEdit(note) }
+    let asEdit = !!room?.edit;
+    const editBar = room?.edit && write ? h('div', { class: 'chat-as', role: 'group', 'aria-label': 'نوع الرسالة' }) : null;
+    const paintAs = () => editBar?.replaceChildren(...[[true, '✏️ تعديل ينزل لـ' + room.edit.who], [false, '💬 كلام بس']].map(([v, t]) => h('button', { type: 'button', class: asEdit === v ? 'on' : '', 'aria-pressed': String(asEdit === v), onclick: () => { asEdit = v; paintAs(); input.focus(); } }, t)));
+    paintAs(); if (editBar) input.placeholder = 'اكتب التعديل…';
     const post = async (text, extra = {}) => {
+      if (editBar && asEdit && !extra.sticker && !extra.poll) { if (!await sayIt(text, { ...extra, edit: true })) return false; await room.edit.onEdit(text || (/^audio\//.test(extra.file?.type) ? '🎤 تعديل بالصوت، اسمعه في شات القطعة' : '📎 تعديل بملف، شوفه في شات القطعة')); return true; }
+      return sayIt(text, extra);
+    };
+    const sayIt = async (text, extra = {}) => {
       sendBtn.disabled = true; alertBox.textContent = '';
       try { stopTyping?.(); await store.chatSend(id, text, e.name, { ...extra, ...(replyTo ? { replyTo: replyTo.id } : replyFrom && !extra.sticker ? { replyFrom: replyFrom.from } : {}), ...(aboutTask && !extra.sticker ? { taskId: aboutTask.id } : {}), ...(aboutLink && !extra.sticker ? { link: aboutLink } : {}), ...(aboutMulti && !extra.sticker ? { ...(aboutMulti.links.length ? { links: aboutMulti.links } : {}), ...(aboutMulti.tasks[0] ? { taskId: aboutMulti.tasks[0].id } : {}) } : {}) });
         if (aboutMulti && !extra.sticker) { const more = aboutMulti.tasks.slice(1); aboutMulti = null; for (const t of more) await store.chatSend(id, '📋 ' + t.title, e.name, { taskId: t.id }).catch(() => {}); } replyTo = null; if (!extra.sticker) { aboutTask = null; aboutLink = null; replyFrom = null; } setCtx(); return true; }
@@ -682,7 +693,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     } }, muted ? '🔕' : '🔔');
     const edit = e.group === 'جروبات' && (e.doc?.createdBy === s.email || boss)
       ? h('button', { class: 'link', title: 'الأعضاء', onclick: () => groupForm(e) }, '✏️') : null;
-    const toCard = e.task && !embed ? h('button', { class: 'link', title: 'افتح كارت المهمة', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋') : null;
+    const toCard = e.piece && !embed ? h('a', { class: 'link', title: 'افتح كارت القطعة', href: pieceHref(e.brandId, e.piece) }, '🎬') : e.task && !embed ? h('button', { class: 'link', title: 'افتح كارت المهمة', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋') : null;
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
@@ -775,7 +786,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
         h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, toCard, findBtn, edit, mute));
     paintSub();
     pane.replaceChildren(head, selHead,
-      pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
+      pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar, editBar || '',
       recBar, write ? inputRow : h('div', { class: 'chat-ro' }, closed ? '🔒 ' + closed : '📰 الأخبار للقراية بس. لو عندك رد اكتبه في شات البراند.'), alertBox, noteBox, thr);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
@@ -1039,6 +1050,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
         !mine && !isDm ? (first ? (m.from === 'system' ? avatar('', 'system', '🤖') : pav(m.name || m.from, m.from)) : h('span', { class: 'av ghost' })) : null,
         h('div', { class: 'msg' + (mine ? ' mine' : '') + (m.sticker && !m.deleted ? ' sticker' : '') + (first ? ' first' : '') },
           pop, more,
+          m.edit && !m.deleted ? h('small', { class: 'msg-ed' }, '✏️ تعديل مطلوب') : null,
           m.fwd && !m.deleted ? h('small', { class: 'msg-fwd' }, '↪️ محوّلة') : null,
           !mine && !isDm && first ? h('small', { class: 'msg-from', style: { color: colorOf(m.from) } }, m.name || m.from) : null,
           !inThr && m.thread && m.echo ? h('a', { class: 'msg-inthr', onclick: ev => { ev.stopPropagation(); openThread({ id: m.thread }); } }, '🧵 رد في موضوع · افتحه') : null,

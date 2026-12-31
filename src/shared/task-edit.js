@@ -75,7 +75,7 @@ export const nextLog = (saved, before, fresh) => { const l = merge(saved || [], 
 
 // ───────── التعديل والتوجيه ─────────
 // مهام بتتعمل وبتتحدّث لوحدها من مكان تاني، فتعديلها من هنا بيرجع زي ما كان أو بيلخبط مكانها
-const AUTO = ['plan', 'socialHand', 'handoff', 'escalation', 'infScripts'];
+const AUTO = ['plan', 'pieceEdit', 'socialHand', 'handoff', 'escalation', 'infScripts'];
 export const autoTask = t => AUTO.includes(t?.ref?.kind);
 // اللي نزّلها، أو مدير النظام، أو قائد فريقها. صاحب المهمة لأ حتى لو قائد (زي الميعاد)
 export function editBlock(t, email, { boss = false, leads = false } = {}) {

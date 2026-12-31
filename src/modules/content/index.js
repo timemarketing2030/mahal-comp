@@ -27,10 +27,12 @@ export async function render(ctx) {
   // الموظف بيبدأ من «مطلوب مني» (شغله هو)، والمدير من الاستوديو
   const want = sessionStorage.getItem('mahal_tab'); // جاي من «صفحتي»: content:<تاب>
   if (want?.startsWith('content:')) sessionStorage.removeItem('mahal_tab');
+  const [wantTab, wantPiece] = (want || '').split('~'); // content:<تاب>~<قطعة>: بيفتح كارتها على طول (إشعار الشات والتعديل)
+  if (wantPiece && wantTab.startsWith('content:')) sessionStorage.setItem('mahal_piece', wantPiece);
   // المكتبة بقت قسم لوحدها (طلب اسلام 31-12): لينكاتها القديمة من الشات والمهام بتتحوّل عليها
   const lib = `#/${brand.id}/library`;
   if (want === 'content:content-media' && mine.length) { setTimeout(() => location.replace(lib)); return h('div', { class: 'loading' }, 'بيحمّل…'); }
-  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === want.slice(8))) || (ctx.role === 'viewer' && tabs.find(t => ['content-results', 'content-publish'].includes(t.id))) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
+  let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === wantTab.slice(8))) || (ctx.role === 'viewer' && tabs.find(t => ['content-results', 'content-publish'].includes(t.id))) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
 
   // التابات اليومية، والباقي تحت «المزيد» (بيفضل مفتوح طول ما حد شغال على تاب جواه)
   const MAIN = ['content', 'content-mine', 'content-board', 'content-plan', 'content-camps'], rest = tabs.filter(t => !MAIN.includes(t.id)), fold = rest.length > 1 && tabs.length > 5;

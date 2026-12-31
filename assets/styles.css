@@ -1804,3 +1804,13 @@ dialog.lv { --fade:1; position:fixed; inset:0; width:100vw; height:100dvh; max-w
 .ac-n { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; padding:9px; border-radius:10px; background:var(--bg); text-align:center; } .ac-n b, .ac-n small { display:block; } .ac-n b { font-size:.95em; overflow-wrap:anywhere; } .ac-n small { font-size:.72em; color:var(--muted); }
 .ac-pick { display:grid; gap:4px; max-height:46vh; overflow:auto; } .ac-pick label { display:flex; gap:8px; align-items:center; padding:8px; border-radius:8px; cursor:pointer; } .ac-pick label:hover { background:var(--soft); } .ac-pick span { flex:1; min-width:0; overflow-wrap:anywhere; } .ac-old > summary { cursor:pointer; padding:10px 0; }
 .tabs .tab-out { border:1px dashed var(--line); padding:8px 16px; border-radius:20px; color:inherit; text-decoration:none; } .tabs .tab-out:hover { color:var(--brand); border-color:var(--brand); } .lib-bar { justify-content:flex-end; }
+/* كارت القطعة ومعاه شاتها: تحت بعض على الموبايل، وجنب بعض على الكمبيوتر */
+.pc-chat { margin-top:14px; min-width:0; } .pc-t { display:block; margin-bottom:6px; } .pc-chat .cr-room { height:min(56dvh, 440px); }
+.pc-sent { margin-top:12px; padding:10px 12px; border-radius:12px; background:#fff8e8; border:1px solid #ecd9a6; }
+@media (min-width:900px) { .sw-dlg.pc { width:min(1040px, 94vw); display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 400px); column-gap:18px; align-content:start; } .sw-dlg.pc > :first-child { grid-column:1 / -1; } .sw-dlg.pc:not([open]) { display:none; } .pc .pc-chat { margin-top:0; position:sticky; top:0; align-self:start; } .pc .pc-chat .cr-room { height:min(68vh, 600px); } }
+@media (max-width:899px) { .sw-dlg.pc { display:flex; flex-direction:column; } .sw-dlg.pc:not([open]) { display:none; } }
+.chat-as { display:flex; gap:6px; padding:6px 8px 0; background:inherit; } .chat-as button { flex:1 1 0; min-width:0; min-height:36px; padding:4px 8px; border:1px solid var(--line); border-radius:999px; background:#fff; color:var(--ink); font:inherit; font-size:13px; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-as button.on { background:var(--brand); border-color:var(--brand); color:#fff; font-weight:600; } .chat-as button:focus-visible { outline:2px solid var(--accent, #b8862f); outline-offset:1px; }
+.msg-ed { display:inline-block; margin-bottom:2px; padding:1px 8px; border-radius:999px; background:#fff1c9; color:#6b4a00; font-weight:600; }
+@media (max-width:899px) { .sw-dlg.pc .undo-box { bottom:auto; top:calc(12px + env(safe-area-inset-top)); } }
+.pc-go { margin-inline-end:8px; } @media (min-width:900px) { .sw-dlg .pc-go { display:none; } }
