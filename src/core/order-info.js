@@ -1,5 +1,5 @@
 // معلومات طلب مشتركة بين الشاشات: لينكه في لوحة المتجر، واسم طريقة الدفع بالعربي.
-export const PAY_NAMES = { tabby: 'تابي', tabby_installment: 'تابي', tamara: 'تمارا', tamara_installment: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمان', visa: 'فيزا', mastercard: 'ماستركارد',
+export const PAY_NAMES = { tabby: 'تابي', tabby_installment: 'تابي', tamara: 'تمارا', tamara_installment: 'تمارا', mada: 'مدى', credit_card: 'بطاقة ائتمان', cc: 'بطاقة ائتمان', creditcard: 'بطاقة ائتمان', visa: 'فيزا', mastercard: 'ماستركارد',
   apple_pay: 'Apple Pay', stc_pay: 'STC Pay', cod: 'الدفع عند الاستلام', bank: 'تحويل بنكي', bank_transfer: 'تحويل بنكي', moyasar: 'ميسّر', paypal: 'PayPal', unknown: 'مش معروفة' };
 export const payName = k => (k ? PAY_NAMES[String(k).toLowerCase()] || String(k) : '');
 // طريقة الدفع من الطلب الموحّد (سلة: method، ووكومرس وغيرها: method أو اسم الخدمة)
