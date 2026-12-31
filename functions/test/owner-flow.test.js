@@ -32,3 +32,9 @@ test('عدد طلبات براند من غير حسابات: من غير الم�
   const os = [order('2026-12-31', 1), order('2026-12-29', 1), order('2026-12-31', 1, 'cancelled'), { ...order('2026-12-30', 1), createdAt: '2026-12-30T22:00:00Z' }];
   assert.deepEqual(countOrders(os, {}, '2026-12-31'), { today: 2, month: 3 });
 });
+test('البراند التجريبي مخفي عن المالك المتابع بس، وظاهر لمدير النظام ولأعضاء البراند', async () => {
+  const { brandsFor } = await import('../../src/core/permissions.js');
+  const bs = [{ id: 'a' }, { id: 'd', demo: true }], ids = m => brandsFor(m, bs).map(b => b.id).join();
+  assert.equal(ids({ isOwner: true }), 'a'); assert.equal(ids({ isOwner: true, isAdmin: true }), 'a,d'); assert.equal(ids({ isAdmin: true }), 'a,d');
+  assert.equal(ids({ brands: { d: { manager: true } } }), 'd');
+});
