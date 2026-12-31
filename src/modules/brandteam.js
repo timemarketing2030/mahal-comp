@@ -26,8 +26,8 @@ export async function render(ctx) {
   return h('div', {}, h('p', { class: 'muted small' }, 'بتضيف أعضاء لبراندك وتوزّع أدوار أقسامه. الحسابات ومدير البراند ومدير النظام من مدير النظام بس.'), teamView(ctx));
 }
 
-// ro: قراية بس · onRoles: بعد أي تغيير في الأدوار
-export function teamView({ store, member, brand, user, ro = false, onChange = () => {}, onRoles = () => {} }) {
+// more(p, reload): جزء زيادة جوه العضو المفتوح (لمدير النظام) · ro: قراية بس · onRoles: بعد أي تغيير في الأدوار
+export function teamView({ store, member, brand, user, ro = false, onChange = () => {}, onRoles = () => {}, more = () => null }) {
   const ui = { open: null }, chief = runsTeam(member, brand);
   const box = h('div', {}, h('div', { class: 'muted small' }, 'بيحمّل…'));
   const readOnly = ro || !!user?.realEmail; // «شوف بعينه»: فرجة بس
@@ -83,14 +83,14 @@ export function teamView({ store, member, brand, user, ro = false, onChange = ()
     const head = h('button', { type: 'button', class: 'bt-head', 'aria-expanded': String(open), onclick: () => { ui.open = open ? null : p.email; draw(); } },
       h('strong', {}, p.name || p.email), h('small', { class: 'muted' }, summary(p)), h('span', { class: 'bt-arrow' }, p.locked ? '🔒' : open ? '▴' : '▾'));
     if (!open) return h('section', { class: 'card bt-person' }, head);
-    if (p.locked) return h('section', { class: 'card bt-person' }, head, h('p', { class: 'muted small' }, p.brandOwner || p.secretary || chief ? 'أدواره بتتغيّر من مدير النظام بس.' : 'أدواره بتتغيّر من مالك البراند أو مدير النظام.'));
+    if (p.locked) return h('section', { class: 'card bt-person' }, head, h('p', { class: 'muted small' }, p.brandOwner || p.secretary || chief ? 'أدواره بتتغيّر من مدير النظام بس.' : 'أدواره بتتغيّر من مالك البراند أو مدير النظام.'), more(p, load));
     const mgr = chief ? h('label', { class: 'check mr-mgr', title: BRAND_MANAGER_HELP }, h('input', { type: 'checkbox', checked: p.manager, disabled: readOnly, onchange: e => setManager(p, e.target.checked) }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير كل الأقسام ما عدا الحسابات)')) : null;
     const foot = readOnly ? null : h('div', { class: 'bt-foot' }, h('button', { type: 'button', class: 'link danger', onclick: () => remove(p) }, 'شيله من فريق البراند'));
-    if (p.manager) return h('section', { class: 'card bt-person' }, head, mgr, foot);
+    if (p.manager) return h('section', { class: 'card bt-person' }, head, mgr, more(p, load), foot);
     return h('section', { class: 'card bt-person' }, head, mgr,
       sets.length ? h('div', { class: 'bt-sets' }, h('b', { class: 'small' }, '🎭 دور جاهز:'), h('div', { class: 'mr-chips' }, sets.map(s => h('button', { type: 'button', class: p.roleSet?.id === s.id ? 'on' : '', 'aria-pressed': String(p.roleSet?.id === s.id), disabled: readOnly, onclick: () => p.roleSet?.id === s.id ? null : applySet(p, s) }, s.title)))) : null,
       h('label', { class: 'check mr-mgr' }, h('input', { type: 'checkbox', checked: p.follower, disabled: readOnly, onchange: e => setFollower(p, e.target.checked) }), ' 👁️ متابع الفريق ', h('small', { class: 'muted' }, '(يشوف مهام الفريق ويفكّرهم بس)')),
-      roleGrid(mods(), id => p.modules[id], (mod, r) => setRole(p, mod, r), readOnly), foot);
+      roleGrid(mods(), id => p.modules[id], (mod, r) => setRole(p, mod, r), readOnly), more(p, load), foot);
   };
 
   function draw() {

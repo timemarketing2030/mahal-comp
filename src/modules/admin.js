@@ -27,7 +27,7 @@ const ui = { sec: 'team', member: null, q: '' };
 // القايمة الجانبية: الشركة (الناس والربط والمتابعة) منفصلة عن إعدادات كل براند.
 // قاعدة الترتيب: اللي يخص الشركة كلها هنا مرة واحدة، واللي يخص براند واحد في «إدارة البراند» بتاعته (بتتفتح من صفحة «إدارة البراندات»)، واللي يخص شخص واحد في كارته.
 const NAV = [
-  ['الفريق', [['team', '👥', 'الأعضاء'], ['sessions', '🟢', 'الحضور والجلسات']]],
+  ['الفريق', [['team', '👥', 'فريق الإدارة'], ['sessions', '🟢', 'الحضور والجلسات']]],
   ['البراندات', [['brands', '🏬', 'إدارة البراندات']]],
   ['مفاتيح البرنامج وربطه', [['connstatus', '🔌', 'حالة الربط'], ['ads', '📊', 'الإعلانات'], ['social', '📱', 'السوشيال'], ['google', '🔎', 'جوجل (سيرش كونسول وأناليتكس)'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي']]],
   ['قواعد الشغل العامة', [['routines', '✅', 'قوايم الشغل'], ['taskrules', '📅', 'مواعيد المهام'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
@@ -35,9 +35,9 @@ const NAV = [
 ];
 // البحث: كل إعداد وهو فين. «B» = صفحة في «إدارة البراند» (بيظهر جنبه لينك لكل براند).
 const SEARCH = [
-  ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق', 'team'], ['أدوار العضو في كل براند', 'team'],
+  ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق نهائي', 'team'], ['أدوار موظف في براند', 'B', 'team'],
   ['شوف بعينه / افتح لوحته', 'team'], ['حضور كل واحد الأسبوع ده', 'team'], ['رسالة الدخول للعضو الجديد', 'team'],
-  ['مالك البراند 🔑 (يربط بنفسه ويدير فريقه)', 'team'], ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
+  ['الأمين العام ومتابع الفريق', 'team'], ['مالك البراند 🔑 (يربط بنفسه ويدير فريقه)', 'team'], ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
   ['قايمة النهارده / تودو ليست كل دور', 'routines'],
   ['مواعيد المهام (ميعاد تلقائي، يوم الأجازة، التذكير)', 'taskrules'],
   ['مواعيد خطة المحتوى (يوم الخطة، الدفعات، التصوير، التذكير)', 'planrules'],
@@ -82,14 +82,16 @@ export async function render(ctx) {
     if (!document.getElementById('adm-ro-css')) document.head.append(h('style', { id: 'adm-ro-css' }, '.adm-ro input, .adm-ro select, .adm-ro textarea { pointer-events:none; background:#f6f5f1; }'));
   }
   const results = h('div', { class: 'adm-results', hidden: true });
-  let brandList = [];
+  let brandList = [], names = []; // names: البحث بيلاقي أي عضو باسمه ويفتح كارته
+  ctx.store.members().then(l => { names = l; }).catch(() => {});
   // go('brand:<id>', <صفحة>) بيخرج على «إدارة البراند»
   const go = (sec, page) => { if (sec.startsWith('brand:')) return ctx.openBrand(sec.slice(6), page); ui.sec = sec; ui.q = ''; search.value = ''; results.hidden = true; draw(); };
-  const search = h('input', { type: 'search', class: 'adm-search', placeholder: 'دوّر على أي إعداد… مثلًا: جنسية، Gemini، سلة، كوبون', 'aria-label': 'دوّر في الإعدادات',
+  const search = h('input', { type: 'search', class: 'adm-search', placeholder: 'دوّر على أي إعداد أو اسم… مثلًا: سلة، كوبون، Gemini', 'aria-label': 'دوّر في الإعدادات',
     oninput: e => {
       const t = e.target.value.trim(), hits = t ? SEARCH.filter(([l, s]) => l.includes(t) && (s !== 'B' || brandList.length)).slice(0, 8) : [];
-      results.hidden = !hits.length;
-      results.replaceChildren(...hits.map(([l, s, page]) => s === 'B'
+      const who = t.length > 1 ? names.filter(m => `${m.name || ''} ${m.email}`.toLowerCase().includes(t.toLowerCase())).slice(0, 5) : [];
+      results.hidden = !hits.length && !who.length;
+      results.replaceChildren(...who.map(m => h('button', { onclick: () => { ui.member = m.email; go('team'); } }, h('b', {}, '👤 ', m.name || m.email), h('small', { class: 'muted' }, rolesLine(m, brandList)))), ...hits.map(([l, s, page]) => s === 'B'
         ? h('div', { class: 'adm-hit' }, h('b', {}, l), h('small', { class: 'muted' }, 'إدارة البراند:'), brandList.map(b => brandLink(b, page)))
         : h('button', { onclick: () => go(s) }, h('b', {}, l), h('small', { class: 'muted' }, labelOf(s)))));
     } });
@@ -222,9 +224,10 @@ async function recentSessions(store, days) {
   return store.sessions ? store.sessions({ since: since.toISOString() }).catch(() => []) : [];
 }
 
-// الأعضاء: سطر لكل عضو، ودوسة على السطر بتفتح كارته (بياناته، أدواره في كل براند، «افتح لوحته»).
+// فريق الإدارة: سطر لكل واحد، ودوسة على السطر بتفتح كارته (بياناته، أدواره في كل براند، «افتح لوحته»).
 // أدوار عضو في براند واحد (جوه كارت العضو في «الفريق»): مدير البراند + دور لكل قسم مفعّل. نفس منطق «فريق البراند».
-function memberRoles(m, B, store) {
+// extras: من غير اللي بيتعدّل من جدول فريق البراند (المدير، المتابع، وأدوار الأقسام)
+function memberRoles(m, B, store, opt = {}) {
   const enabled = brandModules.filter(mod => B.modules?.[mod.id]?.enabled);
   const touch = () => { m.brands ||= {}; m.brands[B.id] ||= { modules: {} }; m.brands[B.id].modules ||= {}; return m.brands[B.id]; };
   const tidy = () => { const x = m.brands?.[B.id]; if (x && !x.manager && !x.follower && !x.secretary && !Object.keys(x.modules || {}).length) delete m.brands[B.id]; };
@@ -262,7 +265,7 @@ function memberRoles(m, B, store) {
     await store.saveMember(m, `${e.target.checked ? 'خلّى' : 'شال'} ${m.name || m.email} ${e.target.checked ? 'مدير براند' : 'من إدارة براند'} ${B.name}`);
     if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B);
     syncStudio(store, B);
-    const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
+    const fresh = memberRoles(m, B, store, opt); fresh.open = true; box.replaceWith(fresh);
   } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
   // «مالك البراند»: مدير البراند وفوقه «إدارة البراند» (الربط والفريق والأدوار). بيتحفظ معاه manager دايمًا، فكل اللي للمدير ماشي له
   const own = h('label', { class: 'check mr-mgr', title: BRAND_OWNER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.brandOwner, onchange: async e => {
@@ -276,7 +279,7 @@ function memberRoles(m, B, store) {
     await store.saveMember(m, `${on ? 'خلّى' : 'شال'} ${m.name || m.email} ${on ? 'مالك براند' : 'من ملكية براند'} ${B.name}`);
     if (enabled.some(mod => mod.id === 'sales')) syncSales(store, B);
     syncStudio(store, B);
-    const fresh = memberRoles(m, B, store); fresh.open = true; box.replaceWith(fresh);
+    const fresh = memberRoles(m, B, store, opt); fresh.open = true; box.replaceWith(fresh);
   } }), ' 🔑 مالك البراند ', h('small', { class: 'muted' }, '(مدير البراند + يربط بنفسه، ويضيف فريق وأدوار، ويشوف الحسابات)'));
   const ownOpts = h('div', { class: 'mr-secopts', hidden: !m.brands?.[B.id]?.brandOwner }, h('small', { class: 'muted' }, `اختيارات مالك ${B.name}:`),
     OWNER_OPTS.map(([k, label]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !(m.brands?.[B.id]?.ownerOff || []).includes(k), onchange: async e => {
@@ -327,7 +330,7 @@ function memberRoles(m, B, store) {
     specs.replaceChildren(...(r && r !== 'viewer' && studioNative(B) && B.modules?.content?.enabled ? [studioSpecs(m, B, store)] : []));
   };
   paintSpecs();
-  const box = h('details', { class: 'mr-brand', open: hasRole(m, B) },
+  const box = opt.extras ? h('div', { class: 'mr-brand' }, own, ownOpts, sec, secOpts, focus, specs) : h('details', { class: 'mr-brand', open: hasRole(m, B) },
     h('summary', {}, h('b', {}, B.name), ' ', sum),
     own, ownOpts, mgr, sec, secOpts, fol, focus,
     enabled.length ? h('div', { class: 'mr-grid' }, enabled.map(row)) : h('p', { class: 'muted small' }, 'مفيش أقسام مفعّلة في البراند ده.'),
@@ -351,25 +354,27 @@ function hideModsBox(m, store, self, redraw) {
     } }), ' ', x.icon, ' ', x.name))));
 }
 
-async function team({ store, user }, redraw, go) {
+// بيانات الناس وكارت كل واحد. الكارت بيتفتح من «الإدارة» (كل أدواره) ومن «إدارة البراند ← الفريق» (only = البراند ده).
+// pick(الإيميل أو null): افتح كارت تاني أو اقفله وحدّث الشاشة
+async function people({ store, user }, pick, { only = null, locked = false } = {}) {
   const [members, allBrands, sessions] = await Promise.all([store.members(), store.brands(), recentSessions(store, 30)]);
   const brandList = allBrands.filter(b => !b.archived);
   const last = e => sessions.filter(s => s.email === e).map(s => s.lastSeen).sort().pop();
   const online = e => sessions.some(s => s.email === e && isOnline(s));
-  const open = members.find(m => m.email === ui.member);
   const weekAgo = Date.now() - 7 * 864e5;
   const week = byPersonDay(sessions.filter(x => Date.parse(x.lastSeen || x.start || 0) >= weekAgo));
   const daysOf = e => week.filter(r => r.email === e);
 
   const drawer = m => {
-    const self = m.email === user.email;
+    const self = m.email === user.email, redraw = () => pick(m.email);
     const nat = h('select', { onchange: async e => {
       if (e.target.value === 'sa') m.dialect = 'sa'; else delete m.dialect;
       await store.saveMember(m, `غيّر جنسية ${m.name || m.email} لـ ${m.dialect === 'sa' ? 'سعودي' : 'غير سعودي'}`);
     } }, h('option', { value: '' }, 'غير سعودي'), h('option', { value: 'sa', selected: m.dialect === 'sa' }, '🇸🇦 سعودي'));
-    return card(null,
+    const box = (...kids) => only ? h('div', { class: 'bt-card' }, ...kids) : card(null, ...kids);
+    return box(only ? null :
       h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), isPhoneMember(m.email) ? null : h('small', { class: 'muted' }, ' ', m.email),
-        h('button', { class: 'link', style: 'margin-inline-start:auto', onclick: () => { ui.member = null; redraw(); } }, 'قفل')),
+        h('button', { class: 'link', style: 'margin-inline-start:auto', onclick: () => pick(null) }, 'قفل')),
       h('div', { class: 'row' },
         field('الاسم', h('input', { value: m.name || '', onchange: async e => {
           const v = e.target.value.trim(); if (!v || v === m.name) return; const was = m.name || m.email; m.name = v;
@@ -385,7 +390,7 @@ async function team({ store, user }, redraw, go) {
           await store.saveMember({ ...rest, email: v }, isPhoneMember(old) ? `سجّل إيميل ${m.name || v}: ${v}` : `غيّر إيميل ${m.name || old} من ${old} لـ ${v}`);
           await store.deleteMember(old);
           brandList.filter(b => b.modules?.sales?.enabled).forEach(b => syncSales(store, b));
-          ui.member = v; redraw();
+          pick(v);
         } })),
         phoneOn(store) ? field('رقم الموبايل (بيدخل بيه بكود)', h('input', { type: 'tel', value: m.phone || '', dir: 'ltr', placeholder: '05xxxxxxxx', onchange: async e => {
           const v = e.target.value.trim(), back = () => { e.target.value = m.phone || ''; };
@@ -419,24 +424,43 @@ async function team({ store, user }, redraw, go) {
               catch { uiCopy('انسخ الرسالة دي وابعتها له:', t); }
             } }, '📋 انسخ رسالة الدخول')));
       })(),
-      m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : brandList.map(B => memberRoles(m, B, store)),
+      m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : only ? memberRoles(m, only, store, { extras: !locked }) : brandList.map(B => memberRoles(m, B, store)),
       hideModsBox(m, store, self, redraw),
-      m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
+      only || m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
         if (!await uiConfirm(`تشيل ${m.name || m.email} من الفريق؟ مش هيقدر يدخل المنصة تاني.`, { ok: 'شيله من الفريق', danger: true })) return;
-        await store.deleteMember(m.email); ui.member = null; redraw();
-      } }, 'شيل من الفريق'));
+        await store.deleteMember(m.email); pick(null);
+      } }, 'شيل من الفريق نهائي'));
   };
+  return { members, brandList, last, online, daysOf, drawer };
+}
+// الكارت الكامل لعضو جوه «إدارة البراند ← الفريق» (لمدير النظام، والمالك قراية). locked: أدواره مابتتغيّرش من جدول الفريق فبتظهر هنا كلها
+export async function memberBox({ store, user, brand, email, locked, onChange }) {
+  const p = await people({ store, user }, onChange, { only: brand, locked }), m = p.members.find(x => x.email === email);
+  return m ? p.drawer(m) : empty('العضو ده مابقاش موجود.');
+}
 
-  const rows = members.map(m => h('tr', { class: 'adm-row' + (m.email === ui.member ? ' on' : ''), onclick: () => { ui.member = ui.member === m.email ? null : m.email; redraw(); } },
+// اللي ليهم دور إدارة: المالك، مديرين النظام، مالك أو مدير براند، الأمين العام، ومتابع الفريق. الباقي في فريق براندُه
+const leads = m => m.isOwner || m.isAdmin || Object.values(m.brands || {}).some(x => x?.brandOwner || x?.manager || x?.secretary || x?.follower);
+const leadLine = (m, brandList) => m.isOwner || m.isAdmin ? 'كل البراندات وكل الأقسام' : brandList.map(b => { const x = m.brands?.[b.id];
+  const r = [x?.brandOwner ? '🔑 مالك البراند' : x?.manager ? '👑 مدير البراند' : null, x?.secretary ? '🏛️ الأمين العام' : null, x?.follower ? '👁️ متابع الفريق' : null].filter(Boolean); return r.length ? `${b.name}: ${r.join(' · ')}` : null; }).filter(Boolean).join(' — ');
+
+async function team({ store, user }, redraw, go) {
+  const pick = email => { ui.member = email; return redraw(); };
+  const { members, brandList, last, online, daysOf, drawer } = await people({ store, user }, pick);
+  const open = members.find(m => m.email === ui.member);
+  const staffOf = b => members.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[b.id]).length;
+  const chiefs = members.filter(leads), loose = members.filter(m => !leads(m) && !brandList.some(b => m.brands?.[b.id]));
+
+  const rows = chiefs.map(m => h('tr', { class: 'adm-row' + (m.email === ui.member ? ' on' : ''), onclick: () => pick(ui.member === m.email ? null : m.email) },
     h('td', {}, h('b', {}, m.name || m.email), ' ', m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
-    h('td', { class: 'small adm-roles' }, rolesLine(m, brandList)),
+    h('td', { class: 'small adm-roles' }, leadLine(m, brandList)),
     h('td', { class: 'small' }, m.dialect === 'sa' ? '🇸🇦 سعودي' : 'غير سعودي'),
     h('td', { class: 'small' }, online(m.email) ? '🟢 دلوقتي' : ago(last(m.email))),
     h('td', { class: 'small' }, m.email === user.email ? '—' : (n => n ? `${n >= 5 ? '🔥' : '🙂'} ${n} من 7 أيام` : '😴 مادخلش')(daysOf(m.email).length))));
   return h('div', { class: 'star-stack' },
-    card(`الأعضاء (${members.length})`,
-      h('p', { class: 'muted small' }, 'دوس على أي حد تفتح كارته: بياناته، أدواره في كل براند، و«👁️ افتح لوحته» تشوف المنصة بعينه. جدول أدوار براند كامل في «إدارة البراند ← الفريق».'),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'شغله فين', 'الجنسية', 'آخر ظهور', 'الأسبوع ده'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
+    card(`فريق الإدارة (${chiefs.length})`,
+      h('p', { class: 'muted small' }, 'المالك ومديرين النظام، ومالك ومدير كل براند، والأمين العام ومتابع الفريق. دوس على أي حد تفتح كارته: بياناته، أدواره، و«👁️ افتح لوحته».'),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'دوره', 'الجنسية', 'آخر ظهور', 'الأسبوع ده'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
       h('button', { class: 'primary', style: 'margin-top:12px', onclick: async () => {
         const tel = v => phoneOn(store) ? normalizePhone(v) : null;
         const email = await uiPrompt(phoneOn(store) ? 'إيميل جوجل بتاعه، أو رقم موبايله لو مالوش إيميل؟' : 'إيميل جوجل بتاعه؟', '', { ltr: true, ok: 'التالي', placeholder: phoneOn(store) ? 'name@gmail.com / 05xxxxxxxx' : 'name@gmail.com',
@@ -449,10 +473,14 @@ async function team({ store, user }, redraw, go) {
         const e = email.trim().toLowerCase();
         await store.saveMember({ email: e, name, brands: {} }, `ضاف ${name || e} للفريق`); ui.member = e; redraw();
       } }, '+ عضو جديد')),
-    open ? drawer(open) : null);
+    open ? drawer(open) : null,
+    card('فريق كل براند', h('p', { class: 'muted small' }, 'باقي الناس في فريق البراند بتاعهم. واللي شغال في أكتر من براند هتلاقيه في كل واحد منهم بنفس الكارت.'),
+      h('div', { class: 'ab-grid' }, brandList.map(b => h('a', { class: 'ab-card', href: `#/${b.id}/brandadmin/team`, onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); go('brand:' + b.id, 'team'); } },
+        brandLogo(b, 36), h('span', { class: 'ab-t' }, h('b', {}, b.name), h('small', { class: 'muted' }, staffOf(b) ? `في الفريق: ${staffOf(b)}` : 'لسه مفيش حد')), h('span', { class: 'muted' }, '←')))),
+      loose.length ? h('div', {}, h('h4', {}, `لسه مالهمش براند (${loose.length})`), h('div', { class: 'chips' }, loose.map(m => h('button', { type: 'button', 'data-ro': 'ok', onclick: () => pick(m.email) }, m.name || m.email)))) : null));
 }
 
-// «افتح لوحته» (شوف بعينه): بتفتح المنصة بعين العضو. مكانها كارت العضو في «الأعضاء» بس.
+// «افتح لوحته» (شوف بعينه): بتفتح المنصة بعين العضو. مكانها كارت العضو (هنا وفي «إدارة البراند ← الفريق»).
 function openAs(store, m) {
   sessionStorage.setItem('mahal_viewas', m.email); store.log('view_as', 'فتح المنصة بعين ' + (m.name || m.email), { target: m.email }); history.replaceState(null, '', location.pathname + location.search + '#/all/mytasks'); location.reload(); // من غير hashchange: كان بيعلّق على «بيحمّل…»
 }
