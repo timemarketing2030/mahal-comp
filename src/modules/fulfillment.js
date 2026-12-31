@@ -495,7 +495,7 @@ export async function render(ctx) {
     else if (health.okAt && Date.now() - Date.parse(health.okAt) > 45 * 60e3) out.push(`⛔ آخر سحب ناجح من سلة ${ago(health.okAt)}. الأرقام اللي تحت ممكن تكون ناقصة.`);
     if (days != null && days <= 4) out.push(days < 0 ? '🔑 مفتاح سلة خلص، فالسحب والإصدار واقفين.' : `🔑 مفتاح سلة هيخلص ${days === 0 ? 'النهارده' : days === 1 ? 'بكرة' : `بعد ${days} أيام`}. بعدها السحب والإصدار هيقفوا.`);
     if (!out.length) return null;
-    return h('div', { class: 'card ff-sec warn' }, out.map(x => h('div', {}, x)), member?.isAdmin ? h('a', { href: `#/${brand.id}/admin` }, 'افتح وصلة التجهيز في الإدارة ←') : h('div', { class: 'muted small' }, 'مدير النظام بيوصله تنبيه بيها.'));
+    return h('div', { class: 'card ff-sec warn' }, out.map(x => h('div', {}, x)), member?.isAdmin ? h('a', { href: `#/${brand.id}/brandadmin/store` }, 'افتح وصلة التجهيز في إدارة البراند ←') : h('div', { class: 'muted small' }, 'مدير النظام بيوصله تنبيه بيها.'));
   }
 
   function actions() {

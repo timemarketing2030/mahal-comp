@@ -1,5 +1,5 @@
 // تارجت الشهر والميزانية بالسيناريوهات وقاعدة «لسه مش نهائي» — منطق صافي من غير واجهة عشان يتختبر.
-// الإعدادات من «الإدارة ← البراند ← إعدادات الإعلانات» (brand.modules.ads): monthTarget, targetRoas, budgets, settleDays.
+// الإعدادات من «إدارة البراند ← خصائص البراند ← الإعلانات» (brand.modules.ads): monthTarget, targetRoas, budgets, settleDays.
 
 const num = v => { const n = Number(String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[,\s]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
 const r2 = v => Math.round((+v || 0) * 100) / 100;

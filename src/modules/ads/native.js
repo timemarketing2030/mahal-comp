@@ -196,7 +196,7 @@ function seasonsCard(brand, load) {
 // كارت تارجت الشهر والميزانية: بيقرا الشهر الحالي لوحده (مهما كانت الفترة المختارة)
 async function goalsCard(box, store, brand, cfg, m) {
   if (!cfg.target && !cfg.troas && !cfg.scen.length) {
-    box.replaceChildren(h('p', { class: 'muted small' }, '🎯 تارجت الشهر والميزانية: حددهم من الإدارة ← البراند ← إعدادات الإعلانات (تارجت المبيعات، تارجت العائد، والميزانية بالسيناريوهات).'));
+    box.replaceChildren(h('p', { class: 'muted small' }, '🎯 تارجت الشهر والميزانية: حددهم من إدارة البراند ← خصائص البراند ← الإعلانات (تارجت المبيعات، تارجت العائد، والميزانية بالسيناريوهات).'));
     return;
   }
   const today = riyadh(), first = today.slice(0, 8) + '01';

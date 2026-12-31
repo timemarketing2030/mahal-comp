@@ -11,7 +11,7 @@ import { SECTIONS, FIELDS, PALETTES, CURRENCIES, DEFAULT_LOOK, LOGO_MAX, section
 
 const CUR = { SAR: 'ريال سعودي', AED: 'درهم إماراتي', KWD: 'دينار كويتي', QAR: 'ريال قطري', BHD: 'دينار بحريني', OMR: 'ريال عماني', EGP: 'جنيه مصري', USD: 'دولار' };
 const nameOf = (b, id) => { const m = moduleById(id); return id === 'products' ? navOf(m).name : modLabel(b, m); };
-export const canSection = (member, b, id) => id !== 'accounting' || !!member?.isAdmin || ownerCan(member, b.id, 'accounting');
+export const canSection = (member, b, id) => id !== 'accounting' || !!(member?.isAdmin || member?.isOwner) || ownerCan(member, b.id, 'accounting');
 const missing = (b, id) => (moduleById(id === 'channels' ? 'orders' : id).requires || []).filter(c => !brandHas(b, c));
 
 const loadImg = (src, cors) => new Promise((ok, no) => { const im = new Image(); if (cors) im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => no(new Error('الصورة ماتقريتش. جرّب صورة PNG أو JPG.')); im.src = src; });

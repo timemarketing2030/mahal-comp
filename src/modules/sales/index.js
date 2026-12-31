@@ -21,7 +21,7 @@ export async function render(ctx) {
   const { store, brand, role } = ctx;
   const legacy = brand.modules?.sales?.legacyUrl, native = salesNative(brand);
   // الداتا من قاعدة المنصة (native)، أو من تطبيق المبيعات القديم المربوط بالبراند (legacyUrl) لحد ما تتنقل
-  if (!salesReady(brand)) return empty('بيانات المبيعات لسه مش متفعّلة للبراند ده. فعّل «بيانات المبيعات جوه المنصة» من الإدارة ← البراند ← إعدادات المبيعات.');
+  if (!salesReady(brand)) return empty('بيانات المبيعات لسه مش متفعّلة للبراند ده. فعّل «بيانات المبيعات جوه المنصة» من إدارة البراند ← إعدادات مدير النظام.');
   const tabs = [
     ...(!AGENT.has(role) ? [['team', '👀 الفريق النهارده'], ['week', '📅 الأسبوع والشهر'], ['report', '📑 تقارير التواصل'], ['carts', '🛒 السلات المتروكة'], ['sat', '⭐ رضا العملاء'], ['leads', '🔁 المتابعات'], ['search', '🔎 عميل رد؟'], ['manage', '🛠️ إدارة'], ['lib', '📚 المكتبة']] : []),
     ...(nativeOn(brand, ctx.member, ctx.user?.email) ? [['mine', AGENT.has(role) ? '📋 شغلي' : '📋 شاشة الموظف']] : []),

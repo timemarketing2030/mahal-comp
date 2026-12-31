@@ -195,7 +195,7 @@ export async function render(ctx) {
     return h('div', { class: 'card' },
       h('h3', {}, `🔌 ربط ${bot} بالمنصة`, ' ', status),
       h('p', { class: 'small' }, `السيرفر بيتربط بموصّل ${bot} مباشرة، وكل 10 دقايق بينفذ قرارات الفريق ويسحب الجديد. محتاج لينك الموصّل (MCP) في إعدادات القسم، وبعدين «اربط» مرة واحدة وتوافق في صفحة ${bot}.`),
-      cfg.mcpUrl ? h('p', { class: 'small muted' }, 'الموصّل: ', h('code', {}, cfg.mcpUrl)) : h('p', { class: 'err small' }, '⚠️ اكتب لينك الموصّل في الإدارة ← البراند ← إعدادات القسم.'),
+      cfg.mcpUrl ? h('p', { class: 'small muted' }, 'الموصّل: ', h('code', {}, cfg.mcpUrl)) : h('p', { class: 'err small' }, '⚠️ اكتب لينك الموصّل في إدارة البراند ← إعدادات مدير النظام.'),
       s.lastSync ? h('p', { class: 'small muted' }, `آخر سحبة: ${ago(s.lastSync)}`) : null,
       s.lastError ? h('p', { class: 'err small' }, '⚠️ ', s.lastError) : null,
       h('div', { class: 'row' },

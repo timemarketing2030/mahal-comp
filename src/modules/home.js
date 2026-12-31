@@ -87,7 +87,7 @@ export async function render(ctx) {
       teamBox.replaceChildren(
         h('div', { class: 'small', style: 'margin-top:10px' }, h('b', {}, `دخلوا المنصة النهارده (${inn.length}): `), inn.map(m => `${m.name || m.email} (${Math.round(sec[m.email.toLowerCase()] / 60)} د)`).join('، ') || '—'),
         h('div', { class: 'small', style: 'margin-top:6px' }, h('b', {}, `لسه مادخلوش (${out.length}): `), out.map(m => m.name || m.email).join('، ') || '—'),
-        h('a', { class: 'small', href: `#/${brand.id}/admin` }, 'سجل النشاط والجلسات في الإدارة ←'));
+        h('a', { class: 'small', href: '#/all/admin/log' }, 'سجل النشاط والجلسات في الإدارة ←'));
     }).catch(() => teamBox.replaceChildren());
   }
 
