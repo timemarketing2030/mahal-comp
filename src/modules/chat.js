@@ -13,9 +13,8 @@ import { canUnapprove, doneToast, reopenBtn, unapproveBtn } from '../core/task-u
 import { undoToast } from '../core/undo.js';
 import { orderify, setOrderCtx } from './chat-order.js';
 import { newTodo, todoCard } from './chat-todo.js';
-import { pageDir } from '../core/dialect.js';
+import { viewFiles } from '../core/file-view.js';
 
-const rtl = () => pageDir() === 'ltr' ? -1 : 1; // اتجاه «اللي بعدها» في الصور
 
 const when = iso => {
   if (!iso) return '';
@@ -909,6 +908,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     // ↪️ تحويل لمحادثة أو أكتر (لحد 5): المحتوى بيتنقل من الرسالة الأصلية على السيرفر
     // 📄 الملف بيتفتح جوه الشات (PDF ووورد وإكسل وباوربوينت وفيديو ونص) من غير ما يطلّعك لصفحة تانية
     function viewFile(f) {
+      if (/^video\//.test(f.type || '') && last.some(x => x.file?.url === f.url)) return viewImg(f.url);
       document.querySelector('.img-view')?.remove();
       const m = last.find(x => x.file?.url === f.url);
       const t = f.type || '', name = f.name || 'ملف', ext = (name.split('.').pop() || '').toLowerCase();
@@ -916,8 +916,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       const pdf = /pdf/.test(t) || ext === 'pdf', text = /^text\//.test(t) || ['txt', 'csv', 'json'].includes(ext);
       // الكمبيوتر بيعرض الـ PDF بنفسه؛ الموبايل (أندرويد بالذات) لأ، فبنعرضه بقارئ جوجل. ملفات أوفيس بقارئ مايكروسوفت
       const gview = u => 'https://docs.google.com/viewer?embedded=true&url=' + encodeURIComponent(u);
-      const body = /^video\//.test(t) ? h('video', { class: 'fv-media', src: f.url, controls: true, playsinline: true })
-        : pdf ? h('iframe', { class: 'fv-frame', title: name, src: matchMedia('(hover:hover) and (pointer:fine)').matches ? f.url : gview(f.url) })
+      const body = pdf ? h('iframe', { class: 'fv-frame', title: name, src: matchMedia('(hover:hover) and (pointer:fine)').matches ? f.url : gview(f.url) })
         : office ? h('iframe', { class: 'fv-frame', title: name, src: 'https://view.officeapps.live.com/op/embed.aspx?src=' + encodeURIComponent(f.url) })
         : text ? h('iframe', { class: 'fv-frame fv-text', title: name, src: f.url })
         : h('div', { class: 'sv-file' }, h('div', { class: 'big' }, fileIcon(t)), h('b', {}, name), h('small', {}, fmtSize(f.size || 0)), h('small', { class: 'iv-n' }, 'الملف ده مايتفتحش هنا، نزّله وافتحه.'));
@@ -937,42 +936,10 @@ export async function render({ store, member, user, brand = null, brands = [], e
     }
     // 🖼️ الصورة بتفتح كبيرة جوه الشات (زي واتساب): تقليب بين صور المحادثة بالسحب أو الأسهم، تنزيل، تحويل، ورجوع بزرار الرجوع أو ✕ أو Esc
     function viewImg(url) {
-      document.querySelector('.img-view')?.remove();
-      const hid = hiddenHere(), imgs = last.filter(m => !m.deleted && !hid.includes(m.id) && /^image\//.test(m.file?.type || ''));
-      let i = Math.max(0, imgs.findIndex(m => m.file.url === url));
-      if (!imgs.length) return;
-      const pic = h('img', { class: 'iv-img', alt: '' }), who = h('b', {}), at = h('small', {}), cap = h('div', { class: 'iv-cap' }), count = h('small', { class: 'iv-n' });
-      const dl = h('a', { class: 'iv-btn', title: 'نزّل', target: '_blank', rel: 'noopener' }, '⬇️');
-      const prev = h('button', { class: 'iv-nav iv-prev', title: 'اللي قبلها', onclick: ev => { ev.stopPropagation(); go(-1); } }, '›');
-      const next = h('button', { class: 'iv-nav iv-next', title: 'اللي بعدها', onclick: ev => { ev.stopPropagation(); go(1); } }, '‹');
-      const show = () => {
-        const m = imgs[i]; pic.src = m.file.url; pic.alt = m.file.name || '';
-        who.textContent = m.from === s.email ? 'إنت' : (m.name || ''); at.textContent = when(m.at);
-        cap.textContent = m.text || ''; cap.hidden = !m.text; count.textContent = imgs.length > 1 ? `${i + 1} / ${imgs.length}` : '';
-        dl.href = m.file.url; dl.setAttribute('download', m.file.name || 'صورة');
-        prev.hidden = i <= 0; next.hidden = i >= imgs.length - 1;
-      };
-      // الشات بالعربي (يمين لشمال): «بعدها» = الأحدث
-      const go = d => { const j = i + d; if (j < 0 || j >= imgs.length) return; i = j; show(); };
-      let closed = false;
-      const close = (fromBack = false) => { if (closed) return; closed = true; view.remove(); document.removeEventListener('keydown', key); window.removeEventListener('popstate', onBack); if (!fromBack && history.state?.imgView) history.back(); };
-      const onBack = () => close(true);
-      const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(rtl()); else if (e.key === 'ArrowRight') go(-rtl()); };
-      const view = h('div', { class: 'img-view', role: 'dialog', 'aria-label': 'الصورة' },
-        h('div', { class: 'iv-head' },
-          h('button', { class: 'iv-btn', title: 'رجوع', onclick: () => close() }, '✕'),
-          h('div', { class: 'iv-who' }, who, at), count,
-          h('button', { class: 'iv-btn', title: 'حوّلها', onclick: () => { const m = imgs[i]; close(); forwardPick([m]); } }, '↪️'),
-          h('button', { class: 'iv-btn', title: 'روح للرسالة', onclick: () => { const m = imgs[i]; close(); jump(m.id); } }, '💬'), dl),
-        h('div', { class: 'iv-stage', onclick: e => { if (e.target === e.currentTarget) close(); } }, pic, prev, next), cap);
-      // سحب يمين/شمال على اللمس يقلّب، وسحب لتحت يقفل
-      let x0 = null, y0 = 0;
-      view.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } else x0 = null; }, { passive: true });
-      view.addEventListener('touchend', e => { if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx > 0 ? rtl() : -rtl()); else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close(); });
-      layer().append(view); document.addEventListener('keydown', key);
-      history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
-      show();
+      const hid = hiddenHere(), imgs = last.filter(m => !m.deleted && !hid.includes(m.id) && /^(image|video)\//.test(m.file?.type || ''));
+      const at = imgs.find(m => m.file.url === url); if (!at) return;
+      const files = imgs.map(m => ({ id: m.id, m, url: m.file.url, type: m.file.type, name: m.from === s.email ? 'إنت' : (m.name || ''), sub: when(m.at), text: m.text || '' }));
+      viewFiles(files, at.id, { actions: ({ m }) => [canFwd(m) ? ['↪️', 'حوّلها', () => forwardPick([m])] : null, ['💬', 'روح للرسالة', () => jump(m.id)]].filter(Boolean) });
     }
     const forwardPick = msgsToFwd => {
       closeMenu();

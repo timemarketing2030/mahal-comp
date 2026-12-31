@@ -11,7 +11,7 @@ export const SECTIONS = [
   ['site', '🏠', 'واجهة الموقع', i => i.section === 'site', 'banner', 'بنرات المتجر بمقاس الكمبيوتر والموبايل'],
   ['plans', '📅', 'بلانات الشهور', i => !!i.plan, 'plan', 'شغل كل خطة شهر'],
   ['videos', '🎬', 'فيديوهات', i => i.kind === 'video' && i.sub !== 'raw', 'product', 'الفيديوهات النهائية'],
-  ['camps', '📣', 'كامبينات', i => !!i.campaign, 'campaign', 'قطع كل كامبين'],
+  ['camps', '📣', 'كامبينز', i => !!i.campaign, 'campaign', 'قطع كل كامبين'],
   ['bloggers', '🤳', 'بلوجرز', i => !!i.personId, 'person', 'فيديوهات كل بلوجر'],
   ['raw', '🎞️', 'فيديوهات خام', i => i.kind === 'video' && i.sub === 'raw', 'product', 'التصوير قبل المونتاج'],
   ['images', '🖼️', 'صور وتصاميم', i => i.kind === 'image', 'product', 'البوستات والتصاميم'],

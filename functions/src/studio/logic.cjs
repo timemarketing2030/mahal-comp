@@ -130,6 +130,7 @@ function doPost(e) {
       case 'campNote': data = withLock(() => campNote(user, p)); break;
       case 'ideaNote': data = withLock(() => ideaNote(user, p)); break;
       case 'campHold': data = withLock(() => campHold(user, p)); break;
+      case 'campLink': data = withLock(() => campLink(user, p)); break;
       case 'campClose': data = withLock(() => campClose(user, p)); break;
       case 'addIdea': data = withLock(() => addIdea(user, p)); break;
       case 'decide':  data = withLock(() => decide(user, p)); break;
@@ -994,7 +995,7 @@ function orgSaveMember(user, p) {
 
 // ======= الكامبينات =======
 const SH_CAMP = 'الكامبينات';
-const CAMP_HEAD = ['id', 'name', 'product', 'due', 'note', 'by_email', 'by_name', 'created_at', 'status', 'target'];
+const CAMP_HEAD = ['id', 'name', 'product', 'due', 'note', 'by_email', 'by_name', 'created_at', 'status', 'target', 'ads'];
 function campSheet() {
   const ss = SS();
   let sh = ss.getSheetByName(SH_CAMP);
@@ -1003,7 +1004,7 @@ function campSheet() {
     sh.getRange(1, 1, 1, CAMP_HEAD.length).setValues([CAMP_HEAD]).setFontWeight('bold').setBackground('#efe6d6');
     sh.setFrozenRows(1); sh.setRightToLeft(true);
   }
-  if (String(sh.getRange(1, CAMP_HEAD.length).getValue()) !== 'target') sh.getRange(1, CAMP_HEAD.length).setValue('target');
+  ['target', 'ads'].forEach(k => { const c = CAMP_HEAD.indexOf(k) + 1; if (String(sh.getRange(1, c).getValue()) !== k) sh.getRange(1, c).setValue(k); });
   const ih = ideasSheet();
   if (String(ih.getRange(1, COLS.length).getValue()) !== 'campaign') ih.getRange(1, COLS.length).setValue('campaign').setFontWeight('bold').setBackground('#efe6d6');
   return sh;
@@ -1201,6 +1202,14 @@ function campHold(user, p) {
     o.log.push(logEntry(user, '▶ شغّلها تاني' + (p.note ? ' — ' + String(p.note) : '')));
   }
   return writeIdea(g.row, o);
+}
+// ربط الكامبين بحملاتها على منصات الإعلان (من داشبورد الإعلانات): «منصة:رقم» بفاصلة، و'-' = مش مربوطة بحاجة، وفاضي = بالاسم لوحده
+function campLink(user, p) {
+  if (!canCamp(user)) throw new Error('ربط الكامبين للإدارة والتسويق والمحتوى والمتابعة بس');
+  const ids = p.ads === '-' ? '-' : (Array.isArray(p.ads) ? p.ads : []).map(String).filter(x => /^[a-z]{2,12}:[\w.-]{1,60}$/.test(x)).slice(0, 30).join(',');
+  const sh = campSheet(), v = sh.getDataRange().getValues();
+  for (let i = 1; i < v.length; i++) if (String(v[i][0]) === String(p.id)) { sh.getRange(i + 1, CAMP_HEAD.indexOf('ads') + 1).setValue(ids); return { campaigns: campList() }; }
+  throw new Error('الكامبين مش موجودة');
 }
 // قفل الكامبين لما تخلص
 function campClose(user, p) {

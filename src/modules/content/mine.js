@@ -9,7 +9,7 @@ import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
 import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
-import { workFiles, liveRaw, nextStage, missingFor } from './work-model.js';
+import { workFiles, liveRaw, nextStage, missingFor, shot } from './work-model.js';
 import { workStrip, workCell, look, linkBtn, folderBtn } from './work.js';
 import { dragWork } from './drag.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
@@ -93,7 +93,7 @@ export function planGroups(pieces, today = ryToday()) {
   return [...by.values()].map(g => ({ ...g, title: `${PLAN_DO[g.stage]} ${/^\d{4}-\d{2}$/.test(g.month) ? monthName(g.month) : 'المحتوى'} (${g.n} ${g.n > 2 && g.n < 11 ? 'قطع' : 'قطعة'})` }));
 }
 // أقسام «مطلوب مني» بالترتيب ده دايمًا: أفكار الفريق، الكامبينات، محتوى الخطة، وبعدهم أي حاجة تانية (زي مقترحات المنصة)
-export const MINE_ORDER = [['team', '💡 أفكار الفريق'], ['camp', '📣 الكامبينات'], ['plan', '📅 محتوى الخطة'], ['rest', '✨ مقترحات وشغل تاني']];
+export const MINE_ORDER = [['team', '💡 أفكار الفريق'], ['camp', '📣 الكامبينز'], ['plan', '📅 محتوى الخطة'], ['rest', '✨ مقترحات وشغل تاني']];
 export const mineKind = p => p.campaign || String(p.stage).startsWith('camp_') || p.kind === 'حملة' ? 'camp' : p.plan || p.kind === 'خطة' ? 'plan' : origin(p) === 'team' ? 'team' : 'rest';
 const signOf = l => l.map(p => [p.id, p.stage, p.updated_at].join()).join('|');
 const dueText = (due, late) => due ? (late ? '⚠️ متأخرة من ' : 'لحد ') + due : '';
@@ -281,7 +281,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     if (await uiConfirm(last ? `تعتمد خطة ${name} كلها؟\nكل قطع الشهر هتتوزع على التصوير والتصميم بمواعيدها.` : `تبعت خطة ${name} كلها للاعتماد؟\nكل قطع الشهر هتتنقل مع بعض.`, { ok: last ? 'اعتمد ووزّع' : 'ابعتها' })) return send1('planDecide', { month, decision: 'approve' }, last ? 'الخطة اتعتمدت واتوزعت ✓' : 'اتبعتت للاعتماد ✓');
   };
   const drag = (el, p, who) => dragWork(el, () => zones(p, who), z => (z.id.startsWith('plan') ? planDrop(p, z.id) : z.id === 'go' ? forward(p) : backward(p)));
-  const quick = p => mineNow(p) && OKS.includes(p.stage) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '✅ اعتمد') : null;
+  const quick = p => mineNow(p) && shot(p) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '📤 ابعته للاعتماد') : mineNow(p) && OKS.includes(p.stage) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '✅ اعتمد') : null;
   const cell = (p, o, who) => drag(workCell(p, ctx, { quick: quick(p), onclick: () => show(p), title: nameOf(p), ...o }), p, who);
   return { open, show, canDo, canSwap, swapWork, dialog, field, run, cell, drag, quick };
 }
@@ -366,7 +366,7 @@ export async function render(ctx) {
         const owners = k => team.filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name);
         const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!onlyTeam || origin(p) === 'team') && (!who || owners(p.stage).includes(who));
         const roleWho = r => team.filter(t => t.roles.includes(r)).map(t => t.name).join('، ');
-        const mini = p => drag(h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
+        const mini = p => drag(h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (shot(p) || p.stage === 'raw_ok' ? ' shot' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
           look(p, ctx, { cls: 'wk-wide' }), teamChip(p),
           h('b', {}, String(p.final_idea || p.summary || p.id).slice(0, 110)),
           h('div', { class: 'small muted' }, [p.id, p.content_type, p.product, days(p.stage_since) != null ? days(p.stage_since) + ' يوم' : '', p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
@@ -383,7 +383,9 @@ export async function render(ctx) {
           cols.replaceChildren(...Object.keys(STAGES).map(k => [k, shown.filter(p => p.stage === k)]).filter(([, l]) => l.length).map(([k, l]) => // المراحل الفاضية مابتاخدش مكان
             h('div', { class: 'kb-col', 'data-stage': k }, h('div', { class: 'kb-head' }, h('b', {}, STAGES[k][0]), h('span', { class: 'chip' }, String(l.length))),
               h('div', { class: 'small muted', style: 'margin-bottom:6px' }, owners(k).join('، ') || '—'),
-              ...l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(mini))));
+              // عمود التصوير: اللي اتصوّر فعلًا (ليه خام مرفوع) لوحده فوق، والباقي تحته
+              ...(l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))), k === 'shoot' && l.some(shot)
+                ? [h('div', { class: 'kb-sec ok' }, `🎥 اتصوّر، ومستني يتبعت للاعتماد (${l.filter(shot).length})`), ...l.filter(shot).map(mini), l.every(shot) ? '' : h('div', { class: 'kb-sec' }, `⏳ لسه ماتصوّرش (${l.filter(p => !shot(p)).length})`), ...l.filter(p => !shot(p)).map(mini)] : l.map(mini)))));
           if (!shown.length) cols.replaceChildren(empty('مفيش قطع هنا دلوقتي.'));
           sum.textContent = `${shown.length} قطعة شغالة · ${shown.filter(late).length} متأخرة`;
         };

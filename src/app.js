@@ -12,6 +12,7 @@ import { startDialect, startLogin, langReady } from './core/dialect.js';
 import { loginLang, setLoginLang } from './core/login-lang.js';
 import { memberLang } from './shared/lang.js';
 import { startTables } from './core/tables.js';
+import { autoView } from './core/file-view.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
@@ -36,7 +37,7 @@ store.onAuth(user => boot(user).catch(e => {
     h('p', {}, e?.message || String(e)), h('button', { class: 'primary', onclick: () => location.reload() }, 'جرّب تاني'),
     h('button', { class: 'link', onclick: () => signOut().finally(() => location.reload()) }, 'خروج')));
 }));
-startTables(); // الجداول العريضة = كروت على الموبايل في كل الأقسام
+startTables(); autoView(); // الجداول العريضة = كروت على الموبايل في كل الأقسام
 
 async function boot(user) {
   mark('auth');

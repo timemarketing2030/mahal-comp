@@ -274,7 +274,7 @@ function demoStore() {
         return { currency: 'SAR', from: data.from, to: data.to, picked: false, accounts: [{ key: 'meta_demo', platform: 'meta', name: 'حساب ميتا تجريبي' }],
           totals: { ...T(1), csOrders: 3, csRevenue: 930 }, prev: { ...T(0.9), roas: 2.2 }, byDay, salesByDay,
           platforms: [{ platform: 'meta', spend: sp * 0.7, purchases: pu * 0.6, value: va * 0.65, roas: 1.95, cpa: 95 }, { platform: 'snap', spend: sp * 0.3, purchases: pu * 0.4, value: va * 0.35, roas: 2.45, cpa: 60 }],
-          campaigns: [{ platform: 'meta', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
+          campaigns: [{ platform: 'meta', campaignId: 'c1', name: 'المتجر - العود', spend: sp * 0.5, purchases: 40, roas: 2.3, cpa: 80 }, { platform: 'snap', campaignId: 'c2', name: 'دهن العود - ريلز', spend: sp * 0.3, purchases: 30, roas: 2.4, cpa: 60 }],
           store: aggregateStore(Object.fromEntries(ds.map((d, i) => [d, { src: 'store', visits: 1200 + (i * 91) % 300, addToCart: 55 + i % 9, cartViews: 44 + i % 7, checkouts: 25 + i % 5, orders: 9 + i % 4,
             sources: [{ name: 'google', visits: 470, orders: 5, sales: 1016.5 }, { name: 'direct', visits: 732, orders: 3, sales: 994.8 }], plats: { google: { visits: 238, orders: 5, sales: 1016.5 }, snap: { visits: 90, orders: 1, sales: 210 } },
             cities: [{ name: 'الرياض', sales: 900 }, { name: 'جدة', sales: 640 }], pays: [{ name: 'مدى', orders: 5, sales: 1100 }, { name: 'تمارا', orders: 3, sales: 700 }] }])), data.from, data.to), prevStore: null,
