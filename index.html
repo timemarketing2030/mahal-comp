@@ -34,21 +34,29 @@
   <script type="module" src="src/app.js"></script>
   <link rel="apple-touch-icon" href="assets/icon-192.png">
   <script>
-  // «بيحمّل…» لو طوّلت أكتر من 20 ثانية: نقول واقفة عند إيه ونحط زرار، بدل ما الشخص يستنى من غير ما يعرف. هنا مش في app.js عشان تشتغل حتى لو ملفات المنصة نفسها ماوصلتش.
+  // فتح المنصة أو القسم نفسه لو طوّل أكتر من 20 ثانية: نقول واقف عند إيه ونحط زرار، بدل ما الشخص يستنى من غير ما يعرف. هنا مش في app.js عشان تشتغل حتى لو ملفات المنصة نفسها ماوصلتش.
   (() => {
     const AT = { google: 'ملفات جوجل', login: 'تسجيل الدخول', data: 'قراية بياناتك', section: 'فتح القسم' }, seen = new WeakMap();
     setInterval(() => {
-      const el = document.querySelector('#app .loading');
-      if (!el || document.hidden) return;
+      if (document.hidden) return;
+      const el = document.querySelector('#app > .loading, #app main > .loading');
+      // القسم فتح وبياناته لسه جاية (سلة مثلًا بتاخد دقيقة): ده مش قطع نت، فبنطمّن بس، والزرار لو عدّت دقيقتين
+      if (!el) { document.querySelectorAll('#app .loading').forEach(x => {
+        const n = (seen.get(x) || 0) + 1; seen.set(x, n);
+        if (n === 10) { const p = document.createElement('p'); p.className = 'slow-note'; p.textContent = 'لسه بيجيب البيانات. ممكن تاخد دقيقة، وهتظهر لوحدها.'; x.append(p); }
+        if (n === 60) { x.querySelector('.slow-note')?.remove(); help(x, 'البيانات اتأخرت أكتر من دقيقتين. استنى شوية كمان، أو دوس «جرّب تاني».'); }
+      }); return; }
       const n = (seen.get(el) || 0) + 1; seen.set(el, n);
-      if (n < 10 || el.querySelector('.slow-help')) return;
+      if (n === 10) help(el, 'التحميل طوّل، وواقف عند: ' + (AT[window.mahalStage] || 'ملفات المنصة') + '. غالبًا النت أو الـ VPN بيقطع. جرّب نت تاني أو اقفل الـ VPN، ودوس «جرّب تاني».');
+    }, 2000);
+    function help(el, text) {
       const box = document.createElement('div'), p = document.createElement('p'), b = document.createElement('button');
       box.className = 'slow-help';
-      p.textContent = 'التحميل طوّل، وواقف عند: ' + (AT[window.mahalStage] || 'ملفات المنصة') + '. غالبًا النت أو الـ VPN بيقطع. جرّب نت تاني أو اقفل الـ VPN، ودوس «جرّب تاني».';
+      p.textContent = text;
       b.className = 'primary'; b.textContent = 'جرّب تاني';
       b.onclick = async () => { b.disabled = true; try { for (const k of await caches.keys()) if (k !== 'mahal-pending') await caches.delete(k); } catch {} location.reload(); };
       box.append(p, b); el.append(box);
-    }, 2000);
+    }
   })();
   </script>
   <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

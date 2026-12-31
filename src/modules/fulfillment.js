@@ -9,6 +9,7 @@ import { h, empty, brandLogoUrl } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt, uiRows } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { canIssue, rulesOf } from '../core/rules.js';
+import { lastPlan, readPlan } from '../core/salla-plan.js';
 import { CONNECTORS } from '../connectors/index.js';
 import { payName, payOf, sallaOrderUrl } from '../core/order-info.js';
 import { orderItems, optsText } from './order-items.js';
@@ -35,7 +36,7 @@ const itemLine = i => `${i.name}${i.our ? ` (عندنا: ${i.our})` : ''}${i.qty
 
 export async function render(ctx) {
   const { brand, store, role, member } = ctx;
-  const isMgr = role === 'manager';
+  const isMgr = role === 'manager', me = ctx.user?.email || member?.email;
   // الإصدار حسب «قواعد الشغل» في البراند (مثلًا مدير النظام بس)، مش أي مدير قسم
   let canIss = canIssue(brand, member, role);
   let R = rulesOf(brand);
@@ -73,11 +74,18 @@ export async function render(ctx) {
   // مكان التجميعات لما مفيش حاجة تتعرض: لسه بتحمّل، أو ماتقرتش، أو فعلًا مفيش
   const noBundles = () => mine ? h('div', { class: 'muted small' }, 'مفيش تجميعة مفتوحة. أول ما تصدر طلبات هتظهر هنا.')
     : bundlesErr ? h('div', { class: 'ff-warn small' }, '⚠️ مقدرتش أقرا التجميعات: ' + bundlesErr) : h('div', { class: 'loading' }, 'بيحمّل التجميعات…');
+  // القايمة بتتعرض أول ما سلة ترد، من غير ما تستنى التجميعات ولا اللوحة القديمة
+  let reading = false, opened = false;
+  const setPlan = v => { plan = v.plan || []; link = v.board || null; health = v.health || null; };
   async function load(fresh = false) {
-    const no = ++loadNo, [p, b] = await Promise.allSettled([
-      hasStore ? store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true, fresh }) : { plan: [] },
-      legacyOn() ? call('getData') : null, loadBundles(no)]);
-    if (p.status === 'fulfilled') { plan = p.value.plan || []; link = p.value.board || null; health = p.value.health || null; err = ''; at = new Date(); } else err = p.reason?.message || 'مقدرتش أقرا الطلبات';
+    const no = ++loadNo, first = !opened, legacy = legacyOn(); opened = true; reading = hasStore;
+    const readList = async () => {
+      try { const v = hasStore ? await readPlan(store, me, brand.id, { fresh, join: first }) : { plan: [] }; if (no !== loadNo) return; setPlan(v); err = ''; at = new Date(); }
+      catch (e) { if (no !== loadNo) return; err = e?.message || 'مقدرتش أقرا الطلبات'; }
+      reading = false; if (!busy) draw();
+    };
+    const [, b] = await Promise.allSettled([readList(), legacy ? call('getData') : null, loadBundles(no)]);
+    if (no !== loadNo) return;
     board = b.status === 'fulfilled' ? b.value || null : null;
     if (fresh) await loadOthers();
     draw(); loadLines();
@@ -496,7 +504,7 @@ export async function render(ctx) {
       canIss ? h('button', { class: 'btn primary big', disabled: busy || !readyList().length, onclick: () => issue() }, `🚀 أصدر الجاهز (${readyList().length})`) : null,
       rulesBtn('salla'),
       h('button', { class: 'btn', disabled: busy, onclick: async () => { busy = true; draw(); toast('بيسحب الطلبات الجديدة من سلة…'); try { await load(true); } finally { busy = false; draw(); } } }, '🔄 حدّث من سلة'),
-      h('span', { class: 'muted small ff-ago' }, at ? `آخر تحديث ${ago(at)} · سلة بتتقري لوحدها كل دقيقتين${health?.hookAt ? ' ومع كل تنبيه' : ''}` : ''));
+      h('span', { class: 'muted small ff-ago' }, reading && at ? `⏳ بيحدّث من سلة… المعروض ${ago(at)}` : at ? `آخر تحديث ${ago(at)} · سلة بتتقري لوحدها كل دقيقتين${health?.hookAt ? ' ومع كل تنبيه' : ''}` : ''));
   }
 
   const open_ = () => (plan || []).filter(p => !DONE.test(p.msg || ''));
@@ -799,6 +807,9 @@ export async function render(ctx) {
     root.replaceChildren(back, await legacy.render(ctx));
   }
 
+  // آخر قايمة اتقرت من شوية بتظهر على طول، وبتتحدّث وهي معروضة
+  const kept = hasStore ? lastPlan(me, brand.id) : null;
+  if (kept) { setPlan(kept.value); at = new Date(kept.at); }
   draw();
   load();
   // تحديث تلقائي كل 3 دقايق طول ما الشاشة مفتوحة وظاهرة (كل تحديث بيسأل سلة عن حالة كل طلب)
