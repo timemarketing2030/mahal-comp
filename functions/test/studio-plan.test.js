@@ -318,5 +318,7 @@ test('شيت الكاتب بشكل «نوع المحتوى / النص / المش
   assert.deepEqual(out.slice(0, 9), ['الأحد 3 يناير', 'ريل', ...b.slice(2, 9)]);
   const back = M.fromSheet(M.layoutTable(M.sheetLayout(r.rows, 'خ')), '2027-01').rows;
   for (const f of M.PL_F) assert.deepEqual(back.map(z => z[f]), r.rows.map(z => z[f]), f);
+  const c = [...b]; c[7] = 'اليوم آخر فرصة\n\nمر علينا'; c[10] = 'مرجع الفكرة'; // كلام بيبدأ باسم عمود مايتحسبش صف عناوين
+  assert.equal(M.fromSheet([head, a, c, b], '2027-01').rows.length, 3);
   assert.equal(M.sheetDays('2027-02').length, 28); assert.equal(M.sheetDate('الإثنين ٤ يناير ٢٠٢٧', '2027-01'), '2027-01-04'); assert.equal(M.sheetDate('كلام 4 حاجات', '2027-01'), '');
 });

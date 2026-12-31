@@ -323,8 +323,9 @@ export function fromSheet(table, month) {
   const rows = [], unknown = new Set(); let map = null, sect = '', skipped = 0;
   for (const line of table) {
     const cells = line.map(nrm), full = cells.filter(Boolean);
+    // صف عناوين تاني وسط الجدول لازم نصه عناوين على الأقل، عشان سطر كلامه بيبدأ بـ«اليوم…» مايتحسبش عناوين
     const keys = cells.map(colOf), hits = keys.filter(Boolean).length;
-    if (hits >= 2 && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?|num\.?|number)$/i.test(c)) unknown.add(c); }); continue; }
+    if (hits >= 2 && (!map || hits * 2 >= full.length) && keys.some(k => ['caption', 'design', 'date', 'type'].includes(k))) { map = keys; cells.forEach((c, i) => { if (c && !keys[i] && !/^(م|#|رقم|no\.?|num\.?|number)$/i.test(c)) unknown.add(c); }); continue; }
     if (full.length === 1 && typeOf(full[0]) && full[0].length < 40) { sect = typeOf(full[0]); continue; }
     if (!map) continue;
     const g = {}; map.forEach((k, i) => { let v = k ? cellVal(line[i]) : ''; if (!v) return;
