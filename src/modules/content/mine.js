@@ -9,7 +9,7 @@ import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
 import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
-import { workFiles, nextStage, missingFor } from './work-model.js';
+import { workFiles, liveRaw, nextStage, missingFor } from './work-model.js';
 import { workStrip, workCell, look, linkBtn, folderBtn } from './work.js';
 import { dragWork } from './drag.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
@@ -18,7 +18,7 @@ import { monthName } from './plan-model.js';
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
 export const STAGES = {
   new: ['فكرة جديدة', 'approver'], brief: ['البريف والسيناريو', 'writer'], review: ['مراجعة واعتماد السيناريو', 'reviewer'],
-  script_ok: ['اعتماد السيناريو', 'approver'], shoot: ['التصوير', 'shooter'], edit: ['التصميم والمونتاج', 'designer'],
+  script_ok: ['اعتماد السيناريو', 'approver'], shoot: ['التصوير', 'shooter'], raw_ok: ['اعتماد التصوير الخام', 'approver'], edit: ['التصميم والمونتاج', 'designer'],
   final_ok: ['اعتماد التنفيذ', 'approver'], ready: ['جاهز للنشر', 'publisher'],
   plan_draft: ['الخطة رجعت للكتابة', 'writer'], plan_review: ['مراجعة الخطة', 'reviewer'], plan_ok: ['اعتماد الخطة', 'approver'],
   camp_ok: ['اعتماد قطعة الكامبين', 'ads'], camp_ready: ['جاهزة للإعلانات', 'ads'],
@@ -39,14 +39,14 @@ export function piecesFrom(rows) {
   });
 }
 export const rolesOf = teamRow => String(teamRow?.v?.[2] || '').split(/[,،]/).map(x => x.trim()).filter(Boolean);
-const BACK = { review: 'brief', script_ok: 'brief', shoot: 'review', final_ok: 'edit', ready: 'edit', camp_ok: 'edit' };
+const BACK = { review: 'brief', script_ok: 'brief', shoot: 'review', raw_ok: 'shoot', final_ok: 'edit', ready: 'edit', camp_ok: 'edit' };
 // الحقول اللي كل مرحلة تعدّلها (logic.js EDITABLE)
 const EDITABLE = { brief: ['brief', 'script', 'caption', 'content_type', 'needs_shoot'], review: ['script', 'caption', 'review_note', 'needs_shoot'],
-  script_ok: ['decision_note', 'needs_shoot', 'product'], shoot: ['files_link'], edit: ['files_link'], final_ok: ['decision_note', 'publish_date', 'product', 'caption'],
+  script_ok: ['decision_note', 'needs_shoot', 'product'], shoot: ['files_link'], raw_ok: ['decision_note'], edit: ['files_link'], final_ok: ['decision_note', 'publish_date', 'product', 'caption'],
   ready: ['publish_date', 'post_link', 'caption'], camp_ok: ['decision_note', 'caption'], camp_ready: ['post_link', 'decision_note'] };
 const LABEL = { brief: 'البريف', script: 'السيناريو', caption: 'الكابشن', content_type: 'نوع المحتوى', needs_shoot: 'محتاج تصوير؟', review_note: 'ملاحظات المراجعة',
   decision_note: 'ملاحظة', product: 'المنتج', files_link: 'لينك الملفات (درايف)', publish_date: 'ميعاد النشر', post_link: 'لينك المنشور' };
-const NEXT = { brief: 'سلّم للمراجعة', review: 'اعتمد السيناريو', script_ok: 'اعتمد', shoot: 'سلّم التصوير', edit: 'سلّم التصميم', final_ok: 'اعتمد التنفيذ',
+const NEXT = { brief: 'سلّم للمراجعة', review: 'اعتمد السيناريو', script_ok: 'اعتمد', shoot: 'سلّم التصوير', raw_ok: 'اعتمد التصوير', edit: 'سلّم التصميم', final_ok: 'اعتمد التنفيذ',
   ready: 'اتنشر ✓', camp_ok: 'اعتمد للإعلانات', camp_ready: 'اترفعت على الإعلانات' };
 const TYPES = ['ريل', 'بوست', 'ستوري', 'كاروسيل', 'تصميم مفرد', 'فيديو'];
 const UPLOAD = { shoot: 'raw', edit: 'final', final_ok: 'final', ready: 'final' };
@@ -158,7 +158,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
   };
   const uploader = (p, sub, msg, others = []) => {
       const f = h('input', { type: 'file', multiple: R.native }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر'), st = h('div', { class: 'small', role: 'status', style: 'margin-top:8px' });
-      const btns = [ub, ...others].filter(Boolean), has = R.native && workFiles(p).length > 0 && sub === 'final';
+      const btns = [ub, ...others].filter(Boolean), has = R.native && (sub === 'final' ? workFiles(p) : liveRaw(p)).length > 0;
       // فيه شغل مرفوع قبل كده: الجديد بيحل محله في الخطة، إلا لو قال إنه زيادة عليه
       const swap = has ? h('input', { type: 'checkbox', checked: true }) : null; let first = true;
       const one = async (file, tag) => {
@@ -189,9 +189,10 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
       const el = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, swap ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, swap, h('span', {}, 'بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.')) : null, ub, st);
       return { el, upload };
   };
-  // المصمم يبدّل شغله وهو مستني الاعتماد، من غير ما القطعة ترجعله
-  const canSwap = p => R.native && !ctx.viewAs && p.stage === 'final_ok' && !canDo(p) && roles.includes('designer');
-  const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), uploader(p, 'final', msg).el, msg); };
+  // المصمم يبدّل شغله (والمصوّر تصويره) وهو مستني الاعتماد، من غير ما القطعة ترجعله
+  const SWAP = { final_ok: ['designer', 'final'], raw_ok: ['shooter', 'raw'] };
+  const canSwap = p => R.native && !ctx.viewAs && !!SWAP[p.stage] && !canDo(p) && roles.includes(SWAP[p.stage][0]);
+  const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), uploader(p, SWAP[p.stage][1], msg).el, msg); };
   function open(p) {
     const msg = h('p', { class: 'small', style: 'color:#b3261e' });
     let close;
@@ -246,10 +247,10 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
   const show = p => {
     if (canDo(p) && !isPlan(p) && !ctx.viewAs) return open(p);
     const msg = h('p', { class: 'small', style: 'color:#b3261e' }), text = (l, v) => String(v || '').trim() ? h('div', { class: 'small pre', style: 'margin-top:8px' }, h('b', {}, l + ': '), String(v)) : null;
-    dialog(pieceInfo(p), text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, 'final', msg).el : null, msg);
+    dialog(pieceInfo(p), text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, SWAP[p.stage][1], msg).el : null, msg);
   };
   // ───── قرار سريع من أي مكان القطعة ظاهرة فيه: زرار «اعتمد»، أو سحب الكارت وإفلاته. اللي دوره بس، والسيرفر بيراجع نفس الشرط ─────
-  const OKS = ['new', 'review', 'script_ok', 'final_ok', 'camp_ok'], nameOf = p => String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 80);
+  const OKS = ['new', 'review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'], nameOf = p => String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 80);
   const mineNow = p => !ctx.viewAs && !isPlan(p) && canDo(p) && !!STAGES[p.stage];
   const stageName = s => STAGES[s]?.[0] || OFF_STAGES[s] || s;
   const send1 = async (action, payload, ok) => { try { await api(action, payload); toast(ok); await draw(); } catch (e) { uiError(e.message); } };
@@ -265,12 +266,21 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     if (!String(why || '').trim()) return;
     return no ? send1('decide', { id: p.id, decision: 'reject', note: why.trim() }, 'اترفضت') : send1('sendBack', { id: p.id, note: why.trim() }, 'رجعت للتعديل'); };
   const zones = (p, who) => {
-    if (ctx.viewAs || !STAGES[p.stage] || isPlan(p)) return [];
+    if (ctx.viewAs || !STAGES[p.stage]) return [];
+    // قطعة لسه في الخطة: قرارها على خطة الشهر كلها مرة واحدة، فالسحب بيعمل نفس قرار شاشة الخطة
+    if (isPlan(p) && canDo(p)) return p.stage === 'plan_draft' ? [{ id: 'plan', label: '📅 افتح الخطة' }] : [{ id: 'planOk', tone: 'ok', stage: p.stage === 'plan_review' ? 'plan_ok' : '', label: p.stage === 'plan_review' ? '✅ ابعت الخطة كلها للاعتماد' : '✅ اعتمد الخطة كلها' }, { id: 'planBack', tone: 'bad', stage: 'plan_draft', label: '↩️ رجّع الخطة للكتابة' }];
     if (!mineNow(p)) return [{ id: 'no', locked: true, label: `🔒 دورها عند ${who?.(STAGES[p.stage][1]) || 'المختص'}` }];
     const ok = OKS.includes(p.stage), to = nextStage(p);
     return [{ id: 'go', tone: 'ok', stage: to, label: ok ? '✅ اعتمد' : `➡️ ${NEXT[p.stage] || 'سلّم'}` }, ...(p.stage === 'new' ? [{ id: 'back', tone: 'bad', label: '✕ ارفضها' }] : BACK[p.stage] ? [{ id: 'back', tone: 'bad', stage: BACK[p.stage], label: `↩️ رجّعها لـ ${stageName(BACK[p.stage])}` }] : [])];
   };
-  const drag = (el, p, who) => dragWork(el, () => zones(p, who), z => (z.id === 'go' ? forward(p) : backward(p)));
+  const planDrop = async (p, id) => {
+    if (id === 'plan') return ctx.goTab?.('content-plan');
+    const month = String(p.plan || '').replace(/^'/, ''), name = monthName(month), last = p.stage === 'plan_ok';
+    if (id === 'planBack') { const why = await uiPrompt(`إيه المطلوب تعديله في خطة ${name}؟`, '', { long: true, ok: 'رجّعها', check: v => String(v || '').trim() ? '' : 'اكتب السبب' });
+      return String(why || '').trim() ? send1('planDecide', { month, decision: 'return', note: why.trim() }, 'رجعت للكتابة') : undefined; }
+    if (await uiConfirm(last ? `تعتمد خطة ${name} كلها؟\nكل قطع الشهر هتتوزع على التصوير والتصميم بمواعيدها.` : `تبعت خطة ${name} كلها للاعتماد؟\nكل قطع الشهر هتتنقل مع بعض.`, { ok: last ? 'اعتمد ووزّع' : 'ابعتها' })) return send1('planDecide', { month, decision: 'approve' }, last ? 'الخطة اتعتمدت واتوزعت ✓' : 'اتبعتت للاعتماد ✓');
+  };
+  const drag = (el, p, who) => dragWork(el, () => zones(p, who), z => (z.id.startsWith('plan') ? planDrop(p, z.id) : z.id === 'go' ? forward(p) : backward(p)));
   const quick = p => mineNow(p) && OKS.includes(p.stage) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '✅ اعتمد') : null;
   const cell = (p, o, who) => drag(workCell(p, ctx, { quick: quick(p), onclick: () => show(p), title: nameOf(p), ...o }), p, who);
   return { open, show, canDo, canSwap, swapWork, dialog, field, run, cell, drag, quick };

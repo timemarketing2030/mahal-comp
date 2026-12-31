@@ -35,6 +35,7 @@ const STAGES = {
   review:    { label: 'مراجعة واعتماد السيناريو', role: 'reviewer' },
   script_ok: { label: 'اعتماد السيناريو',  role: 'approver' },
   shoot:     { label: 'التصوير',           role: 'shooter' },
+  raw_ok:    { label: 'اعتماد التصوير الخام', role: 'approver' },
   edit:      { label: 'التصميم والمونتاج', role: 'designer' },
   final_ok:  { label: 'اعتماد التنفيذ',    role: 'approver' },
   ready:     { label: 'جاهز للنشر',        role: 'publisher' },
@@ -51,7 +52,7 @@ const STAGES = {
   merged:    { label: 'مدموجة',            role: null }
 };
 
-const BACK = { review: 'brief', script_ok: 'brief', shoot: 'review', final_ok: 'edit', ready: 'edit', camp_ok: 'edit' };
+const BACK = { review: 'brief', script_ok: 'brief', shoot: 'review', raw_ok: 'shoot', final_ok: 'edit', ready: 'edit', camp_ok: 'edit' };
 
 // الحقول اللي كل مرحلة تقدر تعدّلها
 const EDITABLE = {
@@ -59,6 +60,7 @@ const EDITABLE = {
   review: ['script', 'caption', 'review_note', 'needs_shoot'],
   script_ok: ['decision_note', 'needs_shoot', 'product'],
   shoot: ['files_link'],
+  raw_ok: ['decision_note'],
   edit: ['files_link'],
   final_ok: ['decision_note', 'publish_date', 'product', 'caption'],
   ready: ['publish_date', 'post_link', 'caption'],
@@ -676,7 +678,12 @@ function saveFields(user, p, advance) {
     case 'shoot':
       if (!o.files_link && !folderHasFiles(o, SUB_RAW)) throw new Error('ارفع ملفات التصوير من زرار «ارفع للفولدر»، أو حط لينك الدرايف، وبعدين سلّم');
       if (!o.files_link) o.files_link = assetLink(o, 'raw') || o.folder;
-      to = 'edit'; break;
+      // حط لينك بدل الرفع: بيتسجل تصوير خام، فمايتحسبش بعد كده إنه الملف النهائي
+      if (o.files_link !== o.folder && !isAssetLink(o, 'raw', o.files_link)) { let a = []; try { a = JSON.parse(o.assets || '[]'); } catch (e) {} a.push({ name: 'التصوير الخام', id: '', url: String(o.files_link).trim(), mime: '', size: 0, sub: 'raw', by: user.name, at: new Date().toISOString() }); o.assets = JSON.stringify(a); o.files_link = String(o.files_link).trim(); }
+      // قطعة مواعيدها اتوزعت قبل المرحلة دي: يوم للاعتماد، ومايعدّيش ميعاد المونتاج
+      if (o.deadlines && o.deadlines.edit && !o.deadlines.raw_ok) o.deadlines.raw_ok = rawOkDue(o.deadlines);
+      to = 'raw_ok'; break;
+    case 'raw_ok': to = 'edit'; break;
     case 'edit':
       // لينك التصوير الخام (اللي اتحط لوحده في مرحلة التصوير) مايتحسبش تسليم للنهائي
       if (!folderHasFiles(o, SUB_FINAL) && !(o.files_link && o.files_link !== o.folder && !isAssetLink(o, 'raw', o.files_link))) throw new Error('ارفع التصميم/الفيديو النهائي من زرار «ارفع للفولدر»، أو حط لينكه، وبعدين سلّم');
@@ -710,9 +717,10 @@ function sendBack(user, p) {
 }
 
 // ======= مواعيد التسليم =======
-const DUE_OFFSET = { brief: 6, review: 5, shoot: 4, edit: 2, final_ok: 1, ready: 0, camp_ok: 1, camp_ready: 0 };
-const TREND_OFFSET = { brief: 2, review: 2, shoot: 1, edit: 1, final_ok: 0, ready: 0, camp_ok: 0, camp_ready: 0 };
+const DUE_OFFSET = { brief: 6, review: 5, shoot: 4, raw_ok: 3, edit: 2, final_ok: 1, ready: 0, camp_ok: 1, camp_ready: 0 };
+const TREND_OFFSET = { brief: 2, review: 2, shoot: 1, raw_ok: 1, edit: 1, final_ok: 0, ready: 0, camp_ok: 0, camp_ready: 0 };
 function ymd(d) { return Utilities.formatDate(d, 'Asia/Riyadh', 'yyyy-MM-dd'); }
+function rawOkDue(dl) { const next = ymd(new Date(Date.now() + 864e5)), today = ymd(new Date()), edit = String(dl.edit).slice(0, 10); return edit < today ? today : (edit < next ? edit : next); }
 function planDeadlines(pub, kind) {
   const OFF = kind === 'ترند' ? TREND_OFFSET : DUE_OFFSET;
   const today = ymd(new Date());
@@ -1087,14 +1095,14 @@ function campSheetSend(user, p) {
 // ======= v41: مكتبة الميديا — كل ملف بيترفع من البرنامج بيتسجل هنا (الملف نفسه على الدرايف) =======
 const LIB_SH = 'مكتبة الميديا';
 const LIB_HEAD = ['id', 'file_id', 'name', 'mime', 'size', 'url', 'kind', 'sub', 'idea_id', 'product', 'campaign', 'month', 'status', 'note', 'by', 'by_email', 'at'];
-const LIB_STAGE_ROLE = { shoot: 'shooter', edit: 'designer', final_ok: 'approver', ready: 'publisher', camp_ok: 'ads', camp_ready: 'ads' };
+const LIB_STAGE_ROLE = { shoot: 'shooter', raw_ok: 'approver', edit: 'designer', final_ok: 'approver', ready: 'publisher', camp_ok: 'ads', camp_ready: 'ads' };
 function libSheet() {
   const ss = SS(); let sh = ss.getSheetByName(LIB_SH);
   if (!sh) { sh = ss.insertSheet(LIB_SH); sh.appendRow(LIB_HEAD); }
   return sh;
 }
-// المصمم يقدر يبدّل شغله وهو لسه مستني الاعتماد
-function libCanIdea(user, o) { const need = LIB_STAGE_ROLE[o.stage]; return !!(need && can(user, need)) || (o.stage === 'final_ok' && can(user, 'designer')); }
+// المصمم يقدر يبدّل شغله وهو لسه مستني الاعتماد، والمصوّر كمان وتصويره مستني
+function libCanIdea(user, o) { const need = LIB_STAGE_ROLE[o.stage]; return !!(need && can(user, need)) || (o.stage === 'final_ok' && can(user, 'designer')) || (o.stage === 'raw_ok' && can(user, 'shooter')); }
 function libAdd(user, p) {
   if (!p.file_id) throw new Error('الملف ما اترفعش');
   const mime = String(p.mime || ''), kind = /^video\//.test(mime) ? 'video' : (/^image\//.test(mime) ? 'image' : 'file');
@@ -1354,7 +1362,7 @@ function planRetime(user, p) {
   const P = planLoad(month), changed = [];
   P.idx.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]);
-    if (['brief', 'review', 'script_ok', 'shoot', 'edit', 'final_ok'].indexOf(o.stage) < 0) return;
+    if (['brief', 'review', 'script_ok', 'shoot', 'raw_ok', 'edit', 'final_ok'].indexOf(o.stage) < 0) return;
     o.deadlines = G.times.retime(o.deadlines, o.stage, planBatchDeadlines(String(o.publish_date || '').slice(0, 10), month));
     o.log.push(logEntry(user, 'وزّع المواعيد من جديد — دفعة ' + o.deadlines.batch));
     o.updated_at = new Date().toISOString();
@@ -1419,7 +1427,7 @@ function addTags(user, p) {
 // ======= رفع الملفات من السيستم للدرايف =======
 function uploadAsset(user, p) {
   const o0 = getIdea(p.id).obj;
-  const need = { shoot: 'shooter', edit: 'designer', final_ok: 'approver', ready: 'publisher' }[o0.stage];
+  const need = { shoot: 'shooter', raw_ok: 'approver', edit: 'designer', final_ok: 'approver', ready: 'publisher' }[o0.stage];
   if (!need || !can(user, need)) throw new Error('رفع الملفات مش متاح ليك في المرحلة دي');
   if (!p.data) throw new Error('الملف فاضي');
   if (!o0.folder) withLock(() => { const g = getIdea(p.id); ensureFolder(g.obj); writeIdea(g.row, g.obj); });

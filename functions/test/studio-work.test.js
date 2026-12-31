@@ -86,3 +86,33 @@ test('«مطلوب مني»: أفكار الفريق ثم الكامبينات �
   assert.equal(mineKind({ id: 'F12', kind: 'ترند', stage: 'new' }), 'team'); assert.equal(mineKind({ id: 'C1', kind: 'حملة', campaign: 'C1', stage: 'edit' }), 'camp');
   assert.equal(mineKind({ id: 'M2701-01', kind: 'خطة', plan: '2027-01', stage: 'edit' }), 'plan'); assert.equal(mineKind({ id: 'P9', kind: 'ترند', stage: 'new' }), 'rest');
 });
+
+test('التصوير الخام بيتعتمد قبل المونتاج، وبعد المونتاج الاعتماد النهائي', async () => {
+  const { lookOf, nextStage, workFiles: wf, missingFor } = await import('../../src/modules/content/work-model.js');
+  const { STAGES: UI } = await import('../../src/modules/content/mine.js'), { STAGES } = await import('../src/studio/engine.js');
+  assert.deepEqual(UI.raw_ok, [STAGES.raw_ok.label, STAGES.raw_ok.role]);
+  const E = await import('../src/studio/engine.js'), { COLS } = E;
+  const who = [['a', 'approver'], ['s', 'shooter'], ['d', 'designer']].map(([k, r], i) => ({ id: `team__${k}@x.test`, s: 'الفريق', o: i + 2, v: [`${k}@x.test`, k, r, '', '', ''] }));
+  const start = o => [{ id: 'team__#head', s: 'الفريق', o: 1, v: ['email', 'name', 'roles', 'active', 'dept', 'title'] }, ...who, { id: 'ideas__#head', s: 'الأفكار', o: 1, v: COLS },
+    { id: 'ideas__M1', s: 'الأفكار', o: 2, v: COLS.map(c => ({ id: 'M1', stage: 'shoot', needs_shoot: 'نعم', final_idea: 'ريل', content_type: 'ريل', log: '[]', deadlines: '{"shoot":"2099-01-02","edit":"2099-01-05"}', ...o })[c] ?? '') }];
+  const get = d => { const r = d.find(x => x.id === 'ideas__M1').v; return Object.fromEntries(COLS.map((c, i) => [c, r[i]])); };
+  let d = start({});
+  const go = (action, p, k) => { const r = E.run(d, action, { id: 'M1', ...p }, k + '@x.test'); if (r.ok) d = E.apply(d, r.changes); return r; };
+  const raw = 'https://drive.google.com/file/d/rawfile12345/view';
+  assert.equal(go('advance', { fields: {} }, 's').ok, false, 'من غير تصوير مايتسلّمش');
+  let r = go('advance', { fields: { files_link: raw } }, 's'); assert.equal(r.ok, true, r.error);
+  assert.equal(get(d).stage, 'raw_ok'); assert.ok(JSON.parse(get(d).deadlines).raw_ok, 'ميعاد للاعتماد حتى لو القطعة قديمة');
+  assert.equal(lookOf(get(d)).how, 'raw'); assert.equal(nextStage(get(d)), 'edit');
+  assert.equal(go('advance', { fields: {} }, 'd').ok, false, 'المعتمد بس');
+  // المصوّر يبدّل وهو مستني، والمصمم لأ
+  const add = (k, id) => go('libAdd', { file_id: id, name: id + '.mp4', mime: 'video/mp4', size: 5, sub: 'raw', swap: true }, k);
+  assert.equal(add('d', 'newraw1').ok, false); r = add('s', 'newraw1'); assert.equal(r.ok, true, r.error); assert.deepEqual(lookOf(get(d)).files.map(f => f.id), ['newraw1']);
+  // إرجاع ثم تسليم ثم اعتماد
+  r = go('sendBack', { note: 'الإضاءة' }, 'a'); assert.equal(r.ok, true, r.error); assert.equal(get(d).stage, 'shoot');
+  r = go('advance', { fields: {} }, 's'); assert.equal(r.ok, true, r.error);
+  r = go('advance', { fields: {} }, 'a'); assert.equal(r.ok, true, r.error); assert.equal(get(d).stage, 'edit');
+  // الخام مايتحسبش نهائي
+  assert.equal(wf(get(d)).length, 0); assert.ok(missingFor(get(d))); assert.equal(go('advance', { fields: {} }, 'd').ok, false);
+  r = go('advance', { fields: { files_link: 'https://drive.google.com/file/d/finalfile123/view' } }, 'd'); assert.equal(r.ok, true, r.error); assert.equal(get(d).stage, 'final_ok');
+  r = go('advance', { fields: {} }, 'a'); assert.equal(get(d).stage, 'ready');
+});

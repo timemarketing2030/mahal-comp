@@ -14,15 +14,15 @@ const piece = docs => Object.fromEntries(COLS.map((c, i) => [c, docs.find(d => d
 const go = (docs, action, payload, email) => { const r = run(docs, action, { id: 'M1', ...payload }, email); assert.equal(r.ok, true, r.error); return apply(docs, r.changes); };
 const add = (docs, sub, email) => go(docs, 'libAdd', { file_id: sub + '1', name: sub + '.mov', mime: 'video/quicktime', size: 9, sub, folder: FOLD + sub }, email);
 
-test('تسليم التصوير: من غير ملف رسالة واضحة، وبملف مرفوع أو لينك بيعدّي للتصميم', () => {
+test('تسليم التصوير: من غير ملف رسالة واضحة، وبملف مرفوع أو لينك بيعدّي لاعتماد التصوير', () => {
   assert.match(run(base(), 'advance', { id: 'M1', fields: { files_link: '' } }, 's@x.test').error, /ارفع ملفات التصوير/);
   const d = go(add(base(), 'raw', 's@x.test'), 'advance', { fields: { files_link: '' } }, 's@x.test');
-  assert.equal(piece(d).stage, 'edit'); assert.equal(piece(d).files_link, FOLD + 'raw');
-  assert.equal(piece(go(base(), 'advance', { fields: { files_link: 'https://drive.google.com/x' } }, 's@x.test')).stage, 'edit');
+  assert.equal(piece(d).stage, 'raw_ok'); assert.equal(piece(d).files_link, FOLD + 'raw');
+  assert.equal(piece(go(base(), 'advance', { fields: { files_link: 'https://drive.google.com/x' } }, 's@x.test')).stage, 'raw_ok');
 });
 
 test('تسليم التصميم: لينك الخام مش تسليم، والنهائي المرفوع أو لينك المصمم بيعدّي', () => {
-  const d = go(add(base(), 'raw', 's@x.test'), 'advance', { fields: {} }, 's@x.test');
+  const d = go(go(add(base(), 'raw', 's@x.test'), 'advance', { fields: {} }, 's@x.test'), 'advance', { fields: {} }, 'a@x.test');
   assert.match(run(d, 'advance', { id: 'M1', fields: { files_link: FOLD + 'raw' } }, 'd@x.test').error, /النهائي/);
   const f = go(add(d, 'final', 'd@x.test'), 'advance', { fields: { files_link: FOLD + 'raw' } }, 'd@x.test');
   assert.equal(piece(f).stage, 'final_ok'); assert.equal(piece(f).files_link, FOLD + 'final');

@@ -9,7 +9,7 @@ const D = s => String(s || '').slice(0, 10);
 const shiftM = (mk, n) => { const d = new Date(Date.UTC(+mk.slice(0, 4), +mk.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); };
 const at = (mk, d) => { const last = new Date(Date.UTC(+mk.slice(0, 4), +mk.slice(5, 7), 0)).getUTCDate(); return mk + '-' + String(Math.min(d, last)).padStart(2, '0'); };
 export const PLAN_STAGES = ['plan_draft', 'plan_review', 'plan_ok'];
-export const WORK_STAGES = ['shoot', 'edit', 'final_ok'];
+export const WORK_STAGES = ['shoot', 'raw_ok', 'edit', 'final_ok'];
 
 export const RULE_KEYS = ['planWrite', 'planReview', 'planDay', 'planBatches', 'planShootLead', 'planOkAfter', 'planRemind'];
 export const MAX_BATCHES = 5;
@@ -62,7 +62,7 @@ export function pieceTimes(pub0, month, today, T) {
   const pub = D(pub0), batch = pub ? batchNo(pub, T.batches.length) : 1, b = batchDates(month, today, T).list[batch - 1];
   const edit = pub ? max(min(b.edit, addD(pub, -1)), today) : b.edit;
   const shoot = max(min(b.shoot, addD(edit, -1)), today), ok = addD(edit, T.okAfter);
-  return { shoot, edit, final_ok: pub ? max(min(ok, pub), edit) : ok, ready: pub, batch };
+  return { shoot, raw_ok: min(addD(shoot, 1), edit), edit, final_ok: pub ? max(min(ok, pub), edit) : ok, ready: pub, batch };
 }
 // إعادة التوزيع: المراحل اللي خلصت ميعادها القديم بيفضل (عشان التقييم)، واللي لسه بس هو اللي بيتغيّر
 export function retime(old, stage, fresh) {
@@ -72,7 +72,7 @@ export function retime(old, stage, fresh) {
 }
 // تقدّم الدفعات من القطع: لكل دفعة ميعاد التصوير والتصميم وكام خلص من كام
 export function batchProgress(items, today, n0 = 3) {
-  const dead = ['rejected', 'archived', 'merged'], past = { shoot: ['edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], edit: ['final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'] };
+  const dead = ['rejected', 'archived', 'merged'], past = { shoot: ['raw_ok', 'edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], edit: ['final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'] };
   const live = items.filter(i => !dead.includes(i.stage));
   return batchList(live, n0).map(n => {
     const l = live.filter(i => batchOf(i, n0) === n);

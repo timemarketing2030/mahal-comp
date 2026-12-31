@@ -348,7 +348,7 @@ export async function render(ctx) {
       };
 
       // ───── الخطة المعتمدة: شبكة صور بترتيب الأيام، والضغطة على البوست بتفتح كارته كله ─────
-      const SHORT = { edit: ['تصميم', '🎨'], shoot: ['تصوير', '🎥'] };
+      const SHORT = { edit: ['تصميم', '🎨'], shoot: ['تصوير', '🎥'], raw_ok: ['اعتماد التصوير', '🎥'] };
       const liveView = (items, head) => {
         const ok = i => WORK_TAG[i.stage]?.[1] === 'ok', off = i => !STAGES[i.stage] && !ok(i), appr = roles.includes('approver');
         // المعتمد: اللي مستني قراره. غيره: اللي دوره عليه
@@ -357,7 +357,7 @@ export async function render(ctx) {
         const F = [['all', 'الكل', () => true], ['wait', waitName, wait], ['late', 'متأخر', i => !ok(i) && isLate(i, today)], ['done', 'خلص', ok]].map(([k, l, f]) => [k, l, items.filter(f)]).filter(([k, , l]) => k === 'all' || l.length);
         const bar = h('div', { class: 'pg-f' }), grid = h('div', { class: 'pg' });
         const cell = i => { const [verb, blank] = SHORT[i.stage] || [], late = !ok(i) && isLate(i, today), d = M.day(i.publish_date), has = workFiles(i).length, st = WORK_TAG[i.stage]?.[0];
-          return desk.cell(i, { day: d ? `${M.weekday(d)} ${+d.slice(8, 10)}` : 'من غير تاريخ', late, blank, tag: i.stage === 'final_ok' && wait(i) && appr ? waitName : '',
+          return desk.cell(i, { day: d ? `${M.weekday(d)} ${+d.slice(8, 10)}` : 'من غير تاريخ', late, blank, tag: ['final_ok', 'raw_ok'].includes(i.stage) && wait(i) && appr ? waitName : '',
             sub: (late ? '⏰ ' : '') + (has && st ? i.content_type || '' : off(i) ? OFF_STAGES[i.stage] || i.stage : ok(i) ? st : `عند ${who(STAGES[i.stage][1])} · ${verb || STAGES[i.stage][0]}`) }, who); };
         const fill = () => { const on = F.find(f => f[0] === pickF) || F[0];
           bar.replaceChildren(...F.map(f => h('button', { type: 'button', class: (f === on ? 'on ' : '') + f[0], 'aria-pressed': String(f === on), onclick: () => { pickF = f[0]; fill(); } }, `${f[1]} ${f[2].length}`)));
