@@ -38,3 +38,15 @@ test('البراند التجريبي مخفي عن المالك المتابع 
   assert.equal(ids({ isOwner: true }), 'a'); assert.equal(ids({ isOwner: true, isAdmin: true }), 'a,d'); assert.equal(ids({ isAdmin: true }), 'a,d');
   assert.equal(ids({ brands: { d: { manager: true } } }), 'd');
 });
+test('فلتر اللوحة: الفترات وحدودها، والبراند من نفس الرد', async () => {
+  const { rangeOf, pickSum } = await import('../../src/modules/owner-filter.js');
+  const R = (period, today = '2026-12-31', x = {}) => { const r = rangeOf({ period, ...x }, today); return r.error ? 'خطأ' : r.from + ' ' + r.to; };
+  assert.equal(R('today'), '2026-12-31 2026-12-31'); assert.equal(R('yesterday', '2027-01-01'), '2026-12-31 2026-12-31');
+  assert.equal(R('week', '2027-01-03'), '2026-12-28 2027-01-03'); assert.equal(R('month'), '2026-12-01 2026-12-31'); assert.equal(R('last', '2027-01-05'), '2026-12-01 2026-12-31');
+  const c = (from, to) => R('custom', '2026-12-31', { from, to });
+  assert.equal(c('2026-12-10', '2026-12-05'), '2026-12-05 2026-12-10'); assert.equal(c('2026-12-30', '2027-02-01'), '2026-12-30 2026-12-31');
+  assert.equal(c('', '2026-12-05'), 'خطأ'); assert.equal(c('2026-10-01', '2026-12-31'), '2026-10-01 2026-12-31'); assert.equal(c('2026-09-30', '2026-12-31'), 'خطأ');
+  const a = { brandId: 'a' }, b = { brandId: 'b' }, all = {};
+  assert.equal(pickSum({ brands: [a, b], combined: all }, 'all'), all); assert.equal(pickSum({ brands: [a], combined: null }, 'all'), a);
+  assert.equal(pickSum({ brands: [a, b], combined: all }, 'b'), b); assert.equal(pickSum({ brands: [a], combined: null }, 'z'), null);
+});
