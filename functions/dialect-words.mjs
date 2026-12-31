@@ -1,11 +1,11 @@
-// بيجمع أفعال المنصة المصري من كود الواجهة والسيرفر في src/core/dialect-words.js (اللي dialect.js بيصرّفها للسعودي واليمني).
+// بيجمع أفعال المنصة المصري من كود الواجهة والسيرفر في functions/src/dialect-words.js (اللي dialect.js بيصرّفها للسعودي واليمني).
 // شغّله بعد ما تضيف شاشات أو رسايل جديدة: node functions/dialect-words.mjs
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..'), OUT = join(root, 'src/core/dialect-words.js');
-const skip = /(^|\/)(vendor|demo|shared)\/|dialect(-words)?\.js$/;
+const root = join(dirname(fileURLToPath(import.meta.url)), '..'), OUT = join(root, 'functions/src/dialect-words.js');
+const skip = /(^|\/)(vendor|demo|shared)\/|dialect(-words|-text)?\.js$/;
 const files = ['src', 'functions/src'].flatMap(d => readdirSync(join(root, d), { recursive: true }).map(f => `${d}/${String(f).replace(/\\/g, '/')}`)).filter(f => f.endsWith('.js') && !skip.test(f));
 
 // بتبدأ زي الفعل بس هي اسم

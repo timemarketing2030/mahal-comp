@@ -8,7 +8,8 @@ import { uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf, isBrandOwner, workBrands } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { newBrandForm } from './modules/brand-new.js';
-import { startDialect } from './core/dialect.js';
+import { startDialect, startLogin } from './core/dialect.js';
+import { loginLang, setLoginLang } from './core/login-lang.js';
 import { memberLang } from './shared/lang.js';
 import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
@@ -26,7 +27,7 @@ let ctx = null; // { user, member, brands, brand }
 
 // أي خطأ وقت الفتح يبان للشخص برسالة وزرار «جرّب تاني» بدل ما الشاشة تفضل على «بيحمّل…» من غير ما حد يعرف ليه
 window.mahalStage = 'login';
-try { startDialect(localStorage.getItem('mahal_lang')); } catch {}
+try { const l = localStorage.getItem('mahal_lang'); l ? startDialect(l) : startLogin(loginLang()); } catch {} // لسه مانعرفش الشخص: لغته المرة اللي فاتت، وإلا لغة شاشة الدخول
 store.onAuth(user => boot(user).catch(e => {
   console.error(e);
   root.replaceChildren(h('div', { class: 'planned' }, h('div', { class: 'big' }, '⚠️'), h('h2', {}, 'المنصة ماعرفتش تفتح'),
@@ -449,9 +450,14 @@ function renderLock(user) {
   });
 }
 
+// قبل الدخول: عربي أو إنجليزي بس. بعد الدخول المنصة بلغة الشخص
+function langPick(again) {
+  return h('div', { class: 'lang-pick no-dialect', role: 'group', 'aria-label': 'Language' }, [['ar', 'العربية'], ['en', 'English']].map(([id, name]) =>
+  h('button', { type: 'button', lang: id, 'aria-pressed': String(loginLang() === id), onclick: () => { setLoginLang(id); again(); } }, name)));
+}
 function renderLogin(byPhone = false) {
-  applyTheme(null);
-  const box = h('div', { class: 'login' }, h('h1', {}, APP_NAME), h('p', {}, 'منصة إدارة البراندات'));
+  applyTheme(null); startLogin(loginLang());
+  const box = h('div', { class: 'login' }, langPick(() => renderLogin(byPhone)), h('h1', {}, APP_NAME), h('p', {}, 'منصة إدارة البراندات'));
   if (store.mode === 'demo') {
     box.append(h('p', { class: 'muted' }, 'وضع تجريبي: اختار تدخل بمين عشان تشوف المنصة بعينه.'),
       h('div', { class: 'people' }, store.demoPeople().map(p =>
@@ -542,7 +548,8 @@ function phoneForm(msg) {
 }
 
 function renderNoAccess(user) {
-  root.replaceChildren(h('div', { class: 'login' }, h('h1', {}, APP_NAME),
+  startLogin(loginLang());
+  root.replaceChildren(h('div', { class: 'login' }, langPick(() => renderNoAccess(user)), h('h1', {}, APP_NAME),
     h('p', {}, user.email ? `الإيميل ${user.email} مش متسجل في الفريق.` : ['الرقم ', h('bdi', { dir: 'ltr' }, user.phone), ' مش متسجل في الفريق.']), h('p', { class: 'muted' }, 'ابعته لمدير النظام يضيفك.'),
     h('button', { class: 'link', onclick: () => store.signOut() }, 'خروج')));
 }

@@ -1,6 +1,7 @@
 // المكالمات جوه الشات: مكالمة واحدة على مستوى التطبيق كله، شاشتها فوق أي قسم وبتتصغّر لنافذة عايمة وانت بتتنقل.
 // الغرفة = المحادثة (callToken بيدّي إذن لأعضائها بس). الرنة = رسالة في المحادثة فيها زرار «ادخل المكالمة» ومنشن للأعضاء (chatSend)،
 // فالإشعار بيوصلهم على الموبايل حتى لو المنصة مقفولة، واللي فاتحها بيظهرله شريط «بيتصل» (من core/chat.js).
+import { say } from './dialect.js';
 import { h } from './ui.js';
 import { store } from './store.js';
 import { chime } from './sound.js';
@@ -227,7 +228,7 @@ async function liveNote(C, on) {
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted') return;
     const reg = await navigator.serviceWorker?.ready; if (!reg) return;
-    if (on && cur === C && document.hidden) return await reg.showNotification('📞 المكالمة شغالة', { body: `«${C.title}» لسه مفتوحة. دوس هنا ترجعلها.`, tag: 'call-live', silent: true, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', data: { link: location.hash || '#/all/chat' } });
+    if (on && cur === C && document.hidden) return await reg.showNotification(say('📞 المكالمة شغالة'), { body: `«${C.title}» ${say('لسه مفتوحة. دوس هنا ترجعلها.')}`, tag: 'call-live', silent: true, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', data: { link: location.hash || '#/all/chat' } });
     (await reg.getNotifications({ tag: 'call-live' })).forEach(n => n.close());
   } catch { /* المتصفح مابيدعمش */ }
 }

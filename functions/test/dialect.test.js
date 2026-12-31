@@ -1,8 +1,8 @@
 // لغة المنصة: لهجة كل شخص (اختياره أو لغة البراند)، وتحويل الكلام من غير ما يبوظ كلمات أو أسماء شبهها.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { saudize, toDialect } from '../../src/core/dialect.js';
-import { VERBS } from '../../src/core/dialect-words.js';
+import { saudize, toDialect } from '../src/dialect-text.js';
+import { VERBS } from '../src/dialect-words.js';
 import { collect } from '../dialect-words.mjs';
 import { memberLang, cleanLang, LANGS } from '../src/lang.js';
 import { lookPatch } from '../src/brand-traits.js';
@@ -76,5 +76,34 @@ test('المساعد بيتكلم بلغة الشخص', () => {
   assert.match(ai.systemPrompt({ ...base, me: { email: 'a@x', isOwner: true, dialect: 'sa' } }), /اللهجة السعودية/);
   assert.match(ai.systemPrompt({ ...base, me: { email: 'b@x', isAdmin: true } }), /العامية المصرية/);
   assert.match(ai.systemPrompt({ ...base, me: { email: 'c@x', brands: { a: {} } } }), /اللهجة اليمنية/);
-  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye']);
+  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar']);
+});
+
+test('العربية البيضاء والسوداني: الأفعال والنفي والكلمات', () => {
+  const t = (x, d) => toDialect(x, d);
+  assert.equal(t('ابعتله الطلب دلوقتي', 'ar'), 'أرسل له الطلب الآن');
+  assert.equal(t('مش هيظهر', 'ar'), 'لن يظهر');
+  assert.equal(t('لسه ماوصلش', 'ar'), 'حتى الآن ما وصل');
+  assert.equal(t('بيتحفظ', 'ar'), 'يُحفظ');
+  assert.equal(t('مش هيظهر دلوقتي', 'sd'), 'ما حيظهر هسع');
+  assert.equal(t('بتبعتلها', 'sd'), 'بترسل لها');
+  assert.equal(t('Broaq 123', 'ar'), 'Broaq 123');
+  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar']);
+});
+test('شاشة الدخول: كل نص فيها ليه عربي أبيض وإنجليزي', async () => {
+  const { loginText, LOGIN_TEXT } = await import('../../src/core/login-lang.js'), { readFileSync } = await import('node:fs');
+  for (const l of LOGIN_TEXT.trim().split('\n')) assert.equal(l.split('|').length, 3, l);
+  assert.equal(loginText('⚠️ اكتب إيميل صحيح.', 'en'), '⚠️ Enter a valid email.');
+  assert.equal(loginText('ابعت الكود تاني (59)', 'en'), 'Resend code (59)');
+  const app = readFileSync(new URL('../../src/app.js', import.meta.url), 'utf8'), store = readFileSync(new URL('../../src/core/store.js', import.meta.url), 'utf8');
+  const cut = (s, a, b) => s.slice(s.indexOf(a), s.indexOf(b, s.indexOf(a)));
+  const code = (app.slice(app.indexOf('function renderLogin')) + cut(store, 'function authError', '\n}') + cut(store, 'function phoneError', '\n}')).replace(/\/\/.*$/gm, '');
+  const miss = [...code.matchAll(/'([^'\n]*[\u0621-\u064A][^'\n]*)'/g)].map(m => m[1].replace(/^⚠️ /, '').trim()).filter(x => x && !x.includes('${') && !['العربية', '،', '٠-٩'].includes(x) && /[\u0621-\u064A]/.test(loginText(x, 'en')));
+  assert.deepEqual(miss.filter(x => !/^بأي طريقة تانية$|^بالإيميل أو جوجل$/.test(x)), []);
+});
+test('إشعار الموبايل بلغة اللي هيستلمه، وكلام الشات والرنة زي ما هم', async () => {
+  const { pushText } = await import('../src/notify.js');
+  assert.equal(pushText({ type: 'task', title: 'مهمة جديدة دلوقتي', body: 'مستني ردك' }, '', 'sa').title, 'مهمة جديدة الحين');
+  assert.equal(pushText({ type: 'chat', title: '💬 فلان', body: 'فين الطلب دلوقتي' }, 'chat-1', 'sa').body, 'فين الطلب دلوقتي');
+  assert.equal(pushText({ type: 'chat', title: '📣 فلان عملك منشن', body: '📞 مكالمة' }, 'mention-1', 'sa').title, '📣 فلان عملك منشن');
 });

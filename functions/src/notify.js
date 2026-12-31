@@ -1,11 +1,29 @@
 // الإشعارات: كل إشعار بيتكتب في notifications (الجرس جوه المنصة) وبيتبعت push للموبايلات المسجلة.
 // أي دالة سيرفر تقدر تستخدم notifyUsers(db, WS)(emails, { type, title, body, link, brandId }).
 import { getMessaging } from 'firebase-admin/messaging';
+import { memberLang } from './lang.js';
+import { toDialect } from './dialect-text.js';
 
 const clip = (s, n) => String(s ?? '').slice(0, n);
 // لو الإشعار مالوش لينك: الضغط عليه يودّي لمكان مفيد حسب نوعه
 export const DEFAULT_LINK = { task: '#/all/mytasks', chat: '#/all/chat', security: '#/all/me' };
 export const linkFor = p => clip(p.link, 300) || DEFAULT_LINK[p.type] || '#/all/notifications';
+
+// الإشعار على الموبايل بلغة اللي هيستلمه (جوه المنصة الواجهة هي اللي بتحوّل). كلام الشات اللي كتبه شخص بيفضل زي ما هو،
+// ورنة المكالمة بتتبعت بنصها الأصلي لأن sw.js بيتعرّف عليها منه وبيكتبها هو باللغة.
+export function pushText(n, tag, lang) {
+  if (lang === 'eg' || String(n.body || '').startsWith('📞 مكالمة') && String(tag || '').startsWith('mention-')) return { title: n.title, body: n.body };
+  const chat = n.type === 'chat';
+  return { title: chat && /^(💬|⏰)/.test(n.title) ? n.title : toDialect(n.title, lang), body: chat ? n.body : toDialect(n.body, lang) };
+}
+let langs = { at: 0, map: {} }; // لغات الفريق: بتتقري مرة كل 5 دقايق
+async function langsOf(db, WS) {
+  if (Date.now() - langs.at < 3e5) return langs.map;
+  const [ms, bs] = await Promise.all([db.collection(`${WS}/members`).get(), db.collection(`${WS}/brands`).get()]);
+  const brands = bs.docs.map(d => ({ id: d.id, ...d.data() }));
+  langs = { at: Date.now(), map: Object.fromEntries(ms.docs.map(d => [String(d.data().email || d.id).toLowerCase(), memberLang(d.data(), brands)])) };
+  return langs.map;
+}
 
 export function makeNotifier(db, WS) {
   return async function notifyUsers(emails, p = {}, from = null) {
@@ -29,16 +47,18 @@ export function makeNotifier(db, WS) {
     const tokens = [];
     for (let i = 0; i < to.length; i += 30) {
       const s = await db.collection(`${WS}/pushTokens`).where('email', 'in', to.slice(i, i + 30)).get();
-      s.docs.forEach(d => tokens.push(d.id));
+      s.docs.forEach(d => tokens.push({ id: d.id, email: String(d.data().email || '').toLowerCase() }));
     }
+    const lang = tokens.length ? await langsOf(db, WS).catch(() => ({})) : {}, byLang = {};
+    for (const t of tokens) (byLang[lang[t.email] || 'eg'] ||= []).push(t.id);
     let pushed = 0; const errors = [];
-    for (let i = 0; i < tokens.length; i += 500) {
-      const part = tokens.slice(i, i + 500);
+    for (const [l, ids] of Object.entries(byLang)) for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500), tag = clip(p.tag || n.key || '', 60), t = pushText(n, tag, l);
       try {
         // data بس (من غير notification) عشان sw.js هو اللي يعرض الإشعار مرة واحدة بشكل ثابت
         const r = await getMessaging().sendEachForMulticast({
           tokens: part,
-          data: { title: n.title, body: clip(n.body, 300), link: n.link || '', type: n.type, tag: clip(p.tag || n.key || '', 60), ...(p.strong ? { strong: '1' } : {}) },
+          data: { title: t.title, body: clip(t.body, 300), link: n.link || '', type: n.type, tag, lang: l, ...(p.strong ? { strong: '1' } : {}) },
           webpush: { headers: { Urgency: 'high', TTL: '86400' } },
         });
         pushed += r.successCount;

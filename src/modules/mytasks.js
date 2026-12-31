@@ -7,7 +7,7 @@ import { moduleById } from './index.js';
 import { modulesFor, isLeader, homeOrders } from '../core/permissions.js';
 import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
-import { isSaudi } from '../core/dialect.js';
+import { dialect } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
 import { markViewed } from '../core/task-stage.js';
 
@@ -37,9 +37,22 @@ const LINES_SA = [
   'ما فيه شي مستحيل، فيه شي للحين ما انسوى.',
   'ركّز على اللي في يدك اليوم، وبكرة بيجي أحسن.',
 ];
+const LINES_BY = { sa: LINES_SA, ar: [
+  'كل مهمة تنجزها اليوم خطوة إلى الأمام للبراند كله 💪',
+  'العمل الصغير المتقن كل يوم يصنع فرقًا كبيرًا آخر الشهر.',
+  'ابدأ بأصعب شيء، والباقي يسير وحده.',
+  'العميل الذي نخدمه جيدًا اليوم هو من يعود غدًا.',
+  'أنجز، راجع، ثم انتقل إلى ما بعده. خطوة خطوة.',
+  'نحن فريق واحد: نجاحك نجاح للجميع 🤝',
+  'يوم جديد وفرصة جديدة لعمل تفتخر به.',
+  'التفاصيل الصغيرة هي ما يميّزنا عن غيرنا.',
+  'لا شيء مستحيل، هناك أشياء لم تُنجَز بعد.',
+  'ركّز على ما في يدك اليوم، والغد أجمل.',
+] };
+const HELLO = { sa: 'هلا والله', ar: 'أهلًا بك', sd: 'حبابك' };
 const riyadh = () => new Date(Date.now() + 3 * 36e5);
-export const lineOfDay = (d = riyadh(), sa = isSaudi()) => { const L = sa ? LINES_SA : LINES; return L[Math.floor(d.getTime() / 864e5) % L.length]; };
-const greeting = (hr = riyadh().getUTCHours()) => hr < 12 ? 'صباح الخير' : hr < 18 ? (isSaudi() ? 'هلا والله' : 'أهلًا') : 'مساء الخير';
+export const lineOfDay = (d = riyadh(), l = dialect()) => { const L = LINES_BY[l] || LINES; return L[Math.floor(d.getTime() / 864e5) % L.length]; };
+const greeting = (hr = riyadh().getUTCHours()) => hr < 12 ? 'صباح الخير' : hr < 18 ? (HELLO[dialect()] || 'أهلًا') : 'مساء الخير';
 
 // المهام اللي خلصت آخر 14 يوم: اللي اتقفلت بالغلط بترجع مفتوحة من هنا (قبل ما تتعتمد). بتتقري لما يفتحها بس.
 const DONE_DAYS = 14;
