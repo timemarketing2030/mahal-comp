@@ -1634,3 +1634,5 @@ header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width
 /* براند جديد: اختيار النوع */
 .nb { display:grid; gap:14px; } .nb fieldset { border:0; margin:0; padding:0; min-width:0; } .nb legend { padding:0; margin-bottom:8px; font-weight:600; } .nb p { margin:0; } .nb > button { justify-self:start; }
 .nb-types { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:8px; } .nb-type { display:flex; align-items:center; gap:10px; min-height:44px; padding:10px 12px; border:1px solid var(--line); border-radius:12px; cursor:pointer; } .nb-type input { width:auto; margin:0; flex:none; } .nb-type .ic { font-size:1.3em; } .nb-type small { display:block; } .nb-type:has(:checked) { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
+
+.bt-lang { max-width:320px; margin:8px 0; }

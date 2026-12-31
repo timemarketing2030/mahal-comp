@@ -1,6 +1,7 @@
 // حسابي: البصمة على الأجهزة، قفل التطبيق بالبصمة، إشعارات الموبايل، وآخر جلساتي.
-import { h, card, empty } from '../core/ui.js';
-import { uiConfirm } from '../core/dialog.js';
+import { h, card, empty, langSelect } from '../core/ui.js';
+import { langName, brandsLang } from '../shared/lang.js';
+import { uiConfirm, uiError } from '../core/dialog.js';
 import { isPhoneMember } from '../core/phone-model.js';
 import { passkeySupported, platformAvailable, registerPasskey, forgetPasskey, knownPasskeys } from '../core/passkey.js';
 import { dur } from './sessions-view.js';
@@ -12,9 +13,19 @@ const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'me
 export async function render(ctx) {
   const { store, user } = ctx;
   const wrap = h('div', { class: 'grid' });
-  const draw = async () => wrap.replaceChildren(await passkeys(ctx, draw), password(ctx), await push(ctx), await mySessions(store, user));
+  const draw = async () => wrap.replaceChildren(language(ctx), await passkeys(ctx, draw), password(ctx), await push(ctx), await mySessions(store, user));
   await draw();
   return wrap;
+}
+
+// لغة المنصة عندي: مصري أو سعودي أو يمني، أو زي لغة البراند. الصفحة بتترسم من جديد باللغة أول ما تتحفظ
+function language({ store, user, member, brands, refresh }) {
+  const own = member.isAdmin || member.isOwner ? null : brandsLang(member, brands);
+  const sel = langSelect(member.dialect, { inherit: member.isAdmin || member.isOwner ? 'عربي مصري (الافتراضي)' : `زي لغة البراند (${langName(own)})`, disabled: !!user.realEmail, 'aria-label': 'لغة المنصة', onchange: async () => {
+    const lang = sel.value || null; sel.disabled = true;
+    try { await store.call('brandTeam', { action: 'myLang', lang }); member.dialect = lang; await refresh(); } catch (e) { sel.value = member.dialect || ''; sel.disabled = false; uiError(e.message || String(e)); }
+  } });
+  return card('🌐 لغة المنصة', h('p', { class: 'muted small' }, 'كلام المنصة والمساعد هيظهرلك باللهجة دي على كل أجهزتك. رسايل الشات بتفضل زي ما أصحابها كتبوها.'), sel);
 }
 
 async function passkeys({ store, user }, redraw) {

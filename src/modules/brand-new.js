@@ -1,5 +1,5 @@
 // براند جديد: الاسم والنوع والمعرّف في شاشة واحدة. النوع بيشغّل أقسامه لوحده (القايمة في shared/brand-types.js).
-import { h } from '../core/ui.js';
+import { h, langSelect } from '../core/ui.js';
 import { moduleById, navOf } from './index.js';
 import { BRAND_TYPES, idFrom, newBrand } from '../shared/brand-types.js';
 
@@ -15,13 +15,14 @@ export function newBrandForm({ used, owners = null, create }) {
   const pick = h('div', { class: 'nb-types' }, BRAND_TYPES.map((t, i) => h('label', { class: 'nb-type' },
     h('input', { type: 'radio', name: 'nb-type', value: t.id, checked: i === 0, onchange: () => show(t) }), h('span', { class: 'ic' }, t.icon), h('span', {}, h('b', {}, t.name), h('small', { class: 'muted' }, t.hint)))));
   const own = owners && h('select', {}, h('option', { value: '' }, 'من غير مالك دلوقتي'), owners.map(o => h('option', { value: o.email, disabled: o.full }, o.label)));
+  const lang = langSelect('eg');
   const go = h('button', { class: 'primary' }, '+ أضف البراند');
   show(BRAND_TYPES[0]);
   return h('form', { class: 'nb', oninput: () => { err.hidden = true; }, onsubmit: async e => {
     e.preventDefault(); if (go.disabled) return; err.hidden = true; go.disabled = true;
-    try { await create(newBrand({ id: id.value.trim().toLowerCase(), name: name.value, type: pick.querySelector('input:checked').value }, used), own?.value || null); }
+    try { await create(newBrand({ id: id.value.trim().toLowerCase(), name: name.value, lang: lang.value, type: pick.querySelector('input:checked').value }, used), own?.value || null); }
     catch (x) { err.textContent = '⚠️ ' + x.message; err.hidden = false; } finally { go.disabled = false; }
-  } }, h('div', { class: 'bx-grid' }, h('label', { class: 'field' }, h('span', {}, 'اسم البراند'), name), h('label', { class: 'field' }, h('span', {}, 'المعرّف بالإنجليزي (بيظهر في اللينك)'), id)),
+  } }, h('div', { class: 'bx-grid' }, h('label', { class: 'field' }, h('span', {}, 'اسم البراند'), name), h('label', { class: 'field' }, h('span', {}, 'المعرّف بالإنجليزي (بيظهر في اللينك)'), id), h('label', { class: 'field' }, h('span', {}, 'لغة المنصة للبراند وفريقه'), lang)),
     h('fieldset', {}, h('legend', {}, 'نوع البراند'), pick), more,
     own ? h('label', { class: 'field' }, h('span', {}, 'هتسلّمه لمين؟ (مالك البراند، بيكمّل الربط والفريق بنفسه)'), own) : null, err, go);
 }
