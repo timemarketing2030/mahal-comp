@@ -1,5 +1,5 @@
 // «طلبات المصنع» في الوضع التجريبي: نفس منطق السيرفر (functions/src/factory-model.js) على بيانات محلية
-import { attach, attachMade, isFor, jobView, notMadeNames, pickItems } from '../shared/factory-model.js';
+import { attach, attachMade, isFor, jobView, madeSet, notMadeNames, pickItems } from '../shared/factory-model.js';
 const ago = m => new Date(Date.now() - m * 60e3).toISOString();
 const seed = () => [
   { id: 'f1', bid: '', ref: '900401', channel: 'salla', status: 'making', open: true, at: ago(3200), byName: 'مسؤول المخزون', due: ago(1500).slice(0, 10), startAt: ago(3000), note: 'العميل مستعجل', items: [{ k: 0, name: 'منتج تجريبي أ', qty: 2, of: 3, done: true }, { k: 1, name: 'مخمرية تجريبية باسم طويل شوية عشان نشوف السطر بيلف إزاي', qty: 1, of: 1, done: false, opts: [{ name: 'الحجم', values: ['50 مل'] }] }] },
@@ -9,7 +9,7 @@ const seed = () => [
 const mats = F => (F.fcMats ||= [{ id: 'm1', name: 'زجاجات 50 مل', qty: '200 زجاجة', note: 'الشغل واقف على المخمريات', urgent: true, status: 'new', open: true, at: ago(300), byName: 'مستلم المصنع' }, { id: 'm2', name: 'علب كرتون للهدايا', qty: '100', note: '', urgent: false, status: 'ordered', open: true, at: ago(5000), byName: 'مستلم المصنع', orderedAt: ago(1500), orderedBy: 'مدير النظام' }]);
 const made = F => (F.fcMade ||= { cats: [], on: {}, off: {} });
 export const jobsOf = F => (F.factory ||= seed());
-export const facInfo = (db, b, F) => ({ on: b.modules.factory?.enabled === true, to: db.members.filter(m => m.brands?.[b.id]?.modules?.factory === 'receiver').map(m => m.name), jobs: b.modules.factory?.enabled ? jobsOf(F).filter(j => j.open).map(jobView) : [], not: made(F).not || [] });
+export const facInfo = (db, b, F) => ({ on: b.modules.factory?.enabled === true, to: db.members.filter(m => m.brands?.[b.id]?.modules?.factory === 'receiver').map(m => m.name), jobs: b.modules.factory?.enabled ? jobsOf(F).filter(j => j.open).map(jobView) : [], not: made(F).not || [], set: madeSet(made(F)) });
 export const withFactory = (orders, F, bid = '') => attachMade(attach(orders, jobsOf(F), bid), jobsOf(F), bid);
 export function demoFactory(F, user, data, save, find, desk) {
   const { rows, cats } = desk(), blank = jobsOf(F).find(x => x.stock && !x.pid); if (blank && rows[0]) { const r = rows.find(x => !x.variants.length && x.pool != null) || rows[0]; blank.pid = r.ref; Object.assign(blank.items[0], { name: r.name, ourImg: r.image }); }
@@ -25,6 +25,10 @@ export function demoFactory(F, user, data, save, find, desk) {
   if (a === 'images') return { images: Object.fromEntries(L.map(x => [x.id, x.items.map(() => ['assets/icon-192.png'])])) };
   if (a === 'send') { const bid = data.id || '', o = find(bid, data.ref), id = 'f' + Date.now();
     L.push({ id, bid, ref: data.ref, channel: o.channel || 'salla', status: 'new', open: true, at: ago(0), byName: user?.name || '', due: '', note: data.note || '', items: pickItems(o.items, data.items, L.filter(x => x.open && isFor(x, bid, data.ref))) }); save(); return { ok: true, id, to: ['مستلم المصنع'] }; }
+  if (a === 'sendAll') { const batch = 'b' + Date.now(); let n = 0;
+    data.orders.forEach((w, k) => { const o = find(data.id, w.ref), items = pickItems(o.items, w.items, L.filter(x => x.open && isFor(x, data.id, w.ref))); n += items.reduce((s, i) => s + i.qty, 0);
+      L.push({ id: `f${Date.now()}_${k}`, batch, bid: data.id, ref: w.ref, channel: o.channel || 'salla', status: 'new', open: true, at: ago(0), byName: user?.name || '', due: '', note: data.note || '', items }); }); save(); return { ok: true, batch, orders: data.orders.length, pieces: n, to: ['مستلم المصنع'] }; }
+  if (a === 'backAll') { const l = L.filter(x => x.batch === data.batch && x.open), f = l.filter(x => x.status === 'new'); f.forEach(x => Object.assign(x, { status: 'back', open: false, was: 'new' })); save(); return { ok: true, back: f.length, kept: l.length - f.length }; }
   if (a === 'got' || a === 'back') Object.assign(j, on ? { was: j.status, status: a, open: false, gotAt: ago(0), gotBy: user?.name } : { status: j.was, open: true });
   else if (a === 'start') Object.assign(j, on ? { status: 'making', startAt: ago(0), due: data.due || '' } : { status: 'new', due: '' });
   else if (a === 'due') j.due = data.due;

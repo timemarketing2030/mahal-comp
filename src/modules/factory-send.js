@@ -2,10 +2,10 @@
 // وطلب تصنيع منتج للمخزون من غير طلب عميل (stockSide)، واختيار «المنتجات اللي بنصنعها» بالأقسام (madeSheet).
 // ناحية المصنع نفسه في factory.js، والسيرفر functions/src/factory.js.
 import { h, empty } from '../core/ui.js';
-import { uiConfirm, uiError, uiForm, uiPrompt, uiSheet } from '../core/dialog.js';
+import { uiAlert, uiConfirm, uiError, uiForm, uiPrompt, uiSheet } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { itemOpts, ourName } from './order-items.js';
-import { FAC_LABEL, isLate, isMade, isOutside, leftOf, madeSet } from '../shared/factory-model.js';
+import { FAC_LABEL, batchRows, isLate, isMade, isOutside, leftOf, madeSet, splitBatch } from '../shared/factory-model.js';
 
 export const dayName = d => d ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00Z')) : '';
 export const agoText = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'دلوقتي' : m < 60 ? `من ${m} دقيقة` : m < 1440 ? `من ${Math.round(m / 60)} ساعة` : `من ${Math.round(m / 1440)} يوم`; };
@@ -20,31 +20,56 @@ export function factorySide({ store, brand, can, info, reload }) {
 
   // اختيار المنتجات والعدد: كله متعلّم من الأول، فضغطة واحدة تبعت الطلب كامل
   const leftHere = o => leftOf(o.items, o.factory).map((n, k) => (isOutside(o.items[k], info().not) ? 0 : n)); // اللي مش بنصنعه مابيتبعتش
-  async function send(o, bid) {
-    const left = leftHere(o), skip = o.items.filter(i => isOutside(i, info().not)).length, rows = o.items.map((i, k) => ({ i, k, max: left[k], on: left[k] > 0, n: left[k] })).filter(r => r.max > 0);
+  // شيت الاختيار: rows = [{ i, max, sub }]، وكله متعلّم. submit(المختار, الملاحظة) بيبعت
+  function sheet(q, rows, submit) {
+    rows.forEach(r => Object.assign(r, { on: true, n: r.max }));
     const list = h('div', { class: 'fc-pick' }, rows.map(r => {
       const num = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: r.max, value: r.n, 'aria-label': `عدد ${r.i.name}`, oninput: e => { r.n = +e.target.value; } });
       const step = d => () => { r.n = Math.min(r.max, Math.max(1, (Number.isInteger(r.n) ? r.n : 1) + d)); num.value = r.n; };
       const row = h('div', { class: 'fc-row on' },
-        h('label', {}, h('input', { type: 'checkbox', checked: true, onchange: e => { r.on = e.target.checked; row.classList.toggle('on', r.on); qty.hidden = !r.on; } }), h('span', {}, h('b', { dir: 'auto' }, r.i.name), ourName(r.i), itemOpts(r.i))));
+        h('label', {}, h('input', { type: 'checkbox', checked: true, onchange: e => { r.on = e.target.checked; row.classList.toggle('on', r.on); qty.hidden = !r.on; } }), h('span', {}, h('b', { dir: 'auto' }, r.i.name), ourName(r.i), itemOpts(r.i), r.sub ? h('small', { class: 'muted fc-refs' }, r.sub) : null)));
       const qty = h('div', { class: 'fc-qty' }, r.max > 1 ? [h('button', { type: 'button', 'aria-label': 'قلّل', onclick: step(-1) }, '−'), num, h('button', { type: 'button', 'aria-label': 'زوّد', onclick: step(1) }, '+'), h('small', { class: 'muted' }, `من ${r.max}`)] : h('small', { class: 'muted' }, 'العدد: 1'));
       row.append(qty); return row;
     }));
     const note = h('input', { class: 'mdlg-in', dir: 'auto', autocomplete: 'off', placeholder: 'ملاحظة للمصنع (اختياري)', 'aria-label': 'ملاحظة للمصنع' });
-    const r = await uiSheet(`تبعت الطلب ${o.ref} للمصنع؟\nشيل العلامة من أي منتج موجود عندك، وغيّر العدد لو محتاج جزء بس.${skip ? `\n${skip === 1 ? 'فيه منتج' : `فيه ${skip} منتجات`} مش بنصنعه فمش في القايمة.` : ''}`, { ok: `ابعت لـ ${info().to.join(' و')}`, field: h('div', { class: 'fc-sheet', tabindex: '-1' }, list, note), onOk: async b => {
+    return uiSheet(q, { ok: `ابعت لـ ${info().to.join(' و')}`, field: h('div', { class: 'fc-sheet', tabindex: '-1' }, list, note), onOk: async b => {
       const pick = rows.filter(x => x.on), bad = pick.find(x => !Number.isInteger(x.n) || x.n < 1 || x.n > x.max);
       if (!pick.length) return { error: 'علّم على منتج واحد على الأقل.' };
       if (bad) return { error: `«${bad.i.name}»: العدد من 1 لـ ${bad.max}.` };
       b.disabled = true;
-      try { return { value: await call('send', { id: bid, ref: o.ref, items: pick.map(x => ({ k: x.k, qty: x.n })), note: note.value }) }; } catch (e) { b.disabled = false; return { error: e.message }; }
+      try { return { value: await submit(pick, note.value) }; } catch (e) { b.disabled = false; return { error: e.message }; }
     } });
+  }
+  async function send(o, bid) {
+    const left = leftHere(o), skip = o.items.filter(i => isOutside(i, info().not)).length;
+    const r = await sheet(`تبعت الطلب ${o.ref} للمصنع؟\nشيل العلامة من أي منتج موجود عندك، وغيّر العدد لو محتاج جزء بس.${skip ? `\n${skip === 1 ? 'فيه منتج' : `فيه ${skip} منتجات`} مش بنصنعه فمش في القايمة.` : ''}`,
+      o.items.map((i, k) => ({ i, k, max: left[k] })).filter(x => x.max > 0), (pick, note) => call('send', { id: bid, ref: o.ref, items: pick.map(x => ({ k: x.k, qty: x.n })), note }));
     if (!r) return;
     await reload();
     undoToast(`🏭 الطلب ${o.ref} راح لـ ${r.to.join(' و')}`, async () => { await call('back', { id: r.id }); await reload(); });
   }
-  const sendBtn = (o, bid) => { const f = info();
-    if (!can || !f.on || !f.to.length || o.state === 'done' || !leftHere(o).some(n => n > 0)) return null;
+  const ready = () => can && info().on && info().to.length > 0;
+  const sendBtn = (o, bid) => {
+    if (!ready() || o.state === 'done' || !leftHere(o).some(n => n > 0)) return null;
     return h('button', { type: 'button', class: 'pk-btn fc-send', onclick: e => { e.preventDefault(); send(o, bid); } }, o.factory ? '🏭 ابعت الباقي للمصنع' : '🏭 ابعت للمصنع'); };
+
+  // التجميعة كلها: المطلوب تصنيعه من كل الطلبات مجموع بالعدد، بضغطة واحدة
+  const nOrders = n => n === 1 ? 'طلب واحد' : n === 2 ? 'طلبين' : n < 11 ? `${n} طلبات` : `${n} طلب`;
+  const nPieces = n => n === 1 ? 'قطعة واحدة' : n === 2 ? 'قطعتين' : n < 11 ? `${n} قطع` : `${n} قطعة`;
+  async function sendAll(b) {
+    const rows = batchRows(b.orders, info().not).map(r => ({ ...r, sub: r.at.length === 1 ? `طلب ${r.at[0].ref}` : `في ${nOrders(r.at.length)}` }));
+    if (!rows.length) return;
+    const r = await sheet('تبعت المطلوب من التجميعة للمصنع؟\nشيل العلامة من أي منتج موجود عندك. ولو عندك جزء منه قلّل العدد، واللي عندك بيتحسب لأول الطلبات.', rows, (pick, note) => call('sendAll', { id: b.id, orders: splitBatch(pick.map(x => ({ row: x, qty: x.n }))), note }));
+    if (!r) return;
+    await reload();
+    undoToast(`🏭 ${nPieces(r.pieces)} من ${nOrders(r.orders)} راحت لـ ${r.to.join(' و')}`, async () => { const u = await call('backAll', { batch: r.batch }); await reload(); if (u.kept) uiAlert(`المصنع بدأ في ${nOrders(u.kept)} خلاص، ففضلوا عنده. ترجّعهم من «في المصنع».`, { tone: 'warn' }); });
+  }
+  // من أول طلبين بس، الطلب الواحد ليه زراره
+  const allBtn = b => { if (!ready() || !('set' in info())) return null;
+    const rows = batchRows(b.orders, info().not), refs = new Set(rows.flatMap(r => r.at.map(a => a.ref)));
+    return refs.size < 2 ? null : h('button', { type: 'button', class: 'pk-btn fc-all', onclick: () => sendAll(b) }, '🏭 ابعت المطلوب كله للمصنع', h('small', {}, `${nPieces(rows.reduce((n, r) => n + r.max, 0))} من ${nOrders(refs.size)}`)); };
+  // علامة على المنتج نفسه. من غير ما «اللي بنصنعه» يتحدد مابتظهرش، لأنها ساعتها هتبقى على الكل
+  const mark = i => info().on && info().set && !isOutside(i, info().not) ? h('span', { class: 'fc-mark' }, '🏭 بيتصنع عندنا') : null;
 
   const back = async (btn, j) => {
     if (j.status !== 'new' && !j.cancelled && !await uiConfirm(`ترجّع ${jobName(j)} من المصنع؟\nالمصنع بدأ فيه، وهيوصله إشعار يوقف.`, { ok: 'رجّعه' })) return;
@@ -66,7 +91,7 @@ export function factorySide({ store, brand, can, info, reload }) {
     return h('div', { class: 'pk-live' }, [...f.jobs].sort((a, b) => !!b.cancelled - !!a.cancelled || ORDER[a.status] - ORDER[b.status] || String(a.at).localeCompare(String(b.at))).map(j => h('div', { class: 'card pk-card' },
       h('div', { class: 'pk-head' }, h('strong', { class: 'pk-title' }, jobName(j)), h('span', { class: 'muted small' }, [j.pickup && '🏬 استلام من الفرع', `${total(j)} قطعة`].filter(Boolean).join(' · '))), line(j, true), j.stock ? h('a', { class: 'small', href: `#/${brand.id}/stock` }, 'متابعته من «المخزون»') : null)));
   }
-  return { sendBtn, strip, board };
+  return { sendBtn, allBtn, mark, strip, board };
 }
 export const facStrip = (o, F) => F ? F.strip(o) : h('div', { class: 'fc-strip on' }, h('b', {}, `🏭 ${FAC_LABEL}`), h('div', { class: 'small' }, 'مايتسلّمش للعميل لحد ما المصنع يخلّصه.'));
 
