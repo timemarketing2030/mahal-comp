@@ -61,13 +61,15 @@ const listTime = iso => {
 const currentId = () => decodeURIComponent(location.hash.split('/')[3] || '');
 // قايمة صغيرة جنب الضغطة (كليك يمين أو ضغطة مطوّلة على محادثة): rows = [[أيقونة، كلمة، دالة، خطر؟]]
 let popEl = null;
+// القوايم والمعاينة بتطلع جوه كارت المهمة لو الشات مفتوح فيه (الحوار بيغطّي اللي وراه)
+const layer = () => [...document.querySelectorAll('dialog[open]')].at(-1) || document.body;
 const popClose = () => { popEl?.remove(); popEl = null; document.removeEventListener('pointerdown', popOut, true); };
 const popOut = e => { if (!e.target.closest?.('.chat-pop')) popClose(); };
 function popMenu(x, y, rows, title) {
   popClose();
   popEl = h('div', { class: 'msg-menu chat-pop', role: 'menu' }, title ? h('small', { class: 'cw-t' }, title) : null,
     rows.filter(Boolean).map(([icon, label, run, danger]) => h('button', { class: 'mm-row' + (danger ? ' danger' : ''), role: 'menuitem', onclick: () => { popClose(); run(); } }, h('span', {}, icon), label)));
-  document.body.append(popEl);
+  layer().append(popEl);
   const r = popEl.getBoundingClientRect();
   popEl.style.left = Math.max(6, Math.min(x - (x > innerWidth / 2 ? r.width : 0), innerWidth - r.width - 6)) + 'px';
   popEl.style.top = Math.max(6, Math.min(y, innerHeight - r.height - 6)) + 'px';
@@ -84,7 +86,7 @@ function onHold(el, fn) {
 }
 
 // embed = رقم محادثة: المحادثة دي بس بكل خصائصها جوه مكان تاني (شات المكالمة)، من غير قايمة المحادثات ومن غير ما تغيّر عنوان الصفحة
-export async function render({ store, member, user, brand = null, brands = [], embed = '' }) {
+export async function render({ store, member, user, brand = null, brands = [], embed = '', room = null }) { // room = { name, closed, members } غرفة مهمة جوه الكارت بتاعها
   const here0 = brand?.id || 'all', only = !embed && brand && brands.length > 1 ? brand.id : null; // only = شات البراند ده لوحده
   const people = {};
   setOrderCtx({ store, member, brands });
@@ -110,19 +112,20 @@ export async function render({ store, member, user, brand = null, brands = [], e
   const listBox = h('div', { class: 'chat-list' });
   const q = h('input', { class: 'chat-search', type: 'search', placeholder: '🔍 دوّر على محادثة…', oninput: () => paintList() });
   const pane = h('div', { class: 'chat-pane' });
-  const wrap = h('div', { class: 'chat' + (active ? ' open' : '') + (embed ? ' chat-embed' : '') }, side, pane);
+  const wrap = h('div', { class: 'chat' + (active ? ' open' : '') + (embed ? ' chat-embed' : ''), 'data-chat': embed || null }, side, pane);
 
   const allEntries = () => {
     const s = chatState();
     const ch = s.channels.map(c => ({ ...c, doc: s.chats[c.id] }));
     const mine = s.mine.map(c => c.kind === 'dm'
       ? { id: c.id, name: dmName(c.id, s.email, people), dm: c.id.split('~').slice(1).find(x => x !== s.email), group: 'رسايل خاصة', doc: c }
+      : c.task ? { id: c.id, name: c.name || 'مهمة', icon: '📋', group: 'المهام', task: c.task, brandId: chatBrand(c.id, c), doc: c }
       : isMeet(c) ? { id: c.id, name: c.name.slice(2).trim() || 'اجتماع', icon: '📞', group: 'جروبات', meet: true, brandId: chatBrand(c.id, c), doc: c }
       : { id: c.id, name: c.name || 'جروب', icon: '👥', group: 'جروبات', brandId: chatBrand(c.id, c), doc: c });
     return [...ch, ...mine];
   };
   const entries = () => allEntries().filter(e => !only || e.brandId === only);
-  const find = id => allEntries().find(e => e.id === id) || (id.startsWith('dm~') ? { id, name: dmName(id, chatState().email, people), dm: id.split('~').slice(1).find(x => x !== chatState().email), group: 'رسايل خاصة' } : null);
+  const find = id => allEntries().find(e => e.id === id) || (id.startsWith('dm~') ? { id, name: dmName(id, chatState().email, people), dm: id.split('~').slice(1).find(x => x !== chatState().email), group: 'رسايل خاصة' } : room && id === embed ? { id, name: room.name, icon: '📋', group: 'المهام', task: true, doc: { members: room.members, closed: room.closed } } : null); // الغرفة لسه معمولة وماوصلتش من Firestore
 
   const openRest = new Set(); // براندات فاتح فيها «باقي الأقسام»
   // المجمّع: كل براند كتلة بتتطوي بالضغط على اسمه (بيتحفظ على الجهاز)
@@ -133,7 +136,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
   let lf = 'all', pendingJump = '';
   const prefs = () => chatState().prefs || {};
   const savePrefs = patch => store.setChatPrefs(chatState().email, patch).catch(() => {});
-  const FILTERS = [['all', 'الكل'], ['unread', 'غير مقروءة'], ['dm', 'الخاص'], ['groups', 'الجروبات'], ['meet', '📞 اجتماعات'], ['star', '⭐ المميزة']].filter(([k]) => !only || !['dm'].includes(k));
+  const FILTERS = [['all', 'الكل'], ['unread', 'غير مقروءة'], ['dm', 'الخاص'], ['groups', 'الجروبات'], ['tasks', '📋 المهام'], ['meet', '📞 اجتماعات'], ['star', '⭐ المميزة']].filter(([k]) => !only || !['dm'].includes(k));
   const chipsRow = h('div', { class: 'chat-filters' });
   const togglePin = id => { const l = prefs().pinned || []; if (!l.includes(id) && l.length >= 5) return uiAlert('أقصى حاجة 5 محادثات متثبتة. شيل واحدة الأول.'); savePrefs({ pinned: l.includes(id) ? l.filter(x => x !== id) : [id, ...l] }); };
   const markUnread = (id, on) => { const l = prefs().unread || []; savePrefs({ unread: on ? [...new Set([id, ...l])] : l.filter(x => x !== id) }); };
@@ -150,7 +153,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     if (!await uiConfirm(hid ? 'تظهر «متصل» و«آخر ظهور» بتوعك تاني؟\nالفريق هيشوف إمتى كنت فاتح.' : 'تخفي «متصل» و«آخر ظهور» بتوعك؟\nمحدش في الفريق هيشوف إنك فاتح ولا آخر مرة فتحت إمتى. ترجّعها من نفس الزرار.', { ok: hid ? 'أظهره' : 'اخفيه' })) return;
     savePrefs({ hideSeen: !hid }); note2(hid ? '👁️ آخر ظهورك بقى ظاهر' : '🙈 آخر ظهورك بقى مخفي');
   } });
-  const note2 = t => { const n = h('div', { class: 'chat-toast' }, t); document.body.append(n); setTimeout(() => n.remove(), 2200); };
+  const note2 = t => { const n = h('div', { class: 'chat-toast' }, t); layer().append(n); setTimeout(() => n.remove(), 2200); };
   function paintList() {
     seenPill.textContent = prefs().hideSeen ? '🙈' : '👁️'; seenPill.title = prefs().hideSeen ? 'آخر ظهورك مخفي عن الفريق (اضغط تظهره)' : 'آخر ظهورك ظاهر للفريق (اضغط تخفيه)';
     if (!side.isConnected && side.childNodes.length) return;
@@ -161,7 +164,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     // الاجتماعات القديمة مكانها تاب «📞 اجتماعات»: في «الكل» بيظهر بتاع آخر يوم واللي فيه جديد بس
     const meetAt = e => { const t = e.doc?.meetAt; return t ? (t.toDate?.() || new Date(t)) : null; };
     const oldMeet = e => e.meet && !(meetAt(e) > Date.now()) && lf === 'all' && !term && e.id !== active && !isUnread(e.id, e.doc, s) && Date.now() - new Date(e.doc?.lastAt || 0) > 864e5;
-    const list = lf === 'archived' ? all.filter(e => arch.has(e.id)) : all.filter(e => term || (!arch.has(e.id) && !oldMeet(e)));
+    const list = lf === 'archived' ? all.filter(e => arch.has(e.id)) : all.filter(e => term || (!arch.has(e.id) && !oldMeet(e) && (!e.task || e.id === active || (e.doc?.lastAt && (lf === 'tasks' || !e.doc.closed)))));
     const sortKey = e => e.doc?.lastAt || '';
     if (!side.childNodes.length) side.append(
       h('div', { class: 'chat-side-head' }, h('b', {}, only ? `💬 شات ${brandName(only)}` : brands.length > 1 ? 'المجمّع' : '💬 الشات'),
@@ -203,9 +206,9 @@ export async function render({ store, member, user, brand = null, brands = [], e
     }
     // الفلاتر التانية: قايمة واحدة بالأحدث
     if (lf !== 'all') {
-      const ok = e => lf === 'unread' ? isUnread(e.id, e.doc, s) || isMentioned(e.id, e.doc, s) : lf === 'dm' ? e.group === 'رسايل خاصة' : lf === 'meet' ? !!e.meet : e.group === 'جروبات' && !e.meet;
+      const ok = e => lf === 'unread' ? isUnread(e.id, e.doc, s) || isMentioned(e.id, e.doc, s) : lf === 'dm' ? e.group === 'رسايل خاصة' : lf === 'meet' ? !!e.meet : lf === 'tasks' ? !!e.task : e.group === 'جروبات' && !e.meet;
       const l = order(list.filter(ok));
-      listBox.replaceChildren(...(l.length ? l.map(itemEl) : [h('p', { class: 'muted small', style: 'padding:14px' }, lf === 'unread' ? 'كله مقري 👌' : lf === 'dm' ? 'مفيش رسايل خاصة لسه.' : lf === 'meet' ? 'مفيش اجتماعات لسه. دوس 📞 في أي محادثة وابدأ واحد.' : 'مفيش جروبات لسه.')]));
+      listBox.replaceChildren(...(l.length ? l.map(itemEl) : [h('p', { class: 'muted small', style: 'padding:14px' }, lf === 'unread' ? 'كله مقري 👌' : lf === 'dm' ? 'مفيش رسايل خاصة لسه.' : lf === 'tasks' ? 'مفيش كلام على مهام لسه. افتح أي مهمة واكتب في الشات بتاعها.' : lf === 'meet' ? 'مفيش اجتماعات لسه. دوس 📞 في أي محادثة وابدأ واحد.' : 'مفيش جروبات لسه.')]));
       return;
     }
     // 📌 المتثبتة فوق كل حاجة (لحد 5)
@@ -227,11 +230,11 @@ export async function render({ store, member, user, brand = null, brands = [], e
       const n = bi.filter(e => isUnread(e.id, e.doc, s) || isMentioned(e.id, e.doc, s)).length;
       return h('div', { class: 'chat-group' + (wrapIt ? ' chat-brand' : '') },
         wrapIt ? h('button', { class: 'chat-brand-t', 'aria-expanded': String(!shut), onclick: () => toggleFold(bid) }, h('span', {}, shut ? '▸' : '▾'), h('b', { class: 'no-dialect' }, brandName(bid)), n ? h('span', { class: 'chat-new' }, `${n} جديد`) : null) : null,
-        ...(shut ? [] : [...bi.filter(e => e.group === 'القنوات').map(itemEl), ...(mine.length ? [wrapIt ? null : head('الأقسام', mine), ...order(mine).map(itemEl)] : []), ...group(wrapIt ? '' : 'جروبات البراند', bi.filter(e => e.group === 'جروبات')), ...moreEls]));
+        ...(shut ? [] : [...bi.filter(e => e.group === 'القنوات').map(itemEl), ...(mine.length ? [wrapIt ? null : head('الأقسام', mine), ...order(mine).map(itemEl)] : []), ...group(wrapIt ? '' : 'جروبات البراند', bi.filter(e => e.group === 'جروبات')), ...group('📋 شات المهام', bi.filter(e => e.task)), ...moreEls]));
     };
     const bids = [...new Set(rest.filter(e => e.brandId).map(e => e.brandId))];
     listBox.replaceChildren(...outRow, ...archRow, ...pinBox, ...group(only ? '' : 'القنوات', rest.filter(e => !e.brandId && e.group === 'القنوات')), ...bids.map(block),
-      ...group('جروبات', rest.filter(e => !e.brandId && e.group === 'جروبات')), ...group('رسايل خاصة', rest.filter(e => e.group === 'رسايل خاصة')));
+      ...group('جروبات', rest.filter(e => !e.brandId && e.group === 'جروبات')), ...group('📋 شات المهام', rest.filter(e => !e.brandId && e.task)), ...group('رسايل خاصة', rest.filter(e => e.group === 'رسايل خاصة')));
     if (!listBox.childNodes.length) listBox.append(h('p', { class: 'muted small', style: 'padding:10px' }, 'مفيش محادثة بالاسم ده.'));
   }
 
@@ -251,7 +254,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     const s = chatState();
     const muted = (s.prefs.muted || []).includes(id);
     const isDm = e.group === 'رسايل خاصة', boss = member.isOwner || member.isAdmin;
-    const write = canPost(member, id); // «الأخبار»: قراية وتفاعل بس لغير المالك ومدير النظام
+    const closed = room ? room.closed : e.doc?.closed, write = canPost(member, id, { closed }); // «الأخبار»: قراية وتفاعل بس لغير المالك ومدير النظام
     let replyFrom = null; // 👤 رد خاص: { from: {chat,id,where}, q: {name,text} }
     let last = [], replyTo = null, editing = null, filter = '', aboutTask = null, aboutLink = null, aboutMulti = null; // aboutMulti = { links: [], tasks: [] } لما تختار أكتر من مهمة
     const msgs = h('div', { class: 'chat-msgs' }, h('p', { class: 'muted small' }, 'بيحمّل…'));
@@ -612,7 +615,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       const view = h('div', { class: 'img-view send-view', role: 'dialog', 'aria-label': 'ابعت' },
         h('div', { class: 'iv-head' }, h('button', { class: 'iv-btn', title: 'إلغاء', onclick: done }, '✕'), h('div', { class: 'iv-who' }, h('b', {}, 'ابعت لـ ' + (e.name || 'المحادثة')))),
         stage, strip, h('div', { class: 'sv-foot' }, cap, sendB));
-      document.body.append(view); document.addEventListener('keydown', key); paint();
+      layer().append(view); document.addEventListener('keydown', key); paint();
       if (matchMedia('(hover:hover)').matches) cap.focus();
     };
     // 🎤 رسالة صوتية: دوسة تبدأ، وبعدين «ابعت» أو «إلغاء» (حد أقصى 5 دقايق)
@@ -680,10 +683,11 @@ export async function render({ store, member, user, brand = null, brands = [], e
     } }, muted ? '🔕' : '🔔');
     const edit = e.group === 'جروبات' && (e.doc?.createdBy === s.email || boss)
       ? h('button', { class: 'link', title: 'الأعضاء', onclick: () => groupForm(e) }, '✏️') : null;
+    const toCard = e.task && !embed ? h('button', { class: 'link', title: 'افتح كارت المهمة', onclick: () => openTask({ id: e.task, title: e.name }) }, '📋') : null;
     // بحث جوه المحادثة
     const findBox = h('input', { type: 'search', class: 'chat-find', placeholder: 'دوّر في الرسايل…', hidden: true, oninput: () => { filter = findBox.value.trim().toLowerCase(); paint(); } });
     const findBtn = h('button', { class: 'link', title: 'دوّر في الرسايل', onclick: () => { findBox.hidden = !findBox.hidden; if (findBox.hidden) { findBox.value = ''; filter = ''; paint(); } else findBox.focus(); } }, '🔍');
-    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' ? `${e.meet ? (e.doc?.meetAt ? '📅 ' + meetDate(e.doc.meetAt.toDate?.() || new Date(e.doc.meetAt)) + ' · ' : 'اجتماع · ') : ''}${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم · ' + (e.brandName || '') : id === 'all' ? 'أخبار المنصة لكل الفريق' : 'كل فريق البراند';
+    const sub = id.startsWith('me~') ? 'تذكير مهامك وتصعيد المتأخر' : isDm ? 'رسالة خاصة' : e.group === 'جروبات' || e.task ? `${e.meet ? (e.doc?.meetAt ? '📅 ' + meetDate(e.doc.meetAt.toDate?.() || new Date(e.doc.meetAt)) + ' · ' : 'اجتماع · ') : ''}${e.doc?.members?.length || ''} عضو` : e.group === 'الأقسام' ? 'فريق القسم · ' + (e.brandName || '') : id === 'all' ? 'أخبار المنصة لكل الفريق' : 'كل فريق البراند';
     const toBottom = h('button', { class: 'chat-down', hidden: true, title: 'لآخر رسالة', onclick: () => { msgs.scrollTo({ top: msgs.scrollHeight, behavior: 'smooth' }); } }, '⌄');
     syncSend();
     msgs.addEventListener('scroll', () => { closeMenu(); toBottom.hidden = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 200; });
@@ -699,7 +703,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
           : [h('small', { class: 'muted' }, 'مفيش مهام مفتوحة نزّلتهاله.')]));
       } catch (err) { panel.replaceChildren(h('small', {}, '⚠️ ' + errText(err))); }
     };
-    const canPinHere = isDm || e.group === 'جروبات' || isLeader(member);
+    const canPinHere = isDm || e.group === 'جروبات' || !!e.task || isLeader(member);
     const pinBar = h('div', { class: 'chat-pin', hidden: true });
     const drawPin = () => {
       const p = find(id)?.doc?.pinned;
@@ -769,11 +773,11 @@ export async function render({ store, member, user, brand = null, brands = [], e
     const head = h('div', { class: 'chat-head' }, h('button', { class: 'link chat-back', onclick: () => openChat('') }, '→'),
         headAv,
         h('span', { class: 'chat-title', title: 'معلومات المحادثة: الوسائط والملفات واللينكات والأعضاء', onclick: () => infoPanel() }, h('b', {}, e.name), subEl),
-        h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, findBtn, edit, mute));
+        h('span', { class: 'chat-head-tools' }, callBtn, isDm && isLeader(member) ? h('button', { class: 'link', title: 'مهامه اللي نزّلتها (فكّره)', onclick: () => tasksPanel() }, '📋') : null, toCard, findBtn, edit, mute));
     paintSub();
     pane.replaceChildren(head, selHead,
       pinBar, findBox, h('div', { class: 'chat-body' }, msgs, toBottom), panel, ctxBar,
-      recBar, write ? inputRow : h('div', { class: 'chat-ro' }, '📰 الأخبار للقراية بس. لو عندك رد اكتبه في شات البراند.'), alertBox, noteBox, thr);
+      recBar, write ? inputRow : h('div', { class: 'chat-ro' }, closed ? '🔒 ' + closed : '📰 الأخبار للقراية بس. لو عندك رد اكتبه في شات البراند.'), alertBox, noteBox, thr);
 
     // كارت مهمة (تذكير/تصعيد): صاحبها يقفلها، واللي نزّلها أو القائد يفكّره
     // حالة كل مهمة بآخر كارت ليها في المحادثة (الأحدث بيكسب) + اللي اتعمل من هنا
@@ -875,7 +879,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       menuEl = h('div', { class: 'msg-menu', role: 'menu' },
         only ? null : h('div', { class: 'mm-reacts' }, REACTIONS.map(r => h('button', { class: (m.reactions?.[r] || []).includes(s.email) ? 'on' : '', title: 'تفاعل', onclick: () => { closeMenu(); act(m, 'react', { emoji: r }); } }, r))),
         list.map(a => h('button', { class: 'mm-row' + (a.danger ? ' danger' : ''), role: 'menuitem', onclick: () => { closeMenu(); a.run(); } }, h('span', {}, a.icon), a.label)));
-      document.body.append(menuEl);
+      layer().append(menuEl);
       const r = menuEl.getBoundingClientRect(), W = innerWidth, H = innerHeight;
       menuEl.style.left = Math.max(6, Math.min(x - (x > W / 2 ? r.width : 0), W - r.width - 6)) + 'px';
       menuEl.style.top = Math.max(6, Math.min(y, H - r.height - 6)) + 'px';
@@ -928,7 +932,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
           m ? h('button', { class: 'iv-btn', title: 'روح للرسالة', onclick: () => { close(); jump(m.id); } }, '💬') : null,
           h('a', { class: 'iv-btn', title: 'نزّل', href: f.url, download: name, target: '_blank', rel: 'noopener' }, '⬇️')),
         h('div', { class: 'iv-stage fv-stage' }, body));
-      document.body.append(view); document.addEventListener('keydown', key);
+      layer().append(view); document.addEventListener('keydown', key);
       history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
     }
     // 🖼️ الصورة بتفتح كبيرة جوه الشات (زي واتساب): تقليب بين صور المحادثة بالسحب أو الأسهم، تنزيل، تحويل، ورجوع بزرار الرجوع أو ✕ أو Esc
@@ -966,7 +970,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       view.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } else x0 = null; }, { passive: true });
       view.addEventListener('touchend', e => { if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
         if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx > 0 ? rtl() : -rtl()); else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close(); });
-      document.body.append(view); document.addEventListener('keydown', key);
+      layer().append(view); document.addEventListener('keydown', key);
       history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
       show();
     }
@@ -979,7 +983,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
         fq, listEl, foot));
       const drawF = () => {
         const t = fq.value.trim().toLowerCase();
-        listEl.replaceChildren(...allEntries().filter(x => canPost(member, x.id)).filter(x => !t || (x.full || x.name).toLowerCase().includes(t)).sort((a, z) => String(z.doc?.lastAt || '').localeCompare(String(a.doc?.lastAt || ''))).slice(0, 80).map(x =>
+        listEl.replaceChildren(...allEntries().filter(x => canPost(member, x.id, x.doc) && (!x.task || x.doc?.lastAt)).filter(x => !t || (x.full || x.name).toLowerCase().includes(t)).sort((a, z) => String(z.doc?.lastAt || '').localeCompare(String(a.doc?.lastAt || ''))).slice(0, 80).map(x =>
           h('button', { class: 'fwd-row' + (chosen.has(x.id) ? ' on' : ''), onclick: () => { if (chosen.has(x.id)) chosen.delete(x.id); else if (chosen.size < 5) chosen.set(x.id, x); else note('أقصى حاجة 5 محادثات'); drawF(); } },
             x.dm ? avatar(x.name, x.dm) : avatar(x.name, x.id, x.icon), h('span', { class: 'fwd-name' }, h('b', {}, x.name), h('small', { class: 'muted' }, [x.group, x.brandId && brands.length > 1 ? brandName(x.brandId) : ''].filter(Boolean).join(' · '))), h('span', { class: 'fwd-ck' }, chosen.has(x.id) ? '✓' : ''))));
         foot.hidden = !chosen.size;

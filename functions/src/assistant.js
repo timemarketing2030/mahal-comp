@@ -7,7 +7,7 @@
 
 import { langOf, memberLang } from './lang.js';
 import { defaultDue, dueRules, dayAdd } from './task-due.js';
-import { followFor } from './task-crew.js';
+import { followFor, onTeam, teamLeft } from './task-crew.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { PRIVATE_MODULES, MANAGER_MODULES, ownerCan } from './roles.js';
 
@@ -170,7 +170,7 @@ export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, 
 export const aboveFollower = (target, brandId) => isBoss(target) || brandManagerOf(target, brandId) || secretaryOf(target, brandId);
 // نفس seesTeamTasks بس على مهمة بعينها: members لازمة للمتابع بس (needsMembers) عشان نعرف صاحب المهمة مين
 export const needsMembers = me => Object.values(me?.brands || {}).some(b => b?.follower === true);
-export const seesTask = (me, t, members = []) => !!t && (t.follow === me.email || seesAllNotes(me, t.brandId, t.module)
+export const seesTask = (me, t, members = []) => !!t && (t.follow === me.email || onTeam(t, me.email) || seesAllNotes(me, t.brandId, t.module)
   || (seesTeamTasks(me, t.brandId, t.module) && !aboveFollower(members.find(m => m.email === t.assignee), t.brandId)));
 export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
 
@@ -515,13 +515,13 @@ export function taskFollowups(tasks, today, remindOf = () => 0) {
   const out = [], mark = [];
   for (const t of tasks) {
     if (t.done || t.cancelled || !t.assignee || !/^\d{4}-\d{2}-\d{2}$/.test(t.due || '')) continue;
-    if (t.due === today) out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⏰ النهارده آخر ميعاد: ${t.title}`, body: t.details || '', id: t.id });
+    if (t.due === today) out.push({ to: [t.assignee, ...teamLeft(t).map(p => p.email)], key: `taskdue:${t.id}`, title: `⏰ النهارده آخر ميعاد: ${t.title}`, body: t.details || '', id: t.id });
     else if (t.due > today) {
       const n = remindOf(t);
-      if (n > 0 && dayAdd(today, n) === t.due) out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `📅 ${n === 1 ? 'بكرة' : n === 2 ? 'بعد يومين' : `بعد ${n} يوم`} آخر ميعاد: ${t.title}`, body: 'لو محتاج وقت زيادة اطلبه من دلوقتي من زرار «📅 محتاج وقت» في صفحتي.', id: t.id });
+      if (n > 0 && dayAdd(today, n) === t.due) out.push({ to: [t.assignee, ...teamLeft(t).map(p => p.email)], key: `taskdue:${t.id}`, title: `📅 ${n === 1 ? 'بكرة' : n === 2 ? 'بعد يومين' : `بعد ${n} يوم`} آخر ميعاد: ${t.title}`, body: 'لو محتاج وقت زيادة اطلبه من دلوقتي من زرار «📅 محتاج وقت» في صفحتي.', id: t.id });
     } else {
       const late = Math.round((Date.parse(today) - Date.parse(t.due)) / dayMs);
-      out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
+      out.push({ to: [t.assignee, ...teamLeft(t).map(p => p.email)], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
       if (!t.overdueNotified && t.by && t.by !== 'system' && t.by !== t.assignee) {
         out.push({ to: [...new Set([t.by, t.follow].filter(Boolean))], key: `taskoverdue:${t.id}`, title: `⚠️ ${t.assigneeName || t.assignee} اتأخر في: ${t.title}`, body: `كان ميعادها ${t.due} ولسه ماخلصتش.`, id: t.id, boss: true });
         mark.push(t.id);
