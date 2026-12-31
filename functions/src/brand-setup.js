@@ -1,6 +1,6 @@
 // ربط البراند بإيد مالكه (brands[b].brandOwner): حدود الربط، وقنوات البراند من غير ما يكتب في مستند البراند بنفسه.
 // القاعدة: أي حاجة هنا على براند واحد. حساب مربوط ببراند تاني مابيتلمسش ولا بيظهر، ومفاتيح تطبيقات المنصة لمدير النظام بس.
-import { canConnect, brandOwnerOf } from './roles.js';
+import { canConnect, canTraits, brandOwnerOf } from './roles.js';
 
 export const BRAND_ID = /^[\w-]{1,40}$/;
 
@@ -34,9 +34,10 @@ export function brandSetupHandler({ db, WS, HttpsError, log, types, extra = {} }
     if (!email || !req.auth.token.email_verified) deny('unauthenticated', 'لازم تسجّل دخول.');
     if (!BRAND_ID.test(brandId)) deny('invalid-argument', 'البراند مش معروف.');
     const me = (await db.doc(`${WS}/members/${email}`).get()).data();
-    if (!canConnect(me, brandId)) deny('permission-denied', 'الربط لمالك البراند أو مدير النظام بس.');
+    if (/^trait[A-Z]/.test(String(d.action || ''))) { if (!canTraits(me, brandId)) deny('permission-denied', 'خصائص البراند لمالكه أو مدير النظام بس.'); }
+    else if (!canConnect(me, brandId)) deny('permission-denied', 'الربط لمالك البراند أو مدير النظام بس.');
     const by = { email, name: me.name || email };
-    if (Object.hasOwn(extra, d.action)) return extra[d.action](brandId, d, by);
+    if (Object.hasOwn(extra, d.action)) return extra[d.action](brandId, d, by, me);
 
     const ref = db.doc(`${WS}/brands/${brandId}`), target = d.action === 'owner' && d.email ? (await db.doc(`${WS}/members/${String(d.email).toLowerCase().replace(/\//g, '')}`).get()).data() : null;
     let text = '';

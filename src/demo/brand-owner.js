@@ -1,6 +1,7 @@
 // التجريبي: «فريق البراند» و«إدارة البراند» بنفس حدود السيرفر باختصار (functions/src/brand-team.js و brand-setup.js)
 import { ownerCan, isBrandOwner } from '../core/permissions.js';
 import { cleanInvoice, invoiceErrors } from '../shared/invoice-model.js';
+import { lookPatch, fieldPatch, sectionPatch, offList, traitsOf } from '../shared/brand-traits.js';
 import { normalizePhone, phoneMemberId } from '../core/phone-model.js';
 
 const rid = () => Math.random().toString(16).slice(2, 10);
@@ -42,8 +43,13 @@ export function demoTeam(db, user, data, save) {
 
 export function demoSetup(db, user, name, data, save) {
   const b = data.brandId || data.scope, me = meOf(db, user), brand = db.brands.find(x => x.id === b);
-  if (!brand || !(me.isAdmin || ownerCan(me, b, 'connect'))) throw new Error('الربط لمالك البراند أو مدير النظام بس.');
+  if (!brand || !(me.isAdmin || ownerCan(me, b, /^trait/.test(data.action || '') ? 'traits' : 'connect'))) throw new Error('الربط لمالك البراند أو مدير النظام بس.');
   if (name === 'brandSetup') {
+    if (/^trait/.test(data.action)) {
+      const patch = data.action === 'traitLook' ? lookPatch(data.set).patch : data.action === 'traitSection' ? sectionPatch(brand, data.id, data.on) : data.action === 'traitField' ? fieldPatch(data.mod, data.field, data.value) : { tipsOff: offList(brand.tipsOff, data.id, data.off) };
+      for (const [k, v] of Object.entries(patch)) { const path = k.split('.'), last = path.pop(); path.reduce((o, x) => (o[x] ||= {}), brand)[last] = v; }
+      save(); return structuredClone({ ok: true, brand: traitsOf(brand) });
+    }
     if (data.action === 'adsOff') { db.brandAds[b] = []; save(); return { ok: true }; }
     if (data.action === 'invoiceSave') { const inv = cleanInvoice(data.invoice), e = invoiceErrors(inv); if (e.length) throw new Error(e.join('، ')); brand.invoice = { ...inv, template: brand.invoice?.template || null }; save(); return structuredClone({ ok: true, invoice: brand.invoice }); }
     if (data.action === 'invoiceTemplate') { const template = data.remove ? null : { name: data.name || 'شكل البراند.pdf', type: 'pdf', at: new Date().toISOString() }; (brand.invoice ||= {}).template = template; save(); return { ok: true, template }; }

@@ -12,16 +12,17 @@ import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { googleConnectView } from './google-connect.js';
 import { invoiceView } from './brand-invoice.js';
 import { taxReady } from '../shared/invoice-model.js';
+import { traitsView, tipsCount } from './brand-traits.js';
 import { teamView, rolesView } from './brandteam.js';
 
 const KINDS = ['sales', 'payment', 'shipping'];
 const last = {}; // آخر صفحة مفتوحة لكل براند، لحد ما المنصة تتقفل
 
-export async function render({ store, member, brand, user }) {
+export async function render({ store, member, brand, user, refresh }) {
   const admin = !!member?.isAdmin;
   if (!brand || !(admin || isBrandOwner(member, brand.id))) return card('إدارة البراند', empty('القسم ده لمالك البراند بس.'));
   const b = brand; // نفس نسخة البراند اللي باقي الأقسام بتقراها، فأي تغيير هنا بيبان فيها على طول
-  const connect = admin || ownerCan(member, b.id, 'connect'), roles = admin || ownerCan(member, b.id, 'team'), ro = !!user?.realEmail;
+  const connect = admin || ownerCan(member, b.id, 'connect'), roles = admin || ownerCan(member, b.id, 'team'), traits = admin || ownerCan(member, b.id, 'traits'), ro = !!user?.realEmail;
   const enabled = id => b.modules?.[id]?.enabled === true;
   const ask = (name, data) => store.call(name, data).then(v => ({ v }), e => ({ e }));
   const D = {}; // بيانات كل صفحة: بتتقري مرة وبتتعاد بعد أي تغيير
@@ -31,7 +32,9 @@ export async function render({ store, member, brand, user }) {
   const count = (n, one, many, none) => n ? { ok: true, text: n === 1 ? one : `${n} ${many}` } : { ok: false, text: none };
   const bad = { ok: false, text: 'ماحمّلتش' };
 
+  const people = () => data('team').then(r => r.v || null);
   const PAGES = [
+    traits && ['traits', '🎨', 'خصائص البراند', async () => { const n = await tipsCount({ brand: b, member, team: people() }); return n ? { ok: false, text: n === 1 ? 'اقتراح واحد ليك' : n === 2 ? 'اقتراحين ليك' : `${n} ${n < 11 ? 'مقترحات' : 'مقترح'} ليك` } : { ok: true, text: 'مظبوطة' }; }],
     connect && ['store', '🛍️', 'المتجر والدفع والشحن', async () => { const on = b.channels.filter(c => KINDS.includes(CONNECTORS[c.type]?.kind)), err = on.filter(c => statusOf(c) === 'error').length;
       return err ? { ok: false, warn: true, text: `${err} فيها مشكلة` } : count(on.filter(c => statusOf(c) === 'live').length, 'قناة متوصلة', 'قنوات متوصلة', 'لسه مفيش حاجة متوصلة'); }],
     connect && enabled('ads') && ['ads', '📊', 'الإعلانات', async () => { const r = await data('ads'); if (r.e) return bad; const n = r.v.platforms.filter(p => p.status === 'error').length; return n ? { ok: false, warn: true, text: `${n} فيها مشكلة` } : count(r.v.platforms.flatMap(p => p.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصلة'); }],
@@ -69,6 +72,7 @@ export async function render({ store, member, brand, user }) {
     return h('div', {}, channelReturnNotice(), groups, more.length ? h('section', { class: 'card' }, more) : null);
   }
   const VIEW = {
+    traits: () => traitsView({ store, member, brand: b, team: people(), ro, onChange: paintNav, refresh }),
     store: storePage,
     ads: async () => { const r = await data('ads'); return r.e ? empty('⚠️ ' + r.e.message) : adsLinks({ store, brand: b, list: r.v.platforms, redraw }); },
     social: async () => { const r = await data('social'); return r.e ? empty('⚠️ ' + r.e.message) : socialLinks({ store, brand: b, conns: r.v.conns, redraw }); },
@@ -86,5 +90,5 @@ export async function render({ store, member, brand, user }) {
   // «شوف بعينه»: فرجة بس
   if (ro) body.addEventListener('click', e => { if (e.target.closest('button, input, select') && !e.target.closest('.bt-head')) { e.preventDefault(); e.stopPropagation(); } }, true);
   await reload(); draw();
-  return h('div', { class: 'brandadmin' }, h('p', { class: 'muted small' }, admin ? 'دي شاشة مالك البراند. الربط من هنا بيبقى لوحده للبراند ده، و«الإدارة» الكاملة بتاعتك زي ما هي.' : `كل اللي هنا يخص ${b.name} بس: وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
+  return h('div', { class: 'brandadmin' }, h('p', { class: 'muted small' }, admin ? 'دي شاشة مالك البراند. الربط من هنا بيبقى لوحده للبراند ده، و«الإدارة» الكاملة بتاعتك زي ما هي.' : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
 }

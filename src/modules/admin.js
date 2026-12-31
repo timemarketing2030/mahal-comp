@@ -311,7 +311,7 @@ function brandEditor(b, store, refresh, redraw, go) {
       : m.status === 'planned' ? 'قريبًا' : '';
     return h('label', { title: note },
       h('input', { type: 'checkbox', disabled: noLegacy, checked: !!cfg.enabled && !noLegacy, onchange: e => { b.modules[m.id] = { ...cfg, enabled: e.target.checked }; save(true, `${e.target.checked ? 'فعّل' : 'قفل'} قسم ${m.name}`); } }),
-      ' ', m.icon, ' ', m.name, note ? h('small', { class: 'muted' }, ' · ', note) : null);
+      ' ', m.icon, ' ', m.name, note ? h('small', { class: 'muted' }, ' · ', note) : null, cfg.enabled && cfg.hidden ? h('small', { class: 'muted' }, ' · مخفي من «إدارة البراند ← خصائص البراند»') : null);
   }));
   // إعدادات كل قسم مفعّل بتتفتح لوحدها تحت القايمة (بدل ما كلها تبقى مفرودة)
   const modConfig = brandModules.filter(m => m.config && b.modules[m.id]?.enabled).map(m => ({ ...m, config: m.config.filter(f => !f.legacy || b.modules[m.id].legacyUrl) })).filter(m => m.config.length).map(m => h('details', { class: 'rules-group' },
@@ -323,7 +323,7 @@ function brandEditor(b, store, refresh, redraw, go) {
       onchange: e => { b.modules[m.id][f.id] = e.target.value.trim(); save(true, `غيّر ${f.label}`); } }))))));
 
   const pages = {
-    identity: () => [identity,
+    identity: () => [h('p', { class: 'small' }, h('a', { href: `#/${b.id}/brandadmin` }, '🎨 رفع اللوجو من الجهاز، ألوان جاهزة، وإيه يظهر من الأقسام: إدارة البراند ← خصائص البراند')), identity,
       h('h4', {}, 'اللوجو'),
       h('div', { class: 'row', style: 'display:flex;gap:10px;align-items:center;flex-wrap:wrap' }, brandLogo(b, 56),
         h('input', { value: b.identity.logoUrl || '', placeholder: brandLogoUrl(b) ? 'اللوجو الافتراضي شغال — حط رابط صورة تانية لو عايز تغيّره' : 'رابط صورة اللوجو (https://…png)', dir: 'ltr', style: 'flex:1;min-width:220px',
