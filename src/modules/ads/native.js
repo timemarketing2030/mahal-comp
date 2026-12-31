@@ -71,7 +71,7 @@ export async function nativeDashboard({ store, brand, member }, legacy) {
     const m = v => money(v, r.currency), t = r.totals, p = r.prev;
     const shop = storeCard(r, { m, delta, admin: !!member?.isAdmin, spanDays: Math.round((Date.parse(r.to) - Date.parse(r.from)) / 864e5) + 1 });
     if (!r.accounts.length) {
-      show(bar, shop, empty('مفيش حساب إعلاني متربط بالبراند ده. من الإدارة ← «ربط الإعلانات» اربط المنصة وحدد البراند لكل حساب.'), legacy || '');
+      show(bar, shop, empty('مفيش حساب إعلاني متربط بالبراند ده. اربطه من إدارة البراند ← الإعلانات.'), legacy || '');
       return;
     }
     const kpi = (label, v, d) => h('div', { class: 'kpi' }, h('b', {}, v, d), h('span', {}, label));

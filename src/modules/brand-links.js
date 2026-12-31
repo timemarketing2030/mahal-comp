@@ -34,10 +34,11 @@ function accountRow(a, text, set, more = null) {
     const on = box.checked; box.disabled = true;
     try { await set(on); undoToast(on ? `${a.name} بقى محسوب على البراند` : `${a.name} اتشال من البراند`, async () => { await set(!on); box.checked = !on; }); }
     catch (e) { box.checked = !on; uiError(e.message); } box.disabled = false; } });
-  return h('li', { class: 'bl-acc' }, h('label', { class: 'check' }, a.own ? box : null, h('span', {}, h('b', {}, a.name), ' ', h('small', { class: a.lastError ? 'err' : 'muted' }, a.lastError ? '⚠️ ' + a.lastError : text), a.own ? null : h('small', { class: 'muted' }, ' · رابطه مدير النظام'))), more);
+  return h('li', { class: 'bl-acc' }, h('label', { class: 'check' }, a.own ? box : null, h('span', {}, h('b', {}, a.name), ' ', h('small', { class: a.lastError ? 'err' : 'muted' }, a.lastError ? '⚠️ ' + a.lastError : text), a.own || more?.tagName === 'SELECT' ? null : h('small', { class: 'muted' }, ' · رابطه مدير النظام'))), more);
 }
 
-export function adsLinks({ store, brand, list, redraw }) {
+// shared(key): لمدير النظام، اختيار البراند جنب حساب الدخول المشترك
+export function adsLinks({ store, brand, list, redraw, shared = () => null }) {
   const call = (name, data) => store.call(name, { scope: brand.id, ...data });
   return card('📊 حسابات الإعلانات', linkNotice('ads'),
     h('p', { class: 'muted small' }, 'وافق بحسابك على المنصة، والصرف والحملات بيتسحبوا لوحدهم كل 3 ساعات لقسم الإعلانات والحسابات. المنصة بتقرا الأرقام بس، مابتعدّلش في حملاتك.'),
@@ -50,7 +51,7 @@ export function adsLinks({ store, brand, list, redraw }) {
         h('p', {}, h('b', {}, p.name), ' ', h('span', { class: 'pill ' + (p.status === 'error' ? 'red' : mine.length ? 'green' : 'gray') }, p.status === 'error' ? 'الربط فيه مشكلة' : mine.length ? 'متوصلة' : linked ? 'اختار الحساب' : 'مش متوصلة'),
           linked && p.lastSync ? h('small', { class: 'muted' }, ` آخر سحب ${when(p.lastSync)}`) : null),
         p.lastError ? h('p', { class: 'small err' }, '⚠️ ' + p.lastError) : null,
-        p.accounts.length ? h('ul', { class: 'list' }, p.accounts.map(a => accountRow(a, `${a.currency || ''}${a.lastSync ? ' · آخر سحب ' + when(a.lastSync) : ''}`, on => call('adAccountSet', { key: a.key, on })))) : null,
+        p.accounts.length ? h('ul', { class: 'list' }, p.accounts.map(a => accountRow(a, `${a.currency || ''}${a.lastSync ? ' · آخر سحب ' + when(a.lastSync) : ''}`, on => call('adAccountSet', { key: a.key, on }), a.own ? null : shared(a.key)))) : null,
         p.ready ? null : notReady(),
         h('div', { class: 'chips' }, opener(linked ? '🔗 اربط تاني' : '🔗 اربط بضغطة', p.ready, () => call('adOAuthStart', { platform: p.id }), redraw), linked ? pull : null,
           linked ? h('button', { type: 'button', class: 'link danger', onclick: async () => {
@@ -59,14 +60,14 @@ export function adsLinks({ store, brand, list, redraw }) {
     }));
 }
 
-export function socialLinks({ store, brand, conns, redraw }) {
+export function socialLinks({ store, brand, conns, redraw, shared = () => null }) {
   const call = data => store.call('socialConnect', { scope: brand.id, ...data });
   const row = a => {
     const direct = h('input', { type: 'checkbox', checked: a.direct, onchange: async () => { const on = direct.checked; direct.disabled = true;
       try { await call({ action: 'direct', key: a.key, on }); undoToast(on ? `${a.name}: النشر من المنصة شغال` : `${a.name}: النشر من المنصة وقف`, async () => { await call({ action: 'direct', key: a.key, on: !on }); direct.checked = !on; }); }
       catch (e) { direct.checked = !on; uiError(e.message); } direct.disabled = false; } });
     return accountRow(a, NET[a.net] || a.net, on => call({ action: 'assign', key: a.key, on }), h('div', { class: 'chips' },
-      !a.own && !a.canPublish ? null : a.canPublish ? h('label', { class: 'check small' }, direct, ' ينشر من المنصة') : h('small', { class: 'muted' }, 'النشر من المنصة محتاج تجديد الربط'),
+      !a.own && !a.canPublish ? null : a.canPublish ? h('label', { class: 'check small' }, direct, ' ينشر من المنصة') : h('small', { class: 'muted' }, 'النشر من المنصة محتاج تجديد الربط'), a.own ? null : shared(a.key),
       a.own ? h('button', { type: 'button', class: 'link danger', onclick: async () => {
         if (!await uiConfirm(`تفصل ${a.name}؟ الأرقام والتعليقات والنشر هيقفوا لحد ما تربطه تاني.`, { ok: 'افصل', danger: true })) return;
         try { await call({ action: 'remove', key: a.key }); await redraw(); } catch (e) { uiError(e.message); } } }, 'افصل') : null));

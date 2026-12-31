@@ -1,6 +1,6 @@
-// الإدارة ← «🔎 سيرش كونسول وأناليتكس»: ربط مركزي لكل البراندات من غير مفاتيح.
+// إدارة البراند ← «جوجل والمقالات»: سيرش كونسول وأناليتكس للبراند ده من غير مفاتيح.
 // المنصة بتقرا بإيميل السيرفر: بيتضاف «محدود» في سيرش كونسول و«قارئ» في أناليتكس.
-// كل براند ليه سطر: الخاصية + رقم أناليتكس ← جرّب / جرّب واحفظ (الحفظ بعد ما الاختبار ينجح).
+// الخاصية + رقم أناليتكس ← جرّب / جرّب واحفظ (الحفظ بعد ما الاختبار ينجح).
 import { h, card } from '../core/ui.js';
 import { openLink } from '../core/open-link.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
@@ -56,12 +56,8 @@ function wpBanner() {
   return card(ok ? '✅ مقالات وأقسام الموقع اتربطوا' : '⚠️ ربط المقالات ماكملش', h('p', {}, ok ? 'بقوا في داش السيو ← «📝 المقالات» و«🗂️ الأقسام».' : q.get('m') || ''));
 }
 
-// only = براند واحد (من «إدارة البراند»)، وغير كده كل البراندات
-export async function googleConnectView({ store, only = null }) {
-  const brands = only ? [only] : (await store.brands().catch(() => [])).filter(b => !b.archived);
-  if (!brands.length) return card('سيرش كونسول وأناليتكس', h('p', { class: 'muted' }, 'مفيش براندات.'));
-  const infos = await Promise.all(brands.map(b => store.call('seoConnect', { action: 'info', brandId: b.id }).catch(e => ({ error: e.message }))));
-  const email = infos.find(i => i.serverEmail)?.serverEmail || '';
+export async function googleConnectView({ store, brand: b }) {
+  const info = await store.call('seoConnect', { action: 'info', brandId: b.id }).catch(e => ({ error: e.message })), email = info.serverEmail || '';
   const copy = h('button', { class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(email); copy.textContent = '✓ اتنسخ'; } catch { /* المتصفح رفض */ } } }, '📋 انسخ');
   return h('div', { style: wrapText }, wpBanner(),
     card('🔎 سيرش كونسول وأناليتكس',
@@ -80,5 +76,5 @@ export async function googleConnectView({ store, only = null }) {
           h('li', {}, 'في عمود الخاصية: إدارة الوصول إلى الموقع ← ➕ ← إضافة مستخدمين.'),
           h('li', {}, 'الصق إيميل المنصة، والدور «قارئ» (Viewer)، وشيل علامة «إرسال إشعار بالبريد»، واضغط إضافة.'),
           h('li', {}, 'من «تفاصيل الخاصية» انسخ رقم الخاصية (أرقام بس) واكتبه تحت.')))),
-    ...brands.map((b, i) => infos[i].error ? card(b.name, h('p', { class: 'small err' }, '⚠️ ' + infos[i].error)) : brandRow(store, b, infos[i])));
+    info.error ? card(b.name, h('p', { class: 'small err' }, '⚠️ ' + info.error)) : brandRow(store, b, info));
 }

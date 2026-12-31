@@ -78,3 +78,12 @@ export function demoSetup(db, user, name, data, save) {
   }
   return real();
 }
+
+// حسابات دخول الشركة المشترك (مدير النظام)
+export function demoSharedAds(db, name, data, save) {
+  const L = db.sharedAds ||= [{ key: 'meta_s1', name: 'حساب الشركة: العود', brandId: 'ajdad' }, { key: 'meta_s2', name: 'حساب جديد', brandId: null }, { key: 'snap_s3', name: 'سناب العطور', brandId: 'broaq' }, { key: 'google_s4', name: 'حساب قديم', brandId: null, off: true }];
+  if (name === 'adAccountSet') { const a = L.find(x => x.key === data.key); if (a) Object.assign(a, { off: !!data.off, brandId: data.off ? null : data.brandId || null }); save(); return { ok: true }; }
+  const at = new Date().toISOString();
+  return structuredClone({ platforms: [['meta', 'ميتا (فيسبوك وإنستجرام)'], ['google', 'جوجل'], ['tiktok', 'تيك توك'], ['snap', 'سناب شات']].map(([id, n]) => { const accounts = L.filter(a => a.key.startsWith(id + '_')).map(a => ({ currency: 'SAR', lastSync: at, lastError: null, off: false, ...a }));
+    return { id, name: n, ready: true, hasSecret: id !== 'tiktok', needsDevToken: id === 'google', hasDevToken: id === 'google', status: accounts.length ? 'live' : 'pending', lastSync: accounts.length ? at : null, lastError: null, accounts }; }) });
+}

@@ -6,18 +6,15 @@ import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, BRAND_OWNER_HELP, 
 import { SECRETARY_OPTS, OWNER_OPTS } from '../core/permissions.js';
 import { modulesFor } from '../core/permissions.js';
 import { sessionsView, isOnline, dur, byPersonDay } from './sessions-view.js';
-import { adsConnectView } from './ads-connect.js';
-import { socialConnectView } from './social-connect.js';
-import { socialAccountsView } from './social-accounts.js';
-import { googleConnectView } from './google-connect.js';
-import { connectStatusView } from './connect-status.js';
+import { appsView } from './platform-apps.js';
+import { statusData, statusText } from './connect-status.js';
+import { brandStatus } from './connect-status-model.js';
+import { pluginsView } from './plugins.js';
 import { callsConnectView } from './calls-connect.js';
 import { routinesView } from './todo-admin.js';
 import { planRulesView } from './plan-rules.js';
 import { taskRulesView } from './task-rules.js';
-import { CONNECTORS } from '../connectors/index.js';
-import { statusOf } from './channel-connect.js';
-import { brandModules, rulesReviewed, syncSales, syncStudio } from './brand-system.js';
+import { backupLine, brandModules, rulesReviewed, syncSales, syncStudio } from './brand-system.js';
 import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
 import { isPhoneMember, localPhone, needsAltSite, normalizePhone, PHONE_HINT } from '../core/phone-model.js';
 
@@ -29,29 +26,31 @@ const ui = { sec: 'team', member: null, q: '' };
 const NAV = [
   ['الفريق', [['team', '👥', 'فريق الإدارة'], ['sessions', '🟢', 'الحضور والجلسات']]],
   ['البراندات', [['brands', '🏬', 'إدارة البراندات']]],
-  ['مفاتيح البرنامج وربطه', [['connstatus', '🔌', 'حالة الربط'], ['ads', '📊', 'الإعلانات'], ['social', '📱', 'السوشيال'], ['google', '🔎', 'جوجل (سيرش كونسول وأناليتكس)'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي']]],
-  ['قواعد الشغل العامة', [['routines', '✅', 'قوايم الشغل'], ['taskrules', '📅', 'مواعيد المهام'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
-  ['المتابعة', [['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
+  ['مفاتيح البرنامج وإضافاته', [['apps', '📲', 'تطبيقات المنصات'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي'], ['plugins', '🧩', 'الإضافات ودليلها']]],
+  ['القواعد العامة', [['routines', '✅', 'قوايم الشغل'], ['taskrules', '📅', 'مواعيد المهام'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
+  ['المتابعة', [['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'باك أب المنصة']]],
 ];
+// المفاتيح لمدير النظام بس: المالك مابيشوفهاش حتى قراية. واللينكات القديمة بتروح للمكان الجديد
+const KEYS = ['apps', 'calls', 'ai', 'plugins'], MOVED = { ads: 'apps', social: 'apps', connstatus: 'brands', google: 'brands' };
 // البحث: كل إعداد وهو فين. «B» = صفحة في «إدارة البراند» (بيظهر جنبه لينك لكل براند).
 const SEARCH = [
   ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق نهائي', 'team'], ['أدوار موظف في براند', 'B', 'team'],
   ['شوف بعينه / افتح لوحته', 'team'], ['حضور كل واحد الأسبوع ده', 'team'], ['رسالة الدخول للعضو الجديد', 'team'],
-  ['الأمين العام ومتابع الفريق', 'team'], ['مالك البراند 🔑 (يربط بنفسه ويدير فريقه)', 'team'], ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
+  ['الأمين العام', 'team'], ['متابع الفريق', 'B', 'team'], ['مالك البراند 🔑 (يربط بنفسه ويدير فريقه)', 'team'], ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
   ['قايمة النهارده / تودو ليست كل دور', 'routines'],
   ['مواعيد المهام (ميعاد تلقائي، يوم الأجازة، التذكير)', 'taskrules'],
   ['مواعيد خطة المحتوى (يوم الخطة، الدفعات، التصوير، التذكير)', 'planrules'],
-  ['ربط ميتا وجوجل وتيك توك وسناب', 'ads'], ['حسابات الإعلانات لكل براند', 'ads'], ['دليل ربط الإعلانات', 'ads'],
-  ['ربط OneUp / النشر والجدولة على السوشيال', 'social'], ['حسابات السوشيال لكل براند', 'social'], ['ربط فيسبوك وإنستجرام ويوتيوب وتيك توك', 'social'],
-  ['حالة الربط: المربوط والناقص لكل براند', 'connstatus'],
-  ['ربط سيرش كونسول / جوجل أناليتكس', 'google'], ['السيو: بحث جوجل والزيارات لكل براند', 'google'],
+  ['تطبيق ميتا / تيك توك / جوجل / سناب: المفتاح والدخول المشترك', 'apps'], ['مفتاح OneUp', 'apps'], ['رقم تكوين ميتا', 'apps'],
+  ['حسابات الإعلانات بتاعة البراند', 'B', 'ads'], ['حسابات السوشيال وOneUp بتاعة البراند', 'B', 'social'], ['مين بينشر باليد', 'B', 'social'],
+  ['حالة الربط: المربوط والناقص', 'B', 'status'],
+  ['ربط سيرش كونسول / جوجل أناليتكس', 'B', 'google'], ['مواعيد خاصة ببراند (المهام وخطة المحتوى)', 'B', 'system'], ['بنود زيادة لشخص في قايمة النهارده', 'B', 'team'],
   ['ربط المكالمات (LiveKit)', 'calls'], ['نتايج تجربة اتصال المكالمات', 'calls'],
   ['مفتاح Gemini', 'ai'], ['مفتاح Claude', 'ai'], ['تعليمات المساعد', 'ai'], ['استهلاك المساعد', 'ai'],
-  ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'], ['الباك أب / النسخة الاحتياطية في الشيت', 'backup'],
+  ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'], ['باك أب المنصة', 'backup'], ['باك أب البراند في الشيت', 'B', 'system'],
   ['كل البراندات / براند جديد / الأرشيف', 'brands'],
   ['الاسم والوصف والعملة', 'B', 'traits'], ['الألوان واللوجو والرمز', 'B', 'traits'],
   ['ربط سلة / ووكومرس / نون / أمازون / تيك توك شوب', 'B', 'store'], ['الدفع والشحن (ميسّر، تابي، أوتو)', 'B', 'store'], ['اسحب الطلبات دلوقتي', 'B', 'store'],
-  ['دليل الربط / المنصات المدعومة', 'B', 'system'], ['قنوات الرسايل والنشر (واتساب، تليجرام)', 'B', 'system'],
+  ['دليل الربط / المنصات المدعومة', 'plugins'], ['قنوات الرسايل والنشر (واتساب، تليجرام)', 'B', 'system'],
   ['إيه اللي يظهر من الأقسام', 'B', 'traits'], ['قفل قسم بالكامل', 'B', 'system'], ['شيت التسعير / تكلفة المنتجات', 'B', 'system'], ['مساعد خدمة العملاء', 'B', 'system'], ['نسخة الإعلانات الاحتياطية', 'B', 'system'],
   ['قواعد الشغل (الشحن، التجهيز)', 'B', 'system'], ['حد الكوبونات لكل موظف', 'B', 'system'],
   ['فولدر الدرايف', 'B', 'system'], ['أرشفة البراند', 'B', 'system'],
@@ -61,16 +60,16 @@ const labelOf = s => NAV.flatMap(([, it]) => it).find(x => x[0] === s)?.[2] || '
 
 export async function render(ctx) {
   const q = new URLSearchParams(location.search);
-  if (q.get('ads')) ui.sec = 'ads';
-  if (q.get('soc')) ui.sec = 'social';
-  if (q.get('wp')) ui.sec = 'google';
+  if (q.get('ads') || q.get('soc')) ui.sec = 'apps';
   // لينك بيفتح صفحة بعينها: #/all/admin/<الصفحة>
-  const want = location.hash.split('/')[3];
+  const at = location.hash.split('/')[3], want = MOVED[at] || at;
   if (want) { if (labelOf(want)) ui.sec = want; sessionStorage.removeItem('mahal_tab'); history.replaceState(null, '', location.pathname + location.search + '#/all/admin'); }
   const nav = h('nav', { class: 'adm-nav' });
   const main = h('div', { class: 'adm-main' });
   // المالك بيشوف الإدارة قراية بس (التعديل لمدير النظام): أي زرار أو خانة بيتقفل، ما عدا التنقل و«افتح لوحته»
   const ro = !!(ctx.member?.isOwner && !ctx.member?.isAdmin);
+  if (ro && KEYS.includes(ui.sec)) ui.sec = 'team';
+  const groups = ro ? NAV.filter(([, items]) => !items.some(([k]) => KEYS.includes(k))) : NAV;
   if (ro) {
     main.classList.add('adm-ro');
     main.addEventListener('click', e => {
@@ -88,7 +87,7 @@ export async function render(ctx) {
   const go = (sec, page) => { if (sec.startsWith('brand:')) return ctx.openBrand(sec.slice(6), page); ui.sec = sec; ui.q = ''; search.value = ''; results.hidden = true; draw(); };
   const search = h('input', { type: 'search', class: 'adm-search', placeholder: 'دوّر على أي إعداد أو اسم… مثلًا: سلة، كوبون، Gemini', 'aria-label': 'دوّر في الإعدادات',
     oninput: e => {
-      const t = e.target.value.trim(), hits = t ? SEARCH.filter(([l, s]) => l.includes(t) && (s !== 'B' || brandList.length)).slice(0, 8) : [];
+      const t = e.target.value.trim(), hits = t ? SEARCH.filter(([l, s]) => l.includes(t) && (s === 'B' ? brandList.length : !ro || !KEYS.includes(s))).slice(0, 8) : [];
       const who = t.length > 1 ? names.filter(m => `${m.name || ''} ${m.email}`.toLowerCase().includes(t.toLowerCase())).slice(0, 5) : [];
       results.hidden = !hits.length && !who.length;
       results.replaceChildren(...who.map(m => h('button', { onclick: () => { ui.member = m.email; go('team'); } }, h('b', {}, '👤 ', m.name || m.email), h('small', { class: 'muted' }, rolesLine(m, brandList)))), ...hits.map(([l, s, page]) => s === 'B'
@@ -100,10 +99,10 @@ export async function render(ctx) {
   async function draw() {
     brandList = (await ctx.store.brands()).filter(b => !b.archived);
     const btn = (sec, icon, label) => h('button', { class: ui.sec === sec ? 'on' : '', onclick: () => go(sec) }, h('span', { class: 'ic' }, icon), label);
-    nav.replaceChildren(...NAV.flatMap(([title, items]) => [h('div', { class: 'adm-group' }, title),
+    nav.replaceChildren(...groups.flatMap(([title, items]) => [h('div', { class: 'adm-group' }, title),
       ...items.map(([s, i, l]) => btn(s, i, l))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, routines: routinesView, planrules: planRulesView, taskrules: taskRulesView, sessions: sessionsView, log, ads: adsConnectView, social, google: googleConnectView, connstatus: connectStatusView, calls: callsConnectView, ai: aiSettings, brands, backup: backupView };
+    const views = { team, routines: routinesView, planrules: planRulesView, taskrules: taskRulesView, sessions: sessionsView, log, apps: appsView, plugins: pluginsView, calls: callsConnectView, ai: aiSettings, brands, backup: backupView };
     main.replaceChildren(await views[ui.sec](ctx, draw, go));
   }
   await draw();
@@ -111,20 +110,6 @@ export async function render(ctx) {
     ro ? h('div', { class: 'card small', style: 'background:#fff8e6' }, '👀 الإدارة عندك قراية بس: تشوف الفريق والإعدادات والسجل ولوحة أي حد، والتعديل من مدير النظام.') : null,
     h('div', { class: 'adm-top' }, h('div', { class: 'adm-search-wrap' }, search, results)),
     h('div', { class: 'adm-body' }, nav, main));
-}
-
-// السوشيال: الربط المباشر وOneUp في صفحة واحدة بتابين
-const socialUi = { tab: 'direct' };
-async function social(c, d) {
-  const body = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل…'));
-  const tabs = h('div', { class: 'tabs adm-subtabs' });
-  const show = async () => {
-    tabs.replaceChildren(...[['direct', 'ربط مباشر'], ['oneup', 'OneUp (النشر والجدولة)']].map(([k, l]) => h('button', { class: k === socialUi.tab ? 'on' : '', onclick: () => { socialUi.tab = k; show(); } }, l)));
-    body.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    try { body.replaceChildren(await (socialUi.tab === 'oneup' ? socialConnectView : socialAccountsView)(c, d)); } catch (e) { body.replaceChildren(empty('⚠️ ' + e.message)); }
-  };
-  await show();
-  return h('div', {}, tabs, body);
 }
 
 const STUDIO_SPECS = [['approver', 'اعتماد الأفكار والتنفيذ'], ['writer', 'كتابة'], ['reviewer', 'مراجعة'], ['shooter', 'تصوير'], ['designer', 'تصميم ومونتاج'], ['publisher', 'نشر'],
@@ -159,7 +144,7 @@ function studioSpecs(m, B, store) {
   return h('details', { class: 'mr-focus', ontoggle: e => { if (e.target.open) load(); } }, h('summary', { class: 'small' }, '🎬 تخصصه في استوديو المحتوى'), note, chips);
 }
 // إدارة البراندات: كارت لكل براند بيفتح «إدارة البراند» بتاعته، وتحتهم براند جديد (فاضي أو من قالب) والمؤرشفة.
-async function brands({ store, openBrand }) {
+async function brands({ store, member, openBrand }) {
   const [list, members] = await Promise.all([store.brands(), store.members().catch(() => null)]);
   const live = list.filter(b => !b.archived);
   const archived = list.filter(b => b.archived);
@@ -180,14 +165,15 @@ async function brands({ store, openBrand }) {
     store.call('provisionBrand', { brandId: t.id }).catch(() => {});
     await open(t.id);
   };
-  // حالة البراند في سطر: القنوات (من غير الإعلانات، دي ليها «حالة الربط»)، والفريق، وقواعد الشغل
+  // حالة البراند في سطور: الربط كله (نفس حساب «حالة الربط»)، والباك أب لو واقع، والفريق، وقواعد الشغل. بتتملي بعد ما الكارت يظهر
+  const links = member?.isAdmin ? statusData(store) : Promise.resolve(null), backups = store.backupStatus().catch(() => []);
   const tile = b => {
-    const chs = (b.channels || []).filter(c => CONNECTORS[c.type]?.kind !== 'ads'), bad = chs.filter(c => statusOf(c) === 'error').length, on = chs.filter(c => statusOf(c) === 'live').length;
     const people = members?.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[b.id]).length;
-    const line = (cls, text) => h('small', { class: cls }, text);
+    const line = (cls, text) => h('small', { class: cls }, text), link = line('muted', member?.isAdmin ? 'بيشوف الربط…' : ''), copy = line('err', '');
+    links.then(d => { if (!d) return link.remove(); const x = brandStatus(b, d); link.textContent = (x.warn ? '⚠️ ' : '🔌 ') + statusText(x); link.className = x.warn ? 'err' : 'muted'; }).catch(() => link.remove());
+    backups.then(l => { const x = l.find(y => y.id === b.id); if (x?.at && !x.ok) copy.textContent = '⚠️ آخر باك أب ماكملش'; else copy.remove(); });
     return h('a', { class: 'ab-card', href: `#/${b.id}/brandadmin`, onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); openBrand(b.id); } }, brandLogo(b, 44),
-      h('span', { class: 'ab-t' }, h('b', {}, b.name),
-        bad ? line('err', `⚠️ ${bad} من القنوات ${bad === 1 ? 'فيها' : 'فيهم'} مشكلة`) : on ? line('pos', `✓ القنوات المتوصلة: ${on}`) : line('muted', 'لسه مفيش قناة متوصلة'),
+      h('span', { class: 'ab-t' }, h('b', {}, b.name), link, copy,
         people == null ? null : line('muted', people ? `الفريق: ${people}` : 'لسه مفيش فريق'),
         rulesReviewed(b) ? null : line('muted', 'قواعد الشغل محتاجة مراجعة')), h('span', { class: 'muted' }, '←'));
   };
@@ -439,10 +425,10 @@ export async function memberBox({ store, user, brand, email, locked, onChange })
   return m ? p.drawer(m) : empty('العضو ده مابقاش موجود.');
 }
 
-// اللي ليهم دور إدارة: المالك، مديرين النظام، مالك أو مدير براند، الأمين العام، ومتابع الفريق. الباقي في فريق براندُه
-const leads = m => m.isOwner || m.isAdmin || Object.values(m.brands || {}).some(x => x?.brandOwner || x?.manager || x?.secretary || x?.follower);
+// اللي ليهم دور إدارة: المالك، مديرين النظام، مالك أو مدير براند، والأمين العام. الباقي (ومعاهم متابع الفريق) في فريق براندُه
+const leads = m => m.isOwner || m.isAdmin || Object.values(m.brands || {}).some(x => x?.brandOwner || x?.manager || x?.secretary);
 const leadLine = (m, brandList) => m.isOwner || m.isAdmin ? 'كل البراندات وكل الأقسام' : brandList.map(b => { const x = m.brands?.[b.id];
-  const r = [x?.brandOwner ? '🔑 مالك البراند' : x?.manager ? '👑 مدير البراند' : null, x?.secretary ? '🏛️ الأمين العام' : null, x?.follower ? '👁️ متابع الفريق' : null].filter(Boolean); return r.length ? `${b.name}: ${r.join(' · ')}` : null; }).filter(Boolean).join(' — ');
+  const r = [x?.brandOwner ? '🔑 مالك البراند' : x?.manager ? '👑 مدير البراند' : null, x?.secretary ? '🏛️ الأمين العام' : null].filter(Boolean); return r.length ? `${b.name}: ${r.join(' · ')}` : null; }).filter(Boolean).join(' — ');
 
 async function team({ store, user }, redraw, go) {
   const pick = email => { ui.member = email; return redraw(); };
@@ -459,7 +445,7 @@ async function team({ store, user }, redraw, go) {
     h('td', { class: 'small' }, m.email === user.email ? '—' : (n => n ? `${n >= 5 ? '🔥' : '🙂'} ${n} من 7 أيام` : '😴 مادخلش')(daysOf(m.email).length))));
   return h('div', { class: 'star-stack' },
     card(`فريق الإدارة (${chiefs.length})`,
-      h('p', { class: 'muted small' }, 'المالك ومديرين النظام، ومالك ومدير كل براند، والأمين العام ومتابع الفريق. دوس على أي حد تفتح كارته: بياناته، أدواره، و«👁️ افتح لوحته».'),
+      h('p', { class: 'muted small' }, 'المالك ومديرين النظام، ومالك ومدير كل براند، والأمين العام. دوس على أي حد تفتح كارته: بياناته، أدواره، و«👁️ افتح لوحته».'),
       h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'دوره', 'الجنسية', 'آخر ظهور', 'الأسبوع ده'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
       h('button', { class: 'primary', style: 'margin-top:12px', onclick: async () => {
         const tel = v => phoneOn(store) ? normalizePhone(v) : null;
@@ -506,33 +492,15 @@ const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '
 // الباك أب الموحّد: كل يوم 2 الفجر (الرياض) كل بيانات المنصة بتتنسخ في شيتات الباك أب:
 // شيت لكل براند (تاب لكل مجموعة بيانات في كل قسم) + شيت «المنصة» للبيانات العامة. السيرفر: functions/src/backup.js
 async function backupView({ store }, draw) {
-  const [brands, stat] = await Promise.all([store.brands(), store.backupStatus().catch(() => [])]);
-  const by = new Map(stat.map(x => [x.id, x]));
-  const when = t => t ? new Date(t).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : 'لسه';
-  const line = (id, name, sheet, noSheet) => {
-    const s = by.get(id) || {};
-    const msg = h('span', { class: 'small' });
-    const run = h('button', { onclick: async () => {
-      run.disabled = true; msg.textContent = ' بينسخ… (البراند الكبير بياخد دقايق، والسيرفر بيكمل لوحده لو قفلت الصفحة)';
-      try { const r = (await store.call('backupNow', { id }))[id]; msg.textContent = r?.ok ? ` ✓ ${r.tabs} تاب، ${r.rows} صف` : ' ⚠️ ' + (r?.error || 'ماكملش'); }
-      catch (e) { msg.textContent = ' ⚠️ ' + e.message + ' — حدّث الصفحة بعد شوية وشوف آخر نسخة.'; }
-      run.disabled = false;
-    } }, 'باك أب دلوقتي');
-    return h('li', {},
-      h('div', {}, h('b', {}, name), ' ', s.at ? h('span', { class: s.ok ? 'muted small' : 'small err' }, s.ok ? `✓ آخر نسخة ${when(s.at)} · ${s.tabs || 0} تاب · ${s.rows || 0} صف` : `⚠️ ${when(s.at)}: ${s.error || 'ماكملش'}${s.failed?.length ? ' (التابات: ' + s.failed.join('، ') + ')' : ''}`) : h('span', { class: 'muted small' }, 'لسه مااتعملش باك أب')),
-      h('div', { class: 'chips' }, sheet?.url ? h('a', { href: sheet.url, target: '_blank', rel: 'noopener', class: 'btn' }, '🗂️ افتح الشيت') : noSheet, run, msg),
-      s.index?.length ? h('details', {}, h('summary', { class: 'small' }, 'التابات'), h('ul', { class: 'small' }, s.index.map(e => h('li', {}, `${e.tab}: ${e.rows} صف`, e.truncated ? ` (أول 20000 من ${e.truncated})` : '', e.note ? ` (${e.note})` : '')))) : null);
-  };
-  const p = by.get('_platform') || {};
+  const p = (await store.backupStatus().catch(() => [])).find(x => x.id === '_platform') || {};
   const prov = h('button', { onclick: async () => {
     prov.disabled = true;
     try { await store.call('backupNow', { action: 'provision' }); await draw(); } catch (e) { uiError(e.message); prov.disabled = false; }
   } }, '📁 اعمل شيت باك أب المنصة');
-  return card('🗂️ الباك أب',
+  return card('🗂️ باك أب المنصة',
     h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). كل يوم الساعة 2 الفجر بتوقيت الرياض بتتنسخ كلها في شيتات على الدرايف عشان نرجعلها لو حصل حاجة: شيت لكل براند فيه تاب لكل قسم (الطلبات، المنتجات، الحسابات، البلوجرز…)، وشيت «المنصة» للفريق والمهام والشات. أي قسم جديد بيتنسخ لوحده. الأسرار والمفاتيح ونسخ الطلبات الخام (فيها أرقام العملاء) مابتتنسخش.'),
-    h('ul', { class: 'list' },
-      brands.filter(b => !b.archived).map(b => line(b.id, b.name, b.storage?.sheet, h('span', { class: 'muted small' }, 'لسه مفيش شيت (إدارة البراند ← إعدادات مدير النظام ← الملفات والباك أب)'))),
-      line('_platform', 'المنصة (الفريق، المهام، الشات، آخر الأحداث)', p.sheet, prov)));
+    h('ul', { class: 'list' }, backupLine(store, p, '_platform', 'المنصة (الفريق، المهام، الشات، آخر الأحداث)', p.sheet, prov)),
+    h('p', { class: 'small muted' }, 'باك أب كل براند في «إدارة البراند ← إعدادات مدير النظام ← الملفات والباك أب»، ولو وقف بيظهر على كارته في «إدارة البراندات».'));
 }
 
 async function log({ store }) {

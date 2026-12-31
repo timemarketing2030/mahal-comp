@@ -1,5 +1,5 @@
 // تاب «النشر» في استوديو المحتوى: جدولة منشور على حسابات السوشيال بتاعة البراند المفتوح بس.
-// كل حساب ليه طريق: من المنصة مباشرة (socialPublish) لو متفعّل من الإدارة ← حسابات السوشيال، وإلا عن طريق OneUp. المعتمد ومدير الاستوديو بس يجدولوا.
+// كل حساب ليه طريق: من المنصة مباشرة (socialPublish) لو متفعّل من إدارة البراند ← السوشيال، وإلا عن طريق OneUp. المعتمد ومدير الاستوديو بس يجدولوا.
 import { h, card, empty } from '../../core/ui.js';
 import { uiConfirm, uiError } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
@@ -91,7 +91,7 @@ export async function render(ctx) {
 
   if (!info.accounts.length) return h('div', {}, sched, card('النشر على السوشيال',
     h('p', {}, 'مفيش حسابات سوشيال متربوطة بالبراند ده لسه.'),
-    h('p', { class: 'muted small' }, 'مدير النظام يربطها من الإدارة ← الربط ← السوشيال.')), log);
+    h('p', { class: 'muted small' }, 'مدير النظام يربطها من إدارة البراند ← السوشيال.')), log);
   if (!info.canSchedule) return h('div', {}, sched, card('النشر على السوشيال', h('p', { class: 'muted small' }, 'الجدولة للمعتمد أو مدير الاستوديو. تقدر تشوف اللي اتجدول تحت.')), log);
 
   const checks = info.accounts.map(a => ({ a, box: h('input', { type: 'checkbox', checked: true, onchange: () => promoShow() }) }));

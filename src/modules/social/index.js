@@ -1,5 +1,5 @@
 // قسم «السوشيال»: داشبورد الأرقام، المنشورات، التعليقات، الرسائل، ومتابعة اليوم.
-// البيانات من السيرفر (socialDash) من حسابات البراند المتربطة مباشرة. الربط من الإدارة ← «حسابات السوشيال».
+// البيانات من السيرفر (socialDash) من حسابات البراند المتربطة مباشرة. الربط من إدارة البراند ← «السوشيال».
 import { h } from '../../core/ui.js';
 import { n0, bars } from '../seo/parts.js';
 import { render as todayTab } from '../inbox-today.js';
@@ -41,7 +41,7 @@ function stats({ store, brand }, fresh) {
 }
 const notLinked = ({ member }) => h('div', { class: 'card' }, h('h4', {}, 'لسه مفيش حسابات متربطة بالبراند ده'),
   P('', 'أول ما تتربط، الأرقام والمنشورات والتعليقات هتظهر هنا لوحدها.'),
-  P('muted small', member.isAdmin ? ['الربط من ', h('a', { href: '#/all/admin' }, 'الإدارة'), ' ← «حسابات السوشيال»: اربط المنصة بضغطة واختار البراند جنب كل حساب.'] : 'الربط عند مدير النظام. لحد ما يخلص، رد من لينكات «✅ متابعة اليوم».'));
+  P('muted small', member.isAdmin ? ['الربط من ', h('a', { href: `#/${brand.id}/brandadmin/social` }, 'إدارة البراند ← السوشيال'), '.'] : 'الربط عند مدير النظام. لحد ما يخلص، رد من لينكات «✅ متابعة اليوم».'));
 
 function bar(redraw, at) {
   return h('div', { class: 'chips seo-bar' }, [7, 30, 90].map(d => h('button', { class: ui.days === d ? 'on' : '', onclick: () => { ui.days = d; redraw(); } }, `آخر ${d} يوم`)),
