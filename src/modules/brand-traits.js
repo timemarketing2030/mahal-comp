@@ -1,6 +1,6 @@
 // إدارة البراند ← خصائص البراند: مقترحات، الشكل (اللوجو والألوان والاسم)، إيه يظهر من الأقسام، وإعدادات الأقسام.
 // كل تغيير بيتحفظ لوحده من السيرفر (brandSetup ← trait*) ومعاه «تراجع». القواعد والاقتراحات نفسها في shared/brand-traits.js.
-import { h, card, brandLogo, brandLogoUrl, brandMark, applyTheme, LOGO_CHOICES } from '../core/ui.js';
+import { h, card, langSelect, brandLogo, brandLogoUrl, brandMark, applyTheme, LOGO_CHOICES } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { ownerCan } from '../core/permissions.js';
@@ -47,7 +47,7 @@ export async function traitsView({ store, member, brand: b, team, ro, onChange =
   // شريط تراجع واحد في المرة (آخر تغيير)، عشان مايغطوش الشاشة على الموبايل
   const toast = (text, undo) => { lastToast?.(); lastToast = undoToast(text, undo); };
   const run = async (fn, full) => { if (busy) return false; busy = true; root.classList.add('busy'); try { await fn(); await after(full); return true; } catch (e) { applyTheme(b); uiError(e.message); await draw(); return false; } finally { busy = false; root.classList.remove('busy'); } };
-  const was = k => ['name', 'tagline', 'currency'].includes(k) ? b[k] || (k === 'currency' ? 'SAR' : '') : b.identity[k] || DEFAULT_LOOK[k] || '';
+  const was = k => ['name', 'tagline', 'currency', 'lang'].includes(k) ? b[k] || (k === 'currency' ? 'SAR' : k === 'lang' ? 'eg' : '') : b.identity[k] || DEFAULT_LOOK[k] || '';
   const setLook = async (set, text, full = true) => { const old = Object.fromEntries(Object.keys(set).map(k => [k, was(k)]));
     if (await run(() => send({ action: 'traitLook', set }), full)) toast(text, async () => { await send({ action: 'traitLook', set: old }); await after(full); }); };
   const setSection = async (id, on) => { const n = nameOf(b, id);
@@ -87,6 +87,7 @@ export async function traitsView({ store, member, brand: b, team, ro, onChange =
           I.logoUrl ? h('button', { type: 'button', class: 'btn', onclick: () => setLook({ logoUrl: '' }, 'اللوجو اتشال') }, 'شيله') : null, file)),
         I.logoUrl ? h('div', { class: 'chips' }, h('small', { class: 'muted' }, 'ورا اللوجو:'), bgs.map(([v, l]) => h('button', { type: 'button', class: 'btn small' + ((I.logoBg || '') === v ? ' on' : ''), 'aria-pressed': String((I.logoBg || '') === v), onclick: () => setLook({ logoBg: v }, 'خلفية اللوجو اتغيّرت') }, l))) : null,
         h('div', { class: 'bx-grid' }, text('name', 'اسم البراند', '', true), text('tagline', 'وصف قصير', 'زي: عطور وعود وبخور', false),
+          h('label', { class: 'field' }, h('span', {}, 'لغة المنصة للبراند وفريقه'), langSelect(b.lang || 'eg', { onchange: e => setLook({ lang: e.target.value }, 'لغة البراند اتغيّرت'), title: 'بتظهر لكل اللي في البراند، إلا اللي اختار لغة لنفسه' })),
           h('label', { class: 'field' }, h('span', {}, 'العملة'), h('select', { onchange: async e => { const v = e.target.value; if (await uiConfirm(`تغيّر عملة ${b.name} لـ${CUR[v]}؟ الأرقام القديمة مابتتحوّلش، بتتعرض بالعملة الجديدة بس.`, { ok: 'غيّر العملة' })) setLook({ currency: v }, 'العملة اتغيّرت'); else e.target.value = b.currency || 'SAR'; } }, CURRENCIES.map(c => h('option', { value: c, selected: (b.currency || 'SAR') === c }, CUR[c]))))),
         h('h4', {}, 'الألوان'), h('div', { class: 'bx-row' }, color('primary', 'اللون الأساسي', P), color('accent', 'لون التمييز', A)), warn,
         h('div', { class: 'bx-pals' }, PALETTES.map(([n, p, a]) => h('button', { type: 'button', class: same(p, a) ? 'on' : '', 'aria-pressed': String(same(p, a)), onclick: () => same(p, a) || setLook({ primary: p, accent: a }, `الألوان بقت «${n}»`) }, dots({ primary: p, accent: a }), n))),

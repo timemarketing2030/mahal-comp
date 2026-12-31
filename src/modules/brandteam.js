@@ -1,7 +1,8 @@
 // فريق البراند: مدير البراند (brands[b].manager) يضيف أعضاء لبراندُه ويوزّع أدوار أقسامه.
 // كله من السيرفر (brandTeam) وهو اللي بيحكم: براندُه بس، من غير الحسابات، ومن غير مدير النظام والمالك ومديري البراند.
 // مالك البراند بيفتحه من «إدارة البراند» (teamView) بصلاحيات أوسع: يعيّن مدير البراند، يوزّع الحسابات، ويعمل أدوار جاهزة (rolesView).
-import { h, card, empty } from '../core/ui.js';
+import { h, card, empty, langSelect } from '../core/ui.js';
+import { langName } from '../shared/lang.js';
 import { uiConfirm, uiError, uiForm } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP } from './index.js';
@@ -71,12 +72,22 @@ export function teamView({ store, member, brand, user, ro = false, onChange = ()
   }
   async function add() {
     const v = await uiForm(`تضيف مين لفريق ${B().name}؟\nاكتب إيميله أو رقم موبايله. هيدخل المنصة ويشوف البراند ده بس، وبعدها توزّع عليه أدواره.`,
-      { name: ['الاسم', h('input', { autocomplete: 'off' })], id: ['الإيميل أو رقم الموبايل', h('input', { dir: 'ltr', autocomplete: 'off', inputmode: 'email' })] },
+      { name: ['الاسم', h('input', { autocomplete: 'off' })], id: ['الإيميل أو رقم الموبايل', h('input', { dir: 'ltr', autocomplete: 'off', inputmode: 'email' })],
+        lang: ['لغة المنصة عنده', langSelect('', { inherit: LIKE() })] },
       { ok: 'ضيفه', check: x => !x.id ? 'اكتب الإيميل أو الرقم.' : !tel(x.id) && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.id) ? 'الإيميل أو الرقم مش مظبوط.' : null });
     if (!v) return;
-    try { ui.open = (await call({ action: 'add', name: v.name, ...(tel(v.id) ? { phone: v.id } : { email: v.id }) })).email; } catch (e) { return uiError(e.message || String(e)); }
+    try { ui.open = (await call({ action: 'add', name: v.name, lang: v.lang || null, ...(tel(v.id) ? { phone: v.id } : { email: v.id }) })).email; } catch (e) { return uiError(e.message || String(e)); }
     await load(); onChange();
   }
+
+  // اللي مش مختار لغة: رقمه السعودي أو اليمني بيحددها لو البراند نفسه مالوش لغة
+  const LIKE = () => `زي لغة البراند (${langName(B().lang)})`;
+  async function setLang(p, v) {
+    const was = p.lang || null, put = async l => { await call({ action: 'lang', email: p.email, lang: l }); p.lang = l; draw(); };
+    try { await put(v || null); } catch (e) { draw(); return uiError(e.message || String(e)); }
+    undoToast(`${p.name}: المنصة هتظهرله ${v ? langName(v) : 'بلغة البراند'}`, () => put(was));
+  }
+  const langRow = p => h('label', { class: 'field bt-lang' }, h('span', {}, '🌐 لغة المنصة عنده'), langSelect(p.lang, { inherit: LIKE(), disabled: readOnly, onchange: e => setLang(p, e.target.value) }));
 
   const person = p => {
     const open = ui.open === p.email;
@@ -86,8 +97,8 @@ export function teamView({ store, member, brand, user, ro = false, onChange = ()
     if (p.locked) return h('section', { class: 'card bt-person' }, head, h('p', { class: 'muted small' }, p.brandOwner || p.secretary || chief ? 'أدواره بتتغيّر من مدير النظام بس.' : 'أدواره بتتغيّر من مالك البراند أو مدير النظام.'), more(p, load));
     const mgr = chief ? h('label', { class: 'check mr-mgr', title: BRAND_MANAGER_HELP }, h('input', { type: 'checkbox', checked: p.manager, disabled: readOnly, onchange: e => setManager(p, e.target.checked) }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير كل الأقسام ما عدا الحسابات)')) : null;
     const foot = readOnly ? null : h('div', { class: 'bt-foot' }, h('button', { type: 'button', class: 'link danger', onclick: () => remove(p) }, 'شيله من فريق البراند'));
-    if (p.manager) return h('section', { class: 'card bt-person' }, head, mgr, more(p, load), foot);
-    return h('section', { class: 'card bt-person' }, head, mgr,
+    if (p.manager) return h('section', { class: 'card bt-person' }, head, mgr, langRow(p), more(p, load), foot);
+    return h('section', { class: 'card bt-person' }, head, mgr, langRow(p),
       sets.length ? h('div', { class: 'bt-sets' }, h('b', { class: 'small' }, '🎭 دور جاهز:'), h('div', { class: 'mr-chips' }, sets.map(s => h('button', { type: 'button', class: p.roleSet?.id === s.id ? 'on' : '', 'aria-pressed': String(p.roleSet?.id === s.id), disabled: readOnly, onclick: () => p.roleSet?.id === s.id ? null : applySet(p, s) }, s.title)))) : null,
       h('label', { class: 'check mr-mgr' }, h('input', { type: 'checkbox', checked: p.follower, disabled: readOnly, onchange: e => setFollower(p, e.target.checked) }), ' 👁️ متابع الفريق ', h('small', { class: 'muted' }, '(يشوف مهام الفريق ويفكّرهم بس)')),
       roleGrid(mods(), id => p.modules[id], (mod, r) => setRole(p, mod, r), readOnly), more(p, load), foot);

@@ -1,6 +1,8 @@
 // خصائص البراند (إدارة البراند ← خصائص البراند): الشكل (الاسم، اللوجو، الألوان)، إيه يظهر من الأقسام، إعدادات الأقسام اللي مالك البراند يقدر يغيّرها، والاقتراحات.
 // كله على براند واحد، ومن غير أي اسم براند. الأصل هنا والنسخة في src/shared (شوف sync-shared.mjs).
 
+import { cleanLang } from './lang.js';
+
 export const DEFAULT_LOOK = { primary: '#2b2f36', accent: '#c9a227' };
 export const CURRENCIES = ['SAR', 'AED', 'KWD', 'QAR', 'BHD', 'OMR', 'EGP', 'USD'];
 export const LOGO_MAX = 30000; // اللوجو المرفوع متحفظ جوه مستند البراند (صورة صغيرة)، والباك أب خانته 45 ألف حرف
@@ -67,6 +69,7 @@ const LOOK = {
   name: v => { const x = line(v, 60); if (!x) throw new Error('اسم البراند ماينفعش يبقى فاضي.'); return x; },
   tagline: v => line(v, 120),
   currency: v => { if (!CURRENCIES.includes(v)) throw new Error('العملة مش معروفة.'); return v; },
+  lang: v => cleanLang(v) || 'eg',
   primary: v => { if (!HEX.test(v)) throw new Error('اللون مش مظبوط.'); return v.toLowerCase(); },
   accent: v => LOOK.primary(v),
   logo: v => [...line(v, 24)].slice(0, 8).join(''),
@@ -76,11 +79,11 @@ const LOOK = {
     if (/^https:\/\/[^\s"'<>]+$/.test(s) && s.length <= 500) return s;
     throw new Error('اللوجو لازم يبقى صورة، أو رابط بيبدأ بـ https://'); },
 };
-const NAMES = { name: 'الاسم', tagline: 'الوصف القصير', currency: 'العملة', primary: 'اللون الأساسي', accent: 'لون التمييز', logo: 'الرمز', logoUrl: 'اللوجو', logoBg: 'خلفية اللوجو' };
+const NAMES = { name: 'الاسم', tagline: 'الوصف القصير', currency: 'العملة', lang: 'اللغة', primary: 'اللون الأساسي', accent: 'لون التمييز', logo: 'الرمز', logoUrl: 'اللوجو', logoBg: 'خلفية اللوجو' };
 export function lookPatch(set) {
   const keys = Object.keys(set || {}).filter(k => Object.hasOwn(LOOK, k));
   if (!keys.length) throw new Error('مفيش حاجة تتحفظ.');
-  return { patch: Object.fromEntries(keys.map(k => [['name', 'tagline', 'currency'].includes(k) ? k : 'identity.' + k, LOOK[k](set[k])])), text: 'غيّر ' + keys.map(k => NAMES[k]).join(' و') };
+  return { patch: Object.fromEntries(keys.map(k => [['name', 'tagline', 'currency', 'lang'].includes(k) ? k : 'identity.' + k, LOOK[k](set[k])])), text: 'غيّر ' + keys.map(k => NAMES[k]).join(' و') };
 }
 export function fieldPatch(mod, field, v) {
   if (!Object.hasOwn(FIELDS, mod) || !FIELDS[mod].includes(field)) throw new Error('الإعداد ده من مدير النظام بس.');
@@ -89,7 +92,7 @@ export function fieldPatch(mod, field, v) {
 export const TIP_ID = /^[a-z][\w-]{1,40}$/i;
 export const offList = (list, id, off) => { const s = new Set(Array.isArray(list) ? list : []); off ? s.add(id) : s.delete(id); return [...s].slice(-60); };
 // اللي بيرجع للشاشة بعد الحفظ
-export const traitsOf = b => ({ name: b.name || '', tagline: b.tagline || '', currency: b.currency || 'SAR', identity: b.identity || {}, modules: b.modules || {}, tipsOff: b.tipsOff || [] });
+export const traitsOf = b => ({ name: b.name || '', tagline: b.tagline || '', currency: b.currency || 'SAR', lang: b.lang || 'eg', identity: b.identity || {}, modules: b.modules || {}, tipsOff: b.tipsOff || [] });
 
 // ===== الاقتراحات =====
 // ctx: { logo فيه لوجو؟, colors: لونين اللوجو أو null, team: [{ manager, brandOwner, modules }] أو null, has(cap) الموصّلات فيها القدرة دي, can(id) القسم متاح للشخص ده }

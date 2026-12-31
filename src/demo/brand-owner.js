@@ -11,8 +11,9 @@ export function demoTeam(db, user, data, save) {
   const b = data.brandId, me = meOf(db, user), boss = !!(me.isAdmin || me.isOwner), chief = boss || ownerCan(me, b, 'team'), acc = boss || ownerCan(me, b, 'accounting');
   const lock = m => !!(m.isOwner || m.isAdmin || isBrandOwner(m, b) || m.brands?.[b]?.secretary || (m.brands?.[b]?.manager && !chief));
   const seen = mods => Object.fromEntries(Object.entries(mods || {}).filter(([k]) => acc || k !== 'accounting'));
+  if (data.action === 'myLang') { const m = db.members.find(x => x.email === me.email); m.dialect = data.lang || null; save(); return { ok: true, lang: m.dialect }; }
   if (!boss && !me.brands?.[b]?.manager) throw new Error('فريق البراند لمدير البراند بس.');
-  if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, modules: seen(m.brands[b].modules), follower: m.brands[b].follower === true, secretary: m.brands[b].secretary === true, manager: m.brands[b].manager === true, brandOwner: isBrandOwner(m, b), roleSet: m.brands[b].roleSet || null, locked: lock(m) }));
+  if (data.action === 'list') return db.members.filter(m => m.brands?.[b]).map(m => ({ email: m.email, name: m.name || '', phone: m.phone || null, lang: m.dialect || null, modules: seen(m.brands[b].modules), follower: m.brands[b].follower === true, secretary: m.brands[b].secretary === true, manager: m.brands[b].manager === true, brandOwner: isBrandOwner(m, b), roleSet: m.brands[b].roleSet || null, locked: lock(m) }));
   const sets = ((db.roleSets ||= {})[b] ||= []);
   const put = (x, s) => { x.modules = { ...s.modules }; if (s.follower) x.follower = true; else delete x.follower; };
   if (data.action === 'sets') return structuredClone({ sets: sets.map(s => ({ ...s, modules: seen(s.modules) })), canEdit: chief });
@@ -28,11 +29,12 @@ export function demoTeam(db, user, data, save) {
   if (data.action === 'add') {
     const email = data.phone ? phoneMemberId(rid()) : String(data.email).toLowerCase(), old = db.members.find(m => m.email === email);
     if (old?.brands?.[b]) throw new Error(`${old.name || email} موجود في الفريق فعلًا.`);
-    if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), ...(me.outside && !boss ? { outside: true } : {}), brands: { [b]: { modules: {} } } }); }
+    if (old) (old.brands ||= {})[b] = { modules: {} }; else { if (!data.name) throw new Error('اكتب اسم العضو.'); db.members.push({ email, name: data.name, ...(data.lang ? { dialect: data.lang } : {}), ...(data.phone ? { phone: normalizePhone(data.phone) } : {}), ...(me.outside && !boss ? { outside: true } : {}), brands: { [b]: { modules: {} } } }); }
     save(); return { email, created: !old };
   }
   const t = db.members.find(m => m.email === data.email), x = t?.brands?.[b];
   if (!x || (lock(t) && !boss)) throw new Error('العضو ده أدواره من مدير النظام بس.');
+  if (data.action === 'lang') t.dialect = data.lang || null;
   if (data.action === 'role') { if (data.module === 'accounting' && !acc) throw new Error('القسم ده مش متاح للتوزيع من هنا.'); if (data.role) (x.modules ||= {})[data.module] = data.role; else delete x.modules?.[data.module]; delete x.roleSet; }
   if (data.action === 'setApply' || data.action === 'roles') { const s = sets.find(r => r.id === data.id); put(x, data.action === 'roles' ? data : s); if (s) x.roleSet = { id: s.id, title: s.title }; else delete x.roleSet; }
   if (data.action === 'follower') { if (data.on) x.follower = true; else delete x.follower; }

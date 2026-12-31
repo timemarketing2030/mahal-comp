@@ -4,6 +4,7 @@
 // مالك البراند (brands[b].brandOwner) أعلى منه جوه نفس البراند: يعيّن مدير البراند، يوزّع الحسابات (لو مفتوحة له)،
 // ويعمل «أدوار جاهزة» = اسم + مجموعة أدوار أقسام، متخزنة في brands/<b>/m/team والسيرفر بس بيكتبها.
 import { randomBytes } from 'node:crypto';
+import { cleanLang, langName } from './lang.js';
 import { PRIVATE_MODULES, MANAGER_MODULES, brandOwnerOf, ownerCan } from './roles.js';
 
 const ROLE = /^[a-z_]{2,24}$/, MOD = /^[a-z][a-z0-9_-]{1,30}$/, EMAIL = /^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/;
@@ -17,7 +18,7 @@ export const locked = (target, brandId, me = null) => isBoss(target) || brandOwn
   || (target?.brands?.[brandId]?.manager === true && !runsTeam(me, brandId));
 // القسم ينفع يتوزّع: مفعّل في البراند ومش خاص (الحسابات للي مفتوحة له بس)
 export const assignable = (brand, mod, brandId = null, me = null) => MOD.test(String(mod || '')) && (!PRIVATE_MODULES.includes(mod) || seesPrivate(me, brandId)) && !MANAGER_MODULES.includes(mod) && brand?.modules?.[mod]?.enabled === true;
-const view = (id, m, brandId, me) => ({ email: id, name: m.name || '', phone: m.phone || null, modules: Object.fromEntries(Object.entries(m.brands?.[brandId]?.modules || {}).filter(([k]) => seesPrivate(me, brandId) || !PRIVATE_MODULES.includes(k))),
+const view = (id, m, brandId, me) => ({ email: id, name: m.name || '', phone: m.phone || null, lang: m.dialect || null, modules: Object.fromEntries(Object.entries(m.brands?.[brandId]?.modules || {}).filter(([k]) => seesPrivate(me, brandId) || !PRIVATE_MODULES.includes(k))),
   follower: m.brands?.[brandId]?.follower === true, secretary: m.brands?.[brandId]?.secretary === true, manager: m.brands?.[brandId]?.manager === true, brandOwner: brandOwnerOf(m, brandId), roleSet: m.brands?.[brandId]?.roleSet || null, locked: locked(m, brandId, me) });
 const MAX_SETS = 30;
 
@@ -27,6 +28,15 @@ export function brandTeamHandlers({ db, WS, HttpsError, log, addPhoneMember }) {
     const meEmail = req.auth?.token?.email?.toLowerCase();
     if (!meEmail || !req.auth.token.email_verified) deny('unauthenticated', 'لازم تسجّل دخول.');
     const { action, brandId } = req.data || {};
+    const langIn = () => { try { return cleanLang(req.data?.lang); } catch (e) { return deny('invalid-argument', e.message); } };
+    // كل واحد يختار لغة المنصة لنفسه («حسابي»). مابتغيّرش غير الخانة دي في مستنده هو
+    if (action === 'myLang') {
+      const lang = langIn(), ref = db.doc(`${WS}/members/${meEmail}`), m = (await ref.get()).data();
+      if (!m) deny('permission-denied', 'حسابك مش في الفريق.');
+      await ref.update({ dialect: lang });
+      await log(`غيّر لغة المنصة عنده لـ ${lang ? langName(lang) : 'لغة البراند'}`, { email: meEmail, name: m.name || meEmail }, meEmail);
+      return { ok: true, lang };
+    }
     if (!brandId || String(brandId).includes('/')) deny('invalid-argument', 'البراند مش معروف.');
     const [meSnap, brandSnap] = await Promise.all([db.doc(`${WS}/members/${meEmail}`).get(), db.doc(`${WS}/brands/${brandId}`).get()]);
     const me = meSnap.data(), brand = brandSnap.data();
@@ -83,10 +93,10 @@ export function brandTeamHandlers({ db, WS, HttpsError, log, addPhoneMember }) {
 
     if (action === 'add') {
       const outside = me?.outside === true && !isBoss(me); // فريق مالك من بره الشركة = من بره الشركة
-      const name = String(req.data?.name || '').trim().slice(0, 80), email = String(req.data?.email || '').trim().toLowerCase(), phone = req.data?.phone;
+      const name = String(req.data?.name || '').trim().slice(0, 80), email = String(req.data?.email || '').trim().toLowerCase(), phone = req.data?.phone, lang = langIn();
       if (phone) {
         if (!name) deny('invalid-argument', 'اكتب اسم العضو.');
-        const r = await addPhoneMember({ name, phone, brands: { [brandId]: { modules: {} } }, outside, by: meEmail });
+        const r = await addPhoneMember({ name, phone, brands: { [brandId]: { modules: {} } }, outside, by: meEmail, ...(lang || brand.lang ? { lang } : {}) });
         await log(`ضاف ${name} لفريق ${brand.name || brandId} برقم الموبايل`, by, r.email);
         return { email: r.email, created: true };
       }
@@ -100,7 +110,7 @@ export function brandTeamHandlers({ db, WS, HttpsError, log, addPhoneMember }) {
         return { email, created: false };
       }
       if (!name) deny('invalid-argument', 'اكتب اسم العضو.');
-      await ref.set({ name, brands: { [brandId]: { modules: {} } }, ...(outside ? { outside: true } : {}) });
+      await ref.set({ name, brands: { [brandId]: { modules: {} } }, ...(outside ? { outside: true } : {}), ...(lang ? { dialect: lang } : {}) });
       await log(`ضاف ${name} لفريق ${brand.name || brandId}`, by, email);
       return { email, created: true };
     }
@@ -113,6 +123,13 @@ export function brandTeamHandlers({ db, WS, HttpsError, log, addPhoneMember }) {
     if (locked(t, brandId, me) && !isBoss(me)) deny('permission-denied', runsTeam(me, brandId) || !t.brands[brandId].manager || brandOwnerOf(t, brandId) ? 'العضو ده أدواره من مدير النظام بس.' : 'مدير البراند أدواره من مالك البراند أو مدير النظام.');
     const who = t.name || email;
 
+    // لغة المنصة عنده (في كل براند هو فيه). null = زي لغة البراند
+    if (action === 'lang') {
+      const lang = langIn();
+      await ref.update({ dialect: lang });
+      await log(`${who}: لغة المنصة ← ${lang ? langName(lang) : 'لغة البراند'}`, by, email);
+      return { ok: true, lang };
+    }
     if (action === 'role') {
       const mod = String(req.data?.module || ''), role = req.data?.role ? String(req.data.role) : null;
       if (!assignable(brand, mod, brandId, me)) deny('invalid-argument', 'القسم ده مش متاح للتوزيع من هنا.');

@@ -1,5 +1,6 @@
 // الإدارة: اللي يخص الشركة كلها (الفريق، القواعد العامة، الربط لكل البراندات، المتابعة). اللي يخص براند واحد في «إدارة البراند» (brandadmin.js).
-import { h, card, empty, brandLogo } from '../core/ui.js';
+import { h, card, empty, brandLogo, langSelect } from '../core/ui.js';
+import { langName, memberLang } from '../shared/lang.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { studioNative } from '../core/remote.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, BRAND_OWNER_HELP, SECRETARY_HELP } from './index.js';
@@ -36,7 +37,7 @@ const NAV = [
 const KEYS = ['apps', 'calls', 'ai', 'plugins'], MOVED = { ads: 'apps', social: 'apps', connstatus: 'brands', google: 'brands' };
 // البحث: كل إعداد وهو فين. «B» = صفحة في «إدارة البراند» (بيظهر جنبه لينك لكل براند).
 const SEARCH = [
-  ['إضافة عضو جديد', 'team'], ['الجنسية / اللهجة السعودية', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق نهائي', 'team'], ['أدوار موظف في براند', 'B', 'team'],
+  ['إضافة عضو جديد', 'team'], ['لغة المنصة / اللهجة (مصري، سعودي، يمني)', 'team'], ['مدير نظام كامل', 'team'], ['شيل عضو من الفريق نهائي', 'team'], ['أدوار موظف في براند', 'B', 'team'],
   ['شوف بعينه / افتح لوحته', 'team'], ['حضور كل واحد الأسبوع ده', 'team'], ['رسالة الدخول للعضو الجديد', 'team'],
   ['الأمين العام', 'team'], ['متابع الفريق', 'B', 'team'], ['مالك البراند 🔑 (يربط بنفسه ويدير فريقه)', 'team'], ['مدير البراند 👑', 'B', 'team'], ['جدول أدوار الأقسام (مبيعات، محتوى، تجهيز…)', 'B', 'team'], ['اقتراح فريق لبراند جديد', 'B', 'team'], ['كل دور بيشوف إيه', 'B', 'team'],
   ['قايمة النهارده / تودو ليست كل دور', 'routines'],
@@ -365,10 +366,10 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
 
   const drawer = m => {
     const self = m.email === user.email, redraw = () => pick(m.email);
-    const nat = h('select', { onchange: async e => {
-      if (e.target.value === 'sa') m.dialect = 'sa'; else delete m.dialect;
-      await store.saveMember(m, `غيّر جنسية ${m.name || m.email} لـ ${m.dialect === 'sa' ? 'سعودي' : 'غير سعودي'}`);
-    } }, h('option', { value: '' }, 'غير سعودي'), h('option', { value: 'sa', selected: m.dialect === 'sa' }, '🇸🇦 سعودي'));
+    const nat = langSelect(m.dialect, { inherit: m.isOwner || m.isAdmin ? 'عربي مصري (الافتراضي)' : 'زي لغة البراند', onchange: async e => {
+      m.dialect = e.target.value || null;
+      await store.saveMember(m, `غيّر لغة المنصة عند ${m.name || m.email} لـ ${m.dialect ? langName(m.dialect) : 'الافتراضي'}`);
+    } });
     const box = (...kids) => only ? h('div', { class: 'bt-card' }, ...kids) : card(null, ...kids);
     return box(only ? null :
       h('div', { class: 'member-head' }, h('b', {}, m.name || m.email), isPhoneMember(m.email) ? null : h('small', { class: 'muted' }, ' ', m.email),
@@ -404,13 +405,13 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
           try { await store.call('memberPhone', { action: 'password', email: m.email, password: pass }); } catch (err) { return uiError(err); }
           uiCopy('اتحفظت. انسخها وابعتهاله، مش هتظهر تاني.', [siteFor(m), `رقم الموبايل: ${localPhone(m.phone)}`, `كلمة المرور: ${pass}`].join('\n'));
         } }, '🔑 اعمل كلمة مرور')) : null,
-        field('الجنسية (المنصة والمساعد بيكلّموه باللهجة السعودية لو سعودي)', nat),
         m.isOwner || m.isAdmin ? null : field('اشتراكه: يملك كام براند؟', h('select', { onchange: async e => {
           const v = Number(e.target.value) || null, s = brandSlots(m, liveIds);
           if (v && v < s.used) { uiAlert(`${m.name || m.email} مالك ${s.used} براند دلوقتي. شيل ملكيته من واحد أو أرشفه قبل ما تقلل العدد.`, { tone: 'warn' }); e.target.value = m.brandLimit || ''; return; }
           if (v) m.brandLimit = v; else delete m.brandLimit;
           await store.saveMember(m, `${m.name || m.email}: عدد البراندات في اشتراكه ← ${v || 'من غير حد'}`); redraw();
         } }, h('option', { value: '' }, 'من غير حد'), LIMITS.map(n => h('option', { value: n, selected: m.brandLimit === n }, n === 1 ? 'براند واحد' : n === 2 ? 'براندين' : `${n} براندات`)))),
+        only && !locked ? null : field('لغة المنصة والمساعد عنده', nat),
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
             if (e.target.checked && !await uiConfirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`, { ok: 'ادّيله الصلاحية', danger: true })) { e.target.checked = false; return; }
@@ -458,13 +459,13 @@ async function team({ store, user }, redraw, go) {
   const rows = chiefs.map(m => h('tr', { class: 'adm-row' + (m.email === ui.member ? ' on' : ''), onclick: () => pick(ui.member === m.email ? null : m.email) },
     h('td', {}, h('b', {}, m.name || m.email), ' ', m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
     h('td', { class: 'small adm-roles' }, leadLine(m, brandList), m.brandLimit ? h('small', { class: 'muted' }, ` · الاشتراك: ${slotsText(brandSlots(m, brandList.map(b => b.id)))}`) : null),
-    h('td', { class: 'small' }, m.dialect === 'sa' ? '🇸🇦 سعودي' : 'غير سعودي'),
+    h('td', { class: 'small' }, langName(memberLang(m, brandList))),
     h('td', { class: 'small' }, online(m.email) ? '🟢 دلوقتي' : ago(last(m.email))),
     h('td', { class: 'small' }, m.email === user.email ? '—' : (n => n ? `${n >= 5 ? '🔥' : '🙂'} ${n} من 7 أيام` : '😴 مادخلش')(daysOf(m.email).length))));
   return h('div', { class: 'star-stack' },
     card(`فريق الإدارة (${chiefs.length})`,
       h('p', { class: 'muted small' }, 'المالك ومديرين النظام، ومالك ومدير كل براند، والأمين العام. دوس على أي حد تفتح كارته: بياناته، أدواره، و«👁️ افتح لوحته».'),
-      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'دوره', 'الجنسية', 'آخر ظهور', 'الأسبوع ده'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
+      h('div', { class: 'table-wrap' }, h('table', {}, h('thead', {}, h('tr', {}, ['الاسم', 'دوره', 'اللغة', 'آخر ظهور', 'الأسبوع ده'].map(x => h('th', {}, x)))), h('tbody', {}, rows))),
       h('button', { class: 'primary', style: 'margin-top:12px', onclick: async () => {
         const tel = v => phoneOn(store) ? normalizePhone(v) : null;
         const email = await uiPrompt(phoneOn(store) ? 'إيميل جوجل بتاعه، أو رقم موبايله لو مالوش إيميل؟' : 'إيميل جوجل بتاعه؟', '', { ltr: true, ok: 'التالي', placeholder: phoneOn(store) ? 'name@gmail.com / 05xxxxxxxx' : 'name@gmail.com',

@@ -1,4 +1,5 @@
 // أدوات واجهة صغيرة من غير مكتبات.
+import { LANGS, langOf } from '../shared/lang.js';
 import { uiConfirm } from './dialog.js';
 import { curCode } from './currency.js';
 
@@ -34,6 +35,10 @@ export const money = (n, cur = curCode()) =>
   new Intl.NumberFormat('ar-EG-u-nu-latn', { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n || 0);
 
 export const dateShort = iso => iso ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short' }).format(new Date(iso)) : '';
+
+// اختيار اللغة. inherit: كلام أول اختيار («زي لغة البراند»)، ومن غيره لازم لغة
+export const langSelect = (value, { inherit = null, ...attrs } = {}) => h('select', attrs, inherit ? h('option', { value: '', selected: !langOf(value) }, inherit) : null,
+  LANGS.map(l => h('option', { value: l.id, selected: value === l.id }, l.name)));
 
 export function card(title, ...body) {
   return h('section', { class: 'card' }, title && h('h3', {}, title), ...body);

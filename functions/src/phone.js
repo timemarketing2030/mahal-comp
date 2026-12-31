@@ -73,17 +73,18 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
 
   // مدير النظام: add = عضو جديد برقم من غير إيميل · set = رقم عضو موجود (فاضي = شيله)
   // password = كلمة مرور لعضو من غير إيميل (اللي ليه إيميل بيعملها بنفسه من لينك على إيميله)
-  // مستند عضو جديد برقم موبايل. رقم سعودي ← نبرة المنصة سعودي من أول دخول (تتغير من خانة الجنسية)
-  async function create(who, phone, brands = {}, outside = false) {
+  // مستند عضو جديد برقم موبايل. رقم سعودي أو يمني ← لغة المنصة عنده من أول دخول (بتتغيّر من خانة اللغة)
+  // lang: null = زي لغة البراند · undefined = من الرقم
+  async function create(who, phone, brands = {}, outside = false, lang = /^\+(966|967)/.exec(phone)?.[1] === '967' ? 'ye' : String(phone).startsWith('+966') ? 'sa' : null) {
     const id = phoneMemberId(randomBytes(6).toString('hex'));
-    await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands, ...(outside ? { outside: true } : {}), ...(String(phone).startsWith('+966') ? { dialect: 'sa' } : {}) });
+    await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands, ...(outside ? { outside: true } : {}), ...(lang ? { dialect: lang } : {}) });
     return id;
   }
   // إضافة عضو برقم من «فريق البراند» (مدير البراند): اللي بينادي هو اللي اتأكد من الصلاحية وبيسجّل الحركة
-  async function addPhoneMember({ name, phone: raw, brands, outside = false }) {
+  async function addPhoneMember({ name, phone: raw, brands, outside = false, lang }) {
     const phone = need(raw), taken = (await find(phone))[0];
     if (taken) throw new HttpsError('already-exists', `الرقم ده متسجل لـ ${taken.data()?.name || taken.id}.`);
-    return { email: await create(String(name).trim().slice(0, 80), phone, brands, outside), phone };
+    return { email: await create(String(name).trim().slice(0, 80), phone, brands, outside, lang), phone };
   }
   async function manage(req) {
     const by = await requireAdmin(req.auth);

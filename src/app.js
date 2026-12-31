@@ -9,6 +9,7 @@ import { brandsFor, modulesFor, roleIn, stockOnly, deskOf, isBrandOwner, workBra
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { newBrandForm } from './modules/brand-new.js';
 import { startDialect } from './core/dialect.js';
+import { memberLang } from './shared/lang.js';
 import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
@@ -25,6 +26,7 @@ let ctx = null; // { user, member, brands, brand }
 
 // أي خطأ وقت الفتح يبان للشخص برسالة وزرار «جرّب تاني» بدل ما الشاشة تفضل على «بيحمّل…» من غير ما حد يعرف ليه
 window.mahalStage = 'login';
+try { startDialect(localStorage.getItem('mahal_lang')); } catch {}
 store.onAuth(user => boot(user).catch(e => {
   console.error(e);
   root.replaceChildren(h('div', { class: 'planned' }, h('div', { class: 'big' }, '⚠️'), h('h2', {}, 'المنصة ماعرفتش تفتح'),
@@ -69,7 +71,6 @@ async function boot(user) {
   mark('brands');
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
-  startDialect(me.dialect); // سعودي: المنصة كلها بالنبرة السعودية (شوف بعينه بيوري نبرة الشخص نفسه)
   route().finally(() => {
     if (T.ready || T.login) return; // أول فتحة بس، ومش لو كان على شاشة الدخول (وقت كتابة الباسورد مش بطء)
     mark('ready');
@@ -95,7 +96,6 @@ function watchAccess(email, viewAsEmail) {
     if (!m) { if (!viewAsEmail) return renderNoAccess(ctx.user); sessionStorage.removeItem('mahal_viewas'); return location.reload(); }
     ctx.member = m;
     ctx.brands = brandsFor(m, (await store.brands().catch(() => null)) || await store.brands(m).catch(() => ctx.brands));
-    startDialect(m.dialect);
     // لو بيكتب في خانة دلوقتي مانقلبش الصفحة عليه: نظهر شريط صغير ونحدّث لما يدوس
     const a = document.activeElement;
     if (a && (a.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.value))) {
@@ -147,7 +147,14 @@ async function syncBrands() { ctx.brands = brandsFor(ctx.member, await store.bra
 // «إدارة البراند» لبراند بعينه، حتى لو لسه متضاف حالًا
 async function openBrand(id, page) { await syncBrands(); location.hash = `#/${id}/brandadmin${page ? '/' + page : ''}`; }
 
+// لغة الشخص (اختياره أو لغة البراند بتاعه). بتتراجع مع كل صفحة، فأي تغيير فيها يبان على طول. «شوف بعينه» بيوري لغة الشخص نفسه
+function applyLang() {
+  const l = memberLang(ctx.member, ctx.brands);
+  startDialect(l);
+  if (!ctx.viewAs) try { localStorage.setItem('mahal_lang', l); } catch {} // شاشة الدخول والتحميل المرة الجاية بنفس اللغة
+}
 async function route() {
+  applyLang();
   window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
