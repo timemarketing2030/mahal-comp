@@ -316,15 +316,57 @@ export function sharedBoard(store, member, brands, got, keys) {
     const k = t.task && isHandoff(t.task) ? URGENT : modOf(t), s = secs.get(k) || new Map(); secs.set(k, s); s.set(b, [...(s.get(b) || []), t]);
   }
   if (!secs.size) return null;
+  const hubOf = k => modulesFor(member, { id: 'all', modules: {} }).find(m => m.workIn === k && workBrands(member, brands, k).length > 1); // القسم ليه شاشة مجمّعة
   const all = k => [...secs.get(k).values()].flat(), hot = k => k === URGENT ? 2 : all(k).some(t => t.warn || t.task) ? 1 : 0;
   return h('div', { class: 'my-groups my-shared' }, [...secs.keys()].sort((a, b) => hot(b) - hot(a) || n(all(b)) - n(all(a))).map(k => {
     const m = moduleById(k), named = m && k !== 'home';
     return h('section', { class: 'my-group' + (k === URGENT ? ' urgent' : '') },
-      h('h4', {}, k === URGENT ? '🔴 أهمية قصوى: طلبات واقفة على ردك' : named ? `${navOf(m).icon} ${navOf(m).name}` : '📌 مهام مباشرة', ' ', h('b', { class: 'ff-count' + (hot(k) ? ' warn' : '') }, n(all(k)))),
+      h('h4', {}, k === URGENT ? '🔴 أهمية قصوى: طلبات واقفة على ردك' : named ? `${navOf(m).icon} ${navOf(m).name}` : '📌 مهام مباشرة', ' ', h('b', { class: 'ff-count' + (hot(k) ? ' warn' : '') }, n(all(k))),
+        hubOf(k) ? h('a', { class: 'my-hub small', href: `#/all/${hubOf(k).id}` }, 'افتحهم مع بعض ←') : null),
       h('div', { class: 'my-sbs' }, [...secs.get(k)].map(([b, l]) => h('div', { class: 'my-sb' },
         h('a', { class: 'my-sb-name', href: `#/${b.id}/${named ? k : 'home'}` }, brandLogo(b, 22), h('b', {}, b.name), h('span', { class: 'muted small' }, 'افتح ←')),
         h('ul', { class: 'list tasks' }, l.sort((x, y) => !!y.warn - !!x.warn).map(t => { const li = rowOf(store, t, { lead }), p = t.task ? null : peek(t); if (p) { li.classList.add('has-peek'); li.append(p); } return li; }))))));
   }));
+}
+
+// شغل تجهيز الطلبات في براند (بيتزوّد على out): لـ«صفحتي» وللشاشة المجمّعة fulfillment-hub.js. fresh: اقرا من المتجر دلوقتي
+export async function fulfillmentTasks({ store, brand, member, user, out = [], stat = null, fresh = false }) {
+  const fr = roleIn(member, brand.id, 'fulfillment');
+  // نفس مصدر شاشة التجهيز (معاينة الإصدار من سلة + تجميعات المنصة) عشان الأرقام تبقى زيها، ونفس قاعدة «مين يقدر يصدر»
+  // براند متجره مش سلة مابيتسألش عنها، وطلباته (ووكومرس، أمازون…) بتتعدّ من طلبات المنصة تحت
+  const sellers = [...new Set((brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type))], hasSalla = !sellers.length || sellers.includes('salla');
+  const liveCh = sellers.filter(c => c !== 'salla' && brand.channels.some(x => x.type === c && (x.status === 'live' || (store.mode === 'demo' && x.status === 'on'))));
+  const [p, bb, os, CI] = await Promise.allSettled([
+    hasSalla ? readPlan(store, user.email, brand.id, { join: !fresh, fresh }) : { plan: [] },
+    store.call('bundles', { brandId: brand.id, action: 'list' }),
+    liveCh.length ? store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()) : [],
+    liveCh.length ? import('./channel-issue.js') : null]);
+  const href = `#/${brand.id}/fulfillment`, iss = canIssue(brand, member, fr), tab = 'ff:salla';
+  const line = x => ({ text: [x.ref, x.customer].filter(Boolean).join(' · '), sub: [x.city, x.msg].filter(Boolean).join(' · '), href, tab });
+  if (p.status === 'fulfilled') {
+    const open = (p.value.plan || []).filter(x => !ISSUED.test(x.msg || ''));
+    const isReady = x => x.id && !x.skip && x.ok !== false, ready = open.filter(isReady), held = open.filter(x => !isReady(x));
+    if (ready.length && iss) out.push({ icon: '🧾', text: 'طلبات جاهزة للإصدار', count: ready.length, href, tab, warn: true, list: ready.map(line) });
+    // المدير اللي مش هو اللي بيصدر: بيتابعها بس (مع «متابعة فريقك») مش شغله هو
+    if (held.length && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: iss ? 'طلبات محتاجة قرار قبل الإصدار' : 'طلبات واقفة قبل الإصدار (عند اللي بيصدر)', count: held.length, href, tab, warn: true, list: held.map(line), ...(iss ? {} : { kind: 'team' }) });
+    if (stat && iss) stat.set('fulfillment.held', held.length);
+    if (stat && bb.status === 'fulfilled') stat.set('fulfillment.open', (iss ? ready.length : 0) + (bb.value.bundles || []).filter(b => b.status === 'open' && b.n > 0).length);
+  }
+  const all = bb.status === 'fulfilled' ? bb.value.bundles || [] : [], open = all.filter(b => b.status === 'open' && b.n > 0);
+  // طلبات كل منصة بتتشحن من عندنا ولسه ماتصدرتش ولا دخلت تجميعة (نفس رقم تابها في شاشة التجهيز). من غير التجميعات العدّ مايبقاش مظبوط
+  let chFail = false;
+  if (liveCh.length && os.status === 'fulfilled' && bb.status === 'fulfilled' && CI.status === 'fulfilled') {
+    const { rulesFor, ourOpen, waitingOf, chLabel } = CI.value, { carrierOf } = await import('../shared/channel-issue-model.js'), mineOpen = ourOpen(os.value);
+    for (const c of liveCh) {
+      const R = rulesFor(brand, c), w = waitingOf(mineOpen, all, c, !!carrierOf(R)), own = canIssue(brand, member, fr, R), t = 'ff:' + c;
+      if (w.length && (own || fr === 'manager')) out.push({ icon: CONNECTORS[c].icon, text: `طلبات ${chLabel(c)} مستنية التجهيز`, count: w.length, href, tab: t, warn: true,
+        list: w.map(o => ({ text: [o.number, o.customer?.name].filter(Boolean).join(' · '), sub: o.customer?.city || '', href, tab: t })), ...(own ? {} : { kind: 'team' }) });
+    }
+  } else chFail = liveCh.length > 0;
+  // القراية وقعت: يبان إنها ماتقرتش، بدل ما البراند يبان إنه مالوش طلبات
+  if (iss && (p.status !== 'fulfilled' || bb.status !== 'fulfilled' || chFail)) out.push({ icon: '⚠️', text: 'فيه طلبات ماتقرتش دلوقتي، افتح القسم وشوفها', count: '!', href });
+  if (open.length) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: open.length, href, warn: true, list: open.map(b => ({ text: b.id, sub: `${b.n} طلب`, href, tab: 'ff:' + b.channel })), ...(fr === 'manager' && !iss ? { kind: 'team' } : {}) });
+  return out;
 }
 
 // stat (اختياري، Map): عدّادات «قايمة النهارده». بيتكتب فيها العدد حتى لو صفر، ولما القراية تفشل مابيتكتبش حاجة
@@ -337,42 +379,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
   const em = String(user.email || '').toLowerCase(), on = id => brand.modules?.[id]?.enabled === true && inFocus(member, brand.id, id);
   const jobs = [];
   const fr = roleIn(member, brand.id, 'fulfillment');
-  if (on('fulfillment') && fr && fr !== 'viewer') jobs.push((async () => {
-    // نفس مصدر شاشة التجهيز (معاينة الإصدار من سلة + تجميعات المنصة) عشان الأرقام تبقى زيها، ونفس قاعدة «مين يقدر يصدر»
-    // براند متجره مش سلة مابيتسألش عنها، وطلباته (ووكومرس، أمازون…) بتتعدّ من طلبات المنصة تحت
-    const sellers = [...new Set((brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type))], hasSalla = !sellers.length || sellers.includes('salla');
-    const liveCh = sellers.filter(c => c !== 'salla' && brand.channels.some(x => x.type === c && (x.status === 'live' || (store.mode === 'demo' && x.status === 'on'))));
-    const [p, bb, os, CI] = await Promise.allSettled([
-      hasSalla ? readPlan(store, user.email, brand.id, { join: true }) : { plan: [] },
-      store.call('bundles', { brandId: brand.id, action: 'list' }),
-      liveCh.length ? store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()) : [],
-      liveCh.length ? import('./channel-issue.js') : null]);
-    const href = `#/${brand.id}/fulfillment`, iss = canIssue(brand, member, fr), tab = 'ff:salla';
-    const line = x => ({ text: [x.ref, x.customer].filter(Boolean).join(' · '), sub: [x.city, x.msg].filter(Boolean).join(' · '), href, tab });
-    if (p.status === 'fulfilled') {
-      const open = (p.value.plan || []).filter(x => !ISSUED.test(x.msg || ''));
-      const isReady = x => x.id && !x.skip && x.ok !== false, ready = open.filter(isReady), held = open.filter(x => !isReady(x));
-      if (ready.length && iss) out.push({ icon: '🧾', text: 'طلبات جاهزة للإصدار', count: ready.length, href, tab, warn: true, list: ready.map(line) });
-      // المدير اللي مش هو اللي بيصدر: بيتابعها بس (مع «متابعة فريقك») مش شغله هو
-      if (held.length && (iss || fr === 'manager')) out.push({ icon: '⚠️', text: iss ? 'طلبات محتاجة قرار قبل الإصدار' : 'طلبات واقفة قبل الإصدار (عند اللي بيصدر)', count: held.length, href, tab, warn: true, list: held.map(line), ...(iss ? {} : { kind: 'team' }) });
-      if (stat && iss) stat.set('fulfillment.held', held.length);
-      if (stat && bb.status === 'fulfilled') stat.set('fulfillment.open', (iss ? ready.length : 0) + (bb.value.bundles || []).filter(b => b.status === 'open' && b.n > 0).length);
-    }
-    const all = bb.status === 'fulfilled' ? bb.value.bundles || [] : [], open = all.filter(b => b.status === 'open' && b.n > 0);
-    // طلبات كل منصة بتتشحن من عندنا ولسه ماتصدرتش ولا دخلت تجميعة (نفس رقم تابها في شاشة التجهيز). من غير التجميعات العدّ مايبقاش مظبوط
-    let chFail = false;
-    if (liveCh.length && os.status === 'fulfilled' && bb.status === 'fulfilled' && CI.status === 'fulfilled') {
-      const { rulesFor, ourOpen, waitingOf, chLabel } = CI.value, { carrierOf } = await import('../shared/channel-issue-model.js'), mineOpen = ourOpen(os.value);
-      for (const c of liveCh) {
-        const R = rulesFor(brand, c), w = waitingOf(mineOpen, all, c, !!carrierOf(R)), own = canIssue(brand, member, fr, R), t = 'ff:' + c;
-        if (w.length && (own || fr === 'manager')) out.push({ icon: CONNECTORS[c].icon, text: `طلبات ${chLabel(c)} مستنية التجهيز`, count: w.length, href, tab: t, warn: true,
-          list: w.map(o => ({ text: [o.number, o.customer?.name].filter(Boolean).join(' · '), sub: o.customer?.city || '', href, tab: t })), ...(own ? {} : { kind: 'team' }) });
-      }
-    } else chFail = liveCh.length > 0;
-    // القراية وقعت: يبان إنها ماتقرتش، بدل ما البراند يبان إنه مالوش طلبات
-    if (iss && (p.status !== 'fulfilled' || bb.status !== 'fulfilled' || chFail)) out.push({ icon: '⚠️', text: 'فيه طلبات ماتقرتش دلوقتي، افتح القسم وشوفها', count: '!', href });
-    if (open.length) out.push({ icon: '📤', text: 'تجميعات مفتوحة تتجهّز وتتبعت', count: open.length, href, warn: true, list: open.map(b => ({ text: b.id, sub: `${b.n} طلب`, href, tab: 'ff:' + b.channel })), ...(fr === 'manager' && !iss ? { kind: 'team' } : {}) });
-  })().catch(() => {}));
+  if (on('fulfillment') && fr && fr !== 'viewer') jobs.push(fulfillmentTasks({ store, brand, member, user, out, stat }).catch(() => {}));
   const sr = roleIn(member, brand.id, 'sales');
   if (on('sales') && sr && sr !== 'viewer') jobs.push((async () => {
     const { F, db } = await salesDb(store, brand);

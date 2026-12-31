@@ -240,6 +240,12 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./suppliers/index.js').then(m => ({ render: m.renderAll })),
   },
   {
+    // تجهيز الطلبات من كل البراندات في شاشة واحدة، برّه البراندات (طلب اسلام 31-12). قسم التجهيز جوه البراند بطلبات البراند ده بس.
+    // workIn: بيظهر للي القسم ده شغله (مش مشاهدة) في أكتر من براند
+    id: 'fulfillmentHub', name: 'تجهيز الطلبات المجمّع', icon: '🧾', scope: 'workspace', status: 'live', workIn: 'fulfillment', hub: true,
+    roles: ['viewer'], load: () => import('./fulfillment-hub.js'),
+  },
+  {
     // المنتجات المجمّعة: كل براند ومنصاته وحالة منتجات كل منصة، وبتفتح مساحة المنصة جوه البراند
     id: 'productsHub', name: 'المنتجات المجمّعة', icon: '🏷️', scope: 'workspace', status: 'live', anyRole: 'products', hub: true,
     roles: ['viewer'], load: () => import('./products-hub.js'),
