@@ -1,11 +1,10 @@
-// التراجع في المهام: «خلصت» اللي بالغلط (صاحب المهمة)، و«👍 اعتمد» اللي بالغلط (اللي اعتمد، خلال دقايق).
+// التراجع في المهام: «خلصت» اللي بالغلط (صاحب المهمة)، والاعتماد (اللي طلبها أو اللي اعتمدها، في أي وقت).
 // السيرفر بيتأكد من نفس الشروط (reopenBlock / unapproveBlock في functions/src/chat.js).
 import { h } from './ui.js';
 import { uiConfirm, uiError } from './dialog.js';
 import { undoToast } from './undo.js';
 
-const UNAPPROVE_MIN = 10;
-export const canUnapprove = (t, email) => !!t.approvedAt && t.approvedBy === email && Date.now() - Date.parse(t.approvedAt) < UNAPPROVE_MIN * 60000;
+export const canUnapprove = (t, email, member = null) => !!t.approvedAt && !t.cancelled && (t.approvedBy === email || t.by === email || !!(member?.isAdmin || member?.isOwner));
 
 // لو رجّعها من الزرار الثابت، شريط «تراجع» بتاعها بيختفي معاه
 const bars = new Map();
@@ -27,10 +26,12 @@ export function reopenBtn(store, t, after, cls = 'btn small') {
   return b;
 }
 export function unapproveBtn(store, t, after, cls = 'tk-chat') {
-  const b = h('button', { type: 'button', class: cls, title: 'رجّع الشغل مستني مراجعة', onclick: async e => {
-    e.stopPropagation(); b.disabled = true;
+  const b = h('button', { type: 'button', class: cls, title: 'الشغل يرجع مستني الاعتماد، والشات يتفتح تاني', onclick: async e => {
+    e.stopPropagation();
+    if (!await uiConfirm(`«${t.title}» هترجع مستنية الاعتماد، وشاتها هيتفتح تاني. لو الشغل نزل في مكانه (زي المكتبة) هيتشال منه لحد ما تتعتمد من جديد.`, { title: 'ترجّعها للاعتماد؟', ok: 'رجّعها للاعتماد' })) return;
+    b.disabled = true;
     try { await unapprove(store, t); dropBar(t); } catch (x) { uiError(x.message); }
     await after?.();
-  } }, '↩️ تراجع عن الاعتماد');
+  } }, '↩️ رجّعها للاعتماد');
   return b;
 }

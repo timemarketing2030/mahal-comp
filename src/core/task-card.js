@@ -5,6 +5,7 @@ import { uiConfirm, uiError, uiForm } from './dialog.js';
 import { moduleById } from '../modules/index.js';
 import { chatAboutTask, taskOther } from './chat.js';
 import { undoToast } from './undo.js';
+import { canUnapprove, unapproveBtn } from './task-undo.js';
 import { dayKey, dayText } from './todo-model.js';
 import { canMoveDue, dueAskBox, moveDueBtn, movedText } from './task-due.js';
 import { canJudge, judgeBtns, stagePill, when } from './task-stage.js';
@@ -118,7 +119,7 @@ export function openTask(task, { after = null } = {}) {
     acts.replaceChildren(...(ro ? [] : [can.exec?.length ? btn(isMine ? '👥 ضيف منفّذ' : '👥 غيّر المنفّذ', () => execFlow(store, t, { people: can.exec, me, after: touched }), isMine ? 'primary' : 'btn') : null, full && t.follow === me && !t.done && !isMine ? btn('↩️ رجّعها عليّا', () => act({ action: 'exec', off: true })) : null,
       can.team?.length ? btn(t.team?.length ? '👥 الناس اللي على المهمة' : '➕ ضيف ناس', () => teamFlow(store, t, can.team, touched)) : null, ro ? null : partBtn(store, t, me, touched),
       can.edit && can.people.length && t.follow !== me ? btn('↪️ وجّهها لحد تاني', assign, 'primary') : null, can.edit ? btn('✏️ عدّل', edit) : null, !can.edit && canMoveDue(t, member, me) && !t.dueAsk ? moveDueBtn(store, t, touched, 'btn', '📅 الميعاد') : null,
-      full && !t.done && !isMine && t.assignee && (t.by === me || t.follow === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, !t.cancelled && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
+      full && !t.done && !isMine && t.assignee && (t.by === me || t.follow === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, full && canUnapprove(t, me, member) ? unapproveBtn(store, t, touched, 'btn') : null, !t.cancelled && !t.approvedAt && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
       can.follow ? btn('👁️ خلّي مدير القسم يتابعها', () => follow(true)) : null, can.unfollow ? btn('👁️ شيل المتابعة', () => follow(false)) : null,
       can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.cancel ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled && planHref(t) ? h('a', { class: 'btn primary', href: planHref(t), onclick: e => e.currentTarget.closest('dialog')?.close() }, planLabel(t)) : isMine && full && !hand && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
     acts.hidden = !acts.children.length;
