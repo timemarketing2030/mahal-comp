@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupOf, inQuiet, pushAllowed, cleanNotify, cleanName, nameKey } from '../src/account-model.js';
+import { groupOf, pushAllowed, cleanNotify, cleanName, nameKey } from '../src/account-model.js';
 import { accountHandlers } from '../src/account.js';
 import { phoneHandlers } from '../src/phone.js';
 
@@ -14,24 +14,15 @@ test('إشعاراتي: كل نوع في مجموعته، والأمان وال�
   assert.equal(groupOf({ type: 'chat', key: 'meet:1' }), 'mention');
   assert.equal(groupOf({ type: 'order', strong: true }), 'order');
   assert.equal(groupOf({ type: 'حاجة جديدة' }), 'other');
-  const all = { off: ['task', 'mention', 'chat', 'order', 'content', 'report', 'other'], quiet: null };
+  const all = { off: ['task', 'mention', 'chat', 'order', 'content', 'report', 'other'] };
   assert.equal(pushAllowed(all, { type: 'task' }), false);
   for (const p of [{ type: 'security' }, { type: 'chat', tag: 'remind-1' }, { type: 'info', always: true }]) assert.equal(pushAllowed(all, p), true);
   assert.equal(pushAllowed(null, { type: 'task' }), true);
 });
 
-test('ساعات الهدوء: بتوقيت الشخص وبتعدّي نص الليل', () => {
-  const q = { from: '23:00', to: '08:00', tz: 'Asia/Riyadh' }, at = t => new Date(`2026-12-31T${t}:00Z`);
-  assert.equal(inQuiet(q, at('19:59')), false); // 22:59
-  assert.equal(inQuiet(q, at('20:00')), true);
-  assert.equal(inQuiet(q, at('21:00')), true); // 00:00
-  assert.equal(inQuiet(q, at('05:00')), false); // 08:00
-  assert.equal(inQuiet({ ...q, from: '13:00', to: '15:00' }, at('11:00')), true);
-  assert.equal(inQuiet({ ...q, tz: 'x/y' }, at('21:00')), false);
-  assert.deepEqual(cleanNotify({ off: ['chat', 'غلط'], quiet: q, x: 1 }), { off: ['chat'], quiet: q });
-  assert.throws(() => cleanNotify({ quiet: { ...q, to: '23:00' } }));
-  assert.throws(() => cleanNotify({ quiet: { ...q, from: '25:00' } }));
-  assert.throws(() => cleanNotify({ quiet: { ...q, tz: 'x/y' } }));
+test('إشعاراتي: مابيتحفظش غير الأنواع المعروفة', () => {
+  assert.deepEqual(cleanNotify({ off: ['chat', 'غلط'], x: 1 }), { off: ['chat'] });
+  assert.deepEqual(cleanNotify(null), { off: [] });
 });
 
 test('الاسم: من غير حروف مخفية، ونفس الاسم بكتابة تانية', () => {

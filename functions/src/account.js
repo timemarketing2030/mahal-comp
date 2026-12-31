@@ -39,7 +39,7 @@ export function accountHandlers({ db, WS, auth, HttpsError, log, photos, phones,
       return { photo: url };
     }
     if (d.action === 'notify') {
-      const notify = clean(cleanNotify, d.notify);
+      const notify = cleanNotify(d.notify);
       await ref.update({ notify });
       return { notify };
     }
