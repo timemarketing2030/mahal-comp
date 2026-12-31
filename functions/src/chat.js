@@ -38,7 +38,7 @@ export function canChat(m, id, chat = null) {
 }
 
 // مين يكتب: زي اللي بيشوف، ماعدا «الأخبار» (all) للمالك ومدير النظام بس
-export const canPost = (m, id, chat = null) => canChat(m, id, chat) && (id !== 'all' || boss(m));
+export const canPost = (m, id, chat = null) => canChat(m, id, chat) && !chat?.closed && (id !== 'all' || boss(m));
 
 // براند الجروب الجديد: من المحادثة اللي اتعمل منها (from) أو من شات البراند (brandId)، ولازم يكون شايف البراند. null = جروب عام
 export function groupBrand(me, { brandId, from } = {}, fromDoc = null) {
@@ -204,7 +204,7 @@ export function cleanLink(l) {
   return { brandId, module, ...(tab ? { tab } : {}), ...(step ? { step } : {}), ...(lib ? { lib } : {}), ...(/^[\w.-]{1,80}$/.test(String(l.item || '')) ? { item: String(l.item) } : {}), label, icon: [...String(l.icon || '🔗')].slice(0, 2).join('') };
 }
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
-export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || t.follow === email || seesAll);
+export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || t.follow === email || (t.team || []).some(p => p.email === email) || seesAll);
 // كلام كارت المهمة في الخاص بين صاحبها واللي نزّلها
 export function taskTalkText(kind, { note = '', files = 0 } = {}) {
   const n = String(note || '').trim().slice(0, 500);

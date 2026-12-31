@@ -1,24 +1,25 @@
 // أدوار المهمة على الشاشة: شريط «الدور على مين»، «ضيف منفّذ»، شات المهمة المصغّر، وكارت «مهام بتتابعها». القواعد في functions/src/task-crew.js
 import { h } from './ui.js';
-import { uiError, uiForm } from './dialog.js';
+import { uiError, uiForm, uiSheet } from './dialog.js';
 import { undoToast } from './undo.js';
 import { dayKey } from './todo-model.js';
 import { isLeader } from './permissions.js';
 import { ago, stageLine, when } from './task-stage.js';
 import { taskCtx, taskTitle } from './task-card.js';
-import { filesGrid } from './task-files.js';
-import { execBlock, turnOf } from '../shared/task-crew.js';
+import { filesGrid, uploadBox } from './task-files.js';
+import { MAX_TEAM, execBlock, onTeam, teamOf, turnOf } from '../shared/task-crew.js';
 
 const own = (text, tag = 'b') => h(tag, { class: 'no-dialect', dir: 'auto' }, text);
 const WHAT = { do: 'ينفّذ ويبعت الشغل', check: 'يراجع ويعتمد الأول', final: 'يعتمد نهائي' };
 // اللي نزّلها ← المنفّذ ← المتابع ← الاعتماد، واللي عليه الدور منوّر. من غير متابع: سطر الدور بس
 export function crewStrip(t) {
-  const turn = turnOf(t); if (!turn && !t.follow) return null;
+  const turn = turnOf(t), team = teamOf(t); if (!turn && !t.follow && !team.length) return null;
   const at = turn?.what, done = !!t.approvedAt;
   const step = (k, label, name, ok) => h('li', { class: at === k ? 'on' : ok ? 'ok' : '', 'aria-current': at === k ? 'step' : null }, h('small', {}, ok && at !== k ? '✓ ' : '', label), own(name || ''));
   const real = String(t.by || '').includes('@') && t.by !== t.follow && t.by !== t.assignee;
   return h('div', { class: 'cr' }, t.follow ? h('ol', { class: 'cr-l' }, step('do', 'المنفّذ', t.assigneeName || t.assignee, t.done), step('check', 'المتابع', t.followName || t.follow, !!t.followOkAt || done), real ? step('final', 'الاعتماد النهائي', t.byName || t.by, done) : null) : null,
-    turn ? h('p', { class: 'cr-now', role: 'status' }, '👉 الدور على ', own(turn.name), ' ', WHAT[turn.what], turn.since ? h('small', { class: 'muted' }, ' · ' + ago(turn.since)) : null) : null);
+    turn ? h('p', { class: 'cr-now', role: 'status' }, '👉 الدور على ', own(turn.name), ' ', WHAT[turn.what], turn.since ? h('small', { class: 'muted' }, ' · ' + ago(turn.since)) : null) : null,
+    team.length ? h('div', { class: 'cr-team' }, h('small', { class: 'muted' }, 'شغالين معاه:'), team.map(p => h('span', { class: 'pill' + (p.done ? ' green' : ''), title: p.done ? 'خلّص الجزء بتاعه' : 'لسه شغال' }, p.done ? '✓ ' : '', own(p.name || p.email, 'span')))) : null);
 }
 
 // ───────── المنفّذ ─────────
@@ -42,41 +43,65 @@ export const takeBack = async (store, t, after) => { await store.call('teamTask'
 // على سطر المهمة عند صاحبها
 export const execBtn = (store, t, after, me = t.assignee, cls = 'btn') => !taskCtx().user?.realEmail && canExec(t, taskCtx().member, me) ? h('button', { type: 'button', class: cls, title: 'حد من الفريق ينفّذها، وإنت تتابع وتعتمد قبل اللي نزّلها', onclick: async e => { const b = e.currentTarget; e.stopPropagation(); b.disabled = true; await execFlow(store, t, { me, after }); b.disabled = false; } }, '👥 ضيف منفّذ') : null;
 
-// ───────── الشات المصغّر ─────────
-// بيتحدّث لوحده والكارت مفتوح والشاشة ظاهرة. بيفضل نفس العنصر لما الكارت يترسم تاني عشان اللي بيتكتب مايضيعش
-export function talkBox(store, id, { me, ro = false } = {}) {
-  let list = null, closed = null, busy = false, timer = 0;
-  const feed = h('ul', { class: 'cr-feed', 'aria-live': 'polite', tabindex: 0, 'aria-label': 'كلام المهمة' }), msg = h('small', { class: 'cr-err', role: 'status' });
-  const input = h('textarea', { rows: 1, maxlength: 1000, dir: 'auto', placeholder: 'اكتب للي شغالين عليها', 'aria-label': 'رسالة في المهمة' }), send = h('button', { type: 'submit', class: 'primary' }, 'ابعت');
-  const form = h('form', { class: 'cr-form', onsubmit: e => { e.preventDefault(); say(); } }, input, send), shut = h('p', { class: 'muted small' });
-  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer:fine)').matches) { e.preventDefault(); say(); } });
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight + 2, 140) + 'px'; });
-  const draw = () => {
-    const low = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
-    feed.replaceChildren(...(!list ? [h('li', { class: 'muted small cr-no' }, '⏳ بيحمّل…')] : list.length ? list.map(m => h('li', { class: m.by === me ? 'me' : '' }, h('small', {}, m.by === me ? 'إنت' : own(m.name), h('span', { class: 'muted' }, ' · ' + when(m.at))), h('div', { class: 'no-dialect', dir: 'auto' }, m.text)))
-      : [h('li', { class: 'muted small cr-no' }, closed ? 'ماكانش فيه كلام على المهمة دي.' : 'لسه مفيش كلام. اللي هيتكتب هنا بيفضل مع المهمة.')]));
-    form.hidden = ro || !!closed || !list; shut.hidden = !closed; shut.textContent = closed ? '🔒 ' + closed : '';
-    if (low) feed.scrollTop = feed.scrollHeight;
+// ───────── أكتر من شخص على المهمة ─────────
+// نفس الشاشة بتضيف وبتشيل: اللي متعلّم عليه هو اللي معاها. people من الكارت (can.team)
+export async function teamFlow(store, t, people, after) {
+  const was = teamOf(t).map(p => p.email), names = Object.fromEntries([...teamOf(t), ...people].map(p => [p.email, p.name || p.email]));
+  const l = [...people].sort((a, b) => was.includes(b.email) - was.includes(a.email) || !!b.near - !!a.near || a.name.localeCompare(b.name, 'ar'));
+  const boxes = l.map(p => { const el = h('input', { type: 'checkbox' }); el.checked = was.includes(p.email); return { p, el }; }), note = h('textarea', { class: 'mdlg-in', rows: 2, maxlength: 500, dir: 'auto' });
+  const picked = () => boxes.filter(b => b.el.checked).map(b => b.p.email), same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+  const v = await uiSheet(`كل واحد يرفع شغله على المهمة ويتكلم في الشات بتاعها، و${t.assigneeName || 'صاحبها'} هو اللي بيبعتها للاعتماد.`, { title: 'مين يشتغل على المهمة دي؟', ok: 'احفظ',
+    field: h('div', { class: 'mdlg-form' }, h('div', { class: 'cr-pick' }, boxes.map(({ p, el }) => h('label', { class: 'check' }, el, ' ', own(p.name, 'span')))), h('label', {}, h('span', {}, 'المطلوب من اللي هتضيفهم (اختياري)'), note)),
+    onOk: () => { const to = picked(); return same(to, was) ? { error: 'علّم على اللي تضيفه، أو شيل العلامة من اللي تشيله.' } : to.length > MAX_TEAM ? { error: `أقصى حاجة ${MAX_TEAM} أشخاص مع صاحب المهمة.` } : { value: { to, note: note.value.trim() } }; } });
+  if (!v) return;
+  const save = (to, note) => store.call('teamTask', { action: 'team', id: t.id, to, ...(note ? { note } : {}) }).then(() => after?.());
+  try { await save(v.to, v.note); } catch (e) { return uiError(e.message); }
+  const inn = v.to.filter(e => !was.includes(e)), out = was.filter(e => !v.to.includes(e)), say = x => x.map(e => names[e]).join('، ');
+  undoToast([inn.length ? `👥 انضم للمهمة: ${say(inn)}` : '', out.length ? `اتشال منها: ${say(out)}` : ''].filter(Boolean).join(' · '), () => save(was));
+}
+// «خلصت الجزء بتاعي»، وبعدها نفس الزرار بيرجّعها
+export function partBtn(store, t, me, after) {
+  const p = teamOf(t).find(x => x.email === me); if (!p || t.done || t.cancelled) return null;
+  const set = on => store.call('teamTask', { action: 'part', id: t.id, on }).then(() => after?.());
+  return h('button', { type: 'button', class: p.done ? 'btn' : 'primary', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await set(!p.done); if (!p.done) undoToast('✅ خلصت الجزء بتاعك', () => set(false)); } catch (x) { uiError(x.message); } b.disabled = false; } }, p.done ? '↩️ لسه ماخلصتش' : '✅ خلصت الجزء بتاعي');
+}
+
+// ───────── شات المهمة ─────────
+// محادثة حقيقية بكل خصائص الشات (modules/chat.js) جوه الكارت: منشن ورد وصور وملفات وصوت. بيفضل نفس العنصر لما الكارت يترسم تاني، وبيتبني من جديد لو الناس أو الحالة اتغيّرت
+export function talkBox(store, id, { ro = false } = {}) {
+  if (ro) return readTalk(store, id);
+  const el = h('div', { class: 'cr-room' }, h('p', { class: 'muted small' }, '⏳ بيحمّل الشات…')); let key = '', busy = null;
+  const mount = async t => {
+    const r = await store.call('taskFile', { action: 'room', id }), k = JSON.stringify([r.chat, r.closed, r.members]); if (k === key) return;
+    if (key && el.querySelector('.chat-pill textarea')?.value.trim() && !r.closed) return; // بيكتب دلوقتي: ماتضيعش كلامه
+    const { render } = await import('../modules/chat.js'); key = k;
+    el.replaceChildren(await render({ store, ...taskCtx(), embed: r.chat, room: { name: t.title || 'المهمة', closed: r.closed, members: r.members } }));
   };
-  const take = r => { const n = list?.length, last = list?.at(-1)?.id; list = r.list; if (n === list.length && last === list.at(-1)?.id && closed === r.closed) return; closed = r.closed; draw(); };
-  const load = async () => { try { take(await store.call('taskFile', { action: 'talk', id })); } catch (e) { if (!list) feed.replaceChildren(h('li', { class: 'small cr-no' }, '⚠️ ' + e.message)); } };
-  async function say() {
-    const text = input.value.trim(); if (!text || busy) return;
-    busy = send.disabled = true; msg.textContent = '';
-    try { const r = await store.call('taskFile', { action: 'say', id, text }); input.value = ''; input.style.height = 'auto'; take(r); feed.scrollTop = feed.scrollHeight; } catch (e) { msg.textContent = '⚠️ ' + e.message; }
-    busy = send.disabled = false; input.focus();
-  }
-  draw();
-  const el = h('div', { class: 'cr-talk' }, feed, form, shut, msg);
-  const tick = async () => { if (!el.isConnected) return; if (!document.hidden && !busy) await load(); timer = setTimeout(tick, closed ? 60000 : 8000); };
-  return { el, start: () => { clearTimeout(timer); tick(); }, reload: load };
+  const load = t => (busy = (busy || Promise.resolve()).then(() => mount(t)).catch(e => { if (!key) el.replaceChildren(h('p', { class: 'small' }, '⚠️ الشات مافتحش: ' + e.message)); }));
+  return { el, load };
+}
+// القراية بس («شوف بعينه»)
+function readTalk(store, id) {
+  const el = h('ul', { class: 'cr-feed', tabindex: 0, 'aria-label': 'كلام المهمة' }, h('li', { class: 'muted small cr-no' }, '⏳ بيحمّل…'));
+  const load = async () => { try { const { list } = await store.call('taskFile', { action: 'talk', id }), me = String(taskCtx().user?.email || '').toLowerCase();
+    el.replaceChildren(...(list.length ? list.map(m => h('li', { class: m.by === me ? 'me' : '' }, h('small', {}, own(m.name), h('span', { class: 'muted' }, ' · ' + when(m.at))), h('div', { class: 'no-dialect', dir: 'auto' }, m.text))) : [h('li', { class: 'muted small cr-no' }, 'لسه مفيش كلام على المهمة دي.')])); el.scrollTop = el.scrollHeight;
+  } catch (e) { el.replaceChildren(h('li', { class: 'small cr-no' }, '⚠️ ' + e.message)); } };
+  return { el, load };
 }
 
 // ───────── «مهام بتتابعها» في صفحتي ─────────
 // اللي مستني اعتماده بيبان في «شغل مستني اعتمادك»، فهنا اللي لسه عند المنفّذ أو راح للاعتماد النهائي
 export function followBox({ store, user, brands }) {
-  const box = h('section', { class: 'card tf-wait cr-box', hidden: true }), me = String(user.email || '').toLowerCase();
+  const box = h('section', { class: 'card tf-wait cr-box', hidden: true }), me = String(user.email || '').toLowerCase(), ro = !!user.realEmail;
+  const facts = t => [brands.find(b => b.id === t.brandId)?.name, t.due && !t.done ? `لحد ${t.due}` : '', t.talkN ? `💬 ${t.talkN}` : ''].filter(Boolean).map(x => ' · ' + x).join('');
   const draw = (all, load) => { const l = all.filter(t => t.follow === me && !(t.done && !t.followOkAt)); box.hidden = !l.length;
-    box.replaceChildren(h('h3', {}, `👁️ مهام بتتابعها · ${l.length}`), h('ul', { class: 'tf-list' }, l.map(t => h('li', { class: 'tf-review' }, taskTitle(t, { after: load }), h('small', { class: 'muted' }, own(t.assigneeName || t.assignee), [brands.find(b => b.id === t.brandId)?.name, t.due && !t.done ? `لحد ${t.due}` : '', t.talkN ? `💬 ${t.talkN}` : ''].filter(Boolean).map(x => ' · ' + x).join('')), stageLine(t), filesGrid(t))))); };
-  return { el: box, draw };
+    box.replaceChildren(h('h3', {}, `👁️ مهام بتتابعها · ${l.length}`), h('ul', { class: 'tf-list' }, l.map(t => h('li', { class: 'tf-review' }, taskTitle(t, { after: load }), h('small', { class: 'muted' }, own(t.assigneeName || t.assignee), facts(t)), stageLine(t), filesGrid(t)))));
+    drawTeam(all.filter(t => onTeam(t, me) && !t.approvedAt && !t.cancelled), load); };
+  // «مهام معاك مع حد تاني»: يرفع ويقول خلصت من هنا
+  const mine = h('section', { class: 'card tf-wait cr-box', hidden: true });
+  const drawTeam = (l, load) => { mine.hidden = !l.length;
+    mine.replaceChildren(h('h3', {}, `👥 مهام إنت شغال فيها مع حد · ${l.length}`), h('ul', { class: 'tf-list' }, l.map(t => h('li', { class: 'tf-review' }, taskTitle(t, { after: load }), h('small', { class: 'muted' }, 'صاحبها ', own(t.assigneeName || t.assignee), facts(t)),
+      t.reworkNote && !t.done ? h('div', { class: 'small' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
+      ro || t.done ? filesGrid(t) : uploadBox(store, t, { me, onChange: load }), ro ? null : t.done ? h('small', { class: 'muted' }, 'اتبعتت، ومستنية الاعتماد.') : h('div', { class: 'chips' }, partBtn(store, t, me, load)))))); };
+  return { el: [mine, box], draw };
 }

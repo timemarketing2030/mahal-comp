@@ -50,6 +50,10 @@ export function diffLog(a, b, me, now = new Date().toISOString()) {
   else if (a.dueAsk && !b.dueAsk && !b.done && !moved) add('refuse', { b: a.dueAsk.due });
   if (b.dueAsk && b.dueAsk.at !== a.dueAsk?.at) add('ask', { b: b.dueAsk.due, x: cut(b.dueAsk.why) });
   if (!moved && (a.follow || '') !== (b.follow || '')) add(b.follow ? 'follow' : 'unfollow', b.follow ? { b: b.followName || b.follow } : { a: a.followName || a.follow });
+  const ta = a.team || [], tb = b.team || [], names = l => l.map(p => p.name || p.email).join('، '), inn = tb.filter(p => !ta.some(x => x.email === p.email)), gone = ta.filter(p => !tb.some(x => x.email === p.email) && p.email !== b.assignee);
+  if (inn.length) add('team', { b: names(inn), ...(b.teamNote && b.teamNote !== a.teamNote ? { x: cut(b.teamNote) } : {}) });
+  if (gone.length) add('unteam', { a: names(gone) });
+  for (const p of tb) { const o = ta.find(x => x.email === p.email); if (o && !o.done !== !p.done && p.email === me.email) add(p.done ? 'part' : 'unpart'); }
   if (a.approvedAt && !b.approvedAt && b.done) add('unok');
   const la = a.landed, lb = b.landed;
   if (lb?.state === 'done' && lb.at !== la?.at) add('land', { a: lb.kind, x: cut(lb.label, 120) });

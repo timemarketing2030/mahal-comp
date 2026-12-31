@@ -19,7 +19,7 @@ const emit = () => {
     if (!c?.lastAt) continue;
     const prev = seen.get(id); seen.set(id, c.lastAt);
     const mAt = c.mentionAt?.[state.email];
-    const open = CHAT_HASH.test(location.hash) && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
+    const open = !!document.querySelector(`.chat-embed[data-chat="${CSS.escape(id)}"]`) && document.visibilityState === 'visible' || CHAT_HASH.test(location.hash) && decodeURIComponent(location.hash.split('/')[3] || '') === id && document.visibilityState === 'visible';
     // رسالة رنة جديدة من حد تاني = شريط «بيتصل» (حتى لو المحادثة مفتوحة قدامك)
     // (من غير شرط «كان فيه رسايل قبلها»: محادثة جديدة، أو فتحت المنصة من الإشعار في أول دقيقة)
     if (c.lastAt !== prev && c.lastFrom !== state.email && String(c.lastText || '').startsWith(CALL_TEXT) && Date.now() - new Date(c.lastAt) < 90e3) {
@@ -28,7 +28,7 @@ const emit = () => {
       continue;
     }
     if (prev && c.lastAt !== prev) ringOver(id);
-    if (prev && c.lastAt > prev && c.lastFrom !== state.email && !open) { if (mAt && mAt >= c.lastAt) ment = true; else if (!(state.prefs.muted || []).includes(id)) ring = true; }
+    if (prev && c.lastAt > prev && c.lastFrom !== state.email && !open) { if (mAt && mAt >= c.lastAt) ment = true; else if (forMe(c, state.email) && !(state.prefs.muted || []).includes(id)) ring = true; }
   }
   if (ment) chime('mention'); else if (ring) chime('chat');
   listeners.forEach(f => f(state));
@@ -40,7 +40,9 @@ export const inChat = () => CHAT_HASH.test(location.hash);
 export const chatBrand = (id, doc) => /^bm?~/.test(id) ? id.split('~')[1] : id.startsWith('g~') ? doc?.brandId || null : null;
 export const chatHash = (id, brandId = 'all') => `#/${brandId || 'all'}/chat` + (id ? '/' + encodeURIComponent(id) : '');
 // 📰 الأخبار (all): المالك ومدير النظام بس اللي بينزّلوا فيها، والباقي بيقرا (نفس canPost في السيرفر)
-export const canPost = (member, id) => id !== 'all' || !!(member?.isOwner || member?.isAdmin);
+export const canPost = (member, id, doc = null) => !doc?.closed && (id !== 'all' || !!(member?.isOwner || member?.isAdmin));
+// شات المهمة: التنبيه للي شغالين عليها أو اللي الدور عليهم بس (ping من السيرفر)، والمدير اللي فتحها من بره بيقرا براحته
+const forMe = (c, email) => !c?.task || (!c.closed && (!c.ping || c.ping.includes(email)));
 let who = null; // العضو اللي داخل
 // «💬» من المهمة: بيفتح الخاص مع الطرف التاني (صاحب المهمة أو اللي نزّلها) والرسالة فيها منشن له ومربوطة بالمهمة
 export function chatAboutTask(t, ev = null) {
@@ -79,7 +81,7 @@ function pickWhere(ev, { ppl, names, task, link, room }) {
     ...ppl.slice(0, 5).map(e => ['👤', 'خاص مع ' + nm(e), 'dm~' + [me, e].sort().join('~')]),
     room && room !== `b~${bid}` && ch(room) ? [ch(room).icon || '🏷️', ch(room).full || ch(room).name, room] : null,
     bid && ch(`b~${bid}`) ? [ch(`b~${bid}`).icon || '🏢', ch(`b~${bid}`).name, `b~${bid}`] : null,
-    ...state.mine.filter(c => c.kind === 'group').slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
+    ...state.mine.filter(c => c.kind === 'group' && !c.task).slice(0, 8).map(c => ['👥', c.name || 'جروب', c.id]),
     ch('all') && canPost(who, 'all') ? ['📰', 'الأخبار (كل الفريق)', 'all'] : null,
   ].filter(Boolean);
   pickEl = h('div', { class: 'msg-menu chat-where', role: 'menu' },
@@ -122,9 +124,9 @@ export function startChat({ user, member, brands }) {
 }
 export function stopChat() { leaveCall(); offs.forEach(f => { try { f?.(); } catch {} }); offs = []; }
 
-export const isUnread = (id, c, s = state) => (s.prefs.unread || []).includes(id) || !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
+export const isUnread = (id, c, s = state) => (s.prefs.unread || []).includes(id) || !!(c?.lastAt && c.lastFrom && c.lastFrom !== s.email && forMe(c, s.email) && !(s.prefs.muted || []).includes(id) && (!s.prefs.reads?.[id] || c.lastAt > s.prefs.reads[id]));
 // حد عملك منشن في المحادثة دي ولسه مافتحتهاش (حتى لو كاتمها)
-export const isMentioned = (id, c, s = state) => { const at = c?.mentionAt?.[s.email]; return !!at && (!s.prefs.reads?.[id] || at > s.prefs.reads[id]); };
+export const isMentioned = (id, c, s = state) => { const at = c?.mentionAt?.[s.email]; return !!at && !c.closed && (!s.prefs.reads?.[id] || at > s.prefs.reads[id]); };
 // كل محادثاتي كأزواج [id, المستند]. brandId = محادثات البراند ده بس
 const mineAll = (s, brandId) => [...s.channels.map(c => [c.id, s.chats[c.id]]), ...s.mine.map(c => [c.id, c])].filter(([id, c]) => !brandId || chatBrand(id, c) === brandId);
 // عدد المحادثات اللي فيها منشن ليك لسه ماشفتوش (لزرار الشات العايم)

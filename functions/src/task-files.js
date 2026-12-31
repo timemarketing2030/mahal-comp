@@ -1,6 +1,6 @@
 // شغل المهمة (صور، ملفات، لينكات) مرفوع على الكارت نفسه: صاحبها بيرفع ويبعت للاعتماد، والمعتمد يعتمد أو يعلّم اللي محتاج تعديل ويرجّعها.
 // من غير firebase: السيرفر والواجهة والوضع التجريبي نفس المنطق.
-import { waitsCrew, crewView } from './task-crew.js';
+import { waitsCrew, crewView, doesTask } from './task-crew.js';
 // t.files = [{ id, name, type, size, url, thumb?, w?, h?, at, fresh?, redo? }] واللينك type = 'link'.
 // fresh = اتضاف من بعد آخر «محتاج تعديل»، redo = المعتمد طلب بداله، وبيتمسح لوحده لما الجديد يتبعت.
 
@@ -13,9 +13,9 @@ export const partsOf = size => Math.max(1, Math.ceil(size / PART));
 // مهام ليها طريقة قفل خاصة بيها (الطلب المحوّل، النشر اليدوي، التصعيد، خطة المحتوى والسكريبتات بتتسلّم من مكانها)
 const OWN_WAY = ['handoff', 'socialHand', 'escalation', 'plan', 'infScripts'];
 export const takesFiles = t => !!t && !OWN_WAY.includes(t.ref?.kind);
-export const canAttach = (t, email) => takesFiles(t) && t.assignee === email && !t.done && !t.cancelled;
+export const canAttach = (t, email) => takesFiles(t) && doesTask(t, email) && !t.done && !t.cancelled;
 export function attachBlock(t, email) {
-  if (!t || t.assignee !== email || t.cancelled) return 'المهمة مش موجودة.';
+  if (!doesTask(t, email) || t.cancelled) return 'المهمة مش موجودة.';
   if (!takesFiles(t)) return 'المهمة دي بتتسلّم من مكان الشغل نفسه.';
   if (t.done) return t.approvedAt ? 'الشغل ده اتعتمد خلاص.' : 'الشغل اتبعت للاعتماد. رجّعها مفتوحة الأول عشان تغيّر فيه.';
   return null;
@@ -58,9 +58,9 @@ export const swapPending = files => (files || []).some(f => f.redo) && !(files |
 
 // المعتمد: اللي نزّلها، ومعاه مدير القسم. القسم مالوش مدير = مدير البراند، ومفيش = مدير النظام
 export function reviewersOf(members, t) {
-  const out = new Set(String(t.by || '').includes('@') ? [t.by] : []), pick = f => members.filter(m => m.email !== t.assignee && f(m)).map(m => m.email);
+  const out = new Set(String(t.by || '').includes('@') ? [t.by] : []), pick = f => members.filter(m => !doesTask(t, m.email) && f(m)).map(m => m.email);
   const team = t.brandId ? (l => (l.length ? l : pick(m => m.brands?.[t.brandId]?.manager)))(t.module ? pick(m => m.brands?.[t.brandId]?.modules?.[t.module] === 'manager') : []) : [];
-  team.forEach(e => out.add(e)); out.delete(t.assignee);
+  team.forEach(e => out.add(e)); out.delete(t.assignee); // اللي نزّلها ومعاهم بيعتمد عادي
   if (!out.size) pick(m => m.isAdmin).forEach(e => out.add(e));
   return [...out];
 }
