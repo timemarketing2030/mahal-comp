@@ -222,7 +222,7 @@ function relaySheetMakeLayout_(req, folder, name) {
     var pc = relayColA1_(C.product);
     // فاصل الدوال بيختلف حسب لغة الشيت (العربي بياخد «;»): بنجرّب في خانة ونمسحها
     var SEP = ','; try { var t = ps.getRange(1, 6); t.setFormula('=SUM(1,2)'); SpreadsheetApp.flush(); if (String(t.getDisplayValue()) !== '3') SEP = ';'; t.clearContent(); } catch (e) {}
-    var fx = function (r) { return '=IFERROR(VLOOKUP(' + pc + r + SEP + "'المنتجات'!B:C" + SEP + '2' + SEP + 'FALSE)' + SEP + '"")'; };
+    var fx = function (r) { var v = 'VLOOKUP(' + pc + r + SEP + "'المنتجات'!B:C" + SEP + '2' + SEP + 'FALSE)'; return '=IFERROR(' + (one ? 'HYPERLINK(' + v + SEP + '"رابط المنتج")' : v) + SEP + '"")'; };
     rule_(C.product, rule);
     if (C.plink != null && one) sh.getRange(first, C.plink + 1, dataRows.length, 1).setNumberFormat('General').setFormulas(dataRows.map(function (r) { return [fx(r)]; }));
     else if (C.plink != null) dataRows.forEach(function (r) { sh.getRange(r, C.plink + 1).setNumberFormat('General').setFormula(fx(r)); });
