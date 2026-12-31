@@ -16,6 +16,7 @@ import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { openTask, setTaskCtx } from './core/task-card.js';
+import { isTaskId } from './shared/task-edit.js';
 import { startChat, stopChat, onChat, unreadChats, mentionedChats, inChat, chatHash } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
@@ -165,7 +166,7 @@ async function route() {
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
   // لينك إشعار بيفتح كارت مهمة: #/all/mytasks/task-<id>
-  const job = /^task-([\w-]{1,60})$/.exec(at || '')?.[1];
+  const job = (id => isTaskId(id) && id)(/^task-(.+)$/.exec(at || '')?.[1].replaceAll('%40', '@'));
   if (job) { history.replaceState(null, '', '#/all/mytasks'); setTimeout(() => { if (ctx?.member) openTask({ id: job, title: '' }); }, 300); }
   else if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
