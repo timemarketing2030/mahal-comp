@@ -3,6 +3,7 @@
 // حماية رقم الواتساب (الحد اليومي والفاصل ومنع عميل جديد قبل تقارير اللي اتبعتلهم)، التسجيل بالإثبات، الكوبون،
 // التحقق من سلة، العملاء اللي ردّوا والتحويل لصاحبهم، التعليمات، التشجيع، وتقرير اليوم.
 // كل الكتابات هي نفس كتابات التطبيق القديم (contacts/proofs/customers/carts/followups/leads/plans/sends/stats/pace/replies/dayreports).
+import { say } from '../../core/dialect.js';
 import { h, empty } from '../../core/ui.js';
 import { curSign } from '../../core/currency.js';
 import { storeName, orderOk, orderSample } from '../../core/store-name.js';
@@ -663,6 +664,7 @@ function alerts(R, em, brand, refreshHub) {
   onNew = refreshHub; const key = brand.id + '|' + em; if (alertsOn.has(key)) return; alertsOn.add(key);
   const { F, db } = R, col = c => F.collection(db, c), mine = F.where('rep', '==', em);
   const tell = (title, body, id) => {
+    title = say(title); body = say(body);
     const o = { body, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', tag: 'sales-' + id, renotify: true, lang: 'ar', dir: 'rtl', data: { link: `#/${brand.id}/sales` } };
     if (!('Notification' in window) || Notification.permission !== 'granted') return toast(title);
     (navigator.serviceWorker?.controller ? navigator.serviceWorker.ready.then(r => r.showNotification(title, o)) : Promise.reject()).catch(() => { try { new Notification(title, o); } catch { toast(title); } });

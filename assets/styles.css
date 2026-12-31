@@ -64,7 +64,7 @@ table.roles select { padding:4px 6px; }
 .legacy iframe { flex:1; border:0; width:100%; }
 /* لحد ما النظام القديم يحمّل (الاستوديو بياخد لحد 20 ثانية): رسالة فوق الإطار بدل شاشة بيضا */
 .legacy { position:relative; }
-.legacy:not(.loaded)::after { content:'⏳ بيفتح النظام… أول مرة ممكن تاخد لحد 20 ثانية'; position:absolute; inset:auto 0 0 0; top:40%; text-align:center; color:var(--muted); font-size:.95em; pointer-events:none; }
+.legacy:not(.loaded)::after { content:var(--t-legacy, '⏳ بيفتح النظام… أول مرة ممكن تاخد لحد 20 ثانية'); position:absolute; inset:auto 0 0 0; top:40%; text-align:center; color:var(--muted); font-size:.95em; pointer-events:none; }
 .planned { text-align:center; padding:60px 20px; max-width:560px; margin:0 auto; } .planned .big { font-size:3em; }
 .login { max-width:440px; margin:10vh auto; background:#fff; border:1px solid var(--line); border-radius:20px; padding:32px; text-align:center; }
 .login h1 { margin:0; } .login h1::first-letter { color:var(--accent); }
@@ -320,6 +320,9 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .pw-login input:focus { outline:2px solid var(--brand); outline-offset:-1px; }
 .pw-row { position:relative; }
 .pw-row input { padding-right:64px; }
+.lang-pick { position:fixed; top:calc(12px + env(safe-area-inset-top)); inset-inline-end:12px; display:flex; gap:4px; background:#fff; border:1px solid var(--line); border-radius:99px; padding:3px; }
+.lang-pick button { border:0; background:none; font:inherit; font-size:13px; padding:6px 14px; border-radius:99px; cursor:pointer; color:inherit; }
+.lang-pick button[aria-pressed=true] { background:var(--accent); color:#fff; }
 .pw-row .link { position:absolute; right:6px; top:50%; transform:translateY(-50%); }
 .pw-login > button.primary { padding:11px; }
 .pw-login > button.link { justify-self:center; }
@@ -1053,7 +1056,7 @@ dialog.inf-sheet::backdrop { background:rgba(0,0,0,.45); }
 .ment-badge { background:#c62828; color:#fff; font-size:.72em; padding:1px 7px; border-radius:10px; white-space:nowrap; margin-inline-start:4px; }
 /* سحب وإفلات ملفات على المحادثة */
 .chat-pane { position:relative; }
-.chat-pane.drop::after { content:'⬇️ سيب الملفات هنا تتبعت'; position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(184,134,47,.12); border:2px dashed var(--brand,#b8862f); border-radius:14px; font-weight:700; color:var(--brand,#b8862f); z-index:20; pointer-events:none; }
+.chat-pane.drop::after { content:var(--t-drop, '⬇️ سيب الملفات هنا تتبعت'); position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; background:rgba(184,134,47,.12); border:2px dashed var(--brand,#b8862f); border-radius:14px; font-weight:700; color:var(--brand,#b8862f); z-index:20; pointer-events:none; }
 /* قايمة الإشعارات العايمة (من الجرس) */
 .note-pop { position:fixed; top:58px; inset-inline-end:12px; z-index:60; width:min(400px, calc(100vw - 24px)); max-height:min(70vh, 560px); display:flex; flex-direction:column; background:var(--card); border:1px solid var(--line); border-radius:var(--r); box-shadow:0 12px 32px rgba(0,0,0,.18); overflow:hidden; }
 .note-pop-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:12px 12px; border-bottom:1px solid var(--line); }

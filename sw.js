@@ -1,5 +1,5 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.238.0';
+const CACHE = 'mahal-v0.239.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));
@@ -35,13 +35,17 @@ self.addEventListener('fetch', e => {
 // إشعارات الموبايل (push من السيرفر، notify.js): بنعرضها احنا عشان تظهر مرة واحدة وبشكل ثابت.
 // رنة المكالمة (رسالة «📞 مكالمة» بمنشن من chatSend): إشعار باسم المتصل وزرار «رد»، وبيرن تاني كل 6 ثواني لحد 5 مرات
 // طول ما الإشعار لسه موجود ومحدش فاتح المنصة. الآيفون مابيسمحش بالتكرار ولا الاهتزاز ولا الأزرار، فبياخد إشعار واحد.
+const RING = { // كلام الرنة بلغة اللي بيستلم (d.lang من notify.js)
+  eg: ['حد', 'اتصال شخصي. دوس عشان ترد.', '📞 رد', 'مش دلوقتي', 'بيتصل', ' بيك'], sa: ['أحد', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'مو الحين', 'يتصل', ' بك'], ye: ['واحد', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'مش ذلحين', 'يتصل', ' بك'],
+  sd: ['زول', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'ما هسع', 'بيتصل', ' بيك'], ar: ['شخص', 'مكالمة شخصية. اضغط للرد.', '📞 رد', 'ليس الآن', 'يتصل', ' بك'] };
 const isRing = d => String(d.body || '').startsWith('📞 مكالمة') && String(d.tag || '').startsWith('mention-');
 async function ring(d) {
-  const who = (/^📣 (.+?) عملك منشن/.exec(d.title || '') || [])[1] || 'حد', dm = /chat\/dm(~|%7E)/i.test(d.link || '');
+  const R = RING[d.lang] || RING.eg;
+  const who = (/^📣 (.+?) عملك منشن/.exec(d.title || '') || [])[1] || R[0], dm = /chat\/dm(~|%7E)/i.test(d.link || '');
   const link = String(d.link || '').replace('#/all/chat/', '#/all/chat/answer~');
-  const opt = { body: dm ? 'اتصال شخصي. دوس عشان ترد.' : String(d.body).slice(0, 200), icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', silent: false,
+  const opt = { body: dm ? R[1] : String(d.body).slice(0, 200), icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', silent: false,
     vibrate: [700, 300, 700, 300, 700, 300, 700], requireInteraction: true, tag: d.tag, renotify: true, data: { link },
-    actions: [{ action: 'answer', title: '📞 رد' }, { action: 'later', title: 'مش دلوقتي' }] };
+    actions: [{ action: 'answer', title: R[2] }, { action: 'later', title: R[3] }] };
   const once = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
   for (let i = 0; i < (once ? 1 : 5); i++) {
     if (i) {
@@ -49,7 +53,7 @@ async function ring(d) {
       if (!(await self.registration.getNotifications({ tag: d.tag })).length) return; // اتداس أو اتشال
       if ((await self.clients.matchAll({ type: 'window' })).some(c => c.visibilityState === 'visible')) return; // فتح المنصة: الشريط اللي جواها بيرن
     }
-    await self.registration.showNotification(`📞 ${who} بيتصل${dm ? ' بيك' : ''}`, opt);
+    await self.registration.showNotification(`📞 ${who} ${R[4]}${dm ? R[5] : ''}`, opt);
   }
 }
 self.addEventListener('push', e => {

@@ -75,7 +75,7 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
   // password = كلمة مرور لعضو من غير إيميل (اللي ليه إيميل بيعملها بنفسه من لينك على إيميله)
   // مستند عضو جديد برقم موبايل. رقم سعودي أو يمني ← لغة المنصة عنده من أول دخول (بتتغيّر من خانة اللغة)
   // lang: null = زي لغة البراند · undefined = من الرقم
-  async function create(who, phone, brands = {}, outside = false, lang = /^\+(966|967)/.exec(phone)?.[1] === '967' ? 'ye' : String(phone).startsWith('+966') ? 'sa' : null) {
+  async function create(who, phone, brands = {}, outside = false, lang = { 966: 'sa', 967: 'ye' }[String(phone).slice(1, 4)] || null) {
     const id = phoneMemberId(randomBytes(6).toString('hex'));
     await db.doc(`${WS}/members/${id}`).set({ name: who, phone, brands, ...(outside ? { outside: true } : {}), ...(lang ? { dialect: lang } : {}) });
     return id;
