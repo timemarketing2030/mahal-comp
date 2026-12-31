@@ -5,6 +5,7 @@ import { h } from '../../core/ui.js';
 import { MODULES, modLabel } from '../index.js';
 import { roleIn } from '../../core/permissions.js';
 import { studioNative } from '../../core/remote.js';
+import { viewPicker } from './view-size.js';
 
 export async function render(ctx) {
   const { brand, member } = ctx;
@@ -15,9 +16,9 @@ export async function render(ctx) {
   const mine = native || (studioUrl && brand.modules?.content?.betaNative) ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') },
     { id: 'content-board', name: 'خط الإنتاج', icon: '🗂️', local: true, load: () => import('./board.js') },
     { id: 'content-ideas', name: 'أفكاري', icon: '💡', local: true, load: () => import('./ideas.js') },
-    { id: 'content-plan', name: 'الخطة الشهرية', icon: '📅', local: true, load: () => import('./plan.js') },
+    { id: 'content-plan', name: 'الخطة', icon: '📅', local: true, load: () => import('./plan.js') },
     { id: 'content-camps', name: 'الكامبينات', icon: '📣', local: true, load: () => import('./camps.js') },
-    { id: 'content-media', name: 'مكتبة الميديا', icon: '📚', local: true, load: () => import('./media.js') },
+    { id: 'content-media', name: 'المكتبة', icon: '📚', local: true, load: () => import('./media.js') },
     ...(native ? [{ id: 'content-results', name: 'نتائج المنشورات', icon: '📈', local: true, load: () => import('./results.js') }] : [])] : [];
   // «النشر» (جدولة على حسابات البراند في OneUp): لأي حد ليه دور في الاستوديو، والجدولة نفسها للمعتمد والمدير
   const publish = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? [{ id: 'content-publish', name: 'النشر', icon: '🗓️', local: true, load: () => import('./publish.js') }] : [];
@@ -29,12 +30,20 @@ export async function render(ctx) {
   if (want?.startsWith('content:')) sessionStorage.removeItem('mahal_tab');
   let active = tabs.find(t => t.id === ctx.tab) || (want?.startsWith('content:') && tabs.find(t => t.id === want.slice(8))) || (ctx.role === 'viewer' && tabs.find(t => t.id === 'content-media')) || (ctx.role !== 'manager' && tabs.find(t => t.id === 'content-mine')) || tabs[0];
 
-  const bar = h('div', { class: 'tabs' });
-  const body = h('div', { class: 'content-body' });
+  // أربع تابات للشغل اليومي، والباقي تحت «المزيد» (بيفضل مفتوح طول ما حد شغال على تاب جواه)
+  const MAIN = ['content', 'content-mine', 'content-board', 'content-plan', 'content-media'], rest = tabs.filter(t => !MAIN.includes(t.id)), fold = rest.length > 1 && tabs.length > 5;
+  const first = fold ? MAIN.map(id => tabs.find(t => t.id === id)).filter(Boolean) : tabs;
+  let more = false;
+  const tabBtn = x => h('button', { class: x === active ? 'on' : '', onclick: () => { more = false; show(x); } }, x.icon, ' ', x.name);
+  const drawBar = () => { const inside = fold && rest.includes(active), open = more || inside;
+    bar.replaceChildren(...(tabs.length > 1 ? first.map(tabBtn) : []), ...(fold ? [h('button', { class: inside ? 'on' : '', 'aria-expanded': String(open), onclick: () => { more = !more; drawBar(); } }, '⋯ المزيد')] : []), ...(SIZED.includes(active.id) ? [size] : []));
+    sub.hidden = !(fold && open); sub.replaceChildren(...(sub.hidden ? [] : rest.map(tabBtn))); };
+  const bar = h('div', { class: 'tabs' }), sub = h('div', { class: 'tabs sub-tabs', hidden: true });
+  const body = h('div', { class: 'content-body' }), size = viewPicker(body), SIZED = ['content-mine', 'content-board', 'content-ideas', 'content-plan', 'content-media'];
   async function show(t) {
     active = t;
     if (!t.local && location.hash !== `#/${brand.id}/${t.id}`) history.replaceState(null, '', `#/${brand.id}/${t.id}`);
-    bar.replaceChildren(...(tabs.length > 1 ? tabs.map(x => h('button', { class: x === t ? 'on' : '', onclick: () => show(x) }, x.icon, ' ', x.name)) : []));
+    drawBar();
     // الاستوديو لوحده على الموبايل بياخد الشاشة كلها زي أي نظام قديم
     document.body.classList.toggle('legacy-on', t.id === 'content' && tabs.length === 1);
     if (t.id === 'content') {
@@ -49,5 +58,5 @@ export async function render(ctx) {
     body.replaceChildren(await m.render({ ...ctx, role: roleIn(member, brand.id, t.id), goTab: id => { const x = tabs.find(y => y.id === id); if (x) show(x); } }));
   }
   await show(active);
-  return h('div', {}, bar, body);
+  return h('div', {}, bar, sub, body);
 }

@@ -61,3 +61,28 @@ test('المكتبة: صف الشيت بياخد معاينة القطعة', () 
   const l = mediaItems([{ id: 'L1', file_id: 'drive_a', name: 'a', mime: 'image/png', idea_id: 'M1' }], [{ id: 'M1', assets: JSON.stringify([f('a', 0, { thumb: 'https://s/t.jpg' })]) }]);
   assert.equal(l.length, 1); assert.equal(l[0].thumb, 'https://s/t.jpg');
 });
+
+test('قطعة من غير شغل بيبان مرجعها ويشتغل: يوتيوب وتيك توك وصورة، ولينك مالوش عرض بيتساب', async () => {
+  const { lookOf, refFiles } = await import('../../src/modules/content/work-model.js');
+  const yt = lookOf({ stage: 'new', link: 'https://www.youtube.com/shorts/abcdefghijk — لقطة حلوة\nhttps://example.com/x' });
+  assert.equal(yt.how, 'ref'); assert.equal(yt.files.length, 1); assert.equal(yt.files[0].kind, 'video');
+  assert.equal(yt.files[0].thumb, 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg'); assert.match(yt.files[0].embed, /embed\/abcdefghijk$/);
+  assert.equal(refFiles({ link: 'https://www.tiktok.com/@x/video/7300000000000000001' })[0].kind, 'video');
+  assert.equal(refFiles({ link: 'https://cdn.site.com/a.jpg?x=1' })[0].kind, 'image');
+  assert.equal(lookOf({ stage: 'new', link: 'javascript:alert(1)' }), null);
+  assert.equal(lookOf({ stage: 'final_ok', link: 'https://youtu.be/abcdefghijk', assets: JSON.stringify([{ id: 'drivefile12', name: 'a.png', mime: 'image/png', sub: 'final', at: '2026-12-30T10:00:00Z' }]) }).how, 'work');
+});
+
+test('السحب والإفلات: المرحلة الجاية والناقص زي السيرفر', async () => {
+  const { nextStage, missingFor } = await import('../../src/modules/content/work-model.js');
+  assert.equal(nextStage({ stage: 'final_ok' }), 'ready'); assert.equal(nextStage({ stage: 'edit', campaign: 'C1' }), 'camp_ok'); assert.equal(nextStage({ stage: 'edit' }), 'final_ok');
+  assert.equal(nextStage({ stage: 'review', needs_shoot: 'لا' }), 'edit'); assert.equal(nextStage({ stage: 'script_ok', needs_shoot: 'نعم' }), 'shoot'); assert.equal(nextStage({ stage: 'published' }), '');
+  assert.equal(missingFor({ stage: 'final_ok' }), ''); assert.ok(missingFor({ stage: 'ready' })); assert.ok(missingFor({ stage: 'new' })); assert.equal(missingFor({ stage: 'new', product: 'عطر' }), ''); assert.ok(missingFor({ stage: 'edit' }));
+});
+
+test('«مطلوب مني»: أفكار الفريق ثم الكامبينات ثم الخطة ثم الباقي', async () => {
+  const { MINE_ORDER, mineKind } = await import('../../src/modules/content/mine.js');
+  assert.deepEqual(MINE_ORDER.map(x => x[0]), ['team', 'camp', 'plan', 'rest']);
+  assert.equal(mineKind({ id: 'F12', kind: 'ترند', stage: 'new' }), 'team'); assert.equal(mineKind({ id: 'C1', kind: 'حملة', campaign: 'C1', stage: 'edit' }), 'camp');
+  assert.equal(mineKind({ id: 'M2701-01', kind: 'خطة', plan: '2027-01', stage: 'edit' }), 'plan'); assert.equal(mineKind({ id: 'P9', kind: 'ترند', stage: 'new' }), 'rest');
+});

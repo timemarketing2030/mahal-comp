@@ -6,6 +6,7 @@ import { undoToast } from '../../core/undo.js';
 import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom } from './mine.js';
 import { weeksCard } from './score.js';
+import { look } from './work.js';
 
 const ICON = { يوتيوب: '▶️', فيسبوك: '📘', إنستجرام: '📸', 'تيك توك': '🎵', سناب: '👻' };
 const pad = n => String(n).padStart(2, '0');
@@ -31,7 +32,7 @@ async function scheduleCard({ store, brand, member }) {
     return h('div', {}, weeksCard(ideas, today, Math.max(1, parseInt(set?.postsPerWeek, 10) || 4)),
       card(`🗓️ جدول النشر (${n} منشور في الـ45 يوم الجايين)`, n ? h('div', { class: 'pub-sched' }, list.map(([d, l]) => h('div', { class: 'pub-day' + (d === today ? ' today' : '') },
         h('div', { class: 'pub-date' }, h('b', {}, DAYS[new Date(d + 'T12:00:00Z').getUTCDay()]), h('span', { class: 'small muted' }, d === today ? 'النهارده' : `${+d.slice(8)}/${+d.slice(5, 7)}`)),
-        h('div', { class: 'pub-items' }, l.map(i => h('div', { class: 'pub-item' }, h('span', { class: 'chip' }, i.content_type || 'منشور'),
+        h('div', { class: 'pub-items' }, l.map(i => h('div', { class: 'pub-item' }, look(i, { store, brand }, { cls: 'wk-mini' }), h('span', { class: 'chip' }, i.content_type || 'منشور'),
           h('span', { class: 'pub-title' }, String(i.final_idea || i.idea || i.caption || i.id).split('\n')[0].slice(0, 90)),
           i.product ? h('span', { class: 'small muted' }, '🏷️ ' + String(i.product).slice(0, 40)) : null,
           h('span', { class: 'pill', style: i.stage === 'published' ? 'color:#1b7a3d' : i.stage === 'ready' ? 'color:#1b7a3d' : '' }, stage(i))))))))

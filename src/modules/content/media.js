@@ -10,7 +10,7 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import * as M from './plan-model.js';
 import * as L from './library-model.js';
-import { openFile } from './work.js';
+import { openFile, filePic } from './work.js';
 import { send } from './upload.js';
 import * as PM from '../../shared/library-model.js';
 import { roleIn } from '../../core/permissions.js';
@@ -59,7 +59,7 @@ export async function render(ctx) {
           const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); }, msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, 'احفظ');
           go.onclick = () => { go.disabled = true; store.setMdoc(bid, 'content', 'media', it.id, { ...t.val(), sub: sub.value }).then(() => { close(); toast('اتحفظ ✓'); draw(); }).catch(e => { go.disabled = false; msg.textContent = '⚠️ ' + e.message; }); };
           d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, `🗂️ مكان «${String(it.name).slice(0, 60)}»`), ...t.els, field('خام ولا نهائي', sub), go, msg); document.body.append(d); d.showModal(); };
-        const card = it => { const pic = it.thumb || (it.file_id && it.kind !== 'file' ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(it.file_id)}&sz=w400` : ''), thumb = /^https:\/\//.test(pic) ? h('img', { src: pic, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, ICON[it.kind])) }) : h('span', {}, ICON[it.kind]);
+        const card = it => { const thumb = filePic(it);
           const st = it.idea_id ? (STAGES[it.stage]?.[0] || OFF_STAGES[it.stage] || '') : it.status === 'published' ? 'اتنشر ✓' : '';
           const mine = !it.idea_id && it.own && !ro && (String(it.by_email).toLowerCase() === em || can('publisher') || can('approver'));
           return h('div', { class: 'md-card' }, h('button', { type: 'button', class: 'md-thumb wk-plain', title: 'افتح الملف', 'aria-label': 'افتح الملف', onclick: () => openFile(it) }, thumb),
@@ -70,7 +70,7 @@ export async function render(ctx) {
             h('div', { class: 'ff-files' }, /^https:\/\//.test(String(it.url)) ? h('button', { class: 'btn small', onclick: () => openFile(it) }, '👁️ افتح') : null,
               mine ? h('button', { class: 'btn small', onclick: e => mark(it, e.target) }, it.status === 'published' ? '↩️ مش منشور' : '✓ اتنشر') : null,
               mine ? h('button', { class: 'btn small', onclick: () => classify(it) }, '🗂️ صنّف') : null)); };
-        const img = (it, alt) => it ? h('img', { src: `https://drive.google.com/thumbnail?id=${encodeURIComponent(it.file_id)}&sz=w400`, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, alt)) }) : h('span', {}, alt);
+        const img = (it, alt) => it ? filePic(it) : h('span', {}, alt);
         const nav = (sec, open = null) => { const s = L.SECTIONS.find(x => x.id === sec); Object.assign(f, { sec: sec || '', group: sec === f.sec && open != null ? f.group : s?.group || '', open, prod: null }); shown = 60; fill(); };
         const folder = x => h('button', { class: 'md-card md-folder', onclick: () => nav(f.sec, x.key) },
           h('div', { class: 'md-thumb' }, img(x.items.find(i => i.file_id && i.kind !== 'file'), '📁')),

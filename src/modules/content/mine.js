@@ -9,8 +9,10 @@ import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
 import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
-import { workFiles } from './work-model.js';
-import { workCover, workStrip, linkBtn, folderBtn } from './work.js';
+import { workFiles, nextStage, missingFor } from './work-model.js';
+import { workStrip, workCell, look, linkBtn, folderBtn } from './work.js';
+import { dragWork } from './drag.js';
+import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { monthName } from './plan-model.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
@@ -90,6 +92,9 @@ export function planGroups(pieces, today = ryToday()) {
   }
   return [...by.values()].map(g => ({ ...g, title: `${PLAN_DO[g.stage]} ${/^\d{4}-\d{2}$/.test(g.month) ? monthName(g.month) : 'المحتوى'} (${g.n} ${g.n > 2 && g.n < 11 ? 'قطع' : 'قطعة'})` }));
 }
+// أقسام «مطلوب مني» بالترتيب ده دايمًا: أفكار الفريق، الكامبينات، محتوى الخطة، وبعدهم أي حاجة تانية (زي مقترحات المنصة)
+export const MINE_ORDER = [['team', '💡 أفكار الفريق'], ['camp', '📣 الكامبينات'], ['plan', '📅 محتوى الخطة'], ['rest', '✨ مقترحات وشغل تاني']];
+export const mineKind = p => p.campaign || String(p.stage).startsWith('camp_') || p.kind === 'حملة' ? 'camp' : p.plan || p.kind === 'خطة' ? 'plan' : origin(p) === 'team' ? 'team' : 'rest';
 const signOf = l => l.map(p => [p.id, p.stage, p.updated_at].join()).join('|');
 const dueText = (due, late) => due ? (late ? '⚠️ متأخرة من ' : 'لحد ') + due : '';
 
@@ -134,6 +139,143 @@ export const studioApi = (ctx, R) => async (action, payload) => {
   if (!j.ok) throw new Error(j.error || 'ماتحفظش'); return j.data;
 };
 
+// كارت القطعة الواحد: صورتها وتفاصيلها والرفع والحفظ والتسليم والاعتماد والإرجاع. بيتفتح من «مطلوب مني» وخط الإنتاج وشبكة الخطة.
+// redraw = إعادة رسم الشاشة اللي فتحته بعد أي حفظ.
+export function pieceDesk(ctx, R, api, roles, redraw) {
+  const { store } = ctx, draw = redraw, canDo = canDoWith(roles);
+  let prods = [], items = null;
+  if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { items = l; prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
+  const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
+  // ───── حوار القطعة: الإجراءات حسب المرحلة ─────
+  const dialog = (...kids) => { const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
+    d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), ...kids.filter(Boolean)); document.body.append(d); d.showModal(); return close; };
+  const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
+  const prodList = () => h('datalist', { id: 'stProds' }, prods.map(n => h('option', { value: n })));
+  const run = async (btn, msg, action, payload, done) => {
+    btn.disabled = true; msg.textContent = 'بيحفظ في الاستوديو…';
+    try { await api(action, payload); done(); toast('اتحفظ ✓'); await draw(); }
+    catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; }
+  };
+  const uploader = (p, sub, msg, others = []) => {
+      const f = h('input', { type: 'file', multiple: R.native }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر'), st = h('div', { class: 'small', role: 'status', style: 'margin-top:8px' });
+      const btns = [ub, ...others].filter(Boolean), has = R.native && workFiles(p).length > 0 && sub === 'final';
+      // فيه شغل مرفوع قبل كده: الجديد بيحل محله في الخطة، إلا لو قال إنه زيادة عليه
+      const swap = has ? h('input', { type: 'checkbox', checked: true }) : null; let first = true;
+      const one = async (file, tag) => {
+        if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند، وبعدين يتسجل على القطعة
+          const show = x => { st.textContent = `⏳ بيرفع ${tag}… ${Math.round(x * 100)}%، سيب الصفحة مفتوحة`; }; show(0);
+          const fl = await send(api, file, { id: p.id, sub }, show);
+          const preview = await previewOf(file);
+          return api('libAdd', { ...fl, id: p.id, sub, orig: file.name, ...(preview ? { preview } : {}), ...(swap ? (first && swap.checked ? { swap: true } : !swap.checked ? { add: true } : {}) : {}) }).then(r => { first = false; return r; });
+        }
+        if (file.size > 40e6) throw new Error('الملف أكبر من 40 ميجا. ارفعه على الفولدر من الدرايف وحط اللينك.');
+        const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+        return api('uploadAsset', { id: p.id, sub, name: file.name, mime: file.type, data });
+      };
+      let left = [];
+      f.onchange = () => { left = [...f.files]; st.textContent = ''; };
+      const upload = async () => {
+        if (!left.length) return true;
+        msg.textContent = ''; btns.forEach(b => { b.disabled = true; }); f.disabled = true;
+        const lock = await navigator.wakeLock?.request('screen').catch(() => null); // الشاشة لو قفلت على الموبايل الرفع بيقف
+        const total = left.length;
+        try {
+          while (left.length) { await one(left[0], total > 1 ? `ملف ${total - left.length + 1} من ${total}` : 'الملف'); left.shift(); } // اللي اترفع مايتعادش لو اللي بعده وقف
+          f.value = ''; st.textContent = `✅ اترفع ${total > 1 ? total + ' ملفات' : 'الملف'} واتسجّل على القطعة`; return true;
+        } catch (e) { st.textContent = ''; msg.textContent = '⚠️ الرفع وقف: ' + e.message + (total > 1 ? ` (اترفع ${total - left.length} من ${total})` : '') + '. دوس تاني يكمّل.'; if (!msg.isConnected) toast(msg.textContent); return false; }
+        finally { lock?.release().catch(() => {}); btns.forEach(b => { b.disabled = false; }); f.disabled = false; }
+      };
+      ub.onclick = async () => { if (!left.length) { msg.textContent = 'اختار ملف الأول'; return; } if (await upload()) draw().catch(() => {}); };
+      const el = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, swap ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, swap, h('span', {}, 'بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.')) : null, ub, st);
+      return { el, upload };
+  };
+  // المصمم يبدّل شغله وهو مستني الاعتماد، من غير ما القطعة ترجعله
+  const canSwap = p => R.native && !ctx.viewAs && p.stage === 'final_ok' && !canDo(p) && roles.includes('designer');
+  const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), uploader(p, 'final', msg).el, msg); };
+  function open(p) {
+    const msg = h('p', { class: 'small', style: 'color:#b3261e' });
+    let close;
+    if (p.stage === 'new') {
+      const dec = h('select', {}, h('option', { value: 'approve' }, 'معتمدة زي ما هي'), h('option', { value: 'modify' }, 'معدّلة على شغلنا'), h('option', { value: 'reject' }, 'مرفوضة'));
+      const fin = h('textarea', { rows: 3, placeholder: 'الفكرة بعد التعديل' }), prod = h('input', { list: 'stProds', value: p.product || '', placeholder: 'اسم المنتج' });
+      const def = new Date(Date.now() + (p.kind === 'ترند' ? 3 : 7) * 864e5 + 3 * 36e5).toISOString().slice(0, 10);
+      const pub = h('input', { type: 'date', value: def }), type = h('select', {}, h('option', { value: '' }, '— من غير —'), TYPES.map(t => h('option', { value: t, selected: p.content_type === t }, t)));
+      const note = h('textarea', { rows: 2, placeholder: 'ملاحظة (اختياري، وإجباري تقريبًا مع الرفض)' });
+      const finF = field('الفكرة بعد التعديل', fin); finF.style.display = 'none';
+      const rest = h('div', {}, field('المنتج', prod), field('ميعاد النشر', pub), field('نوع المحتوى', type));
+      dec.onchange = () => { finF.style.display = dec.value === 'modify' ? '' : 'none'; rest.style.display = dec.value === 'reject' ? 'none' : ''; };
+      const go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'احفظ القرار');
+      go.onclick = () => run(go, msg, 'decide', { id: p.id, decision: dec.value, final_idea: fin.value.trim(), product: prod.value.trim(), publish_date: pub.value, content_type: type.value, note: note.value.trim() }, () => close());
+      close = dialog(pieceInfo(p), prodList(), field('القرار', dec), finF, rest, field('ملاحظة', note), go, msg);
+      return;
+    }
+    const keys = EDITABLE[p.stage] || [], inputs = {};
+    const fields = keys.map(k => {
+      const v = String(p[k] ?? '');
+      const el = k === 'needs_shoot' ? h('select', {}, ['', 'نعم', 'لا'].map(x => h('option', { value: x, selected: v === x }, x || '—')))
+        : k === 'content_type' ? h('select', {}, h('option', { value: '' }, '—'), TYPES.map(t => h('option', { value: t, selected: v === t }, t)))
+        : k === 'publish_date' ? h('input', { type: 'date', value: v.slice(0, 10) })
+        : k === 'product' ? h('input', { list: 'stProds', value: v })
+        : ['brief', 'script', 'caption', 'review_note', 'decision_note'].includes(k) ? h('textarea', { rows: k === 'script' || k === 'brief' ? 6 : 3, value: v })
+        : h('input', { value: v, dir: 'ltr', placeholder: 'https://' });
+      if (el.tagName === 'TEXTAREA') el.value = v;
+      inputs[k] = el;
+      if (k === 'caption') return h('div', {}, field(LABEL[k], el), captionTools(el, () => ({ brandName: ctx.brand?.name, market: ctx.brand?.market || 'sa', extra: ctx.brand?.modules?.content?.hashtags || [], product: inputs.product?.value || p.product || '', type: inputs.content_type?.value || p.content_type || '', date: String(inputs.publish_date?.value || p.publish_date || '').slice(0, 10), title: p.final_idea || '', seasons: brandSeasons(ctx.brand) })));
+      return field(LABEL[k] || k, el);
+    });
+    const vals = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
+    const save = h('button', { class: 'btn' }, '💾 احفظ من غير تسليم'), next = h('button', { class: 'btn primary' }, '➡️ ' + (NEXT[p.stage] || 'سلّم'));
+    // ملف متختار ولسه مااترفعش: الحفظ والتسليم بيرفعوه الأول، فمحدش يسلّم والملف لسه على جهازه
+    let upload = async () => true;
+    save.onclick = async () => { if (await upload()) run(save, msg, 'save', { id: p.id, fields: vals() }, () => { save.disabled = false; msg.textContent = ''; }); };
+    next.onclick = async () => { if (await upload()) run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close()); };
+    // إرجاع بسبب
+    let back = null, backBtn = null;
+    if (BACK[p.stage]) {
+      const why = h('textarea', { rows: 2, placeholder: 'سبب الإرجاع (إجباري)' }), b = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${STAGES[BACK[p.stage]][0]}`);
+      backBtn = b;
+      b.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب سبب الإرجاع'; return; } run(b, msg, 'sendBack', { id: p.id, note: why.value.trim() }, () => close()); };
+      back = h('details', { class: 'card' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, b);
+    }
+    // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
+    let up = null;
+    if (UPLOAD[p.stage]) { const u = uploader(p, UPLOAD[p.stage], msg, [save, next, backBtn]); up = u.el; upload = u.upload; }
+    close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+  }
+  // قطعة مش عندي: نفس الكارت قراية بكل كلامها، ومعاه تبديل الملف لو شغلي ولسه مستني الاعتماد
+  const show = p => {
+    if (canDo(p) && !isPlan(p) && !ctx.viewAs) return open(p);
+    const msg = h('p', { class: 'small', style: 'color:#b3261e' }), text = (l, v) => String(v || '').trim() ? h('div', { class: 'small pre', style: 'margin-top:8px' }, h('b', {}, l + ': '), String(v)) : null;
+    dialog(pieceInfo(p), text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, 'final', msg).el : null, msg);
+  };
+  // ───── قرار سريع من أي مكان القطعة ظاهرة فيه: زرار «اعتمد»، أو سحب الكارت وإفلاته. اللي دوره بس، والسيرفر بيراجع نفس الشرط ─────
+  const OKS = ['new', 'review', 'script_ok', 'final_ok', 'camp_ok'], nameOf = p => String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 80);
+  const mineNow = p => !ctx.viewAs && !isPlan(p) && canDo(p) && !!STAGES[p.stage];
+  const stageName = s => STAGES[s]?.[0] || OFF_STAGES[s] || s;
+  const send1 = async (action, payload, ok) => { try { await api(action, payload); toast(ok); await draw(); } catch (e) { uiError(e.message); } };
+  const forward = async p => {
+    const miss = missingFor(p); if (miss) { toast(`ناقص ${miss}. كمّلها هنا وسلّم.`); return open(p); }
+    const ok = OKS.includes(p.stage), to = nextStage(p);
+    if (!await uiConfirm(ok ? `تعتمد «${nameOf(p)}»؟\nهتتنقل لـ«${stageName(to)}» وتوصل للي عليه الدور.` : `تسلّم «${nameOf(p)}»؟\nهتتنقل لـ«${stageName(to)}» وتوصل للي عليه الدور.`, { ok: ok ? 'اعتمد' : 'سلّم' })) return;
+    if (p.stage === 'new') { const pub = String(p.publish_date || '').slice(0, 10) || new Date(Date.now() + (p.kind === 'ترند' ? 3 : 7) * 864e5 + 3 * 36e5).toISOString().slice(0, 10);
+      return send1('decide', { id: p.id, decision: 'approve', final_idea: '', product: p.product, publish_date: pub, content_type: p.content_type || '', note: '' }, 'اعتمدتها ✓'); }
+    return send1('advance', { id: p.id, fields: {} }, ok ? 'اعتمدتها ✓' : 'اتسلّمت ✓');
+  };
+  const backward = async p => { const no = p.stage === 'new', why = await uiPrompt(no ? `ليه «${nameOf(p)}» مرفوضة؟` : `إيه المطلوب تعديله في «${nameOf(p)}»؟`, '', { long: true, ok: no ? 'ارفضها' : 'رجّعها', check: v => String(v || '').trim() ? '' : 'اكتب السبب' });
+    if (!String(why || '').trim()) return;
+    return no ? send1('decide', { id: p.id, decision: 'reject', note: why.trim() }, 'اترفضت') : send1('sendBack', { id: p.id, note: why.trim() }, 'رجعت للتعديل'); };
+  const zones = (p, who) => {
+    if (ctx.viewAs || !STAGES[p.stage] || isPlan(p)) return [];
+    if (!mineNow(p)) return [{ id: 'no', locked: true, label: `🔒 دورها عند ${who?.(STAGES[p.stage][1]) || 'المختص'}` }];
+    const ok = OKS.includes(p.stage), to = nextStage(p);
+    return [{ id: 'go', tone: 'ok', stage: to, label: ok ? '✅ اعتمد' : `➡️ ${NEXT[p.stage] || 'سلّم'}` }, ...(p.stage === 'new' ? [{ id: 'back', tone: 'bad', label: '✕ ارفضها' }] : BACK[p.stage] ? [{ id: 'back', tone: 'bad', stage: BACK[p.stage], label: `↩️ رجّعها لـ ${stageName(BACK[p.stage])}` }] : [])];
+  };
+  const drag = (el, p, who) => dragWork(el, () => zones(p, who), z => (z.id === 'go' ? forward(p) : backward(p)));
+  const quick = p => mineNow(p) && OKS.includes(p.stage) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '✅ اعتمد') : null;
+  const cell = (p, o, who) => drag(workCell(p, ctx, { quick: quick(p), onclick: () => show(p), title: nameOf(p), ...o }), p, who);
+  return { open, show, canDo, canSwap, swapWork, dialog, field, run, cell, drag, quick };
+}
+
 export async function render(ctx) {
   const { store } = ctx;
   const root = h('div', {}, h('div', { class: 'loading' }, 'بيحمّل من الاستوديو…'));
@@ -141,16 +283,13 @@ export async function render(ctx) {
     try {
       const R = await remoteDb(store, 'studio', ctx.brand, ctx.member?.email);
       const api = studioApi(ctx, R);
-      let prods = [], items = null;
-      if (ctx.brand?.modules?.products?.enabled) store.mdocs(ctx.brand.id, 'products', 'items').then(l => { items = l; prods = [...new Set(l.filter(i => !i.deleted).map(i => i.name).filter(Boolean))].slice(0, 800); }).catch(() => {});
       const em = String(ctx.viewAs?.email || R.email || '').toLowerCase(); // «شوف بعينه»: الشاشة قراية بس أصلاً
       const me = await R.one('rows', 'team__' + em);
       if (!me) return root.replaceChildren(empty('إيميلك مش في فريق الاستوديو.'));
       const roles = rolesOf(me), admin = roles.includes('admin');
-      const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
-      const canDo = canDoWith(roles);
+      const { open, canDo, canSwap, swapWork, dialog, field, run, cell, drag, quick } = pieceDesk(ctx, R, api, roles, () => draw());
       const readIdeas = async () => piecesFrom(await R.list('rows', R.F.where('s', '==', 'الأفكار')));
-      let shown = '', readAt = 0;
+      let shown = '', readAt = 0, mineF = '';
       let team = null;
       const loadTeam = async () => { team ||= (await R.list('rows', R.F.where('s', '==', 'الفريق')).catch(() => [])).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) })); };
       const draw = async () => {
@@ -159,15 +298,8 @@ export async function render(ctx) {
       const live = ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
       const mine = live.filter(canDo);
       const late = p => { const d = p.deadlines?.[p.stage]; return d && String(d).slice(0, 10) < today; };
-      const card = p => h('div', { class: 'ff-order wk-item' + (origin(p) === 'team' ? ' team-idea-card' : '') }, workCover(p), h('div', { class: 'wk-txt' },
-        h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), teamChip(p), late(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
-        h('div', { class: 'small muted' }, [p.id, STAGES[p.stage][0], p.content_type, p.product, days(p.stage_since) != null ? `في المرحلة من ${days(p.stage_since)} يوم` : '',
-          p.deadlines?.[p.stage] ? 'الموعد ' + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ')),
-        p.review_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '↩️ ', String(p.review_note)) : null,
-        h('div', { class: 'ff-files' },
-          ctx.viewAs ? null : h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها'),
-          folderBtn(p),
-          p.files_link !== p.folder ? linkBtn(p.files_link, '🔗 الملفات') : null)));
+      const card = p => cell(p, { late: late(p), day: p.publish_date ? 'نشر ' + String(p.publish_date).slice(8, 10).replace(/^0/, '') + '/' + String(p.publish_date).slice(5, 7).replace(/^0/, '') : '',
+        sub: [late(p) ? '⏰ متأخر' : '', STAGES[p.stage][0], p.content_type, days(p.stage_since) ? `عندك من ${days(p.stage_since)} يوم` : '', origin(p) === 'team' ? '💡 ' + String(p.created_by_name || 'الفريق') : ''].filter(Boolean).join(' · '), note: p.review_note ? '↩️ ' + String(p.review_note).slice(0, 120) : '' });
       if (ctx.board) return drawBoard(live, late);
       if (ctx.myIdeas) return drawMyIdeas(ideas);
       const plans = planGroups(mine, today), work = mine.filter(p => !isPlan(p)), lateN = work.filter(late).length + plans.filter(g => g.late).length;
@@ -178,14 +310,19 @@ export async function render(ctx) {
         h('div', { class: 'small muted' }, [days(g.since) != null ? `عندك من ${days(g.since)} يوم` : '', dueText(g.due, g.late)].filter(Boolean).join(' · ')),
         h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : ''].filter(Boolean).join('، و')}.`),
         h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, { plan_draft: '✏️ افتح الخطة وعدّلها', plan_review: '✏️ افتح الخطة وراجعها وعدّلها', plan_ok: '✅ افتح الخطة واعتمدها' }[g.stage])));
-      const byStage = Object.keys(STAGES).map(k => [k, work.filter(p => p.stage === k)]).filter(([, l]) => l.length);
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
+      // فلتر بالمطلوب عمله (فلترة، اعتماد، تصميم…)، والأقسام ترتيبها ثابت
+      const stages = Object.keys(STAGES).map(k => [k, work.filter(p => p.stage === k).length]).filter(([, n]) => n); if (!stages.some(([k]) => k === mineF)) mineF = '';
+      const chips = h('div', { class: 'pg-f', style: 'margin-top:10px' }), secs = h('div', {});
+      const fill = () => {
+        chips.replaceChildren(...(stages.length > 1 ? [['', work.length], ...stages].map(([k, n]) => h('button', { type: 'button', class: k === mineF ? 'on' : '', 'aria-pressed': String(k === mineF), onclick: () => { mineF = k; fill(); } }, `${k ? STAGES[k][0] : 'الكل'} ${n}`)) : []));
+        const parts = MINE_ORDER.map(([id, name]) => [id, name, work.filter(p => mineKind(p) === id && (!mineF || p.stage === mineF))]).filter(([id, , l]) => l.length || id === 'plan' && plans.length && !mineF);
+        secs.replaceChildren(...(parts.length ? parts.map(([id, name, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${name} (${l.length + (id === 'plan' && !mineF ? plans.length : 0)})`)),
+          id === 'plan' && !mineF ? plans.map(planCard) : null, l.length ? h('div', { class: 'pg' }, l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card)) : null)) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]));
+      };
+      fill();
       root.replaceChildren(
-        h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${work.length + plans.length}`), lateN ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${lateN} متأخر`) : null,
-          h('div', { class: 'muted small' }, 'الاعتماد والإرجاع والتسليم ورفع الملفات من هنا على طول. الخطة الشهرية والكامبينات ليهم تابات لوحدهم.')),
-        ...plans.map(planCard),
-        ...(byStage.length || plans.length ? byStage.map(([k, l]) => h('details', { class: 'card', open: true }, h('summary', {}, h('strong', {}, `${STAGES[k][0]} (${l.length})`)),
-          l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(card))) : [h('div', { class: 'card' }, empty('مفيش حاجة مستنياك دلوقتي ✓'))]),
+        h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${work.length + plans.length}`), lateN ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${lateN} متأخر`) : null, chips), secs,
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
       };
       // ───── «أفكاري»: الأفكار اللي الشخص كتبها، وصلت فين، وإضافة فكرة جديدة ─────
@@ -209,12 +346,7 @@ export async function render(ctx) {
           h('div', { class: 'card' }, h('strong', {}, `أفكاري: ${my.length}`), h('div', { class: 'chips' },
             h('span', { class: 'chip' }, `مستنية قرار: ${n(p => p.stage === 'new')}`), h('span', { class: 'chip' }, `شغالة: ${n(p => STAGES[p.stage] && p.stage !== 'new')}`),
             h('span', { class: 'chip' }, `اتنشرت: ${n(p => ['published', 'camp_done'].includes(p.stage))}`), h('span', { class: 'chip' }, `مرفوضة: ${n(p => p.stage === 'rejected')}`))),
-          my.length ? h('div', { class: 'card' }, my.map(p => h('div', { class: 'ff-order' },
-            h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), h('span', { class: 'chip', style: tone(p) }, label(p))),
-            h('div', { class: 'small muted' }, [p.id, p.kind, String(p.created_at).slice(0, 10), p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
-            p.decision_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '💬 ', String(p.decision_note)) : null,
-            h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل والسجل'),
-              linkBtn(p.post_link, '🔗 المنشور')))))
+          my.length ? h('div', { class: 'pg' }, my.map(p => cell(p, { quick: null, sub: h('span', { style: tone(p) }, label(p)), day: String(p.created_at).slice(0, 10), note: p.decision_note ? '💬 ' + String(p.decision_note).slice(0, 120) : '' })))
             : h('div', { class: 'card' }, empty('لسه ماكتبتش أفكار. أي ترند أو فكرة تشوفها ضيفها من فوق.')));
       };
       // ───── لوحة خط الإنتاج (الكانبان): كل القطع بمراحلها، عند مين، والمتأخر ─────
@@ -223,8 +355,9 @@ export async function render(ctx) {
         await loadTeam();
         const owners = k => team.filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name);
         const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!onlyTeam || origin(p) === 'team') && (!who || owners(p.stage).includes(who));
-        const mini = p => h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
-          workCover(p, 'wk-wide'), teamChip(p),
+        const roleWho = r => team.filter(t => t.roles.includes(r)).map(t => t.name).join('، ');
+        const mini = p => drag(h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
+          look(p, ctx, { cls: 'wk-wide' }), teamChip(p),
           h('b', {}, String(p.final_idea || p.summary || p.id).slice(0, 110)),
           h('div', { class: 'small muted' }, [p.id, p.content_type, p.product, days(p.stage_since) != null ? days(p.stage_since) + ' يوم' : '', p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
           late(p) ? h('div', { class: 'small', style: 'color:#b3261e' }, '⏰ متأخر عن ' + String(p.deadlines[p.stage]).slice(0, 10)) : null,
@@ -233,14 +366,15 @@ export async function render(ctx) {
               : canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
               : h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل'),
             canSwap(p) ? h('button', { class: 'btn small', onclick: () => swapWork(p) }, '🔄 بدّل الملف') : null,
-            folderBtn(p, '📁')));
+            quick(p), folderBtn(p, '📁'))), p, roleWho);
         const cols = h('div', { class: 'kb' });
         const fill = () => {
           const shown = live.filter(hit);
-          cols.replaceChildren(...Object.keys(STAGES).map(k => [k, shown.filter(p => p.stage === k)]).filter(([k, l]) => l.length || !k.startsWith('plan_') && !k.startsWith('camp_')).map(([k, l]) =>
-            h('div', { class: 'kb-col' }, h('div', { class: 'kb-head' }, h('b', {}, STAGES[k][0]), h('span', { class: 'chip' }, String(l.length))),
+          cols.replaceChildren(...Object.keys(STAGES).map(k => [k, shown.filter(p => p.stage === k)]).filter(([, l]) => l.length).map(([k, l]) => // المراحل الفاضية مابتاخدش مكان
+            h('div', { class: 'kb-col', 'data-stage': k }, h('div', { class: 'kb-head' }, h('b', {}, STAGES[k][0]), h('span', { class: 'chip' }, String(l.length))),
               h('div', { class: 'small muted', style: 'margin-bottom:6px' }, owners(k).join('، ') || '—'),
               ...l.sort((a, b) => (late(b) - late(a)) || String(a.stage_since).localeCompare(String(b.stage_since))).map(mini))));
+          if (!shown.length) cols.replaceChildren(empty('مفيش قطع هنا دلوقتي.'));
           sum.textContent = `${shown.length} قطعة شغالة · ${shown.filter(late).length} متأخرة`;
         };
         const sum = h('span', { class: 'muted small' });
@@ -252,102 +386,6 @@ export async function render(ctx) {
           h('label', { class: 'small' }, h('input', { type: 'checkbox', checked: onlyTeam, onchange: e => { onlyTeam = e.target.checked; fill(); } }), ' 💡 أفكار الفريق بس'), sum), cols);
         fill();
       };
-      // ───── حوار القطعة: الإجراءات حسب المرحلة ─────
-      const dialog = (...kids) => { const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); };
-        d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), ...kids.filter(Boolean)); document.body.append(d); d.showModal(); return close; };
-      const field = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
-      const prodList = () => h('datalist', { id: 'stProds' }, prods.map(n => h('option', { value: n })));
-      const run = async (btn, msg, action, payload, done) => {
-        btn.disabled = true; msg.textContent = 'بيحفظ في الاستوديو…';
-        try { await api(action, payload); done(); toast('اتحفظ ✓'); await draw(); }
-        catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; }
-      };
-      const uploader = (p, sub, msg, others = []) => {
-          const f = h('input', { type: 'file', multiple: R.native }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر'), st = h('div', { class: 'small', role: 'status', style: 'margin-top:8px' });
-          const btns = [ub, ...others].filter(Boolean), has = R.native && workFiles(p).length > 0 && sub === 'final';
-          // فيه شغل مرفوع قبل كده: الجديد بيحل محله في الخطة، إلا لو قال إنه زيادة عليه
-          const swap = has ? h('input', { type: 'checkbox', checked: true }) : null; let first = true;
-          const one = async (file, tag) => {
-            if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند، وبعدين يتسجل على القطعة
-              const show = x => { st.textContent = `⏳ بيرفع ${tag}… ${Math.round(x * 100)}%، سيب الصفحة مفتوحة`; }; show(0);
-              const fl = await send(api, file, { id: p.id, sub }, show);
-              const preview = await previewOf(file);
-              return api('libAdd', { ...fl, id: p.id, sub, orig: file.name, ...(preview ? { preview } : {}), ...(swap ? (first && swap.checked ? { swap: true } : !swap.checked ? { add: true } : {}) : {}) }).then(r => { first = false; return r; });
-            }
-            if (file.size > 40e6) throw new Error('الملف أكبر من 40 ميجا. ارفعه على الفولدر من الدرايف وحط اللينك.');
-            const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-            return api('uploadAsset', { id: p.id, sub, name: file.name, mime: file.type, data });
-          };
-          let left = [];
-          f.onchange = () => { left = [...f.files]; st.textContent = ''; };
-          const upload = async () => {
-            if (!left.length) return true;
-            msg.textContent = ''; btns.forEach(b => { b.disabled = true; }); f.disabled = true;
-            const lock = await navigator.wakeLock?.request('screen').catch(() => null); // الشاشة لو قفلت على الموبايل الرفع بيقف
-            const total = left.length;
-            try {
-              while (left.length) { await one(left[0], total > 1 ? `ملف ${total - left.length + 1} من ${total}` : 'الملف'); left.shift(); } // اللي اترفع مايتعادش لو اللي بعده وقف
-              f.value = ''; st.textContent = `✅ اترفع ${total > 1 ? total + ' ملفات' : 'الملف'} واتسجّل على القطعة`; return true;
-            } catch (e) { st.textContent = ''; msg.textContent = '⚠️ الرفع وقف: ' + e.message + (total > 1 ? ` (اترفع ${total - left.length} من ${total})` : '') + '. دوس تاني يكمّل.'; if (!msg.isConnected) toast(msg.textContent); return false; }
-            finally { lock?.release().catch(() => {}); btns.forEach(b => { b.disabled = false; }); f.disabled = false; }
-          };
-          ub.onclick = async () => { if (!left.length) { msg.textContent = 'اختار ملف الأول'; return; } if (await upload()) draw().catch(() => {}); };
-          const el = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, swap ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, swap, h('span', {}, 'بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.')) : null, ub, st);
-          return { el, upload };
-      };
-      // المصمم يبدّل شغله وهو مستني الاعتماد، من غير ما القطعة ترجعله
-      const canSwap = p => R.native && !ctx.viewAs && p.stage === 'final_ok' && !canDo(p) && roles.includes('designer');
-      const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), uploader(p, 'final', msg).el, msg); };
-      function open(p) {
-        const msg = h('p', { class: 'small', style: 'color:#b3261e' });
-        let close;
-        if (p.stage === 'new') {
-          const dec = h('select', {}, h('option', { value: 'approve' }, 'معتمدة زي ما هي'), h('option', { value: 'modify' }, 'معدّلة على شغلنا'), h('option', { value: 'reject' }, 'مرفوضة'));
-          const fin = h('textarea', { rows: 3, placeholder: 'الفكرة بعد التعديل' }), prod = h('input', { list: 'stProds', value: p.product || '', placeholder: 'اسم المنتج' });
-          const def = new Date(Date.now() + (p.kind === 'ترند' ? 3 : 7) * 864e5 + 3 * 36e5).toISOString().slice(0, 10);
-          const pub = h('input', { type: 'date', value: def }), type = h('select', {}, h('option', { value: '' }, '— من غير —'), TYPES.map(t => h('option', { value: t, selected: p.content_type === t }, t)));
-          const note = h('textarea', { rows: 2, placeholder: 'ملاحظة (اختياري، وإجباري تقريبًا مع الرفض)' });
-          const finF = field('الفكرة بعد التعديل', fin); finF.style.display = 'none';
-          const rest = h('div', {}, field('المنتج', prod), field('ميعاد النشر', pub), field('نوع المحتوى', type));
-          dec.onchange = () => { finF.style.display = dec.value === 'modify' ? '' : 'none'; rest.style.display = dec.value === 'reject' ? 'none' : ''; };
-          const go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'احفظ القرار');
-          go.onclick = () => run(go, msg, 'decide', { id: p.id, decision: dec.value, final_idea: fin.value.trim(), product: prod.value.trim(), publish_date: pub.value, content_type: type.value, note: note.value.trim() }, () => close());
-          close = dialog(pieceInfo(p), prodList(), field('القرار', dec), finF, rest, field('ملاحظة', note), go, msg);
-          return;
-        }
-        const keys = EDITABLE[p.stage] || [], inputs = {};
-        const fields = keys.map(k => {
-          const v = String(p[k] ?? '');
-          const el = k === 'needs_shoot' ? h('select', {}, ['', 'نعم', 'لا'].map(x => h('option', { value: x, selected: v === x }, x || '—')))
-            : k === 'content_type' ? h('select', {}, h('option', { value: '' }, '—'), TYPES.map(t => h('option', { value: t, selected: v === t }, t)))
-            : k === 'publish_date' ? h('input', { type: 'date', value: v.slice(0, 10) })
-            : k === 'product' ? h('input', { list: 'stProds', value: v })
-            : ['brief', 'script', 'caption', 'review_note', 'decision_note'].includes(k) ? h('textarea', { rows: k === 'script' || k === 'brief' ? 6 : 3, value: v })
-            : h('input', { value: v, dir: 'ltr', placeholder: 'https://' });
-          if (el.tagName === 'TEXTAREA') el.value = v;
-          inputs[k] = el;
-          if (k === 'caption') return h('div', {}, field(LABEL[k], el), captionTools(el, () => ({ brandName: ctx.brand?.name, market: ctx.brand?.market || 'sa', extra: ctx.brand?.modules?.content?.hashtags || [], product: inputs.product?.value || p.product || '', type: inputs.content_type?.value || p.content_type || '', date: String(inputs.publish_date?.value || p.publish_date || '').slice(0, 10), title: p.final_idea || '', seasons: brandSeasons(ctx.brand) })));
-          return field(LABEL[k] || k, el);
-        });
-        const vals = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
-        const save = h('button', { class: 'btn' }, '💾 احفظ من غير تسليم'), next = h('button', { class: 'btn primary' }, '➡️ ' + (NEXT[p.stage] || 'سلّم'));
-        // ملف متختار ولسه مااترفعش: الحفظ والتسليم بيرفعوه الأول، فمحدش يسلّم والملف لسه على جهازه
-        let upload = async () => true;
-        save.onclick = async () => { if (await upload()) run(save, msg, 'save', { id: p.id, fields: vals() }, () => { save.disabled = false; msg.textContent = ''; }); };
-        next.onclick = async () => { if (await upload()) run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close()); };
-        // إرجاع بسبب
-        let back = null, backBtn = null;
-        if (BACK[p.stage]) {
-          const why = h('textarea', { rows: 2, placeholder: 'سبب الإرجاع (إجباري)' }), b = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${STAGES[BACK[p.stage]][0]}`);
-          backBtn = b;
-          b.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب سبب الإرجاع'; return; } run(b, msg, 'sendBack', { id: p.id, note: why.value.trim() }, () => close()); };
-          back = h('details', { class: 'card' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, b);
-        }
-        // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
-        let up = null;
-        if (UPLOAD[p.stage]) { const u = uploader(p, UPLOAD[p.stage], msg, [save, next, backBtn]); up = u.el; upload = u.upload; }
-        close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
-      }
       await draw();
       // الصفحة المفتوحة بتتحدّث لوحدها لو حد تاني اعتمد أو سلّم: لما الشخص يرجع لها وكل 5 دقايق. مش وهو فاتح قطعة أو بيكتب
       const fresh = async () => {
