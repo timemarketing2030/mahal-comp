@@ -162,7 +162,7 @@ async function route() {
   // «صفحتي» ومستوى المنصة (لأي حد عنده براند واحد على الأقل): الأقسام العامة بره البراندات
   if (brandId === 'all' && ctx.brands.length > 0) {
     ctx.brand = null; applyTheme(null);
-    const ws = modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace');
+    const ws = modulesFor(ctx.member, { id: 'all', modules: {} }).filter(m => m.scope === 'workspace' && (!m.workIn || workBrands(ctx.member, ctx.brands, m.workIn).length > 1));
     // «صفحتي» أول حاجة (ترحيب + مهامي، والمالك نظرة على البراندات)، وبعدها باقي أقسام المنصة
     // أقسام البراند اللي بتفتح من هنا باختيار البراند (hubPick): بتظهر لو الشخص ليه القسم ده في براند واحد على الأقل
     const pickBrands = m => ctx.brands.filter(b => modulesFor(ctx.member, b).some(x => x.id === m.id));
@@ -182,7 +182,7 @@ async function route() {
         return;
       }
       const m = await mod.load();
-      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route, openBrand }));
+      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route, openBrand, brandModule }));
     } catch (e) { console.error(e); main.replaceWith(openFail(e, 'حصلت مشكلة: ')); }
     return;
   }
@@ -215,7 +215,7 @@ async function route() {
   renderShell(brand, mods, main, mod);
   try {
     const el = await (mod.hubOne ? renderModule(mod, hubHome(mod) || brand, tab, brand) : renderModule(mod, brand, tab));
-    main.replaceWith(...[sameElsewhere(mod, brand), el].filter(Boolean));
+    main.replaceWith(el);
   } catch (e) {
     console.error(e);
     main.replaceWith(openFail(e, 'حصلت مشكلة في فتح القسم: '));
@@ -251,13 +251,6 @@ function firstRun() {
     h('p', {}, 'المنصة لسه فاضية. ضيف أول براند. كل براند منفصل ببياناته وإعداداته، وتضيف الباقي بعدين من الإدارة.'), templates);
 }
 
-// نفس القسم شغله في أكتر من براند: شريط ينقله بينهم من غير ما يرجع لـ«صفحتي»
-function sameElsewhere(mod, brand) {
-  const bs = workBrands(ctx.member, ctx.brands, mod.id);
-  return bs.length > 1 && bs.some(b => b.id === brand.id) ? h('nav', { class: 'chips pick-brand', 'aria-label': `${navOf(mod).name} في باقي البراندات` },
-    bs.map(b => h('a', { class: 'btn small' + (b.id === brand.id ? ' primary' : ''), href: `#/${b.id}/${mod.id}`, 'aria-current': b.id === brand.id ? 'page' : null }, brandLogo(b, 18), ' ', b.name))) : null;
-}
-
 const opened = new Set();
 
 // دخول واحد للأنظمة القديمة اللي بتفتح جوه إطار: النظام بيطلب مفتاح، والسيرفر بيدّيه لنفس الشخص بإيميله.
@@ -280,6 +273,8 @@ function hubHome(mod) {
   const bs = ctx.brands.filter(b => modulesFor(ctx.member, b, { raw: true }).some(x => x.id === mod.id));
   return bs.find(x => x.modules?.[mod.id]?.home) || bs[0];
 }
+// شاشة قسم براند جوه شاشة مجمّعة (زي «تجهيز الطلبات المجمّع»)، من غير ما نسيب مستوى «كل البراندات»
+const brandModule = (id, brand) => { setCurrency(brand.currency); setStore(brand); return renderModule(moduleById(id), brand); };
 // focus: القسم مفتوح من جوه براند معيّن (hubOne)، فبيعرض شغل البراند ده بس
 async function renderModule(mod, brand, tab = null, focus = null) {
   const role = roleIn(ctx.member, brand.id, mod.id);
