@@ -328,3 +328,28 @@ test('أرباح الأقسام: سيلز متأكد ← بلوجر ← إعلا
   assert.equal(S.store.orders, 3);
   assert.equal(r.byInf.p1.revenue, 200);
 });
+
+test('تكلفة ووكومرس: خانة ووكومرس نفسه الأول، والصفر يعني مش مكتوبة، ونفس الحساب في المنتجات', async () => {
+  const P = await import('../src/products.js');
+  const core = v => ({ id: 1, name: 'x', price: '57', cost_of_goods_sold: { values: [{ defined_value: v || null, effective_value: v }], total_value: v } });
+  const cases = [[core(33), 33], [core(0), null], [{ ...core(0), meta_data: [{ key: '_wc_cog_cost', value: '20' }] }, 20], [{ ...core(33), meta_data: [{ key: '_wc_cog_cost', value: '20' }] }, 33],
+    [{ id: 1, name: 'x', price: '5', meta_data: [{ key: '_purchase_price', value: '' }] }, null]];
+  for (const [p, want] of cases) { assert.equal(productCostDoc.woocommerce(p).cost, want); assert.equal(P.fromChannel.woocommerce(p).cost, want); }
+});
+
+test('المقاس من غير تكلفة بياخد تكلفة منتجه الأساسي', () => {
+  const p = { id: 7, name: 'عطر', price: '80', cost_of_goods_sold: { total_value: 30 } };
+  const v = (id, c) => acc.variationCostDoc({ id, price: '80', attributes: [{ option: '50 مل' }], cost_of_goods_sold: { total_value: c } }, p);
+  const idx = costIndex([productCostDoc.woocommerce(p), v(71, 0), v(72, 45)]);
+  const cogs = ref => orderCogs({ channel: 'woocommerce', items: [{ productRef: ref, qty: 2, name: '-' }] }, idx).cogs;
+  assert.equal(cogs('71'), 60); assert.equal(cogs('72'), 90); assert.equal(v(72, 45).name, 'عطر - 50 مل');
+});
+
+test('البكج ومكوناته: التكلفة مرة واحدة', () => {
+  const c = (ref, cost) => ({ channel: 'woocommerce', ref, cost });
+  const items = [{ productRef: '1', qty: 1, name: 'بكج', bundle: 'pack' }, { productRef: '2', qty: 1, name: 'أ', bundle: 'part' }, { productRef: '3', qty: 1, name: 'ب', bundle: 'part' }, { productRef: '4', qty: 2, name: 'ج' }];
+  const run = costs => orderCogs({ channel: 'woocommerce', items }, costIndex(costs));
+  assert.equal(run([c('1', 150), c('2', 80), c('3', 70), c('4', 10)]).cogs, 170);
+  const noPack = run([c('2', 80), c('3', 70), c('4', 10)]);
+  assert.equal(noPack.cogs, 170); assert.equal(noPack.missing.length, 0);
+});

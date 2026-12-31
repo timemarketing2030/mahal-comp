@@ -44,6 +44,18 @@ export const skuKey = s => text(s).toLowerCase();
 // معرّف المنتج في الكتالوج من الكود (المستند بيتسمى بيه)
 export const itemId = sku => text(sku).replace(/[\/\s#?]+/g, '_').slice(0, 120);
 
+// تكلفة منتج ووكومرس: خانة «التكلفة» بتاعة ووكومرس نفسه (cost_of_goods_sold، من نسخة 10)، وبعدها مفاتيح إضافات التكلفة المشهورة.
+// لو الخانة فاضية ووكومرس بيرجّع total_value = 0، فالصفر هنا معناه «مش مكتوبة» مش «ببلاش».
+// نفس wooCost في functions/src/accounting.js (الاختبار بيتأكد إنهم متطابقين).
+const WOO_COST_KEYS = ['_wc_cog_cost', '_alg_wc_cog_cost', '_purchase_price', '_cogs_total_value', 'yith_cog_cost'];
+export function wooCost(p) {
+  const core = Number(p?.cost_of_goods_sold?.total_value);
+  if (core > 0) return r2(core);
+  const meta = Object.fromEntries((p?.meta_data || []).map(m => [m.key, m.value]));
+  for (const k of WOO_COST_KEYS) { const v = meta[k] == null || meta[k] === '' ? NaN : Number(meta[k]); if (isFinite(v)) return r2(v); }
+  return null;
+}
+
 // ─────────── من المنصة للمنتج الموحّد ───────────
 export const fromChannel = {
   salla(p, { taxPct = 0 } = {}) {
@@ -75,13 +87,12 @@ export const fromChannel = {
   },
   woocommerce(p, { taxPct = 0 } = {}) {
     const meta = Object.fromEntries((p.meta_data || []).map(m => [m.key, m.value]));
-    const c = meta._wc_cog_cost ?? meta._alg_wc_cog_cost ?? meta._purchase_price ?? null;
     const regular = r2(p.regular_price) ?? r2(p.price);
     return {
       ref: String(p.id), channel: 'woocommerce', sku: p.sku || null, name: text(stripHtml(p.name)),
       category: (p.categories || [])[0]?.name || null, categories: (p.categories || []).map(x => ({ id: String(x.id), name: x.name || '' })),
       price: withTax(regular, taxPct), salePrice: p.sale_price ? withTax(r2(p.sale_price), taxPct) : null,
-      cost: c == null || c === '' ? null : r2(c),
+      cost: wooCost(p),
       qty: p.manage_stock ? (toNum(p.stock_quantity) ?? 0) : null,
       weight: r2(p.weight), subtitle: stripHtml(p.short_description) || null, description: p.description || '',
       seoTitle: meta.rank_math_title || meta._yoast_wpseo_title || null, seoDesc: meta.rank_math_description || meta._yoast_wpseo_metadesc || null, seoSlug: p.slug || null,
@@ -350,6 +361,18 @@ export function match(items, remotes, channel, opts = null) {
   }
   const onlyRemote = remotes.filter(r => !used.has(String(r.ref)));
   return { rows, onlyRemote };
+}
+
+// التكلفة الفاضية في الكتالوج بتتاخد من المتجر الأساسي (سلة/ووكومرس) للعرض والربح بس: storeCost = المكتوب على المتجر، ومابتتحفظش في الكتالوج
+export function withStoreCost(items, remotes) {
+  const byRef = new Map(), bySku = new Map();
+  for (const r of remotes) if (CAPS[r.channel]?.primary && r.cost != null) { byRef.set(`${r.channel}_${r.ref}`, r.cost); if (r.sku) bySku.set(skuKey(r.sku), r.cost); }
+  return items.map(it => {
+    if (it.cost != null) return it;
+    const ch = Object.keys(it.links || {}).find(c => byRef.has(`${c}_${it.links[c]?.ref}`));
+    const c = ch ? byRef.get(`${ch}_${it.links[ch].ref}`) : it.sku ? bySku.get(skuKey(it.sku)) : null;
+    return c == null ? it : { ...it, cost: c, storeCost: c };
+  });
 }
 
 // ─────────── «وزن تاني» = خيار جوه المنتج الأساسي ───────────

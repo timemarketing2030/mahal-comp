@@ -69,7 +69,8 @@ import { brandTeamHandlers } from './brand-team.js';
 import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
-import { pullChannel, pushChannel, loadCatalog, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
+import { pullChannel, pushChannel, fetchDriveImages, uploadDriveImage, SUPPORTED as PRODUCT_CHANNELS } from './products-sync.js';
+import { syncBrandCosts, serverEmail } from './costs-sync.js';
 import { canImages, loadCfg as journeyCfg } from './journey-fn.js';
 import * as J from './journey.js';
 import { channelMeta } from './channel-meta.js';
@@ -1901,95 +1902,11 @@ export const syncCosts = onCall({ region: 'europe-west1', timeoutSeconds: 300, m
   const { brandId } = req.data || {};
   const who = await accRole(req.auth, brandId);
   if (!ACC_EDIT.includes(who.role)) throw new HttpsError('permission-denied', 'تحديث التكلفة للمحاسب أو المدير.');
-  const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data();
-  const cfg = brand?.modules?.accounting || {};
-  const C = `${WS}/brands/${brandId}/m/accounting/costs`;
-  const existing = new Map((await db.collection(C).get()).docs.map(d => [d.id, d.data()]));
-  const out = { channels: {}, sheet: null, products: null, catalog: null };
-
-  // المصادر الخارجية بالكود: كتالوج المنتجات اللي جوه المنصة الأول، وبعده نظام المنتجات القديم (لو متحدد)، وبعده شيت التسعير
-  const sheet = new Map();
-  try {
-    const cat = await loadCatalog(db, `${WS}/brands/${brandId}`);
-    let n = 0;
-    for (const it of cat) if (it.sku && it.cost != null && it.cost > 0) { sheet.set(String(it.sku).trim().toLowerCase(), { sku: it.sku, name: it.name, cost: it.cost, source: 'catalog' }); n++; }
-    out.catalog = { rows: n, error: null };
-  } catch (e) { out.catalog = { rows: 0, error: e.message }; }
-  if (cfg.productsCollection) {
-    try {
-      const snap = await getFirestore().collection(String(cfg.productsCollection).trim()).get();
-      const list = acc.productsCosts(snap.docs.map(d => ({ id: d.id, data: d.data() })), { skuField: cfg.productsSkuField || 'sku', costField: cfg.productsCostField || 'cost' });
-      for (const x of list) if (!sheet.has(x.sku.toLowerCase())) sheet.set(x.sku.toLowerCase(), { ...x, source: 'products' });
-      out.products = { rows: list.length, error: null };
-    } catch (e) { out.products = { rows: 0, error: e.message }; }
-  }
-  if (cfg.pricingSheet) {
-    try {
-      const id = acc.sheetIdOf(cfg.pricingSheet);
-      if (!id) throw new Error('لينك شيت التسعير غلط.');
-      const rows = await readSheet(id, cfg.pricingTab);
-      let n = 0;
-      for (const x of acc.parsePricing(rows, { skuCol: cfg.pricingSkuCol, costCol: cfg.pricingCostCol, nameCol: cfg.pricingNameCol })) {
-        n++; const k = x.sku.toLowerCase(); if (!sheet.has(k)) sheet.set(k, { ...x, source: 'sheet' });
-      }
-      out.sheet = { rows: n, error: null };
-    } catch (e) { out.sheet = { rows: 0, error: e.message }; }
-  }
-  out.matched = 0;
-
-  // المنتجات من المنصات
-  const seenSku = new Set();
-  const writes = [];
-  for (const ch of brand?.channels || []) {
-    if (ch.status !== 'live' || !ch.secretKey || !acc.productCostDoc[ch.type]) continue;
-    let n = 0, withCost = 0, error = null;
-    try {
-      const s = await resolveSecret((await db.doc(`${WS}/secrets/${ch.secretKey}`).get()).data());
-      for await (const page of productPages(ch.type, s)) for (const p of page) {
-        const d = acc.productCostDoc[ch.type](p);
-        const key = String(d.sku || '').trim().toLowerCase();
-        const fromSheet = key ? sheet.get(key) : null;
-        if (fromSheet) { seenSku.add(key); out.matched++; }
-        const m = acc.mergeCost(d, existing.get(d.id), fromSheet);
-        writes.push([d.id, { ...d, ...m, platformCost: d.cost }]);
-        n++; if (m.cost != null) withCost++;
-      }
-    } catch (e) { error = e.message; }
-    out.channels[ch.type] = { products: n, withCost, error };
-  }
-  // أكواد في الشيت مش لاقيين منتجها في المنصات (زي منتج متباع من أمازون): تتحط بالكود
-  for (const [key, x] of sheet) {
-    if (seenSku.has(key)) continue;
-    const id = 'sku_' + key.replace(/[^a-z0-9_-]/gi, '_').slice(0, 80);
-    const m = acc.mergeCost(null, existing.get(id), x);
-    writes.push([id, { id, ref: null, channel: null, sku: x.sku, name: x.name || existing.get(id)?.name || x.sku, price: null, ...m }]);
-  }
-  for (let i = 0; i < writes.length; i += 400) {
-    const batch = db.batch();
-    for (const [id, d] of writes.slice(i, i + 400)) batch.set(db.doc(`${C}/${id}`), { ...d, syncedAt: new Date().toISOString() }, { merge: true });
-    await batch.commit();
-  }
-  await db.collection(`${WS}/events`).add({ type: 'accounting', text: `${brand?.name || brandId}: حدّث تكلفة المنتجات (${writes.length} منتج)`, brandId, by: who.email, byName: who.name, at: new Date() });
+  const { brand, writes, ...out } = await syncBrandCosts(db, WS, brandId);
+  await db.collection(`${WS}/events`).add({ type: 'accounting', text: `${brand?.name || brandId}: حدّث تكلفة المنتجات (${writes} منتج)`, brandId, by: who.email, byName: who.name, at: new Date() });
   return out;
 });
 
-// قراية شيت جوجل بحساب السيرفر نفسه. الشيت لازم يتشارك «عرض» مع إيميل حساب السيرفر (بيظهر في القسم).
-async function readSheet(id, tab) {
-  const t = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/spreadsheets.readonly',
-    { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(10000) }).then(r => r.json());
-  if (!t.access_token) throw new Error('مقدرتش آخد صلاحية قراية الشيت.');
-  const range = encodeURIComponent(tab ? `'${String(tab).replace(/'/g, "''")}'` : 'A:ZZ');
-  const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${id}/values/${range}?valueRenderOption=UNFORMATTED_VALUE`,
-    { headers: { Authorization: 'Bearer ' + t.access_token }, signal: AbortSignal.timeout(30000) });
-  const body = await r.json().catch(() => ({}));
-  if (r.status === 403 || r.status === 404) throw new Error('السيرفر مش شايف الشيت: شاركه «عرض» مع ' + (await serverEmail()) + ' (' + (body.error?.message || r.status) + ').');
-  if (!r.ok) throw new Error('جوجل شيت رد ' + r.status + ': ' + (body.error?.message || ''));
-  return body.values || [];
-}
-async function serverEmail() {
-  try { return await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email', { headers: { 'Metadata-Flavor': 'Google' }, signal: AbortSignal.timeout(5000) }).then(r => r.text()); }
-  catch { return 'حساب السيرفر'; }
-}
 // ─────────── السيو: بيانات «بحث جوجل» من سيرش كونسول ───────────
 // الدالة دي بتشتغل بحساب أدمن Firebase بتاع المشروع (سيرش كونسول مابيقبلش حساب السيرفر الافتراضي *-compute@developer)،
 // والإيميل ده بيتضاف «محدود» على خاصية البراند. الخاصية نفسها إعداد في البراند: modules.seo.gscSite
@@ -2130,27 +2047,6 @@ export const accountingInfo = onCall({ region: 'europe-west1', timeoutSeconds: 3
   return { serverEmail: await serverEmail() };
 });
 
-async function* productPages(type, s) {
-  if (type === 'salla') {
-    for (let page = 1; page <= 60; page++) {
-      const r = await sallaGet(`https://api.salla.dev/admin/v2/products?per_page=50&page=${page}`, s.accessToken);
-      if (r.status !== 200) throw new Error(`سلة ردت ${r.status}`);
-      const list = r.body?.data || [];
-      if (list.length) yield list;
-      if (!list.length || page >= (r.body?.pagination?.totalPages || 1)) return;
-    }
-  } else if (type === 'woocommerce') {
-    const H = { Authorization: 'Basic ' + Buffer.from(`${s.consumerKey}:${s.consumerSecret}`).toString('base64') };
-    for (let page = 1; page <= 30; page++) {
-      const r = await fetch(`${s.url}/wp-json/wc/v3/products?per_page=100&page=${page}`, { headers: H, signal: AbortSignal.timeout(30000) });
-      if (!r.ok) throw new Error(`ووكومرس رد ${r.status}`);
-      const list = await r.json();
-      if (list.length) yield list;
-      if (!list.length || page >= (+r.headers.get('x-wp-totalpages') || 1)) return;
-    }
-  }
-}
-
 // ─────────── قسم المنتجات: الكتالوج ↔ المنصات ───────────
 const PROD_ORDER = ['viewer', 'writer', 'approver', 'manager'];
 async function prodRole(auth, brandId, min) {
@@ -2271,6 +2167,7 @@ export { seoEdit } from './seo-edit-fn.js'; // تعديل عنوان ووصف ا
 export { journeyAct, journeyLegacy, journeyLegacySync, journeyRemind } from './journey-fn.js'; // رحلة المنتج (طلب ← … ← جاهز للرفع) + النقل من النظام القديم
 export { sallaStatus } from './salla-status-fn.js'; // حالة منتجات سلة لتطبيق المنتجات القديم (بدل salla.json)
 export { pullSallaProducts } from './salla-status-sched.js';
+export { syncCostsAuto } from './costs-sync.js'; // تكلفة المنتجات من المتاجر لوحدها كل 6 ساعات
 export { shipWatch } from './ship-watch.js'; // تنبيه قبل ميعاد شحن طلبات المنصات، وتصعيد اللي قرب يفوت
 export { productsQueue } from './channel-queue.js'; // تنبيه مسؤول المنصة باللي مستني الرفع وتصعيد المتأخر
 import { deskOf } from './stock-desk.js';

@@ -395,7 +395,8 @@ export async function payrollTab({ store, brand, brands = [] }, redraw) {
 // ─────────── تكلفة المنتجات ───────────
 async function costsTab({ store, brand }, canEdit, redraw) {
   const cfg = brand.modules?.accounting || {};
-  const list = await store.mdocs(brand.id, 'accounting', 'costs');
+  const [docs, synced] = await Promise.all([store.mdocs(brand.id, 'accounting', 'costs'), store.mdoc(brand.id, 'accounting', 'config', 'costSync').catch(() => null)]);
+  const list = docs.filter(c => !c.variantOf || c.cost != null); // المقاس اللي بياخد تكلفة منتجه الأساسي مايتعرضش لوحده
   const cur = brand.currency || 'SAR';
   const missing = list.filter(c => c.cost == null && !c.linkTo);
   const msg = h('div', { class: 'small' });
@@ -417,7 +418,9 @@ async function costsTab({ store, brand }, canEdit, redraw) {
   server = ui.serverEmail;
 
   const help = h('div', { class: 'card acc-help small' },
-    h('p', {}, 'التكلفة بتتاخد بالترتيب ده: ', h('b', {}, 'تعديلك هنا'), ' ← ', h('b', {}, 'كتالوج المنتجات'), ' ← ', h('b', {}, 'نظام المنتجات القديم'), ' ← ', h('b', {}, 'شيت التسعير'), ' ← ', h('b', {}, 'سعر التكلفة في المنصة'), ' (سلة). الطلب بيتربط بالمنتج أو بكوده (SKU).'),
+    h('p', {}, 'التكلفة بتتاخد بالترتيب ده: ', h('b', {}, 'تعديلك هنا'), ' ← ', h('b', {}, 'كتالوج المنتجات'), ' ← ', h('b', {}, 'نظام المنتجات القديم'), ' ← ', h('b', {}, 'شيت التسعير'), ' ← ', h('b', {}, 'سعر التكلفة في المنصة'), ' (سلة أو ووكومرس). الطلب بيتربط بالمنتج أو بكوده (SKU).'),
+    h('p', {}, '🔄 بتتسحب لوحدها كل 6 ساعات. ', synced?.at ? `آخر سحب: ${new Date(synced.at).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Asia/Riyadh', dateStyle: 'medium', timeStyle: 'short' })}` : 'لسه ماتسحبتش لوحدها.',
+      Object.entries(synced?.channels || {}).map(([k, x]) => x.error ? ` · ⚠️ ${chName(k)}: ${x.error}` : ` · ${chName(k)}: ${x.withCost} من ${x.products} منتج ليهم تكلفة`)),
     cfg.productsCollection ? h('p', {}, '🏷️ نظام المنتجات: ', h('code', { dir: 'ltr' }, cfg.productsCollection), ' · حقل التكلفة: ', h('code', { dir: 'ltr' }, cfg.productsCostField || 'cost')) : null,
     cfg.pricingSheet
       ? h('p', {}, '📄 شيت التسعير: ', h('a', { href: cfg.pricingSheet, target: '_blank', rel: 'noopener' }, 'افتحه'),
