@@ -30,6 +30,14 @@ export function cleanUrl(v) {
   try { const u = new URL(String(v || '').trim()); return u.protocol === 'https:' && u.hostname.includes('.') && !u.username && u.href.length <= 1000 ? u.href : ''; } catch { return ''; }
 }
 
+// لينك ينفع يتعرض جوه الكارت: ملف درايف (لو متشارك مع اللي بيشوف) أو فيديو يوتيوب. غير كده '' وبيتفتح بره
+export function embedUrl(v) {
+  const u = cleanUrl(v); if (!u) return '';
+  const { hostname: h, pathname: p, searchParams: q } = new URL(u), id = x => (/^[\w-]{6,80}$/.test(x || '') ? x : '');
+  if (h === 'drive.google.com') { const d = id(p.match(/^\/file\/d\/([^/]+)/)?.[1] || (/^\/(open|uc)$/.test(p) ? q.get('id') : '')); return d && `https://drive.google.com/file/d/${d}/preview`; }
+  const y = h === 'youtu.be' ? id(p.slice(1)) : /^(www\.|m\.)?youtube\.com$/.test(h) ? id(p === '/watch' ? q.get('v') : p.match(/^\/(?:shorts|embed)\/([^/]+)/)?.[1]) : '';
+  return y && `https://www.youtube-nocookie.com/embed/${y}`;
+}
 export function addFile(files, f) {
   const l = files || [];
   if (l.length >= MAX_TASK_FILES) throw new Error(`أقصى حاجة ${MAX_TASK_FILES} ملف على المهمة.`);
