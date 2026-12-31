@@ -2,10 +2,11 @@
 // «مين داوم ومين ماداومش وأداءه، وباع بكام، وصرف كام وفين»، و«شاشته تبقى ديجيتال ورايقة».
 // التفاصيل موجودة لو حب: كل مربع بيفتح صفحته، وباقي الأقسام متطوية في القايمة.
 // عامة لأي مالك في أي براند (مفيش أسماء ولا براندات ثابتة). مدير النظام مش مراقب، فبيفضل على الشاشات العادية.
-import { h, money, brandLogo } from '../core/ui.js';
+import { h, money } from '../core/ui.js';
 import { roleIn, hasRoleIn, seesOrders } from '../core/permissions.js';
 import { collectTasks } from './home.js';
 import { recentOrders } from './order-items.js';
+import { flowSection } from './owner-flow.js';
 import { STATUS } from './orders.js';
 import { brandSuccess, successText, managersOf } from './star/brand-success.js';
 
@@ -36,7 +37,7 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-tile .v { font-family:${MONO}; font-size:2em; font-weight:700; margin:6px 0 2px; line-height:1.15; }
 .dash-tile .s { color:#a9b8c9; font-size:.85em; }
 @media (max-width:640px) { .dash { padding:14px; border-radius:16px; } .dash-tiles { grid-template-columns:1fr 1fr; gap:8px; } .dash-tile, .dash-box { padding:12px; } .dash-tile .v { font-size:1.35em; overflow-wrap:anywhere; } .dash-clock { font-size:1.2em; } .dash-legend { grid-template-columns:1fr 1fr; }
-  .dash-brands { grid-template-columns:minmax(0,1fr); } .dash-brands a { grid-template-columns:repeat(3,minmax(0,1fr)); } .dash-brands .n { grid-column:1 / -1; } .dash-brands .m { font-size:.8em; overflow-wrap:anywhere; } .dash-team { grid-template-columns:minmax(0,1fr); } }
+  .dash-team { grid-template-columns:minmax(0,1fr); } }
 .dash-tile.good .v { color:#5fd3b0; } .dash-tile.bad .v { color:#ff8a80; }
 .dash-box { background:#16212f; border:1px solid #223146; border-radius:16px; padding:16px; }
 .dash-box h3 { margin:0 0 12px; font-size:1em; font-weight:700; display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
@@ -59,12 +60,6 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-perf .tr { flex:1; height:5px; background:#223146; border-radius:3px; overflow:hidden; }
 .dash-perf .tr i { display:block; height:100%; border-radius:3px; }
 .dash-perf b { font-family:${MONO}; color:#e8eef6; min-width:2.2em; text-align:end; }
-.dash-brands { display:grid; gap:6px; }
-.dash-brands a { display:grid; grid-template-columns:1.4fr 1fr 1fr 1fr; gap:8px; align-items:center; padding:8px 10px; border-radius:10px; background:#1b2838; }
-.dash-brands a:hover { background:#223146; }
-.dash-brands .n { display:flex; align-items:center; gap:8px; font-weight:600; }
-.dash-brands .m { font-family:${MONO}; }
-.dash-brands .m small { display:block; color:#8193a8; font-family:inherit; font-size:.72em; }
 .dash-warn { display:flex; flex-wrap:wrap; gap:8px; }
 .dash-warn a { background:#2a2230; border:1px solid #4a3345; color:#f3c4c4; border-radius:999px; padding:6px 12px; font-size:.85em; }
 .dash-warn a b { font-family:${MONO}; margin-inline-start:6px; }
@@ -99,8 +94,13 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
     const v = h('div', { class: 'v' }, '··'), s = h('div', { class: 's' }, ' ');
     return { el: h(href ? 'a' : 'div', { class: 'dash-tile', href: href || undefined }, h('div', { class: 'lb' }, h('span', {}, label), h('span', {}, side || '')), v, s), v, s };
   };
-  const tSold = tile(moneyHref, 'باع', 'النهارده'), tSpent = tile(moneyHref, 'صرف', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
+  const tSold = tile(moneyHref, 'باع', 'النهارده'), tSpent = tile(moneyHref, 'كل المصروفات', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
   dash.append(h('div', { class: 'dash-tiles' }, tSold.el, tSpent.el, tNet.el, tTeam.el));
+
+  // الصرف والعائد والطلبات: النهارده والشهر، المجمّع وكل براند
+  const accs = accBrands(member, brands);
+  const accP = accs.length ? store.call('accountingSummary', { brandIds: accs.map(b => b.id), from: ym + '-01', to: today }) : null;
+  dash.append(flowSection({ store, member, brands, accs, first: accP, today, monthName: ymLabel }));
 
   // آخر الطلبات بصور المنتجات والكمية والإجمالي (طلب اسلام 23-12)
   for (const b of brands.filter(x => seesOrders(member, x))) {
@@ -116,16 +116,11 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   const teamNote = h('div', { class: 'dash-dim', style: 'margin-top:10px' });
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `مين داوم النهارده وأداؤه في ${mon}`, h('a', { href: '#/all/star' }, 'الموظف المثالي ←')), team, teamNote));
 
-  const brandRows = brands.length > 1 ? h('div', { class: 'dash-brands' }) : null;
-  if (brandRows) dash.append(h('section', { class: 'dash-box' }, h('h3', {}, 'كل براند'), brandRows));
-
   const warn = h('div', { class: 'dash-warn' }, h('span', { class: 'dash-dim' }, 'بيشوف فيه حاجة واقفة…'));
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, 'محتاج متابعة', h('span', { class: 'dash-dim' }, 'الفريق بيتصرف فيها')), warn));
 
   // ----- الفلوس (نفس أرقام الحسابات المجمّعة) -----
-  const accs = accBrands(member, brands);
   if (!accs.length) { [tSold, tSpent, tNet].forEach(t => { t.v.textContent = '—'; }); where.replaceChildren(h('div', { class: 'dash-dim' }, 'الحسابات مش متفعّلة هنا.')); }
-  const accP = accs.length ? store.call('accountingSummary', { brandIds: accs.map(b => b.id), from: ym + '-01', to: today }) : null;
   if (accP) accP.then(r => {
     const T = r.combined?.totals || r.brands[0].totals;
     const days = r.combined?.days || r.brands[0].days;
@@ -152,12 +147,6 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
       spent > 0 ? h('div', { class: 'dash-bar' }, parts.filter(p => p[1] > 0).map(([l, v, c]) => h('i', { style: `width:${(v / spent) * 100}%;background:${c}`, title: l }))) : null,
       h('div', { class: 'dash-legend' }, parts.map(([l, v, c, sub]) => h('div', { style: `--c:${c}` },
         h('b', {}, M(v)), h('span', {}, l, spent ? ` · ${Math.round((v / spent) * 100)}%` : ''), sub ? h('small', {}, sub) : null))));
-    if (brandRows) brandRows.replaceChildren(...r.brands.map(x => {
-      const b = brands.find(y => y.id === x.brandId) || {}, d = x.days.find(y => y.date === today) || { revenue: 0 };
-      const cell = (v, l) => h('div', { class: 'm' }, money(v, x.currency), h('small', {}, l));
-      return h('a', { href: `#/${x.brandId}/home` }, h('div', { class: 'n' }, brandLogo(b, 24), x.name),
-        cell(d.revenue, 'باع النهارده'), cell(x.totals.revenue, `باع في ${mon}`), cell(x.totals.net, 'صافي الربح'));
-    }));
   }).catch(e => { where.replaceChildren(h('div', { class: 'dash-dim' }, 'الأرقام مش متاحة دلوقتي: ' + e.message)); [tSold, tSpent, tNet].forEach(t => { t.v.textContent = '—'; }); });
 
   // ----- الفريق: الدخول النهارده من سجل الجلسات + درجة الموظف المثالي للشهر -----
