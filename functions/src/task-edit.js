@@ -31,6 +31,8 @@ const merge = (...ls) => { const out = []; for (const e of ls.flat()) if (!out.s
 // كل اللي حصل بالترتيب
 export const logView = t => merge(t.log || [], timesLog(t));
 
+// رقم المهمة: العادي حروف وأرقام، والأوتوماتيك (خطة المحتوى والنشر اليدوي) فيه ~ و@ ونقطة
+export const isTaskId = v => typeof v === 'string' && /^[\w.@~+:-]{1,200}$/.test(v) && !/^\.+$/.test(v);
 // اللي اتغيّر بين شكلين للمهمة، بإيد مين
 export function diffLog(a, b, me, now = new Date().toISOString()) {
   const who = { by: me.email, name: me.name || '' }, out = [], add = (k, more = {}) => out.push({ at: now, k, ...who, ...more }), old = timesLog(a);

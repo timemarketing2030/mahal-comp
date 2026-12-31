@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assetRow, canLand, cleanPlace, codesIn, guessPlace, landImages, landView, mediaRow, placeBlock, placesFor, unlandImages } from '../src/task-land.js';
-import { diffLog } from '../src/task-edit.js';
+import { diffLog, isTaskId } from '../src/task-edit.js';
 
 const img = { id: 'f1', name: 'a.png', type: 'image/png', size: 10, url: 'https://x/a', thumb: 'https://x/t' }, vid = { id: 'f2', name: 'v.mp4', type: 'video/mp4', size: 9, url: 'https://x/v' }, link = { id: 'f3', name: 'درايف', type: 'link', url: 'https://drive.google.com/file/d/abcdefghij1234567890xyz/view' };
 const T = { title: 'صور Prf_019', brandId: 'b1', module: 'products', by: 'boss@x', assignee: 'a@x', files: [img] }, ALL = ['content', 'products'];
@@ -17,6 +17,7 @@ test('التخمين: واضح ينزل، ومش واضح يسأل', () => {
   g = guessPlace(T, k, it(3)); assert.ok(g.ask && !g.sure); // ليه صور: نزوّد ولا نبدّل؟
   assert.ok(guessPlace(T, k, {}).ask);
   const C = { ...T, module: 'content' }; g = guessPlace(C, k, {}); assert.ok(g.sure); assert.equal(g.place.kind, 'library');
+  g = guessPlace({ ...C, files: [{ ...link, url: 'https://docs.google.com/spreadsheets/d/abc123/edit' }] }, k, {}); assert.ok(!g.sure && !g.ask); assert.ok(guessPlace({ ...C, files: [link] }, k, {}).sure); // لينك شيت مابينزلش لوحده
   g = guessPlace(C, k, { pieces: [{ id: 'P1', name: 'ريل' }] }); assert.ok(g.sure); assert.equal(g.place.kind, 'piece');
   assert.ok(guessPlace({ ...T, module: null }, k).ask); g = guessPlace({ ...T, module: 'seo' }, k); assert.ok(!g.ask && !g.sure);
   assert.deepEqual(guessPlace({ ...T, land: { kind: 'none' } }, k), { place: { kind: 'none' }, sure: true });
@@ -42,3 +43,4 @@ test('السجل: نزل واتشال', () => {
   const d = { state: 'done', at: '1', kind: 'library' }, k = (a, b) => diffLog({ ...T, ...a }, { ...T, ...b }, { email: 'boss@x' }).map(e => e.k);
   assert.ok(k({}, { landed: d }).includes('land')); assert.ok(k({ landed: d }, { landed: null }).includes('unland')); assert.deepEqual(k({ landed: d }, { landed: d }), []);
 });
+test('رقم المهمة: مهام الخطة الأوتوماتيك بتتفتح', () => { for (const i of ['aB3', 'plan~b1~2027-01~b1-edit~a.b@x.co', 'pub_x_snapchat']) assert.ok(isTaskId(i)); for (const i of ['', 'a/b', '..', 'a b', null]) assert.ok(!isTaskId(i)); });
