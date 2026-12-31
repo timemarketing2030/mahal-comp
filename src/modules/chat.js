@@ -813,7 +813,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved', approved); } }, '👍 اعتمد');
       const redo = h('button', { class: 'pill warn', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
       const back = reopenBtn(store, t, () => setLive('open'), 'pill');
-      const undoOk = st === 'approved' && canUnapprove({ approvedAt: m.at, approvedBy: m.from }, s.email) ? unapproveBtn(store, t, () => setLive('done'), 'pill') : null; // كارت الاعتماد نفسه فيه مين اعتمد وامتى
+      const undoOk = st === 'approved' && canUnapprove({ approvedAt: m.at, approvedBy: m.from, by: t.by }, s.email) ? unapproveBtn(store, t, () => setLive('done'), 'pill') : null; // كارت الاعتماد نفسه فيه مين اعتمد وامتى
       const judge = !mineT && (t.by === s.email || isLeader(member));
       return h('div', { class: 'msg-task' },
         fileEl || null,
@@ -827,7 +827,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
             judge && st === 'done' && last ? [ok, redo] : null,
             last ? undoOk : null,
             !mineT && st === 'open' && canNudge(member) && last ? nudge : null,
-            (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t, ev); } }, '💬 كلّمه') : null,
+            st !== 'approved' && (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t, ev); } }, '💬 كلّمه') : null,
             h('button', { type: 'button', class: 'pill', onclick: ev => { ev.stopPropagation(); openTask(t); } }, 'افتح')),
           msgEl));
     };
