@@ -298,7 +298,7 @@ async function drawDevices(C) {
   }
   C.devBox.replaceChildren(h('div', { class: 'cx-head' }, h('b', {}, '🎧 الأجهزة'), h('button', { class: 'callx-min', title: 'اقفل الأجهزة', onclick: () => { C.devBox.hidden = true; } }, '✕')), ...rows);
 }
-const toggleDevices = C => { C.devBox.hidden = !C.devBox.hidden; C.hostBox.hidden = true; if (!C.devBox.hidden) drawDevices(C); };
+const toggleDevices = C => { C.devBox.hidden = !C.devBox.hidden; C.hostBox.hidden = true; C.addBox.hidden = true; if (!C.devBox.hidden) drawDevices(C); };
 async function measure(C) {
   const r = C.room; if (!r) return;
   for (const pc of [r.engine?.pcManager?.publisher, r.engine?.pcManager?.subscriber]) {
@@ -333,7 +333,7 @@ async function toggleTalk(C, open = C.talk.hidden) {
 // ── الشاشة ──
 function build(C) {
   C.state = h('span', {}, 'بيتصل…'); C.count = h('span', {}); C.warn = h('span', { class: 'call-note' });
-  C.knockBox = h('div', { class: 'callx-knock', hidden: true }); C.devBox = h('div', { class: 'callx-dev', hidden: true }); C.hostBox = h('div', { class: 'callx-dev', hidden: true }); C.titleEl = h('b', {}, '📞 ' + C.title);
+  C.knockBox = h('div', { class: 'callx-knock', hidden: true }); C.devBox = h('div', { class: 'callx-dev', hidden: true }); C.addBox = h('div', { class: 'callx-dev', hidden: true }); C.hostBox = h('div', { class: 'callx-dev', hidden: true }); C.titleEl = h('b', {}, '📞 ' + C.title);
   C.grid = h('div', { class: 'call-grid' }); C.bar = h('div', { class: 'call-bar' }); C.miniBar = h('div', { class: 'callx-minibar' });
   C.shareV = h('video', { autoplay: true, playsinline: true, muted: true }); C.shareV.muted = true;
   C.shareName = h('small', {});
@@ -347,7 +347,7 @@ function build(C) {
   C.el = h('div', { class: 'callx', role: 'dialog', 'aria-label': 'مكالمة ' + C.title },
     h('div', { class: 'callx-top' }, h('span', { class: 'callx-title' }, C.titleEl, h('span', { class: 'call-line' }, C.state, C.count, C.warn)),
       C.earBtn, h('button', { class: 'callx-min', title: 'صغّر المكالمة وكمّل شغلك', onclick: minimize }, '⤡ صغّر')),
-    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.devBox, C.hostBox, C.bar, C.miniBar, C.audio, C.earBox);
+    h('div', { class: 'callx-body' }, C.main, C.talk), C.knockBox, C.devBox, C.addBox, C.hostBox, C.bar, C.miniBar, C.audio, C.earBox);
   document.body.append(C.el);
   dragMini(C); bars(C);
 }
@@ -408,10 +408,52 @@ function bars(C) {
     btn('🎧', 'الأجهزة', () => toggleDevices(C)),
     btn('✋', C.hand ? 'نزّل إيدك' : 'ارفع إيدك', () => { C.hand = !C.hand; sendHand(C); paint(); }, C.hand ? 'warn' : ''),
     r.remoteParticipants.size || C.guest ? null : btn('🔔', Date.now() - C.rang < 60e3 ? 'الرنة اتبعتت' : 'رن عليهم', () => ringAll(C), Date.now() - C.rang < 60e3 ? 'off' : ''),
-    C.dm ? null : btn('🔗', 'لينك الدعوة', () => uiCopy('لينك المكالمة\nابعته لأي حد من الفريق. اللي من أعضاء المكالمة بيدخل على طول، وغيره بيطلب إذن وانت تسمحله من هنا.', callLink(C.chatId))),
+    C.dm || C.guest ? null : btn('➕', 'ضيف حد', () => toggleAdd(C)),
     btn('📞', 'اخرج', end, 'end')].filter(Boolean));
   C.miniBar.replaceChildren(mic2, btn('⤢', 'كبّر', expand), btn('📞', 'اخرج', end, 'end'));
 }
+// ── «ضيف حد»: تختار ناس من الفريق وهم مش في المكالمة، بياخدوا إذن دخول ورنة في الخاص بتاعهم ──
+const dmWith = email => 'dm~' + [myEmail.toLowerCase(), String(email).toLowerCase()].sort().join('~');
+async function addPeople(C, list) {
+  C.note = '';
+  let direct = false;
+  try { direct = !!(await store.call('callToken', { chatId: C.chatId, invite: list.map(p => p.email) }))?.invited; } catch (e) { C.note = 'الإضافة ماكملتش: ' + (e.message || 'جرّب تاني'); if (cur === C) top(C); return 0; }
+  // الرنة: رسالة في الخاص مع كل واحد فيها زرار دخول المكالمة دي
+  const room = C.chatId.startsWith('g~'), sent = await Promise.allSettled(list.map(p => store.chatSend(dmWith(p.email), room ? `${CALL_TEXT} بدأت: ${C.title}. دوس «ادخل المكالمة».` : `${CALL_TEXT} «${C.title}» شغالة وعايزينك فيها. ادخل من اللينك: ${callLink(C.chatId)}`, '', { ...(room ? { link: { ...CALL_LINK, label: C.title.slice(0, 80), item: C.chatId.slice(2) } } : {}), mentions: [p.email] })));
+  const ok = sent.filter(x => x.status === 'fulfilled').length;
+  C.note = !ok ? 'الرنة ماوصلتش لحد. جرّب تاني.' : ok < list.length ? `الرنة وصلت لـ${ok} من ${list.length}.` : '';
+  if (ok && !direct) C.note = 'اترن عليهم. لما يدخلوا هيطلبوا إذن وانت تسمحلهم من هنا.';
+  if (cur === C) top(C);
+  return ok;
+}
+async function drawAdd(C) {
+  const head = h('div', { class: 'cx-head' }, h('b', {}, '➕ ضيف حد للمكالمة'), h('button', { class: 'callx-min', title: 'اقفل', onclick: () => { C.addBox.hidden = true; } }, '✕'));
+  const link = h('button', { class: 'ch-row', onclick: () => uiCopy('لينك المكالمة\nابعته لأي حد من الفريق. اللي من أعضاء المكالمة بيدخل على طول، وغيره بيطلب إذن وانت تسمحله من هنا.', callLink(C.chatId)) }, '🔗 انسخ لينك الدعوة');
+  C.addBox.replaceChildren(head, h('p', { class: 'cd-row' }, h('small', {}, 'بيحمّل الفريق…')), link);
+  let all = [];
+  try { all = (await store.chatPeople()) || []; } catch (e) { console.warn('call add', e.message); }
+  if (cur !== C || C.addBox.hidden) return;
+  const inside = new Set([...C.room.remoteParticipants.values()].map(p => p.name)), pick = new Set();
+  const ppl = all.filter(p => p.email && p.email !== myEmail && !inside.has(p.name || p.email.split('@')[0])).sort((a, b) => String(a.name || a.email).localeCompare(String(b.name || b.email), 'ar'));
+  const q = h('input', { class: 'ca-q', type: 'search', placeholder: 'دوّر بالاسم', 'aria-label': 'دوّر بالاسم', autocomplete: 'off' }), listEl = h('div', { class: 'ca-list' });
+  const go = h('button', { class: 'ch-row ca-go', disabled: true, onclick: async () => {
+    const list = ppl.filter(p => pick.has(p.email)); if (!list.length) return;
+    go.disabled = true; go.textContent = 'بيرن عليهم…';
+    const ok = await addPeople(C, list);
+    if (cur !== C) return;
+    if (ok) C.addBox.hidden = true; else draw();
+  } });
+  const draw = () => {
+    const w = q.value.trim().toLowerCase(), show = ppl.filter(p => !w || String(p.name || '').toLowerCase().includes(w) || p.email.toLowerCase().includes(w));
+    listEl.replaceChildren(...(show.length ? show.map(p => h('button', { class: 'ca-p' + (pick.has(p.email) ? ' on' : ''), 'aria-pressed': String(pick.has(p.email)), onclick: () => { pick.has(p.email) ? pick.delete(p.email) : pick.size < 20 && pick.add(p.email); draw(); } }, h('span', {}, pick.has(p.email) ? '✅' : '➕'), h('b', {}, p.name || p.email.split('@')[0])))
+      : [h('small', { class: 'ca-none' }, ppl.length ? 'مفيش حد بالاسم ده.' : 'كل الفريق في المكالمة.')]));
+    go.disabled = !pick.size; go.textContent = pick.size ? `📞 ضيف ورن على ${pick.size === 1 ? 'واحد' : pick.size}` : 'اختار اللي تضيفه';
+  };
+  q.addEventListener('input', draw);
+  C.addBox.replaceChildren(head, h('p', { class: 'cd-row' }, h('small', {}, 'اللي تختاره هيوصله رنة في الخاص ويدخل المكالمة على طول، ولو المكالمة اجتماع هيبقى من أعضائه ويشوف شاته.')), q, listEl, go, link);
+  draw();
+}
+const toggleAdd = C => { C.addBox.hidden = !C.addBox.hidden; C.devBox.hidden = true; C.hostBox.hidden = true; if (!C.addBox.hidden) drawAdd(C); };
 // ── تحكم المضيف: ⋮ على مربع أي حد = اكتم مايكه / اكتم الكل / طلّعه ──
 async function hostDo(C, act, people) {
   const targets = people.map(p => ({ identity: p.identity, sid: p.getTrackPublication('microphone')?.trackSid || '' })).filter(t => act === 'kick' || t.sid);
@@ -431,7 +473,7 @@ function hostMenu(C, p) {
     p.isMicrophoneEnabled ? row('🔇 اكتم مايكه', () => hostDo(C, 'mute', [p])) : h('p', { class: 'cd-row' }, h('small', {}, 'مايكه مقفول أصلًا.')),
     others().length > 1 && others().some(x => x.isMicrophoneEnabled) ? row('🔇 اكتم الكل', () => hostDo(C, 'mute', others().filter(x => x.isMicrophoneEnabled))) : null,
     row('🚪 طلّعه من المكالمة', async () => { if (await uiConfirm(`تطلّع ${name} من المكالمة؟\nهيخرج فورًا وهيعرف إن المضيف طلّعه. يقدر يدخل تاني من زرار المكالمة.`, { ok: 'طلّعه', danger: true })) hostDo(C, 'kick', [p]); }, 'danger'));
-  C.hostBox.hidden = false; C.devBox.hidden = true;
+  C.hostBox.hidden = false; C.devBox.hidden = true; C.addBox.hidden = true;
 }
 function tileOf(C, p) {
   let t = C.tiles.get(p.identity);
@@ -491,7 +533,7 @@ export function incomingCall({ chatId, from, title, meet }) {
   ringChat = chatId;
   const tm = setInterval(() => { if (++n > 11 || mine()) stop(); else chime('ring'); }, 2600);
   ringEl = h('div', { class: 'call-ring', role: 'alertdialog' }, h('span', { class: 'cr-ic' }, '📞'),
-    h('span', { class: 'cr-t' }, h('b', {}, `${from || 'حد'} بيتصل${chatId.startsWith('dm~') ? ' بيك' : ''}`), h('small', {}, chatId.startsWith('dm~') ? 'اتصال شخصي' : meet ? `${meet} · ${title}` : title || '')),
+    h('span', { class: 'cr-t' }, h('b', {}, `${from || 'حد'} بيتصل${chatId.startsWith('dm~') ? ' بيك' : ''}`), h('small', {}, chatId.startsWith('dm~') ? (meet ? 'بيضيفك لمكالمة «' + meet + '»' : 'اتصال شخصي') : meet ? `${meet} · ${title}` : title || '')),
     h('button', { class: 'cr-yes', onclick: () => { stop(); answer(chatId, title); } }, 'رد'),
     h('button', { class: 'cr-no', onclick: () => { stop(); undoToast('اتجاهلت المكالمة. تقدر تدخلها من المحادثة في أي وقت.', () => answer(chatId, title), { label: '📞 ادخل' }); } }, 'تجاهل'));
   document.body.append(ringEl); chime('ring');
