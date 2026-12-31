@@ -14,6 +14,7 @@ import { doneToast, reopenBtn } from '../core/task-undo.js';
 import { startBtn, linkBtn, kidsList, closeOk } from '../core/task-link.js';
 import { taskSteps } from '../core/task-steps.js';
 import { uploadBox, swapOk } from '../core/task-files.js';
+import { execBtn } from '../core/task-crew.js';
 import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
 import { openTask } from '../core/task-card.js';
 import { recentOrders } from './order-items.js';
@@ -170,7 +171,7 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   const seen = canGet(t) && !inList ? gotBtn(store, t, b => { b.remove(); drawWork(); }) : null;
   // بعد الاستلام: «شغال عليها» (في التودو الزرار على السطر نفسه)، وللقائد «وزّع منها» والمهام المربوطة
   const go = h('span', { class: 'chips' }), kids = h('div', {});
-  const drawWork = () => { go.replaceChildren(...[inList || canGet(t) ? null : startBtn(store, t, moved), lead ? linkBtn(store, t, moved) : null].filter(Boolean)); kids.replaceChildren(kidsList(store, t, { edit: true, after: moved }) || ''); };
+  const drawWork = () => { go.replaceChildren(...[inList || canGet(t) ? null : startBtn(store, t, moved), t.done ? null : execBtn(store, t, () => window.dispatchEvent(new HashChangeEvent('hashchange'))), lead ? linkBtn(store, t, moved) : null].filter(Boolean)); kids.replaceChildren(kidsList(store, t, { edit: true, after: moved }) || ''); };
   const moved = () => { drawWork(); onChange?.(); };
   // «📅 محتاج وقت»: طلب ميعاد جديد بسبب، والرد من اللي نزّلها
   const askBox = h('div', {}), wait = h('span', {}), drawAsk = () => { askBox.replaceChildren(dueAskBox(store, t) || ''); wait.replaceChildren(canAskDue(t, t.assignee) && !t.dueAsk ? askDueBtn(store, t, drawAsk) : ''); };
@@ -187,6 +188,7 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
     work,
+    t.follow ? h('div', { class: 'small muted' }, '👁️ ', h('b', { class: 'no-dialect' }, t.followName), ' بيتابعها معاك، والشغل بيعدّي عليه الأول.') : null,
     ' ', h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), h('button', { type: 'button', class: 'tk-more-b', onclick: () => openTask(t, { after: onChange }) }, '🕘 الكارت والسجل'), askBox, kids),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, go,
       t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, wait, ...done));

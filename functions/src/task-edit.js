@@ -22,6 +22,7 @@ export function timesLog(t) {
   add(t.reworkAt, 'rework', { by: t.reworkBy || '', x: cut(t.reworkNote) });
   add(t.reopenedAt, 'reopen', own);
   if (t.done) add(t.doneAt, t.cancelled ? 'cancel' : 'done', t.cancelled ? {} : { ...own, ...(t.note ? { x: cut(t.note) } : {}) });
+  add(t.followOkAt, 'okf', { by: t.followOkBy || '', name: t.followOkName || '' });
   add(t.approvedAt, 'ok', { by: t.approvedBy || '', name: t.approvedByName || '' });
   return out;
 }
@@ -39,11 +40,19 @@ export function diffLog(a, b, me, now = new Date().toISOString()) {
   if ((a.details || '') !== (b.details || '')) add('details');
   if ((a.priority || 'normal') !== (b.priority || 'normal')) add('prio', { a: a.priority || 'normal', b: b.priority || 'normal' });
   if ((a.module || '') !== (b.module || '')) add('where', { a: a.module || '', b: b.module || '' });
-  if (moved) add('assign', { a: a.assigneeName || a.assignee || '', b: b.assigneeName || b.assignee || '', ...(b.assignNote?.text ? { x: cut(b.assignNote.text) } : {}) });
+  const crew = moved && (b.follow || '') !== (a.follow || '');
+  if (crew && b.follow === a.assignee) add('exec', { b: b.assigneeName || b.assignee || '', ...(b.assignNote?.text ? { x: cut(b.assignNote.text) } : {}) });
+  else if (crew && !b.follow && b.assignee === a.follow && b.assignee === me.email) add('unexec', { a: a.assigneeName || a.assignee || '' });
+  else if (moved) add('assign', { a: a.assigneeName || a.assignee || '', b: b.assigneeName || b.assignee || '', ...(b.assignNote?.text ? { x: cut(b.assignNote.text) } : {}) });
   if ((a.due || '') !== (b.due || '')) add('due', { a: a.due || '', b: b.due || '' });
   else if (a.dueAsk && !b.dueAsk && !b.done && !moved) add('refuse', { b: a.dueAsk.due });
   if (b.dueAsk && b.dueAsk.at !== a.dueAsk?.at) add('ask', { b: b.dueAsk.due, x: cut(b.dueAsk.why) });
+  if (!moved && (a.follow || '') !== (b.follow || '')) add(b.follow ? 'follow' : 'unfollow', b.follow ? { b: b.followName || b.follow } : { a: a.followName || a.follow });
   if (a.approvedAt && !b.approvedAt && b.done) add('unok');
+  const la = a.landed, lb = b.landed;
+  if (lb?.state === 'done' && lb.at !== la?.at) add('land', { a: lb.kind, x: cut(lb.label, 120) });
+  else if (la?.state === 'done' && lb?.state !== 'done') add('unland', { a: la.kind, x: cut(la.label, 120) });
+  if (a.followOkAt && !b.followOkAt && b.done && !moved) add('unok');
   if (a.cancelled && !b.cancelled) add('restore');
   if (a.startedAt && !b.startedAt && !moved && !b.cancelled && msOf(a.reworkAt) === msOf(b.reworkAt)) add('stop');
   const S = l => new Map((l || []).map(s => [s.id, s])), sa = S(a.steps), sb = S(b.steps);
@@ -95,7 +104,7 @@ export function assignPatch(t, who, { note = '', due = '', today, by }) {
     ...(isDay(due) && due !== t.due && !t.dueFixed ? moveDue(t, due, today) : {}) };
 }
 export const cancelPatch = (now = new Date()) => ({ done: true, cancelled: true, doneAt: now, dueAsk: null });
-export const restorePatch = () => ({ done: false, cancelled: false, doneAt: null });
+export const restorePatch = () => ({ followOkAt: null, done: false, cancelled: false, doneAt: null });
 export function restoreBlock(t, email, can) {
   if (!t?.cancelled) return 'المهمة مش ملغية.';
   return editBlock({ ...t, cancelled: false, done: false, approvedAt: null }, email, can);

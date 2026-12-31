@@ -4,6 +4,9 @@ import { h, safeHref } from './ui.js';
 import { uiConfirm, uiError, uiForm } from './dialog.js';
 import { canAttach, embedUrl, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
 import { judgeBtns } from './task-stage.js';
+import { judgeStep } from '../shared/task-crew.js';
+import { followBox } from './task-crew.js';
+import { isLeader } from './permissions.js';
 import { taskTitle } from './task-card.js';
 
 export { waitsFor, takesFiles, swapPending };
@@ -108,22 +111,23 @@ export function uploadBox(store, t, { onChange = null, onBusy = null } = {}) {
 export const swapOk = async t => !swapPending(t.files) || uiConfirm('لسه مارفعتش النسخة المعدّلة. هتبعت نفس الشغل القديم زي ما هو؟', { ok: 'ابعته زي ما هو' });
 
 // كارت الشغل عند المعتمد: مين، إيه، الملفات، وزرارين واضحين
-export function reviewItem(store, t, { brand = '', after, view = false } = {}) {
+export function reviewItem(store, t, { brand = '', after, view = false, me = '' } = {}) {
   return h('li', { class: 'tf-review' },
-    h('div', {}, taskTitle(t, { after }), ' ', t.reworks ? h('span', { class: 'pill blue' }, 'نسخة معدّلة') : null),
+    h('div', {}, taskTitle(t, { after }), ' ', t.followOkAt ? h('span', { class: 'pill green' }, '👁️ ', h('span', { class: 'no-dialect' }, t.followOkName || t.followName), ' اعتمدها') : t.follow === me ? h('span', { class: 'pill purple' }, '👁️ إنت المتابع') : null, ' ', t.reworks ? h('span', { class: 'pill blue' }, 'نسخة معدّلة') : null),
     h('small', { class: 'muted' }, [t.assigneeName || t.assignee, brand, t.doneAt ? new Date(t.doneAt?.toDate?.() || t.doneAt).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : ''].filter(Boolean).join(' · ')),
     t.reworkNote ? h('div', { class: 'small' }, '↩️ كان المطلوب: ', h('span', { class: 'no-dialect' }, t.reworkNote)) : null,
     t.note ? h('div', { class: 'small' }, '💬 ', h('span', { class: 'no-dialect' }, t.note)) : null,
-    filesGrid(t, { pick: !view }), view ? null : h('div', { class: 'chips tf-judge' }, judgeBtns(store, t, after, true)));
+    filesGrid(t, { pick: !view }), view ? null : h('div', { class: 'chips tf-judge' }, judgeBtns(store, t, after, true, judgeStep(t, me))));
 }
 // «شغل مستني اعتمادك» في صفحتي: بيظهر لما يبقى فيه حاجة بس
 const PEEK = 5;
-export function reviewBox({ store, user, brands }) {
+export function reviewBox(c) {
+  const { store, user, brands, member } = c, following = followBox(c);
   const me = String(user.email || '').toLowerCase(), box = h('section', { class: 'card tf-wait', hidden: true });
   let all = [], full = false;
   const draw = () => { box.hidden = !all.length; const l = full ? all : all.slice(0, PEEK);
-    box.replaceChildren(h('h3', {}, `✅ شغل مستني اعتمادك · ${all.length}`), h('ul', { class: 'tf-list' }, l.map(t => reviewItem(store, t, { brand: brands.find(b => b.id === t.brandId)?.name || '', after: load, view: !!user.realEmail }))),
+    box.replaceChildren(h('h3', {}, `✅ شغل مستني اعتمادك · ${all.length}`), h('ul', { class: 'tf-list' }, l.map(t => reviewItem(store, t, { brand: brands.find(b => b.id === t.brandId)?.name || '', after: load, me, view: !!user.realEmail }))),
       all.length > l.length ? h('button', { type: 'button', class: 'btn', onclick: () => { full = true; draw(); } }, `＋ ${all.length - l.length} كمان`) : ''); };
-  const load = () => store.call('teamTask', { action: 'open', review: true }).then(l => { all = (Array.isArray(l) ? l : []).filter(t => waitsFor(t, me)).sort((a, b) => !!b.files?.length - !!a.files?.length || String(b.doneAt || '').localeCompare(String(a.doneAt || ''))); draw(); }).catch(e => console.warn('review box', e.message));
-  load(); return box;
+  const load = () => store.call('teamTask', isLeader(member) ? { action: 'open', review: true } : { action: 'following' }).then(l => { l = Array.isArray(l) ? l : []; following.draw(l, load); all = l.filter(t => waitsFor(t, me)).sort((a, b) => !!b.files?.length - !!a.files?.length || String(b.doneAt || '').localeCompare(String(a.doneAt || ''))); draw(); }).catch(e => console.warn('review box', e.message));
+  load(); return [box, following.el];
 }

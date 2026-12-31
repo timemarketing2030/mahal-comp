@@ -7,6 +7,7 @@
 
 import { langOf, memberLang } from './lang.js';
 import { defaultDue, dueRules, dayAdd } from './task-due.js';
+import { followFor } from './task-crew.js';
 import Anthropic from '@anthropic-ai/sdk';
 import { PRIVATE_MODULES, MANAGER_MODULES, ownerCan } from './roles.js';
 
@@ -169,7 +170,7 @@ export const seesTeamTasks = (me, brandId, module) => seesAllNotes(me, brandId, 
 export const aboveFollower = (target, brandId) => isBoss(target) || brandManagerOf(target, brandId) || secretaryOf(target, brandId);
 // نفس seesTeamTasks بس على مهمة بعينها: members لازمة للمتابع بس (needsMembers) عشان نعرف صاحب المهمة مين
 export const needsMembers = me => Object.values(me?.brands || {}).some(b => b?.follower === true);
-export const seesTask = (me, t, members = []) => !!t && (seesAllNotes(me, t.brandId, t.module)
+export const seesTask = (me, t, members = []) => !!t && (t.follow === me.email || seesAllNotes(me, t.brandId, t.module)
   || (seesTeamTasks(me, t.brandId, t.module) && !aboveFollower(members.find(m => m.email === t.assignee), t.brandId)));
 export const notesFor = (me, brandId, module, tasks) => tasks.filter(t => seesAllNotes(me, brandId, module) || t.assignee === me.email || t.by === me.email);
 
@@ -234,10 +235,13 @@ export function prepareTasks(me, members, brands, input, { general = null, today
     if (t.due && !reDate.test(t.due)) throw new Error(`المهمة ${i + 1}: الميعاد لازم YYYY-MM-DD.`);
     const priority = ['low', 'high'].includes(t.priority) ? t.priority : 'normal';
     const steps = cleanSteps(t.steps);
+    // «يتابعها مدير القسم» (task-crew.js)
+    const fol = t.follow === true ? followFor(members, { by: me.email, assignee: email, brandId: brand.id, module }) : null;
+    if (t.follow === true && !fol) throw new Error(`المهمة ${i + 1}: مفيش مدير غيرك يتابعها في القسم ده. شيل علامة المتابعة.`);
     return {
       assignee: email, assigneeName: who.name || email, title: String(t.title).trim().slice(0, 140), details: String(t.details || '').slice(0, 1500),
       brandId: brand.id, brandName: brand.name || null, module, due: t.due || defaultDue(dueRules(general, brand.taskRules), priority, day), ...(!t.due || t.dueAuto === true ? { dueAuto: true } : {}), priority,
-      ...(ref ? { ref } : {}), ...(steps.length ? { steps } : {}),
+      ...(ref ? { ref } : {}), ...(steps.length ? { steps } : {}), ...(fol ? { follow: fol.email, followName: fol.name } : {}),
     };
   });
 }
@@ -519,7 +523,7 @@ export function taskFollowups(tasks, today, remindOf = () => 0) {
       const late = Math.round((Date.parse(today) - Date.parse(t.due)) / dayMs);
       out.push({ to: [t.assignee], key: `taskdue:${t.id}`, title: `⚠️ مهمة متأخرة ${late} يوم: ${t.title}`, body: `كان ميعادها ${t.due}. لو خلصت دوس «✓ خلصت» في صفحتي.`, id: t.id });
       if (!t.overdueNotified && t.by && t.by !== 'system' && t.by !== t.assignee) {
-        out.push({ to: [t.by], key: `taskoverdue:${t.id}`, title: `⚠️ ${t.assigneeName || t.assignee} اتأخر في: ${t.title}`, body: `كان ميعادها ${t.due} ولسه ماخلصتش.`, id: t.id, boss: true });
+        out.push({ to: [...new Set([t.by, t.follow].filter(Boolean))], key: `taskoverdue:${t.id}`, title: `⚠️ ${t.assigneeName || t.assignee} اتأخر في: ${t.title}`, body: `كان ميعادها ${t.due} ولسه ماخلصتش.`, id: t.id, boss: true });
         mark.push(t.id);
       }
     }

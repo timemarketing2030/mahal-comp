@@ -100,7 +100,7 @@ export async function render({ store, member, brands, user, brand = null }) {
 
 // الشخص ← البراند (اختياري للمالك ومدير النظام) ← القسم ← المهمة
 function form({ store, member, brands, onDone, inBrand = false }) {
-  const st = { who: '', brand: '', mod: '', due: '', prio: 'normal', kind: 'task' };
+  const st = { who: '', brand: '', mod: '', due: '', prio: 'normal', kind: 'task', follow: false };
   let people = [], targets = [];
   const q = h('input', { type: 'search', class: 'tk-search', placeholder: '🔍 دوّر على حد من الفريق' });
   const peopleBox = h('div', { class: 'tk-people' }, h('div', { class: 'muted small' }, 'بيحمّل الفريق…'));
@@ -133,6 +133,16 @@ function form({ store, member, brands, onDone, inBrand = false }) {
     }), ...(rem || work.length >= 30 ? [] : [h('button', { type: 'button', class: 'btn tk-more', onclick: () => { work.push(blank()); drawWork(); focusAt('.tk-title-in'); } }, '＋ مطلوب تاني لنفس الشخص')]));
   }
   const dueBox = h('div', {}), prioBox = h('div', {});
+  // «يتابعها مدير القسم»: المهمة مباشرة للموظف، والمدير يتابع ويعتمد الأول. اسمه بييجي من السيرفر حسب القسم المختار
+  const followBox = h('label', { class: 'tk-follow', hidden: true }), whoCache = new Map(); let folFor = '';
+  const drawFollow = async () => {
+    const key = [st.who, st.brand, st.mod].join('|'); folFor = key;
+    if (!st.who || !st.brand || reminder() || st.who === member.email) { followBox.hidden = true; return; }
+    if (!whoCache.has(key)) { followBox.hidden = true; try { whoCache.set(key, (await store.call('teamTask', { action: 'followWho', to: st.who, brandId: st.brand, module: st.mod || null }))?.name || ''); } catch (e) { console.warn('follow who', e.message); return; } }
+    if (folFor !== key) return;
+    const name = whoCache.get(key), box = h('input', { type: 'checkbox', onchange: e => { st.follow = e.target.checked; } }); box.checked = st.follow;
+    followBox.hidden = !name; followBox.replaceChildren(box, h('span', {}, h('b', {}, '👁️ يتابعها ', st.mod ? 'مدير القسم' : 'مدير البراند', ': ', h('span', { class: 'no-dialect' }, name)), h('small', { class: 'muted' }, 'المهمة بتروح للموظف مباشرة، والمدير يتابعها ويعتمد الشغل الأول وبعدها يوصلك.')));
+  };
   const msg = h('div', { class: 'tk-msg' });
   const step = (n, label, ...body) => h('div', { class: 'tk-step' }, h('div', { class: 'tk-step-h' }, h('span', { class: 'tk-n' }, n), label), ...body);
   const kindBox = h('div', {});
@@ -150,7 +160,7 @@ function form({ store, member, brands, onDone, inBrand = false }) {
   };
   const drawWhere = () => {
     const p = people.find(x => x.email === st.who);
-    if (!p) return whereBox.replaceChildren(h('div', { class: 'muted small' }, 'اختار الشخص الأول.'));
+    if (!p) return drawFollow(), whereBox.replaceChildren(h('div', { class: 'muted small' }, 'اختار الشخص الأول.'));
     targets = targetsFor(member, p, brands);
     const bOpts = [...targets.map(t => [t.brand.id, t.brand.name]), ...(boss(member) && !inBrand ? [['', '🗂️ عامة']] : [])];
     if (st.brand === null || !bOpts.some(([v]) => v === st.brand)) st.brand = bOpts[0]?.[0] ?? '';
@@ -160,6 +170,7 @@ function form({ store, member, brands, onDone, inBrand = false }) {
     whereBox.replaceChildren(...[
       bOpts.length > 1 ? seg(bOpts, st.brand, v => { st.brand = v; drawWhere(); drawDue(); }) : h('div', { class: 'small muted' }, bOpts[0]?.[1] || ''),
       mOpts.length > 1 ? seg(mOpts, st.mod, v => { st.mod = v; drawWhere(); }) : null].filter(Boolean));
+    drawFollow();
   };
   // من غير اختيار = الميعاد التلقائي من قواعد المواعيد (الإدارة ← مواعيد المهام)
   let rulesOf = null; loadDueRules(store, brands).then(r => { rulesOf = r; drawDue(); });
@@ -177,7 +188,7 @@ function form({ store, member, brands, onDone, inBrand = false }) {
     reqLabel.textContent = r ? 'التذكير' : 'المطلوب';
     kindBox.replaceChildren(...(boss(member) && isBrandMgr(people.find(x => x.email === st.who)) ? [seg([['task', '✅ مهمة في قايمته'], ['note', '⏰ تذكير بس']], st.kind, v => { st.kind = v; drawWhere(); drawMode(); })] : []));
     drawWork(); drawDue();
-    prioBox.hidden = r;
+    prioBox.hidden = r; drawFollow();
     btn.textContent = r ? '⏰ ابعت التذكير' : '📨 نزّل المهمة';
   };
   q.addEventListener('input', drawPeople);
@@ -207,9 +218,9 @@ function form({ store, member, brands, onDone, inBrand = false }) {
         work = [blank()]; drawWork(); st.due = ''; drawDue();
         btn.disabled = false; return;
       }
-      const r = await store.call('teamTask', { action: 'create', notify: true, ...(st.parent ? { parentId: st.parent.id } : {}), tasks: ready.map(w => ({ assignee: st.who, ...w, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio })) });
+      const r = await store.call('teamTask', { action: 'create', notify: true, ...(st.parent ? { parentId: st.parent.id } : {}), tasks: ready.map(w => ({ assignee: st.who, ...w, brandId: st.brand || null, module: st.mod || null, due: st.due || null, priority: st.prio, ...(st.follow && !followBox.hidden ? { follow: true } : {}) })) });
       msg.className = 'tk-msg ok'; msg.textContent = '✓ ' + r.done;
-      work = [blank()]; drawWork(); st.due = ''; st.prio = 'normal'; st.parent = null; drawUp(); drawDue(); drawPrio(); onDone();
+      work = [blank()]; drawWork(); st.due = ''; st.prio = 'normal'; st.follow = false; st.parent = null; drawUp(); drawDue(); drawPrio(); drawFollow(); onDone();
     } catch (e) { msg.className = 'tk-msg bad'; msg.textContent = '⚠️ ' + e.message; }
     btn.disabled = false;
   } }, '📨 نزّل المهمة');
@@ -219,7 +230,7 @@ function form({ store, member, brands, onDone, inBrand = false }) {
     step(1, 'لمين؟', q, peopleBox, kindBox),
     step(2, 'فين؟', whereBox),
     step(3, reqLabel, workBox),
-    step(4, 'الميعاد والأهمية', dueBox, prioBox),
+    step(4, 'الميعاد والأهمية', dueBox, prioBox), followBox,
     btn, msg);
   return { el, pick };
 }
