@@ -76,7 +76,7 @@ test('المساعد بيتكلم بلغة الشخص', () => {
   assert.match(ai.systemPrompt({ ...base, me: { email: 'a@x', isOwner: true, dialect: 'sa' } }), /اللهجة السعودية/);
   assert.match(ai.systemPrompt({ ...base, me: { email: 'b@x', isAdmin: true } }), /العامية المصرية/);
   assert.match(ai.systemPrompt({ ...base, me: { email: 'c@x', brands: { a: {} } } }), /اللهجة اليمنية/);
-  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar']);
+  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar', 'en']);
 });
 
 test('العربية البيضاء والسوداني: الأفعال والنفي والكلمات', () => {
@@ -88,7 +88,7 @@ test('العربية البيضاء والسوداني: الأفعال والن�
   assert.equal(t('مش هيظهر دلوقتي', 'sd'), 'ما حيظهر هسع');
   assert.equal(t('بتبعتلها', 'sd'), 'بترسل لها');
   assert.equal(t('Broaq 123', 'ar'), 'Broaq 123');
-  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar']);
+  assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar', 'en']);
 });
 test('شاشة الدخول: كل نص فيها ليه عربي أبيض وإنجليزي', async () => {
   const { loginText, LOGIN_TEXT } = await import('../../src/core/login-lang.js'), { readFileSync } = await import('node:fs');

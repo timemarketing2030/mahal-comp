@@ -1,5 +1,5 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.244.0';
+const CACHE = 'mahal-v0.245.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));
@@ -37,13 +37,15 @@ self.addEventListener('fetch', e => {
 // طول ما الإشعار لسه موجود ومحدش فاتح المنصة. الآيفون مابيسمحش بالتكرار ولا الاهتزاز ولا الأزرار، فبياخد إشعار واحد.
 const RING = { // كلام الرنة بلغة اللي بيستلم (d.lang من notify.js)
   eg: ['حد', 'اتصال شخصي. دوس عشان ترد.', '📞 رد', 'مش دلوقتي', 'بيتصل', ' بيك'], sa: ['أحد', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'مو الحين', 'يتصل', ' بك'], ye: ['واحد', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'مش ذلحين', 'يتصل', ' بك'],
-  sd: ['زول', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'ما هسع', 'بيتصل', ' بيك'], ar: ['شخص', 'مكالمة شخصية. اضغط للرد.', '📞 رد', 'ليس الآن', 'يتصل', ' بك'] };
+  sd: ['زول', 'اتصال شخصي. اضغط عشان ترد.', '📞 رد', 'ما هسع', 'بيتصل', ' بيك'], ar: ['شخص', 'مكالمة شخصية. اضغط للرد.', '📞 رد', 'ليس الآن', 'يتصل', ' بك'],
+  en: ['Someone', 'Private call. Tap to answer.', '📞 Answer', 'Not now', 'is calling', ' you'] };
+const dirOf = d => d.lang === 'en' ? { dir: 'ltr', lang: 'en' } : { dir: 'rtl', lang: 'ar' };
 const isRing = d => String(d.body || '').startsWith('📞 مكالمة') && String(d.tag || '').startsWith('mention-');
 async function ring(d) {
   const R = RING[d.lang] || RING.eg;
   const who = (/^📣 (.+?) عملك منشن/.exec(d.title || '') || [])[1] || R[0], dm = /chat\/dm(~|%7E)/i.test(d.link || '');
   const link = String(d.link || '').replace('#/all/chat/', '#/all/chat/answer~');
-  const opt = { body: dm ? R[1] : String(d.body).slice(0, 200), icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar', silent: false,
+  const opt = { body: dm ? R[1] : String(d.body).slice(0, 200), icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', ...dirOf(d), silent: false,
     vibrate: [700, 300, 700, 300, 700, 300, 700], requireInteraction: true, tag: d.tag, renotify: true, data: { link },
     actions: [{ action: 'answer', title: R[2] }, { action: 'later', title: R[3] }] };
   const once = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent);
@@ -64,7 +66,7 @@ self.addEventListener('push', e => {
   const stopRing = String(d.tag || '').startsWith('chat-') ? self.registration.getNotifications({ tag: 'mention-' + d.tag.slice(5) }).then(l => l.forEach(n => { if (String(n.title).startsWith('📞')) n.close(); })).catch(() => {}) : null;
   // tag: إشعارات نفس الموضوع (زي محادثة واحدة) بتحل محل بعض بدل ما تتكوّم، وrenotify عشان يرن تاني
   e.waitUntil(Promise.all([stopRing, self.registration.showNotification(d.title || 'Mahal Comp', {
-    body: d.body || '', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', dir: 'rtl', lang: 'ar',
+    body: d.body || '', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', ...dirOf(d),
     silent: false, vibrate: d.strong ? [300, 120, 300, 120, 500] : [200, 100, 200], ...(d.strong ? { requireInteraction: true } : {}), // المنشن: بيفضل على الشاشة لحد ما تفتحه
     ...(d.tag ? { tag: d.tag, renotify: true } : {}), data: { link: d.link || '' },
   })]));
