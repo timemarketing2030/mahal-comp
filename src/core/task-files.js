@@ -1,7 +1,9 @@
 // شغل المهمة على الكارت: صاحبها يرفع صور/ملفات/لينك ويبعت للاعتماد، والمعتمد يشوف ويعتمد أو يعلّم اللي محتاج تعديل.
 // القواعد في functions/src/task-files.js، والرفع من دالة taskFile.
 import { h, safeHref } from './ui.js';
-import { uiConfirm, uiError, uiForm } from './dialog.js';
+import { uiConfirm, uiError, uiForm, uiPrompt } from './dialog.js';
+import { closeOk } from './task-link.js';
+import { doneToast } from './task-undo.js';
 import { canAttach, embedUrl, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
 import { SLOTS, isSite, slotOf, slotsLeft } from '../shared/task-land.js';
 import { judgeBtns } from './task-stage.js';
@@ -98,6 +100,18 @@ export function uploadBox(store, t, { onChange = null, onBusy = null, me = t.ass
 export const swapOk = async t => await teamOk(t) && await sizesOk(t) && (!swapPending(t.files) || uiConfirm('لسه مارفعتش النسخة المعدّلة. هتبعت نفس الشغل القديم زي ما هو؟', { ok: 'ابعته زي ما هو' }));
 // بنر واجهة الموقع ناقص مقاس
 const sizesOk = async t => { const l = t.files?.length && isSite(t) ? slotsLeft(t) : []; return !l.length || uiConfirm(`البنر لسه ناقص مقاس ${l.map(k => `ال${SLOTS[k].name}`).join(' ومقاس ')}.`, { title: 'تبعته كده؟', ok: 'ابعته كده' }); };
+// رفع الشغل وتسليمه من كارت المهمة نفسه (زي «صفحتي»). done: صاحبها بس اللي بيبعت
+export function handIn(store, t, { me, after, onBusy }) {
+  const mine = t.assignee === me, send = h('button', { type: 'button', class: 'primary' }), say = () => { send.textContent = t.files?.length ? '📤 ابعت للاعتماد' : '✓ خلصت من غير ملف'; };
+  const up = uploadBox(store, t, { me, onBusy: v => { send.disabled = v; onBusy?.(v); }, onChange: () => { say(); after?.(); } }); if (!up) return null;
+  send.onclick = async () => {
+    if (!await closeOk(t) || !await swapOk(t)) return;
+    const note = await uiPrompt(t.files?.length ? 'تبعت الشغل للاعتماد؟ اكتب ملاحظة للي هيراجعه لو تحب (اختياري).' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: t.files?.length ? '📤 ابعته' : '✓ خلصت' }); if (note === null) return;
+    send.disabled = true;
+    try { await store.call('teamTask', { action: 'done', id: t.id, note }); await after?.(); doneToast(store, t, after); } catch (e) { send.disabled = false; uiError(e.message); }
+  };
+  say(); return h('div', { class: 'tf-in-card' }, up, mine ? send : h('small', { class: 'muted' }, 'بعد ما تخلص، صاحب المهمة هو اللي بيبعت الشغل كله للاعتماد.'));
+}
 // فيه حد شغال معاه ولسه ماقالش خلصت
 const teamOk = async t => { const l = teamLeft(t).map(p => p.name || p.email); return !l.length || uiConfirm(`لسه ماخلصش: ${l.join('، ')}. لو بعتها دلوقتي مش هيقدروا يرفعوا إلا لو رجعت للتعديل.`, { title: 'تبعتها من غيرهم؟', ok: 'ابعتها' }); };
 

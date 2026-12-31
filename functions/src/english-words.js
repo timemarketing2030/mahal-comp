@@ -10942,4 +10942,12 @@ export const WORDS = [
 ["اتقفلت لوحدها: التعديل اتسلّم في الاستوديو","Closed automatically: the edit was delivered in the studio"],
 ["✏️ افتح القطعة وعدّلها","✏️ Open the piece and edit it"],
 ["اتقفلت لوحدها: التعديل اتلغى","Closed automatically: the edit was cancelled"],
+  ["🔎 اللي اتعمل في المنصة للمهمة دي", "🔎 Work done on the platform for this task"],
+  ["مفيش ملف مرفوع، ومفيش شغل لـ", "No file uploaded, and no work by"],
+  ["في المنصة ليه علاقة بالمهمة دي. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.", "on the platform relates to this task. If the work is outside the platform, send it back and ask for a photo or a link."],
+  ["📎 ارفع شغلك هنا", "📎 Upload your work here"],
+  ["يبعت الشغل. بيرفعه من «📎 ارفع شغلك هنا» في الكارت ده عنده.", "submits the work. They upload it from “📎 Upload your work here” in their copy of this card."],
+  ["بعد ما تخلص، صاحب المهمة هو اللي بيبعت الشغل كله للاعتماد.", "When you're done, the task owner submits all the work for approval."],
+  ["متجمّع لوحده من سجل المنصة: الحاجات المذكورة في المهمة أو اللي من قسمها.", "Collected automatically from the platform log: items mentioned in the task or from its section."],
+  ["✓ خلصت من غير ملف", "✓ Done, no file"],
 ];
