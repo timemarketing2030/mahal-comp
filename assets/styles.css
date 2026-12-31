@@ -456,6 +456,12 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .av { flex:none; width:38px; height:38px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:#fff; font-weight:700; font-size:1em; background:#efe9dc; }
 .chat-item .av:not([style]) , .chat-head .av:not([style]) { color:inherit; font-size:1.2em; }
 .av.ghost { visibility:hidden; }
+.av { overflow:hidden; } .av.on { overflow:visible; } .av > img { width:100%; height:100%; object-fit:cover; border-radius:50%; }
+.side .me .me-name { display:flex; align-items:center; gap:8px; color:#fff; text-decoration:none; min-width:0; overflow-wrap:anywhere; } .side .me .av { width:30px; height:30px; font-size:.85em; background:rgba(255,255,255,.18); }
+.my-top { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-bottom:14px; } .my-top .av { width:76px; height:76px; font-size:1.8em; background:var(--oud,#7a5c3e); }
+.my-line { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin:10px 0; } .my-line .field { flex:1 1 180px; min-width:0; } .my-line input { width:100%; box-sizing:border-box; }
+.my-quiet { display:flex; flex-wrap:wrap; gap:10px; margin:4px 0; } .my-quiet .field { flex:0 1 130px; }
+.my-roles { list-style:none; margin:0; padding:0; } .my-roles li { padding:10px 0; border-bottom:1px solid var(--line); } .my-roles li:last-child { border:0; } .my-roles .chips { margin-top:6px; }
 .chat-pane { display:flex; flex-direction:column; min-height:0; min-width:0; background:#f6f3ec; }
 .chat-head { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--card,#fff); border-bottom:1px solid var(--line,#e5e1d8); }
 .chat-title { display:flex; flex-direction:column; min-width:0; flex:1; } .chat-title b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .chat-title small { font-size:.75em; }

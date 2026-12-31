@@ -68,6 +68,7 @@ import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
 import { brandTeamHandlers } from './brand-team.js';
+import { accountHandlers } from './account.js';
 import { isPhoneMember } from './phone-model.js';
 import { getAuth } from 'firebase-admin/auth';
 import { loadRules, isFridayRiyadh, canIssue as canIssueRule, ISSUE_COMMANDS } from './rules.js';
@@ -1275,7 +1276,7 @@ export const pushTest = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
   const me = await memberOf(email);
   if (!me) throw new HttpsError('permission-denied', 'مش في الفريق.');
-  const r = await notifyUsers([email], { type: 'info', title: '✅ تجربة الإشعارات', body: 'لو شايف الرسالة دي على شاشة الموبايل أو الكمبيوتر، الإشعارات شغالة.', link: '#/all/me', tag: 'push-test' }, { email, name: 'Mahal Comp' });
+  const r = await notifyUsers([email], { type: 'info', title: '✅ تجربة الإشعارات', body: 'لو شايف الرسالة دي على شاشة الموبايل أو الكمبيوتر، الإشعارات شغالة.', link: '#/all/me', tag: 'push-test', always: true }, { email, name: 'Mahal Comp' });
   return { devices: r.devices, pushed: r.pushed, errors: r.errors.map(pushErrorText) };
 });
 
@@ -1665,7 +1666,7 @@ export const chatPeople = onCall({ region: 'europe-west1', timeoutSeconds: 30 },
     const hid = await db.collection(`${WS}/chatPrefs`).where('hideSeen', '==', true).get();
     for (const d of hid.docs) { const m = all.find(x => x.email === d.id); if (m && ai.canUseAssistant(m) && d.id !== me.email) delete pres[d.id]; }
   } catch (e) { console.warn('chatPeople presence', e.message); }
-  return list.map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email.toLowerCase()] || {}) }));
+  return list.map(m => ({ email: m.email, name: m.name || m.email, ...(m.photo ? { photo: m.photo } : {}), ...(pres[m.email.toLowerCase()] || {}) }));
 });
 
 // ⏰ «فكّرني بيها»: كل 5 دقايق، اللي ميعاده جه بيوصل في «🤖 تذكيراتي» بتاعته مع اقتباس الرسالة (الضغطة بتفتحها)
@@ -1721,6 +1722,22 @@ export const memberPhone = phoneCall('memberPhone', phones.manage);
 const brandTeams = brandTeamHandlers({ db, WS, HttpsError, addPhoneMember: phones.addPhoneMember,
   log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
 export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
+// «حسابي»: كل عضو على بياناته هو بس (account.js). الصورة بتتصغّر وتتعمل من جديد هنا، فمفيش بيانات مكان ولا ملف مش صورة
+const accountRun = accountHandlers({ db, WS, auth: getAuth(), HttpsError, phones, mint: (email, name) => mintFor('products', email, name),
+  photos: {
+    make: async buf => (await import('sharp')).default(buf, { limitInputPixels: 5e7 }).rotate().resize(256, 256, { fit: 'cover' }).flatten({ background: '#ffffff' }).webp({ quality: 82 }).toBuffer(),
+    save: async buf => {
+      const path = `avatars/${randomUUID()}.webp`, token = randomUUID();
+      await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: 'image/webp', metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token } } });
+      return `${supportUrl(path)}?alt=media&token=${token}`;
+    },
+    drop: async url => { const p = decodeURIComponent(/\/o\/([^?]+)/.exec(url)?.[1] || ''); if (/^avatars\/[\w-]+\.webp$/.test(p)) await getStorage().bucket(CHAT_BUCKET).file(p).delete(); },
+  },
+  log: (text, by, target) => db.collection(`${WS}/events`).add({ type: 'team', text, by: by.email, byName: by.name, target, at: new Date() }) });
+export const myAccount = onCall({ region: 'europe-west1', timeoutSeconds: 60, memory: '512MiB' }, async req => {
+  try { return await accountRun(req); }
+  catch (e) { if (e instanceof HttpsError) throw e; console.error('myAccount', e); throw new HttpsError('internal', 'حصلت مشكلة. جرّب تاني بعد شوية.'); }
+});
 
 // قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
 const brandLog = (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() });
