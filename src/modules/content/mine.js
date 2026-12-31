@@ -2,12 +2,15 @@
 // بالدخول الموحّد، والإجراءات (فلترة الفكرة، حفظ، تسليم للمرحلة الجاية، إرجاع بسبب، رفع ملف خام/نهائي، لينك المنشور)
 // بتروح لسيرفر الاستوديو نفسه (brand.modules.content.studioApi) بنفس منطقه بالظبط: الصلاحيات، فولدرات الدرايف، فحص الملفات، السجل.
 import { send } from './upload.js';
+import { previewOf } from './preview.js';
 import { h, empty } from '../../core/ui.js';
 import { remoteDb } from '../../core/remote.js';
 import { captionTools } from './caption-tools.js';
 import { brandSeasons } from '../../core/seasons.js';
 import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
+import { workFiles } from './work-model.js';
+import { workCover, workStrip, linkBtn, folderBtn } from './work.js';
 import { monthName } from './plan-model.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
@@ -110,14 +113,12 @@ export async function myCount(store, email, brand) {
 // تفاصيل القطعة وسجلها (قراية)
 export function pieceInfo(p) {
   const log = Array.isArray(p.log) ? p.log : (() => { try { return JSON.parse(p.log || '[]'); } catch { return []; } })();
-  let assets = []; try { assets = JSON.parse(p.assets || '[]'); } catch {}
   return h('div', { class: 'small', style: 'line-height:1.8' },
-    h('b', { style: 'font-size:1.1em' }, `${p.id} — ${p.final_idea || p.summary}`),
+    h('b', { style: 'font-size:1.1em' }, `${p.id} — ${p.final_idea || p.summary}`), workStrip(p),
     p.final_idea && p.summary && p.final_idea !== p.summary ? h('div', { class: 'muted' }, 'الفكرة الأصلية: ', p.summary) : null,
     p.how_to_apply ? h('div', {}, '🛠 إزاي نطبقها: ', p.how_to_apply) : null,
-    p.link ? h('div', {}, String(p.link).split('\n').map(l => { const u = l.split(/\s+—/)[0].trim(); return /^https?:/.test(u) ? h('a', { href: u, target: '_blank', rel: 'noopener', style: 'display:block' }, '🔗 ', l) : h('div', {}, l); })) : null,
+    p.link ? h('div', {}, String(p.link).split('\n').map(l => { const u = l.split(/\s+—/)[0].trim(); return /^https?:/.test(u) ? h('div', {}, linkBtn(u, '🔗 ' + l, 'المرجع', 'wk-link')) : h('div', {}, l); })) : null,
     h('div', { class: 'muted' }, [p.kind, p.content_type, p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
-    assets.length ? h('div', {}, '📎 ', assets.map(a => h('a', { href: a.url, target: '_blank', rel: 'noopener', style: 'margin-inline-end:8px' }, (a.sub === 'raw' ? 'خام: ' : 'نهائي: ') + a.name.slice(0, 40)))) : null,
     log.length ? h('details', {}, h('summary', {}, 'السجل'), log.slice(-8).reverse().map(x => h('div', { class: 'muted' }, `${String(x.at).slice(0, 10)} · ${x.by}: ${x.text}`))) : null);
 }
 
@@ -158,15 +159,15 @@ export async function render(ctx) {
       const live = ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
       const mine = live.filter(canDo);
       const late = p => { const d = p.deadlines?.[p.stage]; return d && String(d).slice(0, 10) < today; };
-      const card = p => h('div', { class: 'ff-order' + (origin(p) === 'team' ? ' team-idea-card' : '') },
+      const card = p => h('div', { class: 'ff-order wk-item' + (origin(p) === 'team' ? ' team-idea-card' : '') }, workCover(p), h('div', { class: 'wk-txt' },
         h('div', { class: 'ff-o-head' }, h('b', {}, p.final_idea || p.summary || p.id), teamChip(p), late(p) ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
         h('div', { class: 'small muted' }, [p.id, STAGES[p.stage][0], p.content_type, p.product, days(p.stage_since) != null ? `في المرحلة من ${days(p.stage_since)} يوم` : '',
           p.deadlines?.[p.stage] ? 'الموعد ' + String(p.deadlines[p.stage]).slice(0, 10) : ''].filter(Boolean).join(' · ')),
         p.review_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '↩️ ', String(p.review_note)) : null,
         h('div', { class: 'ff-files' },
           ctx.viewAs ? null : h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها'),
-          p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁 الفولدر') : null,
-          p.files_link && p.files_link !== p.folder ? h('a', { class: 'btn small', href: String(p.files_link), target: '_blank', rel: 'noopener' }, '🔗 الملفات') : null));
+          folderBtn(p),
+          p.files_link !== p.folder ? linkBtn(p.files_link, '🔗 الملفات') : null)));
       if (ctx.board) return drawBoard(live, late);
       if (ctx.myIdeas) return drawMyIdeas(ideas);
       const plans = planGroups(mine, today), work = mine.filter(p => !isPlan(p)), lateN = work.filter(late).length + plans.filter(g => g.late).length;
@@ -213,7 +214,7 @@ export async function render(ctx) {
             h('div', { class: 'small muted' }, [p.id, p.kind, String(p.created_at).slice(0, 10), p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
             p.decision_note ? h('div', { class: 'small', style: 'color:#b26a00' }, '💬 ', String(p.decision_note)) : null,
             h('div', { class: 'ff-files' }, h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل والسجل'),
-              /^https?:\/\//.test(String(p.post_link || '')) ? h('a', { class: 'btn small', href: String(p.post_link), target: '_blank', rel: 'noopener' }, '🔗 المنشور') : null))))
+              linkBtn(p.post_link, '🔗 المنشور')))))
             : h('div', { class: 'card' }, empty('لسه ماكتبتش أفكار. أي ترند أو فكرة تشوفها ضيفها من فوق.')));
       };
       // ───── لوحة خط الإنتاج (الكانبان): كل القطع بمراحلها، عند مين، والمتأخر ─────
@@ -223,7 +224,7 @@ export async function render(ctx) {
         const owners = k => team.filter(t => t.roles.includes(STAGES[k][1])).map(t => t.name);
         const hit = p => (!q || [p.id, p.final_idea, p.summary, p.product, p.content_type, p.campaign].join(' ').toLowerCase().includes(q)) && (!onlyLate || late(p)) && (!onlyTeam || origin(p) === 'team') && (!who || owners(p.stage).includes(who));
         const mini = p => h('div', { class: 'kb-card' + (late(p) ? ' late' : '') + (origin(p) === 'team' ? ' team-idea-card' : '') },
-          teamChip(p),
+          workCover(p, 'wk-wide'), teamChip(p),
           h('b', {}, String(p.final_idea || p.summary || p.id).slice(0, 110)),
           h('div', { class: 'small muted' }, [p.id, p.content_type, p.product, days(p.stage_since) != null ? days(p.stage_since) + ' يوم' : '', p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
           late(p) ? h('div', { class: 'small', style: 'color:#b3261e' }, '⏰ متأخر عن ' + String(p.deadlines[p.stage]).slice(0, 10)) : null,
@@ -231,7 +232,8 @@ export async function render(ctx) {
             canDo(p) && isPlan(p) ? h('button', { class: 'btn small', onclick: () => ctx.goTab?.('content-plan') }, '📅 افتح الخطة')
               : canDo(p) && !ctx.viewAs ? h('button', { class: 'btn small primary', onclick: () => open(p) }, p.stage === 'new' ? '✅ افلترها' : '✍️ اشتغل عليها')
               : h('button', { class: 'btn small', onclick: () => dialog(pieceInfo(p)) }, '👁️ التفاصيل'),
-            p.folder ? h('a', { class: 'btn small', href: String(p.folder), target: '_blank', rel: 'noopener' }, '📁') : null));
+            canSwap(p) ? h('button', { class: 'btn small', onclick: () => swapWork(p) }, '🔄 بدّل الملف') : null,
+            folderBtn(p, '📁')));
         const cols = h('div', { class: 'kb' });
         const fill = () => {
           const shown = live.filter(hit);
@@ -260,6 +262,42 @@ export async function render(ctx) {
         try { await api(action, payload); done(); toast('اتحفظ ✓'); await draw(); }
         catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; }
       };
+      const uploader = (p, sub, msg, others = []) => {
+          const f = h('input', { type: 'file', multiple: R.native }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر'), st = h('div', { class: 'small', role: 'status', style: 'margin-top:8px' });
+          const btns = [ub, ...others].filter(Boolean), has = R.native && workFiles(p).length > 0 && sub === 'final';
+          // فيه شغل مرفوع قبل كده: الجديد بيحل محله في الخطة، إلا لو قال إنه زيادة عليه
+          const swap = has ? h('input', { type: 'checkbox', checked: true }) : null; let first = true;
+          const one = async (file, tag) => {
+            if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند، وبعدين يتسجل على القطعة
+              const show = x => { st.textContent = `⏳ بيرفع ${tag}… ${Math.round(x * 100)}%، سيب الصفحة مفتوحة`; }; show(0);
+              const fl = await send(api, file, { id: p.id, sub }, show);
+              const preview = await previewOf(file);
+              return api('libAdd', { ...fl, id: p.id, sub, orig: file.name, ...(preview ? { preview } : {}), ...(swap ? (first && swap.checked ? { swap: true } : !swap.checked ? { add: true } : {}) : {}) }).then(r => { first = false; return r; });
+            }
+            if (file.size > 40e6) throw new Error('الملف أكبر من 40 ميجا. ارفعه على الفولدر من الدرايف وحط اللينك.');
+            const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+            return api('uploadAsset', { id: p.id, sub, name: file.name, mime: file.type, data });
+          };
+          let left = [];
+          f.onchange = () => { left = [...f.files]; st.textContent = ''; };
+          const upload = async () => {
+            if (!left.length) return true;
+            msg.textContent = ''; btns.forEach(b => { b.disabled = true; }); f.disabled = true;
+            const lock = await navigator.wakeLock?.request('screen').catch(() => null); // الشاشة لو قفلت على الموبايل الرفع بيقف
+            const total = left.length;
+            try {
+              while (left.length) { await one(left[0], total > 1 ? `ملف ${total - left.length + 1} من ${total}` : 'الملف'); left.shift(); } // اللي اترفع مايتعادش لو اللي بعده وقف
+              f.value = ''; st.textContent = `✅ اترفع ${total > 1 ? total + ' ملفات' : 'الملف'} واتسجّل على القطعة`; return true;
+            } catch (e) { st.textContent = ''; msg.textContent = '⚠️ الرفع وقف: ' + e.message + (total > 1 ? ` (اترفع ${total - left.length} من ${total})` : '') + '. دوس تاني يكمّل.'; if (!msg.isConnected) toast(msg.textContent); return false; }
+            finally { lock?.release().catch(() => {}); btns.forEach(b => { b.disabled = false; }); f.disabled = false; }
+          };
+          ub.onclick = async () => { if (!left.length) { msg.textContent = 'اختار ملف الأول'; return; } if (await upload()) draw().catch(() => {}); };
+          const el = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, swap ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, swap, h('span', {}, 'بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.')) : null, ub, st);
+          return { el, upload };
+      };
+      // المصمم يبدّل شغله وهو مستني الاعتماد، من غير ما القطعة ترجعله
+      const canSwap = p => R.native && !ctx.viewAs && p.stage === 'final_ok' && !canDo(p) && roles.includes('designer');
+      const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), uploader(p, 'final', msg).el, msg); };
       function open(p) {
         const msg = h('p', { class: 'small', style: 'color:#b3261e' });
         let close;
@@ -307,35 +345,7 @@ export async function render(ctx) {
         }
         // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
         let up = null;
-        if (UPLOAD[p.stage]) {
-          const f = h('input', { type: 'file', multiple: R.native }), ub = h('button', { class: 'btn' }, '⬆️ ارفع للفولدر'), st = h('div', { class: 'small', role: 'status', style: 'margin-top:8px' });
-          const sub = UPLOAD[p.stage], btns = [ub, save, next, backBtn].filter(Boolean);
-          const one = async (file, tag) => {
-            if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند، وبعدين يتسجل على القطعة
-              const show = x => { st.textContent = `⏳ بيرفع ${tag}… ${Math.round(x * 100)}%، سيب الصفحة مفتوحة`; }; show(0);
-              const fl = await send(api, file, { id: p.id, sub }, show);
-              return api('libAdd', { ...fl, id: p.id, sub, orig: file.name });
-            }
-            if (file.size > 40e6) throw new Error('الملف أكبر من 40 ميجا. ارفعه على الفولدر من الدرايف وحط اللينك.');
-            const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
-            return api('uploadAsset', { id: p.id, sub, name: file.name, mime: file.type, data });
-          };
-          let left = [];
-          f.onchange = () => { left = [...f.files]; st.textContent = ''; };
-          upload = async () => {
-            if (!left.length) return true;
-            msg.textContent = ''; btns.forEach(b => { b.disabled = true; }); f.disabled = true;
-            const lock = await navigator.wakeLock?.request('screen').catch(() => null); // الشاشة لو قفلت على الموبايل الرفع بيقف
-            const total = left.length;
-            try {
-              while (left.length) { await one(left[0], total > 1 ? `ملف ${total - left.length + 1} من ${total}` : 'الملف'); left.shift(); } // اللي اترفع مايتعادش لو اللي بعده وقف
-              f.value = ''; st.textContent = `✅ اترفع ${total > 1 ? total + ' ملفات' : 'الملف'} واتسجّل على القطعة`; return true;
-            } catch (e) { st.textContent = ''; msg.textContent = '⚠️ الرفع وقف: ' + e.message + (total > 1 ? ` (اترفع ${total - left.length} من ${total})` : '') + '. دوس تاني يكمّل.'; if (!msg.isConnected) toast(msg.textContent); return false; }
-            finally { lock?.release().catch(() => {}); btns.forEach(b => { b.disabled = false; }); f.disabled = false; }
-          };
-          ub.onclick = async () => { if (!left.length) { msg.textContent = 'اختار ملف الأول'; return; } if (await upload()) draw().catch(() => {}); };
-          up = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, ub, st);
-        }
+        if (UPLOAD[p.stage]) { const u = uploader(p, UPLOAD[p.stage], msg, [save, next, backBtn]); up = u.el; upload = u.upload; }
         close = dialog(pieceInfo(p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
       }
       await draw();

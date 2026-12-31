@@ -7,35 +7,16 @@ import { judgeBtns } from './task-stage.js';
 import { judgeStep, teamLeft } from '../shared/task-crew.js';
 import { followBox } from './task-crew.js';
 import { isLeader } from './permissions.js';
+import { viewFiles } from './file-view.js';
 import { taskTitle } from './task-card.js';
 
-export { waitsFor, takesFiles, swapPending };
+export { viewFiles, waitsFor, takesFiles, swapPending };
 const isImg = f => /^image\//.test(f.type || ''), isVid = f => /^video\//.test(f.type || '');
 const icon = f => f.type === 'link' ? '🔗' : isVid(f) ? '🎬' : /pdf/.test(f.type) ? '📕' : /zip|rar/.test(f.type + f.name) ? '🗜️' : '📄';
 const mb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max(1, Math.round(n / 1024)) + ' ك.ب';
 // اللي المعتمد علّم عليه «يتعدّل» (بيروح مع «محتاج تعديل»)
 const marks = new Map();
 export const marked = t => [...(marks.get(t.id) || [])];
-
-// عرض الصور والفيديو بالحجم الكامل، مع تقليب
-export function viewFiles(files, id) {
-  const l = files.filter(f => isImg(f) || isVid(f)); let i = Math.max(0, l.findIndex(f => f.id === id));
-  if (!l.length) return;
-  const stage = h('div', { class: 'iv-stage' }), name = h('b', { class: 'no-dialect', dir: 'auto' }), count = h('small', { class: 'iv-n' }), dl = h('a', { class: 'iv-btn', title: 'افتح الأصل أو نزّله', 'aria-label': 'افتح الأصل أو نزّله', target: '_blank', rel: 'noopener' }, '⬇️');
-  const go = d => { if (l[i + d]) { i += d; show(); } };
-  const show = () => { const f = l[i]; name.textContent = f.name; count.textContent = l.length > 1 ? `${i + 1} / ${l.length}` : ''; dl.href = f.url;
-    stage.replaceChildren(...[isVid(f) ? h('video', { class: 'iv-img', src: f.url, controls: true, playsinline: true }) : h('img', { class: 'iv-img', src: f.url, alt: f.name }),
-      i ? h('button', { type: 'button', class: 'iv-nav iv-prev', 'aria-label': 'اللي قبلها', onclick: () => go(-1) }, '›') : null, i < l.length - 1 ? h('button', { type: 'button', class: 'iv-nav iv-next', 'aria-label': 'اللي بعدها', onclick: () => go(1) }, '‹') : null].filter(Boolean)); };
-  // dialog عشان يطلع فوق أي رسالة مفتوحة
-  const view = h('dialog', { class: 'img-view tf-view', 'aria-label': 'معاينة الشغل' }, h('div', { class: 'iv-head' }, h('button', { type: 'button', class: 'iv-btn', 'aria-label': 'رجوع', onclick: () => view.close() }, '✕'), h('div', { class: 'iv-who' }, name), count, dl), stage);
-  view.addEventListener('close', () => view.remove());
-  view.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') go(1); else if (e.key === 'ArrowRight') go(-1); });
-  let x0 = null;
-  view.addEventListener('touchstart', e => { x0 = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
-  view.addEventListener('touchend', e => { if (x0 == null) return; const d = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(d) > 50) go(d > 0 ? 1 : -1); });
-  stage.addEventListener('click', e => { if (e.target === stage) view.close(); });
-  show(); document.body.append(view); view.showModal();
-}
 
 // شبكة الشغل. pick: المعتمد يعلّم اللي محتاج تعديل، drop(f): صاحبها يشيل
 export function filesGrid(t, { pick = false, drop = null, show = null, can = () => true } = {}) {

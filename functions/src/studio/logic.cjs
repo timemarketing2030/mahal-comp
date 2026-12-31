@@ -1093,7 +1093,8 @@ function libSheet() {
   if (!sh) { sh = ss.insertSheet(LIB_SH); sh.appendRow(LIB_HEAD); }
   return sh;
 }
-function libCanIdea(user, o) { const need = LIB_STAGE_ROLE[o.stage]; return !!(need && can(user, need)); }
+// المصمم يقدر يبدّل شغله وهو لسه مستني الاعتماد
+function libCanIdea(user, o) { const need = LIB_STAGE_ROLE[o.stage]; return !!(need && can(user, need)) || (o.stage === 'final_ok' && can(user, 'designer')); }
 function libAdd(user, p) {
   if (!p.file_id) throw new Error('الملف ما اترفعش');
   const mime = String(p.mime || ''), kind = /^video\//.test(mime) ? 'video' : (/^image\//.test(mime) ? 'image' : 'file');
@@ -1105,9 +1106,11 @@ function libAdd(user, p) {
     if (!libCanIdea(user, o)) throw new Error('رفع الملفات مش متاح ليك في المرحلة دي');
     product = product || String(o.product || '').slice(0, 140); campaign = o.campaign || campaign; month = o.plan || String(o.publish_date || '').slice(0, 7) || month;
     let a = []; try { a = JSON.parse(o.assets || '[]'); } catch (e) {}
-    a.push({ name: p.name, id: p.file_id, url: url, mime: mime, size: Number(p.size) || 0, sub: sub, folder: /^https:\/\/drive\.google\.com\//.test(String(p.folder || '')) ? String(p.folder) : '', by: user.name, at: now });
+    // swap = بدل اللي موجود (القديم بيفضل على الدرايف ومابيظهرش)، add = زيادة عليه
+    const swapped = p.swap ? a.filter(x => x && x.sub === sub && !x.old) : []; swapped.forEach(x => { x.old = now; });
+    a.push({ name: p.name, id: p.file_id, url: url, mime: mime, size: Number(p.size) || 0, sub: sub, folder: /^https:\/\/drive\.google\.com\//.test(String(p.folder || '')) ? String(p.folder) : '', by: user.name, at: now, ...(p.thumb ? { thumb: String(p.thumb) } : {}), ...(p.view ? { view: String(p.view) } : {}), ...(p.add ? { add: true } : {}) });
     o.assets = JSON.stringify(a);
-    o.log.push(logEntry(user, 'رفع ملف ' + (sub === 'raw' ? 'خام' : 'نهائي') + ': ' + String(p.orig || p.name)));
+    o.log.push(logEntry(user, (swapped.length ? 'بدّل الملف ' : 'رفع ملف ') + (sub === 'raw' ? 'خام' : 'نهائي') + ': ' + String(p.orig || p.name)));
     writeIdea(g.row, o);
   }
   const id = 'L' + Utilities.formatDate(new Date(), 'Asia/Riyadh', 'yyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 900 + 100);

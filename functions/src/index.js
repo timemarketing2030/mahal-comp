@@ -4045,7 +4045,11 @@ async function contentRole(auth, brandId) {
 }
 
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
-export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k), { sync: (...a) => postResults.sync(...a), link: (...a) => postResults.link(...a) }));
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k), { sync: (...a) => postResults.sync(...a), link: (...a) => postResults.link(...a) }, async (brandId, buf, by) => {
+  const token = randomUUID(), path = `studio/${brandId}/${randomUUID()}.jpg`;
+  await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: 'image/jpeg', metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by } } });
+  return `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
+}));
 // نتائج المنشورات (studio/results.js): كل يوم الصبح أرقام منشورات كل براند بتتسحب من حساباته المتربطة وتتربط بقطع الاستوديو
 const postResults = resultsRunner({ db, WS, fetchPosts: async brandId => {
   const accs = (await db.collection(`${WS}/socialAccounts`).where('brandId', '==', brandId).get()).docs.map(x => ({ key: x.id, ...x.data(), id: x.data().accountId })).filter(a => !a.off && a.net !== 'snapchat');

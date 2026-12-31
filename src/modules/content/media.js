@@ -10,6 +10,7 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi } from './mine.js';
 import * as M from './plan-model.js';
 import * as L from './library-model.js';
+import { openFile } from './work.js';
 import { send } from './upload.js';
 import * as PM from '../../shared/library-model.js';
 import { roleIn } from '../../core/permissions.js';
@@ -61,12 +62,12 @@ export async function render(ctx) {
         const card = it => { const pic = it.thumb || (it.file_id && it.kind !== 'file' ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(it.file_id)}&sz=w400` : ''), thumb = /^https:\/\//.test(pic) ? h('img', { src: pic, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, ICON[it.kind])) }) : h('span', {}, ICON[it.kind]);
           const st = it.idea_id ? (STAGES[it.stage]?.[0] || OFF_STAGES[it.stage] || '') : it.status === 'published' ? 'اتنشر ✓' : '';
           const mine = !it.idea_id && it.own && !ro && (String(it.by_email).toLowerCase() === em || can('publisher') || can('approver'));
-          return h('div', { class: 'md-card' }, h('div', { class: 'md-thumb' }, thumb),
+          return h('div', { class: 'md-card' }, h('button', { type: 'button', class: 'md-thumb wk-plain', title: 'افتح الملف', 'aria-label': 'افتح الملف', onclick: () => openFile(it) }, thumb),
             h('b', { class: 'small' }, String(it.title || it.name).slice(0, 70)),
             h('div', { class: 'chips' }, h('span', { class: 'chip' }, it.sub === 'raw' ? 'خام' : 'نهائي'), it.blogger ? h('span', { class: 'chip' }, '🤳 ' + it.person) : null, it.campaign ? h('span', { class: 'chip' }, '📣 ' + (campName[it.campaign] || it.campaign).slice(0, 30)) : null, st ? h('span', { class: 'chip', style: /✓/.test(st) || it.stage === 'published' ? 'color:#1b7a3d' : '' }, st) : null),
             h('div', { class: 'small muted' }, [it.idea_id, it.product, M.fmtSize(it.size), it.by, M.day(it.at)].filter(Boolean).join(' · ')),
             it.note ? h('div', { class: 'small' }, String(it.note)) : null,
-            h('div', { class: 'ff-files' }, /^https:\/\//.test(String(it.url)) ? h('a', { class: 'btn small', href: String(it.url), target: '_blank', rel: 'noopener' }, '↗ افتح') : null,
+            h('div', { class: 'ff-files' }, /^https:\/\//.test(String(it.url)) ? h('button', { class: 'btn small', onclick: () => openFile(it) }, '👁️ افتح') : null,
               mine ? h('button', { class: 'btn small', onclick: e => mark(it, e.target) }, it.status === 'published' ? '↩️ مش منشور' : '✓ اتنشر') : null,
               mine ? h('button', { class: 'btn small', onclick: () => classify(it) }, '🗂️ صنّف') : null)); };
         const img = (it, alt) => it ? h('img', { src: `https://drive.google.com/thumbnail?id=${encodeURIComponent(it.file_id)}&sz=w400`, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, alt)) }) : h('span', {}, alt);
@@ -84,7 +85,7 @@ export async function render(ctx) {
           return h('button', { class: 'md-tile', onclick: () => nav(s.id) }, h('span', { class: 'md-ico' }, s.icon), h('b', {}, s.name), h('span', { class: 'small muted' }, s.hint),
             h('span', { class: 'small' }, locked ? '🔒 للي ليه دور في البلوجرز' : `${n} فولدر · ${l.length} ملف`)); };
         // ───── صور المنتجات: قسم المتجر ← المنتج ← صوره ─────
-        const pic = u => h('a', { class: 'md-card md-pic', href: u, target: '_blank', rel: 'noopener' }, h('div', { class: 'md-thumb' }, h('img', { src: u, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '🖼️')) })), h('span', { class: 'small' }, '↗ افتح الصورة'));
+        const pic = u => h('a', { class: 'md-card md-pic', href: u, target: '_blank', rel: 'noopener', onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); openFile({ url: u, name: 'صورة المنتج', kind: 'image' }); } }, h('div', { class: 'md-thumb' }, h('img', { src: u, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '🖼️')) })), h('span', { class: 'small' }, '👁️ افتح الصورة'));
         const pFolder = (label, sub, cover, go) => h('button', { class: 'md-card md-folder', onclick: go }, h('div', { class: 'md-thumb' }, cover ? h('img', { src: cover, loading: 'lazy', alt: '', onerror: e => e.target.replaceWith(h('span', {}, '📁')) }) : h('span', {}, '📁')), h('b', {}, String(label).slice(0, 70)), h('span', { class: 'small muted' }, sub));
         const pCard = p => pFolder(p.name || p.sku, [p.sku, `${p.images.length} صورة${p.own ? ' جديدة' : ''}`, p.soon ? 'لسه مانزلش المتجر' : p.hidden ? 'مخفي' : ''].filter(Boolean).join(' · '), p.images[0], () => { f.sec = p.fresh ? 'pnew' : 'pimgs'; f.open = p.category; f.prod = p.id; fill(); });
         const pOf = sec => (pimgs || []).filter(p => (sec === 'pnew') === !!p.fresh); // المتجدد بيخرج من «صور المنتجات» ويبقى في فولدره بس
