@@ -211,17 +211,17 @@ test('شيت الخطة: عمود المراجعة بيبقى هو الكابش�
   assert.equal(S.planSheetState('save', {}), null);
 });
 
-test('شيت الخطة جدول واحد بترتيب الأيام، ويتقري زي ما اتولد', () => {
+test('شيت الخطة جدول واحد مترتب بالنوع ثم الأيام، ويتقري زي ما اتولد', () => {
   const a = { ...M.blank(), date: '2027-01-03', type: 'بوست', design: 'فكرة بوست', tov: 'كلام التصميم', caption: 'ك1', product: 'عود', rid: 'r1' };
   const b = { ...M.blank(), date: '2027-01-02', type: 'ريل', design: 'فكرة ريل', tov: 'نص الريل', subtitle: 'عنوان', shoot: 'تصوير', rid: 'r2' };
   const c = { ...M.blank(), type: 'ستوري', design: 'ستوري يومي', rid: 'r3' };
   const L = M.sheetLayout([a, b, c], 'خطة محتوى يناير 2027');
   assert.deepEqual(L.sections.map(x => [x.name, x.rows.length]), [['', 3]]);
-  assert.deepEqual(L.sections[0].rows.map(x => x[0]), ['السبت 2 يناير', 'الأحد 3 يناير', '']); assert.equal(L.widths.length, L.header.length); assert.equal(L.own, 14);
+  assert.deepEqual(L.sections[0].rows.map(x => x[0]), ['الأحد 3 يناير', 'السبت 2 يناير', '']); assert.equal(L.widths.length, L.header.length); assert.equal(L.own, 14);
   assert.equal(L.header[L.cols.product], 'المنتج أو المجموعة'); assert.ok(L.header[L.cols.rid].startsWith(M.SHEET_HEADS.rid));
   for (const hd of M.SHEET_HEADS.ensure) assert.ok(L.header.includes(hd));
-  const reel = L.sections[0].rows[0], ci = k => M.G_COLS.findIndex(x => x[0] === k);
-  assert.equal(reel[ci('script')], 'نص الريل'); assert.equal(reel[ci('tov')], ''); assert.equal(L.sections[0].rows[1][ci('script')], 'كلام التصميم');
+  const reel = L.sections[0].rows[1], ci = k => M.G_COLS.findIndex(x => x[0] === k);
+  assert.equal(reel[ci('script')], 'نص الريل'); assert.equal(reel[ci('tov')], ''); assert.equal(L.sections[0].rows[0][ci('script')], 'كلام التصميم');
   const t = M.layoutTable(L); t.push(L.header.map((_, i) => i === ci('design') ? 'سطر جديد اتكتب تحت' : i === ci('type') ? 'ستوري' : ''));
   const r = M.fromSheet(t, '2027-01');
   assert.equal(r.unknown.length, 0); assert.equal(r.rows.length, 4);
@@ -265,7 +265,10 @@ test('إعدادات الخطة: التوزيع بالأعداد والشيت ب
   // زوّد الكاروسيل: الناقص بس بيتضاف
   assert.equal(M.autoPlan(rows, '2027-01', { friday: true, setup: { ...setup, types: { ...setup.types, 'كاروسيل': 6 } } }), 2);
   const L = M.sheetLayout(rows, 'خطة'), dates = L.sections[0].rows.map(x => M.sheetDate(x[0], '2027-01')).filter(Boolean);
-  assert.equal(L.sections[0].rows.length, rows.length); assert.deepEqual(dates, [...dates].sort());
+  assert.equal(L.sections[0].rows.length, rows.length); 
+  const types = L.sections[0].rows.map(x => x[1]), runs = types.filter((t, i) => t !== types[i - 1]);
+  assert.deepEqual(runs, M.PL_TYPES.filter(t => types.includes(t))); // كل نوع ورا بعضه مرة واحدة
+  for (const t of runs) { const d = L.sections[0].rows.filter(x => x[1] === t).map(x => M.sheetDate(x[0], '2027-01')).filter(Boolean); assert.deepEqual(d, [...d].sort()); }
   assert.equal(M.cleanSetup({ types: {} }), null);
 });
 
