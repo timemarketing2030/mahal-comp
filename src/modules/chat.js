@@ -1,5 +1,6 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
+import { openWork } from '../core/task-files.js';
 import { h, card, empty } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiPrompt, uiSheet, uiForm } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
@@ -774,7 +775,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
       const live = taskLive.get(t.id), last = taskLast.get(t.id) === m.id, st = (last && live?.mid === m.id && live.st) || t.state || 'open'; // كارت أجدد بيلغي اللي اتعمل من هنا
       const setLive = v => { taskLive.set(t.id, { mid: m.id, st: v }); paint(); };
       const run = async (btn, data, ok, next, bar) => { btn.disabled = true; try { await store.call('teamTask', data); msgEl.textContent = ok; if (next && taskLast.get(t.id) === m.id) taskLive.set(t.id, { mid: m.id, st: next }); if (bar) { paint(); bar(store, t, () => setLive(data.action === 'done' ? 'open' : 'done')); return; } btn.parentNode?.querySelectorAll('button').forEach(b => b.disabled = true); } catch (err) { msgEl.textContent = '⚠️ ' + errText(err); btn.disabled = false; } };
-      const done = h('button', { class: 'pill', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('تحب تكتب ملاحظة للي نزّلها؟ اختياري، والصور ابعتها هنا في الشات.', '', { long: true, ok: '✓ خلصت' }); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done', doneToast); } }, '✓ خلصت');
+      const done = h('button', { class: 'pill', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('تحب تكتب ملاحظة للي نزّلها؟ اختياري، والصور والملفات بتترفع على كارت المهمة في «صفحتي».', '', { long: true, ok: '✓ خلصت' }); if (note !== null) run(done, { action: 'done', id: t.id, note }, '✓ اتقفلت، وكارت «خلّصت» راحله.', 'done', doneToast); } }, '✓ خلصت');
       const nudge = h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); run(nudge, { action: 'remind', id: t.id }, '⏰ اتبعتله تذكير.'); } }, '⏰ فكّره');
       const ok = h('button', { class: 'pill ok', onclick: ev => { ev.stopPropagation(); run(ok, { action: 'approve', id: t.id }, '👍 اتعتمدت وهو اتبلّغ.', 'approved', approveToast); } }, '👍 اعتمد');
       const redo = h('button', { class: 'pill warn', onclick: async ev => { ev.stopPropagation(); const note = await uiPrompt('محتاج يتعدّل إيه؟ هترجعله المهمة مفتوحة.', '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }); if (note && note.trim()) run(redo, { action: 'rework', id: t.id, note }, '↩️ رجعتله للتعديل.', 'open'); } }, '↩️ محتاج تعديل');
@@ -787,6 +788,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
         h('div', { class: 'tcard st-' + st }, h('b', {}, '📋 ', t.title),
           h('small', { class: 'muted' }, [st === 'approved' ? '👍 اتعتمدت' : st === 'done' ? '✅ خلصت · مستنية اعتماد' : null, t.due && st === 'open' ? `آخر ميعاد ${t.due}` : null, !mineT && t.assigneeName ? `مع ${t.assigneeName}` : null, t.byName && t.by !== s.email ? `من ${t.byName}` : null].filter(Boolean).join(' · ')),
           h('span', { class: 'chips' },
+            st !== 'open' && t.files ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); openWork(store, t.id); } }, `🖼️ شوف الشغل (${t.files})`) : null,
             mineT && st === 'open' && last ? done : null,
             mineT && st === 'done' && last ? back : null,
             judge && st === 'done' && last ? [ok, redo] : null,

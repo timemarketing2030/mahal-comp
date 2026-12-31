@@ -9,6 +9,7 @@ import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
 import { dialect } from '../core/dialect.js';
 import { reopenBtn } from '../core/task-undo.js';
+import { filesGrid, reviewBox } from '../core/task-files.js';
 import { markViewed } from '../core/task-stage.js';
 
 // جملة اليوم: بتتغير كل يوم، وثابتة طول اليوم
@@ -64,7 +65,7 @@ function doneBox(store, user, refresh) {
     let rows; try { rows = await store.doneTasks(user.email); } catch (e) { return list.replaceChildren(h('li', { class: 'small' }, '⚠️ ' + e.message)); }
     rows = rows.filter(t => !t.cancelled && at(t.doneAt) > Date.now() - DONE_DAYS * 864e5).sort((a, b) => at(b.doneAt) - at(a.doneAt));
     list.replaceChildren(...(rows.length ? rows.map(t => h('li', { class: 'task-own' },
-      h('div', {}, t.title, h('br'), h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', 'خلصت ' + new Date(at(t.doneAt)).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' })].filter(Boolean).join(' · '))),
+      h('div', {}, t.title, h('br'), h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', 'خلصت ' + new Date(at(t.doneAt)).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' })].filter(Boolean).join(' · ')), filesGrid(t)),
       h('div', { class: 'chips' }, t.approvedAt ? h('span', { class: 'pill green' }, '👍 اتعتمدت') : user.realEmail ? null : reopenBtn(store, t, refresh)))) : [h('li', { class: 'muted small' }, 'مفيش مهام خلصت آخر أسبوعين.')]));
   };
   d.addEventListener('toggle', () => { if (d.open) load(); });
@@ -87,6 +88,8 @@ export async function render(ctx) {
     modulesFor(member, { id: 'all', modules: {} }).some(m => m.id === 'todo') ? h('a', { class: 'btn td-give', href: '#/all/todo' }, '📝 افتح التودو بتاعك ←') : null);
   hello.style.gridColumn = '1 / -1';
   wrap.append(hello);
+  // الشغل اللي اتبعتله يعتمده: صور وملفات بزرارين، فوق كل حاجة
+  if (isLeader(member)) wrap.append(reviewBox(ctx));
   // المالك مراقب: لوحة المالك (بعنا كام، كسبنا كام، فيه حاجة واقفة، الفريق) بدل المهام
   if (member?.isOwner && !member?.isAdmin) {
     const own = await import('./owner.js');

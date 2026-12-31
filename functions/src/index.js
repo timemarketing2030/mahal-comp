@@ -62,6 +62,7 @@ import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
 import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
 import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
+import { PART, MAX_TASK_FILES, MAX_THUMB, partsOf, attachBlock, fileBlock, cleanUrl, addFile, submitFiles, reworkFiles, reviewersOf, filesView } from './task-files.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -2969,6 +2970,68 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (id && [...TODO_SYNC, 'setDue'].includes(req.data?.action)) await syncParent(id);
   return r;
 });
+// مسح ملفات من Storage (اللي اتبدّل أو اتشال). parts: وحتت أي رفع ماكملش
+async function dropTaskFiles(id, files, parts = false) {
+  const b = getStorage().bucket(CHAT_BUCKET), rm = p => b.file(p).delete({ ignoreNotFound: true });
+  await Promise.all([...files.filter(f => f.type !== 'link').flatMap(f => [rm(`task/${id}/${f.id}`), ...(f.thumb ? [rm(`task/${id}/${f.id}.thumb`)] : [])]), ...(parts ? [b.deleteFiles({ prefix: `task/${id}/parts/`, force: true })] : [])]
+    .map(p => p.catch(e => console.warn('task files', id, e.message))));
+}
+// شغل المهمة على الكارت (task-files.js). {action: 'part', id, up, i, n, name, type, size, data(base64)} حتة حتة، والأخيرة معاها thumb/w/h وبتلزقهم
+// | {action: 'link', id, url, name?} | {action: 'drop', id, file} | {action: 'get', id}. بيرجّع { files }
+export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
+  const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
+  if (!/^[\w-]{1,60}$/.test(id)) throw new HttpsError('invalid-argument', 'المهمة مش معروفة.');
+  const ref = db.doc(`${WS}/tasks/${id}`), t = (await ref.get()).data();
+  if (d.action === 'get') {
+    if (!t || (t.assignee !== me.email && t.by !== me.email && !ai.canJudgeTask(me, t.brandId, t.module) && !ai.seesTask(me, t, await followTeam(me)))) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+    return { id, title: t.title, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, cancelled: !!t.cancelled, note: t.note || null, ...stageTimes(t), ...filesView(t) };
+  }
+  const guard = x => { const no = attachBlock(x, me.email); if (no) throw new HttpsError('failed-precondition', no); };
+  guard(t);
+  // التسجيل على المهمة جوه transaction: الحالة ممكن تتغير والرفع شغال
+  const put = change => db.runTransaction(async tx => {
+    const x = (await tx.get(ref)).data(); guard(x);
+    let files; try { files = change(x.files || []); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+    tx.update(ref, { ...gotPatch(x, new Date()), ...(x.startedAt ? {} : { startedAt: new Date() }), files });
+    return files;
+  });
+  const fid = randomUUID(), at = new Date().toISOString();
+  if (d.action === 'link') {
+    const url = cleanUrl(d.url);
+    if (!url) throw new HttpsError('invalid-argument', 'اللينك لازم يبدأ بـ https://');
+    return { files: await put(l => addFile(l, { id: fid, type: 'link', url, name: String(d.name || '').trim().slice(0, 80) || new URL(url).hostname.replace(/^www\./, ''), at })) };
+  }
+  if (d.action === 'drop') {
+    let gone = null;
+    const files = await put(l => { gone = l.find(f => f.id === d.file) || null; return l.filter(f => f !== gone); });
+    if (gone) await dropTaskFiles(id, [gone]);
+    return { files };
+  }
+  if (d.action !== 'part') throw new HttpsError('invalid-argument', 'طلب مش معروف.');
+  const name = chat.cleanFileName(d.name), type = String(d.type || 'application/octet-stream').slice(0, 80), size = Number(d.size) || 0, i = Number(d.i), n = Number(d.n), up = String(d.up || '');
+  const no = fileBlock({ name, type, size }) || ((t.files || []).length >= MAX_TASK_FILES ? `أقصى حاجة ${MAX_TASK_FILES} ملف على المهمة.` : null);
+  if (no) throw new HttpsError('invalid-argument', no);
+  const buf = Buffer.from(String(d.data || ''), 'base64');
+  if (!/^[\w-]{8,40}$/.test(up) || n !== partsOf(size) || !Number.isInteger(i) || i < 0 || i >= n || buf.length !== (i < n - 1 ? PART : size - PART * (n - 1))) throw new HttpsError('invalid-argument', 'الرفع ماكملش صح. جرّب ترفع الملف تاني.');
+  const b = getStorage().bucket(CHAT_BUCKET), part = k => b.file(`task/${id}/parts/${up}/${k}`);
+  if (n > 1) await part(i).save(buf, { resumable: false });
+  if (i < n - 1) return { ok: true };
+  const token = randomUUID(), main = b.file(`task/${id}/${fid}`), meta = nm => ({ contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(nm)}`, metadata: { firebaseStorageDownloadTokens: token, by: me.email } });
+  const url = p => `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(p)}?alt=media&token=${token}`;
+  if (n === 1) await main.save(buf, { resumable: false, contentType: type, metadata: meta(name) });
+  else {
+    const parts = Array.from({ length: n }, (_, k) => part(k));
+    main.metadata.contentType = type; // combine بياخد النوع من هنا
+    try { await b.combine(parts, main); } catch (e) { console.warn('task combine', id, e.message); throw new HttpsError('failed-precondition', 'الرفع ماكملش صح. جرّب ترفع الملف تاني.'); }
+    await main.setMetadata({ contentType: type, ...meta(name) });
+    await Promise.all(parts.map(p => p.delete({ ignoreNotFound: true }).catch(() => {})));
+  }
+  const tb = Buffer.from(String(d.thumb || ''), 'base64'), hasThumb = tb.length > 0 && tb.length <= MAX_THUMB;
+  if (hasThumb) await b.file(`task/${id}/${fid}.thumb`).save(tb, { resumable: false, contentType: 'image/jpeg', metadata: meta('thumb.jpg') });
+  const px = v => Math.round(Math.min(Number(v) || 0, 30000));
+  const f = { id: fid, name, type, size, url: url(`task/${id}/${fid}`), ...(hasThumb ? { thumb: url(`task/${id}/${fid}.thumb`) } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), at };
+  try { return { files: await put(l => addFile(l, f)) }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
+});
 async function teamTaskRun(req) {
   const me = await aiCaller(req.auth);
   const { action } = req.data || {};
@@ -3027,15 +3090,18 @@ async function teamTaskRun(req) {
     // طلب عمله الفريق بتحويل بنكي: لازم يختار، عشان «خلصت» من شاشة تانية ماتتحسبش تأكيد إن الفلوس وصلت
     const decision = hand && t.ref.what === 'teamTransfer' ? String(req.data?.decision || '') : null;
     if (decision !== null && !DECISIONS.includes(decision)) throw new HttpsError('failed-precondition', 'افتح المهمة من «مهامي» واختار: متأكد من التحويل، أو محتاج تأكيد المالك. لو الاختيارين مش ظاهرين حدّث الصفحة.');
-    await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), dueAsk: null, note: String(req.data?.note || '').slice(0, 500) || null, ...(decision ? { 'handoff.decision': decision } : {}) });
+    // فيه شغل مرفوع على الكارت: بيروح للاعتماد، والقديم اللي اتطلب بداله بيتمسح
+    const sent = t.files?.length ? submitFiles(t.files) : null, reviewers = sent ? reviewersOf(await allMembers(), t) : [];
+    await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), dueAsk: null, note: String(req.data?.note || '').slice(0, 500) || null, ...(sent ? { files: sent.files, reviewers } : {}), ...(decision ? { 'handoff.decision': decision } : {}) });
+    if (sent) await dropTaskFiles(ref.id, sent.gone, true);
     await handMark(t, 'published');
     await Promise.all(['taskdue:', 'taskoverdue:', 'taskask:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
     // كارت «✅ خلّصت» في الخاص مع اللي نزّلها: يشوف الصور/الملاحظة ويعتمد أو يرجّعها للتعديل من الشات
     // (المهمة اللي في كارت «تودو»: الكارت نفسه بيتعلّم، فمفيش رسالة لكل بند)
-    if (!hand && !t.talk && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note }), { push: false }).catch(e => console.warn('done talk', e.message));
-    const tell = [...new Set([t.by, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
-    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: decision === 'owner' ? `🏦 محتاج تأكيد المالك على التحويل: ${t.ref.label} (${me.name || me.email})` : decision === 'sure' ? `✓ التحويل متأكد منه: ${t.ref.label} (${me.name || me.email})` : hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (!hand && !t.talk && t.by && t.by !== 'system') await postTaskTalk(me, t.by, { id: ref.id, ...t, ...(sent ? { files: sent.files } : {}), done: true, approvedAt: null }, chat.taskTalkText('done', { note: req.data?.note, files: sent?.files.length || 0 }), { push: false }).catch(e => console.warn('done talk', e.message));
+    const tell = [...new Set([t.by, ...reviewers, ...(hand ? t.watchers || [] : [])])].filter(e => e && e !== me.email);
+    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: decision === 'owner' ? `🏦 محتاج تأكيد المالك على التحويل: ${t.ref.label} (${me.name || me.email})` : decision === 'sure' ? `✓ التحويل متأكد منه: ${t.ref.label} (${me.name || me.email})` : hand ? `✓ رجع لقايمة الإصدار: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : sent ? `📤 ${me.name || me.email} بعت شغل للاعتماد: ${t.title}` : `✓ ${me.name || me.email} خلّص: ${t.title}`, body: String(req.data?.note || ''), link: hand ? `#/${t.brandId}/fulfillment` : '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true };
   }
   // المهام الفرعية: تعليم (صاحبها بس)، وإضافة add وشيل drop (صاحبها أو اللي نزّلها)
@@ -3153,12 +3219,14 @@ async function teamTaskRun(req) {
     if (action === 'approve') {
       if (t.approvedAt) throw new HttpsError('failed-precondition', 'اتعتمدت قبل كده.');
       await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email });
+      await clearNotices('taskdone:' + ref.id).catch(() => {});
       if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
       return { ok: true, state: 'approved' };
     }
     if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
     const later = reworkDue(t, await taskRulesOf(t.brandId), riyadhDay());
-    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, startedAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1 });
+    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, reworkNote: note, viewedAt: null, seenAt: null, startedAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1, ...(t.files?.length ? { files: reworkFiles(t.files, req.data?.files) } : {}) });
+    await clearNotices('taskdone:' + ref.id).catch(() => {});
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
@@ -3171,7 +3239,7 @@ async function teamTaskRun(req) {
     const [s, fin] = await Promise.all([T.where('done', '==', false).limit(500).get(), req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
     const team = await followTeam(me), seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTask(me, t, team)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.steps ? { steps: t.steps } : {}) }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)

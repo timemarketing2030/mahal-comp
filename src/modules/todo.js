@@ -1,5 +1,6 @@
 // «التودو»: بند لوحده تحت «صفحتي»، فيه «قايمة النهارده» (الثابت بالدور + اللي العضو بيكتبه لنفسه)، و«إنجاز قوايم الفريق» في متابعة الفريق.
 // البنود والمواعيد في core/todo-model.js، والتعديل من الإدارة ← قوايم الشغل (todo-admin.js).
+import { swapOk } from '../core/task-files.js';
 import { h, card, empty } from '../core/ui.js';
 import { sharedBox } from './shared-todo.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
@@ -80,7 +81,7 @@ export async function todoCard({ store, user, member, brands, tasks = [], onShar
     try {
       if (t.done) { if (await uiConfirm(`«${t.title}» هترجع في مهامك${t.by && t.by !== 'system' ? `، و${t.byName || 'اللي نزّلها'} هيوصله إنها لسه ماخلصتش` : ''}.`, { title: 'ترجّعها مفتوحة؟', ok: 'رجّعها' })) { await reopen(store, t); setTask(t, false); } return; }
       if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مهمة فرعية واحدة' : left + ' مهام فرعية'} ماتعلّمتش.`, { title: 'تقفل المهمة كلها؟', ok: 'اقفلها' })) return;
-      if (!await closeOk(t)) return;
+      if (!await closeOk(t) || !await swapOk(t)) return;
       await finish(t);
     } catch (e) { uiError(e.message); }
   }

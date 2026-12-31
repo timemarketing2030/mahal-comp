@@ -155,7 +155,7 @@ const DAY = 86400000;
 // state: open | done (مستنية اعتماد) | approved — عشان الكارت يعرض الزراير الصح
 export const taskState = t => t.approvedAt ? 'approved' : t.done ? 'done' : 'open';
 export function taskCard(t) {
-  return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null, state: taskState(t) };
+  return { id: String(t.id), title: String(t.title || '').slice(0, 140), due: /^\d{4}-\d{2}-\d{2}$/.test(t.due || '') ? t.due : null, assignee: t.assignee || '', assigneeName: t.assigneeName || '', by: t.by || '', byName: t.byName || '', brandId: t.brandId || null, state: taskState(t), ...(t.files?.length ? { files: t.files.length } : {}) };
 }
 // سطر في كارت «📝 تودو» (كذا مهمة لنفس الشخص في رسالة واحدة): الكارت + المهام الفرعية بحالتها
 export const TODO_LINES = 20;
@@ -196,11 +196,11 @@ export function cleanLink(l) {
 // مين يشوف/يربط رسالة بمهمة: صاحبها واللي نزّلها، أو القائد اللي فريقه فيه المهمة (seesAll)
 export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee === email || t.by === email || seesAll);
 // كلام كارت المهمة في الخاص بين صاحبها واللي نزّلها
-export function taskTalkText(kind, { note = '' } = {}) {
+export function taskTalkText(kind, { note = '', files = 0 } = {}) {
   const n = String(note || '').trim().slice(0, 500);
   return kind === 'reopen' ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.'
     : kind === 'unapprove' ? '↩️ الاعتماد اتلغى (كان بالغلط). الشغل لسه بيتراجع، ومش مطلوب منك حاجة دلوقتي.'
-    : kind === 'done' ? '✅ خلّصت المهمة دي' + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
+    : kind === 'done' ? (files ? '📤 رفعت الشغل على المهمة دي' : '✅ خلّصت المهمة دي') + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
     : kind === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' + (n ? `\n💬 ${n}` : '')
     : '↩️ محتاج تعديل' + (n ? `:\n${n}` : '.');
 }
