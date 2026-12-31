@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { syncBrandCosts } from '../src/costs-sync.js';
+import { costIndex, orderCogs, renamed } from '../src/accounting.js';
 import { withStoreCost } from '../src/products.js';
 
 function fakeDb(data) {
@@ -31,10 +32,27 @@ test('syncBrandCosts على ووكومرس', async t => {
   products[0].cost_of_goods_sold.total_value = 40;
   await syncBrandCosts(db, 'w', 'b');
   assert.equal(db.writes(), n + 1); assert.equal(db.data[C + 'woocommerce_1'].cost, 40);
+  // اسم اتغيّر على المتجر: القديم بيتحفظ مرة واحدة، والسحب اللي بعده مابيكتبش
+  products[0].name = 'أ 12 مل';
+  await syncBrandCosts(db, 'w', 'b');
+  assert.equal(db.writes(), n + 2); assert.deepEqual(db.data[C + 'woocommerce_1'].oldNames, ['أ']);
+  await syncBrandCosts(db, 'w', 'b');
+  assert.equal(db.writes(), n + 2); assert.deepEqual(db.data[C + 'woocommerce_1'].oldNames, ['أ']);
 });
 
 test('الكتالوج: التكلفة الفاضية من المتجر، والمكتوبة بتفضل', () => {
   const rem = [{ channel: 'woocommerce', ref: '5', sku: 'X', cost: 12 }, { channel: 'amazon', ref: '6', sku: 'Y', cost: 9 }];
   const [a, b, c, d] = withStoreCost([{ links: { woocommerce: { ref: '5' } }, cost: null }, { sku: 'x', cost: null }, { sku: 'X', cost: 7 }, { sku: 'Y', cost: null }], rem);
   assert.equal(a.cost, 12); assert.equal(a.storeCost, 12); assert.equal(b.cost, 12); assert.equal(c.cost, 7); assert.equal(c.storeCost, undefined); assert.equal(d.cost, null);
+});
+
+test('الأسامي القديمة: طلب بالاسم القديم بياخد تكلفة المنتج، ومن غير تخمين', () => {
+  const cogs = (docs, name) => orderCogs({ channel: 'salla', items: [{ name, qty: 3 }] }, costIndex(docs));
+  const a = { id: 'salla_1', channel: 'salla', ref: '1', name: 'دهن 12 مل', cost: 35, oldNames: ['دهن'] };
+  assert.equal(cogs([a], 'دهن').cogs, 105);
+  assert.equal(cogs([a, { id: 'salla_2', name: 'دهن', cost: 20 }], 'دهن').cogs, 60);
+  assert.equal(cogs([a, { id: 'salla_2', name: 'دهن', cost: null }], 'دهن').missing.length, 1);
+  assert.equal(cogs([a, { id: 'salla_3', name: 'تاني', cost: 50, oldNames: ['دهن'] }], 'دهن').missing.length, 1);
+  assert.equal(renamed({ name: 'عطرة' }, 'عطره'), null);
+  assert.deepEqual(renamed({ name: 'ب', oldNames: ['أ'] }, 'ج'), ['أ', 'ب']);
 });

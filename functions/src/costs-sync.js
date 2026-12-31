@@ -78,6 +78,8 @@ export async function syncBrandCosts(db, WS, brandId) {
   const now = new Date().toISOString();
   const changed = writes.map(([id, d]) => { if (d.source !== 'manual') return [id, d]; const { cost, source, ...rest } = d; return [id, rest]; })
     .filter(([id, d]) => { const o = existing.get(id); return !o || Object.keys(d).some(k => (o[k] ?? null) !== (d[k] ?? null)); });
+  // منتج اتغيّر اسمه: القديم بيفضل متسجّل عشان الطلبات اللي جاية بالاسم بس تفضل لاقية تكلفتها
+  for (const [id, d] of changed) { const names = acc.renamed(existing.get(id), d.name); if (names) d.oldNames = names; }
   for (let i = 0; i < changed.length; i += 400) {
     const batch = db.batch();
     for (const [id, d] of changed.slice(i, i + 400)) batch.set(db.doc(`${C}/${id}`), { ...d, syncedAt: now }, { merge: true });
