@@ -26,7 +26,8 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./tasks.js'),
   },
   {
-    // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة
+    // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة.
+    // مدير البراند بس: صفحة «الطلبات» لوحدها في قايمته (ordersPage في permissions.js، طلب اسلام 31-12)
     id: 'orders', under: 'channels', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./channels.js'),
   },
@@ -238,6 +239,12 @@ export const MODULES = [
     // الموردين المجمّعة: موردين كل البراندات في لوحة واحدة، للمالك ومدير النظام (طلب اسلام 27-12)
     id: 'suppliersHub', ownerMain: true, name: 'الموردين المجمّعة', icon: '🤝', scope: 'workspace', status: 'live', adminOnly: true, hub: true,
     roles: ['viewer'], load: () => import('./suppliers/index.js').then(m => ({ render: m.renderAll })),
+  },
+  {
+    // تجهيز الطلبات من كل البراندات في شاشة واحدة، برّه البراندات (طلب اسلام 31-12). قسم التجهيز جوه البراند بطلبات البراند ده بس.
+    // workIn: بيظهر للي القسم ده شغله (مش مشاهدة) في أكتر من براند
+    id: 'fulfillmentHub', name: 'تجهيز الطلبات المجمّع', icon: '🧾', scope: 'workspace', status: 'live', workIn: 'fulfillment', hub: true,
+    roles: ['viewer'], load: () => import('./fulfillment-hub.js'),
   },
   {
     // المنتجات المجمّعة: كل براند ومنصاته وحالة منتجات كل منصة، وبتفتح مساحة المنصة جوه البراند
