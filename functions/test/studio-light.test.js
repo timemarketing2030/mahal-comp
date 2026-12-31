@@ -25,6 +25,7 @@ test('الصورة بيتعملها نسختين مرة واحدة، والمت�
   const x = fake({ pic_0001: { name: 'a.png', mime: 'image/png', buf: png } }), make = lightMaker(x.io, 'b1');
   const d = (await make({ files: [pic('pic_0001')], link: '' })).pic_0001;
   assert.match(d.thumb, /studio\/b1\/media\/pic_0001\.thumb\.jpg$/); assert.equal((await sharp(x.saved['studio/b1/media/pic_0001.view.jpg']).metadata()).width, 1600);
+  assert.ok(x.saved['studio/b1/media/pic_0001.full.png'].equals(png)); // التكبير = الأصل نفسه
   const n = x.calls.length; await make({ files: [pic('pic_0001')], link: '' }); assert.equal(x.calls.length, n);
   assert.equal(wants({ ...pic('pic_0001'), size: 5 }, d).pic, true); assert.equal(wants(pic('pic_0001'), d).pic, false);
 });
@@ -33,7 +34,7 @@ test('فولدر متسلّم بلينك: ملفاته بتتقري وبتبان
   const link = 'https://drive.google.com/drive/folders/folder_01', p = { id: 'M1', stage: 'final_ok', files_link: link, assets: '[]' };
   assert.equal(pieceRefs(p).link, 'folder_01'); assert.equal(pieceRefs({ ...p, folder: link }).link, ''); assert.equal(needLight(p), 'folder_01'); assert.equal(workFiles(p)[0].folder, true);
   putLight(await lightMaker(x.io, 'b1')(pieceRefs(p), { who: 'a@b.c' }));
-  const l = workFiles(p); assert.deepEqual(l.map(f => [f.kind, f.type]), [['image', 'image/*'], ['video', 'embed/video']]); assert.ok(l.every(f => f.thumb)); assert.equal(needLight(p), 'vid_0001'); // الفيديو لسه نسخته بتتعمل
+  const l = workFiles(p); assert.deepEqual(l.map(f => [f.kind, f.type]), [['image', 'image/*'], ['video', 'embed/video']]); assert.ok(l.every(f => f.thumb)); assert.ok(l[0].full); assert.equal(needLight(p), 'vid_0001'); // الفيديو لسه نسخته بتتعمل
   assert.equal(rawFiles({ ...p, stage: 'raw_ok' }).length, 2);
   const y = fake({}); putLight(await lightMaker(y.io, 'b1')({ files: [], link: 'closed_01' })); const q = { ...p, files_link: link.replace('folder_01', 'closed_01') };
   assert.ok(y.db.closed_01.errAt); assert.equal(needLight(q), ''); assert.equal(workFiles(q)[0].folder, true);
@@ -45,6 +46,7 @@ test('فيديو الآيفون بيتحوّل لنسخة خفيفة بتشتغ�
   assert.equal(Object.keys(await make({ files: [f], link: '' })).length, 0); // الدرايف لسه ماعملش مصغّرة
   const d = (await make({ files: [f], link: '' }, { video: true })).vid_0002, out = x.saved['studio/b1/media/vid_0002.mp4'];
   assert.ok(d.play && d.thumb && !d.busy, JSON.stringify(d)); assert.ok(out.indexOf('moov') < out.indexOf('mdat')); assert.ok(out.includes('avc1'));
+  const q = (await make({ files: [f], link: '' }, { video: 'full' })).vid_0002; assert.ok(q.full && q.play === d.play && !q.busy); assert.ok(x.saved['studio/b1/media/vid_0002.full.mp4'].includes('avc1')); assert.equal(wants(f, q).full, false);
   putLight({ vid_0002: d }); const v = rawFiles({ stage: 'shoot', assets: JSON.stringify([{ ...f, sub: 'raw' }]) })[0]; assert.equal(v.type, 'video/*'); assert.equal(v.url, d.play); assert.match(v.link, /drive\.google/);
 });
 

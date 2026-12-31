@@ -4116,7 +4116,7 @@ export const studioMedia = onCall({ region: 'europe-west1', timeoutSeconds: 900,
     save: async (path, src, type) => { const token = randomUUID(), meta = { contentType: type, metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by: email } } };
       if (typeof src === 'string') await b.upload(src, { destination: path, resumable: false, ...meta }); else await b.file(path).save(src, { resumable: false, ...meta });
       return `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`; } };
-  return { docs: await lightMaker(io, brandId)(refs, { who: email, video: video === true }) };
+  return { docs: await lightMaker(io, brandId)(refs, { who: email, video: video === 'full' ? 'full' : video === true }) };
 });
 // نتائج المنشورات (studio/results.js): كل يوم الصبح أرقام منشورات كل براند بتتسحب من حساباته المتربطة وتتربط بقطع الاستوديو
 const postResults = resultsRunner({ db, WS, fetchPosts: async brandId => {

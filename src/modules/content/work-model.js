@@ -1,7 +1,7 @@
 // شغل القطعة اللي خلص (الصورة أو الفيديو النهائي) من ملفاتها: اللي ظاهر دلوقتي بس، واللي اتبدّل بيختفي. من غير واجهة عشان يتجرب.
 import { embedUrl } from '../../shared/task-files.js';
 import { linksOf, refAsk, refKey, refLinks } from '../../shared/ref-link.js';
-import { lightOf, recentErr, working } from '../../core/light-media.js';
+import { lightOf, noFull, recentErr, working } from '../../core/light-media.js';
 
 const DRIVE = 'https://drive.google.com';
 const BATCH = 10 * 6e4; // ملفات اترفعت ورا بعض (فرق لحد 10 دقايق) = نفس النسخة
@@ -29,7 +29,8 @@ export function fileView(a) {
   const base = { id: fid || String(a.url || name), name, kind: k, link: String(a.url || (fid ? `${DRIVE}/file/d/${fid}/view` : '')), at: a.at || '', by: a.by || '', ...(fid && !own ? { fid } : {}) };
   const thumb = a.thumb || L.thumb || (own && k === 'image' ? a.url : ''), big = own && k !== 'file' ? a.url : k === 'image' ? a.view || L.view : k === 'video' ? L.play : '';
   // want = ملف درايف لسه مالوش نسخة خفيفة (a.guess: لينك متسلّم، نوعه لسه مش معروف)
-  if (fid && !own && !big && !recentErr(L) && !working(L) && (k !== 'file' || a.guess && !L.mime)) base.want = fid;
+  if (fid && !own && (!big || noFull(L)) && !recentErr(L) && !working(L) && (k !== 'file' || a.guess && !L.mime)) base.want = fid;
+  if (!own && L.full) base.full = L.full; // الجودة الأصلية: العارض بيحمّلها لما يكبر
   // مرفوع على المنصة أو ليه معاينة عندنا: بيتعرض على طول. غير كده بمشغّل الدرايف جوه المنصة
   return big ? { ...base, url: big, thumb, type: k + '/*' } : { ...base, url: base.link, thumb, embed: fid ? `${DRIVE}/file/d/${fid}/preview` : inApp(a.url), type: 'embed/' + k };
 }

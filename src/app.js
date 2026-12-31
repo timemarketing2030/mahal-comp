@@ -16,6 +16,7 @@ import { autoView } from './core/file-view.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
+import { watchFresh } from './core/fresh.js';
 import { openTask, setTaskCtx } from './core/task-card.js';
 import { isTaskId } from './shared/task-edit.js';
 import { startChat, stopChat, onChat, unreadChats, mentionedChats, inChat, chatHash } from './core/chat.js';
@@ -61,7 +62,7 @@ async function boot(user) {
   const method = sessionStorage.getItem('mahal_method') || (user.provider === 'custom' && localStorage.getItem('mahal_relogin')) || ({ password: 'password', custom: 'passkey', phone: 'phone' }[user.provider]) || 'google';
   sessionStorage.setItem('mahal_method', method);
   if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', { passkey: 'دخل المنصة بالبصمة', password: 'دخل المنصة بالإيميل والباسورد', phone: 'دخل المنصة برقم الموبايل' }[method] || 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
-  startPresence(user);
+  startPresence(user); watchFresh();
   watchNotifications(user.email);
   // توكن الإشعارات بيتغيّر مع الوقت: نجدده كل فتحة (من غير ما نسأل تاني لو الإذن موجود)
   store.registerPush?.().catch(e => console.warn('push', e.message));

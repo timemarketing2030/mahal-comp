@@ -11037,4 +11037,8 @@ export const WORDS = [
 ["لسه مفيش مهام اتعتمدت","No approved tasks yet"],
 ["اللي طلب المهمة أو اللي اعتمدها هو اللي يقدر يرجّعها للاعتماد.","Only the person who requested the task or the one who approved it can send it back for approval."],
 ["↩️ {0} رجّعها للاعتماد: {1}","↩️ {0} sent it back for approval: {1}"],
+  ["⏳ الجودة الأصلية بتتحمّل", "⏳ Loading original quality"],
+  ["✨ الجودة الأصلية", "✨ Original quality"],
+  ["🆕 نزل تحديث للمنصة", "🆕 A new version is available"],
+  ["حدّث دلوقتي", "Update now"],
 ];
