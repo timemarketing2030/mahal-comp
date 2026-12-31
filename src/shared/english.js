@@ -3,9 +3,9 @@
 // الكلام بيتدوّر عليه كامل، وبعدها القوالب ({0} = جزء متغيّر بيتترجم لوحده)، وبعدها بيتقسّم عند · و. و: و، وكل حتة لوحدها.
 // اللي مالوش ترجمة (أسامي الناس والمنتجات وكلام كتبه حد) بيفضل زي ما هو. الناقص: node functions/english-missing.mjs
 import { WORDS } from './english-words.js';
+import { lineRegex } from './lines.js';
 
 const AR = /[\u0621-\u064A\u0660-\u0669\u066A-\u066C،؛؟←→]/, W = /[\u0621-\u0652\u0670-\u06D3]+/g;
-const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const arWords = s => (s.match(W) || []).length;
 
 // التواريخ والأرقام والعملات اللي بتتولّد لوحدها
@@ -45,16 +45,6 @@ function build() {
     byWord.get(key).push(t);
   }
 }
-function regex(t) {
-  const ids = []; let re = '';
-  for (const [i, p] of t.ar.split(/(\{\d+\})/).entries()) {
-    if (i % 2) { ids.push(p); re += '([\\s\\S]*?)'; continue; }
-    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(p);
-    if (!m[2]) { re += m[1] ? '\\s*' : ''; continue; }
-    re += (m[1] ? '\\s*(?<![\\p{L}\\p{N}]|[\\p{L}]\\.)' : '') + esc(m[2]) + (m[3] ? '(?![\\p{L}\\p{N}])\\s*' : '');
-  }
-  return { re: new RegExp('^' + re + '$', 'u'), ids };
-}
 // «1 orders» ← «1 order»
 const ONE = /(^|[^\d.,:/+-])1 ((?:new|open|late|more|extra) )?([a-z]+?)(ies|s)(?![a-z])/g, KEEP = /^(i|wa|ha|thi|alway|le|acces|les|plu|minu|to|statu|get|need|goe)$/;
 const one = s => s.replace(ONE, (all, b, adj = '', w, e) => KEEP.test(w) || e === 's' && /s$/.test(w) ? all : `${b}1 ${adj}${e === 'ies' ? w + 'y' : /(ch|sh|x|ss)e$/.test(w) ? w.slice(0, -1) : w}`).replace(/(^|[^\d.,:/+-])1 people\b/g, '$11 person').replace(/^([^\w]*1 (?:[a-z]+ ){1,3})(need|are|have)\b/, (_, a, v) => a + { need: 'needs', are: 'is', have: 'has' }[v]);
@@ -84,7 +74,7 @@ function tr(s, depth = 0) {
 function template(s, depth) {
   const found = [];
   for (const w of new Set([...(s.match(W) || []), ''])) for (const t of byWord.get(w) || []) {
-    t.x ||= regex(t);
+    t.x ||= lineRegex(t.ar);
     const m = t.x.re.exec(s);
     if (m && (t.lit > 1 || m.slice(1).every(x => /^[\d.,٠-٩\s]+$/.test(x)))) found.push({ t, m }); // «{0} س» (ساعة) للأرقام بس
   }

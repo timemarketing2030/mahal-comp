@@ -7,7 +7,7 @@ import { PASSIVE } from './src/dialect-text.js';
 import { textsIn } from './english-missing.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..'), OUT = join(root, 'functions/src/dialect-words.js');
-const skip = /(^|\/)(vendor|demo|shared)\/|(dialect(-words|-text)?|english(-words)?|login-lang|lang)\.js$/;
+const skip = /(^|\/)(vendor|demo|shared)\/|(dialect(-words|-text)?|english(-words)?|login-lang|lang|lines(-\w+)?)\.js$/;
 const files = ['src', 'functions/src'].flatMap(d => readdirSync(join(root, d), { recursive: true }).map(f => `${d}/${String(f).replace(/\\/g, '/')}`)).filter(f => f.endsWith('.js') && !skip.test(f));
 
 // بتبدأ زي الفعل بس هي اسم

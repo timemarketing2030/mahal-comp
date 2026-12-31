@@ -97,12 +97,25 @@ test('العربية البيضاء والسوداني: الأفعال والن�
   const t = (x, d) => toDialect(x, d);
   assert.equal(t('ابعتله الطلب دلوقتي', 'ar'), 'أرسل له الطلب الآن');
   assert.equal(t('مش هيظهر', 'ar'), 'لن يظهر');
-  assert.equal(t('لسه ماوصلش', 'ar'), 'حتى الآن ما وصل');
+  assert.equal(t('لسه ماوصلش', 'ar'), 'حتى الآن لم يصل');
   assert.equal(t('بيتحفظ', 'ar'), 'يُحفظ');
   assert.equal(t('مش هيظهر دلوقتي', 'sd'), 'ما حيظهر هسع');
   assert.equal(t('بتبعتلها', 'sd'), 'بترسل لها');
   assert.equal(t('Broaq 123', 'ar'), 'Broaq 123');
   assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar', 'en']);
+});
+test('الجمل المتراجعة: الجملة زي ما اتكتبت، والمتغيّر والأيقونة والباقي بتحويل الكلمات', async () => {
+  const { makeLines } = await import('../src/lines.js');
+  const f = makeLines([['ابعته لـ {0}', 'إرسال إلى {0}'], ['لازم سكرين شوت.', 'لقطة الشاشة مطلوبة.'], ['لسه محدش شافها', 'لم يرها أحد بعد']], 'ar');
+  assert.equal(f('📤 ابعته لـ أحمد'), '📤 إرسال إلى أحمد');
+  assert.equal(f(' لازم سكرين شوت. '), ' لقطة الشاشة مطلوبة. ');
+  assert.equal(f('👀 لسه محدش شافها · مش هيظهر'), '👀 لم يرها أحد بعد · لن يظهر');
+  assert.equal(f('Broaq 123'), 'Broaq 123');
+  const { readdirSync } = await import('node:fs'), ph = s => (s.match(/\{\d+\}/g) || []).sort().join();
+  for (const n of readdirSync(new URL('../src/', import.meta.url)).filter(n => /^lines-/.test(n))) {
+    const { LINES } = await import(`../src/${n}`), bad = LINES.filter(([a, b]) => !b || ph(a) !== ph(b));
+    assert.deepEqual(bad, [], n);
+  }
 });
 test('شاشة الدخول: كل نص فيها ليه عربي أبيض وإنجليزي', async () => {
   const { loginText, LOGIN_TEXT } = await import('../../src/core/login-lang.js'), { readFileSync } = await import('node:fs');

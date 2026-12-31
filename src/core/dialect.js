@@ -1,14 +1,14 @@
-// عرض المنصة بلغة الشخص: بنحوّل الكلام الظاهر وهو بيترسم. القاموس والتصريف في shared/dialect-text.js،
-// والإنجليزي في shared/english.js (بيتحمّل لما حد يختاره بس، والصفحة بتتقلب من الشمال لليمين).
+// عرض المنصة بلغة الشخص: بنحوّل الكلام الظاهر وهو بيترسم. الجمل المتراجعة في shared/lines-<لهجة>.js، والباقي بتحويل
+// الكلمات (shared/dialect-text.js)، والإنجليزي في shared/english.js. ملف لغة الشخص بس هو اللي بيتحمّل، والصفحة بتتقلب للإنجليزي.
 import { toDialect, DIALECTS } from '../shared/dialect-text.js';
 import { loginText } from './login-lang.js';
 
 let current = 'eg', login = null; // login: شاشة الدخول ('ar' أو 'en')، قبل ما نعرف لغة الشخص
 export const dialect = () => current;
-let english = null, loading = null;
+const ready = {}, loading = {}; // دالة تحويل كل لغة بعد ما ملفها يتحمّل
 export const pageDir = () => globalThis.document?.documentElement?.dir || 'rtl';
 // الكلام اللي بيظهر للشخص بلهجته. المصري زي ما هو.
-export const say = text => login ? loginText(text, login) : current === 'en' ? (english ? english(text) : text) : toDialect(text, current);
+export const say = text => login ? loginText(text, login) : current === 'eg' ? text : ready[current] ? ready[current](text) : text;
 // كلام جوه styles.css (content)، المراقب مابيشوفوش
 const CSS_TEXT = { '--t-legacy': '⏳ بيفتح النظام… أول مرة ممكن تاخد لحد 20 ثانية', '--t-drop': '⬇️ سيب الملفات هنا تتبعت' };
 
@@ -37,14 +37,15 @@ function convert(node) {
 }
 
 const cssText = page => { for (const [k, v] of Object.entries(CSS_TEXT)) page.style?.setProperty(k, JSON.stringify(say(v))); };
-// القاموس الإنجليزي كبير، فبيتحمّل مرة واحدة للي محتاجه، وأول ما يوصل بنحوّل اللي اترسم قبله
-function loadEnglish(root) {
-  if (english) return;
-  loading ||= import('../shared/english.js').then(m => { english = m.toEnglish; }).catch(e => { loading = null; console.error(e); });
-  loading.then(() => { if (english && current === 'en' && !login) { convert(root); document.title = say(document.title); if (document.documentElement) cssText(document.documentElement); } });
+// ملف اللغة كبير، فبيتحمّل مرة واحدة للي محتاجه، وأول ما يوصل بنحوّل اللي اترسم قبله. لو ماوصلش: تحويل الكلمات
+function loadLang(l, root) {
+  if (l === 'eg' || ready[l]) return;
+  loading[l] ||= (l === 'en' ? import('../shared/english.js').then(m => m.toEnglish) : import('../shared/lines.js').then(m => m.loadDialect(l)))
+    .catch(e => { delete loading[l]; console.error(e); return l === 'en' ? null : t => toDialect(t, l); }).then(f => { if (f) ready[l] = f; });
+  loading[l].then(() => { if (ready[l] && current === l && !login) { convert(root); document.title = say(document.title); if (document.documentElement) cssText(document.documentElement); } });
 }
-// قبل أول رسمة: نستنى القاموس شوية عشان الشاشة ماتظهرش بالعربي وبعدين تتقلب
-export const langReady = (ms = 6000) => current === 'en' && !english && loading ? Promise.race([loading, new Promise(r => setTimeout(r, ms))]) : null;
+// قبل أول رسمة: نستنى الملف شوية عشان الشاشة ماتظهرش بالمصري وبعدين تتقلب
+export const langReady = (ms = 6000) => !ready[current] && loading[current] ? Promise.race([loading[current], new Promise(r => setTimeout(r, ms))]) : null;
 
 let observer = null;
 // بيتنادى بعد الدخول بلغة الشخص. بيرجّع true لو اللغة اتغيّرت والكلام الظاهر محتاج يترسم من جديد
@@ -54,7 +55,7 @@ export function startDialect(d, root = document.body, onLogin = null) {
   const now = login ? 'login-' + login : current;
   if (observer && was === now) return false;
   if (page) { const en = (login || current) === 'en'; page.lang = en ? 'en' : 'ar'; page.dir = en ? 'ltr' : 'rtl'; cssText(page); }
-  if (now === 'en') loadEnglish(root);
+  if (!login) loadLang(current, root);
   observer?.disconnect(); observer = null;
   if (now === 'eg' || typeof MutationObserver === 'undefined') return was !== now;
   convert(root);
