@@ -52,7 +52,7 @@ export function fulfillmentLink(b, store, { admin = true } = {}) {
         secretForm('سر التنبيهات', [['webhookSecret', 'سر التنبيهات (Webhook Secret)', 1]], s.webhookSecret, 'من صفحة التطبيق في بوابة شركاء سلة. من غيره المنصة بترفض أي تنبيه.')) : null,
       s.board.linked && admin ? line(s.board.on ? null : true, 'اللوحة القديمة', s.board.on ? 'لسه مفتوحة' : 'مقفولة، والشغل كله من المنصة',
         s.salla && s.board.on ? [h('small', { class: s.forwardError ? 'err' : 'muted' }, s.forwardError ? `نسخة التنبيه ماوصلتش اللوحة القديمة: ${s.forwardError}` : s.forward ? `المنصة بتبعتلها نسخة من كل تنبيه${s.forwardAt ? '، آخر نسخة ' + when(s.forwardAt) : ''}.` : 'قبل ما تحوّل رابط التنبيهات للمنصة، سجّل رابطها هنا عشان تفضل تاخد نسخة وماتقفش.'),
-          secretForm('الرابط القديم', [['forwardUrl', 'رابط التنبيهات القديم (كامل)', 1]], s.forward, 'الرابط الموجود دلوقتي في إعدادات التطبيق عند سلة. فيه سر، فمتبعتوش في شات.'),
+          secretForm('الرابط القديم', [['forwardUrl', 'رابط التنبيهات القديم (كامل)', 1]], s.forward, 'الرابط الموجود دلوقتي في إعدادات التطبيق عند سلة. فيه سر، فماتبعتوش في شات.'),
           s.forward ? h('button', { class: 'link', onclick: async e => { const bt = e.currentTarget; if (await uiConfirm('توقف نسخة التنبيه للوحة القديمة؟ الطلبات الجديدة مش هتوصلها بعد كده.', { ok: 'وقّفها', danger: true })) run(bt, () => call('forwardOff')); } }, 'وقّف النسخة') : null] : null,
         s.board.on ? h('button', { class: 'btn small', onclick: async e => {
           const bt = e.currentTarget, open = s.board.openBundles || [];

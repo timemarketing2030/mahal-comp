@@ -756,7 +756,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
       } }, '💾 احفظ التعديل') : null,
       !fix && editable && step.fields.length ? h('button', { class: 'btn', onclick: e => send('save', {}, e.target) }, '💾 احفظ') : null,
       !fix && editable && st !== 'done' ? h('button', { class: 'primary', onclick: e => send('done', {}, e.target) }, step.kind === 'approve' ? '✅ اعتمد (جاهز للرفع)' : step.kind === 'review' ? '✅ تمام، اتراجع' : '✅ خلصت') : null,
-      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته متشال مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); if (saved) env.redraw(false); if (fix) stepDialog(env, cfg, who, kind, doc0, fix); else back?.(); } }, fix ? 'رجوع من غير حفظ' : back ? 'رجوع للمنتج' : 'إغلاق'))));
+      h('button', { class: 'btn', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); toast('📝 اللي كتبته محفوظ مسودة على الجهاز ده وهتلاقيه لما تفتح المرحلة تاني. دوس «احفظ» عشان يتسجّل'); } box.close(); if (saved) env.redraw(false); if (fix) stepDialog(env, cfg, who, kind, doc0, fix); else back?.(); } }, fix ? 'رجوع من غير حفظ' : back ? 'رجوع للمنتج' : 'إغلاق'))));
   // الضغط برّه الفورم مايقفلوش وفيه كتابة ماتحفظتش
   box.guard = () => dirty;
   {

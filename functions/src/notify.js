@@ -3,6 +3,7 @@
 import { getMessaging } from 'firebase-admin/messaging';
 import { memberLang } from './lang.js';
 import { toDialect } from './dialect-text.js';
+import { loadDialect } from './lines.js';
 import { pushAllowed } from './account-model.js';
 
 const clip = (s, n) => String(s ?? '').slice(0, n);
@@ -12,10 +13,10 @@ export const linkFor = p => clip(p.link, 300) || DEFAULT_LINK[p.type] || '#/all/
 
 // الإشعار على الموبايل بلغة اللي هيستلمه (جوه المنصة الواجهة هي اللي بتحوّل). كلام الشات اللي كتبه شخص بيفضل زي ما هو،
 // ورنة المكالمة بتتبعت بنصها الأصلي لأن sw.js بيتعرّف عليها منه وبيكتبها هو باللغة.
-let english = null; // قاموس كبير، بيتحمّل أول ما حد لغته إنجليزي يجيله إشعار
-export const needLang = async l => { if (l === 'en' && !english) english = (await import('./english.js')).toEnglish; };
+const ready = {}; // ملف كل لغة كبير، بيتحمّل أول ما حد لغته كده يجيله إشعار
+export const needLang = async l => { if (l && l !== 'eg' && !ready[l]) ready[l] = l === 'en' ? (await import('./english.js')).toEnglish : await loadDialect(l); };
 export function pushText(n, tag, lang) {
-  const conv = t => lang === 'en' ? (english ? english(t) : t) : toDialect(t, lang);
+  const conv = t => ready[lang] ? ready[lang](t) : lang === 'en' ? t : toDialect(t, lang);
   if (lang === 'eg' || String(n.body || '').startsWith('📞 مكالمة') && String(tag || '').startsWith('mention-')) return { title: n.title, body: n.body };
   const chat = n.type === 'chat';
   return { title: chat && /^(💬|⏰)/.test(n.title) ? n.title : conv(n.title), body: chat ? n.body : conv(n.body) };
@@ -57,7 +58,7 @@ export function makeNotifier(db, WS) {
     const who = tokens.length ? await peopleOf(db, WS).catch(() => ({})) : {}, byLang = {};
     for (const t of tokens) if (pushAllowed(who[t.email]?.notify, p)) (byLang[who[t.email]?.lang || 'eg'] ||= []).push(t.id);
     let pushed = 0; const errors = [];
-    if (byLang.en) await needLang('en').catch(() => {});
+    for (const l of Object.keys(byLang)) await needLang(l).catch(() => {});
     for (const [l, ids] of Object.entries(byLang)) for (let i = 0; i < ids.length; i += 500) {
       const part = ids.slice(i, i + 500), tag = clip(p.tag || n.key || '', 60), t = pushText(n, tag, l);
       try {

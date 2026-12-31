@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { saudize, toDialect } from '../src/dialect-text.js';
 import { VERBS } from '../src/dialect-words.js';
-import { collect } from '../dialect-words.mjs';
+import { collect, everyText } from '../dialect-words.mjs';
 import { memberLang, cleanLang, LANGS } from '../src/lang.js';
 import { lookPatch } from '../src/brand-traits.js';
 import { newBrand } from '../src/brand-types.js';
@@ -19,7 +19,7 @@ test('مصري ← سعودي بكلمات كاملة', () => {
 });
 test('الأفعال بتتصرّف: حاضر ومستقبل ونفي ومبني للمجهول', () => {
   assert.equal(saudize('البوليصة ماوصلتش وهتتبعت النهارده'), 'البوليصة ما وصلت وبتنرسل اليوم');
-  assert.equal(saudize('بيتحفظ لوحده، ومش هيظهر لحد'), 'ينحفظ لوحده، ومو بيظهر لأحد');
+  assert.equal(saudize('بيتحفظ لوحده، ومش هيظهر لحد'), 'ينحفظ لوحده، وما راح يظهر لأحد');
   assert.equal(saudize('ماتقدرش تبعتله اللينك'), 'ما تقدر ترسل له الرابط');
   assert.equal(toDialect('ماتقدرش تبعتله اللينك دلوقتي', 'ye'), 'ما تقدرش ترسل له الرابط ذلحين');
   assert.equal(toDialect('الطلب هيوصل النهارده', 'ye'), 'الطلب با يوصل اليوم');
@@ -29,6 +29,20 @@ test('معنى الكلمة من اللي جنبها', () => {
   assert.equal(saudize('ليه بيحصل كده؟'), 'ليش يحصل كذا؟');
   assert.equal(saudize('أي حد ليه دور'), 'أي أحد له دور');
   assert.equal(saudize('حد أقصى'), 'حد أقصى');
+});
+test('مراجعة 31-12: كلمات كانت بتفلت مصري في اللهجات', () => {
+  assert.equal(saudize('القايمة التانية'), 'القائمة الثانية');
+  assert.equal(saudize('اعمل قايمة جديدة، أو دوس 👥 جنب أي بند عندك.'), 'سوّ قائمة جديدة، أو اضغط 👥 جنب أي بند عندك.');
+  assert.equal(saudize('أي حاجة معيّنة متسجلة'), 'أي شي معيّن مسجّلة');
+  assert.equal(saudize('العميل قال إيه؟'), 'وش قال العميل؟');
+  assert.equal(saudize('الأقسام اللي هيظهروا'), 'الأقسام اللي بيظهرون');
+  assert.equal(toDialect('الملف ده بتاع البراند', 'ar'), 'هذا الملف الخاص بالبراند');
+});
+// كل كلام المنصة بكل لهجة: مفيش كلمة مصري صريحة تفضل. وقع؟ ضيف مقابلها في COMMON أو جدول اللهجة في dialect-text.js
+test('كل كلام المنصة: مفيش كلمة مصري بتفضل', () => {
+  const EG = 'ده دي دلوقتي النهارده إيه ازاي إزاي كده عايز عاوز عايزين بتاع بتاعك بتاعة بتوع بتوعك دوس القايمة قايمة رسايل زراير زرار الزرار لينك اللينك لينكات تاني التاني التانية كتير أكتر بيها استنى ميعاد الميعاد موبايل الموبايل متسجل متوصل متوصلة متربط فولدر الفولدر'.split(' ');
+  const all = everyText(), re = new RegExp(`(?<![\\u0621-\\u0652])[وف]?(${EG.join('|')})(?![\\u0621-\\u0652])`, 'g');
+  for (const d of ['sa', 'ye', 'ar']) assert.deepEqual([...new Set(all.flatMap(s => toDialect(s, d).match(re) || []))], [], d);
 });
 test('مابيلمسش كلمات جواها نفس الحروف ولا أسماء شبه الأفعال', () => {
   for (const w of ['مشروع', 'دليل', 'ديسمبر', 'فيديو', 'دولار', 'بيده', 'عشان', 'مشترك', 'واتساب', 'اتصال', 'هيثم', 'بندر', 'هنادي', 'بيومي', 'بيانات', 'بتجديد', 'هدية', 'لدي'])
@@ -83,12 +97,25 @@ test('العربية البيضاء والسوداني: الأفعال والن�
   const t = (x, d) => toDialect(x, d);
   assert.equal(t('ابعتله الطلب دلوقتي', 'ar'), 'أرسل له الطلب الآن');
   assert.equal(t('مش هيظهر', 'ar'), 'لن يظهر');
-  assert.equal(t('لسه ماوصلش', 'ar'), 'حتى الآن ما وصل');
+  assert.equal(t('لسه ماوصلش', 'ar'), 'حتى الآن لم يصل');
   assert.equal(t('بيتحفظ', 'ar'), 'يُحفظ');
   assert.equal(t('مش هيظهر دلوقتي', 'sd'), 'ما حيظهر هسع');
-  assert.equal(t('بتبعتلها', 'sd'), 'بترسل لها');
+  assert.equal(t('بتبعتلها', 'sd'), 'بترسل ليها');
   assert.equal(t('Broaq 123', 'ar'), 'Broaq 123');
   assert.deepEqual(LANGS.map(l => l.id), ['eg', 'sa', 'ye', 'sd', 'ar', 'en']);
+});
+test('الجمل المتراجعة: الجملة زي ما اتكتبت، والمتغيّر والأيقونة والباقي بتحويل الكلمات', async () => {
+  const { makeLines } = await import('../src/lines.js');
+  const f = makeLines([['ابعته لـ {0}', 'إرسال إلى {0}'], ['لازم سكرين شوت.', 'لقطة الشاشة مطلوبة.'], ['لسه محدش شافها', 'لم يرها أحد بعد']], 'ar');
+  assert.equal(f('📤 ابعته لـ أحمد'), '📤 إرسال إلى أحمد');
+  assert.equal(f(' لازم سكرين شوت. '), ' لقطة الشاشة مطلوبة. ');
+  assert.equal(f('👀 لسه محدش شافها · مش هيظهر'), '👀 لم يرها أحد بعد · لن يظهر');
+  assert.equal(f('Broaq 123'), 'Broaq 123');
+  const { readdirSync } = await import('node:fs'), ph = s => (s.match(/\{\d+\}/g) || []).sort().join();
+  for (const n of readdirSync(new URL('../src/', import.meta.url)).filter(n => /^lines-/.test(n))) {
+    const { LINES } = await import(`../src/${n}`), bad = LINES.filter(([a, b]) => !b || ph(a) !== ph(b));
+    assert.deepEqual(bad, [], n);
+  }
 });
 test('شاشة الدخول: كل نص فيها ليه عربي أبيض وإنجليزي', async () => {
   const { loginText, LOGIN_TEXT } = await import('../../src/core/login-lang.js'), { readFileSync } = await import('node:fs');

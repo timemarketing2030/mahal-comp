@@ -10,7 +10,7 @@ import { SKIPPED } from './english-skip.mjs';
 import { hasEnglish, toEnglish } from './src/english.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..'), AR = /[\u0621-\u064A]/;
-const skip = /(^|\/)(vendor|demo|shared)\/|(dialect(-words|-text)?|english(-words)?|login-lang|lang)\.js$/;
+const skip = /(^|\/)(vendor|demo|shared)\/|(dialect(-words|-text)?|english(-words)?|login-lang|lang|lines(-\w+)?)\.js$/;
 const files = d => readdirSync(join(root, d), { recursive: true }).map(f => `${d}/${String(f).replace(/\\/g, '/')}`).filter(f => f.endsWith('.js') && !skip.test(f));
 // نصوص الملف: '…' و`…` (الجزء المتغيّر = {0} {1}…)، والتعليقات والـ regex بتتساب
 export function textsIn(src) {

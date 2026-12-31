@@ -3,9 +3,9 @@
 // الكلام بيتدوّر عليه كامل، وبعدها القوالب ({0} = جزء متغيّر بيتترجم لوحده)، وبعدها بيتقسّم عند · و. و: و، وكل حتة لوحدها.
 // اللي مالوش ترجمة (أسامي الناس والمنتجات وكلام كتبه حد) بيفضل زي ما هو. الناقص: node functions/english-missing.mjs
 import { WORDS } from './english-words.js';
+import { lineRegex } from './lines.js';
 
 const AR = /[\u0621-\u064A\u0660-\u0669\u066A-\u066C،؛؟←→]/, W = /[\u0621-\u0652\u0670-\u06D3]+/g;
-const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const arWords = s => (s.match(W) || []).length;
 
 // التواريخ والأرقام والعملات اللي بتتولّد لوحدها
@@ -27,7 +27,7 @@ function plain(s) {
   return s.replace(/[،؛؟٪٫٬←→]/g, c => PUNCT[c]);
 }
 
-const GLUE = new Set(['من', 'في', 'على', 'مع', 'أو', 'عن', 'لـ', 'بـ', 'كل', 'يا', 'هو', 'هي', 'بس', 'لحد', 'عند']); // قالب كله حروف ربط مايمسكش كلام حد
+const GLUE = new Set(['من', 'في', 'على', 'مع', 'أو', 'عن', 'لـ', 'بـ', 'كل', 'يا', 'هو', 'هي', 'بس', 'لحد']); // قالب كله حروف ربط مايمسكش كلام حد
 const exact = new Map(), byWord = new Map();
 function build() {
   const list = [], freq = new Map();
@@ -44,16 +44,6 @@ function build() {
     if (!byWord.has(key)) byWord.set(key, []);
     byWord.get(key).push(t);
   }
-}
-function regex(t) {
-  const ids = []; let re = '';
-  for (const [i, p] of t.ar.split(/(\{\d+\})/).entries()) {
-    if (i % 2) { ids.push(p); re += '([\\s\\S]*?)'; continue; }
-    const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(p);
-    if (!m[2]) { re += m[1] ? '\\s*' : ''; continue; }
-    re += (m[1] ? '\\s*(?<![\\p{L}\\p{N}]|[\\p{L}]\\.)' : '') + esc(m[2]) + (m[3] ? '(?![\\p{L}\\p{N}])\\s*' : '');
-  }
-  return { re: new RegExp('^' + re + '$', 'u'), ids };
 }
 // «1 orders» ← «1 order»
 const ONE = /(^|[^\d.,:/+-])1 ((?:new|open|late|more|extra) )?([a-z]+?)(ies|s)(?![a-z])/g, KEEP = /^(i|wa|ha|thi|alway|le|acces|les|plu|minu|to|statu|get|need|goe)$/;
@@ -84,7 +74,7 @@ function tr(s, depth = 0) {
 function template(s, depth) {
   const found = [];
   for (const w of new Set([...(s.match(W) || []), ''])) for (const t of byWord.get(w) || []) {
-    t.x ||= regex(t);
+    t.x ||= lineRegex(t.ar);
     const m = t.x.re.exec(s);
     if (m && (t.lit > 1 || m.slice(1).every(x => /^[\d.,٠-٩\s]+$/.test(x)))) found.push({ t, m }); // «{0} س» (ساعة) للأرقام بس
   }
