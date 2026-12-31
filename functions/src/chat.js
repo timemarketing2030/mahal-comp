@@ -1,10 +1,10 @@
 // الشات الداخلي: قنوات حسب الصلاحية + رسايل خاصة + جروبات. الكتابة كلها من السيرفر (chatSend) عشان يبعت push.
 // المعرّفات:
-//   all                 كل الفريق
+//   all                 📰 الأخبار: الكل بيقرا، والمالك ومدير النظام بس اللي بينزّلوا فيها
 //   b~<brand>           فريق البراند
 //   bm~<brand>~<module> فريق قسم في البراند (+ مدير البراند والمديرين)
 //   dm~<a>~<b>          رسايل خاصة بين اتنين (الإيميلين مترتبين)
-//   g~<id>              جروب: أعضاؤه في members بتاع مستند الشات
+//   g~<id>              جروب: أعضاؤه في members بتاع مستند الشات (brandId = اتعمل من شات براند، فبيظهر جواه)
 //   me~<email>          «🤖 تذكيراتي»: محادثة الشخص مع المنصة (تذكير المهام والتصعيد)
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 
@@ -35,6 +35,15 @@ export function canChat(m, id, chat = null) {
   if (!b) return false;
   if (c.scope === 'brand') return true;
   return !!(b.manager || b.modules?.[c.module]);
+}
+
+// مين يكتب: زي اللي بيشوف، ماعدا «الأخبار» (all) للمالك ومدير النظام بس
+export const canPost = (m, id, chat = null) => canChat(m, id, chat) && (id !== 'all' || boss(m));
+
+// براند الجروب الجديد: من المحادثة اللي اتعمل منها (from) أو من شات البراند (brandId)، ولازم يكون شايف البراند. null = جروب عام
+export function groupBrand(me, { brandId, from } = {}, fromDoc = null) {
+  const b = parseChatId(from)?.brandId || (from ? fromDoc?.brandId : brandId) || '';
+  return b && /^[\w-]{1,60}$/.test(b) && canChat(me, 'b~' + b) ? b : null;
 }
 
 // الناس اللي بتظهر له في الشات: اللي من بره الشركة بيشوف فريق برانداته ومدير النظام بس

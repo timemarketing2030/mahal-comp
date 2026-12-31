@@ -16,7 +16,7 @@ import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { setTaskCtx } from './core/task-card.js';
-import { startChat, stopChat, onChat, unreadChats, mentionedChats } from './core/chat.js';
+import { startChat, stopChat, onChat, unreadChats, mentionedChats, inChat, chatHash } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
 const root = document.getElementById('app');
@@ -202,7 +202,7 @@ async function route() {
   }
   // أقسام «hub» (المساعد، المهام) على مستوى المنصة كلها، مش جوه براند: بتفتح من «كل البراندات»
   const asked0 = moduleById(moduleId);
-  if (brandId !== 'all' && ctx.brands.length > 0 && (asked0?.hub || (asked0?.hubPick && !asked0.hubOne))) {
+  if (brandId !== 'all' && ctx.brands.length > 0 && ((asked0?.hub && !asked0.inBrand) || (asked0?.hubPick && !asked0.hubOne))) {
     if (asked0.hubPick) sessionStorage.setItem('mahal_pick_' + moduleId, brandId); // لينك براند معيّن (زي تنبيه النتيجة) يفتح على نفس البراند
     history.replaceState(null, '', `#/all/${moduleId}`); return route();
   }
@@ -215,7 +215,7 @@ async function route() {
   // الأقسام اللي ليها parent بتبقى تاب جوه القسم الأب، فالقايمة فيها الأب بس (حتى لو الشخص ليه دور في التاب بس)
   // أقسام hub (المساعد، المهام، الحسابات المجمّعة، الإشعارات، حسابي، الإدارة) و hubPick (الموظف المثالي) مكانها «صفحتي» بس، مش قايمة البراند
   // وhubOne (البلوجرز) بيظهر في المكانين: من «صفحتي» بكل البراندات، ومن قايمة البراند بشغل البراند ده بس
-  const mods = all.filter(m => !m.parent && !m.under && !((m.hub || (m.hubPick && !m.hubOne)) && ctx.brands.length > 0));
+  const mods = all.filter(m => !m.parent && !m.under && !(((m.hub && !m.inBrand) || (m.hubPick && !m.hubOne)) && ctx.brands.length > 0));
   for (const k of all.filter(m => m.parent)) if (!mods.some(m => m.id === k.parent)) { const p = moduleById(k.parent); if (p) mods.push(p); }
   const ord = m => MODULES.findIndex(x => x.id === m.id);
   mods.sort((a, b) => ord(a) - ord(b));
@@ -223,7 +223,7 @@ async function route() {
   const up = asked?.parent || asked?.under;
   const mod = up ? mods.find(m => m.id === up) || moduleById(up) : asked || mods[0];
   const tab = up ? asked.id : null;
-  if (location.hash !== `#/${brand.id}/${tab || mod.id}`) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
+  if (location.hash !== `#/${brand.id}/${tab || mod.id}` && !(mod.id === 'chat' && brand.id === brandId)) history.replaceState(null, '', `#/${brand.id}/${tab || mod.id}`);
 
   const main = h('div', { class: 'loading' }, 'بيحمّل…');
   renderShell(brand, mods, main, mod);
@@ -323,7 +323,7 @@ function navLinks(mods, here, active) {
 function renderShell(brand, mods, main, active) {
   const here = brand?.id || 'all';
   const brandSel = ctx.brands.length > 0
-    ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' && (!active.hub || e.target.value === 'all') ? active.id : 'home'}`) },
+    ? h('select', { class: 'brand-switch', onchange: e => (location.hash = `#/${e.target.value}/${active?.scope === 'workspace' && (!active.hub || active.inBrand || e.target.value === 'all') ? active.id : 'home'}`) },
       h('option', { value: 'all', selected: here === 'all' }, '👋 صفحتي'),
       ctx.brands.map(b => h('option', { value: b.id, selected: b.id === here }, brandLabel(b))))
     : h('div', { class: 'brand-name' }, brand ? brand.name : '');
@@ -346,13 +346,16 @@ function renderShell(brand, mods, main, active) {
   const paint = () => { const c = unreadCount(); bell.lastChild.textContent = c > 99 ? '99+' : c || ''; bell.classList.toggle('has', c > 0); };
   paint(); offBell?.(); offBell = onNotifications(paint);
   const chatB = nav.querySelector('.chat-badge');
-  // زرار الشات العايم تحت في كل الشاشات (ماعدا الشات نفسه): عدد المحادثات الجديدة، و«@» حمرا لو حد عملك منشن
-  const fab = ctx.member ? h('a', { class: 'chat-fab', href: '#/all/chat', title: 'الشات' }, '💬', h('b', { class: 'fab-n' }), h('b', { class: 'fab-at', title: 'حد عملك منشن' }, '@')) : null;
-  const paintChat = () => { const c = unreadChats(), mn = mentionedChats();
+  // زرار الشات العايم تحت في كل الشاشات (ماعدا الشات نفسه). جوه براند (والشخص ليه أكتر من واحد) = شات البراند ده وعدده بس،
+  // ونقطة صغيرة لو فيه جديد براه. «@» حمرا لو حد عملك منشن في أي مكان
+  const only = brand && ctx.brands.length > 1 ? brand.id : null;
+  const fab = ctx.member ? h('a', { class: 'chat-fab', href: chatHash('', brand?.id), title: 'الشات' }, '💬', h('b', { class: 'fab-n' }), h('b', { class: 'fab-at', title: 'حد عملك منشن' }, '@')) : null;
+  const paintChat = () => { const c = unreadChats(undefined, only), mn = mentionedChats(), out = only ? unreadChats() - c : 0;
     if (chatB) { chatB.textContent = c || ''; chatB.style.display = c ? '' : 'none'; }
-    if (fab) { fab.hidden = location.hash.startsWith('#/all/chat'); fab.querySelector('.fab-n').textContent = c > 99 ? '99+' : c || ''; fab.classList.toggle('has', c > 0); fab.classList.toggle('ment', mn > 0); fab.title = mn ? `الشات · ${mn} منشن ليك` : c ? `الشات · ${c} جديد` : 'الشات'; } };
+    if (fab) { fab.hidden = inChat(); fab.querySelector('.fab-n').textContent = c > 99 ? '99+' : c || ''; fab.classList.toggle('has', c > 0); fab.classList.toggle('out', !c && out > 0); fab.classList.toggle('ment', mn > 0);
+      fab.title = mn ? `الشات · ${mn} منشن ليك` : c ? `الشات · ${c} جديد` : out ? `الشات · ${out} جديد في الشات المجمّع` : 'الشات'; } };
   paintChat(); offChatBadge?.(); offChatBadge = onChat(paintChat);
-  if (fab) addEventListener('hashchange', () => { fab.hidden = location.hash.startsWith('#/all/chat'); });
+  if (fab) addEventListener('hashchange', () => { fab.hidden = inChat(); });
   const menuBtn = h('button', { class: 'menu-btn', onclick: e => { e.stopPropagation(); document.body.classList.toggle('nav-open'); } }, '☰');
   root.replaceChildren(h('div', { class: 'shell' }, nav,
     h('main', { onclick: () => document.body.classList.remove('nav-open') },

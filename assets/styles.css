@@ -1692,6 +1692,15 @@ dialog.tf-view { width:100vw; max-width:none; max-height:none; margin:0; padding
 .tw-l img, .tw-ic { flex:none; width:44px; height:44px; border-radius:10px; object-fit:cover; background:#f7f5f0; } .tw-ic { display:grid; place-items:center; font-size:1.3em; } .tw .btn { flex:none; min-height:40px; padding:8px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); text-decoration:none; }
 .tw-at { margin:2px 0; } .tw details { margin-top:8px; } .tw summary { min-height:40px; display:flex; align-items:center; cursor:pointer; font-weight:600; } .tc-none { padding:10px 12px; border-radius:10px; background:#fff3dc; }
 
+/* شات كل براند لوحده، والمجمّع: كل براند كتلة بتتطوي */
+.chat-brand { border:1px solid var(--line,#e5e1d8); border-radius:12px; background:#fff; margin:8px 0; padding:2px 2px 4px; }
+.chat-brand-t { all:unset; box-sizing:border-box; cursor:pointer; display:flex; align-items:center; gap:8px; width:100%; min-height:40px; padding:6px 10px; }
+.chat-brand-t b { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.chat-brand-t:focus-visible { outline:2px solid var(--brand,#8a6d3b); border-radius:10px; }
+.chat-brand-t .chat-new, .chat-arch .chat-new { font-size:.75em; }
+.chat-side-head > b { white-space:nowrap; } .chat-side-head > .chips { flex-wrap:nowrap; gap:5px; } .chat-side-head > .chips .pill { padding-inline:8px; white-space:nowrap; }
+.chat-ro { padding:12px 16px; text-align:center; font-size:.9em; color:var(--muted,#777); background:var(--card,#fff); border-top:1px solid var(--line,#eee); }
+.chat-fab.out::after { content:''; position:absolute; top:0; inset-inline-start:0; width:14px; height:14px; border-radius:50%; background:#1d1f23; border:2px solid #fff; }
 /* المكالمة: لوحة «ضيف حد» */
 .ca-q { margin:0 10px; min-height:42px; border-radius:10px; border:0; background:#34383f; color:#fff; font:inherit; padding:0 12px; min-width:0; }
 .ca-list { display:flex; flex-wrap:wrap; gap:6px; padding:0 10px; max-height:30vh; overflow:auto; } .ca-none { color:#9aa3ad; padding:6px 2px; }

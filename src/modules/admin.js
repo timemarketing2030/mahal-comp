@@ -277,8 +277,8 @@ function memberRoles(m, B, store, opt = {}) {
     } }), ' ', label)),
     h('label', { class: 'check', title: 'اللي من بره الشركة بيشوف في الشات فريق براندُه ومدير النظام بس، وأي حد هو يضيفه بيبقى زيه.' }, h('input', { type: 'checkbox', checked: m.outside === true, onchange: async e => {
       if (e.target.checked) m.outside = true; else delete m.outside;
-      await store.saveMember(m, `${m.name || m.email}: ${e.target.checked ? 'من بره الشركة (من غير غرفة «كل الفريق»)' : 'من جوه الشركة'}`);
-    } }), ' من بره الشركة (مايشوفش غرفة «كل الفريق» في الشات)'));
+      await store.saveMember(m, `${m.name || m.email}: ${e.target.checked ? 'من بره الشركة (من غير قناة «الأخبار»)' : 'من جوه الشركة'}`);
+    } }), ' من بره الشركة (مايشوفش قناة «الأخبار» في الشات)'));
   // «متابع الفريق»: يشوف مهام فريق البراند ويفكّرهم بس (من غير تنزيل مهام ولا اعتماد ولا تعديل). الأقسام اللي يتابعها = دور «مشاهد» فيها
   const fol = h('label', { class: 'check mr-mgr', title: 'يشوف مهام فريق البراند (من غير مديره والأمين العام) ويفكّرهم من «متابعة الفريق» ومن منشن الشات. مابينزّلش مهام ولا بيعتمد ولا بيعدّل.' }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.follower, onchange: async e => {
     const x = touch();
