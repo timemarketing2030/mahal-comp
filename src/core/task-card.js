@@ -13,6 +13,7 @@ import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
 import { workDone } from './task-work.js';
 import { canNudge } from './permissions.js';
+import { crewStrip, execFlow, takeBack, talkBox } from './task-crew.js';
 
 const PRIO = { high: '🔥 مهمة', normal: 'عادية', low: 'على مهلها' };
 const mod = id => { const m = id && moduleById(id); return m ? `${m.icon} ${m.name}` : 'عام'; };
@@ -22,12 +23,12 @@ const day = d => d ? dayText(d) : 'من غير ميعاد';
 const LINE = {
   new: () => ['📨', 'نزّل المهمة'], view: () => ['👁️', 'شافها'], got: () => ['✋', 'استلمها'], start: () => ['▶️', 'بدأ شغل فيها'], stop: () => ['⏸️', 'وقّف الشغل فيها'],
   step: () => ['☑️', 'خلّص مهمة فرعية'], unstep: () => ['☐', 'رجّع مهمة فرعية مفتوحة'], addstep: () => ['➕', 'ضاف مهمة فرعية'], dropstep: () => ['➖', 'شال مهمة فرعية'],
-  file: () => ['📎', 'رفع'], unfile: () => ['🗑️', 'مسح'], done: () => ['✅', 'خلّصها'], reopen: () => ['↩️', 'رجّعها مفتوحة'], ok: () => ['👍', 'اعتمد الشغل'], unok: () => ['↩️', 'لغى الاعتماد'], rework: () => ['↩️', 'طلب تعديل'],
+  file: () => ['📎', 'رفع'], unfile: () => ['🗑️', 'مسح'], done: () => ['✅', 'خلّصها'], reopen: () => ['↩️', 'رجّعها مفتوحة'], ok: () => ['👍', 'اعتمد الشغل'], okf: () => ['👁️', 'اعتمدها كمتابع'], exec: e => ['👥', 'ضاف ', e.b, ' ينفّذها، وبقى هو المتابع'], unexec: e => ['↩️', 'رجّعها عليه من ', e.a], follow: e => ['👁️', 'خلّى ', e.b, ' يتابعها'], unfollow: e => ['👁️', 'شال متابعة ', e.a], unok: () => ['↩️', 'لغى الاعتماد'], rework: () => ['↩️', 'طلب تعديل'],
   nudge: () => ['⏰', 'فكّره بيها'], ask: e => ['📅', `طلب وقت لحد ${day(e.b)}`], refuse: () => ['📅', 'ثبّت الميعاد'], due: e => ['📅', `غيّر الميعاد من ${day(e.a)} لـ ${day(e.b)}`],
   title: () => ['✏️', 'غيّر العنوان، وكان'], details: () => ['✏️', 'عدّل التفاصيل'], prio: e => ['✏️', `غيّر الأهمية من «${PRIO[e.a]}» لـ «${PRIO[e.b]}»`], where: e => ['✏️', `نقلها من قسم ${mod(e.a)} لـ ${mod(e.b)}`],
   assign: e => ['↪️', 'وجّهها من ', e.a, ' لـ ', e.b], cancel: () => ['🚫', 'المهمة اتلغت'], restore: () => ['↩️', 'رجّع المهمة بعد الإلغاء'],
 };
-const logRow = (e, t) => { const [icon, ...said] = LINE[e.k]?.(e) || ['•', e.k], who = e.name || (e.by && e.by === t.by ? t.byName : e.by === t.assignee ? t.assigneeName : '') || (String(e.by || '').includes('@') ? e.by.split('@')[0] : ''), x = e.k === 'title' ? e.a : e.x;
+const logRow = (e, t) => { const [icon, ...said] = LINE[e.k]?.(e) || ['•', e.k], who = e.name || (e.by && e.by === t.by ? t.byName : e.by === t.assignee ? t.assigneeName : e.by === t.follow ? t.followName : '') || (String(e.by || '').includes('@') ? e.by.split('@')[0] : ''), x = e.k === 'title' ? e.a : e.x;
   return h('li', {}, h('span', { class: 'tc-ic', 'aria-hidden': 'true' }, icon), h('div', {}, who ? [own(who), ' '] : null, said.map((s, i) => (i % 2 ? own(s) : s)), x ? h('div', { class: 'tc-x no-dialect', dir: 'auto' }, x) : null, h('small', { class: 'muted' }, when(e.at)))); };
 // اللينكات اللي في التفاصيل بتتفتح
 const linked = text => String(text).split(/(https?:\/\/[^\s<>"]+)/).map((s, i) => (i % 2 ? h('a', { href: safeHref(s), target: '_blank', rel: 'noopener', dir: 'ltr' }, s) : s));
@@ -35,17 +36,19 @@ const linked = text => String(text).split(/(https?:\/\/[^\s<>"]+)/).map((s, i) =
 // { store, member, user, brands } من app.js (بعين مين المنصة مفتوحة)
 let ctx = {};
 export const setTaskCtx = c => { ctx = c; };
+export const taskCtx = () => ctx;
 // after: لما حاجة في المهمة تتغيّر
 export function openTask(task, { after = null } = {}) {
   const { store, member, user, brands = [] } = ctx, me = String(user?.realEmail ? '' : user?.email || '').toLowerCase(), ro = !!user?.realEmail;
   let t = { ...task }, full = false, changed = false, did = null; // did = اللي صاحبها عمله في المنصة (بيتجاب مرة بعد الكارت)
   const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
   const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), body, acts);
+  const talk = talkBox(store, task.id, { me, ro }), talkSec = h('section', { class: 'cr-sec' }, h('h4', {}, '💬 كلام المهمة'), talk.el);
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
   d.addEventListener('close', () => { d.remove(); if (changed) after?.(); });
   const load = async () => { try { t = { ...await store.call('taskFile', { action: 'get', id: t.id }) }; full = true; } catch (e) { if (full) return uiError(e.message); t.loadError = e.message; } if (!d.isConnected) return; draw();
     if (full && !did) { did = []; try { did = (await store.call('taskFile', { action: 'work', id: t.id })).rows; did.ready = true; } catch (e) { console.warn('task work', e.message); } if (d.isConnected) draw(); } };
-  const touched = async () => { changed = true; await load(); };
+  const touched = async () => { changed = true; await load(); talk.reload(); };
   const act = async (data, undo) => { try { await store.call('teamTask', { id: t.id, ...data }); await touched(); undo?.(); } catch (e) { uiError(e.message); } };
 
   async function edit() {
@@ -65,6 +68,7 @@ export function openTask(task, { after = null } = {}) {
       { title: 'توجّه المهمة لحد تاني؟', ok: 'وجّهها', check: x => !x.to ? 'اختار الشخص.' : x.due && x.due < today ? 'الميعاد ده فات. اختار ميعاد جديد للي هيستلمها.' : null });
     if (v) await act({ action: 'assign', to: v.to, note: v.note, ...(v.due && v.due !== t.due ? { due: v.due } : {}) });
   }
+  const follow = on => act({ action: 'follow', on }, () => undoToast(on ? '👁️ المدير بقى يتابعها' : 'المتابعة اتشالت', () => act({ action: 'follow', on: !on })));
   const restore = () => act({ action: 'cancel', off: true });
   const cancel = async () => { if (await uiConfirm(`هتتشال من عند ${t.assigneeName || 'صاحبها'} وهيوصله إنها اتلغت. تقدر ترجّعها من الكارت ده.`, { title: 'تلغي المهمة؟', ok: 'الغيها', danger: true })) await act({ action: 'cancel' }, () => undoToast('المهمة اتلغت', restore)); };
   const nudge = async e => { const b = e.currentTarget; b.disabled = true; try { await store.call('teamTask', { action: 'remind', id: t.id }); await touched(); undoNote('⏰ اتبعتله تذكير'); } catch (x) { b.disabled = false; uiError(x.message); } };
@@ -80,7 +84,8 @@ export function openTask(task, { after = null } = {}) {
     const trace = did?.length ? sec('🔎 اللي اتعمل في المنصة', workDone(did, t, { brands, member, go: () => d.close() })) : did?.ready && t.done && !t.cancelled && !files && !t.note ? sec('🔎 اللي اتعمل في المنصة', h('p', { class: 'small tc-none' }, 'مفيش شغل متسجل لـ ', own(t.assigneeName || 'صاحبها'), ' في المنصة من ساعة ما المهمة نزلت، ومفيش ملف مرفوع. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.')) : null;
     body.replaceChildren(...[
       t.loadError ? h('p', { class: 'small' }, '⚠️ ' + t.loadError) : null,
-      t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), ' وجّهها من ', own(t.assignNote.from || ''), t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
+      crewStrip(t),
+      t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), t.follow && t.assignNote.by === t.follow ? ' طالب' : [' وجّهها من ', own(t.assignNote.from || '')], t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
       t.done ? files : null, t.done ? trace : null,
       h('div', { class: 'tc-props' }, prop('على مين', own(t.assigneeName || t.assignee || '')), prop('نزّلها', own(t.byName || (t.by === 'system' ? 'المنصة' : t.by || ''))), prop('البراند', brand), prop('القسم', mod(t.module)),
@@ -89,18 +94,20 @@ export function openTask(task, { after = null } = {}) {
       sec('📝 التفاصيل', t.details ? h('div', { class: 'tc-det no-dialect', dir: 'auto' }, linked(t.details)) : h('p', { class: 'muted small' }, full ? 'مفيش تفاصيل مكتوبة.' : '⏳ بيحمّل…')),
       t.steps?.length || canStep ? sec('🪜 المهام الفرعية', taskSteps(store, t, { off: ro || t.done || !(isMine || canStep), tick: isMine, me: canStep && !isMine ? null : me, add: isMine || canStep, after: () => { changed = true; load(); } })) : null,
       t.kids?.length ? sec('👥 متوزّع منها', kidsList(null, t)) : null,
-      t.done ? null : files, t.done ? null : trace,
+      talkSec, t.done ? null : files, t.done ? null : trace,
       t.note && t.done && !files ? sec('💬 ملاحظة التسليم', h('div', { class: 'no-dialect', dir: 'auto' }, t.note)) : null,
       sec('🕘 سجل المهمة', log.length ? h('ul', { class: 'tc-log' }, log.map(e => logRow(e, t))) : h('p', { class: 'muted small' }, full ? 'لسه مفيش حركة.' : t.loadError ? 'السجل ماحمّلش.' : '⏳ بيحمّل…')),
     ].filter(Boolean));
     const btn = (label, onclick, cls = 'btn') => h('button', { type: 'button', class: cls, onclick }, label);
-    acts.replaceChildren(...(ro ? [] : [canJudge(t, member, me) ? judgeBtns(store, t, touched, true) : null,
-      can.edit && can.people.length ? btn('↪️ وجّهها لحد تاني', assign, 'primary') : null, can.edit ? btn('✏️ عدّل', edit) : null, !can.edit && canMoveDue(t, member, me) && !t.dueAsk ? moveDueBtn(store, t, touched, 'btn', '📅 الميعاد') : null,
-      full && !t.done && !isMine && t.assignee && (t.by === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, !t.cancelled && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
-      can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.edit ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
+    acts.replaceChildren(...(ro ? [] : [canJudge(t, member, me) ? judgeBtns(store, t, touched, true, canJudge(t, member, me)) : null,
+      can.exec?.length ? btn(isMine ? '👥 ضيف منفّذ' : '👥 غيّر المنفّذ', () => execFlow(store, t, { people: can.exec, me, after: touched }), isMine ? 'primary' : 'btn') : null, full && t.follow === me && !t.done && !isMine ? btn('↩️ رجّعها عليّا', () => act({ action: 'exec', off: true })) : null,
+      can.edit && can.people.length && t.follow !== me ? btn('↪️ وجّهها لحد تاني', assign, 'primary') : null, can.edit ? btn('✏️ عدّل', edit) : null, !can.edit && canMoveDue(t, member, me) && !t.dueAsk ? moveDueBtn(store, t, touched, 'btn', '📅 الميعاد') : null,
+      full && !t.done && !isMine && t.assignee && (t.by === me || t.follow === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, !t.cancelled && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
+      can.follow ? btn('👁️ خلّي مدير القسم يتابعها', () => follow(true)) : null, can.unfollow ? btn('👁️ شيل المتابعة', () => follow(false)) : null,
+      can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.cancel ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
     acts.hidden = !acts.children.length;
   }
-  draw(); document.body.append(d); d.showModal(); d.querySelector('.tc-close').focus(); load();
+  draw(); document.body.append(d); d.showModal(); d.querySelector('.tc-close').focus(); load(); talk.start();
   window.addEventListener('hashchange', () => d.open && d.close(), { once: true });
 }
 // عنوان المهمة: بيبان كله (سطرين) والضغط عليه بيفتح الكارت

@@ -5,6 +5,7 @@ import { approveToast } from './task-undo.js';
 import { taskStage, msOf } from '../shared/task-stage.js';
 import { kidsList } from './task-link.js';
 import { marked } from './task-files.js';
+import { judgeStep } from '../shared/task-crew.js';
 
 export { taskStage };
 const CLS = { new: 'orange', viewed: 'blue', got: 'purple', doing: 'purple', done: 'green', approved: 'green', cancelled: 'gray' };
@@ -23,7 +24,7 @@ export function stageLine(t) {
     h('ul', {}, row('📨', 'نزلت', t.at), t.viewedAt ? row('👁️', 'شافها', t.viewedAt) : h('li', { class: 'muted' }, '👁️ لسه ماشافهاش'), t.seenAt ? row('✋', 'استلمها', t.seenAt) : t.done ? null : h('li', { class: 'muted' }, '✋ لسه مااستلمهاش'),
       row('▶️', 'بدأ شغل فيها', t.startedAt),
       (t.steps || []).map(x => h('li', { class: x.done ? '' : 'muted' }, x.done ? '✓ ' : '☐ ', x.text, typeof x.done === 'string' ? h('small', { class: 'muted' }, ' ' + when(x.done)) : null)),
-      row('⏰', 'اتفكّر بيها', t.nudgedAt), row('↩️', 'رجعتله للتعديل', t.reworkAt), row('✅', 'خلصت', t.done && t.doneAt), row('👍', 'اتعتمدت', t.approvedAt)), kidsList(null, t));
+      row('⏰', 'اتفكّر بيها', t.nudgedAt), row('↩️', 'رجعتله للتعديل', t.reworkAt), row('✅', 'خلصت', t.done && t.doneAt), row('👁️', 'المتابع اعتمدها', t.done && t.followOkAt), row('👍', 'اتعتمدت', t.approvedAt)), kidsList(null, t));
 }
 
 // «✋ استلمت» لصاحب المهمة: بضغطة، وبتوصل للي بيتابع
@@ -45,9 +46,13 @@ export function markViewed(store, user, tasks) {
 }
 
 // «👍 اعتمد» و«↩️ رجّعها للتعديل»: اللي نزّلها أو قائد فريقها (نفس seesAllNotes في السيرفر)
-export const canJudge = (t, member, me) => t.done && !t.approvedAt && !t.cancelled && (t.by === me || !!(member?.isOwner || member?.isAdmin) || !!member?.brands?.[t.brandId]?.manager || (member?.brands?.[t.brandId]?.secretary === true && !(member.brands[t.brandId].secretaryOff || []).includes('judge') && t.module !== 'accounting') || member?.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
+// لو ليها متابع: 'follow' = مرحلته، 'final' = الاعتماد النهائي (task-crew.js)
+const boss = m => !!(m?.isOwner || m?.isAdmin);
+const heads = (t, member) => !!(!!member?.brands?.[t.brandId]?.manager || (member?.brands?.[t.brandId]?.secretary === true && !(member.brands[t.brandId].secretaryOff || []).includes('judge') && t.module !== 'accounting') || member?.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
+export const canJudge = (t, member, me) => judgeStep(t, me, { judge: heads(t, member), boss: boss(member) });
 // big: زرارين بالكلام (كارت «مستني اعتمادك») بدل العلامات
-export function judgeBtns(store, t, after, big = false) {
+export function judgeBtns(store, t, after, big = false, step = '') {
+  const first = step === 'follow'; // المتابع: بعد اعتماده بتروح للي نزّلها
   const run = action => async e => {
     const ids = action === 'rework' ? marked(t) : [], b = e.currentTarget; // بيفضى بعد أي await
     const note = action === 'rework' ? await uiPrompt(`محتاج يتعدّل إيه${ids.length ? ` في ${ids.length === 1 ? 'الملف اللي علّمت عليه' : `الـ ${ids.length} ملفات اللي علّمت عليهم`}` : ''}؟ هترجعله المهمة مفتوحة وهيوصله في الشات.`, '', { long: true, ok: 'رجّعها للتعديل', check: v => v ? null : 'اكتب المطلوب تعديله.' }) : '';
@@ -55,5 +60,5 @@ export function judgeBtns(store, t, after, big = false) {
     b.disabled = true;
     try { await store.call('teamTask', { action, id: t.id, note, ...(ids.length ? { files: ids } : {}) }); await after(); if (action === 'approve') approveToast(store, t, after); } catch (err) { uiError(err.message); b.disabled = false; }
   };
-  return [h('button', { type: 'button', class: big ? 'primary' : 'tk-chat', title: 'اعتمد الشغل', 'aria-label': 'اعتمد', onclick: run('approve') }, big ? '👍 اعتمد' : '👍'), h('button', { type: 'button', class: big ? 'btn' : 'tk-chat', title: 'رجّعها للتعديل', 'aria-label': 'رجّعها للتعديل', onclick: run('rework') }, big ? '↩️ محتاج تعديل' : '↩️')];
+  return [h('button', { type: 'button', class: big ? 'primary' : 'tk-chat', title: first ? 'اعتمد، وتروح للي نزّلها يعتمد نهائي' : 'اعتمد الشغل', 'aria-label': 'اعتمد', onclick: run('approve') }, big ? (first ? '👍 اعتمد وابعتها' : '👍 اعتمد') : '👍'), h('button', { type: 'button', class: big ? 'btn' : 'tk-chat', title: 'رجّعها للتعديل', 'aria-label': 'رجّعها للتعديل', onclick: run('rework') }, big ? '↩️ محتاج تعديل' : '↩️')];
 }

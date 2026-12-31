@@ -15,7 +15,7 @@ import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
-import { setTaskCtx } from './core/task-card.js';
+import { openTask, setTaskCtx } from './core/task-card.js';
 import { startChat, stopChat, onChat, unreadChats, mentionedChats, inChat, chatHash } from './core/chat.js';
 import { passkeySupported, knownPasskeys, loginWithPasskey, unlockWithPasskey } from './core/passkey.js';
 
@@ -164,7 +164,10 @@ async function route() {
   window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
-  if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
+  // لينك إشعار بيفتح كارت مهمة: #/all/mytasks/task-<id>
+  const job = /^task-([\w-]{1,60})$/.exec(at || '')?.[1];
+  if (job) { history.replaceState(null, '', '#/all/mytasks'); setTimeout(() => { if (ctx?.member) openTask({ id: job, title: '' }); }, 300); }
+  else if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
   // «الإدارة» بتاعة براند بعينه (لينكات وتنبيهات قديمة، ورجوع موافقات المتجر) = «إدارة البراند ← المتجر».
   // موافقات الإعلانات والسوشيال المركزية بتفضل راجعة على «الإدارة»، إلا مالك البراند (مالوش «الإدارة»)
