@@ -8,7 +8,7 @@ import { undoToast } from './undo.js';
 import { dayKey, dayText } from './todo-model.js';
 import { canMoveDue, dueAskBox, moveDueBtn, movedText } from './task-due.js';
 import { canJudge, judgeBtns, stagePill, when } from './task-stage.js';
-import { filesGrid } from './task-files.js';
+import { workView } from './task-files.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
 import { canNudge } from './permissions.js';
@@ -26,7 +26,7 @@ const LINE = {
   title: () => ['✏️', 'غيّر العنوان، وكان'], details: () => ['✏️', 'عدّل التفاصيل'], prio: e => ['✏️', `غيّر الأهمية من «${PRIO[e.a]}» لـ «${PRIO[e.b]}»`], where: e => ['✏️', `نقلها من قسم ${mod(e.a)} لـ ${mod(e.b)}`],
   assign: e => ['↪️', 'وجّهها من ', e.a, ' لـ ', e.b], cancel: () => ['🚫', 'المهمة اتلغت'], restore: () => ['↩️', 'رجّع المهمة بعد الإلغاء'],
 };
-const logRow = e => { const [icon, ...said] = LINE[e.k]?.(e) || ['•', e.k], who = e.name || (String(e.by || '').includes('@') ? e.by.split('@')[0] : ''), x = e.k === 'title' ? e.a : e.x;
+const logRow = (e, t) => { const [icon, ...said] = LINE[e.k]?.(e) || ['•', e.k], who = e.name || (e.by && e.by === t.by ? t.byName : e.by === t.assignee ? t.assigneeName : '') || (String(e.by || '').includes('@') ? e.by.split('@')[0] : ''), x = e.k === 'title' ? e.a : e.x;
   return h('li', {}, h('span', { class: 'tc-ic', 'aria-hidden': 'true' }, icon), h('div', {}, who ? [own(who), ' '] : null, said.map((s, i) => (i % 2 ? own(s) : s)), x ? h('div', { class: 'tc-x no-dialect', dir: 'auto' }, x) : null, h('small', { class: 'muted' }, when(e.at)))); };
 // اللينكات اللي في التفاصيل بتتفتح
 const linked = text => String(text).split(/(https?:\/\/[^\s<>"]+)/).map((s, i) => (i % 2 ? h('a', { href: safeHref(s), target: '_blank', rel: 'noopener', dir: 'ltr' }, s) : s));
@@ -73,20 +73,21 @@ export function openTask(task, { after = null } = {}) {
     const prop = (label, ...v) => h('div', {}, h('small', { class: 'muted' }, label), h('div', {}, ...v)), sec = (name, ...v) => h('section', {}, h('h4', {}, name), ...v);
     title.textContent = t.title; pill.replaceChildren(stagePill(t), t.reworks && !t.done ? h('small', { class: 'muted' }, ` ↩️ اتعدّلت ${t.reworks === 1 ? 'مرة' : t.reworks === 2 ? 'مرتين' : t.reworks + ' مرات'}`) : '');
     const canStep = !ro && can.edit, log = (t.log || []).slice().reverse();
-    const files = filesGrid(t, { pick: !ro && canJudge(t, member, me) });
+    const judge = !ro && canJudge(t, member, me), work = workView(t, { pick: judge }), files = work && sec(judge ? '🖼️ الشغل اللي مستني اعتمادك' : '🖼️ الشغل المرفوع', t.done && t.note ? h('div', { class: 'tc-note no-dialect', dir: 'auto' }, '💬 ', t.note) : null, work);
     body.replaceChildren(...[
       t.loadError ? h('p', { class: 'small' }, '⚠️ ' + t.loadError) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), ' وجّهها من ', own(t.assignNote.from || ''), t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
+      t.done ? files : null,
       h('div', { class: 'tc-props' }, prop('على مين', own(t.assigneeName || t.assignee || '')), prop('نزّلها', own(t.byName || (t.by === 'system' ? 'المنصة' : t.by || ''))), prop('البراند', brand), prop('القسم', mod(t.module)),
         prop('الأهمية', PRIO[t.priority || 'normal']), prop('الميعاد', h('span', { class: late ? 'tc-late' : '' }, day(t.due), late ? ' · متأخرة' : ''), movedText(t) ? h('small', { class: 'muted' }, ' · ' + movedText(t)) : null), t.at ? prop('نزلت', when(t.at)) : null, t.ref?.label ? prop('مربوطة بـ', own(t.ref.label)) : null),
       ro ? null : dueAskBox(store, t, { judge: canMoveDue(t, member, me), after: touched }),
       sec('📝 التفاصيل', t.details ? h('div', { class: 'tc-det no-dialect', dir: 'auto' }, linked(t.details)) : h('p', { class: 'muted small' }, full ? 'مفيش تفاصيل مكتوبة.' : '⏳ بيحمّل…')),
       t.steps?.length || canStep ? sec('🪜 المهام الفرعية', taskSteps(store, t, { off: ro || t.done || !(isMine || canStep), tick: isMine, me: canStep && !isMine ? null : me, add: isMine || canStep, after: () => { changed = true; load(); } })) : null,
       t.kids?.length ? sec('👥 متوزّع منها', kidsList(null, t)) : null,
-      files ? sec('🖼️ الشغل المرفوع', files) : null,
-      t.note && t.done ? sec('💬 ملاحظة التسليم', h('div', { class: 'no-dialect', dir: 'auto' }, t.note)) : null,
-      sec('🕘 سجل المهمة', log.length ? h('ul', { class: 'tc-log' }, log.map(logRow)) : h('p', { class: 'muted small' }, full ? 'لسه مفيش حركة.' : t.loadError ? 'السجل ماحمّلش.' : '⏳ بيحمّل…')),
+      t.done ? null : files,
+      t.note && t.done && !files ? sec('💬 ملاحظة التسليم', h('div', { class: 'no-dialect', dir: 'auto' }, t.note)) : null,
+      sec('🕘 سجل المهمة', log.length ? h('ul', { class: 'tc-log' }, log.map(e => logRow(e, t))) : h('p', { class: 'muted small' }, full ? 'لسه مفيش حركة.' : t.loadError ? 'السجل ماحمّلش.' : '⏳ بيحمّل…')),
     ].filter(Boolean));
     const btn = (label, onclick, cls = 'btn') => h('button', { type: 'button', class: cls, onclick }, label);
     acts.replaceChildren(...(ro ? [] : [canJudge(t, member, me) ? judgeBtns(store, t, touched, true) : null,
