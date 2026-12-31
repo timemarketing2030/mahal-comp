@@ -85,7 +85,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     team: () => { const view = teamView({ store, member, brand: b, user, ro, onChange: () => { delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }); if (!admin && !watch) return view;
       const extras = h('div'); teamExtras({ store, brand: b, redraw }).then(x => extras.replaceChildren(x)).catch(() => {}); return h('div', {}, view, extras); },
     roles: () => rolesView({ store, member, brand: b, user, ro, onChange: () => { delete D.roles; delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }),
-    system: () => systemView({ store, brand: b, redraw, refresh, onArchive: async () => { await syncBrands(); location.hash = '#/all/admin/newbrand'; } }),
+    system: () => systemView({ store, brand: b, redraw, refresh, onArchive: async () => { await syncBrands(); location.hash = '#/all/admin/brands'; } }),
   };
   let turn = 0;
   async function draw() {
@@ -100,5 +100,5 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     body.addEventListener('change', e => e.stopPropagation(), true);
   }
   await reload(); draw();
-  return h('div', { class: 'brandadmin' }, h('p', { class: 'muted small' }, admin ? `كل إعدادات ${b.name} هنا. مالك البراند بيشوف نفس الصفحات ما عدا «إعدادات مدير النظام». الربط من هنا بيبقى للبراند ده لوحده.` : watch ? `👀 إعدادات ${b.name} عندك قراية بس، والتعديل من مدير النظام.` : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
+  return h('div', { class: 'brandadmin' }, admin || watch ? h('p', { class: 'small' }, h('a', { href: '#/all/admin/brands' }, '→ كل البراندات')) : null, h('p', { class: 'muted small' }, admin ? `كل إعدادات ${b.name} هنا. مالك البراند بيشوف نفس الصفحات ما عدا «إعدادات مدير النظام». الربط من هنا بيبقى للبراند ده لوحده.` : watch ? `👀 إعدادات ${b.name} عندك قراية بس، والتعديل من مدير النظام.` : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
 }

@@ -15,7 +15,9 @@ import { callsConnectView } from './calls-connect.js';
 import { routinesView } from './todo-admin.js';
 import { planRulesView } from './plan-rules.js';
 import { taskRulesView } from './task-rules.js';
-import { brandModules, syncSales, syncStudio } from './brand-system.js';
+import { CONNECTORS } from '../connectors/index.js';
+import { statusOf } from './channel-connect.js';
+import { brandModules, rulesReviewed, syncSales, syncStudio } from './brand-system.js';
 import { ALT_SITE, PHONE_LOGIN } from '../core/config.js';
 import { isPhoneMember, localPhone, needsAltSite, normalizePhone, PHONE_HINT } from '../core/phone-model.js';
 
@@ -23,12 +25,12 @@ import { isPhoneMember, localPhone, needsAltSite, normalizePhone, PHONE_HINT } f
 const ui = { sec: 'team', member: null, q: '' };
 
 // القايمة الجانبية: الشركة (الناس والربط والمتابعة) منفصلة عن إعدادات كل براند.
-// قاعدة الترتيب: اللي يخص الشركة كلها هنا مرة واحدة، واللي يخص براند واحد في «إدارة البراند» بتاعته (لينك من هنا)، واللي يخص شخص واحد في كارته.
+// قاعدة الترتيب: اللي يخص الشركة كلها هنا مرة واحدة، واللي يخص براند واحد في «إدارة البراند» بتاعته (بتتفتح من صفحة «إدارة البراندات»)، واللي يخص شخص واحد في كارته.
 const NAV = [
   ['الفريق', [['team', '👥', 'الأعضاء'], ['sessions', '🟢', 'الحضور والجلسات']]],
-  ['البراندات', 'brands'],
+  ['البراندات', [['brands', '🏬', 'إدارة البراندات']]],
+  ['مفاتيح البرنامج وربطه', [['connstatus', '🔌', 'حالة الربط'], ['ads', '📊', 'الإعلانات'], ['social', '📱', 'السوشيال'], ['google', '🔎', 'جوجل (سيرش كونسول وأناليتكس)'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي']]],
   ['قواعد الشغل العامة', [['routines', '✅', 'قوايم الشغل'], ['taskrules', '📅', 'مواعيد المهام'], ['planrules', '⏰', 'قواعد خطة المحتوى']]],
-  ['الربط (لكل البراندات)', [['connstatus', '🔌', 'حالة الربط'], ['ads', '📊', 'الإعلانات'], ['social', '📱', 'السوشيال'], ['google', '🔎', 'جوجل (سيرش كونسول وأناليتكس)'], ['calls', '📞', 'المكالمات'], ['ai', '🤖', 'المساعد الذكي']]],
   ['المتابعة', [['log', '📜', 'سجل النشاط'], ['backup', '🗂️', 'الباك أب']]],
 ];
 // البحث: كل إعداد وهو فين. «B» = صفحة في «إدارة البراند» (بيظهر جنبه لينك لكل براند).
@@ -46,7 +48,7 @@ const SEARCH = [
   ['ربط المكالمات (LiveKit)', 'calls'], ['نتايج تجربة اتصال المكالمات', 'calls'],
   ['مفتاح Gemini', 'ai'], ['مفتاح Claude', 'ai'], ['تعليمات المساعد', 'ai'], ['استهلاك المساعد', 'ai'],
   ['الحضور ومين فاتح دلوقتي', 'sessions'], ['سجل النشاط', 'log'], ['الباك أب / النسخة الاحتياطية في الشيت', 'backup'],
-  ['براند جديد / قالب جاهز / الأرشيف', 'newbrand'],
+  ['كل البراندات / براند جديد / الأرشيف', 'brands'],
   ['الاسم والوصف والعملة', 'B', 'traits'], ['الألوان واللوجو والرمز', 'B', 'traits'],
   ['ربط سلة / ووكومرس / نون / أمازون / تيك توك شوب', 'B', 'store'], ['الدفع والشحن (ميسّر، تابي، أوتو)', 'B', 'store'], ['اسحب الطلبات دلوقتي', 'B', 'store'],
   ['دليل الربط / المنصات المدعومة', 'B', 'system'], ['قنوات الرسايل والنشر (واتساب، تليجرام)', 'B', 'system'],
@@ -55,7 +57,7 @@ const SEARCH = [
   ['فولدر الدرايف', 'B', 'system'], ['أرشفة البراند', 'B', 'system'],
 ];
 
-const labelOf = s => NAV.flatMap(([, it]) => Array.isArray(it) ? it : []).find(x => x[0] === s)?.[2] || (s === 'newbrand' ? 'البراندات ← براند جديد' : '');
+const labelOf = s => NAV.flatMap(([, it]) => it).find(x => x[0] === s)?.[2] || '';
 
 export async function render(ctx) {
   const q = new URLSearchParams(location.search);
@@ -97,11 +99,9 @@ export async function render(ctx) {
     brandList = (await ctx.store.brands()).filter(b => !b.archived);
     const btn = (sec, icon, label) => h('button', { class: ui.sec === sec ? 'on' : '', onclick: () => go(sec) }, h('span', { class: 'ic' }, icon), label);
     nav.replaceChildren(...NAV.flatMap(([title, items]) => [h('div', { class: 'adm-group' }, title),
-      ...(items === 'brands'
-        ? [...brandList.map(b => brandLink(b)), btn('newbrand', '＋', 'براند جديد')]
-        : items.map(([s, i, l]) => btn(s, i, l)))]));
+      ...items.map(([s, i, l]) => btn(s, i, l))]));
     main.replaceChildren(h('div', { class: 'loading' }, 'بيحمّل…'));
-    const views = { team, routines: routinesView, planrules: planRulesView, taskrules: taskRulesView, sessions: sessionsView, log, ads: adsConnectView, social, google: googleConnectView, connstatus: connectStatusView, calls: callsConnectView, ai: aiSettings, newbrand: brands, backup: backupView };
+    const views = { team, routines: routinesView, planrules: planRulesView, taskrules: taskRulesView, sessions: sessionsView, log, ads: adsConnectView, social, google: googleConnectView, connstatus: connectStatusView, calls: callsConnectView, ai: aiSettings, brands, backup: backupView };
     main.replaceChildren(await views[ui.sec](ctx, draw, go));
   }
   await draw();
@@ -156,9 +156,10 @@ function studioSpecs(m, B, store) {
   };
   return h('details', { class: 'mr-focus', ontoggle: e => { if (e.target.open) load(); } }, h('summary', { class: 'small' }, '🎬 تخصصه في استوديو المحتوى'), note, chips);
 }
-// براند جديد (فاضي أو من قالب) + البراندات المؤرشفة. البراندات الشغالة لينكات في القايمة الجانبية.
+// إدارة البراندات: كارت لكل براند بيفتح «إدارة البراند» بتاعته، وتحتهم براند جديد (فاضي أو من قالب) والمؤرشفة.
 async function brands({ store, openBrand }) {
-  const list = await store.brands();
+  const [list, members] = await Promise.all([store.brands(), store.members().catch(() => null)]);
+  const live = list.filter(b => !b.archived);
   const archived = list.filter(b => b.archived);
   const { SEED } = await import('../demo/seed.js');
   const left = SEED.brands.filter(t => !list.some(b => b.id === t.id));
@@ -177,7 +178,19 @@ async function brands({ store, openBrand }) {
     store.call('provisionBrand', { brandId: t.id }).catch(() => {});
     await open(t.id);
   };
-  return h('div', {},
+  // حالة البراند في سطر: القنوات (من غير الإعلانات، دي ليها «حالة الربط»)، والفريق، وقواعد الشغل
+  const tile = b => {
+    const chs = (b.channels || []).filter(c => CONNECTORS[c.type]?.kind !== 'ads'), bad = chs.filter(c => statusOf(c) === 'error').length, on = chs.filter(c => statusOf(c) === 'live').length;
+    const people = members?.filter(m => !m.isOwner && !m.isAdmin && m.brands?.[b.id]).length;
+    const line = (cls, text) => h('small', { class: cls }, text);
+    return h('a', { class: 'ab-card', href: `#/${b.id}/brandadmin`, onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); openBrand(b.id); } }, brandLogo(b, 44),
+      h('span', { class: 'ab-t' }, h('b', {}, b.name),
+        bad ? line('err', `⚠️ ${bad} من القنوات ${bad === 1 ? 'فيها' : 'فيهم'} مشكلة`) : on ? line('pos', `✓ القنوات المتوصلة: ${on}`) : line('muted', 'لسه مفيش قناة متوصلة'),
+        people == null ? null : line('muted', people ? `الفريق: ${people}` : 'لسه مفيش فريق'),
+        rulesReviewed(b) ? null : line('muted', 'قواعد الشغل محتاجة مراجعة')), h('span', { class: 'muted' }, '←'));
+  };
+  return h('div', { class: 'star-stack' },
+    card(`إدارة البراندات (${live.length})`, live.length ? h('div', { class: 'ab-grid' }, live.map(tile)) : h('p', { class: 'muted small' }, 'لسه مفيش براندات. ضيف أول واحد من تحت.')),
     card('براند جديد',
       h('p', { class: 'muted small' }, 'بعد ما تضيفه بتفتحلك «إدارة البراند» بتاعته، تكمّل منها الشكل والمتجر والأقسام والفريق.'),
       h('div', { class: 'chips' },
