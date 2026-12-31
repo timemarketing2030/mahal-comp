@@ -13,12 +13,12 @@ export function clipKey(u) {
 // رقم فيديو تيك توك جواه وقت النشر (أول 32 بت بالثواني)
 export const tiktokTime = id => { const ms = Number(BigInt(id) >> 32n) * 1000; return ms > Date.UTC(2016, 0) && ms < Date.now() + DAY ? ms : null; };
 
-export async function webSearch({ query, domains, country = '', range = 'year', key = '', fetchFn = fetch }) {
+export async function webSearch({ query, domains, country = '', range = 'year', key = '', images = false, fetchFn = fetch }) {
   const r = await fetchFn('https://api.tavily.com/search', { method: 'POST', signal: AbortSignal.timeout(25000),
     headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : { 'X-Tavily-Access-Mode': 'keyless' }) },
-    body: JSON.stringify({ query, include_domains: domains, max_results: 20, search_depth: 'basic', topic: 'general', time_range: range, ...(country ? { country } : {}) }) });
+    body: JSON.stringify({ query, include_domains: domains, max_results: 20, search_depth: 'basic', topic: 'general', ...(range ? { time_range: range } : {}), ...(images ? { include_images: true } : {}), ...(country ? { country } : {}) }) });
   const j = await r.json().catch(() => ({}));
-  if (r.ok && Array.isArray(j.results)) return j.results;
+  if (r.ok && Array.isArray(j.results)) return images ? { results: j.results, images: Array.isArray(j.images) ? j.images : [] } : j.results;
   if (r.status === 401) throw new Error('مفتاح بحث الويب مرفوض.');
   if ([429, 432, 433].includes(r.status) || r.ok) throw new Error(key ? 'حصة بحث الويب المجانية خلصت الشهر ده.' : 'بحث الويب المجاني من غير مفتاح وصل لحده. حط مفتاح مجاني من الإدارة ← المساعد الذكي.');
   throw new Error(`بحث الويب رفض (${r.status}).`);

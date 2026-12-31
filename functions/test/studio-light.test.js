@@ -50,14 +50,24 @@ test('فيديو الآيفون بيتحوّل لنسخة خفيفة بتشتغ�
   putLight({ vid_0002: d }); const v = rawFiles({ stage: 'shoot', assets: JSON.stringify([{ ...f, sub: 'raw' }]) })[0]; assert.equal(v.type, 'video/*'); assert.equal(v.url, d.play); assert.match(v.link, /drive\.google/);
 });
 
-test('مرجع سناب وتيك توك وبنترست: صورته بتبان والفيديو بيشتغل، ولينك البحث مابيتسحبش', async () => {
+test('مرجع سناب وتيك توك وبنترست: صورته بتبان والفيديو بيشتغل، والبحث اللي وقع بيفضل لينك', async () => {
   const vt = 'https://vt.tiktok.com/ZSabc123/', full = 'https://www.tiktok.com/@a/video/7300000000000000001', sc = 'https://www.snapchat.com/@u/spotlight/W7_EDlXWTBiXAEEniNoMPwAAY', pin = 'https://www.pinterest.com/pin/123456/', find = 'بنترست: https://www.pinterest.com/search/pins/?q=oud', asked = [];
   const R = (status, body, headers = {}) => new Response(body, { status, headers });
   const fetchFn = async u => { asked.push(u); if (u === vt) return R(301, null, { location: full + '?x=1' }); if (u.includes('/oembed')) return R(200, JSON.stringify({ thumbnail_url: 'https://p16.tiktokcdn-us.com/a.jpg' }));
     if (u === sc) return R(200, '<meta property="og:image" content="https://cf-st.sc-cdn.net/a.jpg?x=1&amp;y=2">'); if (u === pin) return R(200, '<meta name="og:image" content="https://evil.example/a.png">'); return R(200, mini); };
   const x = fake({}), p = { id: 'F1', stage: 'new', link: [vt, sc, pin, find].join('\n'), assets: '[]' }, refs = pieceRefs(p);
-  assert.deepEqual(refs.links, [vt, sc, pin]); assert.equal(needLight(p).split(',').length, 3);
+  assert.deepEqual(refs.links, [vt, sc, pin, find.match(/https.*/)[0]]); assert.equal(needLight(p).split(',').length, 4);
   putLight(await lightMaker({ ...x.io, fetch: fetchFn }, 'b1')(refs)); assert.equal(x.db[refKey(vt)].to, full); assert.ok(!asked.some(u => u.includes('evil')));
   const l = lookOf(p).files; assert.deepEqual(l.map(f => [f.kind, !!f.thumb]), [['video', true], ['video', true]]); assert.match(l[0].embed, /tiktok\.com.*7300000000000000001/); assert.match(l[1].embed, /spotlight\/W7_[\w-]+\/embed$/); assert.equal(needLight(p), '');
   await assert.rejects(refInfo(vt, async () => R(302, null, { location: 'http://169.254.169.254/' }))); assert.equal(lookOf({ ...p, link: find }), null);
+});
+
+test('مرجع بلينك بحث: أول صور بنترست وأول فيديو يوتيوب بيبانوا على الكارت، والزحمة بتتجرّب تاني قريب', async () => {
+  const pin = 'بنترست: https://www.pinterest.com/search/pins/?q=oud%20gift%20box', yt = 'https://www.youtube.com/results?search_query=oud+reel', asked = [], x = fake({});
+  const find = async (q, site) => { asked.push([q, site]); return site === 'youtube.com' ? { results: [{ url: 'https://www.youtube.com/watch?v=abcdefghijk' }] } : { images: ['https://i.pinimg.com/a.jpg', 'https://evil.example/b.jpg'], results: [{ url: 'https://www.pinterest.com/pin/9/' }] }; };
+  const fetchFn = async u => { assert.ok(!u.includes('evil')); return u.includes('/pin/') ? new Response('<meta property="og:image" content="https://i.pinimg.com/c.jpg">') : new Response(mini); };
+  const p = { id: 'F9', stage: 'shoot', link: pin, assets: '[]' }, q = { ...p, link: yt }; assert.ok(needLight(p));
+  for (const y of [p, q]) putLight(await lightMaker({ ...x.io, find, fetch: fetchFn }, 'b1')(pieceRefs(y)));
+  assert.deepEqual(asked, [['oud gift box', 'pinterest.com'], ['oud reel', 'youtube.com']]); assert.deepEqual(lookOf(p).files.map(f => f.kind), ['image', 'image']); assert.equal(needLight(p), ''); assert.match(lookOf(q).files[0].embed, /abcdefghijk/); assert.equal(needLight(q), '');
+  const z = await lightMaker({ ...x.io, find: async () => { throw new Error('بحث الويب المجاني من غير مفتاح وصل لحده.'); } }, 'b1')({ files: [], links: [yt + '2'] }), e = Object.values(z)[0]; assert.ok(Date.now() - Date.parse(e.errAt) > 5.5 * 36e5);
 });

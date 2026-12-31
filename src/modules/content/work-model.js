@@ -1,6 +1,6 @@
 // شغل القطعة اللي خلص (الصورة أو الفيديو النهائي) من ملفاتها: اللي ظاهر دلوقتي بس، واللي اتبدّل بيختفي. من غير واجهة عشان يتجرب.
 import { embedUrl } from '../../shared/task-files.js';
-import { linksOf, refAsk, refKey, refLinks } from '../../shared/ref-link.js';
+import { linksOf, refAsk, refFind, refKey, refLinks } from '../../shared/ref-link.js';
 import { lightOf, noFull, recentErr, working } from '../../core/light-media.js';
 
 const DRIVE = 'https://drive.google.com';
@@ -43,7 +43,7 @@ const rawDir = p => { const u = String(p.files_link || '').match(/https:\/\/[^\s
 const STALE = 10 * 6e4;
 export function needLight(p) {
   const l = [...workFiles(p), ...rawFiles(p)], dirs = [...l.filter(f => f.dir).map(f => folderId(f.dir)), rawDir(p)].filter(d => { const x = d && lightOf(d); return d && !recentErr(x) && !(x?.files && Date.now() - Date.parse(x.at) < STALE); });
-  return [...new Set([...l.map(f => f.want).filter(Boolean), ...dirs, ...refLinks(p).map(refKey).filter(k => !lightOf(k)?.thumb && !recentErr(lightOf(k)))])].sort().join(',');
+  return [...new Set([...l.map(f => f.want).filter(Boolean), ...dirs, ...refLinks(p).map(refKey).filter(k => { const d = lightOf(k); return !d?.thumb && !d?.to && !recentErr(d); })])].sort().join(',');
 }
 
 // النسخة الحالية من ملفات نوع واحد: آخر مجموعة اترفعت ورا بعض
@@ -92,8 +92,9 @@ export const shot = p => p.stage === 'shoot' && rawFiles(p).length > 0;
 // مفيش شغل لسه: لينك المرجع نفسه (يوتيوب، تيك توك، إنستجرام، درايف، صورة) بيبان وبيشتغل، والمنشور لو اتنشر
 export function refFiles(p) {
   const urls = [...(p.stage === 'published' ? [String(p.post_link || '').trim().split(/\s/)[0]] : []), ...linksOf(p)].filter(u => /^https:\/\//.test(u));
-  return [...new Set(urls)].map(u => { const L = refAsk(u) && lightOf(refKey(u)) || {}, embed = inApp(L.to || u), yt = embed.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1];
+  return [...new Set(urls)].flatMap(u => { const L = (refAsk(u) || refFind(u)) && lightOf(refKey(u)) || {}, embed = inApp(L.to || u), yt = embed.match(/youtube-nocookie\.com\/embed\/([\w-]+)/)?.[1];
     if (!embed && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(u)) return { id: u, name: 'المرجع', kind: 'image', url: u, link: u, thumb: u, type: 'image/*' };
+    if (L.pics) return L.pics.map((x, i) => ({ id: u + '#' + i, name: 'المرجع', kind: 'image', url: x, link: u, thumb: x, type: 'image/*' })); // أول نتايج البحث
     if (!embed) return L.thumb ? { id: u, name: 'المرجع', kind: 'image', url: L.thumb, link: u, thumb: L.thumb, type: 'image/*' } : null;
     const kind = yt || /tiktok\.com|snapchat\.com|\/reel\//.test(embed) ? 'video' : 'file';
     return { id: u, name: 'المرجع', kind, url: u, link: u, thumb: yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : L.thumb || '', embed, type: 'embed/' + kind }; }).filter(Boolean);

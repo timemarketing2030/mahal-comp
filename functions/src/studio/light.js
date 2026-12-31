@@ -7,7 +7,7 @@ import { open, mkdtemp, rm, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PART, driveRef } from '../task-files.js';
-import { refHost, refKey, refLinks } from '../ref-link.js';
+import { refFind, refHost, refKey, refLinks } from '../ref-link.js';
 
 export const MAX_IMG = 80 * 1024 * 1024, MAX_VID = 600 * 1024 * 1024, MAX_DIR = 24;
 const LOCK = 15 * 6e4, AGAIN = 6 * 36e5; // حد شغال عليه / فشل قبل كده
@@ -71,6 +71,15 @@ export async function refInfo(link, fetchFn = fetch) {
   return { to, buf };
 }
 
+// مرجع مكتوب كلينك بحث: أول نتايجه (صور من بنترست، أو أول فيديو يوتيوب)
+export async function findInfo({ net, q }, find, fetchFn = fetch) {
+  const { results = [], images = [] } = await find(q, net === 'yt' ? 'youtube.com' : 'pinterest.com'), get = async u => { const x = new URL(u); if (x.protocol !== 'https:' || !CDN.test(x.hostname)) return null; const p = await grab(fetchFn, u); return p.ok && Number(p.headers.get('content-length') || 0) < 1e7 ? Buffer.from(await p.arrayBuffer()) : null; };
+  if (net === 'yt') { const v = results.map(r => String(r.url || '').match(/(?:watch\?(?:.*&)?v=|shorts\/)([\w-]{11})/)?.[1]).find(Boolean); return { to: v ? 'https://www.youtube.com/watch?v=' + v : '', bufs: [] }; }
+  const bufs = []; for (const i of images) { if (bufs.length > 3) break; const b = await get(String(i?.url || i)).catch(() => null); if (b) bufs.push(b); }
+  for (const r of results) { if (bufs.length > 3) break; if (refHost(r.url) !== 'pinterest') continue; const b = (await refInfo(r.url, fetchFn).catch(() => null))?.buf; if (b) bufs.push(b); }
+  return { to: '', bufs };
+}
+
 // io: { get(id), set(id, patch), lock(id) → بوليان, save(path, buf أو مسار, type) → لينك, relay(payload, opts), sharp }
 export function lightMaker(io, brandId) {
   const dir = `studio/${brandId}/media/`, now = () => new Date().toISOString();
@@ -107,7 +116,11 @@ export function lightMaker(io, brandId) {
     finally { await rm(tmp, { recursive: true, force: true }); }
   }
   async function ref(link) {
-    const id = refKey(link), d = await io.get(id); if (d?.thumb || d?.errAt && Date.now() - Date.parse(d.errAt) < AGAIN) return d;
+    const id = refKey(link), d = await io.get(id), search = refFind(link); if (d?.thumb || search && d?.to || d?.errAt && Date.now() - Date.parse(d.errAt) < AGAIN) return d;
+    if (search) { let out; try { const { to, bufs } = await findInfo(search, io.find, io.fetch), pics = []; for (const [i, b] of bufs.entries()) try { pics.push(await io.save(`${dir}${id}-${i + 1}.jpg`, await jpg(b, 900, 82), 'image/jpeg')); } catch {} // صورة تالفة
+      out = { id, at: now(), ...(to ? { to } : {}), ...(pics.length ? { thumb: pics[0], pics } : {}), ...(to || pics.length ? {} : { errAt: now() }) }; }
+      catch (e) { console.warn('studioMedia find', id, e.message); out = { id, err: e.message.slice(0, 200), errAt: new Date(Date.now() - (/لحده|حصة/.test(e.message) ? AGAIN - 10 * 6e4 : 0)).toISOString(), at: now() }; } // البحث مزحوم: بيتجرّب بعد 10 دقايق
+      await io.set(id, out); return out; }
     let out; try { const { to, buf } = await refInfo(link, io.fetch); out = { id, to, at: now(), ...(buf ? { thumb: await io.save(dir + id + '.jpg', await jpg(buf, 720, 80), 'image/jpeg') } : { errAt: now() }) }; }
     catch (e) { console.warn('studioMedia ref', id, e.message); out = { id, err: e.message.slice(0, 200), errAt: now(), at: now() }; }
     await io.set(id, out); return out;
@@ -115,7 +128,7 @@ export function lightMaker(io, brandId) {
   // refs = pieceRefs. video = دور الفيديو المضغوط (بياخد وقت)، و'full' = دور جودته الأصلية بعده، من غيره الصور بس. بيرجّع كل مستندات القطعة
   return async function make(refs, { who = '', video = false } = {}) {
     const docs = {}; let files = refs.files.slice();
-    if (!video) for (const d of await each(refs.links || [], 3, ref)) docs[d.id] = d;
+    if (!video) for (const d of await each(refs.links || [], 2, ref)) docs[d.id] = d;
     if (refs.link) {
       let d = await io.get(refs.link); const single = d && !d.files;
       if (!video || !d) { // الفولدر بيتقري كل مرة عشان اللي اتبدّل فيه يبان
