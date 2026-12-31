@@ -98,6 +98,7 @@ function demoStore() {
       if (name === 'support') return (await import('../demo/support.js')).demoSupport(db, user, data, save);
       if (name === 'callConnect') { if (data.action !== 'status') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.'); return { connected: false, url: '', keyEnd: '', at: null, canSave: true, trials: [] }; }
       if (name === 'callToken') throw new Error('المكالمات بتشتغل على المنصة الحقيقية بس.');
+      if (name === 'myAccount') return (await import('../demo/my-account.js')).demoAccount(db, user, data, save);
       if (name === 'brandTeam') return (await import('../demo/brand-owner.js')).demoTeam(db, user, data, save);
       if (name === 'brandSetup' || (data?.scope && ['adPlatforms', 'adAccountSet', 'adPullNow', 'adOAuthStart', 'socialConnect'].includes(name))) return (await import('../demo/brand-owner.js')).demoSetup(db, user, name, data, save);
       if (name === 'adPlatforms' || name === 'adAccountSet') return (await import('../demo/brand-owner.js')).demoSharedAds(db, name, data, save);
@@ -337,6 +338,8 @@ function demoStore() {
     async pushState() { return 'unconfigured'; },
     async registerPush() { return null; },
     async pushTest() { throw new Error('مش متاح في الوضع التجريبي.'); },
+    async changePhone(raw) { const { phone } = await this.call('myAccount', { action: 'phoneCheck', phone: raw }); return async code => { if (code !== '123456') throw new Error('الكود غلط. راجعه وجرّب تاني.'); return (await this.call('myAccount', { action: 'phoneSave', phone })).phone; }; },
+    async signOutOthers() {},
     async signInWithToken() { throw new Error('البصمة مش متاحة في الوضع التجريبي.'); },
     async signInPassword() { throw new Error('الدخول بالباسورد مش متاح في الوضع التجريبي.'); },
     async passwordLink() { throw new Error('مش متاح في الوضع التجريبي.'); },
@@ -472,13 +475,15 @@ async function firebaseStore() {
   const all = async (path, ...q) => (await fs.getDocs(q.length ? fs.query(fs.collection(db, path), ...q) : fs.collection(db, path)))
     .docs.map(d => ({ id: d.id, ...d.data() }));
 
+  let authAt = 0, holding = false; // وقت دخول الجهاز ده (signOutHere)
   return {
     mode: 'firebase',
     onAuth(cb) {
       return authM.onAuthStateChanged(auth, async u => {
         if (!u) return cb(null);
         // الطريقة اللي دخل بيها (google.com / password / custom = البصمة) عشان سجل الجلسات حتى لو الدخول محفوظ من قبل
-        const provider = await u.getIdTokenResult().then(t => t.signInProvider).catch(() => null);
+        const t = await u.getIdTokenResult().catch(() => null), provider = t?.signInProvider || null;
+        authAt = Date.parse(t?.authTime) || 0;
         cb({ email: (u.email || '').toLowerCase(), phone: u.phoneNumber || '', name: u.displayName, photo: u.photoURL, verified: u.emailVerified, provider });
       });
     },
@@ -514,6 +519,34 @@ async function firebaseStore() {
       return async code => { try { await sent.confirm(code); } catch (e) { throw new Error(phoneError(e)); } };
     },
     async signOut() { await authM.signOut(auth); },
+    // «حسابي»: رقم موبايل جديد لنفس الحساب (من غير خروج). الكود بيتأكد من Firebase، والسيرفر بياخد الرقم من الحساب نفسه
+    async changePhone(raw) {
+      const { phone } = await this.call('myAccount', { action: 'phoneCheck', phone: raw });
+      auth.languageCode = 'ar';
+      const box = document.body.appendChild(document.createElement('div'));
+      const captcha = new authM.RecaptchaVerifier(auth, box, { size: 'invisible' });
+      let id, linked = false;
+      try { id = await new authM.PhoneAuthProvider(auth).verifyPhoneNumber(phone, captcha); }
+      catch (e) { throw new Error(phoneError(e)); }
+      finally { try { captcha.clear(); } catch { /* ماتحمّلش أصلًا */ } box.remove(); }
+      return async code => {
+        if (!linked) try { await authM.updatePhoneNumber(auth.currentUser, authM.PhoneAuthProvider.credential(id, code)); linked = true; }
+          catch (e) { throw new Error(/already-in-use|already-exists/.test(e?.code || '') ? 'الرقم ده على حساب دخول تاني. كلّم مدير النظام.' : phoneError(e)); }
+        return (await this.call('myAccount', { action: 'phoneSave' })).phone;
+      };
+    },
+    // خروج من كل الأجهزة التانية: السيرفر بيقفل كل الجلسات ويرجّع توكن يدخّل الجهاز ده لوحده
+    async signOutOthers() {
+      holding = true;
+      try {
+        const r = await this.call('myAccount', { action: 'signOutOthers', keepPush: localStorage.getItem('mahal_push_' + auth.currentUser.email.toLowerCase()) || null });
+        await authM.signInWithCustomToken(auth, r.token);
+        localStorage.setItem('mahal_relogin', sessionStorage.getItem('mahal_method') || 'google'); // الدخول الأصلي كان إزاي (سجل الجلسات)
+        authAt = Date.parse((await auth.currentUser.getIdTokenResult()).authTime) || Date.now();
+      } finally { holding = false; }
+    },
+    // صاحب الحساب خرّج أجهزته التانية بعد ما الجهاز ده دخل: لازم يخرج
+    signOutHere(m) { return !holding && !!authAt && (m?.signOutBefore || 0) > authAt; },
 
     async workspace() { const s = await fs.getDoc(fs.doc(db, ws())); return s.exists() ? { id: s.id, ...s.data() } : { id: WORKSPACE_ID }; },
     // إعدادات عامة على مستوى المنصة (مدير النظام بس، حسب القواعد): بتتدمج مع الموجود
@@ -546,7 +579,10 @@ async function firebaseStore() {
     // تعديل صلاحيات الشخص من الإدارة يوصل للصفحة المفتوحة على طول (من غير ما يعمل تحديث)
     watchMember(email, cb) { return fs.onSnapshot(fs.doc(db, ws('members', email)), d => cb(d.exists() ? { email, ...d.data() } : null), e => { console.warn('member', e.code); if (e.code === 'permission-denied') cb(null); }); },
     async members() { return (await all(ws('members'))).map(m => ({ email: m.id, ...m })); },
-    async saveMember(m, what) { const { email, id, ...rest } = m; await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); this.call('syncShares', {}).catch(() => {}); },
+    // اللي بيغيّره الشخص بنفسه من «حسابي» بيفضل زي ما هو، حتى لو صفحة الإدارة مفتوحة بنسخة قديمة
+    async saveMember(m, what) { const { email, id, ...rest } = m, cur = (await fs.getDoc(fs.doc(db, ws('members', email)))).data() || {};
+      for (const k of ['photo', 'notify', 'signOutBefore']) if (k in cur) rest[k] = cur[k];
+      await fs.setDoc(fs.doc(db, ws('members', email)), rest); this.log('team', what || 'عدّل صلاحيات ' + (m.name || email), { target: email }); this.call('syncShares', {}).catch(() => {}); },
     async deleteMember(email) { await fs.deleteDoc(fs.doc(db, ws('members', email))); this.log('team', 'شال ' + email + ' من الفريق', { target: email }); this.call('syncShares', {}).catch(() => {}); },
     async events({ limit = 300 } = {}) {
       return (await all(ws('events'), fs.orderBy('at', 'desc'), fs.limit(limit))).map(e => ({ ...e, at: e.at?.toDate?.().toISOString() || '' }));

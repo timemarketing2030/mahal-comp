@@ -3,7 +3,7 @@
 import { store, iosNotInstalled, deviceName, deviceMuted } from './core/store.js';
 import { setCurrency } from './core/currency.js';
 import { setStore } from './core/store-name.js';
-import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
+import { h, applyTheme, empty, face, brandMark, brandLogo, brandLabel } from './core/ui.js';
 import { uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf, isBrandOwner, workBrands } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
@@ -48,6 +48,7 @@ async function boot(user) {
   const member = await store.member(user.email);
   mark('member');
   if (!member) return renderNoAccess(user);
+  if (store.signOutHere?.(member)) return signOut(); // خرّج أجهزته التانية من «حسابي»
   // دخول واحد في السجل لكل جلسة متصفح
   // قفل بالبصمة على الجهاز ده (اختياري من «حسابي»): كل ما التطبيق يتفتح من جديد
   if (localStorage.getItem('mahal_lock_' + user.email) && !sessionStorage.getItem('mahal_unlocked') && sessionStorage.getItem('mahal_method') !== 'passkey') {
@@ -55,7 +56,7 @@ async function boot(user) {
   }
   sessionStorage.setItem('mahal_unlocked', '1');
   const k = 'mahal_logged_' + user.email;
-  const method = sessionStorage.getItem('mahal_method') || ({ password: 'password', custom: 'passkey', phone: 'phone' }[user.provider]) || 'google';
+  const method = sessionStorage.getItem('mahal_method') || (user.provider === 'custom' && localStorage.getItem('mahal_relogin')) || ({ password: 'password', custom: 'passkey', phone: 'phone' }[user.provider]) || 'google';
   sessionStorage.setItem('mahal_method', method);
   if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); store.log('login', { passkey: 'دخل المنصة بالبصمة', password: 'دخل المنصة بالإيميل والباسورد', phone: 'دخل المنصة برقم الموبايل' }[method] || 'دخل المنصة', { device: navigator.userAgent.match(/Android|iPhone|iPad|Windows|Mac OS|Linux/)?.[0] || '', method }); }
   startPresence(user);
@@ -93,6 +94,7 @@ function watchAccess(email, viewAsEmail) {
   if (!store.watchMember) return;
   const target = viewAsEmail || email; // «شوف بعينه»: نتابع صلاحيات الشخص اللي بنشوف بعينه
   unwatchMe = store.watchMember(target, async m => {
+    if (!viewAsEmail && store.signOutHere?.(m)) return signOut();
     const k = accessKey(m);
     if (k === lastAccess) return;
     lastAccess = k;
@@ -333,7 +335,7 @@ function renderShell(brand, mods, main, active) {
     navLinks(mods, here, active),
     // جوه البراند (لو الشخص ليه أكتر من براند): الاسم والخروج والإدارة مكانهم «صفحتي» بس
     brand && ctx.brands.length > 0 ? h('div', { class: 'me' }, h('a', { href: '#/all/mytasks' }, '👋 رجوع لصفحتي')) : h('div', { class: 'me' },
-      h('div', {}, ctx.member.name || ctx.user.email),
+      h('a', { class: 'me-name', href: '#/all/me', title: 'حسابي' }, face(ctx.member.name || ctx.user.email, ctx.member.photo), h('span', { class: 'no-dialect' }, ctx.member.name || ctx.user.email)),
       store.mode === 'demo' && h('small', { class: 'tag' }, 'وضع تجريبي'),
       h('button', { class: 'link', onclick: signOut }, 'خروج')));
 
@@ -434,7 +436,7 @@ function pushBar() {
   return bar;
 }
 
-async function signOut() { unwatchMe?.(); unwatchMe = null; stopChat(); sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
+async function signOut() { localStorage.removeItem('mahal_relogin'); unwatchMe?.(); unwatchMe = null; stopChat(); sessionStorage.removeItem('mahal_viewas'); await stopPresence(); sessionStorage.removeItem('mahal_unlocked'); sessionStorage.removeItem('mahal_logged_' + ctx?.user?.email); await store.signOut(); }
 
 // شاشة القفل: البصمة أو خروج. بترجع true لما تتفتح.
 function renderLock(user) {

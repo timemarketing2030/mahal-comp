@@ -44,6 +44,13 @@ export function card(title, ...body) {
   return h('section', { class: 'card' }, title && h('h3', {}, title), ...body);
 }
 
+// دايرة الشخص: صورته من «حسابي»، ولو مفيش (أو ماحمّلتش) أول حرف من اسمه
+export function face(name, photo, style = null) {
+  const letter = [...String(name || '?').trim()][0] || '?', el = h('span', { class: 'av no-dialect', style, 'aria-hidden': 'true' });
+  if (photo) el.append(h('img', { src: photo, alt: '', onerror: () => el.replaceChildren(letter) })); else el.append(letter);
+  return el;
+}
+
 export function empty(text) { return h('div', { class: 'empty' }, text); }
 
 // لون البراند بيتطبق على الواجهة كلها لما تبدّل بينهم
