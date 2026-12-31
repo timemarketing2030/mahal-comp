@@ -141,7 +141,7 @@ async function profitTab({ store, brand, member }, accBrands, redraw) {
     if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
   }
   if (!all && !brand.modules?.accounting?.shipCostPerOrder && !brand.modules?.accounting?.payFeePct)
-    warns.push('تكلفة الشحن وعمولة الدفع مش محسوبين. حطهم من الإدارة ← إعدادات البراند ← الحسابات.');
+    warns.push('تكلفة الشحن وعمولة الدفع مش محسوبين. حطهم من إدارة البراند ← خصائص البراند ← الحسابات.');
 
   const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
   const kpis = h('div', { class: 'kpis acc-kpis' },

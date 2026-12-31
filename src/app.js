@@ -141,14 +141,21 @@ function parseHash() {
   return { brandId, moduleId };
 }
 
+// قايمة البراندات اتغيّرت (براند جديد أو أرشفة أو استرجاع)
+async function syncBrands() { ctx.brands = brandsFor(ctx.member, await store.brands()); }
+// «إدارة البراند» لبراند بعينه، حتى لو لسه متضاف حالًا
+async function openBrand(id, page) { await syncBrands(); location.hash = `#/${id}/brandadmin${page ? '/' + page : ''}`; }
+
 async function route() {
   window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
   if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
-  // موافقات الربط بترجع على «الإدارة» بتاعة البراند. مالك البراند مالوش «الإدارة»، فبيرجع على «إدارة البراند» بتاعته
-  if (moduleId === 'admin' && !ctx.member?.isAdmin && isBrandOwner(ctx.member, brandId)) { history.replaceState(null, '', `${location.pathname}${location.search}#/${brandId}/brandadmin`); return route(); }
+  // «الإدارة» بتاعة براند بعينه (لينكات وتنبيهات قديمة، ورجوع موافقات المتجر) = «إدارة البراند ← المتجر».
+  // موافقات الإعلانات والسوشيال وجوجل المركزية بتفضل راجعة على «الإدارة»، إلا مالك البراند (مالوش «الإدارة»)
+  if (moduleId === 'admin' && brandId !== 'all') { const boss = ctx.member?.isAdmin || ctx.member?.isOwner, central = /[?&](ads|soc|wp)=/.test(location.search);
+    if (boss ? !central && ctx.brands.some(b => b.id === brandId) : isBrandOwner(ctx.member, brandId)) { history.replaceState(null, '', `${location.pathname}${location.search}#/${brandId}/brandadmin${central ? '' : '/store'}`); return route(); } }
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   // (اللي شغله في المحل بس بيفتح على شاشته على طول: تجهيز المحل أو المخزون)
   if (!brandId) { const b = stockOnly(ctx.member, ctx.brands); history.replaceState(null, '', b ? `#/${b.id}/${deskOf(ctx.member, b)}` : '#/all/mytasks'); return route(); }
@@ -175,7 +182,7 @@ async function route() {
         return;
       }
       const m = await mod.load();
-      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route }));
+      main.replaceWith(await m.render({ store, brand: null, member: ctx.member, user: ctx.user, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route, openBrand }));
     } catch (e) { console.error(e); main.replaceWith(openFail(e, 'حصلت مشكلة: ')); }
     return;
   }
@@ -220,7 +227,7 @@ function firstRun() {
     btn.disabled = true; btn.textContent = 'بيضيف…';
     await store.saveBrand(brand, 'أضاف البراند ' + brand.name);
     ctx.brands = brandsFor(ctx.member, await store.brands());
-    location.hash = `#/${brand.id}/admin`;
+    location.hash = `#/${brand.id}/brandadmin/traits`;
     route();
   };
   const templates = h('div', { class: 'grid' });
@@ -286,7 +293,7 @@ async function renderModule(mod, brand, tab = null, focus = null) {
     return h('div', { class: 'planned' }, h('div', { class: 'big' }, mod.icon), h('h2', {}, mod.name), h('p', {}, mod.summary || ''), h('span', { class: 'pill' }, 'قريبًا'));
   }
   const m = await mod.load();
-  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, focus, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route });
+  return m.render({ store, brand, member: ctx.member, user: ctx.user, role, tab, focus, brands: ctx.brands, viewAs: ctx.viewAs, refresh: route, syncBrands });
 }
 
 

@@ -718,7 +718,7 @@ export async function render(ctx) {
     };
     return card('🗄️ الباك أب',
       h('p', {}, 'البيانات الأساسية على Firebase. نسخة منها بتتكتب بعد كل تعديل ومرة كل يوم الساعة 3 الفجر في شيت ', sheet?.url ? h('a', { href: sheet.url, target: '_blank', rel: 'noopener' }, `«باك أب - ${brand.name}»`) : `«باك أب - ${brand.name}»`, ' في تابين «البلوجرز» و«التعاونات».'),
-      !sheet?.url ? h('p', { class: 'err' }, 'شيت الباك أب للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).') : null,
+      !sheet?.url ? h('p', { class: 'err' }, 'شيت الباك أب للبراند ده لسه مااتعملش (إدارة البراند ← إعدادات مدير النظام ← الملفات والباك أب).') : null,
       backup ? h('p', { class: 'muted' }, backup.ok ? `آخر باك أب: ${new Date(backup.at).toLocaleString('ar-EG-u-nu-latn')} (${backup.people} بلوجر، ${backup.collabs} تعاون)` : `آخر محاولة ${new Date(backup.at).toLocaleString('ar-EG-u-nu-latn')} فشلت: ${backup.error}`) : h('p', { class: 'muted' }, 'لسه مااتاخدش باك أب.'),
       h('button', { class: 'primary', onclick: run }, 'باك أب دلوقتي'), msg);
   }

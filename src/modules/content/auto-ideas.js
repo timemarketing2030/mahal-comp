@@ -7,7 +7,7 @@ export function autoIdeasCard(ctx, R, api, after) {
   const cfg = ctx.brand?.modules?.content || {}, can = !ctx.viewAs && ['approver', 'manager'].includes(ctx.role);
   if (!R.native || (!cfg.autoIdeas && !can)) return null;
   const info = h('div', { class: 'small muted' }), go = can ? h('button', { class: 'btn small auto-go' }, '💡 اقترح دلوقتي') : null;
-  const load = () => R.one('meta', 'autoIdeas').then(s => { info.replaceChildren(...[!cfg.autoIdeas ? h('p', {}, 'الاقتراح التلقائي مقفول. بيتفتح من الإدارة ← البراند ← الأقسام ← إعدادات استوديو المحتوى.') : null,
+  const load = () => R.one('meta', 'autoIdeas').then(s => { info.replaceChildren(...[!cfg.autoIdeas ? h('p', {}, 'الاقتراح التلقائي مقفول. بيتفتح من إدارة البراند ← خصائص البراند.') : null,
     s?.at ? h('p', {}, `آخر مرة ${when(s.at)}: ${s.added?.length ? 'نزلت ' + s.added.join('، ') : 'مفيش فكرة مناسبة'}`, s.note ? `. ${s.note}` : '') : h('p', {}, 'لسه مااقترحتش حاجة.'),
     s?.warn ? h('p', {}, 'ℹ️ ' + s.warn) : null, s?.error ? h('p', { class: 'err' }, '⚠️ ' + s.error) : null].filter(Boolean)); }).catch(() => {});
   if (go) go.onclick = async () => { go.disabled = true; go.textContent = 'بيدوّر على فيديوهات…';

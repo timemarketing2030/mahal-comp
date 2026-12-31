@@ -1,7 +1,7 @@
 // إدارة البراند: لوحة «مالك البراند» (brands[b].brandOwner). كل اللي بيتربط ومين شغال في مكان واحد، للبراند ده بس.
-// مدير النظام بيشوفها برضو، و«الإدارة» الكاملة بتاعته زي ما هي. الحدود الحقيقية على السيرفر (requireConnector / brandSetup / brandTeam).
+// مدير النظام بيظبط منها أي براند، ومعاه صفحة «إعدادات مدير النظام» (brand-system.js) مالك البراند مابيشوفهاش. والمالك (isOwner) بيشوف الاتنين قراية بس. الحدود الحقيقية على السيرفر (requireConnector / brandSetup / brandTeam).
 import { h, card, empty } from '../core/ui.js';
-import { uiError } from '../core/dialog.js';
+import { uiAlert, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { ownerCan, isBrandOwner } from '../core/permissions.js';
 import { CONNECTORS, CONNECTOR_KINDS, CONNECT_FIELDS } from '../connectors/index.js';
@@ -14,15 +14,16 @@ import { invoiceView } from './brand-invoice.js';
 import { taxReady } from '../shared/invoice-model.js';
 import { traitsView, tipsCount } from './brand-traits.js';
 import { teamView, rolesView } from './brandteam.js';
+import { systemView, teamExtras, syncTeams, rulesReviewed } from './brand-system.js';
 
 const KINDS = ['sales', 'payment', 'shipping'];
 const last = {}; // آخر صفحة مفتوحة لكل براند، لحد ما المنصة تتقفل
 
-export async function render({ store, member, brand, user, refresh }) {
-  const admin = !!member?.isAdmin;
-  if (!brand || !(admin || isBrandOwner(member, brand.id))) return card('إدارة البراند', empty('القسم ده لمالك البراند بس.'));
+export async function render({ store, member, brand, user, refresh, syncBrands }) {
+  const admin = !!member?.isAdmin, watch = !admin && !!member?.isOwner; // watch: المالك بيتابع، والتعديل لمدير النظام
+  if (!brand || !(admin || watch || isBrandOwner(member, brand.id))) return card('إدارة البراند', empty('القسم ده لمالك البراند بس.'));
   const b = brand; // نفس نسخة البراند اللي باقي الأقسام بتقراها، فأي تغيير هنا بيبان فيها على طول
-  const connect = admin || ownerCan(member, b.id, 'connect'), roles = admin || ownerCan(member, b.id, 'team'), traits = admin || ownerCan(member, b.id, 'traits'), ro = !!user?.realEmail;
+  const connect = admin || ownerCan(member, b.id, 'connect'), roles = admin || watch || ownerCan(member, b.id, 'team'), traits = admin || watch || ownerCan(member, b.id, 'traits'), ro = watch || !!user?.realEmail;
   const enabled = id => b.modules?.[id]?.enabled === true;
   const ask = (name, data) => store.call(name, data).then(v => ({ v }), e => ({ e }));
   const D = {}; // بيانات كل صفحة: بتتقري مرة وبتتعاد بعد أي تغيير
@@ -35,7 +36,7 @@ export async function render({ store, member, brand, user, refresh }) {
   const people = () => data('team').then(r => r.v || null);
   const PAGES = [
     traits && ['traits', '🎨', 'خصائص البراند', async () => { const n = await tipsCount({ brand: b, member, team: people() }); return n ? { ok: false, text: n === 1 ? 'اقتراح واحد ليك' : n === 2 ? 'اقتراحين ليك' : `${n} ${n < 11 ? 'مقترحات' : 'مقترح'} ليك` } : { ok: true, text: 'مظبوطة' }; }],
-    connect && ['store', '🛍️', 'المتجر والدفع والشحن', async () => { const on = b.channels.filter(c => KINDS.includes(CONNECTORS[c.type]?.kind)), err = on.filter(c => statusOf(c) === 'error').length;
+    (connect || watch) && ['store', '🛍️', 'المتجر والدفع والشحن', async () => { const on = b.channels.filter(c => KINDS.includes(CONNECTORS[c.type]?.kind)), err = on.filter(c => statusOf(c) === 'error').length;
       return err ? { ok: false, warn: true, text: `${err} فيها مشكلة` } : count(on.filter(c => statusOf(c) === 'live').length, 'قناة متوصلة', 'قنوات متوصلة', 'لسه مفيش حاجة متوصلة'); }],
     connect && enabled('ads') && ['ads', '📊', 'الإعلانات', async () => { const r = await data('ads'); if (r.e) return bad; const n = r.v.platforms.filter(p => p.status === 'error').length; return n ? { ok: false, warn: true, text: `${n} فيها مشكلة` } : count(r.v.platforms.flatMap(p => p.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصلة'); }],
     connect && (enabled('inbox') || enabled('content')) && ['social', '📱', 'السوشيال', async () => { const r = await data('social'); return r.e ? bad : count(r.v.conns.flatMap(c => c.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصل'); }],
@@ -43,8 +44,11 @@ export async function render({ store, member, brand, user, refresh }) {
     connect && enabled('fulfillment') && ['invoice', '🧾', 'الفاتورة', async () => taxReady(b.invoice) ? { ok: true, text: 'فاتورة ضريبية' } : { ok: false, text: 'اكتب بيانات الضريبة' }],
     ['team', '👥', 'الفريق', async () => { const r = await data('team'); return r.e ? bad : count(r.v.length, 'شخص واحد', 'في الفريق', 'مفيش حد لسه'); }],
     roles && ['roles', '🎭', 'الأدوار', async () => { const r = await data('roles'); return r.e ? bad : count(r.v.sets.length, 'دور جاهز', 'أدوار جاهزة', 'اعمل أول دور'); }],
+    (admin || watch) && ['system', '🛠️', 'إعدادات مدير النظام', async () => rulesReviewed(b) ? { ok: true, text: 'القواعد متراجعة' } : { ok: false, text: 'راجع قواعد الشغل' }],
   ].filter(Boolean);
   const q = new URLSearchParams(location.search), back = q.get('ads') ? 'ads' : q.get('soc') ? 'social' : q.get('wp') ? 'google' : q.get('ch') || q.get('reports') ? 'store' : null;
+  const want = sessionStorage.getItem('mahal_tab'); // لينك لصفحة بعينها: #/<براند>/brandadmin/<الصفحة>
+  if (PAGES.some(([id]) => id === want)) { sessionStorage.removeItem('mahal_tab'); last[b.id] = want; }
   let page = [back, last[b.id]].find(k => PAGES.some(([id]) => id === k)) || PAGES[0][0];
 
   const nav = h('div', { class: 'ba-tiles', role: 'tablist' }), body = h('div', { class: 'ba-body' });
@@ -78,8 +82,10 @@ export async function render({ store, member, brand, user, refresh }) {
     social: async () => { const r = await data('social'); return r.e ? empty('⚠️ ' + r.e.message) : socialLinks({ store, brand: b, conns: r.v.conns, redraw }); },
     google: () => googleConnectView({ store, only: b }),
     invoice: () => invoiceView({ store, brand: b, onChange: paintNav }),
-    team: () => teamView({ store, member, brand: b, user, onChange: () => { delete D.team; paintNav(); } }),
-    roles: () => rolesView({ store, member, brand: b, user, onChange: () => { delete D.roles; delete D.team; paintNav(); } }),
+    team: () => { const view = teamView({ store, member, brand: b, user, ro, onChange: () => { delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }); if (!admin && !watch) return view;
+      const extras = h('div'); teamExtras({ store, brand: b, redraw }).then(x => extras.replaceChildren(x)).catch(() => {}); return h('div', {}, view, extras); },
+    roles: () => rolesView({ store, member, brand: b, user, ro, onChange: () => { delete D.roles; delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }),
+    system: () => systemView({ store, brand: b, redraw, refresh, onArchive: async () => { await syncBrands(); location.hash = '#/all/admin/newbrand'; } }),
   };
   let turn = 0;
   async function draw() {
@@ -87,8 +93,12 @@ export async function render({ store, member, brand, user, refresh }) {
     let el; try { el = await VIEW[page](); } catch (e) { el = empty('⚠️ ' + e.message); }
     if (t === turn) body.replaceChildren(el);
   }
-  // «شوف بعينه»: فرجة بس
-  if (ro) body.addEventListener('click', e => { if (e.target.closest('button, input, select') && !e.target.closest('.bt-head')) { e.preventDefault(); e.stopPropagation(); } }, true);
+  // «شوف بعينه» أو المالك المتابع: فرجة بس
+  if (ro) {
+    body.classList.add('ba-ro');
+    body.addEventListener('click', e => { if (!e.target.closest('button, input, select, textarea') || e.target.closest('.bt-head')) return; e.preventDefault(); e.stopPropagation(); if (watch) uiAlert('الصفحة عندك قراية بس. أي تعديل بيعمله مدير النظام.'); }, true);
+    body.addEventListener('change', e => e.stopPropagation(), true);
+  }
   await reload(); draw();
-  return h('div', { class: 'brandadmin' }, h('p', { class: 'muted small' }, admin ? 'دي شاشة مالك البراند. الربط من هنا بيبقى لوحده للبراند ده، و«الإدارة» الكاملة بتاعتك زي ما هي.' : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
+  return h('div', { class: 'brandadmin' }, h('p', { class: 'muted small' }, admin ? `كل إعدادات ${b.name} هنا. مالك البراند بيشوف نفس الصفحات ما عدا «إعدادات مدير النظام». الربط من هنا بيبقى للبراند ده لوحده.` : watch ? `👀 إعدادات ${b.name} عندك قراية بس، والتعديل من مدير النظام.` : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
 }

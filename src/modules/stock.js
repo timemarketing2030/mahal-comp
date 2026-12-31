@@ -111,7 +111,7 @@ export async function render({ store, brand, role }) {
   const call = (action, x = {}) => store.call('stockDesk', { brandId: brand.id, action, ...x });
   let d = await call('list'), refreshing = false, saving = false;
   const root = h('div', { class: 'stk' });
-  if (!d.home) { root.append(empty('مفيش متجر أساسي (سلة أو ووكومرس) متربط بالبراند ده لسه. الربط من الإدارة ← البراند ← القنوات.')); return root; }
+  if (!d.home) { root.append(empty('مفيش متجر أساسي (سلة أو ووكومرس) متربط بالبراند ده لسه. الربط من إدارة البراند ← المتجر والدفع والشحن.')); return root; }
   const shop = cname(d.home);
   if (ui.init) { ui.cat = d.homeCat || ''; ui.sub = ''; ui.init = false; } // أول فتحة: على القسم الافتراضي للبراند لو متحدد
   const top = h('div'), body = h('div'), foot = h('div');

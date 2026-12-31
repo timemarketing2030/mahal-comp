@@ -42,7 +42,7 @@ export async function render(ctx) {
   const loadOrders = async () => { if (!withOrders) return []; const a = await store.ordersSince(brand.id, since); return a.length >= 300 ? a : store.orders(brand.id, { limit: 300 }); };
   const ordersP = loadOrders();
   if (!chans.length) { const old = await ordersP; if (old.length) return ordersTable({ store, brand, member, orders: old }); }
-  if (!chans.length) return empty('مفيش منصة بيع متوصلة بالبراند ده لسه. الربط من الإدارة ← البراند ← القنوات.');
+  if (!chans.length) return empty('مفيش منصة بيع متوصلة بالبراند ده لسه. الربط من إدارة البراند ← المتجر والدفع والشحن.');
   const em = String(user?.email || '').toLowerCase();
   // مسؤول القناة بتاعته بتظهر الأول
   chans.sort((a, b) => (String(b.owner || '').toLowerCase() === em) - (String(a.owner || '').toLowerCase() === em));
@@ -193,7 +193,7 @@ function channelView(ch, os, items, brand, nameOf, openOrders, show) {
           h('div', { class: 'ff-o-head' }, h('b', { style: 'font-size:1.2em' }, c.name), h('span', { class: 'pill ' + st[1] }, st[0]),
             ch.label || ch.info?.account ? h('span', { class: 'muted small' }, ch.info?.account || ch.label) : null),
           h('div', { class: 'ch-meta small' },
-            ch.owner ? h('span', {}, '👤 ', h('b', {}, nameOf(ch.owner))) : h('span', { class: 'muted', title: 'من الإدارة ← البراند ← القنوات' }, '👤 مالهاش مسؤول'),
+            ch.owner ? h('span', {}, '👤 ', h('b', {}, nameOf(ch.owner))) : h('span', { class: 'muted', title: 'من إدارة البراند ← المتجر والدفع والشحن' }, '👤 مالهاش مسؤول'),
             sync ? h('span', { title: `اتسحب ${ch.syncedTotal || 0} طلب لحد دلوقتي` }, '🔄 آخر مزامنة ', sync) : h('span', { class: 'muted' }, '🔄 لسه مااتسحبش طلبات'),
             ch.info?.markets?.length ? h('span', {}, '🌍 ', ch.info.markets.join('، ')) : null))),
       h('div', { class: 'ch-actions' },
