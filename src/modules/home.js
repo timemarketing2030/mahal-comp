@@ -1,3 +1,4 @@
+import { readPlan } from '../core/salla-plan.js';
 import { askDueBtn, canAskDue, dueAskBox, movedText } from '../core/task-due.js';
 import { h, card, money, empty, dateShort, brandLogo } from '../core/ui.js';
 import { uiCopy, uiError, uiPrompt } from '../core/dialog.js';
@@ -342,7 +343,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
     const sellers = [...new Set((brand.channels || []).filter(c => CONNECTORS[c.type]?.kind === 'sales').map(c => c.type))], hasSalla = !sellers.length || sellers.includes('salla');
     const liveCh = sellers.filter(c => c !== 'salla' && brand.channels.some(x => x.type === c && (x.status === 'live' || (store.mode === 'demo' && x.status === 'on'))));
     const [p, bb, os, CI] = await Promise.allSettled([
-      hasSalla ? store.call('sallaIssue', { brandId: brand.id, refs: null, dryRun: true }) : { plan: [] },
+      hasSalla ? readPlan(store, user.email, brand.id, { join: true }) : { plan: [] },
       store.call('bundles', { brandId: brand.id, action: 'list' }),
       liveCh.length ? store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()) : [],
       liveCh.length ? import('./channel-issue.js') : null]);
