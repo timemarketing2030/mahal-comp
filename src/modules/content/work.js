@@ -7,7 +7,15 @@ import { storefront } from '../products/model.js';
 const ICON = { video: '🎬', image: '🖼️', file: '📄' };
 const icon = f => h('span', { class: 'wk-ic' }, ICON[f.kind]);
 // ملف قديم من غير معاينة: الدرايف بيمنع صورته المصغّرة بره موقعه، فبتتعرض بمشغّله مصغّر
-const small = f => f.embed ? h('span', { class: 'wk-emb' }, h('iframe', { src: f.embed, title: f.name, loading: 'lazy', tabindex: -1, 'aria-hidden': 'true' })) : icon(f);
+// فولدر: أول ملف فيه بيملا الخانة (مكان الملف الأول ومقاسه في عرض الدرايف ثابتين)
+const FIRST = { x: 53, y: 27, w: 141, h: 188 };
+function folderFace(f) {
+  const frame = h('iframe', { src: f.embed, title: f.name, loading: 'lazy', tabindex: -1, 'aria-hidden': 'true' }), box = h('span', { class: 'wk-emb wk-dir' }, frame);
+  new ResizeObserver(() => { const w = box.clientWidth, t = box.clientHeight; if (!w || !t) return; const s = Math.max(w / FIRST.w, t / FIRST.h);
+    frame.style.transform = `scale(${s}) translate(${-FIRST.x - (FIRST.w - w / s) / 2}px, ${-FIRST.y - (FIRST.h - t / s) / 2}px)`; }).observe(box);
+  return box;
+}
+const small = f => f.folder ? folderFace(f) : f.embed ? h('span', { class: 'wk-emb' }, h('iframe', { src: f.embed, title: f.name, loading: 'lazy', tabindex: -1, 'aria-hidden': 'true' })) : icon(f);
 const pic = f => f.thumb ? h('img', { src: f.thumb, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: e => e.target.replaceWith(small(f)) }) : small(f);
 const tile = (f, all, cls, ...more) => h('button', { type: 'button', class: 'wk ' + cls, title: f.name, 'aria-label': 'افتح الشغل', onclick: e => { e.stopPropagation(); viewFiles(all, f.id); } }, pic(f), f.kind === 'video' ? h('span', { class: 'wk-play', 'aria-hidden': 'true' }, '▶') : null, more);
 

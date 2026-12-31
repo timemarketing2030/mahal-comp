@@ -6,6 +6,7 @@ const BATCH = 10 * 6e4; // ملفات اترفعت ورا بعض (فرق لحد 
 const id = x => (/^[\w-]{6,120}$/.test(x || '') ? x : '');
 const list = v => { if (Array.isArray(v)) return v; try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 const kindOf = (mime, name = '') => /^video\//.test(mime) || /\.(mp4|mov|m4v|webm)$/i.test(name) ? 'video' : /^image\//.test(mime) || /\.(jpe?g|png|webp|gif|heic)$/i.test(name) ? 'image' : 'file';
+const DONE = ['final_ok', 'camp_ok', 'ready', 'camp_ready', 'published', 'camp_done'];
 const time = x => Date.parse(x.at) || 0;
 const folderId = u => { try { const x = new URL(u); return x.hostname !== 'drive.google.com' ? '' : id(x.pathname.match(/\/folders\/([^/]+)/)?.[1] || (/^\/open$/.test(x.pathname) && x.searchParams.get('id'))); } catch { return ''; } };
 
@@ -44,7 +45,10 @@ export function workFiles(p) {
   const out = l.map(fileView);
   // مارفعش من المنصة، حط لينك ملف على الدرايف: يظهر هو
   if (!out.length && !RAW_STAGES.includes(p.stage) && !list(p.assets).some(a => a?.sub === 'raw' && a.url === String(p.files_link || '').trim())) { const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', e = u && !folderId(u) ? embedUrl(u) : ''; const fid = id(u.match(/\/file\/d\/([^/?]+)/)?.[1]);
-    if (e) out.push(fid ? { ...fileView({ id: fid, url: u, name: 'الملف النهائي', kind: 'file' }) } : { id: u, name: 'الملف النهائي', kind: 'video', url: u, link: u, thumb: '', embed: e, type: 'embed/video' }); }
+    if (e) out.push(fid ? { ...fileView({ id: fid, url: u, name: 'الملف النهائي', kind: 'file' }) } : { id: u, name: 'الملف النهائي', kind: 'video', url: u, link: u, thumb: '', embed: e, type: 'embed/video' });
+    // سلّم بلينك فولدر: الدرايف بيعرض صوره جوه المنصة. بعد التسليم بس، عشان فولدر التصوير مايبانش كأنه الشغل النهائي
+    const dir = DONE.includes(p.stage) && u !== String(p.folder || '').trim() ? folderId(u) : '';
+    if (dir) out.push({ id: dir, name: 'فولدر الشغل', kind: 'file', url: u, link: u, thumb: '', folder: true, embed: `${DRIVE}/embeddedfolderview?id=${dir}#grid`, type: 'embed/folder' }); }
   // الغلاف: أول شريحة في الكاروسيل، وفي غيره آخر حاجة اترفعت
   const cover = slides ? out[0] : out.slice().sort((a, b) => (a.kind === 'file') - (b.kind === 'file') || time(b) - time(a))[0];
   return cover ? [cover, ...out.filter(f => f !== cover)] : [];

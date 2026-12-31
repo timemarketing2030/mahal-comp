@@ -116,3 +116,10 @@ test('التصوير الخام بيتعتمد قبل المونتاج، وبع�
   r = go('advance', { fields: { files_link: 'https://drive.google.com/file/d/finalfile123/view' } }, 'd'); assert.equal(r.ok, true, r.error); assert.equal(get(d).stage, 'final_ok');
   r = go('advance', { fields: {} }, 'a'); assert.equal(get(d).stage, 'ready');
 });
+
+test('شغل متسلّم بلينك فولدر: بيبان من الدرايف بعد التسليم، وقبله لأ، وفولدر القطعة نفسه مايتحسبش', async () => {
+  const { lookOf } = await import('../../src/modules/content/work-model.js'), link = 'https://drive.google.com/drive/folders/abcdefghij?usp=sharing';
+  const l = lookOf({ stage: 'final_ok', files_link: link }); assert.equal(l.how, 'work'); assert.equal(l.files[0].embed, 'https://drive.google.com/embeddedfolderview?id=abcdefghij#grid');
+  assert.equal(lookOf({ stage: 'edit', files_link: link }), null); assert.equal(lookOf({ stage: 'final_ok', files_link: link, folder: link }), null);
+  assert.equal(workFiles({ stage: 'final_ok', files_link: link, assets: JSON.stringify([f('a', 0)]) }).length, 1);
+});
