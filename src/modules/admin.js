@@ -9,6 +9,8 @@ import { sessionsView, isOnline, dur, byPersonDay } from './sessions-view.js';
 import { appsView } from './platform-apps.js';
 import { statusData, statusText } from './connect-status.js';
 import { brandStatus } from './connect-status-model.js';
+import { newBrandForm } from './brand-new.js';
+import { brandType } from '../shared/brand-types.js';
 import { pluginsView } from './plugins.js';
 import { callsConnectView } from './calls-connect.js';
 import { routinesView } from './todo-admin.js';
@@ -152,13 +154,10 @@ async function brands({ store, member, openBrand }) {
   const left = SEED.brands.filter(t => !list.some(b => b.id === t.id));
   const open = id => openBrand(id, 'traits');
 
-  const addBlank = async () => {
-    const name = (await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }) || '').trim(); if (!name) return;
-    let id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : list.some(b => b.id === v.toLowerCase()) ? 'فيه براند بالمعرّف ده بالفعل. اختار معرّف تاني.' : null }) || '').trim().toLowerCase();
-    if (!id) return;
-    await store.saveBrand({ id, name, tagline: '', identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, extensions: [], rules: {} }, `أضاف البراند ${name}`);
-    store.call('provisionBrand', { brandId: id }).catch(() => {}); // فولدر الدرايف وشيت الباك أب، في الخلفية
-    await open(id);
+  const create = async fresh => {
+    await store.saveBrand(fresh, `أضاف البراند ${fresh.name}`);
+    store.call('provisionBrand', { brandId: fresh.id }).catch(() => {}); // فولدر الدرايف وشيت الباك أب، في الخلفية
+    await open(fresh.id);
   };
   const addTemplate = async t => {
     await store.saveBrand({ ...t, channels: t.channels.map(c => ({ ...c, status: 'pending' })) }, `أضاف البراند ${t.name} من قالب جاهز`);
@@ -173,17 +172,16 @@ async function brands({ store, member, openBrand }) {
     links.then(d => { if (!d) return link.remove(); const x = brandStatus(b, d); link.textContent = (x.warn ? '⚠️ ' : '🔌 ') + statusText(x); link.className = x.warn ? 'err' : 'muted'; }).catch(() => link.remove());
     backups.then(l => { const x = l.find(y => y.id === b.id); if (x?.at && !x.ok) copy.textContent = '⚠️ آخر باك أب ماكملش'; else copy.remove(); });
     return h('a', { class: 'ab-card', href: `#/${b.id}/brandadmin`, onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); openBrand(b.id); } }, brandLogo(b, 44),
-      h('span', { class: 'ab-t' }, h('b', {}, b.name), link, copy,
+      h('span', { class: 'ab-t' }, h('b', {}, b.name), brandType(b.type) ? line('muted', `${brandType(b.type).icon} ${brandType(b.type).name}`) : null, link, copy,
         people == null ? null : line('muted', people ? `الفريق: ${people}` : 'لسه مفيش فريق'),
         rulesReviewed(b) ? null : line('muted', 'قواعد الشغل محتاجة مراجعة')), h('span', { class: 'muted' }, '←'));
   };
   return h('div', { class: 'star-stack' },
     card(`إدارة البراندات (${live.length})`, live.length ? h('div', { class: 'ab-grid' }, live.map(tile)) : h('p', { class: 'muted small' }, 'لسه مفيش براندات. ضيف أول واحد من تحت.')),
-    card('براند جديد',
-      h('p', { class: 'muted small' }, 'بعد ما تضيفه بتفتحلك «إدارة البراند» بتاعته، تكمّل منها الشكل والمتجر والأقسام والفريق.'),
-      h('div', { class: 'chips' },
-        h('button', { class: 'primary', onclick: addBlank }, '+ براند جديد فاضي'),
-        left.map(t => h('button', { onclick: () => addTemplate(t) }, `${t.identity.logo} ${t.name} (قالب جاهز)`)))),
+    member?.isAdmin ? card('براند جديد',
+      h('p', { class: 'muted small' }, 'اختار النوع والأقسام بتاعته بتشتغل لوحدها، وبعدها بتفتحلك «إدارة البراند» تكمّل منها الشكل والمتجر والفريق.'),
+      newBrandForm({ used: list.map(b => b.id), create }),
+      left.length ? h('div', { class: 'chips' }, left.map(t => h('button', { onclick: () => addTemplate(t) }, `${t.identity.logo} ${t.name} (قالب جاهز)`))) : null) : null,
     archived.length ? card('البراندات المؤرشفة', h('ul', { class: 'list' }, archived.map(b => h('li', {}, h('span', {}, brandLogo(b, 20), ' ', b.name), h('button', {
       class: 'link', onclick: async () => { delete b.archived; await store.saveBrand({ ...b, archived: false }, `رجّع البراند ${b.name} من الأرشيف`); await open(b.id); },
     }, 'استرجاع'))))) : null);

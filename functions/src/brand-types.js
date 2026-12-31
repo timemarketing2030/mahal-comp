@@ -1,0 +1,28 @@
+// أنواع البراندات: النوع اللي يتختار وقت الإنشاء بيشغّل أقسامه لوحده، ومن غير أي اسم براند. نوع جديد = سطر هنا.
+// الأصل هنا والنسخة في src/shared (شوف sync-shared.mjs). الأقسام بتتغيّر بعد كده من «خصائص البراند»، والنوع نفسه مابيقفلش حاجة.
+// البلوجرز مش في أي نوع: قايمته واحدة لكل البراندات، فبيتفتح باختيار مدير النظام.
+import { DEFAULT_LOOK } from './brand-traits.js';
+
+export const BRAND_TYPES = [
+  { id: 'store', icon: '🛒', name: 'متجر إلكتروني', hint: 'بيبيع منتجات أونلاين وبيشحنها', modules: ['orders', 'products', 'stock', 'fulfillment', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
+  { id: 'factory', icon: '🏭', name: 'مصنع', hint: 'بيصنّع ويبيع، وعنده طلبات تصنيع', modules: ['orders', 'products', 'stock', 'factory', 'fulfillment', 'content', 'inbox', 'seo', 'sales', 'accounting'] },
+  { id: 'services', icon: '🧰', name: 'خدمات', hint: 'بيقدّم خدمة وبيتابع عملاء، من غير منتجات تتشحن', modules: ['content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
+  { id: 'media', icon: '🎬', name: 'محتوى وسوشيال', hint: 'صفحات ومحتوى ونشر بس', modules: ['content', 'inbox', 'ads'] },
+  { id: 'blank', icon: '📄', name: 'فاضي', hint: 'من غير أقسام، تشغّلها إنت واحد واحد', modules: [] },
+];
+export const brandType = id => BRAND_TYPES.find(t => t.id === id) || null;
+export const BRAND_ID = /^[a-z0-9][a-z0-9-]{1,30}$/;
+export const RESERVED_IDS = ['all', 'platform']; // «كل البراندات» في اللينك، وفولدر المنصة في الباك أب
+export const idFrom = name => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 31).replace(/-+$/, '');
+export function idProblem(id, used = []) {
+  if (!BRAND_ID.test(id)) return 'المعرّف حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.';
+  return RESERVED_IDS.includes(id) || used.includes(id) ? 'المعرّف ده مستخدم. جرّب غيره.' : null;
+}
+// مستند البراند الجديد كامل، بيرمي سبب بالعربي لو البيانات ناقصة
+export function newBrand({ id, name, type }, used = []) {
+  const n = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 60), t = brandType(type), bad = idProblem(id, used);
+  if (!n) throw new Error('اكتب اسم البراند الأول.');
+  if (!t) throw new Error('اختار نوع البراند.');
+  if (bad) throw new Error(bad);
+  return { id, name: n, type: t.id, tagline: '', identity: { ...DEFAULT_LOOK, logo: '⭐' }, currency: 'SAR', channels: [], modules: Object.fromEntries(t.modules.map(m => [m, { enabled: true }])), extensions: [], rules: {} };
+}

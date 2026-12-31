@@ -4,9 +4,10 @@ import { store, iosNotInstalled, deviceName, deviceMuted } from './core/store.js
 import { setCurrency } from './core/currency.js';
 import { setStore } from './core/store-name.js';
 import { h, applyTheme, empty, brandMark, brandLogo, brandLabel } from './core/ui.js';
-import { uiPrompt, uiAlert, uiAction } from './core/dialog.js';
+import { uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf, isBrandOwner, workBrands } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
+import { newBrandForm } from './modules/brand-new.js';
 import { startDialect } from './core/dialect.js';
 import { startTables } from './core/tables.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
@@ -225,7 +226,7 @@ async function route() {
 // أول تشغيل: المنصة فاضية. كل براند يتضاف لوحده، من قالب جاهز أو براند جديد فاضي.
 function firstRun() {
   const add = async (brand, btn) => {
-    btn.disabled = true; btn.textContent = 'بيضيف…';
+    if (btn) { btn.disabled = true; btn.textContent = 'بيضيف…'; }
     await store.saveBrand(brand, 'أضاف البراند ' + brand.name);
     ctx.brands = brandsFor(ctx.member, await store.brands());
     location.hash = `#/${brand.id}/brandadmin/traits`;
@@ -237,18 +238,9 @@ function firstRun() {
       const btn = h('button', { class: 'primary', onclick: () => add({ ...b, channels: b.channels.map(c => ({ ...c, status: 'pending' })) }, btn) }, `${b.identity.logo} أضف ${b.name}`);
       templates.append(btn);
     }
-    const blank = h('button', {
-      onclick: async () => {
-        const name = await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }); if (!name) return;
-        const id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : null }) || '').trim().toLowerCase();
-        if (!id) return;
-        add({ id, name, identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, rules: {} }, blank);
-      },
-    }, '+ براند جديد فاضي');
-    templates.append(blank);
   });
   return h('div', { class: 'planned' }, h('div', { class: 'big' }, '🏁'), h('h2', {}, 'أهلًا في ' + APP_NAME),
-    h('p', {}, 'المنصة لسه فاضية. ضيف أول براند. كل براند منفصل ببياناته وإعداداته، وتضيف الباقي بعدين من الإدارة.'), templates);
+    h('p', {}, 'المنصة لسه فاضية. ضيف أول براند. كل براند منفصل ببياناته وإعداداته، وتضيف الباقي بعدين من الإدارة.'), newBrandForm({ used: [], create: b => add(b) }), templates);
 }
 
 const opened = new Set();
