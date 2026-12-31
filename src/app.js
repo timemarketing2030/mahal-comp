@@ -8,7 +8,7 @@ import { uiAlert, uiAction } from './core/dialog.js';
 import { brandsFor, modulesFor, roleIn, stockOnly, deskOf, isBrandOwner, workBrands } from './core/permissions.js';
 import { moduleById, MODULES, navOf } from './modules/index.js';
 import { newBrandForm } from './modules/brand-new.js';
-import { startDialect, startLogin } from './core/dialect.js';
+import { startDialect, startLogin, langReady } from './core/dialect.js';
 import { loginLang, setLoginLang } from './core/login-lang.js';
 import { memberLang } from './shared/lang.js';
 import { startTables } from './core/tables.js';
@@ -158,6 +158,7 @@ function applyLang() {
 }
 async function route() {
   applyLang();
+  const wait = langReady(); if (wait) await wait;
   window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>

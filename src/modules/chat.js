@@ -11,6 +11,9 @@ import { approveToast, canUnapprove, doneToast, reopenBtn, unapproveBtn } from '
 import { undoToast } from '../core/undo.js';
 import { orderify, setOrderCtx } from './chat-order.js';
 import { newTodo, todoCard } from './chat-todo.js';
+import { pageDir } from '../core/dialect.js';
+
+const rtl = () => pageDir() === 'ltr' ? -1 : 1; // اتجاه «اللي بعدها» في الصور
 
 const when = iso => {
   if (!iso) return '';
@@ -939,7 +942,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
       let closed = false;
       const close = (fromBack = false) => { if (closed) return; closed = true; view.remove(); document.removeEventListener('keydown', key); window.removeEventListener('popstate', onBack); if (!fromBack && history.state?.imgView) history.back(); };
       const onBack = () => close(true);
-      const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(1); else if (e.key === 'ArrowRight') go(-1); };
+      const key = e => { if (e.key === 'Escape') close(); else if (e.key === 'ArrowLeft') go(rtl()); else if (e.key === 'ArrowRight') go(-rtl()); };
       const view = h('div', { class: 'img-view', role: 'dialog', 'aria-label': 'الصورة' },
         h('div', { class: 'iv-head' },
           h('button', { class: 'iv-btn', title: 'رجوع', onclick: () => close() }, '✕'),
@@ -951,7 +954,7 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
       let x0 = null, y0 = 0;
       view.addEventListener('touchstart', e => { if (e.touches.length === 1) { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; } else x0 = null; }, { passive: true });
       view.addEventListener('touchend', e => { if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx > 0 ? 1 : -1); else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close(); });
+        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) go(dx > 0 ? rtl() : -rtl()); else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) close(); });
       document.body.append(view); document.addEventListener('keydown', key);
       history.pushState({ ...(history.state || {}), imgView: true }, ''); window.addEventListener('popstate', onBack);
       show();

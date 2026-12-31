@@ -4,6 +4,7 @@
 //   uiAlert('✅ اتحفظ'); uiError(e.message); uiCopy('انسخها من هنا', text);
 // النص بيتقسم لوحده: السؤال أو أول جملة عنوان، والباقي شرح، والسطور اللي بعد عنوان آخره «:» قايمة.
 import { h } from './ui.js';
+import { pageDir } from './dialect.js';
 
 const ICON = { ask: '؟', danger: '!', ok: '✓', warn: '!', info: 'i', copy: '⧉' };
 
@@ -54,8 +55,8 @@ function open({ text, title, tone, body, ok, cancel, danger, field, onOk, value,
       if (r) done(r.value);
     } },
       h('div', { class: 'mdlg-head' }, h('span', { class: 'mdlg-ic', 'aria-hidden': 'true' }, ICON[kind]), h('h3', { id, dir: 'auto' }, title || t.title)),
-      h('div', { class: 'mdlg-body' }, paras.map(p => h('p', { dir: 'rtl' }, p)),
-        t.items.length ? h('ul', { class: 'mdlg-items' }, t.items.map(x => h('li', { dir: 'rtl' }, x))) : null, body, picks ? h('div', { class: 'mdlg-picks' }, picks) : null, field, err),
+      h('div', { class: 'mdlg-body' }, paras.map(p => h('p', { dir: pageDir() }, p)),
+        t.items.length ? h('ul', { class: 'mdlg-items' }, t.items.map(x => h('li', { dir: pageDir() }, x))) : null, body, picks ? h('div', { class: 'mdlg-picks' }, picks) : null, field, err),
       h('div', { class: 'mdlg-foot' }, okB, noB));
     d.append(form);
     // الضغط بره الكارت يقفل، إلا لو فيه كتابة ممكن تضيع
