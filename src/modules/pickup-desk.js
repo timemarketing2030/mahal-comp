@@ -29,7 +29,7 @@ export function pickupDesk(list, ctx) {
     if (o.state === 'done' && !await uiConfirm(`ترجّع الطلب ${o.ref} لانتظار العميل؟\nحالته في سلة هترجع زي ما كانت قبل التسليم.`, { ok: 'رجّعه' })) return;
     await press(btn, 'back', o);
   };
-  const items = o => h('div', {}, o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(ctx.images().then(m => m?.[o.ref]?.[n] || []), i.name), h('span', { class: 'pk-n' }, i.name), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i))));
+  const items = o => h('div', {}, o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(ctx.images().then(m => m?.[o.ref]?.[n] || []), i.name), h('span', { class: 'pk-n' }, i.name, o.state === 'done' ? null : ctx.factory?.mark(i)), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i))));
   const row = o => h('div', { class: 'pd-row' },
     h('div', { class: 'pk-ref' }, h('b', {}, o.ref), o.gift ? ' 🎁' : '', h('span', { class: 'pk-paid' + (o.paid ? '' : ' due') }, o.paid ? '✅ مدفوع' : `💵 حصّل ${o.due} ${curSign()}`), h('span', { class: 'muted small' }, [o.customer, o.city].filter(Boolean).map(x => ' · ' + x).join(''))),
     o.state === 'missed' ? h('div', { class: 'pk-note small' }, `⏳ العميل ما استلمش${o.missedBy ? ' · علّمها ' + o.missedBy : ''}${o.missedAt ? ' · ' + when(o.missedAt) : ''}. الطلب لسه مستني.`) : null,

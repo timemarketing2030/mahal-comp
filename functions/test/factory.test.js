@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { factoryHandlers, receiversOf } from '../src/factory.js';
-import { isLate, isMade, isOutside, leftOf, needRows, pickItems } from '../src/factory-model.js';
+import { batchRows, isLate, isMade, isOutside, leftOf, needRows, pickItems, splitBatch } from '../src/factory-model.js';
 import { packingHandlers } from '../src/packing.js';
 import { actPickup } from '../src/pickups.js';
 import { modulesFor, stockOnly, deskOf } from '../../src/core/permissions.js';
@@ -127,4 +127,23 @@ test('الخامات الناقصة: بتوصل لمدير النظام، وال
   assert.deepEqual([w.sent.at(-1).to, w.cleared.at(-1), (await w.fac('f@x', {})).mats[0].status], [['f@x'], `factoryMat:b:${id}`, 'ordered']);
   await w.fac('f@x', { action: 'matSet', id, status: 'came' }); assert.equal((await w.fac('f@x', {})).mats[0].open, false);
   for (const e of ['p@x', 'k@x', 'v@x']) await assert.rejects(w.fac(e, { action: 'matNew', name: 'x' }), { code: 'permission-denied' }); await assert.rejects(w.fac('f@x', { action: 'matNew', name: ' ' }), /اسم الخامة/);
+});
+
+test('التجميعة مرة واحدة: المطلوب بيتجمع بالعدد، واللي في المحل بيكفّي أول الطلبات', () => {
+  const orders = [{ ref: '1', items: [{ name: 'أ', qty: 3 }, { name: 'ب', qty: 1 }] }, { ref: '2', items: [{ name: 'أ', qty: 2 }], factory: [{ items: [{ k: 0, qty: 1 }] }] }, { ref: '3', ready: true, items: [{ name: 'أ', qty: 9 }] }];
+  const [a, ...rest] = batchRows(orders, ['ب']); assert.deepEqual([a.max, a.at.map(x => x.n), rest.length], [4, [3, 1], 0]);
+  assert.deepEqual(splitBatch([{ row: a, qty: 4 }]), [{ ref: '1', items: [{ k: 0, qty: 3 }] }, { ref: '2', items: [{ k: 0, qty: 1 }] }]);
+  assert.deepEqual(splitBatch([{ row: a, qty: 2 }]), [{ ref: '1', items: [{ k: 0, qty: 1 }] }, { ref: '2', items: [{ k: 0, qty: 1 }] }]);
+  assert.deepEqual(splitBatch([{ row: a, qty: 1 }]), [{ ref: '2', items: [{ k: 0, qty: 1 }] }]);
+});
+test('إرسال التجميعة: طلبية لكل طلب وإشعار واحد، والتراجع بيسيب اللي المصنع بدأ فيه', async () => {
+  const w = world(), orders = [{ ref: '1', items: [{ k: 0, qty: 3 }] }, { ref: '2', items: [{ k: 0, qty: 2 }] }], jobs = () => Object.entries(w.D).filter(([k]) => k.includes('/factory/jobs/'));
+  await assert.rejects(w.fac('f@x', { action: 'sendAll', id: 's1', orders }), /لمجهز المحل/);
+  await assert.rejects(w.fac('p@x', { action: 'sendAll', id: 's1', orders: [orders[0], { ref: '2', items: [{ k: 0, qty: 9 }] }] }), /الباقي منه/); assert.equal(jobs().length, 0);
+  await assert.rejects(w.fac('p@x', { action: 'sendAll', id: 's1', orders: [orders[0], orders[0]] }), /ناقص/);
+  const r = await w.fac('p@x', { action: 'sendAll', id: 's1', orders }); assert.deepEqual([r.orders, r.pieces, w.sent.length, w.sent[0].body], [2, 5, 1, 'أ × 5']);
+  const [one, two] = ['1', '2'].map(x => jobs().find(([, j]) => j.ref === x)[0].split('/').pop());
+  await w.fac('f@x', { action: 'start', id: one }); assert.ok(w.cleared.includes(`factory:b:${r.batch}`));
+  assert.deepEqual(await w.fac('p@x', { action: 'backAll', batch: r.batch }), { ok: true, back: 1, kept: 1 }); assert.deepEqual([w.job(one).open, w.job(two).open], [true, false]);
+  await w.fac('f@x', { action: 'ready', id: one }); assert.ok((await w.pack('p@x', {})).bundles[0].orders.find(o => o.ref === '1').made);
 });

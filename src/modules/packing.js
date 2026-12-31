@@ -119,7 +119,7 @@ export async function render({ store, brand, role }) {
     b.orders.some(o => o.pickup) ? h('button', { class: 'pk-btn', onclick: e => pickups(b, e.currentTarget) }, '🏬 استلام الفرع') : null,
     b.channel === 'salla' && b.orders.some(o => o.gift) ? h('button', { class: 'pk-btn', onclick: e => files(b, 'gifts', e.currentTarget) }, '🎁 الإهداءات') : null);
   // منتجات الطلب، ومحتوى البوكس لو التجميعة وصلت من غيره بييجي مع الصور
-  const itemsBox = (b, o) => { const box = h('div'), fill = () => box.replaceChildren(...o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(picsOf(b).then(m => [i.ourImg, ...(m.images?.[o.ref]?.[n] || [])].filter(Boolean)), i.name), h('span', { class: 'pk-n' }, i.name, ourName(i)), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i)))); fill();
+  const itemsBox = (b, o) => { const box = h('div'), fill = () => box.replaceChildren(...o.items.map((i, n) => h('div', { class: 'pk-item' }, picBox(picsOf(b).then(m => [i.ourImg, ...(m.images?.[o.ref]?.[n] || [])].filter(Boolean)), i.name), h('span', { class: 'pk-n' }, i.name, ourName(i), o.ready ? null : F.mark(i)), h('b', { class: 'pk-q' + (+i.qty > 1 ? ' many' : '') }, h('small', {}, 'العدد'), i.qty), itemOpts(i)))); fill();
     picsOf(b).then(m => { const it = m.items?.[o.ref]; if (it && JSON.stringify(it) !== JSON.stringify(o.items)) { o.items = it; fill(); } });
     return box; };
   const order = (b, o, live, k = b.orders.indexOf(o)) => h(live && !o.factory ? 'label' : 'div', { class: 'pk-order' + (live ? '' : ' on') + (live && o.factory ? ' fac' : '') },
@@ -142,7 +142,7 @@ export async function render({ store, brand, role }) {
     return h('div', { class: 'card pk-card' },
       headOf(b, `اتبعتت ${b.byName ? 'من ' + b.byName + ' · ' : ''}${ago(b.at)}`, [n ? `جهز منها ${n}` : '', held ? `في المصنع ${held}` : ''].filter(Boolean).join(' · ')),
       b.note ? h('div', { class: 'pk-note' }, '📝 ' + b.note) : null,
-      fileRow(b), left.length ? grouped(b, left, o => order(b, o, true)) : h('div', { class: 'muted' }, 'كل طلباتها جهزت. اقفلها عشان تخرج من القايمة.'),
+      fileRow(b), F.allBtn(b), left.length ? grouped(b, left, o => order(b, o, true)) : h('div', { class: 'muted' }, 'كل طلباتها جهزت. اقفلها عشان تخرج من القايمة.'),
       held && held === left.length ? h('div', { class: 'muted small' }, 'الباقي في المصنع. أول ما تستلمه منه علّمه «جهز».') : can ? h('button', { class: 'pk-go', onclick: e => done(b, e.currentTarget) }, held ? `✅ جهزت الباقي (${left.length - held})` : !n ? '✅ جهزت كله' : left.length ? `✅ جهزت الباقي (${left.length})` : '✅ اقفل التجميعة') : null); };
 
   // التجميعة المشحونة مطوية على سطر العنوان وبتتفتح بالضغط؛ بحث رقم/اسم بيفتح اللي لقاه لوحده. محتواها وصورها بيتجابوا أول ما تتفتح
