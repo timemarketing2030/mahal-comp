@@ -22,6 +22,9 @@ const WC_ATTRIBUTION = {
 // payment_method في ووكومرس ← موصّل الدفع
 const PAYMENT = [[/^moyasar_?(.*)$/, 'moyasar'], [/^tabby/, 'tabby'], [/^tamara/, 'tamara'], [/^cod$/, 'cod'], [/^bacs$/, 'bank_transfer']];
 
+// إضافة البكجات (WPC Product Bundles) بتنزّل البكج ومكوناته سطور منفصلة: علامة على كل واحد عشان التكلفة ماتتحسبش مرتين
+const bundleOf = i => { const k = (i.meta_data || []).map(m => m.key); return k.includes('_woosb_parent_id') ? { bundle: 'part' } : k.includes('_woosb_ids') ? { bundle: 'pack' } : {}; };
+
 export async function normalizeWooOrder(o, { brandId, metaMap = {} }) {
   const meta = Object.fromEntries((o.meta_data || []).map(m => [m.key, m.value]));
   const pick = path => meta[{ ...WC_ATTRIBUTION, ...metaMap }[path]];
@@ -41,7 +44,7 @@ export async function normalizeWooOrder(o, { brandId, metaMap = {} }) {
     discount: num(o.discount_total), shippingCharged: num(o.shipping_total), tax: num(o.total_tax), total: num(o.total),
     refunded: num((o.refunds || []).reduce((s, r) => s + Math.abs(num(r.total)), 0)),
     coupons: couponCodes((o.coupon_lines || []).map(c => c.code)),
-    items: (o.line_items || []).map(i => withOpts({ sku: i.sku || null, name: i.name, qty: i.quantity, price: num(i.price), total: num(i.total), productRef: String(i.variation_id || i.product_id) }, wooOpts(i))),
+    items: (o.line_items || []).map(i => withOpts({ sku: i.sku || null, name: i.name, qty: i.quantity, price: num(i.price), total: num(i.total), productRef: String(i.variation_id || i.product_id), ...bundleOf(i) }, wooOpts(i))),
     customer: {
       name: [o.billing?.first_name, o.billing?.last_name].filter(Boolean).join(' ') || null,
       phoneHash: await hashPhone(o.billing?.phone),

@@ -46,8 +46,8 @@ export function costIndex(docs) {
   // ربط منتج قناة بمنتج تاني (زي منتج أمازون = نفس منتج سلة): { linkTo: '<id مستند التكلفة>' } بياخد تكلفته
   const byId = new Map(docs.filter(d => d.id).map(d => [d.id, d]));
   for (const d of docs) {
-    if (!d.linkTo || (d.cost != null && d.cost !== '')) continue;
-    const t = byId.get(d.linkTo), cost = t && t.cost != null && t.cost !== '' ? Number(t.cost) : null;
+    if (!(d.linkTo || d.variantOf) || (d.cost != null && d.cost !== '')) continue;
+    const t = byId.get(d.linkTo || d.variantOf), cost = t && t.cost != null && t.cost !== '' ? Number(t.cost) : null;
     if (cost == null || !isFinite(cost) || cost < 0) continue;
     if (d.channel && d.ref) byKey.set(`${d.channel}_${d.ref}`, cost);
     if (d.sku && !bySku.has(String(d.sku).trim().toLowerCase())) bySku.set(String(d.sku).trim().toLowerCase(), cost);
@@ -57,12 +57,22 @@ export function costIndex(docs) {
 
 export function orderCogs(order, idx) {
   let cogs = 0; const missing = [];
-  for (const it of order.items || []) {
-    const qty = +it.qty || 1;
+  const costOf = it => {
     let c = it.productRef ? idx.byKey.get(`${order.channel}_${it.productRef}`) : null;
     if (c == null && it.sku) c = idx.bySku.get(String(it.sku).trim().toLowerCase());
     // آخر حل: اسم المنتج (سلة بتدي الاسم والكمية بس في بعض الطلبات)
     if (c == null && it.name) c = idx.byName?.get(nameKey(it.name)) ?? idx.byName?.get(nameKey(it.nameOrig));
+    return c ?? null;
+  };
+  // البكج (bundle) ومكوناته بينزلوا سطور في نفس الطلب: التكلفة مرة واحدة. البكج ليه تكلفة ← مكوناته ماتتحسبش، وإلا المكونات هي اللي تتحسب
+  const items = order.items || [];
+  const packs = items.filter(i => i.bundle === 'pack'), hasPart = items.some(i => i.bundle === 'part');
+  const packsCosted = packs.length > 0 && packs.every(i => costOf(i) != null);
+  for (const it of items) {
+    if (it.bundle === 'part' && packsCosted) continue;
+    if (it.bundle === 'pack' && hasPart && !packsCosted) continue;
+    const qty = +it.qty || 1;
+    const c = costOf(it);
     if (c == null) { missing.push({ key: it.productRef ? `${order.channel}_${it.productRef}` : 'name:' + nameKey(it.nameOrig || it.name), sku: it.sku || null, name: it.name || '', qty }); continue; }
     cogs += c * qty;
   }
@@ -291,17 +301,27 @@ export function combine(results) {
   return { days, totals: totalsOf(days) };
 }
 
+// تكلفة منتج ووكومرس: خانة «التكلفة» بتاعة ووكومرس نفسه (cost_of_goods_sold، من نسخة 10)، وبعدها مفاتيح إضافات التكلفة المشهورة.
+// لو الخانة فاضية ووكومرس بيرجّع total_value = 0، فالصفر هنا معناه «مش مكتوبة» مش «ببلاش».
+const WOO_COST_KEYS = ['_wc_cog_cost', '_alg_wc_cog_cost', '_purchase_price', '_cogs_total_value', 'yith_cog_cost'];
+export function wooCost(p) {
+  const core = Number(p?.cost_of_goods_sold?.total_value);
+  if (core > 0) return r2(core);
+  const meta = Object.fromEntries((p?.meta_data || []).map(m => [m.key, m.value]));
+  for (const k of WOO_COST_KEYS) { const v = meta[k] == null || meta[k] === '' ? NaN : Number(meta[k]); if (isFinite(v)) return r2(v); }
+  return null;
+}
 // تكلفة منتج من بيانات المنصة
 export const productCostDoc = {
   salla: p => ({ id: `salla_${p.id}`, ref: String(p.id), channel: 'salla', sku: p.sku || null, name: p.name || '',
     price: r2(p.price?.amount ?? p.price), cost: p.cost_price == null || p.cost_price === '' ? null : r2(p.cost_price), source: 'salla' }),
-  woocommerce: p => {
-    const meta = Object.fromEntries((p.meta_data || []).map(m => [m.key, m.value]));
-    const c = meta._wc_cog_cost ?? meta._alg_wc_cog_cost ?? meta._purchase_price ?? null;
-    return { id: `woocommerce_${p.id}`, ref: String(p.id), channel: 'woocommerce', sku: p.sku || null, name: p.name || '',
-      price: r2(p.price), cost: c == null || c === '' ? null : r2(c), source: 'woocommerce' };
-  },
+  woocommerce: p => ({ id: `woocommerce_${p.id}`, ref: String(p.id), channel: 'woocommerce', sku: p.sku || null, name: p.name || '',
+    price: r2(p.price), cost: wooCost(p), source: 'woocommerce' }),
 };
+
+// مقاس/خيار من منتج ووكومرس متغيّر. من غير تكلفة خاصة بيه بياخد تكلفة المنتج الأساسي (variantOf في costIndex)
+export const variationCostDoc = (v, p) => ({ ...productCostDoc.woocommerce(v), variantOf: `woocommerce_${p.id}`,
+  name: [p.name, ...(v.attributes || []).map(a => a.option)].filter(Boolean).join(' - ') });
 
 // ─────────── شيت التسعير (لكل براند شيته) ───────────
 // العمود يتكتب حرف (A، AB) أو اسم العنوان زي ما هو في الشيت.

@@ -89,6 +89,7 @@ export async function render(ctx) {
     state.items = items.filter(x => !x.deleted).map(x => ({ ...x, cost: cost.get(x.id) ?? null }));
     state.src = new Map(state.items.map(x => [x.id, P.srcSig(x)])); // المحتوى قبل أي تعديل (عشان نعرف التعديل يخص أنهي منصة)
     state.remote = remote.map(r => ({ ...r, cost: cost.get('remote__' + r.id) ?? null }));
+    state.items = P.withStoreCost(state.items, state.remote);
     state.settings = cfg.find(x => x.id === 'settings') || {};
     state.pulls = Object.fromEntries(cfg.filter(x => x.id.startsWith('pull_')).map(x => [x.id.slice(5), x]));
   };
@@ -124,10 +125,11 @@ async function saveItem(env, it, what) {
   const { store, brand, can, state, live } = env;
   // تعديل في الاسم أو الوصف أو الصور: كل منصة بتاخد باله ويستنى الرفع عندها (وغير الأساسية يعدّي على «🧩 تجهيز»)
   if (it.id) { const pc = P.keepSrc(it, state?.src?.get(it.id), live || []); if (pc) it.perChannel = pc; }
-  const { cost, id, at, by, ...rest } = it;
+  const { cost, storeCost, id, at, by, ...rest } = it;
   const key = id || P.itemId(it.sku);
   await store.setMdoc(brand.id, 'products', 'items', key, { ...rest, sku: P.stripHtml(it.sku), deleted: !!it.deleted });
-  if (can.costAccess && 'cost' in it) await store.setMdoc(brand.id, 'products', 'costs', key, { cost: cost ?? null, sku: it.sku });
+  // التكلفة اللي جاية من المتجر ومحدش غيّرها ماتتحفظش في الكتالوج، عشان تفضل تتحدّث مع المتجر
+  if (can.costAccess && 'cost' in it && !(storeCost != null && cost === storeCost)) await store.setMdoc(brand.id, 'products', 'costs', key, { cost: cost ?? null, sku: it.sku }).then(() => { delete it.storeCost; });
   if (what) store.log('products', what, { brandId: brand.id });
   it.id = key;
   return key;
@@ -257,7 +259,7 @@ function catalogTab(env) {
     h('div', { class: 'table-wrap' }, h('table', { class: 'prd-grid' }, h('thead', {}, head), tbody)),
     h('p', { class: 'muted small' }, 'التعديل بيتحفظ أول ما تسيب الخانة. الأسعار هنا = اللي العميل بيدفعه (شامل الضريبة). الوصف والسيو والصور والوسوم من «✏️ التفاصيل».'));
 }
-const stripMeta = ({ cost, at, by, id, ...x }) => x;
+const stripMeta = ({ cost, storeCost, at, by, id, ...x }) => x;
 
 // ─────────── تفاصيل منتج (كل الحقول) ───────────
 function details(env, it) {
