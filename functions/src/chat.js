@@ -181,15 +181,13 @@ export function reopenBlock(t, email) {
   if (t.approvedAt) return `الشغل ده اتعتمد${t.approvedByName ? ' من ' + t.approvedByName : ''}. لو لسه محتاج شغل، كلّمه يرجّعهولك للتعديل.`;
   return null;
 }
-// «تراجع» عن الاعتماد: اللي اعتمد بنفسه، وخلال الدقايق دي بس (نفس الرقم في src/core/task-undo.js)
-export const UNAPPROVE_MIN = 10;
-export function unapproveBlock(t, email, now = Date.now()) {
+// «رجّعها للاعتماد»: بالاعتماد المهمة وشاتها بيتقفلوا، واللي طلبها أو اللي اعتمدها (أو boss: المالك ومدير النظام) يقدر يفتحهم تاني في أي وقت. نفس الشرط في src/core/task-undo.js
+export function unapproveBlock(t, email, boss = false) {
   if (!t || t.cancelled) return 'المهمة مش موجودة.';
   const last = t.approvedAt || t.followOkAt; // مرحلة المتابع بتترجع بنفس الطريقة طول ما الاعتماد النهائي لسه
   if (!t.done || !last) return 'المهمة مش متعتمدة دلوقتي.';
-  if ((t.approvedAt ? t.approvedBy : t.followOkBy) !== email) return 'اللي اعتمد الشغل هو بس اللي يقدر يتراجع.';
-  const at = last.toMillis?.() ?? new Date(last).getTime();
-  return now - at <= UNAPPROVE_MIN * 60000 ? null : `عدّى أكتر من ${UNAPPROVE_MIN} دقايق على الاعتماد، فمش هينفع تراجع.`;
+  if (!t.approvedAt) return t.followOkBy === email ? null : 'اللي اعتمد الشغل هو بس اللي يقدر يتراجع.';
+  return t.approvedBy === email || t.by === email || boss ? null : 'اللي طلب المهمة أو اللي اعتمدها هو اللي يقدر يرجّعها للاعتماد.';
 }
 // لينك لمكان شغل جوه المنصة (زي مرحلة في رحلة المنتج): بيتفتح #/<brand>/<module> بس، فمفيش لينك بره
 export function cleanLink(l) {
@@ -209,7 +207,7 @@ export const canTalkTask = (email, t, seesAll = false) => !!t && (t.assignee ===
 export function taskTalkText(kind, { note = '', files = 0 } = {}) {
   const n = String(note || '').trim().slice(0, 500);
   return kind === 'reopen' ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.'
-    : kind === 'unapprove' ? '↩️ الاعتماد اتلغى (كان بالغلط). الشغل لسه بيتراجع، ومش مطلوب منك حاجة دلوقتي.'
+    : kind === 'unapprove' ? '↩️ الاعتماد اتلغى والشغل رجع للمراجعة، وشات المهمة اتفتح تاني. مش مطلوب منك حاجة دلوقتي.'
     : kind === 'done' ? (files ? '📤 رفعت الشغل على المهمة دي' : '✅ خلّصت المهمة دي') + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك.'
     : kind === 'follow' ? '👁️ راجعت الشغل ده واعتمدته' + (n ? `\n💬 ${n}` : '') + '\nمستني اعتمادك النهائي.'
     : kind === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' + (n ? `\n💬 ${n}` : '')

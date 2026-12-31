@@ -143,12 +143,14 @@ test('رجّعها مفتوحة: صاحب المهمة بس، وقبل الاع�
   assert.match(chat.reopenBlock({ ...t, approvedAt: new Date(), approvedByName: 'سعد' }, 'a@x.co'), /اتعتمد من سعد/);
 });
 
-test('تراجع عن الاعتماد: اللي اعتمد بس، وخلال 10 دقايق', () => {
-  const now = Date.now(), ts = ago => ({ toMillis: () => now - ago * 60000 }), t = { assignee: 'a@x.co', done: true, approvedBy: 'b@x.co', approvedAt: ts(5) };
-  assert.equal(chat.unapproveBlock(t, 'b@x.co', now), null);
-  assert.ok(chat.unapproveBlock(t, 'c@x.co', now)); assert.ok(chat.unapproveBlock(t, 'a@x.co', now));
-  assert.match(chat.unapproveBlock({ ...t, approvedAt: ts(11) }, 'b@x.co', now), /10 دقايق/);
-  assert.ok(chat.unapproveBlock({ ...t, approvedAt: null }, 'b@x.co', now)); assert.ok(chat.unapproveBlock({ ...t, done: false }, 'b@x.co', now));
+test('رجّعها للاعتماد: اللي طلبها أو اللي اعتمدها أو مدير النظام، في أي وقت', () => {
+  const t = { assignee: 'a@x.co', by: 'r@x.co', done: true, approvedBy: 'b@x.co', approvedAt: new Date(Date.now() - 40 * 864e5) };
+  assert.equal(chat.unapproveBlock(t, 'b@x.co'), null); assert.equal(chat.unapproveBlock(t, 'r@x.co'), null); assert.equal(chat.unapproveBlock(t, 'c@x.co', true), null);
+  assert.ok(chat.unapproveBlock(t, 'c@x.co')); assert.ok(chat.unapproveBlock(t, 'a@x.co'));
+  assert.ok(chat.unapproveBlock({ ...t, approvedAt: null }, 'b@x.co')); assert.ok(chat.unapproveBlock({ ...t, done: false }, 'b@x.co'));
+  // مرحلة المتابع: هو بس
+  const f = { ...t, approvedAt: null, followOkAt: new Date(), followOkBy: 'f@x.co' };
+  assert.equal(chat.unapproveBlock(f, 'f@x.co'), null); assert.ok(chat.unapproveBlock(f, 'r@x.co'));
 });
 
 test('لينك مكان شغل: جوه المنصة بس', () => {

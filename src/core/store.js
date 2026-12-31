@@ -166,7 +166,7 @@ function demoStore() {
           r.doc ? (L[id] = r.doc) : delete L[id]; save(); this._shared?.(); return structuredClone({ ok: true, id, doc: r.doc });
         }
         if (data.action === 'mine') return (db.tasks || []).filter(t => t.by === user?.email).map(t => ({ ...t, ...(t.parentId ? { parentTitle: db.tasks.find(x => x.id === t.parentId)?.title } : {}) }));
-        if (data.action === 'open') return (db.tasks || []).filter(t => !t.cancelled && (!t.done || (data.review && !t.approvedAt)) && (!data.brandId || t.brandId === data.brandId));
+        if (data.action === 'open') return (db.tasks || []).filter(t => !t.cancelled && (data.approved ? t.approvedAt : !t.done || (data.review && !t.approvedAt)) && (!data.brandId || t.brandId === data.brandId));
         if (data.action === 'of') return (db.tasks || []).filter(t => t.assignee === data.email && !t.done && !t.cancelled);
         if (['askDue', 'setDue', 'refuseDue'].includes(data.action)) { // التجريبي: طلب الوقت والرد عليه
           const t = (db.tasks || []).find(x => x.id === data.id), day = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10); if (!t) throw new Error('المهمة مش موجودة.');
@@ -194,7 +194,7 @@ function demoStore() {
           const t = (db.tasks || []).find(x => x.id === data.id), back = data.action === 'reopen'; if (!t || !t.done || (back ? t.approvedAt : !t.approvedAt && !t.followOkAt)) throw new Error('المهمة حالتها اتغيرت.');
           Object.assign(t, back ? { done: false, doneAt: null, followOkAt: null } : !t.approvedAt ? { followOkAt: null, reviewers: [t.follow] } : { approvedAt: null, approvedBy: null }); if (!back && t.landed) (await import('../demo/task-land.js')).demoUnland(db, t);
           const to = back ? t.by : t.assignee;
-          if (to && to !== user?.email) { const id = 'dm~' + [user?.email, to].sort().join('~'), at = new Date().toISOString(), text = back ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.' : '↩️ الاعتماد اتلغى (كان بالغلط). الشغل لسه بيتراجع، ومش مطلوب منك حاجة دلوقتي.';
+          if (to && to !== user?.email) { const id = 'dm~' + [user?.email, to].sort().join('~'), at = new Date().toISOString(), text = back ? '↩️ رجّعتها مفتوحة: كنت علّمتها «خلصت» بالغلط، ولسه شغال عليها.' : '↩️ الاعتماد اتلغى والشغل رجع للمراجعة، وشات المهمة اتفتح تاني. مش مطلوب منك حاجة دلوقتي.';
             ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: back ? 'open' : 'done' }, at });
             Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
           save(); return { ok: true };

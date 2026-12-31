@@ -62,30 +62,29 @@ export async function render({ store, member, brands, user, brand = null }) {
   const brandName = id => id ? brands.find(b => b.id === id)?.name || id : 'عامة';
   function draw() {
     const t0 = today();
-    const open = all.filter(t => !t.done && !t.cancelled), late = open.filter(t => t.due && t.due < t0), done = all.filter(t => t.done);
-    const shown = ui.tab === 'open' ? open : ui.tab === 'late' ? late : done.slice(0, 30);
+    const open = all.filter(t => !t.done && !t.cancelled), late = open.filter(t => t.due && t.due < t0), done = all.filter(t => t.done && !t.approvedAt), okd = all.filter(t => t.approvedAt).sort((a, b) => String(b.approvedAt).localeCompare(String(a.approvedAt)));
+    const shown = ui.tab === 'open' ? open : ui.tab === 'late' ? late : (ui.tab === 'ok' ? okd : done).slice(0, 30);
     const stat = (v, n, label, cls) => h('button', { type: 'button', class: 'tk-stat ' + cls + (ui.tab === v ? ' on' : ''), onclick: () => { ui.tab = v; draw(); } }, h('b', {}, n), h('span', {}, label));
-    const row = t => h('li', { class: 'tk-row' + (t.done ? ' done' : '') },
+    const row = t => h('li', { class: 'tk-row' + (t.approvedAt ? ' done' : '') },
       avatar({ name: t.assigneeName || t.assignee }),
       h('div', { class: 'tk-main' },
         t.parentTitle ? h('small', { class: 'tk-up', title: 'مربوطة بمهمة عليك' }, '🔗 من: ', t.parentTitle) : null, taskTitle(t, { after: () => { refreshMine(); team?.refresh(); } }),
         h('div', { class: 'tk-meta' }, t.assigneeName || t.assignee, ' · ', brandName(t.brandId), t.ref && (t.ref.label || t.ref.order) ? ' · 📝 ' + (t.ref.label || 'طلب #' + t.ref.order) : null, movedText(t) ? ' · ' + movedText(t) : null, t.note ? h('span', { class: 'tk-note' }, ' · 💬 ', t.note) : null), t.cancelled ? null : stageLine(t), filesGrid(t, { pick: t.done && !t.approvedAt }), dueAskBox(store, t, { judge: canMoveDue(t, member, user.email), after: () => { draw(); team?.refresh(); } })),
       h('div', { class: 'tk-side' },
-        t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
+        t.cancelled ? h('span', { class: 'pill gray' }, 'اتلغت') : t.approvedAt ? null : t.done ? h('span', { class: 'pill green' }, '✓ خلصت')
           : t.due ? h('span', { class: 'pill ' + (t.due < t0 ? 'red' : t.due === t0 ? 'orange' : 'blue') }, t.due < t0 ? 'متأخرة · ' + t.due.slice(5) : t.due === t0 ? 'النهارده' : 'لحد ' + t.due.slice(5))
           : h('span', { class: 'pill gray' }, 'من غير ميعاد'),
         canMoveDue(t, member, user.email) && !t.dueAsk ? moveDueBtn(store, t, () => { draw(); team?.refresh(); }) : null,
         t.done && !t.approvedAt ? judgeBtns(store, t, refreshMine) : null,
-        t.approvedAt ? h('span', { class: 'pill green', title: 'اتعتمدت' }, '👍') : null,
-        // أول 10 دقايق بعد الاعتماد
-        canUnapprove(t, user.email) ? unapproveBtn(store, t, refreshMine) : null,
-        !t.cancelled ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null));
+        // المعتمد مقفول هو وشاته لحد ما يترجّع للاعتماد
+        canUnapprove(t, user.email, member) ? unapproveBtn(store, t, refreshMine) : null,
+        !t.cancelled && !t.approvedAt ? h('button', { type: 'button', class: 'tk-chat', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null));
     list.replaceChildren(
       h('h3', {}, '📤 مهام نزّلتها'),
-      h('div', { class: 'tk-stats' }, stat('open', open.length, 'مفتوحة', 'blue'), stat('late', late.length, 'متأخرة', 'red'), stat('done', done.length, 'خلصت', 'green')),
+      h('div', { class: 'tk-stats' }, stat('open', open.length, 'مفتوحة', 'blue'), stat('late', late.length, 'متأخرة', 'red'), stat('done', done.length, 'مستنية اعتماد', 'orange'), stat('ok', okd.length, 'معتمدة', 'green')),
       shown.length ? h('ul', { class: 'tk-rows' }, shown.map(row))
-        : h('div', { class: 'tk-empty' }, h('div', { class: 'big' }, ui.tab === 'late' ? '👌' : ui.tab === 'done' ? '⏳' : '📝'),
-          ui.tab === 'late' ? 'مفيش حاجة متأخرة' : ui.tab === 'done' ? 'لسه محدش خلّص حاجة' : all.length ? 'كل المهام اتقفلت 🎉' : 'لسه مانزّلتش مهام. اختار حد من الفريق وابدأ.'));
+        : h('div', { class: 'tk-empty' }, h('div', { class: 'big' }, ui.tab === 'late' ? '👌' : ui.tab === 'done' ? '👌' : ui.tab === 'ok' ? '👍' : '📝'),
+          ui.tab === 'late' ? 'مفيش حاجة متأخرة' : ui.tab === 'done' ? 'مفيش شغل مستني اعتماد' : ui.tab === 'ok' ? 'لسه مفيش مهام اتعتمدت' : all.length ? 'كل المهام اتقفلت 🎉' : 'لسه مانزّلتش مهام. اختار حد من الفريق وابدأ.'));
   }
   async function refreshMine() {
     try { all = (await store.call('teamTask', { action: 'mine' })).filter(t => !brand || t.brandId === brand.id); draw(); }

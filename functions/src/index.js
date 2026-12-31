@@ -3418,10 +3418,10 @@ async function teamTaskRun(req) {
     if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: hand ? `↩️ رجع لخدمة العملاء: ${t.ref.label || 'طلب #' + t.ref.order} (${me.name || me.email})` : `↩️ ${me.name || me.email} رجّعها مفتوحة: ${t.title}`, body: 'كانت اتعلّمت «خلصت» بالغلط، ولسه شغال عليها.', link: hand ? `#/${t.brandId}/fulfillment` : '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
   }
-  // «↩️ تراجع» عن «👍 اعتمد» خلال دقايق: الشغل بيرجع مستني مراجعة
+  // «↩️ رجّعها للاعتماد»: الشغل بيرجع مستني مراجعة، والشات بيتفتح تاني (ROOM_SYNC)
   if (action === 'unapprove') {
     const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
-    const no = chat.unapproveBlock(t, me.email);
+    const no = chat.unapproveBlock(t, me.email, ai.isBoss(me));
     if (no) throw new HttpsError('failed-precondition', no);
     if (!t.approvedAt) { // المتابع بيتراجع قبل ما اللي نزّلها يعتمد
       await ref.update({ followOkAt: null, followOkBy: null, followOkName: null, reviewers: [t.follow] });
@@ -3432,6 +3432,8 @@ async function teamTaskRun(req) {
     await landing.undo(ref, t); // الأول: لو ماترجعش من مكانه الاعتماد بيفضل
     await ref.update({ approvedAt: null, approvedBy: null, approvedByName: null });
     if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: null }, chat.taskTalkText('unapprove'));
+    const tell = [...new Set([t.approvedBy, t.follow, t.by])].filter(e => String(e || '').includes('@') && e !== me.email && e !== t.assignee);
+    if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: `↩️ ${me.name || me.email} رجّعها للاعتماد: ${t.title}`, body: '', link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' }).catch(e => console.warn('unapprove note', e.message));
     return { ok: true, state: 'done' };
   }
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
@@ -3537,12 +3539,13 @@ async function teamTaskRun(req) {
   // مهام شخص مفتوحة (للمنشن في الشات): اللي نزّلتها أنا أو اللي في فريقي
   // كل المهام المفتوحة اللي تخصّني (نزّلتها، أو عليّ، أو في فريقي) عشان منشن المهمة في الشات
   if (action === 'open') {
-    // brandId: براند واحد بس. review: ومعاهم اللي خلص آخر أسبوعين ولسه مااتعتمدش
+    // brandId: براند واحد بس. review: ومعاهم اللي خلص آخر أسبوعين ولسه مااتعتمدش. approved: المعتمد آخر شهر بس
     const T = db.collection(`${WS}/tasks`), only = String(req.data?.brandId || '');
-    const [s, fin] = await Promise.all([T.where('done', '==', false).limit(500).get(), req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
+    const okd = req.data?.approved === true;
+    const [s, fin] = await Promise.all([okd ? T.where('approvedAt', '>=', new Date(Date.now() - 30 * 864e5)).limit(500).get() : T.where('done', '==', false).limit(500).get(), !okd && req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
     const team = await followTeam(me), seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTask(me, t, team)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
