@@ -153,9 +153,9 @@ async function route() {
   if (at) sessionStorage.setItem('mahal_tab', decodeURIComponent(at));
   const { brandId, moduleId } = parseHash();
   // «الإدارة» بتاعة براند بعينه (لينكات وتنبيهات قديمة، ورجوع موافقات المتجر) = «إدارة البراند ← المتجر».
-  // موافقات الإعلانات والسوشيال وجوجل المركزية بتفضل راجعة على «الإدارة»، إلا مالك البراند (مالوش «الإدارة»)
-  if (moduleId === 'admin' && brandId !== 'all') { const boss = ctx.member?.isAdmin || ctx.member?.isOwner, central = /[?&](ads|soc|wp)=/.test(location.search);
-    if (boss ? !central && ctx.brands.some(b => b.id === brandId) : isBrandOwner(ctx.member, brandId)) { history.replaceState(null, '', `${location.pathname}${location.search}#/${brandId}/brandadmin${central ? '' : '/store'}`); return route(); } }
+  // موافقات الإعلانات والسوشيال المركزية بتفضل راجعة على «الإدارة»، إلا مالك البراند (مالوش «الإدارة»)
+  if (moduleId === 'admin' && brandId !== 'all') { const boss = ctx.member?.isAdmin || ctx.member?.isOwner, back = /[?&](ads|soc|wp)=/.test(location.search), central = /[?&](ads|soc)=/.test(location.search);
+    if (boss ? !central && ctx.brands.some(b => b.id === brandId) : isBrandOwner(ctx.member, brandId)) { history.replaceState(null, '', `${location.pathname}${location.search}#/${brandId}/brandadmin${back ? '' : '/store'}`); return route(); } }
   // أول ما المنصة تفتح (من غير لينك): «صفحتي»
   // (اللي شغله في المحل بس وفي براند واحد بيفتح على شاشته على طول: تجهيز المحل أو المخزون. أكتر من براند = «صفحتي» فيها شغله متجمّع)
   if (!brandId) { const b = ctx.brands.length > 1 ? null : stockOnly(ctx.member, ctx.brands); history.replaceState(null, '', b ? `#/${b.id}/${deskOf(ctx.member, b)}` : '#/all/mytasks'); return route(); }

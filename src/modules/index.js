@@ -173,8 +173,8 @@ export const MODULES = [
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'live',
     roles: ['viewer', 'seo', 'manager'], load: () => import('./seo/index.js'),
     summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
-    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من الإدارة ← الربط ← جوجل' },
-      { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من الإدارة ← الربط ← جوجل' },
+    config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من إدارة البراند ← جوجل والمقالات' },
+      { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من إدارة البراند ← جوجل والمقالات' },
       { id: 'brandTerms', label: 'اسم البراند زي ما الناس بتكتبه في جوجل، بفاصلة (بيتفصل عن باقي الكلمات). فاضي = اسم البراند واسم الدومين' }],
   },
   {
