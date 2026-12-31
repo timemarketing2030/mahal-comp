@@ -1,5 +1,6 @@
 import { MODULES } from '../modules/index.js';
 import { brandHas } from '../connectors/index.js';
+import { sectionHidden } from '../shared/brand-traits.js';
 
 // المنصات اللي قسم المنتجات بيشتغل عليها = مفاتيح CAPS في products/model.js (مكتوبة هنا عشان الملف الكبير مايتحملش مع كل فتحة؛ فيه اختبار إنهم زي بعض)
 export const PRODUCT_CHANNELS = ['salla', 'woocommerce', 'trendyol', 'amazon', 'noon'];
@@ -39,8 +40,8 @@ export function stockOnly(member, brands) {
 }
 
 // «مالك البراند» (brands[b].brandOwner، ودايمًا معاها manager): كل اللي عند مدير البراند، وفوقه شاشة «إدارة البراند» والحسابات والأدوار الجاهزة،
-// وكله جوه البراند ده بس. مدير النظام يقفل أي اختيار من التلاتة (brands[b].ownerOff). نفس functions/src/roles.js.
-export const OWNER_OPTS = [['accounting', 'يشوف الحسابات وصافي الربح'], ['connect', 'يربط المتجر والإعلانات والسوشيال بنفسه'], ['team', 'يعيّن مدير البراند ويعمل أدوار جديدة']];
+// وكله جوه البراند ده بس. مدير النظام يقفل أي اختيار من الأربعة (brands[b].ownerOff). نفس functions/src/roles.js.
+export const OWNER_OPTS = [['accounting', 'يشوف الحسابات وصافي الربح'], ['connect', 'يربط المتجر والإعلانات والسوشيال بنفسه'], ['team', 'يعيّن مدير البراند ويعمل أدوار جديدة'], ['traits', 'يغيّر شكل البراند وخصائصه وإيه يظهر من الأقسام']];
 export const isBrandOwner = (member, brandId) => { const b = brandId && member?.brands?.[brandId]; return !!b && b.brandOwner === true && b.manager === true; };
 export const ownerCan = (member, brandId, what) => isBrandOwner(member, brandId) && !(member.brands[brandId].ownerOff || []).includes(what);
 
@@ -101,11 +102,13 @@ export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwne
 // لو «المنصات» مش من أقسام تركيزه بيشوف الطلبات بس، من غير المنتجات ولا النظرة العامة. القاعدة على الدور، لأي براند.
 export const ordersOnly = (member, brand) => !!member?.brands?.[brand?.id]?.manager && !inFocus(member, brand.id, 'channels') && seesOrders(member, brand);
 const ORDERS_NAV = { name: 'الطلبات', icon: '📦' };
-export function modulesFor(member, brand) {
+// أقسام مخفية من «إدارة البراند ← خصائص البراند» مابتظهرش لحد في البراند ده (والتابات اللي جواها معاها). raw: من غير الفلتر ده
+export function modulesFor(member, brand, { raw = false } = {}) {
   const only = ordersOnly(member, brand);
   return MODULES.filter(m => {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
+    if (!raw && m.scope === 'brand' && [m.id, m.parent, m.under].some(id => id && sectionHidden(brand, id))) return false;
     // managersOnly: للمالك ومدير النظام ومدير البراند ده دايمًا (حتى لو «يركّز على» أقسام تانية)
     if (m.managersOnly) return roleIn(member, brand.id, m.id) === 'manager';
     if (only && ['orders', 'channels'].includes(m.id)) return true;

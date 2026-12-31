@@ -52,6 +52,7 @@ import { stripHtml as prodStrip } from './products.js';
 import * as P from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
 import { modRole, anyRole, canConnect } from './roles.js';
+import { traitsSetup } from './brand-traits.js';
 import { BRAND_ID, brandSetupHandler, claim, visibleTo, pickable, hasBrandOwner, seoTaken } from './brand-setup.js';
 import { invoiceSetup } from './invoice-store.js';
 import { passkeyHandlers } from './passkey.js';
@@ -1713,9 +1714,10 @@ const brandTeams = brandTeamHandlers({ db, WS, HttpsError, addPhoneMember: phone
 export const brandTeam = phoneCall('brandTeam', brandTeams.handle);
 
 // قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
-export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'],
-  log: (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() }),
-  extra: { adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() }) }) } }));
+const brandLog = (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() });
+export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'], log: brandLog,
+  extra: { adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: brandLog }),
+    ...traitsSetup({ db, WS, HttpsError, log: brandLog, seesAccounting: (m, b) => modRole(m, b, 'accounting') === 'manager' }) } }));
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
 // الحساب نفسه في accounting.js. هنا بنجمع البيانات: الطلبات، تكلفة المنتجات، صرف الإعلانات، والمصاريف.

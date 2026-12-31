@@ -9,7 +9,7 @@ import { studioNative } from '../../core/remote.js';
 export async function render(ctx) {
   const { brand, member } = ctx;
   const studioUrl = brand.modules?.content?.enabled && roleIn(member, brand.id, 'content') ? brand.modules?.content?.legacyUrl : null;
-  const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && roleIn(member, brand.id, m.id)).map(m => ({ ...m, name: modLabel(brand, m) }));
+  const kids = MODULES.filter(m => m.parent === 'content' && brand.modules?.[m.id]?.enabled && !brand.modules[m.id].hidden && roleIn(member, brand.id, m.id)).map(m => ({ ...m, name: modLabel(brand, m) }));
   // الاستوديو جوه المنصة (native): التابات شغالة من قاعدة المنصة ودالة studio، وإطار النظام القديم بيختفي
   const native = studioNative(brand) && brand.modules?.content?.enabled && !!roleIn(member, brand.id, 'content');
   const mine = native || (studioUrl && brand.modules?.content?.betaNative) ? [{ id: 'content-mine', name: 'مطلوب مني', icon: '📋', local: true, load: () => import('./mine.js') },

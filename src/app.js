@@ -270,7 +270,7 @@ addEventListener('message', async e => {
 document.addEventListener('load', e => { if (e.target?.tagName === 'IFRAME') e.target.closest('.legacy')?.classList.add('loaded'); }, true);
 // «البراند الأساسي» لقسم hubOne: بياناته كلها تحته (modules.<id>.home)، وإلا أول براند الشخص شايف القسم فيه
 function hubHome(mod) {
-  const bs = ctx.brands.filter(b => modulesFor(ctx.member, b).some(x => x.id === mod.id));
+  const bs = ctx.brands.filter(b => modulesFor(ctx.member, b, { raw: true }).some(x => x.id === mod.id));
   return bs.find(x => x.modules?.[mod.id]?.home) || bs[0];
 }
 // focus: القسم مفتوح من جوه براند معيّن (hubOne)، فبيعرض شغل البراند ده بس
