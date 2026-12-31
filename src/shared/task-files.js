@@ -40,6 +40,46 @@ export function embedUrl(v) {
   const y = h === 'youtu.be' ? id(p.slice(1)) : /^(www\.|m\.)?youtube\.com$/.test(h) ? id(p === '/watch' ? q.get('v') : p.match(/^\/(?:shorts|embed)\/([^/]+)/)?.[1]) : '';
   return y && `https://www.youtube-nocookie.com/embed/${y}`;
 }
+// لينك درايف (ملف أو فولدر): رقمه. الشيت والدوك لينك عادي مش ملف
+export function driveRef(v) {
+  const u = cleanUrl(v); if (!u) return '';
+  const { hostname: h, pathname: p, searchParams: q } = new URL(u);
+  return h !== 'drive.google.com' ? '' : (x => (/^[\w-]{6,120}$/.test(x || '') ? x : ''))(p.match(/\/(?:folders|file\/d)\/([^/]+)/)?.[1] || (/^\/(open|uc)$/.test(p) ? q.get('id') : ''));
+}
+// مواقع نقل ملفات: اللينك بينتهي أو المنصة مابتوصلش للملف، فالمعتمد مش هيشوفه ومش هينزل في مكانه
+const HOLDERS = /(^|\.)(wetransfer\.com|we\.tl|dropbox\.com|mega\.nz|mediafire\.com|1drv\.ms|onedrive\.live\.com|sharepoint\.com|icloud\.com|photos\.app\.goo\.gl|photos\.google\.com|box\.com|transfernow\.net|smash\.com)$/i;
+export const urlBlock = v => (u => (!u ? 'اللينك لازم يبدأ بـ https://' : HOLDERS.test(new URL(u).hostname) ? 'المنصة بتسحب الملفات من لينك الدرايف بس. نزّل الملف وارفعه هنا من «📎 ارفع الشغل».' : null))(cleanUrl(v));
+// لينك درايف اتسلّم من غير ما ملفاته تتسحب. src = رقم الملف على الدرايف (اتسحب، أو كبير وفضل هناك)
+export const pullable = f => f?.type === 'link' && !f.src && !!driveRef(f.url);
+// يسحب ملفات لينك موجود: صاحب الشغل، أو المعتمد (حتى والمهمة مستنية اعتماده)
+export function pullBlock(t, email, boss = false) {
+  if (!t || t.cancelled || !takesFiles(t)) return 'المهمة مش موجودة.';
+  if (t.approvedAt) return 'الشغل ده اتعتمد خلاص.';
+  return boss || doesTask(t, email) || t.by === email || waitsFor(t, email) ? null : 'المهمة مش موجودة.';
+}
+// صورة المتصفح مابيعرضهاش (فوتوشوب، هيك) بتتعامل كملف
+const webType = f => (/^image\//.test(f.type) && !/^image\/(jpeg|png|webp|gif|avif)$/.test(f.type) ? 'application/octet-stream' : f.type || 'application/octet-stream');
+// ملفات الدرايف اللي تتسحب: من غير الموجود على المهمة واللي نوعه مش مسموح. big = أكبر من حد المنصة، بيفضل على الدرايف وبيتعرض منه
+export function pullRows(rows, files = [], more = false) {
+  const have = new Set(files.map(f => f.src).filter(Boolean)), skip = [], out = [];
+  for (const r of rows) {
+    if (have.has(r.id)) continue;
+    const big = r.size > MAX_TASK_FILE;
+    if (!/^[\w-]{6,120}$/.test(r.id || '') || fileBlock({ ...r, size: big ? 1 : r.size })) { skip.push(String(r.name || '')); continue; }
+    out.push({ id: r.id, name: String(r.name || 'ملف'), type: webType(r), size: r.size, ...(r.w > 0 && r.h > 0 ? { w: Math.round(r.w), h: Math.round(r.h) } : {}), path: String(r.path || ''), ...(big ? { big: true } : {}) });
+  }
+  if (!out.length) throw new Error(rows.some(r => have.has(r.id)) ? 'ملفات اللينك ده موجودة على المهمة بالفعل.' : 'اللينك ده مافيهوش صور أو فيديوهات أو ملفات تتسحب. حط الشغل فيه أو ارفعه هنا.');
+  const room = MAX_TASK_FILES - files.filter(f => !pullable(f)).length;
+  if (more || out.length > room) throw new Error(`الفولدر فيه ملفات كتير، وأقصى حاجة ${MAX_TASK_FILES} ملف على المهمة. حط الشغل النهائي بس في فولدر وابعت لينكه.`);
+  return { rows: out, skip };
+}
+// الملف المسحوب بياخد حالة اللينك اللي جه منه (جديد أو محتاج تعديل)، ومع آخر ملف اللينك نفسه بيتشال
+export function addPulled(files, f, from, last) {
+  const l = files || [], link = from ? l.find(x => x.id === from) : null;
+  if (l.some(x => x.src === f.src)) return last ? l.filter(x => x !== link) : l;
+  const rest = l.filter(x => !(last && x === link)), { fresh, ...row } = addFile(link && !last ? rest.filter(x => x !== link) : rest, f).at(-1);
+  return [...rest, { ...row, ...(!link || link.fresh ? { fresh: true } : {}), ...(link?.redo ? { redo: true } : {}) }];
+}
 export function addFile(files, f) {
   const l = files || [];
   if (l.length >= MAX_TASK_FILES) throw new Error(`أقصى حاجة ${MAX_TASK_FILES} ملف على المهمة.`);

@@ -22,6 +22,8 @@ export function slotOf(f, files = []) {
   if (f.w / f.h < 1.3) return 'mobile';
   return f.w < 0.6 * Math.max(...files.filter(x => x.w / x.h >= 1.3).map(x => x.w), f.w) ? 'mobile' : 'desktop'; // الاتنين بالعرض: الصغير هو الموبايل
 }
+// المقاس من اسم الملف أو فولدره (Mobile.png، «موبايل/1.jpg»)
+export const slotName = s => { const m = /موبايل|جوال|\b(mobile|phone|mob)\b/i.test(s), d = /كمبيوتر|ديسك ?توب|لاب ?توب|\b(desktop|pc|laptop)\b/i.test(s); return m === d ? '' : m ? 'mobile' : 'desktop'; };
 export const slotsLeft = t => { const l = (t.files || []).filter(f => !f.redo || !(t.files || []).some(x => x.fresh)), have = l.map(f => slotOf(f, l)); return Object.keys(SLOTS).filter(k => !have.includes(k)); };
 export const BUSY_MS = 6 * 60 * 1000;
 const isImg = f => /^image\//.test(f.type || '');
@@ -59,8 +61,8 @@ export function guessPlace(t, kinds, found = {}) {
 export const isMedia = f => /^(image|video)\//.test(f.type || '') || (f.type === 'link' && !!embedUrl(f.url));
 // ملفات المهمة اللي ليها سطر في المكتبة: كلها لو المكان هو المكتبة، ولو نزلت على منتج أو طلب فالصور والفيديوهات اللي المنتج مابياخدهاش. القطعة ملفاتها بتبان في المكتبة لوحدها
 export const libFiles = (t, kind) => kind === 'library' || kind === 'site' ? landFiles(t) : kind === 'newProduct' ? landFiles(t).filter(isMedia) : kind === 'product' ? landFiles(t).filter(f => isMedia(f) && !isImg(f)) : [];
-// اللي محتاج نسخة على الدرايف: المرفوع على المنصة (اللينك مش ملف، وصور المنتج بتتنسخ وهي نازلة)
-export const driveFiles = (t, l = t.landed) => l?.state !== 'done' ? [] : (l.kind === 'piece' ? landFiles(t) : libFiles(t, l.kind).filter(f => l.undo?.ids?.includes(rowId(l.task, f)))).filter(f => f.type !== 'link');
+// اللي محتاج نسخة على الدرايف: المرفوع على المنصة، والكبير اللي فضل على درايف الموظف (اللينك العادي مش ملف، وصور المنتج بتتنسخ وهي نازلة)
+export const driveFiles = (t, l = t.landed) => l?.state !== 'done' ? [] : (l.kind === 'piece' ? landFiles(t) : libFiles(t, l.kind).filter(f => l.undo?.ids?.includes(rowId(l.task, f)))).filter(f => f.type !== 'link' || f.src);
 export const rowId = (id, f) => `task_${id}_${f.id}`;
 export const DRIVE_TRIES = 5;
 // تتنسخ دلوقتي؟ (مش شغالة، أو وقفت في النص)

@@ -64,7 +64,7 @@ import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
 import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
 import { isTaskId, logView, diffLog, nextLog, autoTask, editBlock, editPatch, assignPatch, cancelPatch, restorePatch, restoreBlock } from './task-edit.js';
 import { judgeStep, followFor, followBlock, execBlock, crewPeople, crewReset, execFollow, talkBlock, talkTo, onTeam, teamLeft, teamDone, teamBlock, teamPeople, teamPatch, partPatch, roomPeople } from './task-crew.js';
-import { PART, MAX_TASK_FILES, MAX_THUMB, partsOf, attachBlock, fileBlock, cleanUrl, addFile, submitFiles, reworkFiles, reviewersOf, filesView } from './task-files.js';
+import { PART, MAX_TASK_FILES, MAX_THUMB, partsOf, attachBlock, fileBlock, cleanUrl, urlBlock, driveRef, pullBlock, addPulled, addFile, submitFiles, reworkFiles, reviewersOf, filesView } from './task-files.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
 import { phoneHandlers } from './phone.js';
@@ -94,7 +94,8 @@ import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
 import { lander } from './task-land-fn.js';
-import { landView, SLOTS } from './task-land.js';
+import { landView, SLOTS, isSite, slotName } from './task-land.js';
+import { linkFiles, pullBytes } from './drive-pull.js';
 import { workRows, workWindow, withDoc, studioRow } from './task-work.js';
 import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, fixedDue, dueView } from './task-due.js';
 import { planSheetHandler } from './studio/sheet.js';
@@ -3031,7 +3032,7 @@ async function dropTaskFiles(id, files, parts = false) {
     .map(p => p.catch(e => console.warn('task files', id, e.message))));
 }
 // شغل المهمة على الكارت (task-files.js). {action: 'part', id, up, i, n, name, type, size, data(base64)} حتة حتة، والأخيرة معاها thumb/w/h وبتلزقهم
-// | {action: 'link', id, url, name?} | {action: 'drop', id, file} | {action: 'get', id}. بيرجّع { files }
+// | {action: 'link', id, url, name?} لينك الدرايف بيرجّع { pull: ملفاته } والشاشة بتسحبهم واحد واحد: {action: 'pull', id, url أو from (لينك على المهمة), file, last?} | {action: 'drop', id, file} | {action: 'get', id}. بيرجّع { files }
 // {action: 'work', id} = اللي صاحبها عمله في المنصة من ساعة ما استلمها (task-work.js)
 // get = الكارت الكامل: الخصائص والسجل، وcan = اللي يقدر يعمله فيها (task-edit.js)
 // الشغل المعتمد بينزل في مكانه (task-land-fn.js)
@@ -3039,7 +3040,7 @@ const landing = lander({ db, WS, isBoss: m => ai.isBoss(m), readFile: async (id,
 export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
   if (!isTaskId(id)) throw new HttpsError('invalid-argument', 'المهمة مش معروفة.');
-  const last = (d.action === 'land' && !d.list && !d.look) || d.action === 'link' || d.action === 'drop' || (d.action === 'part' && Number(d.i) === Number(d.n) - 1);
+  const last = (d.action === 'land' && !d.list && !d.look) || d.action === 'link' || d.action === 'pull' || d.action === 'drop' || (d.action === 'part' && Number(d.i) === Number(d.n) - 1);
   return last ? withTaskLog(me, id, () => taskFileRun(me, d, id)) : taskFileRun(me, d, id);
 });
 async function taskFileRun(me, d, id) {
@@ -3052,19 +3053,27 @@ async function taskFileRun(me, d, id) {
     return { id, title: t.title, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, cancelled: !!t.cancelled, note: t.note || null, ...stageTimes(t), ...filesView(t), ...dueView(t), ...landView(t), ...await taskFull(me, id, t) };
   }
   if (d.action === 'land') return landing.run(me, ref, t, d); // {id, look | list: النوع | place}
-  const guard = x => { const no = attachBlock(x, me.email); if (no) throw new HttpsError('failed-precondition', no); };
+  const from = ['link', 'pull'].includes(d.action) && d.from ? String(d.from) : ''; // سحب ملفات لينك متسلّم خلاص: المعتمد يقدر كمان
+  const guard = x => { const no = from ? pullBlock(x, me.email, ai.isBoss(me)) : attachBlock(x, me.email); if (no) throw new HttpsError('failed-precondition', no); };
   guard(t);
   // التسجيل على المهمة جوه transaction: الحالة ممكن تتغير والرفع شغال
   const put = change => db.runTransaction(async tx => {
     const x = (await tx.get(ref)).data(); guard(x);
     let files; try { files = change(x.files || []); } catch (e) { throw new HttpsError('failed-precondition', e.message); }
-    tx.update(ref, { ...(x.assignee === me.email ? { ...gotPatch(x, new Date()), ...(x.startedAt ? {} : { startedAt: new Date() }) } : {}), files }); // أوقات المهمة بتاعة صاحبها هو
+    tx.update(ref, { ...(x.assignee === me.email && !x.done ? { ...gotPatch(x, new Date()), ...(x.startedAt ? {} : { startedAt: new Date() }) } : {}), files }); // أوقات المهمة بتاعة صاحبها هو
     return files;
   });
   const fid = randomUUID(), at = new Date().toISOString(), mine = { by: me.email, byName: me.name || me.email };
-  if (d.action === 'link') {
-    const url = cleanUrl(d.url);
-    if (!url) throw new HttpsError('invalid-argument', 'اللينك لازم يبدأ بـ https://');
+  const bad = m => { throw new HttpsError('failed-precondition', m); };
+  if (d.action === 'link' || d.action === 'pull') {
+    const old = from ? (t.files || []).find(f => f.id === from) || bad('اللينك ده اتشال من المهمة. حدّث الصفحة.') : null, url = cleanUrl(old ? old.url : d.url), no = urlBlock(url); if (no) bad(no);
+    if (driveRef(url)) {
+      const { rows, skip } = await linkFiles(url, old?.by || me.email, t.files || []).catch(e => bad(e.message));
+      if (d.action === 'link') return { pull: rows.map(({ id: file, name, size }) => ({ file, name, size })), skip };
+      const r = rows.find(x => x.id === d.file) || bad('الملف ده مابقاش في اللينك.');
+      return pullOne(id, r, { from, last: d.last === true, put, slot: isSite(t) ? slotName(`${r.path}/${r.name}`) : '', who: old ? { by: old.by, byName: old.byName } : mine });
+    }
+    if (d.action === 'pull' || old) bad('اللينك ده مش لينك درايف.');
     return { files: await put(l => addFile(l, { id: fid, type: 'link', url, name: String(d.name || '').trim().slice(0, 80) || new URL(url).hostname.replace(/^www\./, ''), ...mine, at })) };
   }
   if (d.action === 'drop') {
@@ -3079,24 +3088,45 @@ async function taskFileRun(me, d, id) {
   if (no) throw new HttpsError('invalid-argument', no);
   const buf = Buffer.from(String(d.data || ''), 'base64');
   if (!/^[\w-]{8,40}$/.test(up) || n !== partsOf(size) || !Number.isInteger(i) || i < 0 || i >= n || buf.length !== (i < n - 1 ? PART : size - PART * (n - 1))) throw new HttpsError('invalid-argument', 'الرفع ماكملش صح. جرّب ترفع الملف تاني.');
-  const b = getStorage().bucket(CHAT_BUCKET), part = k => b.file(`task/${id}/parts/${up}/${k}`);
+  const part = k => getStorage().bucket(CHAT_BUCKET).file(`task/${id}/parts/${up}/${k}`);
   if (n > 1) await part(i).save(buf, { resumable: false });
   if (i < n - 1) return { ok: true };
-  const token = randomUUID(), main = b.file(`task/${id}/${fid}`), meta = nm => ({ contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(nm)}`, metadata: { firebaseStorageDownloadTokens: token, by: me.email } });
+  const { url, thumb } = await keepFile(id, fid, { name, type, n, up, buf, by: me.email, thumb: Buffer.from(String(d.thumb || ''), 'base64') });
+  const px = v => Math.round(Math.min(Number(v) || 0, 30000));
+  const f = { id: fid, name, type, size, url, ...(thumb ? { thumb } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), ...(SLOTS[d.slot] ? { slot: d.slot } : {}), ...mine, at };
+  try { return { files: await put(l => addFile(l, f)) }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
+}
+// الملف كامل على Storage: buf لو حتة واحدة، وإلا الحتت بتتلزق. بيرجّع لينكه ولينك مصغّرته
+async function keepFile(id, fid, { name, type, n, up, buf, by, thumb }) {
+  const b = getStorage().bucket(CHAT_BUCKET), token = randomUUID(), main = b.file(`task/${id}/${fid}`), meta = nm => ({ contentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(nm)}`, metadata: { firebaseStorageDownloadTokens: token, by } });
   const url = p => `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(p)}?alt=media&token=${token}`;
   if (n === 1) await main.save(buf, { resumable: false, contentType: type, metadata: meta(name) });
   else {
-    const parts = Array.from({ length: n }, (_, k) => part(k));
+    const parts = Array.from({ length: n }, (_, k) => b.file(`task/${id}/parts/${up}/${k}`));
     main.metadata.contentType = type; // combine بياخد النوع من هنا
     try { await b.combine(parts, main); } catch (e) { console.warn('task combine', id, e.message); throw new HttpsError('failed-precondition', 'الرفع ماكملش صح. جرّب ترفع الملف تاني.'); }
     await main.setMetadata({ contentType: type, ...meta(name) });
     await Promise.all(parts.map(p => p.delete({ ignoreNotFound: true }).catch(() => {})));
   }
-  const tb = Buffer.from(String(d.thumb || ''), 'base64'), hasThumb = tb.length > 0 && tb.length <= MAX_THUMB;
-  if (hasThumb) await b.file(`task/${id}/${fid}.thumb`).save(tb, { resumable: false, contentType: 'image/jpeg', metadata: meta('thumb.jpg') });
-  const px = v => Math.round(Math.min(Number(v) || 0, 30000));
-  const f = { id: fid, name, type, size, url: url(`task/${id}/${fid}`), ...(hasThumb ? { thumb: url(`task/${id}/${fid}.thumb`) } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), ...(SLOTS[d.slot] ? { slot: d.slot } : {}), ...mine, at };
-  try { return { files: await put(l => addFile(l, f)) }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
+  const has = thumb?.length > 0 && thumb.length <= MAX_THUMB;
+  if (has) await b.file(`task/${id}/${fid}.thumb`).save(thumb, { resumable: false, contentType: thumb[0] === 0x89 ? 'image/png' : 'image/jpeg', metadata: meta('thumb.jpg') });
+  return { url: url(`task/${id}/${fid}`), thumb: has ? url(`task/${id}/${fid}.thumb`) : '' };
+}
+// ملف واحد من لينك الدرايف على المهمة (drive-pull.js). الأكبر من حد المنصة بيفضل على الدرايف وبيتعرض منه
+async function pullOne(id, r, { from, last, put, slot, who }) {
+  const fid = randomUUID(), name = chat.cleanFileName(r.name), n = partsOf(r.size), up = randomUUID(), at = new Date().toISOString();
+  const base = { id: fid, name, src: r.id, ...(r.w ? { w: r.w, h: r.h } : {}), ...(slot ? { slot } : {}), ...who, at };
+  if (r.big) return { files: await put(l => addPulled(l, { ...base, type: 'link', url: `https://drive.google.com/file/d/${r.id}/view` }, from, last)) };
+  let one = null, kept;
+  try {
+    const thumb = await pullBytes(r, async (i, buf) => { if (n === 1) one = buf; else await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/parts/${up}/${i}`).save(buf, { resumable: false }); });
+    kept = await keepFile(id, fid, { name, type: r.type, n, up, buf: one, by: who.by, thumb });
+  } catch (e) {
+    await getStorage().bucket(CHAT_BUCKET).deleteFiles({ prefix: `task/${id}/parts/${up}/`, force: true }).catch(() => {});
+    throw e instanceof HttpsError ? e : new HttpsError('failed-precondition', e.message);
+  }
+  const f = { ...base, type: r.type, size: r.size, url: kept.url, ...(kept.thumb ? { thumb: kept.thumb } : {}) };
+  try { const files = await put(l => addPulled(l, f, from, last)); if (!files.some(x => x.id === fid)) await dropTaskFiles(id, [f]); return { files }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
 }
 const STUDIO_ACT = { addIdea: 'ضافها', decide: 'قرّر فيها', save: 'عدّل فيها', advance: 'سلّم مرحلتها', sendBack: 'رجّعها للتعديل', reschedule: 'غيّر ميعادها', planEdit: 'عدّلها في الخطة', planDecide: 'راجعها في الخطة', campAdd: 'ضافها للكامبين', campNote: 'كتب عليها ملاحظة', ideaNote: 'كتب عليها ملاحظة' };
 // شغل صاحب المهمة في المنصة. كل واحد بيشوف منه الأقسام اللي ليه دور فيها بس، وصاحبه بيشوف شغله

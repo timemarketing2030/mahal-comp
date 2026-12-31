@@ -7,6 +7,7 @@ import { newRequest, loadCfg } from './journey-fn.js';
 import { landProductImages, setProductImages } from './products-sync.js';
 import { COLS } from './studio/engine.js';
 import { putOnDrive } from './drive-put.js';
+import { copyOnDrive } from './drive-pull.js';
 import { BUSY_MS, DRIVE_TRIES, PLACES, SLOTS, assetRow, canLand, cleanPlace, codesIn, driveDue, driveFiles, drivePath, guessPlace, labelOf, landFiles, libFiles, mediaRow, rowId, placeBlock, placesFor, slotOf, unlandImages } from './task-land.js';
 
 const bad = m => { throw new HttpsError('failed-precondition', m); };
@@ -137,7 +138,8 @@ export function lander({ db, WS, isBoss, readFile, fileSize }) {
       for (const [i, f] of files.entries()) {
         if (Date.now() > end) break;
         if (!have[f.id]) {
-          const r = await putOnDrive({ root, path: drivePath(t, sub), name: l.kind === 'site' && slotOf(f, t.files) ? `${SLOTS[slotOf(f, t.files)].name} - ${f.name}` : f.name, mime: f.type, size: await fileSize(ref.id, f), read: (start, last) => readFile(ref.id, f, { start, end: last }) });
+          const to = { root, path: drivePath(t, sub), name: l.kind === 'site' && slotOf(f, t.files) ? `${SLOTS[slotOf(f, t.files)].name} - ${f.name}` : f.name };
+          const r = f.type === 'link' ? await copyOnDrive({ ...to, id: f.src }) : await putOnDrive({ ...to, mime: f.type, size: await fileSize(ref.id, f), read: (start, last) => readFile(ref.id, f, { start, end: last }) });
           have[f.id] = r.id; d.url = r.folder || d.url || null;
         }
         d.n = i + 1;

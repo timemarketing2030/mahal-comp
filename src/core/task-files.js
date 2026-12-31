@@ -1,10 +1,10 @@
 // شغل المهمة على الكارت: صاحبها يرفع صور/ملفات/لينك ويبعت للاعتماد، والمعتمد يشوف ويعتمد أو يعلّم اللي محتاج تعديل.
 // القواعد في functions/src/task-files.js، والرفع من دالة taskFile.
 import { h, safeHref } from './ui.js';
-import { uiConfirm, uiError, uiForm, uiPrompt } from './dialog.js';
+import { uiAlert, uiConfirm, uiError, uiForm, uiPrompt } from './dialog.js';
 import { closeOk } from './task-link.js';
 import { doneToast } from './task-undo.js';
-import { canAttach, embedUrl, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
+import { canAttach, driveRef, embedUrl, fileBlock, pullable, pullBlock, swapPending, urlBlock, waitsFor, takesFiles } from '../shared/task-files.js';
 import { SLOTS, isSite, slotOf, slotsLeft } from '../shared/task-land.js';
 import { judgeBtns } from './task-stage.js';
 import { judgeStep, teamLeft } from '../shared/task-crew.js';
@@ -20,6 +20,30 @@ const mb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max
 // اللي المعتمد علّم عليه «يتعدّل» (بيروح مع «محتاج تعديل»)
 const marks = new Map();
 export const marked = t => [...(marks.get(t.id) || [])];
+
+// لينك الدرايف: المنصة بتسحب ملفاته على المهمة نفسها، ملف ملف. src = { url } لينك جديد، أو { from } لينك متسلّم قبل كده
+async function pull(store, t, src, say) {
+  say('⏳ بنفتح لينك الدرايف…');
+  const { pull: l, skip = [] } = await store.call('taskFile', { action: 'link', id: t.id, ...src }), bad = [];
+  for (const [i, f] of l.entries()) {
+    say(`⏳ بيتسحب من الدرايف ${i + 1} من ${l.length}…`);
+    try { t.files = (await store.call('taskFile', { action: 'pull', id: t.id, ...src, file: f.file, last: i === l.length - 1 && !bad.length })).files; } catch (e) { bad.push(`${f.name}: ${e.message}`); }
+  }
+  if (bad.length) throw new Error('ماتسحبش:\n' + bad.join('\n'));
+  if (skip.length) await uiAlert('نوعها مش مسموح على المهمة، فمااتسحبتش: ' + skip.join('، '), { title: 'الباقي اتسحب' });
+}
+const stuck = t => (t.files || []).filter(pullable);
+// شغل اتسلّم بلينك درايف قبل كده: زرار بيجيب ملفاته هنا عشان تبان وتنزل في مكانها
+export function pullBar(store, t, { me, boss = false, after }) {
+  const l = stuck(t); if (!l.length || pullBlock(t, me, boss)) return null;
+  const st = h('small', { class: 'tf-st', role: 'status' }, 'الشغل لسه على الدرايف. هاته هنا عشان تشوفه، وينزل في مكانه لما يتعتمد.');
+  return h('div', { class: 'chips tf-pull' }, h('button', { type: 'button', class: 'btn', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { for (const f of l) await pull(store, t, { from: f.id }, x => { st.textContent = x; }); } catch (x) { uiError(x.message); } b.disabled = false; await after?.(); } }, '⬇️ هات الملفات من الدرايف'), st);
+}
+// قبل الاعتماد: لينك الدرايف بيتسحب الأول، وإلا الشغل مش هينزل في مكانه. false = ماتعتمدش
+export async function pulledOk(store, t) {
+  if (!stuck(t).length) return true;
+  try { for (const f of stuck(t)) await pull(store, t, { from: f.id }, () => {}); return true; } catch (e) { return uiConfirm(`${e.message}\nلو اعتمدت كده الشغل مش هينزل في المكتبة ولا فولدر البراند.`, { title: 'تعتمد من غير الملفات؟', ok: 'اعتمد كده' }); }
+}
 
 // بنر «واجهة الموقع»: مقاس كل ملف (كمبيوتر أو موبايل)
 const slotText = k => `${SLOTS[k].icon} ${SLOTS[k].name}`;
@@ -80,8 +104,8 @@ export function uploadBox(store, t, { onChange = null, onBusy = null, me = t.ass
     if (bad.length) throw new Error('ماترفعش:\n' + bad.join('\n'));
   });
   const link = async () => {
-    const v = await uiForm('لينك الشغل؟ درايف أو أي لينك يفتح عند اللي هيعتمد.', { url: ['اللينك', h('input', { type: 'url', dir: 'ltr', placeholder: 'https://' })], name: ['اسمه (اختياري)', h('input', { maxlength: 80 })] }, { ok: 'ضيفه', check: x => (/^https:\/\/\S+\.\S+/.test(x.url.trim()) ? null : 'اللينك لازم يبدأ بـ https://') });
-    if (v) act(async () => { t.files = (await store.call('taskFile', { action: 'link', id: t.id, url: v.url.trim(), name: v.name })).files; });
+    const v = await uiForm('لينك ملف أو فولدر على الدرايف: المنصة بتسحب الملفات منه وتحطها هنا على المهمة. لازم يكون مفتوح لأي حد معاه اللينك.', { url: ['اللينك', h('input', { type: 'url', dir: 'ltr', placeholder: 'https://drive.google.com/…' })], name: ['اسمه (اختياري)', h('input', { maxlength: 80 })] }, { title: 'لينك الشغل', ok: 'ضيفه', check: x => urlBlock(x.url) });
+    if (v) act(async () => { const url = v.url.trim(); if (driveRef(url)) return pull(store, t, { url }, x => { st.textContent = x; }); t.files = (await store.call('taskFile', { action: 'link', id: t.id, url, name: v.name })).files; });
   };
   const drop = async f => { if (busy || !await uiConfirm(`تمسح «${f.name}»؟ مش هيرجع تاني.`, { ok: 'امسح', danger: true })) return; act(async () => { t.files = (await store.call('taskFile', { action: 'drop', id: t.id, file: f.id })).files; }); };
   function draw() {
@@ -122,7 +146,7 @@ export function reviewItem(store, t, { brand = '', after, view = false, me = '' 
     h('small', { class: 'muted' }, [t.assigneeName || t.assignee, brand, t.doneAt ? new Date(t.doneAt?.toDate?.() || t.doneAt).toLocaleString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }) : ''].filter(Boolean).join(' · ')),
     t.reworkNote ? h('div', { class: 'small' }, '↩️ كان المطلوب: ', h('span', { class: 'no-dialect' }, t.reworkNote)) : null,
     t.note ? h('div', { class: 'small' }, '💬 ', h('span', { class: 'no-dialect' }, t.note)) : null,
-    filesGrid(t, { pick: !view }), view ? null : h('div', { class: 'chips tf-judge' }, judgeBtns(store, t, after, true, judgeStep(t, me))));
+    filesGrid(t, { pick: !view }), view ? null : pullBar(store, t, { me, boss: true, after }), view ? null : h('div', { class: 'chips tf-judge' }, judgeBtns(store, t, after, true, judgeStep(t, me))));
 }
 // «شغل مستني اعتمادك» في صفحتي: بيظهر لما يبقى فيه حاجة بس
 const PEEK = 5;
