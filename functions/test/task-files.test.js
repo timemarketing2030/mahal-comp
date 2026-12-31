@@ -46,3 +46,9 @@ test('كارت الشات: عدد الملفات بس من غير لينكاته
   assert.equal(taskCard({ ...T, id: '1', files: [{ url: 'x' }] }).files, 1); assert.equal('files' in taskCard({ ...T, id: '1' }), false);
   assert.match(taskTalkText('done', { files: 2 }), /رفعت الشغل/); assert.match(taskTalkText('done'), /خلّصت/);
 });
+test('لينك بيتعرض جوه الكارت: ملف درايف ويوتيوب بس', () => {
+  assert.equal(F.embedUrl('https://drive.google.com/file/d/abc123XYZ/view?usp=sharing'), 'https://drive.google.com/file/d/abc123XYZ/preview');
+  assert.equal(F.embedUrl('https://drive.google.com/open?id=abc123XYZ'), 'https://drive.google.com/file/d/abc123XYZ/preview');
+  for (const u of ['https://youtu.be/dQw4w9WgXcQ?t=3', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'https://youtube.com/shorts/dQw4w9WgXcQ']) assert.equal(F.embedUrl(u), 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+  for (const u of ['https://drive.google.com/drive/folders/abc123XYZ', 'https://evil.com/file/d/abc123XYZ', 'https://drive.google.com.evil.com/file/d/abc123XYZ', 'javascript:1', 'https://youtube.com/@x']) assert.equal(F.embedUrl(u), '');
+});
