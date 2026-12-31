@@ -33,13 +33,18 @@ test('مدير البراند بيشوف الطلبات حتى لو مركّز �
   const mgr = focus => ({ email: 'm', brands: { b: { manager: true, focus, modules: {} } } });
   const ids = (m, x = b) => modulesFor(m, x).map(y => y.id);
   const m = mgr(['products']);
-  assert.ok(ordersOnly(m, b)); assert.ok(ids(m).includes('channels') && ids(m).includes('orders')); assert.ok(!ids(m).includes('ads'));
-  assert.equal(modulesFor(m, b).find(x => x.id === 'channels').nav.name, 'الطلبات');
+  assert.ok(ordersOnly(m, b)); assert.ok(!ids(m).includes('channels') && ids(m).includes('orders')); assert.ok(!ids(m).includes('ads'));
+  assert.ok(!modulesFor(m, b).find(x => x.id === 'orders').under);
+  const all = modulesFor(mgr(undefined), b); assert.ok(!all.find(x => x.id === 'orders').under && all.some(x => x.id === 'channels')); // صفحة لوحدها جنب المنصات
+  assert.ok(ids(mgr(['channels'])).includes('orders'));
+  assert.ok(ids(mgr(undefined), { ...b, modules: { ...b.modules, channels: { hidden: true } } }).includes('orders')); // المنصات مخفية، والطلبات لأ
+  assert.equal(modulesFor({ email: 'v', brands: { b: { modules: { orders: 'viewer' } } } }, b).find(x => x.id === 'orders').under, 'channels'); // غير المدير زي ما هو
+  assert.equal(modulesFor({ isAdmin: true }, b).find(x => x.id === 'orders').under, 'channels');
   assert.ok(!inFocus(m, 'b', 'channels'));
   assert.ok(!ordersOnly(mgr(undefined), b)); assert.ok(!ordersOnly(mgr(['channels']), b));
   assert.ok(!ids(m, { ...b, modules: { products: { enabled: true } } }).includes('channels'));
   assert.ok(!ids({ email: 'v', brands: { b: { focus: ['products'], modules: { orders: 'viewer', products: 'viewer' } } } }).includes('channels'));
-  assert.ok(!ids({ ...m, hideMods: ['channels'] }).includes('channels'));
+  assert.ok(!ids({ ...m, hideMods: ['channels'] }).includes('channels') && !ids({ ...m, hideMods: ['channels'] }).includes('orders'));
 });
 
 test('«آخر الطلبات» في صفحتي: لمدير البراند في برانده بس، ووكومرس زي سلة', () => {

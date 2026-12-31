@@ -6,8 +6,8 @@
 // أكتر المنتجات مبيعًا، والمنتجات اللي لسه مااترفعتش عليها. عام لكل براند: بيتبني من brand.channels.
 import { h, money, dateShort, empty } from '../core/ui.js';
 import { CONNECTORS, CAPABILITY_LABELS } from '../connectors/index.js';
-import { roleIn, productChannels, seesOrders, ordersOnly } from '../core/permissions.js';
-import { STATUS, ordersTable } from './orders.js';
+import { roleIn, productChannels, seesOrders } from '../core/permissions.js';
+import { STATUS, ordersTable, latestOrders } from './orders.js';
 import { pendingOn } from './products/model.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 
@@ -32,15 +32,11 @@ export function openAt(want, tab, types) {
 export async function render(ctx) {
   const { store, brand, member, user, tab } = ctx;
   // اللي مالوش دور في الطلبات (مدير منتجات أو مسؤول منصة بس) بيشوف منصات منتجاته من غير طلبات ولا أرقام بيع
-  const only = ordersOnly(member, brand); // مدير براند مركّز على أقسام تانية: الطلبات بس
-  const withOrders = seesOrders(member, brand), prodOn = only ? [] : productChannels(member, brand);
+  const withOrders = seesOrders(member, brand), prodOn = productChannels(member, brand);
   const chans = salesChannels(brand).filter(c => withOrders || prodOn.includes(c.type));
   const want = sessionStorage.getItem('mahal_tab'), mine = /^(orders|channels|products):/.test(want || '');
   if (mine) sessionStorage.removeItem('mahal_tab');
-  // آخر شهرين من كل المنصات، ولو البراند طلباته قليلة نكمّل بآخر 300 طلب مهما كان تاريخهم
-  const since = new Date(Date.now() - 62 * 864e5).toISOString();
-  const loadOrders = async () => { if (!withOrders) return []; const a = await store.ordersSince(brand.id, since); return a.length >= 300 ? a : store.orders(brand.id, { limit: 300 }); };
-  const ordersP = loadOrders();
+  const ordersP = withOrders ? latestOrders(store, brand.id) : Promise.resolve([]);
   if (!chans.length) { const old = await ordersP; if (old.length) return ordersTable({ store, brand, member, orders: old }); }
   if (!chans.length) return empty('مفيش منصة بيع متوصلة بالبراند ده لسه. الربط من إدارة البراند ← المتجر والدفع والشحن.');
   const em = String(user?.email || '').toLowerCase();
@@ -75,7 +71,7 @@ export async function render(ctx) {
     if (ui.tab === ALL) return body.replaceChildren(ordersTable({ store, brand, member, orders }));
     const ch = chans.find(c => key(c) === ui.tab);
     const show = (v, c = null) => () => { ui.view = v; cmp = c; draw(); };
-    const views = [withOrders && ['orders', '📦 الطلبات'], prodOn.includes(ch.type) && ['products', '🏷️ المنتجات'], withOrders && !only && ['stats', '📊 نظرة عامة']].filter(Boolean);
+    const views = [withOrders && ['orders', '📦 الطلبات'], prodOn.includes(ch.type) && ['products', '🏷️ المنتجات'], withOrders && ['stats', '📊 نظرة عامة']].filter(Boolean);
     const view = views.some(v => v[0] === ui.view) ? ui.view : views[0][0];
     const box = h('div', {});
     body.replaceChildren(views.length < 2 ? '' : h('div', { class: 'tabs ch-sub' }, views.map(([v, l]) => h('button', { class: view === v ? 'on' : '', onclick: show(v) }, l))), box);
