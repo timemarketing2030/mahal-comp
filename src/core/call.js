@@ -53,7 +53,7 @@ async function connect(C, auth, relay) {
   r.on('participantDisconnected', p => C.hands.delete(p.identity));
   // اتصال شخصي: الطرف التاني قفل = المكالمة خلصت (زي أي اتصال)
   r.on('participantDisconnected', () => setTimeout(() => { if (cur === C && C.dm && C.met && !r.remoteParticipants.size) { end(); undoToast(`📞 المكالمة مع ${C.title} خلصت.`, () => startCall(C.chatId, C.title), { secs: 6, label: '📞 اتصل تاني' }); } }, 1500));
-  r.on('dataReceived', (bytes, p) => { try { const d = JSON.parse(new TextDecoder().decode(bytes)); if (d.t === 'muted' && d.to === r.localParticipant.identity) { C.note = 'المضيف كتم مايكك. افتحه لما تحب تتكلم.'; if (cur === C) paint(); } if (d.t === 'att' && Array.isArray(d.a)) for (const [n, secs] of d.a.slice(0, 80)) if (typeof n === 'string' && secs > (C.att.get(n) || 0)) C.att.set(n.slice(0, 60), Math.min(+secs || 0, 86400)); if (d.t === 'hand' && p) { C.hands[d.on ? 'add' : 'delete'](p.identity); if (cur === C) paint(); } } catch { /* رسالة مش لينا */ } });
+  r.on('dataReceived', (bytes, p) => { try { const d = JSON.parse(new TextDecoder().decode(bytes)); if (d.t === 'move' && C.dm && /^g~[\w.-]{4,80}$/.test(d.room || '')) { C.moved = true; end(); return void joinCall(d.room, String(d.title || 'مكالمة جماعية').slice(0, 56)); } if (d.t === 'muted' && d.to === r.localParticipant.identity) { C.note = 'المضيف كتم مايكك. افتحه لما تحب تتكلم.'; if (cur === C) paint(); } if (d.t === 'att' && Array.isArray(d.a)) for (const [n, secs] of d.a.slice(0, 80)) if (typeof n === 'string' && secs > (C.att.get(n) || 0)) C.att.set(n.slice(0, 60), Math.min(+secs || 0, 86400)); if (d.t === 'hand' && p) { C.hands[d.on ? 'add' : 'delete'](p.identity); if (cur === C) paint(); } } catch { /* رسالة مش لينا */ } });
   try { await r.connect(urls[0], auth.token, { peerConnectionTimeout: 20e3, websocketTimeout: 8e3, ...(relay ? { rtcConfig: { iceTransportPolicy: 'relay' } } : {}) }); return r; }
   catch (e) { r.disconnect(); throw e; }
 }
@@ -370,9 +370,9 @@ function end() {
   const C = cur; if (!C) return;
   cur = null; C.pre?.(false);
   // اتصال شخصي رنّيت فيه ومحدش رد: رسالة «مكالمة فائتة» (وبتوقّف الرنة عنده)
-  if (C.dm && C.rang && !C.met) store.chatSend(C.chatId, MISSED_TEXT, '').catch(() => {});
+  if (C.dm && C.rang && !C.met && !C.moved) store.chatSend(C.chatId, MISSED_TEXT, '').catch(() => {});
   // آخر واحد خرج: ملخص الحضور في شات المكالمة
-  if (C.met && !C.guest && C.room && !C.room.remoteParticipants.size) { const log = attLog(C); if (log) store.chatSend(C.chatId, log, '').catch(() => {}); }
+  if (C.met && !C.guest && !C.moved && C.room && !C.room.remoteParticipants.size) { const log = attLog(C); if (log) store.chatSend(C.chatId, log, '').catch(() => {}); }
   C.timers.forEach(clearInterval); try { C.offTalk?.(); C.offKnock?.(); } catch { /* اتقفل */ } C.wake?.release?.().catch?.(() => {}); liveNote(C, false); try { C.quietCtx?.close(); navigator.mediaSession.metadata = null; } catch { /* مفيش */ }
   const r = C.room; C.room = null; try { r?.disconnect(); } catch { /* اتقفلت خلاص */ }
   C.el.remove(); emit();
@@ -408,13 +408,28 @@ function bars(C) {
     btn('🎧', 'الأجهزة', () => toggleDevices(C)),
     btn('✋', C.hand ? 'نزّل إيدك' : 'ارفع إيدك', () => { C.hand = !C.hand; sendHand(C); paint(); }, C.hand ? 'warn' : ''),
     r.remoteParticipants.size || C.guest ? null : btn('🔔', Date.now() - C.rang < 60e3 ? 'الرنة اتبعتت' : 'رن عليهم', () => ringAll(C), Date.now() - C.rang < 60e3 ? 'off' : ''),
-    C.dm || C.guest ? null : btn('➕', 'ضيف حد', () => toggleAdd(C)),
+    C.guest || (C.dm && !r.remoteParticipants.size) ? null : btn('➕', 'ضيف حد', () => toggleAdd(C)),
     btn('📞', 'اخرج', end, 'end')].filter(Boolean));
   C.miniBar.replaceChildren(mic2, btn('⤢', 'كبّر', expand), btn('📞', 'اخرج', end, 'end'));
 }
 // ── «ضيف حد»: تختار ناس من الفريق وهم مش في المكالمة، بياخدوا إذن دخول ورنة في الخاص بتاعهم ──
 const dmWith = email => 'dm~' + [myEmail.toLowerCase(), String(email).toLowerCase()].sort().join('~');
+// اتصال شخصي وعايز تضيف تالت: بيتعمل اجتماع بالاتنين، والطرف التاني بيتنقل له لوحده (رسالة move)، وبعدها التالت بيتضاف ويترن عليه
+async function growCall(C, list) {
+  const name = `مكالمة جماعية · ${meetDate()}`.slice(0, 56);
+  let id = '';
+  try { const ppl = await store.chatPeople(C.chatId) || []; id = (await store.chatGroup({ name: '📞 ' + name, members: ppl.map(p => p.email), meeting: true, from: C.chatId })).id || ''; }
+  catch (e) { C.note = 'الإضافة ماكملتش: ' + (e.message || 'جرّب تاني'); if (cur === C) top(C); return 0; }
+  if (!id.startsWith('g~') || cur !== C || !C.room) return 0;
+  await C.room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify({ t: 'move', room: id, title: name })), { reliable: true }).catch(() => {});
+  await new Promise(ok => setTimeout(ok, 700));
+  if (cur !== C) return 0;
+  C.moved = true; end();
+  await joinCall(id, name);
+  return cur?.chatId === id && cur.room ? addPeople(cur, list) : 0;
+}
 async function addPeople(C, list) {
+  if (C.dm) return growCall(C, list);
   C.note = '';
   let direct = false;
   try { direct = !!(await store.call('callToken', { chatId: C.chatId, invite: list.map(p => p.email) }))?.invited; } catch (e) { C.note = 'الإضافة ماكملتش: ' + (e.message || 'جرّب تاني'); if (cur === C) top(C); return 0; }
@@ -428,8 +443,8 @@ async function addPeople(C, list) {
 }
 async function drawAdd(C) {
   const head = h('div', { class: 'cx-head' }, h('b', {}, '➕ ضيف حد للمكالمة'), h('button', { class: 'callx-min', title: 'اقفل', onclick: () => { C.addBox.hidden = true; } }, '✕'));
-  const link = h('button', { class: 'ch-row', onclick: () => uiCopy('لينك المكالمة\nابعته لأي حد من الفريق. اللي من أعضاء المكالمة بيدخل على طول، وغيره بيطلب إذن وانت تسمحله من هنا.', callLink(C.chatId)) }, '🔗 انسخ لينك الدعوة');
-  C.addBox.replaceChildren(head, h('p', { class: 'cd-row' }, h('small', {}, 'بيحمّل الفريق…')), link);
+  const link = C.dm ? null : h('button', { class: 'ch-row', onclick: () => uiCopy('لينك المكالمة\nابعته لأي حد من الفريق. اللي من أعضاء المكالمة بيدخل على طول، وغيره بيطلب إذن وانت تسمحله من هنا.', callLink(C.chatId)) }, '🔗 انسخ لينك الدعوة');
+  C.addBox.replaceChildren(head, h('p', { class: 'cd-row' }, h('small', {}, 'بيحمّل الفريق…')), ...[link].filter(Boolean));
   let all = [];
   try { all = (await store.chatPeople()) || []; } catch (e) { console.warn('call add', e.message); }
   if (cur !== C || C.addBox.hidden) return;
@@ -441,7 +456,7 @@ async function drawAdd(C) {
     go.disabled = true; go.textContent = 'بيرن عليهم…';
     const ok = await addPeople(C, list);
     if (cur !== C) return;
-    if (ok) C.addBox.hidden = true; else draw();
+    if (ok) C.addBox.hidden = true; else if (C.room) draw();
   } });
   const draw = () => {
     const w = q.value.trim().toLowerCase(), show = ppl.filter(p => !w || String(p.name || '').toLowerCase().includes(w) || p.email.toLowerCase().includes(w));
@@ -450,7 +465,7 @@ async function drawAdd(C) {
     go.disabled = !pick.size; go.textContent = pick.size ? `📞 ضيف ورن على ${pick.size === 1 ? 'واحد' : pick.size}` : 'اختار اللي تضيفه';
   };
   q.addEventListener('input', draw);
-  C.addBox.replaceChildren(head, h('p', { class: 'cd-row' }, h('small', {}, 'اللي تختاره هيوصله رنة في الخاص ويدخل المكالمة على طول، ولو المكالمة اجتماع هيبقى من أعضائه ويشوف شاته.')), q, listEl, go, link);
+  C.addBox.replaceChildren(head, h('p', { class: 'cd-row' }, h('small', {}, C.dm ? 'الاتصال هيتحوّل لمكالمة جماعية: انت والطرف التاني هتتنقلوا لها لوحدكم في ثانية، واللي تختاره هيوصله رنة ويدخل معاكم.' : 'اللي تختاره هيوصله رنة في الخاص ويدخل المكالمة على طول، ولو المكالمة اجتماع هيبقى من أعضائه ويشوف شاته.')), q, listEl, go, ...[link].filter(Boolean));
   draw();
 }
 const toggleAdd = C => { C.addBox.hidden = !C.addBox.hidden; C.devBox.hidden = true; C.hostBox.hidden = true; if (!C.addBox.hidden) drawAdd(C); };
@@ -533,7 +548,7 @@ export function incomingCall({ chatId, from, title, meet }) {
   ringChat = chatId;
   const tm = setInterval(() => { if (++n > 11 || mine()) stop(); else chime('ring'); }, 2600);
   ringEl = h('div', { class: 'call-ring', role: 'alertdialog' }, h('span', { class: 'cr-ic' }, '📞'),
-    h('span', { class: 'cr-t' }, h('b', {}, `${from || 'حد'} بيتصل${chatId.startsWith('dm~') ? ' بيك' : ''}`), h('small', {}, chatId.startsWith('dm~') ? (meet ? 'بيضيفك لمكالمة «' + meet + '»' : 'اتصال شخصي') : meet ? `${meet} · ${title}` : title || '')),
+    h('span', { class: 'cr-t' }, h('b', {}, `${from || 'حد'} بيتصل${chatId.startsWith('dm~') ? ' بيك' : ''}`), h('small', {}, chatId.startsWith('dm~') ? (meet ? `بيضيفك لمكالمة «${meet}»` : 'اتصال شخصي') : meet ? `${meet} · ${title}` : title || '')),
     h('button', { class: 'cr-yes', onclick: () => { stop(); answer(chatId, title); } }, 'رد'),
     h('button', { class: 'cr-no', onclick: () => { stop(); undoToast('اتجاهلت المكالمة. تقدر تدخلها من المحادثة في أي وقت.', () => answer(chatId, title), { label: '📞 ادخل' }); } }, 'تجاهل'));
   document.body.append(ringEl); chime('ring');
