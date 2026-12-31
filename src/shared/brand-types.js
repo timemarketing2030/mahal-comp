@@ -27,3 +27,18 @@ export function newBrand({ id, name, type }, used = []) {
   if (bad) throw new Error(bad);
   return { id, name: n, type: t.id, tagline: '', identity: { ...DEFAULT_LOOK, logo: '⭐' }, currency: 'SAR', channels: [], modules: Object.fromEntries(t.modules.map(m => [m, { enabled: true }])), extensions: [], rules: {} };
 }
+
+// ===== اشتراك مالك البراند: كام براند ليه (members.brandLimit، بيحدده مدير النظام) =====
+// المؤرشف مابيتحسبش. من غير رقم = من غير حد. live: معرّفات البراندات الشغالة
+export const LIMITS = [1, 2, 3, 4, 5, 10];
+export function brandSlots(m, live) {
+  const used = live.filter(id => m?.brands?.[id]?.brandOwner === true).length, limit = Number(m?.brandLimit) > 0 ? Number(m.brandLimit) : null;
+  return { used, limit, left: limit == null ? Infinity : Math.max(0, limit - used) };
+}
+export const slotsText = s => s.limit == null ? (s.used ? `عنده ${s.used}، من غير حد` : 'من غير حد') : `عنده ${s.used} من ${s.limit}`;
+// مالك البراند بيتحفظ معاه manager دايمًا. شغله كله في براند واحد = من بره الشركة (مايشوفش غرفة «كل الفريق» في الشات)
+export function setOwner(m, id) {
+  m.brands ||= {}; const x = m.brands[id] ||= { modules: {} };
+  x.brandOwner = true; x.manager = true; if (Object.keys(m.brands).length === 1) m.outside = true;
+  return m;
+}
