@@ -2,6 +2,7 @@
 // المكان بيتعرف لوحده من قسم المهمة والكود المكتوب فيها، ولو مش واضح المعتمد بيتسأل مرة. من غير firebase.
 // t.land = المكان اللي اتحدد قبل الاعتماد { kind, id?, label?, mode? }
 // t.landed = { state: 'todo' | 'busy' | 'ask' | 'done' | 'fail' | 'none', kind?, id?, label?, n?, at, error?, undo? }
+import { embedUrl } from './task-files.js';
 export const PLACES = {
   library: { icon: '📚', name: 'مكتبة الميديا', mod: 'content' },
   product: { icon: '📸', name: 'صور منتج موجود', mod: 'products' },
@@ -27,13 +28,13 @@ export function guessPlace(t, kinds, found = {}) {
   if (t.land && (t.land.kind === 'none' || kinds.includes(t.land.kind))) return { place: t.land, sure: true };
   if (!kinds.length) return { place: null };
   const items = kinds.includes('product') ? found.items || [] : [], pieces = kinds.includes('piece') ? found.pieces || [] : [], mod = t.module || '';
-  const lib = kinds.includes('library') ? { kind: 'library' } : null, media = landFiles(t).some(f => /^(image|video)\//.test(f.type || ''));
+  const lib = kinds.includes('library') ? { kind: 'library' } : null, media = landFiles(t).some(f => /^(image|video)\//.test(f.type || '') || (f.type === 'link' && embedUrl(f.url))); // لينك شيت أو صفحة مش ملف مكتبة
   const item = items[0] && { kind: 'product', id: items[0].id, label: labelOf(items[0]), mode: 'add' }, piece = pieces[0] && { kind: 'piece', id: pieces[0].id, label: pieces[0].name || pieces[0].id };
   if (mod === 'products') return item ? { place: item, ...(items.length === 1 && !items[0].n ? { sure: true } : { ask: true }) } : { place: null, ask: true }; // المنتج اللي ليه صور: نزوّد ولا نبدّل؟
   if (mod === 'content') {
     if (piece && pieces.length === 1 && !item) return { place: piece, sure: true };
     if (piece || item) return { place: piece || item, ask: true };
-    return lib ? { place: lib, sure: true } : { place: null, ask: true };
+    return !media ? { place: lib } : lib ? { place: lib, sure: true } : { place: null, ask: true };
   }
   if (item || piece) return { place: item || piece, ask: true };
   return media && !mod ? { place: lib, ask: true } : { place: lib };

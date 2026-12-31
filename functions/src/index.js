@@ -62,7 +62,7 @@ import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
 import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
 import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
-import { logView, diffLog, nextLog, autoTask, editBlock, editPatch, assignPatch, cancelPatch, restorePatch, restoreBlock } from './task-edit.js';
+import { isTaskId, logView, diffLog, nextLog, autoTask, editBlock, editPatch, assignPatch, cancelPatch, restorePatch, restoreBlock } from './task-edit.js';
 import { judgeStep, followFor, followBlock, execBlock, crewPeople, crewReset, execFollow, cleanSay, talkBlock, talkTo } from './task-crew.js';
 import { PART, MAX_TASK_FILES, MAX_THUMB, partsOf, attachBlock, fileBlock, cleanUrl, addFile, submitFiles, reworkFiles, reviewersOf, filesView } from './task-files.js';
 import * as calls from './calls.js';
@@ -1426,7 +1426,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   // رسالة عن مهمة (من «💬» في المهمة): بنربطها بكارت المهمة لو ليه علاقة بيها
   const tid = String(req.data?.taskId || '');
   let task = null;
-  if (!sticker && /^[\w-]{1,60}$/.test(tid)) {
+  if (!sticker && isTaskId(tid)) {
     const t = (await db.doc(`${WS}/tasks/${tid}`).get()).data();
     if (t && chat.canTalkTask(me.email, t, ai.seesTask(me, t, members))) task = chat.taskCard({ id: tid, ...t });
   }
@@ -3028,7 +3028,7 @@ async function dropTaskFiles(id, files, parts = false) {
 const landing = lander({ db, WS, isBoss: m => ai.isBoss(m), readFile: async (id, f) => (await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/${f.id}`).download())[0] });
 export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
-  if (!/^[\w-]{1,60}$/.test(id)) throw new HttpsError('invalid-argument', 'المهمة مش معروفة.');
+  if (!isTaskId(id)) throw new HttpsError('invalid-argument', 'المهمة مش معروفة.');
   const last = (d.action === 'land' && !d.list && !d.look) || d.action === 'link' || d.action === 'drop' || (d.action === 'part' && Number(d.i) === Number(d.n) - 1);
   return last ? withTaskLog(me, id, () => taskFileRun(me, d, id)) : taskFileRun(me, d, id);
 });
@@ -3340,7 +3340,7 @@ async function teamTaskRun(req) {
   // «استلمت»: صاحب الملاحظة بيأكّد إنه شافها، واللي كتبها بيشوف ده عنده
   // view + ids: المهام ظهرت على شاشته («شافها»)، من غير ما يدوس حاجة
   if (action === 'seen' && req.data?.view === true) {
-    const ids = [...new Set((Array.isArray(req.data.ids) ? req.data.ids : []).map(String))].filter(x => /^[\w-]{1,60}$/.test(x)).slice(0, 50);
+    const ids = [...new Set((Array.isArray(req.data.ids) ? req.data.ids : []).map(String))].filter(isTaskId).slice(0, 50);
     if (!ids.length) return { ok: true };
     const docs = (await db.getAll(...ids.map(i => db.doc(`${WS}/tasks/${i}`)))).filter(d => d.exists && d.data().assignee === me.email && !d.data().done && !d.data().viewedAt);
     if (docs.length) { const b = db.batch(); docs.forEach(d => b.update(d.ref, gotPatch(d.data(), new Date(), true))); await b.commit(); }
