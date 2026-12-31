@@ -10813,4 +10813,6 @@ export const WORDS = [
 ["افتح الشغل","Open the work"],
 ["كل الملفات","All files"],
 ["ملفات القطعة","Piece files"],
+["✅ افتح الشغل واعتمده","✅ Open the work and approve it"],
+["🎬 افتح الشغل وارفعه","🎬 Open your work and upload it"],
 ];

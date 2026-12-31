@@ -12,6 +12,7 @@ import { uploadBox, workView } from './task-files.js';
 import { onTeam } from '../shared/task-crew.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
+import { planHref, planLabel } from '../shared/task-link.js';
 import { workDone } from './task-work.js';
 import { canNudge, roleIn } from './permissions.js';
 import { landBox } from './task-land.js';
@@ -115,7 +116,7 @@ export function openTask(task, { after = null } = {}) {
       can.edit && can.people.length && t.follow !== me ? btn('↪️ وجّهها لحد تاني', assign, 'primary') : null, can.edit ? btn('✏️ عدّل', edit) : null, !can.edit && canMoveDue(t, member, me) && !t.dueAsk ? moveDueBtn(store, t, touched, 'btn', '📅 الميعاد') : null,
       full && !t.done && !isMine && t.assignee && (t.by === me || t.follow === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, !t.cancelled && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
       can.follow ? btn('👁️ خلّي مدير القسم يتابعها', () => follow(true)) : null, can.unfollow ? btn('👁️ شيل المتابعة', () => follow(false)) : null,
-      can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.cancel ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
+      can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.cancel ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled && planHref(t) ? h('a', { class: 'btn primary', href: planHref(t), onclick: e => e.currentTarget.closest('dialog')?.close() }, planLabel(t)) : isMine && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
     acts.hidden = !acts.children.length;
   }
   draw(); document.body.append(d); d.showModal(); d.querySelector('.tc-close').focus(); load();
