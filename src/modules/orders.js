@@ -12,13 +12,28 @@ export const STATUS = {
   completed: ['مكتمل', 'green'], cancelled: ['ملغي', 'red'], refunded: ['مسترد', 'red'], failed: ['فشل', 'red'],
 };
 
+// آخر شهرين من كل المنصات، ولو البراند طلباته قليلة نكمّل بآخر 300 طلب مهما كان تاريخهم
+export async function latestOrders(store, brandId) {
+  const a = await store.ordersSince(brandId, new Date(Date.now() - 62 * 864e5).toISOString());
+  return a.length >= 300 ? a : store.orders(brandId, { limit: 300 });
+}
+
+// صفحة «📦 الطلبات» لمدير البراند (ordersPage في permissions.js): كل طلبات البراند من كل منصاته. mahal_tab «orders:<منصة>» بيفتحها على منصة معيّنة
+export async function render({ store, brand, member }) {
+  const want = /^(orders|channels):(.*)/.exec(sessionStorage.getItem('mahal_tab') || '');
+  if (want) sessionStorage.removeItem('mahal_tab');
+  const orders = await latestOrders(store, brand.id);
+  if (!orders.length) return empty('مفيش طلبات وصلت للبراند ده لسه. أول ما طلب ينزل من المتجر هيظهر هنا.');
+  return ordersTable({ store, brand, member, orders, pick: want && orders.some(o => o.channel === want[2]) ? want[2] : '' });
+}
+
 const PAGE = 40; // كل طلب بصور منتجاته، فالصفحة أقصر
-// channel: منصة واحدة (فاضي = كل المنصات بفلتر المنصة)
-export function ordersTable({ store, brand, member, orders, channel = '' }) {
+// channel: منصة واحدة (فاضي = كل المنصات بفلتر المنصة) · pick: الفلتر يفتح على منصة
+export function ordersTable({ store, brand, member, orders, channel = '', pick = '' }) {
   if (channel) orders = orders.filter(o => o.channel === channel);
   // جاي من رقم طلب في الشات: الجدول يفتح متفلتر على الطلب ده
   const q0 = sessionStorage.getItem('mahal_order_q') || ''; if (q0) sessionStorage.removeItem('mahal_order_q');
-  const state = { channel, status: '', q: q0, n: PAGE };
+  const state = { channel: channel || pick, status: '', q: q0, n: PAGE };
   // تغيير حالة طلب سلة من هنا: مدير النظام أو مدير التجهيز (نفس صلاحية السيرفر)
   const canSet = !!(member?.isAdmin || member?.isOwner || member?.brands?.[brand.id]?.modules?.fulfillment === 'manager');
   let statuses = null;

@@ -26,7 +26,8 @@ export const MODULES = [
     roles: ['viewer'], load: () => import('./tasks.js'),
   },
   {
-    // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة
+    // مش في القايمة لوحده: الطلبات جوه مساحة كل منصة في «المنصات» (قرار اسلام 22-12). القسم فاضل عشان الأدوار والتفعيل وقناة الشات واللينكات القديمة.
+    // مدير البراند بس: صفحة «الطلبات» لوحدها في قايمته (ordersPage في permissions.js، طلب اسلام 31-12)
     id: 'orders', under: 'channels', name: 'الطلبات', icon: '📦', scope: 'brand', status: 'live',
     requires: ['orders'], roles: ['viewer', 'fulfillment', 'manager'], load: () => import('./channels.js'),
   },
