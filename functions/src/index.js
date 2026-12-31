@@ -1398,6 +1398,7 @@ export const chatSend = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   const ref = db.doc(`${WS}/chats/${id}`);
   const doc = (await ref.get()).data() || null;
   if (!chat.canChat(me, id, doc)) throw new HttpsError('permission-denied', 'مش من حقك تكتب هنا.');
+  if (!chat.canPost(me, id, doc)) throw new HttpsError('permission-denied', 'الأخبار للقراية بس. اكتب في شات البراند.');
   const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
   if (info.kind === 'dm' && !info.members.every(e => members.some(m => m.email === e))) throw new HttpsError('failed-precondition', 'الشخص ده مش في الفريق.');
   const now = new Date();
@@ -1503,7 +1504,7 @@ export const chatUpload = onCall({ region: 'europe-west1', timeoutSeconds: 120, 
   const me = await chatMember(req);
   const id = String(req.data?.chatId || '');
   if (!chat.parseChatId(id)) throw new HttpsError('invalid-argument', 'محادثة مش معروفة.');
-  if (!chat.canChat(me, id, (await db.doc(`${WS}/chats/${id}`).get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
+  if (!chat.canPost(me, id, (await db.doc(`${WS}/chats/${id}`).get()).data() || null)) throw new HttpsError('permission-denied', 'مش من حقك.');
   const buf = Buffer.from(String(req.data?.data || ''), 'base64');
   const name = chat.cleanFileName(req.data?.name), type = String(req.data?.type || 'application/octet-stream').slice(0, 80);
   const bad = chat.checkUpload({ name, type, size: buf.length });
@@ -1612,11 +1613,12 @@ export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   let list = [...new Set([me.email, ...[].concat(req.data?.members || []).map(e => String(e).toLowerCase())])].filter(e => team.has(e));
   let id = req.data?.id;
   // اجتماع مكالمة: أي عضو يعمله من محادثة هو فيها، بأعضائها بس
-  let meeting = null;
+  let meeting = null, brandId = id ? null : chat.groupBrand(me, { brandId: req.data?.brandId });
   if (!id && req.data?.meeting === true) {
     const from = String(req.data?.from || '');
     const fdoc = chat.parseChatId(from)?.kind === 'group' ? (await db.doc(`${WS}/chats/${from}`).get()).data() || null : null;
     meeting = chat.meetingOf(me, { name, members: list, from }, fdoc, all);
+    brandId = chat.groupBrand(me, { from }, fdoc);
     if (meeting) ({ name, members: list } = meeting);
     if (meeting && req.data?.at) { meeting.at = chat.meetTime(req.data.at); if (!meeting.at) throw new HttpsError('invalid-argument', 'ميعاد الاجتماع لازم يكون جاي وفي خلال شهرين.'); }
   }
@@ -1628,7 +1630,7 @@ export const chatGroup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, 
   } else {
     if (!meeting && !chat.canMakeGroup(me)) throw new HttpsError('permission-denied', 'الجروبات بيعملها المديرين بس.');
     id = 'g~' + randomBytes(8).toString('hex');
-    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, ...(meeting ? { meeting: true, ...(meeting.at ? { meetAt: meeting.at } : {}) } : {}), lastAt: new Date(), lastText: meeting ? `${me.name || me.email} بدأ الاجتماع` : `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
+    await db.doc(`${WS}/chats/${id}`).set({ kind: 'group', name, members: list, createdBy: me.email, ...(brandId ? { brandId } : {}), ...(meeting ? { meeting: true, ...(meeting.at ? { meetAt: meeting.at } : {}) } : {}), lastAt: new Date(), lastText: meeting ? `${me.name || me.email} بدأ الاجتماع` : `${me.name || me.email} عمل الجروب`, lastFrom: me.email, lastName: me.name || '' });
   }
   return { id };
 });

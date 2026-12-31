@@ -260,3 +260,18 @@ test('معاينة اللينك: أول لينك، العناوين الداخل
   assert.equal(chat.parsePreview('<html></html>', 'https://x.com'), null);
   assert.equal(chat.parsePreview('<title>T</title><meta property="og:image" content="http://x.com/a.jpg">', 'https://x.com').img, undefined);
 });
+
+test('الأخبار (all): الكل يشوف، والمالك ومدير النظام بس اللي يكتبوا', () => {
+  assert.ok(chat.canPost(owner, 'all') && chat.canPost({ email: 'd@x.com', isAdmin: true }, 'all'));
+  assert.ok(canChat(bm, 'all') && !chat.canPost(bm, 'all') && !chat.canPost(sales, 'all'));
+  assert.ok(chat.canPost(sales, 'b~a') && !chat.canPost(sales, 'b~b'));
+});
+
+test('groupBrand: الجروب بياخد براند المكان اللي اتعمل منه، لو من حقه', () => {
+  assert.equal(chat.groupBrand(bm, { brandId: 'a' }), 'a');
+  assert.equal(chat.groupBrand(bm, { brandId: 'b' }), null);
+  assert.equal(chat.groupBrand(sales, { from: 'bm~a~sales' }), 'a');
+  assert.equal(chat.groupBrand(sales, { from: 'g~abcdef12' }, { brandId: 'a' }), 'a');
+  assert.equal(chat.groupBrand(sales, { brandId: 'a', from: 'all' }), null);
+  assert.equal(chat.groupBrand(bm, {}), null);
+});

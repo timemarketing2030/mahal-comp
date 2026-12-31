@@ -364,7 +364,7 @@ function demoStore() {
       const c = ((db.chats ||= {})[id] ||= {}); if (id.startsWith('dm~')) Object.assign(c, { kind: 'dm', members: id.split('~').slice(1) });
       Object.assign(c, { lastAt: at, lastText: text.slice(0, 140), lastFrom: user.email, lastName: name }); if (rest.mentions?.length) c.mentionAt = { ...(c.mentionAt || {}), ...Object.fromEntries(rest.mentions.map(e => [e, at])) }; save();
     },
-    async chatGroup({ id, name, members, meeting, at }) { id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), ...(meeting ? { meeting: true, ...(at ? { meetAt: at } : {}) } : {}), kind: 'group', name, members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
+    async chatGroup({ id, name, members, meeting, at, brandId, from }) { if (from) brandId = /^bm?~/.test(from) ? from.split('~')[1] : (db.chats || {})[from]?.brandId; const id0 = id; id ||= 'g~' + Math.random().toString(36).slice(2, 12); (db.chats ||= {})[id] = { ...(db.chats[id] || {}), ...(meeting ? { meeting: true, ...(at ? { meetAt: at } : {}) } : {}), kind: 'group', name, ...(!id0 && brandId ? { brandId } : {}), members: [...new Set([user.email, ...members])], createdBy: db.chats[id]?.createdBy || user.email, lastAt: new Date().toISOString(), lastText: 'اتعمل الجروب' }; save(); return { id }; },
     async chatPeople(chat) {
       // زي canChat في السيرفر: مع id المحادثة نرجّع اللي يقدروا يشوفوها بس
       const p = String(chat || '').split('~'), c = (db.chats || {})[chat];
