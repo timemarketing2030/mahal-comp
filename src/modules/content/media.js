@@ -13,6 +13,7 @@ import * as L from './library-model.js';
 import { openFile, filePic } from './work.js';
 import { send } from './upload.js';
 import * as PM from '../../shared/library-model.js';
+import { SLOTS, slotOf } from '../../shared/task-land.js';
 import { roleIn } from '../../core/permissions.js';
 
 const ICON = { video: '🎬', image: '🖼️', file: '📄' };
@@ -55,16 +56,16 @@ export async function render(ctx) {
           const plan = h('select', {}, h('option', { value: '' }, '—'), planMonths.map(m => h('option', { value: m, selected: it.plan === m }, M.monthName(m))));
           const camp = h('select', {}, h('option', { value: '' }, '—'), camps.map(c => h('option', { value: c.id, selected: it.campaign === String(c.id) }, c.name)));
           return { els: [field('المنتج', prod), field('تبع خطة شهر (اختياري)', plan), field('تبع كامبين (اختياري)', camp)], val: () => ({ product: prod.value.trim(), plan: plan.value, campaign: camp.value }) }; };
-        const classify = it => { const t = tags(it), sub = h('select', {}, [['final', 'نهائي'], ['raw', 'خام']].map(([v, l]) => h('option', { value: v, selected: it.sub === v }, l)));
+        const classify = it => { const t = tags(it), site = h('select', {}, h('option', { value: '' }, '—'), Object.entries(SLOTS).map(([k, s]) => h('option', { value: k, selected: it.section === 'site' && it.slot === k }, `${s.icon} ${s.name}`))), sub = h('select', {}, [['final', 'نهائي'], ['raw', 'خام']].map(([v, l]) => h('option', { value: v, selected: it.sub === v }, l)));
           const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); }, msg = h('p', { class: 'small', style: 'color:#b3261e' }), go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, 'احفظ');
-          go.onclick = () => { go.disabled = true; store.setMdoc(bid, 'content', 'media', it.id, { ...t.val(), sub: sub.value }).then(() => { close(); toast('اتحفظ ✓'); draw(); }).catch(e => { go.disabled = false; msg.textContent = '⚠️ ' + e.message; }); };
-          d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, `🗂️ مكان «${String(it.name).slice(0, 60)}»`), ...t.els, field('خام ولا نهائي', sub), go, msg); document.body.append(d); d.showModal(); };
+          go.onclick = () => { go.disabled = true; store.setMdoc(bid, 'content', 'media', it.id, { ...t.val(), sub: sub.value, ...(site.value ? { section: 'site', slot: site.value, banner: it.banner || it.id, bannerName: it.bannerName || it.name } : it.section === 'site' && it.slot ? { section: '' } : {}) }).then(() => { close(); toast('اتحفظ ✓'); draw(); }).catch(e => { go.disabled = false; msg.textContent = '⚠️ ' + e.message; }); };
+          d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, `🗂️ مكان «${String(it.name).slice(0, 60)}»`), ...t.els, field('بنر في واجهة الموقع (المقاس)', site), field('خام ولا نهائي', sub), go, msg); document.body.append(d); d.showModal(); };
         const card = it => { const thumb = filePic(it);
           const st = it.idea_id ? (STAGES[it.stage]?.[0] || OFF_STAGES[it.stage] || '') : it.status === 'published' ? 'اتنشر ✓' : '';
           const mine = !it.idea_id && it.own && !ro && (String(it.by_email).toLowerCase() === em || can('publisher') || can('approver'));
           return h('div', { class: 'md-card' }, h('button', { type: 'button', class: 'md-thumb wk-plain', title: 'افتح الملف', 'aria-label': 'افتح الملف', onclick: () => openFile(it) }, thumb),
             h('b', { class: 'small' }, String(it.title || it.name).slice(0, 70)),
-            h('div', { class: 'chips' }, h('span', { class: 'chip' }, it.sub === 'raw' ? 'خام' : 'نهائي'), it.blogger ? h('span', { class: 'chip' }, '🤳 ' + it.person) : null, it.campaign ? h('span', { class: 'chip' }, '📣 ' + (campName[it.campaign] || it.campaign).slice(0, 30)) : null, st ? h('span', { class: 'chip', style: /✓/.test(st) || it.stage === 'published' ? 'color:#1b7a3d' : '' }, st) : null),
+            h('div', { class: 'chips' }, h('span', { class: 'chip' }, it.sub === 'raw' ? 'خام' : 'نهائي'), it.section === 'site' ? h('span', { class: 'chip' }, SLOTS[it.slot] ? `${SLOTS[it.slot].icon} ${SLOTS[it.slot].name}` : '🏠 واجهة الموقع') : null, it.section === 'site' && it.w ? h('span', { class: 'chip', dir: 'ltr' }, `${it.w}×${it.h}`) : null, it.blogger ? h('span', { class: 'chip' }, '🤳 ' + it.person) : null, it.campaign ? h('span', { class: 'chip' }, '📣 ' + (campName[it.campaign] || it.campaign).slice(0, 30)) : null, st ? h('span', { class: 'chip', style: /✓/.test(st) || it.stage === 'published' ? 'color:#1b7a3d' : '' }, st) : null),
             h('div', { class: 'small muted' }, [it.idea_id, it.product, M.fmtSize(it.size), it.by, M.day(it.at)].filter(Boolean).join(' · ')),
             it.note ? h('div', { class: 'small' }, String(it.note)) : null,
             h('div', { class: 'ff-files' }, /^https:\/\//.test(String(it.url)) ? h('button', { class: 'btn small', onclick: () => openFile(it) }, '👁️ افتح') : null,
@@ -73,13 +74,13 @@ export async function render(ctx) {
         const img = (it, alt) => it ? filePic(it) : h('span', {}, alt);
         const nav = (sec, open = null) => { const s = L.SECTIONS.find(x => x.id === sec); Object.assign(f, { sec: sec || '', group: sec === f.sec && open != null ? f.group : s?.group || '', open, prod: null }); shown = 60; fill(); };
         const folder = x => h('button', { class: 'md-card md-folder', onclick: () => nav(f.sec, x.key) },
-          h('div', { class: 'md-thumb' }, img(x.items.find(i => i.file_id && i.kind !== 'file'), '📁')),
-          h('b', {}, String(x.label).slice(0, 70)), h('span', { class: 'small muted' }, [`${x.items.length} ملف`, x.pieces.length ? `${x.pieces.length} قطعة` : ''].filter(Boolean).join(' · ')));
+          h('div', { class: 'md-thumb' }, img(x.items.find(i => (i.file_id || i.thumb || i.section) && i.kind !== 'file'), '📁')),
+          h('b', {}, String(x.label).slice(0, 70)), h('span', { class: 'small muted' }, [f.sec === 'site' && f.group === 'banner' ? ['desktop', 'mobile'].map(k => (x.items.some(i => i.slot === k) ? '✓ ' : '✕ ') + SLOTS[k].name).join(' · ') : '', `${x.items.length} ملف`, x.pieces.length ? `${x.pieces.length} قطعة` : ''].filter(Boolean).join(' · ')));
         const pieceRow = p => h('div', { class: 'small md-piece' }, h('b', {}, String(p.final_idea || p.summary || p.id).slice(0, 90)), h('div', { class: 'muted' }, [p.id, p.content_type, p.product, M.day(p.publish_date), STAGES[p.stage]?.[0] || OFF_STAGES[p.stage]].filter(Boolean).join(' · ')));
         const match = i => [i.name, i.title, i.product, i.idea_id, i.note, i.by, i.person, campName[i.campaign]].join(' ').toLowerCase().includes(f.q.toLowerCase());
         const total = l => `${l.length} ملف` + (l.length ? ' · ' + M.fmtSize(l.reduce((a, i) => a + i.size, 0)) : '');
         // ملفات مترتبة بالنوع: فيديوهات نهائية، خام، صور، ملفات
-        const files = (list, why) => !list.length ? [empty(why)] : L.byType(list).flatMap(g => [h('h4', { class: 'md-h' }, g.label, h('span', { class: 'small muted' }, ` ${g.items.length}`)), h('div', { class: 'md-grid' }, g.items.slice(0, shown).map(card)),
+        const files = (list, why) => !list.length ? [empty(why)] : L.byType(list, f.sec === 'site' && f.open != null ? L.SIZES : undefined).flatMap(g => [h('h4', { class: 'md-h' }, g.label, h('span', { class: 'small muted' }, ` ${g.items.length}`)), h('div', { class: 'md-grid' }, g.items.slice(0, shown).map(card)),
           g.items.length > shown ? h('div', { style: 'text-align:center;margin-top:10px' }, h('button', { class: 'btn', onclick: () => { shown += 60; fill(); } }, `اعرض كمان (${g.items.length - shown})`)) : null].filter(Boolean));
         const tile = s => { const l = items.filter(s.test), locked = s.id === 'bloggers' && !infSee, n = L.folders(l, s.group, s.id === 'plans' || s.id === 'camps' ? { ideas, camps } : {}).filter(x => x.key).length;
           return h('button', { class: 'md-tile', onclick: () => nav(s.id) }, h('span', { class: 'md-ico' }, s.icon), h('b', {}, s.name), h('span', { class: 'small muted' }, s.hint),
@@ -122,18 +123,21 @@ export async function render(ctx) {
         // رفع عام (مش تبع قطعة): بيفتح على مكان الفولدر اللي انت فيه
         const upload = () => { const here = f.open ? { [f.group === 'plan' ? 'plan' : f.group]: f.group === 'product' ? items.find(i => L.keyOf(i, 'product') === f.open)?.product : f.open } : {};
           const file = h('input', { type: 'file', multiple: true }), tg = tags(here), sub = h('select', {}, [['final', 'نهائي'], ['raw', 'خام']].map(([v, l]) => h('option', { value: v, selected: (f.sec === 'raw') === (v === 'raw') }, l)));
+          const inSite = f.sec === 'site', bn = h('input', { maxlength: 140, placeholder: 'اسم البنر', value: inSite && f.open && f.group === 'banner' ? items.find(i => i.banner === f.open)?.bannerName || '' : '' }), bk = bn.value ? f.open : 'b' + Date.now().toString(36), was = bn.value;
+          const size = h('select', {}, h('option', { value: '' }, 'حسب شكل الصورة'), Object.entries(SLOTS).map(([k, s]) => h('option', { value: k }, `${s.icon} ${s.name}`)));
           const note = h('input', { placeholder: 'ملاحظة (اختياري)' }), log = h('div', {}), up = h('button', { class: 'btn primary', style: 'width:100%;margin-top:10px' }, '⬆️ ارفع على الدرايف');
           const d = h('dialog', { class: 'sw-dlg' }); let ok = 0; const close = () => { d.close(); d.remove(); if (ok) draw(); };
-          up.onclick = async () => { const list = [...file.files]; if (!list.length) { toast('اختار ملف الأول'); return; }
+          up.onclick = async () => { const list = [...file.files]; if (!list.length) { toast('اختار ملف الأول'); return; } if (inSite && !bn.value.trim()) { toast('اكتب اسم البنر'); return; }
+            const px = inSite ? await Promise.all(list.map(x => createImageBitmap(x).then(b => ({ w: b.width, h: b.height })).catch(() => ({})))) : [];
             up.disabled = true;
-            for (const x of list) { const bar = h('i', { style: 'width:0' }), line = h('div', { class: 'small' }, `⏳ ${x.name} (${M.fmtSize(x.size)})`, h('div', { class: 'camp-bar' }, bar)); log.append(line);
-              try { const meta = { sub: sub.value, ...tg.val(), note: note.value.trim() }; const fl = await send(api, x, { sub: meta.sub, product: meta.product, note: meta.note }, p => { bar.style.width = Math.round(p * 100) + '%'; });
+            for (const [n, x] of list.entries()) { const bar = h('i', { style: 'width:0' }), line = h('div', { class: 'small' }, `⏳ ${x.name} (${M.fmtSize(x.size)})`, h('div', { class: 'camp-bar' }, bar)); log.append(line);
+              try { const meta = { sub: sub.value, ...tg.val(), note: note.value.trim(), ...(inSite ? { section: 'site', banner: bn.value.trim() === was || !was ? bk : 'b' + Date.now().toString(36), bannerName: bn.value.trim(), slot: size.value || slotOf(px[n], px), ...px[n] } : {}) }; const fl = await send(api, x, { sub: meta.sub, product: meta.product, note: meta.note }, p => { bar.style.width = Math.round(p * 100) + '%'; });
                 await store.setMdoc(bid, 'content', 'media', 'L' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), { ...fl, ...meta, idea_id: '', month: new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 7), status: '', by_email: em, byName: String(me.v?.[1] || '') });
                 line.firstChild.textContent = `✅ ${x.name}`; ok++; }
               catch (e) { line.firstChild.textContent = `❌ ${x.name}: ${e.message}`; } }
             up.disabled = false; file.value = ''; if (ok) toast(`اترفع ${ok} ملف ✓`); };
           d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, '⬆️ ارفع ملف للمكتبة'), h('div', { class: 'small muted' }, 'للملفات العامة اللي مش تبع قطعة (أي حجم لحد 5 جيجا). ملفات القطع بتترفع من «مطلوب مني» وبتظهر هنا لوحدها.'),
-            field('الملفات', file), ...tg.els, field('خام ولا نهائي', sub), field('ملاحظة', note), up, log); document.body.append(d); d.showModal(); };
+            field('الملفات', file), ...(inSite ? [field('البنر', bn), field('المقاس', size)] : []), ...tg.els, field('خام ولا نهائي', sub), field('ملاحظة', note), up, log); document.body.append(d); d.showModal(); };
 
         root.replaceChildren(h('datalist', { id: 'mdProds' }, prods.map(n => h('option', { value: n }))),
           h('div', { class: 'md-top' }, h('input', { placeholder: '🔍 دوّر بالاسم أو المنتج أو رقم القطعة', value: f.q, class: 'md-q', oninput: e => { f.q = e.target.value.trim(); shown = 60; fill(); } }),

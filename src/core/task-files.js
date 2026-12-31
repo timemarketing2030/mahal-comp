@@ -3,6 +3,7 @@
 import { h, safeHref } from './ui.js';
 import { uiConfirm, uiError, uiForm } from './dialog.js';
 import { canAttach, embedUrl, fileBlock, swapPending, waitsFor, takesFiles } from '../shared/task-files.js';
+import { SLOTS, isSite, slotOf, slotsLeft } from '../shared/task-land.js';
 import { judgeBtns } from './task-stage.js';
 import { judgeStep, teamLeft } from '../shared/task-crew.js';
 import { followBox } from './task-crew.js';
@@ -18,6 +19,9 @@ const mb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' ميجا' : Math.max
 const marks = new Map();
 export const marked = t => [...(marks.get(t.id) || [])];
 
+// بنر «واجهة الموقع»: مقاس كل ملف (كمبيوتر أو موبايل)
+const slotText = k => `${SLOTS[k].icon} ${SLOTS[k].name}`;
+const slotTag = (t, f) => { const k = isSite(t) && slotOf(f, t.files); return k ? h('span', { class: 'tf-slot' }, slotText(k)) : null; };
 // شبكة الشغل. pick: المعتمد يعلّم اللي محتاج تعديل، drop(f): صاحبها يشيل
 export function filesGrid(t, { pick = false, drop = null, show = null, can = () => true } = {}) {
   const l = t.files || []; if (!l.length) return null;
@@ -26,7 +30,7 @@ export function filesGrid(t, { pick = false, drop = null, show = null, can = () 
     const seen = isImg(f) || isVid(f), href = safeHref(f.url), tag = f.redo ? h('span', { class: 'tf-tag red' }, '↩️ يتعدّل') : f.fresh && t.reworks ? h('span', { class: 'tf-tag green' }, 'جديد') : null;
     const open = h('a', { class: 'tf-open', href, target: '_blank', rel: 'noopener', title: f.name, onclick: e => { if (show && !e.ctrlKey && !e.metaKey) { e.preventDefault(); show(f); } else if (seen && !e.ctrlKey && !e.metaKey) { e.preventDefault(); viewFiles(l, f.id); } } },
       isImg(f) ? h('img', { src: f.thumb || f.url, alt: f.name, loading: 'lazy' }) : h('span', { class: 'tf-ic' }, icon(f)), isImg(f) ? null : h('small', { class: 'no-dialect', dir: 'auto' }, f.name), t.team?.length && f.byName ? h('small', { class: 'tf-by no-dialect', dir: 'auto' }, f.byName) : null);
-    const box = h('div', { class: 'tf-item' + (f.redo ? ' redo' : '') + (on.has(f.id) ? ' marked' : '') }, open, tag,
+    const box = h('div', { class: 'tf-item' + (f.redo ? ' redo' : '') + (on.has(f.id) ? ' marked' : '') }, open, tag, slotTag(t, f),
       drop && can(f) ? h('button', { type: 'button', class: 'tf-x', 'aria-label': 'امسح ' + f.name, onclick: () => drop(f) }, '✕') : null);
     if (pick && l.length > 1) box.append(h('button', { type: 'button', class: 'tf-mark', 'aria-pressed': String(on.has(f.id)), onclick: e => {
       on.has(f.id) ? on.delete(f.id) : on.add(f.id); marks.set(t.id, on); const v = on.has(f.id); box.classList.toggle('marked', v); e.currentTarget.setAttribute('aria-pressed', String(v)); e.currentTarget.textContent = v ? '✓ يتعدّل' : 'يتعدّل؟';
@@ -47,7 +51,7 @@ export function workView(t, { pick = false } = {}) {
     stage.replaceChildren(isImg(f) ? h('button', { type: 'button', class: 'tf-full', title: 'كبّرها', 'aria-label': 'كبّرها', onclick: () => viewFiles(l, f.id) }, h('img', { src: f.url, alt: f.name }))
       : isVid(f) ? h('video', { src: f.url, poster: f.thumb || null, controls: true, playsinline: true, preload: 'metadata', onerror: () => stage.replaceChildren(none('المتصفح مش بيشغّل النوع ده. افتح الأصل ونزّله.')) })
       : embed ? h('iframe', { src: embed, title: f.name, allow: 'fullscreen; autoplay', allowfullscreen: true, loading: 'lazy' }) : none(f.type === 'link' ? 'اللينك ده بيتفتح بره المنصة.' : 'الملف ده بيتفتح أو بينزل من الزرار.'));
-    bar.replaceChildren(h('b', { class: 'no-dialect', dir: 'auto' }, f.name), t.team?.length && f.byName ? h('small', { class: 'muted no-dialect', dir: 'auto' }, f.byName) : '', out, embed ? h('small', { class: 'muted' }, 'لو ماظهرش، افتح اللينك: محتاج يكون متشارك معاك.') : '');
+    bar.replaceChildren(slotTag(t, f) || '', h('b', { class: 'no-dialect', dir: 'auto' }, f.name), isSite(t) && f.w ? h('small', { class: 'muted', dir: 'ltr' }, `${f.w}×${f.h}`) : '', t.team?.length && f.byName ? h('small', { class: 'muted no-dialect', dir: 'auto' }, f.byName) : '', out, embed ? h('small', { class: 'muted' }, 'لو ماظهرش، افتح اللينك: محتاج يكون متشارك معاك.') : '');
     strip?.querySelectorAll('.tf-item').forEach((x, i) => x.classList.toggle('on', l[i] === f));
   };
   const strip = l.length > 1 ? filesGrid(t, { pick, show: f => { show(f); stage.scrollIntoView({ block: 'nearest' }); } }) : null;
@@ -59,16 +63,17 @@ export function workView(t, { pick = false } = {}) {
 export function uploadBox(store, t, { onChange = null, onBusy = null, me = t.assignee } = {}) { // me = صاحبها أو حد شغال معاه
   if (!canAttach(t, me)) return null;
   const box = h('div', { class: 'tf-box' }), st = h('small', { class: 'tf-st', role: 'status' });
-  const input = h('input', { type: 'file', multiple: true, class: 'tf-in', hidden: true, tabindex: -1, onchange: () => { const l = [...input.files]; input.value = ''; send(l); } });
-  let busy = false;
+  const input = h('input', { type: 'file', multiple: true, class: 'tf-in', hidden: true, tabindex: -1, onchange: () => { const l = [...input.files]; input.value = ''; send(l, slot); } });
+  let busy = false, slot = '';
+  const ask = k => { slot = k; input.click(); };
   const setBusy = v => { busy = v; onBusy?.(v); draw(); };
   const act = async run => { if (busy) return; setBusy(true); try { await run(); } catch (e) { uiError(e.message); } st.textContent = ''; setBusy(false); onChange?.(); };
-  const send = l => l.length && act(async () => {
+  const send = (l, k = '') => l.length && act(async () => {
     const bad = [];
     for (const [i, f] of l.entries()) {
       const no = fileBlock(f); if (no) { bad.push(`${f.name}: ${no}`); continue; }
       const say = p => { st.textContent = `⏳ بيترفع${l.length > 1 ? ` ${i + 1} من ${l.length}` : ''}… ${Math.round(p * 100)}%`; }; say(0);
-      try { t.files = await store.taskUpload(t.id, f, say); draw(); } catch (e) { bad.push(`${f.name}: ${e.message}`); }
+      try { t.files = await store.taskUpload(t.id, f, say, k); draw(); } catch (e) { bad.push(`${f.name}: ${e.message}`); }
     }
     if (bad.length) throw new Error('ماترفعش:\n' + bad.join('\n'));
   });
@@ -78,10 +83,11 @@ export function uploadBox(store, t, { onChange = null, onBusy = null, me = t.ass
   };
   const drop = async f => { if (busy || !await uiConfirm(`تمسح «${f.name}»؟ مش هيرجع تاني.`, { ok: 'امسح', danger: true })) return; act(async () => { t.files = (await store.call('taskFile', { action: 'drop', id: t.id, file: f.id })).files; }); };
   function draw() {
-    const redo = (t.files || []).filter(f => f.redo).length;
+    const redo = (t.files || []).filter(f => f.redo).length, site = isSite(t), left = site ? slotsLeft(t) : [];
     box.replaceChildren(...[filesGrid(t, { drop: busy ? null : drop, can: f => me === t.assignee || f.by === me }),
       redo ? h('small', { class: 'muted' }, swapPending(t.files) ? 'ارفع النسخة المعدّلة، واللي عليه «يتعدّل» هيتمسح لوحده لما تبعتها.' : 'اللي عليه «يتعدّل» هيتمسح لما تبعت الجديد.') : null,
-      h('div', { class: 'chips' }, h('button', { type: 'button', class: 'btn', disabled: busy, onclick: () => input.click() }, '📎 ', redo ? 'ارفع المعدّل' : t.files?.length ? 'ارفع كمان' : 'ارفع الشغل'), h('button', { type: 'button', class: 'btn', disabled: busy, onclick: link }, '🔗 لينك'), st), input].filter(Boolean));
+      site && left.length ? h('small', { class: 'muted' }, left.length > 1 ? 'البنر بمقاسين: واحد للكمبيوتر وواحد للموبايل.' : `ناقص مقاس ال${SLOTS[left[0]].name}.`) : null,
+      h('div', { class: 'chips' }, site ? Object.keys(SLOTS).map(k => h('button', { type: 'button', class: 'btn', disabled: busy, onclick: () => ask(k) }, slotText(k), left.includes(k) ? ': ارفعه' : ' ✓')) : null, h('button', { type: 'button', class: 'btn', disabled: busy, onclick: () => ask('') }, '📎 ', site ? 'ملف تاني' : redo ? 'ارفع المعدّل' : t.files?.length ? 'ارفع كمان' : 'ارفع الشغل'), h('button', { type: 'button', class: 'btn', disabled: busy, onclick: link }, '🔗 لينك'), st), input].filter(Boolean));
   }
   box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('over'); });
   box.addEventListener('dragleave', () => box.classList.remove('over'));
@@ -89,7 +95,9 @@ export function uploadBox(store, t, { onChange = null, onBusy = null, me = t.ass
   draw(); return box;
 }
 // قبل «ابعت للاعتماد»: طُلب بديل ومارفعش حاجة
-export const swapOk = async t => await teamOk(t) && (!swapPending(t.files) || uiConfirm('لسه مارفعتش النسخة المعدّلة. هتبعت نفس الشغل القديم زي ما هو؟', { ok: 'ابعته زي ما هو' }));
+export const swapOk = async t => await teamOk(t) && await sizesOk(t) && (!swapPending(t.files) || uiConfirm('لسه مارفعتش النسخة المعدّلة. هتبعت نفس الشغل القديم زي ما هو؟', { ok: 'ابعته زي ما هو' }));
+// بنر واجهة الموقع ناقص مقاس
+const sizesOk = async t => { const l = t.files?.length && isSite(t) ? slotsLeft(t) : []; return !l.length || uiConfirm(`البنر لسه ناقص مقاس ${l.map(k => `ال${SLOTS[k].name}`).join(' ومقاس ')}.`, { title: 'تبعته كده؟', ok: 'ابعته كده' }); };
 // فيه حد شغال معاه ولسه ماقالش خلصت
 const teamOk = async t => { const l = teamLeft(t).map(p => p.name || p.email); return !l.length || uiConfirm(`لسه ماخلصش: ${l.join('، ')}. لو بعتها دلوقتي مش هيقدروا يرفعوا إلا لو رجعت للتعديل.`, { title: 'تبعتها من غيرهم؟', ok: 'ابعتها' }); };
 

@@ -8,16 +8,31 @@ import { ago, stageLine, when } from './task-stage.js';
 import { taskCtx, taskTitle } from './task-card.js';
 import { filesGrid, uploadBox } from './task-files.js';
 import { MAX_TEAM, execBlock, onTeam, teamOf, turnOf } from '../shared/task-crew.js';
+import { takesFiles } from '../shared/task-files.js';
+import { PLACES, canLand, isMedia, isSite } from '../shared/task-land.js';
+import { canJudge } from './task-stage.js';
 
 const own = (text, tag = 'b') => h(tag, { class: 'no-dialect', dir: 'auto' }, text);
 const WHAT = { do: 'ينفّذ ويبعت الشغل', check: 'يراجع ويعتمد الأول', final: 'يعتمد نهائي' };
-// اللي نزّلها ← المنفّذ ← المتابع ← الاعتماد، واللي عليه الدور منوّر. من غير متابع: سطر الدور بس
+// اللي نزّلها ← المنفّذ ← المتابع ← الاعتماد، والمكان اللي بينزل فيه، واللي عليه الدور منوّر
+const landStep = t => {
+  const l = t.landed, k = l?.kind || t.land?.kind || (isSite(t) ? 'site' : (t.files || []).some(isMedia) && t.module !== 'products' ? 'library' : ''), d = l?.drive?.state, ok = l?.state === 'done' && (!d || d === 'done');
+  if (!t.brandId || k === 'none' || l?.state === 'none' || !(k || canLand(t))) return null;
+  return h('li', { class: ok ? 'ok' : t.approvedAt && l ? 'on' : '' }, h('small', {}, ok ? '✓ ' : '', 'بينزل في'), h('b', {}, PLACES[k]?.name || 'مكانه', d || ((k === 'library' || k === 'site') && !l) ? ' والدرايف' : ''));
+};
+// زرار الاعتماد مش ظاهر ليه؟ للي هيعتمد لما الدور ييجي عليه
+export function approveHint(t, member, me) {
+  if (t.cancelled || !takesFiles(t)) return null;
+  if (t.approvedAt) return h('p', { class: 'cr-now' }, '👍 الشغل اتعتمد ', h('small', { class: 'muted' }, '· ' + when(t.approvedAt)));
+  if (t.done || t.assignee === me || !canJudge({ ...t, done: true }, member, me)) return null;
+  return h('p', { class: 'cr-now' }, '👍 زرار «اعتمد» هيظهر لك هنا فوق أول ما ', own(t.assigneeName || t.assignee || ''), ' يبعت الشغل للاعتماد.');
+}
 export function crewStrip(t) {
-  const turn = turnOf(t), team = teamOf(t); if (!turn && !t.follow && !team.length) return null;
+  const turn = turnOf(t), team = teamOf(t), two = takesFiles(t) && !t.cancelled && String(t.by || '').includes('@') && t.by !== t.assignee, path = !!t.follow || two; if (!turn && !path && !team.length) return null;
   const at = turn?.what, done = !!t.approvedAt;
   const step = (k, label, name, ok) => h('li', { class: at === k ? 'on' : ok ? 'ok' : '', 'aria-current': at === k ? 'step' : null }, h('small', {}, ok && at !== k ? '✓ ' : '', label), own(name || ''));
   const real = String(t.by || '').includes('@') && t.by !== t.follow && t.by !== t.assignee;
-  return h('div', { class: 'cr' }, t.follow ? h('ol', { class: 'cr-l' }, step('do', 'المنفّذ', t.assigneeName || t.assignee, t.done), step('check', 'المتابع', t.followName || t.follow, !!t.followOkAt || done), real ? step('final', 'الاعتماد النهائي', t.byName || t.by, done) : null) : null,
+  return h('div', { class: 'cr' }, path ? h('ol', { class: 'cr-l' }, step('do', 'المنفّذ', t.assigneeName || t.assignee, t.done), t.follow ? step('check', 'المتابع', t.followName || t.follow, !!t.followOkAt || done) : null, real ? step('final', 'الاعتماد النهائي', t.byName || t.by, done) : null, landStep(t)) : null,
     turn ? h('p', { class: 'cr-now', role: 'status' }, '👉 الدور على ', own(turn.name), ' ', WHAT[turn.what], turn.since ? h('small', { class: 'muted' }, ' · ' + ago(turn.since)) : null) : null,
     team.length ? h('div', { class: 'cr-team' }, h('small', { class: 'muted' }, 'شغالين معاه:'), team.map(p => h('span', { class: 'pill' + (p.done ? ' green' : ''), title: p.done ? 'خلّص الجزء بتاعه' : 'لسه شغال' }, p.done ? '✓ ' : '', own(p.name || p.email, 'span')))) : null);
 }

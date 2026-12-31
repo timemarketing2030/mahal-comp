@@ -93,7 +93,7 @@ import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
 import { lander } from './task-land-fn.js';
-import { landView } from './task-land.js';
+import { landView, SLOTS } from './task-land.js';
 import { workRows, workWindow, withDoc, studioRow } from './task-work.js';
 import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, fixedDue, dueView } from './task-due.js';
 import { planSheetHandler } from './studio/sheet.js';
@@ -3031,7 +3031,7 @@ async function dropTaskFiles(id, files, parts = false) {
 // {action: 'work', id} = اللي صاحبها عمله في المنصة من ساعة ما استلمها (task-work.js)
 // get = الكارت الكامل: الخصائص والسجل، وcan = اللي يقدر يعمله فيها (task-edit.js)
 // الشغل المعتمد بينزل في مكانه (task-land-fn.js)
-const landing = lander({ db, WS, isBoss: m => ai.isBoss(m), readFile: async (id, f) => (await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/${f.id}`).download())[0] });
+const landing = lander({ db, WS, isBoss: m => ai.isBoss(m), readFile: async (id, f, part) => (await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/${f.id}`).download(part || {}))[0], fileSize: async (id, f) => Number((await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/${f.id}`).getMetadata())[0].size) || 0 });
 export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
   if (!isTaskId(id)) throw new HttpsError('invalid-argument', 'المهمة مش معروفة.');
@@ -3091,7 +3091,7 @@ async function taskFileRun(me, d, id) {
   const tb = Buffer.from(String(d.thumb || ''), 'base64'), hasThumb = tb.length > 0 && tb.length <= MAX_THUMB;
   if (hasThumb) await b.file(`task/${id}/${fid}.thumb`).save(tb, { resumable: false, contentType: 'image/jpeg', metadata: meta('thumb.jpg') });
   const px = v => Math.round(Math.min(Number(v) || 0, 30000));
-  const f = { id: fid, name, type, size, url: url(`task/${id}/${fid}`), ...(hasThumb ? { thumb: url(`task/${id}/${fid}.thumb`) } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), ...mine, at };
+  const f = { id: fid, name, type, size, url: url(`task/${id}/${fid}`), ...(hasThumb ? { thumb: url(`task/${id}/${fid}.thumb`) } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), ...(SLOTS[d.slot] ? { slot: d.slot } : {}), ...mine, at };
   try { return { files: await put(l => addFile(l, f)) }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
 }
 const STUDIO_ACT = { addIdea: 'ضافها', decide: 'قرّر فيها', save: 'عدّل فيها', advance: 'سلّم مرحلتها', sendBack: 'رجّعها للتعديل', reschedule: 'غيّر ميعادها', planEdit: 'عدّلها في الخطة', planDecide: 'راجعها في الخطة', campAdd: 'ضافها للكامبين', campNote: 'كتب عليها ملاحظة', ideaNote: 'كتب عليها ملاحظة' };
@@ -4406,9 +4406,13 @@ export const taskFollowup = onSchedule({ region: 'europe-west1', schedule: 'ever
       }
     } catch (e) { console.warn('taskFollowup chat', t.id, e.message); }
   }
-  // شغل اتعتمد ومانزلش في مكانه (الصفحة اتقفلت قبل ما يكمل)
-  await landing.sweep(t => notifyUsers([t.approvedBy], { type: 'task', key: 'taskland:' + t.id, title: `📍 حدد مكان الشغل المعتمد: ${t.title}`, body: 'افتح المهمة واختار ينزل فين.', link: '#/all/mytasks/task-' + t.id, brandId: t.brandId }, { email: 'system', name: 'المنصة' })).catch(e => console.warn('land sweep', e.message));
   console.log('taskFollowup', today, notes.length);
+});
+
+// شغل اتعتمد وماكملش نزول في مكانه أو نسخة على الدرايف (الصفحة اتقفلت، أو الدرايف ماردّش): بيكمّل لوحده
+export const taskDrive = onSchedule({ region: 'europe-west1', schedule: 'every 10 minutes', timeoutSeconds: 540, memory: '512MiB' }, async () => {
+  const tell = (t, title, body) => notifyUsers([t.approvedBy], { type: 'task', key: 'taskland:' + t.id, title: `${title}: ${t.title}`, body, link: '#/all/mytasks/task-' + t.id, brandId: t.brandId }, { email: 'system', name: 'المنصة' });
+  await landing.sweep({ ask: t => tell(t, '📍 حدد مكان الشغل المعتمد', 'افتح المهمة واختار ينزل فين.'), stuck: t => tell(t, '☁️ الشغل نزل ونسخته ماوصلتش الدرايف', t.error) });
 });
 
 export const morningBrief = onSchedule({ region: 'europe-west1', schedule: 'every day 08:00', timeZone: 'Asia/Riyadh', timeoutSeconds: 540, memory: '512MiB' }, async () => {

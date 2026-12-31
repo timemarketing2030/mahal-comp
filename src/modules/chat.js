@@ -1207,7 +1207,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
       }
     } catch { }
     drawPin(); seenKey = JSON.stringify(find(id)?.doc?.seen || {});
-    setTimeout(() => { msgs.scrollTop = msgs.scrollHeight; if (matchMedia('(min-width: 800px)').matches) input.focus(); }, 50);
+    setTimeout(() => { msgs.scrollTop = msgs.scrollHeight; if (!embed && matchMedia('(min-width: 800px)').matches) input.focus(); }, 50); // جوه كارت المهمة التركيز بيسحب الكارت لتحت ويخبّي الشغل
   }
 
   async function newDm() {
