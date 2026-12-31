@@ -217,7 +217,7 @@ test('شيت الخطة جدول واحد بترتيب الأيام، ويتقر
   const c = { ...M.blank(), type: 'ستوري', design: 'ستوري يومي', rid: 'r3' };
   const L = M.sheetLayout([a, b, c], 'خطة محتوى يناير 2027');
   assert.deepEqual(L.sections.map(x => [x.name, x.rows.length]), [['', 3]]);
-  assert.deepEqual(L.sections[0].rows.map(x => x[0]), ['السبت 2 يناير', 'الأحد 3 يناير', '']); assert.equal(L.widths.length, L.header.length); assert.equal(L.own, 12);
+  assert.deepEqual(L.sections[0].rows.map(x => x[0]), ['السبت 2 يناير', 'الأحد 3 يناير', '']); assert.equal(L.widths.length, L.header.length); assert.equal(L.own, 14);
   assert.equal(L.header[L.cols.product], 'المنتج أو المجموعة'); assert.ok(L.header[L.cols.rid].startsWith(M.SHEET_HEADS.rid));
   for (const hd of M.SHEET_HEADS.ensure) assert.ok(L.header.includes(hd));
   const reel = L.sections[0].rows[0], ci = k => M.G_COLS.findIndex(x => x[0] === k);
@@ -315,10 +315,20 @@ test('شيت الكاتب بشكل «نوع المحتوى / النص / المش
   assert.deepEqual([y.date, y.type, y.shoot], ['2027-01-03', 'ريل', 'تصوير']);
   assert.deepEqual(M.splitTov(y.tov), { text: 'المشهد الأول\nنص', hook: 'أول رشة\n\nاطلب', shots: 'المشهد الأول  0 إلى 3 ث\nماكرو' });
   const out = M.sheetLayout(r.rows, 'خ').sections[0].rows[1];
-  assert.deepEqual(out.slice(0, 9), ['الأحد 3 يناير', 'ريل', ...b.slice(2, 9)]);
+  assert.deepEqual(out.slice(0, 11), ['الأحد 3 يناير', 'ريل', '', 'عطر', '', ...b.slice(3, 9)]);
   const back = M.fromSheet(M.layoutTable(M.sheetLayout(r.rows, 'خ')), '2027-01').rows;
   for (const f of M.PL_F) assert.deepEqual(back.map(z => z[f]), r.rows.map(z => z[f]), f);
   const c = [...b]; c[7] = 'اليوم آخر فرصة\n\nمر علينا'; c[10] = 'مرجع الفكرة'; // كلام بيبدأ باسم عمود مايتحسبش صف عناوين
   assert.equal(M.fromSheet([head, a, c, b], '2027-01').rows.length, 3);
   assert.equal(M.sheetDays('2027-02').length, 28); assert.equal(M.sheetDate('الإثنين ٤ يناير ٢٠٢٧', '2027-01'), '2027-01-04'); assert.equal(M.sheetDate('كلام 4 حاجات', '2027-01'), '');
+});
+
+test('القسم والصورة في الشيت مساعدين للاختيار: القسم بيتملى من المتجر، والاتنين مابيتنقلوش للخطة', () => {
+  const prods = [{ name: 'عطر', cat: 'العطور' }, { name: 'عود', cat: 'الأعواد' }, { name: 'عطر 2', cat: 'العطور' }];
+  const L = M.sheetLayout([{ ...M.blank(), date: '2027-01-03', type: 'ريل', product: 'عطر', design: 'ف' }], 'خ', prods), C = L.cols, row = L.sections[0].rows[0];
+  assert.deepEqual([row[C.cat], row[C.product], row[C.img]], ['العطور', 'عطر', '']);
+  assert.deepEqual(M.sheetLists(L, '2027-01', prods)[C.cat], ['الأعواد', 'العطور']);
+  const only = L.header.map((_, i) => i === C.cat ? 'العطور' : i === C.type ? 'بوست' : ''); // قسم من غير أي محتوى مش سطر
+  const r = M.fromSheet([...M.layoutTable(L), only], '2027-01');
+  assert.deepEqual(r.unknown, []); assert.equal(r.rows.length, 1); assert.equal(r.rows[0].product, 'عطر'); assert.ok(!JSON.stringify(r.rows).includes('العطور'));
 });
