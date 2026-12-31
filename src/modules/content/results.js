@@ -51,7 +51,7 @@ export async function render(ctx) {
     const all = M.flatten(results, meta?.other, pieces), posts = M.inDays(all, ui.days), P = M.byPiece(posts), other = posts.filter(p => !p.piece), hot = posts.filter(p => M.levelOf(p.ratio) === 'hot').length, vs = posts.map(M.seen).filter(v => v != null);
     const bar = h('div', { class: 'chips seo-bar' }, [30, 90, 0].map(d => chip(ui.days === d, d ? `آخر ${d} يوم` : 'الكل', () => { ui.days = d; })), can ? h('button', { type: 'button', onclick: e => refresh(e.currentTarget) }, '🔄 حدّث') : null, meta?.at ? h('small', { class: 'muted' }, `آخر سحب ${when(meta.at)}`) : null);
     const errs = (meta?.errors || []).map(e => h('p', { class: 'small err' }, '⚠️ ' + e));
-    if (!all.length) return root.replaceChildren(bar, ...errs, h('div', { class: 'card' }, empty(meta?.accounts === 0 ? 'مفيش حسابات سوشيال متربطة بالبراند ده. مدير النظام يربطها من الإدارة ← حسابات السوشيال، والنتايج هتظهر هنا لوحدها.'
+    if (!all.length) return root.replaceChildren(bar, ...errs, h('div', { class: 'card' }, empty(meta?.accounts === 0 ? 'مفيش حسابات سوشيال متربطة بالبراند ده. مدير النظام يربطها من إدارة البراند ← السوشيال، والنتايج هتظهر هنا لوحدها.'
       : meta?.at ? 'لسه مفيش منشورات في آخر 90 يوم على الحسابات المتربطة.' : 'الأرقام بتتسحب لوحدها كل يوم الصبح. دوس «حدّث» عشان تسحبها دلوقتي.')));
     const dims = Object.entries(DIMS).filter(([, [, f]]) => posts.some(p => f(p) && p.ratio != null)); if (!dims.some(([k]) => k === ui.dim)) ui.dim = dims[0]?.[0] || 'kind';
     const G = M.groups(posts, DIMS[ui.dim][1]).slice(0, 10);

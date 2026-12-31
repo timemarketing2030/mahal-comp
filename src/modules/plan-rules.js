@@ -1,10 +1,12 @@
 // الإدارة ← قواعد خطة المحتوى: مواعيد الخطة والدفعات والتصوير والتذكير. القاعدة العامة في workspace.planRules (لكل البراندات والجديد)،
 // واللي البراند مخالف فيه في brand.modules.content بنفس المفاتيح. الحساب نفسه في content/times.js.
-import { h, card, empty, brandLogo } from '../core/ui.js';
+import { h, card } from '../core/ui.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import * as TM from './content/times.js';
 
+// البراندات اللي ليها قواعد غير العامة: لينك لمكان تعديلها
+export const ownRules = list => h('p', { class: 'small' }, list.length ? ['ليهم مواعيد خاصة: ', list.map((b, i) => [i ? '، ' : '', h('a', { href: `#/${b.id}/brandadmin/system` }, b.name)]), '.'] : 'كل البراندات ماشية على القاعدة العامة.', ' لتعديل براند لوحده: إدارة البراند ← إعدادات مدير النظام.');
 const riyadh = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
 const DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
 const dm = d => `${DAYS[new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
@@ -68,8 +70,9 @@ function form(T0, { save, label }) {
   return box;
 }
 
-export async function planRulesView({ store }) {
-  const [ws, all] = await Promise.all([store.workspace(), store.brands()]);
+// only = براند واحد (من «إدارة البراند»): قواعده الخاصة بس. من غيره = القاعدة العامة، وتحتها لينك للبراندات المخالفة
+export async function planRulesView({ store, only = null }) {
+  const [ws, all] = await Promise.all([store.workspace(), only ? [only] : store.brands()]);
   let general = ws?.planRules || {};
   const brands = all.filter(b => !b.archived && b.modules?.content?.enabled), box = h('div', { class: 'td-admin' }), openSet = new Set();
   const own = c => TM.RULE_KEYS.some(k => c?.[k] !== '' && c?.[k] != null);
@@ -87,14 +90,15 @@ export async function planRulesView({ store }) {
       openSet.delete(b.id);
       try { await put(b, v === 'off' ? { planOff: true } : { ...clear, planOff: undefined }, v === 'off' ? 'وقّف مواعيد خطة المحتوى' : 'رجّع خطة المحتوى للقاعدة العامة'); undoToast(`${b.name}: ${v === 'off' ? 'مواعيد الخطة وقفت' : 'رجع للقاعدة العامة'}`, () => put(b, back, 'رجّع قواعد خطة المحتوى')); } catch (x) { uiError(x.message); }
     } }, [['same', 'زي القاعدة العامة'], ['own', 'قواعد خاصة'], ['off', 'مالوش خطة شهرية']].map(([k, l]) => h('option', { value: k, selected: k === mode }, l)));
-    return h('div', { class: 'pr-brand' }, h('div', { class: 'pr-row' }, h('b', { class: 'pr-l' }, brandLogo(b, 20), ' ', b.name), h('span', { class: 'pr-f' }, pick)),
+    return h('div', { class: 'pr-brand' }, h('div', { class: 'pr-row' }, h('b', { class: 'pr-l' }, 'المواعيد'), h('span', { class: 'pr-f' }, pick)),
       mode === 'own' ? form(T, { label: `احفظ قواعد ${b.name}`, save: r => put(b, r, 'عدّل قواعد خطة المحتوى') }) : null);
   };
   function draw() {
+    if (only) return box.replaceChildren(h('h4', {}, '⏰ خطة المحتوى'), brandRow(only));
     box.replaceChildren(
       card('⏰ القاعدة العامة لخطة المحتوى', h('p', { class: 'muted small' }, 'بتمشي على كل البراندات، وأي براند جديد بياخدها لوحده.'), form(TM.planTimes(general), { label: 'احفظ القاعدة العامة', save: r => saveGeneral(r, 'عدّل القاعدة العامة لخطة المحتوى') }),
         h('p', { class: 'muted small' }, 'التعديل بيمشي على الخطط اللي هتتعتمد بعد كده. الخطة اللي اتعتمدت مواعيدها ثابتة، ولو عايزها تتغيّر افتحها في الاستوديو ودوس «وزّع المواعيد من جديد».')),
-      card('البراندات', ...(brands.length ? brands.map(brandRow) : [empty('مفيش براند استوديو المحتوى مفعّل فيه.')])));
+      ownRules(brands.filter(b => b.modules.content.planOff || own(b.modules.content))));
   }
   draw();
   return box;

@@ -7,6 +7,9 @@ import { ownerCan, isBrandOwner } from '../core/permissions.js';
 import { CONNECTORS, CONNECTOR_KINDS, CONNECT_FIELDS } from '../connectors/index.js';
 import { channelRow, channelReturnNotice, statusOf } from './channel-connect.js';
 import { adsLinks, socialLinks } from './brand-links.js';
+import { sharedAds, sharedSocial } from './brand-shared.js';
+import { connectStatusView, statusData } from './connect-status.js';
+import { brandStatus } from './connect-status-model.js';
 import { storeReportsLink } from './admin-store-reports.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { googleConnectView } from './google-connect.js';
@@ -27,7 +30,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
   const enabled = id => b.modules?.[id]?.enabled === true;
   const ask = (name, data) => store.call(name, data).then(v => ({ v }), e => ({ e }));
   const D = {}; // بيانات كل صفحة: بتتقري مرة وبتتعاد بعد أي تغيير
-  const get = { ads: () => ask('adPlatforms', { scope: b.id }), social: () => ask('socialConnect', { action: 'status', scope: b.id }),
+  const get = { status: () => statusData(store), ads: () => ask('adPlatforms', { scope: b.id }), social: () => ask('socialConnect', { action: 'status', scope: b.id }),
     team: () => ask('brandTeam', { action: 'list', brandId: b.id }), roles: () => ask('brandTeam', { action: 'sets', brandId: b.id }) };
   const data = (k, fresh) => D[k] && !fresh ? D[k] : (D[k] = get[k]());
   const count = (n, one, many, none) => n ? { ok: true, text: n === 1 ? one : `${n} ${many}` } : { ok: false, text: none };
@@ -38,9 +41,10 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     traits && ['traits', '🎨', 'خصائص البراند', async () => { const n = await tipsCount({ brand: b, member, team: people() }); return n ? { ok: false, text: n === 1 ? 'اقتراح واحد ليك' : n === 2 ? 'اقتراحين ليك' : `${n} ${n < 11 ? 'مقترحات' : 'مقترح'} ليك` } : { ok: true, text: 'مظبوطة' }; }],
     (connect || watch) && ['store', '🛍️', 'المتجر والدفع والشحن', async () => { const on = b.channels.filter(c => KINDS.includes(CONNECTORS[c.type]?.kind)), err = on.filter(c => statusOf(c) === 'error').length;
       return err ? { ok: false, warn: true, text: `${err} فيها مشكلة` } : count(on.filter(c => statusOf(c) === 'live').length, 'قناة متوصلة', 'قنوات متوصلة', 'لسه مفيش حاجة متوصلة'); }],
-    connect && enabled('ads') && ['ads', '📊', 'الإعلانات', async () => { const r = await data('ads'); if (r.e) return bad; const n = r.v.platforms.filter(p => p.status === 'error').length; return n ? { ok: false, warn: true, text: `${n} فيها مشكلة` } : count(r.v.platforms.flatMap(p => p.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصلة'); }],
-    connect && (enabled('inbox') || enabled('content')) && ['social', '📱', 'السوشيال', async () => { const r = await data('social'); return r.e ? bad : count(r.v.conns.flatMap(c => c.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصل'); }],
-    connect && enabled('seo') && ['google', '🔎', 'جوجل والمقالات', async () => { const s = b.modules.seo || {}; return count([s.gscSite, s.gaProperty].filter(Boolean).length, 'خدمة متوصلة', 'خدمات متوصلة', 'مش متوصل'); }],
+    admin && ['status', '🔌', 'حالة الربط', async () => { const s = brandStatus(b, await data('status')); return s.warn ? { ok: false, warn: true, text: `${s.warn} فيه مشكلة` } : { ok: !s.off, text: s.off ? `${s.off} ناقص` : 'كله مربوط' }; }],
+    connect && (admin || enabled('ads')) && ['ads', '📊', 'الإعلانات', async () => { const r = await data('ads'); if (r.e) return bad; const n = r.v.platforms.filter(p => p.status === 'error').length; return n ? { ok: false, warn: true, text: `${n} فيها مشكلة` } : count(r.v.platforms.flatMap(p => p.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصلة'); }],
+    connect && (admin || enabled('inbox') || enabled('content')) && ['social', '📱', 'السوشيال', async () => { const r = await data('social'); return r.e ? bad : count(r.v.conns.flatMap(c => c.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصل'); }],
+    connect && (admin || enabled('seo')) && ['google', '🔎', 'جوجل والمقالات', async () => { const s = b.modules.seo || {}; return count([s.gscSite, s.gaProperty].filter(Boolean).length, 'خدمة متوصلة', 'خدمات متوصلة', 'مش متوصل'); }],
     connect && enabled('fulfillment') && ['invoice', '🧾', 'الفاتورة', async () => taxReady(b.invoice) ? { ok: true, text: 'فاتورة ضريبية' } : { ok: false, text: 'اكتب بيانات الضريبة' }],
     ['team', '👥', 'الفريق', async () => { const r = await data('team'); return r.e ? bad : count(r.v.length, 'شخص واحد', 'في الفريق', 'مفيش حد لسه'); }],
     roles && ['roles', '🎭', 'الأدوار', async () => { const r = await data('roles'); return r.e ? bad : count(r.v.sets.length, 'دور جاهز', 'أدوار جاهزة', 'اعمل أول دور'); }],
@@ -60,7 +64,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
   const paintNav = () => nav.replaceChildren(...PAGES.map(tile));
   const reload = async () => { const list = await store.brands(member).catch(() => []); Object.assign(b, list.find(x => x.id === b.id) || {}); };
   // بعد أي تغيير: البيانات تتقري من جديد والصفحة تتعاد
-  const redraw = async (k = page) => { delete D[k]; await reload(); await draw(); };
+  const redraw = async (k = page) => { delete D[k]; delete D.status; await reload(); await draw(); };
 
   const setup = async (d, what) => { try { const r = await store.call('brandSetup', { brandId: b.id, ...d }); b.channels = r.channels; await draw(); return true; } catch (e) { uiError(e.message); if (what) await redraw(); return false; } };
   function storePage() {
@@ -82,12 +86,15 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
       try { at.replaceChildren(await (await import('./admin.js')).memberBox({ store: { ...store, saveMember: async (...a) => { const y = scrollY; await store.saveMember(...a); await reload(); scrollTo(0, y); } }, user, brand: b, email: p.email, locked: p.locked, onChange: () => { delete D.team; paintNav(); return reload(); } })); }
       catch (e) { at.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + e.message)); } busy = false; };
     return h('details', { class: 'rules-group', open: cards.has(p.email), ontoggle: e => { if (e.target !== e.currentTarget) return; if (e.target.open) { cards.add(p.email); fill(); } else cards.delete(p.email); } }, h('summary', {}, '👤 بياناته ودخوله وصلاحياته الخاصة'), at); };
+  // لمدير النظام: حسابات الدخول المشترك وOneUp، والاختيار جنب كل حساب. لو ماحمّلتش، ربط البراند نفسه بيفضل شغال
+  const shared = async (get, list) => { if (!admin || ro) return {}; try { return await get({ store, brand: b, redraw, skip: new Set(list.flatMap(p => p.accounts).map(a => a.key)) }); } catch (e) { return { box: card('الدخول المشترك', h('p', { class: 'small err' }, '⚠️ ' + e.message)) }; } };
   const VIEW = {
+    status: async () => connectStatusView({ brand: b, data: await data('status'), go: id => { page = last[b.id] = id; draw(); } }),
     traits: () => traitsView({ store, member, brand: b, team: people(), ro, onChange: paintNav, refresh }),
     store: storePage,
-    ads: async () => { const r = await data('ads'); return r.e ? empty('⚠️ ' + r.e.message) : adsLinks({ store, brand: b, list: r.v.platforms, redraw }); },
-    social: async () => { const r = await data('social'); return r.e ? empty('⚠️ ' + r.e.message) : socialLinks({ store, brand: b, conns: r.v.conns, redraw }); },
-    google: () => googleConnectView({ store, only: b }),
+    ads: async () => { const r = await data('ads'); if (r.e) return empty('⚠️ ' + r.e.message); const s = await shared(sharedAds, r.v.platforms); return h('div', {}, adsLinks({ store, brand: b, list: r.v.platforms, redraw, shared: s.tool }), s.box); },
+    social: async () => { const r = await data('social'); if (r.e) return empty('⚠️ ' + r.e.message); const s = await shared(sharedSocial, r.v.conns); return h('div', {}, socialLinks({ store, brand: b, conns: r.v.conns, redraw, shared: s.tool }), s.box); },
+    google: () => googleConnectView({ store, brand: b }),
     invoice: () => invoiceView({ store, brand: b, onChange: paintNav }),
     team: () => { const view = teamView({ more: (admin || watch) && !user?.realEmail ? personCard : undefined, store, member, brand: b, user, ro, onChange: () => { delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }); if (!admin && !watch) return view;
       const extras = h('div'); teamExtras({ store, brand: b, redraw }).then(x => extras.replaceChildren(x)).catch(() => {}); return h('div', {}, view, extras); },
@@ -107,5 +114,5 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     body.addEventListener('change', e => e.stopPropagation(), true);
   }
   await reload(); draw();
-  return h('div', { class: 'brandadmin' }, admin || watch ? h('p', { class: 'small' }, h('a', { href: '#/all/admin/brands' }, '→ كل البراندات')) : null, h('p', { class: 'muted small' }, admin ? `كل إعدادات ${b.name} هنا. مالك البراند بيشوف نفس الصفحات ما عدا «إعدادات مدير النظام». الربط من هنا بيبقى للبراند ده لوحده.` : watch ? `👀 إعدادات ${b.name} عندك قراية بس، والتعديل من مدير النظام.` : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
+  return h('div', { class: 'brandadmin' }, admin || watch ? h('p', { class: 'small' }, h('a', { href: '#/all/admin/brands' }, '→ كل البراندات')) : null, h('p', { class: 'muted small' }, admin ? `كل إعدادات ${b.name} هنا. مالك البراند بيشوف نفس الصفحات ما عدا «حالة الربط» و«إعدادات مدير النظام». الربط من هنا بيبقى للبراند ده لوحده.` : watch ? `👀 إعدادات ${b.name} عندك قراية بس، والتعديل من مدير النظام.` : `كل اللي هنا يخص ${b.name} بس: ظبّط شكله وأقسامه، وصّل حساباتك، وضيف فريقك، ووزّع الأدوار.`), nav, body);
 }

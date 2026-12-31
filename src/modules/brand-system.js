@@ -6,7 +6,9 @@ import { uiConfirm, uiError } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
 import { studioNative } from '../core/remote.js';
 import { CONNECTORS, CONNECTOR_KINDS, CAPABILITY_LABELS, brandHas } from '../connectors/index.js';
-import { guidesPage } from '../connectors/guides.js';
+import { routinesView } from './todo-admin.js';
+import { taskRulesView } from './task-rules.js';
+import { planRulesView } from './plan-rules.js';
 import { RULE_GROUPS, RULE_DEFAULTS } from '../core/rules.js';
 import { FIELDS } from '../shared/brand-traits.js';
 import { MODULES, modLabel, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, BRAND_OWNER_HELP, SECRETARY_HELP } from './index.js';
@@ -67,13 +69,15 @@ export function systemView({ store, brand: b, redraw, refresh, onArchive }) {
     h('option', { value: '' }, '+ إضافة منصة / قناة'),
     Object.entries(CONNECTOR_KINDS).filter(([k]) => k !== 'ads').map(([k, l]) => h('optgroup', { label: l }, Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([id, c]) => h('option', { value: id }, c.name)))));
 
+  const dates = h('div', {}, h('p', { class: 'muted small' }, 'بيحمّل…'));
+  Promise.all([taskRulesView({ store, only: b }), b.modules.content?.enabled ? planRulesView({ store, only: b }) : null]).then(l => dates.replaceChildren(...l.filter(Boolean)), e => dates.replaceChildren(h('p', { class: 'small err' }, '⚠️ ' + e.message)));
   return h('div', {},
     card('📏 قواعد الشغل', rulesBox(b, store, redraw)),
+    card('⏰ المواعيد', h('p', { class: 'muted small' }, 'ماشي على القاعدة العامة لحد ما تختار غيرها للبراند ده.'), dates),
     card('🧩 الأقسام وإعداداتها', h('p', { class: 'muted small' }, 'القفل هنا بيوقف القسم خالص في البراند ده. لو عايز تخفيه من القايمة بس، اقفله من «خصائص البراند».'), mods, fields),
     card('💬 قنوات الرسايل والنشر', extra.length ? h('ul', { class: 'list' }, extra.map(([ch, i]) => channelRow(ch, i, cx))) : h('p', { class: 'muted small' }, 'لسه مفيش حاجة هنا.'), add,
       h('p', { class: 'muted small' }, 'المتجر والدفع والشحن بيظهروا في صفحتهم. من هنا تقدر كمان تضيف حساب تاني لنفس المنصة.')),
     card('🗂️ الملفات والباك أب', storageBox(b, redraw, store)),
-    card('📘 دليل الربط', fold('guide', 'خطوات كل منصة، والمنصات اللي بندعمها', guidesPage(), connectors())),
     card('🏷️ المعرّف والأرشفة',
       h('p', {}, 'المعرّف: ', h('code', {}, b.id), h('small', { class: 'muted' }, ' (ثابت لأنه مربوط بالبيانات واللينكات)')),
       b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
@@ -124,14 +128,33 @@ export async function teamExtras({ store, brand: B, redraw }) {
       h('thead', {}, h('tr', {}, h('th', {}, 'القسم'), h('th', {}, 'الأدوار'))),
       h('tbody', {}, enabled.map(mod => h('tr', {}, h('th', { scope: 'row' }, mod.icon, ' ', modLabel(B, mod)),
         h('td', { class: 'small' }, mod.roles.map(r => h('div', {}, h('b', {}, ROLE_LABELS[r] || r), ': ', ROLE_HELP[mod.id]?.[r] || '—')))))))));
-  return h('div', {}, help, suggest);
+  const more = h('details', { class: 'rules-group', ontoggle: e => { if (e.target === more && more.open && !more.dataset.on) { more.dataset.on = 1; routinesView({ store, only: B }).then(x => more.append(x), er => more.append(h('p', { class: 'small err' }, '⚠️ ' + er.message))); } } },
+    h('summary', {}, '✅ بنود زيادة في «قايمة النهارده» لشخص معيّن'), h('p', { class: 'muted small' }, 'بتتزوّد على بنود دوره في البراند ده.'));
+  return h('div', {}, help, more, suggest);
 }
 // الأدوار اتغيّرت من فريق البراند: تطبيق المبيعات والاستوديو ياخدوا التوزيع الجديد
 export const syncTeams = (store, B) => { if (B.modules?.sales?.enabled) syncSales(store, B); syncStudio(store, B); };
 
+// سطر باك أب: آخر نسخة، والشيت، و«باك أب دلوقتي». للبراند (الملفات والباك أب) وللمنصة (الإدارة)
+export function backupLine(store, s, id, name, sheet, noSheet) {
+  const when = t => t ? new Date(t).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : 'لسه';
+  const msg = h('span', { class: 'small' });
+  const run = h('button', { onclick: async () => {
+    run.disabled = true; msg.textContent = ' بينسخ… (البراند الكبير بياخد دقايق، والسيرفر بيكمل لوحده لو قفلت الصفحة)';
+    try { const r = (await store.call('backupNow', { id }))[id]; msg.textContent = r?.ok ? ` ✓ ${r.tabs} تاب، ${r.rows} صف` : ' ⚠️ ' + (r?.error || 'ماكملش'); }
+    catch (e) { msg.textContent = ' ⚠️ ' + e.message + ' — حدّث الصفحة بعد شوية وشوف آخر نسخة.'; }
+    run.disabled = false;
+  } }, 'باك أب دلوقتي');
+  return h('li', {},
+    h('div', {}, h('b', {}, name), ' ', s.at ? h('span', { class: s.ok ? 'muted small' : 'small err' }, s.ok ? `✓ آخر نسخة ${when(s.at)} · ${s.tabs || 0} تاب · ${s.rows || 0} صف` : `⚠️ ${when(s.at)}: ${s.error || 'ماكملش'}${s.failed?.length ? ' (التابات: ' + s.failed.join('، ') + ')' : ''}`) : h('span', { class: 'muted small' }, 'لسه مااتعملش باك أب')),
+    h('div', { class: 'chips' }, sheet?.url ? h('a', { href: sheet.url, target: '_blank', rel: 'noopener', class: 'btn' }, '🗂️ افتح الشيت') : noSheet, run, msg),
+    s.index?.length ? h('details', {}, h('summary', { class: 'small' }, 'التابات'), h('ul', { class: 'small' }, s.index.map(e => h('li', {}, `${e.tab}: ${e.rows} صف`, e.truncated ? ` (أول 20000 من ${e.truncated})` : '', e.note ? ` (${e.note})` : '')))) : null);
+}
+
 // فولدر البراند على الدرايف: الملفات (صور، فيديوهات) والباك أب بس. البيانات نفسها على Firebase.
 function storageBox(b, redraw, store) {
-  const st = b.storage;
+  const st = b.storage, copy = h('div');
+  store.backupStatus().catch(() => []).then(l => copy.replaceChildren(h('ul', { class: 'list' }, backupLine(store, l.find(x => x.id === b.id) || {}, b.id, 'باك أب البراند', null, null))));
   const msg = h('span', { class: 'small' });
   const btn = h('button', { class: 'btn', onclick: async () => {
     btn.disabled = true; msg.textContent = ' بيجهّز…';
@@ -142,13 +165,13 @@ function storageBox(b, redraw, store) {
   return h('div', {},
     st ? h('div', { class: 'chips' }, link(st.folder, '📁 فولدر البراند'), link(st.products, '🖼️ صور المنتجات'), link(st.content, '🎬 المحتوى'), link(st.sheet, '🗂️ شيت الباك أب'))
       : h('p', { class: 'muted small' }, 'لسه مفيش فولدر للبراند ده على الدرايف.'),
-    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس بتتحدّث كل يوم لوحدها لكل الأقسام (الإدارة ← الباك أب).'),
+    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس بتتحدّث كل يوم لوحدها لكل الأقسام.'),
     st ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.autoShare === true, onchange: async e => {
       const on = e.target.checked; msg.textContent = ' بيحدّث المشاركة…';
       try { await store.call('syncShares', { brandId: b.id, enable: on }); st.autoShare = on; msg.textContent = on ? ' ✓ الفولدرات اتشاركت مع الفريق حسب أدوارهم' : ' ✓ وقفت المشاركة التلقائية'; }
       catch (x) { msg.textContent = ' ⚠️ ' + x.message; e.target.checked = !on; }
     } }), ' شارك الفولدرات تلقائيًا مع إيميلات الفريق حسب أدوارهم (المنتجات ← صور المنتجات، المحتوى ← المحتوى، الباك أب ← المديرين بس)') : null,
-    h('div', {}, btn, msg));
+    h('div', {}, btn, msg), copy);
 }
 
 // قواعد الشغل للبراند (brand.rules): القيمة الحالية + الاختيارات المقترحة. السيرفر بيطبّق اللي عليه «✓ متطبّقة».
@@ -204,11 +227,4 @@ function couponPerEmployee(b, store, draft, save) {
         } })))) : h('small', { class: 'muted' }, 'مفيش موظفين مبيعات في البراند ده لسه.'));
   }).catch(() => box.replaceChildren(h('small', { class: 'err' }, 'مقدرتش أجيب الفريق.')));
   return box;
-}
-
-function connectors() {
-  return h('div', { class: 'grid bs-kinds' }, Object.entries(CONNECTOR_KINDS).map(([k, l]) => card(l,
-    h('ul', { class: 'list' }, Object.entries(CONNECTORS).filter(([, c]) => c.kind === k && !c.hidden).map(([, c]) =>
-      h('li', {}, h('span', {}, c.icon, ' ', h('b', {}, c.name)),
-        h('small', { class: 'muted' }, c.capabilities.map(x => CAPABILITY_LABELS[x] || x).join('، '))))))));
 }

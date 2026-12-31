@@ -98,6 +98,7 @@ function demoStore() {
       if (name === 'callToken') throw new Error('المكالمات بتشتغل على المنصة الحقيقية بس.');
       if (name === 'brandTeam') return (await import('../demo/brand-owner.js')).demoTeam(db, user, data, save);
       if (name === 'brandSetup' || (data?.scope && ['adPlatforms', 'adAccountSet', 'adPullNow', 'adOAuthStart', 'socialConnect'].includes(name))) return (await import('../demo/brand-owner.js')).demoSetup(db, user, name, data, save);
+      if (name === 'adPlatforms' || name === 'adAccountSet') return (await import('../demo/brand-owner.js')).demoSharedAds(db, name, data, save);
       if (name === 'seoConnect') { const S = db.brands.find(x => x.id === data.brandId)?.modules?.seo || {}; return data.action === 'info' ? { gscSite: S.gscSite || '', gaProperty: S.gaProperty || '', canSave: true, email: 'demo@example.com' } : { gsc: { ok: false, error: 'الربط بيشتغل على المنصة الحقيقية بس.' } }; }
       if (name === 'memberPhone') {
         if (data.action === 'password') return { email: data.email, phone: db.members.find(m => m.email === data.email)?.phone };

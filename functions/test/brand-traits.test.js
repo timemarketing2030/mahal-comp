@@ -99,3 +99,12 @@ test('إعدادات البراند مابتتكررش في «الإدارة»: 
   assert.ok(links.length > 10 && links.every(l => pages.includes(l)), links.filter(l => !pages.includes(l)).join());
   assert.ok(!/saveBrand\(b,/.test(admin.replace(/await store\.saveBrand\(\{[^\n]*/g, '')));
 });
+
+test('«الإدارة» مافيهاش ربط أو توزيع حسابات لبراند: التطبيقات والمفاتيح بس ولمدير النظام، والتوزيع في «إدارة البراند»', async () => {
+  const { readFileSync } = await import('node:fs'), read = f => readFileSync(new URL('../../src/modules/' + f, import.meta.url), 'utf8');
+  const nav = read('admin.js').match(/const NAV = \[[\s\S]*?\n\];/)[0], ids = [...nav.matchAll(/\['(\w+)', '/g)].map(m => m[1]);
+  assert.deepEqual(['ads', 'social', 'google', 'connstatus'].filter(x => ids.includes(x)), []);
+  assert.ok(['apps', 'calls', 'ai', 'plugins'].every(x => ids.includes(x)) && /const KEYS = \['apps', 'calls', 'ai', 'plugins'\]/.test(read('admin.js')));
+  assert.ok(!/adAccountSet|action: 'assign'/.test(read('platform-apps.js')) && /adAccountSet/.test(read('brand-shared.js')));
+  assert.ok(!/const leads = [^\n]*follower/.test(read('admin.js')), 'متابع الفريق دور جوه البراند');
+});

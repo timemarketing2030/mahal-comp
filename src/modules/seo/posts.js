@@ -12,7 +12,7 @@ const ST = { publish: ['منشور', 'green'], draft: ['مسودة', 'orange'], 
 const pill = s => h('span', { class: 'pill ' + (ST[s]?.[1] || '') }, ST[s]?.[0] || s);
 const st = { q: '', show: 'all' };
 export const hasPosts = brand => (brand.channels || []).some(c => c.type === 'woocommerce');
-export const NOT_ON = () => h('div', { class: 'card' }, h('b', {}, 'الموقع مش متربط بالمنصة لسه.'), h('p', { class: 'muted' }, 'الربط مرة واحدة من مدير النظام: الإدارة ← جوجل (سيرش كونسول وأناليتكس) ← «اربط المقالات والأقسام».'));
+export const NOT_ON = () => h('div', { class: 'card' }, h('b', {}, 'الموقع مش متربط بالمنصة لسه.'), h('p', { class: 'muted' }, 'الربط مرة واحدة من مدير النظام: إدارة البراند ← جوجل والمقالات ← «اربط المقالات والأقسام».'));
 const act = ({ store, brand }, data) => siteCall(store, 'seoPosts', { brandId: brand.id, ...data });
 
 export function postsTab(ctx) {
