@@ -13,6 +13,7 @@ import { chatAboutTask } from '../core/chat.js';
 import { doneToast, reopenBtn } from '../core/task-undo.js';
 import { startBtn, linkBtn, kidsList, closeOk } from '../core/task-link.js';
 import { taskSteps } from '../core/task-steps.js';
+import { uploadBox, swapOk } from '../core/task-files.js';
 import { canGet, gotBtn, markViewed } from '../core/task-stage.js';
 import { recentOrders } from './order-items.js';
 import { STATUS } from './orders.js';
@@ -143,8 +144,9 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
   const li = h('li', { class: 'task-own' });
   const choose = isHandoff(t) && t.ref.what === 'teamTransfer';
   const finish = (btn, c) => async () => {
-    if (!await closeOk(t)) return;
-    const note = isHandPost(t) ? '' : c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : '✓ خلصت' });
+    if (!await closeOk(t) || !await swapOk(t)) return;
+    const sent = !!t.files?.length;
+    const note = isHandPost(t) ? '' : c ? await uiPrompt(c.text, '', { title: c.title, long: true, ok: c.ok }) : await uiPrompt(isHandoff(t) ? 'خلصت مع العميل؟ اكتب ملاحظة للتجهيز لو تحب (اختياري)، والطلب هيرجع لقايمة الإصدار.' : sent ? 'تبعت الشغل للاعتماد؟ اكتب ملاحظة للي هيراجعه لو تحب (اختياري).' : 'تحب تكتب ملاحظة للي نزّل المهمة؟ (اختياري)', '', { long: true, ok: isHandoff(t) ? 'رجّعه للإصدار' : sent ? '📤 ابعته' : '✓ خلصت' });
     if (note === null) return;
     const lock = v => [...btn.parentNode.querySelectorAll('button')].forEach(b => { b.disabled = v; });
     lock(true);
@@ -154,12 +156,15 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
       if (onState) { doneToast(store, t, () => onState(false)); return onState(true); }
       const was = [...li.childNodes], back = () => { t.done = false; lock(false); li.replaceChildren(...was); };
       doneToast(store, t, back);
-      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — ', c?.after || 'خلصت'), reopenBtn(store, t, back), !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '📷 ابعت الصور/الشغل لـ ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
+      li.replaceChildren(h('span', { class: 'muted' }, '✓ ', t.title, ' — ', c?.after || (sent ? 'اتبعتت للاعتماد' : 'خلصت')), reopenBtn(store, t, back), !sent && !isHandoff(t) && t.by && t.by !== 'system' ? h('button', { class: 'btn small', onclick: () => chatAboutTask(t) }, '💬 كلّم ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null);
     }
     catch (e) { lock(false); uiError(e.message); }
   };
   const doneBtn = (cls, label, c) => { const b = h('button', { class: cls }, label); b.onclick = finish(b, c); return b; };
   const done = choose ? CHOICES.map(c => doneBtn(c.cls, c.label, c)) : [doneBtn('primary', isHandoff(t) ? '✓ تم — رجّعه للإصدار' : isHandPost(t) ? '✓ نزلت' : '✓ خلصت')];
+  // الشغل على الكارت: أول ما يبقى فيه ملف أو لينك، «خلصت» بتبقى «ابعت للاعتماد»
+  const setDone = () => { if (choose || isHandoff(t) || isHandPost(t)) return; done[0].textContent = t.files?.length ? '📤 ابعت للاعتماد' : '✓ خلصت'; };
+  const work = uploadBox(store, t, { onBusy: v => done.forEach(b => { b.disabled = v; }), onChange: () => { setDone(); onChange?.(); } }); setDone();
   // «استلمت» بتعرّف اللي نزّلها إنها وصلت (في التودو الزرار على السطر نفسه)
   const seen = canGet(t) && !inList ? gotBtn(store, t, b => { b.remove(); drawWork(); }) : null;
   // بعد الاستلام: «شغال عليها» (في التودو الزرار على السطر نفسه)، وللقائد «وزّع منها» والمهام المربوطة
@@ -179,6 +184,7 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
     isHandPost(t) ? handPostBox(t) : null,
     !inList && t.steps?.length ? taskSteps(store, t) : null,
     t.reworkNote ? h('div', { class: 'ho-why' }, '↩️ رجعت للتعديل: ', h('b', {}, t.reworkNote)) : null,
+    work,
     ' ', h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', t.due ? 'لحد ' + t.due : '', movedText(t)].filter(Boolean).join(' · ')), askBox, kids),
     h('div', { class: 'chips' }, t.due && t.due < today ? h('span', { class: 'pill red' }, 'متأخرة') : null, seen, go,
       t.by && t.by !== 'system' && !isHandoff(t) ? h('button', { class: 'btn', title: 'ابعت رسالة في الشات عن المهمة دي', onclick: ev => chatAboutTask(t, ev) }, '💬 ', (t.byName || 'اللي نزّلها').split(' ')[0]) : null, wait, ...done));

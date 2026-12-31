@@ -5,6 +5,7 @@ import { FIREBASE, WORKSPACE_ID, FIRESTORE_DB, PUSH_VAPID_KEY } from './config.j
 import { SEED } from '../demo/seed.js';
 import { taskFlow, roasView } from '../shared/task-stage.js';
 import { canStart, canHoldKids, linkBlock, withKid } from '../shared/task-link.js';
+import * as TF from '../shared/task-files.js';
 import { askDue, moveDue, defaultDue, dueRules } from '../shared/task-due.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
@@ -112,6 +113,11 @@ function demoStore() {
       if (name === 'backupNow') { const at = new Date().toISOString(); db.backup ||= {}; if (data.action === 'provision') { db.backup._platform = { ...(db.backup._platform || {}), sheet: { url: 'https://drive.google.com/' } }; save(); return db.backup._platform; } for (const id of data.id ? [data.id] : [...db.brands.map(b => b.id), '_platform']) db.backup[id] = { ...(db.backup[id] || {}), at, ok: true, tabs: 3, rows: 42, error: null, failed: [] }; save(); return db.backup; }
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
+      if (name === 'taskFile') { // التجريبي: لينك/مسح/عرض شغل المهمة
+        const t = (db.tasks || []).find(x => x.id === data.id), no = data.action === 'get' ? (t ? null : 'المهمة مش موجودة.') : TF.attachBlock(t, user?.email); if (no) throw new Error(no);
+        if (data.action === 'get') return structuredClone(t);
+        t.files = data.action === 'drop' ? t.files.filter(f => f.id !== data.file) : TF.addFile(t.files, { id: crypto.randomUUID(), type: 'link', url: TF.cleanUrl(data.url), name: data.name || new URL(data.url).hostname, at: new Date().toISOString() }); save(); return { files: structuredClone(t.files) };
+      }
       if (name === 'teamTask') {
         const kidSync = id => { const k = (db.tasks || []).find(x => x.id === id), p = k?.parentId && db.tasks.find(x => x.id === k.parentId); if (p?.kids?.some(x => x.id === id)) { p.kids = withKid(p.kids, k); kidSync(p.id); save(); } };
         if (data.id && !data.__in && ['done', 'seen', 'step', 'reopen', 'approve', 'unapprove', 'rework', 'setDue'].includes(data.action)) { const r = await this.call(name, { ...data, __in: true }); kidSync(data.id); return r; }
@@ -142,10 +148,10 @@ function demoStore() {
         if (data.action === 'create') { const n0 = (db.tasks ||= []).length; if (data.parentId && !canHoldKids(db.tasks.find(x => x.id === data.parentId), user?.email)) throw new Error('المهمة الأصلية مش عليك أو اتقفلت.'); for (const t of data.tasks) db.tasks.push({ id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), ...t, due: t.due || defaultDue(dueRules(db.workspace?.taskRules, db.brands.find(b => b.id === t.brandId)?.taskRules), t.priority, new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10)), assigneeName: db.members.find(m => m.email === t.assignee)?.name || '', byName: user?.name || '', ...(t.steps?.length ? { steps: t.steps.map((text, i) => ({ id: 's' + (i + 1), text, done: null })) } : {}), done: false, by: user?.email, at: new Date().toISOString() }); save(); if (data.parentId) for (const t of db.tasks.slice(n0)) await this.call(name, { action: 'link', id: data.parentId, kid: t.id }); return { done: `اتنزّلت ${data.tasks.length} مهمة${data.parentId ? ' ومربوطة بمهمتك' : ''}.`, ids: db.tasks.slice(n0).map(t => t.id) }; }
         if (data.action === 'step') { const t = db.tasks.find(x => x.id === data.id); t.steps = data.add ? [...(t.steps || []), { id: 's' + Date.now(), text: data.add, done: null, by: user?.email }] : data.drop ? t.steps.filter(s => s.id !== data.step) : t.steps.map(s => s.id === data.step ? { ...s, done: data.done ? new Date().toISOString() : null } : s); if (t.assignee === user?.email) { const n = new Date().toISOString(); t.seenAt ||= n; t.viewedAt ||= n; if (data.done) t.stepAt = n; } save(); return { ok: true, steps: t.steps }; }
         if (data.action === 'done') {
-          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); t.seenAt ||= t.doneAt; t.viewedAt ||= t.doneAt; if (data.decision) t.handoff.decision = data.decision;
+          const t = (db.tasks || []).find(x => x.id === data.id); if (!t) return { ok: true }; t.done = true; t.doneAt = new Date().toISOString(); t.note = data.note || null; if (t.files?.length) Object.assign(t, { files: TF.submitFiles(t.files).files, reviewers: TF.reviewersOf(db.members, t) }); t.seenAt ||= t.doneAt; t.viewedAt ||= t.doneAt; if (data.decision) t.handoff.decision = data.decision;
           const carded = Object.values(db.chatMsgs || {}).some(l => l.some(m => m.tasks?.some(x => x.id === t.id)));
-          if (!carded && t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = '✅ خلّصت المهمة دي' + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
-            ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done' }, at });
+          if (!carded && t.by && t.by !== user?.email) { const id = 'dm~' + [user?.email, t.by].sort().join('~'), at = new Date().toISOString(), text = (t.files?.length ? '📤 رفعت الشغل على المهمة دي' : '✅ خلّصت المهمة دي') + (data.note ? '\n💬 ' + data.note : '') + '\nمستني اعتمادك.';
+            ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: 'done', files: t.files?.length || 0 }, at });
             Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); }
           save(); return { ok: true };
         }
@@ -166,7 +172,7 @@ function demoStore() {
         }
         if (data.action === 'approve' || data.action === 'rework') { // التجريبي: الكارت بيروح الخاص لصاحب المهمة
           const t = (db.tasks || []).find(x => x.id === data.id); if (!t || !t.done) throw new Error('المهمة لسه ماخلصتش.');
-          if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null, startedAt: null });
+          if (data.action === 'approve') Object.assign(t, { approvedAt: new Date().toISOString(), approvedBy: user?.email }); else Object.assign(t, { done: false, approvedAt: null, reworkNote: data.note, reworkAt: new Date().toISOString(), viewedAt: null, seenAt: null, startedAt: null, reworks: (t.reworks || 0) + 1, ...(t.files?.length ? { files: TF.reworkFiles(t.files, data.files) } : {}) });
           const id = 'dm~' + [user?.email, t.assignee].sort().join('~'), at = new Date().toISOString(), text = data.action === 'approve' ? '👍 اعتمدت الشغل ده. تسلم إيدك!' : '↩️ محتاج تعديل:\n' + data.note;
           ((db.chatMsgs ||= {})[id] ||= []).push({ id: 'm' + Date.now(), from: user?.email, name: user?.name, text, task: { id: t.id, title: t.title, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', state: data.action === 'approve' ? 'approved' : 'open' }, at });
           Object.assign(((db.chats ||= {})[id] ||= {}), { kind: 'dm', members: id.split('~').slice(1), lastAt: at, lastText: text, lastFrom: user?.email, lastName: user?.name }); save(); return { ok: true };
@@ -357,6 +363,10 @@ function demoStore() {
       const pres = {}; for (const x of db.sessions || []) { const t = Date.parse(x.lastSeen || ''); if (!t) continue; const on = !x.end && Date.now() - t < 150e3, p = pres[x.email]; if (!p || t > p.t) pres[x.email] = { t, on: on || !!p?.on }; else if (on) p.on = true; }
       return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email] ? { seen: new Date(pres[m.email].t).toISOString(), on: pres[m.email].on } : {}) }));
     },
+    async taskUpload(id, file, say = () => {}) { // التجريبي: المصغّرة بس بتتحفظ
+      const p = await prepTaskFile(file), t = db.tasks.find(x => x.id === id), no = TF.attachBlock(t, user?.email) || TF.fileBlock(p); if (no) throw new Error(no);
+      const url = p.thumb ? 'data:image/jpeg;base64,' + p.thumb : 'https://example.com/'; t.files = TF.addFile(t.files, { id: crypto.randomUUID(), name: p.name, type: p.type, size: p.size, url, at: new Date().toISOString() }); say(1); save(); return structuredClone(t.files);
+    },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
     async chatAct(chatId, msgId, act, data = {}) {
@@ -427,6 +437,18 @@ export async function prepChatFile(file) {
   }
   return { name: file.name, type: file.type || 'application/octet-stream', data: b64(await file.arrayBuffer()), size: file.size };
 }
+// شغل المهمة: الأصل زي ما هو (من غير ضغط)، ومعاه صورة مصغّرة للعرض
+async function prepTaskFile(file) {
+  const out = { name: file.name || 'ملف', type: file.type || 'application/octet-stream', size: file.size };
+  if (/^image\/(jpeg|png|webp|gif|avif|heic|heif)$/.test(out.type)) try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, 640 / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+    const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0, cv.width, cv.height);
+    Object.assign(out, { w: bmp.width, h: bmp.height, thumb: cv.toDataURL('image/jpeg', 0.75).split(',')[1] }); bmp.close?.();
+  } catch { /* المتصفح مش عارف يقراها: من غير مصغّرة */ }
+  return out;
+}
+const blob64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('الملف مااتقراش من الجهاز.')); r.readAsDataURL(b); });
 async function firebaseStore() {
   window.mahalStage = 'google'; // لرسالة «واقفة عند إيه» في index.html
   const [{ initializeApp }, authM, fs, fnM] = await Promise.all([
@@ -715,6 +737,18 @@ async function firebaseStore() {
       if (p.size > 10 * 1024 * 1024) throw new Error('الملف لازم يكون أقل من 10 ميجا.');
       const r = await this.call('chatUpload', { chatId, name: p.name, type: p.type, data: p.data });
       return { ...r, ...(p.w ? { w: p.w, h: p.h } : {}) };
+    },
+    // ملف على كارت المهمة، حتة حتة (say = النسبة). بيرجّع ملفات المهمة كلها
+    async taskUpload(id, file, say = () => {}) {
+      const p = await prepTaskFile(file), n = TF.partsOf(file.size), up = crypto.randomUUID(); let r;
+      for (let i = 0; i < n; i++) {
+        const data = await blob64(file.slice(i * TF.PART, (i + 1) * TF.PART)), last = i === n - 1;
+        const body = { action: 'part', id, up, i, n, name: p.name, type: p.type, size: p.size, data, ...(last ? { thumb: p.thumb, w: p.w, h: p.h } : {}) };
+        // الحتة اللي النت قطع فيها بتتعاد (الأخيرة لأ: ممكن تكون اتسجلت)
+        for (let k = 0; ; k++) try { r = await this.call('taskFile', body); break; } catch (e) { if (last || k >= 2) throw e; await new Promise(z => setTimeout(z, 1500)); }
+        say((i + 1) / n);
+      }
+      return r.files;
     },
     // ✓✓ ومين شاف: وقت قرايتي على مستند المحادثة (أي محادثة)
     async chatSeen(chatId, email) {
