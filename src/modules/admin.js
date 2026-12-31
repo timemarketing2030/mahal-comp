@@ -3,6 +3,7 @@ import { h, card, empty, brandLogo, langSelect } from '../core/ui.js';
 import { langName, memberLang } from '../shared/lang.js';
 import { uiAlert, uiConfirm, uiCopy, uiError, uiPrompt } from '../core/dialog.js';
 import { studioNative } from '../core/remote.js';
+import { rolesLine } from './roles-line.js';
 import { MODULES, ROLE_LABELS, ROLE_HELP, BRAND_MANAGER_HELP, BRAND_OWNER_HELP, SECRETARY_HELP } from './index.js';
 import { SECRETARY_OPTS, OWNER_OPTS } from '../core/permissions.js';
 import { modulesFor } from '../core/permissions.js';
@@ -201,17 +202,6 @@ async function brands({ store, member, openBrand }) {
     }, 'استرجاع'))))) : null);
 }
 
-// ملخص أدوار العضو في سطر: «اسم البراند: 👑 مدير البراند · 📞 المبيعات: مدير»
-function rolesLine(m, brandList) {
-  if (m.isOwner) return 'المالك: كل البراندات وكل الأقسام';
-  if (m.isAdmin) return 'مدير نظام: كل البراندات وكل الأقسام';
-  const parts = brandList.map(b => {
-    const x = m.brands?.[b.id]; if (!x) return null;
-    const mods = Object.entries(x.modules || {}).map(([id, r]) => { const mod = brandModules.find(y => y.id === id); return mod ? `${mod.icon} ${mod.name}: ${ROLE_LABELS[r] || r}` : null; }).filter(Boolean);
-    return `${b.name}: ` + [x.brandOwner ? '🔑 مالك البراند' : x.manager ? '👑 مدير البراند' : null, x.secretary ? '🏛️ الأمين العام' : null, x.follower ? '👁️ متابع الفريق' : null, ...mods].filter(Boolean).join(' · ');
-  }).filter(Boolean);
-  return parts.length ? parts.join(' — ') : 'لسه مالوش أي دور';
-}
 const ago = iso => {
   if (!iso) return '—';
   const min = (Date.now() - Date.parse(iso)) / 60e3;

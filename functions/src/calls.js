@@ -82,6 +82,8 @@ export const openKnocks = (chat, now = Date.now()) => Object.entries(chat?.callK
 
 // ── تحكم المضيف: يكتم مايك حد أو يطلّعه (LiveKit RoomService بإذن roomAdmin قصير لغرفة المحادثة دي بس) ──
 // d = { act: 'mute' | 'kick', targets: [{ identity, sid }] } · بيرجّع قايمة طلبات نضيفة (فاضية = الطلب مش مظبوط)
+// إضافة ناس للمكالمة وهي شغالة: إيميلات نضيفة من غير تكرار ومن غيري، لحد 20
+export const inviteList = (list, me = '') => [...new Set([].concat(list || []).map(e => String(e || '').trim().toLowerCase()))].filter(e => /^[^\s@~]{1,64}@[^\s@~]{1,80}$/.test(e) && e !== String(me).toLowerCase()).slice(0, 20);
 export function hostActions(d = {}) {
   const act = d.act === 'mute' || d.act === 'kick' ? d.act : '';
   if (!act || !Array.isArray(d.targets)) return [];

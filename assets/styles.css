@@ -456,6 +456,11 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .av { flex:none; width:38px; height:38px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; color:#fff; font-weight:700; font-size:1em; background:#efe9dc; }
 .chat-item .av:not([style]) , .chat-head .av:not([style]) { color:inherit; font-size:1.2em; }
 .av.ghost { visibility:hidden; }
+.av { overflow:hidden; } .av.on { overflow:visible; } .av > img { width:100%; height:100%; object-fit:cover; border-radius:50%; }
+.side .me .me-name { display:flex; align-items:center; gap:8px; color:#fff; text-decoration:none; min-width:0; overflow-wrap:anywhere; } .side .me .av { width:30px; height:30px; font-size:.85em; background:rgba(255,255,255,.18); }
+.my-top { display:flex; flex-wrap:wrap; align-items:center; gap:14px; margin-bottom:14px; } .my-top .av { width:76px; height:76px; font-size:1.8em; background:var(--oud,#7a5c3e); }
+.my-line { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; margin:10px 0; } .my-line .field { flex:1 1 180px; min-width:0; } .my-line input { width:100%; box-sizing:border-box; }
+.my-roles { list-style:none; margin:0; padding:0; } .my-roles li { padding:10px 0; border-bottom:1px solid var(--line); } .my-roles li:last-child { border:0; } .my-roles .chips { margin-top:6px; }
 .chat-pane { display:flex; flex-direction:column; min-height:0; min-width:0; background:#f6f3ec; }
 .chat-head { display:flex; align-items:center; gap:10px; padding:10px 14px; background:var(--card,#fff); border-bottom:1px solid var(--line,#e5e1d8); }
 .chat-title { display:flex; flex-direction:column; min-width:0; flex:1; } .chat-title b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } .chat-title small { font-size:.75em; }
@@ -1693,3 +1698,8 @@ dialog.tf-view { width:100vw; max-width:none; max-height:none; margin:0; padding
 .chat-side-head > b { white-space:nowrap; } .chat-side-head > .chips { flex-wrap:nowrap; gap:5px; } .chat-side-head > .chips .pill { padding-inline:8px; white-space:nowrap; }
 .chat-ro { padding:12px 16px; text-align:center; font-size:.9em; color:var(--muted,#777); background:var(--card,#fff); border-top:1px solid var(--line,#eee); }
 .chat-fab.out::after { content:''; position:absolute; top:0; inset-inline-start:0; width:14px; height:14px; border-radius:50%; background:#1d1f23; border:2px solid #fff; }
+/* المكالمة: لوحة «ضيف حد» */
+.ca-q { margin:0 10px; min-height:42px; border-radius:10px; border:0; background:#34383f; color:#fff; font:inherit; padding:0 12px; min-width:0; }
+.ca-list { display:flex; flex-wrap:wrap; gap:6px; padding:0 10px; max-height:30vh; overflow:auto; } .ca-none { color:#9aa3ad; padding:6px 2px; }
+.ca-p { border:0; background:#34383f; color:#fff; font:inherit; border-radius:999px; min-height:40px; padding:4px 12px; cursor:pointer; display:flex; align-items:center; gap:6px; max-width:100%; } .ca-p b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .ca-p.on { background:var(--accent); color:#16181c; }
+.ca-go { background:var(--accent); color:#16181c; font-weight:700; text-align:center; } .ca-go:disabled { background:#34383f; color:#9aa3ad; cursor:default; }

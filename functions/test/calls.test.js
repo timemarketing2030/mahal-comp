@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL, knockKey, knockState, openKnocks, KNOCK_WAIT, KNOCK_NO, KNOCK_OK, hostActions, hostRun } from '../src/calls.js';
+import { cleanKeys, mintToken, joinToken, roomOf, identityOf, testKeys, cleanTrial, TOKEN_TTL, knockKey, knockState, openKnocks, KNOCK_WAIT, KNOCK_NO, KNOCK_OK, hostActions, hostRun, inviteList } from '../src/calls.js';
 import { secretProblem } from '../src/calls-check.js';
 import { readFileSync } from 'node:fs';
 import { meetingOf, meetTime, dueMeetings } from '../src/chat.js';
@@ -195,4 +195,11 @@ test('الرد من إشعار الرنة: الرنة الجديدة بس هي �
   assert.equal(freshRing([ring(200)], now), null);
   assert.equal(freshRing([ring(20), { id: 'm', at: at(5), text: 'مكالمة فائتة 📞' }], now), null);
   assert.equal(freshRing([{ id: 's', at: at(5), text: '📅 اجتماع «س»', link: { tab: 'call' } }], now), null);
+});
+
+test('إضافة ناس للمكالمة: إيميلات نضيفة من غير تكرار ومن غيري ولحد 20', () => {
+  assert.deepEqual(inviteList(['A@x.test', 'a@x.test ', 'me@x.test', 'bad', 'x~y@z.test', null], 'Me@x.test'), ['a@x.test']);
+  assert.deepEqual(inviteList('b@x.test'), ['b@x.test']);
+  assert.equal(inviteList(Array.from({ length: 40 }, (_, i) => `u${i}@x.test`)).length, 20);
+  assert.deepEqual(inviteList(), []);
 });

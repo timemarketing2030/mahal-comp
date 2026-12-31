@@ -2,7 +2,7 @@
 // #/<براند>/chat = شات البراند ده بس، و#/all/chat = المجمّع. اللي عنده براند واحد بيشوف كل محادثاته من المكانين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
 import { openTask } from '../core/task-card.js';
-import { h, card, empty } from '../core/ui.js';
+import { h, card, empty, face } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiPrompt, uiSheet, uiForm } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask, chatBrand, chatHash, canPost, unreadChats } from '../core/chat.js';
 import { joinCall, startCall, callNow, onCallChange, isCallMsg, callCard, callRoom, callName, isMeet, meetDate } from '../core/call.js';
@@ -33,7 +33,8 @@ const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🔥', '�
 // صورة الشخص: أول حرف من اسمه على لون ثابت ليه
 const COLORS = ['#b45309', '#0f766e', '#7c3aed', '#be123c', '#1d4ed8', '#4d7c0f', '#c2410c', '#0e7490', '#a21caf', '#475569'];
 const colorOf = k => { let n = 0; for (const c of String(k)) n = (n * 31 + c.codePointAt(0)) >>> 0; return COLORS[n % COLORS.length]; };
-const avatar = (name, key, icon) => h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || ([...String(name || '?').trim()][0] || '?'));
+const photos = {}; // صورة كل واحد من «حسابي» (chatPeople)
+const avatar = (name, key, icon) => !icon && photos[key] ? face(name, photos[key], { background: colorOf(key || name) }) : h('span', { class: 'av', style: icon ? null : { background: colorOf(key || name) } }, icon || ([...String(name || '?').trim()][0] || '?'));
 // اللينكات تبقى قابلة للضغط
 const URL_RE = /(https?:\/\/[^\s<]+[^\s<.,:;"')\]!?])/g;
 const linkify = t => String(t).split(URL_RE).flatMap((p, i) => i % 2 ? [h('a', { href: p, target: '_blank', rel: 'noopener' }, p)] : orderify(p));
@@ -88,7 +89,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
   setOrderCtx({ store, member, brands });
   // مين فاتح (زي واتساب): chatPeople بيرجّع مع كل واحد آخر ظهور ومتصل ولا لأ، وبيتحدث كل دقيقة والشاشة ظاهرة
   const pres = {}; let onPres = null;
-  const loadPeople = () => store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; pres[p.email] = { seen: p.seen || null, on: !!p.on }; }); paintList(); onPres?.(); }).catch(() => {});
+  const loadPeople = () => store.chatPeople().then(list => { list.forEach(p => { people[p.email] = p.name; photos[p.email] = p.photo || null; pres[p.email] = { seen: p.seen || null, on: !!p.on }; }); paintList(); onPres?.(); }).catch(() => {});
   loadPeople();
   const presTimer = setInterval(() => { if (!wrap.isConnected) return clearInterval(presTimer); if (document.visibilityState === 'visible') loadPeople(); }, 60e3);
   const isOn = em => !!em && em !== chatState().email && !!pres[em]?.on;
