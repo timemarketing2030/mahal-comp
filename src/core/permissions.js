@@ -99,19 +99,22 @@ export function inFocus(member, brandId, moduleId) {
 // الشخص متحددله أقسام يركّز عليها في البراند ده (شاشته مبسّطة: متابعة أكتر من إدارة)
 export const hasFocus = (member, brandId) => !member?.isAdmin && !member?.isOwner && Array.isArray(member?.brands?.[brandId]?.focus) && member.brands[brandId].focus.length > 0;
 // مدير البراند بيشوف طلبات برانده دايمًا، حتى لو «يركّز على» أقسام تانية (قرار اسلام 23-12).
-// لو «المنصات» مش من أقسام تركيزه بيشوف الطلبات بس، من غير المنتجات ولا النظرة العامة. القاعدة على الدور، لأي براند.
+// لو «المنصات» مش من أقسام تركيزه بيشوف صفحة «الطلبات» بس، من غير المنصات ومنتجاتها. القاعدة على الدور، لأي براند.
 export const ordersOnly = (member, brand) => !!member?.brands?.[brand?.id]?.manager && !inFocus(member, brand.id, 'channels') && seesOrders(member, brand);
-const ORDERS_NAV = { name: 'الطلبات', icon: '📦' };
+// «📦 الطلبات» صفحة لوحدها في قايمة مدير البراند (طلب اسلام 31-12): كل طلبات البراند متابعة، غير «تجهيز الطلبات» اللي بيصدر البوليصات.
+// بتظهر حتى لو «المنصات» مخفية من خصائص البراند. الباقي بيشوفوا الطلبات جوه «المنصات» زي ما هي.
+export const ordersPage = (member, brand) => member?.brands?.[brand?.id]?.manager === true && seesOrders(member, brand) && !(Array.isArray(member.hideMods) && ['orders', 'channels'].some(x => member.hideMods.includes(x)));
 // أقسام مخفية من «إدارة البراند ← خصائص البراند» مابتظهرش لحد في البراند ده (والتابات اللي جواها معاها). raw: من غير الفلتر ده
 export function modulesFor(member, brand, { raw = false } = {}) {
-  const only = ordersOnly(member, brand);
+  const only = ordersOnly(member, brand), page = ordersPage(member, brand);
   return MODULES.filter(m => {
     // hideMods: أقسام مخفية عن الشخص ده بالاسم (حتى لو مالك أو مدير نظام)، مدير النظام بيحددها من الإدارة ← الفريق
     if (Array.isArray(member?.hideMods) && member.hideMods.includes(m.id)) return false;
+    if (m.id === 'orders' && page) return true;
     if (!raw && m.scope === 'brand' && [m.id, m.parent, m.under].some(id => id && sectionHidden(brand, id))) return false;
     // managersOnly: للمالك ومدير النظام ومدير البراند ده دايمًا (حتى لو «يركّز على» أقسام تانية)
     if (m.managersOnly) return roleIn(member, brand.id, m.id) === 'manager';
-    if (only && ['orders', 'channels'].includes(m.id)) return true;
+    if (only && m.id === 'channels') return false;
     // «إدارة البراند»: لمالك البراند ده ومدير النظام، والمالك بيشوفها قراية. وفيها فريق البراند، فتاب «فريق البراند» لوحده بيستخبى من عند مالك البراند
     if (m.brandOwner) return !!(member?.isAdmin || member?.isOwner) || isBrandOwner(member, brand.id);
     if (m.id === 'brandteam' && !member?.isAdmin && isBrandOwner(member, brand.id)) return false;
@@ -139,12 +142,12 @@ export function modulesFor(member, brand, { raw = false } = {}) {
     if (!m.always && brand.modules?.[m.id]?.enabled !== true) return false;
     if (m.requires && !m.requires.every(c => brandHas(brand, c))) return false;
     return m.always || (m.everyone && !!brandsFor(member, [brand]).length) || !!roleIn(member, brand.id, m.id);
-  }).map(m => only && m.id === 'channels' ? { ...m, nav: ORDERS_NAV }
+  }).map(m => page && m.id === 'orders' ? { ...m, under: null, pin: true, load: () => import('../modules/orders.js') }
     : m.followers && seesSecretary(member) ? { ...m, unlisted: true } : m); // «الأمين العام» فيها كل «متابعة الفريق»، فالقديمة بتفتح باللينك بس
 }
 
-// «آخر الطلبات» في «صفحتي»: لمدير البراند ده، لو البراند ليه طلبات والقسم مش مخفي عنه بالاسم
-export const homeOrders = (member, brand) => member?.brands?.[brand?.id]?.manager === true && seesOrders(member, brand) && modulesFor(member, brand).some(m => m.id === 'channels');
+// «آخر الطلبات» في «صفحتي»: لمدير البراند ده، لو البراند ليه طلبات والقسم مش مخفي عنه بالاسم (نفس شرط صفحة «الطلبات»)
+export const homeOrders = ordersPage;
 
 export function can(member, brandId, moduleId, minRole) {
   const role = roleIn(member, brandId, moduleId);

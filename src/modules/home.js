@@ -248,7 +248,9 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
   const work = items.filter(t => t.kind !== 'team' && (t.task || t.count != null));
   const plain = items.filter(t => t.kind !== 'team' && !t.task && t.count == null);
   const by = new Map();
-  for (const t of work) { const k = modOf(t); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
+  // اللي ليه صفحة «الطلبات» لوحدها: طلباته بتتعدّ عليها مش على «المنصات»
+  const keyOf = t => mods.some(m => m.id === 'orders') && /\/orders$/.test(t.href || '') ? 'orders' : modOf(t);
+  for (const t of work) { const k = keyOf(t); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
   const num = id => (by.get(id) || []).reduce((n, t) => n + (t.task ? 1 : Number.isFinite(+t.count) ? +t.count : 1), 0);
   const hot = id => (by.get(id) || []).some(t => t.warn || t.task);
   const el = h('div', { class: 'my-board' });
@@ -256,11 +258,11 @@ export function taskBoard(store, brand, member, items, { tiles = true, links = f
     // أقسام شغله الأول (مرتبة بالمستني)، وبعدها أقسام المتابعة (قراية بس)
     const role = m => (m.brandLeaders ? 'manager' : null) || roleIn(member, brand.id, m.id) || (m.follows && roleIn(member, brand.id, m.follows));
     const watch = m => role(m) === 'viewer' || !role(m);
-    const sorted = [...mods].sort((a, b) => watch(a) - watch(b) || num(b.id) - num(a.id));
+    const sorted = [...mods].sort((a, b) => !!b.pin - !!a.pin || watch(a) - watch(b) || num(b.id) - num(a.id));
     const tile = m => h('a', { class: 'my-tile' + (watch(m) ? ' watch' : '') + (hot(m.id) ? ' hot' : ''), href: `#/${brand.id}/${m.id}`, title: watch(m) ? 'متابعة (قراية بس)' : 'قسم شغلك' },
       h('span', { class: 'ic' }, navOf(m).icon), h('span', { class: 'nm' }, navOf(m).name), num(m.id) ? h('b', { class: 'ff-count' + (hot(m.id) ? ' warn' : '') }, num(m.id)) : watch(m) ? h('small', { class: 'muted' }, 'متابعة') : null);
     // اللي عنده أقسام كتير (مدير براند مثلًا): الأقسام اللي فيها حاجة مستنياه بس تبان، والباقي مطوي تحت «باقي الأقسام»
-    const busy = sorted.filter(m => num(m.id)), rest = sorted.filter(m => !num(m.id));
+    const busy = sorted.filter(m => num(m.id) || m.pin), rest = sorted.filter(m => !num(m.id) && !m.pin); // pin: ظاهر دايمًا (الطلبات لمدير البراند)
     if (sorted.length > TILES_MAX && !loading) {
       if (busy.length) el.append(h('div', { class: 'my-tiles' }, busy.map(tile)));
       el.append(h('details', { class: 'my-more', open: !busy.length || null }, h('summary', {}, busy.length ? `باقي الأقسام (${rest.length})` : `أقسامك (${rest.length})`), h('div', { class: 'my-tiles' }, rest.map(tile))));
