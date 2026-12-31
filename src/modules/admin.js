@@ -9,6 +9,8 @@ import { sessionsView, isOnline, dur, byPersonDay } from './sessions-view.js';
 import { appsView } from './platform-apps.js';
 import { statusData, statusText } from './connect-status.js';
 import { brandStatus } from './connect-status-model.js';
+import { newBrandForm } from './brand-new.js';
+import { brandType, brandSlots, slotsText, setOwner, LIMITS } from '../shared/brand-types.js';
 import { pluginsView } from './plugins.js';
 import { callsConnectView } from './calls-connect.js';
 import { routinesView } from './todo-admin.js';
@@ -152,13 +154,20 @@ async function brands({ store, member, openBrand }) {
   const left = SEED.brands.filter(t => !list.some(b => b.id === t.id));
   const open = id => openBrand(id, 'traits');
 
-  const addBlank = async () => {
-    const name = (await uiPrompt('اسم البراند؟', '', { ok: 'التالي', check: v => v ? null : 'اكتب الاسم الأول.' }) || '').trim(); if (!name) return;
-    let id = (await uiPrompt('معرّف إنجليزي قصير؟ حروف إنجليزي صغيرة وأرقام و-، وبيظهر في اللينك.', name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''), { ltr: true, ok: 'أضف البراند', check: v => !/^[a-z0-9][a-z0-9-]{1,30}$/.test(v.toLowerCase()) ? 'حروف إنجليزي صغيرة أو أرقام أو -، من 2 لـ 31 حرف.' : list.some(b => b.id === v.toLowerCase()) ? 'فيه براند بالمعرّف ده بالفعل. اختار معرّف تاني.' : null }) || '').trim().toLowerCase();
-    if (!id) return;
-    await store.saveBrand({ id, name, tagline: '', identity: { primary: '#2b2f36', accent: '#c9a227', logo: '⭐' }, currency: 'SAR', channels: [], modules: {}, extensions: [], rules: {} }, `أضاف البراند ${name}`);
-    store.call('provisionBrand', { brandId: id }).catch(() => {}); // فولدر الدرايف وشيت الباك أب، في الخلفية
-    await open(id);
+  const liveIds = live.map(b => b.id);
+  // المشتركين الأول، وبعدهم باقي الأعضاء. اللي خلّص عدد براندات اشتراكه مقفول
+  const owners = (members || []).filter(m => !m.isOwner && !m.isAdmin && !m.disabled).map(m => { const s = brandSlots(m, liveIds), sub = s.limit != null || s.used > 0;
+    return { email: m.email, sub, full: s.left < 1, label: (m.name || m.email) + (sub ? ` (${slotsText(s)}${s.left < 1 ? '، خلّص اشتراكه' : ''})` : '') }; }).sort((a, b) => b.sub - a.sub);
+  const create = async (fresh, email) => {
+    const m = email && members.find(x => x.email === email);
+    if (m && brandSlots(m, liveIds).left < 1) throw new Error(`${m.name || m.email} خلّص عدد البراندات في اشتراكه.`);
+    await store.saveBrand(fresh, `أضاف البراند ${fresh.name}`);
+    if (m) {
+      try { await store.saveMember(setOwner(m, fresh.id), `خلّى ${m.name || m.email} مالك براند ${fresh.name}`); syncSales(store, fresh); syncStudio(store, fresh); }
+      catch (e) { uiError(`البراند اتضاف، بس ${m.name || m.email} مابقاش مالكه: ${e.message} خلّيه المالك من كارته في «الفريق».`); }
+    }
+    store.call('provisionBrand', { brandId: fresh.id }).catch(() => {}); // فولدر الدرايف وشيت الباك أب، في الخلفية
+    await open(fresh.id);
   };
   const addTemplate = async t => {
     await store.saveBrand({ ...t, channels: t.channels.map(c => ({ ...c, status: 'pending' })) }, `أضاف البراند ${t.name} من قالب جاهز`);
@@ -173,19 +182,21 @@ async function brands({ store, member, openBrand }) {
     links.then(d => { if (!d) return link.remove(); const x = brandStatus(b, d); link.textContent = (x.warn ? '⚠️ ' : '🔌 ') + statusText(x); link.className = x.warn ? 'err' : 'muted'; }).catch(() => link.remove());
     backups.then(l => { const x = l.find(y => y.id === b.id); if (x?.at && !x.ok) copy.textContent = '⚠️ آخر باك أب ماكملش'; else copy.remove(); });
     return h('a', { class: 'ab-card', href: `#/${b.id}/brandadmin`, onclick: e => { if (e.ctrlKey || e.metaKey) return; e.preventDefault(); openBrand(b.id); } }, brandLogo(b, 44),
-      h('span', { class: 'ab-t' }, h('b', {}, b.name), link, copy,
+      h('span', { class: 'ab-t' }, h('b', {}, b.name), brandType(b.type) ? line('muted', `${brandType(b.type).icon} ${brandType(b.type).name}`) : null, link, copy,
         people == null ? null : line('muted', people ? `الفريق: ${people}` : 'لسه مفيش فريق'),
         rulesReviewed(b) ? null : line('muted', 'قواعد الشغل محتاجة مراجعة')), h('span', { class: 'muted' }, '←'));
   };
   return h('div', { class: 'star-stack' },
     card(`إدارة البراندات (${live.length})`, live.length ? h('div', { class: 'ab-grid' }, live.map(tile)) : h('p', { class: 'muted small' }, 'لسه مفيش براندات. ضيف أول واحد من تحت.')),
-    card('براند جديد',
-      h('p', { class: 'muted small' }, 'بعد ما تضيفه بتفتحلك «إدارة البراند» بتاعته، تكمّل منها الشكل والمتجر والأقسام والفريق.'),
-      h('div', { class: 'chips' },
-        h('button', { class: 'primary', onclick: addBlank }, '+ براند جديد فاضي'),
-        left.map(t => h('button', { onclick: () => addTemplate(t) }, `${t.identity.logo} ${t.name} (قالب جاهز)`)))),
+    member?.isAdmin ? card('براند جديد',
+      h('p', { class: 'muted small' }, 'اختار النوع والأقسام بتاعته بتشتغل لوحدها، وبعدها بتفتحلك «إدارة البراند» تكمّل منها الشكل والمتجر والفريق.'),
+      newBrandForm({ used: list.map(b => b.id), owners, create }),
+      left.length ? h('div', { class: 'chips' }, left.map(t => h('button', { onclick: () => addTemplate(t) }, `${t.identity.logo} ${t.name} (قالب جاهز)`))) : null) : null,
     archived.length ? card('البراندات المؤرشفة', h('ul', { class: 'list' }, archived.map(b => h('li', {}, h('span', {}, brandLogo(b, 20), ' ', b.name), h('button', {
-      class: 'link', onclick: async () => { delete b.archived; await store.saveBrand({ ...b, archived: false }, `رجّع البراند ${b.name} من الأرشيف`); await open(b.id); },
+      class: 'link', onclick: async () => {
+        const over = members?.find(m => m.brands?.[b.id]?.brandOwner && brandSlots(m, liveIds).left < 1);
+        if (over) return uiAlert(`${over.name || over.email} مالك ${b.name} وخلّص عدد البراندات في اشتراكه. زوّد العدد من كارته في «الفريق» الأول.`, { tone: 'warn' });
+        delete b.archived; await store.saveBrand({ ...b, archived: false }, `رجّع البراند ${b.name} من الأرشيف`); await open(b.id); },
     }, 'استرجاع'))))) : null);
 }
 
@@ -255,11 +266,11 @@ function memberRoles(m, B, store, opt = {}) {
   } }), ' 👑 مدير البراند ', h('small', { class: 'muted' }, '(مدير في كل الأقسام ما عدا الحسابات)'));
   // «مالك البراند»: مدير البراند وفوقه «إدارة البراند» (الربط والفريق والأدوار). بيتحفظ معاه manager دايمًا، فكل اللي للمدير ماشي له
   const own = h('label', { class: 'check mr-mgr', title: BRAND_OWNER_HELP }, h('input', { type: 'checkbox', checked: !!m.brands?.[B.id]?.brandOwner, onchange: async e => {
-    const on = e.target.checked;
+    const on = e.target.checked, slots = brandSlots(m, (opt.live || []).filter(id => id !== B.id));
+    if (on && slots.left < 1) { e.target.checked = false; return uiAlert(`${m.name || m.email} خلّص عدد البراندات في اشتراكه (${slotsText(slots)}). زوّد العدد من كارته في «الإدارة ← الفريق» الأول.`, { tone: 'warn' }); }
     if (on && !await uiConfirm(`تخلّي ${m.name || m.email} مالك ${B.name}؟\nهيربط المتجر والحسابات بنفسه، يضيف موظفين وأدوار، ويشوف الحسابات. كله في ${B.name} بس، وتقدر تقفل أي اختيار من تحت.`, { ok: 'خلّيه المالك' })) { e.target.checked = false; return; }
     const x = touch();
-    // شغله كله في البراند ده = من بره الشركة، فمايشوفش غرفة «كل الفريق» في الشات (بتتغيّر من العلامة اللي تحت)
-    if (on) { x.brandOwner = true; x.manager = true; if (Object.keys(m.brands).length === 1) m.outside = true; }
+    if (on) setOwner(m, B.id); // ومعاها «من بره الشركة» لو ده برانده الوحيد (بتتغيّر من العلامة اللي تحت)
     else { delete x.brandOwner; delete x.ownerOff; delete x.manager; if (!Object.values(m.brands).some(y => y?.brandOwner)) delete m.outside; }
     tidy();
     await store.saveMember(m, `${on ? 'خلّى' : 'شال'} ${m.name || m.email} ${on ? 'مالك براند' : 'من ملكية براند'} ${B.name}`);
@@ -345,6 +356,7 @@ function hideModsBox(m, store, self, redraw) {
 async function people({ store, user }, pick, { only = null, locked = false } = {}) {
   const [members, allBrands, sessions] = await Promise.all([store.members(), store.brands(), recentSessions(store, 30)]);
   const brandList = allBrands.filter(b => !b.archived);
+  const liveIds = brandList.map(b => b.id);
   const last = e => sessions.filter(s => s.email === e).map(s => s.lastSeen).sort().pop();
   const online = e => sessions.some(s => s.email === e && isOnline(s));
   const weekAgo = Date.now() - 7 * 864e5;
@@ -393,6 +405,12 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
           uiCopy('اتحفظت. انسخها وابعتهاله، مش هتظهر تاني.', [siteFor(m), `رقم الموبايل: ${localPhone(m.phone)}`, `كلمة المرور: ${pass}`].join('\n'));
         } }, '🔑 اعمل كلمة مرور')) : null,
         field('الجنسية (المنصة والمساعد بيكلّموه باللهجة السعودية لو سعودي)', nat),
+        m.isOwner || m.isAdmin ? null : field('اشتراكه: يملك كام براند؟', h('select', { onchange: async e => {
+          const v = Number(e.target.value) || null, s = brandSlots(m, liveIds);
+          if (v && v < s.used) { uiAlert(`${m.name || m.email} مالك ${s.used} براند دلوقتي. شيل ملكيته من واحد أو أرشفه قبل ما تقلل العدد.`, { tone: 'warn' }); e.target.value = m.brandLimit || ''; return; }
+          if (v) m.brandLimit = v; else delete m.brandLimit;
+          await store.saveMember(m, `${m.name || m.email}: عدد البراندات في اشتراكه ← ${v || 'من غير حد'}`); redraw();
+        } }, h('option', { value: '' }, 'من غير حد'), LIMITS.map(n => h('option', { value: n, selected: m.brandLimit === n }, n === 1 ? 'براند واحد' : n === 2 ? 'براندين' : `${n} براندات`)))),
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
             if (e.target.checked && !await uiConfirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`, { ok: 'ادّيله الصلاحية', danger: true })) { e.target.checked = false; return; }
@@ -410,7 +428,7 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
               catch { uiCopy('انسخ الرسالة دي وابعتها له:', t); }
             } }, '📋 انسخ رسالة الدخول')));
       })(),
-      m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : only ? memberRoles(m, only, store, { extras: !locked }) : brandList.map(B => memberRoles(m, B, store)),
+      m.isOwner || m.isAdmin ? h('p', { class: 'small' }, rolesLine(m, brandList)) : only ? memberRoles(m, only, store, { extras: !locked, live: liveIds }) : brandList.map(B => memberRoles(m, B, store, { live: liveIds })),
       hideModsBox(m, store, self, redraw),
       only || m.isOwner || self ? null : h('button', { class: 'link danger', onclick: async () => {
         if (!await uiConfirm(`تشيل ${m.name || m.email} من الفريق؟ مش هيقدر يدخل المنصة تاني.`, { ok: 'شيله من الفريق', danger: true })) return;
@@ -439,7 +457,7 @@ async function team({ store, user }, redraw, go) {
 
   const rows = chiefs.map(m => h('tr', { class: 'adm-row' + (m.email === ui.member ? ' on' : ''), onclick: () => pick(ui.member === m.email ? null : m.email) },
     h('td', {}, h('b', {}, m.name || m.email), ' ', m.isOwner ? h('span', { class: 'pill green' }, 'المالك') : m.isAdmin ? h('span', { class: 'pill blue' }, 'مدير نظام') : null),
-    h('td', { class: 'small adm-roles' }, leadLine(m, brandList)),
+    h('td', { class: 'small adm-roles' }, leadLine(m, brandList), m.brandLimit ? h('small', { class: 'muted' }, ` · الاشتراك: ${slotsText(brandSlots(m, brandList.map(b => b.id)))}`) : null),
     h('td', { class: 'small' }, m.dialect === 'sa' ? '🇸🇦 سعودي' : 'غير سعودي'),
     h('td', { class: 'small' }, online(m.email) ? '🟢 دلوقتي' : ago(last(m.email))),
     h('td', { class: 'small' }, m.email === user.email ? '—' : (n => n ? `${n >= 5 ? '🔥' : '🙂'} ${n} من 7 أيام` : '😴 مادخلش')(daysOf(m.email).length))));
