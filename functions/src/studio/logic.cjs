@@ -702,6 +702,7 @@ function saveFields(user, p, advance) {
   }
   setStage(o, to);
   o.log.push(logEntry(user, STAGES[from].label + ' ← ' + STAGES[to].label));
+  if (p.wrap && ['final_ok', 'camp_ok'].indexOf(from) >= 0) o.log.push(logEntry(user, '📌 ' + p.wrap)); // ملخص التعديلات مع الاعتماد النهائي
   return writeIdea(g.row, o);
 }
 

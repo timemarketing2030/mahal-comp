@@ -7,16 +7,21 @@ import { undoToast } from '../../core/undo.js';
 export function pieceChat(ctx, api, p, on = {}) {
   const box = h('section', { class: 'pc-chat' }), say = t => h('div', { class: 'cr-room' }, h('p', { class: 'muted small' }, t));
   const mount = async () => {
+    const [{ onChat, putEdits }, { editsFold }, { askChanges, canPin }] = await Promise.all([import('../../core/chat.js'), import('../../core/talk-bar.js'), import('../../core/work-chat.js')]);
     const r = await api('room', { id: p.id }), who = r.edit?.names.length ? r.edit.names.slice(0, 2).join(' و') : r.edit?.label;
-    const onEdit = async note => {
-      try { await api('pieceEdit', { id: p.id, note }); } catch (e) { return uiError('الرسالة اتبعتت في الشات، بس التعديل مانزلش للموظف: ' + e.message); }
+    // msg = الرسالة اللي اتكتبت في الشات: هي نفسها بتتحول لبنود يتعلّم عليها «اتعمل»
+    const onEdit = async (note, msg = '', pins = []) => {
+      try { await api('pieceEdit', { id: p.id, note, ...(msg ? { msg } : {}), ...(pins.length ? { pins } : {}) }); } catch (e) { return uiError(msg ? 'الرسالة اتبعتت في الشات، بس التعديل مانزلش للموظف: ' + e.message : e.message); }
       const first = !r.edit.add; on.edited?.(note, { ...r.edit });
       r.edit.add = true; // القطعة بقت عنده: اللي بعده بيتزاد على نفس التعديل، والتراجع من أول رسالة
       undoToast(`✏️ التعديل نزل لـ${who}`, first ? () => api('editUndo', { id: p.id }).then(() => { r.edit.add = false; on.undone?.(); }) : null);
     };
+    const files = r.piece?.files || [], pin = r.edit && canPin(files) ? async () => { const v = await askChanges(files, { ok: 'ابعت التعديل' }); if (v) await onEdit(v.note, '', v.pins); } : null;
+    const work = { can: () => !!r.can?.tick, tick: async (item, on) => putEdits(r.chat, (await api('editTick', { id: p.id, item, on })).edits) }, fold = editsFold(r.chat, work, { open: work.can() });
+    const off = onChat(() => { if (box.isConnected) fold.paint(); else if (seen) off(); }); let seen = false; setTimeout(() => { seen = true; }, 5000);
     const { render } = await import('../chat.js');
-    box.replaceChildren(h('b', { class: 'pc-t' }, '💬 شات القطعة'), h('div', { class: 'cr-room' }, await render({ store: ctx.store, member: ctx.member, user: ctx.user, brands: ctx.brands || [ctx.brand], embed: r.chat, room: { name: p.id, closed: r.closed, members: r.members, edit: r.edit ? { who, onEdit } : null } })));
-    on.ready?.(r);
+    box.replaceChildren(h('b', { class: 'pc-t' }, '💬 شات القطعة'), fold.el, h('div', { class: 'cr-room' }, await render({ store: ctx.store, member: ctx.member, user: ctx.user, brands: ctx.brands || [ctx.brand], embed: r.chat, room: { name: p.id, closed: r.closed, members: r.members, work, edit: r.edit ? { who, onEdit, pin } : null } })));
+    fold.paint(); on.ready?.(r);
   };
   box.append(say('⏳ بيحمّل الشات…'));
   mount().catch(e => { box.replaceChildren(say('⚠️ الشات مافتحش: ' + e.message)); on.failed?.(e); });

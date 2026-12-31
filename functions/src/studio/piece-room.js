@@ -1,12 +1,36 @@
 // شات القطعة ومهام التعديل على قاعدة المنصة (القواعد نفسها في ../piece-chat.js). بتتنادى من دالة studio.
 import { createHash } from 'node:crypto';
 import { STAGES, COLS, fsKey } from './engine.js';
-import { pieceRoom, pieceClosed, studioTeam, withRole, editTurn, editTask, editTaskId, editDone, EDIT_TASK, EDIT_BACK, pieceHref } from '../piece-chat.js';
+import { askOf, dropRound, editsLeft, editsOf, lightFile, verText, verWork, wrapLine, wrapOf } from '../work-chat.js';
+import { workRoom } from '../work-room.js';
+import { pieceRoom, pieceClosed, studioTeam, withRole, editTurn, editTask, editTaskId, editDone, EDIT_TASK, EDIT_BACK, pieceHref, piecePing } from '../piece-chat.js';
 
 const roleOf = s => STAGES[s]?.role || '', DOERS = [...new Set(Object.values(EDIT_BACK))];
 export const pieceChatId = (brandId, id) => 'g~p-' + createHash('sha1').update(brandId + '/' + id).digest('hex').slice(0, 24);
 const pieceOf = v => Object.fromEntries(COLS.map((c, i) => [c, v?.[i] ?? '']));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+const parse = (v, d) => { if (v && typeof v === 'object') return v; try { return JSON.parse(v || '') || d; } catch { return d; } }, DRIVE = 'https://drive.google.com';
+// ملفات القطعة اللي ظاهرة دلوقتي بشكل ملف الشات. raw = التصوير الخام. ملف الدرايف بيتعرض من معاينته
+const fileOf = a => {
+  const drive = !/^https:/.test(a.url || '') || /^https:\/\/drive\.google\.com\//.test(a.url), fid = drive && /^[\w-]{6,120}$/.test(a.id || '') ? a.id : '', img = /^image\//.test(a.mime || ''), pic = n => (fid ? `${DRIVE}/thumbnail?id=${fid}&sz=w${n}` : '');
+  return lightFile({ id: String(a.id || a.url), name: String(a.name || 'ملف'), type: a.mime || '', url: drive ? '' : a.url, view: a.view || (img ? pic(1600) : ''), thumb: a.thumb || pic(400), at: a.at, link: fid ? `${DRIVE}/file/d/${fid}/view` : '' });
+};
+export function pieceFiles(p, raw = false) {
+  const l = parse(p.assets, []).filter(a => a && !a.old && (a.sub === 'raw') === raw && (a.id || a.url)).map(fileOf); if (l.length) return l;
+  const id = raw === isRaw(p.stage) ? String(p.files_link || '').match(/^https:\/\/drive\.google\.com\/file\/d\/([\w-]{6,120})/)?.[1] : ''; // متسلّم بلينك ملف
+  return id && !parse(p.assets, []).some(a => a?.sub === 'raw' && String(a.url || '').includes(id)) ? [fileOf({ id, name: raw ? 'التصوير الخام' : 'الملف النهائي' })] : [];
+}
+const isRaw = stage => ['shoot', 'raw_ok'].includes(stage);
+// طلب التعديل من الشاشة ← بنود وكلام. العلامات لازم تكون على ملفات القطعة نفسها
+export function pieceAsk(docs, payload) {
+  const d = docs.find(x => x.s === 'الأفكار' && +x.o > 1 && String(x.v?.[0]) === String(payload.id)), p = d ? pieceOf(d.v) : {};
+  const { list, note } = askOf(payload, [...pieceFiles(p), ...pieceFiles(p, true)]);
+  return { list, note: note.slice(0, 1500), was: pieceFiles(p, isRaw(p.stage)) };
+}
+// رجعت كام مرة (من سجلها، والتراجع مابيتحسبش)
+const backs = p => { const l = parse(p.log, []).map(x => String(x?.text || '')); return Math.max(0, l.filter(t => /^رجّعها لـ/.test(t)).length - l.filter(t => /^اتراجع عن التعديل/.test(t)).length); };
+export const pieceWrap = (chat, docs, id) => { const d = docs.find(x => x.s === 'الأفكار' && +x.o > 1 && String(x.v?.[0]) === String(id)); return wrapOf(chat, Math.max(chat?.rounds || 0, d ? backs(pieceOf(d.v)) : 0)); };
 
 // فتح شات القطعة: بيتعمل أول مرة، وبيتظبط (الناس، الاسم، مقفول ولا لأ) مع كل فتحة
 export async function openRoom({ db, WS }, brandId, id, email) {
@@ -20,7 +44,18 @@ export async function openRoom({ db, WS }, brandId, id, email) {
     return d;
   });
   const turn = editTurn(piece.stage, r => mine.includes('admin') || mine.includes(r), roleOf);
-  return { chat, closed: doc.closed, members: doc.members, edit: turn && !doc.closed ? { ...turn, label: STAGES[turn.to].label, names: withRole(team, roleOf(turn.to)).map(t => t.name) } : null };
+  const can = r => mine.includes('admin') || mine.includes(r), names = r => withRole(team, r).map(t => t.name), here = STAGES[piece.stage] || {}, files = isRaw(piece.stage) ? pieceFiles(piece, true) : pieceFiles(piece);
+  return { chat, closed: doc.closed, members: doc.members,
+    // شريط القطعة فوق الشات: الصورة والمرحلة والميعاد والدور على مين، وcan = يعتمد أو يعلّم «اتعمل»
+    piece: { id: piece.id, title: String(piece.final_idea || piece.summary || '').split('\n')[0].slice(0, 120), stage: piece.stage, label: here.label || '', due: String(parse(piece.deadlines, {})[piece.stage] || '').slice(0, 10), names: names(roleOf(piece.stage)), files: files.slice(0, 12) },
+    can: { ok: !doc.closed && !!EDIT_BACK[piece.stage] && can(roleOf(piece.stage)), tick: !doc.closed && DOERS.includes(piece.stage) && can(roleOf(piece.stage)) },
+    edit: turn && !doc.closed ? { ...turn, label: STAGES[turn.to].label, names: withRole(team, roleOf(turn.to)).map(t => t.name) } : null };
+}
+
+// «✓ اتعمل» على بند: للي عليه الدور والقطعة عنده
+export async function tickEdit(ctx, brandId, { id, item, on }, me) {
+  const r = await openRoom(ctx, brandId, id, me.email); if (!r.can.tick) throw new Error(r.closed || 'التعديلات بيعلّم عليها اللي القطعة عنده دلوقتي.');
+  return { edits: await workRoom(ctx).tick(r.chat, String(item || ''), on !== false, me) };
 }
 
 // القطع اللي اتغيرت في الإجراء: before = الصفوف قبله. الشات بيتقفل أو بيفتح مع المرحلة، ومهام التعديل بتتعمل أو بتتقفل
@@ -28,24 +63,44 @@ export function pieceMoves(docs, changes) {
   const was = new Map(docs.map(d => [d.id, d]));
   return changes.filter(c => c.op === 'set' && c.s === 'الأفكار' && +c.o > 1).map(c => ({ piece: pieceOf(c.v), old: pieceOf(was.get(c.id)?.v).stage }));
 }
-export async function afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload, moves, rows, email, now = new Date() }) {
-  const asked = ['sendBack', 'pieceEdit'].includes(action), today = new Date(+now + 3 * 36e5).toISOString().slice(0, 10), tasks = db.collection(`${WS}/tasks`), out = { told: false };
+export async function afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload, moves, rows, email, ask = null, wrap = null, now = new Date() }) {
+  const asked = ['sendBack', 'pieceEdit'].includes(action), today = new Date(+now + 3 * 36e5).toISOString().slice(0, 10), tasks = db.collection(`${WS}/tasks`), out = { told: false }, W = workRoom({ db, WS }), crew = studioTeam(rows), me = { email, name: crew.find(t => t.email === email)?.name || email };
   for (const { piece, old } of moves) {
     if (piece.stage !== old) {
       const ref = db.doc(`${WS}/chats/${pieceChatId(brandId, piece.id)}`), closed = pieceClosed(piece.stage), c = (await ref.get()).data();
       if (c && c.closed !== closed) await ref.update({ closed });
+      if (c) try {
+        // الموظف سلّم بعد تعديل: النسخة الجديدة بتنزل رسالة بقبل وبعد
+        if (action === 'advance' && DOERS.includes(old) && EDIT_BACK[piece.stage] === old && c.rounds) {
+          const all = old === 'brief' ? [] : pieceFiles(piece, old === 'shoot'), had = new Set((c.was || []).map(f => f.id)), fresh = all.filter(f => !had.has(f.id)), n = c.rounds + 1, left = editsLeft(editsOf(c));
+          await W.say(ref.id, me, verText(n, old === 'brief' ? 'الكلام' : 'الشغل'), { ...verWork(n, fresh.length ? fresh : all, fresh.length ? c.was || [] : []), ...(left ? { left } : {}) }, { ping: piecePing(c, email) });
+        }
+        if (action === 'editUndo') await W.change(ref.id, dropRound);
+        if (wrap && closed) { await ref.update({ wrap }); await W.say(ref.id, me, '👍 ' + wrapLine(wrap), { k: 'ok', ...wrap }); }
+      } catch (e) { console.warn('piece work', e.message); }
       if (DOERS.includes(old)) for (const t of (await tasks.where('brandId', '==', brandId).where('ref.kind', '==', EDIT_TASK).where('ref.piece', '==', piece.id).get()).docs) if (!t.data().done && !t.data().cancelled) {
         await t.ref.update(editDone(now, action === 'editUndo' ? 'اتقفلت لوحدها: التعديل اتلغى' : undefined));
         for (const k of ['taskdue:', 'taskoverdue:']) await clearNotices(k + t.id);
       }
     }
     if (!asked || !DOERS.includes(piece.stage) || String(piece.id) !== String(payload.id)) continue;
-    const team = studioTeam(rows), byName = team.find(t => t.email === email)?.name || email, title = String(piece.final_idea || piece.summary || '').split('\n')[0].slice(0, 80), who = withRole(team, roleOf(piece.stage)).filter(t => t.email !== email);
+    const team = crew, byName = me.name, title = String(piece.final_idea || piece.summary || '').split('\n')[0].slice(0, 80), who = withRole(team, roleOf(piece.stage)).filter(t => t.email !== email);
     for (const person of who) {
       const ref = tasks.doc(editTaskId(brandId, piece.id, person.email));
       await db.runTransaction(async tx => { const have = (await tx.get(ref)).data(), r = editTask({ have, brandId, piece: piece.id, title, to: piece.stage, note: payload.note, person, byName, today, now }); if (r.up) tx.update(ref, r.up); else tx.set(ref, r.set); });
     }
+    if (ask?.list.length) try { await askPiece({ db, WS }, W, { brandId, piece, team, me, ask, back: piece.stage !== old, msg: payload.msg, now }); } catch (e) { console.warn('piece ask', e.message); }
     if (who.length) { out.told = true; await notifyUsers(who.map(t => t.email), { type: 'content', title: `✏️ مطلوب تعديل: ${piece.id}`, body: `${byName}: ${String(payload.note).slice(0, 250)}`, brandId, link: pieceHref(brandId, piece.id), key: `studio:${brandId}:${piece.id}` }, email); }
   }
   return out;
+}
+// بنود التعديل على شات القطعة. msg = رسالة المعتمد اللي اتكتبت في الشات: هي نفسها بتتحول لبنود، من غير رسالة تانية
+async function askPiece({ db, WS }, W, { brandId, piece, team, me, ask, back, msg, now }) {
+  const chat = pieceChatId(brandId, piece.id), ref = db.doc(`${WS}/chats/${chat}`);
+  if (!(await ref.get()).exists) await ref.set({ ...pieceRoom({ team, piece, brandId, me: me.email, roleOf }), createdBy: 'system', at: now });
+  const { fresh, chat: c } = await W.ask(chat, ask.list, me, { back }), work = { k: 'edits', ids: fresh.map(x => x.id) };
+  if (back) await ref.update({ was: ask.was });
+  const mref = /^[\w-]{1,40}$/.test(String(msg || '')) ? ref.collection('messages').doc(String(msg)) : null, m = mref && (await mref.get()).data();
+  if (m && m.from === me.email && !m.work) return mref.update({ work });
+  await W.say(chat, me, '✏️ مطلوب تعديل:\n' + fresh.map(x => '• ' + x.text).join('\n'), work, { edit: true, ping: piecePing(c, me.email) });
 }

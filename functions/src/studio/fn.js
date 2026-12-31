@@ -7,7 +7,8 @@ import { teamPlan, merge } from './team.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
 import { syncPlanTasks, PLAN_ACTIONS, rowsAfter } from './tasks.js';
 import { rulesFor } from './times.js';
-import { openRoom, pieceMoves, afterMoves } from './piece-room.js';
+import { openRoom, pieceMoves, afterMoves, pieceAsk, pieceWrap, pieceChatId, tickEdit } from './piece-room.js';
+import { wrapLine } from '../work-chat.js';
 import { modRole } from '../roles.js';
 import { relayCall } from '../salla-http.js';
 import { APP_ORIGINS } from '../origins.js';
@@ -101,6 +102,10 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
       try { return { data: await openRoom({ db, WS }, brandId, String(payload?.id || ''), email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
     }
+    if (action === 'editTick') {
+      if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+      try { return { data: await tickEdit({ db, WS }, brandId, payload || {}, { email, name: m.name || email }) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
+    }
     if (!READ.includes(action) && !WRITE.includes(action)) throw new HttpsError('invalid-argument', 'إجراء غير معروف');
     if (WRITE.includes(action) && role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
     if (action === 'libAdd' && payload) await storePreview(payload, savePreview, brandId, email);
@@ -113,8 +118,12 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       // أول إجراء في براند جديد أو من عضو لسه مضاف: الفريق والشيتات الأساسية بيتعملوا هنا
       const plan = docs.some(d => d.id === 'team__' + email) && docs.some(d => d.id === 'ideas__#head') ? [] : teamPlan(docs, await people(), brandId, COLS);
       docs = merge(docs, plan);
-      const r = run(docs, action, payload, email, opts);
+      // التعديل = بنود، والعلامات على الصور معاهم. والاعتماد بياخد ملخصها في السجل. الاتنين بيتحسبوا هنا مش من المتصفح
+      const ask = ['sendBack', 'pieceEdit'].includes(action) && payload?.id ? pieceAsk(docs, payload) : null;
+      const room = action === 'advance' && payload?.id ? (await tx.get(db.doc(`${WS}/chats/${pieceChatId(brandId, payload.id)}`))).data() : null, wrap = room ? pieceWrap(room, docs, payload.id) : null;
+      const r = run(docs, action, ask ? { ...payload, note: ask.note } : action === 'advance' ? { ...payload, wrap: wrap ? wrapLine(wrap) : '' } : payload, email, opts);
       if (!r.ok) return r;
+      r.ask = ask; r.wrap = wrap;
       putTeam(tx, plan.filter(p => !r.changes.some(c => c.id === p.id)));
       const t = new Date().toISOString();
       for (const c of r.changes) {
@@ -130,7 +139,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     });
     if (!out.ok) throw new HttpsError(out.error === 'NEED_SERVER' ? 'unimplemented' : 'failed-precondition', out.error === 'NEED_SERVER' ? 'الإجراء ده لسه بيتنقل للمنصة.' : out.error);
     // شات القطعة بيتقفل مع الاعتماد، والتعديل بينزل مهمة عند الموظف وبتتقفل لما يسلّم
-    if (notifyUsers && out.pieces?.length) try { if ((await afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload, moves: out.pieces, rows: out.crew, email })).told) out.moves = []; } catch (e) { console.warn('piece edits', e.message); }
+    if (notifyUsers && out.pieces?.length) try { if ((await afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload: out.ask ? { ...payload, note: out.ask.note } : payload, moves: out.pieces, rows: out.crew, email, ask: out.ask, wrap: out.wrap })).told) out.moves = []; } catch (e) { console.warn('piece edits', e.message); }
     // إشعار «جالك شغل» للي عليه الدور في المرحلة الجديدة (جرس المنصة والموبايل). لو أكتر من 5 قطع في إجراء واحد (زي رفع خطة) يتجمعوا في إشعار واحد.
     if (notifyUsers && out.moves?.length) {
       const link = { brandId, link: `#/${brandId}/content` };
