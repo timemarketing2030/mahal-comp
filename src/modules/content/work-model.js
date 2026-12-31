@@ -43,15 +43,25 @@ export function workFiles(p) {
   if (!slides) { const by = k => l.filter(a => kindOf(String(a.mime || ''), a.name) === k); l = ['image', 'video', 'file'].flatMap(k => by(k).length ? newest(by(k)) : []); }
   const out = l.map(fileView);
   // مارفعش من المنصة، حط لينك ملف على الدرايف: يظهر هو
-  if (!out.length) { const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', e = u && !folderId(u) ? embedUrl(u) : ''; const fid = id(u.match(/\/file\/d\/([^/?]+)/)?.[1]);
+  if (!out.length && !RAW_STAGES.includes(p.stage) && !list(p.assets).some(a => a?.sub === 'raw' && a.url === String(p.files_link || '').trim())) { const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', e = u && !folderId(u) ? embedUrl(u) : ''; const fid = id(u.match(/\/file\/d\/([^/?]+)/)?.[1]);
     if (e) out.push(fid ? { ...fileView({ id: fid, url: u, name: 'الملف النهائي', kind: 'file' }) } : { id: u, name: 'الملف النهائي', kind: 'video', url: u, link: u, thumb: '', embed: e, type: 'embed/video' }); }
   // الغلاف: أول شريحة في الكاروسيل، وفي غيره آخر حاجة اترفعت
   const cover = slides ? out[0] : out.slice().sort((a, b) => (a.kind === 'file') - (b.kind === 'file') || time(b) - time(a))[0];
   return cover ? [cover, ...out.filter(f => f !== cover)] : [];
 }
-export const rawFiles = p => list(p.assets).filter(a => a?.sub === 'raw' && (a.id || a.url)).map(fileView);
+// التصوير الخام الظاهر (اللي اتبدّل بيختفي)، الأحدث الأول. واللي حط لينك ملف بس بيبان هو، طول ما القطعة لسه ماوصلتش المونتاج
+const RAW_STAGES = ['shoot', 'raw_ok'];
+export const liveRaw = p => list(p.assets).filter(a => a?.sub === 'raw' && !a.old && (a.id || a.url));
+export function rawFiles(p) {
+  const l = liveRaw(p).sort((a, b) => time(b) - time(a)).map(fileView); if (l.length || !RAW_STAGES.includes(p.stage)) return l;
+  const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', embed = u && !folderId(u) ? inApp(u) : '';
+  return embed ? [{ id: u, name: 'التصوير الخام', kind: 'video', url: u, link: u, thumb: '', embed, type: 'embed/video' }] : [];
+}
 // القطعة خلصت تنفيذ (حتى لو مستنية الاعتماد)؟ حالة الشغل على الصورة
 export const WORK_TAG = { final_ok: ['مستني الاعتماد', 'wait'], camp_ok: ['مستني الاعتماد', 'wait'], edit: ['لسه بيتعدّل', 'wait'], ready: ['معتمد ✓', 'ok'], camp_ready: ['معتمد ✓', 'ok'], published: ['اتنشر ✓', 'ok'], camp_done: ['خلص ✓', 'ok'] };
+
+// حالة التصوير الخام على صورته
+export const RAW_TAG = { raw_ok: ['مستني الاعتماد', 'wait'] };
 
 // مفيش شغل لسه: لينك المرجع نفسه (يوتيوب، تيك توك، إنستجرام، درايف، صورة) بيبان وبيشتغل، والمنشور لو اتنشر
 export function refFiles(p) {
@@ -68,5 +78,5 @@ export function lookOf(p) {
   return null;
 }
 // المرحلة الجاية لو القطعة اتسلّمت (زي saveFields على السيرفر)، والناقص قبلها لو فيه
-export const nextStage = p => ({ new: 'brief', brief: 'review', review: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', script_ok: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', shoot: 'edit', edit: p.campaign ? 'camp_ok' : 'final_ok', final_ok: 'ready', camp_ok: 'camp_ready', camp_ready: 'camp_done', ready: 'published' })[p.stage] || '';
+export const nextStage = p => ({ new: 'brief', brief: 'review', review: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', script_ok: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', shoot: 'raw_ok', raw_ok: 'edit', edit: p.campaign ? 'camp_ok' : 'final_ok', final_ok: 'ready', camp_ok: 'camp_ready', camp_ready: 'camp_done', ready: 'published' })[p.stage] || '';
 export const missingFor = p => ({ brief: !(p.brief && p.script) && 'البريف والسيناريو', shoot: !(p.files_link || rawFiles(p).length) && 'ملفات التصوير', edit: !workFiles(p).length && 'الملف النهائي', ready: !p.post_link && 'لينك المنشور', new: !p.product && 'المنتج' })[p.stage] || '';

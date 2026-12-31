@@ -123,7 +123,7 @@ export const sortCamps = camps => camps.slice().sort((a, b) => (a.status === 'ac
 // ───── تقييم الفريق الشهري (نفس حساب الاستوديو score.js) ─────
 // stages: { مفتاح: [اسم المرحلة, الدور] } — التسليم بيتقرا من سجل القطعة «مرحلة ← مرحلة»، والإرجاع من «رجّعها لـ … — سبب»
 const ryDay = iso => new Date(new Date(iso).getTime() + 3 * 36e5).toISOString().slice(0, 10);
-const SCORED = ['brief', 'review', 'shoot', 'edit', 'final_ok', 'ready', 'camp_ok', 'camp_ready', 'script_ok'];
+const SCORED = ['brief', 'review', 'shoot', 'raw_ok', 'edit', 'final_ok', 'ready', 'camp_ok', 'camp_ready', 'script_ok'];
 export const parseLog = l => { if (Array.isArray(l)) return l; try { return JSON.parse(l || '[]'); } catch { return []; } };
 export const monthRange = ym => [ym + '-01', addMonth(ym, 1) + '-01'];
 export function scoreMonth(ideas, team, chat, results, from, to, stages) {

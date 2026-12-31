@@ -13,7 +13,7 @@ const alive = t => !!t && !t.done && !t.cancelled;
 export const canStart = (t, email) => alive(t) && t.assignee === email && t.ref?.kind !== 'handoff';
 // مهمة خطة المحتوى: شغلها ورفعه في الاستوديو. الكتابة والمراجعة والاعتماد من الخطة، والتصوير والتصميم من «مطلوب مني»
 export const planHref = t => (t?.ref?.kind === 'plan' && t.brandId ? `#/${t.brandId}/content/content:${/~plan_/.test(String(t.id)) ? 'content-plan' : 'content-mine'}` : '');
-export const planLabel = t => (/~plan_/.test(String(t?.id)) ? '📅 افتح الخطة' : /-final_ok(~|$)/.test(String(t?.id)) ? '✅ افتح الشغل واعتمده' : '🎬 افتح الشغل وارفعه');
+export const planLabel = t => (/~plan_/.test(String(t?.id)) ? '📅 افتح الخطة' : /-(final|raw)_ok(~|$)/.test(String(t?.id)) ? '✅ افتح الشغل واعتمده' : '🎬 افتح الشغل وارفعه');
 export const canHoldKids = (t, email) => alive(t) && t.assignee === email && t.ref?.kind !== 'handoff';
 export const canBeKid = (t, email) => alive(t) && t.by === email && t.assignee !== email && !t.parentId && !AUTO.includes(t.ref?.kind);
 

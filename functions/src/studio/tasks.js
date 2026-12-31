@@ -9,9 +9,9 @@ const DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', '�
 const nextM = d => new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 1)).toISOString().slice(0, 7);
 const nm = mk => MONTHS[+mk.slice(5, 7) - 1], unq = v => String(v ?? '').replace(/^'/, '');
 export const dayName = d => `${DAYS[new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
-const WORK = [['shoot', '🎥 التصوير', 'shooter'], ['edit', '🎨 التصميم والمونتاج', 'designer'], ['final_ok', '✅ اعتماد التنفيذ', 'approver']];
+const WORK = [['shoot', '🎥 التصوير', 'shooter'], ['raw_ok', '✅ اعتماد التصوير الخام', 'approver'], ['edit', '🎨 التصميم والمونتاج', 'designer'], ['final_ok', '✅ اعتماد التنفيذ', 'approver']];
 const PLAN = { plan_draft: ['📅 اكتب خطة محتوى', 'اكتب الخطة وابعتها للمراجعة من تاب «الخطة الشهرية».'], plan_review: ['📅 راجع خطة محتوى', 'راجع الخطة وابعتها للاعتماد من تاب «الخطة الشهرية».'], plan_ok: ['📅 اعتمد خطة محتوى', 'اعتمد الخطة من تاب «الخطة الشهرية» عشان الشغل يتوزّع بمواعيده.'] };
-const DEAD = ['rejected', 'archived', 'merged'], AFTER = { shoot: ['edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], edit: ['final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], final_ok: ['ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'] };
+const DEAD = ['rejected', 'archived', 'merged'], AFTER = { shoot: ['raw_ok', 'edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], raw_ok: ['edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], edit: ['final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], final_ok: ['ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'] };
 const slug = e => String(e).replace(/\//g, '_');
 
 // المهام المطلوبة دلوقتي من صفوف الاستوديو: [{ id, assignee, assigneeName, title, details, due, left, step, month }]
@@ -38,7 +38,7 @@ export function planTasks(rows, rules, brandId, today) {
     const mine = items.filter(i => i.plan === month && !DEAD.includes(i.stage) && !PLAN_STAGES.includes(i.stage));
     const N = T.batches.length;
     for (const n of batchList(mine, N)) for (const [k, label, role] of WORK) {
-      const set = mine.filter(i => batchOf(i, N) === n && (k !== 'shoot' || String(i.needs_shoot) !== 'لا'));
+      const set = mine.filter(i => batchOf(i, N) === n && (!['shoot', 'raw_ok'].includes(k) || String(i.needs_shoot) !== 'لا'));
       const left = set.filter(i => !AFTER[k].includes(i.stage)), due = (left.length ? left : set).map(i => String(i.deadlines[k] || '').slice(0, 10)).filter(Boolean).sort().pop();
       if (!set.length || !due) continue;
       put(role, `b${n}-${k}`, { month, left: left.length, due, title: `${label}: دفعة ${n} من خطة ${nm(month)} (${set.length} ${set.length > 10 || set.length < 3 ? 'قطعة' : 'قطع'})`,

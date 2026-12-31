@@ -45,15 +45,16 @@ test('المحرك: ميعاد لكل خطوة، والاعتماد بيوزّع
   assert.deepEqual(T.batchProgress(ideas(e), '2026-12-31').map(b => [b.shoot.n, b.edit.n, b.edit.late]), [[1, 1, 1], [0, 1, 0], [0, 1, 0]]);
   const W = planTasks(e, {}, 'b', '2026-12-27'), at = (k, who) => W.find(t => t.id === `plan~b~2027-01~${k}~${who}@x.test`);
   assert.equal(at('b1-shoot', 's').due, '2026-12-28'); assert.equal(at('b3-edit', 'd').due, '2027-01-05'); assert.equal(at('b2-shoot', 's'), undefined);
-  assert.equal(W.length, 1 + 3 + 3); // تصوير واحد + 3 تصميم + 3 اعتماد
+  assert.equal(W.length, 1 + 1 + 3 + 3); // تصوير واحد واعتماده + 3 تصميم + 3 اعتماد
+  assert.equal(at('b1-raw_ok', 'a').due, '2026-12-29');
   // أول مرة: كله بيتعمل وكل واحد بيتبلّغ بمواعيده كلها. تاني مرة: مفيش جديد ولا إشعار
-  const a = diffTasks(W, [], 'b', '2026-12-27', 1); assert.equal(a.create.length, 7); assert.equal(a.tell['d@x.test'].length, 3); assert.match(tellText(a.tell['d@x.test'], 'براند').body, /الأربع 30\/12\n.*السبت 2\/1/);
+  const a = diffTasks(W, [], 'b', '2026-12-27', 1); assert.equal(a.create.length, 8); assert.equal(a.tell['d@x.test'].length, 3); assert.match(tellText(a.tell['d@x.test'], 'براند').body, /الأربع 30\/12\n.*السبت 2\/1/);
   const b = diffTasks(W, a.create, 'b', '2026-12-27', 1); assert.deepEqual([b.create.length, b.patch.length, Object.keys(b.tell).length], [0, 0, 0]);
   // علّمها «خلصت» والشغل واقف: بترجع مفتوحة
   const c = diffTasks(W, a.create.map(t => ({ ...t, done: t.id === at('b1-shoot', 's').id })), 'b', '2026-12-27', 1); assert.equal(c.patch.length, 1); assert.equal(c.patch[0].up.done, false); assert.ok(c.tell['s@x.test'][0].back);
   // سلّم التصوير فعلًا: بتتقفل لوحدها
   const rows2 = e.map(r => r.v[0] === ideas(e)[0].id ? { ...r, v: r.v.map((x, i) => COLS[i] === 'stage' ? 'edit' : x) } : r);
-  const z = diffTasks(planTasks(rows2, {}, 'b', '2026-12-27'), a.create, 'b', '2026-12-27', 1); assert.deepEqual(z.close, [at('b1-shoot', 's').id]);
+  const z = diffTasks(planTasks(rows2, {}, 'b', '2026-12-27'), a.create, 'b', '2026-12-27', 1); assert.deepEqual(z.close, [at('b1-shoot', 's').id, at('b1-raw_ok', 'a').id]);
 });
 test('مهام الخطة نفسها: الكاتب ثم المراجع ثم المعتمد، والمتأخر بياخد يوم، والمقفول ساكت', () => {
   const w = planTasks(base, {}, 'b', '2026-12-05'); assert.deepEqual(w.map(t => [t.assignee, t.due]), [['w@x.test', '2026-12-10']]);

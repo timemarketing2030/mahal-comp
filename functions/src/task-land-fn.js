@@ -72,7 +72,7 @@ export function lander({ db, WS, isBoss, readFile }) {
       return { n, undo: { ids } };
     }
     if (p.kind === 'piece') {
-      const urls = files.map(f => f.url), ok = await editPiece(t, p.id, (a, stage) => [...a.filter(x => !urls.includes(x.url)), ...files.map(f => assetRow(t, f, at, stage === 'shoot' ? 'raw' : 'final'))]);
+      const urls = files.map(f => f.url), ok = await editPiece(t, p.id, (a, stage) => [...a.filter(x => !urls.includes(x.url)), ...files.map(f => assetRow(t, f, at, ['shoot', 'raw_ok'].includes(stage) ? 'raw' : 'final'))]);
       if (!ok) bad('القطعة دي مش موجودة في الاستوديو.');
       await event(t, me, 'content', `نزّل ${n} ملف على «${p.label}» من مهمة «${t.title}»`);
       return { n, undo: { urls } };
