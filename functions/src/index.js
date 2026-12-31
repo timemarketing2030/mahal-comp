@@ -63,7 +63,7 @@ import { applySupport, checkSupportFile, isSupport, supportPreview } from './sup
 import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
 import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
 import { isTaskId, logView, diffLog, nextLog, autoTask, editBlock, editPatch, assignPatch, cancelPatch, restorePatch, restoreBlock } from './task-edit.js';
-import { judgeStep, followFor, followBlock, execBlock, crewPeople, crewReset, execFollow, talkBlock, talkTo, onTeam, teamLeft, teamDone, teamBlock, teamPeople, teamPatch, partPatch, roomPeople } from './task-crew.js';
+import { judgeStep, followFor, followBlock, execBlock, crewPeople, crewReset, execFollow, talkBlock, talkTo, onTeam, teamLeft, teamDone, teamBlock, teamPeople, teamPatch, partPatch, roomPeople, doesTask } from './task-crew.js';
 import { PART, MAX_TASK_FILES, MAX_THUMB, partsOf, attachBlock, fileBlock, cleanUrl, urlBlock, driveRef, pullBlock, addPulled, addFile, submitFiles, reworkFiles, reviewersOf, filesView } from './task-files.js';
 import * as calls from './calls.js';
 import { passwordHandlers } from './password.js';
@@ -90,6 +90,8 @@ import { studioHandler } from './studio/fn.js';
 import { lightMaker, pieceRefs } from './studio/light.js';
 import { piecePing, pieceHref } from './piece-chat.js';
 import { COLS, STAGES, fsKey } from './studio/engine.js';
+import { askOf, editsLeft, editsOf, lightFile, verText, verWork, wrapLine, wrapOf } from './work-chat.js';
+import { workRoom } from './work-room.js';
 import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
@@ -3027,6 +3029,8 @@ const taskLead = (me, t) => ({ boss: ai.isBoss(me), leads: t?.follow === me.emai
 // اللي ينفع توجّهلهم المهمة: ليهم دور في قسمها، ومدير البراند زي «مهمة مباشرة» (من المالك ومدير النظام والأمين العام بس، أو ملاحظة على شغل)
 const assignable = (me, members, t) => members.filter(m => m.email !== t.assignee && ai.canDirect(me, m, t.brandId, t.module) && (!ai.isBrandManager(m) || t.ref || ai.isBoss(me) || ai.secretaryCan(me, t.brandId, 'managers')));
 const LOGGED = ['done', 'seen', 'start', 'step', 'reopen', 'approve', 'unapprove', 'rework', 'remind', 'askDue', 'setDue', 'refuseDue', 'edit', 'assign', 'cancel', 'exec', 'follow', 'team', 'part'];
+// بنود التعديل ورسايل النسخ والملخص جوه شات المهمة (work-chat.js). فشلها مايوقفش الاعتماد أو التسليم نفسه
+const works = workRoom({ db, WS }), soft = (what, p) => p.catch(e => console.warn(what, e.message));
 const ROOM_SYNC = ['done', 'reopen', 'approve', 'unapprove', 'rework', 'edit', 'assign', 'cancel', 'exec', 'follow', 'team'];
 export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
   const id = String(req.data?.id || '').replace(/\//g, ''), log = id && !req.data?.view && LOGGED.includes(req.data?.action);
@@ -3036,10 +3040,13 @@ export const teamTask = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, a
   if (id && ROOM_SYNC.includes(req.data?.action)) await syncRoom(id);
   return r;
 });
+// صورة قديمة اتبدّلت: n = كانت قبل أنهي تعديل
+const pastFile = (f, t) => ({ ...lightFile(f), n: t.reworks || 0 });
 // مسح ملفات من Storage (اللي اتبدّل أو اتشال). parts: وحتت أي رفع ماكملش
-async function dropTaskFiles(id, files, parts = false) {
+// keepThumb: الأصل بس بيتمسح والمصغّرة بتفضل (قبل وبعد في شات المهمة)
+async function dropTaskFiles(id, files, parts = false, keepThumb = false) {
   const b = getStorage().bucket(CHAT_BUCKET), rm = p => b.file(p).delete({ ignoreNotFound: true });
-  await Promise.all([...files.filter(f => f.type !== 'link').flatMap(f => [rm(`task/${id}/${f.id}`), ...(f.thumb ? [rm(`task/${id}/${f.id}.thumb`)] : [])]), ...(parts ? [b.deleteFiles({ prefix: `task/${id}/parts/`, force: true })] : [])]
+  await Promise.all([...files.filter(f => f.type !== 'link').flatMap(f => [rm(`task/${id}/${f.id}`), ...(f.thumb && !keepThumb ? [rm(`task/${id}/${f.id}.thumb`)] : [])]), ...(parts ? [b.deleteFiles({ prefix: `task/${id}/parts/`, force: true })] : [])]
     .map(p => p.catch(e => console.warn('task files', id, e.message))));
 }
 // شغل المهمة على الكارت (task-files.js). {action: 'part', id, up, i, n, name, type, size, data(base64)} حتة حتة، والأخيرة معاها thumb/w/h وبتلزقهم
@@ -3090,7 +3097,9 @@ async function taskFileRun(me, d, id) {
   if (d.action === 'drop') {
     let gone = null;
     const files = await put(l => { gone = l.find(f => f.id === d.file) || null; if (gone && t.assignee !== me.email && gone.by !== me.email) throw new Error('تقدر تمسح اللي إنت رفعته بس.'); return l.filter(f => f !== gone); });
-    if (gone) await dropTaskFiles(id, [gone]);
+    const kept = gone?.redo && /^image\//.test(gone.type); // صورة اتطلب تعديلها: صاحبها مسحها قبل ما يبعت الجديد، بتفضل لـ«قبل وبعد» لحد الاعتماد
+    if (kept) await ref.update({ past: FieldValue.arrayUnion(pastFile(gone, t)) });
+    else if (gone) await dropTaskFiles(id, [gone]);
     return { files };
   }
   if (d.action !== 'part') throw new HttpsError('invalid-argument', 'طلب مش معروف.');
@@ -3199,7 +3208,8 @@ async function taskFull(me, id, t) {
   const lead = taskLead(me, t), edit = !editBlock(t, me.email, lead), own = [t.assignee, t.by, t.follow].includes(me.email) || onTeam(t, me.email) || lead.boss, crew = !execBlock(t, me.email), tm = !teamBlock(t, me, lead), fol = !followBlock(t, me.email, lead.boss);
   const [members, brand] = edit || crew || fol || tm ? await Promise.all([allMembers(), t.brandId ? db.doc(`${WS}/brands/${t.brandId}`).get().then(d => d.data()) : null]) : [[], null];
   const who = members.find(m => m.email === t.assignee), on = m => brand?.modules?.[m]?.enabled;
-  return { due: t.due || null, priority: t.priority || 'normal', steps: t.steps || [], ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.assignNote ? { assignNote: t.assignNote } : {}), ...(t.reopens ? { reopens: t.reopens } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}),
+  const room = await works.read(t.room);
+  return { due: t.due || null, priority: t.priority || 'normal', steps: t.steps || [], ...(editsOf(room).length ? { edits: editsOf(room) } : {}), ...(t.wrap ? { wrap: t.wrap } : {}), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.assignNote ? { assignNote: t.assignNote } : {}), ...(t.reopens ? { reopens: t.reopens } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}),
     // الطلب المحوّل والتصعيد تفاصيلهم فيها تواصل العميل: لصاحب المهمة واللي نزّلها ومدير النظام بس
     details: !own && ['handoff', 'escalation'].includes(t.ref?.kind) ? '' : t.details || '', ...(t.ref ? { ref: { kind: t.ref.kind || null, label: t.ref.label || '' } } : {}), log: logView(t),
     can: { edit, team: tm ? teamPeople(me, members, t) : [], cancel: edit && canDrop(me, t), exec: crew ? crewPeople(me, members, t).map(m => ({ email: m.email, name: m.name || m.email })) : [], follow: fol && !t.follow ? followFor(members, t)?.name || '' : '', unfollow: fol && !!t.follow, restore: !restoreBlock(t, me.email, lead), auto: autoTask(t), people: edit ? assignable(me, members, t).map(m => ({ email: m.email, name: m.name || m.email })) : [],
@@ -3208,6 +3218,11 @@ async function taskFull(me, id, t) {
 // المتابع بيعرف إن المهمة بقت تحت متابعته
 async function tellFollow(me, tasks) {
   for (const t of tasks) if (t.follow && t.follow !== me.email) await notifyUsers([t.follow], { type: 'task', key: 'taskfollow:' + t.id, title: `👁️ مهمة تتابعها لحد ما تخلص: ${t.title}`, body: [`المنفّذ ${t.assigneeName || t.assignee}، والشغل بيعدّي عليك الأول.`, t.due && `آخر ميعاد: ${t.due}`].filter(Boolean).join('\n'), link: '#/all/mytasks/task-' + t.id, brandId: t.brandId }, { email: me.email, name: me.name || '' }).catch(e => console.warn('task follow', e.message));
+}
+// بنود تعديل جديدة في شات المهمة: بتتسجل على الغرفة وبتنزل رسالة واحدة فيها. back = المهمة رجعت بيها (دورة جديدة)
+async function askEdits(me, ref, t, list, back) {
+  const { chat: cid } = await taskRoom(me, ref, t), { fresh } = await works.ask(cid, list, me, { back });
+  await works.say(cid, me, '✏️ مطلوب تعديل:\n' + fresh.map(x => '• ' + x.text).join('\n'), { k: 'edits', ids: fresh.map(x => x.id) }, { edit: true, ping: talkTo(t, me.email) });
 }
 async function teamTaskRun(req) {
   const me = await aiCaller(req.auth);
@@ -3339,7 +3354,14 @@ async function teamTaskRun(req) {
     // فيه شغل مرفوع على الكارت: بيروح للاعتماد، والقديم اللي اتطلب بداله بيتمسح
     const sent = t.files?.length ? submitFiles(t.files) : null, reviewers = t.follow ? [t.follow] : sent ? reviewersOf(await allMembers(), t) : [], first = t.follow || t.by; // فيه متابع: الشغل بيروحله هو الأول
     await ref.update({ ...gotPatch(t, new Date()), done: true, doneAt: new Date(), dueAsk: null, note: String(req.data?.note || '').slice(0, 500) || null, ...(sent ? { files: sent.files } : {}), ...(sent || t.follow ? { reviewers, followOkAt: null, followOkBy: null, followOkName: null } : {}), ...(decision ? { 'handoff.decision': decision } : {}) });
-    if (sent) await dropTaskFiles(ref.id, sent.gone, true);
+    // القديم: الصور أصلها بيفضل لحد الاعتماد عشان «قبل وبعد»، والباقي بيتمسح وبتفضل مصغّرته
+    const past = sent ? sent.gone.filter(f => /^image\//.test(f.type)) : [], was = sent ? [...(t.past || []).filter(f => f.n === (t.reworks || 0)), ...sent.gone] : [];
+    if (past.length) await ref.update({ past: FieldValue.arrayUnion(...past.map(f => pastFile(f, t))) });
+    if (sent) { await dropTaskFiles(ref.id, sent.gone.filter(f => !past.includes(f)), false, true); await dropTaskFiles(ref.id, [], true); }
+    if (sent && (t.reworks || t.room)) await soft('task version', (async () => {
+      const { chat: cid } = await taskRoom(me, ref, { ...t, done: true }), n = (t.reworks || 0) + 1, fresh = sent.files.filter(f => f.fresh), left = editsLeft(editsOf(await works.read(cid)));
+      await works.say(cid, me, verText(n), { ...verWork(n, fresh.length ? fresh : sent.files, was), ...(left ? { left } : {}) }, { ping: talkTo({ ...t, done: true }, me.email) });
+    })());
     await handMark(t, 'published');
     await Promise.all(['taskdue:', 'taskoverdue:', 'taskask:'].map(k => clearNotices(k + ref.id).catch(() => {})));
     await clearNotices('task:' + ref.id);
@@ -3431,7 +3453,7 @@ async function teamTaskRun(req) {
       return { ok: true, state: 'done' };
     }
     await landing.undo(ref, t); // الأول: لو ماترجعش من مكانه الاعتماد بيفضل
-    await ref.update({ approvedAt: null, approvedBy: null, approvedByName: null });
+    await ref.update({ approvedAt: null, approvedBy: null, approvedByName: null, wrap: null });
     if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: null }, chat.taskTalkText('unapprove'));
     const tell = [...new Set([t.approvedBy, t.follow, t.by])].filter(e => String(e || '').includes('@') && e !== me.email && e !== t.assignee);
     if (tell.length) await notifyUsers(tell, { type: 'task', key: 'taskdone:' + ref.id, title: `↩️ ${me.name || me.email} رجّعها للاعتماد: ${t.title}`, body: '', link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' }).catch(e => console.warn('unapprove note', e.message));
@@ -3510,7 +3532,9 @@ async function teamTaskRun(req) {
     if (!t.done) throw new HttpsError('failed-precondition', 'المهمة لسه ماخلصتش (أو رجعت للتعديل).');
     const step = judgeStep(t, me.email, ways); // مرحلة المتابع ولا الاعتماد النهائي
     if (t.follow && !t.approvedAt && !step) throw new HttpsError('permission-denied', t.assignee === me.email ? 'إنت اللي منفّذها، فاعتمادها على غيرك.' : `الاعتماد النهائي دلوقتي عند ${t.byName || 'اللي نزّلها'}.`);
-    const note = String(req.data?.note || '').trim().slice(0, 500);
+    // التعديل: الكلام المكتوب والعلامات اللي على الصور، كل واحد بند
+    const ask = action === 'rework' ? askOf({ note: req.data?.note, pins: req.data?.pins }, t.files) : null, pinned = ask ? ask.list.flatMap(x => (x.file ? [x.file] : [])) : [];
+    const note = ask ? ask.note.slice(0, 1500) : String(req.data?.note || '').trim().slice(0, 500);
     if (action === 'approve') {
       if (t.approvedAt) throw new HttpsError('failed-precondition', 'اتعتمدت قبل كده.');
       if (step === 'follow') {
@@ -3521,21 +3545,43 @@ async function teamTaskRun(req) {
         await notifyUsers([sees], { type: 'task', key: 'taskdone:' + ref.id, title: `👁️ ${me.name || me.email} اعتمد شغل ${t.assigneeName || t.assignee} ومستني اعتمادك: ${t.title}`, body: note, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
         return { ok: true, state: 'done', step };
       }
-      await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email, landed: landing.start(t) });
+      const wrap = wrapOf(await works.read(t.room).catch(() => null), t.reworks || 0);
+      await ref.update({ approvedAt: new Date(), approvedBy: me.email, approvedByName: me.name || me.email, landed: landing.start(t), wrap, ...(t.past?.length ? { past: null } : {}) });
+      if (t.past?.length) await dropTaskFiles(ref.id, t.past, false, true);
+      if (t.room) await soft('task wrap', works.say(t.room, me, '👍 ' + wrapLine(wrap), { k: 'ok', ...wrap }));
       await clearNotices('taskdone:' + ref.id).catch(() => {});
       if (!t.talk) await postTaskTalk(me, t.assignee, { id: ref.id, ...t, approvedAt: true }, chat.taskTalkText('approve', { note }));
       if (t.follow && t.follow !== me.email) await notifyUsers([t.follow], { type: 'task', key: 'taskfollow:' + ref.id, title: `👍 ${me.name || me.email} اعتمد نهائي: ${t.title}`, body: note, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' }).catch(e => console.warn('follow ok', e.message));
       return { ok: true, state: 'approved', land: !!landing.start(t) };
     }
-    if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
+    if (!note) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه، أو علّم على الصورة.');
     const later = reworkDue(t, await taskRulesOf(t.brandId), riyadhDay());
     if (t.approvedAt) await landing.undo(ref, t);
-    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, followOkAt: null, followOkBy: null, followOkName: null, reworkNote: note, viewedAt: null, seenAt: null, startedAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1, ...teamDone(t), ...(t.files?.length ? { files: reworkFiles(t.files, req.data?.files) } : {}) });
+    await ref.update({ ...later, done: false, doneAt: null, approvedAt: null, followOkAt: null, followOkBy: null, followOkName: null, reworkNote: note, viewedAt: null, seenAt: null, startedAt: null, reworkAt: new Date(), reworkBy: me.email, reworks: (t.reworks || 0) + 1, ...teamDone(t), ...(t.files?.length ? { files: reworkFiles(t.files, [].concat(req.data?.files || [], pinned)) } : {}) });
     await clearNotices('taskdone:' + ref.id).catch(() => {});
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
+    await soft('task edits', askEdits(me, ref, { ...t, done: false, approvedAt: null }, ask.list, true));
     await notifyUsers([t.assignee, ...(t.team || []).map(p => p.email)].filter(e => e !== me.email), { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     if (t.follow && t.follow !== me.email) await notifyUsers([t.follow], { type: 'task', key: 'taskfollow:' + ref.id, title: `↩️ ${me.name || me.email} رجّع شغل ${t.assigneeName || t.assignee} للتعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
+  }
+  // «✓ اتعمل» على بند تعديل {id, item, on}: للي شغال على المهمة وهي عنده
+  if (action === 'editTick') {
+    const t = (await db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`).get()).data();
+    if (!t || !doesTask(t, me.email)) throw new HttpsError('permission-denied', 'التعديلات بيعلّم عليها اللي شغال على المهمة.');
+    if (t.done || t.cancelled || !t.room) throw new HttpsError('failed-precondition', t.done ? 'الشغل اتبعت للاعتماد. رجّعها مفتوحة الأول.' : 'المهمة مش مفتوحة.');
+    try { return { ok: true, edits: await works.tick(t.room, String(req.data?.item || ''), req.data?.on !== false, me) }; } catch (e) { throw new HttpsError('failed-precondition', e.message); }
+  }
+  // تعديل زيادة والمهمة لسه عند صاحبها بعد ما رجعت {id, note, pins}: للي بيعتمدها
+  if (action === 'editAdd') {
+    const ref = db.doc(`${WS}/tasks/${String(req.data?.id || '').replace(/\//g, '')}`), t = (await ref.get()).data();
+    if (!t || t.cancelled || !(t.by === me.email || t.follow === me.email || ai.canJudgeTask(me, t.brandId, t.module)) || doesTask(t, me.email)) throw new HttpsError('permission-denied', 'التعديل بينزل من اللي بيعتمد المهمة.');
+    if (t.done || !t.reworks) throw new HttpsError('failed-precondition', t.done ? 'الشغل اتبعت للاعتماد، فاطلب التعديل من «عدّل».' : 'المهمة لسه ماترجعتش للتعديل.');
+    const ask = askOf({ note: req.data?.note, pins: req.data?.pins }, t.files); if (!ask.list.length) throw new HttpsError('invalid-argument', 'اكتب المطلوب يتعدّل إيه.');
+    await askEdits(me, ref, t, ask.list, false);
+    await ref.update({ reworkNote: [t.reworkNote, ask.note].filter(Boolean).join('\n').slice(-1500) });
+    await notifyUsers([t.assignee, ...(t.team || []).map(p => p.email)].filter(e => e !== me.email), { type: 'task', key: 'task:' + ref.id, title: `✏️ تعديل زيادة: ${t.title}`, body: ask.note, long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    return { ok: true };
   }
   // مهام شخص مفتوحة (للمنشن في الشات): اللي نزّلتها أنا أو اللي في فريقي
   // كل المهام المفتوحة اللي تخصّني (نزّلتها، أو عليّ، أو في فريقي) عشان منشن المهمة في الشات

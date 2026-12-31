@@ -83,17 +83,18 @@ export function partBtn(store, t, me, after) {
 
 // ───────── شات المهمة ─────────
 // محادثة حقيقية بكل خصائص الشات (modules/chat.js) جوه الكارت: منشن ورد وصور وملفات وصوت. بيفضل نفس العنصر لما الكارت يترسم تاني، وبيتبني من جديد لو الناس أو الحالة اتغيّرت
-export function talkBox(store, id, { ro = false } = {}) {
+// work = { can, tick } «اتعمل» على بنود التعديل، وself.chat = رقم المحادثة بعد ما تفتح
+export function talkBox(store, id, { ro = false, work = null, ready = null } = {}) {
   if (ro) return readTalk(store, id);
   const el = h('div', { class: 'cr-room' }, h('p', { class: 'muted small' }, '⏳ بيحمّل الشات…')); let key = '', busy = null;
   const mount = async t => {
-    const r = await store.call('taskFile', { action: 'room', id }), k = JSON.stringify([r.chat, r.closed, r.members]); if (k === key) return;
+    const r = await store.call('taskFile', { action: 'room', id }), k = JSON.stringify([r.chat, r.closed, r.members]); self.chat = r.chat; ready?.(); if (k === key) return;
     if (key && el.querySelector('.chat-pill textarea')?.value.trim() && !r.closed) return; // بيكتب دلوقتي: ماتضيعش كلامه
     const { render } = await import('../modules/chat.js'); key = k;
-    el.replaceChildren(await render({ store, ...taskCtx(), embed: r.chat, room: { name: t.title || 'المهمة', closed: r.closed, members: r.members } }));
+    el.replaceChildren(await render({ store, ...taskCtx(), embed: r.chat, room: { name: t.title || 'المهمة', closed: r.closed, members: r.members, work } }));
   };
   const load = t => (busy = (busy || Promise.resolve()).then(() => mount(t)).catch(e => { if (!key) el.replaceChildren(h('p', { class: 'small' }, '⚠️ الشات مافتحش: ' + e.message)); }));
-  return { el, load };
+  const self = { el, load, chat: '' }; return self;
 }
 // القراية بس («شوف بعينه»)
 function readTalk(store, id) {
