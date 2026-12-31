@@ -14,6 +14,7 @@ import { before, restoreNowa, NOTE as NOWA } from './nowa.js';
 import { FIREBASE } from '../../core/config.js';
 import * as M from './manage-model.js';
 import * as P from './rep-model.js';
+import { myOrders } from './ext-order.js';
 import { makeCards, dialog, toast, chatBtn, waIcon, waHref, tag, dl, divider, field, fmt, timeTx, searchBox, expireLeads, printNode } from './cards.js';
 
 const ST = { talked: 'تواصلت معاه', interested: 'مهتم', noanswer: 'ما رد', later: 'يتواصل لاحقاً', sold: 'اشترى ✓', notint: 'غير مهتم', wrong: 'رقم غلط', nowa: 'مفيهوش واتساب', dnc: 'لا تتواصل معه' };
@@ -553,6 +554,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       G.cust.all.length && G.cust.hit.length >= G.cust.all.length && (plan.queue || []).length ? wide('gold', '➕', 'خلّصت عملاء اليوم 👏 هات 5 كمان', `فاضل ${plan.queue.length} عميل في الدور`, async e => {
         const b = e.currentTarget; b.disabled = true; const add = plan.queue.slice(0, 5), rest = plan.queue.slice(5);
         try { await F.updateDoc(F.doc(db, 'plans', plan.id || `${em}__${today}`), { ids: [...plan.ids, ...add], queue: rest }); toast(`اتضاف ${add.length} عملاء ✓`); reload(); } catch (x) { b.disabled = false; toast('ما اتحفظش: ' + (x.code || x.message)); } }) : null,
+      viewAs ? null : wide('', '➕', 'طلب إضافة طلب شراء خارجي', 'عميل اشترى عن طريقك والطلب ماتحسبش ليك؟', () => nav('orders')),
       sales, gone, motivation()];
   }
   function section(k) {
@@ -601,7 +603,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   }
 
   // ───── التنقل: نفس شريط القديم تحت (المهام، متابعاتي، تقريري، عميل رد؟)، وزرار الرجوع في الموبايل بيرجّع للمهام ─────
-  const TABS = [['today', '📋', 'المهام'], ['leads', '🔁', 'متابعاتي'], ['report', '📑', 'تقريري'], ['search', '🔎', 'عميل رد؟']];
+  const TABS = [['today', '📋', 'المهام'], ['leads', '🔁', 'متابعاتي'], ['orders', '🧾', 'طلباتي'], ['report', '📑', 'تقريري'], ['search', '🔎', 'عميل رد؟']];
   const barHost = h('div', { class: 'stack' }), page = h('div', { class: 'stack' }), navEl = h('nav', { class: 'sw-nav' });
   root.append(...[viewBar, barHost, page, navEl].filter(Boolean));
   const top = () => root.scrollIntoView({ block: 'start' });
@@ -617,6 +619,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   function draw() {
     drawBar();
     const kids = tab === 'leads' ? C.leadsView(D.leads, viewAs ? 'متابعات ' + name : 'متابعاتي') : tab === 'report' ? reportScreen()
+      : tab === 'orders' ? myOrders({ R, D, em, name, brand, viewAs, redraw: () => { if (tab === 'orders') draw(); }, sales: mySales })
       : tab === 'search' ? searchBox({ R, team, em, name, normP, canSend: !viewAs, mine: c => C.cust(c) }) : sec ? section(sec) : hub();
     page.replaceChildren(...kids.flat().filter(Boolean));
     navEl.replaceChildren(...TABS.map(([k, ic, t]) => h('button', { type: 'button', 'aria-current': String(k === tab), onclick: () => nav(k) }, h('span', {}, ic), t)));

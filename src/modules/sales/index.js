@@ -58,10 +58,13 @@ export async function render(ctx) {
   // مبيعات السيلز في الحسابات: مدير المبيعات بيحدّث الطلبات اللي اتعلّمت «اشترى» (مرة في الساعة، في الخلفية)
   if (!ctx.viewAs) import('./attrib.js').then(A => A.canSyncAttrib(brand, ctx.member) && A.syncSalesAttrib(store, brand)).catch(e => console.warn('salesAttr', e));
   // الفريق من المنصة: مدير النظام بيتأكد إن فريق التطبيق زي فريق المنصة، وأول مرة بيوافق على الفرق
-  const sync = h('div'), srv = h('p', { class: 'small muted' });
+  const sync = h('div'), ask = h('div'), srv = h('p', { class: 'small muted' });
   if (role === 'manager') serverLine(store, brand, srv);
+  // طلبات «شراء خارجي» اللي الموظفين بعتوها ومستنية موافقة
+  if (role === 'manager') (async () => { const R = await remoteDb(store, 'sales', brand), team = (await R.one('config', 'team')) || {};
+    await (await import('./ext-order.js')).approvals({ R, team, brand, canWrite, redraw: () => { if (ui.tab === 'manage') draw(); } }, ask); })().catch(e => console.warn('ext orders', e));
   if (ctx.member?.isAdmin || ctx.member?.isOwner) teamSyncBox(store, brand, sync);
-  return h('div', { class: 'sales-native' }, sync, srv, bar, body);
+  return h('div', { class: 'sales-native' }, sync, srv, ask, bar, body);
 }
 
 // حالة قراية السيرفر لداتا المبيعات (salesPull): نسب البيع والتقارير بتتحسب من غير ما حد يفتح الشاشة
