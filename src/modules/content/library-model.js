@@ -8,6 +8,7 @@ const DEAD = ['rejected', 'archived', 'merged'];
 
 // القسم: [المفتاح، الأيقونة، الاسم، الشرط، فولدراته حسب إيه، وصف قصير]
 export const SECTIONS = [
+  ['site', '🏠', 'واجهة الموقع', i => i.section === 'site', 'banner', 'بنرات المتجر بمقاس الكمبيوتر والموبايل'],
   ['plans', '📅', 'بلانات الشهور', i => !!i.plan, 'plan', 'شغل كل خطة شهر'],
   ['videos', '🎬', 'فيديوهات', i => i.kind === 'video' && i.sub !== 'raw', 'product', 'الفيديوهات النهائية'],
   ['camps', '📣', 'كامبينات', i => !!i.campaign, 'campaign', 'قطع كل كامبين'],
@@ -18,13 +19,15 @@ export const SECTIONS = [
   ['files', '📄', 'ملفات تانية', i => i.kind === 'file', 'month', 'مستندات وملفات مضغوطة'],
 ].map(([id, icon, name, test, group, hint]) => ({ id, icon, name, test, group, hint }));
 
-export const GROUPS = { plan: 'بالشهر', campaign: 'بالكامبين', person: 'بالبلوجر', product: 'بالمنتج', month: 'بالشهر' };
+export const GROUPS = { banner: 'بالبنر', plan: 'بالشهر', campaign: 'بالكامبين', person: 'بالبلوجر', product: 'بالمنتج', month: 'بالشهر' };
 // القسم بيتقسم بطريقته الأساسية، والبديل: بالمنتج (أو بالشهر لو هو أصلًا بالمنتج)
-export const groupsFor = s => s.id === 'files' ? ['month'] : [s.group, s.group === 'product' ? 'month' : 'product'];
-const NONE = { plan: 'من غير خطة', campaign: 'من غير كامبين', person: 'من غير بلوجر', product: 'من غير منتج', month: 'من غير شهر' };
+export const groupsFor = s => s.id === 'files' ? ['month'] : s.id === 'site' ? ['banner', 'month'] : [s.group, s.group === 'product' ? 'month' : 'product'];
+const NONE = { banner: 'من غير اسم', plan: 'من غير خطة', campaign: 'من غير كامبين', person: 'من غير بلوجر', product: 'من غير منتج', month: 'من غير شهر' };
 // ملفات الفولدر مترتبة بالنوع
 export const TYPES = [['🎬 فيديوهات نهائية', i => i.kind === 'video' && i.sub !== 'raw'], ['🎞️ فيديوهات خام', i => i.kind === 'video' && i.sub === 'raw'], ['🖼️ صور وتصاميم', i => i.kind === 'image'], ['📄 ملفات تانية', i => i.kind === 'file']];
-export const byType = items => TYPES.map(([label, t]) => ({ label, items: items.filter(t) })).filter(g => g.items.length);
+// بنر واجهة الموقع: مقاس الكمبيوتر، والموبايل، وأي ملف مقاسه مش معروف
+export const SIZES = [['🖥️ مقاس الكمبيوتر', i => i.slot === 'desktop'], ['📱 مقاس الموبايل', i => i.slot === 'mobile'], ['📎 ملفات تانية', i => !['desktop', 'mobile'].includes(i.slot)]];
+export const byType = (items, types = TYPES) => types.map(([label, t]) => ({ label, items: items.filter(t) })).filter(g => g.items.length);
 
 // ملفات الاستوديو (mediaItems) + ملفات البلوجرز، وكل ملف متحدد له الخطة والكامبين من قطعته
 export function libraryItems(items, ideas = [], bloggers = [], people = []) {
@@ -44,7 +47,7 @@ export const keyOf = (it, by) => by === 'product' ? norm(it.product) : by === 'p
 export function folders(items, by, { ideas = [], camps = [] } = {}) {
   const map = new Map(), get = (key, label) => { if (!map.has(key)) map.set(key, { key, label, items: [], pieces: [] }); return map.get(key); };
   const campName = Object.fromEntries(camps.map(c => [c.id, c.name]));
-  const label = (key, it) => !key ? NONE[by] : by === 'plan' || by === 'month' ? monthName(key) : by === 'campaign' ? campName[key] || key : by === 'person' ? it.person : it.product;
+  const label = (key, it) => !key ? NONE[by] : by === 'plan' || by === 'month' ? monthName(key) : by === 'campaign' ? campName[key] || key : by === 'person' ? it.person : by === 'banner' ? it.bannerName || it.name : it.product;
   if (by === 'campaign') camps.forEach(c => get(String(c.id), c.name || c.id));
   if (by === 'plan' || by === 'campaign') ideas.forEach(p => { const key = by === 'plan' ? planKey(p.plan) : String(p.campaign || ''); if (key && !DEAD.includes(p.stage)) get(key, label(key)).pieces.push(p); });
   items.forEach(it => { const key = keyOf(it, by); get(key, label(key, it)).items.push(it); });

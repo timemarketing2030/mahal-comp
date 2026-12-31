@@ -397,9 +397,9 @@ function demoStore() {
       const pres = {}; for (const x of db.sessions || []) { const t = Date.parse(x.lastSeen || ''); if (!t) continue; const on = !x.end && Date.now() - t < 150e3, p = pres[x.email]; if (!p || t > p.t) pres[x.email] = { t, on: on || !!p?.on }; else if (on) p.on = true; }
       return db.members.filter(ok).map(m => ({ email: m.email, name: m.name || m.email, ...(pres[m.email] ? { seen: new Date(pres[m.email].t).toISOString(), on: pres[m.email].on } : {}) }));
     },
-    async taskUpload(id, file, say = () => {}) { // التجريبي: المصغّرة بس بتتحفظ
+    async taskUpload(id, file, say = () => {}, slot = '') { // التجريبي: المصغّرة بس بتتحفظ
       const p = await prepTaskFile(file), t = db.tasks.find(x => x.id === id), no = TF.attachBlock(t, user?.email) || TF.fileBlock(p); if (no) throw new Error(no);
-      const was = structuredClone(t), url = p.thumb ? 'data:image/jpeg;base64,' + p.thumb : 'https://example.com/'; t.files = TF.addFile(t.files, { id: crypto.randomUUID(), name: p.name, type: p.type, size: p.size, url, by: user?.email, byName: user?.name || user?.email, at: new Date().toISOString() }); t.log = TE.nextLog(t.log, was, TE.diffLog(was, t, { email: user?.email, name: user?.name || '' })); say(1); save(); return structuredClone(t.files);
+      const was = structuredClone(t), url = p.thumb ? 'data:image/jpeg;base64,' + p.thumb : 'https://example.com/'; t.files = TF.addFile(t.files, { id: crypto.randomUUID(), name: p.name, type: p.type, size: p.size, url, ...(p.w ? { w: p.w, h: p.h } : {}), ...(slot ? { slot } : {}), by: user?.email, byName: user?.name || user?.email, at: new Date().toISOString() }); t.log = TE.nextLog(t.log, was, TE.diffLog(was, t, { email: user?.email, name: user?.name || '' })); say(1); save(); return structuredClone(t.files);
     },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },
@@ -806,11 +806,11 @@ async function firebaseStore() {
       return { ...r, ...(p.w ? { w: p.w, h: p.h } : {}) };
     },
     // ملف على كارت المهمة، حتة حتة (say = النسبة). بيرجّع ملفات المهمة كلها
-    async taskUpload(id, file, say = () => {}) {
+    async taskUpload(id, file, say = () => {}, slot = '') {
       const p = await prepTaskFile(file), n = TF.partsOf(file.size), up = crypto.randomUUID(); let r;
       for (let i = 0; i < n; i++) {
         const data = await blob64(file.slice(i * TF.PART, (i + 1) * TF.PART)), last = i === n - 1;
-        const body = { action: 'part', id, up, i, n, name: p.name, type: p.type, size: p.size, data, ...(last ? { thumb: p.thumb, w: p.w, h: p.h } : {}) };
+        const body = { action: 'part', id, up, i, n, name: p.name, type: p.type, size: p.size, data, ...(last ? { thumb: p.thumb, w: p.w, h: p.h, slot } : {}) };
         // الحتة اللي النت قطع فيها بتتعاد (الأخيرة لأ: ممكن تكون اتسجلت)
         for (let k = 0; ; k++) try { r = await this.call('taskFile', body); break; } catch (e) { if (last || k >= 2) throw e; await new Promise(z => setTimeout(z, 1500)); }
         say((i + 1) / n);

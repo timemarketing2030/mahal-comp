@@ -17,7 +17,7 @@ import { workDone } from './task-work.js';
 import { canNudge, roleIn } from './permissions.js';
 import { landBox } from './task-land.js';
 import { PLACES } from '../shared/task-land.js';
-import { crewStrip, execFlow, partBtn, takeBack, talkBox, teamFlow } from './task-crew.js';
+import { approveHint, crewStrip, execFlow, partBtn, takeBack, talkBox, teamFlow } from './task-crew.js';
 
 const PRIO = { high: '🔥 مهمة', normal: 'عادية', low: 'على مهلها' };
 const mod = id => { const m = id && moduleById(id); return m ? `${m.icon} ${m.name}` : 'عام'; };
@@ -46,8 +46,8 @@ export const taskCtx = () => ctx;
 export function openTask(task, { after = null } = {}) {
   const { store, member, user, brands = [] } = ctx, me = String(user?.realEmail ? '' : user?.email || '').toLowerCase(), ro = !!user?.realEmail;
   let t = { ...task }, full = false, changed = false, did = null; // did = اللي صاحبها عمله في المنصة (بيتجاب مرة بعد الكارت)
-  const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
-  const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), body, acts);
+  const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), gate = h('div', { class: 'tc-gate', hidden: true }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
+  const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), gate, body, acts);
   // الشات عنصر ثابت بين جزئين بيترسموا: الرسم من جديد مايرجّعوش لأوله ولا يضيّع اللي بيتكتب
   const talk = talkBox(store, task.id, { ro }), top = h('div'), low = h('div'); body.append(top, h('section', { class: 'cr-sec' }, h('h4', {}, '💬 شات المهمة'), talk.el), low);
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
@@ -92,7 +92,7 @@ export function openTask(task, { after = null } = {}) {
     const trace = did?.length ? sec('🔎 اللي اتعمل في المنصة', workDone(did, t, { brands, member, go: () => d.close() })) : did?.ready && t.done && !t.cancelled && !files && !t.note ? sec('🔎 اللي اتعمل في المنصة', h('p', { class: 'small tc-none' }, 'مفيش شغل متسجل لـ ', own(t.assigneeName || 'صاحبها'), ' في المنصة من ساعة ما المهمة نزلت، ومفيش ملف مرفوع. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.')) : null;
     top.replaceChildren(...[
       t.loadError ? h('p', { class: 'small' }, '⚠️ ' + t.loadError) : null,
-      crewStrip(t),
+      crewStrip(t), full && !ro ? approveHint(t, member, me) : null,
       full ? landBox(store, t, { me, ro, boss: !!(member?.isAdmin || member?.isOwner), after: touched, close: () => d.close(), sees: m => !!roleIn(member, t.brandId, m) }) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), t.follow && t.assignNote.by === t.follow ? ' طالب' : [' وجّهها من ', own(t.assignNote.from || '')], t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
@@ -110,8 +110,9 @@ export function openTask(task, { after = null } = {}) {
       sec('🕘 سجل المهمة', log.length ? h('ul', { class: 'tc-log' }, log.map(e => logRow(e, t))) : h('p', { class: 'muted small' }, full ? 'لسه مفيش حركة.' : t.loadError ? 'السجل ماحمّلش.' : '⏳ بيحمّل…')),
     ].filter(Boolean));
     const btn = (label, onclick, cls = 'btn') => h('button', { type: 'button', class: cls, onclick }, label);
-    acts.replaceChildren(...(ro ? [] : [canJudge(t, member, me) ? judgeBtns(store, t, touched, true, canJudge(t, member, me)) : null,
-      can.exec?.length ? btn(isMine ? '👥 ضيف منفّذ' : '👥 غيّر المنفّذ', () => execFlow(store, t, { people: can.exec, me, after: touched }), isMine ? 'primary' : 'btn') : null, full && t.follow === me && !t.done && !isMine ? btn('↩️ رجّعها عليّا', () => act({ action: 'exec', off: true })) : null,
+    // الاعتماد فوق وثابت: مايضيعش تحت الشغل ولا وسط باقي الزراير
+    gate.hidden = !judge; gate.replaceChildren(...(judge ? [h('b', {}, judge === 'follow' ? '👇 الدور عليك: راجع الشغل قبل ما يروح للي نزّلها' : '👇 الدور عليك: الشغل مستني اعتمادك'), h('div', { class: 'tc-gb' }, judgeBtns(store, t, touched, true, judge))] : []));
+    acts.replaceChildren(...(ro ? [] : [can.exec?.length ? btn(isMine ? '👥 ضيف منفّذ' : '👥 غيّر المنفّذ', () => execFlow(store, t, { people: can.exec, me, after: touched }), isMine ? 'primary' : 'btn') : null, full && t.follow === me && !t.done && !isMine ? btn('↩️ رجّعها عليّا', () => act({ action: 'exec', off: true })) : null,
       can.team?.length ? btn(t.team?.length ? '👥 الناس اللي على المهمة' : '➕ ضيف ناس', () => teamFlow(store, t, can.team, touched)) : null, ro ? null : partBtn(store, t, me, touched),
       can.edit && can.people.length && t.follow !== me ? btn('↪️ وجّهها لحد تاني', assign, 'primary') : null, can.edit ? btn('✏️ عدّل', edit) : null, !can.edit && canMoveDue(t, member, me) && !t.dueAsk ? moveDueBtn(store, t, touched, 'btn', '📅 الميعاد') : null,
       full && !t.done && !isMine && t.assignee && (t.by === me || t.follow === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, !t.cancelled && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
