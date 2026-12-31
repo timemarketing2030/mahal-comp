@@ -25,7 +25,7 @@ export function approveHint(t, member, me) {
   if (t.cancelled || !takesFiles(t)) return null;
   if (t.approvedAt) return h('p', { class: 'cr-now' }, '👍 الشغل اتعتمد ', h('small', { class: 'muted' }, '· ' + when(t.approvedAt)));
   if (t.done || t.assignee === me || !canJudge({ ...t, done: true }, member, me)) return null;
-  return h('p', { class: 'cr-now' }, '👍 زرار «اعتمد» هيظهر لك هنا فوق أول ما ', own(t.assigneeName || t.assignee || ''), ' يبعت الشغل للاعتماد.');
+  return h('p', { class: 'cr-now' }, '👍 زرار «اعتمد» هيظهر لك هنا فوق أول ما ', own(t.assigneeName || t.assignee || ''), ' يبعت الشغل. بيرفعه من «📎 ارفع شغلك هنا» في الكارت ده عنده.');
 }
 export function crewStrip(t) {
   const turn = turnOf(t), team = teamOf(t), two = takesFiles(t) && !t.cancelled && String(t.by || '').includes('@') && t.by !== t.assignee, path = !!t.follow || two; if (!turn && !path && !team.length) return null;

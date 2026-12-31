@@ -1,5 +1,6 @@
 // «اتعمل إيه؟» في كارت المهمة: اللي صاحبها عمله في المنصة من ساعة ما استلمها، عشان المعتمد يفتح الشغل نفسه ويشيّك عليه.
 // المصدر سجل النشاط (events) وسجل الاستوديو (audit)، فأي قسم بيسجّل حركته بيبان هنا لوحده. من غير firebase.
+import { codesIn, isSite } from './task-land.js';
 const DAY = 864e5;
 export const AFTER_DAYS = 3, MAX_WORK = 40;
 // دخول وتنقّل وحركات المهام نفسها: مش شغل
@@ -34,6 +35,15 @@ export function workRows(t, list, sees, now = Date.now()) {
   // شغل القسم نفسه الأول، وبعده اللي بعد التسليم والأقسام التانية
   const rank = r => (r.other ? 2 : 0) + (r.late ? 1 : 0);
   return [...out.values()].sort((a, b) => rank(a) - rank(b) || b.at.localeCompare(a.at)).slice(0, MAX_WORK);
+}
+// اللي ليه علاقة بالمهمة دي بس، مش كل شغل صاحبها في نفس الوقت: كوده مكتوب في المهمة، أو اسمه من كلام عنوانها («نزّل المعمول» ← طلب «معمول ملكي»)،
+// أو المهمة متنزّلة على نفس القسم. مهمة الملفات (صورة، فيديو، بنر) وقطع الاستوديو بالكود بس: كلامهم عام وبيتشابه
+const norm = s => String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const words = s => norm(s).split(/[^\p{L}\p{N}]+/u).map(w => w.replace(/^(?:[وبلف]?ال|لل)(?=.{3})/, '')).filter(w => w.length > 3 && !/^(منتج|طلب|جديد|صور|عطر)/.test(w));
+export function relatedWork(t, rows) {
+  const codes = codesIn(t).map(norm), mine = new Set(words(t.title)), byFile = !!t.files?.length || isSite(t);
+  const hit = rows.filter(r => { const id = [r.code, String(r.key || '').split('|')[2]].filter(Boolean).map(x => norm(x).replace(/^ideas__/, '')); return id.some(x => codes.includes(x)) || (!byFile && r.module !== 'content' && words(r.name).some(w => mine.has(w))); });
+  return hit.length || byFile || !t.module || t.module === 'content' ? hit : rows.filter(r => r.module === t.module);
 }
 // بيانات المنتج أو الطلب نفسه جنب السطر: الاسم والصورة وواقف فين، والمرحلة اللي صاحب المهمة عملها (عشان الفتح يبقى عليها)
 export function withDoc(row, doc, { where = '', email = '' } = {}) {

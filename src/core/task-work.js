@@ -22,7 +22,7 @@ export function workDone(rows, t, { brands = [], member, go }) {
     main.length ? h('ul', { class: 'tw-l' }, (all ? main : main.slice(0, SHORT)).map(row)) : null,
     !all && main.length > SHORT ? h('button', { type: 'button', class: 'btn', onclick: () => draw(true) }, `اعرض الكل (${main.length})`) : null,
     ...[[late, 'بعد ما قال خلصت'], [other, 'في أقسام تانية']].map(([l, name]) => l.length ? h('details', { open: !main.length }, h('summary', {}, `${name} (${l.length})`), h('ul', { class: 'tw-l' }, l.map(row))) : null),
-    h('p', { class: 'muted small' }, 'متجمّع لوحده من سجل المنصة في وقت المهمة، فممكن يكون فيه حاجة مش تبعها.'),
+    h('p', { class: 'muted small' }, 'متجمّع لوحده من سجل المنصة: الحاجات المذكورة في المهمة أو اللي من قسمها.'),
   ].filter(Boolean));
   draw(false);
   return box;

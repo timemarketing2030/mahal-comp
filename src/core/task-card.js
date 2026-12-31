@@ -8,12 +8,13 @@ import { undoToast } from './undo.js';
 import { dayKey, dayText } from './todo-model.js';
 import { canMoveDue, dueAskBox, moveDueBtn, movedText } from './task-due.js';
 import { canJudge, judgeBtns, stagePill, when } from './task-stage.js';
-import { uploadBox, workView } from './task-files.js';
+import { handIn, workView } from './task-files.js';
 import { onTeam } from '../shared/task-crew.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
 import { planHref, planLabel } from '../shared/task-link.js';
 import { workDone } from './task-work.js';
+import { relatedWork } from '../shared/task-work.js';
 import { canNudge, roleIn } from './permissions.js';
 import { landBox } from './task-land.js';
 import { PLACES } from '../shared/task-land.js';
@@ -45,7 +46,7 @@ export const taskCtx = () => ctx;
 // after: لما حاجة في المهمة تتغيّر
 export function openTask(task, { after = null } = {}) {
   const { store, member, user, brands = [] } = ctx, me = String(user?.realEmail ? '' : user?.email || '').toLowerCase(), ro = !!user?.realEmail;
-  let t = { ...task }, full = false, changed = false, did = null; // did = اللي صاحبها عمله في المنصة (بيتجاب مرة بعد الكارت)
+  let t = { ...task }, full = false, changed = false, did = null, up = null, upBusy = false; // did = اللي صاحبها عمله في المنصة (بيتجاب مرة بعد الكارت)
   const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), gate = h('div', { class: 'tc-gate', hidden: true }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
   const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), gate, body, acts);
   // الشات عنصر ثابت بين جزئين بيترسموا: الرسم من جديد مايرجّعوش لأوله ولا يضيّع اللي بيتكتب
@@ -89,14 +90,17 @@ export function openTask(task, { after = null } = {}) {
     const canStep = !ro && can.edit, log = (t.log || []).slice().reverse();
     const judge = !ro && canJudge(t, member, me), work = workView(t, { pick: judge }), files = work && sec(judge ? '🖼️ الشغل اللي مستني اعتمادك' : '🖼️ الشغل المرفوع', t.done && t.note ? h('div', { class: 'tc-note no-dialect', dir: 'auto' }, '💬 ', t.note) : null, work);
     // «اتعمل إيه؟»: المعتمد يفتح الشغل نفسه. لو مفيش حركة ولا ملف بنقولها بدل ما يعتمد على العمياني
-    const trace = did?.length ? sec('🔎 اللي اتعمل في المنصة', workDone(did, t, { brands, member, go: () => d.close() })) : did?.ready && t.done && !t.cancelled && !files && !t.note ? sec('🔎 اللي اتعمل في المنصة', h('p', { class: 'small tc-none' }, 'مفيش شغل متسجل لـ ', own(t.assigneeName || 'صاحبها'), ' في المنصة من ساعة ما المهمة نزلت، ومفيش ملف مرفوع. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.')) : null;
+    const rel = did?.length ? relatedWork(t, did) : [], trace = rel.length ? sec('🔎 اللي اتعمل في المنصة للمهمة دي', workDone(rel, t, { brands, member, go: () => d.close() })) : did?.ready && t.done && !t.cancelled && !files && !t.note ? sec('🔎 اللي اتعمل في المنصة للمهمة دي', h('p', { class: 'small tc-none' }, 'مفيش ملف مرفوع، ومفيش شغل لـ ', own(t.assigneeName || 'صاحبها'), ' في المنصة ليه علاقة بالمهمة دي. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.')) : null;
+    // صاحبها أو اللي معاه: الرفع والتسليم من هنا على طول. والرفع شغال مابيتعادش رسمه
+    if (!upBusy) up = !ro && full && (isMine || onTeam(t, me)) ? handIn(store, t, { me, after: touched, onBusy: v => { upBusy = v; } }) : null;
+    const hand = up && sec('📎 ارفع شغلك هنا', up);
     top.replaceChildren(...[
       t.loadError ? h('p', { class: 'small' }, '⚠️ ' + t.loadError) : null,
       crewStrip(t), full && !ro ? approveHint(t, member, me) : null,
       full ? landBox(store, t, { me, ro, boss: !!(member?.isAdmin || member?.isOwner), after: touched, close: () => d.close(), sees: m => !!roleIn(member, t.brandId, m) }) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), t.follow && t.assignNote.by === t.follow ? ' طالب' : [' وجّهها من ', own(t.assignNote.from || '')], t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
-      t.done ? files : null, t.done ? trace : null,
+      hand, t.done ? files : null, t.done ? trace : null,
       h('div', { class: 'tc-props' }, prop('على مين', own(t.assigneeName || t.assignee || '')), prop('نزّلها', own(t.byName || (t.by === 'system' ? 'المنصة' : t.by || ''))), prop('البراند', brand), prop('القسم', mod(t.module)),
         prop('الأهمية', PRIO[t.priority || 'normal']), prop('الميعاد', h('span', { class: late ? 'tc-late' : '' }, day(t.due), late ? ' · متأخرة' : ''), movedText(t) ? h('small', { class: 'muted' }, ' · ' + movedText(t)) : null), t.at ? prop('نزلت', when(t.at)) : null, t.ref?.label ? prop('مربوطة بـ', own(t.ref.label)) : null),
       ro ? null : dueAskBox(store, t, { judge: canMoveDue(t, member, me), after: touched }),
@@ -104,8 +108,7 @@ export function openTask(task, { after = null } = {}) {
       t.steps?.length || canStep ? sec('🪜 المهام الفرعية', taskSteps(store, t, { off: ro || t.done || !(isMine || canStep), tick: isMine, me: canStep && !isMine ? null : me, add: isMine || canStep, after: () => { changed = true; load(); } })) : null,
       t.kids?.length ? sec('👥 متوزّع منها', kidsList(null, t)) : null,
       ].filter(Boolean));
-    const mate = !ro && full && onTeam(t, me) && !t.done && !t.cancelled ? uploadBox(store, t, { me, onChange: () => { changed = true; load(); } }) : null;
-    low.replaceChildren(...[mate ? sec('📎 ارفع شغلك', mate) : null, t.done || mate ? null : files, t.done ? null : trace,
+    low.replaceChildren(...[t.done || hand ? null : files, t.done ? null : trace,
       t.note && t.done && !files ? sec('💬 ملاحظة التسليم', h('div', { class: 'no-dialect', dir: 'auto' }, t.note)) : null,
       sec('🕘 سجل المهمة', log.length ? h('ul', { class: 'tc-log' }, log.map(e => logRow(e, t))) : h('p', { class: 'muted small' }, full ? 'لسه مفيش حركة.' : t.loadError ? 'السجل ماحمّلش.' : '⏳ بيحمّل…')),
     ].filter(Boolean));
@@ -117,7 +120,7 @@ export function openTask(task, { after = null } = {}) {
       can.edit && can.people.length && t.follow !== me ? btn('↪️ وجّهها لحد تاني', assign, 'primary') : null, can.edit ? btn('✏️ عدّل', edit) : null, !can.edit && canMoveDue(t, member, me) && !t.dueAsk ? moveDueBtn(store, t, touched, 'btn', '📅 الميعاد') : null,
       full && !t.done && !isMine && t.assignee && (t.by === me || t.follow === me || canNudge(member)) ? btn('⏰ فكّره', nudge) : null, !t.cancelled && taskOther(t) ? btn('💬 رسالة', () => { d.close(); chatAboutTask(t); }) : null,
       can.follow ? btn('👁️ خلّي مدير القسم يتابعها', () => follow(true)) : null, can.unfollow ? btn('👁️ شيل المتابعة', () => follow(false)) : null,
-      can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.cancel ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled && planHref(t) ? h('a', { class: 'btn primary', href: planHref(t), onclick: e => e.currentTarget.closest('dialog')?.close() }, planLabel(t)) : isMine && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
+      can.restore ? btn('↩️ رجّع المهمة', restore, 'primary') : null, can.cancel ? btn('🚫 الغيها', cancel) : null, isMine && !t.done && !t.cancelled && planHref(t) ? h('a', { class: 'btn primary', href: planHref(t), onclick: e => e.currentTarget.closest('dialog')?.close() }, planLabel(t)) : isMine && full && !hand && !t.done && !t.cancelled ? h('a', { class: 'btn', href: '#/all/mytasks' }, '🛠️ ارفع الشغل أو قول خلصت من «صفحتي»') : null, !isMine && can.auto && !t.done ? h('small', { class: 'muted' }, 'المهمة دي بتتعمل لوحدها، وتعديلها من مكان الشغل نفسه.') : null, said]).flat().filter(Boolean));
     acts.hidden = !acts.children.length;
   }
   draw(); document.body.append(d); d.showModal(); d.querySelector('.tc-close').focus(); load();

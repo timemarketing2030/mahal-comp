@@ -31,3 +31,10 @@ test('بيانات الطلب والمنتج وقطعة الاستوديو', () 
   const c = ['id', 'stage', 'final_idea', 'files_link'], s = W.studioRow({ acts: ['سلّم مرحلتها'] }, ['i1', 'edit', 'ريل العود', 'شوف https://drive.google.com/x'], c, { edit: { label: 'التصميم' } });
   assert.equal(s.url, 'https://drive.google.com/x'); assert.equal(s.where, 'التصميم'); assert.equal(s.name, 'ريل العود');
 });
+test('المرتبط بالمهمة بس: مهمة بنر مابتعرضش قطع الاستوديو اللي صاحبها سلّمها في نفس الوقت', () => {
+  const piece = (id, name) => ({ key: `b1|content|ideas__${id}|false`, code: '', name, module: 'content', acts: ['سلّم مرحلتها'] }), req = (code, name) => ({ key: `b1|products|${code}|false`, code, name, module: 'products', acts: ['طلب منتج جديد'] });
+  const rows = [piece('P-1', 'صورة العرض كامل: عود مروكي'), piece('P-2', 'بنر للصفحة'), req('REQ-067', 'معمول ملكي'), req('REQ-068', 'بخور العنبر'), req('REQ-070', 'مسك الطهارة')], names = t => W.relatedWork(t, rows).map(r => r.name);
+  assert.deepEqual(names({ title: 'الاشراف على إنشاء بنر للصفحة الرئيسة خاص بالعروض بصيغة عامه دون تحديد عرض أو موسم' }), []);
+  assert.deepEqual(names({ title: 'تنزل المعمول و البخور' }), ['معمول ملكي', 'بخور العنبر']); assert.deepEqual(names({ title: 'مونتاج P-1' }), ['صورة العرض كامل: عود مروكي']);
+  assert.deepEqual(names({ title: 'صور مسك', files: [{ id: 'f' }] }), []); assert.equal(names({ title: 'خلّص اللي عليك', module: 'products' }).length, 3); assert.deepEqual(names({ title: 'خلّص اللي عليك', module: 'content' }), []);
+});
