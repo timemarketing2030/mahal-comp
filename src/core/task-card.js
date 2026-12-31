@@ -11,6 +11,7 @@ import { canJudge, judgeBtns, stagePill, when } from './task-stage.js';
 import { workView } from './task-files.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
+import { workDone } from './task-work.js';
 import { canNudge } from './permissions.js';
 
 const PRIO = { high: '🔥 مهمة', normal: 'عادية', low: 'على مهلها' };
@@ -37,12 +38,13 @@ export const setTaskCtx = c => { ctx = c; };
 // after: لما حاجة في المهمة تتغيّر
 export function openTask(task, { after = null } = {}) {
   const { store, member, user, brands = [] } = ctx, me = String(user?.realEmail ? '' : user?.email || '').toLowerCase(), ro = !!user?.realEmail;
-  let t = { ...task }, full = false, changed = false;
+  let t = { ...task }, full = false, changed = false, did = null; // did = اللي صاحبها عمله في المنصة (بيتجاب مرة بعد الكارت)
   const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
   const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), body, acts);
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
   d.addEventListener('close', () => { d.remove(); if (changed) after?.(); });
-  const load = async () => { try { t = { ...await store.call('taskFile', { action: 'get', id: t.id }) }; full = true; } catch (e) { if (full) return uiError(e.message); t.loadError = e.message; } if (d.isConnected) draw(); };
+  const load = async () => { try { t = { ...await store.call('taskFile', { action: 'get', id: t.id }) }; full = true; } catch (e) { if (full) return uiError(e.message); t.loadError = e.message; } if (!d.isConnected) return; draw();
+    if (full && !did) { did = []; try { did = (await store.call('taskFile', { action: 'work', id: t.id })).rows; did.ready = true; } catch (e) { console.warn('task work', e.message); } if (d.isConnected) draw(); } };
   const touched = async () => { changed = true; await load(); };
   const act = async (data, undo) => { try { await store.call('teamTask', { id: t.id, ...data }); await touched(); undo?.(); } catch (e) { uiError(e.message); } };
 
@@ -74,18 +76,20 @@ export function openTask(task, { after = null } = {}) {
     title.textContent = t.title; pill.replaceChildren(stagePill(t), t.reworks && !t.done ? h('small', { class: 'muted' }, ` ↩️ اتعدّلت ${t.reworks === 1 ? 'مرة' : t.reworks === 2 ? 'مرتين' : t.reworks + ' مرات'}`) : '');
     const canStep = !ro && can.edit, log = (t.log || []).slice().reverse();
     const judge = !ro && canJudge(t, member, me), work = workView(t, { pick: judge }), files = work && sec(judge ? '🖼️ الشغل اللي مستني اعتمادك' : '🖼️ الشغل المرفوع', t.done && t.note ? h('div', { class: 'tc-note no-dialect', dir: 'auto' }, '💬 ', t.note) : null, work);
+    // «اتعمل إيه؟»: المعتمد يفتح الشغل نفسه. لو مفيش حركة ولا ملف بنقولها بدل ما يعتمد على العمياني
+    const trace = did?.length ? sec('🔎 اللي اتعمل في المنصة', workDone(did, t, { brands, member, go: () => d.close() })) : did?.ready && t.done && !t.cancelled && !files && !t.note ? sec('🔎 اللي اتعمل في المنصة', h('p', { class: 'small tc-none' }, 'مفيش شغل متسجل لـ ', own(t.assigneeName || 'صاحبها'), ' في المنصة من ساعة ما المهمة نزلت، ومفيش ملف مرفوع. لو الشغل بره المنصة، رجّعها واطلب صورة أو لينك.')) : null;
     body.replaceChildren(...[
       t.loadError ? h('p', { class: 'small' }, '⚠️ ' + t.loadError) : null,
       t.assignNote ? h('div', { class: 'tc-note' }, '↪️ ', own(t.assignNote.byName || 'المدير'), ' وجّهها من ', own(t.assignNote.from || ''), t.assignNote.text ? [': ', own(t.assignNote.text, 'span')] : null) : null,
       t.reworkNote && !t.done ? h('div', { class: 'tc-note warn' }, '↩️ المطلوب يتعدّل: ', own(t.reworkNote, 'span')) : null,
-      t.done ? files : null,
+      t.done ? files : null, t.done ? trace : null,
       h('div', { class: 'tc-props' }, prop('على مين', own(t.assigneeName || t.assignee || '')), prop('نزّلها', own(t.byName || (t.by === 'system' ? 'المنصة' : t.by || ''))), prop('البراند', brand), prop('القسم', mod(t.module)),
         prop('الأهمية', PRIO[t.priority || 'normal']), prop('الميعاد', h('span', { class: late ? 'tc-late' : '' }, day(t.due), late ? ' · متأخرة' : ''), movedText(t) ? h('small', { class: 'muted' }, ' · ' + movedText(t)) : null), t.at ? prop('نزلت', when(t.at)) : null, t.ref?.label ? prop('مربوطة بـ', own(t.ref.label)) : null),
       ro ? null : dueAskBox(store, t, { judge: canMoveDue(t, member, me), after: touched }),
       sec('📝 التفاصيل', t.details ? h('div', { class: 'tc-det no-dialect', dir: 'auto' }, linked(t.details)) : h('p', { class: 'muted small' }, full ? 'مفيش تفاصيل مكتوبة.' : '⏳ بيحمّل…')),
       t.steps?.length || canStep ? sec('🪜 المهام الفرعية', taskSteps(store, t, { off: ro || t.done || !(isMine || canStep), tick: isMine, me: canStep && !isMine ? null : me, add: isMine || canStep, after: () => { changed = true; load(); } })) : null,
       t.kids?.length ? sec('👥 متوزّع منها', kidsList(null, t)) : null,
-      t.done ? null : files,
+      t.done ? null : files, t.done ? null : trace,
       t.note && t.done && !files ? sec('💬 ملاحظة التسليم', h('div', { class: 'no-dialect', dir: 'auto' }, t.note)) : null,
       sec('🕘 سجل المهمة', log.length ? h('ul', { class: 'tc-log' }, log.map(e => logRow(e, t))) : h('p', { class: 'muted small' }, full ? 'لسه مفيش حركة.' : t.loadError ? 'السجل ماحمّلش.' : '⏳ بيحمّل…')),
     ].filter(Boolean));

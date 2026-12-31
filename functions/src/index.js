@@ -86,10 +86,12 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { COLS, STAGES } from './studio/engine.js';
 import { resultsRunner } from './studio/results.js';
 import { ideasRunner, ideaCfg, ideasDue } from './studio/ideas.js';
 import { storeReports as makeStoreReports, aggregateStore } from './store-reports.js';
 import { studioDaily } from './studio/tasks.js';
+import { workRows, workWindow, withDoc, studioRow } from './task-work.js';
 import { dueRules, defaultDue, fillDue, askDue, moveDue, reworkDue, canSetDue, fixedDue, dueView } from './task-due.js';
 import { planSheetHandler } from './studio/sheet.js';
 import { siteOf, seoReport, errorText as seoError, GSC_SCOPE, GA_SCOPE, gaPropertyOf, gaReport, gaRun, gaErrorText, gscQuery } from './seo.js';
@@ -3014,6 +3016,7 @@ async function dropTaskFiles(id, files, parts = false) {
 }
 // شغل المهمة على الكارت (task-files.js). {action: 'part', id, up, i, n, name, type, size, data(base64)} حتة حتة، والأخيرة معاها thumb/w/h وبتلزقهم
 // | {action: 'link', id, url, name?} | {action: 'drop', id, file} | {action: 'get', id}. بيرجّع { files }
+// {action: 'work', id} = اللي صاحبها عمله في المنصة من ساعة ما استلمها (task-work.js)
 // get = الكارت الكامل: الخصائص والسجل، وcan = اللي يقدر يعمله فيها (task-edit.js)
 export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 120, memory: '512MiB' }, async req => {
   const me = await aiCaller(req.auth), d = req.data || {}, id = String(d.id || '');
@@ -3023,8 +3026,9 @@ export const taskFile = onCall({ region: 'europe-west1', timeoutSeconds: 120, me
 });
 async function taskFileRun(me, d, id) {
   const ref = db.doc(`${WS}/tasks/${id}`), t = (await ref.get()).data();
-  if (d.action === 'get') {
+  if (d.action === 'get' || d.action === 'work') {
     if (!t || (t.assignee !== me.email && t.by !== me.email && !ai.canJudgeTask(me, t.brandId, t.module) && !ai.seesTask(me, t, await followTeam(me)))) throw new HttpsError('not-found', 'المهمة مش موجودة.');
+    if (d.action === 'work') return { rows: await taskWork(me, t) };
     return { id, title: t.title, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', done: !!t.done, cancelled: !!t.cancelled, note: t.note || null, ...stageTimes(t), ...filesView(t), ...dueView(t), ...await taskFull(me, id, t) };
   }
   const guard = x => { const no = attachBlock(x, me.email); if (no) throw new HttpsError('failed-precondition', no); };
@@ -3072,6 +3076,24 @@ async function taskFileRun(me, d, id) {
   const px = v => Math.round(Math.min(Number(v) || 0, 30000));
   const f = { id: fid, name, type, size, url: url(`task/${id}/${fid}`), ...(hasThumb ? { thumb: url(`task/${id}/${fid}.thumb`) } : {}), ...(px(d.w) > 0 && px(d.h) > 0 ? { w: px(d.w), h: px(d.h) } : {}), at };
   try { return { files: await put(l => addFile(l, f)) }; } catch (e) { await dropTaskFiles(id, [f]); throw e; }
+}
+const STUDIO_ACT = { addIdea: 'ضافها', decide: 'قرّر فيها', save: 'عدّل فيها', advance: 'سلّم مرحلتها', sendBack: 'رجّعها للتعديل', reschedule: 'غيّر ميعادها', planEdit: 'عدّلها في الخطة', planDecide: 'راجعها في الخطة', campAdd: 'ضافها للكامبين', campNote: 'كتب عليها ملاحظة', ideaNote: 'كتب عليها ملاحظة' };
+// شغل صاحب المهمة في المنصة. كل واحد بيشوف منه الأقسام اللي ليه دور فيها بس، وصاحبه بيشوف شغله
+async function taskWork(me, t) {
+  const by = String(t.assignee || ''), { from } = workWindow(t); if (!by.includes('@') || !from) return [];
+  const sees = (b, m) => by === me.email || ai.isBoss(me) || !!(b && modRole(me, b, m)), studio = t.brandId && sees(t.brandId, 'content') ? `${WS}/brands/${t.brandId}/m/studio` : null;
+  const [ev, au] = await Promise.all([db.collection(`${WS}/events`).where('by', '==', by).select('type', 'brandId', 'text', 'at').get(), studio ? db.collection(`${studio}/audit`).where('by', '==', by).get() : { docs: [] }]);
+  const pieces = au.docs.map(x => x.data()).filter(x => x.at >= from).flatMap(x => (x.ids || []).filter(i => i.startsWith('ideas__')).map(i => ({ type: 'content', brandId: t.brandId, id: i, at: x.at, text: STUDIO_ACT[x.action] || 'اشتغل عليها' })));
+  const rows = workRows(t, [...ev.docs.map(x => x.data()), ...pieces], sees), cfgs = {};
+  return Promise.all(rows.map(async r => {
+    if (!r.code || !r.brandId) return r;
+    try {
+      if (r.module === 'content') { const v = (await db.doc(`${studio}/rows/${r.code}`).get()).data()?.v; return v ? studioRow({ ...r, code: '' }, v, COLS, STAGES) : { ...r, code: '', name: 'قطعة اتشالت من الاستوديو' }; }
+      const P = `${WS}/brands/${r.brandId}/m/products`, cfg = await (cfgs[r.brandId] ||= journeyCfg(r.brandId));
+      const doc = (await db.doc(`${P}/requests/${r.code}`).get()).data() || (await db.collection(`${P}/items`).where('sku', '==', r.code).limit(1).get()).docs[0]?.data();
+      return withDoc(r, doc, { email: by, where: doc && (doc.journey || !doc.sku) ? J.whereIs(cfg, doc).label : '' });
+    } catch (e) { console.warn('task work', r.code, e.message); return r; }
+  }));
 }
 // باقي الكارت: كلام المهمة وسجلها، والناس والأقسام اللي ينفع تتوجّه لها
 async function taskFull(me, id, t) {
