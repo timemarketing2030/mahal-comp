@@ -255,6 +255,7 @@ test('المهام الفرعية: صاحب المهمة أو اللي نزّل�
   assert.throws(() => ai.addStep({ ...t, done: true }, 'm@x', 'أ'), /اتقفلت/);
   assert.equal(ai.dropStep({ ...t, steps: l }, 'm@x', 's4').length, 2);
   assert.throws(() => ai.dropStep({ ...t, steps: l }, 'm@x', 's1'), /اللي إنت ضفته/);
+  assert.equal(ai.dropStep({ ...t, steps: l }, 'b@x', 's4').length, 2); // اللي نزّلها يعدّل في كل مهامها الفرعية
 });
 
 test('مهام الفريق جوه البراند: لمدير البراند ومدير قسم مفعّل فيه بس، والموظف والمتابع لأ', () => {

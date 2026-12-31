@@ -108,7 +108,7 @@ export async function newTodo({ store, member, user, brands, chatId, here, text 
 
 // كارت القايمة جوه المحادثة. الحالة جاية من السيرفر على الرسالة نفسها، فأي تعليم من التودو بيظهر هنا والعكس
 export function todoCard({ store, m, me, judge, ro = false, errText = e => e.message }) {
-  const L = m.tasks || [], open = L.filter(t => t.state === 'open' && !t.cancelled), live = L.filter(t => !t.cancelled), mine = L[0]?.assignee === me;
+  const L = (m.tasks || []).map(t => t.moved ? { ...t, cancelled: true } : t), open = L.filter(t => t.state === 'open' && !t.cancelled), live = L.filter(t => !t.cancelled), mine = L[0]?.assignee === me;
   if (mine) markViewed(store, { email: me, realEmail: ro }, open.map(t => ({ ...t, viewedAt: t.got })));
   const wait = mine ? open.filter(t => !t.got || t.got === 'viewed') : [], G = open.map(t => t.got || (t.steps?.some(s => s.done) ? 'got' : ''));
   const state = mine || !open.length ? '' : G.every(g => g === 'got') ? '✋ استلمها' : G.every(Boolean) ? '👁️ شافها' : '⏳ لسه ماشافهاش';
@@ -119,7 +119,7 @@ export function todoCard({ store, m, me, judge, ro = false, errText = e => e.mes
   const row = t => {
     const on = t.state !== 'open', S = t.steps || [], left = S.filter(s => !s.done).length;
     return h('li', { class: 'td-item td-has' + (on ? ' done' : '') + (t.cancelled ? ' gone' : '') },
-      tick(on, [t.title, h('small', { class: 'muted' }, [t.cancelled ? 'اتلغت' : '', S.length ? `${S.length - left} من ${S.length}` : '', t.state === 'approved' ? '👍 اتعتمدت' : ''].filter(Boolean).map(x => ' · ' + x).join(''))], !mine || t.cancelled || t.state === 'approved', async b => {
+      tick(on, [t.title, h('small', { class: 'muted' }, [t.moved ? `اتوجّهت لـ ${t.moved}` : t.cancelled ? 'اتلغت' : '', S.length ? `${S.length - left} من ${S.length}` : '', t.state === 'approved' ? '👍 اتعتمدت' : ''].filter(Boolean).map(x => ' · ' + x).join(''))], !mine || t.cancelled || t.state === 'approved', async b => {
         if (on) { await run(b, { action: 'reopen', id: t.id }); return; }
         if (left && !await uiConfirm(`لسه فيها ${left === 1 ? 'مهمة فرعية واحدة' : left + ' مهام فرعية'} ماتعلّمتش.`, { title: 'تقفل البند كله؟', ok: 'اقفله' })) return;
         await done(b, t);

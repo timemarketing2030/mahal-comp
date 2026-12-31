@@ -11,8 +11,10 @@ const CLS = { new: 'orange', viewed: 'blue', got: 'purple', doing: 'purple', don
 const unit = (n, one, two, few, many) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
 export const ago = ms => { if (!ms) return ''; const m = Math.floor((Date.now() - ms) / 6e4);
   return m < 1 ? 'دلوقتي' : 'من ' + (m < 60 ? unit(m, 'دقيقة', 'دقيقتين', 'دقايق', 'دقيقة') : m < 1440 ? unit(Math.floor(m / 60), 'ساعة', 'ساعتين', 'ساعات', 'ساعة') : unit(Math.floor(m / 1440), 'يوم', 'يومين', 'أيام', 'يوم')); };
-const when = v => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(msOf(v)));
+export const when = v => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(msOf(v)));
 
+// علامة الوضع لوحدها (كارت المهمة)
+export const stagePill = t => { const s = taskStage(t); return h('span', { class: 'pill ' + CLS[s.key] }, s.icon, ' ', s.label, s.since ? ' · ' + ago(s.since) : ''); };
 // سطر الوضع، والضغط عليه بيفتح خط السير بالأوقات
 export function stageLine(t) {
   const s = taskStage(t), row = (icon, text, v) => (msOf(v) ? h('li', {}, icon, ' ', text, ' ', h('small', { class: 'muted' }, when(v))) : null);

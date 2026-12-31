@@ -7,6 +7,7 @@ import { MODULES } from './index.js';
 import { chatAboutTask, taskOther } from '../core/chat.js';
 import { teamTodos } from './todo.js';
 import { moveDueBtn, canMoveDue, dueAskBox, movedText } from '../core/task-due.js';
+import { taskTitle } from '../core/task-card.js';
 import { filesGrid } from '../core/task-files.js';
 import { stageLine, taskStage, judgeBtns, canJudge } from '../core/task-stage.js';
 
@@ -38,7 +39,7 @@ export function teamWork({ store, member, brands, user, brandId = null, give = n
       catch (e) { st.textContent = '⚠️ ' + (e.message || 'ماتبعتش'); b.disabled = false; }
     };
     return h('li', { class: 'tk-row fl-row' + (d ? ' late' : '') },
-      h('div', { class: 'tk-main' }, h('div', { class: 'tk-title' }, t.title),
+      h('div', { class: 'tk-main' }, taskTitle(t, { after: () => refresh() }),
         h('small', { class: 'muted' }, [brandId ? '' : brandName(t.brandId), modName(t.module), t.byName ? 'من ' + t.byName : '', t.done ? '' : dueDay(t) ? (d ? `متأخرة ${d} يوم` : dueDay(t) === today() ? 'ميعادها النهارده' : 'ميعادها ' + dueDay(t)) : 'من غير ميعاد', movedText(t)].filter(Boolean).join(' · ')), t.done && t.note ? h('small', { class: 'tk-note' }, ' · 💬 ', t.note) : null, stageLine(t), filesGrid(t, { pick: !user?.realEmail && canJudge(t, member, me) }), user?.realEmail ? null : dueAskBox(store, t, { judge: canMoveDue(t, member, me), after: () => draw() })),
       h('div', { class: 'tk-side' }, st, !user?.realEmail && !t.dueAsk && canMoveDue(t, member, me) ? moveDueBtn(store, t, () => draw(), 'pill') : null, taskOther(t) && !user?.realEmail ? h('button', { type: 'button', class: 'pill', title: 'ابعتله رسالة في الشات عن المهمة دي (بمنشن)', onclick: ev => chatAboutTask(t, ev) }, '💬') : null, user?.realEmail ? null : t.done ? canJudge(t, member, me) ? judgeBtns(store, t, () => refresh()) : null : b));
   };

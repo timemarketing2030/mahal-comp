@@ -6,6 +6,7 @@ import { SEED } from '../demo/seed.js';
 import { taskFlow, roasView } from '../shared/task-stage.js';
 import { canStart, canHoldKids, linkBlock, withKid } from '../shared/task-link.js';
 import * as TF from '../shared/task-files.js';
+import * as TE from '../shared/task-edit.js';
 import { askDue, moveDue, defaultDue, dueRules } from '../shared/task-due.js';
 import * as PM from '../modules/products/model.js';
 import { normalizePhone, PHONE_HINT, phoneMemberId } from './phone-model.js';
@@ -113,13 +114,23 @@ function demoStore() {
       if (name === 'backupNow') { const at = new Date().toISOString(); db.backup ||= {}; if (data.action === 'provision') { db.backup._platform = { ...(db.backup._platform || {}), sheet: { url: 'https://drive.google.com/' } }; save(); return db.backup._platform; } for (const id of data.id ? [data.id] : [...db.brands.map(b => b.id), '_platform']) db.backup[id] = { ...(db.backup[id] || {}), at, ok: true, tabs: 3, rows: 42, error: null, failed: [] }; save(); return db.backup; }
       if (name === 'sendNotice') return { sent: [].concat(data.to || []).length }; // التجريبي: التذكير بيتمثّل بس
       // المساعد الذكي محتاج السيرفر (Claude)؛ في التجريبي المهام المباشرة بس متمثّلة
+      const demoLead = t => { const m = db.members.find(x => x.email === user?.email), r = m?.brands?.[t?.brandId]; return { boss: !!(m?.isOwner || m?.isAdmin), leads: !!r?.manager || r?.modules?.[t?.module] === 'manager' }; };
+      const demoLog = (was, t) => { const l = TE.diffLog(was, t, { email: user?.email, name: user?.name || '' }); if (l.length) t.log = TE.nextLog(t.log, was, l); };
       if (name === 'taskFile') { // التجريبي: لينك/مسح/عرض شغل المهمة
         const t = (db.tasks || []).find(x => x.id === data.id), no = data.action === 'get' ? (t ? null : 'المهمة مش موجودة.') : TF.attachBlock(t, user?.email); if (no) throw new Error(no);
-        if (data.action === 'get') return structuredClone(t);
-        t.files = data.action === 'drop' ? t.files.filter(f => f.id !== data.file) : TF.addFile(t.files, { id: crypto.randomUUID(), type: 'link', url: TF.cleanUrl(data.url), name: data.name || new URL(data.url).hostname, at: new Date().toISOString() }); save(); return { files: structuredClone(t.files) };
+        if (data.action === 'get') { const edit = !TE.editBlock(t, user?.email, demoLead(t)); return structuredClone({ ...t, log: TE.logView(t), can: { edit, restore: !TE.restoreBlock(t, user?.email, demoLead(t)), auto: TE.autoTask(t),
+          people: edit ? db.members.filter(m => m.email !== t.assignee && !m.isOwner && (!t.brandId || m.brands?.[t.brandId]) && (!t.module || m.brands?.[t.brandId]?.modules?.[t.module])).map(m => ({ email: m.email, name: m.name || m.email })) : [],
+          mods: edit && !t.ref && t.brandId ? ['', ...Object.keys(db.members.find(m => m.email === t.assignee)?.brands?.[t.brandId]?.modules || {})] : [] } }); }
+        const was = structuredClone(t);
+        t.files = data.action === 'drop' ? t.files.filter(f => f.id !== data.file) : TF.addFile(t.files, { id: crypto.randomUUID(), type: 'link', url: TF.cleanUrl(data.url), name: data.name || new URL(data.url).hostname, at: new Date().toISOString() }); demoLog(was, t); save(); return { files: structuredClone(t.files) };
       }
       if (name === 'teamTask') {
         const kidSync = id => { const k = (db.tasks || []).find(x => x.id === id), p = k?.parentId && db.tasks.find(x => x.id === k.parentId); if (p?.kids?.some(x => x.id === id)) { p.kids = withKid(p.kids, k); kidSync(p.id); save(); } };
+        if (data.id && !data.view && !data.__log) { const t = (db.tasks || []).find(x => x.id === data.id), was = structuredClone(t || null), r = await this.call(name, { ...data, __log: true }); if (was) { demoLog(was, t); save(); } return r; }
+        if (['edit', 'assign', 'cancel'].includes(data.action)) { // التجريبي: تعديل المهمة وتوجيهها وإلغاؤها
+          const t = db.tasks.find(x => x.id === data.id), today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10), off = data.action === 'cancel' && data.off, no = off ? TE.restoreBlock(t, user?.email, demoLead(t)) : TE.editBlock(t, user?.email, demoLead(t)); if (no) throw new Error(no);
+          Object.assign(t, JSON.parse(JSON.stringify(data.action === 'edit' ? TE.editPatch(t, data, { mods: [data.module], today }) : data.action === 'assign' ? TE.assignPatch(t, db.members.find(m => m.email === data.to), { note: data.note, due: data.due, today, by: user }) : off ? TE.restorePatch() : TE.cancelPatch()))); save(); kidSync(t.id); return { ok: true };
+        }
         if (data.id && !data.__in && ['done', 'seen', 'step', 'reopen', 'approve', 'unapprove', 'rework', 'setDue'].includes(data.action)) { const r = await this.call(name, { ...data, __in: true }); kidSync(data.id); return r; }
         if (data.action === 'start') { const t = db.tasks.find(x => x.id === data.id), n = new Date().toISOString(); if (!canStart(t, user?.email)) throw new Error('المهمة مش عليك أو اتقفلت.'); if (data.on === false) t.startedAt = null; else { t.viewedAt ||= n; t.seenAt ||= n; t.startedAt = n; } save(); kidSync(t.id); return { ok: true }; }
         if (data.action === 'link') { // التجريبي: ربط مهمة موزّعة بالأصلية
@@ -365,7 +376,7 @@ function demoStore() {
     },
     async taskUpload(id, file, say = () => {}) { // التجريبي: المصغّرة بس بتتحفظ
       const p = await prepTaskFile(file), t = db.tasks.find(x => x.id === id), no = TF.attachBlock(t, user?.email) || TF.fileBlock(p); if (no) throw new Error(no);
-      const url = p.thumb ? 'data:image/jpeg;base64,' + p.thumb : 'https://example.com/'; t.files = TF.addFile(t.files, { id: crypto.randomUUID(), name: p.name, type: p.type, size: p.size, url, at: new Date().toISOString() }); say(1); save(); return structuredClone(t.files);
+      const was = structuredClone(t), url = p.thumb ? 'data:image/jpeg;base64,' + p.thumb : 'https://example.com/'; t.files = TF.addFile(t.files, { id: crypto.randomUUID(), name: p.name, type: p.type, size: p.size, url, at: new Date().toISOString() }); t.log = TE.nextLog(t.log, was, TE.diffLog(was, t, { email: user?.email, name: user?.name || '' })); say(1); save(); return structuredClone(t.files);
     },
     async chatUpload(chatId, file) { const p = await prepChatFile(file); return { url: 'data:' + p.type + ';base64,' + p.data, name: p.name, type: p.type, size: p.size, ...(p.w ? { w: p.w, h: p.h } : {}) }; },
     async chatSeen(chatId, email) { const c = (db.chats || {})[chatId]; if (c) { (c.seen ||= {})[email] = new Date().toISOString(); save(); } },

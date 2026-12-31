@@ -1,6 +1,6 @@
 // الشات الداخلي: قنوات حسب الصلاحية (كل الفريق، فريق البراند، فريق القسم) + رسايل خاصة + جروبات المديرين.
 // كل رسالة بتوصل push لكل اللي يقدر يشوفها (ماعدا اللي كاتم المحادثة). شوف src/core/chat.js وfunctions/src/chat.js.
-import { openWork } from '../core/task-files.js';
+import { openTask } from '../core/task-card.js';
 import { h, card, empty } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiPrompt, uiSheet, uiForm } from '../core/dialog.js';
 import { chatState, onChat, isUnread, isMentioned, chatAboutTask } from '../core/chat.js';
@@ -788,14 +788,14 @@ export async function render({ store, member, user, brands = [], embed = '' }) {
         h('div', { class: 'tcard st-' + st }, h('b', {}, '📋 ', t.title),
           h('small', { class: 'muted' }, [st === 'approved' ? '👍 اتعتمدت' : st === 'done' ? '✅ خلصت · مستنية اعتماد' : null, t.due && st === 'open' ? `آخر ميعاد ${t.due}` : null, !mineT && t.assigneeName ? `مع ${t.assigneeName}` : null, t.byName && t.by !== s.email ? `من ${t.byName}` : null].filter(Boolean).join(' · ')),
           h('span', { class: 'chips' },
-            st !== 'open' && t.files ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); openWork(store, t.id); } }, `🖼️ شوف الشغل (${t.files})`) : null,
+            st !== 'open' && t.files ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); openTask(t); } }, `🖼️ شوف الشغل (${t.files})`) : null,
             mineT && st === 'open' && last ? done : null,
             mineT && st === 'done' && last ? back : null,
             judge && st === 'done' && last ? [ok, redo] : null,
             last ? undoOk : null,
             !mineT && st === 'open' && canNudge(member) && last ? nudge : null,
             (mineT ? t.by && t.by !== 'system' : t.assignee) && !id.startsWith('dm~') ? h('button', { class: 'pill', onclick: ev => { ev.stopPropagation(); chatAboutTask(t, ev); } }, '💬 كلّمه') : null,
-            h('a', { class: 'pill', href: mineT ? '#/all/mytasks' : '#/all/tasks' }, 'افتح')),
+            h('button', { type: 'button', class: 'pill', onclick: ev => { ev.stopPropagation(); openTask(t); } }, 'افتح')),
           msgEl));
     };
     // لينك مكان الشغل: بيفتح القسم على التاب والمرحلة (رحلة المنتج ← «مطلوب مني» عند الجزء ده)
