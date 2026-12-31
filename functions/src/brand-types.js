@@ -6,6 +6,9 @@ import { DEFAULT_LOOK } from './brand-traits.js';
 export const BRAND_TYPES = [
   { id: 'store', icon: '🛒', name: 'متجر إلكتروني', hint: 'بيبيع منتجات أونلاين وبيشحنها', modules: ['orders', 'products', 'stock', 'fulfillment', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
   { id: 'factory', icon: '🏭', name: 'مصنع', hint: 'بيصنّع ويبيع، وعنده طلبات تصنيع', modules: ['orders', 'products', 'stock', 'factory', 'fulfillment', 'content', 'inbox', 'seo', 'sales', 'accounting'] },
+  { id: 'restaurant', icon: '🍽️', name: 'مطعم', hint: 'منيو وطلبات، من غير بوليصات شحن', modules: ['orders', 'products', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
+  { id: 'agency', icon: '📣', name: 'وكالة إعلانية', hint: 'محتوى وحملات وسيو، ومتابعة عملاء', modules: ['content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
+  { id: 'charity', icon: '🤲', name: 'جمعية خيرية', hint: 'محتوى وحملات وحسابات، من غير بيع', modules: ['content', 'inbox', 'ads', 'seo', 'accounting'] },
   { id: 'services', icon: '🧰', name: 'خدمات', hint: 'بيقدّم خدمة وبيتابع عملاء، من غير منتجات تتشحن', modules: ['content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
   { id: 'media', icon: '🎬', name: 'محتوى وسوشيال', hint: 'صفحات ومحتوى ونشر بس', modules: ['content', 'inbox', 'ads'] },
   { id: 'blank', icon: '📄', name: 'فاضي', hint: 'من غير أقسام، تشغّلها إنت واحد واحد', modules: [] },
