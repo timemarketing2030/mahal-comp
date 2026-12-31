@@ -767,6 +767,9 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     const ch = (brand?.channels || []).findIndex(c => c.type === 'salla' && c.status === 'live');
     if (ch >= 0) await syncChannel(db, WS, brandId, ch, 60e3).catch(e => console.warn('fresh sync', e.message));
   }
+  // قراية المستني من سلة واللوحة القديمة بتبدأ بدري مع باقي الشغل، مش بعده
+  const liveP = pendingOnSalla(db, WS, brandId).catch(e => { console.warn('salla pending', e.message); return null; });
+  const boardP = boardConfig(db, WS, brandId).then(async cfg => ({ cfg, data: cfg?.url && legacyOn(brand) ? await boardCall(cfg, who, 'getData', [], 20000).catch(error => ({ error })) : null })).catch(error => ({ error }));
   if (dryRun !== false && !refs) await autoPickups(brandId, brand, rules).catch(e => console.warn('pickups', e.message));
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
   const snap = await db.collection(`${WS}/brands/${brandId}/orders`).where('channel', '==', 'salla').where('rawStatus', 'in', ['under_review', 'in_progress']).get();
@@ -777,19 +780,18 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
       attribution: o.attribution || null, coupons: o.coupons || [], phoneHash: o.customer?.phoneHash || null,
       items: slimItems(o.items) }));
   // سلة نفسها هي المرجع: أي طلب مستني فيها ولسه ماتسحبش للمنصة بيتضاف (ومن غير كده طلب جديد كان بيستنى السحب الجاي)
-  try {
-    const live = await pendingOnSalla(db, WS, brandId);
-    if (live) { const have = new Set(mine.map(o => String(o.ref))); for (const o of live) if (!have.has(o.ref)) mine.push({ ...o, courier: '', tracking: '' }); }
-  } catch (e) { console.warn('salla pending', e.message); }
+  const pending = await liveP;
+  if (pending) { const have = new Set(mine.map(o => String(o.ref))); for (const o of pending) if (!have.has(o.ref)) mine.push({ ...o, courier: '', tracking: '' }); }
   if (dryRun !== false) await markReps(brandId, mine);
   // شركة الشحن والعنوان من شحنة الطلب في سلة نفسها (issueOnSalla). اللوحة القديمة، طول ما هي مفتوحة للبراند، بنقرا منها ملاحظات الفريق بس،
   // ولو ماردّتش القايمة بتكمّل من غيرها.
   const board = { linked: false, on: legacyOn(brand) };
   try {
-    const cfg = await boardConfig(db, WS, brandId);
+    const { cfg, data, error } = await boardP;
     board.linked = !!cfg?.url;
-    if (cfg?.url && board.on) {
-      const B = new Map(((await boardCall(cfg, who, 'getData', [], 20000)).orders || []).map(o => [String(o['رقم الطلب']), o]));
+    if (error || data?.error instanceof Error) throw error || data.error;
+    if (data) {
+      const B = new Map((data.orders || []).map(o => [String(o['رقم الطلب']), o]));
       for (const o of mine) { const b = B.get(String(o.ref)); if (b) { o.courier = o.courier || String(b['شركة الشحن'] || ''); o.phone = String(b['الجوال'] || ''); o.tracking = String(b['رقم البوليصة'] || '').trim(); o.flags = [o.flags, b['ملاحظات'], b['الفرز']].filter(Boolean).join(' '); } }
     }
   } catch (e) { board.error = e.message; console.warn('board notes', e.message); }

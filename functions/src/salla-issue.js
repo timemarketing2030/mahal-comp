@@ -20,7 +20,22 @@ export async function relay() {
   if (!r?.url) throw new Error('الوسيط مش متسجّل');
   return r;
 }
+// نفس الترتيب، بس n في نفس الوقت
+export async function inBatches(list, n, fn) {
+  const out = []; let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, async () => { while (i < list.length) { const k = i++; out[k] = await fn(list[k]); } }));
+  return out;
+}
+// القراية لو سلة قالت «براحة» (429) بتتعاد مرتين. الكتابة عمرها ما بتتعاد لوحدها
 export async function salla(r, token, method, path, payload) {
+  for (let i = 0; ; i++) {
+    const out = await sallaOnce(r, token, method, path, payload);
+    if (method !== 'get' || out.status !== 429 || i === 2) return out;
+    await new Promise(ok => setTimeout(ok, salla.wait * (i + 1)));
+  }
+}
+salla.wait = 2000;
+async function sallaOnce(r, token, method, path, payload) {
   const res = await fetch(r.url, { method: 'POST', redirect: 'follow', signal: AbortSignal.timeout(60000), headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ key: r.key, url: API + path, token, method, payload }) });
   const out = await res.json().catch(() => null);
@@ -217,26 +232,28 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
   const breaker = db.doc(`${WS}/secrets/_salla_convert_${brandId}`);
   const convertStopped = !!(await breaker.get()).data()?.stopped;
   const natKey = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.channels?.find(c => c.type === 'national_address' && c.status === 'live' && c.secretKey)?.secretKey || null;
-  const plan = []; let amazonList = null;
-  for (let o of orders) {
+  let amazonList = null;
+  // فحص طلب واحد (قراية بس). كل طلب محتاج نداءين لأربعة من سلة، فبنفحص كذا طلب مع بعض بدل واحد ورا التاني
+  const check = async o => {
+    const plan = [];
     const ref = String(o.ref).trim();
     if (/^\d{3}-\d{7}-\d{7}$/.test(ref)) { // طلب أمازون: بيتعمل له طلب في سلة باسم العميل وحالته «طلبات أمازون»
       const linked = String(o.flags || '').match(/طلب سلة\s*#?(\d{6,12})/);
       if (linked) { // ثريد الطلبات بيكتب رقم طلب سلة المقابل في الملاحظات
         const l = await salla(r, token, 'get', 'orders?keyword=' + linked[1]);
         const x = (l.body?.data || []).find(y => String(y.reference_id) === linked[1]);
-        if (x && !ISSUABLE.has(x.status?.slug || '')) { plan.push({ ref, ok: false, skip: true, amazon: true, statusName: x.status?.name, msg: `اتعمل في سلة #${linked[1]} واتصدر` }); continue; }
+        if (x && !ISSUABLE.has(x.status?.slug || '')) { plan.push({ ref, ok: false, skip: true, amazon: true, statusName: x.status?.name, msg: `اتعمل في سلة #${linked[1]} واتصدر` }); return plan; }
       }
-      if (!amazonList) { amazonList = [];
-        if (rules.mirrorStatusId) { const l = await salla(r, token, 'get', `orders?status=${encodeURIComponent(rules.mirrorStatusId)}&per_page=50`);
-          amazonList = (l.body?.data || []).filter(x => String(x.status?.customized?.id || x.status?.id) === String(rules.mirrorStatusId) || /أمازون/.test(x.status?.name || '')); } }
+      const mirrors = await (amazonList ||= (async () => { if (!rules.mirrorStatusId) return [];
+        const l = await salla(r, token, 'get', `orders?status=${encodeURIComponent(rules.mirrorStatusId)}&per_page=50`);
+        return (l.body?.data || []).filter(x => String(x.status?.customized?.id || x.status?.id) === String(rules.mirrorStatusId) || /أمازون/.test(x.status?.name || '')); })());
       const ph = String(o.phone || '').replace(/\D/g, '').slice(-9), nm = String(o.customer || '').trim().toLowerCase();
-      const m = amazonList.find(x => { const c = x.customer || {}; const xp = String((c.mobile_code || '') + (c.mobile || '')).replace(/\D/g, '').slice(-9);
+      const m = mirrors.find(x => { const c = x.customer || {}; const xp = String((c.mobile_code || '') + (c.mobile || '')).replace(/\D/g, '').slice(-9);
         const xn = String(c.full_name || c.name || [c.first_name, c.last_name].join(' ')).toLowerCase();
         return (ph && xp === ph) || (nm && xn.includes(nm)); });
       plan.push(m ? { ref, ok: false, skip: true, amazon: true, statusName: 'طلبات أمازون', msg: `اتعمل في سلة #${m.reference_id} واتصدر` }
                   : { ref, ok: false, amazon: true, msg: 'طلب أمازون — بيتصدر من مسار أمازون (إصدار استثنائي)' });
-      continue;
+      return plan;
     }
     const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
     const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
@@ -245,7 +262,7 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       const gone = o.id && (await salla(r, token, 'get', 'orders/' + o.id).catch(() => null))?.status === 404;
       plan.push(gone ? { ref, id: o.id, ok: false, skip: true, step: 'find', status: 'deleted', statusName: 'ممسوح', msg: 'حالته في سلة «ممسوح»' }
                      : { ref, ok: false, step: 'find', msg: 'الطلب مش لاقيه في سلة' });
-      continue;
+      return plan;
     }
     const status = found.status?.slug || '';
     // شحنة الطلب من سلة مرة واحدة لكل طلب لسه مستني الإصدار: منها الشركة والعنوان ورقم البوليصة
@@ -325,7 +342,9 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
       item.origin = orderOrigin({ attribution: a, coupons: o.coupons, made: team, mirror, maker: team && !mirror ? await makerName() : '', rep: o.rep });
     }
     plan.push(item);
-  }
+    return plan;
+  };
+  const plan = (await inBatches(orders, 4, check)).flat();
   if (dryRun) return { dryRun: true, plan };
 
   const name = rules.convertToName || 'الشركة البديلة';
