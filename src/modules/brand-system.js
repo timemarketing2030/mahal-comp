@@ -81,6 +81,8 @@ export function systemView({ store, brand: b, redraw, refresh, onArchive }) {
     card('🏷️ المعرّف والأرشفة',
       h('p', {}, 'المعرّف: ', h('code', {}, b.id), h('small', { class: 'muted' }, ' (ثابت لأنه مربوط بالبيانات واللينكات)')),
       b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!b.demo, onchange: async e => { const put = v => { b.demo = v; return save(v ? 'علّمه براند تجريبي' : 'شال علامة براند تجريبي', true); }, on = e.target.checked;
+        if (await put(on)) undoToast(on ? `${b.name} بقى تجريبي ومخفي عن المالك` : `${b.name} رجع يظهر للمالك`, () => put(!on)); } }), ' 🧪 براند تجريبي: مايظهرش في لوحة المالك'),
       h('button', { type: 'button', class: 'link danger', onclick: async () => {
         if (!await uiConfirm(`أرشفة ${b.name}؟ هيختفي من القايمة للكل، وبياناته محفوظة وتقدر ترجّعه من «الإدارة ← إدارة البراندات».`, { ok: 'أرشف البراند', danger: true })) return;
         b.archived = true;

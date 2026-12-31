@@ -12,7 +12,9 @@ export const PRODUCT_CHANNELS = ['salla', 'woocommerce', 'trendyol', 'amazon', '
 export function brandsFor(member, brands) {
   if (!member) return [];
   brands = brands.filter(b => !b.archived);
-  if (member.isOwner || member.isAdmin) return brands;
+  if (member.isAdmin) return brands;
+  // براند تجريبي (زي حساب مراجعين التطبيق): مايظهرش للمالك المتابع ولا يدخل في أرقامه. مدير النظام وأعضاء البراند نفسه بيشوفوه عادي
+  if (member.isOwner) return brands.filter(b => !b.demo);
   return brands.filter(b => hasRoleIn(member, b));
 }
 
