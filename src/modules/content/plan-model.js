@@ -396,7 +396,7 @@ export const toSheetRows = rows => rows.map(r => SHEET_COLS.map(([k]) => String(
 // رقم الشيت من لينكه
 export const sheetIdOf = u => (String(u || '').match(/\/spreadsheets\/d\/([\w-]{20,})/) || [])[1] || '';
 
-// ===== شكل جوجل شيت الخطة (شكل اختاره المالك 31-12): جدول واحد بترتيب الأيام، 14 عمود للكاتب، وبعدهم أعمدة المنصة بلون مختلف =====
+// ===== شكل جوجل شيت الخطة (شكل اختاره المالك 31-12): جدول واحد مترتب حسب النوع ثم الأيام، 14 عمود للكاتب، وبعدهم أعمدة المنصة بلون مختلف =====
 export const G_COLS = [['date', 'التاريخ', 120], ['type', 'نوع المحتوى', 90], ['cat', 'القسم', 130], ['product', 'المنتج أو المجموعة', 180], ['img', 'الصورة', 80], ['design', 'فكرة المحتوى', 260], ['script', 'النص أو التعليق الصوتي (هوك 3 ثواني + مشاهد)', 280],
   ['shots', 'المشاهد المطلوبة للتصوير والتوقيت التقريبي', 280], ['goal', 'الهدف من المحتوى', 180], ['tov', 'TOV (Hook + CTA)', 200], ['caption', 'الكابشن', 300], ['plink', 'رابط المنتج', 130], ['ref', 'ريفيرنس', 130], ['shoot', 'التنفيذ', 90],
   ['title', 'عنوان الريل', 160], ['fixed', 'مراجعة الكابشن', 260], ['notes', 'ملاحظات واقتراحات', 200], ['state', 'الحالة (من المنصة)', 160], ['rid', 'رقم السطر (ماتغيّروش)', 110]];
@@ -412,7 +412,9 @@ export function sheetLayout(rows, title, prods = []) {
   const cell = (r, k) => { const t = splitTov(r.tov), n = splitGoal(r.notes);
     return k === 'date' ? sheetDay(r.date) : k === 'cat' ? catOf.get(r.product) || '' : k === 'script' ? t.text : k === 'tov' ? t.hook : k === 'shots' ? t.shots : k === 'goal' ? n.goal : k === 'notes' ? n.notes : k === 'title' ? r.subtitle
       : k === 'shoot' ? (r.type === 'ستوري' ? '' : r.shoot) : ['img', 'plink', 'fixed', 'state'].includes(k) ? '' : r[k]; };
-  const sorted = [...rows].sort((a, b) => (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
+  // حسب النوع (بوست، ريل، …) وجوه كل نوع بترتيب الأيام
+  const ord = r => (PL_TYPES.indexOf(r.type) + 1) || 99;
+  const sorted = [...rows].sort((a, b) => ord(a) - ord(b) || (day(a.date) || '9999').localeCompare(day(b.date) || '9999'));
   return { title, header: G_COLS.map(c => c[1]), spare: 15, style: G_STYLE, widths: G_COLS.map(c => c[2]), own: gi('title'),
     sections: [{ name: '', rows: sorted.map(r => G_COLS.map(([k]) => String(cell(r, k) ?? ''))) }],
     cols: { date: gi('date'), type: gi('type'), cat: gi('cat'), product: gi('product'), img: gi('img'), plink: gi('plink'), shoot: gi('shoot'), rid: gi('rid') } };

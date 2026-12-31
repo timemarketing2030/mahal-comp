@@ -240,7 +240,7 @@ export async function render(ctx) {
             planSheet = await store.call('planSheet', { brandId: bid, month: mk, action: 'make', remake: !!remake, layout: L, products: M.sheetProducts(prods).slice(0, 800),
               lists: M.sheetLists(L, mk, prods), hide: [L.cols.rid] });
             sheetBtn.textContent = '📄 افتح شيت الخطة'; pullBtn.style.display = '';
-            if (await uiConfirm(`شيت الخطة جاهز.\nجدول واحد بترتيب الأيام${setup ? ' على إعدادات الخطة (' + typesLine(setup) + ')' : ''}. اختار القسم الأول، وقايمة المنتج هتجيب منتجات القسم ده بس، والصورة ورابط المنتج بيظهروا لوحدهم. وتاب «المنتجات» فيه كل قسم بمنتجاته وصورها. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».`, { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
+            if (await uiConfirm(`شيت الخطة جاهز.\nجدول واحد مترتب حسب النوع، وكل نوع بترتيب أيامه${setup ? ' على إعدادات الخطة (' + typesLine(setup) + ')' : ''}. اختار القسم الأول، وقايمة المنتج هتجيب منتجات القسم ده بس، والصورة ورابط المنتج بيظهروا لوحدهم. وتاب «المنتجات» فيه كل قسم بمنتجاته وصورها. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».`, { ok: 'افتح الشيت', cancel: 'بعدين' })) window.open(planSheet.url, '_blank', 'noopener');
           } catch (e) { sheetBtn.textContent = planSheet?.url ? '📄 افتح شيت الخطة' : '📄 صدّر شيت الخطة'; uiError(e.message || String(e)); } finally { sheetBtn.disabled = false; } };
         sheetBtn.onclick = () => { if (planSheet?.url) { window.open(planSheet.url, '_blank', 'noopener'); return; } makeSheet(false); };
         // مدير القسم: شيت جديد بالشكل الحالي. القديم بيتسمّى «(قديم)» ويفضل في الدرايف، واللي اتكتب فيه ومااتسحبش مابيتنقلش.

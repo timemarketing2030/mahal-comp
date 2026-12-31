@@ -10793,7 +10793,7 @@ export const WORDS = [
   ["النص أو التعليق الصوتي (هوك 3 ثواني + مشاهد)","Script or voice-over (3-second hook + scenes)"],
   ["المشاهد المطلوبة للتصوير والتوقيت التقريبي","Scenes to shoot and approximate timing"],
   ["ملاحظات واقتراحات","Notes and suggestions"],
-  ["شيت الخطة جاهز. جدول واحد بترتيب الأيام{0}. التاريخ والنوع والمنتج والتنفيذ بيتختاروا من قايمة، ورابط المنتج بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».","The plan sheet is ready. One table in day order{0}. Date, type, product and execution are picked from a list, the product link fills in by itself, and the “المنتجات” tab has every product with its image. Fill it in, then come back and press “Pull from sheet”. Caption corrections go in the “مراجعة الكابشن” column."],
+  ["شيت الخطة جاهز. جدول واحد مترتب حسب النوع، وكل نوع بترتيب أيامه{0}. التاريخ والنوع والمنتج والتنفيذ بيتختاروا من قايمة، ورابط المنتج بيتكتب لوحده، وتاب «المنتجات» فيه كل منتج بصورته. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».","The plan sheet is ready. One table sorted by type, each type in day order{0}. Date, type, product and execution are picked from a list, the product link fills in by itself, and the “المنتجات” tab has every product with its image. Fill it in, then come back and press “Pull from sheet”. Caption corrections go in the “مراجعة الكابشن” column."],
   ["الناس في شات المهمة بيتضافوا ويتشالوا من كارت المهمة نفسه.","People in a task chat are added and removed from the task card itself."],
   ["تقدر تمسح اللي إنت رفعته بس.","You can only delete what you uploaded."],
   ["🚫 رسالة اتمسحت","🚫 Message deleted"],
@@ -10815,4 +10815,5 @@ export const WORDS = [
 ["ملفات القطعة","Piece files"],
 ["✅ افتح الشغل واعتمده","✅ Open the work and approve it"],
 ["🎬 افتح الشغل وارفعه","🎬 Open your work and upload it"],
+  ["شيت الخطة جاهز. جدول واحد مترتب حسب النوع، وكل نوع بترتيب أيامه{0}. اختار القسم الأول، وقايمة المنتج هتجيب منتجات القسم ده بس، والصورة ورابط المنتج بيظهروا لوحدهم. وتاب «المنتجات» فيه كل قسم بمنتجاته وصورها. املاه وارجع اضغط «اسحب من الشيت». تصحيح الكابشن بيتكتب في عمود «مراجعة الكابشن».","The plan sheet is ready. One table sorted by type, each type in day order{0}. Pick the section first, and the product list will show only that section's products; the photo and product link appear on their own. The “المنتجات” tab has every section with its products and photos. Fill it in, then come back and tap “Pull from sheet”. Caption corrections go in the “مراجعة الكابشن” column."],
 ];
