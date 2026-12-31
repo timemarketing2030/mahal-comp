@@ -63,7 +63,7 @@ export function roleIn(member, brandId, moduleId) {
 }
 
 // البراندات اللي القسم ده شغل الشخص فيها (دور شغل، مش مشاهدة). أكتر من براند = شغل القسم بيتجمّع في كارت واحد في «صفحتي»،
-// ومن جوه القسم فيه شريط ينقله لنفس القسم في البراند التاني. الأقسام اللي بتفتح أصلًا بكل البراندات (hub و hubPick) مش هنا.
+// والقسم اللي ليه شاشة مجمّعة (workIn، زي تجهيز الطلبات) بتظهر في مستوى «كل البراندات». الأقسام اللي بتفتح أصلًا بكل البراندات (hub و hubPick) مش هنا.
 export function workBrands(member, brands, moduleId) {
   const m = MODULES.find(x => x.id === moduleId);
   if (!m || m.scope !== 'brand' || m.id === 'home' || m.hub || m.hubPick || m.under) return [];
@@ -127,6 +127,8 @@ export function modulesFor(member, brand, { raw = false } = {}) {
       if (m.adminOnly) return !!(member?.isAdmin || member?.isOwner);
       // anyRole: القسم بيظهر لو الشخص ليه دور في القسم ده في أي براند
       if (m.anyRole) return !!(member?.isAdmin || member?.isOwner || Object.values(member?.brands || {}).some(b => b?.modules?.[m.anyRole]));
+      // workIn: شغله في القسم ده في أكتر من براند. عدد البراندات اللي القسم شغال فيها فعلًا بيتراجع في app.js (workBrands)
+      if (m.workIn) return !!(member?.isAdmin || member?.isOwner) || Object.keys(member?.brands || {}).filter(id => !['viewer', null].includes(roleIn(member, id, m.workIn))).length > 1;
       if (m.notOwner && member?.isOwner && !member?.isAdmin) return false;
       if (m.leaders) return isLeader(member);
       if (m.followers) return canNudge(member);
