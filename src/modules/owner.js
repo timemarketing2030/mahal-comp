@@ -7,6 +7,7 @@ import { roleIn, hasRoleIn, seesOrders } from '../core/permissions.js';
 import { collectTasks } from './home.js';
 import { recentOrders } from './order-items.js';
 import { flowSection } from './owner-flow.js';
+import { filterBar, rangeOf, pickSum, PERIODS } from './owner-filter.js';
 import { STATUS } from './orders.js';
 import { brandSuccess, successText, managersOf } from './star/brand-success.js';
 
@@ -31,12 +32,12 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-clock { font-family:${MONO}; font-size:1.6em; color:#9fb3c8; letter-spacing:2px; }
 .dash-dim { color:#8193a8; font-size:.85em; }
 .dash-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; }
-.dash-tile { background:#16212f; border:1px solid #223146; border-radius:16px; padding:16px; display:block; transition:border-color .2s, transform .2s; }
+.dash-tile { background:#16212f; border:1px solid #223146; border-radius:16px; padding:16px; display:block; container-type:inline-size; transition:border-color .2s, transform .2s; }
 .dash-tile:hover { border-color:#3a5577; transform:translateY(-1px); }
-.dash-tile .lb { color:#8193a8; font-size:.85em; display:flex; justify-content:space-between; }
-.dash-tile .v { font-family:${MONO}; font-size:2em; font-weight:700; margin:6px 0 2px; line-height:1.15; }
+.dash-tile .lb { color:#8193a8; font-size:.85em; display:flex; flex-wrap:wrap; justify-content:space-between; gap:0 8px; } .dash-tile .lb span { white-space:nowrap; }
+.dash-tile .v { font-family:${MONO}; font-size:min(2em,10.5cqi); white-space:nowrap; font-weight:700; margin:6px 0 2px; line-height:1.15; }
 .dash-tile .s { color:#a9b8c9; font-size:.85em; }
-@media (max-width:640px) { .dash { padding:14px; border-radius:16px; } .dash-tiles { grid-template-columns:1fr 1fr; gap:8px; } .dash-tile, .dash-box { padding:12px; } .dash-tile .v { font-size:1.35em; overflow-wrap:anywhere; } .dash-clock { font-size:1.2em; } .dash-legend { grid-template-columns:1fr 1fr; }
+@media (max-width:640px) { .dash { padding:14px; border-radius:16px; } .dash-tiles { grid-template-columns:1fr 1fr; gap:8px; } .dash-tile, .dash-box { padding:12px; } .dash-tile .v { font-family:inherit; font-size:min(1.35em,13cqi); } .dash-clock { font-size:1.2em; } .dash-legend { grid-template-columns:1fr 1fr; }
   .dash-team { grid-template-columns:minmax(0,1fr); } }
 .dash-tile.good .v { color:#5fd3b0; } .dash-tile.bad .v { color:#ff8a80; }
 .dash-box { background:#16212f; border:1px solid #223146; border-radius:16px; padding:16px; }
@@ -73,7 +74,6 @@ export const renderBrand = ctx => dashboard(ctx, [ctx.brand], `#/${ctx.brand.id}
 async function dashboard({ store, member, user }, brands, moneyHref) {
   const today = ry(Date.now()), ym = today.slice(0, 7), mon = ymLabel(ym);
   const cur = brands[0]?.currency || 'SAR';
-  const M = v => money(v, cur);
   const dash = h('div', { class: 'dash' });
 
   // ===== فوق: الساعة والتاريخ =====
@@ -92,25 +92,30 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   // ===== 4 مربعات: باع، صرف، صافي الربح، الفريق — وكل مربع بيفتح تفاصيله =====
   const tile = (href, label, side) => {
     const v = h('div', { class: 'v' }, '··'), s = h('div', { class: 's' }, ' ');
-    return { el: h(href ? 'a' : 'div', { class: 'dash-tile', href: href || undefined }, h('div', { class: 'lb' }, h('span', {}, label), h('span', {}, side || '')), v, s), v, s };
+    const at = h('span', {}, side || '');
+    return { el: h(href ? 'a' : 'div', { class: 'dash-tile', href: href || undefined }, h('div', { class: 'lb' }, h('span', {}, label), at), v, s), v, s, at };
   };
-  const tSold = tile(moneyHref, 'باع', 'النهارده'), tSpent = tile(moneyHref, 'كل المصروفات', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
-  dash.append(h('div', { class: 'dash-tiles' }, tSold.el, tSpent.el, tNet.el, tTeam.el));
+  const tSold = tile(moneyHref, 'باع', mon), tSpent = tile(moneyHref, 'كل المصروفات', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
+  const filter = filterBar({ brands, today, onChange: () => apply() });
+  dash.append(filter.el, h('div', { class: 'dash-tiles' }, tSold.el, tSpent.el, tNet.el, tTeam.el));
 
   // الصرف والعائد والطلبات: النهارده والشهر، المجمّع وكل براند
   const accs = accBrands(member, brands);
   const accP = accs.length ? store.call('accountingSummary', { brandIds: accs.map(b => b.id), from: ym + '-01', to: today }) : null;
-  dash.append(flowSection({ store, member, brands, accs, first: accP, today, monthName: ymLabel }));
+  const flow = flowSection({ store, member, brands, accs, first: accP, today, monthName: ymLabel }), lasts = [];
+  dash.append(flow.el);
 
   // آخر الطلبات بصور المنتجات والكمية والإجمالي (طلب اسلام 23-12)
   for (const b of brands.filter(x => seesOrders(member, x))) {
     const last = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحمّل…'));
-    dash.append(h('section', { class: 'dash-box' }, h('h3', {}, brands.length > 1 ? `آخر طلبات ${b.name}` : 'آخر الطلبات', (member.hideMods || []).includes('channels') ? null : h('a', { href: `#/${b.id}/orders` }, 'كل الطلبات ←')), last));
+    const box = h('section', { class: 'dash-box' }, h('h3', {}, brands.length > 1 ? `آخر طلبات ${b.name}` : 'آخر الطلبات', (member.hideMods || []).includes('channels') ? null : h('a', { href: `#/${b.id}/orders` }, 'كل الطلبات ←')), last);
+    lasts.push([b.id, box]); dash.append(box);
     recentOrders({ store, member, brand: b, max: brands.length > 1 ? 3 : 6, STATUS }).then(el => last.replaceChildren(el), () => last.replaceChildren(h('div', { class: 'dash-dim' }, 'الطلبات مش متاحة دلوقتي.')));
   }
 
+  const whereAt = h('span', { class: 'dash-dim' }, mon);
   const where = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحسب…'));
-  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `الفلوس راحت فين في ${mon}؟`, moneyHref ? h('a', { href: moneyHref }, 'التفاصيل ←') : null), where));
+  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, h('span', {}, 'الفلوس راحت فين؟ ', whereAt), moneyHref ? h('a', { href: moneyHref }, 'التفاصيل ←') : null), where));
 
   const team = h('div', { class: 'dash-team' }, h('div', { class: 'dash-dim' }, 'بيجيب الفريق…'));
   const teamNote = h('div', { class: 'dash-dim', style: 'margin-top:10px' });
@@ -119,20 +124,42 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   const warn = h('div', { class: 'dash-warn' }, h('span', { class: 'dash-dim' }, 'بيشوف فيه حاجة واقفة…'));
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, 'محتاج متابعة', h('span', { class: 'dash-dim' }, 'الفريق بيتصرف فيها')), warn));
 
-  // ----- الفلوس (نفس أرقام الحسابات المجمّعة) -----
-  if (!accs.length) { [tSold, tSpent, tNet].forEach(t => { t.v.textContent = '—'; }); where.replaceChildren(h('div', { class: 'dash-dim' }, 'الحسابات مش متفعّلة هنا.')); }
-  if (accP) accP.then(r => {
-    const T = r.combined?.totals || r.brands[0].totals;
-    const days = r.combined?.days || r.brands[0].days;
-    const td = days.find(d => d.date === today) || { revenue: 0, orders: 0 };
+  // ----- الفلوس (نفس أرقام الحسابات المجمّعة) على الفترة والبراند المختارين -----
+  const got = new Map(accP ? [[`${ym}-01 ${today}`, accP]] : []), money3 = [tSold, tSpent, tNet];
+  const load = ({ from, to }) => {
+    const k = `${from} ${to}`;
+    if (!got.has(k)) { const p = store.call('accountingSummary', { brandIds: accs.map(b => b.id), from, to }); p.catch(() => got.delete(k)); got.set(k, p); }
+    return got.get(k);
+  };
+  const dm = d => `${+d.slice(8)}/${+d.slice(5, 7)}`;
+  const blank = text => { money3.forEach(t => { t.v.textContent = '—'; t.s.textContent = ' '; t.el.classList.remove('good', 'bad'); }); where.replaceChildren(h('div', { class: 'dash-dim' }, text)); };
+  let turn = 0;
+  const apply = async () => {
+    const my = ++turn, { period, brand } = filter.state, range = rangeOf(filter.state, today);
+    flow.only(brand);
+    for (const [id, box] of lasts) box.hidden = brand !== 'all' && brand !== id;
+    if (range.error) { [...money3.map(t => t.at), whereAt].forEach(x => { x.textContent = ''; }); return blank(range.error); }
+    const at = period === 'month' ? mon : period === 'last' ? ymLabel(range.from.slice(0, 7)) : period === 'custom' ? (range.from === range.to ? dm(range.from) : `${dm(range.from)} – ${dm(range.to)}`) : PERIODS.find(p => p[0] === period)[1];
+    [...money3.map(t => t.at), whereAt].forEach(x => { x.textContent = at; });
+    if (!accs.length || (brand !== 'all' && !accs.some(b => b.id === brand))) return blank('الحسابات مش متفعّلة هنا.');
+    money3.forEach(t => { t.v.textContent = '··'; t.s.textContent = ' '; t.el.classList.remove('good', 'bad'); });
+    where.replaceChildren(h('div', { class: 'dash-dim' }, 'بيحسب…'));
+    try { const [r, month] = await Promise.all([load(range), accP.catch(() => null)]); if (my === turn) fill(r, brand, range, month && pickSum(month, brand)); }
+    catch (e) { if (my === turn) blank('الأرقام مش متاحة دلوقتي: ' + e.message); }
+  };
+  const fill = (r, brand, range, month) => {
+    const x = pickSum(r, brand), T = x.totals, M = v => money(v, x.currency || r.brands[0].currency || cur);
+    const td = range.to === today && range.from !== today ? x.days.find(d => d.date === today) || { revenue: 0, orders: 0 } : null;
     const spent = T.cogs + T.shipping + T.fees + T.ads + T.expenses;
-    tSold.v.textContent = M(td.revenue); tSold.s.textContent = `${td.orders} طلب النهارده · ${M(T.revenue)} في ${mon}`;
-    tSpent.v.textContent = M(spent); tSpent.s.textContent = `منها إعلانات ${M(T.ads)}`;
+    tSold.v.textContent = M(T.revenue); tSold.s.textContent = td ? `${T.orders} طلب · النهارده ${M(td.revenue)} من ${td.orders} طلب` : `${T.orders} طلب`;
+    // منصات الإعلانات بتبعت صرف اليوم متأخر، فالصفر النهارده مش معناه إن مفيش صرف
+    const wait = range.from === today && !T.ads && month?.totals.ads > 0;
+    tSpent.v.textContent = M(spent); tSpent.s.textContent = wait ? 'صرف إعلانات النهارده لسه ماوصلش' : `منها إعلانات ${M(T.ads)}`;
     tNet.v.textContent = M(T.net); tNet.el.classList.add(T.net >= 0 ? 'good' : 'bad');
-    tNet.s.textContent = T.net >= 0 ? `من كل 100 ريال مبيعات بيفضل ${T.margin ?? 0} ربح` : 'التكاليف لسه أكتر من المبيعات';
+    tNet.s.textContent = wait ? 'من غير صرف إعلانات النهارده' : T.net < 0 ? 'التكاليف لسه أكتر من المبيعات' : T.revenue ? `من كل 100 ريال مبيعات بيفضل ${T.margin ?? 0} ربح` : 'مفيش مبيعات في الفترة دي';
     // الإعلانات بالمنصة (من الحملات المسحوبة)، والباقي اللي بيتسجل باليد
     const byPlat = {};
-    for (const b of r.brands) for (const c of b.adCampaigns || []) { const k = PLAT[String(c.platform).toLowerCase()] || c.platform; byPlat[k] = (byPlat[k] || 0) + (+c.spend || 0); }
+    for (const b of r.brands.filter(y => brand === 'all' || y.brandId === brand)) for (const c of b.adCampaigns || []) { const k = PLAT[String(c.platform).toLowerCase()] || c.platform; byPlat[k] = (byPlat[k] || 0) + (+c.spend || 0); }
     const known = Object.values(byPlat).reduce((a, v) => a + v, 0);
     if (T.ads - known > 1) byPlat['متسجّل باليد'] = T.ads - known;
     const adsTxt = Object.entries(byPlat).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${M(v)}`).join(' · ');
@@ -147,7 +174,8 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
       spent > 0 ? h('div', { class: 'dash-bar' }, parts.filter(p => p[1] > 0).map(([l, v, c]) => h('i', { style: `width:${(v / spent) * 100}%;background:${c}`, title: l }))) : null,
       h('div', { class: 'dash-legend' }, parts.map(([l, v, c, sub]) => h('div', { style: `--c:${c}` },
         h('b', {}, M(v)), h('span', {}, l, spent ? ` · ${Math.round((v / spent) * 100)}%` : ''), sub ? h('small', {}, sub) : null))));
-  }).catch(e => { where.replaceChildren(h('div', { class: 'dash-dim' }, 'الأرقام مش متاحة دلوقتي: ' + e.message)); [tSold, tSpent, tNet].forEach(t => { t.v.textContent = '—'; }); });
+  };
+  apply();
 
   // ----- الفريق: الدخول النهارده من سجل الجلسات + درجة الموظف المثالي للشهر -----
   const since = new Date(Date.parse(today + 'T00:00:00+03:00')).toISOString();
