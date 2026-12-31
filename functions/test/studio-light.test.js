@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { lightMaker, pieceRefs, refInfo, wants } from '../src/studio/light.js';
 import { putLight } from '../../src/core/light-media.js';
-import { refKey } from '../src/ref-link.js';
+import { linksOf, refFind, refKey } from '../src/ref-link.js';
 import { lookOf, workFiles, rawFiles, needLight } from '../../src/modules/content/work-model.js';
 
 const png = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: '#b8862f' } }).png().toBuffer();
@@ -70,4 +70,15 @@ test('مرجع بلينك بحث: أول صور بنترست وأول فيديو
   for (const y of [p, q]) putLight(await lightMaker({ ...x.io, find, fetch: fetchFn }, 'b1')(pieceRefs(y)));
   assert.deepEqual(asked, [['oud gift box', 'pinterest.com'], ['oud reel', 'youtube.com']]); assert.deepEqual(lookOf(p).files.map(f => f.kind), ['image', 'image']); assert.equal(needLight(p), ''); assert.match(lookOf(q).files[0].embed, /abcdefghijk/); assert.equal(needLight(q), '');
   const z = await lightMaker({ ...x.io, find: async () => { throw new Error('بحث الويب المجاني من غير مفتاح وصل لحده.'); } }, 'b1')({ files: [], links: [yt + '2'] }), e = Object.values(z)[0]; assert.ok(Date.now() - Date.parse(e.errAt) > 5.5 * 36e5);
+});
+
+test('مرجع مكتوب كلام من غير لينك: بيبقى بحث بنفس الكلام، واللينك الحقيقي زي ما هو', async () => {
+  const L = link => linksOf({ link }), said = link => L(link).map(u => refFind(u)).map(x => [x.net, x.q]);
+  assert.deepEqual(said('بنترست: بوستر عطر'), [['pin', 'بوستر عطر']]); assert.deepEqual(said('يوتيوب: تبخير العود\nPinterest - oud box'), [['yt', 'تبخير العود'], ['pin', 'oud box']]);
+  assert.deepEqual(said('بنترست: بوستر عطر / يوتيوب: تبخير العود'), [['pin', 'بوستر عطر'], ['yt', 'تبخير العود']]);
+  assert.deepEqual(L('بنترست: https://www.pinterest.com/pin/12/'), ['https://www.pinterest.com/pin/12/']);
+  for (const x of ['', 'بنترست', 'بنترست:', 'صور من المحل', 'بنترست: pinterest.com/pin/1', 'فيديو يوتيوب حلو']) assert.deepEqual(L(x), [], x);
+  const x = fake({}), asked = [], p = { id: 'F7', stage: 'new', link: 'بنترست: بوستر عطر', assets: '[]' }; assert.ok(needLight(p));
+  putLight(await lightMaker({ ...x.io, find: async (q, site) => { asked.push([q, site]); return { images: ['https://i.pinimg.com/a.jpg'], results: [] }; }, fetch: async () => new Response(mini) }, 'b1')(pieceRefs(p)));
+  assert.deepEqual(asked, [['بوستر عطر', 'pinterest.com']]); assert.equal(lookOf(p).files[0].kind, 'image'); assert.equal(needLight(p), '');
 });

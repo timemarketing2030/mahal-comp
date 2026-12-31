@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { wooPhone, wooKind, wooSale, wooCarts, wooSyncData, wooTool } from '../src/sales-woo.js';
-import { applyProspects, syncDue, salesStore } from '../src/sales-write.js';
-import { syncMode, salesSource } from '../src/sales-db.js';
-import { setStore, orderOk, storeName } from '../../src/core/store-name.js';
+import { applyOrders, applyProspects, syncDue, salesStore } from '../src/sales-write.js';
+import { cleanAttr, syncMode, salesSource } from '../src/sales-db.js';
+import { setStore, orderOk, orderNo, storeName } from '../../src/core/store-name.js';
+import { reqId } from '../../src/modules/sales/ext-model.js';
 
 const now = Date.parse('2027-01-10T09:00:00Z'), H = 36e5, D = 24 * H, gmt = t => new Date(t).toISOString().slice(0, 19);
 const O = (id, status, ago, x = {}) => ({ id, number: String(id), status, date_created_gmt: gmt(now - ago), date_modified_gmt: gmt(now - ago), date_paid_gmt: null, date_completed_gmt: null, payment_method: 'moyasar', total: '250.00', currency: 'SAR', customer_id: 0,
@@ -81,4 +82,23 @@ test('رسايل اللي لسه مااشتراش: مفيش كلام عن شرا
   assert.ok(isProspect({ src: 'store', o: 0 }) && !isProspect({ src: 'store', o: 1 }) && !isProspect({ o: 0 }) && !isProspect(null));
   for (const t of NEW_TPL) assert.doesNotMatch(t.t, /مرة ثانية|اللي فاتت|أخذته|اشتقنا|نعيد/);
   assert.equal(NEW_TPL.filter(t => DEF_TPL.some(d => d.n === t.n)).length, 0);
+});
+
+test('متجر أرقام طلباته فيها حروف: بيتقبل زي ما هو، والأرقام لوحدها أو حروف كبيرة بترجّع المكتوب في المتجر', async () => {
+  setStore({ channels: [{ type: 'woocommerce', status: 'live' }] });
+  assert.equal(orderNo(' #AB٣٥ '), 'AB35'); for (const v of ['ab35', 'AB-2026_35', '35', '4171']) assert.ok(orderOk(v), v); for (const v of ['', 'ab', '5', 'a/35', 'سلة35']) assert.ok(!orderOk(orderNo(v)), v);
+  assert.equal(reqId('ab-35', 'a@x.test'), 'req_ab_35_a_x_test'); assert.match(reqId('ab-35', 'a@x.test'), /^req_\w{1,190}$/);
+  setStore({ channels: [{ type: 'salla', status: 'live' }] }); assert.equal(orderNo('#٣٠٢٧٩٩٥٨٩'), '302799589'); assert.ok(!orderOk('ab302799589'));
+  const list = [O(2205, 'processing', H, { ...paid(H), number: 'ab35' }), O(2190, 'processing', D, { ...paid(D), number: 'ab34' }), O(35, 'processing', 2 * D, { number: 'ab7' })], seen = [];
+  const W = async (p, q = {}) => { seen.push(p); if (p !== 'orders') { const o = list.find(x => 'orders/' + x.id === p); if (!o) throw Object.assign(new Error('x'), { status: 404 }); return { body: o }; } return { body: q.search && !/^\d{9}$/.test(q.search) ? [] : list, pages: 1 }; };
+  for (const q of ['ab35', 'AB35', '35', '#ab35']) { const r = await wooTool(W, 'customer', { q, kind: 'order' }); assert.equal(r.ref, 'ab35', q); assert.ok(r.orders.some(o => o.ref === 'ab35')); }
+  assert.deepEqual(await wooTool(W, 'customer', { q: 'ab99', kind: 'order' }), { customer: null, orders: [] });
+  assert.deepEqual(cleanAttr([{ order: 'ab35', by: 'a@x.test' }, { order: '#302799589', by: 'a@x.test' }, { order: 'a/b35', by: 'a@x.test' }]).map(r => r.order), ['ab35', '302799589']);
+});
+test('عميل بطلبين في نفس اليوم بأرقام فيها حروف: مايتعدّش من جديد مع كل سحب', async () => {
+  const db = { customers: { 966512345678: { rep: 'a@x.test', o: 2, s: 500, ls: '2027-01-09', lastOrder: 'ab35' } } };
+  const S = { one: async (c, id) => db[c]?.[id] ? { id, ...db[c][id] } : null, where: async () => [], set: (c, id, v) => { (db[c] ||= {})[id] = { ...db[c][id], ...v }; }, update: (c, id, v) => { (db[c] ||= {})[id] = { ...db[c][id], ...v }; }, commit: async () => {}, drop: () => {} };
+  const o = ref => ({ ref, p: '966512345678', date: '2027-01-09', at: '2027-01-09 10:00:00', total: 250, items: [] });
+  await applyOrders(S, { reps: { 'a@x.test': { name: 'أ' } } }, [o('ab34'), o('ab35')], now);
+  assert.equal(db.customers[966512345678].o, 2);
 });

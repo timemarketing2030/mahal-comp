@@ -1,6 +1,7 @@
 // سحب سلة لتطبيق المبيعات من السيرفر، بدل ما يستنى مدير يفتح التطبيق القديم (autoSync هناك).
 // نفس قواعد __syncCarts و __upsertOrders في تطبيق المبيعات بالظبط: توزيع السلات والعملاء، تأكيد البيعات، ومتابعات الرضا.
 // S: مخزن صغير (one / where / set / update / commit) عشان المنطق يتختبر من غير Firebase، والتجربة من غير كتابة (dry).
+import { numOf } from './order-no.js';
 
 const DAY = 864e5, GRACE = 15 * 6e4, ALL = ['cust', 'carts', 'sat', 'leads'];
 const riyadh = t => new Date(+new Date(t) + 3 * 36e5).toISOString().slice(0, 10);
@@ -137,8 +138,8 @@ async function creditOrder(S, o, windowMs, iso, out) {
 
 // الطلب اتحسب على العميل قبل كده؟ الطلبات بتتحسب بالترتيب، فأي طلب قبل آخر طلب محسوب أو هو نفسه = محسوب.
 // (التطبيق القديم كان بيقارن بآخر طلب بس، فعميل ليه طلبين قريبين كان عدد طلباته بيزيد مع كل سحب.)
-const byTime = (a, b) => String(a.at || a.date).localeCompare(String(b.at || b.date)) || (+a.ref || 0) - (+b.ref || 0);
-const counted = (c, o) => (c.ls || '') > o.date || c.lastOrder === String(o.ref) || (c.ls === o.date && (!c.lastOrder || +c.lastOrder > +o.ref));
+const byTime = (a, b) => String(a.at || a.date).localeCompare(String(b.at || b.date)) || numOf(a.ref) - numOf(b.ref);
+const counted = (c, o) => (c.ls || '') > o.date || c.lastOrder === String(o.ref) || (c.ls === o.date && (!c.lastOrder || numOf(c.lastOrder) > numOf(o.ref)));
 // معاد مكالمة الرضا فات من أكتر من أسبوع، أو مش معروف
 const satLate = (o, today) => { const d = o.deliveredAt ? plus(1, riyadh(o.deliveredAt)) : o.completedAt ? plus(10, riyadh(o.completedAt)) : ''; return d < plus(-7, today); };
 

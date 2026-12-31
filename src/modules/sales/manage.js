@@ -4,14 +4,14 @@
 // env: { R, team, draw, canWrite } — canWrite: مدير القسم بنفسه (مش «شوف بعينه» ولا المالك المراقب).
 import { h, money, empty } from '../../core/ui.js';
 import { curSign } from '../../core/currency.js';
-import { storeName, orderOk } from '../../core/store-name.js';
+import { storeName, orderOk, orderNo, orderKeys } from '../../core/store-name.js';
 import { uiConfirm, uiCopy } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
 import * as M from './manage-model.js';
 import { restoreNowa } from './nowa.js';
 import { DEF_TPL } from './templates.js';
 import { rulesCard } from './cards.js';
-import { registerOrder } from './ext-order.js';
+import { registerOrder, realNo } from './ext-order.js';
 
 const fmt = v => Math.round(+v || 0).toLocaleString('en');
 const kpi = (label, v, cls = '') => h('div', { class: 'kpi ' + cls }, h('b', {}, v), h('span', {}, label));
@@ -167,15 +167,15 @@ async function callOnly({ R, team, canWrite }, redraw) {
 }
 
 // ───── سجّل طلب لموظف: رقم طلب + موظف، والمزامنة بتكمّل بياناته من سلة وتحسبه بيعة باسمه ─────
-async function assign({ R, team, canWrite }, redraw) {
+async function assign({ R, team, brand, canWrite }, redraw) {
   const { F } = R, L = await R.list('leads', F.where('src', '==', 'admin')).catch(() => []);
   const pend = L.filter(l => l.status === 'pending'), last = L.filter(l => l.status === 'won').sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || ''))).slice(0, 5);
-  const ord = h('input', { inputmode: 'numeric', dir: 'ltr', placeholder: 'رقم الطلب', style: 'flex:1;min-width:130px' }), rep = h('select', { style: 'flex:1;min-width:130px' }, repsOf(team).map(([e, n]) => h('option', { value: e }, n)));
+  const ord = h('input', { inputmode: orderKeys(), dir: 'ltr', placeholder: 'رقم الطلب', style: 'flex:1;min-width:130px' }), rep = h('select', { style: 'flex:1;min-width:130px' }, repsOf(team).map(([e, n]) => h('option', { value: e }, n)));
   const note = h('input', { placeholder: 'ملاحظة (اختياري)', style: 'width:100%;margin-top:8px' });
-  const go = async e => { const o = String(ord.value || '').replace(/\D/g, ''), em = rep.value, nm = repName(team, em);
+  const go = async e => { const o = orderNo(ord.value), em = rep.value, nm = repName(team, em);
     if (!orderOk(o)) return toast('اكتب رقم طلب صحيح');
     e.target.disabled = true;
-    try { const r = await registerOrder(R, team, { order: o, em, note: note.value });
+    try { const r = await registerOrder(R, team, { order: await realNo(R, brand.id, o), em, note: note.value });
       if (r === 'same') toast('الطلب ده متسجل لـ' + nm + ' أصلاً');
       if (r === 'ok') { toast('اتسجل ✓ — هيتكمّل مع المزامنة الجاية'); redraw(); }
     } catch (x) { toast('ما اتحفظش: ' + errTx(x)); } finally { e.target.disabled = false; } };

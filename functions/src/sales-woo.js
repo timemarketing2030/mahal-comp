@@ -2,6 +2,7 @@
 // - السلة المتروكة: ووكومرس مابيطلّعش السلات نفسها، فبناخد الطلب اللي العميل كتب بياناته فيه وماكملش دفعه
 //   (pending / failed / checkout-draft، أو cancelled من غير دفع: ووكومرس بيلغي غير المدفوع لوحده بعد شوية).
 // - أول سحب: الطلبات القديمة بتدخل بالترتيب على دفعات (state.from)، وبعدها العملاء المسجلين في المتجر (state.cust).
+import { cleanNo, findNo } from './order-no.js';
 import { resolveSecret } from './sync.js';
 import { normalizePhone } from './phone-model.js';
 
@@ -126,18 +127,20 @@ export async function wooSales(db, WS, brandId, args) {
 const AR = { pending: 'مستني الدفع', processing: 'قيد التنفيذ', 'on-hold': 'معلّق', completed: 'مكتمل', cancelled: 'ملغي', refunded: 'مسترجع', failed: 'الدفع فشل', 'checkout-draft': 'مسودة' };
 export async function wooTool(W, action, a = {}, rules = null) {
   if (action === 'customer') {
-    const q = digits(a.q); if (q.length < 3) throw new Error('اكتب رقم الجوال أو رقم الطلب');
-    let p = a.kind === 'order' ? '' : wooPhone(q), hit = null;
-    if (a.kind === 'order') {
-      const byId = await W('orders/' + q).then(r => r.body).catch(e => { if (e.status === 404) return null; throw e; });
-      hit = byId && String(byId.number || byId.id) === q ? byId : (await W('orders', { search: q, per_page: '20', status: 'any' })).body.find(o => String(o.number || o.id) === q);
+    const isNo = a.kind === 'order', q = isNo ? cleanNo(a.q).slice(0, 40) : digits(a.q); if (q.length < (isNo ? 2 : 3)) throw new Error('اكتب رقم الجوال أو رقم الطلب');
+    let p = isNo ? '' : wooPhone(q), hit = null;
+    if (isNo) {
+      const no = o => o.number || o.id, byId = /^\d+$/.test(q) ? await W('orders/' + q).then(r => r.body).catch(e => { if (e.status === 404) return null; throw e; }) : null;
+      hit = byId && String(no(byId)) === q ? byId : findNo(q, (await W('orders', { search: q, per_page: '20', status: 'any' })).body, no);
+      // متجر بيرقّم بحروف: بحث ووكومرس ممكن مايشوفش الرقم ده، فبندوّر في آخر الطلبات
+      for (let page = 1; !hit && page <= 5; page++) { const l = (await W('orders', { per_page: '100', page: String(page), orderby: 'date', order: 'desc', status: 'any' })).body; if (!l.some(o => String(no(o)) !== String(o.id))) break; hit = findNo(q, l, no); if (l.length < 100) break; }
       if (!hit) return { customer: null, orders: [] };
       p = phoneOf(hit);
     }
     const found = p ? (await W('orders', { search: p.slice(-9), per_page: '50', status: 'any' })).body.filter(o => phoneOf(o) === p) : [];
     const orders = [...new Map([...(hit ? [hit] : []), ...found].map(o => [o.id, o])).values()], b = orders[0];
     if (!b) return { customer: null, orders: [] };
-    return { customer: { id: b.customer_id || null, name: name(b.billing), phone: p, city: b.billing?.city || '', since: '', groups: '' },
+    return { ...(hit ? { ref: String(hit.number || hit.id) } : {}), customer: { id: b.customer_id || null, name: name(b.billing), phone: p, city: b.billing?.city || '', since: '', groups: '' },
       orders: orders.map(o => ({ id: o.id, ref: String(o.number || o.id), date: riyadh(ms(o.date_created_gmt)), status: AR[o.status] || o.status, statusId: o.status, total: +o.total || 0, currency: o.currency, items: (o.line_items || []).map(i => `${i.name} × ${i.quantity}`).join('، ') })) };
   }
   if (action === 'coupon') { // نسبة بس، وأقصاها من قواعد البراند، زي سلة

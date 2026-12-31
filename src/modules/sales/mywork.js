@@ -6,7 +6,7 @@
 import { say, pageDir } from '../../core/dialect.js';
 import { h, empty } from '../../core/ui.js';
 import { curSign } from '../../core/currency.js';
-import { storeName, orderOk, orderSample } from '../../core/store-name.js';
+import { storeName, orderOk, orderNo, orderKeys, orderSample } from '../../core/store-name.js';
 import { DEF_TPL, NEW_TPL, isProspect, SAT_TPL, REMIND_TPL, cartTpls, fillBrand } from './templates.js';
 import { uiConfirm } from '../../core/dialog.js';
 import { undoToast } from '../../core/undo.js';
@@ -14,7 +14,7 @@ import { before, restoreNowa, NOTE as NOWA } from './nowa.js';
 import { FIREBASE } from '../../core/config.js';
 import * as M from './manage-model.js';
 import * as P from './rep-model.js';
-import { myOrders } from './ext-order.js';
+import { myOrders, realNo } from './ext-order.js';
 import { makeCards, dialog, toast, chatBtn, waIcon, waHref, tag, dl, divider, field, fmt, timeTx, searchBox, expireLeads, printNode } from './cards.js';
 
 const ST = { talked: 'تواصلت معاه', interested: 'مهتم', noanswer: 'ما رد', later: 'يتواصل لاحقاً', sold: 'اشترى ✓', notint: 'غير مهتم', wrong: 'رقم غلط', nowa: 'مفيهوش واتساب', dnc: 'لا تتواصل معه' };
@@ -213,7 +213,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   }
   function orderCheck(ordInput, phone) {
     const out = h('div', { class: 'small' }); let tm;
-    ordInput.addEventListener('input', () => { clearTimeout(tm); out.textContent = ''; const v = ordInput.value.replace(/\D/g, ''); if (!orderOk(v)) return;
+    ordInput.addEventListener('input', () => { clearTimeout(tm); out.textContent = ''; const v = orderNo(ordInput.value); if (!orderOk(v)) return;
       tm = setTimeout(async () => { out.textContent = `بيتأكد من ${storeName()}…`;
         try { const r = await sallaApi('order', { ref: v, phone }); if (!r.found) { out.style.color = '#b3261e'; out.textContent = `⚠️ الرقم ده مش لاقيينه في ${storeName()} — راجعه`; return; }
           const o = r.order; out.style.color = r.sameCustomer ? '#2e7d32' : '#b3261e';
@@ -243,7 +243,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const wa = waBtn({ p: phone, n: c.n, k: cart ? 'cart' : 'cust', ref: cart ? cart.id : '' }, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value), 'فتح واتساب', () => upd());
     tplSel.onchange = () => { wa.href = waHref(phone, cart ? cartMsg(cart, +tplSel.value) : custMsg(c, +tplSel.value)); };
     const sel = h('select', {}, Object.entries(ST).map(([k, v]) => h('option', { value: k }, v)));
-    const ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: ' + orderSample() });
+    const ord = h('input', { inputmode: orderKeys(), placeholder: 'مثال: ' + orderSample() });
     const when = h('input', { type: 'datetime-local' });
     { const d = new Date(opts.when || Date.now()); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); when.value = d.toISOString().slice(0, 16);
       const mn = new Date(Date.now() - 7 * 864e5); mn.setMinutes(mn.getMinutes() - mn.getTimezoneOffset()); when.min = mn.toISOString().slice(0, 16); }
@@ -256,18 +256,18 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const upd = () => { next.value = FOLLOW[sel.value] ? addDays(FOLLOW[sel.value]) : ''; if (!shot && opened(phone)) { zone.setLabel('سكرين اختياري — إنت فتحت له الواتساب من هنا'); zone.el.style.opacity = .7; }
       const no = sel.value === 'nowa'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ التواصل'; };
     sel.onchange = upd; if (opts.st) sel.value = opts.st; upd();
-    ord.addEventListener('input', () => { if (ord.value.replace(/\D/g, '').length >= 6 && sel.value !== 'sold') { sel.value = 'sold'; upd(); } });
+    ord.addEventListener('input', () => { if (orderOk(orderNo(ord.value)) && sel.value !== 'sold') { sel.value = 'sold'; upd(); } });
     let close;
     save.onclick = async () => {
-      const st = sel.value, o = ord.value.replace(/\D/g, ''), n = note.value.trim().slice(0, 1500), nx = next.value;
+      let o = orderNo(ord.value); const st = sel.value, n = note.value.trim().slice(0, 1500), nx = next.value;
       if (st === 'nowa') { close(); return cart ? noWa('cart', cart.id, phone, c.n) : noWa('cust', c.id, phone, c.n); }
       if (n.length < 15 && !['noanswer', 'wrong'].includes(st)) return msg.textContent = 'اكتب تقرير المحادثة: العميل قال إيه وإنت رديت بإيه (سطر على الأقل).';
       if (!shot && !opened(phone)) return msg.textContent = 'افتح الواتساب للعميل من زرار التطبيق الأول — أو ارفع سكرين شوت من المحادثة.';
-      if (st === 'sold' && !orderOk(o)) return msg.textContent = `اكتب رقم الطلب من ${storeName()} صح (أرقام بس، زي ${orderSample()}).`;
+      if (st === 'sold' && !orderOk(o)) return msg.textContent = `اكتب رقم الطلب من ${storeName()} صح زي ما هو مكتوب هناك (مثال: ${orderSample()}).`;
       const wD = new Date(when.value || Date.now());
       if (isNaN(wD) || wD > new Date(Date.now() + 6e4)) return msg.textContent = 'وقت التواصل مش مظبوط.';
       const w = wD.toISOString(), wDay = ymd(wD);
-      save.disabled = true; msg.textContent = 'جاري الحفظ…';
+      save.disabled = true; msg.textContent = 'جاري الحفظ…'; if (st === 'sold') o = await realNo(R, brand.id, o);
       try {
         const b = F.writeBatch(db), cref = F.doc(col('contacts'));
         const lref = F.doc(db, 'leads', phone + '__' + em.replace(/[^a-z0-9]/gi, '_'));
@@ -316,20 +316,20 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
   // متابعة عميل اتكلم قبل كده (followDialog)
   function followDialog(l, preset) {
     let st = preset || 'talked', shot = null;
-    const chips = h('div', { class: 'fchips' }), ord = h('input', { inputmode: 'numeric', placeholder: 'مثال: ' + orderSample() });
+    const chips = h('div', { class: 'fchips' }), ord = h('input', { inputmode: orderKeys(), placeholder: 'مثال: ' + orderSample() });
     const note = h('textarea', { rows: 3, placeholder: 'مثال: لسه ماردّش على العرض، قال هيطلب بعد الراتب.' }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
     const setSt = v => { st = v; chips.replaceChildren(...[...FST, ['nowa', '📵 مفيهوش واتساب']].map(([k, t]) => h('button', { type: 'button', class: 'fchip' + (k === 'sold' ? ' sold' : '') + (k === v ? ' on' : ''), onclick: () => setSt(k) }, k === 'sold' ? '💰 اشترى' : t)));
       const no = v === 'nowa'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ المتابعة'; };
     const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ المتابعة'), rest = h('div', { style: 'margin-top:8px' }), hint = h('p', { class: 'small', hidden: true }, NOWA_HINT); let close;
     setSt(st);
-    ord.addEventListener('input', () => { if (ord.value.replace(/\D/g, '').length >= 6 && st !== 'sold') setSt('sold'); });
+    ord.addEventListener('input', () => { if (orderOk(orderNo(ord.value)) && st !== 'sold') setSt('sold'); });
     const zone = shotZone('سكرين شوت (اختياري)', s => { shot = s; });
     save.onclick = async () => {
-      const n = note.value.trim().slice(0, 1500), o = ord.value.replace(/\D/g, '');
+      const n = note.value.trim().slice(0, 1500); let o = orderNo(ord.value);
       if (st === 'nowa') { close(); return noWa('lead', l.id, l.p, l.n); }
       if (st !== 'noanswer' && n.length < 8) return msg.textContent = 'اكتب لقيت إيه (سطر صغير).';
-      if (st === 'sold' && !orderOk(o)) return msg.textContent = `اكتب رقم الطلب من ${storeName()} صح.`;
-      save.disabled = true; msg.textContent = 'جاري الحفظ…';
+      if (st === 'sold' && !orderOk(o)) return msg.textContent = `اكتب رقم الطلب من ${storeName()} صح زي ما هو مكتوب هناك (مثال: ${orderSample()}).`;
+      save.disabled = true; msg.textContent = 'جاري الحفظ…'; if (st === 'sold') o = await realNo(R, brand.id, o);
       const now = new Date().toISOString();
       try {
         const b = F.writeBatch(db), cref = F.doc(col('contacts'));
@@ -365,7 +365,7 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
     const rest = h('div', { style: 'margin-top:8px' }), hint = h('p', { class: 'small', hidden: true }, NOWA_HINT);
     ans.onchange = () => { const no = ans.value === 'nowa'; form.style.display = ans.value === 'yes' ? '' : 'none'; rest.hidden = no; hint.hidden = !no; save.textContent = no ? NOWA_SAVE : 'حفظ'; };
     const aud = h('input', { type: 'file', accept: 'audio/*,.opus,.ogg,.m4a,.mp3,.aac' }), star = h('input', { type: 'checkbox' });
-    const nOrdI = h('input', { inputmode: 'numeric', placeholder: 'سيبه فاضي لو ماطلبش' }), note = h('textarea', { rows: 3, placeholder: 'العميل قال إيه بالظبط؟ أي ملاحظة على المنتج أو التوصيل أو التغليف' });
+    const nOrdI = h('input', { inputmode: orderKeys(), placeholder: 'سيبه فاضي لو ماطلبش' }), note = h('textarea', { rows: 3, placeholder: 'العميل قال إيه بالظبط؟ أي ملاحظة على المنتج أو التوصيل أو التغليف' });
     const zone = shotZone(fromChat ? 'رجعت من الشات؟ دوس هنا واختار آخر لقطة (إجباري)' : 'ارفع سكرين شوت المحادثة (إجباري)', s => { shot = s; }), msg = h('p', { class: 'small', style: 'color:#b3261e' });
     const save = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, 'حفظ'); let close;
     save.onclick = async () => {
@@ -377,8 +377,9 @@ export async function myWork(R, team, brand, refresh, viewAs = null) {
       let audio = ''; const af = aud.files[0];
       if (af) { if (af.size > 650000) return msg.textContent = 'الفويس كبير (أكتر من دقيقتين تقريباً) — اكتب قال إيه وصوّر الشات بدل ما ترفعه.';
         audio = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.onerror = rej; fr.readAsDataURL(af); }); }
-      const isStar = star.checked && a === 'yes', nOrd = nOrdI.value.replace(/\D/g, '');
+      const isStar = star.checked && a === 'yes'; let nOrd = orderNo(nOrdI.value);
       if (nOrd && !orderOk(nOrd)) return msg.textContent = 'رقم الطلب الجديد مش مظبوط.';
+      save.disabled = true; nOrd = await realNo(R, brand.id, nOrd); save.disabled = false;
       if (nOrd && nOrd === String(f.order || '')) return msg.textContent = 'ده رقم الطلب القديم — اكتب رقم الطلب الجديد.';
       save.disabled = true;
       try {

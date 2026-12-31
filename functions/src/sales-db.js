@@ -3,6 +3,7 @@
 // salesReader قراية بس. الكتابة الوحيدة في sales-write.js (سحب سلة) عن طريق salesFs، ومقفولة لحد ما البراند يفعّل serverSync.
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { cleanNo } from './order-no.js';
 import { SSO_APPS } from './sso.js';
 import { hashPhone } from './normalize/order.js';
 
@@ -44,8 +45,8 @@ export function extNotice(action, q, { email, role }) {
   return q.status === 'approved' ? { to: q.rep, title: '✅ المدير وافق على طلب الشراء الخارجي', body: what } : { to: q.rep, title: '↩️ طلب الشراء الخارجي اترفض', body: `${what}${q.reply ? ' · ' + q.reply : ''}` };
 }
 export const cleanAttr = rows => (Array.isArray(rows) ? rows : [])
-  .map(r => ({ order: String(r?.order || '').replace(/\D/g, '').slice(0, 14), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
-  .filter(r => r.order.length >= 3 && r.by.includes('@'));
+  .map(r => ({ order: cleanNo(r?.order).slice(0, 40), by: String(r?.by || '').trim().toLowerCase().slice(0, 120), at: /^\d{4}-\d{2}-\d{2}$/.test(r?.at || '') ? r.at : null, phone: String(r?.phone || '').replace(/\D/g, '').slice(0, 16) }))
+  .filter(r => /^(?=.*\d)[\w.-]{3,}$/.test(r.order) && r.by.includes('@'));
 
 // بيسجل الطلبات والكوبونات باسم الموظف في حسابات البراند (المنصة، مش تطبيق المبيعات). بيكتب اللي اتغيّر بس.
 export async function recordAttr(db, WS, brandId, rows) {

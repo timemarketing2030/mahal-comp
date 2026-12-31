@@ -10,6 +10,7 @@ import { brandSeasons } from '../../core/seasons.js';
 import { autoIdeasCard } from './auto-ideas.js';
 import { makeupFor } from '../products/makeup.js';
 import { workFiles, liveRaw, nextStage, missingFor, shot } from './work-model.js';
+import { linksOf } from '../../shared/ref-link.js';
 import { workStrip, workCell, look, linkBtn, folderBtn } from './work.js';
 import { dragWork } from './drag.js';
 import { pieceChat } from './piece-chat.js';
@@ -125,7 +126,7 @@ export function pieceInfo(p) {
     h('b', { style: 'font-size:1.1em' }, `${p.id} — ${p.final_idea || p.summary}`), workStrip(p),
     p.final_idea && p.summary && p.final_idea !== p.summary ? h('div', { class: 'muted' }, 'الفكرة الأصلية: ', p.summary) : null,
     p.how_to_apply ? h('div', {}, '🛠 إزاي نطبقها: ', p.how_to_apply) : null,
-    p.link ? h('div', {}, String(p.link).split('\n').map(l => { const u = l.split(/\s+—/)[0].trim(); return /^https?:/.test(u) ? h('div', {}, linkBtn(u, '🔗 ' + l, 'المرجع', 'wk-link')) : h('div', {}, l); })) : null,
+    p.link ? h('div', {}, String(p.link).split('\n').map(l => { const t = l.split(/\s+—/)[0].trim(), u = /^https?:/.test(t) ? t : linksOf({ link: l })[0]; return u ? h('div', {}, linkBtn(u, '🔗 ' + l, 'المرجع', 'wk-link')) : h('div', {}, l); })) : null,
     h('div', { class: 'muted' }, [p.kind, p.content_type, p.product, p.publish_date ? 'النشر ' + String(p.publish_date).slice(0, 10) : ''].filter(Boolean).join(' · ')),
     log.length ? h('details', {}, h('summary', {}, 'السجل'), log.slice(-8).reverse().map(x => h('div', { class: 'muted' }, `${String(x.at).slice(0, 10)} · ${x.by}: ${x.text}`))) : null);
 }
