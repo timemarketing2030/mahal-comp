@@ -78,7 +78,7 @@ export function systemView({ store, brand: b, redraw, refresh, onArchive }) {
       h('p', {}, 'المعرّف: ', h('code', {}, b.id), h('small', { class: 'muted' }, ' (ثابت لأنه مربوط بالبيانات واللينكات)')),
       b.extensions?.length ? h('p', { class: 'muted small' }, 'إضافات خاصة بالبراند ده: ', b.extensions.join('، ')) : null,
       h('button', { type: 'button', class: 'link danger', onclick: async () => {
-        if (!await uiConfirm(`أرشفة ${b.name}؟ هيختفي من القايمة للكل، وبياناته محفوظة وتقدر ترجّعه من «الإدارة ← براند جديد».`, { ok: 'أرشف البراند', danger: true })) return;
+        if (!await uiConfirm(`أرشفة ${b.name}؟ هيختفي من القايمة للكل، وبياناته محفوظة وتقدر ترجّعه من «الإدارة ← إدارة البراندات».`, { ok: 'أرشف البراند', danger: true })) return;
         b.archived = true;
         try { await store.saveBrand(b, `أرشف البراند ${b.name}`); } catch (e) { b.archived = false; return uiError(e.message); }
         await onArchive();
