@@ -51,7 +51,21 @@ export function costIndex(docs) {
     if (d.channel && d.ref) byKey.set(`${d.channel}_${d.ref}`, cost);
     if (d.sku && !bySku.has(String(d.sku).trim().toLowerCase())) bySku.set(String(d.sku).trim().toLowerCase(), cost);
   }
+  // الأسامي القديمة (oldNames): طلب بالاسم بس قبل ما المنتج يتغيّر اسمه. اسم شايله منتج تاني دلوقتي، أو كان على منتجين بتكلفتين مختلفتين = مانخمّنش
+  const current = new Set(docs.map(d => nameKey(d.name)).filter(Boolean)), old = new Map();
+  for (const d of docs) for (const n of d.oldNames || []) {
+    const k = nameKey(n), own = d.cost == null || d.cost === '' ? null : Number(d.cost), cost = own ?? byKey.get(`${d.channel}_${d.ref}`);
+    if (!k || current.has(k) || cost == null || !isFinite(cost) || cost < 0) continue;
+    old.set(k, old.has(k) && old.get(k) !== cost ? null : cost);
+  }
+  for (const [k, cost] of old) if (cost != null) byName.set(k, cost);
   return { byKey, bySku, byName };
+}
+// الأسامي القديمة بعد السحب: لو الاسم اتغيّر بنضيف القديم (آخر 10). null = مفيش جديد
+export function renamed(old, name) {
+  if (!old?.name || !name || nameKey(old.name) === nameKey(name)) return null;
+  const list = old.oldNames || [];
+  return [...list.filter(n => nameKey(n) !== nameKey(old.name)), old.name].slice(-10);
 }
 
 export function orderCogs(order, idx) {
