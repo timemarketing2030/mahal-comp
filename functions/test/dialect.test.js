@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { saudize, toDialect } from '../src/dialect-text.js';
 import { VERBS } from '../src/dialect-words.js';
-import { collect } from '../dialect-words.mjs';
+import { collect, everyText } from '../dialect-words.mjs';
 import { memberLang, cleanLang, LANGS } from '../src/lang.js';
 import { lookPatch } from '../src/brand-traits.js';
 import { newBrand } from '../src/brand-types.js';
@@ -19,7 +19,7 @@ test('مصري ← سعودي بكلمات كاملة', () => {
 });
 test('الأفعال بتتصرّف: حاضر ومستقبل ونفي ومبني للمجهول', () => {
   assert.equal(saudize('البوليصة ماوصلتش وهتتبعت النهارده'), 'البوليصة ما وصلت وبتنرسل اليوم');
-  assert.equal(saudize('بيتحفظ لوحده، ومش هيظهر لحد'), 'ينحفظ لوحده، ومو بيظهر لأحد');
+  assert.equal(saudize('بيتحفظ لوحده، ومش هيظهر لحد'), 'ينحفظ لوحده، وما راح يظهر لأحد');
   assert.equal(saudize('ماتقدرش تبعتله اللينك'), 'ما تقدر ترسل له الرابط');
   assert.equal(toDialect('ماتقدرش تبعتله اللينك دلوقتي', 'ye'), 'ما تقدرش ترسل له الرابط ذلحين');
   assert.equal(toDialect('الطلب هيوصل النهارده', 'ye'), 'الطلب با يوصل اليوم');
@@ -29,6 +29,20 @@ test('معنى الكلمة من اللي جنبها', () => {
   assert.equal(saudize('ليه بيحصل كده؟'), 'ليش يحصل كذا؟');
   assert.equal(saudize('أي حد ليه دور'), 'أي أحد له دور');
   assert.equal(saudize('حد أقصى'), 'حد أقصى');
+});
+test('مراجعة 31-12: كلمات كانت بتفلت مصري في اللهجات', () => {
+  assert.equal(saudize('القايمة التانية'), 'القائمة الثانية');
+  assert.equal(saudize('اعمل قايمة جديدة، أو دوس 👥 جنب أي بند عندك.'), 'سوّ قائمة جديدة، أو اضغط 👥 جنب أي بند عندك.');
+  assert.equal(saudize('أي حاجة معيّنة متسجلة'), 'أي شي معيّن مسجّلة');
+  assert.equal(saudize('العميل قال إيه؟'), 'وش قال العميل؟');
+  assert.equal(saudize('الأقسام اللي هيظهروا'), 'الأقسام اللي بيظهرون');
+  assert.equal(toDialect('الملف ده بتاع البراند', 'ar'), 'هذا الملف الخاص بالبراند');
+});
+// كل كلام المنصة بكل لهجة: مفيش كلمة مصري صريحة تفضل. وقع؟ ضيف مقابلها في COMMON أو جدول اللهجة في dialect-text.js
+test('كل كلام المنصة: مفيش كلمة مصري بتفضل', () => {
+  const EG = 'ده دي دلوقتي النهارده إيه ازاي إزاي كده عايز عاوز عايزين بتاع بتاعك بتاعة بتوع بتوعك دوس القايمة قايمة رسايل زراير زرار الزرار لينك اللينك لينكات تاني التاني التانية كتير أكتر بيها استنى ميعاد الميعاد موبايل الموبايل متسجل متوصل متوصلة متربط فولدر الفولدر'.split(' ');
+  const all = everyText(), re = new RegExp(`(?<![\\u0621-\\u0652])[وف]?(${EG.join('|')})(?![\\u0621-\\u0652])`, 'g');
+  for (const d of ['sa', 'ye', 'ar']) assert.deepEqual([...new Set(all.flatMap(s => toDialect(s, d).match(re) || []))], [], d);
 });
 test('مابيلمسش كلمات جواها نفس الحروف ولا أسماء شبه الأفعال', () => {
   for (const w of ['مشروع', 'دليل', 'ديسمبر', 'فيديو', 'دولار', 'بيده', 'عشان', 'مشترك', 'واتساب', 'اتصال', 'هيثم', 'بندر', 'هنادي', 'بيومي', 'بيانات', 'بتجديد', 'هدية', 'لدي'])

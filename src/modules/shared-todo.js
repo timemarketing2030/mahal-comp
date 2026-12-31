@@ -94,7 +94,7 @@ export function sharedBox({ store, user }) {
     const fin = d => d.items.length && d.items.every(i => i.done), key = d => d.items.filter(i => !i.done && i.due).map(i => i.due).sort()[0] || '9999';
     const L = [...lists].sort((a, b) => key(a).localeCompare(key(b)) || String(b.updatedAt).localeCompare(String(a.updatedAt))), live = L.filter(d => !fin(d)), old = L.filter(fin), foldOpen = el.querySelector('.st-old')?.open;
     el.replaceChildren(...[h('div', { class: 'td-head' }, h('h3', {}, '👥 تودو مشترك'), h('button', { type: 'button', class: 'primary', onclick: create }, '＋ قايمة مشتركة')),
-      L.length ? null : empty('قايمة لحاجة معيّنة بينك وبين حد أو أكتر، وكلكم تعلّموا عليها. اعمل واحدة، أو دوس 👥 جنب أي بند من بتوعك.'),
+      L.length ? null : empty('قايمة مشتركة بينك وبين شخص أو أكتر، وكل واحد فيكم يقدر يعلّم على اللي خلص. اعمل قايمة جديدة، أو دوس 👥 جنب أي بند عندك.'),
       live.length ? h('div', { class: 'st-lists' }, live.map(listEl)) : null,
       old.length ? h('details', { class: 'td-fold st-old', open: foldOpen || null }, h('summary', {}, `✅ خلصت (${old.length})`), h('div', { class: 'st-lists' }, old.map(listEl))) : null].filter(Boolean));
     keep?.focus();
