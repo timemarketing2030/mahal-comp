@@ -54,3 +54,16 @@ test('آخر قايمة: مشاركة الرد اللي في الطريق، ول
   await assert.rejects(readPlan({ call: async () => { throw new Error('x'); } }, 'a@x', 'b1')); // الفشل مابيمسحش المعروض
   assert.ok(lastPlan('a@x', 'b1'));
 });
+
+test('المعاينة بتستخدم الطلب من القايمة المقروءة، والإصدار الفعلي بيسأل سلة عنه من جديد', async t => {
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  const seen = [];
+  globalThis.fetch = async (_, o) => { const u = JSON.parse(o.body).url.split('/v2/')[1]; seen.push(u);
+    if (/keyword/.test(u)) return reply(200, { data: [{ id: 'i1', reference_id: '201', status: { slug: 'canceled', name: 'ملغي' } }] });
+    return reply(200, { data: /shipments$/.test(u) ? [{ type: 'shipment', courier_name: 'سحاب', ship_to: { short_address: 'RRRD2929', country_code: 'SA' } }] : [] }); };
+  const doc = p => ({ get: async () => ({ exists: false, data: () => (/_salla$/.test(p) ? { accessToken: 't' } : undefined) }) });
+  const known = new Map([['201', { id: 'i1', reference_id: '201', status: { slug: 'in_progress' }, total: { amount: 5 }, payment_method: 'mada' }]]);
+  const go = dryRun => issueOnSalla({ doc }, 'w', 'b', [{ ref: '201', flags: '' }], { dryRun, known, rules: { ...RULE_DEFAULTS, convertMatch: '' }, relayInfo: { url: 'x', key: 'k' } });
+  assert.equal((await go(true)).plan[0].status, 'in_progress'); assert.ok(!seen.some(u => /keyword/.test(u)));
+  const r = await go(false); assert.ok(seen.some(u => /keyword/.test(u))); assert.equal(r.plan[0].skip, true); assert.equal(r.issued, 0); // اتلغى بعد القايمة = مايتصدرش
+});

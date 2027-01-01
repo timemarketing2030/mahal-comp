@@ -595,9 +595,23 @@ export async function render(ctx) {
       canIss && ok ? h('button', { class: 'btn small', disabled: busy, onclick: () => issue([String(p.ref)]) }, p.pickup ? 'ابعته للمحل دلوقتي' : 'صدّره دلوقتي') : null] });
   }
 
+  // لحد ما سلة ترد: الطلبات المتخزنة عندنا (نفس اللي في شاشة «الطلبات») بتظهر على طول للقراية، ومن غير أزرار إصدار
+  // لأن «جاهز ولا محتاج قرار» لسه بيتأكد من سلة. ولو سلة وقعت بيفضلوا ظاهرين تحت الغلط.
+  let early = null;
+  const earlyList = () => { const inB = new Set((mine || []).flatMap(b => (b.orders || []).map(o => String(o.ref)))); return (early || []).filter(o => !inB.has(String(o.number))); };
+  function earlyBox() {
+    const l = earlyList(), head = err ? h('div', { class: 'card' }, empty('⚠️ ' + err)) : null;
+    if (!l.length) return head || h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
+    return h('div', {}, head, h('div', { class: 'card' }, h('strong', {}, `🕐 مستنية الإصدار (${l.length})`),
+      h('div', { class: 'muted small' }, err ? 'آخر حالة متسجلة عندنا، ومااتأكدتش من سلة.' : '⏳ بيراجعها مع سلة دلوقتي، وبعدها تتقسم جاهز ومحتاج قرار وتظهر أزرار الإصدار.'),
+      l.map(o => h('div', { class: 'ff-order' },
+        h('div', { class: 'ff-o-head' }, h('b', { dir: 'ltr' }, o.number), o.customer?.name ? h('span', {}, o.customer.name) : null, o.customer?.city ? h('span', { class: 'muted small' }, o.customer.city) : null),
+        h('div', { class: 'ff-o-meta small' }, o.shipping?.provider ? h('span', { class: 'chip' }, '🚚 ' + o.shipping.provider) : null, o.total ? h('span', { class: 'chip' }, 'الإجمالي ' + o.total + ' ' + curSign()) : null, h('span', { class: 'muted' }, ago(o.createdAt))),
+        o.items?.length ? orderItems(store, brand.id, { channel: 'salla', items: o.items }, 4, curSign()) : null))));
+  }
+
   function orders() {
-    if (err) return h('div', { class: 'card' }, empty('⚠️ ' + err));
-    if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
+    if (err || !plan) return earlyBox();
     const done = (plan || []).filter(p => DONE.test(p.msg || ''));
     const late = open_().filter(isLate);
     return h('div', {}, ...sellers.filter(c => c !== 'salla').map(nearBox),
@@ -617,7 +631,9 @@ export async function render(ctx) {
   // طلبات المنصات التانية (أمازون، نون، ترينديول…) اللي بتتشحن من عندنا ولسه مفتوحة. اللي المنصة بتشحنه بنفسها (FBA/FBN) مش هنا.
   let others = null, originOf = null; // مصدر الطلب للمتاجر التانية (ووكومرس) بيتحسب هنا
   const loadOthers = () => store.ordersSince(brand.id, new Date(Date.now() - 30 * 864e5).toISOString()).then(os => {
-    others = ourOpen(os); if (!busy) draw();
+    others = ourOpen(os);
+    if (hasStore) early = os.filter(o => o.channel === 'salla' && ['under_review', 'in_progress'].includes(o.rawStatus) && !o.shipping?.tracking).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+    if (!busy) draw();
     if (!originOf && others.some(o => o.attribution)) import('../shared/order-origin.js').then(m => { originOf = m.orderOrigin; if (!busy) draw(); }).catch(e => console.warn('origin', e.message));
     for (const c of new Set(others.map(o => o.channel))) loadBoard(c);
     return loadShip();
@@ -786,7 +802,7 @@ export async function render(ctx) {
   const tabList = () => [...(hasStore ? ['salla'] : []), ...new Set([...sellers.filter(liveCh), ...(others || []).map(o => o.channel), ...(mine || []).filter(b => b.status === 'open').map(b => b.channel)])].filter((c, k, a) => c && a.indexOf(c) === k);
   function tabBar(list) {
     if (list.length < 2) return null;
-    const n = c => c === 'salla' ? open_().length : waiting(c).length;
+    const n = c => c === 'salla' ? (plan ? open_() : earlyList()).length : waiting(c).length;
     return h('div', { class: 'tabs ff-plat' }, list.map(c => h('button', { class: tab === c ? 'on' : '', 'aria-pressed': String(tab === c), onclick: () => { tab = c; sessionStorage.setItem(TAB, c); draw(); } },
       chName(c), n(c) ? h('span', { class: 'ch-badge' }, n(c)) : null)));
   }
@@ -795,8 +811,7 @@ export async function render(ctx) {
   const brief = isMgr && !canIss && !sellers.some(issuesOn);
   let details = false;
   function summary() {
-    if (err) return h('div', { class: 'card' }, empty('⚠️ ' + err));
-    if (!plan) return h('div', { class: 'card' }, h('div', { class: 'loading' }, 'بيحمّل الطلبات من سلة…'));
+    if (err || !plan) return earlyBox();
     const late = open_().filter(isLate), oth = (others || []).length, openB = (mine || []).filter(b => b.status === 'open').length;
     const tile = (n, label, warn) => h('div', { class: 'ff-sum' + (warn && n ? ' warn' : '') }, h('b', {}, n), h('span', {}, label));
     return h('div', {},

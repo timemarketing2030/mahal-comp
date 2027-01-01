@@ -109,12 +109,15 @@ export function holdReason(found, o, rules = RULE_DEFAULTS, bankOk = false) {
 }
 
 // المستني الإصدار من سلة نفسها دلوقتي (آخر 150 طلب، الأحدث الأول): عشان طلب لسه ماتسحبش للمنصة مايقعش من القايمة.
-export async function pendingOnSalla(db, WS, brandId, days = 30) {
+// known (Map): الطلب زي ما سلة رجّعته، عشان المعاينة ماتدوّرش عليه برقمه تاني.
+export async function pendingOnSalla(db, WS, brandId, days = 30, known = null) {
   const sec = await resolveSecret((await db.doc(`${WS}/secrets/${brandId}_salla`).get()).data());
   if (!sec?.accessToken) return null;
   const r = await relay(), cut = Date.now() - days * 864e5, out = [];
+  const pages = [1, 2, 3].map(page => salla(r, sec.accessToken, 'get', `orders?per_page=50&page=${page}`).catch(error => ({ error })));
   for (let page = 1; page <= 3; page++) {
-    const l = await salla(r, sec.accessToken, 'get', `orders?per_page=50&page=${page}`);
+    const l = await pages[page - 1];
+    if (l.error) { if (page === 1) throw l.error; return out; }
     if (l.status !== 200) return page === 1 ? null : out;
     const list = l.body?.data || [];
     for (const x of list) {
@@ -122,6 +125,7 @@ export async function pendingOnSalla(db, WS, brandId, days = 30) {
       if (ISSUABLE.has(x.status?.slug || '')) out.push({ ref: String(x.reference_id), customer: x.customer?.full_name?.trim() || '', city: x.customer?.city || '', total: Number(x.total?.amount || 0),
         at: at ? at.toISOString() : null, flags: [x.features?.has_suspicious_alert && 'تنبيه احتيال', x.features?.is_international && 'شحن دولي', x.features?.pickable && 'استلام من الفرع'].filter(Boolean).join(' '),
         items: slimItems(x.items) });
+      if (ISSUABLE.has(x.status?.slug || '')) known?.set(String(x.reference_id), x);
     }
     const last = list[list.length - 1]?.date?.date;
     if (list.length < 50 || (last && new Date(last.replace(' ', 'T') + '+03:00').getTime() < cut)) break;
@@ -221,7 +225,7 @@ export async function sallaOrderByRef(db, WS, brandId, ref) {
 
 // orders: [{ref, courier}] من المنصة. المرجع سلة نفسها: شركة الشحن والعنوان ورقم البوليصة من شحنة الطلب دلوقتي،
 // والمتخزن عندنا بديل بس لو سلة ماردّتش. notes: Map رقم الطلب ← ملاحظة التجهيز ({text, hold}). dryRun = خطة بس من غير أي تغيير.
-export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], fraudOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null, origins = false } = {}) {
+export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rules = RULE_DEFAULTS, bankOk = [], fraudOk = [], handoffs = new Map(), notes = new Map(), bundled = new Set(), relayInfo = null, origins = false, known = null } = {}) {
   const bankSet = new Set((bankOk || []).map(String)); // تحويلات المالك أكد إن فلوسها وصلت من زرار «اتأكد»
   const fraudSet = new Set((fraudOk || []).map(String)); // تنبيهات احتيال مدير النظام راجعها وقبلها
   const CONVERT = matcher(rules.convertMatch), KEEP = matcher(rules.internationalMatch), TARGET = Number(rules.convertToId) || 0;
@@ -255,8 +259,8 @@ export async function issueOnSalla(db, WS, brandId, orders, { dryRun = true, rul
                   : { ref, ok: false, amazon: true, msg: 'طلب أمازون — بيتصدر من مسار أمازون (إصدار استثنائي)' });
       return plan;
     }
-    const l = await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref));
-    const found = (l.body?.data || []).find(x => String(x.reference_id) === ref);
+    // المعاينة بتاخده من قايمة سلة اللي لسه مقروءة دلوقتي. الإصدار الفعلي بيسأل سلة عنه من جديد دايمًا
+    const found = (dryRun && known?.get(ref)) || ((await salla(r, token, 'get', 'orders?keyword=' + encodeURIComponent(ref))).body?.data || []).find(x => String(x.reference_id) === ref);
     if (!found) {
       // متخزن عندنا وسلة مابترجعوش: نتأكد برقمه الداخلي. 404 بس يعني اتمسح؛ أي رد تاني ممكن يبقى عطل مؤقت فمانخرجوش من القايمة
       const gone = o.id && (await salla(r, token, 'get', 'orders/' + o.id).catch(() => null))?.status === 404;
