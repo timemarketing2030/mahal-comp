@@ -11113,4 +11113,7 @@ export const WORDS = [
 ["حساب جهاز مش شخص (زي جوال البراند): مايظهرش في فريق لوحة المالك","Device account, not a person (such as the brand's phone): hidden from the team on the owner dashboard"],
 ["حساب جهاز، مايظهرش في فريق لوحة المالك","device account, hidden from the team on the owner dashboard"],
 ["شخص، يظهر في فريق لوحة المالك","a person, shown in the team on the owner dashboard"],
+["🕐 مستنية الإصدار ({0})","🕐 Waiting to be issued ({0})"],
+["آخر حالة متسجلة عندنا، ومااتأكدتش من سلة.","Last status we have on record, not confirmed with Salla."],
+["⏳ بيراجعها مع سلة دلوقتي، وبعدها تتقسم جاهز ومحتاج قرار وتظهر أزرار الإصدار.","⏳ Checking them with Salla now. Then they're split into ready and needs a decision, and the issue buttons appear."],
 ];
