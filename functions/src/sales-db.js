@@ -102,6 +102,12 @@ function salesOf({ contacts, cartsWon, leadsWon }, e, inR) {
   leadsWon.filter(l => l.rep === e && l.order && inR(l.wonAt || l.verifiedAt || l.orderDate)).forEach(l => add(l.order, l.value));
   return { count: M.size, value: Math.round([...M.values()].reduce((a, v) => a + v, 0)) };
 }
+// تواصل وبيعات كل موظف في فترة (لوحة المالك): [[إيميل، { talk, sale }]]
+export async function repCounts(R, from, to) {
+  const [all, cartsWon, leadsWon] = await Promise.all([R.list('contacts', ['day', '>=', from], ['day', '<=', to]), R.list('carts', ['outcome', '==', 'won']), R.list('leads', ['status', '==', 'won'])]);
+  const contacts = undone(all), inR = d => { const x = dStr(d); return x >= from && x <= to; };
+  return [...new Set([...contacts, ...cartsWon, ...leadsWon].map(x => x.rep).filter(Boolean))].map(e => [e, { talk: contacts.filter(x => x.rep === e).length, sale: salesOf({ contacts, cartsWon, leadsWon }, e, inR).count }]);
+}
 export function weekNumbers({ team = {}, contacts = [], cartsWon = [], leadsWon = [], fusDone = [] }, today) {
   contacts = undone(contacts);
   const from = addDays(-6, today), inR = d => { const x = dStr(d); return x >= from && x <= today; };
