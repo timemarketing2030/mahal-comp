@@ -40,6 +40,14 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
     await auth.revokeRefreshTokens(u.uid);
   }
 
+  // حساب الدخول بتاع عضو بإيميل من غير رقم (بيتعمل أول مرة)، وبيرجّع الـ uid
+  async function account(email, name) {
+    const u = await orNull(auth.getUserByEmail(email));
+    if (!u) return (await auth.createUser({ email, emailVerified: true, displayName: name || undefined })).uid;
+    if (!u.emailVerified) await auth.updateUser(u.uid, claimPatch(u));
+    return u.uid;
+  }
+
   // حساب الدخول بتاع العضو مربوط بإيميله ورقمه (بيتعمل أول مرة)، وبيرجّع الـ uid
   async function link(email, name, phone) {
     const holder = await orNull(auth.getUserByPhoneNumber(phone));
@@ -72,7 +80,7 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
   }
 
   // مدير النظام: add = عضو جديد برقم من غير إيميل · set = رقم عضو موجود (فاضي = شيله)
-  // password = كلمة مرور لعضو من غير إيميل (اللي ليه إيميل بيعملها بنفسه من لينك على إيميله)
+  // password = كلمة مرور لأي عضو (اللي ليه إيميل يقدر يعملها أو يغيّرها بنفسه كمان من «نسيت كلمة المرور»)
   // مستند عضو جديد برقم موبايل. رقم سعودي أو يمني ← لغة المنصة عنده من أول دخول (بتتغيّر من خانة اللغة)
   // lang: null = زي لغة البراند · undefined = من الرقم
   async function create(who, phone, brands = {}, outside = false, lang = { 966: 'sa', 967: 'ye' }[String(phone).slice(1, 4)] || null) {
@@ -106,10 +114,9 @@ export function phoneHandlers({ db, WS, auth, HttpsError, requireAdmin, log, now
     const old = m.data()?.phone || null;
     if (action === 'password') {
       const pass = String(req.data?.password || '');
-      if (!isPhoneMember(email)) throw new HttpsError('failed-precondition', 'العضو ده ليه إيميل، فبيعمل كلمة المرور بنفسه من «نسيت كلمة المرور».');
-      if (!old) throw new HttpsError('failed-precondition', 'سجّل رقم موبايله الأول.');
+      if (!old && isPhoneMember(email)) throw new HttpsError('failed-precondition', 'سجّل رقم موبايله الأول.');
       if (pass.length < 8 || pass.length > 100) throw new HttpsError('invalid-argument', 'كلمة المرور لازم 8 حروف أو أكتر.');
-      const uid = await link(email, m.data()?.name, old);
+      const uid = old ? await link(email, m.data()?.name, old) : await account(email, m.data()?.name);
       await auth.updateUser(uid, { password: pass }); // Firebase بيقفل الجلسات القديمة لوحده
       await log(`غيّر كلمة مرور ${m.data()?.name || email}`, by, email);
       return { email, phone: old };

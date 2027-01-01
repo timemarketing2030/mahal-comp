@@ -134,8 +134,24 @@ test('موبايل: كلمة مرور لعضو من غير إيميل من مد�
   assert.ok(!JSON.stringify(f.log.filter(x => x[0] === 'log')).includes('abcd2345'), 'كلمة المرور ماتتسجلش في السجل');
   assert.deepEqual(await f.byPass('0501234567'), { email });
   assert.ok(![...f.docs.keys()].some(k => k.includes('/tel_')), 'مابيتحسبش من أكواد اليوم');
-  // عضو بإيميل حقيقي: لا كلمة مرور من المدير، ولا إيميله يطلع لحد بيسأل برقمه
-  await assert.rejects(f.manage({ action: 'password', email: 'a@x.com', password: 'abcd2345' }), code('failed-precondition'));
+  // عضو بإيميل حقيقي: إيميله مايطلعش لحد بيسأل برقمه
   await assert.rejects(f.byPass(EG), e => e.code === 'failed-precondition' && !e.message.includes('a@x.com'));
   await assert.rejects(f.byPass('0509999999'), code('not-found'));
+});
+
+test('كلمة مرور لعضو بإيميل: مدير النظام بس، بحساب جديد أو موجود، وحساب مش متأكد بيتنضف الأول', async () => {
+  const f = fakes({ members: { 'a@x.com': { name: 'أ' } } });
+  const set = (x, admin = true) => x.manage({ action: 'password', email: 'a@x.com', password: 'abcd2345' }, admin);
+  await assert.rejects(set(f, false), code('permission-denied'));
+  await assert.rejects(f.manage({ action: 'password', email: 'no@x.com', password: 'abcd2345' }), code('not-found'));
+  await set(f);
+  assert.equal(f.list[0].password, 'abcd2345'); assert.equal(f.list[0].emailVerified, true);
+  assert.ok(!JSON.stringify(f.log.filter(x => x[0] === 'log')).includes('abcd2345'));
+  const g = fakes({ members: { 'a@x.com': {} }, users: [{ uid: 'g', email: 'a@x.com' }] });
+  await set(g);
+  assert.deepEqual(g.log[0], ['update', 'g', { password: 'abcd2345' }]);
+  const u = fakes({ members: { 'a@x.com': {} }, users: [{ uid: 'u', email: 'a@x.com', emailVerified: false, phoneNumber: EG, providerData: [{ providerId: 'google.com' }] }] });
+  await set(u);
+  assert.deepEqual(u.log[0][2].providersToUnlink, ['google.com']);
+  assert.equal(u.list[0].phoneNumber, null); assert.equal(u.list[0].emailVerified, true); assert.equal(u.list[0].password, 'abcd2345');
 });
