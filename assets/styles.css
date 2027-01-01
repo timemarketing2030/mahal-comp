@@ -416,6 +416,7 @@ fieldset[disabled] input, fieldset[disabled] select, fieldset[disabled] textarea
 .tk-send { width:100%; padding:12px; font-size:1.05em; margin-top:8px; }
 .tk-msg { min-height:1.4em; margin-top:8px; font-size:.9em; } .tk-msg.ok { color:#15803d; } .tk-msg.bad { color:#b91c1c; }
 .tk-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+.tk-shut { margin-bottom:12px; cursor:pointer; } .tk-shut.on { background:#dceafe; border-color:#93b8f5; }
 .tk-stat { border:1px solid var(--line); background:var(--bg); border-radius:12px; padding:10px; cursor:pointer; font:inherit; color:inherit; display:flex; flex-direction:column; align-items:center; gap:2px; }
 .tk-stat b { font-size:1.5em; } .tk-stat span { font-size:.8em; color:var(--muted); }
 .tk-stat.blue.on { background:#dceafe; border-color:#93b8f5; } .tk-stat.red.on { background:#fde0e0; border-color:#f2a3a3; } .tk-stat.orange.on { background:#fdeed6; border-color:#eec48a; } .tk-stat.green.on { background:#dcf5e3; border-color:#93d6a8; }

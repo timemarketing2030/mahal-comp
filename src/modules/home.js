@@ -473,7 +473,7 @@ export async function collectTasks({ store, brand, member, user, mine, stat = nu
   // متابع الفريق: مهام فريق البراند المفتوحة والمتأخرة (غير اللي عليه هو)، وبتفتح «متابعة الفريق»
   if (isFollower(member, brand.id)) jobs.push((async () => {
     const l = (await store.call('teamTask', { action: 'open' })).filter(t => t.brandId === brand.id && String(t.assignee || '').toLowerCase() !== em);
-    const today = new Date().toISOString().slice(0, 10), late = l.filter(t => t.due && t.due < today).length;
+    const today = ryDay(), late = l.filter(t => t.due && t.due < today).length;
     stat?.set('team.late', late);
     stat?.set('list:team.late', l.filter(t => t.due && t.due < today).map(t => ({ text: t.title, sub: t.assigneeName || '', href: '#/all/follow' })));
     if (l.length) out.push({ icon: '👁️', text: 'مهام مفتوحة عند الفريق', count: l.length, href: '#/all/follow', kind: 'team' });

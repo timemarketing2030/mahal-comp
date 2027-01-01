@@ -1,5 +1,5 @@
 // حسابات لوحة «الأمين العام» من غير واجهة (بتتختبر في functions/test/secretary.test.js)
-import { taskStage, msOf } from '../shared/task-stage.js';
+import { taskStage, msOf, needsOk } from '../shared/task-stage.js';
 
 const lateBy = (t, day) => t.due ? Math.round((Date.parse(day) - Date.parse(String(t.due).slice(0, 10))) / 864e5) : 0;
 const who = t => t.assigneeName || String(t.assignee || '').split('@')[0];
@@ -20,7 +20,7 @@ export function agendaText({ brandName, name, tasks, day, stuck = [], now = Date
   const open = tasks.filter(t => !t.done && !t.cancelled), hand = needsHand(open, day, now), inHand = new Set(hand.map(x => x.t));
   const late = open.filter(t => lateBy(t, day) > 0 && !inHand.has(t)).sort((a, b) => lateBy(b, day) - lateBy(a, day));
   const wait = open.filter(t => ['new', 'viewed'].includes(taskStage(t).key) && lateBy(t, day) <= 0);
-  const review = tasks.filter(t => t.done && !t.approvedAt && !t.cancelled);
+  const review = tasks.filter(needsOk);
   const sec = (title, list, line) => list.length ? ['', `${title} (${list.length})`, ...list.slice(0, max).map(x => '• ' + line(x)), ...(list.length > max ? [`• و${list.length - max} كمان`] : [])] : [];
   const body = [
     ...sec('🚨 متأخرة ومحدش اتحرك فيها', hand, x => `${x.t.title} (عند ${who(x.t)}، متأخرة ${x.late} يوم)`),

@@ -2,7 +2,7 @@
 // أدوار المهمة الواحدة: اللي نزّلها (by) ← المتابع (follow) ← المنفّذ (assignee). من غير firebase: السيرفر والواجهة والوضع التجريبي نفس المنطق.
 // المتابع بييجي من مكانين: صاحب المهمة ضاف منفّذ فبقى هو المتابع، أو اللي نزّلها علّم «يتابعها مدير القسم».
 // الاعتماد: المنفّذ يبعت ← المتابع يعتمد (followOkAt) ← اللي نزّلها يعتمد (approvedAt). أي «محتاج تعديل» بيرجع للمنفّذ من أول الدورة.
-import { msOf } from './task-stage.js';
+import { msOf, selfClosed } from './task-stage.js';
 import { autoTask } from './task-edit.js';
 
 const real = e => String(e || '').includes('@');
@@ -52,8 +52,8 @@ export function judgeStep(t, email, { judge = false, boss = false } = {}) {
   if (!t?.done || t.approvedAt || t.cancelled) return null;
   if (t.by === email) return 'final';
   if (onTeam(t, email)) return null; // اللي نفّذ مع صاحبها مابيعتمدش شغله
+  if (t.assignee === email && (t.follow || real(t.by))) return null; // المنفّذ مابيعتمدش شغله حتى لو قائد، طول ما فيه شخص تاني نزّلها أو بيتابعها
   if (!t.follow) return judge || boss ? 'final' : null;
-  if (t.assignee === email) return null; // المنفّذ مابيعتمدش شغله حتى لو قائد
   if (t.followOkAt) return boss ? 'final' : null;
   return t.follow === email || judge || boss ? (twoSteps(t) ? 'follow' : 'final') : null;
 }
@@ -64,7 +64,7 @@ export function turnOf(t) {
   if (!t || t.cancelled || t.approvedAt) return null;
   if (!t.done) return { email: t.assignee, name: t.assigneeName || t.assignee || '', since: Math.max(msOf(t.at), msOf(t.assignedAt), msOf(t.reworkAt), msOf(t.reopenedAt)), what: 'do' };
   if (t.follow && !t.followOkAt) return { email: t.follow, name: t.followName || t.follow, since: msOf(t.doneAt), what: 'check' };
-  return real(t.by) ? { email: t.by, name: t.byName || t.by, since: msOf(t.followOkAt) || msOf(t.doneAt), what: 'final' } : null;
+  return real(t.by) && !selfClosed(t) ? { email: t.by, name: t.byName || t.by, since: msOf(t.followOkAt) || msOf(t.doneAt), what: 'final' } : null;
 }
 
 // ───────── المتابع ─────────

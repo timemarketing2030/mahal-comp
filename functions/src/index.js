@@ -63,7 +63,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
-import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
+import { gotPatch, stageTimes, selfClosed, needsOk, taskFlow, roasView } from './task-stage.js';
 import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
 import { isTaskId, logView, diffLog, nextLog, autoTask, editBlock, editPatch, assignPatch, cancelPatch, restorePatch, restoreBlock } from './task-edit.js';
 import { judgeStep, followFor, followBlock, execBlock, crewPeople, crewReset, execFollow, talkBlock, talkTo, onTeam, teamLeft, teamDone, teamBlock, teamPeople, teamPatch, partPatch, roomPeople, doesTask } from './task-crew.js';
@@ -2853,7 +2853,7 @@ async function executeAction(me, kind, p) {
     const batch = db.batch(), ids = [];
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
-    if (p.notify) for (const n of ai.newTaskNotices(p.tasks, ids, me.name || me.email)) await notifyUsers([n.to], { type: 'task', key: n.key, title: n.title, body: n.body, long: true, link: '#/all/mytasks', brandId: n.brandId }, from);
+    if (p.notify) for (const n of ai.newTaskNotices(p.tasks, ids, me.name || me.email)) await notifyUsers([n.to], { type: 'task', key: n.key, title: n.title, body: n.body, long: true, link: n.link || '#/all/mytasks', brandId: n.brandId }, from);
     for (const [i, t] of p.tasks.entries()) if (!t.ref && t.assignee !== me.email) await postReminder(t.assignee, { ...t, id: ids[i], by: me.email, byName: me.name || me.email }, `📋 مهمة جديدة من ${me.name || me.email}`, { push: false, from }).catch(e => console.warn('task card', e.message));
     await tellFollow(me, p.tasks.map((t, i) => ({ ...t, id: ids[i] })));
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
@@ -2876,8 +2876,8 @@ async function executeAction(me, kind, p) {
     await ref.update(up); await syncParent(p.taskId); await syncRoom(p.taskId); await syncTodoCard(p.taskId, up.talk === null ? t.talk : null);
     if (p.done || p.cancel) await handMark(t, p.cancel ? 'cancelled' : 'published');
     if (p.done || p.cancel || p.assignee) await Promise.all(['task:', 'taskdue:', 'taskoverdue:'].map(k => clearNotices(k + p.taskId)));
-    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
-    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
+    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks/task-' + p.taskId, brandId: t.brandId }, from);
+    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks/task-' + p.taskId, brandId: t.brandId }, from);
     return { done: 'المهمة اتعدّلت.' };
   });
 }
@@ -3256,7 +3256,7 @@ async function teamTaskRun(req) {
   // «يتابعها مدير القسم»: مين هيتابع لو المهمة نزلت كده {to, brandId, module}
   if (action === 'followWho') return { name: ai.canUseAssistant(me) ? followFor(await allMembers(), { by: me.email, assignee: String(req.data?.to || '').toLowerCase(), brandId: String(req.data?.brandId || ''), module: String(req.data?.module || '') })?.name || '' : '' };
   // المهام اللي بيتابعها أو شغال فيها مع صاحبها وهي لسه ماخلصتش (لأي حد متابع، حتى لو مش قائد)
-  if (action === 'following') return [...new Map((await Promise.all([db.collection(`${WS}/tasks`).where('follow', '==', me.email).limit(300).get(), db.collection(`${WS}/tasks`).where('teamIds', 'array-contains', me.email).limit(300).get()])).flatMap(s => s.docs).map(x => [x.id, { id: x.id, ...x.data() }])).values()].filter(t => !t.approvedAt && !t.cancelled)
+  if (action === 'following') return [...new Map((await Promise.all([db.collection(`${WS}/tasks`).where('follow', '==', me.email).limit(1000).get(), db.collection(`${WS}/tasks`).where('teamIds', 'array-contains', me.email).limit(1000).get()])).flatMap(s => s.docs).map(x => [x.id, { id: x.id, ...x.data() }])).values()].filter(t => !t.approvedAt && !t.cancelled)
     .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }));
   // «👥 ضيف منفّذ» {id, to, note?, due?}: صاحبها بيبقى المتابع والمهمة بتبدأ عند المنفّذ. والمتابع يغيّره، أو {off: true} يرجّعها عليه
   if (action === 'exec') {
@@ -3275,7 +3275,7 @@ async function teamTaskRun(req) {
       await Promise.all(['task:', 'taskdue:', 'taskoverdue:', 'taskask:'].map(k => clearNotices(k + ref.id).catch(() => {})));
       await syncTodoCard(ref.id, t.talk);
       if (!off) {
-        await notifyUsers([who.email], { type: 'task', key: 'task:' + ref.id, title: `👥 ${name} ضافك تنفّذ مهمة: ${t.title}`, body: [now.assignNote.text, t.details, now.due && `آخر ميعاد: ${now.due}`, now.follow ? `${now.followName} بيتابعها معاك وبيعتمد الأول.` : ''].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+        await notifyUsers([who.email], { type: 'task', key: 'task:' + ref.id, title: `👥 ${name} ضافك تنفّذ مهمة: ${t.title}`, body: [now.assignNote.text, t.details, now.due && `آخر ميعاد: ${now.due}`, now.follow ? `${now.followName} بيتابعها معاك وبيعتمد الأول.` : ''].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, from);
         await postReminder(who.email, now, `👥 مهمة جديدة عليك من ${name}${now.assignNote.text ? '\n💬 ' + now.assignNote.text : ''}`, { push: false, from });
       }
       if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'taskmoved:' + ref.id, title: `↪️ المهمة دي بقت مع ${now.assigneeName}: ${t.title}`, body: 'مش مطلوب منك حاجة فيها تاني.', link: '#/all/mytasks', brandId: t.brandId }, from);
@@ -3529,7 +3529,7 @@ async function teamTaskRun(req) {
     let up; try { up = set ? moveDue(t, req.data?.due, riyadhDay()) : { dueAsk: null }; } catch (e) { throw new HttpsError('failed-precondition', e.message); }
     await ref.update(up);
     await Promise.all(['taskask:', ...(set ? ['taskdue:', 'taskoverdue:'] : [])].map(k => clearNotices(k + ref.id).catch(() => {})));
-    if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: set ? `📅 ميعاد جديد لحد ${up.due}: ${t.title}` : `📅 الميعاد زي ما هو (${t.due}): ${t.title}`, body: note || (set ? `من ${me.name || me.email}.` : `${me.name || me.email} شاف طلبك وثبّت الميعاد.`), link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: set ? `📅 ميعاد جديد لحد ${up.due}: ${t.title}` : `📅 الميعاد زي ما هو (${t.due}): ${t.title}`, body: note || (set ? `من ${me.name || me.email}.` : `${me.name || me.email} شاف طلبك وثبّت الميعاد.`), link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     if (set && t.follow === me.email && t.by !== me.email && String(t.by || '').includes('@')) await notifyUsers([t.by], { type: 'task', key: 'taskmoved:' + ref.id, title: `📅 ${me.name || me.email} غيّر ميعاد مهمة نزّلتها لـ ${up.due}: ${t.title}`, body: note, link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, ...up };
   }
@@ -3541,7 +3541,7 @@ async function teamTaskRun(req) {
     if (t.by !== me.email && t.follow !== me.email && !judge) throw new HttpsError('permission-denied', 'تقدر تعتمد المهام اللي نزّلتها أو اللي في فريقك بس.');
     if (!t.done) throw new HttpsError('failed-precondition', 'المهمة لسه ماخلصتش (أو رجعت للتعديل).');
     const step = judgeStep(t, me.email, ways); // مرحلة المتابع ولا الاعتماد النهائي
-    if (t.follow && !t.approvedAt && !step) throw new HttpsError('permission-denied', t.assignee === me.email ? 'إنت اللي منفّذها، فاعتمادها على غيرك.' : `الاعتماد النهائي دلوقتي عند ${t.byName || 'اللي نزّلها'}.`);
+    if (!t.approvedAt && !step) throw new HttpsError('permission-denied', t.assignee === me.email ? 'إنت اللي منفّذها، فاعتمادها على غيرك.' : `الاعتماد النهائي دلوقتي عند ${t.byName || 'اللي نزّلها'}.`);
     // التعديل: الكلام المكتوب والعلامات اللي على الصور، كل واحد بند
     const ask = action === 'rework' ? askOf({ note: req.data?.note, pins: req.data?.pins }, t.files) : null, pinned = ask ? ask.list.flatMap(x => (x.file ? [x.file] : [])) : [];
     const note = ask ? ask.note.slice(0, 1500) : String(req.data?.note || '').trim().slice(0, 500);
@@ -3571,7 +3571,7 @@ async function teamTaskRun(req) {
     await clearNotices('taskdone:' + ref.id).catch(() => {});
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await soft('task edits', askEdits(me, ref, { ...t, done: false, approvedAt: null }, ask.list, true));
-    await notifyUsers([t.assignee, ...(t.team || []).map(p => p.email)].filter(e => e !== me.email), { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    await notifyUsers([t.assignee, ...(t.team || []).map(p => p.email)].filter(e => e !== me.email), { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     if (t.follow && t.follow !== me.email) await notifyUsers([t.follow], { type: 'task', key: 'taskfollow:' + ref.id, title: `↩️ ${me.name || me.email} رجّع شغل ${t.assigneeName || t.assignee} للتعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
   }
@@ -3599,10 +3599,10 @@ async function teamTaskRun(req) {
     // brandId: براند واحد بس. review: ومعاهم اللي خلص آخر أسبوعين ولسه مااتعتمدش. approved: المعتمد آخر شهر بس
     const T = db.collection(`${WS}/tasks`), only = String(req.data?.brandId || '');
     const okd = req.data?.approved === true;
-    const [s, fin] = await Promise.all([okd ? T.where('approvedAt', '>=', new Date(Date.now() - 30 * 864e5)).limit(500).get() : T.where('done', '==', false).limit(500).get(), !okd && req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
+    const [s, fin] = await Promise.all([okd ? T.where('approvedAt', '>=', new Date(Date.now() - 30 * 864e5)).limit(500).get() : T.where('done', '==', false).limit(1000).get(), !okd && req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
     const team = await followTeam(me), seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTask(me, t, team)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null, ...(selfClosed(t) ? { selfClose: true } : {}) } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
@@ -3637,9 +3637,10 @@ async function teamTaskRun(req) {
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 30);
   }
   if (action === 'mine') {
-    const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
-    const l = s.docs.map(d => ({ id: d.id, ...d.data() })).map(({ log, ...t }) => ({ ...t, ...stageTimes(t) }))
-      .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
+    // المفتوح بقراية لوحده عشان مايضيعش وسط القديم، واللي مستني اعتماد كله. الحد على اللي خلص بس (آخر 100)
+    const mineQ = db.collection(`${WS}/tasks`).where('by', '==', me.email), got = await Promise.all([mineQ.where('done', '==', false).limit(1000).get(), mineQ.limit(1000).get()]);
+    const every = [...new Map(got.flatMap(s => s.docs).map(d => [d.id, { id: d.id, ...d.data() }])).values()].map(({ log, ...t }) => ({ ...t, ...stageTimes(t) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const live = t => !t.done || needsOk(t), l = [...every.filter(live), ...every.filter(t => !live(t)).slice(0, 100)];
     // المربوطة بمهمة عليه: عنوان الأصلية ليه هو بس
     const ups = [...new Set(l.map(t => t.parentId).filter(Boolean))], tops = new Map((ups.length ? await db.getAll(...ups.map(i => db.doc(`${WS}/tasks/${i}`))) : []).filter(d => d.data()?.assignee === me.email).map(d => [d.id, d.data().title]));
     return l.map(t => tops.has(t.parentId) ? { ...t, parentTitle: tops.get(t.parentId) } : t);

@@ -31,7 +31,7 @@ test('أجندة الاجتماع: أقسام بالواقف، وفاضية لو
   assert.equal(agendaText({ brandName: 'براند', name: 'مدير', tasks: [{ title: 'ماشية', due: '2026-12-30', seenAt: ago(1), assignee: 'x@d' }], day: DAY, now: NOW }), '');
   const t = agendaText({ brandName: 'براند', name: 'مدير', day: DAY, now: NOW, stuck: [{ text: 'منتجات واقفة', count: 4 }], tasks: [
     { title: 'قديمة', due: '2026-12-20', assignee: 'a@d', assigneeName: 'علي' }, { title: 'إمبارح', due: '2026-12-26', assignee: 'b@d' },
-    { title: 'خلصت', done: true, assignee: 'a@d' }, { title: 'معتمدة', done: true, approvedAt: ago(1), assignee: 'a@d' }, { title: 'جديدة', due: '2026-12-29', assignee: 'b@d' },
+    { title: 'خلصت', done: true, by: 'm@d', assignee: 'a@d' }, { title: 'اتقفلت لوحدها', done: true, by: 'system', assignee: 'a@d' }, { title: 'معتمدة', done: true, approvedAt: ago(1), assignee: 'a@d' }, { title: 'جديدة', due: '2026-12-29', assignee: 'b@d' },
   ] });
   assert.match(t, /^📋 أجندة متابعة براند\nيا مدير/);
   assert.match(t, /🚨 متأخرة ومحدش اتحرك فيها \(1\)\n• قديمة \(عند علي، متأخرة 7 يوم\)/);
