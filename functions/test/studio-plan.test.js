@@ -189,8 +189,29 @@ test('الخطة على جوجل شيت: السحب بيحدّث نفس السط
   assert.deepEqual([a.design, a.caption, a.idea_id], ['فكرة اتعدلت في الشيت', 'كابشن هنا', 'M1']);
   assert.deepEqual([b.date, b.design, b.type, b.shoot], ['2027-01-06', 'فكرة الريل', 'ريل', 'تصوير']);
   assert.equal(out[2].type, 'كاروسيل');
-  assert.equal(M.mergeSheet(out, M.fromSheet(table, '2027-01').rows).length, 4); // السطر اللي من غير رقم بيتكرر لو اتسحب تاني: لازم رقم
+  assert.equal(M.mergeSheet(out.map(r => ({ ...r })), M.fromSheet(table, '2027-01').rows).length, 4); // الرفع: السطر اللي من غير رقم بيتضاف
+  assert.equal(M.mergeSheet(out.map(r => ({ ...r })), M.fromSheet(table, '2027-01').rows, true).length, 3); // السحب من شيت الشهر: نفس اليوم والنوع والفكرة = نفس السطر
   assert.equal(M.sheetIdOf('https://docs.google.com/spreadsheets/d/1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc/edit?gid=0'), '1VbltAkqtd9zExqbqDLcLbhUHikChqpeCu1mW-GNa7Uc');
+});
+
+test('الخطة اتكتبت من جديد في الشيت من غير كابشن: السحب بيسيب المكتوب هنا وبيقول إيه الناقص', () => {
+  const R = o => ({ ...M.blank(), type: 'ريل', shoot: 'تصوير', design: 'فكرة', ...o });
+  const here = [R({ rid: 'r1', date: '2027-01-03', product: 'عود', caption: 'كابشن قديم' }), R({ rid: 'r2', date: '2027-01-05', product: 'دخون' })];
+  const sheet = [R({ date: '2027-01-03', product: 'عود', design: 'فكرة جديدة' }), R({ date: '2027-01-05', product: 'دخون' }), R({ date: '2027-01-09', product: 'معطر' }), { ...R({ date: '2027-01-09', product: 'معطر' }), type: 'ستوري' }];
+  assert.deepEqual(M.sheetGaps(here, sheet, true), { noCap: { 'ريل': 2 }, kept: 1 });
+  assert.deepEqual(M.sheetGaps([], sheet), { noCap: { 'ريل': 3 }, kept: 0 });
+  const out = M.mergeSheet(here.map(r => ({ ...r })), sheet, true);
+  assert.equal(out.length, 4); assert.deepEqual([out[0].caption, out[0].design, out[0].rid], ['كابشن قديم', 'فكرة جديدة', 'r1']);
+  // سطرين بنفس اليوم والنوع والمنتج: مابيتخمنش، بيتضافوا
+  assert.equal(M.mergeSheet([R({ date: '2027-01-03', product: 'عود' })], [sheet[0], { ...sheet[0] }], true).length, 3);
+});
+
+test('إرسال الخطة من جديد: اللي مكتوب عند المراجعة وفاضي هنا بيتقال قبل ما يتمسح', () => {
+  const R = o => ({ ...M.blank(), type: 'ريل', design: 'فكرة', product: 'عود', ...o });
+  const I = (n, o) => ({ id: 'M2701-0' + n, content_type: 'ريل', product: 'عود', final_idea: 'فكرة', publish_date: '2027-01-03', caption: 'كابشن', ...o });
+  const rows = [R({ date: '2027-01-02', product: 'جديد' }), R({ date: '2027-01-03' }), R({ date: '2027-01-05', caption: 'موجود' })];
+  assert.deepEqual(M.lostText(rows, [I(3), I(4, { publish_date: '2027-01-05' })], 2), [2]);
+  assert.deepEqual(M.lostText(rows, [I(3, { caption: '', brief: '' })], 2), []);
 });
 
 test('شيت الخطة: عمود المراجعة بيبقى هو الكابشن، وعمود الحالة مابيتقراش كمحتوى', async () => {

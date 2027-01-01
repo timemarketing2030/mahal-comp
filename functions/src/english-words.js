@@ -11342,4 +11342,8 @@ export const WORDS = [
 ["مستنية واحد منهم: {0} (يعتمد) أو {1} (يراجع)","Waiting on one of: {0} (approves) or {1} (reviews)"],
 ["خلصت مراجعة الخطة؟","Finished reviewing the plan?"],
 ["القراية والتعديل لوحدهم مابيقفلوش المراجعة. دوس الزرار عشان تتسجل باسمك.","Reading and editing alone don't close the review. Press the button so it's recorded in your name."],
+  ["{0} منشور عليهم كلام عند المراجعة ومش مكتوب هنا. تبعتهم كده؟ سطر {1}. لو بعتّ، الكلام اللي عند المراجعة هيتمسح من القطع دي.","{0} posts have text in review that is missing here. Send them anyway? Line {1}. If you send, the text in review will be erased from these pieces."],
+  ["ابعت وامسحه","Send and erase it"],
+  ["{0} سطر فيه خانات فاضية في الشيت ومكتوبة هنا. المكتوب هنا هيفضل.","{0} rows have cells that are empty in the sheet but filled in here. What is written here stays."],
+  ["⚠️ من غير كابشن: {0}. لو كان مكتوب قبل كده واتشال، هتلاقيه في الشيت من «ملف» ثم «سجلّ التعديلات».","⚠️ No caption: {0}. If it was written before and got removed, find it in the sheet under “File” then “Version history”."],
 ];
