@@ -45,8 +45,12 @@ export async function driveView({ store, brand, redraw }) {
         b.replaceWith(opener('🔗 اختار الحساب الجديد', true, start, redraw)); } }, '🔁 غيّر الدرايف'),
       on ? null : act('افصل', async () => { if (!await uiConfirm(`تفصل درايف ${brand.name}؟ الملفات الجديدة هترجع تنزل على درايف المنصة. ملفات البراند بتفضل على درايفه، بس المنصة مش هتقدر تقرا منه شيتات الخطة ولا الملفات المقفولة.`, { ok: 'افصل', danger: true })) return false; await call('driveOff'); }, 'link danger')));
 
+  const bk = card('🗄️ نسخة الباك أب', h('p', {}, d.backup ? 'نسخة من الباك أب بتنزل على الدرايف ده كل يوم.' : 'الباك أب على درايف المنصة بس، ومابينزلش على الدرايف ده.'),
+    h('p', { class: 'muted small' }, 'الباك أب فيه الطلبات والمصاريف ومرفقات الشات، وأي حد داخل بحساب الدرايف بيشوفه كله.'),
+    h('div', { class: 'chips' }, d.backup ? act('اقفل النسخة', () => call('driveBackup', { on: false })) : act('نزّل نسخة هنا كمان', async () => {
+      if (!await uiConfirm(`تنزّل نسخة الباك أب على الدرايف ده؟ أي حد داخل بحساب ${d.email} هيشوف الطلبات والمصاريف ومرفقات الشات.`, { ok: 'نزّل النسخة' })) return false; await call('driveBackup', { on: true }); })));
   const old = m?.from === 'central' || !s.prev.length ? 'درايف المنصة' : 'الحساب القديم', left = s.old || s.prev.length;
-  if (!on && !left && m?.state !== 'done' ) return main;
+  if (!on && !left && m?.state !== 'done' ) return h('div', {}, main, bk);
   const go = (label, cls) => act(label, () => call('driveMove'), cls), total = m ? Math.max(m.of, m.n) : 0, kept = h('p', { class: 'muted small' }, 'ده نسخ بس. الملفات القديمة بتفضل في مكانها ومابتتمسحش.');
   let inner;
   if (on) inner = [h('p', {}, m.state === 'link' ? 'الملفات اتنسخت، والمنصة بتحوّل اللينكات للنسخ الجديدة.' : `اتنسخ ${m.n} من ${total} ملف لحد دلوقتي (${size(m.bytes)}).`), h('p', { class: 'muted small' }, 'النسخ شغال لوحده، تقدر تقفل الصفحة. العدد بيزيد وإحنا بنلف على الفولدرات.'),
@@ -55,5 +59,5 @@ export async function driveView({ store, brand, redraw }) {
   else if (m?.state === 'done' && (m.failed || !left)) inner = [h('p', {}, `✅ اتنسخ ${files(m.n)} (${size(m.bytes)}) يوم ${when(m.doneAt)}.`), m.skipped ? h('p', { class: 'muted small' }, `${files(m.skipped)} من نوع مابيتنسخش (زي الاختصارات والفورمات).`) : null,
     m.failed ? [h('p', { class: 'err' }, `⚠️ ${files(m.failed)} ماتنسخش:`), h('ul', { class: 'small' }, m.fails.map(f => h('li', {}, h('b', { class: 'no-dialect' }, f.name), f.error ? ` — ${f.error}` : ''))), h('div', { class: 'chips' }, go('🔁 جرّبهم تاني', 'primary'))] : null];
   else inner = [h('p', {}, `فيه ملفات قديمة لسه على ${old}. انسخها عشان كل شغل البراند يبقى في مكان واحد، واللينكات جوه المنصة هتتحوّل للنسخ الجديدة لوحدها.`), h('div', { class: 'chips' }, go('📥 انسخ الملفات القديمة', 'primary'))];
-  return h('div', {}, main, card('📦 الملفات القديمة', inner, kept));
+  return h('div', {}, main, card('📦 الملفات القديمة', inner, kept), bk);
 }
