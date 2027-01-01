@@ -5,7 +5,7 @@ import { h, empty } from '../../core/ui.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { remoteDb } from '../../core/remote.js';
 import { roleIn } from '../../core/permissions.js';
-import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi, pieceDesk, isLate } from './mine.js';
+import { STAGES, OFF_STAGES, piecesFrom, rolesOf, studioApi, pieceDesk, isLate, planFinal, planDone } from './mine.js';
 import { weeksCard } from './score.js';
 import { readSheetFile, SHEET_ACCEPT } from '../../core/sheet-file.js';
 import * as M from './plan-model.js';
@@ -318,7 +318,7 @@ export async function render(ctx) {
         const mine = can(NEED[state]) && !ro, mk = month;
         const msg = h('p', { class: 'small', style: 'color:#b3261e' });
         const act = async (btn, action, payload, ok) => { btn.disabled = true; msg.textContent = 'بيحفظ في الاستوديو…';
-          try { await api(action, payload); toast(ok); await draw(); } catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; } };
+          try { const r = await api(action, payload); toast(typeof ok === 'function' ? ok(r) : ok); await draw(); } catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; } };
         const edit = i => {
           const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); }, m2 = h('p', { class: 'small', style: 'color:#b3261e' });
           const fin = h('textarea', { rows: 2 }), cap = h('textarea', { rows: 4 }), scr = h('textarea', { rows: 5 }); fin.value = i.final_idea || ''; cap.value = i.caption || i.brief || ''; scr.value = i.script || '';
@@ -335,9 +335,10 @@ export async function render(ctx) {
           document.body.append(d); d.showModal();
         };
         const why = h('textarea', { rows: 2, placeholder: 'ملاحظات الإرجاع (إجباري)' });
-        const ok = h('button', { class: 'btn primary' }, state === 'plan_review' ? `✅ راجعتها، ابعتها للاعتماد (${who('approver')})` : '✅ اعتمد الخطة ووزّعها على الفريق');
-        ok.onclick = async () => { if (state === 'plan_ok' && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.`, { ok: 'اعتمد ووزّع' })) return;
-          act(ok, 'planDecide', { month: mk, decision: 'approve' }, state === 'plan_ok' ? 'الخطة اتعتمدت واتوزعت ✓' : 'اتبعتت للاعتماد ✓'); };
+        const last = planFinal(state, roles), others = state === 'plan_review' ? team.filter(t => t.roles.includes('reviewer') && !t.roles.includes('approver')).map(t => t.name).join('، ') : '';
+        const ok = h('button', { class: 'btn primary' }, !last ? `✅ راجعتها، ابعتها للاعتماد (${who('approver')})` : '✅ اعتمد الخطة ووزّعها على الفريق');
+        ok.onclick = async () => { if (last && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.` + (others ? `\nالمراجعة مفتوحة كمان عند: ${others}. باعتمادك الخطة مش هتستنى المراجعة دي.` : ''), { ok: 'اعتمد ووزّع' })) return;
+          act(ok, 'planDecide', { month: mk, decision: 'approve' }, r => planDone(state, r)); };
         const back = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${who('writer')}`);
         back.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب ملاحظات الإرجاع'; return; } act(back, 'planDecide', { month: mk, decision: 'return', note: why.value.trim() }, 'رجعت للكتابة'); };
         const c = M.counts(items.map(i => ({ type: i.content_type })));
