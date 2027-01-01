@@ -12,7 +12,8 @@ import * as M from './plan-model.js';
 import { WORK_TAG, workFiles } from './work-model.js';
 import * as TM from './times.js';
 import { captionTools } from './caption-tools.js';
-import { look, refBtn, folderBtn } from './work.js';
+import { planCard } from './plan-piece.js';
+import { planAsked } from '../../shared/piece-chat.js';
 import { storefront } from '../products/model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
@@ -91,7 +92,7 @@ export async function render(ctx) {
         if (state === 'none' || state === 'plan_draft' || redoing || addOpen) {
           if (!can('writer')) return root.replaceChildren(head, planDue(state), wkCard, h('div', { class: 'card' }, empty(`خطة ${M.monthName(month)} لسه بتتكتب عند ${who('writer')}${draft.length ? ` (${draft.length} سطر لحد دلوقتي)` : ''}.`)));
           // إضافة جديدة بتبدأ فاضية (أو من مسودتها لو لسه مااتبعتتش)
-          if (!rows || rowsFor !== draftId) { rows = addOpen ? (own?.rows?.length && !own.sent ? M.draftRows(own.rows) : []) : own?.rows?.length ? M.keepRefs(M.draftRows(own.rows), items, base) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = draftId; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
+          if (!rows || rowsFor !== draftId) { rows = addOpen ? (own?.rows?.length && !own.sent ? M.draftRows(own.rows) : []) : own?.rows?.length ? M.keepEdits(M.keepRefs(M.draftRows(own.rows), items, base), items, own.at || '', base) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = draftId; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id.slice(0, 7) !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id.slice(0, 7) })))];
           return root.replaceChildren(head, addNote, addOpen ? '' : planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(addOpen ? [] : items, arch, adding));
         }
@@ -103,7 +104,7 @@ export async function render(ctx) {
           h('div', { class: 'ff-files' }, h('button', { class: 'btn primary', onclick: async () => {
             const touched = items.filter(i => String(i.log || '').includes('عدّل في الخطة')).length;
             if (touched && !await uiConfirm(`المراجعة عدّلت على ${touched} قطعة. لو بعتّ الخطة من جديد، تعديلاتها هتتبدّل باللي عندك.`, { ok: 'افتح الخطة', danger: true })) return;
-            redo = month; rows = null; draw(); } }, '✏️ كمّل الخطة'))) : '', reviewView(state, items, draft));
+            redo = month; rows = null; draw(); } }, '✏️ كمّل الخطة'))) : '', reviewView(state, items));
       };
 
       // ───── المواعيد: قبل الاعتماد (الخطة + الدفعات المتوقعة)، وبعده (تقدّم كل دفعة) ─────
@@ -218,6 +219,8 @@ export async function render(ctx) {
           if (np.length && !await uiConfirm(`${np.length} منشور من غير منتج. تبعتهم كده؟\nسطر ${np.slice(0, 12).join('، ')}${np.length > 12 ? '…' : ''}. اختار المنتج من «🏷️ اختار المنتج» في السطر، أو «بدون منتج» لو المنشور مالوش منتج.`, { ok: 'كمّل من غير منتج', cancel: 'ارجع أختار' })) return;
           const nr = M.searchRefRows(rows);
           if (nr.length && !await uiConfirm(`${nr.length} منشور مرجعهم من غير لينك صورة أو فيديو بعينه. تبعتهم كده؟\nسطر ${nr.slice(0, 12).join('، ')}${nr.length > 12 ? '…' : ''}. اللي هيراجع والمصمم مش هيشوفوا صورة للمرجع. حط في «لينك مرجع» لينك الصورة أو الفيديو نفسه.`, { ok: 'كمّل من غير لينكات', cancel: 'ارجع أحط لينكات' })) return;
+          const nc = M.noCaptionRows(rows);
+          if (nc.length && !await uiConfirm(`${nc.length} منشور من غير كابشن. تبعتهم كده؟\nسطر ${nc.slice(0, 12).join('، ')}${nc.length > 12 ? '…' : ''}. اكتب الكابشن في السطر، أو ابعتهم والمراجعة هتشوف إنه ناقص.`, { ok: 'كمّل من غير كابشن', cancel: 'ارجع أكتبه' })) return;
           if (!await uiConfirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`, { ok: 'ابعت للمراجعة' })) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
           try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up, ...(adding ? { add: true } : {}) }); if (adding) await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { sent: true }).catch(() => {}); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; redo = ''; await draw(); }
@@ -304,54 +307,32 @@ export async function render(ctx) {
       };
 
       // ───── قطع الخطة (قراية): للمراجعة والاعتماد وبعد التوزيع ─────
-      const itemCard = (i, x, edit) => h('div', { class: 'ff-order wk-item' }, look(i, ctx, { cls: 'wk-cover' }), h('div', { class: 'wk-txt' },
-        h('div', { class: 'ff-o-head' }, h('b', {}, i.final_idea || i.summary || i.id),
-          h('span', { class: 'chip' }, STAGES[i.stage]?.[0] || OFF_STAGES[i.stage] || i.stage)),
-        h('div', { class: 'small muted' }, [i.id, M.day(i.publish_date) || 'من غير تاريخ', i.content_type, String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', i.product, STAGES[i.stage] && i.deadlines?.[i.stage] ? 'يخلص ' + dm(M.day(i.deadlines[i.stage])) : ''].filter(Boolean).join(' · ')),
-        x?.tov ? h('div', { class: 'small pre' }, h('b', {}, 'الكلام: '), x.tov) : null,
-        x?.subtitle ? h('div', { class: 'small' }, h('b', {}, 'عنوان الريل: '), x.subtitle) : null,
-        i.caption || i.brief ? h('div', { class: 'small pre' }, h('b', {}, 'الكابشن: '), String(i.caption || i.brief)) : null,
-        i.how_to_apply ? h('div', { class: 'small muted' }, '📝 ', String(i.how_to_apply)) : null,
-        h('div', { class: 'ff-files' }, edit ? h('button', { class: 'btn small', onclick: () => edit(i) }, '✏️ عدّل') : null,
-          refBtn(i),
-          folderBtn(i))));
+      const itemCard = (i, mine) => planCard(i, ctx, { edit: mine || canFix(i), writer: who('writer'), open: at => desk.show(i, at), chat: !!R.native && !ro });
       const byDate = l => l.slice().sort((a, b) => (M.day(a.publish_date) || '9').localeCompare(M.day(b.publish_date) || '9') || String(a.id).localeCompare(String(b.id)));
-      const draftOf = (draft, i) => draft.find(r => Number(r.n) === parseInt(String(i.id).split('-').pop(), 10));
 
-      const reviewView = (state, items, draft) => {
-        const mine = can(NEED[state]) && !ro, mk = month;
+      const canFix = i => !ro && planAsked(i) && roles.includes('writer'); // الكاتب: القطعة اللي اتطلب تعديلها بس
+      const reviewView = (state, items) => {
+        const mine = can(NEED[state]) && !ro, mk = month, asks = byDate(items.filter(planAsked)), nocap = items.filter(i => M.noCaption(i.content_type, i.caption || i.brief)).length, fix = asks.filter(canFix).length;
         const msg = h('p', { class: 'small', style: 'color:#b3261e' }), msgEnd = msg.cloneNode(), say = t => { msg.textContent = msgEnd.textContent = t; }; let busy = false;
         const act = async (btn, action, payload, ok) => { if (busy) return; busy = btn.disabled = true; say('بيحفظ في الاستوديو…');
           try { const r = await api(action, payload); toast(typeof ok === 'function' ? ok(r) : ok); await draw(); } catch (e) { busy = btn.disabled = false; say('⚠️ ' + e.message); } };
-        const edit = i => {
-          const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); }, m2 = h('p', { class: 'small', style: 'color:#b3261e' });
-          const fin = h('textarea', { rows: 2 }), cap = h('textarea', { rows: 4 }), scr = h('textarea', { rows: 5 }); fin.value = i.final_idea || ''; cap.value = i.caption || i.brief || ''; scr.value = i.script || '';
-          const prod = h('input', { value: i.product || '' });
-          const type = h('select', {}, M.PL_TYPES.map(t => h('option', { value: t, selected: i.content_type === t }, t)));
-          const shoot = h('select', {}, [['نعم', 'تصوير'], ['لا', 'تصميم']].map(([v, l]) => h('option', { value: v, selected: (String(i.needs_shoot) === 'لا' ? 'لا' : 'نعم') === v }, l)));
-          const f = (l, el) => h('label', { class: 'f' }, h('span', {}, l), el);
-          const go = h('button', { class: 'btn primary', style: 'width:100%;margin-top:12px' }, '💾 احفظ التعديل');
-          go.onclick = async () => { go.disabled = true; m2.textContent = 'بيحفظ…';
-            try { await api('planEdit', { month: mk, changes: [{ id: i.id, fields: { final_idea: fin.value.trim(), caption: cap.value.trim(), brief: cap.value.trim(), script: scr.value.trim(), product: prod.value.trim(), content_type: type.value, needs_shoot: shoot.value } }] });
-              close(); toast('اتحفظ ✓'); await draw(); } catch (e) { go.disabled = false; m2.textContent = '⚠️ ' + e.message; } };
-          d.append(h('div', { style: 'text-align:end' }, h('button', { class: 'btn small', onclick: close }, 'إغلاق ✕')), h('b', {}, `${i.id} · ${M.day(i.publish_date) || 'من غير تاريخ'}`),
-            f('الفكرة', fin), f('الكابشن', cap), captionTools(cap, () => capCtx(prod.value.trim(), type.value, i.publish_date, i.final_idea)), f('السيناريو والتفاصيل', scr), f('المنتج', prod), f('النوع', type), f('تصوير ولا تصميم', shoot), go, m2);
-          document.body.append(d); d.showModal();
-        };
+        const openAsks = `فيه ${asks.length} قطعة عليها تعديل لسه ماخلصش. لو كمّلت، طلب التعديل هيتقفل والكلام هيفضل زي ما هو.`;
         const why = h('textarea', { rows: 2, placeholder: 'ملاحظات الإرجاع (إجباري)' });
         const last = planFinal(state, roles), others = state === 'plan_review' ? team.filter(t => t.roles.includes('reviewer') && !t.roles.includes('approver')).map(t => t.name).join('، ') : '';
         // الزرار فوق القطع وتحتها: اللي بيقرا الخطة لآخرها بيلاقي القرار قدامه، لأن القراية لوحدها مابتتسجلش
         const okBtn = () => h('button', { class: 'btn primary', onclick: e => approve(e.currentTarget) }, !last ? `✅ راجعتها، ابعتها للاعتماد (${who('approver')})` : '✅ اعتمد الخطة ووزّعها على الفريق');
-        const approve = async ok => { if (last && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.` + (others ? `\nالمراجعة مفتوحة كمان عند: ${others}. باعتمادك الخطة مش هتستنى المراجعة دي.` : ''), { ok: 'اعتمد ووزّع' })) return;
+        const approve = async ok => { if (last && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.` + (others ? `\nالمراجعة مفتوحة كمان عند: ${others}. باعتمادك الخطة مش هتستنى المراجعة دي.` : '') + (asks.length ? '\n' + openAsks : ''), { ok: 'اعتمد ووزّع' })) return;
+          if (!last && asks.length && !await uiConfirm(`تبعتها للاعتماد؟\n${openAsks}`, { ok: 'ابعتها' })) return;
           act(ok, 'planDecide', { month: mk, decision: 'approve' }, r => planDone(state, r)); };
         const back = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${who('writer')}`);
         back.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب ملاحظات الإرجاع'; return; } act(back, 'planDecide', { month: mk, decision: 'return', note: why.value.trim() }, 'رجعت للكتابة'); };
         const c = M.counts(items.map(i => ({ type: i.content_type })));
         return h('div', {},
-          h('div', { class: 'card' }, h('strong', {}, `${items.length} منشور في الخطة`), h('div', { class: 'chips' }, M.PL_TYPES.filter(t => c[t]).map(t => h('span', { class: 'chip' }, `${t}: ${c[t]}`))),
+          h('div', { class: 'card' }, h('strong', {}, `${items.length} منشور في الخطة`), h('div', { class: 'chips' }, M.PL_TYPES.filter(t => c[t]).map(t => h('span', { class: 'chip' }, `${t}: ${c[t]}`)), asks.length ? h('span', { class: 'chip pp-ask' }, `✏️ عليها تعديل: ${asks.length}`) : null, nocap ? h('span', { class: 'chip pp-miss' }, `⚠️ من غير كابشن: ${nocap}`) : null),
+            fix ? h('p', { class: 'small' }, h('b', {}, fix === 1 ? 'مطلوب منك تعديل قطعة واحدة. هي أول واحدة تحت.' : `مطلوب منك تعديل ${fix} قطع. هم أول القايمة تحت.`)) : null,
             mine ? h('div', {}, h('div', { class: 'ff-files', style: 'margin-top:10px' }, okBtn()), h('details', { style: 'margin-top:8px' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, back), msg)
               : h('div', { class: 'small muted' }, `الخطوة دي عند ${who(NEED[state])}. إنت شايفها قراية بس.`)),
-          h('div', { class: 'card' }, byDate(items).map(i => itemCard(i, draftOf(draft, i), mine ? edit : null))),
+          h('div', { class: 'card' }, [...asks, ...byDate(items).filter(i => !asks.includes(i))].map(i => itemCard(i, mine))),
           mine ? h('div', { class: 'card' }, h('strong', {}, 'خلصت مراجعة الخطة؟'), h('div', { class: 'small muted' }, 'القراية والتعديل لوحدهم مابيقفلوش المراجعة. دوس الزرار عشان تتسجل باسمك.'), h('div', { class: 'ff-files', style: 'margin-top:10px' }, okBtn()), msgEnd) : '');
       };
 

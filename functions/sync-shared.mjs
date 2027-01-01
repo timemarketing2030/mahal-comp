@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const SHARED = ['account-model', 'accounting', 'ads-dash', 'brand-traits', 'brand-types', 'camp-sizes', 'channel-issue-model', 'dialect-text', 'dialect-words', 'english', 'english-words', 'factory-model', 'invoice-model', 'lang', 'ledgers', 'library-model', 'lines', 'lines-ar', 'lines-sa', 'lines-sd', 'lines-ye', 'order-no', 'order-origin', 'piece-chat', 'post-checks', 'redirects', 'ref-link', 'ship-watch-model', 'task-crew', 'task-due', 'task-edit', 'task-files', 'task-land', 'task-link', 'task-stage', 'team-work', 'task-work', 'work-chat'];
+export const SHARED = ['account-model', 'accounting', 'ads-dash', 'brand-traits', 'brand-types', 'camp-sizes', 'channel-issue-model', 'dialect-text', 'dialect-words', 'english', 'english-words', 'factory-model', 'invoice-model', 'lang', 'ledgers', 'library-model', 'lines', 'lines-ar', 'lines-sa', 'lines-sd', 'lines-ye', 'order-no', 'order-origin', 'piece-chat', 'plan-script', 'post-checks', 'redirects', 'ref-link', 'ship-watch-model', 'task-crew', 'task-due', 'task-edit', 'task-files', 'task-land', 'task-link', 'task-stage', 'team-work', 'task-work', 'work-chat'];
 export const srcOf = n => fileURLToPath(new URL(`./src/${n}.js`, import.meta.url));
 export const copyOf = n => fileURLToPath(new URL(`../src/shared/${n}.js`, import.meta.url));
 export const copyText = n => `// نسخة تلقائية من functions/src/${n}.js. ماتعدّلش هنا: عدّل الأصل وشغّل node functions/sync-shared.mjs\n` + readFileSync(srcOf(n), 'utf8').replaceAll('\r\n', '\n');

@@ -722,10 +722,22 @@ function sendBack(user, p) {
   return writeIdea(g.row, o);
 }
 // كلام المعتمد في شات القطعة: وهي مستنية اعتماده = بترجع للموظف بالكلام. وهي عند الموظف خلاص = بيتزاد على المطلوب منه
+const PLAN_ASK = ['plan_review', 'plan_ok'], planAsked = o => PLAN_ASK.indexOf(o.stage) >= 0 && String((o.deadlines || {}).back || '').split('|')[0] === o.stage;
+const planAskDone = o => { o.review_note = ''; o.deadlines = Object.assign({}, o.deadlines); delete o.deadlines.back; };
 const EDIT_FROM = ['review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'];
 function pieceEdit(user, p) {
   if (!p.note) throw new Error('اكتب التعديل المطلوب');
   const note = String(p.note).slice(0, 1500), g = getIdea(p.id), o = g.obj;
+  // قطعة في الخطة: بتفضل مكانها مع باقي الشهر، والطلب بيتفتح عليها لحد ما الكاتب يعدّل
+  if (PLAN_ASK.indexOf(o.stage) >= 0) {
+    if (!can(user, STAGES[o.stage].role)) throw new Error('التعديل بينزل من اللي الخطة عنده دلوقتي');
+    const open = planAsked(o);
+    if (open && ('\n' + String(o.review_note || '')).endsWith('\n' + note)) return o;
+    o.review_note = (open ? [o.review_note, note] : [note]).filter(Boolean).join('\n').slice(-3000);
+    if (!open) o.deadlines = Object.assign({}, o.deadlines, { back: [o.stage, user.email, new Date().toISOString()].join('|') });
+    o.log.push(logEntry(user, '✏️ طلب تعديل: ' + note));
+    return writeIdea(g.row, o);
+  }
   if (EDIT_FROM.indexOf(o.stage) >= 0) return sendBack(user, { id: p.id, note: note });
   if (!EDIT_FROM.some(k => BACK[k] === o.stage && can(user, STAGES[k].role))) throw new Error('التعديل بينزل من اللي بيعتمد القطعة، وهي شغالة');
   if (('\n' + String(o.review_note || '')).endsWith('\n' + note)) return o; // نفس التعديل اتبعت مرتين ورا بعض
@@ -736,6 +748,11 @@ function pieceEdit(user, p) {
 // تراجع عن آخر إرجاع: اللي رجّعها بس، والموظف لسه ماسلّمش
 function editUndo(user, p) {
   const g = getIdea(p.id), o = g.obj, b = String((o.deadlines || {}).back || '').split('|');
+  if (planAsked(o)) {
+    if (b[1] !== user.email) throw new Error('اللي طلب التعديل هو اللي يلغيه');
+    planAskDone(o); o.log.push(logEntry(user, 'اتراجع عن التعديل'));
+    return writeIdea(g.row, o);
+  }
   if (!STAGES[b[0]] || b[1] !== user.email || b[2] !== String(o.stage_since) || BACK[b[0]] !== o.stage) throw new Error('القطعة اتحركت بعد ما رجّعتها، فالتراجع مابقاش ينفع');
   setStage(o, b[0]);
   o.review_note = '';
@@ -1363,16 +1380,19 @@ function planFromSheet(user, p) {
   return { title: ss.getName(), values: sh.getDataRange().getDisplayValues() };
 }
 function planEdit(user, p) {
-  const P = planLoad(String(p.month)), ch = {}, changed = [];
-  (p.changes || []).forEach(c => { ch[c.id] = c.fields || {}; });
-  const allowed = ['final_idea', 'brief', 'caption', 'script', 'product', 'needs_shoot', 'content_type'];
+  const P = planLoad(String(p.month)), ch = {}, done = {}, changed = [];
+  (p.changes || []).forEach(c => { ch[c.id] = c.fields || {}; done[c.id] = !!c.done; });
+  const allowed = ['final_idea', 'brief', 'caption', 'script', 'product', 'needs_shoot', 'content_type', 'link'];
   P.idx.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]), f = ch[o.id];
     if (!f) return;
     const role = { plan_draft: 'writer', plan_review: 'reviewer', plan_ok: 'approver' }[o.stage];
-    if (!role || !can(user, role)) throw new Error('التعديل على الخطة مش عندك دلوقتي');
-    allowed.forEach(k => { if (f[k] !== undefined) o[k] = String(f[k]); });
+    // الكاتب بيعدّل القطعة اللي اتطلب تعديلها بس، والباقي للي الخطة عنده
+    const asked = planAsked(o), writer = asked && can(user, 'writer');
+    if (!role || !(can(user, role) || writer)) throw new Error('التعديل على الخطة مش عندك دلوقتي');
+    allowed.forEach(k => { if (f[k] !== undefined && !(k === 'link' && !f[k])) o[k] = String(f[k]); }); // المرجع بيتبدّل ومابيتمسحش
     o.log.push(logEntry(user, 'عدّل في الخطة'));
+    if (done[o.id] && writer) { planAskDone(o); o.log.push(logEntry(user, '✅ سلّم التعديل')); }
     o.updated_at = new Date().toISOString();
     P.vals[r] = rowVals(o); changed.push(r);
   });
@@ -1419,10 +1439,11 @@ function planDraftSave(user, p) {
 // نسخة ثابتة: من الأفكار بعد تعديلات المراجعة + تفاصيل المسودة (الكلام على التصميم وعنوان الريل)
 function planSnapshot(user, month) {
   const P = planLoad(month), draft = plRows(SH_PDRAFT, month), rows = [];
+  // الكلام من القطعة نفسها (بعد تعديلات المراجعة)، والمسودة للي القطعة مافيهوش
   P.idx.forEach(r => {
-    const o = rowToObj(COLS, P.vals[r]), n = parseInt(String(o.id).split('-').pop(), 10), d = draft.filter(x => Number(x.n) === n)[0] || {};
-    rows.push({ date: String(o.publish_date || '').slice(0, 10), type: o.content_type, product: o.product, design: d.design || o.final_idea || o.summary,
-      tov: d.tov || '', caption: o.caption || o.brief || d.caption || '', subtitle: d.subtitle || '', ref: [o.link, d.ref].find(x => /https?:\/\/\S/.test(String(x || ''))) || d.ref || o.link || '', shoot: String(o.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: d.notes || '', idea_id: o.id });
+    const o = rowToObj(COLS, P.vals[r]), n = parseInt(String(o.id).split('-').pop(), 10), d = draft.filter(x => Number(x.n) === n)[0] || {}, t = G.script(o.script);
+    rows.push({ date: String(o.publish_date || '').slice(0, 10), type: o.content_type, product: o.product, design: t.design || d.design || o.final_idea || o.summary,
+      tov: t.tov || d.tov || '', caption: o.caption || o.brief || d.caption || '', subtitle: t.subtitle || d.subtitle || '', ref: [o.link, d.ref].find(x => /https?:\/\/\S/.test(String(x || ''))) || d.ref || o.link || '', shoot: String(o.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: d.notes || '', idea_id: o.id });
   });
   if (rows.length) plWrite(SH_PARCH, month, rows, user);
   return rows.length;
@@ -1460,8 +1481,9 @@ function planDecide(user, p) {
   const both = st === 'plan_review' && user.roles.indexOf('approver') >= 0;
   const go = p.decision !== 'return' && (st === 'plan_ok' || both);
   P.pend.forEach(r => {
-    const o = rowToObj(COLS, P.vals[r]);
-    if (p.decision === 'return') { setStage(o, 'plan_draft'); o.deadlines = planStageDl(String(p.month), 'plan_draft'); o.review_note = p.note; o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
+    const o = rowToObj(COLS, P.vals[r]), ask = planAsked(o) ? o.review_note : '';
+    if (ask) o.review_note = '';
+    if (p.decision === 'return') { setStage(o, 'plan_draft'); o.deadlines = planStageDl(String(p.month), 'plan_draft'); o.review_note = [p.note, ask].filter(Boolean).join('\n'); o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
     else if (!go) { setStage(o, 'plan_ok'); o.deadlines = planStageDl(String(p.month), 'plan_ok'); o.log.push(logEntry(user, 'راجعت الخطة وبعتتها لـ' + whoS('approver'))); }
     else {
       o.decision = 'خطة شهرية معتمدة';
