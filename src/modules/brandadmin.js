@@ -13,6 +13,7 @@ import { brandStatus } from './connect-status-model.js';
 import { storeReportsLink } from './admin-store-reports.js';
 import { fulfillmentLink } from './admin-fulfillment-link.js';
 import { googleConnectView } from './google-connect.js';
+import { driveView, driveLine } from './brand-drive.js';
 import { invoiceView } from './brand-invoice.js';
 import { taxReady } from '../shared/invoice-model.js';
 import { traitsView, tipsCount } from './brand-traits.js';
@@ -45,12 +46,13 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     connect && (admin || enabled('ads')) && ['ads', '📊', 'الإعلانات', async () => { const r = await data('ads'); if (r.e) return bad; const n = r.v.platforms.filter(p => p.status === 'error').length; return n ? { ok: false, warn: true, text: `${n} فيها مشكلة` } : count(r.v.platforms.flatMap(p => p.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصلة'); }],
     connect && (admin || enabled('inbox') || enabled('content')) && ['social', '📱', 'السوشيال', async () => { const r = await data('social'); return r.e ? bad : count(r.v.conns.flatMap(c => c.accounts).filter(a => a.on).length, 'حساب متوصل', 'حسابات متوصلة', 'مش متوصل'); }],
     connect && (admin || enabled('seo')) && ['google', '🔎', 'جوجل والمقالات', async () => { const s = b.modules.seo || {}; return count([s.gscSite, s.gaProperty].filter(Boolean).length, 'خدمة متوصلة', 'خدمات متوصلة', 'مش متوصل'); }],
+    connect && ['drive', '☁️', 'درايف البراند', async () => driveLine(b)],
     connect && enabled('fulfillment') && ['invoice', '🧾', 'الفاتورة', async () => taxReady(b.invoice) ? { ok: true, text: 'فاتورة ضريبية' } : { ok: false, text: 'اكتب بيانات الضريبة' }],
     ['team', '👥', 'الفريق', async () => { const r = await data('team'); return r.e ? bad : count(r.v.length, 'شخص واحد', 'في الفريق', 'مفيش حد لسه'); }],
     roles && ['roles', '🎭', 'الأدوار', async () => { const r = await data('roles'); return r.e ? bad : count(r.v.sets.length, 'دور جاهز', 'أدوار جاهزة', 'اعمل أول دور'); }],
     (admin || watch) && ['system', '🛠️', 'إعدادات مدير النظام', async () => rulesReviewed(b) ? { ok: true, text: 'القواعد متراجعة' } : { ok: false, text: 'راجع قواعد الشغل' }],
   ].filter(Boolean);
-  const q = new URLSearchParams(location.search), back = q.get('ads') ? 'ads' : q.get('soc') ? 'social' : q.get('wp') ? 'google' : q.get('ch') || q.get('reports') ? 'store' : null;
+  const q = new URLSearchParams(location.search), back = q.get('ads') ? 'ads' : q.get('soc') ? 'social' : q.get('drive') ? 'drive' : q.get('wp') ? 'google' : q.get('ch') || q.get('reports') ? 'store' : null;
   const want = sessionStorage.getItem('mahal_tab'); // لينك لصفحة بعينها: #/<براند>/brandadmin/<الصفحة>
   if (PAGES.some(([id]) => id === want)) { sessionStorage.removeItem('mahal_tab'); last[b.id] = want; }
   let page = [back, last[b.id]].find(k => PAGES.some(([id]) => id === k)) || PAGES[0][0];
@@ -95,6 +97,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     ads: async () => { const r = await data('ads'); if (r.e) return empty('⚠️ ' + r.e.message); const s = await shared(sharedAds, r.v.platforms); return h('div', {}, adsLinks({ store, brand: b, list: r.v.platforms, redraw, shared: s.tool }), s.box); },
     social: async () => { const r = await data('social'); if (r.e) return empty('⚠️ ' + r.e.message); const s = await shared(sharedSocial, r.v.conns); return h('div', {}, socialLinks({ store, brand: b, conns: r.v.conns, redraw, shared: s.tool }), s.box); },
     google: () => googleConnectView({ store, brand: b }),
+    drive: () => driveView({ store, brand: b, redraw }),
     invoice: () => invoiceView({ store, brand: b, onChange: paintNav }),
     team: () => { const view = teamView({ more: (admin || watch) && !user?.realEmail ? personCard : undefined, store, member, brand: b, user, ro, onChange: () => { delete D.team; paintNav(); }, onRoles: admin ? () => syncTeams(store, b) : undefined }); if (!admin && !watch) return view;
       const extras = h('div'); teamExtras({ store, brand: b, redraw }).then(x => extras.replaceChildren(x)).catch(() => {}); return h('div', {}, view, extras); },

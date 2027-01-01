@@ -230,6 +230,7 @@ service cloud.firestore {
       match /aiUsage/{id} { allow read: if admin(); }
       match /secrets/{id} { allow read, write: if false; }
       match /backup/{id} { allow read: if boss(); allow write: if false; } // حالة الباك أب الموحّد (السيرفر بس بيكتب)
+      match /driveMoves/{id=**} { allow read, write: if false; } // نسخ ملفات البراند لدرايفه (السيرفر بس)
       match /pwreq/{id} { allow read, write: if false; } // طلبات لينك الباسورد (السيرفر بس)
     }
   }

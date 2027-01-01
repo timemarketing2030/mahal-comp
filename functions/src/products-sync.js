@@ -3,6 +3,7 @@
 // سلة بتعدّي من وسيط Apps Script (قفل الـ IP)، فالوسيط لازم يسمح بـ POST products و PUT products/{id}.
 import { landImages } from './task-land.js';
 import { sallaGet, relayCall } from './salla-http.js';
+import { driveCall } from './gdrive.js';
 import { relay, salla } from './salla-issue.js';
 import { resolveSecret } from './sync.js';
 import * as P from './products.js';
@@ -414,6 +415,7 @@ function wooSender(s) {
 // فولدر الصور = إعداد القسم (imagesRoot) أو فولدر «صور المنتجات» بتاع البراند. جواه فولدر لكل منتج اسمه بيبدأ بالكود
 // (ولو جواه فولدر صور/pic بياخد منه). الوسيط بيخلي الصور «أي حد معاه اللينك» عشان تظهر وسلة/ووكومرس يقروها.
 export async function imagesRoot(db, B, brand) {
+  if (brand?.storage?.drive) return brand.storage.products.id; // البراند رابط درايفه
   const st = await loadSettings(db, B);
   const raw = st.imagesRoot || brand?.storage?.products?.id || brand?.storage?.products?.url || '';
   return (String(raw).match(/[-\w]{25,}/) || [])[0] || null;
@@ -427,7 +429,7 @@ export async function fetchDriveImages(db, WS, brandId, ids) {
   const out = [];
   for (const it of items) {
     try {
-      const r = await relayCall({ action: 'driveImages', root, sku: it.sku, name: it.name || '' });
+      const r = await driveCall(brandId, { action: 'driveImages', root, sku: it.sku, name: it.name || '' });
       if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
       const files = (r.files || []).slice(0, 10);
       const update = { imagesFolder: r.folder || null, imageFiles: files.map(f => ({ id: f.id, name: f.name })) };
@@ -445,7 +447,7 @@ export async function uploadDriveImage(db, WS, brandId, id, fileName, data) {
   if (!root) throw new Error('مفيش فولدر صور للبراند.');
   const [it] = await loadCatalog(db, B, [id]);
   if (!it) throw new Error('المنتج مش موجود.');
-  const r = await relayCall({ action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName, data });
+  const r = await driveCall(brandId, { action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName, data });
   if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
   const url = P.driveImageUrl(r.file.id);
   const images = [...(it.images || []), url];
@@ -472,7 +474,7 @@ export async function landProductImages(db, WS, brandId, id, files, mode, read) 
   for (const f of files) {
     if (!root) { added.push(f.url); continue; } // براند من غير فولدر صور: لينك المنصة نفسه
     if (f.size > 25 * 1024 * 1024) throw new Error(`«${f.name}» أكبر من 25 ميجا، صغّرها الأول.`);
-    const r = await relayCall({ action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName: f.name, data: (await read(f).catch(e => { console.warn('land read', e.message); throw new Error(`مقدرناش نقرا «${f.name}» من المهمة. جرّب تاني.`); })).toString('base64') });
+    const r = await driveCall(brandId, { action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName: f.name, data: (await read(f).catch(e => { console.warn('land read', e.message); throw new Error(`مقدرناش نقرا «${f.name}» من المهمة. جرّب تاني.`); })).toString('base64') });
     if (!r?.ok) throw new Error(r?.error || 'الدرايف ماردّش، جرّب تاني.');
     added.push(P.driveImageUrl(r.file.id)); up.push({ id: r.file.id, name: r.file.name }); folder ||= r.folder || null;
   }
@@ -487,7 +489,7 @@ export async function writeDriveDoc(db, WS, brandId, it, title, html) {
   const brand = (await db.doc(B).get()).data();
   const root = await imagesRoot(db, B, brand);
   if (!root) throw new Error('مفيش فولدر منتجات للبراند على الدرايف.');
-  const r = await relayCall({ action: 'driveDoc', root, sku: it.sku || it.id, name: it.name || '', title, html });
+  const r = await driveCall(brandId, { action: 'driveDoc', root, sku: it.sku || it.id, name: it.name || '', title, html });
   if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
   return { url: r.url, folder: r.folder || null };
 }

@@ -45,6 +45,11 @@ function google(b) {
   return [row('gsc', '🔎', 'سيرش كونسول', s.gscSite), row('ga', '📈', 'أناليتكس', s.gaProperty)];
 }
 
+function drive(b) {
+  const d = b.storage.drive, q = d.quota, full = q?.limit && q.used / q.limit >= .9;
+  return [{ id: 'drive', icon: '☁️', name: 'درايف البراند', go: 'drive', ...(d.error ? { st: 'warn', text: d.error } : full ? { st: 'warn', text: 'المساحة قربت تخلص' } : { st: 'ok', text: d.email }) }];
+}
+
 // data: { platforms, conns, oneup } وأي واحدة null = القراية فشلت
 export function brandStatus(b, data = {}) {
   const on = id => b.modules?.[id]?.enabled === true;
@@ -53,7 +58,8 @@ export function brandStatus(b, data = {}) {
     { id: 'social', name: 'السوشيال', note: on('inbox') ? '' : 'قسم «السوشيال» مش مفعّل للبراند ده', rows: social(b, data.conns, data.oneup) },
     { id: 'ads', name: 'الإعلانات', note: on('ads') ? '' : 'قسم «الإعلانات» مش مفعّل للبراند ده', rows: ads(b, data.platforms) },
     { id: 'google', name: 'جوجل', note: on('seo') ? '' : 'قسم «السيو» مش مفعّل للبراند ده', rows: google(b) },
-  ];
+    b.storage?.drive && { id: 'files', name: 'الملفات', rows: drive(b) },
+  ].filter(Boolean);
   const all = groups.flatMap(g => g.rows), n = st => all.filter(r => r.st === st).length;
   return { groups, ok: n('ok'), warn: n('warn'), off: n('off'), unknown: n('unknown') };
 }
