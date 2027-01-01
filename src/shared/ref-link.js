@@ -9,7 +9,7 @@ export function refAsk(u) {
   return h === 'tiktok' ? /^\/(v[tm]\/|t\/)?[\w-]{6,}\/?$/.test(p) && /^v[tm]\./.test(x.hostname) || /^\/t\/[\w-]+/.test(p) || /\/(video|photo)\/\d+/.test(p)
     : h === 'snapchat' ? /\/spotlight\/[\w-]{20,}/.test(p) || /^\/t\/[\w-]+/.test(p) || x.hostname.startsWith('t.') : h === 'pin' ? p.length > 3 : /\/pin\/[\w-]+/.test(p);
 }
-// لينك بحث (بنترست، يوتيوب): كلمات البحث، والمنصة بتجيب أول نتايجه. null = مش بحث
+// لينك بحث (بنترست، يوتيوب): كلمات البحث. null = مش بحث
 export function refFind(u) {
   const x = parse(u); if (!x) return null; const q = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   if (refHost(u) === 'pinterest' && /^\/search\//.test(x.pathname)) return q(x.searchParams.get('q')) ? { net: 'pin', q: q(x.searchParams.get('q')) } : null;
@@ -24,4 +24,7 @@ const said = line => [...line.matchAll(SAID)].map(m => { const q = m[2].replace(
   return (/^(يوت|you)/i.test(m[1]) ? 'https://www.youtube.com/results?search_query=' : 'https://www.pinterest.com/search/pins/?q=') + encodeURIComponent(q); }).filter(Boolean);
 // لينكات المرجع المكتوبة في القطعة، حتى لو قبلها كلام («بنترست: https://…»)
 export const linksOf = p => [...new Set(String(p?.link || '').split('\n').flatMap(l => l.match(/https?:\/\//) ? l.match(/https:\/\/[^\s<>"]+/g) || [] : said(l)))];
-export const refLinks = p => linksOf(p).filter(u => refAsk(u) || refFind(u)).slice(0, 6);
+// البحث مش مرجع: نتيجته بتتكتب كلام بحث ولينك بس، ومابتتجابش صورة منها (كانت بتطلع صور مالهاش علاقة بالفكرة وعليها «مرجع»)
+export const refLinks = p => linksOf(p).filter(refAsk).slice(0, 6);
+// القطعة مرجعها كلام بحث بس، من غير ولا لينك لحاجة بعينها: { url, net, q }
+export function onlySearch(p) { const l = linksOf(p), s = l[0] && refFind(l[0]); return s && l.every(refFind) ? { url: l[0], ...s } : null; }

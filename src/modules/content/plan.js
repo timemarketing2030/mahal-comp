@@ -12,8 +12,7 @@ import * as M from './plan-model.js';
 import { WORK_TAG, workFiles } from './work-model.js';
 import * as TM from './times.js';
 import { captionTools } from './caption-tools.js';
-import { linksOf } from '../../shared/ref-link.js';
-import { look, linkBtn, folderBtn } from './work.js';
+import { look, refBtn, folderBtn } from './work.js';
 import { storefront } from '../products/model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
 
@@ -214,6 +213,8 @@ export async function render(ctx) {
           const err = M.sendError(rows, mk, { friday: fridayOk }); if (err) { msg.textContent = '⚠️ ' + err; return; }
           const up = M.toUpload(rows), np = prods.length ? M.noProductRows(rows) : [];
           if (np.length && !await uiConfirm(`${np.length} منشور من غير منتج. تبعتهم كده؟\nسطر ${np.slice(0, 12).join('، ')}${np.length > 12 ? '…' : ''}. اختار المنتج من «🏷️ اختار المنتج» في السطر، أو «بدون منتج» لو المنشور مالوش منتج.`, { ok: 'كمّل من غير منتج', cancel: 'ارجع أختار' })) return;
+          const nr = M.searchRefRows(rows);
+          if (nr.length && !await uiConfirm(`${nr.length} منشور مرجعهم كلام بحث من غير لينك. تبعتهم كده؟\nسطر ${nr.slice(0, 12).join('، ')}${nr.length > 12 ? '…' : ''}. اللي هيراجع والمصمم مش هيشوفوا صورة للمرجع. حط في «لينك مرجع» لينك الصورة أو الفيديو نفسه.`, { ok: 'كمّل من غير لينكات', cancel: 'ارجع أحط لينكات' })) return;
           if (!await uiConfirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`, { ok: 'ابعت للمراجعة' })) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
           try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up, ...(adding ? { add: true } : {}) }); if (adding) await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { sent: true }).catch(() => {}); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; redo = ''; await draw(); }
@@ -309,7 +310,7 @@ export async function render(ctx) {
         i.caption || i.brief ? h('div', { class: 'small pre' }, h('b', {}, 'الكابشن: '), String(i.caption || i.brief)) : null,
         i.how_to_apply ? h('div', { class: 'small muted' }, '📝 ', String(i.how_to_apply)) : null,
         h('div', { class: 'ff-files' }, edit ? h('button', { class: 'btn small', onclick: () => edit(i) }, '✏️ عدّل') : null,
-          linkBtn(/^https?:/.test(String(i.link || '').trim()) ? i.link : linksOf(i)[0], '🔗 المرجع'),
+          refBtn(i),
           folderBtn(i))));
       const byDate = l => l.slice().sort((a, b) => (M.day(a.publish_date) || '9').localeCompare(M.day(b.publish_date) || '9') || String(a.id).localeCompare(String(b.id)));
       const draftOf = (draft, i) => draft.find(r => Number(r.n) === parseInt(String(i.id).split('-').pop(), 10));

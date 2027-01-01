@@ -1,5 +1,6 @@
 // الخطة الشهرية في استوديو المحتوى: المنطق الصافي (من غير واجهة) عشان يتجرب لوحده.
 // نفس قواعد الاستوديو: المسودة سطور (PL_F)، والإرسال بيحوّلها لشكل الرفع (planUpload)، والجمعة والتاريخ برّه الشهر ممنوعين.
+import { onlySearch } from '../../shared/ref-link.js';
 export const PL_F = ['date', 'type', 'product', 'design', 'tov', 'caption', 'subtitle', 'ref', 'shoot', 'notes'];
 export const PL_TYPES = ['بوست', 'ريل', 'ستوري', 'كاروسيل'];
 export const SH_DRAFT = 'مسودات الخطة', SH_ARCH = 'أرشيف الخطط';
@@ -81,6 +82,8 @@ export function toUpload(rows) {
 export const uploadable = rows => rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product));
 // السطور اللي ليها نوع ولسه مفيش فيها كلام (زي سطور «وزّع الشهر» قبل ما تتكتب): مابتتبعتش، فالخطة تبقى ناقصة. بترجّع أرقام السطور
 export const emptyRows = rows => rows.map((r, k) => r.type && !uploadable([r]).length ? k + 1 : 0).filter(Boolean);
+// منشورات مرجعها كلام بحث بس («بنترست: منتج تقني») من غير لينك صورة أو فيديو بعينه: تنبيه قبل الإرسال مش منع
+export const searchRefRows = rows => rows.map((r, k) => onlySearch({ link: r.ref }) ? k + 1 : 0).filter(Boolean);
 // منشورات من غير منتج ومن غير ما الكاتب يختار «بدون منتج» (الستوري برّه): تنبيه قبل الإرسال مش منع. بترجّع أرقام السطور
 export const noProductRows = rows => rows.map((r, k) => r.type && r.type !== 'ستوري' && !r.product && !r.noProduct ? k + 1 : 0).filter(Boolean);
 // ليه الخطة ماينفعش تتبعت دلوقتي ('' = تمام)

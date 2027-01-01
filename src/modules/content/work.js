@@ -2,7 +2,7 @@
 import { h } from '../../core/ui.js';
 import { viewFiles } from '../../core/file-view.js';
 import { askLight } from '../../core/light-media.js';
-import { linksOf } from '../../shared/ref-link.js';
+import { linksOf, onlySearch } from '../../shared/ref-link.js';
 import { fileView, inApp, needLight, workFiles, rawFiles, refFiles, lookOf, WORK_TAG, RAW_TAG } from './work-model.js';
 
 const ICON = { video: '🎬', image: '🖼️', file: '📄' };
@@ -56,13 +56,17 @@ export const look = (p, ctx, o) => live(p, () => face(p, ctx, o));
 function face(p, ctx, { cls = '', blank = '', tag = '', onopen, day = '' } = {}) {
   const l = lookOf(p), f = l?.files[0], [text, tone] = ({ work: WORK_TAG, raw: RAW_TAG })[l?.how]?.[p.stage] || [];
   // مفيش شغل ولا مرجع: بيتقال صريح، وصورة المنتج مابتبانش مكان الشغل (قرار اسلام)
-  const ref = f ? '' : linksOf(p)[0], img = f ? pic(f) : h('span', { class: 'pg-e' }, h('span', { 'aria-hidden': 'true' }, blank || (String(p.needs_shoot) === 'لا' ? '🎨' : '🎥')), ref ? h('a', { href: ref, target: '_blank', rel: 'noopener', draggable: 'false', onclick: e => e.stopPropagation() }, '🔗 افتح المرجع') : h('small', {}, p.stage === 'new' ? 'من غير مرجع' : 'لسه مفيش شغل')), from = h('span', { class: 'pg-from', hidden: !FROM[l?.how] }, FROM[l?.how] || '');
+  const ref = f ? '' : linksOf(p)[0], find = ref && onlySearch(p), img = f ? pic(f) : h('span', { class: 'pg-e' }, h('span', { 'aria-hidden': 'true' }, blank || (String(p.needs_shoot) === 'لا' ? '🎨' : '🎥')), ref ? h('a', { href: ref, target: '_blank', rel: 'noopener', draggable: 'false', onclick: e => e.stopPropagation() }, find ? [searchLabel(find), h('small', { class: 'no-dialect' }, find.q)] : '🔗 افتح المرجع') : h('small', {}, p.stage === 'new' ? 'من غير مرجع' : 'لسه مفيش شغل')), from = h('span', { class: 'pg-from', hidden: !FROM[l?.how] }, FROM[l?.how] || '');
   const run = () => cls.includes('wk-mini') ? viewFiles(l.files, f.id) : playIn(box, f, l.files); // الخانة الصغيرة جدًا بتكبّر على طول
   const box = h('div', { class: `wk ${cls}${l?.how === 'work' ? '' : l?.how === 'raw' ? ' raw' : ' soft'}`, onclick: e => { if (onopen) return; if (l) { e.stopPropagation(); f.kind === 'video' ? run() : viewFiles(l.files, f.id); } } }, img,
     day ? h('span', { class: 'pg-d' }, day) : null, l?.files.length > 1 && l.how === 'work' ? h('span', { class: 'wk-n' }, `${l.files.length} 🖼️`) : null, from, text ? h('span', { class: 'wk-tag ' + tone }, tag || text) : null,
     f?.kind === 'video' ? playBtn(run) : null);
   return box;
 }
+// المرجع كلام بحث مش لينك لحاجة بعينها: بيتقال كده صريح
+const searchLabel = f => f.net === 'yt' ? '🔎 بحث يوتيوب' : '🔎 بحث بنترست';
+// زرار المرجع: بيفتح اللينك، أو البحث باسمه
+export function refBtn(p) { const f = onlySearch(p), u = String(p.link || '').trim(); return f ? linkBtn(f.url, [searchLabel(f) + ': ', h('span', { class: 'no-dialect' }, f.q)], 'المرجع') : linkBtn(/^https?:/.test(u) ? u : linksOf(p)[0], '🔗 المرجع'); }
 // خانة القطعة في أي شبكة: الصورة واليوم والحالة والعنوان. الضغطة بتفتح كارتها، و▶ بيشغّل الفيديو في مكانه
 export function workCell(p, ctx, { day, title, sub, note, tag, late, blank, quick, onclick }) {
   return h('div', { class: 'pg-c' + (late ? ' late' : ''), onclick }, look(p, ctx, { cls: 'pg-p', day, tag, blank, onopen: true }), h('div', { class: 'pg-x' },
