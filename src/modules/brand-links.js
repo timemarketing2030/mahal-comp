@@ -22,7 +22,7 @@ export function linkNotice(k) {
   return h('p', { class: v === 'ok' ? 'small ok' : 'small err' }, v === 'ok'
     ? n === 1 ? '✅ اتربط الحساب.' : `✅ اتربطت. لقينا ${n} حساب، علّم على اللي يخص البراند.` : `⚠️ الربط ماكملش: ${q.get('m') || ''}`);
 }
-const opener = (label, ready, start, redraw) => { const b = h('button', { type: 'button', class: 'primary', disabled: !ready, onclick: async () => {
+export const opener = (label, ready, start, redraw) => { const b = h('button', { type: 'button', class: 'primary', disabled: !ready, onclick: async () => {
   b.disabled = true;
   try { if (await openLink(async () => (await start()).url, { redraw }) === 'here') { b.textContent = 'بيفتح صفحة الموافقة…'; return; } } catch (e) { uiError(e.message); }
   b.disabled = false; } }, label); return b; };

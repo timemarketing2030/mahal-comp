@@ -6,6 +6,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
+import { driveCall } from './gdrive.js';
 import * as B from './backup-model.js';
 import { bundleForBackup } from './platform-pii.js';
 import * as INF from './influencers-model.js';
@@ -48,6 +49,7 @@ async function walk(col, rel, groups, depth = 0, skip = new Set()) {
   }
 }
 
+const HIDE = /^(transactions|expenses|m\/accounting|m\/products\/costs)\b/;
 async function brandTabs(brandId) {
   const ref = db().doc(`${WS}/brands/${brandId}`);
   const brand = (await ref.get()).data() || {};
@@ -76,7 +78,9 @@ async function brandTabs(brandId) {
     const t = B.toTable(g.docs, { withPath: g.multi || g.rel.includes('*') });
     push({ tab: name, header: t.header, rows: t.rows }, g.rel, { truncated: t.truncated });
   }
-  return { tabs, index, sheetId: brand.storage?.sheet?.id || null, name: brand.name || brandId };
+  const copy = brand.storage?.drive && brand.storage.copySheet?.id || null; // البراند رابط درايفه: نسخة من الباك أب عنده
+  const closed = copy && (await db().collection(`${WS}/members`).get()).docs.some(d => d.data().brands?.[brandId]?.ownerOff?.includes('accounting')); // الحسابات مقفولة عن مالك البراند: ماتروحش درايفه
+  return { tabs, index, sheetId: brand.storage?.sheet?.id || null, name: brand.name || brandId, copy, hide: closed ? new Set(index.filter(x => HIDE.test(x.source)).map(x => x.tab)) : new Set() };
 }
 
 async function platformTabs() {
@@ -120,6 +124,13 @@ async function write(id, built) {
     }
     status.ok = !status.failed.length;
   }
+  if (built.copy) {
+    status.copy = { ok: true, error: null };
+    for (const part of B.batches([B.indexTab(built.index.filter(x => !built.hide.has(x.tab)), at), ...built.tabs.filter(t => !built.hide.has(t.tab))])) {
+      const r = await driveCall(id, { action: 'backupTabs', sheetId: built.copy, tabs: part }, { timeoutMs: 300000 }).catch(e => ({ ok: false, error: e.message }));
+      if (!r?.ok) { status.copy = { ok: false, error: r?.error || 'الدرايف ماردّش صح.' }; break; }
+    }
+  } else status.copy = null;
   status.ms = Date.now() - started;
   status.index = built.index.slice(0, 200);
   await db().doc(`${WS}/backup/${id}`).set(status, { merge: true });

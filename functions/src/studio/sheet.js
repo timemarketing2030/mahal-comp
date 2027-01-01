@@ -3,7 +3,7 @@
 // التسجيل: brands/<b>/m/studio/planSheets/<YYYY-MM> { id, url, by, at, state, locked } (الكتابة من هنا بس).
 import { HttpsError } from 'firebase-functions/v2/https';
 import { modRole } from '../roles.js';
-import { relayCall } from '../salla-http.js';
+import { driveCall } from '../gdrive.js';
 
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // عناوين أعمدة الشيت اللي السيرفر بيدوّر بيها (نفس SHEET_HEADS في plan-model.js، وفيه اختبار بيتأكد)
@@ -20,7 +20,7 @@ export async function syncPlanSheet(db, WS, brandId, month, st) {
   if (!st || !/^\d{4}-\d{2}$/.test(String(month || ''))) return null;
   const saved = (await db.doc(`${WS}/brands/${brandId}/m/studio/planSheets/${month}`).get()).data();
   if (!saved?.id) return null;
-  const r = await relayCall({ action: 'sheetState', id: saved.id, ensure: HEADS.ensure, beforeHead: HEADS.rid, stateHead: HEADS.state, state: st.state, lock: !!st.lock }, { timeoutMs: 60000 }).catch(e => ({ ok: false, error: e.message }));
+  const r = await driveCall(brandId, { action: 'sheetState', id: saved.id, ensure: HEADS.ensure, beforeHead: HEADS.rid, stateHead: HEADS.state, state: st.state, lock: !!st.lock }, { timeoutMs: 60000 }).catch(e => ({ ok: false, error: e.message }));
   if (r?.ok) await db.doc(`${WS}/brands/${brandId}/m/studio/planSheets/${month}`).set({ state: st.state, locked: !!st.lock, stateAt: new Date().toISOString() }, { merge: true });
   return r;
 }
@@ -56,7 +56,7 @@ export function planSheetHandler(db, WS) {
       if (!root) throw new HttpsError('failed-precondition', 'فولدر الدرايف للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).');
       const members = (await db.collection(`${WS}/members`).get()).docs.map(d => ({ email: d.id, ...d.data() }));
       const name = `خطة ${MONTHS[+month.slice(5, 7) - 1]} ${month.slice(0, 4)}`;
-      const r = await relayCall({ action: 'sheetMake', folderId: root, path: ['الاستوديو', 'خطط الشهور'], name, header: layout ? layout.header : header, rows: layout ? [] : rows, layout: layout || null, products: layout ? (products || []) : null,
+      const r = await driveCall(brandId, { action: 'sheetMake', folderId: root, path: ['الاستوديو', 'خطط الشهور'], name, header: layout ? layout.header : header, rows: layout ? [] : rows, layout: layout || null, products: layout ? (products || []) : null,
         replaceId: remake ? saved.id : null, lists: lists || {}, hide: hide || [], editors: editorsOf(members, brandId) }, { timeoutMs: 170000 })
         .catch(e => ({ ok: false, error: e.message }));
       if (!r?.ok || !r.id) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أعمل الشيت. (اتأكد إن إضافة sheetMake اتحطت في الوسيط)');
@@ -66,7 +66,7 @@ export function planSheetHandler(db, WS) {
     }
     if (action === 'read') {
       if (!saved?.id) throw new HttpsError('failed-precondition', 'لسه مفيش شيت للشهر ده. اضغط «شيت الخطة» الأول.');
-      const r = await relayCall({ action: 'sheetRead', id: saved.id, fillHead: HEADS.rid, ensure: saved.locked ? null : HEADS.ensure }, { timeoutMs: 120000 }).catch(e => ({ ok: false, error: e.message }));
+      const r = await driveCall(brandId, { action: 'sheetRead', id: saved.id, fillHead: HEADS.rid, ensure: saved.locked ? null : HEADS.ensure }, { timeoutMs: 120000 }).catch(e => ({ ok: false, error: e.message }));
       if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أقرا الشيت.');
       return { values: r.values || [], url: saved.url };
     }

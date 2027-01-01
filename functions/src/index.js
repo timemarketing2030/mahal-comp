@@ -29,6 +29,8 @@ import { orderOrigin } from './order-origin.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
+import { brandCall, driveCall } from './gdrive.js';
+import { brandDrive } from './brand-drive.js';
 import { APP_ORIGINS } from './origins.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
@@ -139,15 +141,16 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   // ووكومرس «اربط بضغطة»: بعد ما المدير يوافق في ووردبريس، ووكومرس بيبعت المفاتيح هنا لوحده
   // منصات الإعلانات بترجع هنا بعد موافقة المدير (OAuth)، بكود بنبدّله بتوكن
   if (parts[0] === 'oauth') {
-    let back = '', soc = false;
+    let back = '', soc = false, drv = false;
     try {
       const st = await oauthState(String(req.query.state || ''));
-      back = st.scope ? `#/${st.scope}/brandadmin` : `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:');
+      back = st.scope ? `#/${st.scope}/brandadmin` : `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:'); drv = st.platform === 'drive';
       if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
       if (st.platform.startsWith('social:')) { const n = await socialFinish(st, String(req.query.code)); res.redirect(`${APP_URL}?soc=ok&n=${n}${back}`); return; }
+      if (drv) { const n = await bdrive.finish(st, String(req.query.code)); res.redirect(`${APP_URL}?drive=ok${n.moving ? '&moving=1' : ''}${back}`); return; }
       const r = await adConnect(st.platform, String(req.query.code), st.by, st.scope || null);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
-    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${drv ? 'drive' : soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
   }
   // رجوع موافقة ووردبريس على تعديل المقالات من المنصة
@@ -630,7 +633,9 @@ export const provisionBrand = onCall({ region: 'europe-west1', timeoutSeconds: 1
   try { r = await relayCall({ action: 'provisionBrand', brandId, name: brand.name }); }
   catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
   if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أعمل الفولدرات.');
-  const storage = { folder: r.folder, products: r.products, content: r.content, backup: r.backup, sheet: r.sheet, at: new Date().toISOString(), autoShare: brand.storage?.autoShare === true };
+  // درايف البراند مربوط: فولدرات المنصة بتفضل القديمة وشيت الباك أب، والشغل على فولدرات درايفه
+  const st = brand.storage || {}, mine = { folder: r.folder, products: r.products, content: r.content, backup: r.backup };
+  const storage = st.drive ? { ...st, central: { ...st.central, ...mine }, sheet: r.sheet } : { folder: r.folder, products: r.products, content: r.content, backup: r.backup, sheet: r.sheet, at: new Date().toISOString(), autoShare: brand.storage?.autoShare === true };
   await ref.update({ storage });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: اتعمل فولدر الدرايف وشيت الباك أب`, brandId, by: email, at: new Date() });
   try { await syncBrandShares(brandId, storage); } catch (e) { console.warn('shares', e.message); }
@@ -656,7 +661,7 @@ async function syncBrandShares(brandId, storage) {
     folders[key] = { id: storage[key].id, editors, viewers };
   }
   folders.backup = { id: storage.backup.id, editors: [], viewers: members.filter(m => m.isOwner || m.isAdmin).map(m => m.email) };
-  const r = await relayCall({ action: 'syncShares', folders });
+  const r = await driveCall(brandId, { action: 'syncShares', folders, known: members.map(m => m.email) });
   if (!r?.ok) throw new Error(r?.error || 'sync failed');
   await db.doc(`${WS}/brands/${brandId}`).update({ 'storage.sharedAt': new Date().toISOString() });
   return r;
@@ -1150,13 +1155,13 @@ async function sendSalesReport(brandId, kind, report, by) {
 }
 // رأي عميل واحد لفولدر المكتبة على الدرايف، ومرة واحدة لكل رأي
 async function uploadReview(brandId, id, it, by) {
-  const folderId = folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder);
+  const own = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.storage, folderId = own?.drive ? own.content.id : folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder); // درايف البراند: «المحتوى/آراء العملاء»
   if (!folderId) throw Object.assign(new Error('فولدر مكتبة الآراء مش متحدد في قواعد البراند.'), { status: 412 });
   const lock = db.doc(`${WS}/counters/lib_${brandId}_${id}`), prev = (await lock.get()).data();
   if (prev?.link) return { link: prev.link, dup: true };
   const links = [];
   for (const f of libFiles(it)) {
-    const r = await relayCall({ action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
+    const r = await driveCall(brandId, { action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
     if (!r?.ok) throw new Error(r?.error || 'الوسيط مارفعش الملف (محتاج نسخة الوسيط الجديدة؟)');
     links.push(r.url);
   }
@@ -1770,8 +1775,11 @@ export const myAccount = onCall({ region: 'europe-west1', timeoutSeconds: 60, me
 
 // قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
 const brandLog = (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() });
-export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'], log: brandLog,
-  extra: { adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: brandLog }),
+// ربط البراند بدرايفه الخاص ونسخ ملفاته ليه (brand-drive.js)
+const bdrive = brandDrive({ db, WS, HttpsError, log: brandLog, notifyUsers: (...a) => notifyUsers(...a), afterLink: (b, st) => syncBrandShares(b, st) });
+export const brandDriveTick = onSchedule({ region: 'europe-west1', schedule: 'every 5 minutes', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1 }, () => bdrive.tick());
+export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'], log: brandLog,
+  extra: { ...bdrive.actions, adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: brandLog }),
     ...traitsSetup({ db, WS, HttpsError, log: brandLog, seesAccounting: (m, b) => modRole(m, b, 'accounting') === 'manager' }) } }));
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
@@ -3088,10 +3096,10 @@ async function taskFileRun(me, d, id) {
   if (d.action === 'link' || d.action === 'pull') {
     const old = from ? (t.files || []).find(f => f.id === from) || bad('اللينك ده اتشال من المهمة. حدّث الصفحة.') : null, url = cleanUrl(old ? old.url : d.url), no = urlBlock(url); if (no) bad(no);
     if (driveRef(url)) {
-      const { rows, skip } = await linkFiles(url, old?.by || me.email, t.files || []).catch(e => bad(e.message));
+      const { rows, skip } = await linkFiles(url, old?.by || me.email, t.files || [], brandCall(t.brandId)).catch(e => bad(e.message));
       if (d.action === 'link') return { pull: rows.map(({ id: file, name, size }) => ({ file, name, size })), skip };
       const r = rows.find(x => x.id === d.file) || bad('الملف ده مابقاش في اللينك.');
-      return pullOne(id, r, { from, last: d.last === true, put, slot: isSite(t) ? slotName(`${r.path}/${r.name}`) : '', who: old ? { by: old.by, byName: old.byName } : mine });
+      return pullOne(id, r, { brandId: t.brandId, from, last: d.last === true, put, slot: isSite(t) ? slotName(`${r.path}/${r.name}`) : '', who: old ? { by: old.by, byName: old.byName } : mine });
     }
     if (d.action === 'pull' || old) bad('اللينك ده مش لينك درايف.');
     return { files: await put(l => addFile(l, { id: fid, type: 'link', url, name: String(d.name || '').trim().slice(0, 80) || new URL(url).hostname.replace(/^www\./, ''), ...mine, at })) };
@@ -3135,13 +3143,13 @@ async function keepFile(id, fid, { name, type, n, up, buf, by, thumb }) {
   return { url: url(`task/${id}/${fid}`), thumb: has ? url(`task/${id}/${fid}.thumb`) : '' };
 }
 // ملف واحد من لينك الدرايف على المهمة (drive-pull.js). الأكبر من حد المنصة بيفضل على الدرايف وبيتعرض منه
-async function pullOne(id, r, { from, last, put, slot, who }) {
+async function pullOne(id, r, { brandId, from, last, put, slot, who }) {
   const fid = randomUUID(), name = chat.cleanFileName(r.name), n = partsOf(r.size), up = randomUUID(), at = new Date().toISOString();
   const base = { id: fid, name, src: r.id, ...(r.w ? { w: r.w, h: r.h } : {}), ...(slot ? { slot } : {}), ...who, at };
   if (r.big) return { files: await put(l => addPulled(l, { ...base, type: 'link', url: `https://drive.google.com/file/d/${r.id}/view` }, from, last)) };
   let one = null, kept;
   try {
-    const thumb = await pullBytes(r, async (i, buf) => { if (n === 1) one = buf; else await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/parts/${up}/${i}`).save(buf, { resumable: false }); });
+    const thumb = await pullBytes(r, async (i, buf) => { if (n === 1) one = buf; else await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/parts/${up}/${i}`).save(buf, { resumable: false }); }, brandCall(brandId));
     kept = await keepFile(id, fid, { name, type: r.type, n, up, buf: one, by: who.by, thumb });
   } catch (e) {
     await getStorage().bucket(CHAT_BUCKET).deleteFiles({ prefix: `task/${id}/parts/${up}/`, force: true }).catch(() => {});
@@ -4166,7 +4174,7 @@ export const studioMedia = onCall({ region: 'europe-west1', timeoutSeconds: 900,
   else { const l = (await db.collection(`${base}/rows`).where('s', '==', 'مكتبة الميديا').get()).docs.map(d => d.data()).sort((a, b) => a.o - b.o), head = l[0]?.v || [], at = k => head.indexOf(k), r = l.slice(1).find(x => String(x.v?.[at('file_id')]) === file)?.v;
     if (r) refs.files = [{ id: file, name: String(r[at('name')] || ''), mime: String(r[at('mime')] || ''), size: Number(r[at('size')]) || 0 }]; }
   const ref = id => db.doc(`${base}/media/${id}`), b = getStorage().bucket(CHAT_BUCKET);
-  const io = { relay: relayCall, sharp: (await import('sharp')).default,
+  const io = { relay: brandCall(brandId), sharp: (await import('sharp')).default,
     find: async (query, site) => webSearch({ query, domains: [site], range: '', images: true, key: (await db.doc(`${WS}/secrets/_websearch`).get()).data()?.apiKey || '' }), get: async id => (await ref(id).get()).data() || null, set: (id, d) => ref(id).set(d),
     lock: id => db.runTransaction(async tx => { const d = (await tx.get(ref(id))).data(); if (d?.busy && Date.now() - Date.parse(d.busy) < 15 * 6e4) return false; tx.set(ref(id), { id, busy: new Date().toISOString() }, { merge: true }); return true; }),
     save: async (path, src, type) => { const token = randomUUID(), meta = { contentType: type, metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by: email } } };

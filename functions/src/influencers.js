@@ -6,6 +6,7 @@ import { onCall, HttpsError } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
+import { driveCall } from './gdrive.js';
 import * as M from './influencers-model.js';
 import { fetchVideoStats, platformOf, fetchProfileStats, profileSupported } from './video-stats.js';
 import { modRole } from './roles.js';
@@ -230,7 +231,7 @@ export const influencerUploadStart = onCall({ region: 'europe-west1', timeoutSec
   if (!root) throw new HttpsError('failed-precondition', 'فولدر الدرايف للبراند ده لسه مااتعملش (الإدارة ← البراند ← الملفات والباك أب).');
   const p = personId ? (await db().doc(`${B}/m/influencers/people/${personId}`).get()).data() : null;
   let r;
-  try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['البلوجرز', p?.name || 'عام'], name: String(name).slice(0, 200), mime: mime || 'application/octet-stream', size, origin: APP_ORIGINS.includes(origin) ? origin : null }); }
+  try { r = await driveCall(brandId, { action: 'uploadStart', folderId: root, path: ['البلوجرز', p?.name || 'عام'], name: String(name).slice(0, 200), mime: mime || 'application/octet-stream', size, origin: APP_ORIGINS.includes(origin) ? origin : null }); }
   catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
   if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أبدأ الرفع. (اتأكد إن إضافة uploadStart اتحطت في الوسيط)');
   return { url: r.url, folder: r.folder };
@@ -241,7 +242,7 @@ export const influencerUploadChunk = onCall({ region: 'europe-west1', timeoutSec
   const role = await roleOf(req.auth, brandId);
   if (role === 'viewer') throw new HttpsError('permission-denied', 'الرفع للمنسق أو مدير القسم.');
   if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\//.test(String(url || ''))) throw new HttpsError('invalid-argument', 'لينك رفع غلط.');
-  const r = await relayCall({ action: 'uploadChunk', url, offset, total, data, query }).catch(e => ({ ok: false, error: e.message }));
+  const r = await driveCall(brandId, { action: 'uploadChunk', url, offset, total, data, query }).catch(e => ({ ok: false, error: e.message }));
   if (!r?.ok) throw new HttpsError('unavailable', r?.error || 'الجزء ماترفعش.');
   return r;
 });

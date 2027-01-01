@@ -2,11 +2,11 @@
 import { relayCall } from './salla-http.js';
 export const PART = 8 * 1024 * 1024; // لازم مضاعفات ٢٥٦ كيلو
 const URL_OK = /^https:\/\/www\.googleapis\.com\/upload\/drive\//;
-// read(start, end): البايتات من start لـ end (الاتنين داخلين). بيرجّع { id, url, folder }
-export async function putOnDrive({ root, path, name, mime, size, read }) {
+// call: بينادي درايف البراند (gdrive.js ← brandCall) أو الوسيط. read(start, end): البايتات من start لـ end (الاتنين داخلين). بيرجّع { id, url, folder }
+export async function putOnDrive({ root, path, name, mime, size, read, call = relayCall }) {
   if (!size) throw new Error(`«${name}» فاضي أو مش موجود.`);
   const type = mime || 'application/octet-stream';
-  const s = await relayCall({ action: 'uploadStart', folderId: root, path, name: String(name || 'ملف').slice(0, 200), mime: type, size }).catch(e => { throw new Error('الدرايف ماردّش: ' + e.message); });
+  const s = await call({ action: 'uploadStart', folderId: root, path, name: String(name || 'ملف').slice(0, 200), mime: type, size }).catch(e => { throw new Error('الدرايف ماردّش: ' + e.message); });
   if (!s?.ok || !URL_OK.test(String(s.url || ''))) throw new Error(s?.error || 'الدرايف مابدأش الرفع.');
   let at = 0, bad = 0;
   while (at < size) {

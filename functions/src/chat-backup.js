@@ -4,7 +4,7 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-import { relayCall } from './salla-http.js';
+import { driveCall } from './gdrive.js';
 import { parseChatId } from './chat.js';
 
 const WS = 'workspaces/mahal';
@@ -59,7 +59,7 @@ export function chunks(size, chunk = CHUNK) {
   return out;
 }
 
-async function upload(root, path, name, mime, buf, call = relayCall) {
+async function upload(root, path, name, mime, buf, call) {
   const s = await call({ action: 'uploadStart', folderId: root, path, name, mime, size: buf.length });
   if (!s?.ok || !s.url) throw new Error(s?.error || 'الوسيط ماردّش');
   let r = null;
@@ -71,7 +71,7 @@ async function upload(root, path, name, mime, buf, call = relayCall) {
   return r.file;
 }
 
-export async function backupChats({ call = relayCall, limit = 100 } = {}) {
+export async function backupChats({ call = null, limit = 100 } = {}) {
   const store = db(), bucket = getStorage().bucket(CHAT_BUCKET);
   const curRef = store.doc(`${WS}/counters/chatBackup`);
   const cursor = (await curRef.get()).data() || {};
@@ -93,7 +93,7 @@ export async function backupChats({ call = relayCall, limit = 100 } = {}) {
       try {
         if (p) {
           const [buf] = await bucket.file(p).download().catch(e => { if (e.code === 404) return [null]; throw e; });
-          if (buf) await upload(root, backupPath(scope, at), backupName(m, at), m.file.type || 'application/octet-stream', buf, call);
+          if (buf) await upload(root, backupPath(scope, at), backupName(m, at), m.file.type || 'application/octet-stream', buf, call || ((p, o) => driveCall(scope.brandId, p, o)));
           if (buf) done++;
         }
         last = at;
