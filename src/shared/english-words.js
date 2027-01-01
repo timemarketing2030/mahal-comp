@@ -11239,4 +11239,7 @@ export const WORDS = [
 ["📅 اعتمد الإضافة على خطة محتوى","📅 Approve the addition to the content plan"],
 ["الخطة اللي اتعتمدت شغالة زي ما هي، ودي قطع جديدة عليها.","The approved plan keeps running as is; these are new pieces added to it."],
 ["🗂️ ملغية أو اتقفلت من غير اعتماد ({0})","🗂️ Cancelled or closed without approval ({0})"],
+["مستنية واحد منهم: {0} (يعتمد) أو {1} (يراجع)","Waiting on one of: {0} (approves) or {1} (reviews)"],
+["خلصت مراجعة الخطة؟","Finished reviewing the plan?"],
+["القراية والتعديل لوحدهم مابيقفلوش المراجعة. دوس الزرار عشان تتسجل باسمك.","Reading and editing alone don't close the review. Press the button so it's recorded in your name."],
 ];
