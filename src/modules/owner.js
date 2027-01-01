@@ -9,6 +9,7 @@ import { recentOrders } from './order-items.js';
 import { flowSection } from './owner-flow.js';
 import { filterBar, rangeOf, pickSum, PERIODS } from './owner-filter.js';
 import { STATUS } from './orders.js';
+import { WORK, workOf, topWork } from '../shared/team-work.js';
 import { brandSuccess, successText, managersOf } from './star/brand-success.js';
 
 export const isObserver = m => !!(m?.isOwner && !m?.isAdmin);
@@ -61,6 +62,11 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-perf .tr { flex:1; height:5px; background:#223146; border-radius:3px; overflow:hidden; }
 .dash-perf .tr i { display:block; height:100%; border-radius:3px; }
 .dash-perf b { font-family:${MONO}; color:#e8eef6; min-width:2.2em; text-align:end; }
+.dash-wk { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.dash-wk div { background:#16212f; border-radius:8px; padding:6px 4px; text-align:center; font-size:.74em; color:#a9b8c9; line-height:1.3; min-width:0; overflow-wrap:anywhere; }
+.dash-wk b { display:block; font-size:1.6em; color:#e8eef6; line-height:1.2; }
+.dash-wk.all { grid-template-columns:repeat(6,minmax(0,1fr)); margin-bottom:12px; } .dash-wk.all div { background:#1b2838; padding:10px 4px; font-size:.82em; } .dash-wk.all b { font-size:1.7em; color:#5fd3b0; }
+@media (max-width:640px) { .dash-wk.all { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 .dash-warn { display:flex; flex-wrap:wrap; gap:8px; }
 .dash-warn a { background:#2a2230; border:1px solid #4a3345; color:#f3c4c4; border-radius:999px; padding:6px 12px; font-size:.85em; }
 .dash-warn a b { font-family:${MONO}; margin-inline-start:6px; }
@@ -118,8 +124,32 @@ async function dashboard({ store, member, user }, brands) {
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, h('span', {}, 'صرف الإعلانات راح فين؟ ', whereAt)), where));
 
   const team = h('div', { class: 'dash-team' }, h('div', { class: 'dash-dim' }, 'بيجيب الفريق…'));
+  // شغل كل واحد بالأرقام (اسلام 1-1-2027): مجموع كل البراندات، وبيمشي مع فلتر الفترة والبراند
+  const workAll = h('div', { class: 'dash-wk all', hidden: true }), workHead = h('div', { class: 'dash-dim', style: 'margin-bottom:8px', hidden: true }), workNote = h('div', { class: 'dash-dim', hidden: true }), slots = new Map(), works = new Map();
+  const chips = list => list.map(([k, n]) => h('div', {}, h('b', {}, n.toLocaleString('en-US')), WORK[k]));
+  let work = null;
+  const drawWork = () => {
+    const ids = brands.map(b => b.id), mine = e => workOf(work.people[e], work.brand, ids), sum = {};
+    for (const [e, el] of slots) {
+      const l = work ? mine(e) : [];
+      for (const [k, n] of l) sum[k] = (sum[k] || 0) + n;
+      el.className = l.length ? 'dash-wk' : 'st'; el.hidden = !work;
+      el.replaceChildren(...(l.length ? chips(topWork(l)) : ['مفيش شغل متسجّل في الفترة دي']));
+    }
+    const top = topWork(workOf({ '': sum }).filter(x => x[0] !== 'review'));
+    workAll.replaceChildren(...chips(top)); workAll.hidden = workHead.hidden = !top.length; workNote.hidden = !work;
+    if (work) workHead.textContent = `الفريق عمل إيه: ${work.at}، ${work.brand === 'all' && brands.length > 1 ? 'كل البراندات مع بعض' : brands.find(b => b.id === work.brand)?.name || brands[0].name}`;
+    workNote.textContent = '«تعديل» = شغل رجع له وسلّمه تاني، و«تغيير» = حاجة غيّرها بنفسه.';
+  };
+  // السيرفر القديم مايعرفش الطلب ده، فالأرقام بتستخبى من غير ما تكسر الكروت
+  const loadWork = async (range, brand, at, my) => {
+    const k = `${range.from} ${range.to}`;
+    if (!works.has(k)) { const p = store.call('teamTask', { action: 'teamWork', brandIds: brands.map(b => b.id), from: range.from, to: range.to }); p.catch(() => works.delete(k)); works.set(k, p); }
+    const r = await works.get(k).catch(() => null);
+    if (my === turn) { work = r?.people ? { people: r.people, brand, at } : null; drawWork(); }
+  };
   const teamNote = h('div', { class: 'dash-dim', style: 'margin-top:10px' });
-  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `مين داوم النهارده وأداؤه في ${mon}`, h('a', { href: '#/all/star' }, 'الموظف المثالي ←')), team, teamNote));
+  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, `مين داوم النهارده وأداؤه في ${mon}`, h('a', { href: '#/all/star' }, 'الموظف المثالي ←')), workHead, workAll, team, teamNote, workNote));
 
   const warn = h('div', { class: 'dash-warn' }, h('span', { class: 'dash-dim' }, 'بيشوف فيه حاجة واقفة…'));
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, 'محتاج متابعة', h('span', { class: 'dash-dim' }, 'الفريق بيتصرف فيها')), warn));
@@ -138,9 +168,10 @@ async function dashboard({ store, member, user }, brands) {
     const my = ++turn, { period, brand } = filter.state, range = rangeOf(filter.state, today);
     flow.only(brand);
     for (const [id, box] of lasts) box.hidden = brand !== 'all' && brand !== id;
-    if (range.error) { [...money3.map(t => t.at), whereAt].forEach(x => { x.textContent = ''; }); return blank(range.error); }
+    if (range.error) { work = null; drawWork(); [...money3.map(t => t.at), whereAt].forEach(x => { x.textContent = ''; }); return blank(range.error); }
     const at = period === 'month' ? mon : period === 'last' ? ymLabel(range.from.slice(0, 7)) : period === 'custom' ? (range.from === range.to ? dm(range.from) : `${dm(range.from)} – ${dm(range.to)}`) : PERIODS.find(p => p[0] === period)[1];
     [...money3.map(t => t.at), whereAt].forEach(x => { x.textContent = at; });
+    loadWork(range, brand, at, my);
     if (!accs.length || (brand !== 'all' && !accs.some(b => b.id === brand))) return blank('الحسابات مش متفعّلة هنا.');
     money3.forEach(t => { t.v.textContent = '··'; t.s.textContent = ' '; t.el.classList.remove('good', 'bad'); });
     where.replaceChildren(h('div', { class: 'dash-dim' }, 'بيحسب…'));
@@ -191,9 +222,11 @@ async function dashboard({ store, member, user }, brands) {
       return h('div', { class: 'dash-p' + (on(m) ? '' : ' off') },
         h('div', { class: 'nm' }, h('span', {}, h('i', { class: 'dash-dot' }), m.name || m.email), p?.rank && p.rank <= 3 ? h('span', {}, ['🥇', '🥈', '🥉'][p.rank - 1]) : null),
         h('div', { class: 'st' }, on(m) ? `دخل ${hm(first[e])} · ${Math.round(secs[e] / 60)} دقيقة شغل` : 'مادخلش النهارده'),
+        (slots.set(e, h('div', { hidden: true })), slots.get(e)),
         !p && mine.length ? null : perfBar('الأداء', p?.score),
         mine.map(s => [perfBar('نجاح ' + s.brandName, s.score), h('div', { class: 'st' }, successText(s))]));
     }));
+    drawWork();
     if (!staff.length) team.replaceChildren(h('div', { class: 'dash-dim' }, 'مفيش فريق متسجل لسه.'));
   }).catch(() => team.replaceChildren(h('div', { class: 'dash-dim' }, 'الفريق مش متاح دلوقتي.')));
 
