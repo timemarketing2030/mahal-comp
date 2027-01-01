@@ -3,7 +3,7 @@ import { h } from './ui.js';
 import { uiError } from './dialog.js';
 import { askChanges } from './work-chat.js';
 import { approved } from './task-land.js';
-import { taskStage, msOf } from '../shared/task-stage.js';
+import { taskStage, msOf, selfClosed } from '../shared/task-stage.js';
 import { kidsList } from './task-link.js';
 import { marked, pulledOk } from './task-files.js';
 import { judgeStep } from '../shared/task-crew.js';
@@ -50,7 +50,7 @@ export function markViewed(store, user, tasks) {
 // لو ليها متابع: 'follow' = مرحلته، 'final' = الاعتماد النهائي (task-crew.js)
 const boss = m => !!(m?.isOwner || m?.isAdmin);
 const heads = (t, member) => !!(!!member?.brands?.[t.brandId]?.manager || (member?.brands?.[t.brandId]?.secretary === true && !(member.brands[t.brandId].secretaryOff || []).includes('judge') && t.module !== 'accounting') || member?.brands?.[t.brandId]?.modules?.[t.module] === 'manager');
-export const canJudge = (t, member, me) => judgeStep(t, me, { judge: heads(t, member), boss: boss(member) });
+export const canJudge = (t, member, me) => selfClosed(t) ? null : judgeStep(t, me, { judge: heads(t, member), boss: boss(member) });
 // big: زرارين بالكلام (كارت «مستني اعتمادك») بدل العلامات
 export function judgeBtns(store, t, after, big = false, step = '') {
   const first = step === 'follow'; // المتابع: بعد اعتماده بتروح للي نزّلها

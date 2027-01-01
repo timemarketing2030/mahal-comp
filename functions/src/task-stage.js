@@ -6,6 +6,12 @@ export const msOf = v => (v == null ? 0 : v.toMillis ? v.toMillis() : v.toDate ?
 const isoOf = v => { const m = msOf(v); return m ? new Date(m).toISOString() : null; };
 export const stageTimes = t => Object.fromEntries(STAGE_TIMES.filter(k => t[k]).map(k => [k, isoOf(t[k])]));
 
+// بتتقفل من مكان الشغل نفسه (أو لوحدها)، فمفيش حد بيعتمدها. selfClose = نفس العلامة في القوايم اللي مابتبعتش ref
+const SELF_CLOSE = ['plan', 'pieceEdit', 'socialHand', 'handoff', 'escalation', 'infScripts', 'push-setup'];
+export const selfClosed = t => !!t?.selfClose || SELF_CLOSE.includes(t?.ref?.kind);
+// خلصت وفعلًا فيه حد لازم يعتمدها: متابع، أو اللي اتبعتله الشغل، أو شخص تاني نزّلها (مش المنصة ولا المساعد ولا هو لنفسه)
+export const needsOk = t => !!t?.done && !t.approvedAt && !t.cancelled && !selfClosed(t) && !!(t.follow || (t.reviewers || []).some(Boolean) || (String(t.by || '').includes('@') && t.by !== t.assignee));
+
 // { key, icon, label, since, at? }: since = من امتى واقفة في المرحلة دي، at = المهمة الفرعية اللي واقف عندها
 export function taskStage(t) {
   const S = t.steps || [], n = S.filter(s => s.done).length, cur = S.find(s => !s.done)?.text || '';
@@ -13,6 +19,7 @@ export function taskStage(t) {
   if (t.cancelled) return { key: 'cancelled', icon: '🚫', label: 'اتلغت', since: 0 };
   if (t.approvedAt) return { key: 'approved', icon: '👍', label: 'اتعتمدت', since: msOf(t.approvedAt) };
   if (t.done && t.followOkAt) return { key: 'done', icon: '👁️', label: 'المتابع اعتمدها ومستنية الاعتماد النهائي', at: t.byName || '', since: msOf(t.followOkAt) };
+  if (t.done && !needsOk(t)) return { key: 'done', icon: '✅', label: 'خلصت', since: msOf(t.doneAt) };
   if (t.done) return { key: 'done', icon: '✅', label: t.follow ? 'خلصت ومستنية اعتماد المتابع' : 'خلصت ومستنية اعتماد', at: t.follow ? t.followName || '' : '', since: msOf(t.doneAt) };
   const re = back ? 'رجعت للتعديل، و' : '';
   if (n && msOf(t.stepAt || S.filter(s => s.done).map(s => s.done).sort().pop()) >= back) return { key: 'doing', icon: '🪜', label: `شغال فيها: ${n} من ${S.length}`, at: cur, since: last(t.stepAt, ...S.map(s => s.done), t.reopenedAt) };

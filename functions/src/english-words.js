@@ -11232,4 +11232,5 @@ export const WORDS = [
 ["📅 راجع واعتمد الإضافة على خطة محتوى","📅 Review and approve the addition to the content plan"],
 ["📅 اعتمد الإضافة على خطة محتوى","📅 Approve the addition to the content plan"],
 ["الخطة اللي اتعتمدت شغالة زي ما هي، ودي قطع جديدة عليها.","The approved plan keeps running as is; these are new pieces added to it."],
+["🗂️ ملغية أو اتقفلت من غير اعتماد ({0})","🗂️ Cancelled or closed without approval ({0})"],
 ];
