@@ -1416,7 +1416,9 @@ function planDecide(user, p) {
   if (!need) throw new Error('الخطة مش مستنية اعتماد');
   if (!can(user, need)) throw new Error('الخطوة دي مش عندك');
   if (p.decision === 'return' && !p.note) throw new Error('اكتب الملاحظات');
-  const go = p.decision !== 'return' && st === 'plan_ok';
+  // اللي معاه المراجعة والاعتماد الاتنين بيعتمد مرة واحدة: من غير كده الخطة كانت بترجعله هو نفسه يعتمدها تاني
+  const both = st === 'plan_review' && user.roles.indexOf('approver') >= 0;
+  const go = p.decision !== 'return' && (st === 'plan_ok' || both);
   P.pend.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]);
     if (p.decision === 'return') { setStage(o, 'plan_draft'); o.deadlines = planStageDl(String(p.month), 'plan_draft'); o.review_note = p.note; o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
@@ -1426,14 +1428,14 @@ function planDecide(user, p) {
       o.deadlines = planBatchDeadlines(String(o.publish_date || '').slice(0, 10), String(p.month));
       setStage(o, String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot');
       ensureFolder(o);
-      o.log.push(logEntry(user, 'اعتمد الخطة الشهرية — دفعة ' + o.deadlines.batch));
+      o.log.push(logEntry(user, (both ? 'راجع واعتمد' : 'اعتمد') + ' الخطة الشهرية — دفعة ' + o.deadlines.batch));
     }
     o.updated_at = new Date().toISOString();
     P.vals[r] = rowVals(o);
   });
   P.save(P.pend);
   if (go) { try { planSnapshot(user, String(p.month)); } catch (e) {} }
-  return { ok: true };
+  return { ok: true, live: go };
 }
 function extraDigest(m, ideas) {
   let h = '';
