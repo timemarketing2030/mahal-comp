@@ -389,11 +389,11 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
           if (m.phone && !await uiConfirm(v ? `تغيّر رقم ${m.name || m.email}؟ القديم مش هيدخل تاني، وهيخرج من الأجهزة المفتوحة.` : `تشيل رقم ${m.name || m.email}؟ مش هيقدر يدخل بيه تاني.`, { ok: v ? 'غيّر الرقم' : 'شيل الرقم' })) return back();
           try { m.phone = (await store.call('memberPhone', { action: 'set', email: m.email, phone: v || null })).phone; redraw(); } catch (err) { uiError(err); back(); }
         } })) : null,
-        phoneOn(store) && isPhoneMember(m.email) && m.phone ? h('div', { class: 'field' }, h('span', {}, 'كلمة المرور (بيدخل برقمه وكلمة المرور)'), h('button', { type: 'button', onclick: async () => {
+        !self && (!isPhoneMember(m.email) || (phoneOn(store) && m.phone)) ? h('div', { class: 'field' }, h('span', {}, isPhoneMember(m.email) ? 'كلمة المرور (بيدخل برقمه وكلمة المرور)' : 'كلمة المرور (بيدخل بإيميله وكلمة المرور)'), h('button', { type: 'button', onclick: async () => {
           const pass = (await uiPrompt(`كلمة مرور ${m.name || ''}؟ دي مقترحة وتقدر تغيّرها. لو كان داخل على جهاز هيدخل من جديد.`, newPass(), { ltr: true, ok: 'احفظها', check: v => v.length < 8 ? 'لازم 8 حروف أو أكتر.' : null }))?.trim();
           if (!pass) return;
           try { await store.call('memberPhone', { action: 'password', email: m.email, password: pass }); } catch (err) { return uiError(err); }
-          uiCopy('اتحفظت. انسخها وابعتهاله، مش هتظهر تاني.', [siteFor(m), `رقم الموبايل: ${localPhone(m.phone)}`, `كلمة المرور: ${pass}`].join('\n'));
+          uiCopy('اتحفظت. انسخها وابعتهاله، مش هتظهر تاني.', [siteFor(m), isPhoneMember(m.email) ? `رقم الموبايل: ${localPhone(m.phone)}` : `الإيميل: ${m.email}`, `كلمة المرور: ${pass}`].join('\n'));
         } }, '🔑 اعمل كلمة مرور')) : null,
         m.isOwner || m.isAdmin ? null : field('اشتراكه: يملك كام براند؟', h('select', { onchange: async e => {
           const v = Number(e.target.value) || null, s = brandSlots(m, liveIds);
