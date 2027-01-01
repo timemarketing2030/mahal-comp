@@ -52,7 +52,7 @@ function demoDrive(db, brand, data, save) {
   if (data.action === 'driveOff') { delete st.drive; x.move = null; x.old = true; }
   if (data.action === 'driveBackup') st.drive.backup = data.on === true;
   if (data.action === 'driveCheck') Object.assign(st, dirs);
-  if (data.action === 'driveStatus') { const d = st.drive; return structuredClone({ linked: !!d, drive: d || null, dirs: d ? { folder: url, products: url, content: url, ...(d.backup ? { backup: url, copySheet: url } : {}) } : {}, old: !!d && x.old, prev: x.prev, shared: { names: d ? db.brands.filter(b => b.id !== brand.id && b.storage?.drive?.email === d.email).map(b => b.name) : [], more: 0 }, move: x.move }); }
+  if (data.action === 'driveStatus') { const d = st.drive; return structuredClone({ linked: !!d, drive: d ? { ...d, backup: d.backup !== false } : null, dirs: d ? { folder: url, products: url, content: url, ...(d.backup !== false ? { backup: url, copySheet: url } : {}) } : {}, old: !!d && x.old, prev: x.prev, shared: { names: d ? db.brands.filter(b => b.id !== brand.id && b.storage?.drive?.email === d.email).map(b => b.name) : [], more: 0 }, move: x.move }); }
   save(); return { ok: true };
 }
 export function demoSetup(db, user, name, data, save) {

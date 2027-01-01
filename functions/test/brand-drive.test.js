@@ -177,9 +177,10 @@ test('المشاركة: بتشيل اللي خرج من الفريق بس، وم
   await ACTIONS.syncShares(d, { known: ['gone@t', 'new@t'], folders: { a: { id: 'f', editors: ['new@t'], viewers: [] } } }); assert.deepEqual(did, [['DELETE', '2'], ['ADD', 'new@t']]);
 });
 
-test('نسخة الباك أب مقفولة لحد ما تتفتح، وحساب جديد بيقفلها تاني', async () => {
-  const s = setup(); await s.link('a1', 'acc1'); const st = () => s.act('a1', 'driveStatus');
-  assert.equal(s.S('a1').drive.backup, false); assert.ok(!('backup' in (await st()).dirs)); await s.act('a1', 'driveMove'); assert.ok(!JSON.stringify(s.D[`${WS}/driveMoves/a1`]).includes(s.old('a1b'))); await s.bd.tick();
-  await s.bd.actions.driveBackup('a1', { on: true }, by, boss); assert.ok((await st()).dirs.copySheet); await s.link('a1', 'acc1'); assert.equal(s.S('a1').drive.backup, true);
-  await s.link('a1', 'acc2'); assert.equal(s.S('a1').drive.backup, false);
+test('نسخة الباك أب عند البراند تلقائي، وبتتقفل باختيار، وحساب جديد بيفتحها تاني', async () => {
+  const s = setup(); await s.link('a1', 'acc1'); const st = () => s.act('a1', 'driveStatus'), root = (x, k) => Object.keys(x.D).some(p => p.includes('driveMoves/a1/') && p.endsWith(x.old(k)));
+  delete s.S('a1').drive.backup; assert.equal((await st()).drive.backup, true); assert.ok((await st()).dirs.copySheet); // اتربط قبل الاختيار ده
+  await s.bd.actions.driveBackup('a1', { on: false }, by, boss); assert.ok(!('backup' in (await st()).dirs)); await s.link('a1', 'acc1'); assert.equal(s.S('a1').drive.backup, false);
+  await s.act('a1', 'driveMove'); assert.deepEqual([root(s, 'a1p'), root(s, 'a1b')], [true, false]); await s.bd.tick(); await s.link('a1', 'acc2'); assert.equal(s.S('a1').drive.backup, true);
+  const t = setup(); await t.link('a1', 'acc1'); await t.act('a1', 'driveMove'); assert.ok(root(t, 'a1b'));
 });

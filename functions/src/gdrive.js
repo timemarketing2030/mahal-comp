@@ -2,7 +2,7 @@
 // أي كود بيكلّم الدرايف بينادي driveCall(brandId, {action, …}) بدل relayCall: نفس الأوامر ونفس الرد، والاختيار بين الاتنين هنا بس.
 // الصلاحية drive.file: المنصة بتشوف الملفات اللي هي عملتها بس، مش باقي درايف البراند. عشان كده أي ملف مش باين على درايف البراند بيتجرّب من القديم.
 //   brands/<b>.storage       الفولدرات الشغالة دلوقتي { folder, products, content, backup, sheet (باك أب المنصة) }
-//   …storage.drive           { key, email, name, by, at, error, quota, backup (نسخة الباك أب تنزل عنده؟) }   الحساب المربوط (key = رقم حساب جوجل، فكذا براند ينفع على نفس الحساب)
+//   …storage.drive           { key, email, name, by, at, error, quota, backup (false = نسخة الباك أب ماتنزلش عنده) }   الحساب المربوط (key = رقم حساب جوجل، فكذا براند ينفع على نفس الحساب)
 //   …storage.central         فولدرات درايف المنصة قبل الربط · storage.prev: حسابات قديمة لسه بتتنسخ · storage.copySheet: نسخة الباك أب عند البراند
 //   secrets/_drive_<key>     التوكن (القواعد قافلاه)
 import { createHash } from 'node:crypto';

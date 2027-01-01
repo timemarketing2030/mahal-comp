@@ -26,8 +26,8 @@ export function backupScope(chatId) {
   return { brandId: c.brandId, room: c.module };
 }
 
-// البراند رابط درايفه ومش مشغّل نسخة الباك أب عنده (صاحب الحساب ممكن يكون حد من الفريق): المرفقات تفضل على درايف المنصة
-export const keepCentral = brand => !!brand?.storage?.drive && brand.storage.drive.backup !== true;
+// البراند رابط درايفه وقافل نسخة الباك أب عنده (صاحب الحساب ممكن يكون حد من الفريق): المرفقات تفضل على درايف المنصة
+export const keepCentral = brand => !!brand?.storage?.drive && brand.storage.drive.backup === false;
 
 // الفولدر: باك أب البراند (أو فولدره الرئيسي)، ولـ«الكل» فولدر المنصة
 export function backupRoot(scope, brand, platform) {

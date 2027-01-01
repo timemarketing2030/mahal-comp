@@ -15,8 +15,8 @@ test('الفولدر: باك أب البراند ثم فولدره، والكل 
   const s = backupScope('b~x');
   assert.equal(backupRoot(s, { storage: { backup: { id: 'B' }, folder: { id: 'F' } } }), 'B');
   assert.equal(backupRoot(s, { storage: { folder: { id: 'F' } } }), 'F');
-  const own = { storage: { backup: { id: 'B' }, drive: { key: 'k' }, central: { backup: { id: 'C' } } } }; // رابط درايفه: المرفقات تفضل على المنصة لحد ما النسخة تتفتح
-  assert.equal(backupRoot(s, own), 'C'); assert.equal(keepCentral(own), true); own.storage.drive.backup = true; assert.equal(backupRoot(s, own), 'B'); assert.equal(keepCentral(own), false);
+  const own = { storage: { backup: { id: 'B' }, drive: { key: 'k' }, central: { backup: { id: 'C' } } } }; // رابط درايفه: المرفقات عنده، إلا لو قفل النسخة
+  assert.equal(backupRoot(s, own), 'B'); assert.equal(keepCentral(own), false); own.storage.drive.backup = false; assert.equal(backupRoot(s, own), 'C'); assert.equal(keepCentral(own), true);
   assert.equal(backupRoot(s, null), null);
   assert.equal(backupRoot(backupScope('all'), null, { folder: { id: 'P' } }), 'P');
   assert.equal(backupRoot(backupScope('all'), null, null), null);
