@@ -785,7 +785,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     if (ch >= 0) await syncChannel(db, WS, brandId, ch, 60e3).catch(e => console.warn('fresh sync', e.message));
   }
   // قراية المستني من سلة واللوحة القديمة بتبدأ بدري مع باقي الشغل، مش بعده
-  const liveP = pendingOnSalla(db, WS, brandId).catch(e => { console.warn('salla pending', e.message); return null; });
+  const known = new Map(), liveP = pendingOnSalla(db, WS, brandId, 30, known).catch(e => { console.warn('salla pending', e.message); return null; });
   const boardP = boardConfig(db, WS, brandId).then(async cfg => ({ cfg, data: cfg?.url && legacyOn(brand) ? await boardCall(cfg, who, 'getData', [], 20000).catch(error => ({ error })) : null })).catch(error => ({ error }));
   if (dryRun !== false && !refs) await autoPickups(brandId, brand, rules).catch(e => console.warn('pickups', e.message));
   const cut = new Date(Date.now() - 30 * 864e5).toISOString();
@@ -821,7 +821,7 @@ export const sallaIssue = onCall({ region: 'europe-west1', timeoutSeconds: 300 }
     for (const r of missing) orders.push({ ref: r, courier: '', tracking: '', flags: '' });
   }
   const [hand, notes, health, bundled] = await Promise.all([brandHandoffs(brandId), notesCol(db, WS, brandId).get().then(s => new Map(s.docs.map(d => [d.id, d.data()]))), healthRef(db, WS, brandId).get().then(d => d.data() || {}), bundledRefs(db, WS, brandId)]);
-  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, origins: true, rules, notes, bundled, handoffs: handoffMap(hand), fraudOk, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
+  const out = await issueOnSalla(db, WS, brandId, orders, { dryRun: dryRun !== false, origins: true, known, rules, notes, bundled, handoffs: handoffMap(hand), fraudOk, bankOk: Array.isArray(bankConfirmed) ? bankConfirmed.map(String).filter(x => (refs || []).map(String).includes(x)) : [] });
   // حالة سلة الحقيقية بترجع للمنصة، عشان الطلب اللي اتصدر/اتلغى مايفضلش في «المستني»
   const mineRefs = new Set(mine.map(o => String(o.ref)));
   const live = (out.plan || []).filter(p => p.id && p.status && mineRefs.has(String(p.ref)) && !['under_review', 'in_progress'].includes(p.status));
