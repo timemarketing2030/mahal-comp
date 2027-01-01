@@ -26,7 +26,7 @@ export function inApp(url) {
 // ملف (من القطعة أو المكتبة) بشكل المعاينة: الصورة الصغيرة، والعرض الكبير جوه المنصة
 export function fileView(a) {
   const fid = id(a.file_id ?? a.id), name = String(a.name || 'ملف'), L = lightOf(fid) || {}, said = a.kind || kindOf(String(a.mime || ''), name), k = said === 'file' && L.mime ? kindOf(L.mime, L.name) : said, own = /^https:\/\//.test(String(a.url)) && !/^https:\/\/drive\.google\.com\//.test(a.url);
-  const base = { id: fid || String(a.url || name), name, kind: k, link: String(a.url || (fid ? `${DRIVE}/file/d/${fid}/view` : '')), at: a.at || '', by: a.by || '', ...(fid && !own ? { fid } : {}) };
+  const base = { id: fid || String(a.url || name), name, kind: k, link: String(a.url || (fid ? `${DRIVE}/file/d/${fid}/view` : '')), at: a.at || '', by: a.by || '', ...(a.ratio ? { ratio: a.ratio } : {}), ...(fid && !own ? { fid } : {}) };
   const thumb = a.thumb || L.thumb || (own && k === 'image' ? a.url : ''), big = own && k !== 'file' ? a.url : k === 'image' ? a.view || L.view : k === 'video' ? L.play : '';
   // want = ملف درايف لسه مالوش نسخة خفيفة (a.guess: لينك متسلّم، نوعه لسه مش معروف)
   if (fid && !own && (!big || noFull(L)) && !recentErr(L) && !working(L) && (k !== 'file' || a.guess && !L.mime)) base.want = fid;
@@ -58,7 +58,10 @@ export function workFiles(p) {
   const back = Math.max(0, ...list(p.log).filter(x => /^رجّعها لـ/.test(String(x?.text))).map(time)), after = l.filter(a => time(a) > back), before = l.filter(a => time(a) <= back);
   const slides = p.content_type === 'كاروسيل';
   if (back && after.length && !after.some(a => a.add) && (!slides || after.length >= before.length)) l = after;
-  if (!slides) { const by = k => l.filter(a => kindOf(String(a.mime || ''), a.name) === k); l = ['image', 'video', 'file'].flatMap(k => by(k).length ? newest(by(k)) : []); }
+  // قطعة بكذا مقاس (كامبين): كل مقاس نسخته لوحده، فرفع «بالعرض» بعدين مابيخفيش «بالطول»
+  const ratios = a => a.map(x => x.ratio).filter(Boolean);
+  if (l !== before && l === after) l = [...before.filter(a => a.ratio && ratios(after).length && !ratios(after).includes(a.ratio)), ...after];
+  if (!slides) { const by = k => l.filter(a => kindOf(String(a.mime || ''), a.name) === k), sets = x => [...new Set(x.map(a => a.ratio || ''))].map(r => x.filter(a => (a.ratio || '') === r)); l = ['image', 'video', 'file'].flatMap(k => by(k).length ? sets(by(k)).flatMap(newest) : []); }
   const out = l.map(fileView);
   // مارفعش من المنصة، حط لينك ملف على الدرايف: يظهر هو
   if (!out.length && !RAW_STAGES.includes(p.stage) && !list(p.assets).some(a => a?.sub === 'raw' && a.url === String(p.files_link || '').trim())) { const u = String(p.files_link || '').match(/https:\/\/[^\s,]+/)?.[0] || '', e = u && !folderId(u) ? embedUrl(u) : ''; const fid = id(u.match(/\/file\/d\/([^/?]+)/)?.[1]);

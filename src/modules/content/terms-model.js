@@ -1,5 +1,6 @@
 // شروط الكامبين وهدفها كاختيارات (منطق صافي): كل نقطة ليها اختياراتها، واللي يتختار بيتكتب سطور مرتبة في ملاحظة الكامبين.
 // ask = اختيار محتاج تفصيلة تتكتب جنبه. one = اختيار واحد بس.
+import { platformLine, sizesFor } from '../../shared/camp-sizes.js';
 export const TERMS = [
   { id: 'goal', label: 'الهدف', one: true, opts: [['مبيعات'], ['زيارات للمتجر'], ['رسايل من العملاء'], ['تعريف بالبراند'], ['إطلاق منتج جديد'], ['ترجيع عملاء سابقين'], ['تصفية مخزون']] },
   { id: 'offer', label: 'العرض أو الخصم', opts: [['من غير عرض'], ['خصم', 'مثلًا 20%'], ['كوبون', 'الكود'], ['شحن مجاني'], ['هدية مع الطلب', 'إيه الهدية؟'], ['سعر خاص للبكج', 'السعر أو التفاصيل']] },
@@ -18,10 +19,10 @@ export function toggleTerm(picked, group, name) {
   return { ...picked, [group.id]: cur };
 }
 
-// pieces = { 'ريل': { n: 3, size: '9:16' } }
-export function termsText(picked = {}, pieces = {}, extra = '') {
+// pieces = { 'ريل': { n: 3, size: '9:16' } }. platforms = منصات الإعلان: المقاسات بتتحدد منها بدل المقاس المكتوب
+export function termsText(picked = {}, pieces = {}, extra = '', platforms = []) {
   const lines = TERMS.map(g => { const cur = picked[g.id] || {}, l = g.opts.filter(([o]) => o in cur).map(([o]) => [o, String(cur[o] || '').trim()].filter(Boolean).join(' ')); return l.length ? `${g.label}: ${l.join('، ')}` : ''; });
-  const ps = PIECES.filter(([t]) => pieces[t]?.n > 0).map(([t, size]) => `${pieces[t].n} ${t} (${pieces[t].size || size})`);
+  const ps = PIECES.filter(([t]) => pieces[t]?.n > 0).map(([t, size]) => `${pieces[t].n} ${t} (${sizesFor(platforms, t).map(s => s.ratio).join(' + ') || pieces[t].size || size})`);
   lines.splice(3, 0, ps.length ? `القطع المطلوبة: ${ps.join('، ')}` : '');
-  return [...lines, String(extra).trim()].filter(Boolean).join('\n');
+  return [platformLine(platforms), ...lines, String(extra).trim()].filter(Boolean).join('\n');
 }
