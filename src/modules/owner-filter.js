@@ -1,4 +1,4 @@
-// فلتر لوحة المالك (اسلام 31-12: «فلاتر فين؟»): الفترة والبراند فوق الكروت. الفترة للكروت و«الفلوس راحت فين»، والبراند لكل أرقام الصفحة.
+// فلتر لوحة المالك (اسلام 31-12: «فلاتر فين؟»): الفترة والبراند فوق الكروت. الفترة للكروت و«صرف الإعلانات راح فين»، والبراند لكل أرقام الصفحة.
 import { h, brandLogo } from '../core/ui.js';
 import { moveYm, lastDay, dayBefore } from './owner-flow.js';
 
@@ -37,7 +37,8 @@ if (!document.getElementById('own-filter-css')) document.head.append(h('style', 
 
 // onChange(state) بيتنده مع كل اختيار. brands = براندات الشخص
 export function filterBar({ brands, today, onChange }) {
-  const state = { period: 'month', brand: 'all', from: today.slice(0, 7) + '-01', to: today };
+  // أول يوم في الشهر الشهر لسه فاضي (ومنصات الإعلانات مابعتتش صرف اليوم)، فبنفتح على اللي فات
+  const state = { period: today.endsWith('-01') ? 'last' : 'month', brand: 'all', from: today.slice(0, 7) + '-01', to: today };
   const rows = [];
   const pills = (key, label, items) => {
     const bs = items.map(([v, ...kids]) => [v, h('button', { type: 'button', onclick: () => { if (state[key] !== v) { state[key] = v; paint(); onChange(state); } } }, kids)]);

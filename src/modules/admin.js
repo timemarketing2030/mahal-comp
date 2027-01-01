@@ -402,6 +402,10 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
           await store.saveMember(m, `${m.name || m.email}: عدد البراندات في اشتراكه ← ${v || 'من غير حد'}`); redraw();
         } }, h('option', { value: '' }, 'من غير حد'), LIMITS.map(n => h('option', { value: n, selected: m.brandLimit === n }, n === 1 ? 'براند واحد' : n === 2 ? 'براندين' : `${n} براندات`)))),
         only && !locked ? null : field('لغة المنصة والمساعد عنده', nat),
+        m.isOwner || m.isAdmin ? null : h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!m.device, onchange: async e => {
+          if (e.target.checked) m.device = true; else delete m.device;
+          await store.saveMember(m, `${m.name || m.email}: ${m.device ? 'حساب جهاز، مايظهرش في فريق لوحة المالك' : 'شخص، يظهر في فريق لوحة المالك'}`);
+        } }), ' حساب جهاز مش شخص (زي جوال البراند): مايظهرش في فريق لوحة المالك'),
         m.isOwner ? null : h('label', { class: 'check', title: self ? 'ماتقدرش تشيل الصلاحية من نفسك' : '' }, h('input', {
           type: 'checkbox', checked: !!m.isAdmin, disabled: self, onchange: async e => {
             if (e.target.checked && !await uiConfirm(`تدّي ${m.name || m.email} صلاحية مدير النظام الكاملة؟ هيشوف كل البراندات والفريق وسجل النشاط ويعدّل فيهم.`, { ok: 'ادّيله الصلاحية', danger: true })) { e.target.checked = false; return; }

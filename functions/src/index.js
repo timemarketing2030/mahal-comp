@@ -49,6 +49,7 @@ import { legacyOn, notesCol, forwardRef, linkStatus, saveLink, setLegacy, sallaG
 import { purgePlatformPii } from './platform-pii.js';
 import { makeNotifier, makeClearer, recipients, pushErrorText, pushNudgeTargets, PUSH_TASK, PUSH_STEPS } from './notify.js';
 import * as ai from './assistant.js';
+import { teamWork } from './team-work-fn.js';
 import { stripHtml as prodStrip } from './products.js';
 import * as P from './products.js';
 import { registerWooHooks, isWooPing } from './connectors/woo-hooks.js';
@@ -3603,6 +3604,13 @@ async function teamTaskRun(req) {
     const sums = await Promise.all(ids.map(b => brandSummary(b, day.slice(0, 7) + '-01', day, true)));
     const same = new Set(sums.map(s => s.currency)).size <= 1, sum = k => sums.reduce((n, s) => n + (s.totals[k] || 0), 0);
     return { brands: sums.map((s, i) => ({ brandId: ids[i], ...roasView(s.days, day) })), all: same && sums.length ? roasView([{ date: day, revenue: sum('revenue'), ads: sum('ads') }], day).month : null };
+  }
+  // شغل كل واحد بالأرقام في لوحة المالك: أرقام بس، من كل البراندات
+  if (action === 'teamWork') {
+    if (!ai.isBoss(me)) throw new HttpsError('permission-denied', 'الملخص ده للمالك ومدير النظام بس.');
+    const { from, to } = req.data, re = /^\d{4}-\d{2}-\d{2}$/, ids = [...new Set([].concat(req.data.brandIds || []).map(String))].filter(b => /^[\w-]{1,80}$/.test(b)).slice(0, 20);
+    if (!re.test(from || '') || !re.test(to || '') || to < from || (Date.parse(to) - Date.parse(from)) / 864e5 > 92 || !ids.length) throw new HttpsError('invalid-argument', 'الفترة غلط.');
+    return teamWork({ db, WS, brandIds: ids, from, to });
   }
   // «الإنجاز»: [{ date, opened, closed }] لآخر days يوم، من المهام اللي يحقله يتابعها بس (من غير مهامه هو)
   if (action === 'flow') {
