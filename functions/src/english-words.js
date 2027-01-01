@@ -11030,7 +11030,7 @@ export const WORDS = [
   ["🎬 افتح كارت الشغل", "🎬 Open the work card"],
   ["من غير مرجع", "No reference"],
   ["لسه مفيش شغل", "No work yet"],
-  ["{0} منشور مرجعهم كلام بحث من غير لينك. تبعتهم كده؟ سطر {1}. اللي هيراجع والمصمم مش هيشوفوا صورة للمرجع. حط في «لينك مرجع» لينك الصورة أو الفيديو نفسه.", "{0} posts only have search words as their reference, with no link. Send them anyway? Rows {1}. The reviewer and the designer won't see a reference picture. Put the link to the exact picture or video in “Reference link”."],
+  ["{0} منشور مرجعهم من غير لينك صورة أو فيديو بعينه. تبعتهم كده؟ سطر {1}. اللي هيراجع والمصمم مش هيشوفوا صورة للمرجع. حط في «لينك مرجع» لينك الصورة أو الفيديو نفسه.", "{0} posts have a reference without a link to an exact picture or video. Send them anyway? Rows {1}. The reviewer and the designer won't see a reference picture. Put the link to the exact picture or video in “Reference link”."],
   ["كمّل من غير لينكات", "Continue without links"],
   ["ارجع أحط لينكات", "Go back and add links"],
   ["🔎 بحث يوتيوب", "🔎 YouTube search"],

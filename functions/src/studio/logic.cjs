@@ -1382,7 +1382,7 @@ function planSnapshot(user, month) {
   P.idx.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]), n = parseInt(String(o.id).split('-').pop(), 10), d = draft.filter(x => Number(x.n) === n)[0] || {};
     rows.push({ date: String(o.publish_date || '').slice(0, 10), type: o.content_type, product: o.product, design: d.design || o.final_idea || o.summary,
-      tov: d.tov || '', caption: o.caption || o.brief || d.caption || '', subtitle: d.subtitle || '', ref: d.ref || o.link || '', shoot: String(o.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: d.notes || '', idea_id: o.id });
+      tov: d.tov || '', caption: o.caption || o.brief || d.caption || '', subtitle: d.subtitle || '', ref: [o.link, d.ref].find(x => /https?:\/\/\S/.test(String(x || ''))) || d.ref || o.link || '', shoot: String(o.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: d.notes || '', idea_id: o.id });
   });
   if (rows.length) plWrite(SH_PARCH, month, rows, user);
   return rows.length;
