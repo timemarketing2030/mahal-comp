@@ -12,6 +12,7 @@ import * as M from './plan-model.js';
 import { WORK_TAG, workFiles } from './work-model.js';
 import * as TM from './times.js';
 import { captionTools } from './caption-tools.js';
+import { linksOf } from '../../shared/ref-link.js';
 import { look, linkBtn, folderBtn } from './work.js';
 import { storefront } from '../products/model.js';
 import { brandSeasons, seasonEvents, SEASON_KINDS } from '../../core/seasons.js';
@@ -308,7 +309,7 @@ export async function render(ctx) {
         i.caption || i.brief ? h('div', { class: 'small pre' }, h('b', {}, 'الكابشن: '), String(i.caption || i.brief)) : null,
         i.how_to_apply ? h('div', { class: 'small muted' }, '📝 ', String(i.how_to_apply)) : null,
         h('div', { class: 'ff-files' }, edit ? h('button', { class: 'btn small', onclick: () => edit(i) }, '✏️ عدّل') : null,
-          linkBtn(i.link, '🔗 المرجع'),
+          linkBtn(/^https?:/.test(String(i.link || '').trim()) ? i.link : linksOf(i)[0], '🔗 المرجع'),
           folderBtn(i))));
       const byDate = l => l.slice().sort((a, b) => (M.day(a.publish_date) || '9').localeCompare(M.day(b.publish_date) || '9') || String(a.id).localeCompare(String(b.id)));
       const draftOf = (draft, i) => draft.find(r => Number(r.n) === parseInt(String(i.id).split('-').pop(), 10));

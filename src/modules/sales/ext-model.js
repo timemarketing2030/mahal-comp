@@ -2,7 +2,7 @@
 // الطلب مستند في leads باسم الموظف (src = request). رقم الطلب في reqOrder مش order، عشان مزامنة المتجر ماتحسبوش بيعة قبل الموافقة.
 // الموافقة بتعمل نفس مستند «سجّل طلب لموظف» (adm_<رقم>)، والمزامنة بتكمّله وتأكده. الفحص في functions/test/sales-ext.test.js.
 export const HOW = ['واتساب', 'مكالمة', 'سوشيال', 'من المحل', 'عن طريق حد تاني', 'غير كده'];
-export const reqId = (order, em) => `req_${order}_${String(em).replace(/[^a-z0-9]/gi, '_')}`;
+export const reqId = (order, em) => `req_${String(order).replace(/\W/g, '_')}_${String(em).replace(/[^a-z0-9]/gi, '_')}`;
 export const isReq = l => l?.src === 'request';
 export const admId = order => 'adm_' + order;
 

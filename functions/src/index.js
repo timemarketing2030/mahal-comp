@@ -1252,8 +1252,8 @@ export const salesSalla = onRequest({ region: 'europe-west1', timeoutSeconds: 54
       catch (e) { return res.status(e.status || 502).json({ error: e.message }); }
     }
     if (action === 'order') {
-      const out = await storeTool('customer', { q: String(args.ref || '').replace(/\D/g, ''), kind: 'order' });
-      const o = out.orders.find(x => String(x.ref) === String(args.ref)) || null;
+      const out = await storeTool('customer', { q: salesSource(brandDoc) === 'woocommerce' ? String(args.ref || '') : String(args.ref || '').replace(/\D/g, ''), kind: 'order' });
+      const o = out.orders.find(x => String(x.ref) === String(out.ref ?? args.ref)) || null;
       const want = String(args.phone || '').replace(/\D/g, '').slice(-9);
       return res.json({ found: !!o, order: o, sameCustomer: !!(o && want && out.customer?.phone.slice(-9) === want), customerName: o ? out.customer?.name : '' });
     }

@@ -17,6 +17,10 @@ export function refFind(u) {
 }
 // رقم ثابت للينك (اسم المستند)
 export function refKey(u) { let a = 0x811c9dc5, b = 5381; for (const c of String(u || '').trim()) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 16777619) >>> 0; b = (Math.imul(b, 33) + n) >>> 0; } return 'ref-' + a.toString(36) + b.toString(36); }
+// مرجع مكتوب كلام من غير لينك («بنترست: بوستر عطر»، «يوتيوب: تبخير العود») = لينك بحث بنفس الكلام
+const NET = /(بنترست|بنتريست|pinterest|يوتيوب|youtube)\s*[:：\-–—]/.source, SAID = new RegExp(`${NET}\\s*(.+?)(?=[\\s/|،,;؛+]*${NET}|$)`, 'gi');
+const said = line => [...line.matchAll(SAID)].map(m => { const q = m[2].replace(/\s+/g, ' ').trim().slice(0, 120); if (!/[\p{L}\d]{2}/u.test(q) || /\w\.\w{2,}\//.test(q)) return '';
+  return (/^(يوت|you)/i.test(m[1]) ? 'https://www.youtube.com/results?search_query=' : 'https://www.pinterest.com/search/pins/?q=') + encodeURIComponent(q); }).filter(Boolean);
 // لينكات المرجع المكتوبة في القطعة، حتى لو قبلها كلام («بنترست: https://…»)
-export const linksOf = p => [...new Set(String(p?.link || '').match(/https:\/\/[^\s<>"]+/g) || [])];
+export const linksOf = p => [...new Set(String(p?.link || '').split('\n').flatMap(l => l.match(/https?:\/\//) ? l.match(/https:\/\/[^\s<>"]+/g) || [] : said(l)))];
 export const refLinks = p => linksOf(p).filter(u => refAsk(u) || refFind(u)).slice(0, 6);
