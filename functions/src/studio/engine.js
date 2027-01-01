@@ -16,7 +16,7 @@ const fmtDate = (d, tz, f) => { d = new Date(new Date(d).getTime() + 3 * 3600e3)
 // الإجراءات المسموحة من المنصة. القراية مابتكتبش حتى لو المنطق جهّز شيتات ناقصة.
 export const READ = ['me', 'list', 'boot', 'brand'];
 export const WRITE = ['addIdea', 'decide', 'merge', 'save', 'advance', 'sendBack', 'pieceEdit', 'editUndo', 'reschedule', 'snooze', 'archiveIdea', 'unarchiveIdea', 'reqCreate',
-  'planUpload', 'planEdit', 'planDraftSave', 'planDecide', 'planRetime', 'addTags', 'ideaNote', 'campCreate', 'campAdd', 'campNote', 'campHold', 'campClose', 'campLink', 'campSheetSend',
+  'planUpload', 'planEdit', 'planDraftSave', 'planDecide', 'planRetime', 'addTags', 'ideaNote', 'campCreate', 'campEdit', 'campAdd', 'campNote', 'campHold', 'campClose', 'campLink', 'campSheetSend',
   'libAdd', 'libMark', 'seasonAdd', 'seasonOff', 'prodRename'];
 
 export function run(docs, action, payload, email, opts = {}) {
