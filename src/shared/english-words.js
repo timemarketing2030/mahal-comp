@@ -1110,7 +1110,7 @@ export const WORDS = [
 ["إيميل، إيميل","email, email"],
 ["إيميلات بينها فاصلة","Emails separated by commas"],
 ["إيميلات محددة…","Specific emails…"],
-["إيميلك انت أو المالك مايتغيرش من هنا","Your email or the owner’s can’t be changed here"],
+["إيميلك انت مايتغيرش من هنا","You can’t change your own email here"],
 ["إيميلك مش في فريق الاستوديو.","Your email isn’t in the studio team."],
 ["إيميلك مش متضاف في المنصة لقسم المبيعات. كلّم الإدارة.","Your email isn’t added to the platform for the Sales section. Contact management."],
 ["إيه أخبار المبيعات النهارده مقارنة بامبارح؟","How are sales today compared with yesterday?"],
