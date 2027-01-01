@@ -184,3 +184,16 @@ test('نسخة الباك أب عند البراند تلقائي، وبتتقف
   await s.act('a1', 'driveMove'); assert.deepEqual([root(s, 'a1p'), root(s, 'a1b')], [true, false]); await s.bd.tick(); await s.link('a1', 'acc2'); assert.equal(s.S('a1').drive.backup, true);
   const t = setup(); await t.link('a1', 'acc1'); await t.act('a1', 'driveMove'); assert.ok(root(t, 'a1b'));
 });
+
+test('نسخة الباك أب: ٦٠ تاب في نداءات قليلة (حد جوجل ٦٠ كتابة في الدقيقة)، والتابات القديمة بتتفضّى مش بتتعمل تاني', async () => {
+  const puts = [], d = { call: async (u, o = {}) => { if (o.method) { puts.push({ u, ...o }); return {}; } return { properties: { title: 'ن' }, sheets: [{ properties: { sheetId: 1, title: 'ت0' } }] }; } };
+  const tabs = Array.from({ length: 60 }, (_, i) => ({ tab: 'ت' + i, header: ['أ'], rows: [[i]] }));
+  assert.equal((await backupTabs(d, { sheetId: 's', tabs })).tabs.length, 60); assert.equal(puts.length, 2);
+  const adds = puts[0].json.requests.filter(r => r.addSheet).map(r => r.addSheet.properties), ids = adds.map(a => a.sheetId);
+  assert.equal(adds.length, 59); assert.ok(!ids.includes(1)); assert.equal(new Set(ids).size, 59);
+  assert.equal(puts[0].json.requests.filter(r => r.updateCells).length, 1);
+  assert.equal(puts[1].json.data.length, 60); assert.ok(puts[1].waits.length > 3);
+  puts.length = 0; const big = Array.from({ length: 5 }, () => ['س'.repeat(9e5)]);
+  await backupTabs(d, { sheetId: 's', tabs: [{ tab: 'كبير', header: ['أ'], rows: big }] });
+  const data = puts.slice(1).flatMap(p => p.json.data); assert.ok(puts.length > 2); assert.equal(data.flatMap(x => x.values).length, 6); assert.deepEqual(data.map(x => x.range), ["'كبير'!A1", "'كبير'!A5"]);
+});

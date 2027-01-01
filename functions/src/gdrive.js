@@ -44,14 +44,14 @@ export async function exchange(code, secret, fetchFn) {
 // ─────────── نداء الدرايف ───────────
 // get() بيرجّع التوكن. نفس العميل بيتستخدم للدرايف والشيتات
 export function client(get, fetchFn = fetch) {
-  async function call(url, { method = 'GET', params, json, body, headers = {}, raw, ok = [200, 204], timeout = 60000 } = {}) {
+  async function call(url, { method = 'GET', params, json, body, headers = {}, raw, ok = [200, 204], timeout = 60000, waits = [1000, 2000, 4000] } = {}) {
     const u = new URL(url); for (const [k, v] of Object.entries(params || {})) for (const x of [].concat(v)) if (x != null) u.searchParams.append(k, String(x));
     for (let n = 0; ; n++) {
       let r; try { r = await fetchFn(u.href, { method, signal: AbortSignal.timeout(timeout), headers: { Authorization: 'Bearer ' + await get(), ...(json ? { 'content-type': 'application/json; charset=UTF-8' } : {}), ...headers }, body: json ? JSON.stringify(json) : body }); }
       catch (e) { if (e instanceof DriveError) throw e; if (n < 2 && method === 'GET') { await sleep(800 * (n + 1)); continue; } throw new DriveError('الدرايف ماردّش: ' + e.message); }
       if (ok.includes(r.status)) return raw ? r : r.status === 204 ? {} : await r.json().catch(() => ({}));
       const e = (await r.json().catch(() => null))?.error || {}, why = e.errors?.[0]?.reason || e.details?.[0]?.reason || '', busy = r.status === 429 || /rateLimit/i.test(why);
-      if ((busy || (r.status >= 500 && method === 'GET')) && n < 3) { await sleep(1000 * 2 ** n); continue; }
+      if ((busy || (r.status >= 500 && method === 'GET')) && n < waits.length) { await sleep(waits[n]); continue; }
       if (r.status === 401) throw new DriveError('ربط الدرايف خلص أو اتلغى. اربطه تاني من «إدارة البراند ← درايف البراند».', 'auth');
       if (r.status === 404) throw new DriveError('الملف مش موجود على درايف البراند، أو المنصة مش شايفاه.', 'gone');
       if (/storageQuota/i.test(why)) throw new DriveError('مساحة درايف البراند خلصت. كبّرها، أو غيّر الدرايف من «إدارة البراند ← درايف البراند».', 'full');
