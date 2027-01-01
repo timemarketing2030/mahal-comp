@@ -35,6 +35,9 @@ export async function render(ctx) {
       const sheet = name => R.list('rows', R.F.where('s', '==', name)).catch(() => []);
       const team = (await sheet('الفريق')).filter(r => String(r.v?.[0] || '').includes('@')).map(r => ({ name: String(r.v[1] || r.v[0]), roles: rolesOf(r) }));
       const who = role => team.filter(t => t.roles.includes(role)).map(t => t.name).join('، ') || '—';
+      // في المراجعة قرار واحد بيكفي: لو حد معاه المراجعة والاعتماد بيقفلها لوحده، فالسطر بيقول مين يعتمد ومين يراجع بس
+      const waitWho = state => { const l = state === 'plan_review' ? team.filter(t => t.roles.includes('reviewer')) : [], names = x => x.map(t => t.name).join('، '), fin = l.filter(t => t.roles.includes('approver')), rev = l.filter(t => !fin.includes(t));
+        return fin.length && rev.length ? `مستنية واحد منهم: ${names(fin)} (يعتمد) أو ${names(rev)} (يراجع)` : 'عند: ' + who(NEED[state]); };
       const toast = m => { const t = h('div', { class: 'ff-toast' }, m); document.body.append(t); setTimeout(() => t.remove(), 4000); };
       // المنتجات لاختيار المنتج: كل اللي ظاهر على متجر البراند الأساسي (سلة أو ووكومرس حسب البراند) بأقسام المتجر.
       // لو المتجر لسه ماتسحبش، بيرجع لكتالوج المنصة.
@@ -77,7 +80,7 @@ export async function render(ctx) {
           months.map(m => h('option', { value: m, selected: m === month }, `${M.monthName(m)} · ${STATE[M.planState(ideas, m).state]}`)));
         const head = h('div', { class: 'card', style: 'display:flex;gap:10px;flex-wrap:wrap;align-items:center' }, h('strong', {}, '📅 خطة'), pick,
           h('span', { class: 'chip', style: state === 'live' ? 'color:#1b7a3d' : state === 'none' ? '' : 'color:#b26a00' }, STATE[state]),
-          NEED[state] ? h('span', { class: 'small muted' }, 'عند: ' + who(NEED[state])) : null, h('span', { style: 'flex:1' }));
+          NEED[state] ? h('span', { class: 'small muted' }, waitWho(state)) : null, h('span', { style: 'flex:1' }));
         // المواعيد والدفعات وجدول الأسابيع ورا زرار، عشان البوستات نفسها تبقى أول حاجة
         const times = (...cards) => { cards = cards.filter(Boolean); return cards.length ? h('button', { class: 'btn small pg-b', onclick: () => { shutTimes = desk.dialog(h('div', { class: 'pg-times' }, cards)); } }, '⏰ المواعيد') : null; };
 
@@ -317,9 +320,9 @@ export async function render(ctx) {
 
       const reviewView = (state, items, draft) => {
         const mine = can(NEED[state]) && !ro, mk = month;
-        const msg = h('p', { class: 'small', style: 'color:#b3261e' });
-        const act = async (btn, action, payload, ok) => { btn.disabled = true; msg.textContent = 'بيحفظ في الاستوديو…';
-          try { const r = await api(action, payload); toast(typeof ok === 'function' ? ok(r) : ok); await draw(); } catch (e) { btn.disabled = false; msg.textContent = '⚠️ ' + e.message; } };
+        const msg = h('p', { class: 'small', style: 'color:#b3261e' }), msgEnd = msg.cloneNode(), say = t => { msg.textContent = msgEnd.textContent = t; }; let busy = false;
+        const act = async (btn, action, payload, ok) => { if (busy) return; busy = btn.disabled = true; say('بيحفظ في الاستوديو…');
+          try { const r = await api(action, payload); toast(typeof ok === 'function' ? ok(r) : ok); await draw(); } catch (e) { busy = btn.disabled = false; say('⚠️ ' + e.message); } };
         const edit = i => {
           const d = h('dialog', { class: 'sw-dlg' }), close = () => { d.close(); d.remove(); }, m2 = h('p', { class: 'small', style: 'color:#b3261e' });
           const fin = h('textarea', { rows: 2 }), cap = h('textarea', { rows: 4 }), scr = h('textarea', { rows: 5 }); fin.value = i.final_idea || ''; cap.value = i.caption || i.brief || ''; scr.value = i.script || '';
@@ -337,17 +340,19 @@ export async function render(ctx) {
         };
         const why = h('textarea', { rows: 2, placeholder: 'ملاحظات الإرجاع (إجباري)' });
         const last = planFinal(state, roles), others = state === 'plan_review' ? team.filter(t => t.roles.includes('reviewer') && !t.roles.includes('approver')).map(t => t.name).join('، ') : '';
-        const ok = h('button', { class: 'btn primary' }, !last ? `✅ راجعتها، ابعتها للاعتماد (${who('approver')})` : '✅ اعتمد الخطة ووزّعها على الفريق');
-        ok.onclick = async () => { if (last && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.` + (others ? `\nالمراجعة مفتوحة كمان عند: ${others}. باعتمادك الخطة مش هتستنى المراجعة دي.` : ''), { ok: 'اعتمد ووزّع' })) return;
+        // الزرار فوق القطع وتحتها: اللي بيقرا الخطة لآخرها بيلاقي القرار قدامه، لأن القراية لوحدها مابتتسجلش
+        const okBtn = () => h('button', { class: 'btn primary', onclick: e => approve(e.currentTarget) }, !last ? `✅ راجعتها، ابعتها للاعتماد (${who('approver')})` : '✅ اعتمد الخطة ووزّعها على الفريق');
+        const approve = async ok => { if (last && !await uiConfirm(`اعتماد خطة ${M.monthName(mk)}؟ ${items.length} قطعة هتتوزع على التصوير والتصميم بمواعيد الدفعات وتتفتحلها فولدرات.` + (others ? `\nالمراجعة مفتوحة كمان عند: ${others}. باعتمادك الخطة مش هتستنى المراجعة دي.` : ''), { ok: 'اعتمد ووزّع' })) return;
           act(ok, 'planDecide', { month: mk, decision: 'approve' }, r => planDone(state, r)); };
         const back = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${who('writer')}`);
         back.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب ملاحظات الإرجاع'; return; } act(back, 'planDecide', { month: mk, decision: 'return', note: why.value.trim() }, 'رجعت للكتابة'); };
         const c = M.counts(items.map(i => ({ type: i.content_type })));
         return h('div', {},
           h('div', { class: 'card' }, h('strong', {}, `${items.length} منشور في الخطة`), h('div', { class: 'chips' }, M.PL_TYPES.filter(t => c[t]).map(t => h('span', { class: 'chip' }, `${t}: ${c[t]}`))),
-            mine ? h('div', {}, h('div', { class: 'ff-files', style: 'margin-top:10px' }, ok), h('details', { style: 'margin-top:8px' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, back), msg)
+            mine ? h('div', {}, h('div', { class: 'ff-files', style: 'margin-top:10px' }, okBtn()), h('details', { style: 'margin-top:8px' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, back), msg)
               : h('div', { class: 'small muted' }, `الخطوة دي عند ${who(NEED[state])}. إنت شايفها قراية بس.`)),
-          h('div', { class: 'card' }, byDate(items).map(i => itemCard(i, draftOf(draft, i), mine ? edit : null))));
+          h('div', { class: 'card' }, byDate(items).map(i => itemCard(i, draftOf(draft, i), mine ? edit : null))),
+          mine ? h('div', { class: 'card' }, h('strong', {}, 'خلصت مراجعة الخطة؟'), h('div', { class: 'small muted' }, 'القراية والتعديل لوحدهم مابيقفلوش المراجعة. دوس الزرار عشان تتسجل باسمك.'), h('div', { class: 'ff-files', style: 'margin-top:10px' }, okBtn()), msgEnd) : '');
       };
 
       // ───── الخطة المعتمدة: شبكة صور بترتيب الأيام، والضغطة على البوست بتفتح كارته كله ─────
