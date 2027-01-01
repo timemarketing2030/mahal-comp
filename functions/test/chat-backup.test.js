@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { backupScope, backupRoot, backupPath, backupName, storagePath, chunks, CHUNK } from '../src/chat-backup.js';
+import { backupScope, backupRoot, keepCentral, backupPath, backupName, storagePath, chunks, CHUNK } from '../src/chat-backup.js';
 
 test('بس القنوات بتتنسخ، الخاص والجروبات وتذكيراتي لأ', () => {
   assert.deepEqual(backupScope('all'), { brandId: null, room: 'الكل' });
@@ -15,6 +15,8 @@ test('الفولدر: باك أب البراند ثم فولدره، والكل 
   const s = backupScope('b~x');
   assert.equal(backupRoot(s, { storage: { backup: { id: 'B' }, folder: { id: 'F' } } }), 'B');
   assert.equal(backupRoot(s, { storage: { folder: { id: 'F' } } }), 'F');
+  const own = { storage: { backup: { id: 'B' }, drive: { key: 'k' }, central: { backup: { id: 'C' } } } }; // رابط درايفه: المرفقات تفضل على المنصة لحد ما النسخة تتفتح
+  assert.equal(backupRoot(s, own), 'C'); assert.equal(keepCentral(own), true); own.storage.drive.backup = true; assert.equal(backupRoot(s, own), 'B'); assert.equal(keepCentral(own), false);
   assert.equal(backupRoot(s, null), null);
   assert.equal(backupRoot(backupScope('all'), null, { folder: { id: 'P' } }), 'P');
   assert.equal(backupRoot(backupScope('all'), null, null), null);

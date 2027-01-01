@@ -176,3 +176,10 @@ test('المشاركة: بتشيل اللي خرج من الفريق بس، وم
   const d = { call: async (u, o = {}) => { if (o.method) did.push([o.method, u.split('/').pop()]); return { permissions: have }; }, share: async (id, p) => did.push(['ADD', p.emailAddress]) };
   await ACTIONS.syncShares(d, { known: ['gone@t', 'new@t'], folders: { a: { id: 'f', editors: ['new@t'], viewers: [] } } }); assert.deepEqual(did, [['DELETE', '2'], ['ADD', 'new@t']]);
 });
+
+test('نسخة الباك أب مقفولة لحد ما تتفتح، وحساب جديد بيقفلها تاني', async () => {
+  const s = setup(); await s.link('a1', 'acc1'); const st = () => s.act('a1', 'driveStatus');
+  assert.equal(s.S('a1').drive.backup, false); assert.ok(!('backup' in (await st()).dirs)); await s.act('a1', 'driveMove'); assert.ok(!JSON.stringify(s.D[`${WS}/driveMoves/a1`]).includes(s.old('a1b'))); await s.bd.tick();
+  await s.bd.actions.driveBackup('a1', { on: true }, by, boss); assert.ok((await st()).dirs.copySheet); await s.link('a1', 'acc1'); assert.equal(s.S('a1').drive.backup, true);
+  await s.link('a1', 'acc2'); assert.equal(s.S('a1').drive.backup, false);
+});

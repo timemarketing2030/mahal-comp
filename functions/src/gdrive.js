@@ -2,17 +2,19 @@
 // أي كود بيكلّم الدرايف بينادي driveCall(brandId, {action, …}) بدل relayCall: نفس الأوامر ونفس الرد، والاختيار بين الاتنين هنا بس.
 // الصلاحية drive.file: المنصة بتشوف الملفات اللي هي عملتها بس، مش باقي درايف البراند. عشان كده أي ملف مش باين على درايف البراند بيتجرّب من القديم.
 //   brands/<b>.storage       الفولدرات الشغالة دلوقتي { folder, products, content, backup, sheet (باك أب المنصة) }
-//   …storage.drive           { key, email, name, by, at, error, quota }   الحساب المربوط (key = رقم حساب جوجل، فكذا براند ينفع على نفس الحساب)
+//   …storage.drive           { key, email, name, by, at, error, quota, backup (نسخة الباك أب تنزل عنده؟) }   الحساب المربوط (key = رقم حساب جوجل، فكذا براند ينفع على نفس الحساب)
 //   …storage.central         فولدرات درايف المنصة قبل الربط · storage.prev: حسابات قديمة لسه بتتنسخ · storage.copySheet: نسخة الباك أب عند البراند
 //   secrets/_drive_<key>     التوكن (القواعد قافلاه)
 import { createHash } from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
-import { AD_PLATFORMS, REDIRECT } from './ads-oauth.js';
+import { AD_PLATFORMS } from './ads-oauth.js';
 import { backupTabs, sheetMake, sheetRead, sheetState } from './gsheet.js';
 
 const WS = 'workspaces/mahal', UP = 'https://www.googleapis.com/upload/drive/v3/files', GTOKEN = 'https://oauth2.googleapis.com/token';
 export const API = 'https://www.googleapis.com/drive/v3';
+// لينك المنصة نفسه (firebase.json بيحوّله لدالة hooks): جوجل بتعرض دومين اللينك ده في صفحة الموافقة
+export const REDIRECT = 'https://mahal-comp.web.app/hooks/oauth';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const DIR = 'application/vnd.google-apps.folder', GDOC = 'application/vnd.google-apps.document', GSHEET = 'application/vnd.google-apps.spreadsheet';
 export const PART = 6 * 1024 * 1024; // مضاعف ٢٥٦ كيلو، والوسيط بيقدر عليه

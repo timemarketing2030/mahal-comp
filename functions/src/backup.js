@@ -78,7 +78,7 @@ async function brandTabs(brandId) {
     const t = B.toTable(g.docs, { withPath: g.multi || g.rel.includes('*') });
     push({ tab: name, header: t.header, rows: t.rows }, g.rel, { truncated: t.truncated });
   }
-  const copy = brand.storage?.drive && brand.storage.copySheet?.id || null; // البراند رابط درايفه: نسخة من الباك أب عنده
+  const copy = brand.storage?.drive?.backup === true && brand.storage.copySheet?.id || null; // البراند رابط درايفه ومشغّل النسخة: باك أب عنده كمان
   const closed = copy && (await db().collection(`${WS}/members`).get()).docs.some(d => d.data().brands?.[brandId]?.ownerOff?.includes('accounting')); // الحسابات مقفولة عن مالك البراند: ماتروحش درايفه
   return { tabs, index, sheetId: brand.storage?.sheet?.id || null, name: brand.name || brandId, copy, hide: closed ? new Set(index.filter(x => HIDE.test(x.source)).map(x => x.tab)) : new Set() };
 }

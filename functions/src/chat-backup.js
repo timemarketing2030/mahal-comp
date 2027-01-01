@@ -5,6 +5,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { driveCall } from './gdrive.js';
+import { relayCall } from './salla-http.js';
 import { parseChatId } from './chat.js';
 
 const WS = 'workspaces/mahal';
@@ -25,11 +26,15 @@ export function backupScope(chatId) {
   return { brandId: c.brandId, room: c.module };
 }
 
+// البراند رابط درايفه ومش مشغّل نسخة الباك أب عنده (صاحب الحساب ممكن يكون حد من الفريق): المرفقات تفضل على درايف المنصة
+export const keepCentral = brand => !!brand?.storage?.drive && brand.storage.drive.backup !== true;
+
 // الفولدر: باك أب البراند (أو فولدره الرئيسي)، ولـ«الكل» فولدر المنصة
 export function backupRoot(scope, brand, platform) {
   if (!scope) return null;
   if (!scope.brandId) return platform?.folder?.id || null;
-  return brand?.storage?.backup?.id || brand?.storage?.folder?.id || null;
+  const s = keepCentral(brand) ? brand.storage.central : brand?.storage;
+  return s?.backup?.id || s?.folder?.id || null;
 }
 
 export function backupPath(scope, at) {
@@ -93,7 +98,7 @@ export async function backupChats({ call = null, limit = 100 } = {}) {
       try {
         if (p) {
           const [buf] = await bucket.file(p).download().catch(e => { if (e.code === 404) return [null]; throw e; });
-          if (buf) await upload(root, backupPath(scope, at), backupName(m, at), m.file.type || 'application/octet-stream', buf, call || ((p, o) => driveCall(scope.brandId, p, o)));
+          if (buf) await upload(root, backupPath(scope, at), backupName(m, at), m.file.type || 'application/octet-stream', buf, call || (keepCentral(brands.get(scope.brandId)) ? relayCall : (p, o) => driveCall(scope.brandId, p, o)));
           if (buf) done++;
         }
         last = at;

@@ -32,7 +32,7 @@ export function brandDrive({ db, WS, HttpsError, log, notifyUsers, afterLink = a
 
   async function startMove(b, st, from, by) {
     const old = from === 'central' ? st.central : (st.prev || []).find(p => p.key === from); if (!old) no('مفيش ملفات قديمة تتنسخ.');
-    const roots = ['products', 'content', 'backup'].filter(k => old[k]?.id && st[k]?.id).map(k => ({ id: old[k].id, to: st[k].id }));
+    const roots = ['products', 'content', ...(st.drive.backup ? ['backup'] : [])].filter(k => old[k]?.id && st[k]?.id).map(k => ({ id: old[k].id, to: st[k].id }));
     if (old.images && !roots.some(r => r.id === old.images)) roots.push({ id: old.images, to: st.products.id });
     if (!roots.length) no('مفيش ملفات قديمة تتنسخ.');
     await moves.start(b, { from, to: st.drive.key, roots, skip: [st.sheet?.id, old.copySheet?.id].filter(Boolean), by });
@@ -50,7 +50,7 @@ export function brandDrive({ db, WS, HttpsError, log, notifyUsers, afterLink = a
       if (!same && busy((await moves.ref(b).get()).data())) throw new Error('فيه نسخ ملفات شغال. استنى يخلص أو وقّفه، وبعدها غيّر الدرايف.');
       const made = await provision(d, b, brand.name);
       await tokRef(key, db).set({ ...tok, email: user.emailAddress || '', at: new Date(), by: st.by }); forget(key);
-      const back = { key, email: user.emailAddress || '', name: user.displayName || '', by: st.by, at: same ? now.drive.at : new Date().toISOString(), error: null, quota };
+      const back = { key, email: user.emailAddress || '', name: user.displayName || '', by: st.by, at: same ? now.drive.at : new Date().toISOString(), error: null, quota, backup: same && now.drive.backup === true }; // حساب جديد = النسخة مقفولة لحد ما حد يفتحها
       const pickDirs = x => Object.fromEntries(DIRS.filter(k => x[k]).map(k => [k, x[k]])), images = now.drive ? null : idIn((await loadSettings(db, `${WS}/brands/${b}`)).imagesRoot);
       const central = now.drive ? now.central || null : now.products?.id ? { ...pickDirs(now), ...(images ? { images } : {}) } : images ? { images } : null;
       const prev = [...(now.drive && !same ? [{ key: now.drive.key, email: now.drive.email, ...pickDirs(now), copySheet: now.copySheet || null }] : []), ...(now.prev || [])].filter(p => p.key !== key);
@@ -67,7 +67,7 @@ export function brandDrive({ db, WS, HttpsError, log, notifyUsers, afterLink = a
     async driveStatus(b, _d, by, me) {
       const brand = await brandOf(b), st = brand.storage || {}, m = (await moves.ref(b).get()).data() || null, dr = st.drive || null;
       const share = dr ? (await all()).filter(x => x.id !== b && !x.archived && uses(x, dr.key)) : [], see = x => me.isAdmin || me.isOwner || modRole(me, x.id, 'content') === 'manager';
-      return { linked: !!dr, drive: dr && { email: dr.email, name: dr.name, at: dr.at, error: dr.error || null, quota: dr.quota || null }, dirs: Object.fromEntries([...DIRS, 'copySheet'].filter(k => st[k]).map(k => [k, st[k].url])),
+      return { linked: !!dr, drive: dr && { email: dr.email, name: dr.name, at: dr.at, error: dr.error || null, quota: dr.quota || null, backup: dr.backup === true }, dirs: Object.fromEntries([...DIRS, 'copySheet'].filter(k => st[k] && (dr?.backup || !['backup', 'copySheet'].includes(k))).map(k => [k, st[k].url])),
         old: !!st.central && !st.copied, prev: (st.prev || []).map(p => p.email), shared: { names: share.filter(see).map(x => x.name || x.id), more: share.filter(x => !see(x)).length },
         move: m && { state: m.state, from: m.from === 'central' ? 'central' : (st.prev || []).find(p => p.key === m.from)?.email || '', n: m.n, of: m.of, bytes: m.bytes, failed: m.failed, skipped: m.skipped, error: m.error || null, at: m.at, doneAt: m.doneAt || null, fails: m.failed ? await moves.fails(b) : [] } };
     },
@@ -90,6 +90,13 @@ export function brandDrive({ db, WS, HttpsError, log, notifyUsers, afterLink = a
       if (m && m.to === st.drive.key && (m.state !== 'done' || m.failed)) { await moves.retry(b, true); return { ok: true }; } // يكمّل من مكان ما وقف
       const from = st.prev?.[0]?.key || (st.central && !st.copied ? 'central' : no('مفيش ملفات قديمة تتنسخ.'));
       await startMove(b, st, from, by.email); await log(`${brand.name || b}: بدأ نسخ الملفات القديمة لدرايف البراند`, b, by);
+      return { ok: true };
+    },
+    // نسخة الباك أب (الطلبات والمصاريف ومرفقات الشات) تنزل على درايف البراند كمان؟ مقفولة لحد ما حد يفتحها، لأن صاحب الحساب بيشوفها كلها
+    async driveBackup(b, d, by) {
+      const brand = await brandOf(b), on = d.on === true; if (!brand.storage?.drive) no('الدرايف مش مربوط.');
+      await bref(b).update({ 'storage.drive.backup': on }); refresh(b);
+      await log(`${brand.name || b}: ${on ? 'نسخة الباك أب بقت تنزل على درايف البراند كمان' : 'نسخة الباك أب اتقفلت على درايف البراند'}`, b, by);
       return { ok: true };
     },
     async driveStop(b, _d, by) { const m = (await moves.ref(b).get()).data(); if (busy(m)) { await moves.stop(b); await log('وقّف نسخ ملفات الدرايف', b, by); } return { ok: true }; },
