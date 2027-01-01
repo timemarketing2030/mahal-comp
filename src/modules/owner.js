@@ -17,10 +17,10 @@ const ry = t => new Date(new Date(t).getTime() + 3 * 36e5).toISOString().slice(0
 const ymLabel = ym => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long' }).format(new Date(ym + '-15T12:00:00Z'));
 const hm = iso => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Riyadh' }).format(new Date(iso));
 const accBrands = (member, brands) => brands.filter(b => b.modules?.accounting?.enabled && roleIn(member, b.id, 'accounting'));
-const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات', platform: 'اشتراك المتجر', marketing: 'تسويق', purchases: 'مشتريات', other: 'أخرى' };
 const PLAT = { meta: 'ميتا', facebook: 'ميتا', fb: 'ميتا', google: 'جوجل', tiktok: 'تيك توك', snap: 'سناب', snapchat: 'سناب' };
 // ألوان هادية على الخلفية الغامقة
-const C = { goods: '#6ea8fe', ops: '#f0a868', ads: '#5fd3b0', exp: '#e7c86a' };
+const HAND = 'متسجّل باليد'; // صرف إعلانات من غير حملة مسحوبة
+const COLORS = ['#5fd3b0', '#6ea8fe', '#f0a868', '#e7c86a', '#c79bf2'];
 const MONO = "ui-monospace,'SF Mono',Consolas,monospace";
 
 if (!document.getElementById('own-css')) document.head.append(h('style', { id: 'own-css' }, `
@@ -67,11 +67,11 @@ if (!document.getElementById('own-css')) document.head.append(h('style', { id: '
 .dash-ok { color:#5fd3b0; font-size:.9em; }
 `));
 
-// لو «الحسابات المجمّعة» مخفية عنه (hideMods)، المربعات تفضل بأرقامها من غير لينك للقسم
-export const renderHome = ctx => dashboard(ctx, ctx.brands, (ctx.member?.hideMods || []).includes('finance') ? null : '#/all/finance');
-export const renderBrand = ctx => dashboard(ctx, [ctx.brand], `#/${ctx.brand.id}/accounting`);
+// اسلام 1-1-2027: المالك مايشوفش الصافي ولا إجمالي المصروفات هنا: بداله الرواس وصرف الإعلانات، والمربعات من غير لينك للحسابات
+export const renderHome = ctx => dashboard(ctx, ctx.brands);
+export const renderBrand = ctx => dashboard(ctx, [ctx.brand]);
 
-async function dashboard({ store, member, user }, brands, moneyHref) {
+async function dashboard({ store, member, user }, brands) {
   const today = ry(Date.now()), ym = today.slice(0, 7), mon = ymLabel(ym);
   const cur = brands[0]?.currency || 'SAR';
   const dash = h('div', { class: 'dash' });
@@ -89,15 +89,15 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
       h('div', { class: 'dash-dim' }, new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Riyadh' }).format(new Date()))),
     clock));
 
-  // ===== 4 مربعات: باع، صرف، صافي الربح، الفريق — وكل مربع بيفتح تفاصيله =====
+  // ===== 4 مربعات: باع، صرف الإعلانات، الرواس، الفريق =====
   const tile = (href, label, side) => {
     const v = h('div', { class: 'v' }, '··'), s = h('div', { class: 's' }, ' ');
     const at = h('span', {}, side || '');
     return { el: h(href ? 'a' : 'div', { class: 'dash-tile', href: href || undefined }, h('div', { class: 'lb' }, h('span', {}, label), at), v, s), v, s, at };
   };
-  const tSold = tile(moneyHref, 'باع', mon), tSpent = tile(moneyHref, 'كل المصروفات', mon), tNet = tile(moneyHref, 'صافي الربح', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
+  const tSold = tile(null, 'باع', mon), tAds = tile(null, 'صرف الإعلانات', mon), tRoas = tile(null, 'الرواس', mon), tTeam = tile('#/all/star', 'الفريق', 'النهارده');
   const filter = filterBar({ brands, today, onChange: () => apply() });
-  dash.append(filter.el, h('div', { class: 'dash-tiles' }, tSold.el, tSpent.el, tNet.el, tTeam.el));
+  dash.append(filter.el, h('div', { class: 'dash-tiles' }, tSold.el, tAds.el, tRoas.el, tTeam.el));
 
   // الصرف والعائد والطلبات: النهارده والشهر، المجمّع وكل براند
   const accs = accBrands(member, brands);
@@ -115,7 +115,7 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
 
   const whereAt = h('span', { class: 'dash-dim' }, mon);
   const where = h('div', {}, h('div', { class: 'dash-dim' }, 'بيحسب…'));
-  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, h('span', {}, 'الفلوس راحت فين؟ ', whereAt), moneyHref ? h('a', { href: moneyHref }, 'التفاصيل ←') : null), where));
+  dash.append(h('section', { class: 'dash-box' }, h('h3', {}, h('span', {}, 'صرف الإعلانات راح فين؟ ', whereAt)), where));
 
   const team = h('div', { class: 'dash-team' }, h('div', { class: 'dash-dim' }, 'بيجيب الفريق…'));
   const teamNote = h('div', { class: 'dash-dim', style: 'margin-top:10px' });
@@ -125,7 +125,7 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   dash.append(h('section', { class: 'dash-box' }, h('h3', {}, 'محتاج متابعة', h('span', { class: 'dash-dim' }, 'الفريق بيتصرف فيها')), warn));
 
   // ----- الفلوس (نفس أرقام الحسابات المجمّعة) على الفترة والبراند المختارين -----
-  const got = new Map(accP ? [[`${ym}-01 ${today}`, accP]] : []), money3 = [tSold, tSpent, tNet];
+  const got = new Map(accP ? [[`${ym}-01 ${today}`, accP]] : []), money3 = [tSold, tAds, tRoas];
   const load = ({ from, to }) => {
     const k = `${from} ${to}`;
     if (!got.has(k)) { const p = store.call('accountingSummary', { brandIds: accs.map(b => b.id), from, to }); p.catch(() => got.delete(k)); got.set(k, p); }
@@ -150,30 +150,23 @@ async function dashboard({ store, member, user }, brands, moneyHref) {
   const fill = (r, brand, range, month) => {
     const x = pickSum(r, brand), T = x.totals, M = v => money(v, x.currency || r.brands[0].currency || cur);
     const td = range.to === today && range.from !== today ? x.days.find(d => d.date === today) || { revenue: 0, orders: 0 } : null;
-    const spent = T.cogs + T.shipping + T.fees + T.ads + T.expenses;
     tSold.v.textContent = M(T.revenue); tSold.s.textContent = td ? `${T.orders} طلب · النهارده ${M(td.revenue)} من ${td.orders} طلب` : `${T.orders} طلب`;
     // منصات الإعلانات بتبعت صرف اليوم متأخر، فالصفر النهارده مش معناه إن مفيش صرف
-    const wait = range.from === today && !T.ads && month?.totals.ads > 0;
-    tSpent.v.textContent = M(spent); tSpent.s.textContent = wait ? 'صرف إعلانات النهارده لسه ماوصلش' : `منها إعلانات ${M(T.ads)}`;
-    tNet.v.textContent = M(T.net); tNet.el.classList.add(T.net >= 0 ? 'good' : 'bad');
-    tNet.s.textContent = wait ? 'من غير صرف إعلانات النهارده' : T.net < 0 ? 'التكاليف لسه أكتر من المبيعات' : T.revenue ? `من كل 100 ريال مبيعات بيفضل ${T.margin ?? 0} ربح` : 'مفيش مبيعات في الفترة دي';
+    const wait = range.from === today && !T.ads && (month?.totals.ads > 0 || today.endsWith('-01'));
     // الإعلانات بالمنصة (من الحملات المسحوبة)، والباقي اللي بيتسجل باليد
     const byPlat = {};
     for (const b of r.brands.filter(y => brand === 'all' || y.brandId === brand)) for (const c of b.adCampaigns || []) { const k = PLAT[String(c.platform).toLowerCase()] || c.platform; byPlat[k] = (byPlat[k] || 0) + (+c.spend || 0); }
     const known = Object.values(byPlat).reduce((a, v) => a + v, 0);
-    if (T.ads - known > 1) byPlat['متسجّل باليد'] = T.ads - known;
-    const adsTxt = Object.entries(byPlat).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${M(v)}`).join(' · ');
-    const expTxt = Object.entries(T.expByCat || {}).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, v]) => `${CATS[k] || k} ${M(v)}`).join(' · ');
-    const parts = [
-      ['البضاعة', T.cogs, C.goods, 'تكلفة المنتجات اللي اتباعت'],
-      ['الشحن والعمولات', T.shipping + T.fees, C.ops, `شحن ${M(T.shipping)} · عمولات ${M(T.fees)}`],
-      ['الإعلانات', T.ads, C.ads, adsTxt || (T.roas ? `كل ريال جاب ${T.roas} ريال` : '')],
-      ['المصاريف', T.expenses, C.exp, expTxt],
-    ];
-    where.replaceChildren(
-      spent > 0 ? h('div', { class: 'dash-bar' }, parts.filter(p => p[1] > 0).map(([l, v, c]) => h('i', { style: `width:${(v / spent) * 100}%;background:${c}`, title: l }))) : null,
-      h('div', { class: 'dash-legend' }, parts.map(([l, v, c, sub]) => h('div', { style: `--c:${c}` },
-        h('b', {}, M(v)), h('span', {}, l, spent ? ` · ${Math.round((v / spent) * 100)}%` : ''), sub ? h('small', {}, sub) : null))));
+    if (T.ads - known > 1) byPlat[HAND] = T.ads - known;
+    const plats = Object.entries(byPlat).filter(([, v]) => v > 0.5).sort((a, b) => b[1] - a[1]), none = wait ? 'صرف إعلانات النهارده لسه ماوصلش' : 'مفيش صرف إعلانات في الفترة دي';
+    const roas = T.ads > 0 ? Math.round(T.revenue / T.ads * 100) / 100 : null;
+    tAds.v.textContent = wait ? '—' : M(T.ads); tAds.s.textContent = !T.ads ? none : plats.length && plats[0][0] !== HAND ? `أكترها ${plats[0][0]} ${M(plats[0][1])}` : ' ';
+    tRoas.v.textContent = roas == null ? '—' : roas + '×'; if (roas != null) tRoas.el.classList.add(roas >= 1 ? 'good' : 'bad');
+    tRoas.s.textContent = roas == null ? none : `كل ريال إعلانات جاب ${roas} ريال مبيعات`;
+    const sum = plats.reduce((a, p) => a + p[1], 0), color = i => COLORS[i % COLORS.length];
+    where.replaceChildren(...(!plats.length ? [h('div', { class: 'dash-dim' }, none)] : [
+      h('div', { class: 'dash-bar' }, plats.map(([l, v], i) => h('i', { style: `width:${(v / sum) * 100}%;background:${color(i)}`, title: l }))),
+      h('div', { class: 'dash-legend' }, plats.map(([l, v], i) => h('div', { style: `--c:${color(i)}` }, h('b', {}, M(v)), h('span', {}, `${l} · ${Math.round((v / sum) * 100)}%`))))]));
   };
   apply();
 
