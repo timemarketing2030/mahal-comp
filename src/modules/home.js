@@ -184,7 +184,7 @@ export function taskRow(store, { task: t, icon }, { onState = null, inList = fal
       // العنوان بيفتح كارت المهمة نفسه (ومنه مكان الشغل). اللي ليه شاشة جاهزة (خطة، طلب محوّل، سكريبتات) بيفضل يودّي على قسمه
       : t.brandId && (planHref(t) || isHandoff(t) || t.ref?.kind === 'infScripts') ? h('a', { class: 'task-title', href: planHref(t) || `#/${t.brandId}/${t.module || 'home'}` }, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title)
       : isHandPost(t) ? h('b', {}, String(t.title || '').startsWith(icon) ? '' : icon + ' ', t.title)
-      : [String(t.title || '').startsWith(icon) ? '' : icon + ' ', taskTitle(t, { after: onChange })], t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
+      : h('div', { class: 'tk-head' }, String(t.title || '').startsWith(icon) ? null : h('span', {}, icon), taskTitle(t, { after: onChange })), t.priority === 'high' && !inList ? h('span', { class: 'pill red' }, isHandoff(t) ? '🔴 أهمية قصوى' : 'مهم') : null,
     t.ref?.kind === 'infScripts' ? h('div', { class: 'chips' }, h('button', { class: 'primary', onclick: () => import('./influencers/scripts.js').then(m => m.openScripts({ store, brandId: t.brandId, id: t.ref.id })) }, '✍️ افتح جدول السكريبتات'))
       : t.ref && !isHandoff(t) && !['escalation', 'plan', 'pieceEdit', 'socialHand'].includes(t.ref.kind) ? h('div', { class: 'small' }, '📝 ملاحظة على: ', h('b', {}, t.ref.label)) : null,
     isHandoff(t) && t.handoff?.reason ? h('div', { class: 'ho-why' }, 'متحوّل ليه: ', h('b', {}, t.handoff.reason)) : null,
