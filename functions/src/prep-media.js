@@ -3,7 +3,7 @@
 // الناتج بيترفع في فولدر المنتج على الدرايف (اسم الملف فيه المنصة) ومابيلمسش صور الكتالوج.
 import sharp from 'sharp';
 import * as P from './products.js';
-import { relayCall } from './salla-http.js';
+import { driveCall } from './gdrive.js';
 import { imagesRoot, loadSettings, chOpts } from './products-sync.js';
 
 export const DEFAULT_IMAGE_MODEL = 'gemini-3.1-flash-image';
@@ -107,7 +107,7 @@ export async function prepImages(db, WS, brandId, id, channel, { ai = null, gemi
       const f = await fitImage(buf, sp);
       row.white = f.white;
       const fileName = `${P.stripHtml(it.sku || id).replace(/[^\w.-]+/g, '_')}_${channel}_${i + 1}.jpg`;
-      const r = await relayCall({ action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName, data: f.buf.toString('base64') }, { timeoutMs: 90000 });
+      const r = await driveCall(brandId, { action: 'driveUpload', root, sku: it.sku, name: it.name || '', fileName, data: f.buf.toString('base64') }, { timeoutMs: 90000 });
       if (!r?.ok) throw new Error(r?.error || 'الوسيط ماردّش');
       row.url = P.driveImageUrl(r.file.id);
     } catch (e) { row.error = String(e.message || e).slice(0, 200); }

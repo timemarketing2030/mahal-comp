@@ -1,5 +1,6 @@
 // الخطة الشهرية في استوديو المحتوى: المنطق الصافي (من غير واجهة) عشان يتجرب لوحده.
 // نفس قواعد الاستوديو: المسودة سطور (PL_F)، والإرسال بيحوّلها لشكل الرفع (planUpload)، والجمعة والتاريخ برّه الشهر ممنوعين.
+import { onlySearch } from '../../shared/ref-link.js';
 export const PL_F = ['date', 'type', 'product', 'design', 'tov', 'caption', 'subtitle', 'ref', 'shoot', 'notes'];
 export const PL_TYPES = ['بوست', 'ريل', 'ستوري', 'كاروسيل'];
 export const SH_DRAFT = 'مسودات الخطة', SH_ARCH = 'أرشيف الخطط';
@@ -41,11 +42,20 @@ export function planState(ideas, month) {
 // الإضافة على خطة معتمدة مسودتها في مستند لوحده جنب مسودة الشهر، وأرقام قطعها بتكمّل بعد آخر رقم معتمد
 export const addId = month => month + '~add';
 export const lastNo = items => Math.max(0, ...items.map(i => parseInt(String(i.id).split('-').pop(), 10) || 0));
+const hasUrl = t => /https?:\/\/\S/.test(String(t || ''));
+// مرجع القطعة هو الأصل، والمسودة ممكن تكون لسه فيها الكلمة من غير لينكها
+const bestRef = (piece, draft) => [piece, draft].find(hasUrl) || draft || piece || '';
+// خطة رجعت للكاتب: لو المسودة فيها كلمة والقطعة نفسها عليها لينك، اللينك مايضيعش مع الإرسال التاني. base = آخر رقم قبل الإضافة
+export function keepRefs(rows, items, base = 0) {
+  const by = new Map(items.map(i => [parseInt(String(i.id).split('-').pop(), 10), i])); let n = base;
+  return rows.map(r => { if (!uploadable([r]).length) return r; const i = by.get(++n);
+    return i && r.ref && !hasUrl(r.ref) && hasUrl(i.link) && day(r.date) === day(i.publish_date) && r.type === i.content_type ? { ...r, ref: i.link } : r; });
+}
 // قطع الخطة ← سطور بشكل المسودة (لو الخطة اترفعت من شيت ومفيش مسودة)
 export function itemsAsRows(items, draft = []) {
   return items.map(i => { const n = parseInt(String(i.id).split('-').pop(), 10), x = draft.find(r => Number(r.n) === n) || {};
     return { date: day(i.publish_date), type: i.content_type, product: i.product, design: x.design || i.final_idea, tov: x.tov || '', caption: i.caption || i.brief || x.caption || '',
-      subtitle: x.subtitle || '', ref: x.ref || i.link || '', shoot: String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: x.notes || i.how_to_apply || '' }; });
+      subtitle: x.subtitle || '', ref: bestRef(i.link, x.ref), shoot: String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: x.notes || i.how_to_apply || '' }; });
 }
 
 const norm = s => String(s || '').replace(/[ً-ٟـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -81,6 +91,8 @@ export function toUpload(rows) {
 export const uploadable = rows => rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product));
 // السطور اللي ليها نوع ولسه مفيش فيها كلام (زي سطور «وزّع الشهر» قبل ما تتكتب): مابتتبعتش، فالخطة تبقى ناقصة. بترجّع أرقام السطور
 export const emptyRows = rows => rows.map((r, k) => r.type && !uploadable([r]).length ? k + 1 : 0).filter(Boolean);
+// منشورات مرجعها كلمة («مرجع الفكرة») أو بحث بس («بنترست: منتج تقني») من غير لينك صورة أو فيديو بعينه: تنبيه قبل الإرسال مش منع
+export const searchRefRows = rows => rows.map((r, k) => r.ref && (!hasUrl(r.ref) || onlySearch({ link: r.ref })) ? k + 1 : 0).filter(Boolean);
 // منشورات من غير منتج ومن غير ما الكاتب يختار «بدون منتج» (الستوري برّه): تنبيه قبل الإرسال مش منع. بترجّع أرقام السطور
 export const noProductRows = rows => rows.map((r, k) => r.type && r.type !== 'ستوري' && !r.product && !r.noProduct ? k + 1 : 0).filter(Boolean);
 // ليه الخطة ماينفعش تتبعت دلوقتي ('' = تمام)

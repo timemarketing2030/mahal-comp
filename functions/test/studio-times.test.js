@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import * as T from '../src/studio/times.js';
 import { run, apply, COLS } from '../src/studio/engine.js';
 import { planTasks, diffTasks, tellText } from '../src/studio/tasks.js';
+import * as M from '../../src/modules/content/plan-model.js';
 
 const C = T.planTimes({});
 test('مواعيد الخطة: النسختين متطابقين، والافتراضي 15 و22/29/5', () => {
@@ -103,4 +104,38 @@ test('إضافة على خطة معتمدة: المعتمد مابيتلمسش،
   assert.deepEqual(ideas(d).map(i => i.stage), ['shoot', 'edit', 'shoot', 'edit', 'edit']);
   assert.equal(JSON.stringify(ideas(d).slice(0, 2)), old);
   assert.equal(run(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'a@x.test', {}).ok, false);
+});
+test('اللي معاه المراجعة والاعتماد بيعتمد مرة واحدة، والإضافة بتتسمّى إضافة مش الخطة رجعت', () => {
+  const B = base.map(x => x.id === 'team__a@x.test' ? { ...x, v: ['a@x.test', 'a', 'approver,reviewer', 'نعم'] } : x), yes = { month: '2027-01', decision: 'approve' };
+  let d = step(B, 'planUpload', { month: '2027-01', rows: rows.slice(0, 2) }, 'w', '2026-12-08');
+  const t1 = planTasks(d, {}, 'b', '2026-12-08').filter(t => t.step && t.month === '2027-01');
+  assert.deepEqual(t1.map(t => [t.assigneeName, t.title]), [['r', '📅 راجع خطة محتوى يناير'], ['a', '📅 راجع واعتمد خطة محتوى يناير']]);
+  assert.equal(run(d, 'planDecide', yes, 'r@x.test', {}).data.live, false); // المراجع لوحده: لسه محتاجة اعتماد
+  const r = run(d, 'planDecide', yes, 'a@x.test', { today: '2026-12-09' }); assert.equal(r.data.live, true);
+  d = apply(d, r.changes); assert.deepEqual(ideas(d).map(i => i.stage), ['shoot', 'edit']);
+  assert.equal(planTasks(d, {}, 'b', '2026-12-09').some(t => t.step && t.month === '2027-01'), false);
+  d = step(d, 'planUpload', { month: '2027-01', rows, add: true }, 'w', '2026-12-30');
+  const W = planTasks(d, {}, 'b', '2026-12-30'), w = W.find(t => t.step && t.month === '2027-01' && t.assigneeName === 'a');
+  assert.equal(w.title, '📅 راجع واعتمد الإضافة على خطة محتوى يناير (3 قطع)');
+  const x = diffTasks([w], [{ id: w.id, title: 'x', done: true }], 'b', '2026-12-30', 1); assert.equal(x.patch[0].up.done, false); assert.equal(x.tell['a@x.test'][0].back, false);
+  const back = step(d, 'planDecide', { ...yes, decision: 'return', note: 'عدّل' }, 'a', '2026-12-30'); assert.equal(ideas(back)[2].stage, 'plan_draft');
+});
+test('لينك المرجع مابيضيعش: الاعتماد والتوزيع ونسخة الأرشيف والإرجاع والإرسال التاني', () => {
+  const url = ['https://youtu.be/Ddu7jLfyhaw', 'https://www.pinterest.com/search/pins/?q=story%20quiz%20tech', 'https://www.pinterest.com/pin/12/'], refs = d => ideas(d).map(i => i.link);
+  const up = rows.map((r, k) => ({ ...r, ref: url[k] }));
+  let d = step(base, 'planDraftSave', { month: '2027-01', rows: rows.map(r => ({ ...r, design: r.idea, ref: 'بنترست: كلمة' })) }, 'w', '2026-12-08'); // المسودة فيها الكلمة بس
+  d = step(d, 'planUpload', { month: '2027-01', rows: up }, 'w', '2026-12-08'); assert.deepEqual(refs(d), url);
+  d = step(d, 'planEdit', { month: '2027-01', changes: [{ id: 'M2701-01', fields: { caption: 'جديد', link: '' } }] }, 'r', '2026-12-11'); assert.deepEqual(refs(d), url);
+  const back = step(d, 'planDecide', { month: '2027-01', decision: 'return', note: 'عدّل' }, 'r', '2026-12-12'); assert.deepEqual(refs(back), url);
+  // رجعت للكاتب ومسودته فيها الكلمة: اللينك بيرجع من القطعة، والإرسال التاني بيه
+  const draft = up.map(r => ({ ...M.blank(), ...r, design: r.idea, ref: 'بنترست: كلمة' })), kept = M.keepRefs([M.blank(), ...draft], ideas(back));
+  assert.deepEqual(kept.slice(1).map(r => r.ref), url); assert.equal(M.keepRefs([{ ...draft[0], date: '2027-01-09' }], ideas(back))[0].ref, 'بنترست: كلمة');
+  assert.deepEqual(M.keepRefs(draft.slice(0, 1), [{ ...ideas(back)[0], id: 'M2701-08' }], 7)[0].ref, url[0]);
+  assert.deepEqual(refs(step(back, 'planUpload', { month: '2027-01', rows: M.toUpload(kept) }, 'w', '2026-12-12')), url);
+  assert.deepEqual(M.itemsAsRows(ideas(d), draft.map((r, k) => ({ ...r, n: k + 1 }))).map(r => r.ref), url);
+  d = step(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'r', '2026-12-12'); assert.deepEqual(refs(d), url);
+  d = step(d, 'planDecide', { month: '2027-01', decision: 'approve' }, 'a', '2026-12-15'); assert.deepEqual(refs(d), url);
+  assert.deepEqual(d.filter(x => x.s === 'أرشيف الخطط' && x.o > 1).map(x => x.v[9]), url);
+  d = step(d, 'planRetime', { month: '2027-01' }, 'a', '2026-12-16'); assert.deepEqual(refs(d), url);
+  assert.deepEqual(M.searchRefRows([{ ref: 'مرجع الفكرة' }, { ref: url[0] }, { ref: '' }, { ref: url[1] }]), [1, 4]);
 });

@@ -86,6 +86,9 @@ export const waitingBy = (pieces, team) => Object.keys(STAGES).map(k => ({ stage
 // عدّاد «صفحتي»: كام قطعة مستنية الشخص ده وكام منهم متأخر
 // الخطة خطوة واحدة على الشهر كله (مراجعة أو اعتماد أو كتابة)، مش شغل على كل قطعة: قطع الخطة ← سطر لكل شهر ومرحلة
 export const isPlan = p => String(p.stage || '').startsWith('plan_');
+// القرار ده هو الاعتماد النهائي؟ اللي معاه المراجعة والاعتماد الاتنين بيعتمد مرة واحدة (نفس قاعدة planDecide في السيرفر)
+export const planFinal = (stage, roles) => stage === 'plan_ok' || stage === 'plan_review' && roles.includes('approver');
+export const planDone = (stage, r) => stage === 'plan_ok' || r?.live ? 'الخطة اتعتمدت واتوزعت ✓' : 'اتبعتت للاعتماد ✓';
 const PLAN_DO = { plan_draft: 'عدّل خطة', plan_review: 'راجع خطة', plan_ok: 'اعتمد خطة' };
 export function planGroups(pieces, today = ryToday()) {
   const by = new Map();
@@ -279,7 +282,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
   const OKS = ['new', 'review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'], nameOf = p => String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 80);
   const mineNow = p => !ctx.viewAs && !isPlan(p) && canDo(p) && !!STAGES[p.stage];
   const stageName = s => STAGES[s]?.[0] || OFF_STAGES[s] || s;
-  const send1 = async (action, payload, ok) => { try { await api(action, payload); toast(ok); await draw(); } catch (e) { uiError(e.message); } };
+  const send1 = async (action, payload, ok) => { try { const r = await api(action, payload); toast(typeof ok === 'function' ? ok(r) : ok); await draw(); } catch (e) { uiError(e.message); } };
   const forward = async p => {
     const miss = missingFor(p); if (miss) { toast(`ناقص ${miss}. كمّلها هنا وسلّم.`); return open(p); }
     if (p.stage === 'edit' && p.campaign) { const c = await campOf(R, p).catch(() => null); if (c && !await okMissing(p, sizeState(pieceSizes(c, p.content_type), workFiles(p)).missing.map(s => `${s.name} ${s.ratio}`))) return; }
@@ -295,17 +298,17 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
   const zones = (p, who) => {
     if (ctx.viewAs || !STAGES[p.stage]) return [];
     // قطعة لسه في الخطة: قرارها على خطة الشهر كلها مرة واحدة، فالسحب بيعمل نفس قرار شاشة الخطة
-    if (isPlan(p) && canDo(p)) return p.stage === 'plan_draft' ? [{ id: 'plan', label: '📅 افتح الخطة' }] : [{ id: 'planOk', tone: 'ok', stage: p.stage === 'plan_review' ? 'plan_ok' : '', label: p.stage === 'plan_review' ? '✅ ابعت الخطة كلها للاعتماد' : '✅ اعتمد الخطة كلها' }, { id: 'planBack', tone: 'bad', stage: 'plan_draft', label: '↩️ رجّع الخطة للكتابة' }];
+    if (isPlan(p) && canDo(p)) return p.stage === 'plan_draft' ? [{ id: 'plan', label: '📅 افتح الخطة' }] : [{ id: 'planOk', tone: 'ok', stage: planFinal(p.stage, roles) ? '' : 'plan_ok', label: planFinal(p.stage, roles) ? '✅ اعتمد الخطة كلها' : '✅ ابعت الخطة كلها للاعتماد' }, { id: 'planBack', tone: 'bad', stage: 'plan_draft', label: '↩️ رجّع الخطة للكتابة' }];
     if (!mineNow(p)) return [{ id: 'no', locked: true, label: `🔒 دورها عند ${who?.(STAGES[p.stage][1]) || 'المختص'}` }];
     const ok = OKS.includes(p.stage), to = nextStage(p);
     return [{ id: 'go', tone: 'ok', stage: to, label: ok ? '✅ اعتمد' : `➡️ ${NEXT[p.stage] || 'سلّم'}` }, ...(p.stage === 'new' ? [{ id: 'back', tone: 'bad', label: '✕ ارفضها' }] : BACK[p.stage] ? [{ id: 'back', tone: 'bad', stage: BACK[p.stage], label: `↩️ رجّعها لـ ${stageName(BACK[p.stage])}` }] : [])];
   };
   const planDrop = async (p, id) => {
     if (id === 'plan') return ctx.goTab?.('content-plan');
-    const month = String(p.plan || '').replace(/^'/, ''), name = monthName(month), last = p.stage === 'plan_ok';
+    const month = String(p.plan || '').replace(/^'/, ''), name = monthName(month), last = planFinal(p.stage, roles);
     if (id === 'planBack') { const why = await uiPrompt(`إيه المطلوب تعديله في خطة ${name}؟`, '', { long: true, ok: 'رجّعها', check: v => String(v || '').trim() ? '' : 'اكتب السبب' });
       return String(why || '').trim() ? send1('planDecide', { month, decision: 'return', note: why.trim() }, 'رجعت للكتابة') : undefined; }
-    if (await uiConfirm(last ? `تعتمد خطة ${name} كلها؟\nكل قطع الشهر هتتوزع على التصوير والتصميم بمواعيدها.` : `تبعت خطة ${name} كلها للاعتماد؟\nكل قطع الشهر هتتنقل مع بعض.`, { ok: last ? 'اعتمد ووزّع' : 'ابعتها' })) return send1('planDecide', { month, decision: 'approve' }, last ? 'الخطة اتعتمدت واتوزعت ✓' : 'اتبعتت للاعتماد ✓');
+    if (await uiConfirm(last ? `تعتمد خطة ${name} كلها؟\nكل قطع الشهر هتتوزع على التصوير والتصميم بمواعيدها.` : `تبعت خطة ${name} كلها للاعتماد؟\nكل قطع الشهر هتتنقل مع بعض.`, { ok: last ? 'اعتمد ووزّع' : 'ابعتها' })) return send1('planDecide', { month, decision: 'approve' }, r => planDone(p.stage, r));
   };
   const drag = (el, p, who) => dragWork(el, () => zones(p, who), z => (z.id.startsWith('plan') ? planDrop(p, z.id) : z.id === 'go' ? forward(p) : backward(p)));
   const quick = p => mineNow(p) && shot(p) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '📤 ابعته للاعتماد') : mineNow(p) && OKS.includes(p.stage) ? h('button', { type: 'button', class: 'btn small pg-q', onclick: e => { e.stopPropagation(); forward(p); } }, '✅ اعتمد') : null;
@@ -345,8 +348,8 @@ export async function render(ctx) {
       const planCard = g => h('div', { class: 'card' },
         h('div', { class: 'ff-o-head' }, h('b', {}, '📅 ' + g.title), g.late ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
         h('div', { class: 'small muted' }, [days(g.since) != null ? `عندك من ${days(g.since)} يوم` : '', dueText(g.due, g.late)].filter(Boolean).join(' · ')),
-        h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : ''].filter(Boolean).join('، و')}.`),
-        h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, { plan_draft: '✏️ افتح الخطة وعدّلها', plan_review: '✏️ افتح الخطة وراجعها وعدّلها', plan_ok: '✅ افتح الخطة واعتمدها' }[g.stage])));
+        h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: planFinal(g.stage, roles) ? 'مراجعة الخطة واعتمادها' : 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : ''].filter(Boolean).join('، و')}.`),
+        h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, { plan_draft: '✏️ افتح الخطة وعدّلها', plan_review: planFinal(g.stage, roles) ? '✅ افتح الخطة وراجعها واعتمدها' : '✏️ افتح الخطة وراجعها وعدّلها', plan_ok: '✅ افتح الخطة واعتمدها' }[g.stage])));
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       // فلتر بالمطلوب عمله (فلترة، اعتماد، تصميم…)، والأقسام ترتيبها ثابت
       const stages = Object.keys(STAGES).map(k => [k, work.filter(p => p.stage === k).length]).filter(([, n]) => n); if (!stages.some(([k]) => k === mineF)) mineF = '';

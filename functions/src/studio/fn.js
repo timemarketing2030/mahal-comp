@@ -10,7 +10,7 @@ import { rulesFor } from './times.js';
 import { openRoom, pieceMoves, afterMoves, pieceAsk, pieceWrap, pieceChatId, tickEdit } from './piece-room.js';
 import { wrapLine } from '../work-chat.js';
 import { modRole } from '../roles.js';
-import { relayCall } from '../salla-http.js';
+import { driveCall } from '../gdrive.js';
 import { APP_ORIGINS } from '../origins.js';
 
 const IMPORT_COLS = ['rows', 'chat', 'chatMeta', 'reads', 'results', 'settings'];
@@ -25,13 +25,13 @@ async function fileAction(db, WS, brandId, action, p) {
     const clean = x => String(x || '').replace(/[\\/]/g, ' ').trim().slice(0, 80);
     const name = (p.id ? clean(p.id) + ' - ' : '') + clean(String(p.name).replace(/\.[A-Za-z0-9]{2,5}$/, '')) + (String(p.name).match(/\.[A-Za-z0-9]{2,5}$/) || [''])[0];
     let r;
-    try { r = await relayCall({ action: 'uploadStart', folderId: root, path: ['الاستوديو', clean(p.id) || 'عام', p.sub === 'raw' ? 'خام' : 'نهائي'], name, mime: p.mime || 'application/octet-stream', size: p.size, origin: APP_ORIGINS.includes(p.origin) ? p.origin : null }); }
+    try { r = await driveCall(brandId, { action: 'uploadStart', folderId: root, path: ['الاستوديو', clean(p.id) || 'عام', p.sub === 'raw' ? 'خام' : 'نهائي'], name, mime: p.mime || 'application/octet-stream', size: p.size, origin: APP_ORIGINS.includes(p.origin) ? p.origin : null }); }
     catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
     if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أبدأ الرفع.');
     return { data: { url: r.url, name, folder: r.folder } };
   }
   if (!/^https:\/\/www\.googleapis\.com\/upload\/drive\//.test(String(p.url || ''))) throw new HttpsError('invalid-argument', 'لينك رفع غلط.');
-  const r = await relayCall({ action: 'uploadChunk', url: p.url, offset: p.offset || 0, total: p.total, data: p.data, query: !!p.query }, { timeoutMs: 240000 }).catch(e => ({ ok: false, error: e.message }));
+  const r = await driveCall(brandId, { action: 'uploadChunk', url: p.url, offset: p.offset || 0, total: p.total, data: p.data, query: !!p.query }, { timeoutMs: 240000 }).catch(e => ({ ok: false, error: e.message }));
   if (!r?.ok) throw new HttpsError('unavailable', r?.error || 'الجزء ماترفعش.');
   return { data: r };
 }

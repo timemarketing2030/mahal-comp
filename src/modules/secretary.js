@@ -7,7 +7,7 @@ import { h, card, empty, brandLogo, money } from '../core/ui.js';
 import { uiConfirm, uiAlert, uiError, uiPrompt } from '../core/dialog.js';
 import { seesSecretary, isSecretary, secretaryCan, roleIn } from '../core/permissions.js';
 import { taskStage } from '../core/task-stage.js';
-import { taskFlow } from '../shared/task-stage.js';
+import { taskFlow, needsOk } from '../shared/task-stage.js';
 import { needsHand, agendaText, HAND_AFTER, finalPieces } from './secretary-model.js';
 import { remoteDb } from '../core/remote.js';
 import { piecesFrom } from './content/mine.js';
@@ -25,7 +25,7 @@ const hm = iso => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { hour: 'numeric', 
 export function taskCounts(tasks, day) {
   const open = tasks.filter(t => !t.done && !t.cancelled);
   return { all: open.length, wait: open.filter(t => ['new', 'viewed'].includes(taskStage(t).key)).length,
-    late: open.filter(t => t.due && String(t.due).slice(0, 10) < day).length, done: tasks.filter(t => t.done && !t.approvedAt && !t.cancelled).length };
+    late: open.filter(t => t.due && String(t.due).slice(0, 10) < day).length, done: tasks.filter(needsOk).length };
 }
 // ألوان الرسم على الخلفية الغامقة: أزرق للي في ميعاده، وأحمر الحالة للمتأخر (ومعاه اسمه في المفتاح، مش اللون لوحده)
 // والإنجاز سلسلتين: اللي نزل أزرق واللي اتقفل أخضر مزرق (اتراجعوا بـ validate_palette على الخلفية دي)

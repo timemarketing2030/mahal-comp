@@ -10,9 +10,10 @@ import { teamTodos } from './todo.js';
 import { moveDueBtn, canMoveDue, dueAskBox, movedText } from '../core/task-due.js';
 import { taskTitle } from '../core/task-card.js';
 import { filesGrid } from '../core/task-files.js';
+import { needsOk } from '../shared/task-stage.js';
 import { stageLine, taskStage, judgeBtns, canJudge } from '../core/task-stage.js';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10); // يوم الرياض
 const dueDay = t => String(t.due || '').slice(0, 10);
 const lateDays = t => dueDay(t) && dueDay(t) < today() ? Math.max(1, Math.round((Date.parse(today()) - Date.parse(dueDay(t))) / 864e5)) : 0;
 
@@ -50,7 +51,7 @@ export function teamWork({ store, member, brands, user, brandId = null, give = n
     if (ui.only === 'ok' && !okd) loadOk();
     const mine = (ui.only === 'ok' ? [...all, ...okd || []] : all).filter(t => (!ui.brand || t.brandId === ui.brand) && (!ui.who || String(t.assignee || '').toLowerCase() === ui.who) && String(t.assignee || '').toLowerCase() !== me);
     const open = mine.filter(t => !t.done), late = open.filter(lateDays), is = (...k) => t => k.includes(taskStage(t).key);
-    const sets = { all: open, late, ask: open.filter(t => t.dueAsk), wait: open.filter(is('new', 'viewed')), done: mine.filter(t => t.done && !t.approvedAt), ok: mine.filter(t => t.approvedAt) }, shown = sets[ui.only];
+    const sets = { all: open, late, ask: open.filter(t => t.dueAsk), wait: open.filter(is('new', 'viewed')), done: mine.filter(needsOk), ok: mine.filter(t => t.approvedAt) }, shown = sets[ui.only];
     const groups = new Map();
     for (const t of shown) groups.set(t.assignee, [...(groups.get(t.assignee) || []), t]);
     const people = [...groups.entries()].map(([e, ts]) => ({ e, name: ts[0].assigneeName || e.split('@')[0], ts: ts.sort((a, b) => !!a.done - !!b.done || lateDays(b) - lateDays(a) || String(a.due || '9').localeCompare(String(b.due || '9'))), late: ts.filter(t => !t.done && lateDays(t)).length }))

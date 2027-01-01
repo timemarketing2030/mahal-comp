@@ -23,8 +23,9 @@ export async function pullBytes({ id, size }, save, call = relay) {
   return thumb;
 }
 // ملف كبير فضل على الدرايف: نسخته في فولدر البراند بتتعمل من الدرايف للدرايف
-export async function copyOnDrive({ id, root, path, name }, call = relay) {
-  const r = await call({ action: 'driveCopy', id, folderId: root, path, name }, { timeoutMs: 180000 });
+export async function copyOnDrive({ id, root, path, name, who }, call = relay) {
+  const r = await call({ action: 'driveCopy', id, folderId: root, path, name, for: who || '' }, { timeoutMs: 180000 });
+  if (r?.code === 'more') return null; // ملف كبير بيتنسخ من حساب لحساب: بيكمّل المرة الجاية
   if (!r?.ok || !r.id) throw new Error(r?.error || 'الدرايف مانسخش الملف.');
   return r;
 }

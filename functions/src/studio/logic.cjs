@@ -1422,7 +1422,7 @@ function planSnapshot(user, month) {
   P.idx.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]), n = parseInt(String(o.id).split('-').pop(), 10), d = draft.filter(x => Number(x.n) === n)[0] || {};
     rows.push({ date: String(o.publish_date || '').slice(0, 10), type: o.content_type, product: o.product, design: d.design || o.final_idea || o.summary,
-      tov: d.tov || '', caption: o.caption || o.brief || d.caption || '', subtitle: d.subtitle || '', ref: d.ref || o.link || '', shoot: String(o.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: d.notes || '', idea_id: o.id });
+      tov: d.tov || '', caption: o.caption || o.brief || d.caption || '', subtitle: d.subtitle || '', ref: [o.link, d.ref].find(x => /https?:\/\/\S/.test(String(x || ''))) || d.ref || o.link || '', shoot: String(o.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: d.notes || '', idea_id: o.id });
   });
   if (rows.length) plWrite(SH_PARCH, month, rows, user);
   return rows.length;
@@ -1456,7 +1456,9 @@ function planDecide(user, p) {
   if (!need) throw new Error('الخطة مش مستنية اعتماد');
   if (!can(user, need)) throw new Error('الخطوة دي مش عندك');
   if (p.decision === 'return' && !p.note) throw new Error('اكتب الملاحظات');
-  const go = p.decision !== 'return' && st === 'plan_ok';
+  // اللي معاه المراجعة والاعتماد الاتنين بيعتمد مرة واحدة: من غير كده الخطة كانت بترجعله هو نفسه يعتمدها تاني
+  const both = st === 'plan_review' && user.roles.indexOf('approver') >= 0;
+  const go = p.decision !== 'return' && (st === 'plan_ok' || both);
   P.pend.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]);
     if (p.decision === 'return') { setStage(o, 'plan_draft'); o.deadlines = planStageDl(String(p.month), 'plan_draft'); o.review_note = p.note; o.log.push(logEntry(user, 'رجّع الخطة لـ' + whoS('writer') + ' — ' + p.note)); }
@@ -1466,14 +1468,14 @@ function planDecide(user, p) {
       o.deadlines = planBatchDeadlines(String(o.publish_date || '').slice(0, 10), String(p.month));
       setStage(o, String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot');
       ensureFolder(o);
-      o.log.push(logEntry(user, 'اعتمد الخطة الشهرية — دفعة ' + o.deadlines.batch));
+      o.log.push(logEntry(user, (both ? 'راجع واعتمد' : 'اعتمد') + ' الخطة الشهرية — دفعة ' + o.deadlines.batch));
     }
     o.updated_at = new Date().toISOString();
     P.vals[r] = rowVals(o);
   });
   P.save(P.pend);
   if (go) { try { planSnapshot(user, String(p.month)); } catch (e) {} }
-  return { ok: true };
+  return { ok: true, live: go };
 }
 function extraDigest(m, ideas) {
   let h = '';

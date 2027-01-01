@@ -29,3 +29,15 @@ test('الأوقات من فايرستور بترجع ISO، وكارت الشا�
   assert.equal(applyShare(r.doc, b, { op: 'seen' }, [], T('10')).doc.seen[b.email], T('09'));
   assert.throws(() => applyShare(d, { email: 'c@x.test' }, { op: 'seen' }), /مش موجودة/);
 });
+
+test('مستنية اعتماد = فيه شخص فعلًا لازم يعتمد', async () => {
+  const { needsOk } = await import('../src/task-stage.js'), { waitsFor } = await import('../src/task-files.js'), { judgeStep, turnOf } = await import('../src/task-crew.js'), { newTaskNotices } = await import('../src/assistant.js');
+  const t = { by: 'boss@x', byName: 'مدير', assignee: 'a@x', done: true, doneAt: '2027-01-01T08:00:00Z' };
+  assert.ok(needsOk(t) && waitsFor(t, 'boss@x')); assert.match(taskStage(t).label, /مستنية اعتماد/);
+  for (const no of [{ cancelled: true }, { approvedAt: 'x' }, { done: false }, { by: 'system' }, { by: 'bot:csbot' }, { by: 'a@x' }, { selfClose: true }, ...['handoff', 'escalation', 'infScripts', 'socialHand', 'plan', 'push-setup'].map(kind => ({ ref: { kind } }))]) assert.ok(!needsOk({ ...t, ...no }), JSON.stringify(no));
+  assert.ok(needsOk({ ...t, by: 'system', reviewers: ['m@x'] }) && needsOk({ ...t, by: 'system', follow: 'f@x' }) && !needsOk({ ...t, by: 'system', reviewers: [null] }));
+  const hand = { ...t, ref: { kind: 'handoff' } }; assert.ok(!waitsFor(hand, 'boss@x')); assert.equal(turnOf(hand), null); assert.equal(taskStage(hand).label, 'خلصت');
+  // القائد اللي المهمة عليه مابيعتمدش شغله، إلا لو مفيش شخص نزّلها
+  assert.equal(judgeStep(t, 'a@x', { judge: true, boss: true }), null); assert.equal(judgeStep({ ...t, by: 'system' }, 'a@x', { judge: true }), 'final'); assert.equal(judgeStep(t, 'm@x', { judge: true }), 'final'); assert.equal(judgeStep({ ...t, by: 'a@x' }, 'a@x'), 'final');
+  assert.equal(newTaskNotices([{ assignee: 'a@x', title: 'واحدة' }], ['t1'], 'م')[0].link, '#/all/mytasks/task-t1'); assert.ok(!newTaskNotices([{ assignee: 'a@x', title: '1' }, { assignee: 'a@x', title: '2' }], ['t1', 't2'], 'م')[0].link);
+});

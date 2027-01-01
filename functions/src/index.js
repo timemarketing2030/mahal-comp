@@ -29,6 +29,8 @@ import { orderOrigin } from './order-origin.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { relayCall, sallaGet } from './salla-http.js';
+import { brandCall, driveCall } from './gdrive.js';
+import { brandDrive } from './brand-drive.js';
 import { APP_ORIGINS } from './origins.js';
 import { SSO_APPS, mintFor, verifyFor } from './sso.js';
 import { boardConfig, boardCall, allowed, saveSnapshot } from './fulfillment.js';
@@ -61,7 +63,7 @@ import { passkeyHandlers } from './passkey.js';
 import * as chat from './chat.js';
 import { applyShare, shareable, shareNotice } from './shared-todo.js';
 import { applySupport, checkSupportFile, isSupport, supportPreview } from './support.js';
-import { gotPatch, stageTimes, taskFlow, roasView } from './task-stage.js';
+import { gotPatch, stageTimes, selfClosed, needsOk, taskFlow, roasView } from './task-stage.js';
 import { canStart, canHoldKids, withKid, linkBlock, MAX_KIDS } from './task-link.js';
 import { isTaskId, logView, diffLog, nextLog, autoTask, editBlock, editPatch, assignPatch, cancelPatch, restorePatch, restoreBlock } from './task-edit.js';
 import { judgeStep, followFor, followBlock, execBlock, crewPeople, crewReset, execFollow, talkBlock, talkTo, onTeam, teamLeft, teamDone, teamBlock, teamPeople, teamPatch, partPatch, roomPeople, doesTask } from './task-crew.js';
@@ -88,7 +90,6 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
-import { webSearch } from './studio/web-clips.js';
 import { lightMaker, pieceRefs } from './studio/light.js';
 import { piecePing, pieceHref } from './piece-chat.js';
 import { COLS, STAGES, fsKey } from './studio/engine.js';
@@ -139,15 +140,16 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
   // ووكومرس «اربط بضغطة»: بعد ما المدير يوافق في ووردبريس، ووكومرس بيبعت المفاتيح هنا لوحده
   // منصات الإعلانات بترجع هنا بعد موافقة المدير (OAuth)، بكود بنبدّله بتوكن
   if (parts[0] === 'oauth') {
-    let back = '', soc = false;
+    let back = '', soc = false, drv = false;
     try {
       const st = await oauthState(String(req.query.state || ''));
-      back = st.scope ? `#/${st.scope}/brandadmin` : `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:');
+      back = st.scope ? `#/${st.scope}/brandadmin` : `#/${st.brandId || ''}/admin`; soc = st.platform.startsWith('social:'); drv = st.platform === 'drive';
       if (req.query.error || !req.query.code) throw new Error(String(req.query.error_description || req.query.error || 'مفيش موافقة'));
       if (st.platform.startsWith('social:')) { const n = await socialFinish(st, String(req.query.code)); res.redirect(`${APP_URL}?soc=ok&n=${n}${back}`); return; }
+      if (drv) { const n = await bdrive.finish(st, String(req.query.code)); res.redirect(`${APP_URL}?drive=ok${n.moving ? '&moving=1' : ''}${back}`); return; }
       const r = await adConnect(st.platform, String(req.query.code), st.by, st.scope || null);
       res.redirect(`${APP_URL}?ads=ok&p=${st.platform}&n=${r.accounts}${back}`);
-    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
+    } catch (e) { console.error('oauth', e.message); res.redirect(`${APP_URL}?${drv ? 'drive' : soc ? 'soc' : 'ads'}=err&m=${encodeURIComponent(String(e.message).slice(0, 150))}${back}`); }
     return;
   }
   // رجوع موافقة ووردبريس على تعديل المقالات من المنصة
@@ -630,7 +632,9 @@ export const provisionBrand = onCall({ region: 'europe-west1', timeoutSeconds: 1
   try { r = await relayCall({ action: 'provisionBrand', brandId, name: brand.name }); }
   catch (e) { throw new HttpsError('unavailable', 'الدرايف ماردّش: ' + e.message); }
   if (!r?.ok) throw new HttpsError('failed-precondition', r?.error || 'مقدرتش أعمل الفولدرات.');
-  const storage = { folder: r.folder, products: r.products, content: r.content, backup: r.backup, sheet: r.sheet, at: new Date().toISOString(), autoShare: brand.storage?.autoShare === true };
+  // درايف البراند مربوط: فولدرات المنصة بتفضل القديمة وشيت الباك أب، والشغل على فولدرات درايفه
+  const st = brand.storage || {}, mine = { folder: r.folder, products: r.products, content: r.content, backup: r.backup };
+  const storage = st.drive ? { ...st, central: { ...st.central, ...mine }, sheet: r.sheet } : { folder: r.folder, products: r.products, content: r.content, backup: r.backup, sheet: r.sheet, at: new Date().toISOString(), autoShare: brand.storage?.autoShare === true };
   await ref.update({ storage });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: اتعمل فولدر الدرايف وشيت الباك أب`, brandId, by: email, at: new Date() });
   try { await syncBrandShares(brandId, storage); } catch (e) { console.warn('shares', e.message); }
@@ -656,7 +660,7 @@ async function syncBrandShares(brandId, storage) {
     folders[key] = { id: storage[key].id, editors, viewers };
   }
   folders.backup = { id: storage.backup.id, editors: [], viewers: members.filter(m => m.isOwner || m.isAdmin).map(m => m.email) };
-  const r = await relayCall({ action: 'syncShares', folders });
+  const r = await driveCall(brandId, { action: 'syncShares', folders, known: members.map(m => m.email) });
   if (!r?.ok) throw new Error(r?.error || 'sync failed');
   await db.doc(`${WS}/brands/${brandId}`).update({ 'storage.sharedAt': new Date().toISOString() });
   return r;
@@ -1150,13 +1154,13 @@ async function sendSalesReport(brandId, kind, report, by) {
 }
 // رأي عميل واحد لفولدر المكتبة على الدرايف، ومرة واحدة لكل رأي
 async function uploadReview(brandId, id, it, by) {
-  const folderId = folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder);
+  const own = (await db.doc(`${WS}/brands/${brandId}`).get()).data()?.storage, folderId = own?.drive ? own.content.id : folderIdOf((await loadRules(db, WS, brandId)).reviewsFolder); // درايف البراند: «المحتوى/آراء العملاء»
   if (!folderId) throw Object.assign(new Error('فولدر مكتبة الآراء مش متحدد في قواعد البراند.'), { status: 412 });
   const lock = db.doc(`${WS}/counters/lib_${brandId}_${id}`), prev = (await lock.get()).data();
   if (prev?.link) return { link: prev.link, dup: true };
   const links = [];
   for (const f of libFiles(it)) {
-    const r = await relayCall({ action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
+    const r = await driveCall(brandId, { action: 'libUpload', folderId, fileName: f.fileName, mime: f.mime, data: f.b64 });
     if (!r?.ok) throw new Error(r?.error || 'الوسيط مارفعش الملف (محتاج نسخة الوسيط الجديدة؟)');
     links.push(r.url);
   }
@@ -1770,8 +1774,11 @@ export const myAccount = onCall({ region: 'europe-west1', timeoutSeconds: 60, me
 
 // قنوات البراند من شاشة «إدارة البراند» (مالك البراند أو مدير النظام): التفاصيل والحدود في brand-setup.js
 const brandLog = (text, brandId, by) => db.collection(`${WS}/events`).add({ type: 'brand', text, brandId, by: by.email, byName: by.name, at: new Date() });
-export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'], log: brandLog,
-  extra: { adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: brandLog }),
+// ربط البراند بدرايفه الخاص ونسخ ملفاته ليه (brand-drive.js)
+const bdrive = brandDrive({ db, WS, HttpsError, log: brandLog, notifyUsers: (...a) => notifyUsers(...a), afterLink: (b, st) => syncBrandShares(b, st) });
+export const brandDriveTick = onSchedule({ region: 'europe-west1', schedule: 'every 5 minutes', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1 }, () => bdrive.tick());
+export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'], log: brandLog,
+  extra: { ...bdrive.actions, adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: brandLog }),
     ...traitsSetup({ db, WS, HttpsError, log: brandLog, seesAccounting: (m, b) => modRole(m, b, 'accounting') === 'manager' }) } }));
 
 // ─────────── الحسابات: صافي ربح كل براند ───────────
@@ -2845,7 +2852,7 @@ async function executeAction(me, kind, p) {
     const batch = db.batch(), ids = [];
     for (const t of p.tasks) { const ref = db.collection(`${WS}/tasks`).doc(); ids.push(ref.id); batch.set(ref, { ...t, done: false, by: me.email, byName: me.name || me.email, at: new Date() }); }
     await batch.commit();
-    if (p.notify) for (const n of ai.newTaskNotices(p.tasks, ids, me.name || me.email)) await notifyUsers([n.to], { type: 'task', key: n.key, title: n.title, body: n.body, long: true, link: '#/all/mytasks', brandId: n.brandId }, from);
+    if (p.notify) for (const n of ai.newTaskNotices(p.tasks, ids, me.name || me.email)) await notifyUsers([n.to], { type: 'task', key: n.key, title: n.title, body: n.body, long: true, link: n.link || '#/all/mytasks', brandId: n.brandId }, from);
     for (const [i, t] of p.tasks.entries()) if (!t.ref && t.assignee !== me.email) await postReminder(t.assignee, { ...t, id: ids[i], by: me.email, byName: me.name || me.email }, `📋 مهمة جديدة من ${me.name || me.email}`, { push: false, from }).catch(e => console.warn('task card', e.message));
     await tellFollow(me, p.tasks.map((t, i) => ({ ...t, id: ids[i] })));
     await db.collection(`${WS}/events`).add({ type: 'task', text: `نزّل ${p.tasks.length} مهمة: ${p.tasks.map(t => t.assigneeName).join('، ')}`, by: me.email, at: new Date() });
@@ -2868,8 +2875,8 @@ async function executeAction(me, kind, p) {
     await ref.update(up); await syncParent(p.taskId); await syncRoom(p.taskId); await syncTodoCard(p.taskId, up.talk === null ? t.talk : null);
     if (p.done || p.cancel) await handMark(t, p.cancel ? 'cancelled' : 'published');
     if (p.done || p.cancel || p.assignee) await Promise.all(['task:', 'taskdue:', 'taskoverdue:'].map(k => clearNotices(k + p.taskId)));
-    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
-    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks', brandId: t.brandId }, from);
+    if (p.assignee) await notifyUsers([p.assignee], { type: 'task', key: 'task:' + p.taskId, title: `مهمة جديدة: ${t.title}`, body: t.details || '', long: true, link: '#/all/mytasks/task-' + p.taskId, brandId: t.brandId }, from);
+    else if (p.due && !p.done && !p.cancel) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + p.taskId, title: `ميعاد مهمة اتغيّر: ${t.title}`, body: `الميعاد الجديد ${p.due}`, link: '#/all/mytasks/task-' + p.taskId, brandId: t.brandId }, from);
     return { done: 'المهمة اتعدّلت.' };
   });
 }
@@ -3088,10 +3095,10 @@ async function taskFileRun(me, d, id) {
   if (d.action === 'link' || d.action === 'pull') {
     const old = from ? (t.files || []).find(f => f.id === from) || bad('اللينك ده اتشال من المهمة. حدّث الصفحة.') : null, url = cleanUrl(old ? old.url : d.url), no = urlBlock(url); if (no) bad(no);
     if (driveRef(url)) {
-      const { rows, skip } = await linkFiles(url, old?.by || me.email, t.files || []).catch(e => bad(e.message));
+      const { rows, skip } = await linkFiles(url, old?.by || me.email, t.files || [], brandCall(t.brandId)).catch(e => bad(e.message));
       if (d.action === 'link') return { pull: rows.map(({ id: file, name, size }) => ({ file, name, size })), skip };
       const r = rows.find(x => x.id === d.file) || bad('الملف ده مابقاش في اللينك.');
-      return pullOne(id, r, { from, last: d.last === true, put, slot: isSite(t) ? slotName(`${r.path}/${r.name}`) : '', who: old ? { by: old.by, byName: old.byName } : mine });
+      return pullOne(id, r, { brandId: t.brandId, from, last: d.last === true, put, slot: isSite(t) ? slotName(`${r.path}/${r.name}`) : '', who: old ? { by: old.by, byName: old.byName } : mine });
     }
     if (d.action === 'pull' || old) bad('اللينك ده مش لينك درايف.');
     return { files: await put(l => addFile(l, { id: fid, type: 'link', url, name: String(d.name || '').trim().slice(0, 80) || new URL(url).hostname.replace(/^www\./, ''), ...mine, at })) };
@@ -3135,13 +3142,13 @@ async function keepFile(id, fid, { name, type, n, up, buf, by, thumb }) {
   return { url: url(`task/${id}/${fid}`), thumb: has ? url(`task/${id}/${fid}.thumb`) : '' };
 }
 // ملف واحد من لينك الدرايف على المهمة (drive-pull.js). الأكبر من حد المنصة بيفضل على الدرايف وبيتعرض منه
-async function pullOne(id, r, { from, last, put, slot, who }) {
+async function pullOne(id, r, { brandId, from, last, put, slot, who }) {
   const fid = randomUUID(), name = chat.cleanFileName(r.name), n = partsOf(r.size), up = randomUUID(), at = new Date().toISOString();
   const base = { id: fid, name, src: r.id, ...(r.w ? { w: r.w, h: r.h } : {}), ...(slot ? { slot } : {}), ...who, at };
   if (r.big) return { files: await put(l => addPulled(l, { ...base, type: 'link', url: `https://drive.google.com/file/d/${r.id}/view` }, from, last)) };
   let one = null, kept;
   try {
-    const thumb = await pullBytes(r, async (i, buf) => { if (n === 1) one = buf; else await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/parts/${up}/${i}`).save(buf, { resumable: false }); });
+    const thumb = await pullBytes(r, async (i, buf) => { if (n === 1) one = buf; else await getStorage().bucket(CHAT_BUCKET).file(`task/${id}/parts/${up}/${i}`).save(buf, { resumable: false }); }, brandCall(brandId));
     kept = await keepFile(id, fid, { name, type: r.type, n, up, buf: one, by: who.by, thumb });
   } catch (e) {
     await getStorage().bucket(CHAT_BUCKET).deleteFiles({ prefix: `task/${id}/parts/${up}/`, force: true }).catch(() => {});
@@ -3248,7 +3255,7 @@ async function teamTaskRun(req) {
   // «يتابعها مدير القسم»: مين هيتابع لو المهمة نزلت كده {to, brandId, module}
   if (action === 'followWho') return { name: ai.canUseAssistant(me) ? followFor(await allMembers(), { by: me.email, assignee: String(req.data?.to || '').toLowerCase(), brandId: String(req.data?.brandId || ''), module: String(req.data?.module || '') })?.name || '' : '' };
   // المهام اللي بيتابعها أو شغال فيها مع صاحبها وهي لسه ماخلصتش (لأي حد متابع، حتى لو مش قائد)
-  if (action === 'following') return [...new Map((await Promise.all([db.collection(`${WS}/tasks`).where('follow', '==', me.email).limit(300).get(), db.collection(`${WS}/tasks`).where('teamIds', 'array-contains', me.email).limit(300).get()])).flatMap(s => s.docs).map(x => [x.id, { id: x.id, ...x.data() }])).values()].filter(t => !t.approvedAt && !t.cancelled)
+  if (action === 'following') return [...new Map((await Promise.all([db.collection(`${WS}/tasks`).where('follow', '==', me.email).limit(1000).get(), db.collection(`${WS}/tasks`).where('teamIds', 'array-contains', me.email).limit(1000).get()])).flatMap(s => s.docs).map(x => [x.id, { id: x.id, ...x.data() }])).values()].filter(t => !t.approvedAt && !t.cancelled)
     .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.done ? { done: true, note: t.note || null } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }));
   // «👥 ضيف منفّذ» {id, to, note?, due?}: صاحبها بيبقى المتابع والمهمة بتبدأ عند المنفّذ. والمتابع يغيّره، أو {off: true} يرجّعها عليه
   if (action === 'exec') {
@@ -3267,7 +3274,7 @@ async function teamTaskRun(req) {
       await Promise.all(['task:', 'taskdue:', 'taskoverdue:', 'taskask:'].map(k => clearNotices(k + ref.id).catch(() => {})));
       await syncTodoCard(ref.id, t.talk);
       if (!off) {
-        await notifyUsers([who.email], { type: 'task', key: 'task:' + ref.id, title: `👥 ${name} ضافك تنفّذ مهمة: ${t.title}`, body: [now.assignNote.text, t.details, now.due && `آخر ميعاد: ${now.due}`, now.follow ? `${now.followName} بيتابعها معاك وبيعتمد الأول.` : ''].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks', brandId: t.brandId }, from);
+        await notifyUsers([who.email], { type: 'task', key: 'task:' + ref.id, title: `👥 ${name} ضافك تنفّذ مهمة: ${t.title}`, body: [now.assignNote.text, t.details, now.due && `آخر ميعاد: ${now.due}`, now.follow ? `${now.followName} بيتابعها معاك وبيعتمد الأول.` : ''].filter(Boolean).join('\n'), long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, from);
         await postReminder(who.email, now, `👥 مهمة جديدة عليك من ${name}${now.assignNote.text ? '\n💬 ' + now.assignNote.text : ''}`, { push: false, from });
       }
       if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'taskmoved:' + ref.id, title: `↪️ المهمة دي بقت مع ${now.assigneeName}: ${t.title}`, body: 'مش مطلوب منك حاجة فيها تاني.', link: '#/all/mytasks', brandId: t.brandId }, from);
@@ -3521,7 +3528,7 @@ async function teamTaskRun(req) {
     let up; try { up = set ? moveDue(t, req.data?.due, riyadhDay()) : { dueAsk: null }; } catch (e) { throw new HttpsError('failed-precondition', e.message); }
     await ref.update(up);
     await Promise.all(['taskask:', ...(set ? ['taskdue:', 'taskoverdue:'] : [])].map(k => clearNotices(k + ref.id).catch(() => {})));
-    if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: set ? `📅 ميعاد جديد لحد ${up.due}: ${t.title}` : `📅 الميعاد زي ما هو (${t.due}): ${t.title}`, body: note || (set ? `من ${me.name || me.email}.` : `${me.name || me.email} شاف طلبك وثبّت الميعاد.`), link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    if (t.assignee !== me.email) await notifyUsers([t.assignee], { type: 'task', key: 'task:' + ref.id, title: set ? `📅 ميعاد جديد لحد ${up.due}: ${t.title}` : `📅 الميعاد زي ما هو (${t.due}): ${t.title}`, body: note || (set ? `من ${me.name || me.email}.` : `${me.name || me.email} شاف طلبك وثبّت الميعاد.`), link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     if (set && t.follow === me.email && t.by !== me.email && String(t.by || '').includes('@')) await notifyUsers([t.by], { type: 'task', key: 'taskmoved:' + ref.id, title: `📅 ${me.name || me.email} غيّر ميعاد مهمة نزّلتها لـ ${up.due}: ${t.title}`, body: note, link: '#/all/tasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, ...up };
   }
@@ -3533,7 +3540,7 @@ async function teamTaskRun(req) {
     if (t.by !== me.email && t.follow !== me.email && !judge) throw new HttpsError('permission-denied', 'تقدر تعتمد المهام اللي نزّلتها أو اللي في فريقك بس.');
     if (!t.done) throw new HttpsError('failed-precondition', 'المهمة لسه ماخلصتش (أو رجعت للتعديل).');
     const step = judgeStep(t, me.email, ways); // مرحلة المتابع ولا الاعتماد النهائي
-    if (t.follow && !t.approvedAt && !step) throw new HttpsError('permission-denied', t.assignee === me.email ? 'إنت اللي منفّذها، فاعتمادها على غيرك.' : `الاعتماد النهائي دلوقتي عند ${t.byName || 'اللي نزّلها'}.`);
+    if (!t.approvedAt && !step) throw new HttpsError('permission-denied', t.assignee === me.email ? 'إنت اللي منفّذها، فاعتمادها على غيرك.' : `الاعتماد النهائي دلوقتي عند ${t.byName || 'اللي نزّلها'}.`);
     // التعديل: الكلام المكتوب والعلامات اللي على الصور، كل واحد بند
     const ask = action === 'rework' ? askOf({ note: req.data?.note, pins: req.data?.pins }, t.files) : null, pinned = ask ? ask.list.flatMap(x => (x.file ? [x.file] : [])) : [];
     const note = ask ? ask.note.slice(0, 1500) : String(req.data?.note || '').trim().slice(0, 500);
@@ -3563,7 +3570,7 @@ async function teamTaskRun(req) {
     await clearNotices('taskdone:' + ref.id).catch(() => {});
     await postTaskTalk(me, t.assignee, { id: ref.id, ...t, ...later, done: false, approvedAt: null }, chat.taskTalkText('rework', { note }));
     await soft('task edits', askEdits(me, ref, { ...t, done: false, approvedAt: null }, ask.list, true));
-    await notifyUsers([t.assignee, ...(t.team || []).map(p => p.email)].filter(e => e !== me.email), { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks', brandId: t.brandId }, { email: me.email, name: me.name || '' });
+    await notifyUsers([t.assignee, ...(t.team || []).map(p => p.email)].filter(e => e !== me.email), { type: 'task', key: 'task:' + ref.id, title: `↩️ محتاج تعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     if (t.follow && t.follow !== me.email) await notifyUsers([t.follow], { type: 'task', key: 'taskfollow:' + ref.id, title: `↩️ ${me.name || me.email} رجّع شغل ${t.assigneeName || t.assignee} للتعديل: ${t.title}`, body: note, long: true, link: '#/all/mytasks/task-' + ref.id, brandId: t.brandId }, { email: me.email, name: me.name || '' });
     return { ok: true, state: 'open' };
   }
@@ -3591,10 +3598,10 @@ async function teamTaskRun(req) {
     // brandId: براند واحد بس. review: ومعاهم اللي خلص آخر أسبوعين ولسه مااتعتمدش. approved: المعتمد آخر شهر بس
     const T = db.collection(`${WS}/tasks`), only = String(req.data?.brandId || '');
     const okd = req.data?.approved === true;
-    const [s, fin] = await Promise.all([okd ? T.where('approvedAt', '>=', new Date(Date.now() - 30 * 864e5)).limit(500).get() : T.where('done', '==', false).limit(500).get(), !okd && req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
+    const [s, fin] = await Promise.all([okd ? T.where('approvedAt', '>=', new Date(Date.now() - 30 * 864e5)).limit(500).get() : T.where('done', '==', false).limit(1000).get(), !okd && req.data?.review === true ? T.where('doneAt', '>=', new Date(Date.now() - 14 * 864e5)).limit(500).get() : { docs: [] }]);
     const team = await followTeam(me), seen = new Set(), docs = [...s.docs, ...fin.docs.filter(d => d.data().done && !d.data().approvedAt)].filter(d => !seen.has(d.id) && seen.add(d.id));
     return docs.map(d => ({ id: d.id, ...d.data() })).filter(t => !t.cancelled && (!only || t.brandId === only) && (t.by === me.email || t.assignee === me.email || ai.seesTask(me, t, team)))
-      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
+      .map(t => ({ id: t.id, title: t.title, due: t.due || null, brandId: t.brandId || null, module: t.module || null, assignee: t.assignee, assigneeName: t.assigneeName || '', by: t.by, byName: t.byName || '', ...dueView(t), ...stageTimes(t), ...(t.kids?.length ? { kids: t.kids } : {}), ...(t.done ? { done: true, note: t.note || null, ...(selfClosed(t) ? { selfClose: true } : {}) } : {}), ...(t.approvedAt ? { approvedBy: t.approvedBy || '', approvedByName: t.approvedByName || '' } : {}), ...filesView(t), ...(t.steps ? { steps: t.steps } : {}) }))
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 200);
   }
   // «الرواس» للأمين العام: نسبة المبيعات للإعلانات بس (الشهر والنهارده)، من غير أي مبلغ ولا ربح. لبراندات هو أمينها العام (أو مدير النظام)
@@ -3629,9 +3636,10 @@ async function teamTaskRun(req) {
       .sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9'))).slice(0, 30);
   }
   if (action === 'mine') {
-    const s = await db.collection(`${WS}/tasks`).where('by', '==', me.email).limit(300).get();
-    const l = s.docs.map(d => ({ id: d.id, ...d.data() })).map(({ log, ...t }) => ({ ...t, ...stageTimes(t) }))
-      .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 100);
+    // المفتوح بقراية لوحده عشان مايضيعش وسط القديم، واللي مستني اعتماد كله. الحد على اللي خلص بس (آخر 100)
+    const mineQ = db.collection(`${WS}/tasks`).where('by', '==', me.email), got = await Promise.all([mineQ.where('done', '==', false).limit(1000).get(), mineQ.limit(1000).get()]);
+    const every = [...new Map(got.flatMap(s => s.docs).map(d => [d.id, { id: d.id, ...d.data() }])).values()].map(({ log, ...t }) => ({ ...t, ...stageTimes(t) })).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const live = t => !t.done || needsOk(t), l = [...every.filter(live), ...every.filter(t => !live(t)).slice(0, 100)];
     // المربوطة بمهمة عليه: عنوان الأصلية ليه هو بس
     const ups = [...new Set(l.map(t => t.parentId).filter(Boolean))], tops = new Map((ups.length ? await db.getAll(...ups.map(i => db.doc(`${WS}/tasks/${i}`))) : []).filter(d => d.data()?.assignee === me.email).map(d => [d.id, d.data().title]));
     return l.map(t => tops.has(t.parentId) ? { ...t, parentTitle: tops.get(t.parentId) } : t);
@@ -4166,8 +4174,8 @@ export const studioMedia = onCall({ region: 'europe-west1', timeoutSeconds: 900,
   else { const l = (await db.collection(`${base}/rows`).where('s', '==', 'مكتبة الميديا').get()).docs.map(d => d.data()).sort((a, b) => a.o - b.o), head = l[0]?.v || [], at = k => head.indexOf(k), r = l.slice(1).find(x => String(x.v?.[at('file_id')]) === file)?.v;
     if (r) refs.files = [{ id: file, name: String(r[at('name')] || ''), mime: String(r[at('mime')] || ''), size: Number(r[at('size')]) || 0 }]; }
   const ref = id => db.doc(`${base}/media/${id}`), b = getStorage().bucket(CHAT_BUCKET);
-  const io = { relay: relayCall, sharp: (await import('sharp')).default,
-    find: async (query, site) => webSearch({ query, domains: [site], range: '', images: true, key: (await db.doc(`${WS}/secrets/_websearch`).get()).data()?.apiKey || '' }), get: async id => (await ref(id).get()).data() || null, set: (id, d) => ref(id).set(d),
+  const io = { relay: brandCall(brandId), sharp: (await import('sharp')).default,
+    get: async id => (await ref(id).get()).data() || null, set: (id, d) => ref(id).set(d),
     lock: id => db.runTransaction(async tx => { const d = (await tx.get(ref(id))).data(); if (d?.busy && Date.now() - Date.parse(d.busy) < 15 * 6e4) return false; tx.set(ref(id), { id, busy: new Date().toISOString() }, { merge: true }); return true; }),
     save: async (path, src, type) => { const token = randomUUID(), meta = { contentType: type, metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by: email } } };
       if (typeof src === 'string') await b.upload(src, { destination: path, resumable: false, ...meta }); else await b.file(path).save(src, { resumable: false, ...meta });

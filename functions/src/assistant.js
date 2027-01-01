@@ -206,7 +206,7 @@ export function newTaskNotices(tasks, ids, byName) {
   tasks.forEach((t, i) => { const k = t.ref ? 'r' + i : t.assignee; groups.set(k, [...(groups.get(k) || []), { ...t, id: ids[i] }]); });
   const lines = t => (t.steps || []).map((s, i) => `${i + 1}. ${s.text}`);
   return [...groups.values()].map(l => { const t = l[0], due = t.due && `آخر ميعاد: ${t.due}`; return l.length === 1
-    ? { to: t.assignee, key: 'task:' + t.id, title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, ...lines(t), due].filter(Boolean).join('\n'), brandId: t.brandId }
+    ? { to: t.assignee, key: 'task:' + t.id, title: t.ref ? `📝 ملاحظة على ${t.ref.label}: ${t.title}` : `مهمة جديدة: ${t.title}`, body: [t.details, ...lines(t), due].filter(Boolean).join('\n'), brandId: t.brandId, link: '#/all/mytasks/task-' + t.id }
     : { to: t.assignee, key: 'task:' + t.id, title: `📋 ${l.length} مهام جديدة من ${byName}`, body: l.map(x => `• ${x.title}${x.due ? ` (لحد ${x.due})` : ''}`).join('\n'), brandId: l.every(x => x.brandId === t.brandId) ? t.brandId : null }; });
 }
 

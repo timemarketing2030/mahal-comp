@@ -178,7 +178,7 @@ export const MODULES = [
   {
     // داش السيو: ملخص، أداء، فرص، المنتجات في جوجل، الذكاء الاصطناعي، شغل السيو (functions: seoSearch بأجزائها، seoConnect)
     id: 'seo', name: 'السيو والظهور في الذكاء الاصطناعي', icon: '🔎', scope: 'brand', status: 'live',
-    roles: ['viewer', 'seo', 'manager'], load: () => import('./seo/index.js'),
+    roles: ['viewer', 'seo', 'manager'], taskTab: 'seo:work', load: () => import('./seo/index.js'),
     summary: 'صفحات المتجر ووصف المنتجات وكلماتها، والظهور في جوجل وChatGPT وجيميناي.',
     config: [{ id: 'gscSite', label: 'خاصية سيرش كونسول (زي sc-domain:example.com أو الدومين بس). الأسهل من إدارة البراند ← جوجل والمقالات' },
       { id: 'gaProperty', label: 'رقم خاصية جوجل أناليتكس GA4 (أرقام بس). الأسهل من إدارة البراند ← جوجل والمقالات' },

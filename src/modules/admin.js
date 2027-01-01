@@ -369,7 +369,7 @@ async function people({ store, user }, pick, { only = null, locked = false } = {
           const v = e.target.value.trim(); if (!v || v === m.name) return; const was = m.name || m.email; m.name = v;
           await store.saveMember(m, `غيّر اسم ${was} لـ ${v}`); redraw();
         } })),
-        field('إيميل جوجل', h('input', { value: isPhoneMember(m.email) ? '' : m.email, placeholder: 'من غير إيميل', dir: 'ltr', disabled: self || m.isOwner, title: self || m.isOwner ? 'إيميلك انت أو المالك مايتغيرش من هنا' : '', onchange: async e => {
+        field('إيميل جوجل', h('input', { value: isPhoneMember(m.email) ? '' : m.email, placeholder: 'من غير إيميل', dir: 'ltr', disabled: self, title: self ? 'إيميلك انت مايتغيرش من هنا' : '', onchange: async e => {
           const v = e.target.value.trim().toLowerCase();
           if (v === m.email || (!v && isPhoneMember(m.email))) return;
           if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { uiAlert('الإيميل مش صح.', { tone: 'warn' }); e.target.value = m.email; return; }

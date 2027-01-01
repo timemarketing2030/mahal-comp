@@ -1,6 +1,7 @@
 // نسخة تلقائية من functions/src/task-files.js. ماتعدّلش هنا: عدّل الأصل وشغّل node functions/sync-shared.mjs
 // شغل المهمة (صور، ملفات، لينكات) مرفوع على الكارت نفسه: صاحبها بيرفع ويبعت للاعتماد، والمعتمد يعتمد أو يعلّم اللي محتاج تعديل ويرجّعها.
 // من غير firebase: السيرفر والواجهة والوضع التجريبي نفس المنطق.
+import { selfClosed } from './task-stage.js';
 import { waitsCrew, crewView, doesTask } from './task-crew.js';
 // t.files = [{ id, name, type, size, url, thumb?, w?, h?, at, fresh?, redo? }] واللينك type = 'link'.
 // fresh = اتضاف من بعد آخر «محتاج تعديل»، redo = المعتمد طلب بداله، وبيتمسح لوحده لما الجديد يتبعت.
@@ -106,6 +107,6 @@ export function reviewersOf(members, t) {
   return [...out];
 }
 // مستنية اعتماد مين: اللي نزّلها أو اللي اتبعتتله
-export const waitsFor = (t, email) => t.follow ? waitsCrew(t, email) : !!t.done && !t.approvedAt && !t.cancelled && t.assignee !== email && (t.by === email || (t.reviewers || []).includes(email));
+export const waitsFor = (t, email) => t.follow ? waitsCrew(t, email) : !!t.done && !t.approvedAt && !t.cancelled && !selfClosed(t) && t.assignee !== email && (t.by === email || (t.reviewers || []).includes(email));
 export const filesView = t => ({ ...crewView(t), ...(t.files?.length ? { files: t.files } : {}), ...(t.reviewers?.length ? { reviewers: t.reviewers } : {}), ...(t.reworkNote ? { reworkNote: t.reworkNote } : {}), ...(t.reworks ? { reworks: t.reworks } : {}) });
 

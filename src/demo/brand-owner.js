@@ -43,6 +43,18 @@ export function demoTeam(db, user, data, save) {
   save(); return { ok: true };
 }
 
+// درايف البراند في التجريبي: الربط بيتمثّل من غير جوجل، والنسخ بيخلص مع أول «حدّث»
+function demoDrive(db, brand, data, save) {
+  const at = new Date().toISOString(), url = 'https://drive.google.com/', st = brand.storage ||= {}, all = (db.brandDrives ||= {}), x = all[brand.id] ||= { old: true, prev: [], move: null }, dirs = { folder: { url }, products: { url }, content: { url }, backup: { url } };
+  if (data.action === 'driveStart') throw new Error('الربط بيشتغل على المنصة الحقيقية بس.');
+  if (data.action === 'driveMove') x.move = { state: 'run', from: 'central', n: 128, of: 412, bytes: 3.4 * 1024 ** 3, failed: 0, skipped: 0, at, fails: [] };
+  if (data.action === 'driveStop') x.move.state = 'stopped';
+  if (data.action === 'driveOff') { delete st.drive; x.move = null; x.old = true; }
+  if (data.action === 'driveBackup') st.drive.backup = data.on === true;
+  if (data.action === 'driveCheck') Object.assign(st, dirs);
+  if (data.action === 'driveStatus') { const d = st.drive; return structuredClone({ linked: !!d, drive: d ? { ...d, backup: d.backup !== false } : null, dirs: d ? { folder: url, products: url, content: url, ...(d.backup !== false ? { backup: url, copySheet: url } : {}) } : {}, old: !!d && x.old, prev: x.prev, shared: { names: d ? db.brands.filter(b => b.id !== brand.id && b.storage?.drive?.email === d.email).map(b => b.name) : [], more: 0 }, move: x.move }); }
+  save(); return { ok: true };
+}
 export function demoSetup(db, user, name, data, save) {
   const b = data.brandId || data.scope, me = meOf(db, user), brand = db.brands.find(x => x.id === b);
   if (!brand || !(me.isAdmin || ownerCan(me, b, /^trait/.test(data.action || '') ? 'traits' : 'connect'))) throw new Error('الربط لمالك البراند أو مدير النظام بس.');
@@ -52,6 +64,7 @@ export function demoSetup(db, user, name, data, save) {
       for (const [k, v] of Object.entries(patch)) { const path = k.split('.'), last = path.pop(); path.reduce((o, x) => (o[x] ||= {}), brand)[last] = v; }
       save(); return structuredClone({ ok: true, brand: traitsOf(brand) });
     }
+    if (/^drive/.test(data.action)) return demoDrive(db, brand, data, save);
     if (data.action === 'adsOff') { db.brandAds[b] = []; save(); return { ok: true }; }
     if (data.action === 'invoiceSave') { const inv = cleanInvoice(data.invoice), e = invoiceErrors(inv); if (e.length) throw new Error(e.join('، ')); brand.invoice = { ...inv, template: brand.invoice?.template || null }; save(); return structuredClone({ ok: true, invoice: brand.invoice }); }
     if (data.action === 'invoiceTemplate') { const template = data.remove ? null : { name: data.name || 'شكل البراند.pdf', type: 'pdf', at: new Date().toISOString() }; (brand.invoice ||= {}).template = template; save(); return { ok: true, template }; }
