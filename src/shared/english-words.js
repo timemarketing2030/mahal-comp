@@ -1658,6 +1658,7 @@ export const WORDS = [
 ["افتح لوحة {0} ↗","Open the {0} dashboard ↗"],
 ["افتح لوحة الطلبات القديمة ↗","Open the old orders dashboard ↗"],
 ["افتح مكان الشغل","Open where the work is"],
+["🔒 القسم ده مش مفتوح لك. كلّم مديرك يدّيك دور فيه.","🔒 This section isn't open to you. Ask your manager to give you a role in it."],
 ["افتح مكان الشغل ←","Open where the work is →"],
 ["افتح وصلة التجهيز في إدارة البراند ←","Open the packing connection in Brand admin →"],
 ["افتح ←","Open →"],
