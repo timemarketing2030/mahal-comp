@@ -12,6 +12,8 @@ import { makeupFor } from '../products/makeup.js';
 import { workFiles, liveRaw, nextStage, missingFor, shot } from './work-model.js';
 import { linksOf } from '../../shared/ref-link.js';
 import { workStrip, workCell, look, linkBtn, folderBtn } from './work.js';
+import { briefSlot, campOf, sizeSlots } from './camp-work.js';
+import { pieceSizes, sizeState } from '../../shared/camp-sizes.js';
 import { dragWork } from './drag.js';
 import { pieceChat } from './piece-chat.js';
 import { editTurn, pieceClosed } from '../../shared/piece-chat.js';
@@ -165,11 +167,16 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
       const btns = [ub, ...others].filter(Boolean), has = R.native && (sub === 'final' ? workFiles(p) : liveRaw(p)).length > 0;
       // فيه شغل مرفوع قبل كده: الجديد بيحل محله في الخطة، إلا لو قال إنه زيادة عليه
       const swap = has ? h('input', { type: 'checkbox', checked: true }) : null; let first = true;
+      // قطعة كامبين: كل مقاس له خانة، والتبديل للمقاس نفسه بس
+      const slots = R.native && p.campaign && sub === 'final' ? sizeSlots(R, p, x => { left = left.filter(y => y !== x); }) : null, sent = {};
       const one = async (file, tag) => {
         if (R.native) { // جوه المنصة: الملف بيتقطّع ويترفع على درايف البراند، وبعدين يتسجل على القطعة
           const show = x => { st.textContent = `⏳ بيرفع ${tag}… ${Math.round(x * 100)}%، سيب الصفحة مفتوحة`; }; show(0);
-          const fl = await send(api, file, { id: p.id, sub }, show);
+          await slots?.ready();
+          const ratio = slots?.ratio(file) || '', again = sent[ratio] || 0, n = again + 1 + (slots && swap && !swap.checked ? slots.count(ratio) : 0);
+          const fl = await send(api, file, { id: p.id, sub, ...(slots ? { ratio, n } : {}) }, show);
           const preview = await previewOf(file);
+          if (slots) { const keep = swap && !swap.checked || again; const r = await api('libAdd', { ...fl, id: p.id, sub, orig: file.name, ratio, ...(preview ? { preview } : {}), ...(keep ? { add: true } : swap ? { swap: true, same: !!ratio } : {}) }); sent[ratio] = again + 1; slots.done(file); return r; }
           return api('libAdd', { ...fl, id: p.id, sub, orig: file.name, ...(preview ? { preview } : {}), ...(swap ? (first && swap.checked ? { swap: true } : !swap.checked ? { add: true } : {}) : {}) }).then(r => { first = false; return r; });
         }
         if (file.size > 40e6) throw new Error('الملف أكبر من 40 ميجا. ارفعه على الفولدر من الدرايف وحط اللينك.');
@@ -177,7 +184,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
         return api('uploadAsset', { id: p.id, sub, name: file.name, mime: file.type, data });
       };
       let left = [];
-      f.onchange = () => { left = [...f.files]; st.textContent = ''; };
+      f.onchange = () => { left = [...f.files]; st.textContent = ''; slots?.set(left); };
       const upload = async () => {
         if (!left.length) return true;
         msg.textContent = ''; btns.forEach(b => { b.disabled = true; }); f.disabled = true;
@@ -190,13 +197,15 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
         finally { lock?.release().catch(() => {}); btns.forEach(b => { b.disabled = false; }); f.disabled = false; }
       };
       ub.onclick = async () => { if (!left.length) { msg.textContent = 'اختار ملف الأول'; return; } if (await upload()) draw().catch(() => {}); };
-      const el = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, swap ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, swap, h('span', {}, 'بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.')) : null, ub, st);
-      return { el, upload };
+      const el = h('div', { class: 'card' }, h('b', {}, sub === 'raw' ? '📷 ملفات التصوير (خام)' : '🎬 الملف النهائي'), h('div', { class: 'small muted' }, R.native ? 'بيتحط في فولدر القطعة على الدرايف (لحد 5 جيجا للملف). لو مرفوع عندك على الدرايف حط لينكه تحت.' : 'بيتحط في فولدر القطعة على الدرايف. لو الملف كبير ارفعه من الدرايف وحط اللينك تحت.'), f, slots?.el, swap ? h('label', { class: 'small', style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, swap, h('span', {}, slots ? 'بدّل الملف القديم اللي بنفس المقاس. لو ده زيادة عليه شيل العلامة.' : 'بدّل الشغل اللي موجود. لو ده زيادة عليه شيل العلامة.')) : null, ub, st);
+      return { el, upload, missing: async () => slots ? slots.missing() : [] };
   };
   // المصمم يبدّل شغله (والمصوّر تصويره) وهو مستني الاعتماد، من غير ما القطعة ترجعله
-  const SWAP = { final_ok: ['designer', 'final'], raw_ok: ['shooter', 'raw'] };
+  const SWAP = { final_ok: ['designer', 'final'], camp_ok: ['designer', 'final'], raw_ok: ['shooter', 'raw'] };
   const canSwap = p => R.native && !ctx.viewAs && !!SWAP[p.stage] && !canDo(p) && roles.includes(SWAP[p.stage][0]);
-  const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), uploader(p, SWAP[p.stage][1], msg).el, msg); };
+  const swapWork = p => { const msg = h('p', { class: 'small', style: 'color:#b3261e' }); dialog(pieceInfo(p), briefSlot(R, p), uploader(p, SWAP[p.stage][1], msg).el, msg); };
+  // مقاس ناقص وقت التسليم: تنبيه مش منع
+  const okMissing = async (p, l) => p.stage !== 'edit' || !l.length || uiConfirm(`ناقص ${l.join('، ')}. تسلّم كده؟\nالناقص هيفضل باين في كارت الكامبين، وتقدر ترفعه وهي مستنية الاعتماد.`, { ok: 'سلّم كده' });
   function open(p) {
     const msg = h('p', { class: 'small', style: 'color:#b3261e' });
     let close;
@@ -231,9 +240,9 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     const vals = () => Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()]));
     const save = h('button', { class: 'btn' }, '💾 احفظ من غير تسليم'), next = h('button', { class: 'btn primary' }, '➡️ ' + (NEXT[p.stage] || 'سلّم'));
     // ملف متختار ولسه مااترفعش: الحفظ والتسليم بيرفعوه الأول، فمحدش يسلّم والملف لسه على جهازه
-    let upload = async () => true;
+    let upload = async () => true, missing = async () => [];
     save.onclick = async () => { if (await upload()) run(save, msg, 'save', { id: p.id, fields: vals() }, () => { save.disabled = false; msg.textContent = ''; }); };
-    next.onclick = async () => { if (await upload()) run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close()); };
+    next.onclick = async () => { if (await upload() && await okMissing(p, await missing())) run(next, msg, 'advance', { id: p.id, fields: vals() }, () => close()); };
     // إرجاع بسبب
     let back = null, backBtn = null;
     if (BACK[p.stage]) {
@@ -244,8 +253,8 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     }
     // رفع ملف للفولدر (خام في التصوير، نهائي في التصميم والاعتماد والنشر)
     let up = null;
-    if (UPLOAD[p.stage]) { const u = uploader(p, UPLOAD[p.stage], msg, [save, next, backBtn]); up = u.el; upload = u.upload; }
-    const acts = h('div', { class: 'pc-act' }, makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
+    if (UPLOAD[p.stage]) { const u = uploader(p, UPLOAD[p.stage], msg, [save, next, backBtn]); up = u.el; upload = u.upload; missing = u.missing; }
+    const acts = h('div', { class: 'pc-act' }, briefSlot(R, p), makeupFor(store, ctx.brand, p.product, items), prodList(), up, ...fields, h('div', { class: 'ff-files', style: 'margin-top:12px' }, next, save), back, msg);
     if (!R.native) { close = dialog(pieceInfo(p), acts); return; }
     // الشات جوه الكارت: المعتمد بيكتب التعديل فيه فبينزل للموظف، و«رجّعها» القديمة بتفضل بس لو الشات مافتحش
     const sent = h('div', { class: 'pc-sent', role: 'status', hidden: true }), turn = editTurn(p.stage, r => roles.includes('admin') || roles.includes(r), s => STAGES[s]?.[1]);
@@ -264,7 +273,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     const msg = h('p', { class: 'small', style: 'color:#b3261e' }), text = (l, v) => String(v || '').trim() ? h('div', { class: 'small pre', style: 'margin-top:8px' }, h('b', {}, l + ': '), String(v)) : null;
     const undo = canUndo(p) ? h('button', { class: 'btn', onclick: e => run(e.currentTarget, msg, 'editUndo', { id: p.id }, () => close()) }, '↩️ رجّعتها بالغلط؟ رجّعها لـ' + STAGES[String(p.deadlines.back).split('|')[0]][0]) : null;
     const talk = R.native && !ctx.viewAs && STAGES[p.stage] && !isPlan(p) && p.stage !== 'new' && !pieceClosed(p.stage) ? pieceChat(ctx, api, p, { edited: () => draw().catch(() => {}) }) : null;
-    const close = card(h('div', { class: 'pc-main' }, pieceInfo(p), undo, text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, SWAP[p.stage][1], msg).el : null, msg), talk);
+    const close = card(h('div', { class: 'pc-main' }, pieceInfo(p), briefSlot(R, p), undo, text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, SWAP[p.stage][1], msg).el : null, msg), talk);
   };
   // ───── قرار سريع من أي مكان القطعة ظاهرة فيه: زرار «اعتمد»، أو سحب الكارت وإفلاته. اللي دوره بس، والسيرفر بيراجع نفس الشرط ─────
   const OKS = ['new', 'review', 'script_ok', 'raw_ok', 'final_ok', 'camp_ok'], nameOf = p => String(p.final_idea || p.summary || p.id).split('\n')[0].slice(0, 80);
@@ -273,6 +282,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
   const send1 = async (action, payload, ok) => { try { await api(action, payload); toast(ok); await draw(); } catch (e) { uiError(e.message); } };
   const forward = async p => {
     const miss = missingFor(p); if (miss) { toast(`ناقص ${miss}. كمّلها هنا وسلّم.`); return open(p); }
+    if (p.stage === 'edit' && p.campaign) { const c = await campOf(R, p).catch(() => null); if (c && !await okMissing(p, sizeState(pieceSizes(c, p.content_type), workFiles(p)).missing.map(s => `${s.name} ${s.ratio}`))) return; }
     const ok = OKS.includes(p.stage), to = nextStage(p);
     if (!await uiConfirm(ok ? `تعتمد «${nameOf(p)}»؟\nهتتنقل لـ«${stageName(to)}» وتوصل للي عليه الدور.` : `تسلّم «${nameOf(p)}»؟\nهتتنقل لـ«${stageName(to)}» وتوصل للي عليه الدور.`, { ok: ok ? 'اعتمد' : 'سلّم' })) return;
     if (p.stage === 'new') { const pub = String(p.publish_date || '').slice(0, 10) || new Date(Date.now() + (p.kind === 'ترند' ? 3 : 7) * 864e5 + 3 * 36e5).toISOString().slice(0, 10);

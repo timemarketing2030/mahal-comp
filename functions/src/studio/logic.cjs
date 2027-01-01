@@ -126,6 +126,7 @@ function doPost(e) {
       case 'list':    data = { ideas: readIdeas(), requests: reqList(), campaigns: campList(), team: teamPublic(), depts: deptPublic(), user: { name: user.name, roles: user.roles, dept: user.dept, title: user.title } }; break;
       case 'boot':    data = { user: Object.assign({}, user, { mustChange: mustChange(user.email) }), team: teamPublic(), ideas: readIdeas(), requests: reqList(), campaigns: campList(), depts: deptPublic() }; break;
       case 'campCreate': data = withLock(() => campCreate(user, p)); break;
+      case 'campEdit': data = withLock(() => campEdit(user, p)); break;
       case 'campAdd': data = withLock(() => campAdd(user, p)); break;
       case 'campNote': data = withLock(() => campNote(user, p)); break;
       case 'ideaNote': data = withLock(() => ideaNote(user, p)); break;
@@ -1055,6 +1056,36 @@ function campCreate(user, p) {
   pieces.forEach(x => campAdd(user, Object.assign({}, x, { campaign: id })));
   return { campaigns: campList(), id: id };
 }
+// تعديل الكامبين (الاسم والميعاد والشروط والمنصات). لو الميعاد اتغير: القطع الشغالة اللي كانت على ميعاد الكامبين بتمشي معاه بمواعيد مراحلها
+function campEdit(user, p) {
+  if (!canCamp(user)) throw new Error('تعديل الكامبين للإدارة والتسويق والمحتوى والمتابعة بس');
+  const c = campList().filter(x => x.id === p.id)[0];
+  if (!c) throw new Error('الكامبين مش موجودة');
+  if (c.status !== 'active') throw new Error('الكامبين دي اتقفلت');
+  const name = String(p.name === undefined ? c.name : p.name).trim().slice(0, 200), due = String(p.due || c.due).slice(0, 10), was = String(c.due).slice(0, 10);
+  if (!name) throw new Error('اكتب اسم الكامبين');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due)) throw new Error('حدد ميعاد الكامبين');
+  const sh = campSheet(), v = sh.getDataRange().getValues();
+  const row = v.findIndex((r, i) => i && String(r[0]) === String(c.id)) + 1; if (row < 2) throw new Error('الكامبين مش موجودة');
+  const set = (k, x) => sh.getRange(row, CAMP_HEAD.indexOf(k) + 1).setValue(x);
+  if (name !== c.name) set('name', name);
+  if (due !== was) set('due', "'" + due);
+  if (p.note !== undefined) set('note', String(p.note).slice(0, 4000));
+  if (due !== was) readIdeas().filter(o => o.campaign === c.id && STAGES[o.stage] && STAGES[o.stage].role && String(o.publish_date).slice(0, 10) === was).forEach(x => {
+    const g = getIdea(x.id), o = g.obj, keep = (o.deadlines || {}).back;
+    o.publish_date = due; o.deadlines = Object.assign(planDeadlines(due, o.kind), keep ? { back: keep } : {});
+    o.log.push(logEntry(user, 'ميعاد الكامبين اتغير لـ ' + due));
+    writeIdea(g.row, o);
+  });
+  return { campaigns: campList() };
+}
+// ملف متختار من المكتبة للكامبين: بيانات العرض بس، ولينكه درايف أو مرفوع على المنصة
+function campPick(f, sub, user) {
+  const id = /^[\w-]{6,120}$/.test(String(f.file_id || '')) ? String(f.file_id) : '', url = String(f.url || (id ? 'https://drive.google.com/file/d/' + id + '/view' : ''));
+  if (!/^https:\/\//.test(url)) throw new Error('الملف ده مالوش لينك يتفتح');
+  const ratio = /^[\d.]{1,4}:\d{1,2}$/.test(String(f.ratio || '')) ? String(f.ratio) : '', pic = k => /^https:\/\//.test(String(f[k] || '')) ? { [k]: String(f[k]).slice(0, 1500) } : {};
+  return Object.assign({ name: String(f.name || 'ملف من المكتبة').slice(0, 200), id: id, url: url, mime: String(f.mime || '').slice(0, 80), size: Number(f.size) || 0, sub: sub, lib: true, by: user.name, at: new Date().toISOString() }, ratio ? { ratio: ratio } : {}, pic('thumb'), pic('view'));
+}
 // أي حد من الفريق يضيف قطعة/فكرة جوه الكامبين — بتبدأ عند الكتابة على طول
 function campAdd(user, p) {
   const c = campList().filter(x => x.id === p.campaign)[0];
@@ -1082,7 +1113,14 @@ function campAdd(user, p) {
     campaign: c.id,
     log: [logEntry(user, 'أضاف قطعة لكامبين «' + c.name + '»')]
   };
-  setStage(obj, 'brief');
+  // من المكتبة: use = زي ما هو (لاعتماد الإعلانات على طول)، edit = تعديل عليه (للمصمم على طول)، like = حاجة شبهه (بريف جديد والفيديو مرجع)
+  const pick = p.pick && ['use', 'edit', 'like'].indexOf(p.mode) >= 0 ? campPick(p.pick, p.mode === 'use' ? 'final' : 'raw', user) : null;
+  if (pick && p.mode === 'edit' && !String(p.how_to_apply || '').trim()) throw new Error('اكتب التعديل المطلوب');
+  if (pick && p.mode === 'like') obj.link = pick.url;
+  if (pick && p.mode !== 'like') { obj.assets = JSON.stringify([pick]); obj.needs_shoot = 'لا'; }
+  if (pick && p.mode === 'use') obj.files_link = pick.url;
+  if (pick) obj.log.push(logEntry(user, { use: 'استخدم من المكتبة', edit: 'طلب تعديل على ملف من المكتبة', like: 'طلب حاجة شبه ملف من المكتبة' }[p.mode] + ': ' + pick.name));
+  setStage(obj, !pick || p.mode === 'like' ? 'brief' : p.mode === 'edit' ? 'edit' : 'camp_ok');
   ensureFolder(obj);
   appendIdea(obj);
   return obj;
@@ -1129,7 +1167,7 @@ function libSheet() {
   return sh;
 }
 // المصمم يقدر يبدّل شغله وهو لسه مستني الاعتماد، والمصوّر كمان وتصويره مستني
-function libCanIdea(user, o) { const need = LIB_STAGE_ROLE[o.stage]; return !!(need && can(user, need)) || (o.stage === 'final_ok' && can(user, 'designer')) || (o.stage === 'raw_ok' && can(user, 'shooter')); }
+function libCanIdea(user, o) { const need = LIB_STAGE_ROLE[o.stage]; return !!(need && can(user, need)) || ((o.stage === 'final_ok' || o.stage === 'camp_ok') && can(user, 'designer')) || (o.stage === 'raw_ok' && can(user, 'shooter')); }
 function libAdd(user, p) {
   if (!p.file_id) throw new Error('الملف ما اترفعش');
   const mime = String(p.mime || ''), kind = /^video\//.test(mime) ? 'video' : (/^image\//.test(mime) ? 'image' : 'file');
@@ -1142,8 +1180,10 @@ function libAdd(user, p) {
     product = product || String(o.product || '').slice(0, 140); campaign = o.campaign || campaign; month = o.plan || String(o.publish_date || '').slice(0, 7) || month;
     let a = []; try { a = JSON.parse(o.assets || '[]'); } catch (e) {}
     // swap = بدل اللي موجود (القديم بيفضل على الدرايف ومابيظهرش)، add = زيادة عليه
-    const swapped = p.swap ? a.filter(x => x && x.sub === sub && !x.old) : []; swapped.forEach(x => { x.old = now; });
-    a.push({ name: p.name, id: p.file_id, url: url, mime: mime, size: Number(p.size) || 0, sub: sub, folder: /^https:\/\/drive\.google\.com\//.test(String(p.folder || '')) ? String(p.folder) : '', by: user.name, at: now, ...(p.thumb ? { thumb: String(p.thumb) } : {}), ...(p.view ? { view: String(p.view) } : {}), ...(p.add ? { add: true } : {}) });
+    // ratio = مقاس الملف. في قطع الكامبين التبديل بيبقى للمقاس نفسه بس، وباقي المقاسات بتفضل
+    const ratio = /^[\d.]{1,4}:\d{1,2}$/.test(String(p.ratio || '')) ? String(p.ratio) : '';
+    const swapped = p.swap ? a.filter(x => x && x.sub === sub && !x.old && (!(p.same && ratio) || !x.ratio || x.ratio === ratio)) : []; swapped.forEach(x => { x.old = now; });
+    a.push({ name: p.name, id: p.file_id, url: url, mime: mime, size: Number(p.size) || 0, sub: sub, folder: /^https:\/\/drive\.google\.com\//.test(String(p.folder || '')) ? String(p.folder) : '', by: user.name, at: now, ...(p.thumb ? { thumb: String(p.thumb) } : {}), ...(p.view ? { view: String(p.view) } : {}), ...(p.add ? { add: true } : {}), ...(ratio ? { ratio: ratio } : {}) });
     o.assets = JSON.stringify(a);
     o.log.push(logEntry(user, (swapped.length ? 'بدّل الملف ' : 'رفع ملف ') + (sub === 'raw' ? 'خام' : 'نهائي') + ': ' + String(p.orig || p.name)));
     writeIdea(g.row, o);
