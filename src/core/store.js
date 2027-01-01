@@ -262,7 +262,7 @@ function demoStore() {
         if (data.action === 'make') { const L = data.layout; if (!box[data.month] || data.remake) box[data.month] = { id: 'demo', url: 'https://docs.google.com/spreadsheets/', v: [[L.title], L.header, ...L.sections.flatMap(x => [[x.name], ...x.rows])] }; save(); return { id: 'demo', url: box[data.month].url, created: true }; }
         const v = box[data.month]?.v || []; return { values: [...v, v[1].map((_, i) => i === 3 ? 'سطر اتكتب في الشيت' : '')], url: box[data.month]?.url };
       }
-      if (name === 'studio' && (['room', 'pieceEdit', 'editUndo', 'sendBack', 'editTick'].includes(data.action) || data.action === 'advance')) return { data: (await import('../demo/piece-chat.js')).demoPiece(db, user, data, save) };
+      if (name === 'studio' && (['room', 'pieceEdit', 'editUndo', 'sendBack', 'editTick', 'planEdit'].includes(data.action) || data.action === 'advance')) return { data: (await import('../demo/piece-chat.js')).demoPiece(db, user, data, save) };
       if (name === 'studio' && /^results/.test(data.action)) { const r = await (await import('../demo/results.js')).demoResults(db, data); save(); return { data: r }; }
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة

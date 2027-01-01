@@ -16,9 +16,9 @@ test('الخطة الشهرية: الجمعة والتاريخ برّه الشه
 });
 
 test('الخطة الشهرية: شكل الرفع زي الاستوديو، والخانات اللي مش بتاعة النوع بتتشال', () => {
-  const up = M.toUpload([row({ date: '2027-01-02', type: 'ستوري', design: 'فكرة', tov: 'كلام', caption: 'مش للستوري', subtitle: 'مش للستوري', ref: 'https://x', shoot: 'تصوير' }), row({ notes: 'فاضي' })]);
+  const up = M.toUpload([row({ date: '2027-01-02', type: 'ستوري', design: 'فكرة', tov: 'كلام', caption: 'الاختيارات: أ / ب', subtitle: 'مش للستوري', ref: 'https://x', shoot: 'تصوير' }), row({ notes: 'فاضي' })]);
   assert.equal(up.length, 1);
-  assert.equal(up[0].idea, 'فكرة'); assert.equal(up[0].caption, ''); assert.equal(up[0].shoot, 'تصوير');
+  assert.equal(up[0].idea, 'فكرة'); assert.equal(up[0].caption, 'الاختيارات: أ / ب'); assert.equal(up[0].shoot, 'تصوير');
   assert.match(up[0].script, /الكلام على التصميم \(Tov\):\nكلام/); assert.match(up[0].script, /المرجع: https:\/\/x/); assert.doesNotMatch(up[0].script, /عنوان الريل/);
   assert.equal(M.toUpload([row({ type: 'ريل', tov: '\nأول سطر\nتاني' })])[0].idea, 'أول سطر');
 });

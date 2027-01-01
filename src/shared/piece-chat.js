@@ -4,12 +4,18 @@
 
 // مرحلة الاعتماد ← بترجع لأنهي مرحلة (نفس BACK في studio/logic.cjs، للاعتمادات بس)
 export const EDIT_BACK = { review: 'brief', script_ok: 'brief', raw_ok: 'shoot', final_ok: 'edit', camp_ok: 'edit' };
-const LABEL = { brief: 'الكتابة', shoot: 'التصوير', edit: 'التصميم والمونتاج' };
+// قطعة لسه في الخطة: مرحلتها هي الشهر كله، فطلب التعديل مابيحركهاش. بيفضل مفتوح عليها (deadlines.back = المرحلة|مين|من إمتى) لحد ما الكاتب يسلّمه
+export const PLAN_ASK = ['plan_review', 'plan_ok'];
+export const isPlanStage = s => String(s || '').startsWith('plan_');
+const json = v => { if (v && typeof v === 'object') return v; try { return JSON.parse(v || '') || {}; } catch { return {}; } };
+export const planAsked = p => PLAN_ASK.includes(p?.stage) && String(json(p.deadlines).back || '').split('|')[0] === p.stage;
+const LABEL = { plan_draft: 'كلام الخطة', brief: 'الكتابة', shoot: 'التصوير', edit: 'التصميم والمونتاج' };
 export const EDIT_TASK = 'pieceEdit';
 
 // التعديل اللي الشخص ده يقدر ينزّله دلوقتي: { from, to, add } أو null. add = القطعة عند الموظف خلاص، فالكلام بيتزاد على اللي مطلوب منه
 // can = دالة (دور) ← يقدر؟ وroleOf = دور كل مرحلة
-export function editTurn(stage, can, roleOf) {
+export function editTurn(stage, can, roleOf, asked = false) {
+  if (PLAN_ASK.includes(stage)) return can(roleOf(stage)) ? { from: stage, to: 'plan_draft', add: asked } : null;
   if (EDIT_BACK[stage]) return can(roleOf(stage)) ? { from: stage, to: EDIT_BACK[stage], add: false } : null;
   const from = Object.keys(EDIT_BACK).filter(k => EDIT_BACK[k] === stage && can(roleOf(k)));
   return from.length ? { from: from[0], to: stage, add: true } : null;
@@ -22,9 +28,9 @@ export function pieceClosed(stage) {
 // فريق الاستوديو من صفوفه: [{ email, name, roles }]
 export const studioTeam = rows => rows.filter(r => r.s === 'الفريق' && String(r.v?.[0] || '').includes('@') && String(r.v?.[3] || '').trim() !== 'لا')
   .map(r => ({ email: String(r.v[0]).toLowerCase().trim(), name: String(r.v[1] || r.v[0]), roles: String(r.v[2] || '').split(/[,،]/).map(x => x.trim()) }));
-// اللي في الشات: اللي بيعتمد، واللي بيصمم، واللي بيصوّر لو محتاجة تصوير، واللي عليه الدور دلوقتي
+// اللي في الشات: في الخطة اللي كتبها واللي بيراجعها ويعتمدها، وبعدها اللي بيعتمد، واللي بيصمم، واللي بيصوّر لو محتاجة تصوير، واللي عليه الدور دلوقتي
 export function piecePeople(team, p, roleOf) {
-  const roles = new Set(['approver', 'designer', roleOf(p.stage), roleOf(EDIT_BACK[p.stage]), ...(String(p.needs_shoot) === 'لا' ? [] : ['shooter']), ...(p.campaign ? ['ads'] : [])].filter(Boolean));
+  const roles = isPlanStage(p.stage) ? new Set(['writer', 'reviewer', 'approver']) : new Set(['approver', 'designer', roleOf(p.stage), roleOf(EDIT_BACK[p.stage]), ...(String(p.needs_shoot) === 'لا' ? [] : ['shooter']), ...(p.campaign ? ['ads'] : [])].filter(Boolean));
   return team.filter(t => t.roles.some(r => roles.has(r))).map(t => t.email);
 }
 export const withRole = (team, role) => team.filter(t => t.roles.includes(role));

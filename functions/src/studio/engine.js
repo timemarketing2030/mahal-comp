@@ -7,6 +7,7 @@ const require = createRequire(import.meta.url);
 const { FSBook, fsPrefix, fsKey } = require('./fsheet.cjs');
 const LOGIC = require('./logic.cjs');
 import { planTimes, planStageDue, pieceTimes, retime } from './times.js';
+import { splitScript } from '../plan-script.js';
 export { fsPrefix, fsKey };
 
 const pad = n => String(n).padStart(2, '0');
@@ -26,7 +27,7 @@ export function run(docs, action, payload, email, opts = {}) {
   const T = planTimes(opts.content), now = d => opts.today || d; // opts.today للاختبار
   const G = {
     times: { piece: (pub, month, d) => pieceTimes(pub, month, now(d), T), stage: (month, st, d) => planStageDue(month, st, now(d), T), retime },
-    book: () => book, wantFolder: id => folders.push(id), needServer: need, friday: !!opts.friday, site: opts.site || '',
+    script: splitScript, book: () => book, wantFolder: id => folders.push(id), needServer: need, friday: !!opts.friday, site: opts.site || '',
     SpreadsheetApp: { openById() { throw need(); }, openByUrl() { throw need(); }, create() { throw need(); } },
     PropertiesService: { getScriptProperties: () => ({ getProperty: () => null, setProperty() { throw need(); }, deleteProperty() {}, getProperties: () => ({}) }) },
     CacheService: { getScriptCache: () => ({ get: k => mem[k] ?? null, put: (k, v) => { mem[k] = v; }, remove: k => { delete mem[k]; } }) },

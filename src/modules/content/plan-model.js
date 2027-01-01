@@ -1,6 +1,7 @@
 // الخطة الشهرية في استوديو المحتوى: المنطق الصافي (من غير واجهة) عشان يتجرب لوحده.
 // نفس قواعد الاستوديو: المسودة سطور (PL_F)، والإرسال بيحوّلها لشكل الرفع (planUpload)، والجمعة والتاريخ برّه الشهر ممنوعين.
 import { onlySearch } from '../../shared/ref-link.js';
+import { joinScript, splitScript } from '../../shared/plan-script.js';
 export const PL_F = ['date', 'type', 'product', 'design', 'tov', 'caption', 'subtitle', 'ref', 'shoot', 'notes'];
 export const PL_TYPES = ['بوست', 'ريل', 'ستوري', 'كاروسيل'];
 export const SH_DRAFT = 'مسودات الخطة', SH_ARCH = 'أرشيف الخطط';
@@ -8,7 +9,7 @@ export const SH_DRAFT = 'مسودات الخطة', SH_ARCH = 'أرشيف الخ�
 export const PL_TF = {
   'بوست': [['design', 'فكرة التصميم'], ['tov', 'الكلام على التصميم'], ['caption', 'الكابشن']],
   'ريل': [['design', 'فكرة الريل / السيناريو'], ['tov', 'الكلام اللي في الفيديو'], ['subtitle', 'عنوان الريل'], ['caption', 'الكابشن']],
-  'ستوري': [['design', 'فكرة الستوري'], ['tov', 'الكلام على الستوري']],
+  'ستوري': [['design', 'فكرة الستوري'], ['tov', 'الكلام على الستوري'], ['caption', 'الاختيارات أو الكابشن']],
   'كاروسيل': [['design', 'فكرة الكاروسيل: عدد الشرايح وشكلها'], ['tov', 'كلام الشرايح: كل شريحة في سطر'], ['caption', 'الكابشن']],
 };
 export const blank = () => ({ date: '', type: '', product: '', design: '', tov: '', caption: '', subtitle: '', ref: '', shoot: 'تصميم', notes: '' });
@@ -51,11 +52,33 @@ export function keepRefs(rows, items, base = 0) {
   return rows.map(r => { if (!uploadable([r]).length) return r; const i = by.get(++n);
     return i && r.ref && !hasUrl(r.ref) && hasUrl(i.link) && day(r.date) === day(i.publish_date) && r.type === i.content_type ? { ...r, ref: i.link } : r; });
 }
+// نفس الفكرة للكلام: اللي المراجعة عدّلته على القطعة بعد آخر حفظ للمسودة (at) بيبان عند الكاتب، ومايرجعش للقديم مع الإرسال التاني
+const edited = i => { let l = i.log; if (typeof l === 'string') try { l = JSON.parse(l || '[]'); } catch { l = []; } return [...(l || [])].reverse().find(x => x.text === 'عدّل في الخطة')?.at || ''; };
+export function keepEdits(rows, items, at = '', base = 0) {
+  const by = new Map(items.map(i => [parseInt(String(i.id).split('-').pop(), 10), i])); let n = base;
+  return rows.map(r => { if (!uploadable([r]).length) return r; const i = by.get(++n);
+    if (!i || !(edited(i) > at) || day(r.date) !== day(i.publish_date)) return r;
+    const t = splitScript(i.script); return { ...r, type: i.content_type || r.type, product: i.product || r.product, design: i.final_idea || t.design, tov: t.tov || t.rest, subtitle: t.subtitle, caption: i.caption || i.brief || '', ref: bestRef(i.link, r.ref), shoot: String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير' }; });
+}
+// كلام القطعة بخاناته للعرض والتعديل: من القطعة نفسها، والعنوان والهدف متسجلين جوه الملاحظات
+const N_TITLE = 'العنوان: ';
+export function pieceText(i) {
+  const t = splitScript(i.script), { goal, notes } = splitGoal(String(i.how_to_apply || '')), l = notes.split('\n'), k = l.findIndex(x => x.startsWith(N_TITLE)), title = t.subtitle || (k < 0 ? '' : l[k].slice(N_TITLE.length).trim());
+  return { title, goal, notes: l.filter((x, n) => n !== k).join('\n').trim(), design: String(i.final_idea || t.design || i.summary || ''), tov: t.tov || t.rest, subtitle: t.subtitle, caption: String(i.caption || i.brief || '') };
+}
+// الخانات المعدّلة ← حقول القطعة (planEdit). المرجع بيتكتب في مكانه وفي السيناريو
+export function pieceFields(i, v) {
+  const r = { ...v }; ['tov', 'caption', 'subtitle'].forEach(f => { if (!hasF(v.type, f)) r[f] = ''; });
+  return { final_idea: v.design, caption: r.caption, brief: r.caption, script: joinScript({ ...r, ref: v.ref }), link: v.ref, product: v.product, content_type: v.type, needs_shoot: v.shoot };
+}
+// البوست والريل والكاروسيل لازم لهم كابشن. الستوري الكابشن فيه اختياري
+export const noCaption = (type, caption) => hasF(type, 'caption') && type !== 'ستوري' && !String(caption || '').trim();
+export const noCaptionRows = rows => rows.map((r, k) => (uploadable([r]).length && noCaption(r.type, r.caption) ? k + 1 : 0)).filter(Boolean);
 // قطع الخطة ← سطور بشكل المسودة (لو الخطة اترفعت من شيت ومفيش مسودة)
 export function itemsAsRows(items, draft = []) {
-  return items.map(i => { const n = parseInt(String(i.id).split('-').pop(), 10), x = draft.find(r => Number(r.n) === n) || {};
-    return { date: day(i.publish_date), type: i.content_type, product: i.product, design: x.design || i.final_idea, tov: x.tov || '', caption: i.caption || i.brief || x.caption || '',
-      subtitle: x.subtitle || '', ref: bestRef(i.link, x.ref), shoot: String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: x.notes || i.how_to_apply || '' }; });
+  return items.map(i => { const n = parseInt(String(i.id).split('-').pop(), 10), x = draft.find(r => Number(r.n) === n) || {}, t = splitScript(i.script);
+    return { date: day(i.publish_date), type: i.content_type, product: i.product, design: x.design || i.final_idea, tov: x.tov || t.tov || t.rest, caption: i.caption || i.brief || x.caption || '',
+      subtitle: x.subtitle || t.subtitle, ref: bestRef(i.link, x.ref), shoot: String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', notes: x.notes || i.how_to_apply || '' }; });
 }
 
 const norm = s => String(s || '').replace(/[ً-ٟـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -83,8 +106,7 @@ export function toUpload(rows) {
   const first = t => String(t).split('\n').map(x => x.trim()).filter(Boolean)[0] || '';
   return rows.filter(r => r.type && (r.design || r.tov || r.caption || r.product)).map(r0 => { // نفس شرط uploadable
     const r = { ...r0 }; ['design', 'tov', 'caption', 'subtitle'].forEach(f => { if (!hasF(r.type, f)) r[f] = ''; });
-    const extra = [r.tov && ('الكلام على التصميم (Tov):\n' + r.tov), r.subtitle && ('عنوان الريل: ' + r.subtitle), r.design && ('فكرة التصميم: ' + r.design), r.ref && ('المرجع: ' + r.ref)].filter(Boolean).join('\n\n');
-    return { date: day(r.date), type: r.type, product: r.product, idea: r.design || first(r.tov) || r.subtitle || first(r.caption), caption: r.caption, script: extra, ref: r.ref, shoot: r.shoot, notes: r.notes };
+    return { date: day(r.date), type: r.type, product: r.product, idea: r.design || first(r.tov) || r.subtitle || first(r.caption), caption: r.caption, script: joinScript(r), ref: r.ref, shoot: r.shoot, notes: r.notes };
   });
 }
 // السطور اللي هتتبعت فعلاً (بنفس ترتيب أرقام القطع M…-01، 02…)

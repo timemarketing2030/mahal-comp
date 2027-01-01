@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { STAGES, COLS, fsKey } from './engine.js';
 import { askOf, dropRound, editsLeft, editsOf, lightFile, verText, verWork, wrapLine, wrapOf } from '../work-chat.js';
 import { workRoom } from '../work-room.js';
-import { pieceRoom, pieceClosed, studioTeam, withRole, editTurn, editTask, editTaskId, editDone, EDIT_TASK, EDIT_BACK, pieceHref, piecePing } from '../piece-chat.js';
+import { pieceRoom, pieceClosed, studioTeam, withRole, editTurn, editTask, editTaskId, editDone, EDIT_TASK, EDIT_BACK, PLAN_ASK, planAsked, pieceHref, piecePing } from '../piece-chat.js';
 
 const roleOf = s => STAGES[s]?.role || '', DOERS = [...new Set(Object.values(EDIT_BACK))];
 export const pieceChatId = (brandId, id) => 'g~p-' + createHash('sha1').update(brandId + '/' + id).digest('hex').slice(0, 24);
@@ -43,12 +43,12 @@ export async function openRoom({ db, WS }, brandId, id, email) {
     else if (Object.keys(d).some(k => !same(d[k], old[k]))) tx.set(ref, d, { merge: true });
     return d;
   });
-  const turn = editTurn(piece.stage, r => mine.includes('admin') || mine.includes(r), roleOf);
+  const turn = editTurn(piece.stage, r => mine.includes('admin') || mine.includes(r), roleOf, planAsked(piece));
   const can = r => mine.includes('admin') || mine.includes(r), names = r => withRole(team, r).map(t => t.name), here = STAGES[piece.stage] || {}, files = isRaw(piece.stage) ? pieceFiles(piece, true) : pieceFiles(piece);
   return { chat, closed: doc.closed, members: doc.members,
     // شريط القطعة فوق الشات: الصورة والمرحلة والميعاد والدور على مين، وcan = يعتمد أو يعلّم «اتعمل»
     piece: { id: piece.id, title: String(piece.final_idea || piece.summary || '').split('\n')[0].slice(0, 120), stage: piece.stage, label: here.label || '', due: String(parse(piece.deadlines, {})[piece.stage] || '').slice(0, 10), names: names(roleOf(piece.stage)), files: files.slice(0, 12) },
-    can: { ok: !doc.closed && !!EDIT_BACK[piece.stage] && can(roleOf(piece.stage)), tick: !doc.closed && DOERS.includes(piece.stage) && can(roleOf(piece.stage)) },
+    can: { ok: !doc.closed && !!EDIT_BACK[piece.stage] && can(roleOf(piece.stage)), tick: !doc.closed && (PLAN_ASK.includes(piece.stage) ? planAsked(piece) && mine.includes('writer') : DOERS.includes(piece.stage) && can(roleOf(piece.stage))) },
     edit: turn && !doc.closed ? { ...turn, label: STAGES[turn.to].label, names: withRole(team, roleOf(turn.to)).map(t => t.name) } : null };
 }
 
@@ -61,35 +61,40 @@ export async function tickEdit(ctx, brandId, { id, item, on }, me) {
 // القطع اللي اتغيرت في الإجراء: before = الصفوف قبله. الشات بيتقفل أو بيفتح مع المرحلة، ومهام التعديل بتتعمل أو بتتقفل
 export function pieceMoves(docs, changes) {
   const was = new Map(docs.map(d => [d.id, d]));
-  return changes.filter(c => c.op === 'set' && c.s === 'الأفكار' && +c.o > 1).map(c => ({ piece: pieceOf(c.v), old: pieceOf(was.get(c.id)?.v).stage }));
+  return changes.filter(c => c.op === 'set' && c.s === 'الأفكار' && +c.o > 1).map(c => ({ piece: pieceOf(c.v), old: pieceOf(was.get(c.id)?.v).stage, asked: planAsked(pieceOf(was.get(c.id)?.v)) }));
 }
 export async function afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload, moves, rows, email, ask = null, wrap = null, now = new Date() }) {
   const asked = ['sendBack', 'pieceEdit'].includes(action), today = new Date(+now + 3 * 36e5).toISOString().slice(0, 10), tasks = db.collection(`${WS}/tasks`), out = { told: false }, W = workRoom({ db, WS }), crew = studioTeam(rows), me = { email, name: crew.find(t => t.email === email)?.name || email };
-  for (const { piece, old } of moves) {
-    if (piece.stage !== old) {
+  for (const { piece, old, asked: had } of moves) {
+    // قطعة في الخطة: المرحلة ثابتة، واللي بيتفتح ويتقفل هو طلب التعديل نفسه
+    const open = planAsked(piece), shut = !!had && !open, mine = String(piece.id) === String(payload?.id || '');
+    if (piece.stage !== old || shut) {
       const ref = db.doc(`${WS}/chats/${pieceChatId(brandId, piece.id)}`), closed = pieceClosed(piece.stage), c = (await ref.get()).data();
       if (c && c.closed !== closed) await ref.update({ closed });
       if (c) try {
         // الموظف سلّم بعد تعديل: النسخة الجديدة بتنزل رسالة بقبل وبعد
-        if (action === 'advance' && DOERS.includes(old) && EDIT_BACK[piece.stage] === old && c.rounds) {
-          const all = old === 'brief' ? [] : pieceFiles(piece, old === 'shoot'), had = new Set((c.was || []).map(f => f.id)), fresh = all.filter(f => !had.has(f.id)), n = c.rounds + 1, left = editsLeft(editsOf(c));
-          await W.say(ref.id, me, verText(n, old === 'brief' ? 'الكلام' : 'الشغل'), { ...verWork(n, fresh.length ? fresh : all, fresh.length ? c.was || [] : []), ...(left ? { left } : {}) }, { ping: piecePing(c, email) });
+        if ((action === 'advance' && DOERS.includes(old) && EDIT_BACK[piece.stage] === old || action === 'planEdit' && shut) && c.rounds) {
+          const talk = old === 'brief' || shut, all = talk ? [] : pieceFiles(piece, old === 'shoot'), had = new Set((c.was || []).map(f => f.id)), fresh = all.filter(f => !had.has(f.id)), n = c.rounds + 1, left = editsLeft(editsOf(c));
+          await W.say(ref.id, me, verText(n, talk ? 'الكلام' : 'الشغل'), { ...verWork(n, fresh.length ? fresh : all, fresh.length ? c.was || [] : []), ...(left ? { left } : {}) }, { ping: piecePing(c, email) });
         }
         if (action === 'editUndo') await W.change(ref.id, dropRound);
         if (wrap && closed) { await ref.update({ wrap }); await W.say(ref.id, me, '👍 ' + wrapLine(wrap), { k: 'ok', ...wrap }); }
       } catch (e) { console.warn('piece work', e.message); }
-      if (DOERS.includes(old)) for (const t of (await tasks.where('brandId', '==', brandId).where('ref.kind', '==', EDIT_TASK).where('ref.piece', '==', piece.id).get()).docs) if (!t.data().done && !t.data().cancelled) {
+      if (DOERS.includes(old) || shut) for (const t of (await tasks.where('brandId', '==', brandId).where('ref.kind', '==', EDIT_TASK).where('ref.piece', '==', piece.id).get()).docs) if (!t.data().done && !t.data().cancelled) {
         await t.ref.update(editDone(now, action === 'editUndo' ? 'اتقفلت لوحدها: التعديل اتلغى' : undefined));
         for (const k of ['taskdue:', 'taskoverdue:']) await clearNotices(k + t.id);
       }
     }
-    if (!asked || !DOERS.includes(piece.stage) || String(piece.id) !== String(payload.id)) continue;
-    const team = crew, byName = me.name, title = String(piece.final_idea || piece.summary || '').split('\n')[0].slice(0, 80), who = withRole(team, roleOf(piece.stage)).filter(t => t.email !== email);
+    // الكاتب سلّم التعديل: اللي طلبه يعرف
+    if (shut && action === 'planEdit') { const to = withRole(crew, roleOf(piece.stage)).map(t => t.email).filter(e => e !== email);
+      if (to.length) await notifyUsers(to, { type: 'content', title: `✅ التعديل اتعمل: ${piece.id}`, body: `${me.name} عدّل الكلام، راجعه`, brandId, link: pieceHref(brandId, piece.id), key: `studio:${brandId}:${piece.id}` }, email); }
+    if (!asked || !(DOERS.includes(piece.stage) || open) || !mine) continue;
+    const team = crew, byName = me.name, title = String(piece.final_idea || piece.summary || '').split('\n')[0].slice(0, 80), to = open ? 'plan_draft' : piece.stage, who = withRole(team, roleOf(to)).filter(t => t.email !== email);
     for (const person of who) {
       const ref = tasks.doc(editTaskId(brandId, piece.id, person.email));
-      await db.runTransaction(async tx => { const have = (await tx.get(ref)).data(), r = editTask({ have, brandId, piece: piece.id, title, to: piece.stage, note: payload.note, person, byName, today, now }); if (r.up) tx.update(ref, r.up); else tx.set(ref, r.set); });
+      await db.runTransaction(async tx => { const have = (await tx.get(ref)).data(), r = editTask({ have, brandId, piece: piece.id, title, to, note: payload.note, person, byName, today, now }); if (r.up) tx.update(ref, r.up); else tx.set(ref, r.set); });
     }
-    if (ask?.list.length) try { await askPiece({ db, WS }, W, { brandId, piece, team, me, ask, back: piece.stage !== old, msg: payload.msg, now }); } catch (e) { console.warn('piece ask', e.message); }
+    if (ask?.list.length) try { await askPiece({ db, WS }, W, { brandId, piece, team, me, ask, back: piece.stage !== old || open && !had, msg: payload.msg, now }); } catch (e) { console.warn('piece ask', e.message); }
     if (who.length) { out.told = true; await notifyUsers(who.map(t => t.email), { type: 'content', title: `✏️ مطلوب تعديل: ${piece.id}`, body: `${byName}: ${String(payload.note).slice(0, 250)}`, brandId, link: pieceHref(brandId, piece.id), key: `studio:${brandId}:${piece.id}` }, email); }
   }
   return out;

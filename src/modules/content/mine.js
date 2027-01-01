@@ -269,13 +269,14 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
   }
   // كارت فيه شات: جنب بعض على الكمبيوتر، وتحت بعض على الموبايل
   const card = (main, talk) => { const c = dialog(main, talk); if (talk) { const d = main.parentElement; d.classList.add('pc'); d.firstChild.prepend(h('button', { type: 'button', class: 'btn small pc-go', onclick: () => talk.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, '💬 الشات')); } return c; };
-  const canUndo = p => { const b = String(p.deadlines?.back || '').split('|'); return R.native && !ctx.viewAs && b[1] === String(R.email || ctx.user?.email || '').toLowerCase() && b[2] === String(p.stage_since) && !!STAGES[b[0]]; };
+  const canUndo = p => { if (isPlan(p)) return false; const b = String(p.deadlines?.back || '').split('|'); return R.native && !ctx.viewAs && b[1] === String(R.email || ctx.user?.email || '').toLowerCase() && b[2] === String(p.stage_since) && !!STAGES[b[0]]; };
   // قطعة مش عندي: نفس الكارت قراية بكل كلامها، ومعاه تبديل الملف لو شغلي ولسه مستني الاعتماد
-  const show = p => {
-    if (canDo(p) && !isPlan(p) && !ctx.viewAs) return open(p);
+  const show = (p, at = '') => {
+    if (isPlan(p)) return import('./plan-piece.js').then(m => m.openPlanPiece({ ctx, R, api, roles, toast, redraw: () => draw(), card, prods: prods.slice() }, p, at)).catch(e => uiError(e.message));
+    if (canDo(p) && !ctx.viewAs) return open(p);
     const msg = h('p', { class: 'small', style: 'color:#b3261e' }), text = (l, v) => String(v || '').trim() ? h('div', { class: 'small pre', style: 'margin-top:8px' }, h('b', {}, l + ': '), String(v)) : null;
     const undo = canUndo(p) ? h('button', { class: 'btn', onclick: e => run(e.currentTarget, msg, 'editUndo', { id: p.id }, () => close()) }, '↩️ رجّعتها بالغلط؟ رجّعها لـ' + STAGES[String(p.deadlines.back).split('|')[0]][0]) : null;
-    const talk = R.native && !ctx.viewAs && STAGES[p.stage] && !isPlan(p) && p.stage !== 'new' && !pieceClosed(p.stage) ? pieceChat(ctx, api, p, { edited: () => draw().catch(() => {}) }) : null;
+    const talk = R.native && !ctx.viewAs && STAGES[p.stage] && p.stage !== 'new' && !pieceClosed(p.stage) ? pieceChat(ctx, api, p, { edited: () => draw().catch(() => {}) }) : null;
     const close = card(h('div', { class: 'pc-main' }, pieceInfo(p), briefSlot(R, p), undo, text('الكابشن', p.caption || p.brief), text('السيناريو', p.script), h('div', { class: 'ff-files' }, linkBtn(p.post_link, '🔗 المنشور'), folderBtn(p)), canSwap(p) ? uploader(p, SWAP[p.stage][1], msg).el : null, msg), talk);
   };
   // ───── قرار سريع من أي مكان القطعة ظاهرة فيه: زرار «اعتمد»، أو سحب الكارت وإفلاته. اللي دوره بس، والسيرفر بيراجع نفس الشرط ─────
