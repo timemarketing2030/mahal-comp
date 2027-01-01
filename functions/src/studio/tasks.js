@@ -10,7 +10,8 @@ const nextM = d => new Date(Date.UTC(+d.slice(0, 4), +d.slice(5, 7), 1)).toISOSt
 const nm = mk => MONTHS[+mk.slice(5, 7) - 1], unq = v => String(v ?? '').replace(/^'/, '');
 export const dayName = d => `${DAYS[new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
 const WORK = [['shoot', '🎥 التصوير', 'shooter'], ['raw_ok', '✅ اعتماد التصوير الخام', 'approver'], ['edit', '🎨 التصميم والمونتاج', 'designer'], ['final_ok', '✅ اعتماد التنفيذ', 'approver']];
-const PLAN = { plan_draft: ['📅 اكتب خطة محتوى', 'اكتب الخطة وابعتها للمراجعة من تاب «الخطة الشهرية».'], plan_review: ['📅 راجع خطة محتوى', 'راجع الخطة وابعتها للاعتماد من تاب «الخطة الشهرية».'], plan_ok: ['📅 اعتمد خطة محتوى', 'اعتمد الخطة من تاب «الخطة الشهرية» عشان الشغل يتوزّع بمواعيده.'] };
+const PLAN = { plan_draft: ['📅 اكتب خطة محتوى', 'اكتب الخطة وابعتها للمراجعة من تاب «الخطة الشهرية».'], plan_review: ['📅 راجع خطة محتوى', 'راجع الخطة وابعتها للاعتماد من تاب «الخطة الشهرية».'], both: ['📅 راجع واعتمد خطة محتوى', 'راجع الخطة واعتمدها من تاب «الخطة الشهرية»، والشغل يتوزّع على طول.'], plan_ok: ['📅 اعتمد خطة محتوى', 'اعتمد الخطة من تاب «الخطة الشهرية» عشان الشغل يتوزّع بمواعيده.'] };
+const ADD = { plan_draft: '📅 عدّل الإضافة على خطة محتوى', plan_review: '📅 راجع الإضافة على خطة محتوى', both: '📅 راجع واعتمد الإضافة على خطة محتوى', plan_ok: '📅 اعتمد الإضافة على خطة محتوى' };
 const DEAD = ['rejected', 'archived', 'merged'], AFTER = { shoot: ['raw_ok', 'edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], raw_ok: ['edit', 'final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], edit: ['final_ok', 'ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'], final_ok: ['ready', 'published', 'camp_ok', 'camp_ready', 'camp_done'] };
 const slug = e => String(e).replace(/\//g, '_');
 
@@ -20,7 +21,7 @@ export function planTasks(rows, rules, brandId, today) {
   const T = planTimes(rules), ix = Object.fromEntries(COLS.map((c, i) => [c, i])), out = [];
   const team = rows.filter(r => r.s === 'الفريق' && String(r.v?.[0] || '').includes('@') && String(r.v?.[3] || '').trim() !== 'لا')
     .map(r => ({ email: String(r.v[0]).toLowerCase().trim(), name: String(r.v[1] || r.v[0]), roles: String(r.v[2] || '').split(/[,،]/).map(x => x.trim()) }));
-  const put = (role, key, t) => team.filter(p => p.roles.includes(role)).forEach(p => out.push({ id: slug(`plan~${brandId}~${t.month}~${key}~${p.email}`), assignee: p.email, assigneeName: p.name, ...t }));
+  const put = (role, key, month, t) => team.filter(p => p.roles.includes(role)).forEach(p => out.push({ id: slug(`plan~${brandId}~${month}~${key}~${p.email}`), assignee: p.email, assigneeName: p.name, ...(typeof t === 'function' ? t(p) : t) }));
   const items = rows.filter(r => r.s === 'الأفكار' && +r.o > 1 && /^\d{4}-\d{2}$/.test(unq(r.v?.[ix.plan]))).map(r => {
     let dl = r.v[ix.deadlines]; try { dl = typeof dl === 'string' ? JSON.parse(dl || '{}') : dl || {}; } catch { dl = {}; }
     return { id: String(r.v[0]), plan: unq(r.v[ix.plan]), stage: String(r.v[ix.stage]), needs_shoot: r.v[ix.needs_shoot], publish_date: unq(r.v[ix.publish_date]).slice(0, 10), title: String(r.v[ix.final_idea] || r.v[ix.summary] || '').split('\n')[0].slice(0, 70), type: String(r.v[ix.content_type] || ''), deadlines: dl };
@@ -30,8 +31,11 @@ export function planTasks(rows, rules, brandId, today) {
   if (!T.off) for (const month of [cur, next]) {
     const mine = items.filter(i => i.plan === month), st = mine.length ? (mine.find(i => PLAN_STAGES.includes(i.stage)) || mine[0]).stage : month === next ? 'plan_draft' : '';
     if (!PLAN_STAGES.includes(st)) continue;
-    put(STAGES[st].role, st, { month, step: true, left: 1, title: `${PLAN[st][0]} ${nm(month)}`, due: planDates(month, T)[st],
-      details: `${PLAN[st][1]}\nالخطة كلها لازم تبقى معتمدة يوم ${dayName(planDates(month, T).plan_ok)}.` });
+    // إضافة على خطة معتمدة بتتسمّى إضافة، عشان ماتبانش إن الخطة اللي اتعتمدت رجعت. واللي معاه المراجعة والاعتماد بيخلّصهم بضغطة واحدة
+    const wait = mine.filter(i => PLAN_STAGES.includes(i.stage)).length, add = wait && wait < mine.length;
+    put(STAGES[st].role, st, month, p => { const key = st === 'plan_review' && p.roles.includes('approver') ? 'both' : st, [head, text] = PLAN[key];
+      return { month, step: true, add: !!add, left: 1, title: add ? `${ADD[key]} ${nm(month)} (${wait} ${wait > 2 && wait < 11 ? 'قطع' : 'قطعة'})` : `${head} ${nm(month)}`, due: planDates(month, T)[st],
+        details: `${add ? 'الخطة اللي اتعتمدت شغالة زي ما هي، ودي قطع جديدة عليها.\n' : ''}${text}\nالخطة كلها لازم تبقى معتمدة يوم ${dayName(planDates(month, T).plan_ok)}.` }; });
   }
   // 2) دفعات التنفيذ للخطط المعتمدة (من الشهر اللي فات لقدام)
   for (const month of [...new Set(items.map(i => i.plan))].filter(m => nextM(m + '-01') >= cur)) {
@@ -41,7 +45,7 @@ export function planTasks(rows, rules, brandId, today) {
       const set = mine.filter(i => batchOf(i, N) === n && (!['shoot', 'raw_ok'].includes(k) || String(i.needs_shoot) !== 'لا'));
       const left = set.filter(i => !AFTER[k].includes(i.stage)), due = (left.length ? left : set).map(i => String(i.deadlines[k] || '').slice(0, 10)).filter(Boolean).sort().pop();
       if (!set.length || !due) continue;
-      put(role, `b${n}-${k}`, { month, left: left.length, due, title: `${label}: دفعة ${n} من خطة ${nm(month)} (${set.length} ${set.length > 10 || set.length < 3 ? 'قطعة' : 'قطع'})`,
+      put(role, `b${n}-${k}`, month, { month, left: left.length, due, title: `${label}: دفعة ${n} من خطة ${nm(month)} (${set.length} ${set.length > 10 || set.length < 3 ? 'قطعة' : 'قطع'})`,
         details: 'بتتقفل لوحدها لما كل القطع تتسلّم من الاستوديو.\n' + left.slice(0, 15).map(i => `• ${[i.type, i.title].filter(Boolean).join(': ')}${i.publish_date ? ` (نشر ${dayName(i.publish_date)})` : ''}`).join('\n') });
     }
   }
@@ -59,7 +63,7 @@ export function diffTasks(want, have, brandId, today, now) {
       create.push({ id: w.id, ...core, assignee: w.assignee, brandId, module: 'content', due, priority: 'high', ref: { kind: 'plan', month: w.month, label: `خطة ${nm(w.month)}` }, by: 'system', byName: 'خطة المحتوى', done: false, at: now }); say({ ...w, due }); continue; }
     const up = {};
     for (const [k, v] of Object.entries(core)) if (t[k] !== v) up[k] = v;
-    if (w.left && (t.done || t.cancelled)) { Object.assign(up, { done: false, cancelled: false, doneAt: null, approvedAt: null, note: null, reopenedAt: now, overdueNotified: false, escalatedAt: null, due: w.step ? late : w.due }); say({ ...w, due: up.due, back: true }); }
+    if (w.left && (t.done || t.cancelled)) { Object.assign(up, { done: false, cancelled: false, doneAt: null, approvedAt: null, note: null, reopenedAt: now, overdueNotified: false, escalatedAt: null, due: w.step ? late : w.due }); say({ ...w, due: up.due, back: !w.add }); }
     else if (!w.left && !t.done) { Object.assign(up, DONE); close.push(w.id); }
     else if (w.left && t.due !== w.due && (!w.step || w.due > today)) { Object.assign(up, { due: w.due, overdueNotified: false, escalatedAt: null }); say(w); }
     if (Object.keys(up).length) patch.push({ id: w.id, up });
