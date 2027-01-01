@@ -94,7 +94,7 @@ export async function render(ctx) {
           // إضافة جديدة بتبدأ فاضية (أو من مسودتها لو لسه مااتبعتتش)
           if (!rows || rowsFor !== draftId) { rows = addOpen ? (own?.rows?.length && !own.sent ? M.draftRows(own.rows) : []) : own?.rows?.length ? M.keepEdits(M.keepRefs(M.draftRows(own.rows), items, base), items, own.at || '', base) : legacy.length ? M.draftRows(legacy) : M.itemsAsRows(items); rowsFor = draftId; setup = M.cleanSetup(own?.setup); dirty = false; savedAt = own?.at || legacy[0]?.at || ''; }
           const arch = [...M.sheetRows(archDocs), ...mine.filter(d => d.id.slice(0, 7) !== month).flatMap(d => (d.rows || []).map(r => ({ ...r, month: d.id.slice(0, 7) })))];
-          return root.replaceChildren(head, addNote, addOpen ? '' : planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(addOpen ? [] : items, arch, adding));
+          return root.replaceChildren(head, addNote, addOpen ? '' : planDue(state, items), redoing ? h('div', { class: 'card' }, h('div', { class: 'small' }, 'إنت بتكمّل خطة اتبعتت للمراجعة. اللي عند المراجعة هيفضل زي ما هو لحد ما تبعت من جديد.'), h('button', { class: 'btn small', onclick: async () => { try { await flush(); } catch (x) { toast('⚠️ ' + x.message); return; } redo = ''; draw(); } }, 'ارجع من غير إرسال')) : '', editor(addOpen ? [] : items, arch, adding, base));
         }
         if (state === 'live') { head.append(times(batchCard(items), wkCard));
           if (can('writer') && !ro && month >= cur) head.append(h('button', { class: 'btn small pg-b', title: 'تقدر تضيف عليها منشورات تعدّي على المراجعة والاعتماد، والمعتمد يفضل شغال زي ما هو.', onclick: () => { redo = month; rows = null; draw(); } }, '➕ كمّل الخطة المعتمدة'));
@@ -167,7 +167,7 @@ export async function render(ctx) {
 
       // ───── كتابة الخطة ─────
       const openRows = new Set();
-      const editor = (items, arch, adding) => {
+      const editor = (items, arch, adding, base) => {
         const mk = month, list = h('div', {}), cnt = h('div', { class: 'chips' }), saved = h('span', { class: 'small muted' });
         const msg = h('p', { class: 'small', style: 'color:#b3261e' });
         const note = items.find(i => i.review_note)?.review_note;
@@ -221,6 +221,8 @@ export async function render(ctx) {
           if (nr.length && !await uiConfirm(`${nr.length} منشور مرجعهم من غير لينك صورة أو فيديو بعينه. تبعتهم كده؟\nسطر ${nr.slice(0, 12).join('، ')}${nr.length > 12 ? '…' : ''}. اللي هيراجع والمصمم مش هيشوفوا صورة للمرجع. حط في «لينك مرجع» لينك الصورة أو الفيديو نفسه.`, { ok: 'كمّل من غير لينكات', cancel: 'ارجع أحط لينكات' })) return;
           const nc = M.noCaptionRows(rows);
           if (nc.length && !await uiConfirm(`${nc.length} منشور من غير كابشن. تبعتهم كده؟\nسطر ${nc.slice(0, 12).join('، ')}${nc.length > 12 ? '…' : ''}. اكتب الكابشن في السطر، أو ابعتهم والمراجعة هتشوف إنه ناقص.`, { ok: 'كمّل من غير كابشن', cancel: 'ارجع أكتبه' })) return;
+          const lt = M.lostText(rows, items, base);
+          if (lt.length && !await uiConfirm(`${lt.length} منشور عليهم كلام عند المراجعة ومش مكتوب هنا. تبعتهم كده؟\nسطر ${lt.slice(0, 12).join('، ')}${lt.length > 12 ? '…' : ''}. لو بعتّ، الكلام اللي عند المراجعة هيتمسح من القطع دي.`, { ok: 'ابعت وامسحه', danger: true })) return;
           if (!await uiConfirm(`تبعت ${up.length} منشور لـ ${who('reviewer')} للمراجعة؟`, { ok: 'ابعت للمراجعة' })) return;
           send.disabled = true; msg.textContent = 'بيبعت للاستوديو…';
           try { dirty = true; await flush(); const r = await api('planUpload', { month: mk, rows: up, ...(adding ? { add: true } : {}) }); if (adding) await store.setMdoc(bid, 'content', 'planDrafts', rowsFor, { sent: true }).catch(() => {}); toast(`اتبعتت ${r.count} منشور ✓`); rows = null; redo = ''; await draw(); }
@@ -270,12 +272,12 @@ export async function render(ctx) {
         const takeSheet = async (text, fromG) => takeRows(M.fromSheet(Array.isArray(text) ? text : M.parseTable(text), mk), fromG);
         const takeRows = async (r, fromG) => {
           if (!r.rows.length) { uiError('مالقيتش سطور في الشيت.\nلازم صف عناوين فيه «الكابشن» أو «الفكرة وشرح التصميم»، وتحته سطور المحتوى. صدّر شيت الخطة من هنا وامشي على عناوينه.'); return; }
-          const known = new Set(rows.map(x => x.rid).filter(Boolean)), upd = r.rows.filter(x => x.rid && known.has(x.rid)).length, fresh = r.rows.length - upd;
+          const upd = M.sheetPairs(rows, r.rows, fromG).size, gaps = M.sheetGaps(rows, r.rows, fromG), noCap = M.PL_TYPES.filter(t => gaps.noCap[t]), fresh = r.rows.length - upd;
           const F = fromG ? null : M.fillEmpty(rows, r.rows);
           const c = M.counts(r.rows), kept = rows.length, nod = r.rows.filter(x => !x.date && x.type !== 'ستوري').length;
-          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), fromG ? `${upd} سطر هيتحدّث و${fresh} سطر جديد.` : '', kept ? F && (F.filled || F.dropped) ? `سطورك المكتوبة هتفضل زي ما هي.${F.filled ? ` ${F.filled} سطر فاضي هيتملا من الملف.` : ''}${F.dropped ? ` ${F.dropped} سطر فاضي من التوزيع التلقائي هيتشال.` : ''}` : `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
+          const lines = [`${r.rows.length} سطر: ` + M.PL_TYPES.filter(t => c[t]).map(t => `${c[t]} ${t}`).join('، '), fromG ? `${upd} سطر هيتحدّث و${fresh} سطر جديد.` : '', kept ? F && (F.filled || F.dropped) ? `سطورك المكتوبة هتفضل زي ما هي.${F.filled ? ` ${F.filled} سطر فاضي هيتملا من الملف.` : ''}${F.dropped ? ` ${F.dropped} سطر فاضي من التوزيع التلقائي هيتشال.` : ''}` : `السطور اللي عندك (${kept}) هتفضل زي ما هي، مفيش حاجة هتتمسح.` : '', gaps.kept && fromG ? `${gaps.kept} سطر فيه خانات فاضية في الشيت ومكتوبة هنا. المكتوب هنا هيفضل.` : '', noCap.length ? `⚠️ من غير كابشن: ${noCap.map(t => `${gaps.noCap[t]} ${t}`).join('، ')}. لو كان مكتوب قبل كده واتشال، هتلاقيه في الشيت من «ملف» ثم «سجلّ التعديلات».` : '', nod ? `${nod} سطر من غير تاريخ، هتحطه من هنا.` : '', r.unknown.length ? 'أعمدة مش هتتنقل: ' + r.unknown.join('، ') : ''].filter(Boolean);
           if (!await uiConfirm((fromG ? 'نسحب شيت الخطة؟' : 'نضيف سطور الشيت للخطة؟') + '\n' + lines.join('\n'), { ok: fromG ? 'اسحب' : 'ضيف السطور' })) return;
-          rows.splice(0, rows.length, ...(F ? F.rows : M.mergeSheet(rows, r.rows))); touch(); fill(); toast(fromG ? `اتسحب الشيت ✓ ${upd} اتحدّث و${fresh} جديد.` : `اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
+          rows.splice(0, rows.length, ...(F ? F.rows : M.mergeSheet(rows, r.rows, fromG))); touch(); fill(); toast(fromG ? `اتسحب الشيت ✓ ${upd} اتحدّث و${fresh} جديد.` : `اتضاف ${r.rows.length} سطر ✓ راجعهم وابعت للمراجعة.`); };
         // رفع الخطة ملف من الجهاز (Excel أو CSV أو جدول Word): بيتقري على جهازه ومابيترفعش في حتة، والسطور بتتضاف للمحرر
         const fileIn = h('input', { type: 'file', accept: SHEET_ACCEPT, style: 'display:none', onchange: async () => {
           const f = fileIn.files[0]; fileIn.value = ''; if (!f) return;

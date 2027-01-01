@@ -391,10 +391,39 @@ export function toCsv(rows) {
 }
 // دمج المرفوع مع المسودة: مفيش سطر بيتشال (قرار المالك: الرفع مايحذفش حاجة).
 // السطر اللي جاي برقم سطر موجود (rid) بيحدّث نفس السطر، والباقي بيتضاف. الخانة الفاضية في الشيت مابتمسحش المكتوب هنا.
-export function mergeSheet(rows, incoming) {
-  const by = new Map(rows.filter(r => r.rid).map(r => [String(r.rid), r])), add = [];
+// سطر الشيت ← سطره هنا: برقمه (rid)، ولو same (السحب من شيت الشهر نفسه) والرقم ضاع عشان الخطة اتكتبت من جديد: نفس اليوم والنوع والمنتج
+// (أو نفس الفكرة لو من غير منتج)، بشرط إنه واحد بس في الناحيتين
+export function sheetPairs(rows, incoming, same = false) {
+  const by = new Map(rows.filter(r => r.rid).map(r => [String(r.rid), r])), out = new Map();
+  incoming.forEach(n => { const o = n.rid && by.get(String(n.rid)); if (o) out.set(n, o); });
+  if (!same) return out;
+  const key = r => { const x = norm(r.product || r.design); return x && day(r.date) && r.type ? [day(r.date), r.type, x].join('|') : ''; };
+  const used = new Set(out.values()), group = l => { const m = new Map(); l.forEach(r => { const k = key(r); if (k) m.set(k, [...(m.get(k) || []), r]); }); return m; };
+  const here = group(rows.filter(r => !used.has(r))), there = group(incoming.filter(n => !out.has(n)));
+  there.forEach((l, k) => { const o = here.get(k); if (l.length === 1 && o?.length === 1) out.set(l[0], o[0]); });
+  return out;
+}
+const TEXTS = ['design', 'tov', 'caption', 'subtitle'];
+// قبل السحب أو الرفع: noCap = سطور هتفضل من غير كابشن بعده (عددها لكل نوع)، kept = سطور فيها خانة فاضية في الشيت ومكتوبة هنا (اللي هنا بيفضل)
+export function sheetGaps(rows, incoming, same = false) {
+  const pair = sheetPairs(rows, incoming, same), noCap = {}; let kept = 0;
+  incoming.forEach(n => { const o = pair.get(n), type = n.type || o?.type;
+    if (o && TEXTS.some(f => !n[f] && o[f])) kept++;
+    if (uploadable([{ ...n, type }]).length && noCaption(type, n.caption || o?.caption)) noCap[type] = (noCap[type] || 0) + 1; });
+  return { noCap, kept };
+}
+// الإرسال من جديد بيبدّل اللي عند المراجعة: أرقام السطور اللي قطعتها عليها كلام (كابشن أو فكرة أو نص) والسطر هنا فاضي منه
+export function lostText(rows, items, base = 0) {
+  const by = new Map(items.map(i => [parseInt(String(i.id).split('-').pop(), 10), i])), out = []; let n = base;
+  rows.forEach((r, k) => { if (!uploadable([r]).length) return; const at = by.get(++n), same = items.filter(x => day(x.publish_date) === day(r.date) && x.content_type === r.type && norm(x.product) === norm(r.product));
+    const i = same.includes(at) ? at : same.length === 1 ? same[0] : null; if (!i) return; // الأرقام بتتزحزح لو اتضاف سطر في النص
+    const t = pieceText(i); if (['caption', 'design', 'tov'].some(f => hasF(r.type, f) && t[f].trim() && !String(r[f] || '').trim())) out.push(k + 1); });
+  return out;
+}
+export function mergeSheet(rows, incoming, same = false) {
+  const pair = sheetPairs(rows, incoming, same), add = [];
   for (const n of incoming) {
-    const old = n.rid && by.get(String(n.rid));
+    const old = pair.get(n);
     if (!old) { add.push(n); continue; }
     // خطة متلصقة فوق سطر تلقائي: النوع اتغير، فـ«تصميم/تصوير» والملاحظة الباقيين في الصف بتوع السطر القديم مش بتوعها
     const other = n.type && old.type && n.type !== old.type, over = old.auto && (other || (n.date && n.date !== old.date));
