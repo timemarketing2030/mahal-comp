@@ -7,27 +7,34 @@ const str = v => (v == null ? '' : String(v)), tabQ = t => `'${t.replace(/'/g, "
 const head = (row, h) => { const w = str(h).trim(); return w ? row.findIndex(x => str(x).trim().startsWith(w)) : -1; };
 export const headRow = (values, h) => { for (let r = 0; r < Math.min(values.length, 10); r++) if (head(values[r], h) >= 0) return r; return 0; };
 const sheetUrl = id => `https://docs.google.com/spreadsheets/d/${id}/edit`;
-const batch = (d, id, requests) => requests.length ? d.call(`${SHEETS}/${id}:batchUpdate`, { method: 'POST', json: { requests }, timeout: 170000 }) : null;
+const batch = (d, id, requests, waits) => requests.length ? d.call(`${SHEETS}/${id}:batchUpdate`, { method: 'POST', json: { requests }, timeout: 170000, waits }) : null;
 const info = (d, id) => d.call(`${SHEETS}/${id}`, { params: { fields: 'properties.title,sheets(properties(sheetId,title,index,gridProperties),protectedRanges(protectedRangeId,range,requestingUserCanEdit))' } });
-const write = (d, id, data) => data.length ? d.call(`${SHEETS}/${id}/values:batchUpdate`, { method: 'POST', json: { valueInputOption: 'RAW', data } }) : null;
+const write = (d, id, data, waits) => data.length ? d.call(`${SHEETS}/${id}/values:batchUpdate`, { method: 'POST', json: { valueInputOption: 'RAW', data }, waits }) : null;
 
 // ─────────── الباك أب ───────────
+// جوجل بتسمح بـ ٦٠ كتابة في الدقيقة للحساب الواحد، وكذا براند ممكن يبقوا على نفس الحساب: التابات كلها بتتجهّز في نداء واحد وبتتكتب في نداءات بالحجم
+const SLOW = [2000, 5000, 15000, 30000, 30000];
 export async function backupTabs(d, { sheetId, tabs }) {
   if (!sheetId || !Array.isArray(tabs)) return { ok: false, error: 'ناقص sheetId أو tabs' };
-  const have = new Map((await info(d, sheetId)).sheets.map(s => [s.properties.title, s.properties])), out = [];
+  const have = new Map((await info(d, sheetId)).sheets.map(s => [s.properties.title, s.properties.sheetId])), used = new Set(have.values()), out = [], setup = [], parts = [];
+  let cur = [], size = 0, next = 1;
   for (const t of tabs) {
     const name = str(t.tab).slice(0, 90); if (!name) continue;
-    const rows = [t.header || [], ...(t.rows || [])], width = Math.max(1, ...rows.map(r => r.length)), grid = { rowCount: rows.length + 1, columnCount: width, frozenRowCount: 1 };
-    let sid = have.get(name)?.sheetId;
-    if (sid == null) { const r = await batch(d, sheetId, [{ addSheet: { properties: { title: name, rightToLeft: true, gridProperties: grid } } }]); sid = r.replies[0].addSheet.properties.sheetId; have.set(name, { sheetId: sid }); }
-    else await batch(d, sheetId, [{ updateCells: { range: { sheetId: sid }, fields: 'userEnteredValue' } }, { updateSheetProperties: { properties: { sheetId: sid, rightToLeft: true, gridProperties: grid }, fields: 'rightToLeft,gridProperties(rowCount,columnCount,frozenRowCount)' } }]);
+    const rows = [t.header || [], ...(t.rows || [])], width = Math.max(1, ...rows.map(r => r.length)), gridProperties = { rowCount: rows.length + 1, columnCount: width, frozenRowCount: 1 };
+    let sid = have.get(name);
+    if (sid == null) { while (used.has(next)) next++; sid = next; used.add(sid); have.set(name, sid); setup.push({ addSheet: { properties: { sheetId: sid, title: name, rightToLeft: true, gridProperties } } }); }
+    else setup.push({ updateCells: { range: { sheetId: sid }, fields: 'userEnteredValue' } }, { updateSheetProperties: { properties: { sheetId: sid, rightToLeft: true, gridProperties }, fields: 'rightToLeft,gridProperties(rowCount,columnCount,frozenRowCount)' } });
+    setup.push({ repeatCell: { range: { sheetId: sid, startRowIndex: 0, endRowIndex: 1 }, cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: 'userEnteredFormat.textFormat.bold' } });
     for (let i = 0, n = 0; i < rows.length; i = n) { // دفعات بالحجم
-      let size = 0; for (n = i; n < rows.length && (n === i || size < 2e6); n++) size += JSON.stringify(rows[n]).length;
-      await write(d, sheetId, [{ range: `${tabQ(name)}!A${i + 1}`, values: rows.slice(i, n).map(r => r.map(v => v ?? '')) }]);
+      for (n = i; n < rows.length && (n === i || size < 2e6); n++) size += JSON.stringify(rows[n]).length;
+      cur.push({ range: `${tabQ(name)}!A${i + 1}`, values: rows.slice(i, n).map(r => r.map(v => v ?? '')) });
+      if (size >= 2e6) { parts.push(cur); cur = []; size = 0; }
     }
-    await batch(d, sheetId, [{ repeatCell: { range: { sheetId: sid, startRowIndex: 0, endRowIndex: 1 }, cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: 'userEnteredFormat.textFormat.bold' } }]);
     out.push({ tab: name, rows: rows.length - 1 });
   }
+  if (cur.length) parts.push(cur);
+  await batch(d, sheetId, setup, SLOW);
+  for (const p of parts) await write(d, sheetId, p, SLOW);
   return { ok: true, tabs: out, at: new Date().toISOString() };
 }
 
