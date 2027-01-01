@@ -133,8 +133,8 @@ async function dashboard({ store, member, user }, brands) {
     for (const [e, el] of slots) {
       const l = work ? mine(e) : [];
       for (const [k, n] of l) sum[k] = (sum[k] || 0) + n;
-      el.className = l.length ? 'dash-wk' : 'st'; el.hidden = !work;
-      el.replaceChildren(...(l.length ? chips(topWork(l)) : ['مفيش شغل متسجّل في الفترة دي']));
+      el.hidden = !l.length;
+      el.replaceChildren(...chips(topWork(l)));
     }
     const top = topWork(workOf({ '': sum }).filter(x => x[0] !== 'review'));
     workAll.replaceChildren(...chips(top)); workAll.hidden = workHead.hidden = !top.length; workNote.hidden = !work;
@@ -208,7 +208,7 @@ async function dashboard({ store, member, user }, brands) {
     // نجاح البراند لمديره (برّه ترتيب الموظفين)
     const succ = brands.map(b => ({ b, ms: managersOf(mem, b.id).map(m => m.email) })).filter(x => x.ms.length)
       .map(({ b, ms }) => brandSuccess({ brand: b, sum: acc?.brands.find(x => x.brandId === b.id), rows: perf || [], managers: ms, to: today, marginTarget: margin ?? undefined }));
-    const staff = mem.filter(m => !m.isOwner && !m.isAdmin && brands.some(b => hasRoleIn(m, b)));
+    const staff = mem.filter(m => !m.isOwner && !m.isAdmin && !m.device && brands.some(b => hasRoleIn(m, b)));
     const first = {}, secs = {};
     for (const s of ses) { const e = String(s.email || '').toLowerCase(); if (!first[e] || s.start < first[e]) first[e] = s.start; secs[e] = (secs[e] || 0) + (+s.activeSec || 0); }
     const score = Object.fromEntries((perf || []).map(r => [String(r.email).toLowerCase(), r]));
@@ -222,7 +222,7 @@ async function dashboard({ store, member, user }, brands) {
       return h('div', { class: 'dash-p' + (on(m) ? '' : ' off') },
         h('div', { class: 'nm' }, h('span', {}, h('i', { class: 'dash-dot' }), m.name || m.email), p?.rank && p.rank <= 3 ? h('span', {}, ['🥇', '🥈', '🥉'][p.rank - 1]) : null),
         h('div', { class: 'st' }, on(m) ? `دخل ${hm(first[e])} · ${Math.round(secs[e] / 60)} دقيقة شغل` : 'مادخلش النهارده'),
-        (slots.set(e, h('div', { hidden: true })), slots.get(e)),
+        (slots.set(e, h('div', { class: 'dash-wk', hidden: true })), slots.get(e)),
         !p && mine.length ? null : perfBar('الأداء', p?.score),
         mine.map(s => [perfBar('نجاح ' + s.brandName, s.score), h('div', { class: 'st' }, successText(s))]));
     }));
