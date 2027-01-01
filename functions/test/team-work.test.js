@@ -69,4 +69,6 @@ test('السيرفر بيرجّع أرقام بس، وسجل واحد واقع �
 test('الكارت بيعرض 6 أرقام، وتعديل وتغيير دايمًا منهم', () => {
   const l = [['design', 9], ['write', 8], ['shoot', 7], ['task', 6], ['idea', 5], ['fix', 4], ['change', 3], ['review', 2]];
   assert.deepEqual(topWork(l).map(x => x[0]), ['design', 'write', 'shoot', 'task', 'fix', 'change']); assert.equal(topWork(l.slice(0, 3)).length, 3);
+  const few = [['talk', 99], ['pack', 60], ['seo', 34], ['task', 27], ['design', 22], ['fix', 19], ['change', 9]];
+  assert.deepEqual(topWork(few).map(x => x[0]), ['talk', 'pack', 'seo', 'design', 'fix', 'change']);
 });

@@ -106,8 +106,10 @@ export function workOf(person, brand = 'all', brands = null) {
   const keys = Object.keys(WORK), rank = k => (LAST.includes(k) ? 1 : 0);
   return Object.entries(sum).sort((a, b) => rank(a[0]) - rank(b[0]) || (rank(a[0]) ? 0 : b[1] - a[1]) || keys.indexOf(a[0]) - keys.indexOf(b[0]));
 }
-// أول max خانات، و«تعديل» و«تغيير» مايقعوش منهم (دول اللي المالك سأل عنهم)
+// أول max خانات، و«تصميم» و«تعديل» و«تغيير» مايقعوش منهم (دول اللي المالك سأل عنهم)
 export function topWork(list, max = 6) {
-  const must = list.filter(([k]) => k === 'fix' || k === 'change');
-  return list.length <= max ? list : [...list.filter(x => !must.includes(x)).slice(0, max - must.length), ...must];
+  const must = list.filter(([k]) => ['design', 'fix', 'change'].includes(k));
+  if (list.length <= max) return list;
+  const keep = new Set([...must, ...list.filter(x => !must.includes(x)).slice(0, max - must.length)]);
+  return list.filter(x => keep.has(x));
 }
