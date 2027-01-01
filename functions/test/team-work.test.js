@@ -23,9 +23,14 @@ test('أسماء المراحل هي نفسها اللي في الاستوديو
   const names = [...own.slice(own.indexOf('const STAGE ='), own.indexOf('const WROTE')).matchAll(/'([^']*[\u0600-\u06ff][^']*)'/g)].map(m => m[1]);
   assert.equal(names.length, 10); for (const n of names) assert.ok(lg.includes(`label: '${n}'`), n);
 });
+test('أسماء خطوات المنتج هي نفسها اللي في الرحلة', () => {
+  const j = readFileSync(new URL('../src/journey.js', import.meta.url), 'utf8'), own = readFileSync(new URL('../src/team-work.js', import.meta.url), 'utf8');
+  const names = [...own.slice(own.indexOf('const STEP ='), own.indexOf('const logOf')).matchAll(/'([^']*[\u0600-\u06ff][^']*)'/g)].map(m => m[1]);
+  assert.equal(names.length, 6); for (const n of names) assert.ok(j.includes(`name: '${n}'`), n);
+});
 test('الحركات: خطوة رجعت وخلصت تاني = تعديل، والمقال والبوليصات', () => {
   const back = new Set(), ev = text => eventWork({ type: 'products', brandId: 'a', text }, back)?.[0];
-  assert.equal(ev('S1: خلّص «الوصف»'), 'step'); assert.equal(ev('S1: رجّع «الوصف» (قصير)'), 'review'); assert.equal(ev('S1: خلّص «الوصف»'), 'fix'); assert.equal(ev('S1: خلّص «الصور»'), 'step');
+  assert.equal(ev('S1: خلّص «الوصف»'), 'write'); assert.equal(ev('S1: رجّع «الوصف» (قصير)'), 'review'); assert.equal(ev('S1: خلّص «الوصف»'), 'fix'); assert.equal(ev('S1: خلّص «الصور»'), 'design'); assert.equal(ev('S1: خلّص «خطوة خاصة»'), 'step');
   assert.deepEqual(eventWork({ type: 'seo', text: 'كتب مسودة مقال: س' }), ['article', 1]);
   assert.deepEqual(eventWork({ type: 'salla_issue', result: [{ ok: true }, { ok: false }, { ok: true }] }), ['ship', 2]);
   assert.equal(eventWork({ type: 'fulfillment', text: 'جهّز التجميعة 1 (3 طلب)' }), null);

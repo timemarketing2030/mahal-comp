@@ -5,7 +5,7 @@
 
 // المفتاح ← الاسم في الكارت. الترتيب ده هو ترتيب العرض.
 export const WORK = {
-  design: 'تصميم', write: 'محتوى', shoot: 'تصوير', adpiece: 'قطعة إعلان', camp: 'كامبين', publish: 'منشور', article: 'مقال', seo: 'تعديل سيو',
+  design: 'تصميم', write: 'محتوى', shoot: 'تصوير', adpiece: 'قطعة إعلان', camp: 'كامبين', publish: 'منشور', article: 'مقال', seo: 'شغل سيو', research: 'بحث كلمات',
   product: 'منتج', step: 'خطوة منتج', pack: 'طلب اتجهز', ship: 'بوليصة', collab: 'تعاون بلوجر', talk: 'تواصل', sale: 'بيعة', task: 'مهمة', idea: 'فكرة',
   fix: 'تعديل', change: 'تغيير', review: 'مراجعة',
 };
@@ -21,6 +21,9 @@ const STAGE = { 'البريف والسيناريو': 'write', 'التصوير': 
   'مراجعة واعتماد السيناريو': 'review', 'اعتماد السيناريو': 'review', 'اعتماد التصوير الخام': 'review', 'اعتماد التنفيذ': 'review', 'اعتماد قطعة الكامبين': 'review' };
 const WROTE = /^(رفع الخطة الشهرية|رفع إضافة على الخطة|كتبت القطعة في شيت كامبين)/, CHECKED = /^(راجعت الخطة|اعتمد الخطة|رجّع الخطة)/;
 const TOUCHED = /^(حفظ تعديلات في|بدّل الملف|غيّر ميعاد النشر|عدّل في الخطة|ظبط اسم المنتج)/;
+
+// خطوات رحلة المنتج (DEFAULT_STEPS في journey.js) بنوعها، عشان شغل المصمم والكاتب على المنتجات يبان باسمه. خطوة البراند ضافها = «خطوة منتج»
+const STEP = { 'الصور': 'design', 'الوصف': 'write', 'السيو': 'seo', 'منافسين وكلمات مفتاحية': 'research', 'مراجعة المتجر': 'review', 'مراجعة الوصف والسيو': 'review' };
 
 const logOf = l => { if (Array.isArray(l)) return l; try { const a = JSON.parse(l || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 // سجل قطعة واحدة ← [[اسم الشخص، نوع الشغل، الوقت]]
@@ -51,7 +54,7 @@ export function eventWork(e, back = new Set()) {
   if (e.type === 'products') {
     const m = /^(.+?): (خلّص|رجّع) «(.+?)»/.exec(t), key = m && `${e.brandId}|${m[1]}|${m[3]}`;
     if (m?.[2] === 'رجّع') { back.add(key); return ['review', 1]; }
-    if (m) return [back.delete(key) ? 'fix' : 'step', 1];
+    if (m) return [back.delete(key) ? 'fix' : STEP[m[3]] || 'step', 1];
     if (/: اعتمد المنتج/.test(t)) return ['review', 1];
     if (/^(سحب منتجات|استورد|نقل )/.test(t)) return null;
     return [/^(رفع على|ضاف منتج|بدأ منتج|طلب منتج)/.test(t) ? 'product' : 'change', 1];
