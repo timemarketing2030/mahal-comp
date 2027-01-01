@@ -1,6 +1,6 @@
 // «الصرف والعائد» في لوحة المالك (طلب اسلام 31-12): صرف الإعلانات والمبيعات والعائد وعدد الطلبات، النهارده وامبارح والشهر،
 // المجمّع فوق وكل براند لوحده تحته، ومن كل براند زرار يفتح متابعة طلباته. الأرقام كلها من accountingSummary (نفس الحسابات).
-import { h, money, brandLogo } from '../core/ui.js';
+import { h, brandLogo } from '../core/ui.js';
 import { seesOrders } from '../core/permissions.js';
 import { skipSet, isMirror } from '../core/mirror.js';
 
@@ -11,9 +11,8 @@ export const moveYm = (ym, n) => { const [y, m] = ym.split('-').map(Number); ret
 export const lastDay = ym => dayBefore(moveYm(ym, 1) + '-01');
 
 const roas = x => x.ads > 0 ? Math.round((x.revenue / x.ads) * 100) / 100 : null;
-// سطر واحد من يوم أو من مجموع: صرف الإعلانات، المبيعات، العائد، الطلبات، وكل المصروفات
-export const flowOf = x => ({ ads: x.ads || 0, revenue: x.revenue || 0, orders: x.orders || 0, roas: roas(x),
-  spent: (x.cogs || 0) + (x.shipping || 0) + (x.fees || 0) + (x.ads || 0) + (x.expenses || 0) });
+// سطر واحد من يوم أو من مجموع: صرف الإعلانات، المبيعات، العائد، الطلبات
+export const flowOf = x => ({ ads: x.ads || 0, revenue: x.revenue || 0, orders: x.orders || 0, roas: roas(x) });
 // x = براند (أو المجمّع) من accountingSummary. الشهر الحالي: النهارده وامبارح والشهر، والشهر القديم: الشهر بس.
 // extra = يوم امبارح لو كان في الشهر اللي فات (أول يوم في الشهر)
 export function flowRows(x, { today, month, extra = null }) {
@@ -21,10 +20,10 @@ export function flowRows(x, { today, month, extra = null }) {
   if (t) {
     const y = on(dayBefore(today)) || extra;
     // صرف النهارده صفر والشهر فيه صرف = المنصات لسه مابعتتش صرف اليوم، مش «ماصرفناش»
-    rows.push({ label: 'النهارده', ...flowOf(t), waiting: !t.ads && x.totals.ads > 0 });
+    rows.push({ label: 'النهارده', ...flowOf(t), waiting: !t.ads && (x.totals.ads > 0 || extra?.ads > 0) });
     if (y) rows.push({ label: 'امبارح', ...flowOf(y) });
   }
-  return [...rows, { label: month, total: true, ...flowOf(x.totals) }];
+  return [...rows, { label: month, total: true, ...flowOf(x.totals), ...(t && !x.totals.ads && extra?.ads > 0 ? { waiting: true } : {}) }];
 }
 // طلبات براند حساباته مش مفعّلة: العدد من الطلبات نفسها بنفس قاعدة «الطلب اللي بيتحسب بيع»
 export function countOrders(orders, brand, today) {
@@ -57,7 +56,7 @@ if (!document.getElementById('own-flow-css')) document.head.append(h('style', { 
 `));
 
 const num = v => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(v || 0);
-const HEAD = ['', 'صرف الإعلانات', 'المبيعات', 'العائد', 'الطلبات'];
+const HEAD = ['', 'صرف الإعلانات', 'المبيعات', 'الرواس', 'الطلبات'];
 const table = rows => h('div', { class: 'ow-t', role: 'table' }, HEAD.map(t => h('span', { class: 'hd' }, t)),
   rows.map(r => [h('span', { class: r.total ? 'tt' : '' }, r.label),
     h('span', { class: 'nu' + (r.waiting ? ' wait' : '') }, r.waiting ? 'لسه' : num(r.ads)), h('span', { class: 'nu' }, num(r.revenue)),
@@ -88,15 +87,14 @@ export function flowSection({ store, member, brands, accs, first, today, monthNa
   };
 
   const cardOf = (x, b, extra) => {
-    const rows = flowRows(x, { today, month: monthName(ym), extra: extra?.days?.[0] }), cur = x.currency, day = rows.length > 1 ? rows[0] : null, m = rows.at(-1);
+    const rows = flowRows(x, { today, month: monthName(ym), extra: extra?.days?.[0] });
     return h('div', { class: 'ow-c' },
       h('a', { class: 'ow-n', href: `#/${b.id}/home` }, brandLogo(b, 24), b.name),
       table(rows),
-      h('div', { class: 'ow-f' }, `كل المصروفات (بضاعة وشحن وإعلانات ومصاريف): ${day ? `النهارده ${money(day.spent, cur)} · ` : ''}${monthName(ym)} ${money(m.spent, cur)}`, h('br'), `صافي الربح في ${monthName(ym)}: ${money(x.totals.net, cur)}`),
       seesOrders(member, b) ? h('div', { class: 'ow-go' }, ordersLink(b, '📦 تابع الطلبات ←')) : null);
   };
   const plainCard = (b, c) => h('div', { class: 'ow-c' }, h('a', { class: 'ow-n', href: `#/${b.id}/home` }, brandLogo(b, 24), b.name),
-    h('div', { class: 'ow-f' }, c ? `الطلبات: ${ym === now ? `النهارده ${c.today} · ` : ''}${monthName(ym)} ${c.month}` : null, c ? h('br') : null, 'الصرف والعائد بيظهروا لما حسابات البراند تتفعّل.'),
+    h('div', { class: 'ow-f' }, c ? `الطلبات: ${ym === now ? `النهارده ${c.today} · ` : ''}${monthName(ym)} ${c.month}` : null, c ? h('br') : null, 'الصرف والرواس بيظهروا لما حسابات البراند تتفعّل.'),
     seesOrders(member, b) ? h('div', { class: 'ow-go' }, ordersLink(b, '📦 تابع الطلبات ←')) : null);
 
   // يوم بيوم: بيتفتح لو حب، باختيار المجمّع أو براند
@@ -135,10 +133,10 @@ export function flowSection({ store, member, brands, accs, first, today, monthNa
     body.replaceChildren(h('div', { class: 'ow' }, all, cards),
       ...gaps.map(g => h('p', { class: 'ow-warn' }, '⚠️ ', g)),
       ...(scopes.length ? [daily(scopes)] : []),
-      h('div', { class: 'dash-dim', style: 'margin-top:10px' }, `${mixed && shown === 'all' ? '' : `المبالغ بـ ${currencyName((shown !== 'all' && brands.find(see)?.currency) || r?.brands[0]?.currency || brands[0]?.currency)}. `}العائد = المبيعات ÷ صرف الإعلانات (كل ريال إعلانات جاب كام). «لسه» = منصات الإعلانات لسه مابعتتش صرف النهارده.`));
+      h('div', { class: 'dash-dim', style: 'margin-top:10px' }, `${mixed && shown === 'all' ? '' : `المبالغ بـ ${currencyName((shown !== 'all' && brands.find(see)?.currency) || r?.brands[0]?.currency || brands[0]?.currency)}. `}الرواس = المبيعات ÷ صرف الإعلانات (كل ريال إعلانات جاب كام). «لسه» = منصات الإعلانات لسه مابعتتش صرف النهارده.`));
   };
   draw();
-  const el = h('section', { class: 'dash-box' }, h('h3', { style: 'align-items:center;flex-wrap:wrap' }, 'الصرف والعائد والطلبات', h('div', { class: 'ow-m' }, prev, label, next)), body);
+  const el = h('section', { class: 'dash-box' }, h('h3', { style: 'align-items:center;flex-wrap:wrap' }, 'صرف الإعلانات والرواس والطلبات', h('div', { class: 'ow-m' }, prev, label, next)), body);
   return { el, only: id => { if (id !== shown) { shown = id; draw(); } } };
 }
 const currencyName = c => new Intl.DisplayNames(['ar'], { type: 'currency' }).of(c || 'SAR');

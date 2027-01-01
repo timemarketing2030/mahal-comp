@@ -50,3 +50,7 @@ test('فلتر اللوحة: الفترات وحدودها، والبراند م
   assert.equal(pickSum({ brands: [a, b], combined: all }, 'all'), all); assert.equal(pickSum({ brands: [a], combined: null }, 'all'), a);
   assert.equal(pickSum({ brands: [a, b], combined: all }, 'b'), b); assert.equal(pickSum({ brands: [a], combined: null }, 'z'), null);
 });
+test('أول يوم في الشهر: صرف الإعلانات «لسه» لليوم والشهر لو امبارح كان فيه صرف', () => {
+  const jan = sum([order('2027-01-01', 90)], {}, '2027-01-01', '2027-01-01'), y = sum([], { '2026-12-31': 35 }, '2026-12-31', '2026-12-31');
+  assert.deepEqual(flowRows(jan, { today: '2027-01-01', month: 'يناير', extra: y.days[0] }).map(x => !!x.waiting), [true, false, true]);
+});
