@@ -90,7 +90,6 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
-import { webSearch } from './studio/web-clips.js';
 import { lightMaker, pieceRefs } from './studio/light.js';
 import { piecePing, pieceHref } from './piece-chat.js';
 import { COLS, STAGES, fsKey } from './studio/engine.js';
@@ -4176,7 +4175,7 @@ export const studioMedia = onCall({ region: 'europe-west1', timeoutSeconds: 900,
     if (r) refs.files = [{ id: file, name: String(r[at('name')] || ''), mime: String(r[at('mime')] || ''), size: Number(r[at('size')]) || 0 }]; }
   const ref = id => db.doc(`${base}/media/${id}`), b = getStorage().bucket(CHAT_BUCKET);
   const io = { relay: brandCall(brandId), sharp: (await import('sharp')).default,
-    find: async (query, site) => webSearch({ query, domains: [site], range: '', images: true, key: (await db.doc(`${WS}/secrets/_websearch`).get()).data()?.apiKey || '' }), get: async id => (await ref(id).get()).data() || null, set: (id, d) => ref(id).set(d),
+    get: async id => (await ref(id).get()).data() || null, set: (id, d) => ref(id).set(d),
     lock: id => db.runTransaction(async tx => { const d = (await tx.get(ref(id))).data(); if (d?.busy && Date.now() - Date.parse(d.busy) < 15 * 6e4) return false; tx.set(ref(id), { id, busy: new Date().toISOString() }, { merge: true }); return true; }),
     save: async (path, src, type) => { const token = randomUUID(), meta = { contentType: type, metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by: email } } };
       if (typeof src === 'string') await b.upload(src, { destination: path, resumable: false, ...meta }); else await b.file(path).save(src, { resumable: false, ...meta });
