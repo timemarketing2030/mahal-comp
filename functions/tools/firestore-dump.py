@@ -23,11 +23,13 @@ ALL = {'from': [{'allDescendants': True}]}
 
 
 def call(project, path, body=None):
-    url = f'https://firestore.googleapis.com/v1/projects/{project}/databases/(default)/documents{path}'
-    headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project}
+    url = f'https://firestore.googleapis.com/v1/projects/{project}/databases/(default)/documents{path}{'&' if '?' in path else '?'}prettyPrint=false'
+    headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project, 'Accept-Encoding': 'gzip', 'User-Agent': 'firestore-dump (gzip)'}
     for i in range(6):
         try:
-            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=None if body is None else json.dumps(body).encode()), timeout=30))
+            r = urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=None if body is None else json.dumps(body).encode()), timeout=45)
+            raw = r.read()
+            return json.loads(gzip.decompress(raw) if r.headers.get('Content-Encoding') == 'gzip' else raw)
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429:
                 sys.exit(f'{project} {e.code} ' + e.read().decode()[:200])
@@ -41,8 +43,9 @@ def call(project, path, body=None):
 
 def docs_of(project, col):
     tok = ''
+    size = 2 if re.match(r'tabs|board|uploads|proofs|thumbs', col) else 50  # مستندات كبيرة: دفعات صغيرة
     while True:
-        r = call(project, f'/{col}?pageSize=20' + (f'&pageToken={urllib.parse.quote(tok)}' if tok else ''))
+        r = call(project, f'/{col}?pageSize={size}' + (f'&pageToken={urllib.parse.quote(tok)}' if tok else ''))
         yield from r.get('documents', [])
         tok = r.get('nextPageToken', '')
         if not tok:
