@@ -64,7 +64,7 @@ export function chunks(size, chunk = CHUNK) {
   return out;
 }
 
-async function upload(root, path, name, mime, buf, call) {
+export async function upload(root, path, name, mime, buf, call) {
   const s = await call({ action: 'uploadStart', folderId: root, path, name, mime, size: buf.length });
   if (!s?.ok || !s.url) throw new Error(s?.error || 'الوسيط ماردّش');
   let r = null;
