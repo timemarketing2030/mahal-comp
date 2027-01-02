@@ -15,6 +15,7 @@ import { orderify, setOrderCtx } from './chat-order.js';
 import { newTodo, todoCard } from './chat-todo.js';
 import { viewFiles } from '../core/file-view.js';
 import { talkBar } from '../core/talk-bar.js';
+import { seenPlace } from '../core/seen.js';
 import { askChanges, workEl } from '../core/work-chat.js';
 
 
@@ -247,6 +248,7 @@ export async function render({ store, member, user, brand = null, brands = [], e
     active = id; setOrderCtx({ chat: id || '' }); offMsgs?.(); offMsgs = null; onDoc = null; pane.ondragenter = pane.ondragover = pane.ondragleave = pane.ondrop = null;
     if (!embed) history.replaceState(null, '', chatHash(id, here0));
     wrap.classList.toggle('open', !!id);
+    if (id) seenPlace(chatHash(id) + (wantThr ? '/' + wantThr : '')); // إشعاراتها في الجرس اتشافت معاها
     paintList();
     if (!id) return pane.replaceChildren(h('div', { class: 'chat-blank' }, h('div', { class: 'big' }, '💬'), h('b', {}, 'اختار محادثة'), only ? null : h('small', { class: 'muted' }, 'أو ابدأ رسالة خاصة مع حد من الفريق.')));
     const e = find(id);

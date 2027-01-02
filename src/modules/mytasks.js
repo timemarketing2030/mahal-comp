@@ -68,7 +68,7 @@ function doneBox(store, user, refresh, ok = false) {
     rows = rows.filter(t => !t.cancelled && !!t.approvedAt === ok && at(ok ? t.approvedAt : t.doneAt) > Date.now() - DONE_DAYS * 864e5).sort((a, b) => at(b.doneAt) - at(a.doneAt));
     list.replaceChildren(...(rows.length ? rows.map(t => h('li', { class: 'task-own' },
       h('div', {}, taskTitle(t), h('small', { class: 'muted' }, [t.byName ? 'من ' + t.byName : '', 'خلصت ' + new Date(at(t.doneAt)).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'short', timeZone: 'Asia/Riyadh' })].filter(Boolean).join(' · ')), filesGrid(t)),
-      h('div', { class: 'chips' }, t.approvedAt ? h('span', { class: 'pill green' }, '👍 اتعتمدت') : user.realEmail ? null : reopenBtn(store, t, refresh)))) : [h('li', { class: 'muted small' }, ok ? 'مفيش مهام اتعتمدت آخر أسبوعين.' : 'مفيش مهام خلصت ومستنية آخر أسبوعين.')]));
+      h('div', { class: 'chips' }, t.approvedAt ? h('span', { class: 'pill green' }, /^👍/.test(t.note || '') ? t.note : '👍 اتعتمدت') : user.realEmail ? null : reopenBtn(store, t, refresh)))) : [h('li', { class: 'muted small' }, ok ? 'مفيش مهام اتعتمدت آخر أسبوعين.' : 'مفيش مهام خلصت ومستنية آخر أسبوعين.')]));
   };
   d.addEventListener('toggle', () => { if (d.open) load(); });
   return d;

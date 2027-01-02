@@ -42,9 +42,10 @@ export async function stopPresence() {
 }
 
 // ── جرس الإشعارات ──
-let notes = [];
+let notes = [], loaded = false;
 const listeners = new Set();
 export const notifications = () => notes;
+export const notesLoaded = () => loaded;
 export const unreadCount = () => notes.filter(n => !n.read).length;
 export function onNotifications(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 export function watchNotifications(email) {
@@ -52,7 +53,7 @@ export function watchNotifications(email) {
   let first = true;
   unwatch = store.watchNotifications(email, list => {
     const fresh = first ? [] : list.filter(n => !n.read && !notes.some(o => o.id === n.id));
-    notes = list; first = false;
+    notes = list; first = false; loaded = true;
     listeners.forEach(f => f(list, fresh));
     if (fresh.some(n => n.type !== 'chat')) chime('note'); // رسايل الشات ليها صوتها في core/chat.js
     const c = unreadCount();
