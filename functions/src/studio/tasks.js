@@ -2,7 +2,7 @@
 // بتتعمل لوحدها، وميعادها بيتغيّر مع الخطة، وبتتقفل لوحدها لما الشغل يتسلّم فعلًا في الاستوديو. اللي يعلّمها «خلصت» والشغل واقف بترجع مفتوحة.
 // التذكير يوم الميعاد والمتأخر والتصعيد لمدير البراند من taskFollowup زي أي مهمة. planTasks وdiffTasks صافيين ولهم اختبار.
 import { STAGES, COLS, apply } from './engine.js';
-import { planTimes, planDates, batchOf, batchList, rulesFor, PLAN_STAGES, addD } from './times.js';
+import { planTimes, planDates, batchOf, batchList, rulesFor, PLAN_STAGES, addD, noDesign } from './times.js';
 
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const DAYS = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
@@ -17,6 +17,8 @@ const DEAD = ['rejected', 'archived', 'merged'], AFTER = { shoot: ['raw_ok', 'ed
 const lastBy = (log, is) => { let l = log; try { l = typeof l === 'string' ? JSON.parse(l || '[]') : l; } catch { l = []; } return String((Array.isArray(l) ? l : []).filter(x => is(String(x?.text || ''))).pop()?.by || ''); };
 const okBy = (log, k) => lastBy(log, t => t.startsWith(STAGES[k].label + ' ← '));
 const pcs = n => `${n} ${n > 2 && n < 11 ? 'قطع' : 'قطعة'}`;
+// عدد كل نوع: «6 بوست، 2 ريل»
+const kinds = set => { const m = {}; set.forEach(i => { m[i.type || 'قطعة'] = (m[i.type || 'قطعة'] || 0) + 1; }); return Object.entries(m).map(([k, n]) => `${n} ${k}`).join('، '); };
 const slug = e => String(e).replace(/\//g, '_');
 
 // المهام المطلوبة دلوقتي من صفوف الاستوديو: [{ id, assignee, assigneeName, title, details, due, left, step, month }]
@@ -48,14 +50,17 @@ export function planTasks(rows, rules, brandId, today) {
     const mine = items.filter(i => i.plan === month && !DEAD.includes(i.stage) && !PLAN_STAGES.includes(i.stage));
     const N = T.batches.length;
     for (const n of batchList(mine, N)) for (const [k, label, role] of WORK) {
-      const set = mine.filter(i => batchOf(i, N) === n && (!['shoot', 'raw_ok'].includes(k) || String(i.needs_shoot) !== 'لا'));
+      const set = mine.filter(i => batchOf(i, N) === n && !(['edit', 'final_ok'].includes(k) && noDesign(i)) && (!['shoot', 'raw_ok'].includes(k) || String(i.needs_shoot) !== 'لا'));
       // الاعتماد بيبان بس لما قطعة تبقى مستنياه فعلًا. اعتمدها أي حد = بتتقفل عند كل المعتمدين ومعاها اسمه، وبتفتح تاني مع القطع الجديدة
       const ok = k.endsWith('_ok'), past = set.filter(i => AFTER[k].includes(i.stage)), left = ok ? set.filter(i => i.stage === k) : set.filter(i => !AFTER[k].includes(i.stage));
+      // اللي لسه ماتصوّرش مش على المصمم: بيدخل مهمته أول ما تصويره يتعتمد (ولو كانت اتقفلت بتفتح تاني)
+      const wait = k === 'edit' ? left.filter(i => ['shoot', 'raw_ok'].includes(i.stage)) : [], mineN = set.length - wait.length;
+      if (wait.length) left.splice(0, left.length, ...left.filter(i => !wait.includes(i)));
       const due = (left.length ? left : set).map(i => String(i.deadlines[k] || '').slice(0, 10)).filter(Boolean).sort().pop();
       if (!set.length || !due) continue;
       const line = i => [i.type, i.title].filter(Boolean).join(': '), head = `${label}: دفعة ${n} من خطة ${nm(month)}`;
-      if (!ok) { put(role, `b${n}-${k}`, month, { month, left: left.length, due, title: `${head} (${pcs(set.length)})`,
-        details: 'بتتقفل لوحدها لما كل القطع تتسلّم من الاستوديو.\n' + left.slice(0, 15).map(i => `• ${line(i)}${i.publish_date ? ` (نشر ${dayName(i.publish_date)})` : ''}`).join('\n') }); continue; }
+      if (!ok) { put(role, `b${n}-${k}`, month, { month, left: left.length, due, ...(k === 'edit' ? { add: left.some(i => String(i.needs_shoot) !== 'لا'), idle: !past.length } : {}), title: `${head} (${k === 'edit' ? kinds(mineN ? set.filter(i => !wait.includes(i)) : set) : pcs(set.length)})`,
+        details: 'بتتقفل لوحدها لما كل القطع تتسلّم من الاستوديو.\n' + (wait.length ? `وفيه ${kinds(wait)} عند التصوير، هيتضافوا هنا بعد ما يتصوّروا.\n` : '') + left.slice(0, 15).map(i => `• ${line(i)}${i.publish_date ? ` (نشر ${dayName(i.publish_date)})` : ''}`).join('\n') }); continue; }
       const who = past.map(i => [i, okBy(i.log, k)]).filter(x => x[1]), sum = {}; who.forEach(([, e]) => { sum[e] = (sum[e] || 0) + 1; });
       put(role, `b${n}-${k}`, month, { month, step: true, quiet: true, ok: true, left: left.length, due, okNote: who.length ? `👍 اعتمدها ${Object.entries(sum).map(([e, c]) => `${e} (${pcs(c)})`).join(' + ')}` : '', title: `${head} (${pcs(left.length || set.length)})`,
         details: [left.length ? 'القطع دي مستنية اعتمادك دلوقتي، وبتتقفل لوحدها أول ما أي معتمد يعتمدها.' : 'مفيش قطع مستنية اعتماد دلوقتي، وهتفتح لوحدها لما قطعة جديدة توصل.',
@@ -78,7 +83,7 @@ export function diffTasks(want, have, brandId, today, now) {
     for (const [k, v] of Object.entries(core)) if (t[k] !== v) up[k] = v;
     if (w.left && (t.done || t.cancelled)) { Object.assign(up, { done: false, cancelled: false, doneAt: null, approvedAt: null, note: null, reopenedAt: now, overdueNotified: false, escalatedAt: null, due: w.step ? late : w.due }); say({ ...w, due: up.due, back: !w.add }); }
     else if (!w.left && !t.done) { // اعتماد اتفتح ومفيش حاجة اتعتمدت (القطع لسه في الشغل أو رجعت): بيتشال من غير ما يتحسب «اتعتمدت»
-      Object.assign(up, !w.ok ? DONE : w.okNote ? { ...DONE, note: w.okNote } : { ...DONE, approvedAt: null, cancelled: true, note: 'مفيش قطع مستنية اعتماد دلوقتي' }); close.push(w.id); }
+      Object.assign(up, w.idle ? { ...DONE, approvedAt: null, cancelled: true, note: 'مستنية التصوير، وهتفتح لوحدها لما يخلص' } : !w.ok ? DONE : w.okNote ? { ...DONE, note: w.okNote } : { ...DONE, approvedAt: null, cancelled: true, note: 'مفيش قطع مستنية اعتماد دلوقتي' }); close.push(w.id); }
     else if (w.left && t.due !== w.due && (!w.step || w.due > today)) { Object.assign(up, { due: w.due, overdueNotified: false, escalatedAt: null }); say(w); }
     if (Object.keys(up).length) patch.push({ id: w.id, up });
   }

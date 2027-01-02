@@ -19,6 +19,7 @@ import { pieceChat } from './piece-chat.js';
 import { editTurn, pieceClosed } from '../../shared/piece-chat.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { monthName } from './plan-model.js';
+import { noDesign } from './times.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
 export const STAGES = {
@@ -94,13 +95,20 @@ export function planGroups(pieces, today = ryToday()) {
   const by = new Map();
   for (const p of pieces.filter(isPlan)) {
     const month = String(p.plan || '').replace(/^'/, ''), k = month + p.stage;
-    const g = by.get(k) || by.set(k, { month, stage: p.stage, n: 0, design: 0, shoot: 0, late: false, due: '', since: p.stage_since }).get(k);
-    g.n++; g[String(p.needs_shoot) === 'لا' ? 'design' : 'shoot']++;
+    const g = by.get(k) || by.set(k, { month, stage: p.stage, n: 0, design: 0, shoot: 0, direct: 0, late: false, due: '', since: p.stage_since }).get(k);
+    g.n++; g[String(p.needs_shoot) !== 'لا' ? 'shoot' : noDesign(p) ? 'direct' : 'design']++;
     if (isLate(p, today)) g.late = true;
     g.due ||= String(p.deadlines?.[p.stage] || '').slice(0, 10);
   }
   return [...by.values()].map(g => ({ ...g, title: `${PLAN_DO[g.stage]} ${/^\d{4}-\d{2}$/.test(g.month) ? monthName(g.month) : 'المحتوى'} (${g.n} ${g.n > 2 && g.n < 11 ? 'قطع' : 'قطعة'})` }));
 }
+// «6 بوست، 2 ريل»، ولكل دفعة في الخطة: العدد بالنوع وآخر ميعاد. الشخص يعرف عليه إيه ولحد إمتى من أول سطر
+export const kindsOf = l => { const m = new Map(); for (const p of l) m.set(p.content_type || 'قطعة', (m.get(p.content_type || 'قطعة') || 0) + 1); return [...m].map(([k, n]) => `${n} ${k}`).join('، '); };
+export function batchesOf(l) { const by = new Map();
+  for (const p of l.filter(p => p.plan && p.deadlines?.batch)) { const k = `${String(p.plan).replace(/^'/, '')}|${p.deadlines.batch}`; by.set(k, [...(by.get(k) || []), p]); }
+  const many = new Set([...by.keys()].map(k => k.split('|')[0])).size > 1;
+  return [...by].sort(([a], [b]) => a.localeCompare(b)).map(([k, x]) => { const [m, n] = k.split('|'), due = x.map(p => String(p.deadlines[p.stage] || '').slice(0, 10)).filter(Boolean).sort().pop();
+    return `دفعة ${n}${many && /^\d{4}-\d{2}$/.test(m) ? ' ' + monthName(m) : ''}: ${kindsOf(x)}${due ? ` لحد ${+due.slice(8)}/${+due.slice(5, 7)}` : ''}`; }); }
 // أقسام «مطلوب مني» بالترتيب ده دايمًا: أفكار الفريق، الكامبينات، محتوى الخطة، وبعدهم أي حاجة تانية (زي مقترحات المنصة)
 export const MINE_ORDER = [['team', '💡 أفكار الفريق'], ['camp', '📣 الكامبينز'], ['plan', '📅 محتوى الخطة'], ['rest', '✨ مقترحات وشغل تاني']];
 export const mineKind = p => p.campaign || String(p.stage).startsWith('camp_') || p.kind === 'حملة' ? 'camp' : p.plan || p.kind === 'خطة' ? 'plan' : origin(p) === 'team' ? 'team' : 'rest';
@@ -249,7 +257,7 @@ export function pieceDesk(ctx, R, api, roles, redraw) {
     // إرجاع بسبب
     let back = null, backBtn = null;
     if (BACK[p.stage]) {
-      const why = h('textarea', { rows: 2, placeholder: 'سبب الإرجاع (إجباري)' }), b = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${STAGES[BACK[p.stage]][0]}`);
+      const why = h('textarea', { rows: 2, placeholder: 'سبب الإرجاع (إجباري)' }), b = h('button', { class: 'btn' }, `↩️ رجّعها لـ ${STAGES[noDesign(p) && p.stage === 'ready' ? (String(p.needs_shoot) === 'لا' ? 'brief' : 'shoot') : BACK[p.stage]][0]}`);
       backBtn = b;
       b.onclick = () => { if (!why.value.trim()) { msg.textContent = 'اكتب سبب الإرجاع'; return; } run(b, msg, 'sendBack', { id: p.id, note: why.value.trim() }, () => close()); };
       back = h('details', { class: 'card' }, h('summary', {}, '↩️ فيها ملاحظات؟ رجّعها'), why, b);
@@ -349,7 +357,7 @@ export async function render(ctx) {
       const planCard = g => h('div', { class: 'card' },
         h('div', { class: 'ff-o-head' }, h('b', {}, '📅 ' + g.title), g.late ? h('span', { class: 'chip', style: 'background:#fdecea;color:#b3261e' }, '⏰ متأخر') : null),
         h('div', { class: 'small muted' }, [days(g.since) != null ? `عندك من ${days(g.since)} يوم` : '', dueText(g.due, g.late)].filter(Boolean).join(' · ')),
-        h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: planFinal(g.stage, roles) ? 'مراجعة الخطة واعتمادها' : 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : ''].filter(Boolean).join('، و')}.`),
+        h('p', { class: 'small' }, `المطلوب منك ${{ plan_draft: 'تعديل الكلام', plan_review: planFinal(g.stage, roles) ? 'مراجعة الخطة واعتمادها' : 'مراجعة الكلام وتعديله', plan_ok: 'قرار الاعتماد' }[g.stage]} بس. التنفيذ بيتوزع بعد الاعتماد: ${[g.design ? `${g.design} تصميم على ${doer('designer')}` : '', g.shoot ? `${g.shoot} تصوير على ${doer('shooter')}` : '', g.direct ? `${g.direct} ستوري جاهز للنشر على طول` : ''].filter(Boolean).join('، و')}.`),
         h('div', { class: 'ff-files' }, h('button', { class: 'btn small primary', onclick: () => ctx.goTab?.('content-plan') }, { plan_draft: '✏️ افتح الخطة وعدّلها', plan_review: planFinal(g.stage, roles) ? '✅ افتح الخطة وراجعها واعتمدها' : '✏️ افتح الخطة وراجعها وعدّلها', plan_ok: '✅ افتح الخطة واعتمدها' }[g.stage])));
       const pipe = Object.keys(STAGES).map(k => [k, live.filter(p => p.stage === k).length]).filter(([, n]) => n);
       // فلتر بالمطلوب عمله (فلترة، اعتماد، تصميم…)، والأقسام ترتيبها ثابت
@@ -363,7 +371,8 @@ export async function render(ctx) {
       };
       fill();
       root.replaceChildren(
-        h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${work.length + plans.length}`), lateN ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${lateN} متأخر`) : null, chips), secs,
+        h('div', { class: 'card' }, h('strong', {}, `مطلوب منك: ${work.length + plans.length}`), lateN ? h('span', { class: 'chip', style: 'margin-inline-start:8px;color:#b3261e' }, `${lateN} متأخر`) : null,
+          work.length ? h('div', { class: 'small muted', style: 'margin-top:4px' }, kindsOf(work)) : null, batchesOf(work).length ? h('div', { class: 'chips', style: 'margin-top:8px' }, batchesOf(work).map(t => h('span', { class: 'chip' }, t))) : null, chips), secs,
         h('div', { class: 'card' }, h('strong', {}, 'خط الإنتاج كله'), h('div', { class: 'chips' }, pipe.map(([k, n]) => h('span', { class: 'chip' }, `${STAGES[k][0]}: ${n}`)))));
       };
       // ───── «أفكاري»: الأفكار اللي الشخص كتبها، وصلت فين، وإضافة فكرة جديدة ─────

@@ -11505,4 +11505,9 @@ export const WORDS = [
   ["ذا شيفز","The Chefz"],
   ["👨‍🍳 ذا شيفز","👨‍🍳 The Chefz"],
   ["ذا شيفز مش ناشرة دليل ربط. اطلب من دعم المطاعم عندهم يبعتوا الطلبات للمنصة، واطلب الدليل ورقم المطعم عندهم.","The Chefz does not publish an integration guide. Ask their restaurant support to send orders to the platform, and request the guide and your restaurant ID with them."],
+  ["دوس على المكان اللي عايزه يتعدّل واكتب عنده","Tap the spot you want changed and write there"],
+  ["📍 أول ما صورة الشغل تترفع هتقدر تعلّم عليها من هنا.","📍 Once the work image is uploaded, you can mark it from here."],
+  ["{0} ستوري جاهز للنشر على طول","{0} stories ready to publish right away"],
+  ["وفيه {0} عند التصوير، هيتضافوا هنا بعد ما يتصوّروا.","{0} still being filmed. They’ll be added here once filming is done."],
+  ["مستنية التصوير، وهتفتح لوحدها لما يخلص","Waiting for filming. Reopens by itself when it’s done"],
 ];
