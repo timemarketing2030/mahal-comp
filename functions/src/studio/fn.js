@@ -7,7 +7,7 @@ import { teamPlan, merge } from './team.js';
 import { planSheetState, syncPlanSheet } from './sheet.js';
 import { syncPlanTasks, PLAN_ACTIONS, rowsAfter } from './tasks.js';
 import { rulesFor } from './times.js';
-import { openRoom, pieceMoves, afterMoves, pieceAsk, pieceWrap, pieceChatId, tickEdit } from './piece-room.js';
+import { openRoom, pieceMoves, afterMoves, pieceAsk, pieceWrap, pieceChatId, tickEdit, readDir, readPiece } from './piece-room.js';
 import { wrapLine } from '../work-chat.js';
 import { modRole } from '../roles.js';
 import { driveCall } from '../gdrive.js';
@@ -48,7 +48,7 @@ export async function storePreview(p, save, brandId, email) {
 const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
 
 // autoIdeas: مقترحات المنصة (ideas.js)، للمعتمد ومدير القسم من زرار «اقترح دلوقتي»
-export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null, savePreview = null) {
+export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null, savePreview = null, drive = driveCall) {
   return async req => {
     const email = req.auth?.token?.email?.toLowerCase();
     if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -100,7 +100,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     // شات القطعة جوه كارتها
     if (action === 'room') {
       if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
-      try { return { data: await openRoom({ db, WS }, brandId, String(payload?.id || ''), email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
+      try { return { data: await openRoom({ db, WS, drive }, brandId, String(payload?.id || ''), email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
     }
     if (action === 'editTick') {
       if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
@@ -112,6 +112,8 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     const brand = (await db.doc(`${WS}/brands/${brandId}`).get()).data() || {};
     const general = PLAN_ACTIONS.includes(action) ? (await db.doc(WS).get()).data()?.planRules || {} : {};
     const opts = { friday: !!brand.modules?.content?.planFriday, content: rulesFor(general, brand.modules?.content) };
+    // شغل متسلّم بفولدر درايف: ملفاته بتتجاب قبل الطلب عشان العلامات تتربط بصورها
+    const asked = ['sendBack', 'pieceEdit'].includes(action) && okId(payload?.id) ? await readPiece({ db, WS }, brandId, payload.id) : null, dir = asked ? await readDir({ db, WS, drive }, brandId, asked, email) : [];
     const out = await db.runTransaction(async tx => {
       const snap = await tx.get(db.collection(`${base}/rows`));
       let docs = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -119,7 +121,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       const plan = docs.some(d => d.id === 'team__' + email) && docs.some(d => d.id === 'ideas__#head') ? [] : teamPlan(docs, await people(), brandId, COLS);
       docs = merge(docs, plan);
       // التعديل = بنود، والعلامات على الصور معاهم. والاعتماد بياخد ملخصها في السجل. الاتنين بيتحسبوا هنا مش من المتصفح
-      const ask = ['sendBack', 'pieceEdit'].includes(action) && payload?.id ? pieceAsk(docs, payload) : null;
+      const ask = ['sendBack', 'pieceEdit'].includes(action) && payload?.id ? pieceAsk(docs, payload, dir) : null;
       const room = action === 'advance' && payload?.id ? (await tx.get(db.doc(`${WS}/chats/${pieceChatId(brandId, payload.id)}`))).data() : null, wrap = room ? pieceWrap(room, docs, payload.id) : null;
       const r = run(docs, action, ask ? { ...payload, note: ask.note } : action === 'advance' ? { ...payload, wrap: wrap ? wrapLine(wrap) : '' } : payload, email, opts);
       if (!r.ok) return r;
@@ -141,7 +143,7 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
     // القطعة اتحركت (اعتمدها أي حد أو رجّعها): إشعار «مستنياك» القديم بيتشال من عند كل اللي كان عليهم الدور، قبل إشعار المرحلة الجديدة
     if (clearNotices && out.pieces?.length) try { await Promise.all(staleNotices(brandId, out.pieces, out.crew).map(k => clearNotices(k))); } catch (e) { console.warn('studio clear', e.message); }
     // شات القطعة بيتقفل مع الاعتماد، والتعديل بينزل مهمة عند الموظف وبتتقفل لما يسلّم
-    if (notifyUsers && out.pieces?.length) try { if ((await afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload: out.ask ? { ...payload, note: out.ask.note } : payload, moves: out.pieces, rows: out.crew, email, ask: out.ask, wrap: out.wrap })).told) out.moves = []; } catch (e) { console.warn('piece edits', e.message); }
+    if (notifyUsers && out.pieces?.length) try { if ((await afterMoves({ db, WS, notifyUsers, clearNotices, drive }, { brandId, action, payload: out.ask ? { ...payload, note: out.ask.note } : payload, moves: out.pieces, rows: out.crew, email, ask: out.ask, wrap: out.wrap })).told) out.moves = []; } catch (e) { console.warn('piece edits', e.message); }
     // إشعار «جالك شغل» للي عليه الدور في المرحلة الجديدة (جرس المنصة والموبايل). لو أكتر من 5 قطع في إجراء واحد (زي رفع خطة) يتجمعوا في إشعار واحد.
     if (notifyUsers && out.moves?.length) {
       const link = { brandId, link: `#/${brandId}/content` };
