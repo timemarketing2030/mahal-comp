@@ -9,7 +9,7 @@ export const LOGO_MAX = 30000; // اللوجو المرفوع متحفظ جوه 
 
 // ===== الأقسام اللي بتظهر وبتختفي =====
 // «إخفاء» بيشيل القسم من القوايم للكل، والبيانات والسحب شغالين عادي (modules.<id>.hidden). القفل الكامل (enabled) من «الإدارة».
-export const SECTIONS = ['channels', 'products', 'stock', 'content', 'influencers', 'series', 'sales', 'csbot', 'inbox', 'fulfillment', 'packing', 'factory', 'ads', 'seo', 'accounting', 'suppliers'];
+export const SECTIONS = ['channels', 'products', 'stock', 'content', 'influencers', 'series', 'sales', 'csbot', 'inbox', 'fulfillment', 'packing', 'factory', 'daysales', 'ads', 'seo', 'accounting', 'suppliers'];
 const FOLLOWS = { channels: 'orders' }, NO_SWITCH = ['suppliers']; // المنصات بتفعيل الطلبات، والموردين موجودة دايمًا
 export const sectionOn = (brand, id) => NO_SWITCH.includes(id) || brand?.modules?.[FOLLOWS[id] || id]?.enabled === true;
 export const sectionHidden = (brand, id) => brand?.modules?.[id]?.hidden === true;
@@ -31,7 +31,8 @@ export const FIELDS = {
   inbox: ['postsPerWeek', 'instagramUser', 'tiktokUser', 'snapUser', 'no_meta', 'no_tiktok', 'no_youtube', 'no_snap'],
   ads: ['monthTarget', 'targetRoas', 'budgets', 'settleDays'],
   seo: ['brandTerms'],
-  accounting: ['shipCostPerOrder', 'payFeePct'],
+  daysales: ['taxPct'],
+  accounting: ['shipCostPerOrder', 'payFeePct', 'dailyCostPct'],
 };
 const BOOL = ['autoIdeas', 'no_meta', 'no_tiktok', 'no_youtube', 'no_snap'];
 

@@ -12,7 +12,7 @@ const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغلي�
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
 const SRC = { manual: '✍️ متعدّل في المنصة', catalog: '🏷️ كتالوج المنتجات', products: '🗂️ نظام المنتجات القديم', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
 
-const CH_NAMES = { sales: '👥 فريق السيلز', salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', unknown: 'مش معروفة' };
+const CH_NAMES = { sales: '👥 فريق السيلز', salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', branch: '🏪 الفرع', jahez: 'جاهز', hungerstation: 'هنقرستيشن', ninja: 'نينجا', unknown: 'مش معروفة' };
 const chName = k => CH_NAMES[k] || k;
 
 // أرباح الأقسام (قاعدة اسلام): كل طلب لقسم واحد بالترتيب سيلز ← كوبون بلوجر ← حملة إعلانات ← سيو (عميل أول مرة جاي أورجانيك) ← المتجر،
@@ -138,7 +138,10 @@ async function profitTab({ store, brand, member }, accBrands, redraw) {
     for (const g of b.adGaps || []) warns.push(`${all ? b.name + ': ' : ''}${adGapText(g)}`);
     if (b.noItems) warns.push(`${all ? b.name + ': ' : ''}${b.noItems} طلب جاي من غير منتجات، فتكلفتهم مش محسوبة.`);
     if (!b.totals.ads && b.totals.orders) warns.push(`${all ? b.name + ': ' : ''}مفيش صرف إعلانات متسجّل للفترة دي (لا في المنصة ولا في ملف الشهر).`);
-    if (!b.costCount) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
+    if (b.daily?.noCost) warns.push(`${all ? b.name + ': ' : ''}تكلفة الأكل مش محسوبة على «يومية المبيعات»، فالربح أعلى من الحقيقي. اكتب النسبة من إدارة البراند ← خصائص البراند ← الحسابات.`);
+    if (b.daily?.noFee?.length) warns.push(`${all ? b.name + ': ' : ''}عمولة ${b.daily.noFee.map(chName).join('، ')} مش مكتوبة، فالربح أعلى من الحقيقي. اكتبها من «الدفع والشحن».`);
+    if (b.daily?.skipped) info.push(`${all ? b.name + ': ' : ''}${b.daily.skipped} يوم مكتوب في «يومية المبيعات» اتحسب من طلبات الربط المباشر بداله.`);
+    if (!b.costCount && !(b.daily?.orders && b.daily.orders === b.totals.orders)) warns.push(`${all ? b.name + ': ' : ''}مفيش تكلفة منتجات خالص لسه. افتح «تكلفة المنتجات» ودوس «حدّث».`);
   }
   if (!all && !brand.modules?.accounting?.shipCostPerOrder && !brand.modules?.accounting?.payFeePct)
     warns.push('تكلفة الشحن وعمولة الدفع مش محسوبين. حطهم من إدارة البراند ← خصائص البراند ← الحسابات.');

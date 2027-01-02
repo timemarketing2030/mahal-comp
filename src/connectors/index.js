@@ -48,6 +48,20 @@ export const CONNECTORS = {
     kind: 'sales', name: 'تيك توك شوب', icon: '🎵', auth: 'oauth',
     capabilities: ['orders', 'fees', 'costs', 'tracking'],
   },
+  // تطبيقات التوصيل: كل تطبيق بيدّي بيانات الربط للمطعم بموافقته. wait = المطلوب من التطبيق قبل ما الربط يتبني،
+  // وfor = القسم اللي لازم يبقى شغال عشان التطبيق يتعرض على مالك البراند. لحد الربط مبيعاتها بتتكتب في «يومية المبيعات».
+  jahez: {
+    kind: 'sales', name: 'جاهز', icon: '🔴', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
+    wait: 'اطلب من جاهز تفعيل الربط ودليله. بيانات المطعم (Restaurant ID وSecret) من بوابة جاهز: الفروع، وبعدها Partner Credentials.',
+  },
+  hungerstation: {
+    kind: 'sales', name: 'هنقرستيشن', icon: '🟨', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
+    wait: 'اطلب من مندوبك في هنقرستيشن تفعيل الربط (POS Integration) ودليله.',
+  },
+  ninja: {
+    kind: 'sales', name: 'نينجا', icon: '🥷', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
+    wait: 'نينجا مش ناشرة دليل ربط. اسأل مندوبك لو يقدروا يبعتوا الطلبات لنظام خارجي، واطلب الدليل.',
+  },
 
   // ─── الإعلانات ───
   meta_ads: { kind: 'ads', name: 'ميتا', icon: '📘', auth: 'oauth', capabilities: ['spend', 'campaigns', 'conversions'] },

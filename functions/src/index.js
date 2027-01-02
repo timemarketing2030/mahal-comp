@@ -25,6 +25,7 @@ import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
 import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
+import { DAILY_APPS } from './daily-model.js';
 import { orderOrigin } from './order-origin.js';
 import { ttsAuthUrl, ttsExchange, ttsShops } from './tiktok-shop.js';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
@@ -1777,7 +1778,7 @@ const brandLog = (text, brandId, by) => db.collection(`${WS}/events`).add({ type
 // ربط البراند بدرايفه الخاص ونسخ ملفاته ليه (brand-drive.js)
 const bdrive = brandDrive({ db, WS, HttpsError, log: brandLog, notifyUsers: (...a) => notifyUsers(...a), afterLink: (b, st) => syncBrandShares(b, st) });
 export const brandDriveTick = onSchedule({ region: 'europe-west1', schedule: 'every 5 minutes', timeoutSeconds: 540, memory: '512MiB', maxInstances: 1 }, () => bdrive.tick());
-export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop'], log: brandLog,
+export const brandSetup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, brandSetupHandler({ db, WS, HttpsError, types: [...Object.keys(TESTERS), 'tiktok_shop', ...DAILY_APPS], log: brandLog,
   extra: { ...bdrive.actions, adsOff: (...a) => adBrandOff(...a), ...invoiceSetup({ db, WS, HttpsError, log: brandLog }),
     ...traitsSetup({ db, WS, HttpsError, log: brandLog, seesAccounting: (m, b) => modRole(m, b, 'accounting') === 'manager' }) } }));
 
@@ -1799,7 +1800,7 @@ async function brandSummary(brandId, from, to, light = false) {
   const start = new Date(Date.parse(from + 'T00:00:00+03:00')).toISOString();
   const end = new Date(Date.parse(to + 'T00:00:00+03:00') + 864e5).toISOString();
   const B = `${WS}/brands/${brandId}`;
-  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib, collabs, prior, members] = await Promise.all([
+  const [orders, costs, ads, expenses, fees, actuals, payroll, paySet, attrib, collabs, prior, members, daily] = await Promise.all([
     db.collection(`${B}/orders`).where('createdAt', '>=', start).where('createdAt', '<', end)
       .select('channel', 'status', 'createdAt', 'total', 'tax', 'refunded', 'shippingCharged', 'items', 'payment', 'shipping', 'checks', 'number', 'externalId', 'coupons', 'attribution', 'customer.phoneHash').get(),
     db.collection(`${B}/m/accounting/costs`).get(),
@@ -1818,6 +1819,8 @@ async function brandSummary(brandId, from, to, light = false) {
     db.collection(`${B}/m/influencers/collabs`).get().catch(() => ({ docs: [] })),
     light ? null : db.collection(`${B}/orders`).where('createdAt', '<', start).select('customer.phoneHash').get().catch(() => ({ docs: [] })),
     light ? null : db.collection(`${WS}/members`).get().catch(() => ({ docs: [] })),
+    // يومية المبيعات المكتوبة بالإيد (الفرع وتطبيقات التوصيل)
+    db.collection(`${B}/m/daysales/days`).where('date', '>=', from).where('date', '<=', to).get(),
   ]);
   const orderList = orders.docs.map(d => ({ ...d.data(), _id: d.id }));
   // light: للشاشات اللي محتاجة طرق الدفع وشركات الشحن بس، من غير تكميل المنتجات والإعلانات (أسرع بكتير)
@@ -1831,6 +1834,7 @@ async function brandSummary(brandId, from, to, light = false) {
     settings: brand.modules?.accounting || {}, fees: fees.data() || {}, from, to,
     actuals: actuals.docs.map(d => d.data()),
     attrib: attrib.docs.map(d => ({ id: d.id, ...d.data() })),
+    daily: daily.docs.map(d => d.data()), taxPct: brand.modules?.daysales?.taxPct,
     infCoupons: collabs.docs.map(d => d.data()).filter(c => c.couponCode && !c.deleted).map(c => ({ code: String(c.couponCode).trim(), personId: c.personId || null, name: c.personName || c.couponCode })),
     priorCustomers: prior ? [...new Set(prior.docs.map(d => d.get('customer.phoneHash')).filter(Boolean))] : [],
   });

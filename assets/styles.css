@@ -1880,3 +1880,9 @@ dialog.lv { --fade:1; position:fixed; inset:0; width:100vw; height:100dvh; max-w
 @media (max-width: 820px) { .cm-body { grid-template-columns:minmax(0,1fr); } .cm-work { order:-1; border-bottom:1px solid var(--line); } .cm-facts { border:0; } .cm-head { flex-direction:column; align-items:stretch; padding:14px; } .cm-act .btn.primary { flex:1; } .cm-facts, .cm-work { padding:14px; } .cm-piece { flex-wrap:wrap; } .cm-piece .cm-x { flex-basis:calc(100% - 130px); } .cm-new { flex-wrap:wrap; } .cm-new .btn { flex-basis:100%; } .cm-piece > .cm-st { order:3; margin-inline-start:72px; } }
 .cm-ref b { display:block; margin-bottom:4px; } .cm-ref a { color:var(--brand); } .sw-dlg .f + .tp-g { margin-top:12px; }
 .cm-pick .wk-play { font-size:16px; }
+/* ───── يومية المبيعات ───── */
+.dsl .card { margin-bottom:14px; } .dsl-top { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; } .dsl-top h3 { margin:0; }
+.dsl input { font:inherit; padding:9px 10px; border:1px solid var(--line); border-radius:10px; min-width:0; background:#fff; color:var(--ink); }
+.dsl-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,.8fr) minmax(0,1fr); gap:10px; align-items:end; padding:10px 0; border-bottom:1px solid var(--line); } .dsl-row > b { align-self:center; } .dsl-row label { display:grid; gap:3px; } .dsl-row input { width:100%; box-sizing:border-box; }
+.dsl-sum { font-size:1.1em; } .dsl-by { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:0 24px; } .dsl h4 { margin:16px 0 4px; } .dsl-days li { align-items:center; } .dsl-days li > span { display:flex; align-items:baseline; gap:10px; } .dsl-days .link { text-align:start; }
+.dsl .btn { min-height:40px; padding:6px 14px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); cursor:pointer; margin-top:10px; } @media (max-width:700px) { .dsl .kpi:last-child { grid-column:1/-1; } }
