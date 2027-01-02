@@ -4,7 +4,8 @@
 import { h, empty } from '../core/ui.js';
 import { uiAlert, uiConfirm, uiError, uiForm, uiPrompt, uiSheet } from '../core/dialog.js';
 import { undoToast } from '../core/undo.js';
-import { itemOpts, ourName } from './order-items.js';
+import { itemOpts, ourName, picBox } from './order-items.js';
+import { madeText, pickProducts } from './factory-pick.js';
 import { FAC_LABEL, batchRows, isLate, isMade, isOutside, leftOf, madeSet, splitBatch } from '../shared/factory-model.js';
 
 export const dayName = d => d ? new Intl.DateTimeFormat('ar-EG-u-nu-latn', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(d + 'T12:00:00Z')) : '';
@@ -71,9 +72,13 @@ export function factorySide({ store, brand, can, info, reload }) {
   // علامة على المنتج نفسه. من غير ما «اللي بنصنعه» يتحدد مابتظهرش، لأنها ساعتها هتبقى على الكل
   const mark = i => info().on && info().set && !isOutside(i, info().not) ? h('span', { class: 'fc-mark' }, '🏭 بيتصنع عندنا') : null;
 
-  const back = async (btn, j) => {
-    if (j.status !== 'new' && !j.cancelled && !await uiConfirm(`ترجّع ${jobName(j)} من المصنع؟\nالمصنع بدأ فيه، وهيوصله إشعار يوقف.`, { ok: 'رجّعه' })) return;
-    if (await press(btn, () => call('back', { id: j.id }))) undoToast(`${jobName(j)} رجع من المصنع`, async () => { await call('back', { id: j.id, on: false }); await reload(); });
+  // أي منتج بالعدد من غير طلب عميل. «تراجع» بيلغيهم، ومكانه الثابت زرار «الغي الطلب» على كل واحد
+  const askBtn = () => !ready() || !('set' in info()) ? null : h('button', { type: 'button', class: 'pk-go fc-ask', onclick: async e => { const b = e.currentTarget; b.disabled = true; let r; try { r = await pickProducts(call); } finally { b.disabled = false; } if (!r) return;
+    await reload(); undoToast(madeText(r), async () => { const u = await call('backAll', { batch: r.batch }); await reload(); if (u.kept) uiAlert('المصنع بدأ في جزء منهم خلاص، ففضل عنده. تقدر تلغيه من هنا.', { tone: 'warn' }); }); } }, '➕ اطلب تصنيع منتج');
+
+  const back = async (btn, j) => { const what = j.stock ? `«${j.items[0].name}»` : jobName(j);
+    if (j.status !== 'new' && !j.cancelled && !await uiConfirm(`ترجّع ${what} من المصنع؟\nالمصنع بدأ فيه، وهيوصله إشعار يوقف.`, { ok: 'رجّعه' })) return;
+    if (await press(btn, () => call('back', { id: j.id }))) undoToast(`${what} رجع من المصنع`, async () => { await call('back', { id: j.id, on: false }); await reload(); });
   };
   // حالة طلبية واحدة. full = في تاب «في المصنع»، بمنتجاتها كلها
   const line = (j, full = false) => { const [text, cls] = facState(j);
@@ -81,15 +86,16 @@ export function factorySide({ store, brand, can, info, reload }) {
       h('div', { class: 'small' }, [j.due && j.status !== 'ready' && `هيخلص ${dayName(j.due)}`, j.status === 'ready' ? `خلص ${agoText(j.readyAt)}` : `اتبعت ${agoText(j.at)}`, j.status === 'new' && 'المصنع لسه مابدأش'].filter(Boolean).join(' · ')),
       h('ul', { class: 'fc-items' }, j.items.map(i => h('li', {}, i.done ? '✓ ' : '', h('span', { dir: 'auto' }, i.our || i.name), h('b', {}, ` × ${i.qty}`), i.of > i.qty ? h('small', {}, ` (من ${i.of})`) : null, full ? itemOpts(i) : null))),
       j.note ? h('div', { class: 'small' }, '📝 ' + j.note) : null,
-      can && !j.stock ? h('div', { class: 'fc-acts' },
-        h('button', { type: 'button', class: 'pk-btn', onclick: e => back(e.currentTarget, j) }, '↩️ رجّعه من المصنع')) : null); };
+      can && !(j.stock && j.status === 'ready') ? h('div', { class: 'fc-acts' },
+        h('button', { type: 'button', class: 'pk-btn', onclick: e => back(e.currentTarget, j) }, j.stock ? 'الغي الطلب' : '↩️ رجّعه من المصنع')) : null); };
   const strip = o => h('div', { class: 'fc-list' }, o.factory.map(j => line(j)));
 
   function board() {
     const f = info(), ORDER = { ready: 0, making: 1, new: 2 };
-    if (!f.jobs.length) return empty(f.to.length ? 'مفيش طلبات في المصنع دلوقتي. من أي طلب دوس «🏭 ابعت للمصنع».' : 'لسه محدش اتحدد «مستلم طلبات المصنع» في البراند ده. مدير النظام بيحدده من الإدارة ← الفريق.');
-    return h('div', { class: 'pk-live' }, [...f.jobs].sort((a, b) => !!b.cancelled - !!a.cancelled || ORDER[a.status] - ORDER[b.status] || String(a.at).localeCompare(String(b.at))).map(j => h('div', { class: 'card pk-card' },
-      h('div', { class: 'pk-head' }, h('strong', { class: 'pk-title' }, jobName(j)), h('span', { class: 'muted small' }, [j.pickup && '🏬 استلام من الفرع', `${total(j)} قطعة`].filter(Boolean).join(' · '))), line(j, true), j.stock ? h('a', { class: 'small', href: `#/${brand.id}/stock` }, 'متابعته من «المخزون»') : null)));
+    const list = l => h('div', {}, askBtn(), l);
+    if (!f.jobs.length) return list(empty(f.to.length ? 'مفيش طلبات في المصنع دلوقتي. من أي طلب دوس «🏭 ابعت للمصنع»، أو اطلب أي منتج من الزرار اللي فوق.' : 'لسه محدش اتحدد «مستلم طلبات المصنع» في البراند ده. مدير النظام بيحدده من الإدارة ← الفريق.'));
+    return list(h('div', { class: 'pk-live' }, [...f.jobs].sort((a, b) => !!b.cancelled - !!a.cancelled || ORDER[a.status] - ORDER[b.status] || String(a.at).localeCompare(String(b.at))).map(j => h('div', { class: 'card pk-card' },
+      h('div', { class: 'pk-head' }, h('strong', { class: 'pk-title' }, jobName(j)), h('span', { class: 'muted small' }, [j.pickup && '🏬 استلام من الفرع', `${total(j)} قطعة`].filter(Boolean).join(' · '))), j.stock ? h('div', { class: 'fc-pics' }, j.items.map(i => i.ourImg ? picBox(Promise.resolve([i.ourImg]), i.name) : null)) : null, line(j, true), j.stock && j.status === 'ready' ? h('a', { class: 'small', href: `#/${brand.id}/stock` }, 'وصلك؟ زوّد كميته من «المخزون»') : null))));
   }
   return { sendBtn, allBtn, mark, strip, board };
 }
