@@ -1,4 +1,4 @@
-# نسخة كاملة (قراية بس) من قاعدة Firestore القديمة لملف jsonl.gz، بكل المجموعات الفرعية، ومعاها عدّ من السيرفر للمقارنة.
+# نسخة كاملة (قراية بس) من قاعدة Firestore القديمة لملف jsonl.gz، ومعاها عدّ كل مستندات القاعدة من السيرفر (بالمجموعات الفرعية): لو فيه مجموعة فرعية فاتتنا العدد مابيطابقش ويطلع MISMATCH.
 # مجموعات secrets مابتتنسخش. بيطبع أسامي المجموعات والأعداد وأسامي أي حقول شكلها مفتاح، من غير أي محتوى.
 # التشغيل من Cloud Shell: python3 firestore-dump.py <folder> [project ...]
 import collections
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 os.umask(0o077)
@@ -21,25 +22,35 @@ KEYISH = re.compile(r'token|secret|passw|api_?key|private_?key', re.I)
 ALL = {'from': [{'allDescendants': True}]}
 
 
-def post(project, verb, body):
-    url = f'https://firestore.googleapis.com/v1/projects/{project}/databases/(default)/documents:{verb}'
+def call(project, path, body=None):
+    url = f'https://firestore.googleapis.com/v1/projects/{project}/databases/(default)/documents{path}'
     headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project}
-    for i in range(5):
+    for i in range(6):
         try:
-            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=json.dumps(body).encode()), timeout=60))
+            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=None if body is None else json.dumps(body).encode()), timeout=30))
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429:
                 sys.exit(f'{project} {e.code} ' + e.read().decode()[:200])
             why = e.code
         except (OSError, ValueError) as e:
             why = type(e).__name__
-        print('   retry', i, why, flush=True)
+        print('   retry', i, path.split('?')[0], why, flush=True)
         time.sleep(2 ** i)
     sys.exit(f'{project}: failed after retries')
 
 
+def docs_of(project, col):
+    tok = ''
+    while True:
+        r = call(project, f'/{col}?pageSize=20' + (f'&pageToken={urllib.parse.quote(tok)}' if tok else ''))
+        yield from r.get('documents', [])
+        tok = r.get('nextPageToken', '')
+        if not tok:
+            return
+
+
 def count(project):
-    r = post(project, 'runAggregationQuery', {'structuredAggregationQuery': {'structuredQuery': ALL, 'aggregations': [{'alias': 'n', 'count': {}}]}})
+    r = call(project, ':runAggregationQuery', {'structuredAggregationQuery': {'structuredQuery': ALL, 'aggregations': [{'alias': 'n', 'count': {}}]}})
     return int(r[0]['result']['aggregateFields']['n']['integerValue'])
 
 
@@ -55,29 +66,19 @@ def keyish(v, path, found):
 
 
 for p in sys.argv[2:] or ['ajdad-products', 'ajdad-sales', 'ajdad-studio', 'ajdad-orders']:
-    before, last, seen, cols, secret, found = count(p), None, 0, collections.Counter(), 0, set()
+    before, seen, cols, secret, found = count(p), 0, collections.Counter(), 0, set()
     path = os.path.join(OUT, p + '.jsonl.gz')
     with gzip.open(path, 'wt', encoding='utf-8') as f:
-        while True:
-            q = {**ALL, 'orderBy': [{'field': {'fieldPath': '__name__'}, 'direction': 'ASCENDING'}], 'limit': 25}
-            if last:
-                q['startAt'] = {'values': [{'referenceValue': last}], 'before': False}
-            docs = [r['document'] for r in post(p, 'runQuery', {'structuredQuery': q}) if 'document' in r]
-            if not docs:
-                break
-            for d in docs:
-                parts = d['name'].split('/documents/', 1)[1].split('/')
+        for col in call(p, ':listCollectionIds', {'pageSize': 300}).get('collectionIds', []):
+            for d in docs_of(p, col):
                 seen += 1
-                if 'secrets' in parts[::2]:
+                if col == 'secrets':
                     secret += 1
                     continue
-                col = '/*/'.join(parts[::2])
                 cols[col] += 1
                 keyish(d.get('fields', {}), col, found)
                 f.write(json.dumps(d, ensure_ascii=False) + '\n')
-            last = docs[-1]['name']
-            if seen % 500 < 25:
-                print('  ', p, seen, '/', before, col, flush=True)
+            print('  ', p, col, seen, '/', before, flush=True)
     # قراية الملف من الأول عشان نتأكد إنه سليم ومكتمل
     with gzip.open(path, 'rt', encoding='utf-8') as f:
         names = {json.loads(line)['name'] for line in f}
