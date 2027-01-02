@@ -1,6 +1,6 @@
 // يومية المبيعات: إجمالي يوم لكل فرع ومصدر (الفرع نفسه أو تطبيق توصيل) بيتكتب بالإيد، لأي براند مبيعاته مش جاية من ربط مباشر.
 // البيانات: brands/<b>/m/daysales/days/<YYYY-MM-DD>_<الفرع>_<المصدر> { date, branch, source, orders, total (شامل الضريبة), deleted }
-//           brands/<b>/m/daysales/config/main { branches: [{ id, name, off }] }
+//           brands/<b>/m/daysales/config/main { branches: [{ id, name, off, codes: { <القناة>: رقم الفرع أو اسمه عندها } }] }
 // نسبة الضريبة (modules.daysales.taxPct) ونسبة تكلفة الأكل (modules.accounting.dailyCostPct) إعدادات في مستند البراند.
 // الأصل هنا والنسخة في src/shared (شوف sync-shared.mjs).
 export const BRANCH = 'branch';
@@ -40,4 +40,30 @@ export function daysOf(entries, branch = null) {
     for (const x of [d, s]) { x.orders += +e.orders || 0; x.total = r2(x.total + (+e.total || 0)); }
   }
   return Object.values(out).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+// ─── طلبات الربط المباشر جوه اليومية ───
+// القنوات اللي طلباتها ممكن تيجي من أكتر من فرع. رقم الفرع عند القناة بيتربط بفرع المنصة من «الفروع» (codes)
+export const LIVE_SOURCES = [...DAILY_APPS, 'custom_site'];
+const codeOf = o => String(o.branch || o.ext?.[o.channel]?.vendor || '').trim();
+export function branchOfOrder(cfg, o) {
+  const list = branchesOf(cfg), code = codeOf(o).toLowerCase(), is = v => String(v || '').trim().toLowerCase() === code;
+  return (code && (list.find(b => is(b.codes?.[o.channel])) || list.find(b => is(b.name)))?.id) || (list.length === 1 ? list[0].id : null);
+}
+// طلبات الشهر ← نفس شكل خانات اليومية { date (بتوقيت الرياض), branch (null = مش معروف), source, orders, total, live: true }
+export function liveEntries(cfg, orders, month) {
+  const out = {};
+  for (const o of orders || []) {
+    if (!LIVE_SOURCES.includes(o.channel) || ['pending_payment', 'cancelled', 'failed', 'refunded'].includes(o.status)) continue;
+    const date = new Date(Date.parse(o.createdAt) + 3 * 36e5).toISOString().slice(0, 10), branch = branchOfOrder(cfg, o);
+    if (month && date.slice(0, 7) !== month) continue;
+    const e = out[entryId(date, branch, o.channel)] ||= { date, branch, source: o.channel, orders: 0, total: 0, live: true };
+    e.orders++; e.total = r2(e.total + (+o.total || 0) - Math.abs(+o.refunded || 0));
+  }
+  return Object.values(out);
+}
+// المكتوب بالإيد + طلبات الربط. يوم القناة اللي جاله طلبات من الربط، المكتوب فيه بالإيد مابيتحسبش (زي صافي الربح)
+export function withLive(entries, live) {
+  const has = new Set(live.map(e => e.date + '|' + e.source));
+  return [...entries.filter(e => !has.has(e.date + '|' + e.source)), ...live];
 }

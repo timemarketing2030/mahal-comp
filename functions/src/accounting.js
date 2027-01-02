@@ -233,7 +233,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     // shipMode: 'all' = تكلفة الشحن على كل طلب والشحن المدفوع داخل في الإيراد.
     const rule = channelRule(o, fees);
     // تطبيقات التوصيل: التوصيل على التطبيق، وتكلفة الأكل نسبة من الإيراد لو صنف مالوش تكلفة (زي يومية المبيعات)
-    const app = DAILY_APPS.includes(o.channel), foodPct = app ? pct(settings.dailyCostPct, null) : null;
+    const app = DAILY_APPS.includes(o.channel), foodPct = app || o.channel === 'custom_site' ? pct(settings.dailyCostPct, null) : null;
     const chShip = app || rule?.ship != null;
     const passThrough = settings.shipMode !== 'all' && !chShip;
     const rev = total - tax - refunded - (passThrough ? shipPaid : 0);

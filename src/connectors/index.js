@@ -48,6 +48,10 @@ export const CONNECTORS = {
     kind: 'sales', name: 'تيك توك شوب', icon: '🎵', auth: 'oauth',
     capabilities: ['orders', 'fees', 'costs', 'tracking'],
   },
+  // أي موقع مش على منصة جاهزة: الموقع هو اللي بيبعت الطلبات للمنصة بعنوان ومفتاح لكل براند
+  custom_site: {
+    kind: 'sales', name: 'موقع برمجة خاصة', icon: '🌐', auth: 'webhook', capabilities: ['orders', 'webhooks', 'order_attribution'],
+  },
   // تطبيقات التوصيل: كل تطبيق بيدّي بيانات الربط للمطعم بموافقته. wait = المطلوب من التطبيق قبل ما الربط يتبني،
   // وfor = القسم اللي لازم يبقى شغال عشان التطبيق يتعرض على مالك البراند. لحد الربط مبيعاتها بتتكتب في «يومية المبيعات».
   jahez: {
@@ -123,6 +127,10 @@ export function brandHas(brand, capability) {
 
 // بيانات الربط بالـ API لكل منصة (اللي الربط بتاعها جاهز على السيرفر). المفاتيح بتتبعت للسيرفر مرة واحدة وبتتحفظ هناك بس.
 export const CONNECT_FIELDS = {
+  custom_site: {
+    help: 'لأي موقع معمول برمجة خاصة، مش سلة ولا ووكومرس. اكتب لينك الموقع ودوس «جرّب واربط»، وهيطلعلك مفتاح ودليل جاهز للمبرمج. الموقع بعدها يبعت كل طلب للمنصة لحظة ما يتعمل.',
+    fields: [{ id: 'url', label: 'لينك الموقع', placeholder: 'example.com', required: true }],
+  },
   hungerstation: {
     help: 'اكتب رقم الفرع في هنقرستيشن: بيظهر بين قوسين جنب اسم الفرع فوق في لوحة الشركاء. لو عندك أكتر من فرع، حط بينهم فاصلة.',
     fields: [{ id: 'vendors', label: 'رقم الفرع', placeholder: '12345', required: true }],

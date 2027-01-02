@@ -12,7 +12,7 @@ const CATS = { salaries: 'رواتب', rent: 'إيجار', packaging: 'تغلي�
   marketing: 'تسويق غير الإعلانات', purchases: 'مشتريات', other: 'أخرى' };
 const SRC = { manual: '✍️ متعدّل في المنصة', catalog: '🏷️ كتالوج المنتجات', products: '🗂️ نظام المنتجات القديم', sheet: '📄 شيت التسعير', salla: '🛒 سلة', woocommerce: '🛍️ ووكومرس' };
 
-const CH_NAMES = { sales: '👥 فريق السيلز', salla: 'سلة', woocommerce: 'ووكومرس', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', branch: '🏪 الفرع', jahez: 'جاهز', hungerstation: 'هنقرستيشن', ninja: 'نينجا', chefz: 'ذا شيفز', unknown: 'مش معروفة' };
+const CH_NAMES = { sales: '👥 فريق السيلز', salla: 'سلة', woocommerce: 'ووكومرس', custom_site: 'الموقع', amazon: 'أمازون', noon: 'نون', trendyol: 'ترينديول', tiktok: 'تيك توك شوب', zid: 'زد', shopify: 'شوبيفاي', branch: '🏪 الفرع', jahez: 'جاهز', hungerstation: 'هنقرستيشن', ninja: 'نينجا', chefz: 'ذا شيفز', unknown: 'مش معروفة' };
 const chName = k => CH_NAMES[k] || k;
 
 // أرباح الأقسام (قاعدة اسلام): كل طلب لقسم واحد بالترتيب سيلز ← كوبون بلوجر ← حملة إعلانات ← سيو (عميل أول مرة جاي أورجانيك) ← المتجر،
