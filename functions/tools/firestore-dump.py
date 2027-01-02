@@ -26,12 +26,14 @@ def post(project, verb, body):
     headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project}
     for i in range(5):
         try:
-            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=json.dumps(body).encode()), timeout=180))
+            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=json.dumps(body).encode()), timeout=60))
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429:
                 sys.exit(f'{project} {e.code} ' + e.read().decode()[:200])
-        except OSError:
-            pass
+            why = e.code
+        except (OSError, ValueError) as e:
+            why = type(e).__name__
+        print('   retry', i, why, flush=True)
         time.sleep(2 ** i)
     sys.exit(f'{project}: failed after retries')
 
@@ -57,7 +59,7 @@ for p in sys.argv[2:] or ['ajdad-products', 'ajdad-sales', 'ajdad-studio', 'ajda
     path = os.path.join(OUT, p + '.jsonl.gz')
     with gzip.open(path, 'wt', encoding='utf-8') as f:
         while True:
-            q = {**ALL, 'orderBy': [{'field': {'fieldPath': '__name__'}, 'direction': 'ASCENDING'}], 'limit': 100}
+            q = {**ALL, 'orderBy': [{'field': {'fieldPath': '__name__'}, 'direction': 'ASCENDING'}], 'limit': 25}
             if last:
                 q['startAt'] = {'values': [{'referenceValue': last}], 'before': False}
             docs = [r['document'] for r in post(p, 'runQuery', {'structuredQuery': q}) if 'document' in r]
@@ -74,6 +76,8 @@ for p in sys.argv[2:] or ['ajdad-products', 'ajdad-sales', 'ajdad-studio', 'ajda
                 keyish(d.get('fields', {}), col, found)
                 f.write(json.dumps(d, ensure_ascii=False) + '\n')
             last = docs[-1]['name']
+            if seen % 500 < 25:
+                print('  ', p, seen, '/', before, col, flush=True)
     # قراية الملف من الأول عشان نتأكد إنه سليم ومكتمل
     with gzip.open(path, 'rt', encoding='utf-8') as f:
         names = {json.loads(line)['name'] for line in f}
