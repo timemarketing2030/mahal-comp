@@ -61,6 +61,10 @@ export const CONNECTORS = {
     kind: 'sales', name: 'نينجا', icon: '🥷', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
     wait: 'نينجا مش ناشرة دليل ربط. اسأل مندوبك لو يقدروا يبعتوا الطلبات لنظام خارجي، واطلب الدليل.',
   },
+  chefz: {
+    kind: 'sales', name: 'ذا شيفز', icon: '👨‍🍳', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
+    wait: 'ذا شيفز مش ناشرة دليل ربط. اطلب من دعم المطاعم عندهم يبعتوا الطلبات للمنصة، واطلب الدليل ورقم المطعم عندهم.',
+  },
 
   // ─── الإعلانات ───
   meta_ads: { kind: 'ads', name: 'ميتا', icon: '📘', auth: 'oauth', capabilities: ['spend', 'campaigns', 'conversions'] },

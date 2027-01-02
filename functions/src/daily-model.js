@@ -4,7 +4,7 @@
 // نسبة الضريبة (modules.daysales.taxPct) ونسبة تكلفة الأكل (modules.accounting.dailyCostPct) إعدادات في مستند البراند.
 // الأصل هنا والنسخة في src/shared (شوف sync-shared.mjs).
 export const BRANCH = 'branch';
-export const DAILY_APPS = ['jahez', 'hungerstation', 'ninja'];
+export const DAILY_APPS = ['jahez', 'hungerstation', 'ninja', 'chefz'];
 export const SOURCES = [BRANCH, ...DAILY_APPS];
 export const MAIN = { id: 'main', name: 'الفرع الرئيسي' };
 export const TAX_PCT = 15;

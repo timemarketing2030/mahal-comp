@@ -11503,4 +11503,7 @@ export const WORDS = [
   ["مفيش قطع مستنية اعتماد دلوقتي، وهتفتح لوحدها لما قطعة جديدة توصل.","No pieces are waiting for approval now. The task reopens by itself when a new piece arrives."],
   ["👍 {0} (اعتمدها {1})","👍 {0} (approved by {1})"],
   ["مفيش قطع مستنية اعتماد دلوقتي","No pieces are waiting for approval now"],
+  ["ذا شيفز","The Chefz"],
+  ["👨‍🍳 ذا شيفز","👨‍🍳 The Chefz"],
+  ["ذا شيفز مش ناشرة دليل ربط. اطلب من دعم المطاعم عندهم يبعتوا الطلبات للمنصة، واطلب الدليل ورقم المطعم عندهم.","The Chefz does not publish an integration guide. Ask their restaurant support to send orders to the platform, and request the guide and your restaurant ID with them."],
 ];
