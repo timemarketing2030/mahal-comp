@@ -23,6 +23,7 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder, pickupChecks } from './normalize/salla.js';
 import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
+import { siteHook, siteUrl, SITE } from './custom-site.js';
 import { hungerHook, hungerAppAct, APP_DOC as HUNGER_APP } from './hungerstation.js';
 import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
@@ -218,6 +219,12 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     catch (e) { console.error('hungerstation', e.message); res.status(500).json({ message: 'retry' }); } // بيعيدوا الإرسال
     return;
   }
+  // موقع برمجة خاصة: الموقع نفسه بيبعت الطلب موقّع بمفتاح البراند
+  if (parts[0] === SITE) {
+    try { const r = await siteHook({ db, WS, brandId: parts[1], idx: Math.max(0, Math.min(40, parseInt(req.query.i, 10) || 0)), method: req.method, raw: req.rawBody, body: req.body, signature: req.get('x-mahal-signature') }); res.status(r.status).json(r.body); }
+    catch (e) { console.error(SITE, parts[1], e.message); res.status(500).json({ ok: false, error: 'retry' }); }
+    return;
+  }
   const [connector, brandId] = parts;
   const n = NORMALIZERS[connector];
   if (!n || !brandId) return res.status(404).send('unknown');
@@ -317,7 +324,7 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     input = { accessToken: sh.token }; sharedDoc = sh.path; sharedKeys = sh.keys.join(', ');
   }
   let result;
-  try { result = await test(input, { brand: { ...brand, id: brandId }, hungerReady: ch.type === 'hungerstation' && !!(await db.doc(`${WS}/secrets/${HUNGER_APP}`).get()).data()?.secret }); }
+  try { result = await test(input, { brand: { ...brand, id: brandId }, siteUrl: siteUrl(HOOKS_URL, brandId, index), hungerReady: ch.type === 'hungerstation' && !!(await db.doc(`${WS}/secrets/${HUNGER_APP}`).get()).data()?.secret }); }
   catch (e) {
     const msg = (e.userMessage || 'حصل خطأ وقت التجربة.') + (input !== fields && sharedKeys ? ` [المفتاح المحفوظ فيه: ${sharedKeys}]` : '');
     brand.channels[index] = { ...ch, status: ch.status === 'live' ? 'live' : 'error', lastCheck: new Date().toISOString(), lastError: msg };
@@ -325,13 +332,15 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     throw new HttpsError('failed-precondition', msg);
   }
   // فرع كان شغال واتكتب تاني: يفضل متوصل
-  if (result.info.waiting && ch.status === 'live' && !ch.info?.waiting && result.info.vendors.every(v => ch.info?.vendors?.includes(v))) delete result.info.waiting;
+  if (result.info.waiting && ch.status === 'live' && !ch.info?.waiting && result.info.vendors?.every(v => ch.info?.vendors?.includes(v))) delete result.info.waiting;
   await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), ...(ch.type === 'salla' && prev.webhookSecret ? { webhookSecret: prev.webhookSecret } : {}), connector: ch.type, brandId, by: email, at: new Date() });
   brand.channels[index] = { ...ch, status: result.info.waiting ? 'waiting' : 'live', secretKey: key, label: ch.label || result.info.account,
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${ch.type} (${result.info.account})`, brandId, by: email, at: new Date() });
   if (ch.type === 'woocommerce') await ensureWooHooks(brandId, index, true).catch(e => console.warn('wooHooks', e.message));
+  // مفتاح المنصة عملته بنفسها (موقع برمجة خاصة): بيظهر لصاحبه مرة واحدة بس عشان يتحط في الموقع
+  if (result.reveal) return { ok: true, info: result.info, reveal: result.reveal };
   // أول سحب على طول (آخر 90 يوم)
   const sync = canSync(ch.type) ? await syncChannel(db, WS, brandId, index, 60e3) : null;
   return { ok: true, info: result.info, sync };

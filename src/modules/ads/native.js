@@ -9,7 +9,7 @@ import { byAdCampaign } from '../influencers/model.js';
 import { brandSeasons, adSeasons, AD_PHASES, SEASON_KINDS } from '../../core/seasons.js';
 
 const PLAT = { meta: '📘 ميتا', snap: '👻 سناب', tiktok: '🎬 تيك توك', google: '🔍 جوجل' };
-const CH = { salla: '🟢 سلة', woocommerce: '🟣 ووكومرس', amazon: '🟠 أمازون', noon: '🟡 نون', trendyol: '🔶 ترينديول', jahez: '🔴 جاهز', hungerstation: '🟨 هنقرستيشن', ninja: '🥷 نينجا' };
+const CH = { salla: '🟢 سلة', woocommerce: '🟣 ووكومرس', custom_site: '🌐 الموقع', amazon: '🟠 أمازون', noon: '🟡 نون', trendyol: '🔶 ترينديول', jahez: '🔴 جاهز', hungerstation: '🟨 هنقرستيشن', ninja: '🥷 نينجا', chefz: '👨‍🍳 ذا شيفز' };
 const riyadh = (o = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Riyadh' }).format(new Date(Date.now() + o * 864e5));
 const ymStart = d => d.slice(0, 8) + '01';
 const prevMonth = d => { const x = new Date(Date.parse(ymStart(d)) - 864e5).toISOString().slice(0, 10); return [ymStart(x), x]; };

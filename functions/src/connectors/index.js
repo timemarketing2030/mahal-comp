@@ -7,6 +7,7 @@ import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
 import { aramexTest } from '../aramex.js';
 import { logestechsTest, courierName } from '../logestechs.js';
 import { natTest } from '../national-address.js';
+import { newSiteKey, siteHost } from '../custom-site.js';
 import { vendorList, remoteIdOf } from '../hungerstation.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
@@ -159,6 +160,13 @@ export const TESTERS = {
       if (groups[s[k]]) fail(`«${l}»: ${s[k]} ده اسم المجموعة (Product Group) مش النوع. اكتب النوع من العقد (زي ${k === 'domType' ? 'CDS' : 'EPX'}) أو سيبها فاضية.`);
     const t = await aramexTest(s);
     return { secret: s, info: { account: `أرامكس (${s.accountEntity})`, products: `محلي DOM/${s.domType} · دولي EXP/${s.intlType}`, cities: t.cities } };
+  },
+  // موقع برمجة خاصة: المنصة بتعمل المفتاح، والموقع بيوقّع بيه كل طلب. waiting = لسه ماجاش منه نداء
+  async custom_site({ url }, { siteUrl } = {}) {
+    const host = siteHost(url);
+    if (!host) fail('اكتب لينك الموقع، زي example.com');
+    const key = newSiteKey();
+    return { secret: { webhookSecret: key }, reveal: key, info: { account: host, hook: siteUrl, waiting: true } };
   },
   // هنقرستيشن: المنصة متسجّلة عندهم مرة واحدة، فالبراند بيكتب رقم فرعه بس. waiting = مستنيين هنقرستيشن تشغّل الفرع، وأول طلب بيخليها «متوصلة»
   async hungerstation({ vendors }, { brand, hungerReady } = {}) {

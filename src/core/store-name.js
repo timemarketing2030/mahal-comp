@@ -2,7 +2,7 @@
 // ووكومرس بيرقّم الطلبات من أول 1، فأرقامه قصيرة. سلة أرقامها 6 لـ 12 خانة.
 // وإضافات الترقيم في ووكومرس بتحط حروف قبل الرقم (ab35)، فالرقم بيتاخد زي ما هو والسيرفر بيرجّع المكتوب في المتجر.
 import { cleanNo, digitsOf } from '../shared/order-no.js';
-const STORES = { salla: { name: 'سلة', min: 6, sample: '302799589' }, woocommerce: { name: 'المتجر', min: 2, sample: '1042' } };
+const STORES = { salla: { name: 'سلة', min: 6, sample: '302799589' }, woocommerce: { name: 'المتجر', min: 2, sample: '1042' }, custom_site: { name: 'الموقع', min: 1, sample: '1042' } };
 let type = 'salla';
 export const storeType = brand => Object.keys(STORES).find(t => (brand?.channels || []).some(c => c.type === t && ['live', 'on'].includes(c.status))) || 'salla';
 export const setStore = brand => { type = storeType(brand); };

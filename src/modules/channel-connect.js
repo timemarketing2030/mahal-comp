@@ -5,6 +5,7 @@ import { openLink } from '../core/open-link.js';
 import { uiAlert, uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS, CAPABILITY_LABELS, CONNECT_FIELDS } from '../connectors/index.js';
 import { guideBox } from '../connectors/guides.js';
+import { showSiteKey, siteLive, siteWaiting } from './site-connect.js';
 import { hungerAppBox, hungerWaiting } from './hunger-connect.js';
 
 export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', waiting: 'مستنية التفعيل', error: 'الربط فيه مشكلة', off: 'موقوفة' };
@@ -41,6 +42,8 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
     const vals = {};
     const msg = h('p', { class: 'small' });
     const go = h('button', { class: 'primary', onclick: async () => {
+      // مفتاح جديد بيوقّف القديم
+      if (ch.type === 'custom_site' && ['live', 'waiting'].includes(st) && !await uiConfirm('تعمل مفتاح جديد؟ المفتاح القديم هيقف، والموقع مش هيبعت طلبات لحد ما المفتاح الجديد يتحط فيه.', { ok: 'اعمل مفتاح جديد', danger: true })) return;
       const missing = vals.shared ? [] : (spec?.fields || []).filter(f => f.required && !vals[f.id]).map(f => '«' + f.label + '»');
       const bad = vals.shared ? null : (spec?.fields || []).find(f => f.reject && f.reject[String(vals[f.id] || '').toUpperCase()]);
       if (bad) { msg.className = 'small err'; msg.textContent = `⚠️ «${bad.label}»: ${bad.reject[String(vals[bad.id]).toUpperCase()]}.`; return; }
@@ -49,6 +52,7 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
       try {
         const r = await store.call('connectChannel', { brandId: b.id, index: i, fields: vals });
         Object.assign(ch, { status: r.info?.waiting ? 'waiting' : 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
+        if (r.reveal) await showSiteKey(r.reveal);
         if (r.sync && !r.sync.error) uiAlert(`✅ اتربطت. اتسحب ${r.sync.count} طلب.`);
         await redraw(); refresh();
       } catch (e) {
@@ -137,7 +141,7 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
         h('button', { class: 'link', title: 'إيقاف مؤقت: القناة ماتتحسبش في البراند', onclick: () => ops.toggle(ch, i, st === 'off') }, st === 'off' ? 'تشغيل' : 'إيقاف'),
         h('button', { class: 'x', title: 'شيل القناة', onclick: async () => { if (await uiConfirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`, { ok: 'شيل القناة', danger: true })) ops.remove(ch, i); } }, '×'))),
     c?.wait ? h('p', { class: 'muted small' }, c.wait, ' لحد ما يتربط، اكتب مبيعاته في «يومية المبيعات».') : h('small', { class: 'muted' }, info || caps),
-    st === 'waiting' ? hungerWaiting(ch) : null,
+    ch.type === 'custom_site' && ch.info?.hook ? (st === 'waiting' ? siteWaiting(ch) : st === 'live' ? siteLive(ch) : null) : st === 'waiting' ? hungerWaiting(ch) : null,
     ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} ${unit})`) : null,
     ch.syncError ? h('small', { class: 'err', style: 'overflow-wrap:anywhere' }, ' ⚠️ ', ch.syncError, ch.syncErrorSince ? ` (من ${new Date(ch.syncErrorSince).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })})` : null) : null,
     ch.lastError ? h('small', { class: 'err ch-err' }, ' ⚠️ ', ch.lastError) : null,

@@ -22,6 +22,12 @@ export const GUIDES = {
     'من السهم ▾ جنب Edit App دوس Authorize ← Authorize app، وانسخ الـ Refresh token (بيبدأ بـ Atzr|).',
     'في المنصة الزق التلاتة، واكتب السوق (SA أو AE أو EG)، ودوس «جرّب واربط».',
   ], note: 'أمازون مابتدّيش ربط بضغطة للتطبيقات الخاصة، عشان كده المفاتيح بتتلزق مرة واحدة. عنوان العميل والبوليصات محتاجين صلاحية Direct-to-Consumer Shipping (مقيدة) من بروفايل المطوّر. منتجات أمازون ومخزونها في قسم المنتجات محتاجين صلاحيات Product Listing و Pricing و Amazon Fulfillment في التطبيق، وتحديث السعر والكمية محتاج Merchant Token في المنتجات ← الإعدادات.' },
+  custom_site: { name: 'موقع برمجة خاصة', where: 'القنوات ← موقع برمجة خاصة ← ربط', steps: [
+    'اكتب لينك الموقع ودوس «جرّب واربط».',
+    'انسخ المفتاح اللي هيظهر (بيظهر مرة واحدة) وحطه في إعدادات السيرفر بتاع الموقع باسم MAHAL_KEY.',
+    'انسخ دليل المبرمج وابعته للي عامل الموقع.',
+    'أول ما الموقع يبعت تجربة أو طلب، الحالة هتبقى «متوصلة» لوحدها.',
+  ], note: 'الموقع بيبعت الطلبات بس، والمنصة مابتعدّلش حاجة في الموقع.' },
   hungerstation: { name: 'هنقرستيشن', where: 'القنوات ← هنقرستيشن ← ربط', steps: [
     ['افتح ', L('لوحة شركاء هنقرستيشن', 'https://partner-app.hungerstation.com'), ' وانسخ رقم الفرع: بيظهر بين قوسين جنب اسم الفرع فوق.'],
     'في المنصة اكتب الرقم ودوس «جرّب واربط».',
@@ -113,6 +119,6 @@ export function guidesPage() {
   const sec = (title, ids) => h('div', {}, h('h4', {}, title), ids.map(id => h('div', {}, h('p', { class: 'muted small' }, '📍 ', GUIDES[id].where), guideBox(id))));
   return h('section', { class: 'card' }, h('h3', {}, 'دليل الربط'),
     h('p', { class: 'muted small' }, 'المفاتيح بتتلزق مرة واحدة وبتتحفظ على السيرفر بس، ومحدش يقدر يشوفها تاني من المنصة. كل براند بيربط حساباته هو.'),
-    sec('منصات البيع', ['salla', 'woocommerce', 'amazon', 'trendyol', 'noon', 'hungerstation']),
+    sec('منصات البيع', ['salla', 'woocommerce', 'custom_site', 'amazon', 'trendyol', 'noon', 'hungerstation']),
     sec('الإعلانات', ['meta', 'snap', 'tiktok', 'google']));
 }
