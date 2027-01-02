@@ -49,13 +49,14 @@ test('المحرك: ميعاد لكل خطوة، والاعتماد بيوزّع
   assert.equal(W.length, 1 + 1 + 3 + 3); // تصوير واحد واعتماده + 3 تصميم + 3 اعتماد
   assert.equal(at('b1-raw_ok', 'a').due, '2026-12-29');
   // أول مرة: كله بيتعمل وكل واحد بيتبلّغ بمواعيده كلها. تاني مرة: مفيش جديد ولا إشعار
-  const a = diffTasks(W, [], 'b', '2026-12-27', 1); assert.equal(a.create.length, 8); assert.equal(a.tell['d@x.test'].length, 3); assert.match(tellText(a.tell['d@x.test'], 'براند').body, /الأربع 30\/12\n.*السبت 2\/1/);
+  const a = diffTasks(W, [], 'b', '2026-12-27', 1); assert.equal(a.create.length, 4); assert.equal(a.tell['a@x.test'], undefined); // الاعتماد مابينزلش وهي لسه في التصوير والتصميم
+  assert.equal(a.tell['d@x.test'].length, 3); assert.match(tellText(a.tell['d@x.test'], 'براند').body, /الأربع 30\/12\n.*السبت 2\/1/);
   const b = diffTasks(W, a.create, 'b', '2026-12-27', 1); assert.deepEqual([b.create.length, b.patch.length, Object.keys(b.tell).length], [0, 0, 0]);
   // علّمها «خلصت» والشغل واقف: بترجع مفتوحة
   const c = diffTasks(W, a.create.map(t => ({ ...t, done: t.id === at('b1-shoot', 's').id })), 'b', '2026-12-27', 1); assert.equal(c.patch.length, 1); assert.equal(c.patch[0].up.done, false); assert.ok(c.tell['s@x.test'][0].back);
   // سلّم التصوير فعلًا: بتتقفل لوحدها
   const rows2 = e.map(r => r.v[0] === ideas(e)[0].id ? { ...r, v: r.v.map((x, i) => COLS[i] === 'stage' ? 'edit' : x) } : r);
-  const z = diffTasks(planTasks(rows2, {}, 'b', '2026-12-27'), a.create, 'b', '2026-12-27', 1); assert.deepEqual(z.close, [at('b1-shoot', 's').id, at('b1-raw_ok', 'a').id]);
+  const z = diffTasks(planTasks(rows2, {}, 'b', '2026-12-27'), a.create, 'b', '2026-12-27', 1); assert.deepEqual(z.close, [at('b1-shoot', 's').id]);
 });
 test('مهام الخطة نفسها: الكاتب ثم المراجع ثم المعتمد، والمتأخر بياخد يوم، والمقفول ساكت', () => {
   const w = planTasks(base, {}, 'b', '2026-12-05'); assert.deepEqual(w.map(t => [t.assignee, t.due]), [['w@x.test', '2026-12-10']]);
@@ -108,14 +109,14 @@ test('إضافة على خطة معتمدة: المعتمد مابيتلمسش،
 test('اللي معاه المراجعة والاعتماد بيعتمد مرة واحدة، والإضافة بتتسمّى إضافة مش الخطة رجعت', () => {
   const B = base.map(x => x.id === 'team__a@x.test' ? { ...x, v: ['a@x.test', 'a', 'approver,reviewer', 'نعم'] } : x), yes = { month: '2027-01', decision: 'approve' };
   let d = step(B, 'planUpload', { month: '2027-01', rows: rows.slice(0, 2) }, 'w', '2026-12-08');
-  const t1 = planTasks(d, {}, 'b', '2026-12-08').filter(t => t.step && t.month === '2027-01');
+  const t1 = planTasks(d, {}, 'b', '2026-12-08').filter(t => t.step && !t.ok && t.month === '2027-01');
   assert.deepEqual(t1.map(t => [t.assigneeName, t.title]), [['r', '📅 راجع خطة محتوى يناير'], ['a', '📅 راجع واعتمد خطة محتوى يناير']]);
   assert.equal(run(d, 'planDecide', yes, 'r@x.test', {}).data.live, false); // المراجع لوحده: لسه محتاجة اعتماد
   const r = run(d, 'planDecide', yes, 'a@x.test', { today: '2026-12-09' }); assert.equal(r.data.live, true);
   d = apply(d, r.changes); assert.deepEqual(ideas(d).map(i => i.stage), ['shoot', 'edit']);
-  assert.equal(planTasks(d, {}, 'b', '2026-12-09').some(t => t.step && t.month === '2027-01'), false);
+  assert.equal(planTasks(d, {}, 'b', '2026-12-09').some(t => t.step && !t.ok && t.month === '2027-01'), false);
   d = step(d, 'planUpload', { month: '2027-01', rows, add: true }, 'w', '2026-12-30');
-  const W = planTasks(d, {}, 'b', '2026-12-30'), w = W.find(t => t.step && t.month === '2027-01' && t.assigneeName === 'a');
+  const W = planTasks(d, {}, 'b', '2026-12-30'), w = W.find(t => t.step && !t.ok && t.month === '2027-01' && t.assigneeName === 'a');
   assert.equal(w.title, '📅 راجع واعتمد الإضافة على خطة محتوى يناير (3 قطع)');
   const x = diffTasks([w], [{ id: w.id, title: 'x', done: true }], 'b', '2026-12-30', 1); assert.equal(x.patch[0].up.done, false); assert.equal(x.tell['a@x.test'][0].back, false);
   const back = step(d, 'planDecide', { ...yes, decision: 'return', note: 'عدّل' }, 'a', '2026-12-30'); assert.equal(ideas(back)[2].stage, 'plan_draft');
@@ -138,4 +139,23 @@ test('لينك المرجع مابيضيعش: الاعتماد والتوزيع 
   assert.deepEqual(d.filter(x => x.s === 'أرشيف الخطط' && x.o > 1).map(x => x.v[9]), url);
   d = step(d, 'planRetime', { month: '2027-01' }, 'a', '2026-12-16'); assert.deepEqual(refs(d), url);
   assert.deepEqual(M.searchRefRows([{ ref: 'مرجع الفكرة' }, { ref: url[0] }, { ref: '' }, { ref: url[1] }]), [1, 4]);
+});
+test('الاعتماد: بيبان لما القطعة توصله، وأول ما أي معتمد يعتمدها بيختفي عند الباقيين ومعاه اسمه', () => {
+  const B = [...base, { id: 'team__a2@x.test', s: 'الفريق', o: 9, v: ['a2@x.test', 'المعتمد التاني', 'approver', 'نعم'] }], yes = { month: '2027-01', decision: 'approve' }, day = '2027-01-10';
+  let d = step(B, 'planUpload', { month: '2027-01', rows }, 'w', '2026-12-08'); d = step(d, 'planDecide', yes, 'r', '2026-12-12');
+  let have = []; const sync = () => { const r = diffTasks(planTasks(d, {}, 'b', day), have, 'b', day, 1); have = [...have.map(t => ({ ...t, ...r.patch.find(p => p.id === t.id)?.up })), ...r.create]; return r; }, mine = (who, k) => have.find(t => t.id === `plan~b~2027-01~${k}~${who}@x.test`);
+  sync(); assert.equal(mine('a2', 'plan_ok').done, false);
+  d = step(d, 'planDecide', yes, 'a', '2026-12-15'); sync(); assert.equal(mine('a2', 'plan_ok').done, true); assert.equal(mine('a2', 'plan_ok').note, '👍 اعتمدها a');
+  assert.equal(mine('a', 'b2-final_ok'), undefined);
+  const move = (id, from, to, by) => { d = d.map(x => x.v[0] !== id || x.s !== 'الأفكار' ? x : { ...x, v: x.v.map((v, i) => COLS[i] === 'stage' ? to : COLS[i] === 'log' && by ? JSON.stringify([...JSON.parse(v || '[]'), { at: '', by, text: from }]) : v) }); };
+  move('M2701-02', '', 'final_ok'); let r = sync();
+  assert.deepEqual([mine('a', 'b2-final_ok').done, mine('a2', 'b2-final_ok').done, mine('a2', 'b2-final_ok').due], [false, false, '2027-01-11']); assert.match(mine('a2', 'b2-final_ok').title, /\(1 قطعة\)/);
+  assert.equal(r.tell['a2@x.test'], undefined); // إشعار القطعة نفسها كفاية
+  assert.equal(sync().patch.length, 0);
+  move('M2701-02', 'اعتماد التنفيذ ← جاهز للنشر', 'ready', 'المدير'); r = sync();
+  assert.deepEqual(r.close.sort(), ['a2', 'a'].map(w => `plan~b~2027-01~b2-final_ok~${w}@x.test`)); assert.equal(mine('a2', 'b2-final_ok').note, '👍 اعتمدها المدير (1 قطعة)'); assert.match(mine('a2', 'b2-final_ok').details, /اعتمدها المدير/);
+  // مهمة قديمة مفتوحة والقطع لسه في التصميم: بتتشال من غير ما تتحسب اعتماد، وبترجع لما القطعة توصل
+  have.push({ ...mine('a', 'b2-final_ok'), id: 'plan~b~2027-01~b3-final_ok~a@x.test', done: false, approvedAt: null, note: null }); sync();
+  assert.deepEqual([mine('a', 'b3-final_ok').cancelled, mine('a', 'b3-final_ok').approvedAt], [true, null]);
+  move('M2701-03', '', 'final_ok'); sync(); assert.deepEqual([mine('a', 'b3-final_ok').done, mine('a', 'b3-final_ok').cancelled], [false, false]);
 });

@@ -11480,4 +11480,9 @@ export const WORDS = [
   ["المنتج ده ماشي على كلمات الطلب.","This product uses the request's keywords."],
   ["إرجاع المنتج للكلمات المفتاحية لصاحب دور التسعير.","Only the pricing role can send a product back for keywords."],
   ["علّم على المنتجات الأول.","Tick the products first."],
+  ["👍 اعتمدها {0}","👍 Approved by {0}"],
+  ["القطع دي مستنية اعتمادك دلوقتي، وبتتقفل لوحدها أول ما أي معتمد يعتمدها.","These pieces are waiting for your approval now. The task closes by itself as soon as any approver approves them."],
+  ["مفيش قطع مستنية اعتماد دلوقتي، وهتفتح لوحدها لما قطعة جديدة توصل.","No pieces are waiting for approval now. The task reopens by itself when a new piece arrives."],
+  ["👍 {0} (اعتمدها {1})","👍 {0} (approved by {1})"],
+  ["مفيش قطع مستنية اعتماد دلوقتي","No pieces are waiting for approval now"],
 ];

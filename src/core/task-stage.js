@@ -7,6 +7,7 @@ import { taskStage, msOf, selfClosed } from '../shared/task-stage.js';
 import { kidsList } from './task-link.js';
 import { marked, pulledOk } from './task-files.js';
 import { judgeStep } from '../shared/task-crew.js';
+import { seenTasks } from './seen.js';
 
 export { taskStage };
 const CLS = { new: 'orange', viewed: 'blue', got: 'purple', doing: 'purple', done: 'green', approved: 'green', cancelled: 'gray' };
@@ -41,8 +42,9 @@ export function markViewed(store, user, tasks) {
   if (user?.realEmail) return;
   const me = String(user?.email || '').toLowerCase(), ids = () => tasks.filter(t => t.id && !t.viewedAt && !t.done && !t.cancelled && String(t.assignee || '').toLowerCase() === me && !told.has(t.id)).map(t => t.id).slice(0, 50);
   const send = () => { const l = ids(); if (!l.length) return; l.forEach(i => told.add(i)); store.call('teamTask', { action: 'seen', view: true, ids: l }).catch(e => { l.forEach(i => told.delete(i)); console.warn('task view', e.message); }); };
-  if (!document.hidden) return send();
-  const on = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', on); send(); };
+  const go = () => { send(); seenTasks(tasks); }; // وإشعارها في الجرس والتذكيرات بيتعلّم مقروء معاها
+  if (!document.hidden) return go();
+  const on = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', on); go(); };
   document.addEventListener('visibilitychange', on);
 }
 

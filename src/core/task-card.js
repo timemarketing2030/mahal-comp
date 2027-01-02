@@ -14,6 +14,7 @@ import { handIn, pullBar, workView } from './task-files.js';
 import { doesTask, onTeam } from '../shared/task-crew.js';
 import { taskSteps } from './task-steps.js';
 import { kidsList } from './task-link.js';
+import { seenTasks } from './seen.js';
 import { planHref, planLabel } from '../shared/task-link.js';
 import { workDone } from './task-work.js';
 import { relatedWork } from '../shared/task-work.js';
@@ -49,6 +50,7 @@ export const taskCtx = () => ctx;
 // after: لما حاجة في المهمة تتغيّر
 export function openTask(task, { after = null } = {}) {
   const { store, member, user, brands = [] } = ctx, me = String(user?.realEmail ? '' : user?.email || '').toLowerCase(), ro = !!user?.realEmail;
+  seenTasks([task], true);
   let t = { ...task }, full = false, changed = false, did = null, up = null, upBusy = false; // did = اللي صاحبها عمله في المنصة (بيتجاب مرة بعد الكارت)
   const body = h('div', { class: 'tc-body' }), acts = h('div', { class: 'tc-acts' }), gate = h('div', { class: 'tc-gate', hidden: true }), title = h('h3', { class: 'no-dialect', dir: 'auto', id: 'tc-title' }), pill = h('div', { class: 'tc-pill' });
   const d = h('dialog', { class: 'tc', 'aria-labelledby': 'tc-title' }, h('div', { class: 'tc-head' }, h('div', {}, title, pill), h('button', { type: 'button', class: 'tc-close', 'aria-label': 'إغلاق', onclick: () => d.close() }, '✕')), gate, body, acts);

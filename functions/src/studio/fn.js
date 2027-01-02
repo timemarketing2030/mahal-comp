@@ -138,6 +138,8 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       return r;
     });
     if (!out.ok) throw new HttpsError(out.error === 'NEED_SERVER' ? 'unimplemented' : 'failed-precondition', out.error === 'NEED_SERVER' ? 'الإجراء ده لسه بيتنقل للمنصة.' : out.error);
+    // القطعة اتحركت (اعتمدها أي حد أو رجّعها): إشعار «مستنياك» القديم بيتشال من عند كل اللي كان عليهم الدور، قبل إشعار المرحلة الجديدة
+    if (clearNotices && out.pieces?.length) try { await Promise.all(staleNotices(brandId, out.pieces, out.crew).map(k => clearNotices(k))); } catch (e) { console.warn('studio clear', e.message); }
     // شات القطعة بيتقفل مع الاعتماد، والتعديل بينزل مهمة عند الموظف وبتتقفل لما يسلّم
     if (notifyUsers && out.pieces?.length) try { if ((await afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload: out.ask ? { ...payload, note: out.ask.note } : payload, moves: out.pieces, rows: out.crew, email, ask: out.ask, wrap: out.wrap })).told) out.moves = []; } catch (e) { console.warn('piece edits', e.message); }
     // إشعار «جالك شغل» للي عليه الدور في المرحلة الجديدة (جرس المنصة والموبايل). لو أكتر من 5 قطع في إجراء واحد (زي رفع خطة) يتجمعوا في إشعار واحد.

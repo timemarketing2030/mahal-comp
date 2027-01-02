@@ -63,6 +63,12 @@ export function pieceMoves(docs, changes) {
   const was = new Map(docs.map(d => [d.id, d]));
   return changes.filter(c => c.op === 'set' && c.s === 'الأفكار' && +c.o > 1).map(c => ({ piece: pieceOf(c.v), old: pieceOf(was.get(c.id)?.v).stage, asked: planAsked(pieceOf(was.get(c.id)?.v)) }));
 }
+// مفاتيح الإشعارات اللي بقت قديمة بعد ما القطع اتحركت: إشعار كل قطعة، والإشعار المجمّع عند أصحاب المرحلة اللي فاتت لو أكتر من 5 اتحركوا مع بعض
+export function staleNotices(brandId, moves, rows) {
+  const went = moves.filter(m => m.old && m.piece.stage !== m.old), keys = went.map(m => `studio:${brandId}:${m.piece.id}`);
+  if (went.length > 5) { const roles = new Set(went.map(m => STAGES[m.old]?.role).filter(Boolean)); studioTeam(rows).filter(p => p.roles.some(r => roles.has(r))).forEach(p => keys.push(`studio:bulk:${brandId}:${p.email}`)); }
+  return [...new Set(keys)];
+}
 export async function afterMoves({ db, WS, notifyUsers, clearNotices }, { brandId, action, payload, moves, rows, email, ask = null, wrap = null, now = new Date() }) {
   const asked = ['sendBack', 'pieceEdit'].includes(action), today = new Date(+now + 3 * 36e5).toISOString().slice(0, 10), tasks = db.collection(`${WS}/tasks`), out = { told: false }, W = workRoom({ db, WS }), crew = studioTeam(rows), me = { email, name: crew.find(t => t.email === email)?.name || email };
   for (const { piece, old, asked: had } of moves) {

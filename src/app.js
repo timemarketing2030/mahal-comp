@@ -15,6 +15,7 @@ import { startTables } from './core/tables.js';
 import { autoView } from './core/file-view.js';
 import { APP_NAME, PHONE_LOGIN } from './core/config.js';
 import { normalizePhone, PHONE_HINT } from './core/phone-model.js';
+import { seenPlace, startSeen } from './core/seen.js';
 import { startPresence, stopPresence, watchNotifications, onNotifications, unreadCount } from './core/presence.js';
 import { watchFresh } from './core/fresh.js';
 import { openTask, setTaskCtx } from './core/task-card.js';
@@ -77,6 +78,7 @@ async function boot(user) {
   mark('brands');
   ctx = { user: as ? { ...user, email: as.email, name: as.name, realEmail: user.email } : user, member: me, brands, viewAs: as };
   setTaskCtx({ store, ...ctx });
+  startSeen({ viewAs: !!as });
   if (store.watchChat) startChat(ctx); // الشات: القنوات ومحادثاتي وعدد اللي ماتقريش
   route().finally(() => {
     if (T.ready || T.login) return; // أول فتحة بس، ومش لو كان على شاشة الدخول (وقت كتابة الباسورد مش بطء)
@@ -166,6 +168,7 @@ async function route() {
   const wait = langReady(); if (wait) await wait;
   window.mahalStage = 'section';
   document.body.classList.remove('nav-open'); // على الموبايل القايمة تتقفل لما تختار قسم
+  seenPlace(location.hash);
   const at = location.hash.split('/')[3]; // لينك إشعار بيفتح تاب بعينه: #/<براند>/<قسم>/<mahal_tab>
   // لينك إشعار بيفتح كارت مهمة: #/all/mytasks/task-<id>
   const job = (id => isTaskId(id) && id)(/^task-(.+)$/.exec(at || '')?.[1].replaceAll('%40', '@'));
