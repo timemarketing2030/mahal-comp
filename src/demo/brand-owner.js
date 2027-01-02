@@ -74,7 +74,7 @@ export function demoSetup(db, user, name, data, save) {
     else if (ch?.type !== data.type) throw new Error('القنوات اتغيّرت من مكان تاني. حدّث الصفحة وجرّب تاني.');
     else if (data.action === 'label') ch.label = data.label;
     else if (data.action === 'owner') ch.owner = data.email || null;
-    else if (data.action === 'toggle') ch.status = data.on ? (ch.info ? 'live' : 'pending') : 'off';
+    else if (data.action === 'toggle') ch.status = data.on ? (ch.info ? (ch.info.waiting ? 'waiting' : 'live') : 'pending') : 'off';
     else if (data.action === 'remove') chs.splice(data.index, 1);
     save(); return structuredClone({ ok: true, channels: chs });
   }

@@ -233,16 +233,20 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     // الشحن اللي العميل دفعه بيعدّي لشركة الشحن (مش إيراد)، والطلب اللي شحنه مجاني الشحن علينا (shipCostPerOrder).
     // shipMode: 'all' = تكلفة الشحن على كل طلب والشحن المدفوع داخل في الإيراد.
     const rule = channelRule(o, fees);
-    const chShip = rule?.ship != null;
+    // تطبيقات التوصيل: التوصيل على التطبيق، وتكلفة الأكل نسبة من الإيراد لو صنف مالوش تكلفة (زي يومية المبيعات)
+    const app = DAILY_APPS.includes(o.channel), foodPct = app ? pct(settings.dailyCostPct, null) : null;
+    const chShip = app || rule?.ship != null;
     const passThrough = settings.shipMode !== 'all' && !chShip;
     const rev = total - tax - refunded - (passThrough ? shipPaid : 0);
     row.revenue += rev;
     row.refunds += refunded;
     row.shippingCharged += shipPaid;
-    const c = orderCogs(o, idx), c0 = () => c.cogs;
+    let c = orderCogs(o, idx);
+    if (foodPct != null && (c.missing.length || !o.items?.length)) c = { cogs: rev * foodPct / 100, missing: [] };
+    const c0 = () => c.cogs;
     const realShip = act.ship(o), realFee = act.fee(o);
     const onUs = chShip || !passThrough || !shipPaid;
-    const shipC = !onUs ? 0 : realShip ? realShip.cost : chShip ? rule.ship : shipCost(o, settings, fees);
+    const shipC = !onUs ? 0 : realShip ? realShip.cost : chShip ? +rule?.ship || 0 : shipCost(o, settings, fees);
     if (onUs) { row.shipping += shipC; if (!chShip) row.freeShip++; }
     const feeC = realFee != null ? realFee : channelFee(o, rule) ?? orderFee(o, settings, fees);
     row.fees += feeC;
