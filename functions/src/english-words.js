@@ -11502,4 +11502,7 @@ export const WORDS = [
   ["مفيش قطع مستنية اعتماد دلوقتي، وهتفتح لوحدها لما قطعة جديدة توصل.","No pieces are waiting for approval now. The task reopens by itself when a new piece arrives."],
   ["👍 {0} (اعتمدها {1})","👍 {0} (approved by {1})"],
   ["مفيش قطع مستنية اعتماد دلوقتي","No pieces are waiting for approval now"],
+  ["{0} ستوري جاهز للنشر على طول","{0} stories ready to publish right away"],
+  ["وفيه {0} عند التصوير، هيتضافوا هنا بعد ما يتصوّروا.","{0} still being filmed. They’ll be added here once filming is done."],
+  ["مستنية التصوير، وهتفتح لوحدها لما يخلص","Waiting for filming. Reopens by itself when it’s done"],
 ];

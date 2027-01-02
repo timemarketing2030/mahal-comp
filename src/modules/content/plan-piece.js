@@ -25,7 +25,7 @@ function words(i) {
     row('الهدف', t.goal, 'muted'), row('ملاحظات', t.notes, 'muted')];
 }
 const askBox = (i, who) => planAsked(i) ? h('div', { class: 'pp-row pp-askbox' }, h('b', {}, `✏️ مطلوب تعديل${who ? ' من ' + who : ''}`), h('div', { class: 'pre no-dialect' }, String(i.review_note || ''))) : null;
-const meta = i => [i.content_type, String(i.needs_shoot) === 'لا' ? 'تصميم' : 'تصوير', i.product].filter(Boolean).join(' · ');
+const meta = i => [i.content_type, String(i.needs_shoot) !== 'لا' ? 'تصوير' : i.content_type === 'ستوري' ? '' : 'تصميم', i.product].filter(Boolean).join(' · ');
 const when = i => { const d = M.day(i.publish_date); return d ? `${M.weekday(d)} ${+d.slice(8, 10)}/${+d.slice(5, 7)}` : 'من غير تاريخ'; };
 
 export function planCard(i, ctx, { edit, writer, open, chat }) {
