@@ -3,6 +3,7 @@ import { h, card, empty } from '../core/ui.js';
 import { notifications, onNotifications } from '../core/presence.js';
 import { MODULES } from './index.js';
 import { uiConfirm, uiError } from '../core/dialog.js';
+import { seenBell } from '../core/seen.js';
 
 const TYPE_ICON = { chat: '💬', report: '📊', notice: '📣', security: '🔐', star: '🏆', task: '✅', order: '📦', info: '🔔', support: '🛠️' };
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -25,7 +26,7 @@ export async function clearAll(store) {
 // onlyNew (القايمة العايمة): اللي ماشفتوش بس. اللي شفته قبل كده مابيطلعش تاني هنا، ومكانه صفحة «كل الإشعارات».
 export function noteList(store, { limit = 0, onGo, onlyNew = false } = {}) {
   const list = h('ul', { class: 'list notes' });
-  let fresh = markSeen(store);
+  let fresh = markSeen(store); seenBell();
   const draw = all => {
     const shown = onlyNew ? all.filter(n => fresh.has(n.id)) : all;
     const items = limit ? shown.slice(0, limit) : shown;

@@ -60,7 +60,7 @@ export function systemView({ store, brand: b, redraw, refresh, onArchive }) {
     ops: {
       label: (ch, i, v) => { ch.label = v; save(`غيّر اسم قناة ${nameOf(ch)}`); },
       owner: (ch, i, v, who) => { ch.owner = v; save(`مسؤول ${nameOf(ch)}: ${who}`); },
-      toggle: async (ch, i, on) => { const put = v => { b.channels[i].status = v ? (ch.info ? 'live' : 'pending') : 'off'; return save(`${nameOf(ch)}: ${v ? 'تشغيل' : 'إيقاف'}`, true); };
+      toggle: async (ch, i, on) => { const put = v => { b.channels[i].status = v ? (ch.info ? (ch.info.waiting ? 'waiting' : 'live') : 'pending') : 'off'; return save(`${nameOf(ch)}: ${v ? 'تشغيل' : 'إيقاف'}`, true); };
         if (await put(on)) undoToast(`${nameOf(ch)}: ${on ? 'اشتغلت' : 'وقفت مؤقتًا'}`, () => put(!on)); },
       remove: (ch, i) => { b.channels.splice(i, 1); save(`شال قناة ${nameOf(ch)}`, true); },
     } };
@@ -149,7 +149,7 @@ export function backupLine(store, s, id, name, sheet, noSheet) {
   } }, 'باك أب دلوقتي');
   return h('li', {},
     h('div', {}, h('b', {}, name), ' ', s.at ? h('span', { class: s.ok ? 'muted small' : 'small err' }, s.ok ? `✓ آخر نسخة ${when(s.at)} · ${s.tabs || 0} تاب · ${s.rows || 0} صف` : `⚠️ ${when(s.at)}: ${s.error || 'ماكملش'}${s.failed?.length ? ' (التابات: ' + s.failed.join('، ') + ')' : ''}`) : h('span', { class: 'muted small' }, 'لسه مااتعملش باك أب')),
-    s.copy && !s.copy.ok ? h('p', { class: 'small err' }, `⚠️ نسخة درايف البراند ماكملتش: ${s.copy.error}`) : null,
+    s.copy && !s.copy.ok ? h('p', { class: 'small err' }, `⚠️ درايف البراند ماردّش، فالباك أب ده نزل على درايف المنصة: ${s.copy.error}`) : null,
     h('div', { class: 'chips' }, sheet?.url ? h('a', { href: sheet.url, target: '_blank', rel: 'noopener', class: 'btn' }, '🗂️ افتح الشيت') : noSheet, run, msg),
     s.index?.length ? h('details', {}, h('summary', { class: 'small' }, 'التابات'), h('ul', { class: 'small' }, s.index.map(e => h('li', {}, `${e.tab}: ${e.rows} صف`, e.truncated ? ` (أول 20000 من ${e.truncated})` : '', e.note ? ` (${e.note})` : '')))) : null);
 }
@@ -166,7 +166,7 @@ function storageBox(b, redraw, store) {
   } }, st ? 'راجع الفولدرات' : '📁 جهّز فولدر الدرايف وشيت الباك أب');
   const link = (x, t) => x?.url ? h('a', { href: x.url, target: '_blank', rel: 'noopener', class: 'btn' }, t) : null;
   return h('div', {},
-    st ? h('div', { class: 'chips' }, link(st.folder, '📁 فولدر البراند'), link(st.products, '🖼️ صور المنتجات'), link(st.content, '🎬 المحتوى'), link(st.sheet, '🗂️ شيت الباك أب'))
+    st ? h('div', { class: 'chips' }, link(st.folder, '📁 فولدر البراند'), link(st.products, '🖼️ صور المنتجات'), link(st.content, '🎬 المحتوى'), link(st.drive && st.drive.backup !== false && st.copySheet || st.sheet, '🗂️ شيت الباك أب'))
       : h('p', { class: 'muted small' }, 'لسه مفيش فولدر للبراند ده على الدرايف.'),
     st?.drive ? h('p', { class: 'small' }, '☁️ البراند رابط درايفه، فالفولدرات دي عنده. الربط من صفحة «درايف البراند».') : null,
     h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). الدرايف للصور والفيديوهات، والشيت نسخة احتياطية بس بتتحدّث كل يوم لوحدها لكل الأقسام.'),

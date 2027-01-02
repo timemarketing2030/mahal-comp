@@ -1,6 +1,8 @@
 // الباك أب الموحّد للمنصة (الحسابات بس، من غير Firebase): أي مجموعة بيانات ← تاب في شيت الباك أب.
 // عام لكل الأقسام وكل البراندات: مفيش قايمة أعمدة لقسم معيّن؛ الأعمدة بتطلع من الحقول نفسها.
 
+import { parseChatId } from './chat.js';
+
 export const MAX_ROWS = 20000;     // أقصى صفوف للتاب الواحد (الشيت كله حده 10 مليون خانة)
 export const MAX_COLS = 60;        // الحقول الزيادة بتتجمع في عمود «باقي الحقول»
 export const MAX_CELL = 45000;     // حد الخانة في جوجل شيت 50 ألف حرف
@@ -16,6 +18,21 @@ export const SKIP_PATHS = new Set(['carts', 'contacts', 'customers', 'followups'
 // أقسام للإدارة بس (زي الموردين): مابتتكتبش في شيت البراند (ممكن يتشارك مع الفريق)، ومكانها شيت «المنصة»
 export const MANAGERS_ONLY = ['suppliers'];
 for (const m of MANAGERS_ONLY) for (const c of ['list', 'photos']) SKIP_PATHS.add(`m/${m}/${c}`);
+
+// بيانات على مستوى المنصة بس فيها اللي يخص براند بعينه: بتروح باك أب البراند مش باك أب المنصة.
+// الشات: قنوات البراند بس. المحادثات الخاصة والجروبات المقفولة بتفضل في باك أب المنصة (الإدارة بس بتشوفه)
+export const SHARED = ['tasks', 'events', 'chats'];
+export function brandOf(rel, d) {
+  const root = rel.split('/')[0]; if (!SHARED.includes(root)) return null;
+  if (root !== 'chats') return d.data?.brandId || null;
+  const p = String(d.path || '').split('/'); return parseChatId(p[p.indexOf('chats') + 1])?.brandId || null;
+}
+// صفوف براند واحد (brandId)، أو اللي مش تبع أي براند ليه باك أب لوحده (not)
+export function pick(groups, { brandId, not }) {
+  return [...groups.values()].map(g => ({ ...g, docs: g.docs.filter(d => { const b = brandOf(g.rel, d); return brandId ? b === brandId : !b || !not.has(b); }) })).filter(g => not || g.docs.length); // المنصة: التاب الفاضي بيتكتب فاضي عشان الصفوف القديمة اللي راحت لبراندها ماتفضلش فيه
+}
+// باك أب البراند بيتكتب فين: رابط درايفه ← الشيت اللي في فولدره هناك. مش رابط (أو قافله) ← شيته في فولدره على درايف المنصة
+export const brandSheet = brand => { const st = brand?.storage || {}; return st.drive && st.drive.backup !== false && st.copySheet?.id ? { ...st.copySheet, own: true } : st.sheet?.id ? { ...st.sheet, own: false } : null; };
 
 // أي حقل اسمه شبه مفتاح/توكن/باسورد بيتشال في أي مستوى
 const SECRET_KEY = /(token|secret|password|passwd|apikey|api_key|private_?key|client_?secret|credential|^key$|refresh)/i;

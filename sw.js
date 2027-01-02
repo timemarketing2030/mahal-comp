@@ -1,5 +1,5 @@
 // network-first: دايمًا أحدث نسخة، والكاش للأوفلاين بس. غيّر الرقم مع كل إصدار.
-const CACHE = 'mahal-v0.289.0';
+const CACHE = 'mahal-v0.293.0';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'mahal-pending').map(k => caches.delete(k)))).then(() => self.clients.claim())));
@@ -68,7 +68,7 @@ self.addEventListener('push', e => {
   e.waitUntil(Promise.all([stopRing, self.registration.showNotification(d.title || 'Mahal Comp', {
     body: d.body || '', icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', ...dirOf(d),
     silent: false, vibrate: d.strong ? [300, 120, 300, 120, 500] : [200, 100, 200], ...(d.strong ? { requireInteraction: true } : {}), // المنشن: بيفضل على الشاشة لحد ما تفتحه
-    ...(d.tag ? { tag: d.tag, renotify: true } : {}), data: { link: d.link || '' },
+    ...(d.tag ? { tag: d.tag, renotify: true } : {}), data: { link: d.link || '', at: Date.now() }, // at: seen.js بيشيله لما يتقري من مكان تاني
   })]));
 });
 // الضغط على الإشعار: يفتح المكان اللي الإشعار بيتكلم عنه (المحادثة، المهمة، الطلب…) مش التطبيق بس.

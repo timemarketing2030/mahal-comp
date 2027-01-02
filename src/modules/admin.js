@@ -503,7 +503,7 @@ function inviteText(m, brandList) {
 // سجل النشاط: كل دخول وكل حركة، للمالك ومدير النظام بس.
 const LOG_TYPES = { login: '🔑 دخول', open: '📂 فتح قسم', brand: '🏷️ البراندات', team: '👥 الفريق', security: '🔐 البصمة', notice: '📣 إشعارات', perf: '🐢 فتح بطيء' };
 // الباك أب الموحّد: كل يوم 2 الفجر (الرياض) كل بيانات المنصة بتتنسخ في شيتات الباك أب:
-// شيت لكل براند (تاب لكل مجموعة بيانات في كل قسم) + شيت «المنصة» للبيانات العامة. السيرفر: functions/src/backup.js
+// شيت لكل براند جوه فولدره + شيت «المنصة» ونسخة الأكواد للإدارة العامة. السيرفر: functions/src/backup.js
 async function backupView({ store }, draw) {
   const p = (await store.backupStatus().catch(() => [])).find(x => x.id === '_platform') || {};
   const prov = h('button', { onclick: async () => {
@@ -511,9 +511,11 @@ async function backupView({ store }, draw) {
     try { await store.call('backupNow', { action: 'provision' }); await draw(); } catch (e) { uiError(e.message); prov.disabled = false; }
   } }, '📁 اعمل شيت باك أب المنصة');
   return card('🗂️ باك أب المنصة',
-    h('p', { class: 'muted small' }, 'البيانات كلها على المنصة (Firebase). كل يوم الساعة 2 الفجر بتوقيت الرياض بتتنسخ كلها في شيتات على الدرايف عشان نرجعلها لو حصل حاجة: شيت لكل براند فيه تاب لكل قسم (الطلبات، المنتجات، الحسابات، البلوجرز…)، وشيت «المنصة» للفريق والمهام والشات. أي قسم جديد بيتنسخ لوحده. الأسرار والمفاتيح ونسخ الطلبات الخام (فيها أرقام العملاء) مابتتنسخش.'),
-    h('ul', { class: 'list' }, backupLine(store, p, '_platform', 'المنصة (الفريق، المهام، الشات، آخر الأحداث)', p.sheet, prov)),
-    h('p', { class: 'small muted' }, 'باك أب كل براند في «إدارة البراند ← إعدادات مدير النظام ← الملفات والباك أب»، ولو وقف بيظهر على كارته في «إدارة البراندات».'));
+    h('p', { class: 'muted small' }, 'كل يوم الساعة 2 الفجر بتوقيت الرياض بتتنسخ هنا بيانات الإدارة العامة وأساس البرنامج بس: الفريق، والإعدادات، والمهام والشات اللي مش تبع براند، ونسخة من أكواد البرنامج كل ما الإصدار يتغيّر.'),
+    h('ul', { class: 'list' }, backupLine(store, p, '_platform', 'بيانات الإدارة العامة', p.sheet, prov),
+      p.code ? h('li', {}, h('b', {}, 'أكواد البرنامج'), ' ', h('span', { class: p.code.ok ? 'muted small' : 'small err' }, p.code.ok ? `✓ الإصدار ${p.code.version} · ${new Date(p.code.at).toLocaleDateString('ar-EG', { dateStyle: 'medium' })}` : `⚠️ نسخة الأكواد ماكملتش: ${p.code.error}`),
+        p.code.url ? h('div', { class: 'chips' }, h('a', { href: p.code.url, target: '_blank', rel: 'noopener', class: 'btn' }, '📦 افتح النسخة')) : null) : null),
+    h('p', { class: 'small muted' }, 'باك أب كل براند جوه فولدره هو: «إدارة البراند ← إعدادات مدير النظام ← الملفات والباك أب». ولو وقف بيظهر على كارته في «إدارة البراندات».'));
 }
 
 async function log({ store }) {

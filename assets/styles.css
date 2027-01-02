@@ -1604,7 +1604,7 @@ header.top .sup-btn + .bell { margin-inline-start:0; } header.top h1 { min-width
 .ba-tile .ic { font-size:1.4em; flex:none; } .ba-t { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; } .ba-t small { font-size:.8em; }
 .ba-add { margin-top:10px; align-items:center; }
 .bd-q { margin:10px 0; } .bd-acts { margin-top:10px; } .bd-bar { block-size:10px; border-radius:99px; background:var(--line); overflow:hidden; margin-bottom:4px; } .bd-bar i { display:block; block-size:100%; background:#2e7d5b; border-radius:99px; } .bd-bar.hot i { background:#c0392b; }
-.ba-body .connect-box { margin:10px 0; } .ba-body .list li { flex-wrap:wrap; overflow-wrap:anywhere; }
+.ba-body .connect-box { margin:10px 0; } .ba-body .list li { flex-wrap:wrap; overflow-wrap:anywhere; } .ba-body .list li.channel { flex-wrap:nowrap; } .list .channel li { display:list-item; border:0; padding:4px 0; } .channel > * { min-width:0; }
 .bl-acc { justify-content:space-between; gap:8px; }
 .bt-sets { margin:8px 0; display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; } .bt-sets .mr-chips button:first-child.on { background:var(--brand); border-color:var(--brand); color:#fff; }
 .bt-set { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; justify-content:space-between; }

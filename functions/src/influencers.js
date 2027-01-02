@@ -7,6 +7,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { relayCall } from './salla-http.js';
 import { driveCall } from './gdrive.js';
+import { brandSheet } from './backup-model.js';
 import * as M from './influencers-model.js';
 import { fetchVideoStats, platformOf, fetchProfileStats, profileSupported } from './video-stats.js';
 import { modRole } from './roles.js';
@@ -88,11 +89,11 @@ async function refresh(brandId, { force = false, quick = false } = {}) {
   const changed = [...people, ...collabs].some(x => (x.at || '') > (last.at || '')) || (stats.at || '') > (last.at || '');
   let backup = null;
   if ((force || changed) && !quick) {
-    const sheetId = brand.storage?.sheet?.id;
+    const sheet = brandSheet(brand), sheetId = sheet?.id;
     if (!sheetId) backup = { ok: false, error: 'شيت الباك أب للبراند ده لسه مااتعملش.' };
     else {
       try {
-        const r = await relayCall({ action: 'backupTabs', sheetId, tabs: M.backupTabs(people, collabs, stats) });
+        const p = { action: 'backupTabs', sheetId, tabs: M.backupTabs(people, collabs, stats) }, r = await (sheet.own ? driveCall(brandId, p) : relayCall(p));
         backup = r?.ok ? { ok: true } : { ok: false, error: r?.error || 'الوسيط ماردّش صح. (اتأكد إن إضافة backupTabs اتحطت في الوسيط)' };
       } catch (e) { backup = { ok: false, error: e.message }; }
     }

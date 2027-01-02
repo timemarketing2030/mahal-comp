@@ -7,6 +7,7 @@ import { moyasarGet, tabbyGet, TABBY_HOSTS, otoGet } from '../ledgers.js';
 import { aramexTest } from '../aramex.js';
 import { logestechsTest, courierName } from '../logestechs.js';
 import { natTest } from '../national-address.js';
+import { vendorList, remoteIdOf } from '../hungerstation.js';
 
 const fail = msg => { const e = new Error(msg); e.userMessage = msg; throw e; };
 
@@ -158,6 +159,14 @@ export const TESTERS = {
       if (groups[s[k]]) fail(`«${l}»: ${s[k]} ده اسم المجموعة (Product Group) مش النوع. اكتب النوع من العقد (زي ${k === 'domType' ? 'CDS' : 'EPX'}) أو سيبها فاضية.`);
     const t = await aramexTest(s);
     return { secret: s, info: { account: `أرامكس (${s.accountEntity})`, products: `محلي DOM/${s.domType} · دولي EXP/${s.intlType}`, cities: t.cities } };
+  },
+  // هنقرستيشن: المنصة متسجّلة عندهم مرة واحدة، فالبراند بيكتب رقم فرعه بس. waiting = مستنيين هنقرستيشن تشغّل الفرع، وأول طلب بيخليها «متوصلة»
+  async hungerstation({ vendors }, { brand, hungerReady } = {}) {
+    const list = vendorList(vendors);
+    if (!list.length) fail('اكتب رقم الفرع في هنقرستيشن.');
+    if (list.length > 50 || list.some(v => !/^[A-Za-z0-9]{2,20}$/.test(v))) fail('رقم الفرع حروف إنجليزي وأرقام بس، وبين كل فرع والتاني فاصلة.');
+    if (!hungerReady) fail('المنصة لسه مستنية موافقة هنقرستيشن على التسجيل. كلّم مدير النظام.');
+    return { secret: { vendors: list }, info: { account: `هنقرستيشن · ${list.join('، ')}`, vendors: list, remoteIds: list.map(v => remoteIdOf(brand.id, v)), waiting: true } };
   },
   // سحاب وأي شركة على نظام Logestechs: مفتاح ووكومرس من لوحة الشركة
   async logestechs(f) {

@@ -80,7 +80,61 @@ export function lineProps(cfg, category, vals = {}) {
 export const propsMissing = (cfg, category, vals = {}) => propsFor(cfg, category).filter(p => p.required && !lineProps(cfg, category, vals)[p.label]).map(p => p.label);
 
 export const stepsOn = (cfg, on) => cfg.steps.filter(s => s.on === on);
-export const stepById = (cfg, id) => cfg.steps.find(s => s.id === id);
+export const stepById = (cfg, id) => cfg.steps.find(s => s.id === id) || kwStepsAll(cfg).find(s => s.id === id);
+
+// ─────────── 🔑 كلمات مفتاحية للمنتج لوحده ───────────
+// منتج اتضاف وقت التسعير وكلمات الطلب مالهاش علاقة بيه: بيرجع لأصحاب مراحل البحث (الكلمات، والاقتراحات) بخانة الكلمات بس، مش الرحلة من الأول.
+// journey.ownKw = { at, by, byName, note, was } ← المنتج ماشي على كلماته هو. المراحل المؤقتة kw_<مرحلة الطلب> في journey.steps، والكلمات في journey.data.keywords و keywords_<المرحلة>.
+const KW = 'kw_';
+const kwStepOf = cfg => stepsOn(cfg, 'request').find(s => s.fields.some(f => f.key === 'j:keywords'));
+function kwStepsAll(cfg) {
+  const main = kwStepOf(cfg); if (!main) return [];
+  const ppl = new Set(peopleOf(cfg, main.id));
+  // صاحب الكلمات الأول، وبعده أي حد تاني على مراحل الطلب (مش لو هو نفس الشخص)
+  return [main, ...stepsOn(cfg, 'request').filter(s => s.id !== main.id && !s.kind)].map(s => ({ id: KW + s.id, src: s.id, on: 'product', name: 'كلمات مفتاحية للمنتج', icon: '🔑', after: [], ask: s.id === main.id || peopleOf(cfg, s.id).some(e => !ppl.has(e)),
+    fields: [{ key: s.id === main.id ? 'j:keywords' : 'j:keywords_' + s.id, label: 'الكلمات المفتاحية للمنتج ده', type: 'list', required: true }] }));
+}
+export const kwTargets = cfg => kwStepsAll(cfg).filter(s => s.ask);
+export const kwStepsOf = (cfg, doc) => doc?.journey?.ownKw ? kwStepsAll(cfg).filter(s => stepsOf(doc)[s.id]) : [];
+export const kwPending = (cfg, doc) => kwStepsOf(cfg, doc).some(s => !isDone(doc, s.id));
+// كلمات المنتج: كلماته هو لو اتطلبت له لوحده (كل اللي اتكتب من غير تكرار)، وإلا كلمات الطلب
+export function keywordsFor(cfg, doc, req) {
+  const data = doc?.journey?.data || doc?.data || {};
+  if (!doc?.journey?.ownKw) return req?.data?.keywords || data.keywords || [];
+  const seen = new Set();
+  return kwStepsOf(cfg, doc).flatMap(s => getVal(doc, s.fields[0].key) || []).filter(k => { const n = normAr(keywordsOf([k])[0] || ''); return n && !seen.has(n) && seen.add(n); });
+}
+// ينفع يتبعت للكلمات؟ null = آه، وإلا السبب
+export function kwBlock(cfg, doc) {
+  if (!doc?.journey || doc.deleted) return 'المنتج مش في الرحلة.';
+  if (doc.status !== 'journey') return 'المنتج ده خلص الرحلة. استخدم «تحديث منتج حالي».';
+  if (doc.variantOf) return `ده وزن تاني جوه ${doc.variantOf} وبياخد كلماته.`;
+  if (!kwTargets(cfg).length) return 'مفيش مرحلة كلمات مفتاحية في إعدادات الرحلة.';
+  return kwPending(cfg, doc) ? 'المنتج ده مستني كلماته فعلًا.' : null;
+}
+// بيرجّع { patch, log }: الكلمات بس بتتفتح. الوصف والسيو بيستنوها، ولو كانوا خلصوا بيرجعوا يتظبطوا عليها (الصور والمتجر زي ما هم)
+export function askKeywords(cfg, doc, who, note = '', at = nowIso()) {
+  const no = kwBlock(cfg, doc); if (no) throw new Error(no);
+  const patch = {}, was = {}, st = stepsOf(doc), set = (id, v) => { if (!(id in was)) was[id] = st[id] || null; patch['journey.steps.' + id] = v; };
+  for (const s of kwTargets(cfg)) patch['journey.steps.' + s.id] = { done: false, asked: at };
+  for (const s of stepsOn(cfg, 'product')) {
+    if (!s.checks || !isDone(doc, s.id) || st[s.id].auto) continue;
+    for (const d of dependents(cfg, s.id)) if (isDone(doc, d) && !patch['journey.steps.' + d]) set(d, { done: false, reopened: at, by: who.email });
+    set(s.id, { done: false, returned: { note: '🔑 الكلمات المفتاحية للمنتج ده اتغيّرت: ظبّط شغلك عليها وخلّص تاني', by: 'system', byName: 'المنصة', at } });
+  }
+  patch['journey.ownKw'] = { at, by: who.email, byName: who.name || who.email, note: text(note).slice(0, 1000) || null, was, prev: doc.journey.ownKw ? { ...doc.journey.ownKw, was: null, prev: null, steps: Object.fromEntries(kwStepsOf(cfg, doc).map(s => [s.id, st[s.id]])) } : null };
+  return { patch, log: '🔑 رجّعه للكلمات المفتاحية بس' + (text(note) ? ` (${text(note).slice(0, 80)})` : '') };
+}
+// إلغاء وهو لسه مستني: يرجع لكلماته اللي كان ماشي عليها، واللي اترجّع بسبب الطلب يرجع خلصان زي ما كان
+export function cancelKeywords(cfg, doc, who) {
+  if (!kwPending(cfg, doc)) throw new Error('المنتج ده مش مستني كلمات مفتاحية.');
+  const { was = {}, prev } = doc.journey.ownKw, patch = {};
+  for (const [id, s] of Object.entries(was || {})) if (s && !isDone(doc, id)) patch['journey.steps.' + id] = s;
+  const { steps, ...own } = prev || {};
+  for (const [id, s] of Object.entries(steps || {})) patch['journey.steps.' + id] = s;
+  patch['journey.ownKw'] = prev ? own : null;
+  return { patch, log: '🔑 لغى طلب الكلمات المفتاحية للمنتج', by: who.email };
+}
 const stepsOf = doc => (doc?.journey ? doc.journey.steps : doc?.steps) || {};
 export const isDone = (doc, id) => !!stepsOf(doc)[id]?.done;
 
@@ -88,12 +142,14 @@ export const isDone = (doc, id) => !!stepsOf(doc)[id]?.done;
 export function stepState(cfg, doc, step) {
   if (isDone(doc, step.id)) return 'done';
   if (doc?.closed || doc?.journey?.pending) return 'waiting';
+  // الكلمات المفتاحية للمنتج لسه ماجتش: الوصف والسيو والمراجعة والاعتماد مستنيينها (الصور والمتجر ماشيين عادي)
+  if (step.on === 'product' && (step.checks || step.kind) && kwPending(cfg, doc)) return 'waiting';
   return step.after.every(a => isDone(doc, a)) ? 'open' : 'waiting';
 }
-export const openSteps = (cfg, doc, on) => stepsOn(cfg, on).filter(s => stepState(cfg, doc, s) === 'open');
+export const openSteps = (cfg, doc, on) => [...(on === 'product' ? kwStepsOf(cfg, doc) : []), ...stepsOn(cfg, on)].filter(s => stepState(cfg, doc, s) === 'open');
 
 // مين يقدر يشتغل على المرحلة: مدير القسم، أو اسمه في people[step]
-export const peopleOf = (cfg, stepId) => (cfg.people[stepId] || []).map(e => text(e).toLowerCase()).filter(Boolean);
+export const peopleOf = (cfg, stepId) => (cfg.people[String(stepId).startsWith(KW) ? stepId.slice(KW.length) : stepId] || []).map(e => text(e).toLowerCase()).filter(Boolean);
 export const canStep = (cfg, who, stepId) => !!who && (who.isMgr || peopleOf(cfg, stepId).includes(String(who.email || '').toLowerCase()));
 export const dutiesOf = (cfg, email) => [REQUEST_DUTY, ...cfg.steps].filter(s => peopleOf(cfg, s.id).includes(String(email || '').toLowerCase())).map(s => s.id);
 
@@ -221,7 +277,8 @@ export function since(doc) {
 export function stepSince(doc, step) {
   const st = stepsOf(doc), before = (step.after || []).map(a => st[a]).filter(s => s?.done);
   if (before.some(s => !s.at)) return since(doc);
-  const at = [...before.map(s => s.at), st[step.id]?.returned?.at, doc?.journey?.startedAt || doc?.createdAt].filter(Boolean).sort();
+  const kw = doc?.journey?.ownKw && (step.checks || step.kind) ? Object.entries(st).filter(([id, s]) => id.startsWith(KW) && s?.done).map(([, s]) => s.at) : [];
+  const at = [...before.map(s => s.at), ...kw, st[step.id]?.asked, st[step.id]?.returned?.at, doc?.journey?.startedAt || doc?.createdAt].filter(Boolean).sort();
   return at[at.length - 1] || since(doc);
 }
 // التسعير مطلوب لو فيه سطور لسه مابدأتش (أو مفيش سطور خالص)
@@ -276,12 +333,14 @@ export function stepChecks(cfg, step, doc, ctx = {}) {
   if (!kind || !doc) return [];
   const R = cfg.rules || rulesOf({});
   const data = doc.journey?.data || doc.data || {};
-  const keywords = ctx.req?.data?.keywords || data.keywords || [];
+  const keywords = keywordsFor(cfg, doc, ctx.req);
+  const wait = kwPending(cfg, doc) ? [['الكلمات المفتاحية', '⛔ الكلمات المفتاحية للمنتج ده لسه ماجتش', false]] : [];
   if (kind === 'desc') {
     const tpl = templateFor(cfg, doc.category);
-    return tpl ? descChecks(R, tpl, data.sections || {}, { name: doc.name, qty: data.size, keywords, fragNotes: data.fragNotes }).rows : [];
+    return [...wait, ...(tpl ? descChecks(R, tpl, data.sections || {}, { name: doc.name, qty: data.size, keywords, fragNotes: data.fragNotes }).rows : [])];
   }
   if (kind === 'seo') return [
+    ...wait,
     ...seoChecks(R, { title: doc.seoTitle, slug: doc.seoSlug, desc: doc.seoDesc, tags: doc.tags, alt: data.alt, schema: data.schema }, keywords),
     ...linkChecks(R, data.links || [], plainOf(doc.description), { pending: descPending(cfg, doc, step) }),
   ];
@@ -342,6 +401,7 @@ export function act(cfg, who, a, doc, ctx = {}) {
   if (!doc) throw new Error(isItem ? 'المنتج مش موجود.' : 'الطلب مش موجود.');
   if (isItem && doc.status !== 'journey') throw new Error('المنتج ده خلص الرحلة.');
   if (!isItem && doc.closed && !(a.op === 'save' && !step.kind && isDone(doc, step.id) && ctx.inUse)) throw new Error('الطلب ده اتقفل.');
+  if (step.src && !kwStepsOf(cfg, doc).some(s => s.id === step.id)) throw new Error('المنتج ده ماشي على كلمات الطلب.');
   const base = isItem ? 'journey.steps.' : 'steps.';
   const at = nowIso();
 
@@ -451,11 +511,11 @@ export function startProduct(cfg, req, line, { skus, cost, at = nowIso(), by }) 
     status: 'journey', custom: { ...(line.custom || {}) }, images: [], tags: [], deleted: false,
     journey: { req: req.code, line: line.id, steps: variantSteps, data: { notes: text(line.notes) || null, ship: text(line.ship) || null, ...(Object.keys(props).length ? { props } : {}), ...(text(line.sizeOf) ? { sizeOf: text(line.sizeOf) } : {}) }, startedAt: at, startedBy: by },
   };
+  if (line.ownKw && !baseSku && kwTargets(cfg).length) return { sku, item: applyPatch(item, askKeywords(cfg, item, { email: by }, '', at).patch) };
   return { sku, item };
 }
 
 // ─────────── الإضافة المباشرة وتحديث منتج حالي (من الصفحة الأولى) ───────────
-const kwStepOf = cfg => stepsOn(cfg, 'request').find(s => s.fields.some(f => f.key === 'j:keywords'));
 // طلب من غير بحث: مراحله بتتعدّى، ما عدا الكلمات المفتاحية بتفضل مفتوحة عند صاحبها (قواعد الوصف والسيو ماشية عليها)
 export function directRequest(cfg, { code, name, category, notes, line, kind = 'direct' }, who, at = nowIso()) {
   const kw = kwStepOf(cfg)?.id;
@@ -509,7 +569,7 @@ export function reqWaits(cfg, req, items) {
     if (t.kind === 'item') w.items.push(t.doc);
     by.set(t.step.id, w);
   }
-  return cfg.steps.map(s => by.get(s.id)).filter(Boolean);
+  return [...kwStepsAll(cfg), ...cfg.steps].map(s => by.get(s.id)).filter(Boolean);
 }
 export { uniq };
 
@@ -559,8 +619,8 @@ export function newlyOpen(cfg, before, after, on) {
 export function notifyPlan(cfg, steps, doc, actor) {
   const label = [doc?.sku || doc?.code, doc?.name].filter(Boolean).join(' · ');
   return steps.map(s => {
-    const ret = stepsOf(doc)[s.id]?.returned;
-    return { to: peopleOf(cfg, s.id).filter(e => e !== String(actor || '').toLowerCase()), title: ret?.update ? `🔄 تحديث مطلوب: ${s.name}` : ret ? `↩️ رجع لك: ${s.name}` : `📦 جالك شغل: ${s.name}`, body: label + (ret?.note ? `\n${ret.note}` : '') };
+    const ret = stepsOf(doc)[s.id]?.returned, note = ret?.note || (s.src ? doc.journey?.ownKw?.note : null);
+    return { to: peopleOf(cfg, s.id).filter(e => e !== String(actor || '').toLowerCase()), title: ret?.update ? `🔄 تحديث مطلوب: ${s.name}` : ret ? `↩️ رجع لك: ${s.name}` : `📦 جالك شغل: ${s.name}`, body: label + (note ? `\n${note}` : '') };
   }).filter(x => x.to.length);
 }
 // اللي رجّع مرحلة بملاحظة بييجي له إشعار أول ما صاحبها يخلّصها تاني (مش لو المنصة هي اللي رجّعتها، ولا لو هو نفسه اللي خلّصها)

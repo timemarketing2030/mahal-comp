@@ -6,7 +6,7 @@ import { uiConfirm, uiError } from '../core/dialog.js';
 const when = iso => iso ? new Date(iso).toLocaleString('ar-EG', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—';
 const GB = 1024 ** 3, size = n => n >= 1024 * GB ? `${(n / 1024 / GB).toFixed(1)} تيرا` : n >= GB ? `${(n / GB).toFixed(1)} جيجا` : `${Math.round(n / 1024 ** 2)} ميجا`;
 const files = n => n === 1 ? 'ملف واحد' : n === 2 ? 'ملفين' : `${n} ${n >= 3 && n <= 10 ? 'ملفات' : 'ملف'}`;
-const DIRS = [['folder', '📁 فولدر البراند'], ['products', '🖼️ صور المنتجات'], ['content', '🎬 المحتوى'], ['backup', '🗄️ الباك أب'], ['copySheet', '🗂️ نسخة الباك أب']];
+const DIRS = [['folder', '📁 فولدر البراند'], ['products', '🖼️ صور المنتجات'], ['content', '🎬 المحتوى'], ['backup', '🗄️ الباك أب'], ['copySheet', '🗂️ شيت الباك أب']];
 export const moving = m => m?.state === 'run' || m?.state === 'link';
 // سطر الحالة على كارت الصفحة
 export const driveLine = b => { const d = b.storage?.drive, q = d?.quota; if (!d) return { ok: false, text: 'على درايف المنصة' };
@@ -45,10 +45,10 @@ export async function driveView({ store, brand, redraw }) {
         b.replaceWith(opener('🔗 اختار الحساب الجديد', true, start, redraw)); } }, '🔁 غيّر الدرايف'),
       on ? null : act('افصل', async () => { if (!await uiConfirm(`تفصل درايف ${brand.name}؟ الملفات الجديدة هترجع تنزل على درايف المنصة. ملفات البراند بتفضل على درايفه، بس المنصة مش هتقدر تقرا منه شيتات الخطة ولا الملفات المقفولة.`, { ok: 'افصل', danger: true })) return false; await call('driveOff'); }, 'link danger')));
 
-  const bk = card('🗄️ نسخة الباك أب', h('p', {}, d.backup ? 'نسخة من الباك أب بتنزل على الدرايف ده كل يوم.' : 'الباك أب على درايف المنصة بس، ومابينزلش على الدرايف ده.'),
-    h('p', { class: 'muted small' }, 'الباك أب فيه الطلبات والمصاريف ومرفقات الشات، وأي حد داخل بحساب الدرايف بيشوفه كله.'),
-    h('div', { class: 'chips' }, d.backup ? act('اقفل النسخة', () => call('driveBackup', { on: false })) : act('نزّل نسخة هنا كمان', async () => {
-      if (!await uiConfirm(`تنزّل نسخة الباك أب على الدرايف ده؟ أي حد داخل بحساب ${d.email} هيشوف الطلبات والمصاريف ومرفقات الشات.`, { ok: 'نزّل النسخة' })) return false; await call('driveBackup', { on: true }); })));
+  const bk = card('🗄️ باك أب البراند', h('p', {}, d.backup ? 'باك أب البراند كله بينزل على الدرايف ده كل يوم، جوه فولدر البراند.' : 'باك أب البراند بينزل على درايف المنصة، مش على الدرايف ده.'),
+    h('p', { class: 'muted small' }, 'الباك أب فيه الطلبات والمصاريف والمهام وقنوات شات البراند، وأي حد داخل بحساب الدرايف بيشوفه كله.'),
+    h('div', { class: 'chips' }, d.backup ? act('رجّعه لدرايف المنصة', () => call('driveBackup', { on: false })) : act('نزّله هنا', async () => {
+      if (!await uiConfirm(`تنزّل باك أب البراند على الدرايف ده؟ أي حد داخل بحساب ${d.email} هيشوف الطلبات والمصاريف والمهام وقنوات الشات.`, { ok: 'نزّله هنا' })) return false; await call('driveBackup', { on: true }); })));
   const old = m?.from === 'central' || !s.prev.length ? 'درايف المنصة' : 'الحساب القديم', left = s.old || s.prev.length;
   if (!on && !left && m?.state !== 'done' ) return h('div', {}, main, bk);
   const go = (label, cls) => act(label, () => call('driveMove'), cls), total = m ? Math.max(m.of, m.n) : 0, kept = h('p', { class: 'muted small' }, 'ده نسخ بس. الملفات القديمة بتفضل في مكانها ومابتتمسحش.');

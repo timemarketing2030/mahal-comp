@@ -56,7 +56,6 @@ export const CONNECTORS = {
   },
   hungerstation: {
     kind: 'sales', name: 'هنقرستيشن', icon: '🟨', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
-    wait: 'اطلب من مندوبك في هنقرستيشن تفعيل الربط (POS Integration) ودليله.',
   },
   ninja: {
     kind: 'sales', name: 'نينجا', icon: '🥷', auth: 'api_key', for: 'daysales', capabilities: ['orders'],
@@ -120,6 +119,10 @@ export function brandHas(brand, capability) {
 
 // بيانات الربط بالـ API لكل منصة (اللي الربط بتاعها جاهز على السيرفر). المفاتيح بتتبعت للسيرفر مرة واحدة وبتتحفظ هناك بس.
 export const CONNECT_FIELDS = {
+  hungerstation: {
+    help: 'اكتب رقم الفرع في هنقرستيشن: بيظهر بين قوسين جنب اسم الفرع فوق في لوحة الشركاء. لو عندك أكتر من فرع، حط بينهم فاصلة.',
+    fields: [{ id: 'vendors', label: 'رقم الفرع', placeholder: '12345', required: true }],
+  },
   woocommerce: {
     help: 'من لوحة ووردبريس: WooCommerce ← Settings ← Advanced ← REST API ← Add key. اختار مستخدم أدمن وصلاحية Read/Write.',
     fields: [

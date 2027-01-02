@@ -16,7 +16,7 @@ function channels(b) {
     const mine = (b.channels || []).filter(c => CONNECTORS[c.type]?.kind === kind && c.status !== 'off');
     if (!mine.length) return [{ id: kind, icon, name: label, st: 'off', text: 'مفيش حاجة متضافة', go: 'brand' }];
     return mine.map((c, i) => ({ id: `${kind}_${c.type}_${i}`, icon: CONNECTORS[c.type].icon || icon, name: CONNECTORS[c.type].name, go: 'brand',
-      ...(LIVE.has(c.status) ? { st: 'ok', text: c.label === CONNECTORS[c.type].name ? '' : c.label || '' } : c.status === 'error' ? { st: 'warn', text: 'الربط فيه مشكلة' } : { st: 'off', text: 'متضافة بس لسه مش مربوطة' }) }));
+      ...(LIVE.has(c.status) ? { st: 'ok', text: c.label === CONNECTORS[c.type].name ? '' : c.label || '' } : c.status === 'error' ? { st: 'warn', text: 'الربط فيه مشكلة' } : c.status === 'waiting' ? { st: 'warn', text: 'مستنية التفعيل من المنصة' } : { st: 'off', text: 'متضافة بس لسه مش مربوطة' }) }));
   });
 }
 function social(b, conns, oneup) {

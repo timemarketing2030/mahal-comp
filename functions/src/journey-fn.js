@@ -87,7 +87,7 @@ function fillNotes(cfg, item, reqName, src) {
 }
 const lineRow = (cfg, L, id, category) => ({ id, name: str(L.name, 300), category: str(L.category, 200) || null, size: str(L.size, 100) || null,
   weight: numOrNull(L.weight), price: numOrNull(L.price), salePrice: numOrNull(L.salePrice), ship: str(L.ship, 100) || null, notes: str(L.notes, 3000) || null, skuWanted: str(L.skuWanted, 60) || null,
-  props: J.lineProps(cfg, str(L.category, 200) || category, L.props), sizeOf: str(L.sizeOf, 60) || null });
+  props: J.lineProps(cfg, str(L.category, 200) || category, L.props), sizeOf: str(L.sizeOf, 60) || null, ownKw: L.ownKw === true });
 
 export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const a = req.data || {};
@@ -254,6 +254,24 @@ export const journeyAct = onCall({ region: 'europe-west1', timeoutSeconds: 120 }
         await event(a.brandId, who, `${out.cur.sku}: ${out.log}`);
         if (out.steps.length) await tell(a.brandId, who, [...J.notifyPlan(cfg, J.newlyOpen(cfg, null, out.doc, 'product'), out.doc, who.email), ...(out.q ? J.notifyPlan(cfg, J.newlyOpen(cfg, null, out.q, 'request'), out.q, who.email) : [])]);
         return { ok: true, steps: out.steps, sku: out.cur.sku };
+      }
+      // 🔑 منتجات كلماتها غير كلمات الطلب: بترجع لأصحاب الكلمات بخانة الكلمات بس (cancel = يلغي وهي لسه مستنية)
+      case 'kwAsk': {
+        if (!J.canStep(cfg, who, 'pricing')) throw new HttpsError('permission-denied', 'إرجاع المنتج للكلمات المفتاحية لصاحب دور التسعير.');
+        const ids = [...new Set((Array.isArray(a.ids) ? a.ids : []).map(x => str(x, 150)).filter(x => x && !x.includes('/')))].slice(0, 50);
+        if (!ids.length) throw new HttpsError('invalid-argument', 'علّم على المنتجات الأول.');
+        const done = await D.runTransaction(async tx => {
+          const refs = ids.map(id => D.doc(`${base}/items/${id}`)), snaps = await Promise.all(refs.map(r => tx.get(r)));
+          return snaps.map((s, i) => {
+            const cur = s.data();
+            let r; try { r = a.cancel ? J.cancelKeywords(cfg, cur, who) : J.askKeywords(cfg, cur, who, a.note); } catch (e) { throw new Error(`${cur?.sku || ids[i]}: ${e.message}`); }
+            tx.update(refs[i], { ...r.patch, 'journey.log': FieldValue.arrayUnion({ at: nowIso(), by: who.email, byName: who.name, text: r.log }), at: nowIso(), by: who.email });
+            return { cur, log: r.log, doc: J.applyPatch(cur, r.patch) };
+          });
+        });
+        for (const x of done) await event(a.brandId, who, `${x.cur.sku}: ${x.log}`);
+        if (!a.cancel) for (const x of done) await tell(a.brandId, who, J.notifyPlan(cfg, J.newlyOpen(cfg, x.cur, x.doc, 'product'), x.doc, who.email));
+        return { ok: true, n: done.length };
       }
       // منتج متسجّل بس لسه مابدأش (جاي من النظام القديم من غير 🚀)
       case 'launch': {

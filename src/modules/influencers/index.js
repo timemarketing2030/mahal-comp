@@ -706,7 +706,7 @@ export async function render(ctx) {
 
   // ─────────── الباك أب ───────────
   function backupTab() {
-    const sheet = brand.storage?.sheet;
+    const st = brand.storage || {}, sheet = st.drive && st.drive.backup !== false && st.copySheet || st.sheet;
     const msg = h('p', {});
     const run = async e => {
       e.target.disabled = true; msg.textContent = 'بياخد باك أب…';
