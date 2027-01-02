@@ -335,10 +335,12 @@ function demoStore() {
         }
         save(); return { dryRun: data.dryRun !== false, channel: data.channel, plan: plan.map(({ payload, ...x }) => x) };
       }
+      if (name === 'hungerApp') { const a = db.hungerApp ||= {}; if (data.action === 'key') a.publicKey = '-----BEGIN PGP PUBLIC KEY BLOCK-----\n\ndemo\n-----END PGP PUBLIC KEY BLOCK-----'; if (data.action === 'save') a.ready = true; save(); return { ready: !!a.ready, url: 'https://example.com/hooks/hungerstation', publicKey: a.publicKey || null }; }
       const b = db.brands.find(x => x.id === data.brandId); const ch = b?.channels?.[data.index];
       if (!ch) throw new Error('القناة مش موجودة.');
       if (name === 'connectChannel') {
         if (Object.values(data.fields || {}).some(v => !v)) throw new Error('كمّل كل البيانات.');
+        if (ch.type === 'hungerstation') { const vendors = data.fields.vendors.split(/[,،\s]+/).filter(Boolean); Object.assign(ch, { status: 'waiting', lastError: null, info: { account: 'هنقرستيشن · ' + vendors.join('، '), vendors, remoteIds: vendors.map(v => `${b.id}_${v}`), waiting: true } }); save(); return { ok: true, info: ch.info }; }
         Object.assign(ch, { status: 'live', info: { account: data.fields.url || 'تجريبي', orders: 5 }, lastCheck: new Date().toISOString(), lastError: null });
       } else if (name === 'disconnectChannel') { ch.status = 'pending'; delete ch.info; }
       else if (name === 'syncNow') { ch.lastSync = new Date().toISOString(); ch.lastSyncCount = 0; save(); return { count: 0, error: null }; }

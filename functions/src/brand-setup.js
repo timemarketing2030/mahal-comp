@@ -58,7 +58,7 @@ export function brandSetupHandler({ db, WS, HttpsError, log, types, extra = {} }
           if (d.email && !(target && (target.isAdmin || target.isOwner || target.brands?.[brandId]))) deny('invalid-argument', 'الشخص ده مش في فريق البراند.');
           chs[i] = { ...ch, owner: d.email ? String(d.email).toLowerCase() : null }; text = `مسؤول ${ch.type}: ${target?.name || d.email || 'محدش'}`;
         } else if (d.action === 'toggle') {
-          chs[i] = { ...ch, status: d.on === true ? (ch.info ? 'live' : 'pending') : 'off' }; text = `${ch.type}: ${d.on === true ? 'تشغيل' : 'إيقاف'}`;
+          chs[i] = { ...ch, status: d.on === true ? (ch.info ? (ch.info.waiting ? 'waiting' : 'live') : 'pending') : 'off' }; text = `${ch.type}: ${d.on === true ? 'تشغيل' : 'إيقاف'}`;
         } else if (d.action === 'remove') {
           if (ch.secretKey) deny('failed-precondition', 'القناة دي متوصلة. افصلها الأول وبعدين شيلها.');
           // ترقيم القنوات بيدخل في المفتاح المحفوظ ولينك التنبيهات، فالشيل من النص بيلخبط اللي بعدها

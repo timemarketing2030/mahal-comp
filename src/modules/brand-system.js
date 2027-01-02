@@ -60,7 +60,7 @@ export function systemView({ store, brand: b, redraw, refresh, onArchive }) {
     ops: {
       label: (ch, i, v) => { ch.label = v; save(`غيّر اسم قناة ${nameOf(ch)}`); },
       owner: (ch, i, v, who) => { ch.owner = v; save(`مسؤول ${nameOf(ch)}: ${who}`); },
-      toggle: async (ch, i, on) => { const put = v => { b.channels[i].status = v ? (ch.info ? 'live' : 'pending') : 'off'; return save(`${nameOf(ch)}: ${v ? 'تشغيل' : 'إيقاف'}`, true); };
+      toggle: async (ch, i, on) => { const put = v => { b.channels[i].status = v ? (ch.info ? (ch.info.waiting ? 'waiting' : 'live') : 'pending') : 'off'; return save(`${nameOf(ch)}: ${v ? 'تشغيل' : 'إيقاف'}`, true); };
         if (await put(on)) undoToast(`${nameOf(ch)}: ${on ? 'اشتغلت' : 'وقفت مؤقتًا'}`, () => put(!on)); },
       remove: (ch, i) => { b.channels.splice(i, 1); save(`شال قناة ${nameOf(ch)}`, true); },
     } };

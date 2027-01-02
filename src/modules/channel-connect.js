@@ -5,9 +5,10 @@ import { openLink } from '../core/open-link.js';
 import { uiAlert, uiConfirm, uiError } from '../core/dialog.js';
 import { CONNECTORS, CAPABILITY_LABELS, CONNECT_FIELDS } from '../connectors/index.js';
 import { guideBox } from '../connectors/guides.js';
+import { hungerAppBox, hungerWaiting } from './hunger-connect.js';
 
-export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', error: 'الربط فيه مشكلة', off: 'موقوفة' };
-export const STATUS_PILL = { pending: 'gray', live: 'green', error: 'red', off: 'gray' };
+export const CHANNEL_STATUS = { pending: 'مش متوصلة', live: 'متوصلة', waiting: 'مستنية التفعيل', error: 'الربط فيه مشكلة', off: 'موقوفة' };
+export const STATUS_PILL = { pending: 'gray', live: 'green', waiting: 'gray', error: 'red', off: 'gray' };
 // القنوات اللي السيرفر بيسحب منها (طلبات، أو حركات دفع وشحن للحسابات)
 const SYNCABLE = ['woocommerce', 'salla', 'trendyol', 'noon', 'amazon', 'tiktok_shop', 'moyasar', 'tabby', 'oto'];
 // رسالة الرجوع من صفحة موافقة منصة بيع (?ch=ok|err)
@@ -47,7 +48,7 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
       go.disabled = true; go.textContent = 'بيجرّب الربط…'; msg.textContent = ''; msg.className = 'small';
       try {
         const r = await store.call('connectChannel', { brandId: b.id, index: i, fields: vals });
-        Object.assign(ch, { status: 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
+        Object.assign(ch, { status: r.info?.waiting ? 'waiting' : 'live', info: r.info, lastError: null, lastCheck: new Date().toISOString() });
         if (r.sync && !r.sync.error) uiAlert(`✅ اتربطت. اتسحب ${r.sync.count} طلب.`);
         await redraw(); refresh();
       } catch (e) {
@@ -102,6 +103,7 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
         h('p', { class: 'muted small' }, 'أو بطريقة تانية:')) : null,
       h('p', { class: 'muted small', dir: 'auto' }, spec.help.replace('{brand}', b.id)),
       guideBox(ch.type, true),
+      ch.type === 'hungerstation' ? hungerAppBox({ store, b, admin, go }) : null,
       spec.fields.length ? h('div', { class: 'row' }, spec.fields.map(f => field(f.label, h('input', {
         type: 'text', class: f.secret ? 'masked' : '', name: 'mc_' + f.id + '_' + Math.random().toString(36).slice(2), placeholder: f.placeholder || '', autocomplete: 'one-time-code', 'data-lpignore': 'true', 'data-1p-ignore': 'true', spellcheck: 'false', dir: 'ltr',
         oninput: e => { vals[f.id] = e.target.value.trim(); },
@@ -121,20 +123,21 @@ export function channelRow(ch, i, { b, store, ops, team, redraw, refresh, admin 
         h('input', { value: ch.label || '', placeholder: 'اسم الحساب / الدومين', size: 16, onchange: e => ops.label(ch, i, e.target.value) }),
         c?.kind === 'sales' ? [' ', ownerSel()] : null),
       h('span', { class: 'chips' },
-        spec ? h('button', { class: st === 'live' ? '' : 'primary', onclick: openForm }, st === 'live' ? 'إعادة ربط' : 'ربط') :
+        spec ? h('button', { class: ['live', 'waiting'].includes(st) ? '' : 'primary', onclick: openForm }, ['live', 'waiting'].includes(st) ? 'إعادة ربط' : 'ربط') :
           h('small', { class: 'muted' }, c?.wait ? 'مستني بيانات الربط' : 'الربط بالـ API للمنصة دي لسه بيتبني'),
         st === 'live' && SYNCABLE.includes(ch.type) ? h('button', { class: 'link', onclick: async e => {
           e.target.disabled = true; e.target.textContent = 'بيسحب…';
           try { const r = await store.call('syncNow', { brandId: b.id, index: i }); r.error ? uiError(r.error) : uiAlert(`✅ اتسحب ${r.count} ${unit} جديد أو متعدّل.`); await redraw(); }
           catch (err) { uiError(err.message); e.target.disabled = false; e.target.textContent = 'اسحب دلوقتي'; }
         } }, 'اسحب دلوقتي') : null,
-        st === 'live' ? h('button', { class: 'link', onclick: async () => {
+        ['live', 'waiting'].includes(st) ? h('button', { class: 'link', onclick: async () => {
           if (!await uiConfirm(`تفصل ${c?.name}؟ المفاتيح هتتمسح من السيرفر.`, { ok: 'افصل', danger: true })) return;
           try { await store.call('disconnectChannel', { brandId: b.id, index: i }); ch.status = 'pending'; delete ch.info; await redraw(); refresh(); } catch (e) { uiError(e.message); }
         } }, 'فصل') : null,
         h('button', { class: 'link', title: 'إيقاف مؤقت: القناة ماتتحسبش في البراند', onclick: () => ops.toggle(ch, i, st === 'off') }, st === 'off' ? 'تشغيل' : 'إيقاف'),
         h('button', { class: 'x', title: 'شيل القناة', onclick: async () => { if (await uiConfirm(`تشيل ${c?.name || ch.type} من ${b.name}؟`, { ok: 'شيل القناة', danger: true })) ops.remove(ch, i); } }, '×'))),
     c?.wait ? h('p', { class: 'muted small' }, c.wait, ' لحد ما يتربط، اكتب مبيعاته في «يومية المبيعات».') : h('small', { class: 'muted' }, info || caps),
+    st === 'waiting' ? hungerWaiting(ch) : null,
     ch.lastSync ? h('small', { class: 'muted' }, ` · آخر سحب ${new Date(ch.lastSync).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })} (${ch.lastSyncCount || 0} ${unit})`) : null,
     ch.syncError ? h('small', { class: 'err', style: 'overflow-wrap:anywhere' }, ' ⚠️ ', ch.syncError, ch.syncErrorSince ? ` (من ${new Date(ch.syncErrorSince).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' })})` : null) : null,
     ch.lastError ? h('small', { class: 'err ch-err' }, ' ⚠️ ', ch.lastError) : null,

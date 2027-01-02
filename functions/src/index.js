@@ -23,6 +23,7 @@ import { normalizeWooOrder } from './normalize/woocommerce.js';
 import { normalizeSallaOrder, pickupChecks } from './normalize/salla.js';
 import { transactionsFor, hashPhone } from './normalize/order.js';
 import { TESTERS } from './connectors/index.js';
+import { hungerHook, hungerAppAct, APP_DOC as HUNGER_APP } from './hungerstation.js';
 import { syncChannel, syncAll, blockedByHost, canSync, readShared, resolveSecret, sallaQuick } from './sync.js';
 import * as acc from './accounting.js';
 import { DAILY_APPS } from './daily-model.js';
@@ -209,6 +210,12 @@ export const hooks = onRequest({ region: 'europe-west1', timeoutSeconds: 180 }, 
     catch (e) { console.error('wc-auth', e.message); res.status(400).send('rejected'); }
     return;
   }
+  // هنقرستيشن: عنوان واحد لكل البراندات، والبراند من رقم الفرع جوه اللينك
+  if (parts[0] === 'hungerstation') {
+    try { const r = await hungerHook({ db, WS, parts: parts.slice(1).map(x => decodeURIComponent(x)), method: req.method, body: req.body, authorization: req.get('authorization') }); res.status(r.status).json(r.body); }
+    catch (e) { console.error('hungerstation', e.message); res.status(500).json({ message: 'retry' }); } // بيعيدوا الإرسال
+    return;
+  }
   const [connector, brandId] = parts;
   const n = NORMALIZERS[connector];
   if (!n || !brandId) return res.status(404).send('unknown');
@@ -308,15 +315,17 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
     input = { accessToken: sh.token }; sharedDoc = sh.path; sharedKeys = sh.keys.join(', ');
   }
   let result;
-  try { result = await test(input, { brand }); }
+  try { result = await test(input, { brand: { ...brand, id: brandId }, hungerReady: ch.type === 'hungerstation' && !!(await db.doc(`${WS}/secrets/${HUNGER_APP}`).get()).data()?.secret }); }
   catch (e) {
     const msg = (e.userMessage || 'حصل خطأ وقت التجربة.') + (input !== fields && sharedKeys ? ` [المفتاح المحفوظ فيه: ${sharedKeys}]` : '');
     brand.channels[index] = { ...ch, status: ch.status === 'live' ? 'live' : 'error', lastCheck: new Date().toISOString(), lastError: msg };
     await ref.update({ channels: brand.channels });
     throw new HttpsError('failed-precondition', msg);
   }
+  // فرع كان شغال واتكتب تاني: يفضل متوصل
+  if (result.info.waiting && ch.status === 'live' && !ch.info?.waiting && result.info.vendors.every(v => ch.info?.vendors?.includes(v))) delete result.info.waiting;
   await db.doc(`${WS}/secrets/${key}`).set({ ...(sharedDoc ? { sharedDoc } : result.secret), ...(ch.type === 'salla' && prev.webhookSecret ? { webhookSecret: prev.webhookSecret } : {}), connector: ch.type, brandId, by: email, at: new Date() });
-  brand.channels[index] = { ...ch, status: 'live', secretKey: key, label: ch.label || result.info.account,
+  brand.channels[index] = { ...ch, status: result.info.waiting ? 'waiting' : 'live', secretKey: key, label: ch.label || result.info.account,
     info: result.info, lastCheck: new Date().toISOString(), lastError: null, connectedBy: email };
   await ref.update({ channels: brand.channels });
   await db.collection(`${WS}/events`).add({ type: 'brand', text: `${brand.name}: ربط ${ch.type} (${result.info.account})`, brandId, by: email, at: new Date() });
@@ -324,6 +333,14 @@ export const connectChannel = onCall({ region: 'europe-west1', timeoutSeconds: 3
   // أول سحب على طول (آخر 90 يوم)
   const sync = canSync(ch.type) ? await syncChannel(db, WS, brandId, index, 60e3) : null;
   return { ok: true, info: result.info, sync };
+});
+
+// تسجيل المنصة عند هنقرستيشن (مرة واحدة لكل البراندات). مالك البراند بيعرف بس لو جاهز
+export const hungerApp = onCall({ region: 'europe-west1', timeoutSeconds: 60 }, async req => {
+  const who = req.data?.brandId ? await requireConnector(req.auth, req.data.brandId) : { email: await requireAdmin(req.auth), admin: true };
+  try { return await hungerAppAct({ ref: db.doc(`${WS}/secrets/${HUNGER_APP}`), data: req.data, admin: who.admin, url: `${HOOKS_URL}/hungerstation`,
+    log: text => db.collection(`${WS}/events`).add({ type: 'brand', text, by: who.email, at: new Date() }) }); }
+  catch (e) { throw new HttpsError('failed-precondition', e.message); }
 });
 
 export const disconnectChannel = onCall({ region: 'europe-west1' }, async req => {

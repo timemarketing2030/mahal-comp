@@ -3,13 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../src/daily-model.js';
 import { summarize } from '../src/accounting.js';
-import { CONNECTORS } from '../../src/connectors/index.js';
+import { CONNECTORS, CONNECT_FIELDS } from '../../src/connectors/index.js';
 
 const DAY = '2027-01-02', run = o => summarize({ from: DAY, to: DAY, ...o });
 const e = (source, orders, total, x = {}) => ({ date: DAY, branch: 'main', source, orders, total, ...x });
 
-test('كل تطبيق توصيل ليه موصّل بيقول المطلوب للربط', () => {
-  for (const id of D.DAILY_APPS) { assert.equal(CONNECTORS[id].kind, 'sales'); assert.ok(CONNECTORS[id].wait); assert.equal(CONNECTORS[id].for, 'daysales'); }
+test('كل تطبيق توصيل ليه موصّل: خانة ربط، أو المطلوب عشان يتربط', () => {
+  for (const id of D.DAILY_APPS) { assert.equal(CONNECTORS[id].kind, 'sales'); assert.ok(CONNECTORS[id].wait || CONNECT_FIELDS[id]); assert.equal(CONNECTORS[id].for, 'daysales'); }
 });
 
 test('الأرقام المكتوبة: عربي وفواصل، والفاضي مش صفر، والغلط بيترفض', () => {
