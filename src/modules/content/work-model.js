@@ -1,6 +1,7 @@
 // شغل القطعة اللي خلص (الصورة أو الفيديو النهائي) من ملفاتها: اللي ظاهر دلوقتي بس، واللي اتبدّل بيختفي. من غير واجهة عشان يتجرب.
 import { embedUrl } from '../../shared/task-files.js';
 import { linksOf, refAsk, refKey, refLinks } from '../../shared/ref-link.js';
+import { noDesign } from './times.js';
 import { lightOf, noFull, recentErr, working } from '../../core/light-media.js';
 
 const DRIVE = 'https://drive.google.com';
@@ -107,5 +108,7 @@ export function lookOf(p) {
   return null;
 }
 // المرحلة الجاية لو القطعة اتسلّمت (زي saveFields على السيرفر)، والناقص قبلها لو فيه
-export const nextStage = p => ({ new: 'brief', brief: 'review', review: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', script_ok: String(p.needs_shoot) === 'لا' ? 'edit' : 'shoot', shoot: 'raw_ok', raw_ok: 'edit', edit: p.campaign ? 'camp_ok' : 'final_ok', final_ok: 'ready', camp_ok: 'camp_ready', camp_ready: 'camp_done', ready: 'published' })[p.stage] || '';
+// بعد الاعتماد: التصوير، وإلا الستوري جاهز للنشر على طول، وإلا التصميم (نفس afterOk في السيرفر)
+const afterOk = p => String(p.needs_shoot) !== 'لا' ? 'shoot' : noDesign(p) ? 'ready' : 'edit';
+export const nextStage = p => ({ new: 'brief', brief: 'review', review: afterOk(p), script_ok: afterOk(p), shoot: 'raw_ok', raw_ok: noDesign(p) ? 'ready' : 'edit', edit: p.campaign ? 'camp_ok' : 'final_ok', final_ok: 'ready', camp_ok: 'camp_ready', camp_ready: 'camp_done', ready: 'published' })[p.stage] || '';
 export const missingFor = p => ({ brief: !(p.brief && p.script) && 'البريف والسيناريو', shoot: !(p.files_link || rawFiles(p).length) && 'ملفات التصوير', edit: !workFiles(p).length && 'الملف النهائي', ready: !p.post_link && 'لينك المنشور', new: !p.product && 'المنتج' })[p.stage] || '';

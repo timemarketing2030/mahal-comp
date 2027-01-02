@@ -11504,4 +11504,7 @@ export const WORDS = [
   ["مفيش قطع مستنية اعتماد دلوقتي","No pieces are waiting for approval now"],
   ["دوس على المكان اللي عايزه يتعدّل واكتب عنده","Tap the spot you want changed and write there"],
   ["📍 أول ما صورة الشغل تترفع هتقدر تعلّم عليها من هنا.","📍 Once the work image is uploaded, you can mark it from here."],
+  ["{0} ستوري جاهز للنشر على طول","{0} stories ready to publish right away"],
+  ["وفيه {0} عند التصوير، هيتضافوا هنا بعد ما يتصوّروا.","{0} still being filmed. They’ll be added here once filming is done."],
+  ["مستنية التصوير، وهتفتح لوحدها لما يخلص","Waiting for filming. Reopens by itself when it’s done"],
 ];

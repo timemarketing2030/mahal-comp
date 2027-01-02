@@ -48,9 +48,9 @@ test('المحرك: ميعاد لكل خطوة، والاعتماد بيوزّع
   assert.equal(at('b1-shoot', 's').due, '2026-12-28'); assert.equal(at('b3-edit', 'd').due, '2027-01-05'); assert.equal(at('b2-shoot', 's'), undefined);
   assert.equal(W.length, 1 + 1 + 3 + 3); // تصوير واحد واعتماده + 3 تصميم + 3 اعتماد
   assert.equal(at('b1-raw_ok', 'a').due, '2026-12-29');
-  // أول مرة: كله بيتعمل وكل واحد بيتبلّغ بمواعيده كلها. تاني مرة: مفيش جديد ولا إشعار
-  const a = diffTasks(W, [], 'b', '2026-12-27', 1); assert.equal(a.create.length, 4); assert.equal(a.tell['a@x.test'], undefined); // الاعتماد مابينزلش وهي لسه في التصوير والتصميم
-  assert.equal(a.tell['d@x.test'].length, 3); assert.match(tellText(a.tell['d@x.test'], 'براند').body, /الأربع 30\/12\n.*السبت 2\/1/);
+  // أول مرة: كله بيتعمل (المونتاج بيستنى التصوير) وكل واحد بيتبلّغ بمواعيده كلها. تاني مرة: مفيش جديد ولا إشعار
+  const a = diffTasks(W, [], 'b', '2026-12-27', 1); assert.equal(a.create.length, 3); assert.equal(a.tell['a@x.test'], undefined); // الاعتماد مابينزلش وهي لسه في التصوير والتصميم
+  assert.equal(a.tell['d@x.test'].length, 2); assert.match(tellText(a.tell['d@x.test'], 'براند').body, /السبت 2\/1\n.*التلات 5\/1/);
   const b = diffTasks(W, a.create, 'b', '2026-12-27', 1); assert.deepEqual([b.create.length, b.patch.length, Object.keys(b.tell).length], [0, 0, 0]);
   // علّمها «خلصت» والشغل واقف: بترجع مفتوحة
   const c = diffTasks(W, a.create.map(t => ({ ...t, done: t.id === at('b1-shoot', 's').id })), 'b', '2026-12-27', 1); assert.equal(c.patch.length, 1); assert.equal(c.patch[0].up.done, false); assert.ok(c.tell['s@x.test'][0].back);
@@ -158,4 +158,21 @@ test('الاعتماد: بيبان لما القطعة توصله، وأول م�
   have.push({ ...mine('a', 'b2-final_ok'), id: 'plan~b~2027-01~b3-final_ok~a@x.test', done: false, approvedAt: null, note: null }); sync();
   assert.deepEqual([mine('a', 'b3-final_ok').cancelled, mine('a', 'b3-final_ok').approvedAt], [true, null]);
   move('M2701-03', '', 'final_ok'); sync(); assert.deepEqual([mine('a', 'b3-final_ok').done, mine('a', 'b3-final_ok').cancelled], [false, false]);
+});
+
+test('الستوري مابيروحش للمصمم، والريل بيدخل مهمته بعد التصوير بس، والعدد بالنوع', () => {
+  const B = base.map(x => x.id === 'team__a@x.test' ? { ...x, v: ['a@x.test', 'a', 'approver,reviewer', 'نعم'] } : x), yes = { month: '2027-01', decision: 'approve' };
+  const l = [{ date: '2027-01-03', type: 'ريل', idea: 'ريل', shoot: 'تصوير' }, { date: '2027-01-04', type: 'بوست', idea: 'بوست', shoot: 'تصميم' }, { date: '2027-01-05', type: 'ستوري', idea: 'ستوري', shoot: 'تصميم' }, { date: '2027-01-15', type: 'ريل', idea: 'ريل 2', shoot: 'تصوير' }];
+  let d = step(step(B, 'planUpload', { month: '2027-01', rows: l }, 'w', '2026-12-08'), 'planDecide', yes, 'a', '2026-12-12');
+  assert.deepEqual(ideas(d).map(i => i.stage), ['shoot', 'edit', 'ready', 'shoot']);
+  const want = x => planTasks(x, {}, 'b', '2026-12-13').filter(t => t.id.includes('-edit~d@'));
+  let w = want(d); assert.match(w[0].title, /دفعة 1 .*\(1 بوست\)/); assert.match(w[0].details, /1 ريل عند التصوير/); assert.ok(!w[0].details.includes('ستوري')); assert.equal(w[1].left, 0);
+  let r = diffTasks(w, [], 'b', '2026-12-13', 1); assert.deepEqual(r.create.map(t => t.id.split('~')[3]), ['b1-edit']); // دفعة كلها ريلز لسه ماتصورتش: مفيش مهمة
+  const old = { ...w[1], id: w[1].id, done: false, ref: { kind: 'plan' } }; r = diffTasks(w, [old], 'b', '2026-12-13', 1); const up = r.patch.find(p => p.id === old.id).up; assert.deepEqual([up.cancelled, up.approvedAt], [true, null]);
+  const id = ideas(d)[3].id; d = step(d, 'advance', { id, fields: { files_link: 'https://drive.google.com/file/d/abc1234/view' } }, 's', '2026-12-20'); d = step(d, 'advance', { id, fields: {} }, 'a', '2026-12-20');
+  w = want(d); assert.match(w[1].title, /\(1 ريل\)/); assert.equal(w[1].left, 1);
+  // ستوري كان عند المصمم من قبل: بيتنقل لوحده من غير ما مواعيد الباقي تتغيّر
+  const cols = ideas(d), sid = cols[2].id, was = d.map(x => x.v?.[0] === sid ? { ...x, v: x.v.map(c => c === 'ready' ? 'edit' : c) } : x), dl = cols[1].deadlines.edit;
+  assert.equal(ideas(was)[2].stage, 'edit'); const now = step(was, 'planRetime', { month: '2027-01', stories: true }, 'a', '2026-12-28'); assert.equal(ideas(now)[2].stage, 'ready'); assert.equal(ideas(now)[1].deadlines.edit, dl);
+  assert.equal(T.batchProgress(ideas(now), '2026-12-28').reduce((a, b) => a + b.edit.n, 0), 3);
 });

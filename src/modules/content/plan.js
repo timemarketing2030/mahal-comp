@@ -128,7 +128,7 @@ export async function render(ctx) {
             })),
             ...B.list.map((b, i) => { const l = items.filter(x => TM.batchOf(x, N) === i + 1), sh = l.filter(x => String(x.needs_shoot) !== 'لا').length;
               return box('', `دفعة ${i + 1} (نشر ${TM.rangeText(i, N)})`, ...(items.length && !l.length ? [h('div', { class: 'small muted' }, 'مفيش قطع في الأيام دي')]
-                : [!items.length || sh ? line('🎥 التصوير', b.shoot, who('shooter')) : null, line('🎨 التصميم', b.edit, who('designer'))])); })),
+                : [!items.length || sh ? line('🎥 التصوير', b.shoot, who('shooter')) : null, !items.length || l.some(x => !TM.noDesign(x)) ? line('🎨 التصميم', b.edit, who('designer')) : null])); })),
           B.late ? h('div', { class: 'small muted', style: 'margin-top:8px' }, `المواعيد العادية عدّت، فالأيام الباقية متقسمة على ${TM.batchesWord(N)}. المواعيد دي لو الخطة اتعتمدت النهارده، وكل قطعة بتخلص قبل يوم نشرها.`) : null);
       };
       const batchCard = items => {
@@ -140,7 +140,7 @@ export async function render(ctx) {
           if (!await uiConfirm(`توزّع مواعيد خطة ${M.monthName(month)} من جديد؟\nاللي لسه ماخلصش بس هو اللي ميعاده هيتغيّر:\n` + B.list.map((b, i) => `دفعة ${i + 1}: التصوير ${dm(b.shoot)}، والتصميم ${dm(b.edit)}`).join('\n') + '\nوأي قطعة نشرها أقرب من كده بتخلص قبل يوم نشرها.', { ok: 'وزّع المواعيد' })) return;
           re.disabled = true; try { const r = await api('planRetime', { month }); toast(`اتوزّعت مواعيد ${r.changed} قطعة ✓`); await draw(); } catch (e) { re.disabled = false; msg.textContent = '⚠️ ' + e.message; } };
         return h('div', { class: 'card' }, h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center' }, h('strong', { style: 'flex:1' }, `⏰ التنفيذ على ${TM.batchesWord(N)}`), re ? h('div', { class: 'ff-files' }, re) : null),
-          h('div', { class: 'sc-weeks' }, bs.filter(b => b.edit.n).map(b => box(b.edit.done === b.edit.n ? ' ok' : b.shoot.late || b.edit.late ? ' short' : '', `دفعة ${b.n}`, part('🎥 التصوير', b.shoot, who('shooter')), part('🎨 التصميم', b.edit, who('designer'))))), msg);
+          h('div', { class: 'sc-weeks' }, bs.filter(b => b.edit.n || b.shoot.n).map(b => box(b.edit.done === b.edit.n && b.shoot.done === b.shoot.n ? ' ok' : b.shoot.late || b.edit.late ? ' short' : '', `دفعة ${b.n}`, part('🎥 التصوير', b.shoot, who('shooter')), part('🎨 التصميم', b.edit, who('designer'))))), msg);
       };
 
       const pimg = p => { if (!p?.img) return h('span', { class: 'pl-pimg pl-noimg' }, '🏷️'); const i = h('img', { class: 'pl-pimg', src: p.img, loading: 'lazy', alt: '' }); i.addEventListener('error', () => { i.style.visibility = 'hidden'; }, { once: true }); return i; };
