@@ -7,6 +7,7 @@ import { remoteDb } from '../../core/remote.js';
 import { STAGES, OFF_STAGES, piecesFrom } from './mine.js';
 import { weeksCard } from './score.js';
 import { look } from './work.js';
+import { storiesCard } from './stories.js';
 
 const ICON = { يوتيوب: '▶️', فيسبوك: '📘', إنستجرام: '📸', 'تيك توك': '🎵', سناب: '👻' };
 const pad = n => String(n).padStart(2, '0');
@@ -65,7 +66,7 @@ function directRow(p, act, can) {
 }
 
 export async function render(ctx) {
-  const { store, brand } = ctx, sched = await scheduleCard(ctx);
+  const { store, brand } = ctx, [story, days] = await Promise.all([storiesCard(ctx), scheduleCard(ctx)]), sched = h('div', {}, story, days);
   // أي طريق فيهم واقع مايوقفش التاني
   const [one, dir] = await Promise.allSettled(['oneup', 'socialPublish'].map(fn => store.call(fn, { action: 'accounts', brandId: brand.id })));
   if (one.reason && dir.reason) return h('div', {}, sched, card('النشر على السوشيال', h('p', { class: 'small err' }, '⚠️ ' + one.reason.message)));

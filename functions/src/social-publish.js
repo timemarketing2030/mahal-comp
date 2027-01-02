@@ -99,7 +99,7 @@ export function privateIp(ip) {
   return !/^[23]/.test(ip); // العناوين العامة في IPv6 كلها بتبدأ بـ 2 أو 3
 }
 // اللينك بيكتبه عضو في الفريق، فالسيرفر مايفتحش بيه أي عنوان داخلي، ولا حتى بتحويلة
-async function openUrl(url, { fetchFn = fetch, lookup = dnsLookup } = {}) {
+export async function openUrl(url, { fetchFn = fetch, lookup = dnsLookup } = {}) {
   for (let i = 0; i < 6; i++) {
     const u = new URL(url), host = u.hostname.replace(/^\[|\]$/g, '');
     if (u.protocol !== 'https:') throw new Error('اللينكات لازم تبدأ بـ https.');
@@ -444,13 +444,15 @@ export function publisher({ db, WS, bucket, token, notify, clear = async () => {
         if (Object.values(targets).some(t => OPEN.includes(t.status))) return tx.update(ref, { targets });
         const s = summary(targets); tx.update(ref, { targets, ...s, mediaUntil: iso(now + (s.status === 'published' ? 2 : 30) * DAY) }); });
     },
-    async schedule(input, who) {
-      const post = buildPost(input, await accounts(input.brandId)), ref = col.doc(), id = ref.id;
+    // fixedId: رقم ثابت للمنشور (ستوري الخطة)، فلو النداء اتكرر نفس المنشور مايتعملش مرتين
+    async schedule(input, who, fixedId = null) {
+      const post = buildPost(input, await accounts(input.brandId)), ref = fixedId ? col.doc(fixedId) : col.doc(), id = ref.id;
+      if (fixedId && (await ref.get()).exists) return { id };
       let media;
       try { media = await storeMedia(id, post, bucket(), { fetchFn, lookup }); checkMedia(post, media); }
       catch (e) { if (post.urls.length) await dropMedia(id, bucket()).catch(() => {}); throw e; }
       const { urls, draft, ...rec } = post, now = Date.now();
-      await ref.set({ ...rec, media, brandId: input.brandId, by: who.email, byName: who.name, at: iso(now), runAt: rec.when, due: draft ? null : rec.when, mediaUntil: draft ? iso(now + 60 * DAY) : null });
+      await ref[fixedId ? 'create' : 'set']({ ...rec, media, brandId: input.brandId, by: who.email, byName: who.name, at: iso(now), runAt: rec.when, due: draft ? null : rec.when, mediaUntil: draft ? iso(now + 60 * DAY) : null });
       await log(input.brandId, who.email, `النشر المباشر: ${draft ? 'مسودة' : 'جدولة'} ${localOf(rec.when)} على ${Object.values(rec.targets).map(t => `${NET_AR[t.net]} ${t.name}`).join('، ')}`);
       if (!draft) await openHands(id, { ...rec, media, brandId: input.brandId });
       return { id };

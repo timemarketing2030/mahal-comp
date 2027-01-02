@@ -20,6 +20,7 @@ import { editTurn, pieceClosed } from '../../shared/piece-chat.js';
 import { uiConfirm, uiError, uiPrompt } from '../../core/dialog.js';
 import { monthName } from './plan-model.js';
 import { noDesign } from './times.js';
+import { autoStory } from './stories.js';
 
 // نفس مراحل الاستوديو (logic.js STAGES): المرحلة ← الدور المسؤول
 export const STAGES = {
@@ -345,7 +346,7 @@ export async function render(ctx) {
       const ideas = await readIdeas(); shown = signOf(ideas); readAt = Date.now();
       const today = new Date(Date.now() + 3 * 36e5).toISOString().slice(0, 10);
       const live = ideas.filter(p => STAGES[p.stage] && !(p.snooze_until && String(p.snooze_until).slice(0, 10) > today));
-      const mine = live.filter(canDo);
+      const mine = live.filter(p => canDo(p) && !autoStory(ctx.brand, p, today));
       const late = p => { const d = p.deadlines?.[p.stage]; return d && String(d).slice(0, 10) < today; };
       const card = p => cell(p, { late: late(p), day: p.publish_date ? 'نشر ' + String(p.publish_date).slice(8, 10).replace(/^0/, '') + '/' + String(p.publish_date).slice(5, 7).replace(/^0/, '') : '',
         sub: [late(p) ? '⏰ متأخر' : '', STAGES[p.stage][0], p.content_type, days(p.stage_since) ? `عندك من ${days(p.stage_since)} يوم` : '', origin(p) === 'team' ? '💡 ' + String(p.created_by_name || 'الفريق') : ''].filter(Boolean).join(' · '), note: p.review_note ? '↩️ ' + String(p.review_note).slice(0, 120) : '' });
