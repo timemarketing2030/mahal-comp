@@ -26,7 +26,7 @@ test('أسماء المراحل هي نفسها اللي في الاستوديو
 test('أسماء خطوات المنتج هي نفسها اللي في الرحلة', () => {
   const j = readFileSync(new URL('../src/journey.js', import.meta.url), 'utf8'), own = readFileSync(new URL('../src/team-work.js', import.meta.url), 'utf8');
   const names = [...own.slice(own.indexOf('const STEP ='), own.indexOf('const logOf')).matchAll(/'([^']*[\u0600-\u06ff][^']*)'/g)].map(m => m[1]);
-  assert.equal(names.length, 6); for (const n of names) assert.ok(j.includes(`name: '${n}'`), n);
+  assert.equal(names.length, 7); for (const n of names) assert.ok(j.includes(`name: '${n}'`), n);
 });
 test('الحركات: خطوة رجعت وخلصت تاني = تعديل، والمقال والبوليصات', () => {
   const back = new Set(), ev = text => eventWork({ type: 'products', brandId: 'a', text }, back)?.[0];
