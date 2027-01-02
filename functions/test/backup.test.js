@@ -67,3 +67,28 @@ test('الباك أب مافيهوش اسم براند ولا قسم متثبّ�
   const src = readFileSync(new URL('../src/backup.js', import.meta.url), 'utf8') + readFileSync(new URL('../src/backup-model.js', import.meta.url), 'utf8');
   assert.ok(!/ajdad|broaq|أجداد/i.test(src));
 });
+
+test('كل براند باك أبه عنده: مهامه وأحداثه وقنواته في شيته، وباك أب المنصة للعام والمحادثات الخاصة', () => {
+  const g = new Map([['tasks', { rel: 'tasks', docs: [{ id: 1, data: { brandId: 'a' } }, { id: 2, data: {} }, { id: 3, data: { brandId: 'old' } }] }],
+    ['chats/*/messages', { rel: 'chats/*/messages', docs: ['b~a', 'bm~a~content', 'all', 'dm~x@x~y@y', 'g~abcdef1'].map(c => ({ id: c, path: `chats/${c}/messages/m`, data: { brandId: 'a' } })) }], ['members', { rel: 'members', docs: [{ id: 'x', data: { brandId: 'a' } }] }]]);
+  const ids = l => l.map(x => x.docs.map(d => d.id));
+  assert.deepEqual(ids(B.pick(g, { brandId: 'a' })), [[1], ['b~a', 'bm~a~content']]);
+  assert.deepEqual(ids(B.pick(g, { not: new Set(['a']) })), [[2, 3], ['all', 'dm~x@x~y@y', 'g~abcdef1'], ['x']]);
+  const st = { sheet: { id: 's' }, copySheet: { id: 'c' } };
+  assert.equal(B.brandSheet({ storage: { ...st, drive: {} } }).id, 'c'); assert.equal(B.brandSheet({ storage: { ...st, drive: { backup: false } } }).id, 's'); assert.equal(B.brandSheet({ storage: st }).id, 's'); assert.equal(B.brandSheet({}), null);
+});
+
+test('باك أب البراند الرابط درايفه بيتكتب هناك بس، ولو درايفه ماردّش بيتكتب عندنا', async () => {
+  const { write, backupCode } = await import('../src/backup.js');
+  const built = hide => ({ tabs: [{ tab: 't1', rows: [[1]] }, { tab: 'حساب', rows: [[2]] }], index: [{ tab: 't1', rows: 1 }, { tab: 'حساب', rows: 1 }], sheetId: 'S', copy: 'C', hide: new Set(hide) });
+  const go = async (b, driveOk) => { const c = [], d = [], names = p => p.tabs.map(t => t.tab).slice(1); let saved;
+    await write('x', b, { relay: async p => { c.push(...names(p)); return { ok: true }; }, drive: async (_i, p) => { d.push(...names(p)); return driveOk ? { ok: true } : { ok: false, error: 'واقع' }; }, save: async x => { saved = x; } }); return { c, d, saved }; };
+  let r = await go(built([]), true); assert.deepEqual([r.c, r.d, r.saved.ok, r.saved.where], [[], ['t1', 'حساب'], true, 'drive']);
+  r = await go(built(['حساب']), true); assert.deepEqual([r.c, r.d], [['حساب'], ['t1']]);
+  r = await go(built([]), false); assert.deepEqual([r.c, r.saved.ok, r.saved.where, r.saved.copy.ok], [['t1', 'حساب'], true, 'central', false]);
+  r = await go({ ...built([]), sheetId: null }, false); assert.equal(r.saved.ok, false); assert.equal(r.saved.error, 'واقع');
+  // نسخة الأكواد: مرة لكل إصدار
+  let doc = { folder: { id: 'F' } }; const ups = [], ref = { get: async () => ({ data: () => doc }), set: async x => { doc = { ...doc, ...x }; } };
+  const opt = { ref, fetchFn: async u => ({ ok: true, text: async () => "APP_VERSION = '1.2.3'", arrayBuffer: async () => new ArrayBuffer(9) }), relay: async p => { ups.push(p); return p.action === 'uploadStart' ? { ok: true, url: 'u' } : { ok: true, done: true, file: { webViewLink: 'L' } }; } };
+  await backupCode(opt); await backupCode(opt); assert.equal(ups.length, 2); assert.equal(ups[0].name, 'Mahal Comp 1.2.3.zip'); assert.deepEqual([doc.code.ok, doc.code.url], [true, 'L']);
+});

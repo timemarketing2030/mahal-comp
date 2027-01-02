@@ -96,7 +96,7 @@ export function brandDrive({ db, WS, HttpsError, log, notifyUsers, afterLink = a
     async driveBackup(b, d, by) {
       const brand = await brandOf(b), on = d.on === true; if (!brand.storage?.drive) no('الدرايف مش مربوط.');
       await bref(b).update({ 'storage.drive.backup': on }); refresh(b);
-      await log(`${brand.name || b}: ${on ? 'نسخة الباك أب بقت تنزل على درايف البراند كمان' : 'نسخة الباك أب اتقفلت على درايف البراند'}`, b, by);
+      await log(`${brand.name || b}: ${on ? 'باك أب البراند بقى ينزل على درايفه' : 'باك أب البراند رجع ينزل على درايف المنصة'}`, b, by);
       return { ok: true };
     },
     async driveStop(b, _d, by) { const m = (await moves.ref(b).get()).data(); if (busy(m)) { await moves.stop(b); await log('وقّف نسخ ملفات الدرايف', b, by); } return { ok: true }; },
