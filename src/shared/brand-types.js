@@ -8,7 +8,7 @@ import { cleanLang } from './lang.js';
 export const BRAND_TYPES = [
   { id: 'store', icon: '🛒', name: 'متجر إلكتروني', hint: 'بيبيع منتجات أونلاين وبيشحنها', modules: ['orders', 'products', 'stock', 'fulfillment', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
   { id: 'factory', icon: '🏭', name: 'مصنع', hint: 'بيصنّع ويبيع، وعنده طلبات تصنيع', modules: ['orders', 'products', 'stock', 'factory', 'fulfillment', 'content', 'inbox', 'seo', 'sales', 'accounting'] },
-  { id: 'restaurant', icon: '🍽️', name: 'مطعم', hint: 'منيو وطلبات، من غير بوليصات شحن', modules: ['orders', 'products', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
+  { id: 'restaurant', icon: '🍽️', name: 'مطعم', hint: 'مبيعات الفرع وتطبيقات التوصيل، ومنيو ومحتوى', modules: ['daysales', 'orders', 'products', 'content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
   { id: 'agency', icon: '📣', name: 'وكالة إعلانية', hint: 'محتوى وحملات وسيو، ومتابعة عملاء', modules: ['content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },
   { id: 'charity', icon: '🤲', name: 'جمعية خيرية', hint: 'محتوى وحملات وحسابات، من غير بيع', modules: ['content', 'inbox', 'ads', 'seo', 'accounting'] },
   { id: 'services', icon: '🧰', name: 'خدمات', hint: 'بيقدّم خدمة وبيتابع عملاء، من غير منتجات تتشحن', modules: ['content', 'inbox', 'ads', 'seo', 'sales', 'accounting'] },

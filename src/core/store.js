@@ -75,6 +75,7 @@ function demoStore() {
     async backupStatus() { return Object.entries(db.backup || {}).map(([id, v]) => ({ id, ...v })); },
     async mdocs(brandId, mod, coll) { return Object.entries(db.m?.[brandId]?.[mod]?.[coll] || {}).map(([id, v]) => ({ id, ...v })); },
     async mdoc(brandId, mod, coll, id) { const v = db.m?.[brandId]?.[mod]?.[coll]?.[id]; return v ? { id, ...v } : null; },
+    async mrange(brandId, mod, coll, field, from, to) { return (await this.mdocs(brandId, mod, coll)).filter(d => d[field] >= from && d[field] <= to); },
     async mwhere(brandId, mod, coll, field, value) { return (await this.mdocs(brandId, mod, coll)).filter(d => field.split('.').reduce((x, k) => x?.[k], d) === value); },
     async setMdoc(brandId, mod, coll, id, data) { (((db.m ||= {})[brandId] ||= {})[mod] ||= {})[coll] ||= {}; db.m[brandId][mod][coll][id] = { ...db.m[brandId][mod][coll][id], ...data, at: new Date().toISOString(), by: user?.email }; save(); },
     async tasks(email) { return db.tasks.filter(t => t.assignee === email); },
@@ -251,7 +252,8 @@ function demoStore() {
           const fees = (await this.mdocs(id, 'accounting', 'config').catch(() => [])).find(d => d.id === 'fees') || {};
           const adsDays = db.m?.[id]?.ads?.daily || {};
           const attrib = await this.mdocs(id, 'accounting', 'attrib').catch(() => []);
-          const s = A.summarize({ orders, costs, adsDays, attrib, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id, { currency: b.currency || 'SAR', perSar: db.payrollSet?.perSar || {} })], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
+          const daily = await this.mdocs(id, 'daysales', 'days');
+          const s = A.summarize({ daily, taxPct: b.modules?.daysales?.taxPct, orders, costs, adsDays, attrib, expenses: [...expenses, ...A.payrollExpenses(db.payroll || [], id, { currency: b.currency || 'SAR', perSar: db.payrollSet?.perSar || {} })], settings: b.modules?.accounting || {}, fees, from: data.from, to: data.to });
           return { brandId: id, name: b.name, currency: b.currency || 'SAR', costCount: costs.length, ...s };
         }));
         return { from: data.from, to: data.to, brands, combined: brands.length > 1 ? { currencies: [...new Set(brands.map(b => b.currency))], ...A.combine(brands) } : null };
@@ -627,6 +629,7 @@ async function firebaseStore() {
     async mdocs(brandId, mod, coll) { return all(ws('brands', brandId, 'm', mod, coll)); },
     async mdoc(brandId, mod, coll, id) { const s = await fs.getDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id))); return s.exists() ? { id: s.id, ...s.data() } : null; },
     // قراية بشرط واحد (لما القواعد بتسمح للشخص بجزء من المجموعة بس، زي «المتعين له»)
+    async mrange(brandId, mod, coll, field, from, to) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '>=', from), fs.where(field, '<=', to)); },
     async mwhere(brandId, mod, coll, field, value) { return all(ws('brands', brandId, 'm', mod, coll), fs.where(field, '==', value)); },
     async setMdoc(brandId, mod, coll, id, data) { await fs.setDoc(fs.doc(db, ws('brands', brandId, 'm', mod, coll, id)), { ...data, at: new Date().toISOString(), by: auth.currentUser?.email?.toLowerCase() || null }, { merge: true }); },
     // قاعدة قسم كاملة لشاشة بتكتب استعلاماتها بنفسها (المبيعات): db = مستند القسم، فأي collection/doc جواه بيبقى تحت brands/<b>/m/<mod>/…

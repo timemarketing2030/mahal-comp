@@ -9,6 +9,7 @@
 //   actuals/<provider>_<id>       { kind: payment|shipping, refs, fee, cost, carrier } من ميسر/OTO/تيك توك: الرقم الفعلي بيغلب التقدير (ledgers.js)
 // الملف ده حسابات بس (من غير Firebase) عشان يتختبر ببيانات وهمية.
 import { actualsIndex } from './ledgers.js';
+import { BRANCH, DAILY_APPS, TAX_PCT, pct } from './daily-model.js';
 
 export const EXPENSE_CATEGORIES = {
   salaries: 'رواتب', rent: 'إيجار', packaging: 'تغليف', shipping: 'شحن', subscriptions: 'اشتراكات وبرامج',
@@ -128,7 +129,7 @@ export const CHANNEL_DEFAULTS = {
   amazon: { pct: 15, fixed: 0, min: 1, label: 'أمازون — 15% (أغلب الأقسام، أقل عمولة 1 ر.س). راجع نسبة قسم منتجاتك',
     src: 'https://m.media-amazon.com/images/G/41/SA_Referral_Fee_Campaign/Amazonsa_NewSellersFeeReductionTermsandConditionsEnglish.pdf' },
 };
-export const MARKETPLACES = ['amazon', 'noon', 'trendyol', 'tiktok'];
+export const MARKETPLACES = ['amazon', 'noon', 'trendyol', 'tiktok', ...DAILY_APPS];
 export function channelRule(o, fees) {
   const r = fees?.channels?.[o?.channel];
   const d = CHANNEL_DEFAULTS[o?.channel];
@@ -199,7 +200,7 @@ export function orderSource(o, { att, inf, firstTime }) {
   return { src: 'store' };
 }
 
-export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, actuals = [], attrib = [], infCoupons = [], priorCustomers = [], from, to }) {
+export function summarize({ orders = [], costs = [], adsDays = {}, expenses = [], settings = {}, fees = {}, actuals = [], attrib = [], infCoupons = [], priorCustomers = [], daily = [], taxPct = TAX_PCT, from, to }) {
   const att = attribIndex(attrib);
   const byRep = {}, bySource = {}, byInf = {};
   const inf = new Map((infCoupons || []).filter(x => x?.code).map(x => [String(x.code).toUpperCase(), x]));
@@ -215,6 +216,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
   let noItems = 0, excluded = 0;
   // صافي كل قناة قبل الإعلانات والمصاريف (دول على البراند كله)
   const byChannel = {};
+  const direct = new Set(); // يوم وقناة جالهم طلبات من الربط المباشر
   // منتجات وهمية (زي منتج بيتعمل بيه طلب بريال عشان البوليصة): الطلب اللي كل منتجاته منها مابيدخلش الحسابات خالص
   const skip = skipSet(settings);
   for (const o of orders) {
@@ -222,6 +224,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
     if (isMirror(o, skip)) { excluded++; continue; }
     const row = days[riyadhDay(o.createdAt)];
     if (!row) continue;
+    direct.add(row.date + '|' + o.channel);
     if (o.status === 'refunded') { row.refunds += +o.total || 0; row.refundOrders++; continue; }
     if (!isSale(o)) continue;
     const total = +o.total || 0, tax = +o.tax || 0, refunded = Math.abs(+o.refunded || 0);
@@ -271,6 +274,7 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
       x.qty += m.qty; x.orders++; missing.set(m.key, x);
     }
   }
+  const hand = addDaily({ daily, days, direct, byChannel, bySource, settings, fees, taxPct });
   for (const row of Object.values(days)) {
     row.ads = adsSpend(adsDays[row.date]);
     row.expByCat = expensesForDay(expenses, row.date);
@@ -287,7 +291,31 @@ export function summarize({ orders = [], costs = [], adsDays = {}, expenses = []
   for (const [k, v] of Object.entries(deptCost)) if (v) bySource[k] ||= { orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0 };
   for (const x of [...Object.values(byChannel), ...Object.values(byRep), ...Object.values(bySource), ...Object.values(byInf)]) { for (const k of ['revenue', 'cogs', 'shipping', 'fees']) x[k] = r2(x[k]); x.gross = r2(x.revenue - x.cogs - x.shipping - x.fees); }
   for (const [k, x] of Object.entries(bySource)) { x.cost = r2(deptCost[k] || 0); x.net = r2(x.gross - x.cost); }
-  return { days: list, totals: totalsOf(list), byChannel, byRep, bySource, byInf, seen, noItems, excluded, excludeList: [...skip], missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+  return { days: list, totals: totalsOf(list), byChannel, byRep, bySource, byInf, seen, daily: hand, noItems, excluded, excludeList: [...skip], missing: [...missing.values()].sort((a, b) => b.qty - a.qty).slice(0, 50) };
+}
+
+// يومية المبيعات (daily-model.js): إجمالي يوم مكتوب بالإيد للفرع أو تطبيق توصيل. الضريبة جوه الرقم، والعمولة من قاعدة القناة على الإجمالي،
+// وتكلفة الأكل نسبة من الإيراد (dailyCostPct). يوم القناة اللي جاله طلبات من الربط المباشر بيتحسب من الطلبات، والمكتوب بالإيد بيتساب.
+function addDaily({ daily, days, direct, byChannel, bySource, settings, fees, taxPct }) {
+  const out = { orders: 0, revenue: 0, skipped: 0, noFee: [], noCost: false };
+  const tax = pct(taxPct, TAX_PCT), cost = pct(settings.dailyCostPct, null), noFee = new Set();
+  for (const e of daily || []) {
+    const row = days[e?.date], total = +e?.total || 0;
+    if (!row || e.deleted || total <= 0) continue;
+    if (direct.has(e.date + '|' + e.source)) { out.skipped++; continue; }
+    const n = +e.orders || 0, rev = total / (1 + tax / 100), cogs = rev * (cost || 0) / 100;
+    const rule = channelRule({ channel: e.source }, fees), known = rule && (rule.pct != null || rule.fixed != null);
+    const fee = known ? Math.max(total * (rule.pct || 0) / 100 + (rule.fixed || 0) * n, (rule.min || 0) * n) : e.source === BRANCH ? total * (+settings.payFeePct || 0) / 100 : 0;
+    if (!known && e.source !== BRANCH) noFee.add(e.source);
+    const ship = (rule?.ship || 0) * n;
+    row.orders += n; row.revenue += rev; row.cogs += cogs; row.fees += fee; row.shipping += ship;
+    for (const x of [byChannel[e.source] ||= { orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0, missingItems: 0 }, bySource.store ||= { orders: 0, revenue: 0, cogs: 0, shipping: 0, fees: 0, gross: 0 }]) {
+      x.orders += n; x.revenue += rev; x.cogs += cogs; x.fees += fee; x.shipping += ship;
+    }
+    out.orders += n; out.revenue += rev;
+  }
+  out.revenue = r2(out.revenue); out.noFee = [...noFee]; out.noCost = cost == null && out.revenue > 0;
+  return out;
 }
 
 export function totalsOf(days) {

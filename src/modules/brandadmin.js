@@ -73,7 +73,7 @@ export async function render({ store, member, brand, user, refresh, syncBrands }
     const cx = { b, store, admin, redraw, refresh: () => {}, team: data('team').then(r => r.v || []),
       ops: { label: (ch, index, v) => setup({ action: 'label', index, type: ch.type, label: v }, true), owner: (ch, index, v) => setup({ action: 'owner', index, type: ch.type, email: v }, true), remove: (ch, index) => setup({ action: 'remove', index, type: ch.type }),
         toggle: async (ch, index, on) => { if (await setup({ action: 'toggle', index, type: ch.type, on }, true)) undoToast(`${CONNECTORS[ch.type]?.name || ch.type}: ${on ? 'اشتغلت' : 'وقفت مؤقتًا'}`, () => setup({ action: 'toggle', index, type: ch.type, on: !on })); } } };
-    const rows = b.channels.map((ch, i) => [ch, i]), can = id => CONNECT_FIELDS[id] && !CONNECTORS[id].hidden;
+    const rows = b.channels.map((ch, i) => [ch, i]), can = id => (CONNECT_FIELDS[id] || enabled(CONNECTORS[id].for)) && !CONNECTORS[id].hidden;
     const groups = KINDS.map(k => { const mine = rows.filter(([ch]) => CONNECTORS[ch.type]?.kind === k), left = Object.entries(CONNECTORS).filter(([id, c]) => c.kind === k && can(id) && !b.channels.some(ch => ch.type === id));
       return h('section', { class: 'card' }, h('h3', {}, CONNECTOR_KINDS[k]),
         mine.length ? h('ul', { class: 'list' }, mine.map(([ch, i]) => channelRow(ch, i, cx))) : h('p', { class: 'muted small' }, k === 'sales' ? 'أول خطوة: ضيف متجرك من تحت، وبعدها دوس «ربط».' : 'لسه مفيش حاجة هنا.'),
