@@ -55,8 +55,9 @@ if sys.argv[1:2] == ['--vs']:
         print(m, {k: f.get(k) for k in keys})
     pairs = [('ajdad-studio', 'rows', 'm/studio/rows'), ('ajdad-studio', 'chat', 'm/studio/chat'),
              (host, 'v2_products', 'm/products/items'), (host, 'v2_requests', 'm/products/requests'), (host, 'products', 'm/products/items')]
-    pairs += [('ajdad-sales', c, 'm/sales/' + c) for c in ('carts', 'contacts', 'followups', 'leads', 'owners', 'plans', 'proofs', 'sends', 'stats', 'config', 'dayreports')]
-    for p, old, new in pairs:
+    pairs += [('ajdad-sales', c, 'm/sales/' + c) for c in ('customers', 'pace', 'replies', 'carts', 'contacts', 'followups', 'leads', 'owners', 'plans', 'proofs', 'sends', 'stats', 'config', 'dayreports')]
+    only = sys.argv[3:]
+    for p, old, new in [x for x in pairs if not only or x[1] in only]:
         a = {k.lower(): v for k, v in stamps(f'{F}projects/{p}/databases/(default)/documents', old, p).items()}
         b = {k.lower(): v for k, v in stamps(brand, new, host).items()}
         miss = sorted(k for k in a if k not in b)
