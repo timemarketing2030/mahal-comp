@@ -15,24 +15,33 @@ import urllib.parse
 import urllib.request
 
 os.umask(0o077)
-TOKEN = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
 OUT = sys.argv[1]
 os.makedirs(OUT, exist_ok=True)
 KEYISH = re.compile(r'token|secret|passw|api_?key|private_?key', re.I)
 ALL = {'from': [{'allDescendants': True}]}
 
 
+def fresh_token():
+    return subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
+
+
+TOKEN = fresh_token()
+
+
 def call(project, path, body=None):
+    global TOKEN
     url = f'https://firestore.googleapis.com/v1/projects/{project}/databases/(default)/documents{path}{'&' if '?' in path else '?'}prettyPrint=false'
-    headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project, 'Accept-Encoding': 'gzip', 'User-Agent': 'firestore-dump (gzip)'}
     for i in range(6):
+        headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project, 'Accept-Encoding': 'gzip', 'User-Agent': 'firestore-dump (gzip)'}
         try:
             r = urllib.request.urlopen(urllib.request.Request(url, headers=headers, data=None if body is None else json.dumps(body).encode()), timeout=45)
             raw = r.read()
             return json.loads(gzip.decompress(raw) if r.headers.get('Content-Encoding') == 'gzip' else raw)
         except urllib.error.HTTPError as e:
-            if e.code < 500 and e.code != 429:
-                sys.exit(f'{project} {e.code} ' + e.read().decode()[:200])
+            if e.code == 401 and i < 3:  # المفتاح المؤقت خلص في النص
+                TOKEN = fresh_token()
+            elif e.code < 500 and e.code != 429:
+                sys.exit(f'{project} {path.split("?")[0]} HTTP {e.code}')
             why = e.code
         except (OSError, ValueError) as e:
             why = type(e).__name__
@@ -43,7 +52,7 @@ def call(project, path, body=None):
 
 def docs_of(project, col):
     tok = ''
-    size = 2 if re.match(r'tabs|board|uploads|proofs|thumbs', col) else 50  # مستندات كبيرة: دفعات صغيرة
+    size = 2 if re.match(r'tabs|board', col) else 10 if re.match(r'uploads|proofs|thumbs', col) else 50  # مستندات كبيرة: دفعات صغيرة
     while True:
         r = call(project, f'/{col}?pageSize={size}' + (f'&pageToken={urllib.parse.quote(tok)}' if tok else ''))
         yield from r.get('documents', [])

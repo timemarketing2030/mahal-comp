@@ -14,12 +14,16 @@ F = 'https://firestore.googleapis.com/v1/'
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
-def call(url, project, body=None):
+def call(url, project, body=None, retried=False):
+    global TOKEN
     headers = {'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/json', 'x-goog-user-project': project}
     req = urllib.request.Request(url, headers=headers, data=None if body is None else json.dumps(body).encode())
     try:
         return json.load(urllib.request.urlopen(req, timeout=60))
     except urllib.error.HTTPError as e:
+        if e.code == 401 and not retried:
+            TOKEN = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
+            return call(url, project, body, True)
         return {'err': f'{e.code} ' + e.read().decode()[:160].replace('\n', ' ')}
 
 
