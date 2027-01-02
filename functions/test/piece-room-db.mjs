@@ -20,7 +20,7 @@ export const setup = (o = {}) => {
   put('team__#head', 'الفريق', 1, ['email', 'name', 'roles', 'active', 'dept', 'title']);
   Object.entries(roles).forEach(([e, r], i) => { seed['w/members/' + e] = { name: r, brands: { b: { modules: { content: r === 'approver' ? 'approver' : 'editor' } } } }; put('team__' + e, 'الفريق', i + 2, [e, r, r, '', '', '']); });
   put('ideas__#head', 'الأفكار', 1, COLS); const key = 'ideas__' + fsKey(piece.id); put(key, 'الأفكار', 2, COLS.map(c => piece[c] ?? ''));
-  const db = memDb(seed), told = [], fn = studioHandler(db, 'w', async (to, n) => { told.push([to, n]); });
+  const db = memDb(seed), told = [], fn = studioHandler(db, 'w', async (to, n) => { told.push([to, n]); }, undefined, undefined, undefined, undefined, o.drive);
   const call = (email, action, payload) => fn({ auth: { token: { email, email_verified: true } }, data: { brandId: 'b', action, payload: { id: 'F1', ...payload } } }).then(r => r.data);
   const row = k => db.D.get('w/brands/b/m/studio/rows/' + key).v[COLS.indexOf(k)], tasks = () => [...db.D].filter(([k]) => k.startsWith('w/tasks/edit~')).map(([, v]) => v), chat = () => [...db.D].find(([k]) => k.startsWith('w/chats/g~p-'))?.[1];
   return { db, told, call, row, tasks, chat };

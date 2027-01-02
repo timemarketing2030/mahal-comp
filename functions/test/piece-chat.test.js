@@ -66,3 +66,18 @@ test('كلام المعتمد المكتوب في الشات بيتحول هو �
   const m = [...x.db.D].filter(([p]) => p.startsWith(k + '/messages/')); assert.equal(m.length, 1); assert.equal(m[0][1].work.k, 'edits');
   await x.call('ok@t', 'editUndo'); assert.deepEqual([x.chat().edits, x.chat().rounds], [[], 0]);
 });
+test('شغل متسلّم بلينك فولدر درايف: صوره بتبان في الشات وبيتعلّم عليها، والنسخة الجديدة من الفولدر نفسه', async () => {
+  const link = 'https://drive.google.com/drive/folders/folder01?usp=sharing'; let inside = [{ id: 'dirpic01', name: 'a.png', type: 'image/png', size: 9 }, { id: 'dirpdf01', name: 'a.pdf', type: 'application/pdf', size: 9 }], asked = 0;
+  const x = setup({ files_link: link, folder: 'https://drive.google.com/drive/folders/own00001', drive: async (b, r) => { asked++; assert.deepEqual([b, r.action, r.id], ['b', 'driveList', 'folder01']); return inside ? { ok: true, files: inside } : { ok: false }; } }), M = 'w/brands/b/m/studio/media/';
+  x.db.D.set(M + 'dirpic01', { view: 'https://x.test/v.jpg', thumb: 'https://x.test/t.jpg' });
+  const r = await x.call('ok@t', 'room'); assert.deepEqual(r.piece.files.map(f => [f.id, f.view, f.thumb]), [['dirpic01', 'https://x.test/v.jpg', 'https://x.test/t.jpg']]);
+  await x.call('ok@t', 'room'); assert.equal(asked, 1); // اتقرا مرة واتحفظ
+  await x.call('ok@t', 'pieceEdit', { pins: [{ file: 'dirpic01', x: .2, y: .3, text: 'غمّق الخلفية' }] });
+  assert.deepEqual(x.chat().edits.map(e => [e.text, e.file, e.img]), [['غمّق الخلفية', 'dirpic01', 'https://x.test/v.jpg']]);
+  inside = [{ id: 'dirpic02', name: 'b.png', type: 'image/png', size: 9 }]; await x.call('des@t', 'advance', { fields: {} });
+  const ver = () => [...x.db.D].filter(([k, v]) => /g~p-.*\/messages\//.test(k) && v.work?.k === 'ver').map(([, v]) => v.work).at(-1); assert.deepEqual([ver().files.map(f => f.id), ver().old.map(f => f.id)], [['dirpic02'], ['dirpic01']]);
+  // الدرايف ماردّش وقت التسليم: القديم مايبانش كأنه الجديد
+  await x.call('ok@t', 'pieceEdit', { note: 'كمان' }); inside = null; await x.call('des@t', 'advance', { fields: {} }); assert.deepEqual([x.row('stage'), ver().files], ['final_ok', []]);
+  // فولدر التصوير الخام، وفولدر القطعة نفسه: مش شغل نهائي
+  for (const o of [{ assets: JSON.stringify([{ sub: 'raw', url: link, name: 'خام' }]) }, { folder: link }]) assert.deepEqual((await setup({ files_link: link, ...o, drive: async () => { throw new Error('مايتندهش'); } }).call('ok@t', 'room')).piece.files, []);
+});

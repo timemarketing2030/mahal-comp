@@ -11502,4 +11502,6 @@ export const WORDS = [
   ["مفيش قطع مستنية اعتماد دلوقتي، وهتفتح لوحدها لما قطعة جديدة توصل.","No pieces are waiting for approval now. The task reopens by itself when a new piece arrives."],
   ["👍 {0} (اعتمدها {1})","👍 {0} (approved by {1})"],
   ["مفيش قطع مستنية اعتماد دلوقتي","No pieces are waiting for approval now"],
+  ["دوس على المكان اللي عايزه يتعدّل واكتب عنده","Tap the spot you want changed and write there"],
+  ["📍 أول ما صورة الشغل تترفع هتقدر تعلّم عليها من هنا.","📍 Once the work image is uploaded, you can mark it from here."],
 ];
