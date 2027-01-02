@@ -45,10 +45,32 @@ export async function storePreview(p, save, brandId, email) {
     try { p[k] = await save(brandId, buf, email); } catch (e) { console.warn('studio preview', e.message); }
   }
 }
+export const STORY = ['stories', 'storyArt', 'storyDraw', 'storySet', 'storySkip', 'storyRetry', 'storyCfg', 'storyBg'];
+export async function storyAction(S, brandId, action, p, { email, role, save }) {
+  const can = ['approver', 'manager'].includes(role), id = String(p.id || ''), list = async () => ({ ...await S.list(brandId), canEdit: can });
+  if (action === 'stories') return list();
+  if (role === 'viewer') throw new HttpsError('permission-denied', 'دورك قراية بس.');
+  if (action === 'storyArt') return S.art(brandId, (Array.isArray(p.ids) ? p.ids : []).map(String).slice(0, 4));
+  if (!can) throw new HttpsError('permission-denied', 'ستوري الخطة للمعتمد أو مدير الاستوديو.');
+  if (action === 'storyDraw') { const r = await S.preview(brandId, id, p.ov); return r.missing ? r : { img: 'data:image/jpeg;base64,' + r.buf.toString('base64'), noPic: r.noPic }; }
+  if (action === 'storySet') await S.set(brandId, id, p.ov || {}, email);
+  if (action === 'storySkip') await S.skip(brandId, id, p.on === true, email);
+  if (action === 'storyRetry') await S.retry(brandId, id);
+  if (action === 'storyCfg') await S.config(brandId, { on: p.on, hour: p.hour, nets: p.nets, logo: p.logo }, email);
+  if (action === 'storyBg') {
+    const bgs = (await S.list(brandId)).cfg.bgs;
+    if (p.remove) await S.config(brandId, { bgs: bgs.filter(u => u !== p.remove) }, email);
+    else { const buf = Buffer.from(String(p.data || '').slice(0, 6e6), 'base64'); if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new Error('الخلفية لازم تبقى صورة.'); if (bgs.length >= 6) throw new Error('أكتر عدد 6 خلفيات. امسح واحدة الأول.');
+      await S.config(brandId, { bgs: [...bgs, await save(brandId, buf, email)] }, email); }
+  }
+  // التعديل بيوصل للمتجدول على طول. ولو النشر نفسه فيه مشكلة بتظهر على الستوري في القايمة
+  const busy = await S.sync(brandId).then(r => !r, e => { console.warn('story sync', e.message); return false; });
+  return { ...await list(), busy };
+}
 const okId = id => typeof id === 'string' && id.length > 0 && id.length <= 400 && !id.includes('/') && !/^\.+$/.test(id);
 
 // autoIdeas: مقترحات المنصة (ideas.js)، للمعتمد ومدير القسم من زرار «اقترح دلوقتي»
-export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null, savePreview = null, drive = driveCall) {
+export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotices = async () => 0, results = null, savePreview = null, drive = driveCall, stories = null) {
   return async req => {
     const email = req.auth?.token?.email?.toLowerCase();
     if (!email || !req.auth.token.email_verified) throw new HttpsError('unauthenticated', 'لازم تسجّل دخول.');
@@ -85,6 +107,11 @@ export function studioHandler(db, WS, notifyUsers, autoIdeas = null, clearNotice
       const key = String(payload?.key || ''), piece = payload?.piece == null ? null : String(payload.piece);
       if (action === 'resultsLink' && (!/^[a-z]+:[\w.-]{1,150}$/.test(key) || (piece !== null && !/^[\w-]{1,60}$/.test(piece)))) throw new HttpsError('invalid-argument', 'المنشور أو القطعة مش محددين.');
       try { return { data: action === 'resultsSync' ? await results.sync(brandId) : await results.link(brandId, key, piece, email) }; } catch (e) { throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
+    }
+    // ستوري الخطة (stories.js): الشاشة بتاخد القايمة والصور، والتعديل والتشغيل للمعتمد ومدير القسم
+    if (STORY.includes(action)) {
+      if (!stories) throw new HttpsError('unimplemented', 'مش متاح.');
+      try { return { data: await storyAction(stories, brandId, action, payload || {}, { email, role, save: savePreview }) }; } catch (e) { if (e instanceof HttpsError) throw e; throw new HttpsError('failed-precondition', String(e.message || e).slice(0, 300)); }
     }
     const people = async () => (await db.collection(`${WS}/members`).get()).docs.map(d => ({ ...d.data(), email: d.id }));
     const putTeam = (tx, plan) => { const t = new Date().toISOString(); for (const { id, ...r } of plan) tx.set(db.doc(`${base}/rows/${id}`), { ...r, t }); };

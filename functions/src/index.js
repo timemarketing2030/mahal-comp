@@ -93,6 +93,8 @@ import * as oneupApi from './oneup.js';
 import * as social from './social.js';
 import * as pub from './social-publish.js';
 import { studioHandler } from './studio/fn.js';
+import { storyRunner } from './studio/stories.js';
+import { drawStory } from './studio/story-art.js';
 import { lightMaker, pieceRefs } from './studio/light.js';
 import { piecePing, pieceHref } from './piece-chat.js';
 import { COLS, STAGES, fsKey } from './studio/engine.js';
@@ -4186,11 +4188,25 @@ async function contentRole(auth, brandId) {
 }
 
 // ===== استوديو المحتوى جوه المنصة (بدل سيرفر الاستوديو القديم): شوف src/studio/fn.js =====
-export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '512MiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k), { sync: (...a) => postResults.sync(...a), link: (...a) => postResults.link(...a) }, async (brandId, buf, by) => {
+// صورة بتتحفظ على المنصة ولينكها فيه توكن (معاينة ملف الاستوديو، وصورة الستوري)
+const savePic = async (brandId, buf, by) => {
   const token = randomUUID(), path = `studio/${brandId}/${randomUUID()}.jpg`;
   await getStorage().bucket(CHAT_BUCKET).file(path).save(buf, { resumable: false, contentType: 'image/jpeg', metadata: { cacheControl: 'private, max-age=31536000', metadata: { firebaseStorageDownloadTokens: token, by } } });
   return `https://firebasestorage.googleapis.com/v0/b/${CHAT_BUCKET}/o/${encodeURIComponent(path)}?alt=media&token=${token}`;
-}));
+};
+// ستوري الخطة: القالب والجدولة والمتابعة (studio/stories.js)
+const fetchPic = async url => {
+  const r = await pub.openUrl(pub.sourceUrl(url)), bufs = []; let n = 0;
+  const all = (async () => { for await (const c of r.body) { n += c.length; if (n > 15e6) throw new Error('الصورة كبيرة.'); bufs.push(c); } return Buffer.concat(bufs); })();
+  return Promise.race([all, new Promise((_, no) => { setTimeout(() => no(new Error('الصورة اتأخرت.')), 25000).unref(); })]);
+};
+const stories = storyRunner({ db, WS, draw: drawStory, save: savePic, fetchImg: fetchPic, notifyUsers: (...a) => notifyUsers(...a), clearNotices: k => clearNotices(k),
+  pub: { accounts: b => pubEngine().accounts(b), schedule: (...a) => pubEngine().schedule(...a), cancel: (...a) => pubEngine().cancel(...a), retry: (...a) => pubEngine().retry(...a), get: async id => (await db.doc(`${WS}/socialPosts/${id}`).get()).data() || null },
+  up: { accounts: b => oneupOwned(b), schedule: (...a) => oneupSchedule(...a), cancel: (id, brandId) => oneupCancel({ id, brandId }, { email: 'system' }), refresh: b => oneupRows(b), get: async id => (await db.doc(`${WS}/oneupPosts/${id}`).get()).data() || null } });
+export const storyTick = onSchedule({ region: 'europe-west1', schedule: 'every 30 minutes', timeoutSeconds: 540, memory: '1GiB' }, async () => {
+  for (const b of await allBrands()) if (b.modules?.content?.stories) await stories.sync(b.id).then(r => { if (r && Object.values(r).some(Boolean)) console.log('stories', b.id, JSON.stringify(r)); }, e => console.error('stories', b.id, e.message));
+});
+export const studio = onCall({ region: 'europe-west1', timeoutSeconds: 300, memory: '1GiB' }, studioHandler(db, WS, (...a) => notifyUsers(...a), (...a) => autoIdeas(...a), k => clearNotices(k), { sync: (...a) => postResults.sync(...a), link: (...a) => postResults.link(...a) }, savePic, undefined, stories));
 // النسخ الخفيفة لملفات الاستوديو (studio/light.js): {brandId, piece أو file (رقم ملف في المكتبة), video}. الملف لازم يكون تبع البراند
 export const studioMedia = onCall({ region: 'europe-west1', timeoutSeconds: 900, memory: '4GiB', cpu: 4, concurrency: 1, maxInstances: 4 }, async req => {
   const email = req.auth?.token?.email?.toLowerCase(), { brandId, piece, file, video } = req.data || {};
@@ -4240,6 +4256,58 @@ export const studioIdeas = onSchedule({ region: 'europe-west1', schedule: 'every
 // خطة الشهر على جوجل شيت (توليد وسحب): شوف src/studio/sheet.js
 export const planSheet = onCall({ region: 'europe-west1', timeoutSeconds: 300 }, planSheetHandler(db, WS));
 
+// جدولة منشور على حسابات البراند في OneUp وتسجيله (من تاب «النشر» ومن ستوري الخطة)
+async function oneupSchedule(d, who) {
+  const owned = await oneupOwned(d.brandId);
+  let jobs;
+  try { jobs = oneupApi.buildSchedule(d, owned); } catch (e) { throw new HttpsError('invalid-argument', e.message); }
+  const key = await oneupKey(), postIds = [], errors = [];
+  for (const j of jobs) {
+    try { postIds.push(...((await oneupApi.call(j.path, { apiKey: key, ...j.params }, { method: 'POST' })).post_ids || []).map(String)); }
+    catch (e) { errors.push(e.message); }
+  }
+  const names = owned.filter(a => (d.accountIds || []).map(String).includes(a.id)).map(a => `${a.network} ${a.name}`);
+  const rec = { brandId: d.brandId, by: who.email, byName: who.name, at: new Date().toISOString(), when: jobs[0].params.scheduled_date_time,
+    draft: !!d.draft, kind: d.kind || 'text', title: String(d.title || '').slice(0, 100), text: String(d.text || '').slice(0, 500),
+    accounts: names, postIds, status: Object.fromEntries(postIds.map(p => [p, d.draft ? 'Draft' : 'Scheduled'])), errors, ref: String(d.ref || '').slice(0, 120) || null };
+  const saved = postIds.length && await db.collection(`${WS}/oneupPosts`).add(rec);
+  await db.collection(`${WS}/events`).add({ type: 'brand', brandId: d.brandId, by: who.email, at: new Date(),
+    text: `OneUp: ${d.draft ? 'مسودة' : 'جدولة'} ${rec.when} على ${names.join('، ')}${errors.length ? ' (فيه أخطاء)' : ''}` });
+  if (!postIds.length) throw new HttpsError('failed-precondition', errors.join(' | ') || 'OneUp مارجّعش أرقام منشورات.');
+  return { postIds, errors, id: saved?.id || null };
+}
+async function oneupCancel(d, who) {
+  const id = String(d.id || ''), ref = /^[A-Za-z0-9]{10,40}$/.test(id) ? db.doc(`${WS}/oneupPosts/${id}`) : null, p = ref && (await ref.get()).data();
+  if (!p || p.brandId !== d.brandId) throw new HttpsError('not-found', 'المنشور مش موجود.');
+  if (!Object.values(p.status || {}).some(oneupApi.canCancel)) throw new HttpsError('failed-precondition', 'المنشور ده نزل أو اتلغى خلاص.');
+  const r = await oneupApi.cancelPosts(await oneupKey(), p.status);
+  await ref.update({ status: r.status });
+  if (r.errors.length) throw new HttpsError('failed-precondition', r.errors.join(' | '));
+  await db.collection(`${WS}/events`).add({ type: 'brand', brandId: d.brandId, by: who.email, at: new Date(), text: `OneUp: إلغاء منشور ${p.when} على ${(p.accounts || []).join('، ')}` });
+  return { ok: true };
+}
+// آخر منشورات البراند على OneUp، بعد تحديث حالة اللي لسه متجدول
+async function oneupRows(brandId) {
+  const snap = await db.collection(`${WS}/oneupPosts`).where('brandId', '==', brandId).get();
+  const rows = snap.docs.map(x => ({ id: x.id, ref: x.ref, ...x.data() })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 40);
+  // تحديث حالة اللي لسه متجدول (طلب واحد لكل الأرقام)
+  const open = rows.filter(r => Object.values(r.status || {}).some(s => /^scheduled$/i.test(s))).flatMap(r => r.postIds || []);
+  if (open.length) {
+    try {
+      const st = oneupApi.statusMap((await oneupApi.call('getscheduledpostsbyid', { apiKey: await oneupKey(), 'post_ids[]': open.slice(0, 100) })).data);
+      for (const r of rows) {
+        const next = { ...(r.status || {}) };
+        let changed = false;
+        for (const p of r.postIds || []) if (st[p] && st[p] !== next[p]) { next[p] = st[p]; changed = true; }
+        if (changed) { r.status = next; await r.ref.update({ status: next }); }
+      }
+      const failed = rows.filter(r => !r.errors?.length).flatMap(r => Object.entries(r.status || {}).filter(([, s]) => /^failed$/i.test(s)).map(([p]) => p));
+      if (failed.length) { const why = await oneupApi.failReasons(await oneupKey(), failed);
+        for (const r of rows) { const l = [...new Set((r.postIds || []).map(p => why[p]).filter(Boolean))]; if (l.length && !r.errors?.length) { r.errors = l; await r.ref.update({ errors: l }); } } }
+    } catch (e) { console.warn('oneup status', e.message); }
+  }
+  return rows;
+}
 export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, async req => {
   const d = req.data || {}, act = String(d.action || '');
   try {
@@ -4292,54 +4360,14 @@ export const oneup = onCall({ region: 'europe-west1', timeoutSeconds: 120 }, asy
     if (act === 'accounts') return { accounts: await oneupOwned(d.brandId), canSchedule: ['approver', 'manager'].includes(who.role) };
     if (act === 'schedule') {
       if (!['approver', 'manager'].includes(who.role)) throw new HttpsError('permission-denied', 'الجدولة للمعتمد أو مدير الاستوديو.');
-      const owned = await oneupOwned(d.brandId);
-      let jobs;
-      try { jobs = oneupApi.buildSchedule(d, owned); } catch (e) { throw new HttpsError('invalid-argument', e.message); }
-      const key = await oneupKey(), postIds = [], errors = [];
-      for (const j of jobs) {
-        try { postIds.push(...((await oneupApi.call(j.path, { apiKey: key, ...j.params }, { method: 'POST' })).post_ids || []).map(String)); }
-        catch (e) { errors.push(e.message); }
-      }
-      const names = owned.filter(a => (d.accountIds || []).map(String).includes(a.id)).map(a => `${a.network} ${a.name}`);
-      const rec = { brandId: d.brandId, by: who.email, byName: who.name, at: new Date().toISOString(), when: jobs[0].params.scheduled_date_time,
-        draft: !!d.draft, kind: d.kind || 'text', title: String(d.title || '').slice(0, 100), text: String(d.text || '').slice(0, 500),
-        accounts: names, postIds, status: Object.fromEntries(postIds.map(p => [p, d.draft ? 'Draft' : 'Scheduled'])), errors, ref: String(d.ref || '').slice(0, 120) || null };
-      if (postIds.length) await db.collection(`${WS}/oneupPosts`).add(rec);
-      await db.collection(`${WS}/events`).add({ type: 'brand', brandId: d.brandId, by: who.email, at: new Date(),
-        text: `OneUp: ${d.draft ? 'مسودة' : 'جدولة'} ${rec.when} على ${names.join('، ')}${errors.length ? ' (فيه أخطاء)' : ''}` });
-      if (!postIds.length) throw new HttpsError('failed-precondition', errors.join(' | ') || 'OneUp مارجّعش أرقام منشورات.');
-      return { postIds, errors };
+      return await oneupSchedule(d, who);
     }
     if (act === 'cancel') {
       if (!['approver', 'manager'].includes(who.role)) throw new HttpsError('permission-denied', 'الإلغاء للمعتمد أو مدير الاستوديو.');
-      const id = String(d.id || ''), ref = /^[A-Za-z0-9]{10,40}$/.test(id) ? db.doc(`${WS}/oneupPosts/${id}`) : null, p = ref && (await ref.get()).data();
-      if (!p || p.brandId !== d.brandId) throw new HttpsError('not-found', 'المنشور مش موجود.');
-      if (!Object.values(p.status || {}).some(oneupApi.canCancel)) throw new HttpsError('failed-precondition', 'المنشور ده نزل أو اتلغى خلاص.');
-      const r = await oneupApi.cancelPosts(await oneupKey(), p.status);
-      await ref.update({ status: r.status });
-      if (r.errors.length) throw new HttpsError('failed-precondition', r.errors.join(' | '));
-      await db.collection(`${WS}/events`).add({ type: 'brand', brandId: d.brandId, by: who.email, at: new Date(), text: `OneUp: إلغاء منشور ${p.when} على ${(p.accounts || []).join('، ')}` });
-      return { ok: true };
+      return await oneupCancel(d, who);
     }
     if (act === 'posts') {
-      const snap = await db.collection(`${WS}/oneupPosts`).where('brandId', '==', d.brandId).get();
-      const rows = snap.docs.map(x => ({ id: x.id, ref: x.ref, ...x.data() })).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 40);
-      // تحديث حالة اللي لسه متجدول (طلب واحد لكل الأرقام)
-      const open = rows.filter(r => Object.values(r.status || {}).some(s => /^scheduled$/i.test(s))).flatMap(r => r.postIds || []);
-      if (open.length) {
-        try {
-          const st = oneupApi.statusMap((await oneupApi.call('getscheduledpostsbyid', { apiKey: await oneupKey(), 'post_ids[]': open.slice(0, 100) })).data);
-          for (const r of rows) {
-            const next = { ...(r.status || {}) };
-            let changed = false;
-            for (const p of r.postIds || []) if (st[p] && st[p] !== next[p]) { next[p] = st[p]; changed = true; }
-            if (changed) { r.status = next; await r.ref.update({ status: next }); }
-          }
-          const failed = rows.filter(r => !r.errors?.length).flatMap(r => Object.entries(r.status || {}).filter(([, s]) => /^failed$/i.test(s)).map(([p]) => p));
-          if (failed.length) { const why = await oneupApi.failReasons(await oneupKey(), failed);
-            for (const r of rows) { const l = [...new Set((r.postIds || []).map(p => why[p]).filter(Boolean))]; if (l.length && !r.errors?.length) { r.errors = l; await r.ref.update({ errors: l }); } } }
-        } catch (e) { console.warn('oneup status', e.message); }
-      }
+      const rows = await oneupRows(d.brandId);
       return { canSchedule: ['approver', 'manager'].includes(who.role), posts: rows.map(({ ref, ...r }) => ({ ...r, canCancel: Object.values(r.status || {}).some(oneupApi.canCancel), statusAr: Object.values(r.status || {}).map(oneupApi.statusAr) })) };
     }
     throw new HttpsError('invalid-argument', 'طلب مش معروف.');

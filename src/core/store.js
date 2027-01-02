@@ -265,6 +265,7 @@ function demoStore() {
         const v = box[data.month]?.v || []; return { values: [...v, v[1].map((_, i) => i === 3 ? 'سطر اتكتب في الشيت' : '')], url: box[data.month]?.url };
       }
       if (name === 'studio' && (['room', 'pieceEdit', 'editUndo', 'sendBack', 'editTick', 'planEdit'].includes(data.action) || data.action === 'advance')) return { data: (await import('../demo/piece-chat.js')).demoPiece(db, user, data, save) };
+      if (name === 'studio' && /^(stories$|story[A-Z])/.test(data.action)) return { data: (await import('../demo/stories.js')).demoStories(data) };
       if (name === 'studio' && /^results/.test(data.action)) { const r = await (await import('../demo/results.js')).demoResults(db, data); save(); return { data: r }; }
       if (name === 'adCampaigns') return data.account ? { campaigns: [{ campaignId: 'c1', name: 'المتجر - العود', spend: 1200 }, { campaignId: 'c2', name: 'التصنيع - B2B', spend: 450 }] } : { accounts: [{ key: 'snap_demo', platform: 'snap', accountId: 'demo', name: 'حساب سناب تجريبي', currency: 'USD' }] };
       // داشبورد الإعلانات في التجريبي: أرقام وهمية ثابتة لكل يوم في الفترة
