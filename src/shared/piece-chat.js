@@ -30,7 +30,7 @@ export const studioTeam = rows => rows.filter(r => r.s === 'الفريق' && Str
   .map(r => ({ email: String(r.v[0]).toLowerCase().trim(), name: String(r.v[1] || r.v[0]), roles: String(r.v[2] || '').split(/[,،]/).map(x => x.trim()) }));
 // اللي في الشات: في الخطة اللي كتبها واللي بيراجعها ويعتمدها، وبعدها اللي بيعتمد، واللي بيصمم، واللي بيصوّر لو محتاجة تصوير، واللي عليه الدور دلوقتي
 export function piecePeople(team, p, roleOf) {
-  const roles = isPlanStage(p.stage) ? new Set(['writer', 'reviewer', 'approver']) : new Set(['approver', 'designer', roleOf(p.stage), roleOf(EDIT_BACK[p.stage]), ...(String(p.needs_shoot) === 'لا' ? [] : ['shooter']), ...(p.campaign ? ['ads'] : [])].filter(Boolean));
+  const roles = isPlanStage(p.stage) ? new Set(['writer', 'reviewer', 'approver']) : new Set(['approver', ...(p.content_type === 'ستوري' && !p.campaign ? [] : ['designer']), roleOf(p.stage), roleOf(EDIT_BACK[p.stage]), ...(String(p.needs_shoot) === 'لا' ? [] : ['shooter']), ...(p.campaign ? ['ads'] : [])].filter(Boolean));
   return team.filter(t => t.roles.some(r => roles.has(r))).map(t => t.email);
 }
 export const withRole = (team, role) => team.filter(t => t.roles.includes(role));

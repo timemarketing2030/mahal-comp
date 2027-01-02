@@ -45,6 +45,8 @@ export const batchNo = (pub, n = 3) => Math.min(n, Math.max(1, Math.ceil(+D(pub)
 export const batchRange = (i, n) => [Math.floor(i * 30 / n) + 1, i === n - 1 ? 0 : Math.floor((i + 1) * 30 / n)]; // [من، لحد] و0 = آخر الشهر
 export const rangeText = (i, n) => { const [a, b] = batchRange(i, n); return b ? `${a} لـ ${b}` : a === 1 ? 'الشهر كله' : `${a} لآخر الشهر`; };
 export const batchesWord = n => n === 1 ? 'دفعة واحدة' : n === 2 ? 'دفعتين' : n + ' دفعات';
+// الستوري بيتنشر من غير مرحلة تصميم (ستوري الكامبين إعلان، فبيتصمم). نفس القاعدة في logic.cjs
+export const noDesign = i => String(i.content_type || i.type) === 'ستوري' && !i.campaign;
 // دفعة القطعة: المكتوبة في مواعيدها، وإلا حسب يوم النشر
 export const batchOf = (i, n) => Number(i.deadlines?.batch) || (D(i.publish_date) ? batchNo(i.publish_date, n) : 1);
 export const batchList = (items, n) => Array.from({ length: Math.max(n, ...items.map(i => batchOf(i, n))) }, (_, i) => i + 1);
@@ -78,6 +80,6 @@ export function batchProgress(items, today, n0 = 3) {
     const l = live.filter(i => batchOf(i, n0) === n);
     const part = (k, set) => { const due = set.map(i => D(i.deadlines?.[k])).filter(Boolean).sort().pop() || '', done = set.filter(i => past[k].includes(i.stage)).length;
       return { due, n: set.length, done, late: set.filter(i => !past[k].includes(i.stage) && D(i.deadlines?.[k]) && D(i.deadlines[k]) < today).length }; };
-    return { n, shoot: part('shoot', l.filter(i => String(i.needs_shoot) !== 'لا')), edit: part('edit', l) };
+    return { n, shoot: part('shoot', l.filter(i => String(i.needs_shoot) !== 'لا')), edit: part('edit', l.filter(i => !noDesign(i))) };
   });
 }

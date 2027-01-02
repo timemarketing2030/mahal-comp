@@ -52,6 +52,10 @@ const STAGES = {
   merged:    { label: 'مدموجة',            role: null }
 };
 
+// الستوري مابيروحش للمصمم: بعد الاعتماد (أو بعد تصويره لو محتاج) بيبقى جاهز للنشر على طول. ستوري الكامبين إعلان، فبيتصمم عادي
+const noDesign = o => String(o.content_type) === 'ستوري' && !o.campaign;
+const afterOk = o => String(o.needs_shoot) !== 'لا' ? 'shoot' : noDesign(o) ? 'ready' : 'edit';
+const backTo = o => noDesign(o) && o.stage === 'ready' ? (String(o.needs_shoot) === 'لا' ? 'brief' : 'shoot') : BACK[o.stage];
 const BACK = { review: 'brief', script_ok: 'brief', shoot: 'review', raw_ok: 'shoot', final_ok: 'edit', ready: 'edit', camp_ok: 'edit' };
 
 // الحقول اللي كل مرحلة تقدر تعدّلها
@@ -677,8 +681,8 @@ function saveFields(user, p, advance) {
     case 'brief':
       if (!o.brief || !o.script) throw new Error('البريف والسيناريو لازم يتكتبوا');
       to = 'review'; break;
-    case 'review': to = String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot'; break;
-    case 'script_ok': to = String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot'; break;
+    case 'review': to = afterOk(o); break;
+    case 'script_ok': to = afterOk(o); break;
     case 'shoot':
       if (!o.files_link && !folderHasFiles(o, SUB_RAW)) throw new Error('ارفع ملفات التصوير من زرار «ارفع للفولدر»، أو حط لينك الدرايف، وبعدين سلّم');
       if (!o.files_link) o.files_link = assetLink(o, 'raw') || o.folder;
@@ -687,7 +691,7 @@ function saveFields(user, p, advance) {
       // قطعة مواعيدها اتوزعت قبل المرحلة دي: يوم للاعتماد، ومايعدّيش ميعاد المونتاج
       if (o.deadlines && o.deadlines.edit && !o.deadlines.raw_ok) o.deadlines.raw_ok = rawOkDue(o.deadlines);
       to = 'raw_ok'; break;
-    case 'raw_ok': to = 'edit'; break;
+    case 'raw_ok': to = noDesign(o) ? 'ready' : 'edit'; break;
     case 'edit':
       // لينك التصوير الخام (اللي اتحط لوحده في مرحلة التصوير) مايتحسبش تسليم للنهائي
       if (!folderHasFiles(o, SUB_FINAL) && !(o.files_link && o.files_link !== o.folder && !isAssetLink(o, 'raw', o.files_link))) throw new Error('ارفع التصميم/الفيديو النهائي من زرار «ارفع للفولدر»، أو حط لينكه، وبعدين سلّم');
@@ -714,7 +718,7 @@ function sendBack(user, p) {
   if (!BACK[o.stage]) throw new Error('مينفعش ترجّع من المرحلة دي');
   if (!can(user, st.role)) throw new Error('المرحلة دي مش عندك');
   if (!p.note) throw new Error('اكتب سبب الإرجاع');
-  const to = BACK[o.stage], st0 = o.stage;
+  const to = backTo(o), st0 = o.stage;
   o.review_note = p.note;
   setStage(o, to);
   o.log.push(logEntry(user, 'رجّعها لـ ' + STAGES[to].label + ' — ' + p.note));
@@ -753,7 +757,7 @@ function editUndo(user, p) {
     planAskDone(o); o.log.push(logEntry(user, 'اتراجع عن التعديل'));
     return writeIdea(g.row, o);
   }
-  if (!STAGES[b[0]] || b[1] !== user.email || b[2] !== String(o.stage_since) || BACK[b[0]] !== o.stage) throw new Error('القطعة اتحركت بعد ما رجّعتها، فالتراجع مابقاش ينفع');
+  if (!STAGES[b[0]] || b[1] !== user.email || b[2] !== String(o.stage_since) || backTo(Object.assign({}, o, { stage: b[0] })) !== o.stage) throw new Error('القطعة اتحركت بعد ما رجّعتها، فالتراجع مابقاش ينفع');
   setStage(o, b[0]);
   o.review_note = '';
   o.deadlines = Object.assign({}, o.deadlines); delete o.deadlines.back;
@@ -1458,6 +1462,12 @@ function planRetime(user, p) {
   const P = planLoad(month), changed = [];
   P.idx.forEach(r => {
     const o = rowToObj(COLS, P.vals[r]);
+    // ستوري كان عند المصمم من قبل القاعدة دي: بيتنقل لجاهز للنشر. stories = الستوري بس، من غير ما مواعيد الباقي تتغيّر
+    if (noDesign(o) && ['edit', 'final_ok'].indexOf(o.stage) >= 0) {
+      setStage(o, 'ready'); o.log.push(logEntry(user, 'الستوري مابيروحش للمصمم ← ' + STAGES.ready.label));
+      o.updated_at = new Date().toISOString(); P.vals[r] = rowVals(o); changed.push(r); return;
+    }
+    if (p.stories) return;
     if (['brief', 'review', 'script_ok', 'shoot', 'raw_ok', 'edit', 'final_ok'].indexOf(o.stage) < 0) return;
     o.deadlines = G.times.retime(o.deadlines, o.stage, planBatchDeadlines(String(o.publish_date || '').slice(0, 10), month));
     o.log.push(logEntry(user, 'وزّع المواعيد من جديد — دفعة ' + o.deadlines.batch));
@@ -1488,7 +1498,7 @@ function planDecide(user, p) {
     else {
       o.decision = 'خطة شهرية معتمدة';
       o.deadlines = planBatchDeadlines(String(o.publish_date || '').slice(0, 10), String(p.month));
-      setStage(o, String(o.needs_shoot) === 'لا' ? 'edit' : 'shoot');
+      setStage(o, afterOk(o));
       ensureFolder(o);
       o.log.push(logEntry(user, (both ? 'راجع واعتمد' : 'اعتمد') + ' الخطة الشهرية — دفعة ' + o.deadlines.batch));
     }
