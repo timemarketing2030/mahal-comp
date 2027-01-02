@@ -2,6 +2,7 @@
 // كل خطوة بتتبعت للسيرفر (journeyAct) وهو اللي بيتأكد إنها دور الشخص ومرحلته. المنطق في journey.js.
 import { h, money, empty } from '../../core/ui.js';
 import { uiConfirm } from '../../core/dialog.js';
+import { undoToast } from '../../core/undo.js';
 import { workNotes } from '../../core/notes.js';
 import * as J from './journey.js';
 import { CONNECTORS } from '../../connectors/index.js';
@@ -65,6 +66,8 @@ if (!document.getElementById('jr-css')) document.head.append(h('style', { id: 'j
 .jr-form .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:0 12px; } .jr-form .two > div { min-width:0; } .jr-form input[inputmode] { width:100%; }
 .jr-form .pickl { display:grid; gap:6px; margin:8px 0; max-height:46vh; overflow:auto; } .jr-form .pickl button { display:flex; gap:10px; align-items:center; text-align:start; font:inherit; color:inherit; background:#fff; border:1px solid var(--line); border-radius:12px; padding:8px 10px; min-height:52px; cursor:pointer; } .jr-form .pickl button:disabled { opacity:.6; cursor:default; } .jr-form .pickl span { min-width:0; overflow-wrap:anywhere; }
 .jr-form .ask { border:1px solid var(--line); border-radius:12px; padding:4px 12px; margin:8px 0; } .jr-form .ask.on { border-color:var(--brand); background:#fdfbf7; } .jr-form .ask > label.check { display:flex; align-items:center; gap:10px; min-height:44px; margin:0; cursor:pointer; font-size:1em; } .jr-form .ask input[type=checkbox] { width:20px; height:20px; flex:none; } .jr-form .ask textarea { min-height:70px; margin-bottom:8px; }
+.jr-form .kwown, .prd-modal .kwown { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0; } .kwown .kwi { display:flex; align-items:flex-start; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); margin:0; font-weight:normal; font-size:1em; } .kwown .kwi > span { flex:1; min-width:0; overflow-wrap:anywhere; } .kwown label.kwi { cursor:pointer; } .kwown .kwi input { width:20px; height:20px; flex:none; margin:2px 0 0; } .kwown textarea { width:100%; box-sizing:border-box; font:inherit; margin-top:10px; padding:8px; border:1px solid var(--line); border-radius:10px; } .kwown .kwi .btn { flex:none; min-height:36px; }
+.jr-lines label.kwl { display:flex; align-items:center; gap:6px; margin:6px 0 0; font-weight:normal; font-size:.9em; cursor:pointer; } .jr-lines label.kwl input { width:18px; height:18px; min-width:0; flex:none; }
 .jr-lines input { width:100%; min-width:70px; padding:5px; } .jr-lines td { padding:2px 3px; vertical-align:top; }
 `));
 
@@ -158,6 +161,7 @@ const taskCard = (env, cfg, who, t, label = 'افتح') => {
     h('div', {},
       h('div', { class: 't1' }, t.kind === 'item' ? h('span', { dir: 'ltr' }, t.doc.sku) : t.doc.code, ' · ', t.doc.name || ''),
       h('div', { class: 't2' }, t.kind === 'item' && t.doc.category ? t.doc.category.split('›').pop().trim() + ' · ' : '', t.done ? 'خلصتها ' + ago(t.since) : ['مستني ', ago(t.since), !t.done && stale > 0 && d >= stale ? h('b', { style: 'color:#b3261e' }, ' ⚠️ متأخر') : null]),
+      !ret && t.step.src && !t.done && t.doc.journey?.ownKw?.note ? h('div', { class: 'small' }, '📝 ', h('span', { class: 'no-dialect' }, t.doc.journey.ownKw.note)) : null,
       ret ? h('div', { class: 'small', style: 'color:#b3261e' }, ret.update ? '🔄 تحديث مطلوب: ' : '↩️ رجعت لك: ', ret.note, ' — ', ret.byName || '') : null),
     h('span', { class: 'chips' },
       (() => { // اللي رجّعهالك بملاحظة، ولو انت متابع (مش عليها) أصحاب المرحلة
@@ -180,6 +184,8 @@ function homeActions(env, cfg, who, mine, allOpen) {
     out.push({ id: 'update', icon: '🔄', name: 'تحديث منتج حالي', sub: 'سعر أو وصف أو صور أو سيو لمنتج موجود', go: () => updateDialog(env, cfg, names) });
   }
   for (const s of cfg.steps) if (s.kind !== 'pricing' && duties.includes(s.id)) { const n = mine.filter(t => t.step.id === s.id).length; out.push({ id: s.id, icon: s.icon, name: s.name, sub: n ? 'مستنيك تخلّصه' : 'مفيش حاجة مستنياك هنا', n, step: true }); }
+  // 🔑 منتجات محتاجة كلمات مفتاحية لوحدها (الزرار بيظهر لما يبقى فيه)
+  for (const s of J.kwTargets(cfg)) { const n = mine.filter(t => t.step.id === s.id).length; if (n) out.push({ id: s.id, icon: s.icon, name: s.name, sub: 'منتجات اتضافت وكلمات الطلب مش مناسبة لها', n, step: true }); }
   return out;
 }
 const pricingTasks = all => all.filter(t => t.step.kind === 'pricing');
@@ -230,7 +236,7 @@ const lateFix = (cfg, s) => s.after.some(id => J.stepById(cfg, id)?.checks === '
 function editList(cfg, who, items) {
   const out = [];
   for (const it of items) if (it.status === 'journey' && !it.deleted && !it.journey?.pending)
-    for (const s of J.stepsOn(cfg, 'product')) if ((s.kind === 'review' ? lateFix(cfg, s) && !J.approvedDoc(cfg, it) : s.fields.length && !s.kind) && J.isDone(it, s.id) && !it.journey.steps[s.id].auto && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
+    for (const s of [...J.kwStepsOf(cfg, it), ...J.stepsOn(cfg, 'product')]) if ((s.kind === 'review' ? lateFix(cfg, s) && !J.approvedDoc(cfg, it) : s.fields.length && !s.kind) && J.isDone(it, s.id) && !it.journey.steps[s.id].auto && J.peopleOf(cfg, s.id).includes(who.email)) out.push({ kind: 'item', id: it.id, doc: it, step: s, since: it.journey.steps[s.id]?.at, done: true });
   return out.sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')));
 }
 function editView(env, cfg, who, list) {
@@ -243,10 +249,10 @@ const ring = (pc, size, w) => { const r = (size - w) / 2, c = 2 * Math.PI * r, v
   const el = h('span', {}); el.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#ece6da" stroke-width="${w}"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - v)}" transform="rotate(-90 ${size / 2} ${size / 2})"/></svg>`; return el.firstChild; };
 const catName = c => String(c || 'من غير قسم').split('›').pop().trim();
 function progressView(env, cfg, who, allOpen) {
-  const steps = J.stepsOn(cfg, 'product'), stale = cfg.rules?.staleDays ?? 3;
+  const kwOn = J.kwTargets(cfg).filter(s => allOpen.some(t => t.step.id === s.id)), steps = [...kwOn, ...J.stepsOn(cfg, 'product')], base = J.stepsOn(cfg, 'product'), stale = cfg.rules?.staleDays ?? 3;
   const P = env.state.items.filter(i => i.journey && !i.deleted && !i.journey.pending);
   if (!P.length) return empty('لسه مفيش منتجات في الرحلة.');
-  const pct = i => i.status !== 'journey' ? 1 : steps.length ? steps.filter(s => J.isDone(i, s.id)).length / steps.length : 0;
+  const pct = i => i.status !== 'journey' ? 1 : base.length ? base.filter(s => J.isDone(i, s.id)).length / base.length : 0;
   const all = P.reduce((a, i) => a + pct(i), 0) / P.length, fin = P.filter(i => i.status !== 'journey'), way = P.filter(i => i.status === 'journey');
   const at = steps.map(s => allOpen.filter(t => t.kind === 'item' && t.step.id === s.id).map(t => t.doc));
   const late = way.filter(i => stale > 0 && (days(J.since(i)) || 0) >= stale).sort((a, b) => String(J.since(a)).localeCompare(String(J.since(b))));
@@ -353,7 +359,7 @@ function reqsView(env, cfg, who) {
   // فلتر «واقف عند»: كل مرحلة عليها طلبات بعددها وصاحبها، والمتأخر لوحده
   const waits = new Map(all.map(r => [r, ui.reqOpen ? J.reqWaits(cfg, r, state.items) : []]));
   const at = id => all.filter(r => waits.get(r).some(w => id === 'late' ? isLateAt(cfg, w.since) : w.step.id === id));
-  const stages = cfg.steps.map(s => ({ s, n: at(s.id).length })).filter(x => x.n), lateN = at('late').length;
+  const stages = [...J.kwTargets(cfg), ...cfg.steps].map(s => ({ s, n: at(s.id).length })).filter(x => x.n), lateN = at('late').length;
   if (ui.reqStep && !(ui.reqStep === 'late' ? lateN : stages.some(x => x.s.id === ui.reqStep))) ui.reqStep = null;
   const list = ui.reqStep ? at(ui.reqStep) : all, sel = stages.find(x => x.s.id === ui.reqStep)?.s, selPpl = sel ? J.peopleOf(cfg, sel.id) : [];
   const pick = (k, label) => h('button', { type: 'button', class: ui.reqStep === k ? 'on' : '', 'aria-pressed': String(ui.reqStep === k), onclick: () => { ui.reqStep = k; env.redraw(false); } }, label);
@@ -464,6 +470,7 @@ async function requestDialog(env, cfg, who, r) {
   const canPrice = J.canStep(cfg, who, 'pricing');
   const pricing = J.stepById(cfg, 'pricing');
   const prState = pricing ? J.stepState(cfg, r, pricing) : 'open';
+  const kwOk = J.kwTargets(cfg).length > 0;
   const box = modal(h('h3', {}, `📝 ${r.code} · ${r.name}`));
   const inner = box.firstChild;
   const draw = async () => {
@@ -481,13 +488,14 @@ async function requestDialog(env, cfg, who, r) {
       let dirty = false;
       const save = async () => {
         if (!dirty) return;
-        const x = await call(env, { act: 'line', id: r.code, line: { id: L.id, name: v.name, size: v.size, price: v.price, salePrice: v.salePrice, cost: v.cost, weight: v.weight, notes: v.notes, skuWanted: v.skuWanted, category: v.category, props: v.props, sizeOf: v.sizeOf } });
+        const x = await call(env, { act: 'line', id: r.code, line: { id: L.id, name: v.name, size: v.size, price: v.price, salePrice: v.salePrice, cost: v.cost, weight: v.weight, notes: v.notes, ownKw: !!v.ownKw, skuWanted: v.skuWanted, category: v.category, props: v.props, sizeOf: v.sizeOf } });
         const isNew = !L.id; Object.assign(L, x.line); dirty = false; box.touched = false;
         r.lines = isNew ? [...(r.lines || []), L] : (r.lines || []).map(l => l.id === L.id ? L : l);
       };
       const prof = v.cost != null && (v.salePrice || v.price) ? ((+(v.salePrice || v.price)) / 1.15 - +v.cost) : null;
       return h('tr', {},
-        h('td', {}, inp('name', 'اسم المنتج', 180), propEls.some(Boolean) ? h('div', { class: 'chips', style: 'margin-top:4px' }, propEls) : null, v.sizeOf ? h('div', { class: 'small muted' }, '🧩 خيار جوه ', h('b', { dir: 'ltr' }, v.sizeOf), ' (اكتب الحجم)') : null), h('td', {}, inp('size', 'الحجم/الوزن')), h('td', {}, inp('price', 'قبل الخصم')), h('td', {}, inp('salePrice', 'بعد الخصم')),
+        h('td', {}, inp('name', 'اسم المنتج', 180), propEls.some(Boolean) ? h('div', { class: 'chips', style: 'margin-top:4px' }, propEls) : null, v.sizeOf ? h('div', { class: 'small muted' }, '🧩 خيار جوه ', h('b', { dir: 'ltr' }, v.sizeOf), ' (اكتب الحجم)') : null,
+          kwOk && canPrice && !started && !r.closed && !v.sizeOf ? h('label', { class: 'kwl', title: 'لما تدوس «🚀 ابدأ» يروح لأصحاب الكلمات المفتاحية يكتبوا كلمات تخصه، بدل كلمات الطلب' }, h('input', { type: 'checkbox', checked: !!v.ownKw, onchange: e => { v.ownKw = e.target.checked; dirty = true; } }), '🔑 محتاج كلمات مفتاحية لوحده') : null), h('td', {}, inp('size', 'الحجم/الوزن')), h('td', {}, inp('price', 'قبل الخصم')), h('td', {}, inp('salePrice', 'بعد الخصم')),
         canPrice || env.can.costAccess ? h('td', {}, inp('cost', 'التكلفة')) : null,
         h('td', { class: 'small ' + (prof == null ? '' : prof < 0 ? 'neg' : 'pos') }, prof == null ? '' : money(prof, cur)),
         h('td', {}, h('textarea', { rows: 1, readonly: started || !canPrice, placeholder: 'ملاحظات (نوتات…)', onchange: e => { v.notes = e.target.value; dirty = true; } }, v.notes || '')),
@@ -501,7 +509,7 @@ async function requestDialog(env, cfg, who, r) {
           L.id ? h('button', { class: 'link', title: 'امسح السطر', onclick: async () => { if (!await uiConfirm('تمسح السطر ده؟', { ok: 'امسح', danger: true })) return; await call(env, { act: 'lineDel', id: r.code, lineId: L.id }); r.lines = r.lines.filter(l => l.id !== L.id); draw(); } }, '✖') : null) : ''));
     };
     lines.replaceChildren(...(r.lines || []).map(row), ...(canPrice && !r.closed ? [row({})] : []));
-    const made = state.items.filter(i => i.journey?.req === r.code);
+    const made = env.state.items.filter(i => i.journey?.req === r.code && !i.deleted);
     inner.replaceChildren(...[h('h3', {}, `📝 ${r.code} · ${r.name}`),
       h('div', { class: 'ro' }, r.category ? [h('b', {}, 'القسم: '), r.category, ' · '] : null, r.notes ? [h('b', {}, 'ملاحظات: '), h('span', { style: 'white-space:pre-line' }, r.image ? r.notes.replace(/\nالصورة: \S+$/, '') : r.notes)] : null,
         /^https:\/\//.test(r.image || '') ? h('a', { href: r.image, target: '_blank', rel: 'noopener', style: 'display:block;margin-top:8px' }, h('img', { src: r.image, alt: 'صورة الاقتراح', loading: 'lazy', style: 'max-width:160px;max-height:160px;border-radius:10px;display:block' })) : null,
@@ -516,11 +524,42 @@ async function requestDialog(env, cfg, who, r) {
       h('div', { class: 'table-wrap jr-lines' }, h('table', {}, h('thead', {}, h('tr', {}, ['المنتج', 'الحجم', 'السعر', 'بعد الخصم', (canPrice || env.can.costAccess) && 'التكلفة', 'الربح', 'ملاحظات', ''].filter(x => x !== false).map(x => h('th', {}, x)))), lines)),
       canPrice ? h('p', { class: 'muted small' }, 'اكتب البند ودوس 💾، وبعدين «🚀 ابدأ» = يتعمله كود جديد ويدخل الكتالوج «في الرحلة» ويبدأ الوصف والصور والسيو مع بعض.') : null,
       made.length ? h('div', {}, h('h4', {}, 'المنتجات اللي اتبدأت'), h('ul', {}, made.map(i => h('li', {}, h('b', { dir: 'ltr' }, i.sku), ' ', i.name, ' — ', J.whereIs(cfg, i).label)))) : null,
+      canPrice && kwOk ? ownKwCard(env, cfg, who, r, made, async () => { await env.reload?.(); await draw(); }) : null,
       h('div', { class: 'bar' },
         canPrice ? h('button', { class: 'btn', onclick: async () => { if (!await uiConfirm(r.closed ? 'تفتح الطلب تاني؟' : 'تقفل الطلب؟ (مش هيظهر في المفتوح)', { ok: r.closed ? 'افتح الطلب' : 'اقفل الطلب' })) return; await call(env, { act: 'reqClose', id: r.code, open: !!r.closed }); box.close(); env.redraw(); } }, r.closed ? '🔓 افتح الطلب' : '🔒 اقفل الطلب') : null,
         h('button', { class: 'btn', onclick: async () => { if (box.touched && canPrice && !await uiConfirm('تقفل من غير حفظ؟ فيه سطر مكتوب وماتحفظش (زرار 💾 جنب السطر).', { ok: 'اقفل من غير حفظ', cancel: 'كمّل كتابة', danger: true })) return; box.close(); env.redraw(); } }, 'إغلاق'))].filter(Boolean));
   };
   await draw();
+}
+
+// 🔑 منتجات كلماتها غير كلمات الطلب: يعلّم عليها وترجع لأصحاب الكلمات بخانة الكلمات بس (الصور والمتجر مابيقفوش)
+function ownKwCard(env, cfg, who, r, made, again) {
+  // لسه مفيش كلمات للطلب أصلًا (زي الإضافة المباشرة): هي عند صاحبها فعلًا
+  const src = J.kwTargets(cfg)[0].src; if (!J.isDone(r, src)) return null;
+  const wait = made.filter(i => i.status === 'journey' && J.kwPending(cfg, i)), can = made.filter(i => !J.kwBlock(cfg, i));
+  if (!wait.length && !can.length) return null;
+  const ids = new Set(), names = J.uniq(J.kwTargets(cfg).flatMap(s => J.peopleOf(cfg, s.id))).map(e => cfg.names?.[e] || e.split('@')[0]).join(' و');
+  let note = '';
+  const label = i => [h('b', { dir: 'ltr' }, i.sku), ' ', i.name];
+  const go = h('button', { type: 'button', class: 'primary', disabled: true, onclick: async () => {
+    go.disabled = true; const list = [...ids];
+    try {
+      await call(env, { act: 'kwAsk', ids: list, note }); await again();
+      undoToast(list.length === 1 ? '🔑 المنتج راح للكلمات المفتاحية' : `🔑 ${list.length} منتجات راحت للكلمات المفتاحية`, async () => { await call(env, { act: 'kwAsk', ids: list, cancel: true }); await again(); });
+    } catch (e) { toast('⚠️ ' + e.message); go.disabled = false; }
+  } });
+  const count = () => { go.disabled = !ids.size; go.textContent = '🔑 ابعت للكلمات المفتاحية' + (ids.size ? ` (${ids.size})` : ''); };
+  count();
+  return h('div', { class: 'kwown' }, h('h4', { style: 'margin:0 0 4px' }, '🔑 منتج كلمات الطلب مش مناسبة له؟'),
+    can.length ? h('p', { class: 'muted small', style: 'margin:0' }, 'علّم عليه ويروح ', names ? h('b', {}, names) : 'لأصحاب الكلمات', ' يكتبوا كلمات تخصه بس، مش الطلب من الأول. الوصف والسيو بيستنوا الكلمات، ولو كانوا خلصوا بيرجعوا يتظبطوا عليها. الصور ماشية عادي.') : null,
+    wait.map(i => h('div', { class: 'kwi' }, h('span', {}, label(i), h('div', { class: 'small muted' }, '⏳ مستني الكلمات من ', J.kwStepsOf(cfg, i).filter(s => !J.isDone(i, s.id)).flatMap(s => J.peopleOf(cfg, s.id)).map(e => cfg.names?.[e] || e.split('@')[0]).join(' و') || 'مدير القسم')),
+      h('button', { type: 'button', class: 'btn', onclick: async e => {
+        if (!await uiConfirm('تلغي طلب الكلمات؟\nالمنتج هيرجع يمشي على الكلمات اللي كان عليها.', { ok: 'الغي الطلب', cancel: 'سيبه' })) return;
+        e.target.disabled = true; try { await call(env, { act: 'kwAsk', ids: [i.id], cancel: true }); await again(); } catch (err) { toast('⚠️ ' + err.message); e.target.disabled = false; }
+      } }, 'الغي'))),
+    can.map(i => { const own = i.journey.ownKw ? J.keywordsFor(cfg, i, r) : null;
+      return h('label', { class: 'kwi' }, h('input', { type: 'checkbox', onchange: e => { e.target.checked ? ids.add(i.id) : ids.delete(i.id); count(); } }), h('span', {}, label(i), own ? h('div', { class: 'small muted' }, '🔑 كلماته: ', h('span', { class: 'no-dialect' }, own.join('، '))) : null)); }),
+    can.length ? [h('textarea', { rows: 2, placeholder: 'ملاحظة ليهم (اختياري): المنتج ده إيه بالظبط', oninput: e => { note = e.target.value; } }), h('div', { class: 'bar' }, go)] : null);
 }
 
 function readOnlyRequest(cfg, r, noKeywords = false) {
@@ -573,7 +612,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
   const kwBox = h('div', { class: 'kws' });
   const prevDiv = h('div', { style: 'margin-top:8px' });
   const prevBox = h('details', { class: 'ro' }, h('summary', {}, '👁️ معاينة الوصف النهائي (زي ما هيترفع على المتجر)'), prevDiv);
-  const keywords = req?.data?.keywords || [];
+  const keywords = J.keywordsFor(cfg, doc, req);
   const refresh = () => {
     if (!step.checks) return;
     let after = doc;
@@ -712,7 +751,14 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
   const canFix = s => !fix && mineStep && (st === 'open' || (step.kind === 'review' && st === 'done' && s.checks === 'seo' && !J.approvedDoc(cfg, doc, isItem))) && step.after.includes(s.id) && !s.kind && !s.fields.some(f => f.type === 'images');
   // 🔑 قواعد الوصف والسيو ماشية على كلمات الطلب: لو غلط، صاحبها يعدّلها من هنا حتى لو الطلب اتقفل
   const kwStep = isItem && req && (step.checks || ['review', 'approve'].includes(step.kind)) ? J.stepsOn(cfg, 'request').find(s => s.fields.some(f => f.key === 'j:keywords')) : null;
-  const kwLine = kwStep && J.isDone(req, kwStep.id) && doc.status === 'journey' ? (() => {
+  // المنتج ماشي على كلماته هو: كل واحد كتب إيه، وصاحبها يعدّلها من هنا
+  const ownKw = isItem && doc.journey?.ownKw ? J.kwStepsOf(cfg, doc) : [];
+  const kwOwn = ownKw.length && (step.src || step.checks || step.kind) ? h('div', { class: 'ro' }, h('b', {}, step.src ? '🔑 المطلوب: كلمات مفتاحية للمنتج ده بس' : '🔑 الكلمات المفتاحية للمنتج ده'),
+    step.src && doc.journey.ownKw.note ? h('div', {}, '📝 ', h('span', { class: 'no-dialect' }, doc.journey.ownKw.note), ' — ', h('span', { class: 'no-dialect' }, doc.journey.ownKw.byName || '')) : null,
+    ownKw.filter(s => s.id !== step.id).map(s => { const L = J.getVal(doc, s.fields[0].key) || [], nm = J.peopleOf(cfg, s.id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
+      return h('div', {}, nm ? nm + ': ' : '', L.length ? h('span', { class: 'no-dialect' }, L.join('، ')) : '', J.isDone(doc, s.id) ? null : h('span', { class: 'muted' }, L.length ? ' (لسه ماخلصش)' : 'لسه ماكتبش'),
+        !step.src && !fix && doc.status === 'journey' && J.isDone(doc, s.id) && J.canStep(cfg, who, s.id) ? h('button', { class: 'btn small', style: 'margin-inline-start:6px', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); } box.close(); stepDialog(env, cfg, who, 'item', doc0, s, null, () => stepDialog(env, cfg, who, kind, doc0, step)); } }, '✏️ عدّلها') : null); })) : null;
+  const kwLine = kwOwn || (kwStep && J.isDone(req, kwStep.id) && doc.status === 'journey' ? (() => {
     const twins = J.sameKeywords(req, state.requests), names = J.peopleOf(cfg, kwStep.id).map(e => cfg.names?.[e] || e.split('@')[0]).join('، ');
     return h('div', { class: twins.length ? 'ret' : 'ro' },
       h('b', {}, '🔑 الكلمات المفتاحية: '), (req.data?.keywords || []).join('، ') || 'لسه مفيش',
@@ -720,7 +766,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
       J.canStep(cfg, who, kwStep.id)
         ? h('button', { class: 'btn small', style: 'margin-top:6px', onclick: () => { if (dirty) { clearTimeout(dTm); draftSet(dKey, vals); } box.close(); stepDialog(env, cfg, who, 'req', req, kwStep, null, () => stepDialog(env, cfg, who, kind, doc0, step, fix)); } }, '✏️ عدّل الكلمات المفتاحية')
         : names ? h('div', { class: 'small muted' }, 'لو الكلمات غلط، اللي بيعدّلها: ' + names) : null);
-  })() : null;
+  })() : null);
   // المرحلة كانت راجعة وخلصت تاني: إيه اللي اتغيّر فيها
   const backNote = s => { const b = doc.journey?.steps?.[s.id]?.back; return b ? h('div', { class: b.changed.length ? 'small' : 'ret small' }, b.changed.length ? `🔁 اتعدّل بعد الترجيع: ${b.changed.join('، ')}` : `⚠️ رجعت زي ما هي: مفيش حاجة اتغيّرت بعد الترجيع`, b.note ? h('div', { class: 'muted' }, 'الملاحظة كانت: ' + b.note) : null) : null; };
   const prevSummary = isItem && !fix ? h('div', {},
@@ -744,7 +790,7 @@ export function stepDialog(env, cfg, who, kind, doc0, step, fix = null, back = n
     step.fields.map(fieldEl),
     step.checks ? prevBox : null,
     step.checks ? chkBox : null,
-    fix ? h('p', { class: 'ret' }, `✏️ بتعدّل «${step.name}» بنفسك من «${fix.name}». التعديل بيتحفظ باسمك من غير ما المرحلة ترجع لصاحبها، وبيتسجّل في سجل المنتج ويوصل لمدير النظام.`) : !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, isItem ? 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.' : 'خلصت. تقدر تعدّل وتحفظ طول ما الطلب مفتوح أو فيه منتج منه لسه في الرحلة.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
+    fix ? h('p', { class: 'ret' }, `✏️ بتعدّل «${step.name}» بنفسك من «${fix.name}». التعديل بيتحفظ باسمك من غير ما المرحلة ترجع لصاحبها، وبيتسجّل في سجل المنتج ويوصل لمدير النظام.`) : !mineStep ? h('p', { class: 'muted small' }, 'المرحلة دي مش دورك؛ بتشوفها بس.') : st === 'waiting' && !who.isMgr ? h('p', { class: 'muted small' }, isItem && J.kwPending(cfg, doc) ? 'مستنية الكلمات المفتاحية للمنتج ده. أول ما تتكتب هيوصلك إشعار.' : 'المرحلة دي لسه مستنية مراحل قبلها.') : st === 'done' && ownDone && !who.isMgr ? h('p', { class: 'muted small' }, isItem ? 'خلصت. تقدر تعدّل وتحفظ طول ما المنتج مااتعتمدش، والمراجعة هترجع تتراجع.' : 'خلصت. تقدر تعدّل وتحفظ طول ما الطلب مفتوح أو فيه منتج منه لسه في الرحلة.') : st === 'done' && !who.isMgr ? h('p', { class: 'muted small' }, 'خلصت. لو محتاجة تعديل المراجع يرجّعها لك.') : null,
     retBox,
     mgrRet,
     h('div', { class: 'bar' },

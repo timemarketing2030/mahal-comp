@@ -433,3 +433,42 @@ test('الطلب واقف عند مين ومن إمتى: مراحله، وبعد
   assert.deepEqual([d.items.map(i => i.id), d.since], [['b', 'a'], '2026-12-23T00:00:00Z']);
   assert.ok(!p.some(x => x.step.on === 'request'));
 });
+
+test('منتج كلماته غير كلمات الطلب: يرجع للكلمات بس، والوصف والسيو يستنوها', () => {
+  const boss = W('boss@x.com'), req = { code: 'R', category: 'دهن العود', data: { keywords: ['كلمة الطلب'] } };
+  const start = x => J.startProduct(cfg, req, { id: 'L', name: 'دهن', price: 100, ...x }, { skus: [], cost: 10, by: boss.email }).item;
+  const open = d => J.openSteps(cfg, d, 'product').map(s => s.id);
+  let it = start({});
+  assert.deepEqual(J.keywordsFor(cfg, it, req), ['كلمة الطلب']);
+  assert.throws(() => J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'kw_research', op: 'done', values: {} }, it), /كلمات الطلب/);
+  // متعلّم من التسعير: بيبدأ على الكلمات على طول
+  assert.deepEqual(open(start({ ownKw: true })), ['kw_research', 'kw_suggest', 'images', 'store']);
+  // الوصف خلص والمراجعة لأ، وبعدها اتبعت للكلمات: الوصف بيرجع، والصور زي ما هي
+  it = J.applyPatch(it, { 'journey.steps.desc': { done: true, by: 'w@x.com', at: '2027-01-01' }, 'journey.steps.images': { done: true } });
+  const ask = J.askKeywords(cfg, it, boss, 'ده مسك مش عود'), a = J.applyPatch(it, ask.patch);
+  assert.deepEqual(open(a), ['kw_research', 'kw_suggest', 'store']);
+  assert.equal(J.isDone(a, 'images'), true); assert.equal(J.isDone(a, 'desc'), false);
+  const plan = J.notifyPlan(cfg, J.newlyOpen(cfg, it, a, 'product'), a, boss.email);
+  assert.deepEqual(plan.map(p => p.to[0]), ['seo@x.com', 'sug@x.com']); assert.match(plan[0].body, /مسك مش عود/);
+  assert.throws(() => J.askKeywords(cfg, a, boss), /مستني كلماته/);
+  assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'item', step: 'desc', op: 'save', values: {} }, a), /مستنية/);
+  assert.throws(() => J.act(cfg, MGR, { kind: 'item', step: 'desc', op: 'done', values: { description: { sections: { 1: 'س' } } } }, a, { req }), /لسه ماجتش/);
+  // إلغاء: كل حاجة ترجع زي ما كانت
+  const c = J.applyPatch(a, J.cancelKeywords(cfg, a, boss).patch);
+  assert.deepEqual(open(c), open(it)); assert.equal(J.isDone(c, 'desc'), true); assert.deepEqual(J.keywordsFor(cfg, c, req), ['كلمة الطلب']);
+  // كل واحد بيكتب خانته هو، والاتنين بيتجمعوا من غير تكرار
+  assert.throws(() => J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'kw_research', op: 'done', values: {} }, a), /ناقص/);
+  assert.throws(() => J.act(cfg, W('w@x.com'), { kind: 'item', step: 'kw_research', op: 'done', values: {} }, a), /مش دورك/);
+  const b = J.applyPatch(a, J.act(cfg, W('seo@x.com'), { kind: 'item', step: 'kw_research', op: 'done', values: { 'j:keywords': 'مسك أبيض، مسك' } }, a).patch);
+  assert.deepEqual(open(b), ['kw_suggest', 'store']);
+  const d = J.applyPatch(b, J.act(cfg, W('sug@x.com'), { kind: 'item', step: 'kw_suggest', op: 'done', values: { 'j:keywords_suggest': 'مسك\nمسك الطهارة' } }, b).patch);
+  assert.deepEqual(J.keywordsFor(cfg, d, req), ['مسك أبيض', 'مسك', 'مسك الطهارة']);
+  assert.deepEqual(open(d), ['desc', 'store', 'seo']);
+  assert.deepEqual(J.newlyOpen(cfg, b, d, 'product').map(s => s.id), ['desc', 'seo']);
+  // طلب كلمات تاني وإلغاؤه: يرجع لكلماته هو مش كلمات الطلب
+  const e = J.applyPatch(d, J.askKeywords(cfg, d, boss).patch); assert.equal(J.kwPending(cfg, e), true);
+  const f = J.applyPatch(e, J.cancelKeywords(cfg, e, boss).patch); assert.equal(J.kwPending(cfg, f), false); assert.equal(J.keywordsFor(cfg, f, req).length, 3);
+  // نفس الشخص على المرحلتين: مرة واحدة · والوزن التاني والمنتج اللي خلص لأ
+  assert.deepEqual(J.kwTargets(J.normalize({ people: { research: ['a@x.com'], suggest: ['a@x.com'] } })).map(s => s.id), ['kw_research']);
+  assert.match(J.kwBlock(cfg, { ...it, variantOf: 'X' }), /وزن تاني/); assert.match(J.kwBlock(cfg, { ...it, status: 'live' }), /خلص الرحلة/);
+});
